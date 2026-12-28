@@ -4,14 +4,14 @@
 pub(super) mod offset_side;
 
 use super::composite::{
-    bounded_nurbs_for_curve, bounded_parameter_range_for_curve, curve_carrier_id,
-    curve_carrier_sequence, reverse_nurbs, CompositeIndex,
+    bounded_nurbs_for_curve, bounded_nurbs_for_curve_with_tolerance,
+    bounded_parameter_range_for_curve, curve_carrier_id, curve_carrier_sequence, reverse_nurbs,
+    CompositeIndex,
 };
 use super::curve_conversion::turn_arc;
 use super::directrix_file_interval;
 use super::geometry::{
-    declared_unit_vector, entry_transform, source_object, unit_vector, DeclaredInterval,
-    ProjectionOutcome,
+    declared_unit_vector, source_object, unit_vector, DeclaredInterval, ProjectionOutcome,
 };
 use super::nurbs_controls::{bezier_blends, bezier_span_count, MAX_BEZIER_BLENDS};
 use cadmpeg_ir::unknown::part::Cause;
@@ -44,11 +44,11 @@ use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal, PositiveReal};
-use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
-use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -665,7 +665,7 @@ fn partition_homogeneous_spans(
                 ..boundaries.partition_point(|boundary| *boundary < end),
         )?;
         if interior.iter().any(|boundary| {
-            cadmpeg_ir::math::interpolate(domain[0], domain[1], *boundary).is_none()
+            cadmpeg_ir::scalar::interpolate(domain[0], domain[1], *boundary).is_none()
         }) {
             return None;
         }
@@ -675,7 +675,7 @@ fn partition_homogeneous_spans(
             ..HomogeneousBezierSpan::new(span.domain)
         };
         for boundary in interior.iter().copied() {
-            let cut = cadmpeg_ir::math::interpolate(domain[0], domain[1], boundary)
+            let cut = cadmpeg_ir::scalar::interpolate(domain[0], domain[1], boundary)
                 .map(cadmpeg_ir::scalar::FiniteReal::get)?;
             let (left, right) = split_homogeneous_bezier_span(&current, cut)?;
 
@@ -1385,13 +1385,7 @@ fn stage_type128_entry(
 ) -> Result<(Vec<LossNote>, Option<StagedType128>), CodecError> {
     let mut losses = Vec::new();
     let factor = global.length_factor_mm();
-    let Some(record) = records.get(&entry.sequence).copied() else {
-        super::push_geometry_loss(
-            &mut losses,
-            entry,
-            Cause::Unreadable,
-            format_args!("Parameter Data record is missing"),
-        );
+    let Some(record) = super::require_geometry_record(records, entry, &mut losses) else {
         return Ok((losses, None));
     };
     let indices = [record.integer(1), record.integer(2)];
@@ -1471,6 +1465,7 @@ fn stage_type128_entry(
         );
         return Ok((losses, None));
     }
+    let (u_knot_start, v_knot_start) = (u_knot_fields.start, v_knot_fields.start);
     let weight_start = weights.start;
     let collect_numbers = |fields: Range<usize>| -> Option<Vec<FiniteReal>> {
         fields
@@ -1533,42 +1528,13 @@ fn stage_type128_entry(
     };
     let precision = global.real_precision();
     let uncertainty = |index: usize, value: f64| record.number_uncertainty(index, value, precision);
-    let equal_within_significance =
-        |left_index: usize, left: f64, right_index: usize, right: f64| {
-            (left - right).abs() <= uncertainty(left_index, left) + uncertainty(right_index, right)
-        };
-    let equal_weights = native_weights.first().is_some_and(|first| {
-        native_weights.iter().enumerate().all(|(offset, weight)| {
-            equal_within_significance(
-                weight_start,
-                first.get(),
-                weight_start + offset,
-                weight.get(),
-            )
-        })
-    });
-    let declared_polynomial = flags[2] == Some(1);
-    if declared_polynomial && !equal_weights {
-        super::push_attributed_loss(
-            &mut losses,
-            entry,
-            crate::loss::IgesLossCode::SplineClaimRecovered,
-            format_args!("polynomial surface has unequal weights"),
-        );
-    }
-    if !declared_polynomial && equal_weights {
-        super::push_attributed_loss(
-            &mut losses,
-            entry,
-            crate::loss::IgesLossCode::SplineClaimRecovered,
-            format_args!("rational surface has equal weights but PROP3 declares rational"),
-        );
-    }
-    let polynomial = native_weights.first().is_some_and(|first| {
-        native_weights
-            .iter()
-            .all(|weight| weight.get() == first.get())
-    });
+    let polynomial = super::geometry::check_spline_weight_claim(
+        (record, entry),
+        (weight_start, flags[2] == Some(1), "surface"),
+        &native_weights,
+        precision,
+        &mut losses,
+    );
     let Some(native_poles) = collect_numbers(poles) else {
         super::push_geometry_loss(
             &mut losses,
@@ -1589,27 +1555,32 @@ fn stage_type128_entry(
     };
     let clamp_range = |start_index: usize,
                        values: [FiniteReal; 2],
+                       domain_indices: [usize; 2],
                        domain: [FiniteReal; 2]|
      -> Option<IncreasingParameterInterval> {
         let mut clamped = values;
         for (offset, bound) in clamped.iter_mut().enumerate() {
-            let uncertainty =
-                record.number_uncertainty(start_index + offset, bound.get(), precision);
+            let bound_uncertainty = uncertainty(start_index + offset, bound.get());
             if bound.get() < domain[0].get()
-                && super::geometry::DeclaredInterval::around(bound.get(), uncertainty)
-                    .contains(domain[0].get())
+                && (domain[0].get() - bound.get()).abs()
+                    <= bound_uncertainty + uncertainty(domain_indices[0], domain[0].get())
             {
                 *bound = domain[0];
             } else if bound.get() > domain[1].get()
-                && super::geometry::DeclaredInterval::around(bound.get(), uncertainty)
-                    .contains(domain[1].get())
+                && (bound.get() - domain[1].get()).abs()
+                    <= bound_uncertainty + uncertainty(domain_indices[1], domain[1].get())
             {
                 *bound = domain[1];
             }
         }
         IncreasingParameterInterval::between(clamped[0], clamped[1])
     };
-    let Some(u_range) = clamp_range(range_start, [ranges[0], ranges[1]], u_domain) else {
+    let Some(u_range) = clamp_range(
+        range_start,
+        [ranges[0], ranges[1]],
+        [u_knot_start + u_degree_usize, u_knot_start + u_count],
+        u_domain,
+    ) else {
         super::push_geometry_loss(
             &mut losses,
             entry,
@@ -1618,7 +1589,12 @@ fn stage_type128_entry(
         );
         return Ok((losses, None));
     };
-    let Some(v_range) = clamp_range(range_start + 2, [ranges[2], ranges[3]], v_domain) else {
+    let Some(v_range) = clamp_range(
+        range_start + 2,
+        [ranges[2], ranges[3]],
+        [v_knot_start + v_degree_usize, v_knot_start + v_count],
+        v_domain,
+    ) else {
         super::push_geometry_loss(
             &mut losses,
             entry,
@@ -1627,19 +1603,10 @@ fn stage_type128_entry(
         );
         return Ok((losses, None));
     };
-    let transform = match entry_transform(entry, entries, records, global.matrix_context(), ctx) {
-        Ok(transform) => transform,
-        Err(error) => {
-            let message = error.non_resource()?;
-            super::push_geometry_loss_needing(
-                &mut losses,
-                entry,
-                message.needs(),
-                message.cause(),
-                format_args!("{message}"),
-            );
-            return Ok((losses, None));
-        }
+    let Some(transform) =
+        super::require_geometry_transform(entry, entries, records, global, ctx, &mut losses)?
+    else {
+        return Ok((losses, None));
     };
     let mut control_points = Vec::new();
     let mut weights = if polynomial { None } else { Some(Vec::new()) };
@@ -1832,8 +1799,7 @@ pub(super) fn project(
     ctx: &DecodeContext<'_>,
     sequences: &mut super::geometry::SourceSequences,
 ) -> Result<ProjectionOutcome, CodecError> {
-    let mut procedural_admission =
-        cadmpeg_ir::document::procedural::ProceduralIndex::new(&ir.geometry);
+    let mut procedural_admission = cadmpeg_ir::brep::procedural::ProceduralIndex::new(&ir.geometry);
 
     let records = crate::parameter::by_directory(parameters);
     let entries = crate::directory::by_sequence(directory);
@@ -1854,13 +1820,7 @@ pub(super) fn project(
         .filter(|entry| entry.entity_type == 108 && matches!(entry.form, -1..=1))
     {
         let factor = global.length_factor_mm();
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
         let coefficients = [
@@ -1931,21 +1891,11 @@ pub(super) fn project(
             b * d / normal_squared * factor,
             c * d / normal_squared * factor,
         );
-        let transform =
-            match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
-                Ok(transform) => transform,
-                Err(error) => {
-                    let message = error.non_resource()?;
-                    super::push_geometry_loss_needing(
-                        &mut losses,
-                        entry,
-                        message.needs(),
-                        message.cause(),
-                        format_args!("{message}"),
-                    );
-                    continue;
-                }
-            };
+        let Some(transform) =
+            super::require_geometry_transform(entry, &entries, &records, global, ctx, &mut losses)?
+        else {
+            continue;
+        };
         let Some(u_axis) = transform
             .apply_vector(*local_u.as_raw())
             .and_then(|axis| UnitVector3::normalized_by_reciprocal(axis.get()))
@@ -2015,13 +1965,7 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 118 && matches!(entry.form, 0 | 1))
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
         let Some(first_sequence) = super::pointer(record, 1) else {
@@ -2052,15 +1996,11 @@ pub(super) fn project(
             continue;
         };
         let developable_claim = record.integer(4).filter(|value| matches!(value, 0 | 1));
-        if entry.transform != 0 {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Undecoded,
-                format_args!("placed ruled surfaces require transformed child-carrier projection"),
-            );
+        let Some(transform) =
+            super::require_geometry_transform(entry, &entries, &records, global, ctx, &mut losses)?
+        else {
             continue;
-        }
+        };
         let [first_sequence, second_sequence] = [first_sequence, second_sequence]
             .map(|rail| curve_carrier_sequence(rail, &entries, &records).unwrap_or(rail));
         let first_id = crate::ids::curve(&crate::ids::Stem::directory(first_sequence));
@@ -2072,13 +2012,26 @@ pub(super) fn project(
             (_, None) => Some(second_sequence),
             _ => None,
         };
+        let rail_tolerance = Some(global.minimum_resolution_mm());
         let rails = (
             match first_curve {
-                Some(curve) => bounded_nurbs_for_curve(ir, &curve.id, ctx, Some(&composite_index)),
+                Some(curve) => bounded_nurbs_for_curve_with_tolerance(
+                    ir,
+                    &curve.id,
+                    rail_tolerance,
+                    ctx,
+                    Some(&composite_index),
+                ),
                 None => Ok(None),
             },
             match second_curve {
-                Some(curve) => bounded_nurbs_for_curve(ir, &curve.id, ctx, Some(&composite_index)),
+                Some(curve) => bounded_nurbs_for_curve_with_tolerance(
+                    ir,
+                    &curve.id,
+                    rail_tolerance,
+                    ctx,
+                    Some(&composite_index),
+                ),
                 None => Ok(None),
             },
         );
@@ -2095,7 +2048,7 @@ pub(super) fn project(
                 continue;
             }
         };
-        let (Some((first, first_interval)), Some((mut second, second_interval))) = rails else {
+        let (Some((mut first, first_interval)), Some((mut second, second_interval))) = rails else {
             super::push_geometry_loss_needing(
                 &mut losses,
                 entry,
@@ -2143,6 +2096,22 @@ pub(super) fn project(
             );
             continue;
         }
+        if entry.transform != 0
+            && (first
+                .try_map_control_points(|_, point| transform.apply_point(point.get()).ok_or(()))
+                .is_err()
+                || second
+                    .try_map_control_points(|_, point| transform.apply_point(point.get()).ok_or(()))
+                    .is_err())
+        {
+            super::push_geometry_loss(
+                &mut losses,
+                entry,
+                Cause::Undecoded,
+                format_args!("ruled-surface placement produces a non-finite rail"),
+            );
+            continue;
+        }
         let carrier = ruled_surface_carrier(&first, &second);
         let surface = match ruled_carrier_or_loss(carrier)? {
             Ok(surface) => surface,
@@ -2156,7 +2125,16 @@ pub(super) fn project(
                 continue;
             }
         };
-        let second_id = if direction_flag == 1 {
+        let first_id = if entry.transform != 0 {
+            let placed = SolvedCurveGeometry::Nurbs(first);
+            push_derived_curve(ir, sequences, ctx, entry, Word::PlacedFirstRail, placed)?
+        } else {
+            first_id
+        };
+        let second_id = if entry.transform != 0 {
+            let placed = SolvedCurveGeometry::Nurbs(second);
+            push_derived_curve(ir, sequences, ctx, entry, Word::PlacedSecondRail, placed)?
+        } else if direction_flag == 1 {
             let reversed = SolvedCurveGeometry::Nurbs(second);
             push_derived_curve(ir, sequences, ctx, entry, Word::ReversedRail, reversed)?
         } else {
@@ -2175,7 +2153,7 @@ pub(super) fn project(
         });
 
         ctx.charge_entities(1, "iges_geometry_surfaces")?;
-        let _attached = procedural_admission.add_surface(
+        let _attached = procedural_admission.add(
             &mut ir.geometry,
             &surface_id,
             ProceduralSurface::new(
@@ -2220,13 +2198,7 @@ pub(super) fn project(
         .filter(|entry| entry.entity_type == 122 && entry.form == 0)
     {
         let factor = global.length_factor_mm();
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
         let Some(directrix_sequence) = super::pointer(record, 1) else {
@@ -2271,21 +2243,11 @@ pub(super) fn project(
             );
             continue;
         };
-        let transform =
-            match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
-                Ok(transform) => transform,
-                Err(error) => {
-                    let message = error.non_resource()?;
-                    super::push_geometry_loss_needing(
-                        &mut losses,
-                        entry,
-                        message.needs(),
-                        message.cause(),
-                        format_args!("{message}"),
-                    );
-                    continue;
-                }
-            };
+        let Some(transform) =
+            super::require_geometry_transform(entry, &entries, &records, global, ctx, &mut losses)?
+        else {
+            continue;
+        };
         let Some(directrix_id) = curve_carrier_id(directrix_sequence, &entries, &records) else {
             super::push_geometry_loss(
                 &mut losses,
@@ -2397,7 +2359,7 @@ pub(super) fn project(
             })?;
 
             ctx.charge_entities(1, "iges_geometry_surfaces")?;
-            let _attached = procedural_admission.add_surface(&mut ir.geometry, &surface_id, ProceduralSurface::new(
+            let _attached = procedural_admission.add(&mut ir.geometry, &surface_id, ProceduralSurface::new(
                     procedural_id,
                     ProceduralSurfaceDefinition::Extrusion(
                         cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction::legacy(
@@ -2537,7 +2499,7 @@ pub(super) fn project(
         })?;
 
         ctx.charge_entities(1, "iges_geometry_surfaces")?;
-        let _attached = procedural_admission.add_surface(
+        let _attached = procedural_admission.add(
             &mut ir.geometry,
             &surface_id,
             ProceduralSurface::new(
@@ -2561,13 +2523,7 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 120 && entry.form == 0)
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
         let Some(axis_sequence) = super::pointer(record, 1) else {
@@ -2606,21 +2562,11 @@ pub(super) fn project(
             );
             continue;
         };
-        let transform =
-            match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
-                Ok(transform) => transform,
-                Err(error) => {
-                    let message = error.non_resource()?;
-                    super::push_geometry_loss_needing(
-                        &mut losses,
-                        entry,
-                        message.needs(),
-                        message.cause(),
-                        format_args!("{message}"),
-                    );
-                    continue;
-                }
-            };
+        let Some(transform) =
+            super::require_geometry_transform(entry, &entries, &records, global, ctx, &mut losses)?
+        else {
+            continue;
+        };
         let axis_id = crate::ids::curve(&crate::ids::Stem::directory(axis_sequence));
         let Some(axis_curve) = composite_index.curve_by_id(ir, &axis_id) else {
             super::push_geometry_loss_needing(
@@ -2730,7 +2676,7 @@ pub(super) fn project(
             let (surface_id, procedural_id) = push_procedural_surface(ir, sequences, ctx, entry)?;
 
             ctx.charge_entities(1, "iges_geometry_surfaces")?;
-            let _attached = procedural_admission.add_surface(
+            let _attached = procedural_admission.add(
                 &mut ir.geometry,
                 &surface_id,
                 cadmpeg_ir::geometry::surface_payloads::RevolutionSurfaceConstruction::try_new(
@@ -2940,8 +2886,7 @@ pub(super) fn project(
                 ProceduralSurfaceDefinition::Revolution(admitted_payload),
                 Some(bounds),
             );
-            let _attached =
-                procedural_admission.add_surface(&mut ir.geometry, &surface_id, procedural)?;
+            let _attached = procedural_admission.add(&mut ir.geometry, &surface_id, procedural)?;
         }
         decoded.insert(entry.sequence);
     }
@@ -2956,7 +2901,7 @@ pub(super) fn project(
             if let Some(staged) = staged {
                 sequences.record_surface(&staged.surface_id, staged.sequence);
                 ir.geometry.surfaces.push(staged.surface);
-                let _attached = procedural_admission.add_surface(
+                let _attached = procedural_admission.add(
                     &mut ir.geometry,
                     &staged.surface_id,
                     staged.procedural,
@@ -2977,13 +2922,7 @@ pub(super) fn project(
         let mut staged = Vec::new();
         for entry in level {
             let factor = global.length_factor_mm();
-            let Some(record) = records.get(&entry.sequence).copied() else {
-                super::push_geometry_loss(
-                    &mut losses,
-                    entry,
-                    Cause::Unreadable,
-                    format_args!("Parameter Data record is missing"),
-                );
+            let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
                 continue;
             };
             let components = [record.number(1), record.number(2), record.number(3)];
@@ -3018,21 +2957,17 @@ pub(super) fn project(
                 );
                 continue;
             };
-            let transform =
-                match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
-                    Ok(transform) => transform,
-                    Err(error) => {
-                        let message = error.non_resource()?;
-                        super::push_geometry_loss_needing(
-                            &mut losses,
-                            entry,
-                            message.needs(),
-                            message.cause(),
-                            format_args!("{message}"),
-                        );
-                        continue;
-                    }
-                };
+            let Some(transform) = super::require_geometry_transform(
+                entry,
+                &entries,
+                &records,
+                global,
+                ctx,
+                &mut losses,
+            )?
+            else {
+                continue;
+            };
             let support_id = crate::ids::surface(&crate::ids::Stem::directory(support_sequence));
             let Some(support) =
                 index.surfaces(support_id.as_str(), cadmpeg_ir::index::StandardIndex)
@@ -3168,7 +3103,7 @@ pub(super) fn project(
             ir.geometry.surfaces.push(surface);
             if let Some(procedural) = procedural {
                 let _attached =
-                    procedural_admission.add_surface(&mut ir.geometry, &surface_id, procedural)?;
+                    procedural_admission.add(&mut ir.geometry, &surface_id, procedural)?;
             }
         }
     }

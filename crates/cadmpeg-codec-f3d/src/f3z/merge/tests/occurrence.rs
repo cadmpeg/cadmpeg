@@ -3,7 +3,9 @@
 mod repeated_owners;
 
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::document::{EntityRewrite, Model, Topology};
+use cadmpeg_ir::arenas::home::EntityRewrite;
+use cadmpeg_ir::brep::Topology;
+use cadmpeg_ir::document::Model;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::ids::RegionId;
@@ -427,7 +429,7 @@ fn a_joint_one_placement_of_a_repeated_member_binds_names_the_others() {
             ProductDefinition::new(
                 definition.clone(),
                 Storage::File {
-                    document: cadmpeg_ir::products::ExternalDocument::path("first.f3d"),
+                    document: cadmpeg_ir::ExternalDocument::path("first.f3d"),
                     source: Some(member_source()),
                 },
             ),
@@ -469,8 +471,9 @@ fn merged_joint_descent_selects_unique_member_children_and_retains_ambiguous_pat
         DesignComponentOccurrencePlacement,
     };
     use cadmpeg_ir::ids::OccurrenceId;
-    use cadmpeg_ir::products::{ExternalDocument, Occurrence};
+    use cadmpeg_ir::products::Occurrence;
     use cadmpeg_ir::report::decode::DecodeTransfer;
+    use cadmpeg_ir::ExternalDocument;
 
     const FIRST: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
     const SECOND: &str = "ffffffff-bbbb-4ccc-8ddd-eeeeeeeeeeee";
@@ -782,7 +785,7 @@ fn standalone_joint_model(
         cadmpeg_ir::ids::ProductDefinitionId::mint(format!("{insertion}/unresolved")).unwrap();
     model.product_definitions = vec![ProductDefinition::new(
         unresolved.clone(),
-        Storage::External(cadmpeg_ir::products::ExternalDocument::default()),
+        Storage::External(cadmpeg_ir::ExternalDocument::default()),
     )];
     model.occurrences = vec![Occurrence::new(
         insertion.clone(),

@@ -592,10 +592,9 @@ pub(crate) fn occurrence_numbers(
         .iter()
         .filter(|entry| scan.is_act_stream(entry))
     {
-        if let Err(error @ CodecError::ResourceLimit(_)) =
-            stream_numbers(scan, &entry.name, &mut numbers)
-        {
-            return Err(error);
+        match stream_numbers(scan, &entry.name, &mut numbers) {
+            Err(error) if error.is_fatal() => return Err(error),
+            Ok(()) | Err(_) => {}
         }
     }
     Ok(numbers

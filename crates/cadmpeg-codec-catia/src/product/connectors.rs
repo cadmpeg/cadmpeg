@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use crate::families::named_carrier::{named_carriers, NamedCarrier};
 use crate::layout::connector_geometry_row_header as row_header;

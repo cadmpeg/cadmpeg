@@ -12,9 +12,9 @@ use std::f64::consts::TAU;
 
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
 use cadmpeg_ir::design::ids::SketchEntityId;
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
-use cadmpeg_ir::math::planar::same_circle;
-use cadmpeg_ir::math::planar::segment::PlanarSegment;
+use cadmpeg_ir::numeric::planar::same_circle;
+use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::transform::Transform;
 
 use super::{

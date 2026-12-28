@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::test_support::decode;
 use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
 use crate::test_support::test_surface_fixtures::pointer_defined_surface_with_reference;
+use crate::test_support::{decode, mentions};
 
 #[test]
 fn decode_rejects_unresolved_form_one_analytic_surface_references() {
@@ -105,9 +105,10 @@ fn iges_sphere_radius_remains_positive_when_the_ir_carrier_accepts_signed_radii(
     ]);
     let result = decode(source);
     assert!(result.ir().geometry.surfaces.is_empty());
-    assert!(result.report().losses.iter().any(|loss| loss
-        .message
-        .contains("sphere radius is not positive and finite")));
+    assert!(mentions(
+        result.report(),
+        "sphere radius is not positive and finite"
+    ));
 }
 
 #[test]

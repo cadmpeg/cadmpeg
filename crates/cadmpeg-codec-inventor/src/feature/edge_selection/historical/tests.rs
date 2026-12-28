@@ -309,15 +309,15 @@ pub(crate) fn fixture(
         .identity
         .record_ordinal;
     let sample = EdgeGeometry {
-        start: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
+        start: cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
             .expect("point"),
-        end: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(2.0, 0.0, 0.0))
+        end: cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(2.0, 0.0, 0.0))
             .expect("point"),
-        interior: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        interior: cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             1.0, 0.0, 0.0,
         ))
         .expect("point"),
-        tangent: cadmpeg_ir::units::UnitVector3::X_AXIS,
+        tangent: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
     };
     let mut inventory = crate::feature::FeatureInventory {
         features: vec![source],

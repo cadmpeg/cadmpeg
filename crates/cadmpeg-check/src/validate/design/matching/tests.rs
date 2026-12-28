@@ -372,3 +372,15 @@ fn index_stripping_keeps_a_split_side_and_its_piece() {
     };
     assert!(matches!(*from, TopoName::Generated { index: None, .. }));
 }
+
+#[test]
+fn empty_faces_bounded_or_meeting_matches_nothing() {
+    let ir = named();
+    let states = States::new(&ir);
+    let matchers = Matchers::new(&states);
+    let matcher = matchers
+        .get(&Stored::Extents(states.extents.clone()))
+        .unwrap();
+    assert!(matcher.matched(&bounded(&[], &[])).is_empty());
+    assert!(matcher.matched(&meeting(&[])).is_empty());
+}

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Primary partition topology and carrier projection.
 
-use cadmpeg_ir::geometry::torus_sheet::state_spindle_sheets;
+use cadmpeg_ir::eval::torus_sheet::state_spindle_sheets;
 use cadmpeg_ir::ids::ProceduralSurfaceId;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -12,7 +12,7 @@ use cadmpeg_ir::eval::edge_range::{
     closure, directed_range, model_curve_period, vertex_parameters,
 };
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
-use cadmpeg_ir::geometry::procedural_curves::{DirectedParameterRange, ProceduralCurveDefinition};
+use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
@@ -23,12 +23,13 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::index::StandardIndex;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
     LoopRing, PcurveUse, Point, Region, RegionUnstated, Sense, Shell, Unstated, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{CadIr, SourceProvenance, StreamName};
 use cadmpeg_parasolid::precision;
 use cadmpeg_parasolid::records::primary::Node;
@@ -449,6 +450,9 @@ struct EdgeRead {
     /// The limits, in ascending order, of the trim that bounds a vertexless
     /// edge.
     ring: Option<[f64; 2]>,
+    /// Whether a trimmed intersection ring lacked a chart able to verify a
+    /// full-turn traversal and kept the full closed curve by assumption.
+    ring_unverified: bool,
 }
 
 type EdgeReads = BTreeMap<u32, Result<EdgeRead, Unread>>;
@@ -561,12 +565,13 @@ fn read_edge(nodes: &Nodes<'_>, edge: u32) -> Result<EdgeRead, Unread> {
             }
         });
     }
-    let ring = match curve.and_then(|index| nodes.get(&index)) {
+    let (ring, ring_unverified) = match curve.and_then(|index| nodes.get(&index)) {
         Some(curve) if endpoints.is_none() => ring_limits(nodes, *curve)?,
-        _ => None,
+        _ => (None, false),
     };
     Ok(EdgeRead {
         ring,
+        ring_unverified,
         fin: first.index(),
         endpoints,
         curve,
@@ -574,13 +579,29 @@ fn read_edge(nodes: &Nodes<'_>, edge: u32) -> Result<EdgeRead, Unread> {
     })
 }
 
-fn ring_limits<'a>(nodes: &Nodes<'a>, curve: Node<'a>) -> Result<Option<[f64; 2]>, Unread> {
+fn ring_limits<'a>(nodes: &Nodes<'a>, curve: Node<'a>) -> Result<(Option<[f64; 2]>, bool), Unread> {
     let Some(limits) = geometry::trim_limits(curve) else {
-        return Ok(None);
+        return Ok((None, false));
     };
     let basis = geometry::trim_basis(nodes, curve);
+    if basis.kind() == kind::INTERSECTION {
+        let solved_curve = geometry::curve(nodes, basis);
+        let Some(solved) = solved_curve.as_ref().and_then(CurveGeometry::solved) else {
+            return Ok((None, false));
+        };
+        if solved.closed_traversal_range().is_none() {
+            return Ok((None, false));
+        }
+        return match crate::chart::closed_trim_range(nodes, basis, limits, solved) {
+            crate::chart::ClosedTrim::OneTurn(range) => Ok((Some(range), false)),
+            crate::chart::ClosedTrim::NotOneTurn => Err(broken(
+                "vertexless edge has a trimmed intersection range that does not traverse its closed curve once",
+            )),
+            crate::chart::ClosedTrim::Unverifiable => Ok((None, true)),
+        };
+    }
     if !matches!(basis.kind(), kind::CIRCLE | kind::ELLIPSE | kind::B_CURVE) {
-        return Ok(None);
+        return Ok((None, false));
     }
     let once = geometry::curve(nodes, basis)
         .as_ref()
@@ -591,7 +612,7 @@ fn ring_limits<'a>(nodes: &Nodes<'a>, curve: Node<'a>) -> Result<Option<[f64; 2]
             "vertexless edge has a range that does not traverse its closed curve once",
         ));
     }
-    Ok(once.map(|_| crate::sp_curve::ascending(limits)))
+    Ok((once.map(|_| crate::sp_curve::ascending(limits)), false))
 }
 
 struct RingFin {
@@ -1307,6 +1328,11 @@ pub(crate) fn project(
                     .note("an edge names a carrier node that does not resolve"),
             );
         }
+        if read.ring_unverified {
+            losses.push(SolidEdgeLossCode::CurveIntersectionTrimAssumed.note(
+                "a vertexless edge trims a closed intersection curve whose chart cannot verify a full-turn traversal; the full closed curve is kept",
+            ));
+        }
         if let Some(curve_index) = read.curve {
             let Some(source) = nodes.get(&curve_index).copied() else {
                 continue;
@@ -1403,11 +1429,9 @@ pub(crate) fn project(
             ..Edge::new(edge_id(stream, edge), carrier)
         });
     }
-    let mut admission = cadmpeg_ir::document::procedural::ProceduralIndex::new(&ir.geometry);
+    let mut admission = cadmpeg_ir::brep::procedural::ProceduralIndex::new(&ir.geometry);
     for stated in std::mem::take(&mut emitted.constructions) {
-        if let Err(error) =
-            admission.add_curve(&mut ir.geometry, &stated.curve, stated.construction)?
-        {
+        if let Err(error) = admission.add(&mut ir.geometry, &stated.curve, stated.construction)? {
             losses.push(SolidEdgeLossCode::CurveConstructionDropped.note(format!(
                 "the surface-intersection construction is not admitted: {error}"
             )));
@@ -1898,7 +1922,7 @@ fn swept_surface(
         return Ok(());
     };
     let sweep_vec = cadmpeg_ir::math::Vector3::new(raw_sweep[0], raw_sweep[1], raw_sweep[2]);
-    let Some(unit_sweep) = cadmpeg_ir::units::SumSquaresUnitVector3::new(sweep_vec) else {
+    let Some(unit_sweep) = cadmpeg_ir::scalar::SumSquaresUnitVector3::new(sweep_vec) else {
         let reason = if !sweep_vec.is_finite() {
             "non-finite"
         } else if sweep_vec.norm() <= f64::EPSILON {
@@ -2503,9 +2527,9 @@ mod tests {
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::report::loss::LossNote;
+    use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::scalar::PositiveLength;
     use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
-    use cadmpeg_ir::units::FinitePoint3;
     use cadmpeg_ir::CadIr;
     use cadmpeg_parasolid::records::{node_type as kind, PrimaryRecords};
     use std::collections::BTreeMap;
@@ -2727,7 +2751,7 @@ mod tests {
             assert_eq!(losses.is_empty(), placed);
             let range = ir.geometry.edges[0]
                 .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get);
+                .map(cadmpeg_ir::scalar::FiniteVector::get);
             assert_eq!(range.is_some(), placed);
             if let Some([start, end]) = range {
                 assert!(start.abs() <= 1.0e-6 && (end - 2.0).abs() <= 1.0e-6);
@@ -2747,7 +2771,7 @@ mod tests {
         assert_eq!(
             ir.geometry.edges[0]
                 .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get),
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
             Some([0.0, 3.0])
         );
     }
@@ -2990,5 +3014,84 @@ mod tests {
                 .any(|loss| loss.code == SolidEdgeLossCode::RegionFacesUntransferred.note("").code),
             "expected a loss note for face-shell collision, got: {losses:?}"
         );
+    }
+
+    #[test]
+    fn trimmed_intersection_ring_checks_chart_limits_and_fallback() {
+        use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
+        let radius = 1.0_f64;
+        let circle_points = |count: u32, gap: f64| -> Vec<[f64; 3]> {
+            (0..=count)
+                .map(|i| {
+                    let angle = if i == count {
+                        gap
+                    } else {
+                        std::f64::consts::TAU * f64::from(i) / f64::from(count)
+                    };
+                    [radius * angle.cos(), radius * angle.sin(), 0.0]
+                })
+                .collect()
+        };
+        let run = |points: Option<Vec<[f64; 3]>>, chordal_error: f64, limits: [f64; 2]| {
+            let mut builder = XtNodes::new();
+            builder
+                .plane(2, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
+                .cylinder(3, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], radius, [1.0, 0.0, 0.0]);
+            let chart = match points {
+                Some(points) => {
+                    builder.chart(4, (0.0, 1.0), chordal_error, &points);
+                    4
+                }
+                None => 1,
+            };
+            builder
+                .limit(5, b'L', [radius, 0.0, 0.0])
+                .limit(6, b'L', [radius, 0.0, 0.0])
+                .intersection(7, [2, 3], chart, (5, 6))
+                .trimmed_curve(8, 7, [[radius, 0.0, 0.0], [radius, 0.0, 0.0]], limits);
+            let bytes = crate::test_support::carrier_partition(builder.stream_body());
+            let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
+            let nodes: Nodes<'_> = records.nodes().map(|node| (node.index(), node)).collect();
+            super::ring_limits(&nodes, nodes[&8])
+        };
+
+        // Coarse 23-chord circle with exact arc-length full turn is accepted.
+        let (range, unverified) = run(
+            Some(circle_points(23, 0.0)),
+            0.01,
+            [0.0, std::f64::consts::TAU],
+        )
+        .unwrap_or_else(|_| panic!("full turn on coarse 23-chord circle must be accepted"));
+        assert!(!unverified);
+        let range = range.expect("mapped angle range");
+        assert!(range[0].abs() < 1e-6);
+        assert!((range[1] - std::f64::consts::TAU).abs() < 1e-6);
+
+        // Full turn with start/end terminators closing a displaced endpoint is accepted.
+        let (range, unverified) = run(
+            Some(circle_points(23, 0.005)),
+            0.01,
+            [0.0, std::f64::consts::TAU],
+        )
+        .unwrap_or_else(|_| panic!("full turn with terminator closure must be accepted"));
+        assert!(!unverified);
+        assert!(range.is_some());
+
+        // Half turn on the same coarse chart is refused.
+        assert!(
+            run(
+                Some(circle_points(23, 0.0)),
+                0.01,
+                [0.0, std::f64::consts::PI]
+            )
+            .is_err(),
+            "partial trim over a closed intersection curve must be refused"
+        );
+
+        // Missing chart keeps the full-turn edge as unverified rather than dropping the face.
+        let (range, unverified) = run(None, 0.01, [0.0, std::f64::consts::TAU])
+            .unwrap_or_else(|_| panic!("missing chart must not drop the edge"));
+        assert!(range.is_none());
+        assert!(unverified);
     }
 }

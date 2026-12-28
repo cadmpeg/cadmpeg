@@ -8,7 +8,7 @@
 
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::record_residual_unavailable;
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::writer::generate::native_bytes::{
@@ -31,12 +31,12 @@ pub(in crate::writer::generate) fn with_insertion_history(
     let framed = cadmpeg_asm::edit::AsmEditSet::frame(smbh)?;
     let (boards, unreached) = boards(framed.records(), states)?;
     let mut notes = Vec::new();
-    notes.extend(record_residual_unavailable(
+    notes.extend(ListedExportLoss::RecordResidualUnavailable.note(
         "F3D",
         &format!("writes history_entry_count {HISTORY_ENTRY_COUNT}, the least value the field stores, which asm-open-items.md HS-02 leaves open"),
         ["the history_stream record of the B-rep stream (its history_entry_count)"],
     ));
-    notes.extend(record_residual_unavailable(
+    notes.extend(ListedExportLoss::RecordResidualUnavailable.note(
         "F3D",
         "inserts these ASM records in the bulletin board of the first history state after the root state: no result body reaches them, and f3d.md §3.1 states the records of a state only as the records of its body",
         unreached

@@ -1125,9 +1125,6 @@ fn path_rule_inputs(
                 return Err("its input is not a recipe selection with one registered type");
             };
             if cadmpeg_f3d_native::records::feature::path_features::pipe::is_recipe(design_type) {
-                if !has_extra && path_records.len() != 1 {
-                    return Err(TABLE);
-                }
                 resolved_paths.push(PathInput::Recipe(path));
                 continue;
             }
@@ -1319,6 +1316,10 @@ pub(super) fn axis(
     if axis.line.is_none() && axis.inputs.is_empty() {
         return Ok(None);
     }
+    source.assume_frames(
+        axis::frames(source.scope),
+        "the line of the axis or a point of its inputs",
+    );
     for input in &mut axis.inputs {
         name_sketch_point(input, source);
     }
@@ -1424,7 +1425,7 @@ pub(super) fn point(
 
 fn point_reference(
     reference: &DesignWorkPointInput,
-    position: cadmpeg_ir::units::FinitePoint3,
+    position: cadmpeg_ir::scalar::FinitePoint3,
     source: &mut Source<'_>,
 ) -> OrderedSelection {
     let record = reference.record_index();

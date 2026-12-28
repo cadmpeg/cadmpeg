@@ -20,6 +20,7 @@ use cadmpeg_ir::unknown::part::at_offset::PartsAtOffset;
 use cadmpeg_ir::unknown::part::{Cause, Part};
 use cadmpeg_ir::ContainerSummary;
 use cadmpeg_ir::{CadIr, RetainedSourceRecord, SourceFidelity, SourceMeta};
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -225,23 +226,16 @@ fn append_generic_losses(
             continue;
         }
 
-        let (code, message) = if admitted {
-            (
-                IgesLossCode::EntityRetainedUnprojected,
-                format!(
-                    "IGES entity type {} form {} retained without neutral projection",
-                    entry.entity_type, entry.form
-                ),
-            )
+        losses.push(if admitted {
+            entities::retained_note(entry)
         } else {
-            (
-                IgesLossCode::EntityOutsideEnvelope,
-                format!("IGES entity type {} form {} is outside the Fixed ASCII mechanical/document envelope",
-                entry.entity_type, entry.form),
-            )
-        };
-
-        losses.push(code.note(message).with_provenance(entry.loss_provenance()));
+            IgesLossCode::EntityOutsideEnvelope
+                .note(format!(
+                    "IGES entity type {} form {} is outside the Fixed ASCII mechanical/document envelope",
+                    entry.entity_type, entry.form
+                ))
+                .with_provenance(entry.loss_provenance())
+        });
     }
 }
 
@@ -473,17 +467,22 @@ impl<'a> PhysicalParse<'a> {
             let why = failed.why();
             losses.push(give_up(failed.part, why)?);
         }
-        let mut entries = BTreeMap::new();
+        let entries = OnceCell::new();
+        let owner = |sequence: u32| {
+            entries
+                .get_or_init(|| {
+                    self.directory
+                        .iter()
+                        .map(|entry| (entry.sequence, entry))
+                        .collect::<BTreeMap<_, _>>()
+                })
+                .get(&sequence)
+                .copied()
+                .ok_or_else(|| CodecError::malformed("IGES parameter field has no Directory owner"))
+        };
         for record in &self.parameters {
             record.for_each_unreadable_defect(|index, defect| {
-                if entries.is_empty() {
-                    for entry in &self.directory {
-                        entries.insert(entry.sequence, entry);
-                    }
-                }
-                let entry = entries.get(&record.directory_sequence).ok_or_else(|| {
-                    CodecError::malformed("IGES parameter literal has no Directory owner")
-                })?;
+                let entry = owner(record.directory_sequence)?;
                 let code = IgesLossCode::ParameterLiteralUnusable;
                 let message = format!(
                     "Parameter field {index} in D{} is unreadable: {}; exact field retained",
@@ -492,6 +491,20 @@ impl<'a> PhysicalParse<'a> {
                 );
 
                 losses.push(code.note(message).with_provenance(entry.loss_provenance()));
+                Ok(())
+            })?;
+            record.for_each_recovered_real(|index, source| {
+                let entry = owner(record.directory_sequence)?;
+                let message = format!(
+                    "Parameter field {index} in D{} uses noncanonical real syntax {source:?}; \
+                     the decoder recovered its finite value",
+                    record.directory_sequence,
+                );
+                losses.push(
+                    IgesLossCode::ParameterNumericSyntaxRecovered
+                        .note(message)
+                        .with_provenance(entry.loss_provenance()),
+                );
                 Ok(())
             })?;
         }
@@ -664,7 +677,7 @@ fn decode_with_limits(
             &cadmpeg_ir::identity_namespace!("iges", "model", "product-definition"),
             cadmpeg_ir::identity_key!("root"),
         ),
-        cadmpeg_ir::products::ExternalDocument::default(),
+        cadmpeg_ir::ExternalDocument::default(),
     )?;
     let (mut given_up, unplaced) = entities::give_up_entities(
         &mut projection.losses,
@@ -1044,7 +1057,8 @@ pub(crate) fn decode_with_test_limits(
     options: &DecodeOptions,
     limits: DecodeLimits,
 ) -> Result<cadmpeg_ir::codec::DecodeResult, cadmpeg_ir::codec::DecodeFailure> {
-    use cadmpeg_ir::codec::{Codec, CodecBackend, Confidence, FormatId};
+    use cadmpeg_ir::codec::{Codec, CodecBackend, Confidence};
+    use cadmpeg_ir::ids::FormatId;
 
     struct LimitedCodec(DecodeLimits);
 

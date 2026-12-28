@@ -2,7 +2,7 @@
 use super::{redrawn_pcurves, undrawn_message, with_redrawn_pcurves};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission::Standard;
-use cadmpeg_ir::eval::decode::{pcurve_uv, surface_point_solved};
+use cadmpeg_ir::eval::decode::{pcurve_uv, surface_point};
 use cadmpeg_ir::eval::model_surface_point_by_id;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
 use cadmpeg_ir::geometry::legacy_cache::{CacheContract, LegacyCache};
@@ -22,8 +22,8 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, PcurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector, UnitVector3};
 use cadmpeg_ir::topology::{AnchoredVertexUse, EdgeCarrier, PcurveUse};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector, UnitVector3};
 use std::borrow::Cow;
 use std::f64::consts::{FRAC_PI_2, PI};
 
@@ -128,7 +128,7 @@ fn largest_gap(ir: &CadIr) -> f64 {
                 model_surface_point_by_id(Standard, &index, &surface.id, native.u, native.v)
                     .expect("a point of the construction")
                     .get();
-            surface_point_solved(Standard, solved, own.u, own.v)
+            surface_point(Standard, solved, own.u, own.v)
                 .expect("a point of the solved form")
                 .get()
                 .distance(expected)

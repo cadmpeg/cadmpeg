@@ -4,9 +4,7 @@
 use crate::vecmath::unit_length;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 
-use crate::decode::analytic::edges::{
-    nonperiodic_conic_parameter, periodic_conic_frame, PeriodicConicFrame,
-};
+use crate::decode::analytic::edges::{conic_frame, nonperiodic_conic_parameter, ConicFrame};
 use crate::decode::analytic::equations::{
     circle_parameters, intersect_plane_with_circle, CarrierEquation,
 };
@@ -81,13 +79,14 @@ fn curve_contains_points_impl(
             })
         }
         CurveGeometry::Solved(SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_)) => {
-            let Some(PeriodicConicFrame {
-                center,
+            let Some(ConicFrame {
+                origin: center,
                 normal,
                 x_axis,
                 y_axis,
-                radii,
-            }) = periodic_conic_frame(geometry)
+                scales: radii,
+                ..
+            }) = conic_frame(geometry).filter(|frame| frame.is_periodic())
             else {
                 return false;
             };

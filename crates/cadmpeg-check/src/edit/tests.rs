@@ -22,6 +22,7 @@ use cadmpeg_ir::design::expr::{
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::names::{NameEntry, NameKind, TopoName};
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
+use cadmpeg_ir::design::parameter::LimitsAndFits;
 use cadmpeg_ir::design::parameter::{
     DesignParameter, Deviations, FitDeviations, ParameterDefinition, ParameterOwner,
     ParameterValue, Tolerance,
@@ -31,9 +32,9 @@ use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
 use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::pmi::LimitsAndFits;
 use cadmpeg_ir::queries::EditError;
 use cadmpeg_ir::queries::ParameterDrivers;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::test_support::changes::{
     after, arrangement, body, cache, configuration, configured, definition, evaluation, feature,
@@ -41,7 +42,6 @@ use cadmpeg_ir::test_support::changes::{
     parameter, parameter_id, product_definition, real, reference, rolled_back, status, timeline,
     unresolved, with_base, with_bodies,
 };
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
 

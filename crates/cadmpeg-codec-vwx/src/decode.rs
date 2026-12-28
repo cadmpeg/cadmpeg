@@ -8,11 +8,12 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::design::units::UnitSystem;
-use cadmpeg_ir::document::SourceMeta;
 use cadmpeg_ir::native::NativeToken;
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition};
+use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::up_axis::UpAxis;
+use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{CadIr, SourceFidelity};
 use memchr::memmem;
 
@@ -45,7 +46,7 @@ const MAX_PARASOLID_HEADER_WINDOW: usize = 256;
 const PARASOLID_MAGIC: &[u8] = b"PS\x00\x00";
 const PARASOLID_TRANSMIT_MARKER: &[u8] = b"TRANSMIT FILE";
 const PARASOLID_SCHEMA_PREFIX: &[u8] = b"SCH_";
-const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+use cadmpeg_ir::assets::PNG_MAGIC as PNG_SIGNATURE;
 
 #[derive(Debug, Default)]
 struct PayloadInventory {
@@ -632,7 +633,7 @@ fn inventory_payloads(
     let ps_finder = memmem::Finder::new(PARASOLID_MAGIC);
     let transmit_finder = memmem::Finder::new(PARASOLID_TRANSMIT_MARKER);
     let schema_finder = memmem::Finder::new(PARASOLID_SCHEMA_PREFIX);
-    let png_finder = memmem::Finder::new(PNG_SIGNATURE);
+    let png_finder = memmem::Finder::new(&PNG_SIGNATURE);
 
     for rec in tree.iter() {
         let payload = rec.payload();

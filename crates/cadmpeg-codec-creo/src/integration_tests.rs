@@ -23,12 +23,12 @@ use crate::test_support::visibgeom_payload;
 use std::io::Cursor;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::options::{Boolean, BooleanOp};
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::{Curve, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::topology::BodyKind;
@@ -713,7 +713,7 @@ fn a_complete_rotation_frame_wins_over_a_coordinate_axis_frame() {
     let (bounds, corners, _) =
         bounded_rotation_envelope(&envelope, &crate::scalar::ScalarCache::default())
             .expect("coordinate-axis envelope");
-    let identity = cadmpeg_ir::units::FiniteVector::new([
+    let identity = cadmpeg_ir::scalar::FiniteVector::new([
         1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
     ])
     .expect("finite frame");

@@ -186,7 +186,11 @@ pub(super) fn transfer(
             unformed.push(record);
             continue;
         };
-        if candidates.len() != 1 {
+        let Some(&(section, element)) = candidates.first() else {
+            unformed.push(record);
+            continue;
+        };
+        if !candidates.iter().all(|(_, other)| *other == element) {
             unformed.push(record);
             continue;
         }
@@ -194,7 +198,6 @@ pub(super) fn transfer(
             conflicting.push(record.clone());
         }
         let mut partial = fields.invalid;
-        let (section, element) = candidates[0];
         let Some(kind_text) = std::str::from_utf8(kind)
             .ok()
             .filter(|text| !text.is_empty())
@@ -613,8 +616,8 @@ fn tolerance(
         }
         Some(b"Plus-Minus") => {
             let stated = match (fields.upper_tolerance, fields.lower_tolerance) {
-                (Some(upper), Some(lower)) => value_for(-lower.abs(), quantity, length_scale)
-                    .zip(value_for(upper.abs(), quantity, length_scale))
+                (Some(upper), Some(lower)) => value_for(-lower, quantity, length_scale)
+                    .zip(value_for(upper, quantity, length_scale))
                     .map(|(lower, upper)| StatedTolerance::Deviations { lower, upper }),
                 _ => nominal.and(limits).and_then(|(lower, upper)| {
                     Some(StatedTolerance::Limits {
@@ -717,6 +720,8 @@ mod tests {
             (20.0, 0.1, 0.05, -0.05, 0.1),
             (35.0, 0.2, 0.0, 0.0, 0.2),
             (35.0, 0.0, 0.2, -0.2, 0.0),
+            (35.0, 0.2, -0.1, 0.1, 0.2),
+            (35.0, -0.1, 0.2, -0.2, -0.1),
         ] {
             let (_, tolerance, unresolved, kind) = numeric_dimension(
                 "Diameter",

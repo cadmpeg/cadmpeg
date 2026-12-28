@@ -102,7 +102,11 @@ fn decode_preserves_recalculable_dimension_geometry_points() {
         associativity.fields().unwrap()["geometry"][1]["point"][0],
         4.0
     );
-    assert_lossless(&result);
+    assert!(
+        result.report().losses.is_empty(),
+        "{:#?}",
+        result.report().losses
+    );
 }
 
 #[test]
@@ -773,5 +777,75 @@ fn invalid_network_metadata_does_not_hide_a_rejected_definition() {
             .fields()
             .unwrap()["issues"],
         cadmpeg_core::json!(["malformed_placement"])
+    );
+}
+
+#[test]
+fn bad_transform_on_one_definition_does_not_block_other_root_occurrences() {
+    let source = crate::test_support::test_owned::owned_test_file_with_fields(
+        &[
+            // D1: good geometry
+            OwnedTestEntity::new(116, 0, "PT", "00010000", "116,0,0,0,0;"),
+            // D3: good definition containing D1
+            OwnedTestEntity::new(308, 0, "GOODDEF", "00000200", "308,0,4HGOOD,1,1;"),
+            // D5: instance of D3
+            OwnedTestEntity::new(408, 0, "GOODINST", "00000000", "408,3,0,0,0,1;"),
+            // D7: definition with bad transformation pointer (D99 absent)
+            OwnedTestEntity::new(308, 0, "BADDEF", "00000200", "308,0,3HBAD,1,1;"),
+            // D9: instance of D7
+            OwnedTestEntity::new(408, 0, "BADINST", "00000000", "408,7,0,0,0,1;"),
+        ],
+        crate::test_support::test_owned::FIXTURE_GLOBAL,
+        crate::test_support::test_owned::DirectoryFields {
+            transforms: &[(7, 99)],
+            ..crate::test_support::test_owned::DirectoryFields::default()
+        },
+    );
+    let result = decode(source);
+    let native = result.ir().native.namespace_any("iges").unwrap();
+    assert!(
+        native.arenas()["product_occurrences"]
+            .iter()
+            .any(|occ| occ.fields().unwrap()["definition"] == "iges:entity:directory#3"),
+        "occurrences={:#?} losses={:#?}",
+        native.arenas()["product_occurrences"],
+        result.report().losses
+    );
+    assert_eq!(
+        code_count(
+            result.report(),
+            IgesLossCode::OccurrenceRootInferenceBlocked
+        ),
+        0,
+        "{:#?}",
+        result.report().losses
+    );
+    assert!(
+        code_count(result.report(), IgesLossCode::OccurrencePlacementMalformed) > 0,
+        "{:#?}",
+        result.report().losses
+    );
+}
+
+#[test]
+fn valid_subfigure_instances_report_unprojected_loss() {
+    let source = owned_test_file(&[
+        OwnedTestEntity::new(116, 0, "PT", "00010000", "116,1,2,3,0;"),
+        OwnedTestEntity::new(308, 0, "DEF", "00000200", "308,0,3HDEF,1,1;"),
+        OwnedTestEntity::new(408, 0, "INST1", "00000000", "408,3,0,0,0,1;"),
+        OwnedTestEntity::new(408, 0, "INST2", "00000000", "408,3,1,0,0,1;"),
+    ]);
+    let result = decode(source);
+    let tags = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == IgesLossCode::EntityRetainedUnprojected.kind())
+        .filter_map(|loss| source_tag(loss))
+        .collect::<Vec<_>>();
+    assert!(
+        tags.contains(&"directory_entry:D5") && tags.contains(&"directory_entry:D7"),
+        "tags={tags:?} losses={:#?}",
+        result.report().losses
     );
 }

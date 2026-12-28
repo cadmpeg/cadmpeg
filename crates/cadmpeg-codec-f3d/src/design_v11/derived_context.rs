@@ -3,7 +3,6 @@
 //! decoder reads from a `DerivedContext` record (f3d.md §1.5) or from versions `0`
 //! to `3` of an `ExternalDerived` record (f3d-open-items.md, DR-4548 and DR-4764).
 
-use std::borrow::Cow;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -18,9 +17,10 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::ids::{Identity, IdentityKey, ProductDefinitionId};
 use cadmpeg_ir::native::native_record_id;
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Unstated;
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::{CadIr, Exactness};
 
 use super::exactness::{Mark, MarkOwner};
@@ -98,7 +98,7 @@ pub(super) fn index(contexts: &[DesignDerivedContext]) -> Contexts<'_> {
 
 /// The stored document name `name` as a message prints it: without folders,
 /// where it is a path.
-fn shown_name(name: &str) -> Cow<'_, str> {
+fn shown_name(name: &str) -> String {
     message_name(name, std::iter::empty())
 }
 
@@ -319,7 +319,7 @@ pub(super) fn linked(
     {
         (
             LinkSource::Elements(picks),
-            format!("{}, the document `{name}` that it names as the source of the derive, and the bodies with the source identity of its root component as the source bodies (DR-4509)", read_form(context)),
+            format!("{}, the document {name} that it names as the source of the derive, and the bodies with the source identity of its root component as the source bodies (DR-4509)", read_form(context)),
             "value.origin.source",
         )
     } else {
@@ -332,7 +332,7 @@ pub(super) fn linked(
         (
             source,
             format!(
-                "{}, and the document `{name}` that it names as the source of the derive (DR-4509)",
+                "{}, and the document {name} that it names as the source of the derive (DR-4509)",
                 read_form(context)
             ),
             "value.origin.document",
@@ -455,7 +455,7 @@ pub(super) fn define(
                 let (first, stated) = held.get_mut();
                 let mut assume = |reason: &str, of: &DesignDerivedContext, basis: &str| {
                     losses.push(F3dLossCode::FeatureDerivedSourceAssumed.note(format!(
-                        "derive record {}: the document `{}` has {reason} the document `{}` of derive record {} {basis}, and both are read as one (DR-4509).",
+                        "derive record {}: the document {} has {reason} the document {} of derive record {} {basis}, and both are read as one (DR-4509).",
                         context.id, shown_name(&context.source_name), shown_name(&of.source_name), of.id
                     )));
                 };
@@ -539,7 +539,7 @@ pub(crate) fn unite(
                 format!("{kind} {name}")
             }
             None => match &row.label {
-                Some(label) => format!("{kind} {label}"),
+                Some(label) => format!("{kind} {label:?}"),
                 None => format!("{kind} without a name"),
             },
         }
@@ -576,7 +576,7 @@ pub(crate) fn unite(
                     ),
                 };
                 format!(
-                    "the derive links the {} as the source `{name}` by its stored version URN alone{others}",
+                    "the derive links the {} as the source {name} by its stored version URN alone{others}",
                     shown(first)
                 )
             }
@@ -587,7 +587,7 @@ pub(crate) fn unite(
                     ""
                 };
                 format!(
-                    "no other definition is read as the derive source `{name}`, which stays an external document of its own{member}. The decoder does not compare the derived references that no other derive links"
+                    "no other definition is read as the derive source {name}, which stays an external document of its own{member}. The decoder does not compare the derived references that no other derive links"
                 )
             }
         };

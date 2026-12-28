@@ -4,18 +4,18 @@
 use crate::test_support::test_a5a8::{a8_surface_stream, a8_surface_tail};
 use crate::test_support::test_bytes::{le_f32, le_f64, surface_line_payload};
 
-pub(crate) fn point(coordinates: [f64; 3]) -> cadmpeg_ir::units::FinitePoint3 {
-    cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::from(coordinates))
+pub(crate) fn point(coordinates: [f64; 3]) -> cadmpeg_ir::scalar::FinitePoint3 {
+    cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::from(coordinates))
         .expect("finite fixture point")
 }
 
-pub(crate) fn unit(direction: [f64; 3]) -> cadmpeg_ir::units::UnitVector3 {
-    cadmpeg_ir::units::UnitVector3::new(cadmpeg_ir::math::Vector3::from(direction))
+pub(crate) fn unit(direction: [f64; 3]) -> cadmpeg_ir::scalar::UnitVector3 {
+    cadmpeg_ir::scalar::UnitVector3::new(cadmpeg_ir::math::Vector3::from(direction))
         .expect("unit fixture direction")
 }
 
-pub(crate) fn frame(axis: [f64; 3], reference: [f64; 3]) -> cadmpeg_ir::units::OrthonormalFrame3 {
-    cadmpeg_ir::units::OrthonormalFrame3::from_units(unit(axis), unit(reference))
+pub(crate) fn frame(axis: [f64; 3], reference: [f64; 3]) -> cadmpeg_ir::scalar::OrthonormalFrame3 {
+    cadmpeg_ir::scalar::OrthonormalFrame3::from_units(unit(axis), unit(reference))
         .expect("perpendicular fixture directions")
 }
 
@@ -24,8 +24,8 @@ pub(crate) fn frame(axis: [f64; 3], reference: [f64; 3]) -> cadmpeg_ir::units::O
 pub(crate) fn plane_frame(
     direction_u: [f64; 3],
     direction_v: [f64; 3],
-) -> cadmpeg_ir::units::OrthonormalFrame3 {
-    cadmpeg_ir::units::OrthonormalFrame3::completing_by_largest_component(
+) -> cadmpeg_ir::scalar::OrthonormalFrame3 {
+    cadmpeg_ir::scalar::OrthonormalFrame3::completing_by_largest_component(
         unit(direction_u),
         unit(direction_v),
     )
@@ -44,7 +44,7 @@ pub(crate) fn finite(value: f64) -> cadmpeg_ir::scalar::FiniteReal {
     cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite fixture scalar")
 }
 
-pub(crate) fn points(coordinates: [[f64; 3]; 2]) -> [cadmpeg_ir::units::FinitePoint3; 2] {
+pub(crate) fn points(coordinates: [[f64; 3]; 2]) -> [cadmpeg_ir::scalar::FinitePoint3; 2] {
     coordinates.map(point)
 }
 
@@ -59,7 +59,7 @@ pub(crate) fn parsed_graph(bytes: &[u8]) -> crate::families::b5::graph::B5Graph 
 
 #[track_caller]
 pub(crate) fn assert_native_vertex_chain(
-    vertices: impl Iterator<Item = (u32, cadmpeg_ir::units::FinitePoint3)>,
+    vertices: impl Iterator<Item = (u32, cadmpeg_ir::scalar::FinitePoint3)>,
 ) {
     let (identities, points): (Vec<_>, Vec<_>) = vertices
         .map(|(identity, point)| (identity, coordinates(point)))
@@ -71,7 +71,7 @@ pub(crate) fn assert_native_vertex_chain(
     );
 }
 
-pub(crate) fn coordinates(point: cadmpeg_ir::units::FinitePoint3) -> [f64; 3] {
+pub(crate) fn coordinates(point: cadmpeg_ir::scalar::FinitePoint3) -> [f64; 3] {
     point.get().into()
 }
 
@@ -85,8 +85,8 @@ pub(crate) fn finite_lane(values: &[f64]) -> Vec<cadmpeg_ir::scalar::FiniteReal>
 
 pub(crate) fn finite_vector<const N: usize>(
     values: [f64; N],
-) -> cadmpeg_ir::units::FiniteVector<N> {
-    cadmpeg_ir::units::FiniteVector::new(values).expect("finite fixture coordinates")
+) -> cadmpeg_ir::scalar::FiniteVector<N> {
+    cadmpeg_ir::scalar::FiniteVector::new(values).expect("finite fixture coordinates")
 }
 
 pub(crate) fn exact_unit(direction: [f64; 3]) -> crate::checked::ExactUnitVector3 {
@@ -97,8 +97,8 @@ pub(crate) fn nonnegative_length(value: f64) -> cadmpeg_ir::scalar::NonNegativeL
     cadmpeg_ir::scalar::NonNegativeLength::new(value).expect("nonnegative fixture length")
 }
 
-pub(crate) fn increasing(endpoints: [f64; 2]) -> cadmpeg_ir::topology::IncreasingParameterInterval {
-    cadmpeg_ir::topology::IncreasingParameterInterval::new(endpoints)
+pub(crate) fn increasing(endpoints: [f64; 2]) -> cadmpeg_ir::scalar::IncreasingParameterInterval {
+    cadmpeg_ir::scalar::IncreasingParameterInterval::new(endpoints)
         .expect("increasing fixture interval")
 }
 

@@ -8,8 +8,8 @@ use cadmpeg_core::decode::{unique_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{Length, NonNegativeLength, PositiveLength};
-use cadmpeg_ir::units::UnitVector3;
 
 use super::flange::{Flange, FlangeKind};
 use super::operands::{self, same, Controls, PlateForm};

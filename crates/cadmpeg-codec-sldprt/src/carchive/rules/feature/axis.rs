@@ -8,6 +8,7 @@ use super::{
 };
 use crate::axis_tail::{unit_direction, AxisTail};
 use crate::carchive::reader::{bad, Reader, Res, V};
+use crate::carchive::rules::refs::handle_run;
 use crate::layout::axis_tail_version_15000_prefix as tail_prefix;
 use crate::layout::revolution_line_reference_record_tail as record_tail;
 
@@ -44,10 +45,7 @@ pub(crate) fn axistail(r: &mut Reader<'_>) -> Res<V> {
         r.skip(4);
         return axis_values(r);
     }
-    let mut z = 0;
-    while r.byte(r.p + z)? == 0 {
-        z += 1;
-    }
+    let z = r.zero_run(r.p, usize::MAX);
     if !r.eq(r.p + z, &[1, 0, 0, 0, 0, 0, 0, 0]) {
         // The reference held its handle block: zero bytes, then the axis.
         let from = r.p.max(AXIS_HANDLE_BACK) - AXIS_HANDLE_BACK;
@@ -105,18 +103,8 @@ pub(crate) fn axistail(r: &mut Reader<'_>) -> Res<V> {
         }
         r.expect_zeros(AXIS_TWO_HANDLE_ZEROS, "axis 12 zero after the version")?;
     } else {
-        let mut m = M12345.to_vec();
-        m.extend_from_slice(&[0; 4]);
-        r.expect_bytes(&m, "axis -12345")?;
-        r.u32()?;
-        if r.ffs(r.p + 12, 4) {
-            let mut x = vec![0; 12];
-            x.extend_from_slice(&[0xff; 4]);
-            x.extend_from_slice(&[0; 8]);
-            r.expect_bytes(&x, "axis -1")?;
-        } else {
-            r.expect_zeros(20, "axis 20 zero")?;
-        }
+        handle_run(r)?;
+        r.expect_zeros(8, "axis 8 zero after the handle run")?;
     }
     axis_values(r)
 }
@@ -169,13 +157,13 @@ pub(crate) fn tworefpoint(r: &mut Reader<'_>) -> Res<V> {
         )));
     };
     let first_values = r.slice(r.p, second_at - r.p).to_vec();
-    r.p = second_at;
+    r.jump(second_at)?;
     let second = r.ptr(None)?;
     let Some(next) = next_named_object(r, r.p, TWO_REFERENCE_REACH)? else {
         return Err(bad(format!("two-reference point end at +{}", r.p)));
     };
     let second_values = r.slice(r.p, next - r.p).to_vec();
-    r.p = next;
+    r.jump(next)?;
     Ok(V::map([
         ("first", V::from(first)),
         ("first_values", V::Bytes(first_values)),

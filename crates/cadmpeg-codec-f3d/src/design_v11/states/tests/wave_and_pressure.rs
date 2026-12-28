@@ -1313,29 +1313,29 @@ fn working_set_bounded_heavy_concurrency_and_inner_workers_coordination() {
     assert_eq!(heavy_concurrency_plan(1, 8, 64 << 20), (1, 1));
     assert_eq!(heavy_concurrency_plan(16, 1, 64 << 20), (1, 1));
 
-    // Moderate heavy blobs (4.1 MiB, matching wave_and_pressure): keeps >= 2 concurrent and wave cap 4.
+    // Moderate heavy blobs (4.1 MiB, matching wave_and_pressure): keeps 2..=4 concurrent and wave cap matching concurrency.
     let (hc_mod, wc_mod) = heavy_concurrency_plan(16, 17, 4_300_000);
-    assert!((2..=8).contains(&hc_mod));
-    assert_eq!(wc_mod, 4);
+    assert!((2..=4).contains(&hc_mod));
+    assert_eq!(wc_mod, hc_mod);
 
-    // Large heavy blobs (32 MiB): 512 MiB working-set budget caps concurrency to 2, wave cap 2,
-    // and inner workers coordinate to 8 so 2 x 8 = 16 cores stay saturated.
+    // Large heavy blobs (32 MiB): 640 MiB working-set budget at 3.5x (112 MiB each) allows 4 concurrent
+    // (capped at (workers / 2).clamp(2, 4)); inner workers coordinate to 4 so 4 x 4 = 16 cores stay saturated.
     let (hc_large, wc_large) = heavy_concurrency_plan(16, 8, 32 << 20);
-    assert_eq!(hc_large, 2);
-    assert_eq!(wc_large, 2);
-    assert_eq!(heavy_inner_workers_for(16, hc_large), 8);
+    assert_eq!(hc_large, 4);
+    assert_eq!(wc_large, 4);
+    assert_eq!(heavy_inner_workers_for(16, hc_large), 4);
 
-    // Massive heavy blobs (64 MiB): 512 MiB working-set budget caps concurrency to 1, wave cap 1,
-    // and inner workers coordinate to 8.
+    // Massive heavy blobs (64 MiB): 640 MiB / (64 * 3.5 = 224 MiB) = 2 concurrent,
+    // and inner workers coordinate to 6 (clamped).
     let (hc_big, wc_big) = heavy_concurrency_plan(16, 8, 64 << 20);
-    assert_eq!(hc_big, 1);
-    assert_eq!(wc_big, 1);
-    assert_eq!(heavy_inner_workers_for(16, hc_big), 8);
+    assert_eq!(hc_big, 2);
+    assert_eq!(wc_big, 2);
+    assert_eq!(heavy_inner_workers_for(16, hc_big), 6);
 
-    // Extreme blob (>= 128 MiB): caps concurrency and wave cap to 1, giving all inner workers (clamped 8).
+    // Extreme blob (>= 128 MiB): caps concurrency and wave cap to 1, giving inner workers (clamped 6).
     let (hc_ext, wc_ext) = heavy_concurrency_plan(16, 4, 128 << 20);
     assert_eq!(hc_ext, 1);
     assert_eq!(wc_ext, 1);
-    assert_eq!(heavy_inner_workers_for(16, hc_ext), 8);
+    assert_eq!(heavy_inner_workers_for(16, hc_ext), 6);
     assert_eq!(heavy_inner_workers_for(1, 1), 1);
 }

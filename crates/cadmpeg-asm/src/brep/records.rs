@@ -475,7 +475,7 @@ native_record! {
     /// Solved B-rep coedge carrying the tolerant interval.
     coedge: cadmpeg_ir::ids::CoedgeId,
     /// Native start and end parameters following the base coedge fields.
-    parameter_range: cadmpeg_ir::units::FiniteVector<2>,
+    parameter_range: cadmpeg_ir::scalar::FiniteVector<2>,
     /// Release-selected fixed fields following the parameter interval.
     extension: crate::brep::records::TolerantCoedgeExtension,
 }
@@ -519,7 +519,7 @@ pub enum TolerantCoedgeExtension {
         payload_token_count: u32,
         /// Optional parameter interval following the embedded subtype.
         #[serde(deserialize_with = "cadmpeg_core::absent_key::nullable")]
-        parameter_range: Option<cadmpeg_ir::units::FiniteVector<2>>,
+        parameter_range: Option<cadmpeg_ir::scalar::FiniteVector<2>>,
         /// Nonzero final LONG of save format 225 and later.
         #[serde(
             default,

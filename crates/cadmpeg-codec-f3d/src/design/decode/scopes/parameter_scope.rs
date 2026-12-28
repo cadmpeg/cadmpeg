@@ -13,7 +13,7 @@ use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_f3d_native::bytes::local_reference_len;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
-use cadmpeg_f3d_native::bytes::zeros_in;
+use cadmpeg_f3d_native::bytes::{zeros_in, Utf16Controls};
 use cadmpeg_f3d_native::records::identity::{located_references_at, Located};
 
 use super::assembly_alignment::exact_assembly_alignment_with_types;
@@ -322,7 +322,11 @@ fn read_streams(
             .map(|(code, row)| (*code, (row.type_guid.as_str(), row.version)))
             .collect::<HashMap<_, _>>();
         let body_owners = if full_history_payloads {
-            timeline_body_owners(bytes, &records, class_types.values().copied())
+            timeline_body_owners(
+                bytes,
+                &records,
+                crate::design::decode::meta::bulk_stream_types(types, &entry.name),
+            )
         } else {
             HashMap::new()
         };
@@ -2054,14 +2058,21 @@ fn compare_scope_variant_payloads(
     left: &DesignParameterScope,
     right: &DesignParameterScope,
 ) -> Result<EnvelopeComparison, CodecError> {
+    let scales = [left, right].map(DesignParameterScope::scale_operation);
     let (Ok(mut left), Ok(mut right)) = (
         cadmpeg_core::serde_erase::to_json_value(left),
         cadmpeg_core::serde_erase::to_json_value(right),
     ) else {
         return Ok(EnvelopeComparison::Different);
     };
-    strip_scope_variant_provenance(ctx, &mut left, true)?;
-    strip_scope_variant_provenance(ctx, &mut right, true)?;
+    for (value, scale) in [&mut left, &mut right].into_iter().zip(scales) {
+        strip_scope_variant_provenance(ctx, value, true)?;
+        let stored = value.get_mut("scale_operation");
+        if let (Some(scale), Some(serde_json::Value::Object(stored))) = (scale, stored) {
+            let assumed = scale.assumed_beside_plain_group.into();
+            stored.insert("assumed_layout".to_owned(), assumed);
+        }
+    }
     if left == right {
         return Ok(EnvelopeComparison::Equivalent);
     }
@@ -2593,20 +2604,27 @@ fn parse_registered_parameter_scope(
         let move_face_frame = type_family.as_ref().map_or_else(
             || {
                 kind_offsets.clone().any(|at| {
-                    cadmpeg_f3d_native::bytes::lp_utf16_bounded_view_no_control(bytes, at, 1..=256)
-                        .is_some_and(|(kind_view, _)| {
-                            let kind = kind_view.to_owned_string();
-                            scope_feature_kind(&kind, None)
-                                == Some(scope::DesignFeatureKind::MoveFace)
-                        })
+                    cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(
+                        bytes,
+                        at,
+                        1..=256,
+                        Utf16Controls::Reject,
+                    )
+                    .is_some_and(|(kind_view, _)| {
+                        let kind = kind_view.to_owned_string();
+                        scope_feature_kind(&kind, None) == Some(scope::DesignFeatureKind::MoveFace)
+                    })
                 })
             },
             |family| *family == scope::DesignFeatureKind::MoveFace,
         );
         for at in kind_offsets {
-            let Some((kind_view, kind_end)) =
-                cadmpeg_f3d_native::bytes::lp_utf16_bounded_view_no_control(bytes, at, 1..=256)
-            else {
+            let Some((kind_view, kind_end)) = cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(
+                bytes,
+                at,
+                1..=256,
+                Utf16Controls::Reject,
+            ) else {
                 continue;
             };
             let Some(tail_length) = paired_at.checked_sub(kind_end) else {

@@ -144,7 +144,7 @@ fn direct_positive_weight_grid_retains_each_weight_and_charges_the_grid_loss() {
 }
 
 #[test]
-fn direct_nonpositive_weight_refuses_the_surface_without_a_loss() {
+fn direct_nonpositive_weight_refuses_the_surface_with_a_loss() {
     for bad in [0.0, -1.5] {
         let mut weights = [1.25, bad, 1.5, 1.75]
             .into_iter()
@@ -156,7 +156,10 @@ fn direct_nonpositive_weight_refuses_the_surface_without_a_loss() {
         assert!(super::super::a5_surfaces(&bytes, &mut refusal)
             .expect("refused weight grid")
             .is_empty());
-        assert!(refusal.take_notes().is_empty());
+        assert!(
+            !refusal.take_notes().is_empty(),
+            "refused mode 0x05 weight program must record a loss note"
+        );
     }
 }
 

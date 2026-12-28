@@ -232,8 +232,8 @@ impl Fixture {
             .expect("length"),
         )
     }
-    pub(crate) fn direction(reference: Reference) -> Option<cadmpeg_ir::units::UnitVector3> {
-        use cadmpeg_ir::units::UnitVector3;
+    pub(crate) fn direction(reference: Reference) -> Option<cadmpeg_ir::scalar::UnitVector3> {
+        use cadmpeg_ir::scalar::UnitVector3;
         match reference.index() {
             2 => Some(UnitVector3::X_AXIS.reversed()),
             33 => Some(UnitVector3::X_AXIS),
@@ -248,8 +248,8 @@ impl Fixture {
             |r| self.property(r),
             Self::length,
             Self::direction,
-            cadmpeg_ir::units::UnitVector3::Z_AXIS,
-            cadmpeg_ir::units::UnitVector3::X_AXIS,
+            cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
+            cadmpeg_ir::scalar::UnitVector3::X_AXIS,
         )
         .expect("operands")
     }
@@ -363,9 +363,9 @@ impl ContourFixture {
             _ => Fixture::length(reference),
         }
     }
-    pub(crate) fn direction(reference: Reference) -> Option<cadmpeg_ir::units::UnitVector3> {
+    pub(crate) fn direction(reference: Reference) -> Option<cadmpeg_ir::scalar::UnitVector3> {
         match reference.index() {
-            2 => Some(cadmpeg_ir::units::UnitVector3::Z_AXIS),
+            2 => Some(cadmpeg_ir::scalar::UnitVector3::Z_AXIS),
             _ => None,
         }
     }
@@ -393,7 +393,7 @@ impl ContourFixture {
             Self::length,
             Self::direction,
             Self::stored,
-            cadmpeg_ir::units::UnitVector3::Z_AXIS,
+            cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
         )
     }
     pub(crate) fn edit(&mut self, index: u32, edit: impl FnOnce(&mut Kind)) {

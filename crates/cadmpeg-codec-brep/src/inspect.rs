@@ -113,7 +113,7 @@ pub(crate) fn inspect(
         });
     }
 
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         DialectLayers::of(dialect),
         kind,
         entries,

@@ -15,10 +15,11 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
-use cadmpeg_ir::topology::{BodyKind, IncreasingParameterInterval, Sense};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::topology::{BodyKind, Sense};
 use cadmpeg_ir::AnnotationBuilder;
 
 use super::graph::body_groups::B5BodyGroup;
@@ -368,19 +369,41 @@ fn emit(
     refusal: &mut crate::nurbs::LaneRefusals,
     admission: &mut FamilyEntityAdmission<'_, '_>,
 ) -> Result<bool, cadmpeg_core::CodecError> {
-    if let Err(error) = vertices::emit_vertices(ir, annotations, graph, &plan, admission) {
-        return semantic_fallthrough_or_resource(error);
+    match crate::families::pass_or_limit(vertices::emit_vertices(
+        ir,
+        annotations,
+        graph,
+        &plan,
+        admission,
+    )) {
+        Some(Ok(())) => {}
+        Some(Err(error)) => return Err(error),
+        None => return Ok(false),
     }
-    let surface_ids =
-        match surfaces::emit_surfaces(ir, annotations, graph, &mut plan, refusal, admission) {
-            Ok(ids) => ids,
-            Err(error) => return semantic_fallthrough_or_resource(error),
-        };
-    let pcurve_uses = match pcurves::emit_pcurves(ir, annotations, graph, &plan, admission) {
-        Ok(uses) => uses,
-        Err(error) => return semantic_fallthrough_or_resource(error),
+    let surface_ids = match crate::families::pass_or_limit(surfaces::emit_surfaces(
+        ir,
+        annotations,
+        graph,
+        &mut plan,
+        refusal,
+        admission,
+    )) {
+        Some(Ok(ids)) => ids,
+        Some(Err(error)) => return Err(error),
+        None => return Ok(false),
     };
-    let edge_id_map = match edges::emit_edges(
+    let pcurve_uses = match crate::families::pass_or_limit(pcurves::emit_pcurves(
+        ir,
+        annotations,
+        graph,
+        &plan,
+        admission,
+    )) {
+        Some(Ok(uses)) => uses,
+        Some(Err(error)) => return Err(error),
+        None => return Ok(false),
+    };
+    let edge_id_map = match crate::families::pass_or_limit(edges::emit_edges(
         ir,
         annotations,
         graph,
@@ -388,9 +411,10 @@ fn emit(
         &mut plan,
         &surface_ids,
         admission,
-    ) {
-        Ok(ids) => ids,
-        Err(error) => return semantic_fallthrough_or_resource(error),
+    )) {
+        Some(Ok(ids)) => ids,
+        Some(Err(error)) => return Err(error),
+        None => return Ok(false),
     };
     if !faces::emit_faces(
         ir,
@@ -408,15 +432,6 @@ fn emit(
         return Ok(false);
     }
     Ok(true)
-}
-
-fn semantic_fallthrough_or_resource(
-    error: cadmpeg_core::CodecError,
-) -> Result<bool, cadmpeg_core::CodecError> {
-    match error {
-        cadmpeg_core::CodecError::ResourceLimit(_) => Err(error),
-        _ => Ok(false),
-    }
 }
 
 fn add_referenced_surface(referenced: &mut BTreeSet<u32>, pending: &mut Vec<u32>, surface_id: u32) {
@@ -1236,7 +1251,7 @@ fn curve_covers(curve: &CurveGeometry, range: IncreasingParameterInterval) -> bo
         CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)) => nurbs_curve_domain(curve)
             .is_some_and(|domain| {
                 range.endpoints().into_iter().all(|value| {
-                    cadmpeg_ir::math::parameter_in_domain(value, domain, 64.0 * f64::EPSILON)
+                    cadmpeg_ir::scalar::parameter_in_domain(value, domain, 64.0 * f64::EPSILON)
                 })
             }),
         CurveGeometry::Solved(SolvedCurveGeometry::Line(_) | SolvedCurveGeometry::Circle(_)) => {
@@ -1280,7 +1295,7 @@ fn resolved_revolution_profile(
     Ok(nurbs_curve_domain(&curve)
         .is_some_and(|domain| {
             domain.into_iter().all(|value| {
-                cadmpeg_ir::math::parameter_in_domain(
+                cadmpeg_ir::scalar::parameter_in_domain(
                     value,
                     interval.endpoints(),
                     64.0 * f64::EPSILON,

@@ -909,9 +909,15 @@ impl FaceRecipeIndex {
         })
     }
 
-    fn fan(&self, edge: i64, vertex: i64, first_face: i64) -> Option<Fan> {
+    pub(super) fn walk_fan(
+        &self,
+        vertex: i64,
+        start_edge: i64,
+        end_edge: i64,
+        first_face: Option<i64>,
+    ) -> Option<(Vec<i64>, u8)> {
         let corners = self.corners.get(&vertex)?;
-        let mut current_edge = edge;
+        let mut current_edge = start_edge;
         let mut previous = None;
         let mut visited = FastSet::default();
         let mut faces = Vec::new();
@@ -920,7 +926,9 @@ impl FaceRecipeIndex {
             let mut matches = corners.iter().enumerate().filter(|(index, corner)| {
                 Some(*index) != previous
                     && corner.edges.contains(&current_edge)
-                    && (!faces.is_empty() || corner.face == first_face)
+                    && (first_face.is_none()
+                        || !faces.is_empty()
+                        || Some(corner.face) == first_face)
             });
             let (index, corner) = matches.next()?;
             if matches.next().is_some() || !visited.insert(index) {
@@ -935,18 +943,23 @@ impl FaceRecipeIndex {
             } else {
                 corner.edges[0]
             };
-            if current_edge == edge {
-                return (visited.len() == corners.len()).then_some(Fan {
-                    faces,
-                    against_loops: match direction_mask {
-                        1 => Some(false),
-                        2 => Some(true),
-                        _ => None,
-                    },
-                });
+            if current_edge == end_edge {
+                return (visited.len() == corners.len()).then_some((faces, direction_mask));
             }
             previous = Some(index);
         }
+    }
+
+    fn fan(&self, edge: i64, vertex: i64, first_face: i64) -> Option<Fan> {
+        let (faces, direction_mask) = self.walk_fan(vertex, edge, edge, Some(first_face))?;
+        Some(Fan {
+            faces,
+            against_loops: match direction_mask {
+                1 => Some(false),
+                2 => Some(true),
+                _ => None,
+            },
+        })
     }
 
     /// The faces of the corners at `vertex` in the order of the loops, from
@@ -996,9 +1009,12 @@ impl FaceRecipeIndex {
         (leaving_by(edge).count() == departures && visited.len() == corners.len()).then_some(faces)
     }
 
+    /// Whether a clause walks through every corner at `vertex`, where one edge
+    /// has four face uses and every other edge has two. The walk starts and
+    /// ends at `edge`, which has `uses` face uses.
     fn branching_fan_matches(
         &self,
-        edge: i64,
+        (edge, uses): (i64, usize),
         vertex: i64,
         first_face: i64,
         ordinals: &[i32],
@@ -1021,7 +1037,7 @@ impl FaceRecipeIndex {
                 incidence.entry(incident).or_default().push(index);
             }
         }
-        if incidence.get(&edge).is_none_or(|uses| uses.len() != 2)
+        if incidence.get(&edge).is_none_or(|held| held.len() != uses)
             || incidence.values().filter(|uses| uses.len() == 4).count() != 1
             || incidence.values().any(|uses| !matches!(uses.len(), 2 | 4))
         {
@@ -1088,6 +1104,107 @@ impl FaceRecipeIndex {
             .collect()
     }
 
+    /// The open edges among `edges` between the two faces that `node` names.
+    pub(super) fn node_open_edges(
+        &self,
+        node: &DesignFaceRecipeStructure,
+        lanes: &[FastSet<i64>],
+        edges: &[i64],
+    ) -> Vec<i64> {
+        edges
+            .iter()
+            .copied()
+            .filter(|&edge| {
+                self.endpoints
+                    .get(edge)
+                    .is_some_and(|vertices| vertices[0] != vertices[1])
+                    && self.node_incident_matches(node, edge, lanes)
+            })
+            .collect()
+    }
+
+    /// The one edge of `edges` at whose end a clause of `node` runs against the
+    /// face loops, when the same clause runs along the face loops at an end of
+    /// every other edge. `None` for fewer than two edges.
+    pub(super) fn edge_by_one_end(
+        &self,
+        node: &DesignFaceRecipeStructure,
+        lanes: &[FastSet<i64>],
+        edges: &[i64],
+    ) -> Option<i64> {
+        if edges.len() < 2 || node.sides.len() != 2 {
+            return None;
+        }
+        let turns = |side: usize, against: bool| {
+            let ordinals = node.sides[side].values().collect::<Vec<_>>();
+            edges
+                .iter()
+                .copied()
+                .filter(|&edge| self.clause_turns(&ordinals, edge, lanes, against))
+                .collect::<Vec<_>>()
+        };
+        let against = [turns(0, true), turns(1, true)];
+        let &edge = against.iter().flatten().next()?;
+        if against.iter().flatten().any(|other| *other != edge) {
+            return None;
+        }
+        (0..2)
+            .any(|side| {
+                let along = turns(side, false);
+                against[side].contains(&edge)
+                    && edges
+                        .iter()
+                        .all(|other| (*other == edge) != along.contains(other))
+            })
+            .then_some(edge)
+    }
+
+    /// Whether a clause lists the faces around an end of `edge` against the
+    /// face loops, or along them where `against` is false.
+    fn clause_turns(
+        &self,
+        ordinals: &[i32],
+        edge: i64,
+        lanes: &[FastSet<i64>],
+        against: bool,
+    ) -> bool {
+        let (Some(&[left, _]), Some(vertices)) =
+            (self.edge_faces.slice(edge), self.endpoints.get(edge))
+        else {
+            return false;
+        };
+        vertices.into_iter().any(|vertex| {
+            self.fan(edge, vertex, left).is_some_and(|fan| {
+                fan.against_loops.is_some_and(|fan_against| {
+                    fan_matches_in(ordinals, &fan.faces, lanes, &[fan_against != against])
+                })
+            })
+        })
+    }
+
+    fn end_faces_match(
+        &self,
+        edge: i64,
+        vertex: i64,
+        first_face: i64,
+        ordinals: &[i32],
+        lanes: &[FastSet<i64>],
+        direction: ClauseDirection,
+    ) -> bool {
+        if let Some(fan) = self.fan(edge, vertex, first_face) {
+            let reversed = match (direction, fan.against_loops) {
+                (ClauseDirection::AgainstLoops, Some(true)) => &[false],
+                (ClauseDirection::AgainstLoops, Some(false)) => &[true],
+                _ => BOTH_DIRECTIONS,
+            };
+            return fan_matches_in(ordinals, &fan.faces, lanes, reversed);
+        }
+        match mixed_nodes::open_fan(self, vertex) {
+            Some(fan) => mixed_nodes::open_fan_matches(ordinals, &fan, lanes),
+            None => self.branching_fan_matches((edge, 2), vertex, first_face, ordinals, lanes),
+        }
+    }
+
     fn node_matches(
         &self,
         node: &DesignFaceRecipeStructure,
@@ -1109,26 +1226,14 @@ impl FaceRecipeIndex {
         if node.sides.is_empty() {
             return closed;
         }
-        let ordinals = |side: usize| node.sides[side].values().collect::<Vec<_>>();
-        let fans = (!closed && node.sides.len() > 1)
-            .then(|| vertices.map(|vertex| self.fan(edge, vertex, left)));
+        let use_end_faces = !closed && node.sides.len() > 1;
         let Ok(holds) = sides_hold(node.sides.len(), vertices, |side, end| {
-            let ordinals = ordinals(side);
-            Ok::<_, Infallible>(match fans.as_ref().map(|fans| &fans[end]) {
-                None => self
-                    .oriented_fan(edge, vertices[end], 2)
-                    .is_some_and(|fan| fan_matches(&ordinals, &fan, lanes)),
-                Some(Some(fan)) => {
-                    let reversed = match (direction, fan.against_loops) {
-                        (ClauseDirection::AgainstLoops, Some(true)) => &[false],
-                        (ClauseDirection::AgainstLoops, Some(false)) => &[true],
-                        _ => BOTH_DIRECTIONS,
-                    };
-                    fan_matches_in(&ordinals, &fan.faces, lanes, reversed)
-                }
-                Some(None) => {
-                    self.branching_fan_matches(edge, vertices[end], left, &ordinals, lanes)
-                }
+            let ordinals = node.sides[side].values().collect::<Vec<_>>();
+            Ok::<_, Infallible>(if use_end_faces {
+                self.end_faces_match(edge, vertices[end], left, &ordinals, lanes, direction)
+            } else {
+                self.oriented_fan(edge, vertices[end], 2)
+                    .is_some_and(|fan| fan_matches(&ordinals, &fan, lanes))
             })
         });
         holds
@@ -1154,6 +1259,20 @@ impl FaceRecipeIndex {
     /// The one face whose complete boundary the nodes of `operand` bind when
     /// each prefix operand also supplies the faces that its negative Design
     /// references name. `None` for an operand without a negative reference.
+    fn prepare_and_resolve(
+        &self,
+        operand: &DesignFaceOperand,
+        lanes: Lanes,
+        feature_faces: Option<&dyn Fn(i64) -> Vec<i64>>,
+        single_loop: bool,
+        work: &WorkBudget,
+    ) -> Result<Option<i64>, BudgetExhausted> {
+        let Some(recipe) = self.prepare_lanes(operand, lanes, feature_faces) else {
+            return Ok(None);
+        };
+        self.resolve_program(&recipe, single_loop, work)
+    }
+
     pub(super) fn resolve_earlier_features(
         &self,
         operand: &DesignFaceOperand,
@@ -1166,10 +1285,7 @@ impl FaceRecipeIndex {
         {
             return Ok(None);
         }
-        let Some(recipe) = self.prepare(operand, Lanes::PriorFeature) else {
-            return Ok(None);
-        };
-        self.resolve_program(&recipe, false, work)
+        self.prepare_and_resolve(operand, Lanes::PriorFeature, None, false, work)
     }
 
     pub(super) fn resolve_feature_side_lanes(
@@ -1177,10 +1293,13 @@ impl FaceRecipeIndex {
         operand: &DesignFaceOperand,
         feature_faces: &dyn Fn(i64) -> Vec<i64>,
     ) -> Result<Option<i64>, BudgetExhausted> {
-        let Some(recipe) = self.prepare_lanes(operand, Lanes::Any, Some(feature_faces)) else {
-            return Ok(None);
-        };
-        self.resolve_program(&recipe, false, &WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK))
+        self.prepare_and_resolve(
+            operand,
+            Lanes::Any,
+            Some(feature_faces),
+            false,
+            &WorkBudget::new(MAX_FACE_RECIPE_MATCH_WORK),
+        )
     }
 
     pub(super) fn complete_boundaries(&self, operand: &DesignFaceOperand) -> Option<Vec<i64>> {
@@ -1445,10 +1564,7 @@ impl FaceRecipeIndex {
         operand: &DesignFaceOperand,
         work: &WorkBudget,
     ) -> Result<Option<i64>, BudgetExhausted> {
-        let Some(recipe) = self.prepare(operand, Lanes::Any) else {
-            return Ok(None);
-        };
-        self.resolve_program(&recipe, true, work)
+        self.prepare_and_resolve(operand, Lanes::Any, None, true, work)
     }
 
     fn resolve_program(
@@ -1594,7 +1710,7 @@ fn corner_walk_matches(
         } else {
             corner.edges[0]
         };
-        if (following == edge) != (path.len() + 1 == corners.len()) {
+        if following != edge && path.len() + 1 == corners.len() {
             continue;
         }
         visited.insert(index);
