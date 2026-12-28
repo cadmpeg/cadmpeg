@@ -66,7 +66,7 @@ impl ArenaCoverage {
     }
 }
 
-fn arena_kind<T: ArenaRecord>(_: &[T]) -> EntityKind {
+pub(super) fn arena_kind<T: ArenaRecord>(_: &[T]) -> EntityKind {
     T::KIND
 }
 

@@ -195,7 +195,8 @@ impl<'a> Builder<'a> {
         }
         self.charge(&charges);
         for (why, ids) in restated {
-            let restated = cadmpeg_ir::codec::write::fit_restated("STEP", why, ids);
+            let restated =
+                cadmpeg_ir::codec::write::ListedExportLoss::FitRestated.note("STEP", why, ids);
             self.losses.extend(restated);
         }
         drawn
