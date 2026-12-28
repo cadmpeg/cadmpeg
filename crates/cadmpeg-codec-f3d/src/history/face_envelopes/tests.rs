@@ -268,7 +268,8 @@ fn a_face_on_a_nurbs_surface_lies_in_the_box_of_its_poles() {
 fn a_face_holds_the_own_curve_of_a_tolerant_coedge() {
     use cadmpeg_ir::geometry::analytic::LineCurve;
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
-    use cadmpeg_ir::topology::{CoedgeUseCurve, ParameterInterval};
+    use cadmpeg_ir::scalar::ParameterInterval;
+    use cadmpeg_ir::topology::CoedgeUseCurve;
 
     let mut brep = top_face();
     let curve = cadmpeg_ir::ids::CurveId::mint("test:brep:curve#40").unwrap();
