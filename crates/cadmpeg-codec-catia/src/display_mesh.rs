@@ -18,9 +18,7 @@ use cadmpeg_ir::tessellation::{Meshed, Tessellation};
 use cadmpeg_ir::topology::owners::BodyOwners;
 
 use crate::face_family::{FaceFamilies, FaceFamily, FaceGroup};
-use crate::families::standard::fbb::{
-    parse_edge_tables, parse_trim_chain, parse_vertex_table, read_edge_table_rows,
-};
+use crate::families::standard::fbb::{parse_edge_tables, parse_trim_chain, read_edge_table_rows};
 use crate::families::standard::point_run;
 use crate::families::standard::point_run::Plane;
 use crate::families::standard::topology::EdgeRow;
@@ -33,6 +31,7 @@ use crate::trim_packet::TrimRecord;
 use crate::visualization_table::{
     coordinate, CoordinateTables, VisualizationTable, VisualizationTables,
 };
+use crate::wire::records::vertex_table;
 
 struct FaceRun {
     face_start: usize,
@@ -351,7 +350,7 @@ fn parse_runs(bytes: &[u8]) -> Vec<ParsedRun> {
 }
 
 fn vertex_coordinates(bytes: &[u8], position: usize) -> Option<Vec<[f64; 3]>> {
-    let points = parse_vertex_table(bytes, position)?;
+    let (points, _) = vertex_table(bytes, position)?;
     Some(points.into_iter().map(|point| point.get().into()).collect())
 }
 
@@ -410,7 +409,7 @@ fn parse_display_tables(
         }
         position = delimiter_end;
     }
-    parse_vertex_table(bytes, position)?;
+    vertex_table(bytes, position)?;
     Some((rows, position, handle_width))
 }
 

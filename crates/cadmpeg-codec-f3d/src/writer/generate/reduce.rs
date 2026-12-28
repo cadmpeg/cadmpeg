@@ -2869,8 +2869,8 @@ mod tests {
         };
         use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId};
         use cadmpeg_ir::math::{Point3, Vector3};
-        use cadmpeg_ir::topology::{Body, BodyKind};
         use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
+        use cadmpeg_ir::topology::{Body, BodyKind};
 
         let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture");
         let wire_a = BodyId::mint("test:brep:body#wire-a").unwrap();

@@ -24,8 +24,6 @@ use crate::native::feature_tree::{
 };
 use crate::native::member_feature_id;
 
-const PATTERN_CLASSES: [&str; 3] = ["RectPattern", "CircPattern", "UserPattern"];
-
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Origins<'a> {
     pub(crate) owners: &'a [Option<u32>],
@@ -753,12 +751,7 @@ pub(super) fn is_solid_feature(class: &str) -> bool {
 }
 
 fn produces_body(class: &str) -> bool {
-    classes::BODY_FEATURES.contains(&class)
-        || classes::boolean(class).is_some()
-        || PATTERN_CLASSES.contains(&class)
-        || classes::SHEET_METAL.contains(&class)
-        || matches!(class, classes::STORED_SOLID | "GSMLoft" | "MultiPad")
-        || class.starts_with("Manifold Solid")
+    classes::makes_solid(class) || class == "GSMLoft"
 }
 
 fn member_class<'a>(

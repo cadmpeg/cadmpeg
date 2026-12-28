@@ -1292,10 +1292,10 @@ fn planar_edge_with_pcurve(
 ) -> cadmpeg_ir::document::CadIr {
     use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
     use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
-    use cadmpeg_ir::scalar::DirectedParameterRange;
     use cadmpeg_ir::geometry::{Curve, SurfaceGeometry};
     use cadmpeg_ir::ids::CurveId;
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
+    use cadmpeg_ir::scalar::DirectedParameterRange;
 
     let source = f3d_with_smbh(&synthetic_geometry_with_pcurve_smbh());
     let decoded = F3dCodec

@@ -1299,7 +1299,9 @@ fn pt(x: f32, y: f32, z: f32) -> Option<FinitePoint3> {
     FinitePoint3::new(Point3::new(f64::from(x), f64::from(y), f64::from(z)))
 }
 
-fn axis_from_xy(ax: f32, ay: f32, signed: f64) -> Option<UnitVector3> {
+/// The unit axis that a standard surface record states by two components and
+/// the sign of the third one.
+pub(super) fn axis_from_xy(ax: f32, ay: f32, signed: f64) -> Option<UnitVector3> {
     let norm2 = f64::from(ax).mul_add(f64::from(ax), f64::from(ay) * f64::from(ay));
     let residual = 1.0 - norm2;
     let az = if residual > F32_UNIT_NORM2_ROUNDING_TOLERANCE {
