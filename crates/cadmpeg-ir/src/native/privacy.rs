@@ -202,7 +202,7 @@ pub(super) fn observe<T: DeserializeOwned>(id: &str, json: &str) {
     if !capturing() {
         return;
     }
-    let Ok(mut value) = super::replay::value(json) else {
+    let Ok(mut value) = crate::json_text::replay::value(json) else {
         return;
     };
     let mut string_paths: Vec<(String, String)> = Vec::new();

@@ -9,7 +9,6 @@
 //! stub, and stated in its stand-in where its type has one. The read refuses
 //! only what §3.3 lists.
 
-pub(crate) mod loss;
 mod repair;
 mod text;
 
@@ -26,19 +25,33 @@ use cadmpeg_core::CodecError;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use self::loss::ReadLossCode;
 use self::text::{Found, Member, Scanner, Span};
-use super::{one_zero, CadIr, Design, Model, Process, Topology};
 use crate::annotations::Removed;
+use crate::appearance::{Appearance, AppearanceBinding};
+use crate::attributes::SourceAttribute;
 use crate::bounds::MAX_DOCUMENT_DEPTH;
 use crate::design::names::{NameEntry, NameTable};
 use crate::design::refs::EntityRef;
 use crate::design::state_chain::Cycles;
+
+use crate::document::{
+    admit_state_chains, check_ir_version, legacy, one_zero, CadIr, Design, Model, Process,
+    SourceMeta, Topology, TopologyReadWire,
+};
+use crate::drawings::Drawing;
+use crate::geometry::pcurve::Pcurve;
+use crate::geometry::{Curve, ProceduralCurveRow, ProceduralSurfaceRow, Surface};
 use crate::give_up::stand_in::{self, Stated};
 use crate::native::{Native, NativeConvertError, NativeRecord};
+use crate::products::{Occurrence, ProductDefinition};
 use crate::report::loss::LossNote;
+use crate::report::read::ReadLossCode;
 use crate::report::strictness::Strictness;
+use crate::schema::ArenaRecord;
 use crate::source_fidelity::SourceFidelity;
+use crate::subd::SubdSurface;
+use crate::tessellation::Tessellation;
+use crate::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};
 use crate::units::{CanonicalUnitsWire, Tolerances};
 use crate::unknown::part::{gives_up, Cause, DecodeParts, GivenUpPart, Part};
 
@@ -986,7 +999,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         let version = root
             .take("ir_version")
             .and_then(|span| self.plain::<Value>(span));
-        super::check_ir_version::<serde_json::Error>(version.as_ref())
+        check_ir_version::<serde_json::Error>(version.as_ref())
             .map_err(|error| ReadFailure::Version(error.to_string()))?;
         let units = root
             .take("units")
@@ -1008,22 +1021,22 @@ impl<'r, 'a> Reader<'r, 'a> {
             .unwrap_or_default();
         let tolerances = self.required(&mut root, "tolerances", Tolerances::default());
         let up_axis = self.optional::<crate::up_axis::UpAxis>(&mut root, "up_axis");
-        let source = self.optional::<super::SourceMeta>(&mut root, "source");
+        let source = self.optional::<SourceMeta>(&mut root, "source");
         let geometry = {
             let mut home = self.home(&mut root, "geometry", Topology::READ_FIELDS);
-            Topology::read_from(&mut home)
+            home.topology()
         };
         let model = {
             let mut home = self.home(&mut root, "model", Model::READ_FIELDS);
-            Model::read_from(&mut home)
+            home.model()
         };
         let design = {
             let mut home = self.home(&mut root, "design", Design::READ_FIELDS);
-            Design::read_from(&mut home)
+            home.design()
         };
         let process = {
             let mut home = self.home(&mut root, "process", Process::READ_FIELDS);
-            Process::read_from(&mut home)
+            home.process()
         };
         let native = self.native(&mut root);
         if let Some(limit) = self.refusal {
@@ -1059,7 +1072,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         };
         self.release_lost(&mut document)?;
         let (_, ceiling) = crate::design::read::with_limits(&self.limits, || {
-            super::admit_state_chains(&document.design, &document.process, Cycles::End)
+            admit_state_chains(&document.design, &document.process, Cycles::End)
         });
         if let Some(limit) = ceiling {
             return Err(ReadFailure::ResourceLimit(
@@ -1153,7 +1166,7 @@ impl<'r, 'a> Reader<'r, 'a> {
                             "{path}: member `{}` is no member of {path} and is not stated{}",
                             member.key,
                             if path == "model" {
-                                super::legacy::omitted_arena_hint(&member.key)
+                                legacy::omitted_arena_hint(&member.key)
                             } else {
                                 String::new()
                             }
@@ -1515,7 +1528,7 @@ impl<'r, 'a> Reader<'r, 'a> {
     }
 }
 
-pub(super) struct Home<'h, 'r, 'a> {
+struct Home<'h, 'r, 'a> {
     reader: &'h mut Reader<'r, 'a>,
     path: &'static str,
     class: ArenaClass,
@@ -1524,7 +1537,7 @@ pub(super) struct Home<'h, 'r, 'a> {
 }
 
 impl Home<'_, '_, '_> {
-    pub(super) fn names(&mut self) -> NameTable {
+    fn names(&mut self) -> NameTable {
         self.arena_spans("names", |entry: &(EntityRef, NameEntry)| &entry.0)
             .into_iter()
             .map(|(entry, _)| entry)
@@ -1532,7 +1545,7 @@ impl Home<'_, '_, '_> {
             .into()
     }
 
-    pub(super) fn arena<T: DeserializeOwned>(
+    fn arena<T: DeserializeOwned>(
         &mut self,
         name: &str,
         id: fn(&T) -> &str,
@@ -1562,7 +1575,7 @@ impl Home<'_, '_, '_> {
         self.reader.arena(&path, span, 2, self.class, id)
     }
 
-    pub(super) fn give_up_record(&mut self, name: &str, id: &str, error: &str) {
+    fn give_up_record(&mut self, name: &str, id: &str, error: &str) {
         let arena = format!("{}.{name}", self.path);
         let path = format!("{arena} {id}");
         let span = self.spans.get(&format!("{name}/{id}")).copied();
@@ -1580,6 +1593,75 @@ impl Home<'_, '_, '_> {
         }
     }
 }
+
+macro_rules! model_read_id {
+    (procedural_surfaces, $ty:ty) => {
+        ProceduralSurfaceRow::id_str
+    };
+    (procedural_curves, $ty:ty) => {
+        ProceduralCurveRow::id_str
+    };
+    ($field:ident, $ty:ty) => {
+        <$ty as crate::schema::ArenaRecord>::record_identity
+    };
+}
+
+/// Keeps its body where an arena of the registry is in the home it names.
+macro_rules! in_home {
+    (geometry geometry $($body:tt)*) => { $($body)* };
+    (model model $($body:tt)*) => { $($body)* };
+    (design design $($body:tt)*) => { $($body)* };
+    (process process $($body:tt)*) => { $($body)* };
+    ($home:ident $other:ident $($body:tt)*) => {};
+}
+
+macro_rules! declare_home_reads {
+    ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
+        impl Home<'_, '_, '_> {
+            fn topology(&mut self) -> Topology {
+                let mut wire = TopologyReadWire::default();
+                $(in_home!(geometry $home {
+                    wire.$field = self.arena(stringify!($field), model_read_id!($field, $ty), true);
+                });)*
+                let read = Topology::from_read_wire(wire, &mut |arena, id, error| {
+                    self.give_up_record(arena, id, &error);
+                    Ok::<(), std::convert::Infallible>(())
+                });
+                match read {
+                    Ok(topology) => topology,
+                    Err(never) => match never {},
+                }
+            }
+
+            fn model(&mut self) -> Model {
+                let mut model = Model::default();
+                $(in_home!(model $home {
+                    model.$field = self.arena(stringify!($field), <$ty as ArenaRecord>::record_identity, false);
+                });)*
+                model
+            }
+
+            fn design(&mut self) -> Design {
+                let mut design = Design::default();
+                $(in_home!(design $home {
+                    design.$field = self.arena(stringify!($field), <$ty as ArenaRecord>::record_identity, false);
+                });)*
+                design.names = self.names();
+                design
+            }
+
+            fn process(&mut self) -> Process {
+                let mut process = Process::default();
+                $(in_home!(process $home {
+                    process.$field = self.arena(stringify!($field), <$ty as ArenaRecord>::record_identity, false);
+                });)*
+                process
+            }
+        }
+    };
+}
+
+crate::every_arena_registry!(declare_home_reads);
 
 #[cfg(test)]
 mod tests;

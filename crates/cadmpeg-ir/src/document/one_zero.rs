@@ -15,7 +15,7 @@ use std::borrow::Cow;
 
 use serde::de;
 
-pub(super) fn from_str<T: de::DeserializeOwned>(text: &str) -> Result<T, serde_json::Error> {
+pub(crate) fn from_str<T: de::DeserializeOwned>(text: &str) -> Result<T, serde_json::Error> {
     let normalized = normalize_negative_zero(text);
     let mut deserializer = crate::bounds::deserializer(&normalized)?;
     let value = T::deserialize(&mut deserializer)?;
@@ -23,7 +23,7 @@ pub(super) fn from_str<T: de::DeserializeOwned>(text: &str) -> Result<T, serde_j
     Ok(value)
 }
 
-pub(super) fn from_value<T: de::DeserializeOwned>(
+pub(crate) fn from_value<T: de::DeserializeOwned>(
     value: &serde_json::Value,
 ) -> Result<T, serde_json::Error> {
     let text = serde_json::to_string(value)?;
