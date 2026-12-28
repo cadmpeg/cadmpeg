@@ -66,7 +66,10 @@ pub(in crate::native) fn data_block_counted_index_lanes(
                     id: format!(
                         "nx:om-data-block-counted-index-lanes-{section_ordinal}-{block_ordinal}:lane#{ordinal}"
                     ),
-                    data_block: format!("nx:om-data-blocks-{section_ordinal}:block#{block_ordinal}"),
+                    data_block: crate::container::OffsetBlockId::mint(
+                        section_ordinal,
+                        block_ordinal,
+                    ),
                     ordinal: row_ordinal,
                     frame,
                 });

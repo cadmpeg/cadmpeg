@@ -138,6 +138,7 @@ fn persistent_handle_identity_bridges_om_and_external_records() {
     let external = super::super::ExternalReferenceRecord {
         id: "nx:test:external-record#6".into(),
         record_id: 6,
+        entry_ordinal: 0,
         declared_count: 1,
         id_slots: [0; 4],
         handles: crate::container::extref_handles::ExtrefHandles::new(vec![
@@ -408,6 +409,7 @@ fn external_reference_record_slots_resolve_atomically_in_the_same_stream() {
     let record = ExternalReferenceRecord {
         id: "nx:external-reference-record:stream#7".into(),
         record_id: 7,
+        entry_ordinal: 0,
         declared_count: 2,
         id_slots: [0, 3, 1, 2],
         handles: crate::container::extref_handles::ExtrefHandles::new(vec![10, 20, 20]).unwrap(),

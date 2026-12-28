@@ -224,17 +224,46 @@ fn feature(
             )?),
         ),
     ]);
-    let angle_of = |value: Option<&Dimension<cadmpeg_ir::scalar::Angle>>| match value {
-        Some(Dimension::Literal(value)) => Ok(value.get()),
-        _ => Err(refuse(
-            "a primitive has an unresolved or parameterized angular range",
-        )),
+    let angle_ok =
+        |value: Option<&Dimension<cadmpeg_ir::scalar::Angle>>, expected: Option<f64>| match value {
+            None => Ok(true),
+            Some(Dimension::Literal(value)) => {
+                Ok(expected.map_or_else(|| is_full_turn(value.get()), |e| near(value.get(), e)))
+            }
+            Some(_) => Err(refuse("a primitive has a parameterized angular range")),
+        };
+    let lat_ok = |latitudes: Option<&[Option<Dimension<cadmpeg_ir::scalar::Angle>>; 2]>,
+                  lo,
+                  hi|
+     -> Result<bool, CodecError> {
+        let Some([low, high]) = latitudes else {
+            return Ok(true);
+        };
+        Ok(angle_ok(low.as_ref(), Some(lo))? && angle_ok(high.as_ref(), Some(hi))?)
     };
     let partial = || {
         refuse(format!(
             "{label} is a partial {kind}, which has no serializer"
         ))
     };
+    let mut insert_axis_and_height =
+        |height: Option<&Dimension<cadmpeg_ir::scalar::PositiveLength>>,
+         angle: Option<&Dimension<cadmpeg_ir::scalar::Angle>>|
+         -> Result<(), CodecError> {
+            if !angle_ok(angle, None)? {
+                return Err(partial());
+            }
+            fields.insert("base".into(), point(origin));
+            fields.insert("axis".into(), point(z));
+            let height = super::expr::dimension(
+                height,
+                names,
+                cadmpeg_ir::scalar::PositiveLength::get,
+                " mm",
+            )?;
+            fields.insert("height".into(), Value::String(height));
+            Ok(())
+        };
     match &primitive.shape {
         PrimitiveShape::Box { size } => {
             if !square {
@@ -258,18 +287,7 @@ fn feature(
             height,
             angle,
         } => {
-            if !is_full_turn(angle_of(angle.as_ref())?) {
-                return Err(partial());
-            }
-            fields.insert("base".into(), point(origin));
-            fields.insert("axis".into(), point(z));
-            let height = super::expr::dimension(
-                height.as_ref(),
-                names,
-                cadmpeg_ir::scalar::PositiveLength::get,
-                " mm",
-            )?;
-            fields.insert("height".into(), Value::String(height));
+            insert_axis_and_height(height.as_ref(), angle.as_ref())?;
             let r = radius_expression(r.as_ref(), names, cadmpeg_ir::scalar::PositiveLength::get)?;
             fields.insert("radius".into(), Value::String(r));
         }
@@ -278,18 +296,7 @@ fn feature(
             height,
             angle,
         } => {
-            if !is_full_turn(angle_of(angle.as_ref())?) {
-                return Err(partial());
-            }
-            fields.insert("base".into(), point(origin));
-            fields.insert("axis".into(), point(z));
-            let height = super::expr::dimension(
-                height.as_ref(),
-                names,
-                cadmpeg_ir::scalar::PositiveLength::get,
-                " mm",
-            )?;
-            fields.insert("height".into(), Value::String(height));
+            insert_axis_and_height(height.as_ref(), angle.as_ref())?;
             for (key, r) in ["radius", "top_radius"].iter().zip(radii) {
                 let r = radius_expression(
                     r.as_ref(),
@@ -304,10 +311,8 @@ fn feature(
             latitudes,
             longitude,
         } => {
-            let [low, high] = latitudes.as_ref().ok_or_else(partial)?;
-            if !(near(angle_of(low.as_ref())?, -FRAC_PI_2)
-                && near(angle_of(high.as_ref())?, FRAC_PI_2)
-                && is_full_turn(angle_of(longitude.as_ref())?))
+            if !(lat_ok(latitudes.as_ref(), -FRAC_PI_2, FRAC_PI_2)?
+                && angle_ok(longitude.as_ref(), None)?)
             {
                 return Err(partial());
             }
@@ -320,11 +325,7 @@ fn feature(
             latitudes,
             longitude,
         } => {
-            let [low, high] = latitudes.as_ref().ok_or_else(partial)?;
-            if !(near(angle_of(low.as_ref())?, -PI)
-                && near(angle_of(high.as_ref())?, PI)
-                && is_full_turn(angle_of(longitude.as_ref())?))
-            {
+            if !(lat_ok(latitudes.as_ref(), -PI, PI)? && angle_ok(longitude.as_ref(), None)?) {
                 return Err(partial());
             }
             if !upright {
@@ -669,11 +670,20 @@ fn omit_marker(
     lineage.losses.borrow_mut().push(loss);
 }
 
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum HistoryState {
+    #[default]
+    Written,
+    Partial,
+    Frozen,
+}
+
 #[derive(Default)]
 struct Omissions {
     occurrences: bool,
     components: bool,
     sketches: BTreeSet<cadmpeg_ir::design::ids::SketchId>,
+    history: HistoryState,
 }
 
 struct BuiltDocument {
@@ -1119,17 +1129,20 @@ fn serialize_features(
                 }
                 return super::body_ops::motion(&mut lowered.lineage, transform, item.id, &feature, item.feature.name.as_deref().unwrap_or("Move"), item.suppressed);
             }
+            let mut extrude_sketch = None;
             let record = if let FeatureOperation::Extrude(extrude) =
                 &item.feature.definition.operation
             {
-                super::extrude::record(
+                let (record, sketch) = super::extrude::record(
                     ir,
                     &lowered.lineage,
                     item,
                     lowered.configuration.as_ref(),
                     extrude,
                     &write.ctx.policy().limits,
-                )?
+                )?;
+                extrude_sketch = Some(sketch);
+                record
             } else if let FeatureOperation::Revolve(revolve) = &item.feature.definition.operation {
                 super::revolve::record(ir, &lowered.lineage, revolve, item.id, item.feature.name.as_deref().unwrap_or("Revolve"), item.suppressed)?
             } else if let FeatureOperation::Sweep(sweep) = &item.feature.definition.operation {
@@ -1234,24 +1247,17 @@ fn serialize_features(
                     .insert(item.feature.id.clone(), body.clone());
                 let meta = match &item.feature.definition.operation {
                     FeatureOperation::Extrude(_) => {
-                        let sketch = ir
-                            .design
-                            .sketches
-                            .iter()
-                            .find(|s| {
-                                lowered.lineage.features.get(&s.owner)
-                                    == record["sketch"].as_u64().as_ref()
-                            })
+                        let sketch = extrude_sketch
                             .ok_or_else(|| refuse("extrude sketch missing"))?;
                         let (plane_origin, plane_normal) = *lowered
                             .lineage
                             .sketch_frames
-                            .get(&sketch.id)
+                            .get(&sketch)
                             .ok_or_else(|| refuse("extrude sketch frame missing"))?;
                         let extent = &record["extent"];
                         Some(super::lower::ProducerMeta::Extrude {
                             target_id: item.id,
-                            sketch: sketch.id.clone(),
+                            sketch,
                             body,
                             plane_origin,
                             plane_normal,
@@ -2423,22 +2429,22 @@ fn build_document(
         document["assembly"] = json!({"joints": joints});
     }
     let imports = (timeline.frozen_imports, timeline.stored_imports);
+    let live_count = lowered.features[timeline.cut..]
+        .iter()
+        .filter(|item| {
+            !item.rolled_back
+                && !item.suppressed
+                && !write.omitted.contains(&item.feature.id)
+                && !write.freezes_independent(item)
+                && !matches!(
+                    item.feature.definition.operation,
+                    FeatureOperation::Stored { .. }
+                )
+        })
+        .count();
     let feature_outcomes = (!lowered.features.is_empty() && imports != (0, 0)).then(|| {
-        let live = lowered.features[timeline.cut..]
-            .iter()
-            .filter(|item| {
-                !item.rolled_back
-                    && !item.suppressed
-                    && !write.omitted.contains(&item.feature.id)
-                    && !write.freezes_independent(item)
-                    && !matches!(
-                        item.feature.definition.operation,
-                        FeatureOperation::Stored { .. }
-                    )
-            })
-            .count();
         let subsumed = timeline.freezes.iter().map(|cut| cut.frozen().len()).sum();
-        outcome_note(live, imports.0, subsumed, imports.1)
+        outcome_note(live_count, imports.0, subsumed, imports.1)
     });
     let losses = std::mem::take(&mut *lowered.lineage.losses.borrow_mut());
     let lowering = lowering_report(
@@ -2467,6 +2473,13 @@ fn build_document(
                 .filter(|sketch| write.suppressed.contains(&sketch.owner))
                 .map(|sketch| sketch.id.clone())
                 .collect(),
+            history: if ir.design.features.is_empty() || imports == (0, 0) {
+                HistoryState::Written
+            } else if live_count == 0 {
+                HistoryState::Frozen
+            } else {
+                HistoryState::Partial
+            },
         },
         appearances: appearances.coverage,
         losses,
@@ -2514,9 +2527,13 @@ fn history_free(
     write: &FeatureWrite<'_>,
 ) -> Result<WrittenTimeline, CodecError> {
     let bodies = &ir.geometry.bodies;
-    if bodies.is_empty() || bodies.iter().any(|body| body.kind != BodyKind::Solid) {
+    if bodies.is_empty()
+        || bodies
+            .iter()
+            .any(|body| !matches!(body.kind, BodyKind::Solid | BodyKind::Sheet))
+    {
         return Err(refuse(
-            "the model has no feature history or exportable solid bodies",
+            "the model has no feature history or exportable solid or sheet bodies",
         ));
     }
     let names = body_names(&ir.geometry);
@@ -2784,9 +2801,21 @@ fn coverage(
         solver_settings: Omitted,
         declared_measures: Omitted,
         design: DesignArenaDispositions {
-            scopes: Written,
-            containers: Written,
-            features: Written,
+            scopes: if omissions.history == HistoryState::Frozen {
+                Reported
+            } else {
+                Written
+            },
+            containers: if omissions.history == HistoryState::Frozen {
+                Reported
+            } else {
+                Written
+            },
+            features: if omissions.history == HistoryState::Written {
+                Written
+            } else {
+                Reported
+            },
             parameters: Written,
             sketches: if ir
                 .design
@@ -2808,12 +2837,22 @@ fn coverage(
             } else {
                 Omitted
             },
-            sketch_constraints: if ir.design.sketch_constraints.iter().all(|constraint| {
-                omissions.sketches.contains(&constraint.sketch)
-                    || (sketches.contains(&constraint.sketch)
-                        && !matches!(constraint.active, Some(Dimension::Literal(false))))
-            }) {
-                sketch_written
+            sketch_constraints: if ir
+                .design
+                .sketch_constraints
+                .iter()
+                .all(|c| represented(&c.sketch))
+            {
+                let has_inactive = ir
+                    .design
+                    .sketch_constraints
+                    .iter()
+                    .any(|c| matches!(c.active, Some(Dimension::Literal(false))));
+                if !omissions.sketches.is_empty() || has_inactive {
+                    Reported
+                } else {
+                    Written
+                }
             } else {
                 Omitted
             },

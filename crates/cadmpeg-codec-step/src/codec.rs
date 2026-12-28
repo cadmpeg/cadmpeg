@@ -194,7 +194,7 @@ impl StepCodec {
         })?;
         drop(arena);
         CodecBackend::record_codec_digests(self, ctx, token, &mut decoded)?;
-        cadmpeg_ir::codec::DecodeResult::from_decoded_with(
+        cadmpeg_ir::codec::DecodeResult::from_decoded(
             ctx,
             decoded,
             <Self as CodecBackend>::FORMAT,
@@ -461,7 +461,8 @@ fn inspect_parsed_exchange(
         });
     }
     let external_dependencies = decoded.body.notes.iter().filter(|note| {
-        note.starts_with("external document ") || note.starts_with("external source ")
+        note.starts_with(reader::dependencies::EXTERNAL_DOCUMENT_NOTE_PREFIX)
+            || note.starts_with(reader::dependencies::EXTERNAL_SOURCE_NOTE_PREFIX)
     });
     let dependency_count = external_dependencies.clone().count();
     if dependency_count > 0 {

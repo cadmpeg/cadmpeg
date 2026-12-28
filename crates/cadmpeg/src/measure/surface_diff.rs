@@ -48,7 +48,21 @@ pub(super) struct SurfaceDiagnostic {
     pub(super) reason: String,
 }
 
-pub(super) fn exhaustion_reason(mesh: &FaceMesh, options: &Options) -> String {
+pub(super) fn classify_mesh(
+    result: &Result<FaceMesh, Refusal>,
+    options: &Options,
+) -> (MeshStatus, Option<String>) {
+    match result {
+        Ok(mesh) if mesh.refinement_exhausted => (
+            MeshStatus::Exhausted,
+            Some(exhaustion_reason(mesh, options)),
+        ),
+        Ok(_) => (MeshStatus::Meshed, None),
+        Err(refusal) => (MeshStatus::Refused, Some(refusal.reason().to_owned())),
+    }
+}
+
+fn exhaustion_reason(mesh: &FaceMesh, options: &Options) -> String {
     let limits = format!(
         "the chord {} and angle {} rad limits",
         crate::digits::number(options.chord),
@@ -162,32 +176,24 @@ fn mesh(
     let mut tessellator = Tessellator::new(ir, options);
     let results = tessellator.faces(faces);
     for (&face_id, result) in faces.iter().zip(results) {
-        match result {
-            Err(ref refusal) => faults.push(refused(face_id, refusal)),
-            Ok(face) if face.refinement_exhausted => faults.push(FaceFault {
-                face: face_id.as_str().to_owned(),
-                status: MeshStatus::Exhausted.as_str(),
-                reason: exhaustion_reason(&face, &options),
-            }),
-            Ok(face) => {
+        let (status, reason) = classify_mesh(&result, &options);
+        match (status, result) {
+            (MeshStatus::Meshed, Ok(face)) => {
                 if let Err(fault) = absorb_face(&mut output, body, scale, face_id, face) {
                     faults.push(fault);
                 }
             }
+            _ => faults.push(FaceFault {
+                face: face_id.as_str().to_owned(),
+                status: status.as_str(),
+                reason: reason.unwrap_or_default(),
+            }),
         }
     }
     if faults.is_empty() {
         Ok(output)
     } else {
         Err(faults)
-    }
-}
-
-fn refused(face: &FaceId, refusal: &Refusal) -> FaceFault {
-    FaceFault {
-        face: face.as_str().to_owned(),
-        status: MeshStatus::Refused.as_str(),
-        reason: refusal.reason().to_owned(),
     }
 }
 

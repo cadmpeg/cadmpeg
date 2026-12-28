@@ -61,9 +61,10 @@ pub(super) fn ruled_two_section_skin(scope: &[Token]) -> Option<RuledSkin> {
             return None;
         }
         if section.line
-            && row
-                .iter()
-                .any(|pole| distance_to_line(*pole, section.start, section.end) > tolerance)
+            && row.iter().any(|pole| {
+                let d = distance_to_line(*pole, section.start, section.end);
+                !d.is_finite() || d > tolerance
+            })
         {
             return None;
         }
@@ -161,10 +162,99 @@ fn distance_to_line(at: Point3, start: Point3, end: Point3) -> f64 {
     let along = [end.x - start.x, end.y - start.y, end.z - start.z];
     let offset = [at.x - start.x, at.y - start.y, at.z - start.z];
     let length = along[0].hypot(along[1]).hypot(along[2]);
+    if length == 0.0 {
+        return distance(at, start);
+    }
     let cross = [
         along[1] * offset[2] - along[2] * offset[1],
         along[2] * offset[0] - along[0] * offset[2],
         along[0] * offset[1] - along[1] * offset[0],
     ];
     cross[0].hypot(cross[1]).hypot(cross[2]) / length
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ruled_two_section_skin;
+    use crate::sab::Token;
+
+    fn two_section_skin_scope(direction: [f64; 3], mid_pole: [f64; 3], end_x: f64) -> Vec<Token> {
+        let mut scope = vec![
+            Token::SubtypeOpen,
+            Token::Ident("skinsur".into()),
+            Token::Ident("FALSE".into()),
+            Token::Ident("ISO".into()),
+            Token::Ident("SKIN".into()),
+            Token::Long(2),
+        ];
+        for parameter in [0.0, 1.0] {
+            for value in [-1.0, -1.0, -1.0, -1.0, parameter] {
+                scope.push(Token::Double(value));
+            }
+            scope.extend([
+                Token::Ident("straight".into()),
+                Token::Position([0.0, 0.0, parameter]),
+                Token::Vector3(direction),
+                Token::True,
+                Token::Double(0.0),
+                Token::True,
+                Token::Double(1.0),
+                Token::Vector3([0.0, 0.0, 0.0]),
+                Token::Ident("null_surface".into()),
+                Token::Double(0.0),
+                Token::Str("null_law".into()),
+            ]);
+        }
+        // Degree-2 u, degree-1 v Bezier surface with v-major pole layout.
+        scope.extend([
+            Token::Long(0),
+            Token::Enum(0),
+            Token::Ident("nubs".into()),
+            Token::Long(2),
+            Token::Long(1),
+            Token::Enum(0),
+            Token::Enum(0),
+            Token::Enum(0),
+            Token::Enum(0),
+            Token::Long(2),
+            Token::Long(2),
+            Token::Double(0.0),
+            Token::Long(2),
+            Token::Double(1.0),
+            Token::Long(2),
+            Token::Double(0.0),
+            Token::Long(1),
+            Token::Double(1.0),
+            Token::Long(1),
+        ]);
+        for [x, y, z] in [
+            [0.0, 0.0, 0.0],
+            mid_pole,
+            [end_x, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [end_x * 0.5, 0.0, 1.0],
+            [end_x, 0.0, 1.0],
+        ] {
+            scope.extend([Token::Double(x), Token::Double(y), Token::Double(z)]);
+        }
+        scope.push(Token::Double(0.001));
+        for _ in 0..6 {
+            scope.push(Token::Long(0));
+        }
+        scope.push(Token::SubtypeClose);
+        scope
+    }
+
+    #[test]
+    fn degenerate_straight_section_rejects_curved_boundary_row() {
+        let valid = two_section_skin_scope([1.0, 0.0, 0.0], [0.5, 0.0, 0.0], 1.0);
+        assert!(
+            ruled_two_section_skin(&valid).is_some(),
+            "control fixture must parse as a ruled two-section skin"
+        );
+        // Zero direction with bounds [0.0, 1.0] gives section.start == section.end;
+        // a bulging interior pole must not pass via 0.0 / 0.0 = NaN.
+        let degenerate = two_section_skin_scope([0.0, 0.0, 0.0], [10.0, 0.0, 0.0], 0.0);
+        assert!(ruled_two_section_skin(&degenerate).is_none());
+    }
 }

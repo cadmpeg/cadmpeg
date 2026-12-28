@@ -14,10 +14,11 @@ use crate::decode::{
     admit_assembly_placement, decode_container, project_preview_asset, Rejections,
 };
 
-use crate::assembly::{AssemblyInventory, AssemblyOccurrence, AssemblyPlacement};
+use crate::assembly::{AssemblyInventory, AssemblyPlacement};
 use crate::compact_matrix::CompactMatrix;
 use crate::loss::InventorLossCode;
 use crate::native::ufrx::UfrxRecord;
+use crate::native::AssemblyOccurrence;
 use crate::native::{AssemblyOccurrenceRecord, AssemblyPlacementRecordWire, StructuralIssueRecord};
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::rse::{RecordFrameState, SegmentBulkState, SegmentKind};

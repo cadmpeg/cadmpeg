@@ -28,7 +28,7 @@
 //! [`TERM_WORK`] for each term of each sum. A curve sum of at most two terms
 //! reports no terms.
 
-use super::basis::{bspline_span_counting, bspline_span_hinted};
+use super::basis::{bspline_span_search, differentiate_window};
 use super::decode::INLINE_SUPPORT;
 use crate::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, WeightedPole3};
 use crate::math::sum::two_sum;
@@ -218,11 +218,14 @@ impl<const N: usize, const LEVELS: usize> AxisBasis<N, LEVELS> {
             return None;
         }
         let mut steps = 0;
-        let span = if charged {
-            bspline_span_counting(knots, degree, count, t, &mut steps)?
-        } else {
-            bspline_span_hinted(knots, degree, count, t, span_hint)?
-        };
+        let span = bspline_span_search(
+            knots,
+            degree,
+            count,
+            t,
+            span_hint,
+            charged.then_some(&mut steps),
+        )?;
         let window = knots.get(span.checked_sub(degree)?..=span.checked_add(degree + 1)?)?;
         if (degree == 2 || degree == 3)
             && self.try_fill_bezier::<ORDER, SAVE_LOWER>(window, span, degree, t, steps)
@@ -397,11 +400,14 @@ impl<const N: usize, const LEVELS: usize> AxisBasis<N, LEVELS> {
             return None;
         }
         let mut steps = 0;
-        let span = if charged {
-            bspline_span_counting(knots, degree, count, t, &mut steps)?
-        } else {
-            bspline_span_hinted(knots, degree, count, t, span_hint)?
-        };
+        let span = bspline_span_search(
+            knots,
+            degree,
+            count,
+            t,
+            span_hint,
+            charged.then_some(&mut steps),
+        )?;
         let window = knots.get(span.checked_sub(degree)?..=span.checked_add(degree + 1)?)?;
         self.fill_from_window::<ORDER, true>(window, span, degree, t, steps)
     }
@@ -635,11 +641,11 @@ impl<const N: usize, const LEVELS: usize> AxisBasis<N, LEVELS> {
                     cox_de_boor_step(values, &right_d, &left_d, j)?;
                 }
                 if ORDER >= 1 && LEVELS >= 2 {
-                    differentiate_window(window, degree, &mut rest[0])?;
+                    differentiate_window(degree, window, &mut rest[0])?;
                 }
                 if ORDER >= 2 && LEVELS >= 3 {
-                    differentiate_window(&window[1..], degree - 1, &mut rest[1])?;
-                    differentiate_window(window, degree, &mut rest[1])?;
+                    differentiate_window(degree - 1, &window[1..], &mut rest[1])?;
+                    differentiate_window(degree, window, &mut rest[1])?;
                 }
                 let max_level = if ORDER >= 2 { 2 } else { ORDER };
                 for level in &self.levels[..=max_level] {
@@ -826,32 +832,6 @@ fn cox_de_boor_step(values: &mut [f64], right_d: &[f64], left_d: &[f64], j: usiz
         saved = left_term;
     }
     values[j] = saved;
-    Some(())
-}
-
-#[inline]
-fn differentiate_window(window: &[f64], degree: usize, level: &mut [f64]) -> Option<()> {
-    let degree_real = f64_from_index(degree)?;
-    if !(window[degree] - window[0]).is_finite()
-        || !(window[2 * degree + 1] - window[degree + 1]).is_finite()
-    {
-        return None;
-    }
-    let mut left = 0.0;
-    for local in 0..degree {
-        let denominator = window[degree + 1 + local] - window[local + 1];
-        if !denominator.is_finite() {
-            return None;
-        }
-        let right = if denominator == 0.0 {
-            0.0
-        } else {
-            degree_real * level[local] / denominator
-        };
-        level[local] = left - right;
-        left = right;
-    }
-    level[degree] = left;
     Some(())
 }
 
@@ -2418,7 +2398,7 @@ impl<const S: usize> Partials<S> {
         }
         let mut vectors = [[FiniteReal::ZERO; 3]; N];
         for (vector, values) in vectors.iter_mut().zip(values) {
-            *vector = FiniteReal::array(values)?;
+            *vector = FiniteReal::admit(values)?;
         }
         Some(vectors)
     }
@@ -2431,7 +2411,7 @@ impl<const S: usize> Partials<S> {
             if !self.scales[sum].iter().all(|s| s.is_finite()) {
                 return None;
             }
-            *vector = FiniteReal::array(self.values[sum])?;
+            *vector = FiniteReal::admit(self.values[sum])?;
         }
         Some(vectors)
     }
@@ -2493,7 +2473,7 @@ fn accepted_point<const S: usize>(
     let offset = partials.values[POINT];
     let point = [0, 1, 2].map(|axis| reference[axis] + offset[axis]);
     accepted(&[point], &[partials.scales[POINT]], acceptance).then_some(())?;
-    FiniteReal::array(point)
+    FiniteReal::admit(point)
 }
 
 #[inline]
@@ -3045,7 +3025,7 @@ fn curve_second_with_support<const N: usize, const RATIONAL: bool>(
         }
         d2_vals
     };
-    let second = FiniteReal::array(d2_vals)?;
+    let second = FiniteReal::admit(d2_vals)?;
     let sized = if support > 2 { support } else { 0 };
     let work = if charged {
         basis.value_work()
@@ -3187,7 +3167,7 @@ fn curve_point_slice_fixed<P: GridPole, const SUP: usize, const RATIONAL: bool>(
     if !accepted(&[point_values], &[point_scales], acceptance) {
         return None;
     }
-    let point = FiniteReal::array(point_values)?;
+    let point = FiniteReal::admit(point_values)?;
     let sized = if SUP > 2 { SUP } else { 0 };
     let point_work = if charged {
         basis.value_work() + sized * TERM_WORK
@@ -3593,10 +3573,10 @@ fn curve_first_slice_fixed<P: GridPole, const SUP: usize, const RATIONAL: bool>(
     if !accepted(&[point_values], &[point_scales], acceptance) {
         return None;
     }
-    let point = FiniteReal::array(point_values)?;
+    let point = FiniteReal::admit(point_values)?;
     let point_work = basis.value_work() + sum_work;
     let tangent = if accepted(&[du_values], &[du_scales], acceptance) {
-        FiniteReal::array(du_values).map(|tangent| (tangent, basis.slope_work() + sized + sum_work))
+        FiniteReal::admit(du_values).map(|tangent| (tangent, basis.slope_work() + sized + sum_work))
     } else {
         None
     };
@@ -3850,10 +3830,10 @@ fn curve_with_support<const ORDER: usize, const N: usize, const RATIONAL: bool, 
     if !accepted(&[point_values], &[point_scales], acceptance) {
         return None;
     }
-    let point = FiniteReal::array(point_values)?;
+    let point = FiniteReal::admit(point_values)?;
     let point_work = basis.value_work() + sum_work;
     let tangent = if ORDER >= 1 && accepted(&[du_values], &[du_scales], acceptance) {
-        FiniteReal::array(du_values).map(|tangent| (tangent, basis.slope_work() + sized + sum_work))
+        FiniteReal::admit(du_values).map(|tangent| (tangent, basis.slope_work() + sized + sum_work))
     } else {
         None
     };

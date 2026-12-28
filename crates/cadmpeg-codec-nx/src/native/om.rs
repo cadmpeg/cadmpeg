@@ -2490,6 +2490,9 @@ pub(super) struct ExternalReferenceRecord {
     pub(super) id: String,
     /// Record type from the external-reference directory.
     record_id: u32,
+    /// Zero-based entry ordinal within the record (`0` for the first entry).
+    #[serde(skip)]
+    entry_ordinal: usize,
     /// Count declared before the four ID slots.
     declared_count: u16,
     /// Four uninterpreted little-endian ID slots.
@@ -2735,10 +2738,17 @@ pub(super) fn external_reference_records(
     let parsed = container.external_reference_records();
     let mut output = Vec::new();
     for (entry, record) in parsed {
-        let id = format!(
-            "nx:external-reference-record:{}#{}",
-            entry.name, record.record_id
-        );
+        let id = if record.entry_ordinal == 0 {
+            format!(
+                "nx:external-reference-record:{}#{}",
+                entry.name, record.record_id
+            )
+        } else {
+            format!(
+                "nx:external-reference-record:{}#{}-{}",
+                entry.name, record.record_id, record.entry_ordinal
+            )
+        };
         let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
         let source_offset = entry_offset
             .checked_add(cadmpeg_core::decode::u64_from_index(record.offset))
@@ -2748,6 +2758,7 @@ pub(super) fn external_reference_records(
         output.push(ExternalReferenceRecord {
             id,
             record_id: record.record_id,
+            entry_ordinal: record.entry_ordinal,
             declared_count: record.declared_count,
             id_slots: record.id_slots,
             handles: record.handles,
@@ -2766,6 +2777,7 @@ pub(super) fn external_reference_indexed_records(
     let decoded_by_key = cadmpeg_core::decode::unique_index(
         decoded
             .iter()
+            .filter(|record| record.entry_ordinal == 0)
             .map(|record| ((record.source_entry.as_str(), record.record_id), record)),
     );
     let parsed = container.external_reference_indexed_records();
@@ -3614,7 +3626,7 @@ pub(super) fn data_blocks(
             let sha256 = cadmpeg_ir::hash::digest::Sha256Digest::digest(block.bytes);
 
             output.push(DataBlock {
-                id: format!("nx:om-data-blocks-{section_ordinal}:block#{block_ordinal}"),
+                id: crate::container::OffsetBlockId::mint(section_ordinal, block_ordinal),
                 section_ordinal: u32::try_from(section_ordinal).map_err(|_| {
                     CodecError::malformed("NX data block section ordinal overflows u32")
                 })?,
@@ -3687,7 +3699,7 @@ pub(super) fn data_block_control_forms(
             }
         };
         let id = format!("nx:om-data-block-control-forms:form#{section_ordinal}");
-        let data_block = format!("nx:om-data-blocks-{section_ordinal}:block#0");
+        let data_block = crate::container::OffsetBlockId::mint(section_ordinal, 0);
         let source_offset = entry
             .file_span()
             .map_or(0, |(offset, _)| offset)
@@ -3725,7 +3737,7 @@ pub(super) fn data_block_control_values(
             continue;
         };
         let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
-        let data_block = format!("nx:om-data-blocks-{section_ordinal}:block#0");
+        let data_block = crate::container::OffsetBlockId::mint(section_ordinal, 0);
         for (ordinal, value) in values.into_iter().enumerate() {
             let ordinal = u32::try_from(ordinal).map_err(|_| {
                 CodecError::malformed("NX data block control value ordinal overflows u32")
@@ -3810,7 +3822,7 @@ pub(super) fn data_block_control_class_references(
                 .ok_or_else(|| CodecError::malformed("NX control class source offset overflows"))?;
             rows.push(DataBlockControlClassReference {
                 id: format!("nx:om-data-block-control-class-references-{section_ordinal}:class#{ordinal_u32}"),
-                data_block: format!("nx:om-data-blocks-{section_ordinal}:block#0"),
+                data_block: crate::container::OffsetBlockId::mint(section_ordinal, 0),
                 ordinal: ordinal_u32,
                 class_ordinal,
                 class,
@@ -3844,7 +3856,7 @@ pub(super) fn data_block_control_index_values(
         };
         let leading_value_width = leading_value.map_or(0, ControlLeadingValue::width);
         let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
-        let data_block = format!("nx:om-data-blocks-{section_ordinal}:block#0");
+        let data_block = crate::container::OffsetBlockId::mint(section_ordinal, 0);
         let block_count = records.len() + 1;
         for (ordinal, value) in values.into_iter().enumerate() {
             let ordinal = u32::try_from(ordinal).map_err(|_| {
@@ -3864,7 +3876,10 @@ pub(super) fn data_block_control_index_values(
                 .ok()
                 .is_some_and(|target| target < block_count)
             {
-                Some(format!("nx:om-data-blocks-{section_ordinal}:block#{value}"))
+                Some(crate::container::OffsetBlockId::mint(
+                    section_ordinal,
+                    cadmpeg_core::decode::index_from_u32(value),
+                ))
             } else {
                 None
             };
@@ -3891,7 +3906,7 @@ fn control_index_data_block(
     usize::try_from(value)
         .ok()
         .filter(|ordinal| *ordinal < block_count)
-        .map(|ordinal| format!("nx:om-data-blocks-{section_ordinal}:block#{ordinal}"))
+        .map(|ordinal| crate::container::OffsetBlockId::mint(section_ordinal, ordinal))
 }
 
 fn column_storage_block_at(
@@ -3917,7 +3932,7 @@ pub(super) fn data_block_control_references(
             continue;
         };
         let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
-        let data_block = format!("nx:om-data-blocks-{section_ordinal}:block#0");
+        let data_block = crate::container::OffsetBlockId::mint(section_ordinal, 0);
         for (ordinal, reference) in crate::om::references(control.bytes, control.offset)
             .into_iter()
             .enumerate()
@@ -4057,7 +4072,10 @@ pub(super) fn data_block_references(
                     id: format!(
                         "nx:om-data-block-references-{section_ordinal}-{block_ordinal}:reference#{ordinal}"
                     ),
-                    data_block: format!("nx:om-data-blocks-{section_ordinal}:block#{block_ordinal}"),
+                    data_block: crate::container::OffsetBlockId::mint(
+                        section_ordinal,
+                        block_ordinal,
+                    ),
                     ordinal: ordinal_u32,
                     object: reference.object_index.into(),
                     target_record: unique(&target_records),
@@ -4729,11 +4747,7 @@ pub(super) fn expressions(
         let markers = std::cell::OnceCell::new();
         for expression in crate::om::numeric_expressions(payload) {
             let offsets = markers.get_or_init(|| {
-                payload
-                    .windows(b"hostglobalvariables".len())
-                    .enumerate()
-                    .filter_map(|(i, w)| (w == b"hostglobalvariables").then_some(i))
-                    .collect::<Vec<_>>()
+                crate::om::scan::prefix_matches(payload, b"hostglobalvariables").collect::<Vec<_>>()
             });
             let count =
                 offsets.partition_point(|&i| i + b"hostglobalvariables".len() <= expression.offset);

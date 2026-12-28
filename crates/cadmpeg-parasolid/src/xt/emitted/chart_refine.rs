@@ -520,6 +520,7 @@ fn seed_on_supports(refiner: &Refiner<'_, '_>, point: Point3) -> bool {
             point,
             seed,
             REFINED_CHORD_TOLERANCE_MM,
+            None,
         ) {
             Ok(Some(uv)) => {
                 refiner.seeds.borrow_mut()[slot] = Some(uv.get());
@@ -538,13 +539,23 @@ fn seed_on_supports(refiner: &Refiner<'_, '_>, point: Point3) -> bool {
     seeded
 }
 
+fn support_distance(
+    refiner: &Refiner<'_, '_>,
+    slot: usize,
+    support: Support<'_, '_, '_>,
+    point: Point3,
+    track: impl FnOnce(&BlendGeometry<'_, '_>, usize, Point3) -> Option<(Point3, Vector3)>,
+) -> Option<f64> {
+    let (foot, _) = match support {
+        Support::Analytic(_) | Support::Pipe(_) => support_foot(refiner, slot, support, point)?,
+        Support::Track(blend, side) => track(blend, side, point)?,
+    };
+    Some(foot.distance(point))
+}
+
 fn point_within_supports(refiner: &Refiner<'_, '_>, point: Point3, tolerance: f64) -> Option<bool> {
     for (slot, support) in refiner.supports.into_iter().enumerate() {
-        let (foot, _) = match support {
-            Support::Analytic(_) | Support::Pipe(_) => support_foot(refiner, slot, support, point)?,
-            Support::Track(blend, side) => track_foot(blend, side, point)?,
-        };
-        if foot.distance(point) > tolerance {
+        if support_distance(refiner, slot, support, point, track_foot)? > tolerance {
             return Some(false);
         }
     }
@@ -566,11 +577,13 @@ fn track_foot(
 fn on_supports(refiner: &Refiner<'_, '_>, point: Point3) -> Option<f64> {
     let mut distance: f64 = 0.0;
     for (slot, support) in refiner.supports.into_iter().enumerate() {
-        let (foot, _) = match support {
-            Support::Analytic(_) | Support::Pipe(_) => support_foot(refiner, slot, support, point)?,
-            Support::Track(blend, _) => blend.pipe_foot(point)?,
-        };
-        distance = distance.max(foot.distance(point));
+        distance = distance.max(support_distance(
+            refiner,
+            slot,
+            support,
+            point,
+            |blend, _, point| blend.pipe_foot(point),
+        )?);
     }
     Some(distance)
 }

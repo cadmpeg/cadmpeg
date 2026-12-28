@@ -15,6 +15,7 @@ use cadmpeg_ir::geometry::{
     SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::units::DirectionAboveEpsilon;
 
 const EPS_TABULATED_ENDPOINT_ROUNDING: f64 = 1e-4;
 const EPS_TABULATED_FRAME_EXACT: f64 = 1.0e-9;
@@ -1327,6 +1328,7 @@ pub(in super::super) fn placed_tabulated_cylinder_directrix(
     refusal: &mut crate::lane_refusal::LaneRefusals,
 ) -> Option<(NurbsCurve, [f64; 3])> {
     let (control_points, sweep) = tabulated_cylinder_placement(replay, parameters, chart_origin)?;
+    DirectionAboveEpsilon::new(Vector3::from(sweep))?;
     let mut controls = Vec::new();
     controls.extend(control_points);
     let mut knots = Vec::new();

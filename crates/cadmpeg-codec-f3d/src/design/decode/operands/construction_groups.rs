@@ -281,8 +281,11 @@ pub(crate) fn extrude_has_selected_termination(scope: &DesignParameterScope) -> 
     matches!(
         scope.extrude_prologue(),
         Some(DesignExtrudePrologue::ReferenceAware {
+            common: cadmpeg_f3d_native::records::feature::extrude::ExtrudeShiftedCommon {
+                start: DesignExtrudeStart::ProfilePlane,
+                ..
+            },
             extent: DesignExtrudeExtent::OneSidedToFace | DesignExtrudeExtent::TwoSidedToFaces,
-            start: DesignExtrudeStart::ProfilePlane,
             first_side_target_ordinal: None,
             ..
         })
