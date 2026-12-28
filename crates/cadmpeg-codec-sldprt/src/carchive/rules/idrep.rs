@@ -2,7 +2,9 @@
 //! `moExtObject_c`, `moCStringHandle_c`.
 
 use super::super::reader::{bad, Reader, Res, Stop, V};
+use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::three_int_identity_own as three_int;
+use crate::word::LONG_TAG_WORD;
 
 pub(crate) fn cstringhandle(r: &mut Reader<'_>) -> Res<V> {
     let text = r.cstring()?;
@@ -28,13 +30,13 @@ pub(crate) fn extobject(reader: &mut Reader<'_>) -> Res<V> {
         // One to three document strings: a string stands only where its marker does.
         reader.cstring()?;
         for _ in 1..EXT_OBJECT_STRINGS {
-            if reader.eq(reader.p, &[0xff, 0xfe, 0xff]) {
+            if reader.eq(reader.p, &STRING_MARKER) {
                 reader.cstring()?;
             }
         }
     }
     let at = reader.p;
-    let Some(stop) = reader.find(&[0xff, 0xfe, 0xff], at, at + 64) else {
+    let Some(stop) = reader.find(&STRING_MARKER, at, at + 64) else {
         return Err(bad("ExtObject: no configuration string"));
     };
     let x_value = stop - at;
@@ -64,8 +66,6 @@ pub(crate) fn fr(r: &mut Reader<'_>) -> Res<V> {
         ("ts", V::from(ts)),
     ]))
 }
-
-const LONG_REFERENCE: u16 = 0x7fff;
 
 const MACRO_FEATURE_REP_WORDS: u32 = 64;
 const MACRO_FEATURE_REP_FIXED: usize = 2;
@@ -159,9 +159,7 @@ pub(crate) fn rep(r: &mut Reader<'_>) -> Res<V> {
         .last_class()
         .ok_or_else(|| bad("id rep without a class"))?;
     if r.eq(r.p, &[0xff, 0xff, 1, 0])
-        || (super::feature::objat(r, r.p)
-            && r.pu16(r.p)? & 0x8000 != 0
-            && !super::feature::isclass(r, r.p, &["moFR_c"])?)
+        || (super::feature::objat(r, r.p) && !super::feature::isclass(r, r.p, &["moFR_c"])?)
     {
         let feature = r.obj(None)?;
         if !super::feature::isclass(r, r.p, &["moFR_c"])? {
@@ -169,7 +167,7 @@ pub(crate) fn rep(r: &mut Reader<'_>) -> Res<V> {
             return Ok(V::map([("feature", V::from(feature))]));
         }
         // The owner written in place, then the `moFR_c`.
-    } else if r.pu16(r.p)? == LONG_REFERENCE {
+    } else if r.pu16(r.p)? == LONG_TAG_WORD {
         r.ptr(None)?;
     } else {
         r.u16()?;
@@ -216,7 +214,6 @@ pub(crate) fn rep(r: &mut Reader<'_>) -> Res<V> {
                         && super::refs::VERSION_GAPS.into_iter().any(|gap| {
                             r.zeros(r.p + 8, gap) && super::feature::isver(r, r.p + 8 + gap)
                         }))
-                    || (r.zeros(r.p, 8) && super::feature::is_handle_block_version(r, r.p + 8))
                     || super::refs::hop_at(r, r.p)
                     || (r.zeros(r.p, 2) && super::refs::hop_at(r, r.p + 2)))
             {

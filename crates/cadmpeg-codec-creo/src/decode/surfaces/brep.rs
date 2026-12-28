@@ -37,7 +37,7 @@ use crate::curve::ChartPaths;
 use crate::decode::analytic::carriers::{
     enclosing_loop, geometry_section_record, native_face_orientations, ordered_face_loops,
     ordered_parameter_face_loops, periodic_twin_partners, place_on_containing_turn,
-    placed_carriers, polygon_strictly_contains_polygon, valid_parameter_polygon,
+    polygon_strictly_contains_polygon, valid_parameter_polygon,
 };
 use crate::decode::analytic::edges::{
     direct_line_edge_carrier, full_periodic_conic_edge_parameter_range,
@@ -81,7 +81,8 @@ const EPS_FULL_TURN_AGREE: f64 = 1.0e-10;
 const FACE_REJECTION_SAMPLE_LIMIT: usize = 4;
 
 #[derive(Clone, Copy)]
-pub(in crate::decode) struct NativeBrepCurveEvidence<'a> {
+pub(in crate::decode) struct NativeBrepInputs<'a> {
+    pub(in crate::decode) carriers: &'a crate::decode::analytic::carriers::PlacedCarrierState<'a>,
     pub(in crate::decode) derived_intersections: &'a BTreeSet<CurveId>,
     pub(in crate::decode) nurbs_endpoints: &'a BTreeSet<CurveId>,
 }
@@ -3377,9 +3378,10 @@ impl GatedComponents<'_, '_> {
             if !self.neutral_edge_curves.contains(&curve_id) {
                 return Ok(Vec::new());
             }
+            let vis = self.scan.curves.visibility(curve_id);
             let mut records = vec![
-                compose_checked(self.scan.curves.curve_namespace(curve_id).0, curve_id)?,
-                compose_checked(self.scan.curves.edge_namespace(curve_id), curve_id)?,
+                compose_checked(vis.curve, curve_id)?,
+                compose_checked(vis.edge, curve_id)?,
             ];
             for vertex in self.edge_vertices.get(&curve_id).into_iter().flatten() {
                 records.push(compose_checked(&crate::identity::VISIBGEOM_VERTEX, vertex)?);
@@ -3529,7 +3531,7 @@ impl BrepShellReferences {
         let mut edge_ids = Vec::new();
         for curve_id in &shell.wire_curves {
             edge_ids.push(crate::identity::compose_checked::<EdgeId>(
-                scan.curves.edge_namespace(*curve_id),
+                scan.curves.visibility(*curve_id).edge,
                 *curve_id,
             )?);
         }
@@ -3800,11 +3802,12 @@ pub(in super::super) fn transfer_native_brep(
     scan: &ContainerScan,
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
-    curve_evidence: NativeBrepCurveEvidence<'_>,
+    inputs: NativeBrepInputs<'_>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Result<NativeBrepTransferSummary, cadmpeg_core::CodecError> {
-    let carriers = placed_carriers(ctx, scan, ir, source_carriers)?;
+    let carriers = inputs.carriers.carriers(ctx, scan, ir, source_carriers)?;
+    let curve_evidence = &inputs;
     let BrepSourceIndexes {
         planes,
         half_edges,
@@ -4066,8 +4069,9 @@ pub(in super::super) fn transfer_native_brep(
                     ))
                 });
             if let Some((geometry, witness, pcurves)) = admitted {
-                let (curve_namespace, section_name) = scan.curves.curve_namespace(row.id);
-                let id = crate::identity::compose_checked::<CurveId>(curve_namespace, row.id)?;
+                let vis = scan.curves.visibility(row.id);
+                let section_name = vis.section;
+                let id = crate::identity::compose_checked::<CurveId>(vis.curve, row.id)?;
                 let end = if witness == "planar_pcurve_endpoint_chord" {
                     Point3::from(points[0]).distance(Point3::from(points[1]))
                 } else {
@@ -4154,8 +4158,9 @@ pub(in super::super) fn transfer_native_brep(
             });
             match generator {
                 Some(Ok(generator)) => {
-                    let (curve_namespace, section_name) = scan.curves.curve_namespace(row.id);
-                    let id = crate::identity::compose_checked::<CurveId>(curve_namespace, row.id)?;
+                    let vis = scan.curves.visibility(row.id);
+                    let section_name = vis.section;
+                    let id = crate::identity::compose_checked::<CurveId>(vis.curve, row.id)?;
                     if position.is_none() {
                         model_curves.admit(id.as_str(), ir.geometry.curves.len());
                     }
@@ -4648,8 +4653,9 @@ pub(in super::super) fn transfer_native_brep(
     let mut bounded_circle_curves: BTreeSet<_> = revolution_ranges.keys().copied().collect();
     for curve_id in &neutral_edge_curves {
         let [start, end] = edge_vertices[curve_id];
-        let (curve_namespace, curve_section_name) = scan.curves.curve_namespace(*curve_id);
-        let curve = crate::identity::compose_checked::<CurveId>(curve_namespace, *curve_id)?;
+        let vis = scan.curves.visibility(*curve_id);
+        let curve_section_name = vis.section;
+        let curve = crate::identity::compose_checked::<CurveId>(vis.curve, *curve_id)?;
         let points = [solved_vertices[&start], solved_vertices[&end]];
         let unbacked_closed_edge = start == end
             && closed_single_edge_curves.contains(curve_id)
@@ -4797,7 +4803,7 @@ pub(in super::super) fn transfer_native_brep(
             None
         };
         let id = crate::identity::compose_checked::<EdgeId>(
-            scan.curves.edge_namespace(*curve_id),
+            scan.curves.visibility(*curve_id).edge,
             *curve_id,
         )?;
         annotate(
@@ -5431,7 +5437,7 @@ pub(in super::super) fn transfer_native_brep(
                                 id,
                                 crate::identity::copy_checked_id(loop_id.as_str())?,
                                 crate::identity::compose_checked(
-                                    scan.curves.edge_namespace(half_edge.curve_id),
+                                    scan.curves.visibility(half_edge.curve_id).edge,
                                     half_edge.curve_id,
                                 )?,
                                 radial_next,

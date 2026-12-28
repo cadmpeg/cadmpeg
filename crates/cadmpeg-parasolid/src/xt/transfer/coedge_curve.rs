@@ -14,7 +14,6 @@ use crate::xt::graph::ParsedStreams;
 use crate::xt::identity::{XtIdentityKind, XtProfiles, XtScopeRole};
 use crate::xt::issue::XtLoss;
 use crate::xt::node_kind::NodeKind;
-use crate::xt::project::ordered_curve_candidates;
 use crate::xt::record::FixedLayout;
 
 pub(crate) struct CoedgeCurveFact {
@@ -43,24 +42,15 @@ pub(crate) fn stream_coedge_curves(
     let graph = &stream.graph;
     let scope = profiles.identity.scope(XtScopeRole::Stream(ordinal))?;
     let mut curves = BTreeMap::<u32, (CurveId, CurveGeometry)>::new();
-    for (ci, (geometry, node)) in ordered_curve_candidates(graph).into_iter().enumerate() {
-        let id: CurveId = scope.id_from_display_kind(
-            profiles.identity.kind(XtIdentityKind::Curve),
-            profiles.identity.carrier_key(ci, Some(node.xmt())),
-        )?;
-        curves.insert(node.xmt(), (id, geometry));
-    }
+    super::insert_analytic_curve_carriers(graph, &scope, profiles.identity, &mut curves)?;
     let nurbs = parsed.parse_nurbs(index, layout);
-    for (ci, curve) in nurbs.curves.iter().enumerate() {
-        let Some(node) = graph.at_pos(curve.pos) else {
-            continue;
-        };
-        let id: CurveId = scope.id_from_display_kind(
-            profiles.identity.kind(XtIdentityKind::NurbsCurve),
-            profiles.identity.carrier_key(ci, Some(node.xmt())),
-        )?;
-        curves.insert(node.xmt(), (id, curve.geometry.clone()));
-    }
+    super::insert_nurbs_curve_carriers(
+        graph,
+        &scope,
+        profiles.identity,
+        &nurbs.curves,
+        &mut curves,
+    )?;
     let mut trimmed = BTreeMap::new();
     for curve in graph.trimmed_curves() {
         trimmed.insert(curve.xmt, curve.state);
