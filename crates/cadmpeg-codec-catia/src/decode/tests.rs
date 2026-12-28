@@ -385,6 +385,10 @@ fn every_transferred_vertex_needs_a_stored_row_and_not_the_reverse() {
     ] {
         assert!(!on_rows(&[miss]));
     }
+    assert_eq!(
+        super::points_lie_on_rows_bounded(rows.iter().copied(), &rows, 1.0e-5, 1),
+        super::RowCheck::Bounded
+    );
 }
 
 #[test]

@@ -376,12 +376,18 @@ fn e5_result_conflict(
         let points = &output.ir.geometry.points;
         points.iter().map(|point| point.position().get()).collect()
     };
-    (!points_lie_on_rows(
+    match points_lie_on_rows_bounded(
         positions(e5).into_iter(),
         &positions(nested),
         NESTED_SPINE_E5_VERTEX_REACH_MM,
-    ))
-    .then_some("it has no vertex at a vertex of the E5 result")
+        MAX_NESTED_SPINE_ROW_COMPARISONS,
+    ) {
+        RowCheck::AllOnRows => None,
+        RowCheck::Missing => Some("it has no vertex at a vertex of the E5 result"),
+        RowCheck::Bounded => Some(
+            "the comparison limit was reached before every vertex of the E5 result was checked",
+        ),
+    }
 }
 
 fn nested_spine_conflict(
@@ -412,19 +418,60 @@ fn nested_spine_conflict(
         .map(cadmpeg_ir::units::FinitePoint3::get)
         .collect::<Vec<_>>();
     Ok(
-        (!points_lie_on_rows(transferred, &stored, NESTED_SPINE_ROW_REACH_MM))
-            .then_some("a vertex lies on no stored vertex row"),
+        match points_lie_on_rows_bounded(
+            transferred,
+            &stored,
+            NESTED_SPINE_ROW_REACH_MM,
+            MAX_NESTED_SPINE_ROW_COMPARISONS,
+        ) {
+            RowCheck::AllOnRows => None,
+            RowCheck::Missing => Some("a vertex lies on no stored vertex row"),
+            RowCheck::Bounded => {
+                Some("the comparison limit was reached before every vertex was checked")
+            }
+        },
     )
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RowCheck {
+    AllOnRows,
+    Missing,
+    Bounded,
+}
+
+#[cfg(test)]
 fn points_lie_on_rows(points: impl Iterator<Item = Point3>, rows: &[Point3], reach: f64) -> bool {
+    matches!(
+        points_lie_on_rows_bounded(points, rows, reach, MAX_NESTED_SPINE_ROW_COMPARISONS),
+        RowCheck::AllOnRows
+    )
+}
+
+fn points_lie_on_rows_bounded(
+    points: impl Iterator<Item = Point3>,
+    rows: &[Point3],
+    reach: f64,
+    limit: usize,
+) -> RowCheck {
     let grid = PointGrid::<_, 3>::of(reach, rows.iter().copied());
-    let budget = WorkBudget::new(MAX_NESTED_SPINE_ROW_COMPARISONS);
-    points.into_iter().all(|point| {
-        grid.around(point)
-            .take_while(|_| budget.charge())
-            .any(|row| rows[row].distance(point) <= reach)
-    })
+    let budget = WorkBudget::new(limit);
+    for point in points {
+        let mut found = false;
+        for row in grid.around(point) {
+            if !budget.charge() {
+                return RowCheck::Bounded;
+            }
+            if rows[row].distance(point) <= reach {
+                found = true;
+                break;
+            }
+        }
+        if !found {
+            return RowCheck::Missing;
+        }
+    }
+    RowCheck::AllOnRows
 }
 
 struct FinishDecodeInputs<'input0, 'input1, 'input2, 'input3> {
@@ -527,7 +574,7 @@ fn finish_decode(
     if tables.exhausted() {
         crate::display_mesh::charge_exhausted(&mut report);
     }
-    crate::mesh_owner::bind_and_orient(ctx, &mut ir, &mut annotations)?;
+    crate::mesh_owner::bind_and_orient(ctx, &mut ir, &mut annotations, &mut report.losses)?;
     crate::families::freeform::surface_caches::complete_rolling_balls(
         ctx,
         &mut ir,
@@ -1147,6 +1194,14 @@ legacy_named_value_count = legacy.named_values,
     };
     let mds = scan.main_data_stream();
     let scene = mds.and_then(container::scene_tree::SceneTree::read);
+    if mds.is_some_and(|bytes| bytes.len() >= 20 && bytes.starts_with(&[0xa3, 0xff]))
+        && scene.as_ref().is_none_or(|tree| tree.truncated)
+    {
+        report.losses.push(
+            CatiaLossCode::SourceSceneTreeUnread
+                .note("the MainDataStream scene tree stopped at an unreadable node or limit"),
+        );
+    }
     let mut selections = crate::design_v11::Selections::default();
     let stale = crate::design_v11::stale_records(&named, &modeling_graph_scope);
     if ctx.depth() >= cadmpeg_core::decode::DecodeDepth::Design {
@@ -1246,7 +1301,14 @@ legacy_named_value_count = legacy.named_values,
     let producers = if ir.design.scopes.is_empty() {
         Vec::new()
     } else {
-        crate::design_v11::producers::read(&reports.read, &named, &native, &ir.geometry)
+        let (producers, bounded) =
+            crate::design_v11::producers::read(&reports.read, &named, &native, &ir.geometry);
+        if bounded {
+            report.losses.push(CatiaLossCode::DesignProducersBounded.note(
+                "the producer search stopped at its tag-read allowance; remaining bodies have no stated producer",
+            ));
+        }
+        producers
     };
     let unclosed_list_count = native
         .object_graphs
@@ -1564,6 +1626,34 @@ fn decode_result(
         }
     }
     crate::assemble::state_loopless_faces(&mut ir, &mut body.losses);
+    if scan.preview_unreadable {
+        body.losses.push(
+            CatiaLossCode::MetadataPreviewUnreadable.note(
+                "the outer CATPreview stream holds non-zero bytes whose JPEG could not be read",
+            ),
+        );
+    }
+    if scan.summary_ambiguous {
+        body.losses.push(CatiaLossCode::SourceSummaryAmbiguous.note(
+            "outer CATPropertySets streams store conflicting document summaries; none was kept",
+        ));
+    }
+    if scan.nested_store_bounded {
+        body.losses
+            .push(CatiaLossCode::SourceNestedStoreBounded.note(
+            "the nested-store scan stopped at its read allowance and skipped a candidate stream",
+        ));
+    }
+    if scan.outer_stream_ambiguities > 0 {
+        body.losses
+            .push(CatiaLossCode::SourceOuterStreamAmbiguous.note_count(
+                scan.outer_stream_ambiguities,
+                format!(
+                    "{} outer stream name(s) have more than one descriptor",
+                    scan.outer_stream_ambiguities
+                ),
+            ));
+    }
     if !ctx.container_only() {
         if let Some(preview) = &scan.preview {
             match ctx.admit_optional(

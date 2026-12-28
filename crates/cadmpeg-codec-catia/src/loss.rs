@@ -34,6 +34,20 @@ pub(crate) enum CatiaLossCode {
     SourceDialectUnverified,
     HeaderControlsOmitted,
     PreviewAssetOmitted,
+    /// A `CATPreview` stream has non-zero bytes whose JPEG could not be read.
+    MetadataPreviewUnreadable,
+    /// The outer directory lists more than one stream descriptor for the same name.
+    SourceOuterStreamAmbiguous,
+    /// Conflicting `CATPropertySets` summary records leave no governing summary.
+    SourceSummaryAmbiguous,
+    /// A `MainDataStream` scene tree after `A3 FF` stopped at an unreadable node or limit.
+    SourceSceneTreeUnread,
+    /// A solid body has multiple single-shell regions and a shell lacks display triangles.
+    TopologyShellSideUnresolved,
+    /// The producer search stopped at its tag-read allowance.
+    DesignProducersBounded,
+    /// The nested-store scan skipped a candidate stream at its read allowance.
+    SourceNestedStoreBounded,
     SourceNonPartDocumentKind,
     SourceRouteFellThrough,
     SourceAnnotationCollision,
@@ -458,6 +472,13 @@ impl CatiaLossCode {
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::HeaderControlsOmitted => "metadata.header-controls-omitted",
             Self::PreviewAssetOmitted => "metadata.preview-asset-omitted",
+            Self::MetadataPreviewUnreadable => "metadata.preview-unreadable",
+            Self::SourceOuterStreamAmbiguous => "source.outer-stream-ambiguous",
+            Self::SourceSummaryAmbiguous => "source.summary-ambiguous",
+            Self::SourceSceneTreeUnread => "source.scene-tree-unread",
+            Self::TopologyShellSideUnresolved => "topology.shell-side-unresolved",
+            Self::DesignProducersBounded => "design.producers-bounded",
+            Self::SourceNestedStoreBounded => "source.nested-store-bounded",
             Self::SourceNonPartDocumentKind => "source.non-part-document-kind",
             Self::AssemblyPlacementsNotTransferred => "assembly.placements-not-transferred",
             Self::AssemblyInstancesNotTransferred => "assembly.instances-not-transferred",
@@ -775,11 +796,18 @@ impl CatiaLossCode {
             Self::HeaderControlsOmitted
             | Self::DrawingContentNotTransferred
             | Self::DrawingRecordsUnread => LossTaxonomy::MetadataNotTransferred,
-            Self::PreviewAssetOmitted => LossTaxonomy::AssetNotTransferred,
+            Self::PreviewAssetOmitted | Self::MetadataPreviewUnreadable => {
+                LossTaxonomy::AssetNotTransferred
+            }
             Self::SourceRouteFellThrough
             | Self::SourceAnnotationCollision
             | Self::SourceCatalogScanBounded
             | Self::SourceObjectGraphScanBounded
+            | Self::SourceOuterStreamAmbiguous
+            | Self::SourceSummaryAmbiguous
+            | Self::SourceSceneTreeUnread
+            | Self::DesignProducersBounded
+            | Self::SourceNestedStoreBounded
             | Self::SourceNonPartDocumentKind
             | Self::SourceAllocationReferenceReadingInferred
             | Self::TopologySheetComponentsInferred
@@ -919,6 +947,7 @@ impl CatiaLossCode {
             | Self::TopologyZeroEntityNotTransferred
             | Self::TopologyZeroEntityFaceUnresolved
             | Self::TopologyStandardPointsUnlinked
+            | Self::TopologyShellSideUnresolved
             | Self::TopologyFaceBoundaryUnstated
             | Self::TopologyStoredBoundaryOpen => LossTaxonomy::TopologyNotTransferred,
             Self::TopologyZeroEntityGaugeSubstituted
@@ -1046,6 +1075,13 @@ mod tests {
                 "source.dialect-unverified",
                 "metadata.header-controls-omitted",
                 "metadata.preview-asset-omitted",
+                "metadata.preview-unreadable",
+                "source.outer-stream-ambiguous",
+                "source.summary-ambiguous",
+                "source.scene-tree-unread",
+                "topology.shell-side-unresolved",
+                "design.producers-bounded",
+                "source.nested-store-bounded",
                 "source.non-part-document-kind",
                 "source.route-fell-through",
                 "source.annotation-identity-collision",

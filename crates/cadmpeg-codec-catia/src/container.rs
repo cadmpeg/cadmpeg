@@ -191,24 +191,43 @@ pub(crate) fn preview_image_in_outer(
     data: &[u8],
     outer: Option<&InnerDir>,
 ) -> Option<PreviewImage> {
-    let outer = outer?;
-    let descriptor =
-        unique_largest_descriptor(outer.descriptors.iter().filter(|d| d.name == "CATPreview"))?;
-    let (bytes, base_offset) = descriptor_bytes(data, descriptor, outer.inner)?;
+    preview_image_status(data, outer).0
+}
+
+fn preview_image_status(data: &[u8], outer: Option<&InnerDir>) -> (Option<PreviewImage>, bool) {
+    let Some(outer) = outer else {
+        return (None, false);
+    };
+    let Some(descriptor) =
+        unique_largest_descriptor(outer.descriptors.iter().filter(|d| d.name == "CATPreview"))
+    else {
+        return (None, false);
+    };
+    let Some((bytes, base_offset)) = descriptor_bytes(data, descriptor, outer.inner) else {
+        return (None, false);
+    };
     let prefix = crate::layout::preview_stream_prefix::RESERVED_VALUE;
+    if bytes.as_ref() == prefix {
+        return (None, false);
+    }
     let (skip, body) = match bytes.strip_prefix(&prefix) {
         Some(rest) => (prefix.len(), rest),
         None => (0, bytes.as_ref()),
     };
-    let (end, frame) = jpeg_extent(body)?;
+    let Some((end, frame)) = jpeg_extent(body) else {
+        return (None, true);
+    };
     let file_offset = base_offset.and_then(|base| base.checked_add(u64_from_index(skip)));
-    Some(PreviewImage {
-        file_offset,
-        width: frame.width,
-        height: frame.height,
-        components: frame.components,
-        data: body[..end].to_vec(),
-    })
+    (
+        Some(PreviewImage {
+            file_offset,
+            width: frame.width,
+            height: frame.height,
+            components: frame.components,
+            data: body[..end].to_vec(),
+        }),
+        false,
+    )
 }
 
 /// Decode the unique document-level summary information from the outer
@@ -218,7 +237,16 @@ pub(crate) fn summary_information(
     data: &[u8],
     outer: Option<&InnerDir>,
 ) -> Option<property_sets::SummaryInformation> {
-    let outer = outer?;
+    summary_information_status(data, outer).0
+}
+
+fn summary_information_status(
+    data: &[u8],
+    outer: Option<&InnerDir>,
+) -> (Option<property_sets::SummaryInformation>, bool) {
+    let Some(outer) = outer else {
+        return (None, false);
+    };
     let mut summaries = Vec::new();
     for descriptor in outer
         .descriptors
@@ -234,7 +262,11 @@ pub(crate) fn summary_information(
             }
         }
     }
-    (summaries.len() == 1).then(|| summaries.remove(0))
+    if summaries.len() == 1 {
+        (Some(summaries.remove(0)), false)
+    } else {
+        (None, summaries.len() > 1)
+    }
 }
 
 struct StorageProperties {
@@ -793,8 +825,16 @@ pub(crate) struct ContainerScan<'a> {
     main_data_stream: Option<MainDataStream>,
     /// Exact JPEG preview extracted from the outer `CATPreview` stream.
     pub(crate) preview: Option<PreviewImage>,
+    /// True when `CATPreview` contains non-zero bytes whose JPEG could not be read.
+    pub(crate) preview_unreadable: bool,
     /// Unique document summary information from outer `CATPropertySets`.
     pub(crate) summary: Option<property_sets::SummaryInformation>,
+    /// True when outer `CATPropertySets` streams hold conflicting summaries.
+    pub(crate) summary_ambiguous: bool,
+    /// True when the nested-store scan skipped a candidate at its read budget.
+    pub(crate) nested_store_bounded: bool,
+    /// Count of outer stream names listed by more than one descriptor.
+    pub(crate) outer_stream_ambiguities: usize,
     pub(crate) external_references: Vec<ExternalReference>,
     pub(crate) document_name: Option<String>,
     pub(crate) finjpl_segments: Vec<FinjplSegment>,
@@ -941,8 +981,8 @@ pub(crate) fn logical_record_streams<'scan>(
                 .filter(|descriptor| descriptor.name == name),
         )
     };
-    let main = canonical("MainDataStream");
-    let surface = canonical("SurfacicReps");
+    let main = canonical(STREAM_MAIN_DATA);
+    let surface = canonical(STREAM_SURFACIC_REPS);
     let mut room = scan.data.len();
     for (directory, descriptor) in record_descriptors(scan) {
         let is = |canonical: Option<&Descriptor>| {
@@ -1193,8 +1233,8 @@ pub fn classify_v5_document(data: &[u8]) -> V5DocumentKind {
     V5OuterStreamView::parse(data).map_or(V5DocumentKind::NotV5, |view| view.kind)
 }
 
-const STREAM_MAIN_DATA: &str = "MainDataStream";
-const STREAM_SURFACIC_REPS: &str = "SurfacicReps";
+pub(super) const STREAM_MAIN_DATA: &str = "MainDataStream";
+pub(super) const STREAM_SURFACIC_REPS: &str = "SurfacicReps";
 
 const KIND_BY_CLASS: [(&str, V5DocumentKind); 8] = [
     ("CATPrtCont", V5DocumentKind::CatPart),
@@ -1238,7 +1278,6 @@ fn classify_v5_with_outer<S: AsRef<str>>(
     declared_classes: &[S],
     nested_part: impl FnOnce() -> bool,
 ) -> V5DocumentKind {
-    const UTF16_MAIN_DATA: &[u8] = b"M\0a\0i\0n\0D\0a\0t\0a\0S\0t\0r\0e\0a\0m\0";
     const UTF16_SURFACIC_REPS: &[u8] = b"S\0u\0r\0f\0a\0c\0i\0c\0R\0e\0p\0s\0";
 
     if let Some(kind) = kind_of(|class| declared_classes.iter().any(|c| c.as_ref() == class)) {
@@ -1276,7 +1315,7 @@ fn classify_v5_with_outer<S: AsRef<str>>(
 
     if find(data, STREAM_MAIN_DATA.as_bytes()).is_some()
         || find(data, STREAM_SURFACIC_REPS.as_bytes()).is_some()
-        || find(data, UTF16_MAIN_DATA).is_some()
+        || find(data, UTF16_MAIN_DATA_STREAM).is_some()
         || find(data, UTF16_SURFACIC_REPS).is_some()
     {
         return V5DocumentKind::CatPart;
@@ -1297,7 +1336,7 @@ pub(crate) fn is_standalone_cgr_prefix(prefix: &[u8]) -> bool {
         return false;
     };
     let has = |name: &str| dir.descriptors.iter().any(|desc| desc.name == name);
-    has("SceneGraph") && !has("Data") && !has("MainDataStream")
+    has("SceneGraph") && !has("Data") && !has(STREAM_MAIN_DATA)
 }
 
 pub(crate) fn fbb_run_ranges(body: &[u8]) -> Vec<Range<usize>> {
@@ -1358,7 +1397,8 @@ pub(crate) fn has_framed_analytic_marker(data: &[u8]) -> bool {
 }
 
 pub(crate) fn has_main_data_stream_name(data: &[u8]) -> bool {
-    find(data, b"MainDataStream").is_some() || find(data, UTF16_MAIN_DATA_STREAM).is_some()
+    find(data, STREAM_MAIN_DATA.as_bytes()).is_some()
+        || find(data, UTF16_MAIN_DATA_STREAM).is_some()
 }
 
 /// Every complete counted `05 08 01` vertex table, in file order.
@@ -1849,7 +1889,7 @@ fn brep_stream(
     let Some(surf) = unique_largest_descriptor(
         dir.descriptors
             .iter()
-            .filter(|descriptor| descriptor.name == "SurfacicReps"),
+            .filter(|descriptor| descriptor.name == STREAM_SURFACIC_REPS),
     ) else {
         return Ok((None, Some(MainDataStream::Standalone(out))));
     };
@@ -1870,7 +1910,7 @@ fn main_data_stream(
     let Some(main) = unique_largest_descriptor(
         dir.descriptors
             .iter()
-            .filter(|descriptor| descriptor.name == "MainDataStream"),
+            .filter(|descriptor| descriptor.name == STREAM_MAIN_DATA),
     ) else {
         return Ok(None);
     };
@@ -1916,7 +1956,7 @@ pub(crate) fn scan_bytes<'a>(
         .ok_or_else(|| CodecError::malformed("truncated outer directory length"))?;
 
     let outer = parse_outer_stream_directory(&data);
-    let inner = nested_store::select(&data, outer.as_ref());
+    let (inner, nested_store_bounded) = nested_store::select_status(&data, outer.as_ref());
     let (brep, main_data_stream) = match inner.as_ref() {
         Some(dir) => brep_stream(ctx, &data, dir)?,
         None => (None, None),
@@ -1935,8 +1975,15 @@ pub(crate) fn scan_bytes<'a>(
         Some(body) => finjpl_segments(body),
         None => Vec::new(),
     };
-    let preview = preview_image_in_outer(&data, outer.as_ref());
-    let summary = summary_information(&data, outer.as_ref());
+    let (preview, preview_unreadable) = preview_image_status(&data, outer.as_ref());
+    let (summary, summary_ambiguous) = summary_information_status(&data, outer.as_ref());
+    let outer_stream_ambiguities = outer.as_ref().map_or(0, |outer| {
+        let mut counts = std::collections::BTreeMap::<&str, usize>::new();
+        for descriptor in &outer.descriptors {
+            *counts.entry(descriptor.name.as_str()).or_default() += 1;
+        }
+        counts.values().filter(|&&count| count > 1).count()
+    });
     let outer_container_inventory = container_inventory(&data, outer.as_ref());
 
     let mut census = Census {
@@ -1971,7 +2018,11 @@ pub(crate) fn scan_bytes<'a>(
         brep,
         main_data_stream,
         preview,
+        preview_unreadable,
         summary,
+        summary_ambiguous,
+        nested_store_bounded,
+        outer_stream_ambiguities,
         external_references: storage.external_references,
         document_name: storage.document_name,
         finjpl_segments,

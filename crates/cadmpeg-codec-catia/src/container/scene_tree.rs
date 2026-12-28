@@ -56,6 +56,7 @@ pub(crate) enum Symbol {
 pub(crate) struct SceneTree {
     nodes: Vec<SceneNode>,
     representations: Vec<Representation>,
+    pub(crate) truncated: bool,
 }
 
 impl SceneTree {
@@ -64,7 +65,12 @@ impl SceneTree {
             return None;
         }
         let mut tree = Self::default();
-        tree.node(mds, 6, 0, None)?;
+        if tree.node(mds, 6, 0, None).is_none() {
+            if tree.nodes.is_empty() {
+                return None;
+            }
+            tree.truncated = true;
+        }
         Some(tree)
     }
 
@@ -466,5 +472,17 @@ mod tests {
                 end: Vector3::new(7.0, 0.0, 0.0),
             }
         );
+    }
+
+    #[test]
+    fn a_scene_tree_with_an_unknown_child_keeps_earlier_nodes() {
+        let mut body = build_bagrep_header(1, 0x00, 1, 2);
+        body.extend([0x00, 0x95, 0x04, 0, 0, 0, 0]);
+        body.extend([0x00, 0x61]);
+        let mds = mds_from_body(body);
+        let tree = SceneTree::read(&mds).expect("earlier node stays");
+        assert!(tree.truncated);
+        assert_eq!(tree.nodes.len(), 1);
+        assert_eq!(tree.representations.len(), 1);
     }
 }
