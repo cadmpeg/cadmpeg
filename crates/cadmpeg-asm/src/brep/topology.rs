@@ -641,6 +641,10 @@ pub(super) fn collect_wire_topology_dense(
                                 .pos_of(edge_index)
                                 .filter(|&ep| view.kinds[ep].is_edge())
                             {
+                                reach.insert(
+                                    view.canon_pos(ce_pos),
+                                    super::dense::R_CONSUMED_TOPOLOGY,
+                                );
                                 keep_wire_edge_dense(
                                     inputs, out, records, view, e_pos, carriers, reach,
                                 )?;

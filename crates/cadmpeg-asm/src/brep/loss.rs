@@ -321,7 +321,7 @@ impl fmt::Display for AsmLoss<'_> {
             ),
             Self::RecordsUnread(ref kinds) => {
                 let records = kinds.values().sum::<usize>();
-                write!(formatter, "{records} record(s) of kinds that the decoder does not read are not in the document: ")?;
+                write!(formatter, "{records} record(s) that no decoded body leads to, or whose kind the decoder does not read, are not in the document: ")?;
                 write_kinds(formatter, kinds)
             }
             Self::DuplicateRecordIndices { records } => write!(
