@@ -164,7 +164,7 @@ fn sampled_bounds(
 ) -> Result<Option<[Point3; 2]>, cadmpeg_core::decode::ResourceLimit> {
     const SAMPLES_PER_SPAN: u32 = 16;
     if matches!(geometry, SolvedCurveGeometry::Line(_)) {
-        let Some(p0) = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point_solved(
+        let Some(p0) = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
             EvaluationAdmission::Standard,
             geometry,
             start,
@@ -172,7 +172,7 @@ fn sampled_bounds(
         else {
             return Ok(None);
         };
-        let Some(p1) = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point_solved(
+        let Some(p1) = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
             EvaluationAdmission::Standard,
             geometry,
             end,
@@ -206,7 +206,7 @@ fn sampled_bounds(
         for index in 0..=SAMPLES_PER_SPAN {
             let fraction = f64::from(index) / f64::from(SAMPLES_PER_SPAN);
             let parameter = span[0] * (1.0 - fraction) + span[1] * fraction;
-            let Some(point) = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point_solved(
+            let Some(point) = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
                 EvaluationAdmission::Standard,
                 geometry,
                 parameter,

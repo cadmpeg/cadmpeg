@@ -1345,10 +1345,9 @@ fn cacheless_plane_cylinder_intcurve_recovers_exact_circle_ellipse_and_line() {
     else {
         panic!("expected solved NURBS curve for plane-cylinder circle");
     };
-    let mid =
-        cadmpeg_ir::eval::decode::curve_point_solved(adm, solved, std::f64::consts::FRAC_PI_4)
-            .unwrap()
-            .get();
+    let mid = cadmpeg_ir::eval::decode::curve_point(adm, solved, std::f64::consts::FRAC_PI_4)
+        .unwrap()
+        .get();
     let s = std::f64::consts::FRAC_1_SQRT_2 * 10.0;
     assert!((mid.x - s).abs() < 1e-6 && (mid.y - s).abs() < 1e-6 && (mid.z - 20.0).abs() < 1e-6);
 
@@ -1372,10 +1371,9 @@ fn cacheless_plane_cylinder_intcurve_recovers_exact_circle_ellipse_and_line() {
     else {
         panic!("expected solved NURBS ellipse");
     };
-    let mid =
-        cadmpeg_ir::eval::decode::curve_point_solved(adm, solved, std::f64::consts::FRAC_PI_4)
-            .unwrap()
-            .get();
+    let mid = cadmpeg_ir::eval::decode::curve_point(adm, solved, std::f64::consts::FRAC_PI_4)
+        .unwrap()
+        .get();
     assert!((mid.x - s).abs() < 1e-6 && (mid.y - s).abs() < 1e-6 && (mid.z + s).abs() < 1e-6);
 
     let (out, carriers, reach) = two_face_shared_edge_walk(
@@ -1392,7 +1390,7 @@ fn cacheless_plane_cylinder_intcurve_recovers_exact_circle_ellipse_and_line() {
     else {
         panic!("expected solved NURBS ruling line");
     };
-    let mid = cadmpeg_ir::eval::decode::curve_point_solved(adm, solved, 1.0)
+    let mid = cadmpeg_ir::eval::decode::curve_point(adm, solved, 1.0)
         .unwrap()
         .get();
     assert!((mid.x).abs() < 1e-6 && (mid.y - 10.0).abs() < 1e-6 && (mid.z - 10.0).abs() < 1e-6);
@@ -1525,7 +1523,7 @@ fn cacheless_two_cylinder_intcurve_fits_approximation_and_names_edge() {
     )
     .unwrap();
     let adm: cadmpeg_ir::eval::admission::EvaluationAdmission<'_, '_> = (&ctx).into();
-    let mid = cadmpeg_ir::eval::decode::curve_point_solved(adm, solved, 0.5 * length)
+    let mid = cadmpeg_ir::eval::decode::curve_point(adm, solved, 0.5 * length)
         .unwrap()
         .get();
     assert!(mid.x > 0.0 && mid.y > 0.0);

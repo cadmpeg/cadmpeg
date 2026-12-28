@@ -27,6 +27,7 @@ mod dimensions;
 mod general_tolerance;
 mod measures;
 mod notes;
+mod presentation_check;
 mod presentations;
 mod tolerances;
 
@@ -64,6 +65,7 @@ struct Writer<'b, 'a> {
     options: HashSet<(&'a str, &'static str)>,
     formats: HashMap<&'a str, ValueFormat<'a>>,
     formatted: HashMap<&'a str, String>,
+    dimensions: HashMap<&'a str, presentation_check::WrittenDimension>,
     surfaces: HashMap<&'a str, Vec<FaceId>>,
     /// The parameters that a nominal can bind.
     parameters: HashMap<&'a str, &'a DesignParameter>,
@@ -168,6 +170,7 @@ impl<'a> Builder<'a> {
             options: HashSet::new(),
             formats: HashMap::new(),
             formatted: HashMap::new(),
+            dimensions: HashMap::new(),
             surfaces,
             parameters,
             assumed: HashSet::new(),

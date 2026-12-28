@@ -3179,7 +3179,7 @@ mod cache_form_tests {
                         if conic {
                             const MIN_CHART_SEPARATION_MM: f64 = 0.1;
                             let u = -7.0 * PI / 8.0;
-                            let cached = cadmpeg_ir::eval::decode::surface_point_solved(
+                            let cached = cadmpeg_ir::eval::decode::surface_point(
                                 &ctx,
                                 geometry.solved().unwrap(),
                                 u,

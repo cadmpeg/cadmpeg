@@ -1718,10 +1718,15 @@ pub(super) fn validate_parameter_scopes(
             frame_layouts::frame_stores(scope, prologue)
                 && match prologue {
                     records::feature::extrude::DesignExtrudePrologue::ReferenceAware {
+                        common,
                         first_side_target_ordinal: Some(target),
-                        side_extent_discriminator_offsets: [first_side, _],
                         ..
-                    } => shape_target_ordinal_valid(scope, target, first_side, scope_groups.clone()),
+                    } => shape_target_ordinal_valid(
+                        scope,
+                        target,
+                        common.side_extent_discriminator_offsets[0],
+                        scope_groups.clone(),
+                    ),
                     _ => true,
                 }
         }) && match &scope.payload() {
