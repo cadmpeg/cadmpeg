@@ -2267,6 +2267,7 @@ fn compact_homogeneous_edge_ids(
     let mut ids = Vec::new();
     (|| {
         for index in 0..count {
+            compact_component_entry_at(payload, cursor, false)?;
             if payload.get(cursor + 4..cursor + 16)? != signature {
                 return None;
             }

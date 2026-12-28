@@ -94,10 +94,14 @@ pub(crate) fn fitted(
             .properties
             .get("Clockwise")
             .is_some_and(|value| matches!(value.as_str(), "1" | "true" | "True"));
-        let stated_taper = parameters
-            .get("D6")
-            .and_then(|value| parse_angle_rad(value))
-            .filter(|angle| angle.get() > 0.0);
+        let stated_taper = if let Some(value) = parameters.get("D6") {
+            let Some(angle) = parse_angle_rad(value).filter(|angle| angle.get() > 0.0) else {
+                continue;
+            };
+            Some(angle)
+        } else {
+            None
+        };
         let mut meshes = Vec::new();
         for (lane, objects) in &lane_objects {
             let Some(span) = objects.span(record) else {

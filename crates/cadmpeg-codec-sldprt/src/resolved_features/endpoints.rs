@@ -4589,6 +4589,7 @@ pub(super) fn marker_is_selected_construction_line(payload: &[u8], offset: usize
         || legacy_compact_84_coordinate_roster_construction_line(payload, offset)
         || has_prefix(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
             && View::u32_le_at(payload, offset + 17) == Some(2)
+            && !current_extended_zero_tail_92_profile_curve(payload, offset)
             && !extended_compact_84_profile_line_uses_point_roster(payload, offset)
             && !(marker_profile_curve_role(payload, offset) == Some(1)
                 && View::u32_le_at(payload, offset + 60) == Some(1))
