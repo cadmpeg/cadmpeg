@@ -16,13 +16,9 @@ pub(super) const HELIX_RECORD_HEAD: [u8; 12] = [8, 0, 0, 0, 16, 0, 0, 0, 1, 0, 0
 
 pub(super) const HELIX_ZERO_RUN: usize = 200;
 
-pub(super) fn skip_helix_zeros(reader: &mut Reader<'_>) -> Res<()> {
-    let mut zeros = 0;
-    while reader.byte(reader.p + zeros)? == 0 && zeros < HELIX_ZERO_RUN {
-        zeros += 1;
-    }
+pub(super) fn skip_helix_zeros(reader: &mut Reader<'_>) {
+    let zeros = reader.zero_run(reader.p, HELIX_ZERO_RUN);
     reader.skip(zeros);
-    Ok(())
 }
 
 /// The table of range records in front of a helix's display objects: [`HELIX_TABLE_MARK`] and records. A record is
@@ -96,10 +92,10 @@ pub(crate) fn helix(reader: &mut Reader<'_>) -> Res<V> {
             pitch_m,
         });
     }
-    skip_helix_zeros(reader)?;
+    skip_helix_zeros(reader);
     let records = helix_table(reader)?;
     if records != 0 {
-        skip_helix_zeros(reader)?;
+        skip_helix_zeros(reader);
     }
     let mut dims = Vec::new();
     displays(reader, &mut dims)?;
