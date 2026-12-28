@@ -1029,14 +1029,20 @@ fn share_solved<G, S>(
     geometry: &G,
     base: &G,
     extra: bool,
-    solved: impl Fn(&G) -> Option<&S>,
+    solved: impl for<'a> Fn(&'a G) -> Option<&'a S>,
 ) -> bool
 where
     G: PartialEq,
     S: PartialEq,
 {
-    let shown = |geometry: &G| solved(geometry).ok_or(geometry);
-    ids_match && extra && shown(geometry) == shown(base)
+    if !(ids_match && extra) {
+        return false;
+    }
+    match (solved(geometry), solved(base)) {
+        (Some(left), Some(right)) => left == right,
+        (None, None) => geometry == base,
+        _ => false,
+    }
 }
 
 #[derive(Default)]
