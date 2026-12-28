@@ -89,6 +89,7 @@ fn a_face_with_an_undecoded_token_shows_the_colour_of_its_body() {
 fn a_face_with_an_undecoded_token_keeps_its_identifiers_where_they_hide_no_colour() {
     let painted = FaceEntry {
         form: 1,
+        selector: "PrismOpaque",
         color: [0.1, 0.2, 0.3],
         ..FaceEntry::new(UNDECODED)
     };
