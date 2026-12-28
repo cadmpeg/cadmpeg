@@ -1748,29 +1748,13 @@ fn serialize_projected_surface_named_value<S: serde::Serializer>(
         SurfaceNamedValueProjection::CubicKnots(knots) => {
             let mut map = serializer.serialize_map(Some(7))?;
             map.serialize_entry("value_kind", "cubic_knots")?;
-            map.serialize_entry("compact_values", &CompactValues::Empty)?;
+            map.serialize_entry("compact_values", &&[][..])?;
             map.serialize_entry("scalar_dimensions", &Option::<u32>::None)?;
             map.serialize_entry("scalar_count", &Some(8_u32))?;
             map.serialize_entry("scalar_values", &ScalarValues::Sequence(knots))?;
             map.serialize_entry("scalar_tokens", &ScalarTokens::Empty)?;
             map.serialize_entry("opaque", &NativeBytes::from(&[][..]))?;
             map.end()
-        }
-    }
-}
-
-enum CompactValues<'a> {
-    Empty,
-    One(u32),
-    Many(&'a [u32]),
-}
-
-impl Serialize for CompactValues<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match self {
-            Self::Empty => serializer.collect_seq(std::iter::empty::<u32>()),
-            Self::One(value) => serializer.collect_seq(std::iter::once(value)),
-            Self::Many(values) => serializer.collect_seq(values.iter()),
         }
     }
 }
@@ -1820,28 +1804,32 @@ fn serialize_surface_named_value<S: serde::Serializer>(
 ) -> Result<S::Ok, S::Error> {
     use crate::surface::SurfaceNamedValue;
     use serde::ser::SerializeMap;
+    let mut one = [0_u32];
     let (kind, compact, dimensions, count, scalars, tokens, opaque) = match value {
         SurfaceNamedValue::Empty => (
             "empty",
-            CompactValues::Empty,
+            &[][..],
             None,
             None,
             ScalarValues::Empty,
             ScalarTokens::Empty,
             &[][..],
         ),
-        SurfaceNamedValue::CompactInt(value) => (
-            "compact_int",
-            CompactValues::One(*value),
-            None,
-            None,
-            ScalarValues::Empty,
-            ScalarTokens::Empty,
-            &[][..],
-        ),
+        SurfaceNamedValue::CompactInt(value) => {
+            one = [*value];
+            (
+                "compact_int",
+                one.as_slice(),
+                None,
+                None,
+                ScalarValues::Empty,
+                ScalarTokens::Empty,
+                &[][..],
+            )
+        }
         SurfaceNamedValue::CompactIntArray(values) => (
             "compact_int_array",
-            CompactValues::Many(values),
+            values.as_slice(),
             None,
             None,
             ScalarValues::Empty,
@@ -1850,7 +1838,7 @@ fn serialize_surface_named_value<S: serde::Serializer>(
         ),
         SurfaceNamedValue::ContiguousEntityReferences(ids) => (
             "contiguous_entity_references",
-            CompactValues::Many(ids),
+            ids.as_slice(),
             None,
             None,
             ScalarValues::Empty,
@@ -1859,7 +1847,7 @@ fn serialize_surface_named_value<S: serde::Serializer>(
         ),
         SurfaceNamedValue::ScalarArray(array) => (
             "scalar_array",
-            CompactValues::Empty,
+            &[][..],
             Some(array.dimensions()),
             Some(array.count()),
             ScalarValues::Optional(array.values()),
@@ -1870,7 +1858,7 @@ fn serialize_surface_named_value<S: serde::Serializer>(
         ),
         SurfaceNamedValue::CountedScalarArray(array) => (
             "counted_scalar_array",
-            CompactValues::Empty,
+            &[][..],
             None,
             Some(array.count()),
             ScalarValues::Optional(array.values()),
@@ -1882,7 +1870,7 @@ fn serialize_surface_named_value<S: serde::Serializer>(
         ),
         SurfaceNamedValue::ScalarSequence(values) => (
             "scalar_sequence",
-            CompactValues::Empty,
+            &[][..],
             None,
             None,
             ScalarValues::Sequence(values),
@@ -1891,7 +1879,7 @@ fn serialize_surface_named_value<S: serde::Serializer>(
         ),
         SurfaceNamedValue::Opaque(bytes) => (
             "opaque",
-            CompactValues::Empty,
+            &[][..],
             None,
             None,
             ScalarValues::Empty,
