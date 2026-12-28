@@ -3137,29 +3137,32 @@ pub(crate) fn references(
     out
 }
 
+fn values_at_marker<T>(
+    bytes: &[u8],
+    marker: &[u8],
+    mut read: impl FnMut(usize) -> Option<T>,
+) -> Vec<T> {
+    scan::prefix_matches(bytes, marker)
+        .filter_map(|offset| read(offset))
+        .collect()
+}
+
 pub(crate) fn string_values(bytes: &[u8], base_offset: usize) -> Vec<StringValue<'_>> {
     const MARKER: &[u8] = &[0x66, 0x32, 0x03];
 
-    let mut values = Vec::new();
-    for offset in scan::prefix_matches(bytes, MARKER) {
-        let value = (|| {
-            let declared = usize::from(*bytes.get(offset + 3)?);
-            let text_len = declared.checked_sub(2)?;
-            let start = offset.checked_add(4)?;
-            let end = start.checked_add(text_len)?;
-            let raw = bytes.get(start..end)?;
-            (bytes.get(end) == Some(&0)).then_some(())?;
-            let value = PrintableString::new(std::str::from_utf8(raw).ok()?).ok()?;
-            Some(StringValue {
-                offset: base_offset + offset,
-                value,
-            })
-        })();
-        if let Some(value) = value {
-            values.push(value);
-        }
-    }
-    values
+    values_at_marker(bytes, MARKER, |offset| {
+        let declared = usize::from(*bytes.get(offset + 3)?);
+        let text_len = declared.checked_sub(2)?;
+        let start = offset.checked_add(4)?;
+        let end = start.checked_add(text_len)?;
+        let raw = bytes.get(start..end)?;
+        (bytes.get(end) == Some(&0)).then_some(())?;
+        let value = PrintableString::new(std::str::from_utf8(raw).ok()?).ok()?;
+        Some(StringValue {
+            offset: base_offset + offset,
+            value,
+        })
+    })
 }
 
 /// Decode complete `03 26, canonical UUID text, 00` values in `bytes`.
@@ -3167,67 +3170,37 @@ pub(crate) fn uuid_string_values(bytes: &[u8], base_offset: usize) -> Vec<UuidSt
     const MARKER: &[u8] = &[0x03, 0x26];
     const TEXT_LEN: usize = 36;
 
-    let mut values = Vec::new();
-    for offset in scan::prefix_matches(bytes, MARKER) {
-        let Some(start) = offset.checked_add(MARKER.len()) else {
-            continue;
-        };
-        let Some(end) = start.checked_add(TEXT_LEN) else {
-            continue;
-        };
-        let Some(raw) = bytes.get(start..end) else {
-            continue;
-        };
-        let Ok(text) = std::str::from_utf8(raw) else {
-            continue;
-        };
-        let Ok(value) = crate::canonical_uuid::CanonicalUuid::new(text) else {
-            continue;
-        };
+    values_at_marker(bytes, MARKER, |offset| {
+        let start = offset.checked_add(MARKER.len())?;
+        let end = start.checked_add(TEXT_LEN)?;
+        let raw = bytes.get(start..end)?;
+        let text = std::str::from_utf8(raw).ok()?;
+        let value = crate::canonical_uuid::CanonicalUuid::new(text).ok()?;
         if bytes.get(end) != Some(&0) {
-            continue;
+            return None;
         }
-        let Some(absolute_offset) = base_offset.checked_add(offset) else {
-            continue;
-        };
-        values.push(UuidStringValue {
-            offset: absolute_offset,
+        Some(UuidStringValue {
+            offset: base_offset.checked_add(offset)?,
             value,
-        });
-    }
-    values
+        })
+    })
 }
 
 pub(crate) fn surface_payload_strings(bytes: &[u8]) -> Vec<SurfacePayloadString<'_>> {
     const MARKER: &[u8] = &[0x66, 0x1b, 0x03];
 
-    let mut strings = Vec::new();
-    for offset in scan::prefix_matches(bytes, MARKER) {
-        let Some(text_len) = bytes.get(offset + MARKER.len()).copied().map(usize::from) else {
-            continue;
-        };
-        let Some(start) = offset.checked_add(MARKER.len() + 1) else {
-            continue;
-        };
-        let Some(end) = start.checked_add(text_len) else {
-            continue;
-        };
-        let Some(raw) = bytes.get(start..end) else {
-            continue;
-        };
-        let Ok(text) = std::str::from_utf8(raw) else {
-            continue;
-        };
-        let Ok(value) = crate::payload_text::PayloadText::new(text) else {
-            continue;
-        };
+    values_at_marker(bytes, MARKER, |offset| {
+        let text_len = usize::from(*bytes.get(offset + MARKER.len())?);
+        let start = offset.checked_add(MARKER.len() + 1)?;
+        let end = start.checked_add(text_len)?;
+        let raw = bytes.get(start..end)?;
+        let text = std::str::from_utf8(raw).ok()?;
+        let value = crate::payload_text::PayloadText::new(text).ok()?;
         if bytes.get(end) != Some(&0) {
-            continue;
+            return None;
         }
-        let value = SurfacePayloadString { offset, value };
-        strings.push(value);
-    }
-    strings
+        Some(SurfacePayloadString { offset, value })
+    })
 }
 
 pub(crate) fn numeric_expressions(bytes: &[u8]) -> Vec<NumericExpression<'_>> {
