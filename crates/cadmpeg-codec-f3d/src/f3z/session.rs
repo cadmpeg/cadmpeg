@@ -541,7 +541,13 @@ impl<'a> F3zSession<'a> {
             .compose_into(&ctx, members)
             .map_err(DecodeFailure::from)
             .and_then(|decoded| {
-                DecodeResult::from_decoded(&ctx, decoded, cadmpeg_ir::format_id!("f3d"), strictness)
+                DecodeResult::from_decoded(
+                    &ctx,
+                    decoded,
+                    cadmpeg_ir::format_id!("f3d"),
+                    strictness,
+                    cadmpeg_ir::codec::ContentDigest::Record,
+                )
             });
         ctx.finish_session()?;
         result

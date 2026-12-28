@@ -52,6 +52,9 @@ pub enum StreamDiagnosticKind {
     /// Bytes after the last framed record were not read as records: an
     /// incomplete final record or data after the terminator line.
     Unread,
+    /// A pcurve or `exp_par_cur` block is shared between a planar and a
+    /// non-planar face when `scale != 10.0`; its planar use stays unscaled.
+    SharedPcurveUnit,
 }
 
 /// The length unit of a text stream ([`asm.md` §7.1]).
@@ -196,6 +199,9 @@ pub struct TextStream {
     /// legacy cache-tail reader because its construction tail had no complete
     /// native grammar.
     pub legacy_cache_tail_records: usize,
+    /// Extended entity-base integers removed from `save_format` streams in
+    /// [`crate::kernel_header::EXTENDED_ACIS_SAVE_FORMATS`].
+    pub removed: crate::sab::ExtendedBaseRemoval,
 }
 
 /// Start of the SAT header after an optional Sun attachment header block.
@@ -699,26 +705,16 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
         invalid_utf8: None,
     };
     let mut records = Vec::new();
-    if let Some(avail) = bytes.len().checked_sub(pos) {
-        if let Ok(count) = usize::try_from(header.entity_count) {
-            records.reserve(count.min(avail / 4));
-        }
-    }
     let mut terminator = None;
     let mut framing = Vec::new();
     let mut incomplete = None;
     let mut unread = None;
     let mut unread_stream_layout = false;
     let mut legacy_cache_tail_records = 0usize;
+    let mut removed = crate::sab::ExtendedBaseRemoval::default();
     let mut admitted_entities = 0_u64;
     let mut prims: Vec<Prim> = Vec::with_capacity(32);
     let mut tokens: Vec<Token> = Vec::with_capacity(32);
-    ctx.admit_entities(
-        header.entity_count,
-        &mut admitted_entities,
-        "preflight SAT header entities",
-    )
-    .map_err(StreamFailure::from_operation)?;
     'stream: loop {
         let table_complete = terminator.is_some()
             || record_count.is_some_and(|count| {
@@ -733,9 +729,7 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
             let mut end = next;
             let mut next_header = match parse_header(bytes, &mut end) {
                 Ok(header) => header,
-                Err(error @ (StreamFailure::Resource(_) | StreamFailure::Operation(_))) => {
-                    return Err(error)
-                }
+                Err(error) if error.is_refusal() => return Err(error),
                 Err(error) => {
                     let layout = bytes[next..]
                         .split(|byte| is_ws(*byte))
@@ -763,21 +757,6 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
             record_segments.push(segment_start..records.len());
             push_diagnostic(&mut framing, StreamDiagnosticKind::Metadata, reader.pos, format_args!("a new SAT header at byte {next} starts an independent reference table; tables are rebased separately"));
             framing.append(&mut next_header.diagnostics);
-            let population = cadmpeg_core::decode::u64_from_index(records.len())
-                .checked_add(next_header.entity_count)
-                .ok_or_else(|| {
-                    StreamFailure::Malformed(StreamError {
-                        format: StreamFormat::Text,
-                        offset: next,
-                        reason: "segment entity count overflows the stream population".to_owned(),
-                    })
-                })?;
-            ctx.admit_entities(
-                population,
-                &mut admitted_entities,
-                "preflight SAT segment entities",
-            )
-            .map_err(StreamFailure::from_operation)?;
             scale = next_header.scale().get();
             segment_scales.push((records.len(), scale));
             record_count = next_header.record_count;
@@ -841,14 +820,14 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
             }
             prims.push(prim);
         }
-        let head = name.split_once('-').map_or(name.as_str(), |(head, _)| head);
         if type_record(
             ctx,
-            head,
+            &name,
             &prims,
             scale,
             header.save_format_version,
             &mut tokens,
+            &mut removed,
         )
         .map_err(|failure| match failure {
             TypedRecordFailure::Resource(error) => StreamFailure::from_operation(error),
@@ -873,15 +852,12 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
                     })
                 })?;
         }
-        let population = cadmpeg_core::decode::u64_from_index(records.len() + 1);
-        if population > admitted_entities {
-            ctx.admit_entities(
-                population,
-                &mut admitted_entities,
-                "admit SAT native records",
-            )
-            .map_err(StreamFailure::from_operation)?;
-        }
+        ctx.admit_entities(
+            cadmpeg_core::decode::u64_from_index(records.len() + 1),
+            &mut admitted_entities,
+            "admit SAT native records",
+        )
+        .map_err(StreamFailure::from_operation)?;
 
         let record_tokens: std::sync::Arc<[Token]> = tokens.drain(..).collect();
         if prims.capacity() > 4096 {
@@ -964,13 +940,25 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
         record_segments.push(segment_start..records.len());
         segments::rebase(&mut records, &record_segments).map_err(StreamFailure::from_operation)?;
     }
-    plane_pcurves::convert(&mut records, &segment_scales).map_err(|index| {
-        StreamFailure::NotImplemented(StreamError {
-            format: StreamFormat::Text,
-            offset: records[index].offset,
-            reason: TypeFailure::UnrepresentableLength.reason().to_string(),
-        })
-    })?;
+    let shared_plane_pcurves =
+        plane_pcurves::convert(&mut records, &segment_scales).map_err(|index| {
+            StreamFailure::NotImplemented(StreamError {
+                format: StreamFormat::Text,
+                offset: records[index].offset,
+                reason: TypeFailure::UnrepresentableLength.reason().to_string(),
+            })
+        })?;
+    for index in shared_plane_pcurves {
+        push_diagnostic(
+            &mut framing,
+            StreamDiagnosticKind::SharedPcurveUnit,
+            records[index].offset,
+            format_args!(
+                "pcurve or pole block is shared between a planar and a non-planar face; \
+                 its unit is in conflict and the planar use stays unscaled"
+            ),
+        );
+    }
     Ok(TextStream {
         header,
         records,
@@ -981,6 +969,7 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
         framing,
         unread,
         legacy_cache_tail_records,
+        removed,
     })
 }
 
@@ -1635,16 +1624,14 @@ fn bs_surface_block(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<(
     Some(())
 }
 
-/// `exact_int_cur` / `exactcur` payload after the subtype name
-/// ([`asm.md` §6.3]): optional serializer stamp, cache-form enum, the solved
-/// curve cache and fit tolerance, two null supports, two null pcurves, two
-/// optional interval endpoints, three discontinuity arrays, the extension
-/// integer, the unextended-range pair, and two extension enums.
-fn exact_int_cur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
-    if let Some(stamp) = match cur.peek() {
-        Some(Prim::Integer(value)) => Some(*value),
-        _ => None,
-    } {
+/// Read an optional serializer release stamp (`>= 100`) followed by the
+/// approximation-cache form enum.
+fn optional_release_stamp_and_cache_form(
+    cur: &mut Cur<'_, '_, '_>,
+    out: &mut Vec<Token>,
+) -> Option<()> {
+    if let Some(Prim::Integer(stamp)) = cur.peek() {
+        let stamp = *stamp;
         // A serializer stamp is a release x100 word; smaller integers open
         // the legacy layout without a stamp.
         if stamp >= 100 {
@@ -1652,7 +1639,16 @@ fn exact_int_cur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option
             push_token!(cur, out, Token::Long(stamp));
         }
     }
-    cur.enum_word(CACHE_FORM, out)?;
+    cur.enum_word(CACHE_FORM, out)
+}
+
+/// `exact_int_cur` / `exactcur` payload after the subtype name
+/// ([`asm.md` §6.3]): optional serializer stamp, cache-form enum, the solved
+/// curve cache and fit tolerance, two null supports, two null pcurves, two
+/// optional interval endpoints, three discontinuity arrays, the extension
+/// integer, the unextended-range pair, and two extension enums.
+fn exact_int_cur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
+    optional_release_stamp_and_cache_form(cur, out)?;
     bs_curve_block(cur, BsKind::Model, out)?;
     let tolerance = cur.num()?;
     push_token!(cur, out, Token::Double(cur.length(tolerance)?));
@@ -1697,16 +1693,7 @@ fn exp_par_cur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<(
 /// ([`asm.md` §6.3]): optional stamp, cache-form enum, the solved surface,
 /// fit tolerance, the U and V intervals, and the extension integer.
 fn exact_spl_sur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
-    if let Some(stamp) = match cur.peek() {
-        Some(Prim::Integer(value)) => Some(*value),
-        _ => None,
-    } {
-        if stamp >= 100 {
-            cur.long();
-            push_token!(cur, out, Token::Long(stamp));
-        }
-    }
-    cur.enum_word(CACHE_FORM, out)?;
+    optional_release_stamp_and_cache_form(cur, out)?;
     bs_surface_block(cur, out)?;
     let tolerance = cur.num()?;
     push_token!(cur, out, Token::Double(cur.length(tolerance)?));
@@ -1872,11 +1859,11 @@ fn cache_first_curve_context(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) ->
     Some(())
 }
 
-/// The shared revision-gated surface tail ([`asm.md` §6.3]): the
-/// approximation form, its payload, six discontinuity arrays, and one
-/// boolean. Form `full` stores the solved surface and fit tolerance; form
-/// `none` stores the U and V intervals and four closure/singularity enums.
-fn revision_surface_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
+/// Surface approximation payload shared by unstamped ACIS tails and
+/// revision-gated surface tails: `full <bs_surface> <tol>` or
+/// `none <4 opt_bounds> <2 closures> <2 singularities>`, followed by six
+/// discontinuity arrays.
+fn surface_approx_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
     match cur.word()? {
         "full" => {
             push_token!(cur, out, Token::Enum(0));
@@ -1899,6 +1886,15 @@ fn revision_surface_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Opt
     for _ in 0..6 {
         cur.float_array(out)?;
     }
+    Some(())
+}
+
+/// The shared revision-gated surface tail ([`asm.md` §6.3]): the
+/// approximation form, its payload, six discontinuity arrays, and one
+/// boolean. Form `full` stores the solved surface and fit tolerance; form
+/// `none` stores the U and V intervals and four closure/singularity enums.
+fn revision_surface_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
+    surface_approx_tail(cur, out)?;
     let flag = logical_word(cur.word()?)?;
     push_token!(cur, out, flag);
     Some(())
@@ -2213,12 +2209,14 @@ fn head_shapes(head: &str) -> &'static [&'static [Slot]] {
 
 fn type_record(
     ctx: &DecodeContext<'_>,
-    head: &str,
+    name: &str,
     prims: &[Prim],
     scale: f64,
     save_format: u32,
     tokens: &mut Vec<Token>,
+    removed: &mut crate::sab::ExtendedBaseRemoval,
 ) -> Result<bool, TypedRecordFailure> {
+    let head = name.split_once('-').map_or(name, |(head, _)| head);
     if save_format < 700 {
         if let Some(used_legacy) =
             legacy::type_record(ctx, head, prims, scale, save_format, tokens)?
@@ -2226,9 +2224,11 @@ fn type_record(
             return Ok(used_legacy);
         }
     }
-    if (1100..10_000).contains(&save_format) {
+    if crate::kernel_header::EXTENDED_ACIS_SAVE_FORMATS.contains(&save_format)
+        && !crate::sab::is_attribute_name(name)
+    {
         if let Some(used_legacy) =
-            legacy::type_extended_record(ctx, head, prims, scale, save_format, tokens)?
+            legacy::type_extended_record(ctx, head, prims, scale, save_format, tokens, removed)?
         {
             return Ok(used_legacy);
         }
@@ -2333,7 +2333,7 @@ mod tests {
 
     #[test]
     fn sat_framing_refuses_entities_before_record_materialization() {
-        let source = asm_stream("point $-1 -1 $-1 10 0 0 #\n");
+        let source = asm_stream("point $-1 -1 $-1 10 0 0 #\npoint $-1 -1 $-1 20 0 0 #\n");
         let arena = DecodeArena::new();
         let mut policy = DecodePolicy::service();
         policy.limits.max_entities = 1;
@@ -2349,7 +2349,7 @@ mod tests {
                 .expect("parse the point stream")
                 .records
                 .len(),
-            1
+            2
         );
     }
 

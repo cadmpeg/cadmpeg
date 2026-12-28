@@ -68,24 +68,6 @@ impl FeatureWalker<'_, '_> {
         Some(faces)
     }
 
-    pub(super) fn settle_axis_faces(&mut self, axis: &mut Construction<kinds::Axis>) {
-        if let Some(solved) = axis.resolved.clone() {
-            self.settle_faces(axis, |walker, input, faces| {
-                walker.axis_fits(&solved, input, faces)
-            });
-        }
-    }
-
-    pub(super) fn settle_plane_faces(&mut self, plane: &mut Construction<kinds::Plane>) {
-        if let Some(solved) = plane.resolved.clone() {
-            self.settle_faces(plane, |walker, input, faces| {
-                walker.plane_fits(&solved, input, faces)
-            });
-        }
-    }
-
-    /// Whether the solved frame of `plane` lies midway between the two faces
-    /// that its one input selects.
     pub(super) fn is_midway(&self, plane: &Construction<kinds::Plane>) -> bool {
         let (Some(solved), [input]) = (&plane.resolved, plane.inputs.as_slice()) else {
             return false;
@@ -107,13 +89,18 @@ impl FeatureWalker<'_, '_> {
         faces.is_some_and(|faces| faces.len() == 2 && self.plane_fits(solved, input, &faces))
     }
 
-    fn settle_faces<K: ConstructionKind>(
+    pub(super) fn settle_faces<K: ConstructionKind>(
         &mut self,
         construction: &mut Construction<K>,
-        fits: impl Fn(&Self, &ConstructionInput, &[&FaceId]) -> bool,
+        fits: impl Fn(&Self, &K::Value, &ConstructionInput, &[&FaceId]) -> bool,
     ) {
+        let Some(solved) = construction.resolved.clone() else {
+            return;
+        };
         for (index, input) in construction.inputs.iter_mut().enumerate() {
-            let Some(chosen) = self.sole_fit(input, &fits) else {
+            let Some(chosen) = self.sole_fit(input, &|walker, input, faces| {
+                fits(walker, &solved, input, faces)
+            }) else {
                 continue;
             };
             let Some(InputReference::Picks(selection)) = &mut input.reference else {
@@ -184,7 +171,12 @@ impl FeatureWalker<'_, '_> {
             .then(|| chosen.into_iter().cloned().collect())
     }
 
-    fn axis_fits(&self, axis: &AxisValue, input: &ConstructionInput, faces: &[&FaceId]) -> bool {
+    pub(super) fn axis_fits(
+        &self,
+        axis: &AxisValue,
+        input: &ConstructionInput,
+        faces: &[&FaceId],
+    ) -> bool {
         let [face] = faces else {
             return false;
         };
@@ -212,7 +204,12 @@ impl FeatureWalker<'_, '_> {
         }
     }
 
-    fn plane_fits(&self, plane: &PlaneValue, input: &ConstructionInput, faces: &[&FaceId]) -> bool {
+    pub(super) fn plane_fits(
+        &self,
+        plane: &PlaneValue,
+        input: &ConstructionInput,
+        faces: &[&FaceId],
+    ) -> bool {
         let face = |face: &FaceId| self.states.topo.face_oriented_plane(face);
         match (input.role.as_ref().map(|role| &role.relation), faces) {
             (Some(Relation::Midway), [first, second]) => {

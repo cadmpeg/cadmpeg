@@ -1130,7 +1130,7 @@ fn inflate_stream_inner(
                 .ok_or_else(|| CodecError::malformed("paramesh split stream is truncated"))?;
             let component = inflate_stream_inner(ctx, &body[position..end], false).map_err(
                 |error| match error {
-                    CodecError::ResourceLimit(_) => error,
+                    _ if error.is_fatal() => error,
                     other => CodecError::malformed(format_args!(
                         "paramesh split component {ordinal}: {other}"
                     )),
@@ -1388,7 +1388,7 @@ fn attribute_names(
     let document =
         ctx.parse_xml(&wrapped, "parse paramesh XML tree")
             .map_err(|error| match error {
-                CodecError::ResourceLimit(_) => error,
+                _ if error.is_fatal() => error,
                 _ => CodecError::malformed("paramesh attribute-name stream is not XML"),
             })?;
     let root = document.root_element();

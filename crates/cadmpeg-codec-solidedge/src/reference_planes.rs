@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolved reference planes.
 
-use crate::feature_list::{feature_id, feature_indices, keep_native, Kind, Listed, ListedIndex};
+use crate::feature_list::{
+    apply, feature_id, feature_indices, keep_native, Kind, Listed, ListedIndex,
+};
 use crate::layout::{
     reference_plane, reference_plane_construction, reference_plane_construction_current,
     reference_plane_display,
@@ -10,8 +12,8 @@ use crate::loss::SolidEdgeLossCode;
 use crate::psm::TypeTable;
 use crate::psm::{Cluster, Object};
 use crate::slots::{
-    double_object, has_slot_header, is, scalar_object, typed_one_slot, unit_axes, unit_axis,
-    vec3_at, SIDE_AGAINST, SIDE_ALONG,
+    double_object, has_slot_header, is, scalar_object, single_side, typed_one_slot, unit_axes,
+    unit_axis, vec3_at,
 };
 use crate::units::MM_PER_M;
 use cadmpeg_core::decode::View;
@@ -246,7 +248,8 @@ fn typed_parallel_offset(
     }
     let value_m = slot_scalar_at(cluster, types, object.bytes, value_offset)?;
     let side = slot_scalar_at(cluster, types, object.bytes, side_offset)?;
-    if !value_m.is_finite() || !(is(side, SIDE_ALONG) || is(side, SIDE_AGAINST)) {
+    let against = single_side(side).ok()?;
+    if !value_m.is_finite() {
         return None;
     }
     let (target, parent_plane, flipped_ref) =
@@ -264,10 +267,10 @@ fn typed_parallel_offset(
         child_o.z - parent_o.z,
     )
     .dot(parent_normal);
-    let expected_along_parent = if is(side, SIDE_ALONG) {
-        value_m * MM_PER_M
-    } else {
+    let expected_along_parent = if against {
         -value_m * MM_PER_M
+    } else {
+        value_m * MM_PER_M
     };
     if (actual_along_parent - expected_along_parent).abs() > EPS_OFFSET_MM {
         return None;
@@ -350,13 +353,13 @@ pub(crate) fn project(
                         None
                     };
                     let assumed = typed.is_none();
-                    feature.definition.operation = FeatureOperation::Datum(Box::new(Datum {
+                    let operation = FeatureOperation::Datum(Box::new(Datum {
                         native_options: stored_options(cluster, types, entry.object),
                         source_settings,
                         ..Datum::new(DatumElement::Plane(typed.unwrap_or(plane)))
                     }));
+                    apply(feature, Ok((operation, !unread.is_empty())), losses);
                     if !unread.is_empty() {
-                        feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
                         losses.push(SolidEdgeLossCode::FeaturePlaneUnread.note(format!(
                             "reference-plane object {:#x}: the {} do not read; the plane is stated at its stored position without them",
                             entry.object,
@@ -559,6 +562,7 @@ fn finite_point(at: Vector3) -> Result<FinitePoint3, String> {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+    use crate::slots::{SIDE_AGAINST, SIDE_ALONG};
 
     fn write_slot(bytes: &mut [u8], header_at: usize, target: u32) {
         bytes[header_at..header_at + 4].copy_from_slice(&crate::slots::TAG_ONE.to_le_bytes());

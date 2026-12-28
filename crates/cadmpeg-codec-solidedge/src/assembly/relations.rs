@@ -59,13 +59,12 @@ use crate::collection;
 use crate::layout::{
     assembly_angular, assembly_angular_operand, assembly_axial, assembly_axial_compact,
     assembly_axis_pick, assembly_center_plane, assembly_coordinate_system, assembly_gear,
-    assembly_ground, assembly_planar, assembly_plane_pick, assembly_point, assembly_ratio_value,
-    assembly_rigid_set, assembly_tangent, old_constraint_entry, old_constraints_collection,
-    references_collection,
+    assembly_ground, assembly_planar, assembly_plane_pick, assembly_point, assembly_rigid_set,
+    assembly_tangent, old_constraint_entry, old_constraints_collection, references_collection,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
-use crate::slots::{real_at, unit_axes, unit_axis};
+use crate::slots::{unit_axes, unit_axis};
 use crate::units::MM_PER_M;
 
 type OperandGroup = (usize, Option<usize>, usize);
@@ -1073,16 +1072,13 @@ fn placement(
             ];
             record.ratio_objects = Some(ids);
             let values = ids.map(|id| {
-                let value = cluster
-                    .object(id)
-                    .ok_or_else(|| format!("ratio object {id:#x} is absent"))?;
-                if !same_class(
-                    types.class_name(value.form, value.flags),
-                    "CLSID_JDoubleValue",
-                ) {
-                    return Err(format!("ratio object {id:#x} has another class"));
-                }
-                real_at(&value, assembly_ratio_value::VALUE, "ratio")
+                crate::slots::scalar_value(
+                    cluster,
+                    types,
+                    id,
+                    "ratio",
+                    crate::slots::ScalarSlot::Double,
+                )
             });
             record.ratio_values = Some(values.map(Result::ok));
             expect_word(bytes, assembly_gear::ONE, ONE, &mut notes)?;

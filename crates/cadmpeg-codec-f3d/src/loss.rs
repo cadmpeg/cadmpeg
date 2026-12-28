@@ -977,6 +977,7 @@ pub(crate) enum F3dLossCode {
     SourceDialectUnverified,
     WriterAppearancePropertiesOmitted,
     WriterProceduralReduced,
+    WriterEdgeCurvesFitted,
     WriterPcurveOmitted,
     WriterSubdOmitted,
     WriterAssetOmitted,
@@ -998,6 +999,8 @@ pub(crate) enum F3dLossCode {
     WriterAppearanceGuidAllocated,
     KernelDialectUnverified,
     KernelCarrierUnparseable,
+    KernelRecordsUnread,
+    GeometrySharedPcurveUnitConflict,
     DialectLayerCollision,
     TextHeaderNoncanonical,
     KernelHeaderToleranceUnresolved,
@@ -2198,6 +2201,7 @@ impl F3dLossCode {
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::WriterAppearancePropertiesOmitted => "writer.appearance-properties-omitted",
             Self::WriterProceduralReduced => "writer.procedural-reduced",
+            Self::WriterEdgeCurvesFitted => "writer.edge-curves-fitted",
             Self::WriterPcurveOmitted => "writer.pcurve-omitted",
             Self::WriterSubdOmitted => "writer.subd-omitted",
             Self::WriterAssetOmitted => "writer.asset-omitted",
@@ -2221,6 +2225,8 @@ impl F3dLossCode {
             Self::WriterAppearanceGuidAllocated => "writer.appearance-guid-allocated",
             Self::KernelDialectUnverified => "source.kernel-dialect-unverified",
             Self::KernelCarrierUnparseable => "source.kernel-carrier-unparseable",
+            Self::KernelRecordsUnread => "source.kernel-records-unread",
+            Self::GeometrySharedPcurveUnitConflict => "geometry.shared-pcurve-unit-conflict",
             Self::DialectLayerCollision => "source.dialect-layer-collision",
             Self::TextHeaderNoncanonical => "brep.text-header-noncanonical",
             Self::KernelHeaderToleranceUnresolved => "brep.header-tolerance-unresolved",
@@ -2337,6 +2343,7 @@ impl F3dLossCode {
             Self::ScopeOutputOwnerMismatch | Self::ScopeSketchOwnerMismatch => Severity::Warning,
             Self::WriterAppearancePropertiesOmitted => Severity::Warning,
             Self::WriterProceduralReduced => Severity::Warning,
+            Self::WriterEdgeCurvesFitted => Severity::Warning,
             Self::WriterPcurveOmitted => Severity::Info,
             Self::WriterSubdOmitted => Severity::Warning,
             Self::WriterAssetOmitted => Severity::Warning,
@@ -3095,6 +3102,8 @@ impl F3dLossCode {
             | Self::SourceDialectUnverified
             | Self::KernelDialectUnverified
             | Self::KernelCarrierUnparseable
+            | Self::KernelRecordsUnread
+            | Self::GeometrySharedPcurveUnitConflict
             | Self::DialectLayerCollision
             | Self::TextHeaderNoncanonical
             | Self::KernelHeaderToleranceUnresolved
@@ -3207,6 +3216,7 @@ impl F3dLossCode {
             | Self::ScopeSketchOwnerMismatch => LossTaxonomy::FeatureHistoryRetained,
             Self::WriterAppearancePropertiesOmitted => LossTaxonomy::AppearanceReduced,
             Self::WriterProceduralReduced => LossTaxonomy::ProceduralReduced,
+            Self::WriterEdgeCurvesFitted => LossTaxonomy::GeometryNotTransferred,
             Self::WriterPcurveOmitted => LossTaxonomy::PcurveOmitted,
             Self::WriterSubdOmitted => LossTaxonomy::SubdOmitted,
             Self::WriterAssetOmitted => LossTaxonomy::AssetNotTransferred,
@@ -3237,6 +3247,9 @@ impl F3dLossCode {
             | Self::SolvedRecordUntyped
             | Self::KernelCarrierUnparseable
             | Self::TsplineRecordUntyped => LossTaxonomy::RecordNotTyped,
+            Self::KernelRecordsUnread | Self::GeometrySharedPcurveUnitConflict => {
+                LossTaxonomy::GeometryNotTransferred
+            }
             Self::ScopeOwnerUnresolved
             | Self::ScopeOwnerPositionAssumed
             | Self::ConstructionClosingFlagAssumed
@@ -4944,6 +4957,7 @@ mod tests {
                 "source.dialect-unverified",
                 "writer.appearance-properties-omitted",
                 "writer.procedural-reduced",
+                "writer.edge-curves-fitted",
                 "writer.pcurve-omitted",
                 "writer.subd-omitted",
                 "writer.asset-omitted",
@@ -4965,6 +4979,8 @@ mod tests {
                 "writer.appearance-guid-allocated",
                 "source.kernel-dialect-unverified",
                 "source.kernel-carrier-unparseable",
+                "source.kernel-records-unread",
+                "geometry.shared-pcurve-unit-conflict",
                 "source.dialect-layer-collision",
                 "brep.text-header-noncanonical",
                 "brep.header-tolerance-unresolved",

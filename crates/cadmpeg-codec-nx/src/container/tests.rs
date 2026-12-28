@@ -268,6 +268,102 @@ fn extref_string_table_search_matches_the_per_marker_walk() {
 }
 
 #[test]
+fn container_rejects_truncated_and_out_of_bounds_file_payloads() {
+    // Footerless SPLMSSTR truncated partway through a file entry payload.
+    let mut footerless = without_footer(prt_with_named_payloads(&[
+        (
+            "/Root/UG_PART/UG_PART",
+            crate::test_support::test_bytes::zlib_compress(
+                &crate::test_support::test_streams::partition_stream(),
+            ),
+        ),
+        ("/Root/vendor/private", vec![1, 2, 3, 4, 5, 6, 7, 8]),
+    ]));
+    footerless.truncate(footerless.len() - 3);
+    assert!(
+        container::scan_bytes(footerless).is_err(),
+        "truncated payload in footerless SPLMSSTR must not become a Directory silently"
+    );
+
+    // Footed SPLMSSTR whose directory entry extends beyond data.len().
+    let mut footed = single_part_prt();
+    let entry_name = b"/Root/UG_PART/UG_PART";
+    let pos = footed
+        .windows(entry_name.len())
+        .position(|w| w == entry_name)
+        .unwrap()
+        + entry_name.len();
+    let huge_len = cadmpeg_core::decode::u64_from_index(footed.len() + 100);
+    footed[pos + 8..pos + 16].copy_from_slice(&huge_len.to_le_bytes());
+    assert!(
+        container::scan_bytes(footed).is_err(),
+        "out-of-bounds payload in footed SPLMSSTR must not become a Directory silently"
+    );
+}
+
+#[test]
+fn container_ignores_non_canonical_external_references_entries() {
+    let file = prt_with_named_payloads(&[("/Root/UG_PART/ExternalReferencesBackup", vec![1u8])]);
+    let container = container::scan_bytes(file.as_slice()).unwrap();
+    assert!(!container.has_external_references());
+    assert!(container.external_reference_payloads().is_empty());
+
+    let result = decode_prt(file);
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::NxLossCode::AssemblyComponentsExternal.kind()));
+}
+
+#[test]
+fn extref_record_rejects_declared_count_below_two() {
+    for bad_count in [0_u16, 1_u16] {
+        let mut p = crate::test_support::test_streams::external_reference_stream();
+        // Record 6 starts at byte 51: [1, 0, 0, 0] + declared_count:u16 BE.
+        p[55..57].copy_from_slice(&bad_count.to_be_bytes());
+        let records = super::parse_extref_records(&p);
+        assert!(
+            records.is_empty(),
+            "parse_extref_records must reject declared_count={bad_count}"
+        );
+        let record_entries = super::extref_entries::record_entries(&p[51..96]);
+        assert!(
+            record_entries.is_none(),
+            "record_entries must reject declared_count={bad_count}"
+        );
+    }
+}
+
+#[test]
+fn extref_record_parses_all_entries_when_declared_count_exceeds_two() {
+    let mut p = crate::test_support::test_streams::external_reference_stream();
+    // Build a second entry right after record 6's first entry (bytes 57..96).
+    let entry_1 = p[57..96].to_vec();
+    let mut entry_2 = entry_1.clone();
+    // Change entry 2's four id_slots to [1, 2, 3, 0].
+    for (slot_idx, slot) in [1_u32, 2, 3, 0].into_iter().enumerate() {
+        let start = 1 + slot_idx * 4;
+        entry_2[start..start + 4].copy_from_slice(&slot.to_le_bytes());
+    }
+    // Insert entry_2 before the closing marker byte at index 96 and bump declared_count 2 -> 3.
+    p[55..57].copy_from_slice(&3_u16.to_be_bytes());
+    p.splice(96..96, entry_2);
+    let records = super::parse_extref_records(&p);
+    assert_eq!(
+        records.len(),
+        2,
+        "must parse both entries of declared_count=3"
+    );
+    assert_eq!(records[0].entry_ordinal, 0);
+    assert_eq!(records[0].id_slots, [0, 1, 2, 3]);
+    assert_eq!(records[0].offset, 51);
+    assert_eq!(records[1].entry_ordinal, 1);
+    assert_eq!(records[1].id_slots, [1, 2, 3, 0]);
+    assert_eq!(records[1].offset, 90);
+}
+
+#[test]
 fn a_directory_path_holds_the_stream_names_of_an_embedded_ole_document() {
     let names = [
         "/Root/UG_PART/UG_PART",

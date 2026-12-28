@@ -22,7 +22,7 @@ use crate::layout::body_consumer_browser_node_prefix as node_prefix;
 use crate::layout::current_extrude_operation_fields as operation_fields;
 use crate::layout::sketch_extrude_boolean_scope_frame as boolean_frame;
 use crate::loss::F3dLossCode;
-use crate::metastream::{primary_record_frames, MetaStream, PrimaryRecordFrame};
+use crate::metastream::{primary_record_frames, sole_types, MetaStream, PrimaryRecordFrame};
 use cadmpeg_f3d_native::bytes::{
     lp_ascii_filtered_view, take_reference, TYPED_LOCAL_REFERENCE_LEN,
 };
@@ -190,12 +190,10 @@ fn consumed_nodes(
     let stitches = entities_of(meta, |guid| {
         SURFACE_STITCH_TYPE_GUID.eq_ignore_ascii_case(guid)
     });
-    let extrudes: Vec<(u64, u32)> = meta
-        .types
-        .iter()
-        .filter(|kind| kind.is_type(EXTRUDE_TYPE_GUID))
-        .flat_map(|kind| kind.entities.values().map(|entity| (*entity, kind.version)))
-        .collect();
+    let extrudes = meta
+        .typed_versions(EXTRUDE_TYPE_GUID)
+        .into_iter()
+        .collect::<BTreeMap<_, _>>();
     let run_consumers = entities_of(meta, |guid| {
         RUN_CONSUMER_TYPE_GUIDS
             .iter()
@@ -241,9 +239,9 @@ fn consumed_nodes(
     })?;
     let extrudes = extrudes
         .into_iter()
-        .map(|(scope, version)| (scope, Some(version)));
+        .map(|(scope, version)| (scope, true, version));
     let others = run_consumers.into_iter().chain(stitches);
-    for (scope, version) in extrudes.chain(others.map(|scope| (scope, None))) {
+    for (scope, extrude, version) in extrudes.chain(others.map(|scope| (scope, false, None))) {
         let Some(frame) = frames.get(&scope) else {
             continue;
         };
@@ -263,7 +261,7 @@ fn consumed_nodes(
             };
             consumed.push(ConsumedNode {
                 scope,
-                extrude: version.is_some(),
+                extrude,
                 record: node,
                 entity: references.entity,
                 node: browser_node(node, references.entity, references.creating_scope),
@@ -566,14 +564,14 @@ fn repeating_scopes(
     meta: &MetaStream,
     timeline: &HashSet<u64>,
 ) -> Result<Vec<u64>, CodecError> {
-    let type_of = |record: u64| {
-        meta.types
-            .iter()
-            .find(|kind| kind.entities.values().any(|entity| *entity == record))
-            .map(|kind| kind.type_guid.as_str())
-    };
+    let linked = super::scope_tables::segment_linked_scopes(meta, bytes)?;
     let mut repeating = Vec::new();
-    for (item, linked) in super::scope_tables::segment_linked_scopes(meta, bytes)? {
+    if linked.is_empty() {
+        return Ok(repeating);
+    }
+    let types = sole_types(&meta.types);
+    let type_of = |record: u64| types.get(&record).map(|kind| kind.type_guid.as_str());
+    for (item, linked) in linked {
         let item = u64::from(item);
         if !timeline.contains(&item) {
             continue;

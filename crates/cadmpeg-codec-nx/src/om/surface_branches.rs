@@ -202,24 +202,14 @@ struct BranchGroupFrame {
 }
 
 fn branch_group_frame(payload: &[u8], at: usize) -> Option<BranchGroupFrame> {
-    let frame = read_branch_frame(payload, at, |bytes, mut cursor, declared_count| {
-        let witnessed = bytes.get(cursor..cursor + 2) == Some(&[0x01, declared_count]);
-        if witnessed {
-            cursor += 2;
-        }
-        let zero_count = if witnessed {
-            usize::from(declared_count) + 3
-        } else {
-            5
-        };
-        if !bytes
-            .get(cursor..cursor + zero_count)?
-            .iter()
-            .all(|&byte| byte == 0)
+    let frame = read_branch_frame(payload, at, |bytes, cursor, declared_count| {
+        let (witnessed, lane, end) = super::branch_items::read_state_lane(bytes, cursor)?;
+        if witnessed.is_some_and(|count| count != declared_count)
+            || !lane.iter().all(|&byte| byte == 0)
         {
             return None;
         }
-        Some((witnessed, cursor + zero_count))
+        Some((witnessed.is_some(), end))
     })?;
     Some(BranchGroupFrame {
         mode: SurfaceBranchMode::try_from(frame.mode).ok()?,

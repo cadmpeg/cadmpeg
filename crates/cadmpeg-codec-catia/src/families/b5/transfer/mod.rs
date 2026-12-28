@@ -368,19 +368,41 @@ fn emit(
     refusal: &mut crate::nurbs::LaneRefusals,
     admission: &mut FamilyEntityAdmission<'_, '_>,
 ) -> Result<bool, cadmpeg_core::CodecError> {
-    if let Err(error) = vertices::emit_vertices(ir, annotations, graph, &plan, admission) {
-        return semantic_fallthrough_or_resource(error);
+    match crate::families::pass_or_limit(vertices::emit_vertices(
+        ir,
+        annotations,
+        graph,
+        &plan,
+        admission,
+    )) {
+        Some(Ok(())) => {}
+        Some(Err(error)) => return Err(error),
+        None => return Ok(false),
     }
-    let surface_ids =
-        match surfaces::emit_surfaces(ir, annotations, graph, &mut plan, refusal, admission) {
-            Ok(ids) => ids,
-            Err(error) => return semantic_fallthrough_or_resource(error),
-        };
-    let pcurve_uses = match pcurves::emit_pcurves(ir, annotations, graph, &plan, admission) {
-        Ok(uses) => uses,
-        Err(error) => return semantic_fallthrough_or_resource(error),
+    let surface_ids = match crate::families::pass_or_limit(surfaces::emit_surfaces(
+        ir,
+        annotations,
+        graph,
+        &mut plan,
+        refusal,
+        admission,
+    )) {
+        Some(Ok(ids)) => ids,
+        Some(Err(error)) => return Err(error),
+        None => return Ok(false),
     };
-    let edge_id_map = match edges::emit_edges(
+    let pcurve_uses = match crate::families::pass_or_limit(pcurves::emit_pcurves(
+        ir,
+        annotations,
+        graph,
+        &plan,
+        admission,
+    )) {
+        Some(Ok(uses)) => uses,
+        Some(Err(error)) => return Err(error),
+        None => return Ok(false),
+    };
+    let edge_id_map = match crate::families::pass_or_limit(edges::emit_edges(
         ir,
         annotations,
         graph,
@@ -388,9 +410,10 @@ fn emit(
         &mut plan,
         &surface_ids,
         admission,
-    ) {
-        Ok(ids) => ids,
-        Err(error) => return semantic_fallthrough_or_resource(error),
+    )) {
+        Some(Ok(ids)) => ids,
+        Some(Err(error)) => return Err(error),
+        None => return Ok(false),
     };
     if !faces::emit_faces(
         ir,
@@ -408,15 +431,6 @@ fn emit(
         return Ok(false);
     }
     Ok(true)
-}
-
-fn semantic_fallthrough_or_resource(
-    error: cadmpeg_core::CodecError,
-) -> Result<bool, cadmpeg_core::CodecError> {
-    match error {
-        cadmpeg_core::CodecError::ResourceLimit(_) => Err(error),
-        _ => Ok(false),
-    }
 }
 
 fn add_referenced_surface(referenced: &mut BTreeSet<u32>, pending: &mut Vec<u32>, surface_id: u32) {

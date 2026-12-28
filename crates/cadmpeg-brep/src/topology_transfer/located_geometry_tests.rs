@@ -216,7 +216,7 @@ fn a_located_curve_without_solved_geometry_is_a_replica_of_its_base() {
         },
     ));
     ir.geometry
-        .add_procedural_curves(vec![(
+        .add_procedural_batch(vec![(
             base.clone(),
             ProceduralCurve::new(
                 construction,

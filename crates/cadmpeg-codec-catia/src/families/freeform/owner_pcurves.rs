@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native spherical UV jets selected by complete source owner occurrences.
 
+use std::collections::BTreeSet;
+
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationStorage;
@@ -67,7 +69,7 @@ fn replaceable(coedge: &Coedge, annotations: &cadmpeg_ir::Annotations) -> bool {
         })
 }
 
-fn endpoint_matches(point: Point3, stored: Point3, tolerance: f64) -> bool {
+pub(super) fn endpoint_matches(point: Point3, stored: Point3, tolerance: f64) -> bool {
     if point.distance(stored) <= tolerance {
         return true;
     }
@@ -576,13 +578,20 @@ pub(in crate::families) fn attach_in_sources_with_journal(
     for _ in 0..used {
         admission.charge()?;
     }
-    for plan in plans.into_iter().take(used).flatten() {
-        if let Some(replaced_pcurve) = plan.replaced_pcurve {
-            ir.geometry
-                .pcurves
-                .retain(|pcurve| pcurve.id != replaced_pcurve);
+    let replaced_pcurves: BTreeSet<_> = plans[..used]
+        .iter()
+        .flatten()
+        .filter_map(|plan| plan.replaced_pcurve.clone())
+        .collect();
+    if !replaced_pcurves.is_empty() {
+        ir.geometry
+            .pcurves
+            .retain(|pcurve| !replaced_pcurves.contains(&pcurve.id));
+        for replaced_pcurve in &replaced_pcurves {
             annotations.remove_entity(replaced_pcurve.as_str());
         }
+    }
+    for plan in plans.into_iter().take(used).flatten() {
         crate::assemble::annotate(
             annotations,
             &plan.pcurve.id,

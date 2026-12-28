@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 use cadmpeg_core::container::ContainerRole;
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{evaluation_stale, value_unwritable};
 use cadmpeg_ir::codec::DecodeResult;
@@ -17,7 +18,6 @@ use cadmpeg_ir::report::loss::LossNote;
 use crate::container::ContainerScan;
 use crate::design::configurations::CellValue;
 use crate::design::decode::parameters::decode_parameter_frame;
-use crate::design::decode::record::is_fatal;
 use crate::design_v11::configurations::agree;
 use crate::design_v11::configurations::rebase::{rebased, Rebased};
 use crate::metastream::next_indexed_record_offset;
@@ -106,11 +106,7 @@ impl Parameters {
             return Ok(plan);
         };
 
-        match plan.locate(scan, native, &baseline.ir().design) {
-            Ok(()) => {}
-            Err(error) if is_fatal(&error) => return Err(error),
-            Err(_) => {}
-        }
+        readable(plan.locate(scan, native, &baseline.ir().design))?;
         for edit in plan.bulk.values().flatten() {
             plan.written.insert(
                 edit.id.clone(),
@@ -186,7 +182,7 @@ impl Parameters {
                         Ok(meta) => {
                             self.meta.insert(name, meta);
                         }
-                        Err(error) if is_fatal(&error) => return Err(error),
+                        Err(error) if error.is_fatal() => return Err(error),
                         Err(_) => edits.retain(|edit| !edit.resizes()),
                     }
                 }
