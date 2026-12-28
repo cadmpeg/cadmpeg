@@ -397,7 +397,8 @@ impl<'a> Reader<'a> {
     /// A table handle names a slot in the point array. A unique position alone
     /// cannot prove that the entity came from that slot.
     pub(super) fn table_point(&self, source: u32, slot: u16, point_m: [f64; 3]) -> Option<Picked> {
-        use crate::resolved_features::relation_table::{lane_tables, ArrayKind};
+        use crate::design_read::relations::ArrayKind;
+        use crate::resolved_features::relation_table::lane_tables;
         use cadmpeg_core::decode::index_from_u64;
 
         let (record, _) = self.preceding(source)?;
