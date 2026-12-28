@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 
-use cadmpeg_check::draft::ModelCheckpoint;
+use cadmpeg_check::checkpoint::ModelCheckpoint;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::brep::wire_body::WireBodyIds;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};

@@ -1579,7 +1579,7 @@ impl CodecBackend for FcstdCodec {
         ir.state_root_definition(
             ctx,
             native::document_definition_id()?,
-            cadmpeg_ir::products::ExternalDocument::default(),
+            cadmpeg_ir::ExternalDocument::default(),
         )?;
         design::v11::state_unproduced(&mut ir);
         let mut body = {

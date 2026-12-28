@@ -328,11 +328,9 @@ fn hidden_top_level_and_nested_occurrences_survive_save_and_reopen() {
     }
 
     let mut overridden = ir;
-    overridden.model.occurrences[0]
-        .overrides
-        .push(cadmpeg_ir::products::NestedOverride::new(OccurrencePath(
-            Vec::new(),
-        )));
+    overridden.model.occurrences[0].overrides.push(
+        cadmpeg_ir::design::nested_override::NestedOverride::new(OccurrencePath(Vec::new())),
+    );
     assert!(matches!(
         document(&overridden, Encoding::Json, None),
         Err(CodecError::NotImplemented(reason)) if reason.contains("unsupported occurrence state")

@@ -4,11 +4,10 @@
 //! the occurrence chain from the root.
 
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{
-    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 
 use crate::reason::{Category, UnavailableReason};
 use crate::report::{MeasureReport, RowPlacement};
@@ -482,9 +481,9 @@ fn an_override_of_the_top_level_occurrence_places_its_nested_instance() {
         .find(|occurrence| occurrence.id == occurrence_id("top"))
         .expect("top")
         .overrides
-        .push(cadmpeg_ir::products::NestedOverride {
+        .push(cadmpeg_ir::design::nested_override::NestedOverride {
             transform: Some(moved),
-            ..cadmpeg_ir::products::NestedOverride::new(path_of(&["inner"]))
+            ..cadmpeg_ir::design::nested_override::NestedOverride::new(path_of(&["inner"]))
         });
     for key in ["inner", "top"] {
         let report = in_occurrence(&ir, key);
@@ -539,9 +538,9 @@ fn an_override_of_an_occurrence_below_the_top_places_its_nested_instance() {
         .find(|occurrence| occurrence.id == occurrence_id("top"))
         .expect("top")
         .overrides
-        .push(cadmpeg_ir::products::NestedOverride {
+        .push(cadmpeg_ir::design::nested_override::NestedOverride {
             transform: Some(lifted(0.0, 10.0)),
-            ..cadmpeg_ir::products::NestedOverride::new(path_of(&["inner"]))
+            ..cadmpeg_ir::design::nested_override::NestedOverride::new(path_of(&["inner"]))
         });
     ir.finalize();
     let instances = try_measure(

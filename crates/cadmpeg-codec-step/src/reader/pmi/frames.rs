@@ -4,8 +4,9 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::drawings::{DrawingDefinition, DrawingId};
+use cadmpeg_ir::drawings::DrawingDefinition;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
+use cadmpeg_ir::ids::DrawingId;
 use cadmpeg_ir::ids::{CurveId, PmiId};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::pmi::{DimensionDisplay, Placement, PmiDefinition};
