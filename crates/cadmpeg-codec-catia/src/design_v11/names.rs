@@ -2094,49 +2094,51 @@ fn parse(text: &str) -> Option<Vec<Node<'_>>> {
 type Nodes<'t> = (Vec<Node<'t>>, Vec<Option<u32>>);
 
 fn opened<'t>(root: u32, read: impl Fn(u32) -> Option<LocationNode>) -> Option<Nodes<'t>> {
-    enum Step {
-        Open(u32, Option<usize>),
-        Close(usize),
-    }
     let mut nodes = Vec::<Node<'t>>::new();
     let mut entities = Vec::new();
-    let mut steps = vec![Step::Open(root, None)];
-    let (mut depth, mut closed) = (0, 0);
-    while let Some(step) = steps.pop() {
-        match step {
-            Step::Open(id, parent) => {
-                let stored = read(id)?;
-                let index = nodes.len();
-                depth += 1;
-                let fits = index + stored.children.len() < MAX_NAME_NODES;
-                (fits && depth <= MAX_NAME_DEPTH).then_some(())?;
+    let mut closed = 0;
+    inline_location::walk(
+        root,
+        MAX_NAME_NODES,
+        MAX_NAME_DEPTH,
+        |id| {
+            let stored = read(id)?;
+            Some((
+                (stored.entity, stored.key),
+                stored.children.into_iter().map(Some),
+            ))
+        },
+        |event| match event {
+            inline_location::WalkEvent::Open {
+                value: (entity, key),
+                parent,
+                index,
+            } => {
                 if let Some(parent) = parent {
                     nodes[parent].children.push(index);
                 }
-                let key = stored.key.text()?.into_owned();
-                let kind = match stored.entity {
+                let key = key.text()?.into_owned();
+                let kind = match entity {
                     Some(_) => Kind::Entity,
                     None if key.is_empty() => Kind::Merged,
                     None => return None,
                 };
-                entities.push(stored.entity);
+                entities.push(entity);
                 nodes.push(Node {
                     kind,
                     key: Cow::Owned(key),
                     children: Vec::new(),
                     closed: 0,
                 });
-                steps.push(Step::Close(index));
-                let children = stored.children.into_iter().rev();
-                steps.extend(children.map(|child| Step::Open(child, Some(index))));
+                Some(())
             }
-            Step::Close(index) => {
-                depth -= 1;
+            inline_location::WalkEvent::Close { index } => {
                 closed += 1;
                 nodes[index].closed = closed;
+                Some(())
             }
-        }
-    }
+        },
+    )?;
     Some((nodes, entities))
 }
 

@@ -24,6 +24,68 @@ pub(crate) struct LocationNode {
     pub(crate) children: Vec<u32>,
 }
 
+pub(crate) enum WalkEvent<T> {
+    Open {
+        value: T,
+        parent: Option<usize>,
+        index: usize,
+    },
+    Close {
+        index: usize,
+    },
+}
+
+/// Depth-first walk of a location tree with node and depth limits.
+/// Returns the number of visited nodes, or `None` when a limit, read, or
+/// visitor aborts the walk.
+pub(crate) fn walk<T, C>(
+    root: u32,
+    max_nodes: usize,
+    max_depth: usize,
+    mut read: impl FnMut(u32) -> Option<(T, C)>,
+    mut visit: impl FnMut(WalkEvent<T>) -> Option<()>,
+) -> Option<usize>
+where
+    C: IntoIterator<Item = Option<u32>>,
+    C::IntoIter: DoubleEndedIterator + ExactSizeIterator,
+{
+    enum Step {
+        Open(u32, Option<usize>),
+        Close(usize),
+    }
+    let mut room = max_nodes.checked_sub(1)?;
+    let mut count = 0usize;
+    let mut depth = 0usize;
+    let mut steps = vec![Step::Open(root, None)];
+    while let Some(step) = steps.pop() {
+        match step {
+            Step::Open(id, parent) => {
+                let (value, children) = read(id)?;
+                let children = children.into_iter();
+                room = room.checked_sub(children.len())?;
+                depth += 1;
+                (depth <= max_depth).then_some(())?;
+                let index = count;
+                count += 1;
+                visit(WalkEvent::Open {
+                    value,
+                    parent,
+                    index,
+                })?;
+                steps.push(Step::Close(index));
+                for child in children.rev() {
+                    steps.push(Step::Open(child?, Some(index)));
+                }
+            }
+            Step::Close(index) => {
+                depth -= 1;
+                visit(WalkEvent::Close { index })?;
+            }
+        }
+    }
+    Some(count)
+}
+
 pub(crate) fn read(record: &NamedRecord<'_>) -> Option<LocationNode> {
     node(
         record.object.inline_body.as_deref()?,
