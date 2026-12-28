@@ -193,11 +193,8 @@ fn polynomial_root_isolation_retains_repeated_real_roots() {
     // x^32 * (x + 2) * (x - 4) * (x + 1/2) * (x - 1/4). Thirty-seven
     // coefficients spill the 34-value stack. The roots outside [-1, 1] come
     // back as reciprocals of the reversed polynomial, and the root at 0 stays.
-    let mut wide = Vec::new();
-    for _ in 0..32 {
-        wide.push(0.0);
-    }
-    wide.extend([1.0, -1.75, -8.625, -1.75, 1.0]);
+    let mut wide = [0.0; 37];
+    wide[32..].copy_from_slice(&[1.0, -1.75, -8.625, -1.75, 1.0]);
     let wide_roots = real_polynomial_roots(&wide).expect("wide");
     for expected in [-2.0, -0.5, 0.0, 0.25, 4.0] {
         assert!(
