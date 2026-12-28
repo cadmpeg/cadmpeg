@@ -3510,7 +3510,12 @@ fn boundary_curve_speed_bound_with_index(
         {
             let major_radius = torus_surface.major_radius().get();
             let minor_radius = torus_surface.minor_radius().get();
-            let ring_radius = major_radius + minor_radius * origin.v.cos();
+            let v = if torus_surface.parameter_frame_reversed() {
+                std::f64::consts::PI - origin.v
+            } else {
+                origin.v
+            };
+            let ring_radius = major_radius + minor_radius * v.cos();
             let speed = ring_radius.abs() * direction.u.abs();
             Ok(speed.is_finite().then_some(speed))
         }
