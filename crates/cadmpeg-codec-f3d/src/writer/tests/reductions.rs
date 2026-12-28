@@ -820,7 +820,7 @@ fn cacheless_intersection_curve_is_fitted_and_keeps_its_faces() {
             .expect("vertex point")
             .position()
             .get();
-        let d = p - origin;
+        let d = Vector3::new(p.x - origin.x, p.y - origin.y, p.z - origin.z);
         Point2::new(d.dot(u_axis), d.dot(v_axis))
     };
     let uv0 = vertex_uv(&ends.start);

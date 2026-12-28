@@ -548,8 +548,10 @@ fn straight_curve_nonunit_direction_preserves_scale_on_range_and_origin_edits() 
     assert!(
         (got_range[0] - original_range[0]).abs() < 1.0e-9
             && (got_range[1] - new_end).abs() < 1.0e-9,
-        "expected [{}, {new_end}], got {got_range:?}",
-        original_range[0]
+        "original={original_range:?} expected [{}, {new_end}], got {got_range:?}, curve={:?}, edges={:?}",
+        original_range[0],
+        range_round_trip.ir().geometry.curves.first(),
+        range_round_trip.ir().geometry.edges.first(),
     );
 
     let (mut edited_origin, _, fidelity) = decoded.into_parts();
