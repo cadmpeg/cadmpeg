@@ -333,11 +333,7 @@ impl<'a> Parameters<'a> {
     }
 
     fn design(&self, object: &ObjectRecord, path: &[String]) -> Option<Target<'a>> {
-        let name = path
-            .iter()
-            .map(|name| name.replace('$', ""))
-            .collect::<Vec<_>>()
-            .join(".");
+        let name = crate::design::names::parameter_path_key(path);
         let key = (id_key(object.id()).to_owned(), name);
         let (id, kind) = self.design.get(&key)?.as_ref()?;
         Some(Target::Design(id.clone(), kind.clone()))
@@ -647,7 +643,7 @@ fn parameter_id(object: &ObjectRecord, path: &str) -> Result<ProcessParameterId,
 pub(super) struct Fields<'p, 'a> {
     pub(super) parameters: &'p mut Parameters<'a>,
     pub(super) object: &'a ObjectRecord,
-    taken: BTreeSet<String>,
+    taken: crate::facts::Consumed<'a>,
     pub(super) unstated: bool,
 }
 
@@ -656,7 +652,7 @@ impl<'p, 'a> Fields<'p, 'a> {
         Self {
             parameters,
             object,
-            taken: BTreeSet::new(),
+            taken: crate::facts::Consumed::default(),
             unstated: false,
         }
     }
@@ -686,7 +682,9 @@ impl<'p, 'a> Fields<'p, 'a> {
     }
 
     pub(super) fn take(&mut self, name: &str) {
-        self.taken.insert(name.to_owned());
+        if let Some(property) = self.property(name) {
+            self.taken.mark(property.name.as_str());
+        }
     }
 
     pub(super) fn text(&self, name: &str) -> Option<&'a str> {
@@ -871,10 +869,11 @@ impl<'p, 'a> Fields<'p, 'a> {
     }
 
     pub(super) fn rest(&mut self) {
-        let properties = self.parameters.graph.properties(self.object).to_vec();
-        for property in properties {
+        let properties = self.parameters.graph.properties(self.object);
+        let unread = self.taken.unread(properties).collect::<Vec<_>>();
+        for property in unread {
             let name = property.name.as_str();
-            if self.taken.contains(name) || STRUCTURE.contains(&name) {
+            if STRUCTURE.contains(&name) {
                 continue;
             }
             if name == "Placement" {

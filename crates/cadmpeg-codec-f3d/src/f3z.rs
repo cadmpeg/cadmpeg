@@ -140,7 +140,7 @@ pub(crate) fn inspect<'a>(
     notes.push(format!(
         "f3z archive: {member_count} document member(s); model root {model_root}"
     ));
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         classified.layers,
         cadmpeg_ir::ContainerKind::Zip,
         scan.entries.clone(),

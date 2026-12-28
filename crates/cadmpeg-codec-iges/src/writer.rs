@@ -1060,7 +1060,6 @@ fn written_part(
             )?;
         }
         mark_native_construction_curves(
-            ir,
             &curve_lookup,
             ir.geometry
                 .surfaces
@@ -1462,13 +1461,22 @@ fn unbounded_analytic_surfaces(ir: &CadIr) -> BTreeSet<&str> {
 fn validate_analytic_surface_context(ir: &CadIr) -> Result<Option<LossNote>, Unwritten> {
     let unbounded = unbounded_analytic_surfaces(ir);
     if !has_brep_topology(ir) {
-        if let Some(surface) = ir.geometry.surfaces.iter().find(|surface| {
-            is_analytic_surface(surface) && !unbounded.contains(surface.id.as_str())
-        }) {
-            return Err(naming(surface.id.as_str())(CodecError::NotImplemented(format!(
-                "IGES analytic surface {} requires B-rep topology for Type 192 through 198 output; the writer restates it as a rational Type 128 only over a finite domain of at most one turn that holds its faces, and a cylinder or cone face that states no loop has no finite domain",
-                surface.id
-            ))));
+        let failures = ir
+            .geometry
+            .surfaces
+            .iter()
+            .filter(|surface| {
+                is_analytic_surface(surface) && !unbounded.contains(surface.id.as_str())
+            })
+            .map(|surface| {
+                naming(surface.id.as_str())(CodecError::NotImplemented(format!(
+                    "IGES analytic surface {} requires B-rep topology for Type 192 through 198 output; the writer restates it as a rational Type 128 only over a finite domain of at most one turn that holds its faces, and a cylinder or cone face that states no loop has no finite domain",
+                    surface.id
+                )))
+            })
+            .collect::<Vec<_>>();
+        if let Some(first) = Unwritten::together(failures) {
+            return Err(first);
         }
     }
     if unbounded.is_empty() {
@@ -1825,7 +1833,7 @@ fn unsolved_carriers(
     if !curves.is_empty() {
         let curve_lookup = CurveLookup::new(ir);
         for surface in native {
-            match native_construction_curves(ir, &curve_lookup, surface) {
+            match native_construction_curves(&curve_lookup, surface) {
                 Ok(used) => {
                     let unsolved = used
                         .into_iter()
@@ -1954,10 +1962,15 @@ impl UsedTopology {
         index: &'a TopologyIndex<'a>,
         (face, surface): (&cadmpeg_ir::topology::Face, &'a Surface),
         (coedge, edge): (&'a Coedge, &Edge),
+        losses: &mut Vec<LossNote>,
     ) -> Result<(), Unwritten> {
         let span = written_edge(ctx, index, edge, &mut self.vertices)?;
         let orientation = coedge_orientation(ctx, index, (face, surface), (coedge, edge), &span);
-        Ok(validate_brep_pcurve_uses(&orientation, &coedge.pcurves)?)
+        Ok(validate_brep_pcurve_uses(
+            &orientation,
+            &coedge.pcurves,
+            losses,
+        )?)
     }
 
     /// Adds `unwritten` to `refused`, so that the check goes on. A record that
@@ -2248,7 +2261,13 @@ fn validate_brep_topology<'a>(
                                     .entry(edge.id.as_str().to_owned())
                                     .or_default()
                                     .push(coedge.id.as_str().to_owned());
-                                used.checked_edge(ctx, index, (face, surface), (coedge, edge))?;
+                                used.checked_edge(
+                                    ctx,
+                                    index,
+                                    (face, surface),
+                                    (coedge, edge),
+                                    losses,
+                                )?;
                             }
                             for (vertex_id, after, pcurves) in loop_.vertex_occurrences() {
                                 if after
@@ -2269,7 +2288,7 @@ fn validate_brep_topology<'a>(
                                 used.vertices.insert(vertex.id.as_str().to_owned());
                                 let orientation =
                                     vertex_orientation(ctx, index, (face, surface), loop_, vertex)?;
-                                validate_brep_pcurve_uses(&orientation, pcurves)?;
+                                validate_brep_pcurve_uses(&orientation, pcurves, losses)?;
                             }
                         }
                         Ok(())
@@ -2418,7 +2437,6 @@ impl FreeRecordPlan<'_, '_> {
         losses: &mut Vec<LossNote>,
     ) -> Result<(), Unwritten> {
         mark_native_construction_curves(
-            self.ir,
             self.lookup,
             self.ir
                 .geometry
@@ -4082,7 +4100,7 @@ fn validate_trimmed_sheet_topology<'a>(
                         ))
                         .into());
                     }
-                    used.checked_edge(ctx, index, (face, surface), (coedge, edge))?;
+                    used.checked_edge(ctx, index, (face, surface), (coedge, edge), losses)?;
                 }
             }
             Ok(())
@@ -5084,6 +5102,7 @@ fn one_parameter_constant(points: &[Point2]) -> bool {
 fn validate_brep_pcurve_uses(
     orientation: &PcurveOrientationContext<'_, '_>,
     uses: &[PcurveUse],
+    losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     for pcurve_use in uses {
         let pcurve = required(
@@ -5109,7 +5128,14 @@ fn validate_brep_pcurve_uses(
         }
         pcurve_entity(orientation.ctx, orientation.index, pcurve, Sense::Forward)?;
     }
-    orientation.validate(uses)
+    let (_, assumed) = orientation.orientation_checked(uses)?;
+    if assumed {
+        losses.push(IgesLossCode::WriterPcurveDirectionAssumed.note(format!(
+            "closed parameter-curve chain direction for {} could not be decided; traversal direction assumed",
+            orientation.owner
+        )));
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy)]
@@ -5127,7 +5153,11 @@ impl UseDirection {
     }
 }
 
-const CLOSED_CHAIN_STEP: f64 = 1.0e-6;
+/// The part of an edge at which a closed chain that leaves its start is compared with it.
+const EPS_CLOSED_CHAIN_STEP: f64 = 1.0e-6;
+/// The parts of an edge at which a closed chain is compared with it. The larger parts serve an edge
+/// or a chain that stands still at its start.
+const CLOSED_CHAIN_STEPS: [f64; 3] = [EPS_CLOSED_CHAIN_STEP, 1.0 / 64.0, 0.25];
 
 fn evaluated<T, P>(result: Result<T, EvaluationFailure<P>>) -> Result<Option<T>, CodecError> {
     match result {
@@ -5160,21 +5190,26 @@ struct PcurveOrientationContext<'a, 'c> {
 }
 
 impl<'a> PcurveOrientationContext<'a, '_> {
-    fn validate(&self, uses: &[PcurveUse]) -> Result<(), CodecError> {
-        self.orientation(uses).map(|_| ())
+    fn orientation(&self, uses: &[PcurveUse]) -> Result<Sense, CodecError> {
+        self.orientation_checked(uses).map(|(sense, _)| sense)
     }
 
-    fn orientation(&self, uses: &[PcurveUse]) -> Result<Sense, CodecError> {
+    fn orientation_checked(&self, uses: &[PcurveUse]) -> Result<(Sense, bool), CodecError> {
         let traversal = self.direction.traversal;
         if uses.is_empty() {
-            return Ok(traversal);
+            return Ok((traversal, false));
         }
         let mapped = self.map(uses)?;
         let reach = self.reach(uses)?;
         match self.end_order(&mapped, reach.written) {
-            Some(EndOrder::Along) => Ok(traversal),
-            Some(EndOrder::Against) => Ok(traversal.reversed()),
-            Some(EndOrder::Either) => Ok(self.closed_chain_direction(uses)?.unwrap_or(traversal)),
+            Some(EndOrder::Along) => Ok((traversal, false)),
+            Some(EndOrder::Against) => Ok((traversal.reversed(), false)),
+            // A vertex has no edge to compare with. Its chain keeps the stored direction.
+            Some(EndOrder::Either) if self.coedge.is_none() => Ok((traversal, false)),
+            Some(EndOrder::Either) => match self.closed_chain_direction(uses)? {
+                Some(sense) => Ok((sense, false)),
+                None => Ok((traversal, true)),
+            },
             None => Err(CodecError::malformed(format_args!(
                 "IGES {} pcurve chain endpoints disagree with its directed support edge",
                 self.owner
@@ -5226,14 +5261,37 @@ impl<'a> PcurveOrientationContext<'a, '_> {
     }
 
     fn closed_chain_direction(&self, uses: &[PcurveUse]) -> Result<Option<Sense>, CodecError> {
-        let ([pcurve_use], Some(coedge)) = (uses, self.coedge) else {
+        let Some(coedge) = self.coedge else {
+            return Ok(None);
+        };
+        let mut moving = Vec::new();
+        for pcurve_use in uses {
+            let Some(pcurve) = self.index.records.pcurves(pcurve_use.pcurve.as_str()) else {
+                return Ok(None);
+            };
+            let [from, to] = match &pcurve_use.parameter_range {
+                Some(range) => range.endpoints(),
+                None => match pcurve.parameter_range() {
+                    Some(range) => range.finite_components().map(FiniteReal::get),
+                    None => return Ok(None),
+                },
+            };
+            if from != to {
+                moving.push((pcurve, [from, to]));
+            }
+        }
+        let (Some(&(pcurve, [from, to])), Some(parts)) = (
+            moving.first(),
+            cadmpeg_core::convert::f64_from_index(moving.len()),
+        ) else {
             return Ok(None);
         };
         let edge = coedge_edge(self.index, coedge)?;
         let (.., geometry) = edge_carrier(self.index, edge)?;
         let span = edge_span(self.ctx, self.index, edge, &geometry)?;
         let [edge_start, edge_end] = span.range.finite_components().map(FiniteReal::get);
-        let step = (edge_end - edge_start) * CLOSED_CHAIN_STEP;
+        // The first pcurve covers one part of the edge. The parts are taken as equal.
+        let edge_part = (edge_end - edge_start) / parts;
         let edge_point = |parameter: f64| {
             evaluated(cadmpeg_ir::eval::decode::curve_point(
                 cadmpeg_ir::eval::admission::EvaluationAdmission::Write(self.ctx),
@@ -5241,43 +5299,36 @@ impl<'a> PcurveOrientationContext<'a, '_> {
                 parameter,
             ))
         };
-        let (Some(forward), Some(backward)) =
-            (edge_point(edge_start + step)?, edge_point(edge_end - step)?)
-        else {
-            return Ok(None);
-        };
-        let Some(pcurve) = self.index.records.pcurves(pcurve_use.pcurve.as_str()) else {
-            return Ok(None);
-        };
-        let [from, to] = match &pcurve_use.parameter_range {
-            Some(range) => range.endpoints(),
-            None => match pcurve.parameter_range() {
-                Some(range) => range.finite_components().map(FiniteReal::get),
-                None => return Ok(None),
-            },
-        };
-        let Some(uv) = evaluated(cadmpeg_ir::eval::decode::pcurve_uv(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Write(self.ctx),
-            &pcurve.geometry,
-            from + (to - from) * CLOSED_CHAIN_STEP,
-        ))?
-        else {
-            return Ok(None);
-        };
-        let Some(probe) = evaluated(model_surface_point(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Write(self.ctx),
-            &self.index.model,
-            self.surface,
-            uv.u,
-            uv.v,
-        ))?
-        else {
-            return Ok(None);
-        };
-        Ok(sense_from_inside(
-            probe.get(),
-            [forward.get(), backward.get()],
-        ))
+        for fraction in CLOSED_CHAIN_STEPS {
+            let step = edge_part * fraction;
+            let (Some(forward), Some(backward)) =
+                (edge_point(edge_start + step)?, edge_point(edge_end - step)?)
+            else {
+                continue;
+            };
+            let Some(uv) = evaluated(cadmpeg_ir::eval::decode::pcurve_uv(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Write(self.ctx),
+                &pcurve.geometry,
+                from + (to - from) * fraction,
+            ))?
+            else {
+                continue;
+            };
+            let Some(probe) = evaluated(model_surface_point(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Write(self.ctx),
+                &self.index.model,
+                self.surface,
+                uv.u,
+                uv.v,
+            ))?
+            else {
+                continue;
+            };
+            if let Some(sense) = sense_from_inside(probe.get(), [forward.get(), backward.get()]) {
+                return Ok(Some(sense));
+            }
+        }
+        Ok(None)
     }
 
     fn map(&self, uses: &[PcurveUse]) -> Result<Vec<(Point3, Point3)>, CodecError> {
@@ -5840,7 +5891,7 @@ fn append_surface_entities(
         entity.status = status;
         entity
             .restates
-            .extend(native_construction_curves(ir, lookup, surface)?);
+            .extend(native_construction_curves(lookup, surface)?);
     }
     let surface_offset = additions
         .len()
@@ -6250,31 +6301,36 @@ fn revolution_surface_entities(
     };
     let (start, end) = swept_profile_ends(ctx, ir, &profile)?;
     let axis_direction = axis_direction.to_unit_length();
-    let (axis_geometry, axis_span) =
-        match revolution_axis_curve(ir, axis_origin.get(), *axis_direction.as_raw(), None).filter(
-            |_| {
-                !matches!(
-                    source_curve.geometry.solved(),
-                    Some(SolvedCurveGeometry::Transformed(_))
-                )
+    let (axis_geometry, axis_span) = match (!matches!(
+        source_curve.geometry.solved(),
+        Some(SolvedCurveGeometry::Transformed(_))
+    ))
+    .then(|| {
+        revolution_axis_curve(
+            &lookup.construction.support_curves,
+            axis_origin.get(),
+            *axis_direction.as_raw(),
+            None,
+        )
+    })
+    .flatten()
+    {
+        Some(axis) => {
+            let geometry = flatten_curve(solved_curve(axis)?)?;
+            let span = curve_reference_span(ctx, ir, lookup, &axis.id, &geometry)?;
+            (geometry, span)
+        }
+        None => (
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                cadmpeg_ir::geometry::analytic::LineCurve::new(axis_origin, axis_direction),
+            )),
+            CurveSpan {
+                range: FiniteVector::from([FiniteReal::ZERO, FiniteReal::ONE]),
+                start: *axis_origin,
+                end: axis_origin.translated(*axis_direction.as_raw(), 1.0),
             },
-        ) {
-            Some(axis) => {
-                let geometry = flatten_curve(solved_curve(axis)?)?;
-                let span = curve_reference_span(ctx, ir, lookup, &axis.id, &geometry)?;
-                (geometry, span)
-            }
-            None => (
-                CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                    cadmpeg_ir::geometry::analytic::LineCurve::new(axis_origin, axis_direction),
-                )),
-                CurveSpan {
-                    range: FiniteVector::from([FiniteReal::ZERO, FiniteReal::ONE]),
-                    start: *axis_origin,
-                    end: axis_origin.translated(*axis_direction.as_raw(), 1.0),
-                },
-            ),
-        };
+        ),
+    };
     let generatrix_span = CurveSpan {
         range: FiniteVector::from(cadmpeg_ir::topology::ParameterInterval::from(
             parameter_interval,
@@ -6740,6 +6796,7 @@ struct CurveEntityRequest<'a> {
 struct CurveLookup<'ir> {
     curves: BTreeMap<&'ir str, &'ir cadmpeg_ir::geometry::Curve>,
     edges_by_curve: BTreeMap<&'ir str, Vec<&'ir Edge>>,
+    construction: ConstructionCurveIndex<'ir>,
 }
 
 impl<'ir> CurveLookup<'ir> {
@@ -6759,6 +6816,7 @@ impl<'ir> CurveLookup<'ir> {
         Self {
             curves,
             edges_by_curve,
+            construction: ConstructionCurveIndex::build(ir),
         }
     }
 
@@ -7175,81 +7233,115 @@ fn curve_reference_span_inner(
     result
 }
 
+struct ConstructionCurveIndex<'ir> {
+    procedural_surfaces: std::collections::HashMap<
+        &'ir cadmpeg_ir::ids::ProceduralSurfaceId,
+        &'ir cadmpeg_ir::geometry::ProceduralSurface,
+    >,
+    support_curves: Vec<&'ir cadmpeg_ir::geometry::Curve>,
+}
+
+impl<'ir> ConstructionCurveIndex<'ir> {
+    fn build(ir: &'ir CadIr) -> Self {
+        let procedural_surfaces = ir
+            .geometry
+            .procedural_surfaces
+            .iter()
+            .map(|row| (&row.id, row))
+            .collect();
+        let support_curves = ir
+            .geometry
+            .curves
+            .iter()
+            .filter(|curve| is_support_curve(curve))
+            .collect();
+        Self {
+            procedural_surfaces,
+            support_curves,
+        }
+    }
+
+    fn mark_curves(
+        &self,
+        lookup: &CurveLookup<'ir>,
+        surface: &Surface,
+        consumed: &mut BTreeSet<String>,
+    ) -> Result<(), CodecError> {
+        let SurfaceGeometry::Procedural {
+            construction,
+            cache: None,
+        } = &surface.geometry
+        else {
+            return Ok(());
+        };
+        let Some(procedural) = self.procedural_surfaces.get(construction).copied() else {
+            return Ok(());
+        };
+        let directrix = match procedural.definition() {
+            ProceduralSurfaceDefinition::Revolution(definition_payload) => {
+                definition_payload.directrix()
+            }
+            ProceduralSurfaceDefinition::Extrusion(definition_payload) => {
+                definition_payload.directrix()
+            }
+            _ => return Ok(()),
+        };
+        let placement = lookup
+            .curve(directrix)
+            .and_then(|curve| match curve.geometry.solved() {
+                Some(SolvedCurveGeometry::Transformed(placed)) => Some(placed),
+                _ => None,
+            });
+        let mut curves = vec![directrix];
+        if let Some(placed) = placement {
+            curves.extend(
+                self.support_curves
+                    .iter()
+                    .filter(|curve| curve.geometry.solved() == Some(placed.basis()))
+                    .map(|curve| &curve.id),
+            );
+        }
+        if let ProceduralSurfaceDefinition::Revolution(definition_payload) = procedural.definition()
+        {
+            if let Some(axis) = revolution_axis_curve(
+                &self.support_curves,
+                definition_payload.axis_origin().get(),
+                *definition_payload.axis_direction().as_raw(),
+                placement.map(cadmpeg_ir::geometry::PlacedCurve::transform),
+            ) {
+                curves.push(&axis.id);
+            }
+        }
+        for curve in curves {
+            mark_curve_descendants(lookup, curve, consumed)?;
+        }
+        Ok(())
+    }
+}
+
 fn mark_native_construction_curves<'ir>(
-    ir: &'ir CadIr,
     lookup: &CurveLookup<'ir>,
     surfaces: impl Iterator<Item = &'ir Surface>,
     consumed: &mut BTreeSet<String>,
 ) -> Result<(), CodecError> {
     for surface in surfaces {
-        consumed.extend(native_construction_curves(ir, lookup, surface)?);
+        lookup.construction.mark_curves(lookup, surface, consumed)?;
     }
     Ok(())
 }
 
 fn native_construction_curves(
-    ir: &CadIr,
     lookup: &CurveLookup<'_>,
     surface: &Surface,
 ) -> Result<BTreeSet<String>, CodecError> {
     let mut found = BTreeSet::new();
-    let SurfaceGeometry::Procedural {
-        construction,
-        cache: None,
-    } = &surface.geometry
-    else {
-        return Ok(found);
-    };
-    let Some(procedural) = ir
-        .geometry
-        .procedural_surfaces
-        .iter()
-        .find(|procedural| procedural.id == *construction)
-    else {
-        return Ok(found);
-    };
-    let directrix = match procedural.definition() {
-        ProceduralSurfaceDefinition::Revolution(definition_payload) => {
-            definition_payload.directrix()
-        }
-        ProceduralSurfaceDefinition::Extrusion(definition_payload) => {
-            definition_payload.directrix()
-        }
-        _ => return Ok(found),
-    };
-    let placement = ir
-        .geometry
-        .curves
-        .iter()
-        .find(|curve| curve.id == *directrix)
-        .and_then(|curve| match curve.geometry.solved() {
-            Some(SolvedCurveGeometry::Transformed(placed)) => Some(placed),
-            _ => None,
-        });
-    let mut curves = vec![directrix];
-    if let Some(placed) = placement {
-        curves.extend(
-            ir.geometry
-                .curves
-                .iter()
-                .filter(|curve| {
-                    is_support_curve(curve) && curve.geometry.solved() == Some(placed.basis())
-                })
-                .map(|curve| &curve.id),
-        );
-    }
-    if let ProceduralSurfaceDefinition::Revolution(definition_payload) = procedural.definition() {
-        if let Some(axis) = revolution_axis_curve(
-            ir,
-            definition_payload.axis_origin().get(),
-            *definition_payload.axis_direction().as_raw(),
-            placement.map(cadmpeg_ir::geometry::PlacedCurve::transform),
-        ) {
-            curves.push(&axis.id);
-        }
-    }
-    for curve in curves {
-        mark_curve_descendants(lookup, curve, &mut found)?;
+    if matches!(
+        &surface.geometry,
+        SurfaceGeometry::Procedural { cache: None, .. }
+    ) {
+        lookup
+            .construction
+            .mark_curves(lookup, surface, &mut found)?;
     }
     Ok(found)
 }
@@ -7266,7 +7358,7 @@ fn is_support_curve(curve: &cadmpeg_ir::geometry::Curve) -> bool {
 /// of a revolution and runs along its axis direction. That line is the axis
 /// of revolution of the source Type 120 entity.
 fn revolution_axis_curve<'ir>(
-    ir: &'ir CadIr,
+    support_curves: &[&'ir cadmpeg_ir::geometry::Curve],
     origin: Point3,
     direction: Vector3,
     placement: Option<&cadmpeg_ir::transform::Transform>,
@@ -7282,22 +7374,21 @@ fn revolution_axis_curve<'ir>(
             )),
         }
     };
-    let mut lines = ir.geometry.curves.iter().filter(|curve| {
-        is_support_curve(curve)
-            && curve
-                .geometry
-                .solved()
-                .and_then(|solved| flatten_curve(solved).ok())
-                .is_some_and(|geometry| match geometry {
-                    CurveGeometry::Solved(SolvedCurveGeometry::Line(line)) => placed_axis(&line)
-                        .is_some_and(|(line_origin, line_direction)| {
-                            same_point(line_origin, origin, 0.0)
-                                && same_float(line_direction.x, direction.x)
-                                && same_float(line_direction.y, direction.y)
-                                && same_float(line_direction.z, direction.z)
-                        }),
-                    _ => false,
-                })
+    let mut lines = support_curves.iter().copied().filter(|curve| {
+        curve
+            .geometry
+            .solved()
+            .and_then(|solved| flatten_curve(solved).ok())
+            .is_some_and(|geometry| match geometry {
+                CurveGeometry::Solved(SolvedCurveGeometry::Line(line)) => placed_axis(&line)
+                    .is_some_and(|(line_origin, line_direction)| {
+                        same_point(line_origin, origin, 0.0)
+                            && same_float(line_direction.x, direction.x)
+                            && same_float(line_direction.y, direction.y)
+                            && same_float(line_direction.z, direction.z)
+                    }),
+                _ => false,
+            })
     });
     let line = lines.next()?;
     lines.next().is_none().then_some(line)

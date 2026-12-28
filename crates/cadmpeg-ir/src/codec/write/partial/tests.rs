@@ -4,6 +4,7 @@ use super::without_faces_and_bodies;
 use crate::attributes::{AttributeTarget, SourceAttribute};
 use crate::codec::write::NamedOutside;
 use crate::ids::AttributeId;
+use crate::CadIr;
 use cadmpeg_core::decode::test_support::service_decode_context as context;
 use std::collections::BTreeSet;
 
@@ -113,4 +114,127 @@ fn turns_that_share_the_outside_names_drop_the_same_records() {
     };
     assert!(!holds(first.surface));
     assert!(holds(second.surface));
+}
+
+#[test]
+fn design_comment_spelling_a_surface_id_does_not_keep_it() {
+    use crate::design::configuration::{DesignConfiguration, Overrides};
+    use crate::design::ids::ConfigurationId;
+
+    let mut ir = crate::examples::unit_cube().unwrap();
+    crate::examples::add_document_root(&mut ir);
+    let dropped = ir.geometry.faces[0].id.as_str().to_owned();
+    let surface = ir.geometry.faces[0].surface.clone();
+    let scope = ir.model.product_definitions[0].id.clone();
+    ir.design.configurations.push(DesignConfiguration {
+        comment: Some(surface.as_str().to_owned()),
+        ..DesignConfiguration::new(
+            ConfigurationId::mint("test:design:configuration#comment").unwrap(),
+            scope,
+            Overrides::default(),
+        )
+    });
+    let written = without_faces_and_bodies(
+        &context(),
+        &ir,
+        &BTreeSet::from([dropped.as_str()]),
+        &BTreeSet::new(),
+        &mut None,
+    )
+    .unwrap();
+    assert!(
+        written
+            .geometry
+            .surfaces
+            .iter()
+            .all(|row| row.id != surface),
+        "design configuration comment kept unreferenced surface {}",
+        surface.as_str()
+    );
+}
+
+#[test]
+fn design_names_entry_keeps_edge_of_dropped_face() {
+    use crate::design::names::{NameEntry, NativeName};
+    use crate::design::refs::EntityRef;
+    use cadmpeg_core::text::{CodecId, NonBlankString};
+
+    let mut ir = crate::examples::unit_cube().unwrap();
+    crate::examples::add_document_root(&mut ir);
+    let dropped_face = ir.geometry.faces[0].id.clone();
+    let kept_edge = ir.geometry.edges[0].id.clone();
+    ir.design.names.entries_mut().insert(
+        EntityRef::Edge(kept_edge.clone()),
+        NameEntry {
+            native: Some(NativeName::text(
+                CodecId::new("test").unwrap(),
+                NonBlankString::new("named-edge").unwrap(),
+            )),
+            ..NameEntry::new()
+        },
+    );
+    let all_faces: BTreeSet<&str> = ir
+        .geometry
+        .faces
+        .iter()
+        .map(|face| face.id.as_str())
+        .collect();
+    let written =
+        without_faces_and_bodies(&context(), &ir, &all_faces, &BTreeSet::new(), &mut None).unwrap();
+    assert!(written.geometry.faces.iter().all(|f| f.id != dropped_face));
+    assert!(
+        written.geometry.edges.iter().any(|e| e.id == kept_edge),
+        "edge referenced by design.names was dropped"
+    );
+}
+
+#[test]
+fn a_process_state_keeps_the_carriers_its_records_use() {
+    use crate::design::evaluation::{EvaluationStatus, StateBase, StateDelta};
+    use crate::design::refs::EntityRef;
+    use crate::process::state::{ProcessBase, ProcessContent, ProcessState, ProcessStateOf};
+
+    let ir = crate::examples::unit_cube().unwrap();
+    let face = ir.geometry.faces[0].clone();
+    let dropped = face.id.as_str().to_owned();
+    let without = |delta: StateDelta| {
+        let mut ir = ir.clone();
+        let setup = "test:process:setup#1".try_into().unwrap();
+        ir.process.states.push(ProcessState {
+            content: Some(ProcessContent {
+                base: ProcessBase::Design(StateBase::Empty),
+                delta,
+            }),
+            ..ProcessState::new(
+                "test:process:state#1".try_into().unwrap(),
+                ProcessStateOf::Stock(setup),
+                EvaluationStatus::Current,
+            )
+        });
+        without_faces_and_bodies(
+            &context(),
+            &ir,
+            &BTreeSet::from([dropped.as_str()]),
+            &BTreeSet::new(),
+            &mut None,
+        )
+        .unwrap()
+    };
+    let holds = |ir: &CadIr| {
+        ir.geometry
+            .surfaces
+            .iter()
+            .any(|row| row.id == face.surface)
+    };
+    assert!(!holds(&without(StateDelta::default())));
+
+    let mut used = StateDelta::default();
+    used.records.faces.push(face.clone());
+    assert!(holds(&without(used)));
+
+    let mut named = StateDelta::default();
+    named
+        .names
+        .insert(EntityRef::Surface(face.surface.clone()), None);
+    assert!(holds(&without(named)));
 }

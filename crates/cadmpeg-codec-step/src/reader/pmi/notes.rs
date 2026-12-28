@@ -172,11 +172,9 @@ impl Reader<'_, '_> {
     ) -> Result<Result<Lines, String>, CodecError> {
         let exchange = self.exchange;
         let records = exchange.records();
-        let representations = property.representations.iter();
-        let representations = representations
-            .map(|(_, representation)| *representation)
-            .collect::<BTreeSet<_>>();
-        let [Some(representation)] = representations.into_iter().collect::<Vec<_>>()[..] else {
+        let Some(representation) =
+            representation::single_property_representation(&property.representations)
+        else {
             return Ok(Err(
                 "it has no single property definition representation".into()
             ));

@@ -83,7 +83,7 @@ pub fn lose(ir: &mut CadIr, seed: &Seed) -> Outcome {
     lost.state = seed.arena.is_evaluations();
     if lost.state {
         let record =
-            json::to_value(crate::give_up::records(&ir.design.evaluations, &seed.id)).unwrap();
+            json::to_value(crate::arenas::records(&ir.design.evaluations, &seed.id)).unwrap();
         crate::give_up::named(&record, &mut lost.named);
     }
     assert_eq!(take(ir, &seed.arena, &seed.id), 1);

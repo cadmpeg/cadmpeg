@@ -47,10 +47,12 @@ impl Parameter {
         mut stored: Self,
         length_scale_mm: Option<PositiveReal>,
     ) -> Result<Self, LengthScaleOverflow> {
-        if let (Some(scale), Some(ParameterReading::Length(length))) =
-            (length_scale_mm, &mut stored.reading)
-        {
-            crate::decode::build::units::scale_length_checked(length, scale)?;
+        if matches!(stored.source, ParameterSource::Dimension { .. }) {
+            if let (Some(scale), Some(ParameterReading::Length(length))) =
+                (length_scale_mm, &mut stored.reading)
+            {
+                crate::decode::build::units::scale_length_checked(length, scale)?;
+            }
         }
         Ok(stored)
     }
@@ -160,5 +162,17 @@ mod tests {
             FiniteReal::new(2.0).map(ParameterReading::Real),
         );
         assert_eq!(Parameter::read(real.clone(), inch).expect("real"), real);
+        let assigned_length = assignment(
+            3,
+            "span",
+            "2[inch]",
+            Length::new(50.8).map(ParameterReading::Length),
+        );
+        assert_eq!(
+            Parameter::read(assigned_length, inch)
+                .expect("assigned length already in mm")
+                .reading,
+            Length::new(50.8).map(ParameterReading::Length)
+        );
     }
 }

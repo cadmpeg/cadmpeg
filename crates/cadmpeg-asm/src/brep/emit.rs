@@ -55,10 +55,10 @@ use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ProceduralCurveId,
     ProceduralSurfaceId, RegionId, ShellId, SurfaceId, VertexId,
 };
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::topology::{
     Body, Coedge, Edge, Face, IncreasingParameterInterval, Loop, Point, Region, Shell, Vertex,
 };
-use cadmpeg_ir::unknown::UnknownRecord;
 
 pub(crate) const SAVED_EDGE_BODY_ORIGIN: cadmpeg_ir::ids::IdentityComponent =
     cadmpeg_ir::identity_component!("saved-edge-body");

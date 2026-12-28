@@ -1394,7 +1394,7 @@ pub(crate) fn summarize(scan: &ContainerScan, dialects: DialectLayers) -> Contai
         });
     }
 
-    ContainerSummary::classified(
+    ContainerSummary::new(
         dialects,
         if scan.compound_streams.is_empty() {
             cadmpeg_ir::ContainerKind::SldprtBlocks

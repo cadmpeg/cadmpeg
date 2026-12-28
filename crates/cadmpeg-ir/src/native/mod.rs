@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
-use crate::codec::FormatId;
+use crate::ids::FormatId;
 use crate::report::check::{Check, Finding, RuleName};
 use crate::report::Severity;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
@@ -28,8 +28,8 @@ pub(crate) mod pretty;
 /// Native enum classification for privacy projection.
 #[doc(hidden)]
 pub mod privacy;
-#[doc(hidden)]
-pub mod view;
+/// Retained source records without a typed IR interpretation.
+pub mod unknown;
 pub mod writer;
 
 /// The `native_ref` that names the native record `id`, or `None` where `id`
@@ -1086,7 +1086,7 @@ where
 pub struct NativeNamespace {
     /// Record arenas keyed by stable arena name.
     #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
-    arenas: BTreeMap<NonBlankString, Vec<NativeRecord>>,
+    pub(crate) arenas: BTreeMap<NonBlankString, Vec<NativeRecord>>,
 }
 
 impl Serialize for NativeNamespace {
@@ -1616,7 +1616,7 @@ impl Native {
             .iter()
             .take_while(|record| record.id() == id)
             .collect();
-        (!copies.is_empty()).then(|| crate::give_up::record_text(&copies))
+        (!copies.is_empty()).then(|| crate::arenas::record_text(&copies))
     }
 
     pub(crate) fn remove_records(&mut self, codec: &str, arena: &str, id: &str) -> usize {
@@ -1634,35 +1634,6 @@ impl Native {
             .count();
         records.drain(start..start + count);
         count
-    }
-
-    pub(crate) fn hold_ids(&self, references: &mut crate::give_up::References) {
-        for record in self
-            .0
-            .values()
-            .flat_map(|namespace| namespace.arenas.values().flatten())
-        {
-            references.hold(record.id());
-        }
-    }
-
-    /// Adds the names each namespace record holds to `references`, other
-    /// than the `unknowns` stubs, whose links are a set (§3.3).
-    pub(crate) fn add_holders(&self, references: &mut crate::give_up::References) {
-        for (codec, namespace) in &self.0 {
-            for (arena, records) in &namespace.arenas {
-                if arena.as_str() == "unknowns" {
-                    continue;
-                }
-                let arena = crate::arenas::Arena::Native {
-                    codec: codec.as_str().to_owned(),
-                    arena: arena.as_str().to_owned(),
-                };
-                for record in records {
-                    references.add(&arena, record.id(), record);
-                }
-            }
-        }
     }
 
     fn records(&self, arena: &crate::arenas::Arena, id: &str) -> &[NativeRecord] {
@@ -1689,18 +1660,18 @@ impl Native {
         arena: &crate::arenas::Arena,
         id: &str,
         gone: &std::collections::BTreeSet<String>,
-    ) -> Option<crate::give_up::Holder> {
+    ) -> Option<crate::arenas::Holder> {
         let names: Vec<(String, String)> = self
             .records(arena, id)
             .iter()
             .filter_map(|record| {
-                crate::give_up::Holder::of(arena, id, record, |text| {
+                crate::arenas::Holder::of(arena, id, record, |text| {
                     gone.get(text).map(String::as_str)
                 })
             })
             .flat_map(|holder| holder.names)
             .collect();
-        (!names.is_empty()).then(|| crate::give_up::Holder {
+        (!names.is_empty()).then(|| crate::arenas::Holder {
             arena: arena.clone(),
             id: id.to_owned(),
             names,

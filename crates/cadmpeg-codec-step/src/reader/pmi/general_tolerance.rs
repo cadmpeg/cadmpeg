@@ -149,11 +149,8 @@ impl Reader<'_> {
                     continue;
                 };
                 let listed = relations.get(&prop_id).map_or(&[][..], Vec::as_slice);
-                let reps: BTreeSet<_> = listed.iter().map(|(_, rep)| *rep).collect();
-                let [Some(rep_id)] = reps.into_iter().collect::<Vec<_>>()[..] else {
-                    continue;
-                };
-                let Some((item_id, item_rec)) = representation::single_item(exchange, rep_id)
+                let Ok((rep_id, item_id, item_rec)) =
+                    representation::single_property_item(exchange, listed)
                 else {
                     continue;
                 };
@@ -200,8 +197,7 @@ impl Reader<'_> {
                 continue;
             }
             let (prop_id, listed) = &props[0];
-            let reps: BTreeSet<_> = listed.iter().map(|(_, rep)| *rep).collect();
-            let [Some(rep_id)] = reps.into_iter().collect::<Vec<_>>()[..] else {
+            let Some(rep_id) = representation::single_property_representation(listed) else {
                 losses.push(StepLossCode::DecodeWarning.note(format!(
                 "general tolerance property #{prop_id} for {product_id} has no single representation; no general tolerance is applied"
             )));
