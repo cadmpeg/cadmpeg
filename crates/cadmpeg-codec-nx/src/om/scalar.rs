@@ -58,8 +58,28 @@ impl TryFrom<[u8; 8]> for ShiftedBinary64 {
     }
 }
 
-fn is_shifted_ieee_f64_marker(marker: u8) -> bool {
+pub(super) fn is_shifted_ieee_f64_marker(marker: u8) -> bool {
     matches!(marker, 0x20..=0x3f | 0xa0..=0xbf)
+}
+
+pub(super) fn is_shifted_ieee_f32_marker(marker: u8) -> bool {
+    matches!(marker, 0x40..=0x5f | 0xc0..=0xdf)
+}
+
+pub(super) struct ShiftedFourBytes {
+    pub(super) raw: [u8; 4],
+    pub(super) decoded: [u8; 4],
+}
+
+pub(super) fn shifted_four_bytes(bytes: &[u8]) -> Option<ShiftedFourBytes> {
+    let raw = <[u8; 4]>::try_from(bytes).ok()?;
+    if !is_shifted_ieee_f32_marker(raw[0]) {
+        return None;
+    }
+    Some(ShiftedFourBytes {
+        raw,
+        decoded: [raw[0] - 0x10, raw[1], raw[2], raw[3]],
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -77,15 +97,10 @@ impl ShiftedBinary32 {
     }
 
     pub(super) fn read(bytes: &[u8]) -> Option<Self> {
-        let raw = <[u8; 4]>::try_from(bytes).ok()?;
-        if !matches!(raw[0], 0x40..=0x5f | 0xc0..=0xdf) {
-            return None;
-        }
-        let mut decoded = raw;
-        decoded[0] -= 0x10;
+        let atom = shifted_four_bytes(bytes)?;
         // endian-exception: reconstructed-scalar
-        let value = FiniteReal::new(f64::from(f32::from_be_bytes(decoded)))?;
-        Some(Self(raw, value))
+        let value = FiniteReal::new(f64::from(f32::from_be_bytes(atom.decoded)))?;
+        Some(Self(atom.raw, value))
     }
 
     pub(crate) fn raw(self) -> [u8; 4] {
@@ -157,11 +172,15 @@ pub(crate) enum PayloadScalarAtom {
 
 impl PayloadScalarAtom {
     pub(super) fn read(bytes: &[u8]) -> Option<Self> {
-        match bytes.first()? {
-            0 => Some(Self::Zero),
-            0x40..=0x5f | 0xc0..=0xdf => ShiftedBinary32::read(bytes.get(..4)?).map(Self::Binary32),
-            0x20..=0x3f | 0xa0..=0xbf => ShiftedBinary64::read(bytes.get(..8)?).map(Self::Binary64),
-            _ => None,
+        let &first = bytes.first()?;
+        if first == 0 {
+            Some(Self::Zero)
+        } else if is_shifted_ieee_f32_marker(first) {
+            ShiftedBinary32::read(bytes.get(..4)?).map(Self::Binary32)
+        } else if is_shifted_ieee_f64_marker(first) {
+            ShiftedBinary64::read(bytes.get(..8)?).map(Self::Binary64)
+        } else {
+            None
         }
     }
 
