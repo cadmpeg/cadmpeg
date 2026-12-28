@@ -633,7 +633,7 @@ fn unread_sel<O: cadmpeg_ir::design::selection::MemberOrder>() -> Selection<O> {
 }
 
 fn feature_stub(oid: u32, operation: FeatureOperation) -> Feature {
-    cadmpeg_test_support::design::bare_feature(crate::feature_list::feature_id(oid), operation)
+    crate::test_support::feature_of(oid, operation)
 }
 
 fn run_link_scenario(

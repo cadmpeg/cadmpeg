@@ -2122,7 +2122,10 @@ mod tests {
     /// The edges that the tags of `picks` leave to the operand of a `Chamfer`.
     fn left_by_tags(picks: &[(i64, &[u32])]) -> Option<(Option<i64>, Vec<i64>)> {
         let (operand, changed) = select_by_tags(DesignFeatureKind::Chamfer, None, picks);
-        changed.then_some((operand.resolved_edge_slot, operand.clause_edge_slots))
+        changed.then_some((
+            operand.resolution.resolved_edge_slot,
+            operand.resolution.clause_edge_slots,
+        ))
     }
 
     #[test]

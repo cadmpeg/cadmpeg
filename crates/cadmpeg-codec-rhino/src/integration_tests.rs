@@ -338,7 +338,7 @@ fn registered_future_object_major_is_retained_without_known_prefix() {
         .expect("future-major object record is retained");
     assert_eq!(retained.data(), Some(future_record.as_slice()));
     assert!(result.report().losses.iter().any(|loss| {
-        loss.message.contains("simple geometry retained")
+        loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
             && loss.message.contains("unsupported version")
     }));
     assert!(result.report().losses.iter().any(|loss| {

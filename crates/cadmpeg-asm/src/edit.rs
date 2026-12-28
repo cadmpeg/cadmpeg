@@ -169,15 +169,17 @@ impl AsmEditSet {
         let start = header
             .record_stream_start(bytes)
             .ok_or_else(|| CodecError::Malformed("active BREP has no SAB record stream".into()))?;
-        let limit = header.solved_record_limit(bytes).unwrap_or(bytes.len());
-        let ref_width = header.width;
-        let records =
-            sab::frame(&ctx, bytes, start, limit, ref_width, None).map_err(|failure| {
-                failure.into_codec_error(&ctx, |error| {
-                    CodecError::malformed(format_args!("cannot frame active BREP: {error}"))
-                })
-            })?;
-        Ok(Self::from_framed(records, ref_width))
+        let solved = sab::frame_solved(&ctx, bytes, start, &header).map_err(|failure| {
+            failure.into_codec_error(&ctx, |error| {
+                CodecError::malformed(format_args!("cannot frame active BREP: {error}"))
+            })
+        })?;
+        if let Some(reason) = solved.unread_tail_loss() {
+            return Err(CodecError::Malformed(format!(
+                "cannot edit active BREP: {reason}"
+            )));
+        }
+        Ok(Self::from_framed(solved.records, header.width))
     }
 
     /// Build a context from an already framed record partition.
@@ -2623,6 +2625,34 @@ mod tests {
         refused(
             patch(unit(), unit(), Some(vec![vec![1.0; 2]; 2])),
             "edit changes the rational form of spline record 0",
+        );
+    }
+
+    #[test]
+    fn frame_refuses_truncated_sab_stream() {
+        let mut bytes = Vec::from(b"ASM BinaryFile4".as_slice());
+        for value in [21_800_u32, 0, 2, 0] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        for value in ["ASM", "218.0 synthetic", "Synthetic"] {
+            bytes.push(0x07);
+            bytes.push(u8::try_from(value.len()).expect("short string"));
+            bytes.extend_from_slice(value.as_bytes());
+        }
+        for value in [10.0_f64, 1.0e-6, 1.0e-10] {
+            bytes.push(0x06);
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes.extend_from_slice(b"\x0d\x04body\x0c");
+        bytes.extend_from_slice(&(-1_i32).to_le_bytes());
+        bytes.push(0x11);
+        bytes.extend_from_slice(b"\x0d\x05point\x06\x00\x01\x02");
+        let Err(err) = super::AsmEditSet::frame(&bytes) else {
+            panic!("edit must refuse truncated stream");
+        };
+        assert!(
+            matches!(err, cadmpeg_core::CodecError::Malformed(ref msg) if msg.contains("truncated")),
+            "{err:?}"
         );
     }
 }

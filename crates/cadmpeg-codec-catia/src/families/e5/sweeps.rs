@@ -557,7 +557,12 @@ impl Profiles<'_> {
             super::decode::e5_lift_pcurve_at(ctx, pcurve, surface, parameter)
                 .map(|point| point.map(<[f64; 3]>::from))
         };
-        let (curve, error) = match fit_profile([lo, hi], lift, PROFILE_FIT_TARGET_MM) {
+        let seeds: Vec<f64> = match &pcurve.kind {
+            E5PcurveKind::Jet { sites, .. } => sites.iter().map(|s| s.knot.get()).collect(),
+            E5PcurveKind::Nurbs { knots, .. } => knots.iter().map(|k| k.get()).collect(),
+            _ => Vec::new(),
+        };
+        let (curve, error) = match fit_profile([lo, hi], &seeds, lift, PROFILE_FIT_TARGET_MM) {
             Ok(fitted) => fitted?,
             Err(limit) => {
                 self.limit.replace(Some(limit));

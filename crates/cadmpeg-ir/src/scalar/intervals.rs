@@ -271,18 +271,38 @@ impl std::fmt::Display for ParameterRangeError {
 
 impl std::error::Error for ParameterRangeError {}
 
-impl DirectedParameterRange {
-    /// Build from finite angle endpoints, checking only that they differ.
-    pub fn from_angle_endpoints(values: [Angle; 2]) -> Result<Self, ParameterRangeError> {
-        (values[0] != values[1])
-            .then_some(Self(values.map(Angle::get)))
-            .ok_or(ParameterRangeError)
-    }
+mod sealed {
+    pub trait FiniteEndpoint {}
+}
 
-    /// Build from finite endpoints, checking only that they differ.
-    pub fn from_finite_endpoints(values: [FiniteReal; 2]) -> Result<Self, ParameterRangeError> {
+/// A scalar endpoint accepted by [`DirectedParameterRange::from_finite_endpoints`].
+pub trait FiniteEndpoint: sealed::FiniteEndpoint + Copy + PartialEq {
+    #[doc(hidden)]
+    fn get(self) -> f64;
+}
+
+impl sealed::FiniteEndpoint for FiniteReal {}
+impl FiniteEndpoint for FiniteReal {
+    fn get(self) -> f64 {
+        Self::get(self)
+    }
+}
+
+impl sealed::FiniteEndpoint for Angle {}
+impl FiniteEndpoint for Angle {
+    fn get(self) -> f64 {
+        Self::get(self)
+    }
+}
+
+impl DirectedParameterRange {
+    /// Build from finite endpoints (either [`FiniteReal`] or
+    /// [`Angle`](Angle)), checking only that they differ.
+    pub fn from_finite_endpoints<T: FiniteEndpoint>(
+        values: [T; 2],
+    ) -> Result<Self, ParameterRangeError> {
         (values[0] != values[1])
-            .then_some(Self(values.map(FiniteReal::get)))
+            .then_some(Self(values.map(FiniteEndpoint::get)))
             .ok_or(ParameterRangeError)
     }
 

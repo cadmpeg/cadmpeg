@@ -32,26 +32,20 @@ fn identity_text_work(identity: &str) -> usize {
 }
 
 #[inline]
-fn charge_identity_start<P: IndexQuery>(
+fn charge_identity_lookup<P: IndexQuery>(
     query: &P,
     text_work: usize,
-    hash: &'static str,
-    slot: &'static str,
+    found: bool,
+    [hash, slot, collision, comparison]: [&'static str; 4],
 ) -> Result<(), P::Error> {
     query.work(text_work, hash)?;
-    query.work(1, slot)
-}
-
-#[inline]
-fn charge_identity_found<P: IndexQuery>(
-    query: &P,
-    text_work: usize,
-    collision: &'static str,
-    comparison: &'static str,
-) -> Result<(), P::Error> {
-    query.work(1, collision)?;
-    query.work(1, comparison)?;
-    query.work(text_work, comparison)
+    query.work(1, slot)?;
+    if found {
+        query.work(1, collision)?;
+        query.work(1, comparison)?;
+        query.work(text_work, comparison)?;
+    }
+    Ok(())
 }
 
 struct BorrowedIdentityIndex<'ir, V> {
@@ -643,17 +637,16 @@ impl<'ir> SurfaceLookup<'ir> {
         self.surface
     }
     pub(crate) fn surface<P: IndexQuery>(&self, query: &P) -> Result<&'ir Surface, P::Error> {
-        charge_identity_start(
+        charge_identity_lookup(
             query,
             self.text_work,
-            "model identity lookup hash",
-            "model identity lookup slot",
-        )?;
-        charge_identity_found(
-            query,
-            self.text_work,
-            "model identity lookup collision",
-            "model identity lookup comparison",
+            true,
+            [
+                "model identity lookup hash",
+                "model identity lookup slot",
+                "model identity lookup collision",
+                "model identity lookup comparison",
+            ],
         )?;
         Ok(self.surface)
     }
@@ -663,10 +656,12 @@ impl<'ir> SurfaceLookup<'ir> {
         query: &P,
     ) -> Result<Option<&'ir ProceduralSurface>, P::Error> {
         let operation = "model procedural surface query";
-        charge_identity_start(query, self.text_work, operation, operation)?;
-        if self.procedural.is_some() {
-            charge_identity_found(query, self.text_work, operation, operation)?;
-        }
+        charge_identity_lookup(
+            query,
+            self.text_work,
+            self.procedural.is_some(),
+            [operation; 4],
+        )?;
         Ok(self.procedural)
     }
 }
@@ -696,12 +691,16 @@ impl<'a> ProceduralLookups<'a> {
         let mut surfaces_by_id =
             BorrowedIdentityIndex::with_capacity(ir.geometry.procedural_surfaces.len());
         for procedural in &ir.geometry.procedural_surfaces {
-            surfaces_by_id.entry(procedural.id.as_str(), || procedural);
+            surfaces_by_id
+                .slots
+                .insert(procedural.id.as_str(), procedural);
         }
         let mut curves_by_id =
             BorrowedIdentityIndex::with_capacity(ir.geometry.procedural_curves.len());
         for procedural in &ir.geometry.procedural_curves {
-            curves_by_id.entry(procedural.id.as_str(), || procedural);
+            curves_by_id
+                .slots
+                .insert(procedural.id.as_str(), procedural);
         }
         for carrier in &ir.geometry.surfaces {
             if let Some(construction) = carrier.geometry.procedural_construction() {
@@ -1297,5 +1296,74 @@ mod tests {
             warmed.child_lists().stated_shell_faces(&shell_id).len(),
             lazy.child_lists().stated_shell_faces(&shell_id).len()
         );
+    }
+
+    #[test]
+    fn duplicate_procedural_ids_resolve_to_the_same_record_across_lookups() {
+        use crate::geometry::procedural_curves::ProceduralCurveDefinition;
+        use crate::geometry::{Curve, CurveGeometry, ProceduralCurve};
+        use crate::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
+        use crate::math::Vector3;
+
+        let mut ir = CadIr::empty();
+        let ps_id = ProceduralSurfaceId::mint("test:model:proc_surf#dup").unwrap();
+        let s_id = SurfaceId::mint("test:model:surface#owner").unwrap();
+        let first_curve = CurveId::mint("test:model:curve#first").unwrap();
+        let second_curve = CurveId::mint("test:model:curve#second").unwrap();
+        let make_ps = |directrix: CurveId| {
+            ProceduralSurface::new(
+                ps_id.clone(),
+                ProceduralSurfaceDefinition::Extrusion(
+                    crate::geometry::surface_payloads::ExtrusionSurfaceConstruction::try_new(
+                        directrix,
+                        None,
+                        Vector3::new(0.0, 0.0, 1.0),
+                        None,
+                        None,
+                    )
+                    .unwrap(),
+                ),
+                None,
+            )
+        };
+        ir.geometry.procedural_surfaces.push(make_ps(first_curve));
+        ir.geometry.procedural_surfaces.push(make_ps(second_curve));
+        ir.geometry.surfaces.push(Surface::new(
+            s_id.clone(),
+            SurfaceGeometry::Procedural {
+                construction: ps_id.clone(),
+                cache: None,
+            },
+        ));
+        let pc_id = ProceduralCurveId::mint("test:model:proc_curve#dup").unwrap();
+        let c_id = CurveId::mint("test:model:curve#owner_c").unwrap();
+        let make_pc = |native_kind: i64| {
+            ProceduralCurve::new(
+                pc_id.clone(),
+                ProceduralCurveDefinition::Unknown {
+                    native_kind: Some(native_kind.to_string()),
+                    record: None,
+                    cache: None,
+                },
+            )
+        };
+        ir.geometry.procedural_curves.push(make_pc(1));
+        ir.geometry.procedural_curves.push(make_pc(2));
+        ir.geometry.curves.push(Curve::new(
+            c_id.clone(),
+            CurveGeometry::Procedural {
+                construction: pc_id.clone(),
+                cache: None,
+            },
+        ));
+        let index = ModelIndex::new_model_only(&ir);
+        let direct = index.procedural_surfaces(ps_id.as_str(), super::StandardIndex);
+        let via_owner = index.procedural_surface_for_surface(s_id.as_str(), super::StandardIndex);
+        assert_eq!(direct, via_owner);
+        let direct_curve = index.procedural_curves(pc_id.as_str(), super::StandardIndex);
+        let curve_via_owner = index
+            .procedural_curves_for_curve(c_id.as_str(), super::StandardIndex)
+            .and_then(|curves| curves.first().copied());
+        assert_eq!(direct_curve, curve_via_owner);
     }
 }

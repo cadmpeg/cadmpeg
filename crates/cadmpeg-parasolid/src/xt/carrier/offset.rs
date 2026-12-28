@@ -356,12 +356,17 @@ fn support_sample(
         }
         let u = u0 + (u1 - u0) * 0.5;
         let v = v0 + (v1 - v0) * 0.5;
-        let partials =
-            match finite_or_refusal(nurbs_surface_partials(geometry_budget.ctx, support, u, v)) {
-                Ok(Some(partials)) => partials,
-                Ok(None) => return None,
-                Err(limit) => return Some(Err(limit)),
-            };
+        let partials = match finite_or_refusal(nurbs_surface_partials(
+            geometry_budget.ctx,
+            support,
+            u,
+            v,
+            None,
+        )) {
+            Ok(Some(partials)) => partials,
+            Ok(None) => return None,
+            Err(limit) => return Some(Err(limit)),
+        };
         let normal = oriented_nurbs_normal(support, partials.du.cross(partials.dv.get()))?;
         Some(Ok(SupportSample {
             u,
@@ -729,13 +734,17 @@ pub fn certified_curved_offset_cache_fit_with_budget(
                 Ok(None) => return None,
                 Err(limit) => return Some(Err(limit)),
             };
-            let partials =
-                match finite_or_refusal(nurbs_surface_partials(geometry_budget.ctx, support, u, v))
-                {
-                    Ok(Some(partials)) => partials,
-                    Ok(None) => return None,
-                    Err(limit) => return Some(Err(limit)),
-                };
+            let partials = match finite_or_refusal(nurbs_surface_partials(
+                geometry_budget.ctx,
+                support,
+                u,
+                v,
+                None,
+            )) {
+                Ok(Some(partials)) => partials,
+                Ok(None) => return None,
+                Err(limit) => return Some(Err(limit)),
+            };
             let normal_vector = partials.du.cross(partials.dv.get());
             let normal_size = normal_vector.norm();
             let half_u = (u1 - u0) * 0.5;

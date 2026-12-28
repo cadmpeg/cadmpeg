@@ -418,6 +418,8 @@ pub(crate) enum ConsolidatedFrameFlag {
     Flag13,
     /// Flag `0x83`.
     Flag83,
+    /// Flag `0x93`: datum bit `0x80` combined with `0x13`.
+    Flag93,
     /// Flag `0x0b`: `0x03` with a header suffix.
     Flag0B,
     /// Flag `0x1b`: `0x13` with a header suffix.
@@ -432,6 +434,7 @@ impl From<ConsolidatedFrameFlag> for u8 {
             ConsolidatedFrameFlag::Flag03 => 0x03,
             ConsolidatedFrameFlag::Flag13 => 0x13,
             ConsolidatedFrameFlag::Flag83 => 0x83,
+            ConsolidatedFrameFlag::Flag93 => 0x93,
             ConsolidatedFrameFlag::Flag0B => 0x0b,
             ConsolidatedFrameFlag::Flag1B => 0x1b,
             ConsolidatedFrameFlag::Flag8B => 0x8b,
@@ -445,6 +448,7 @@ impl ConsolidatedFrameFlag {
             0x03 => Some(Self::Flag03),
             0x13 => Some(Self::Flag13),
             0x83 => Some(Self::Flag83),
+            0x93 => Some(Self::Flag93),
             0x0b => Some(Self::Flag0B),
             0x1b => Some(Self::Flag1B),
             0x8b => Some(Self::Flag8B),
@@ -457,12 +461,13 @@ impl ConsolidatedFrameFlag {
             Self::Flag03 | Self::Flag0B => Self::Flag03,
             Self::Flag13 | Self::Flag1B => Self::Flag13,
             Self::Flag83 | Self::Flag8B => Self::Flag83,
+            Self::Flag93 => Self::Flag93,
         }
     }
 
     pub(crate) fn suffix_len(self) -> usize {
         match self {
-            Self::Flag03 | Self::Flag13 | Self::Flag83 => 0,
+            Self::Flag03 | Self::Flag13 | Self::Flag83 | Self::Flag93 => 0,
             Self::Flag0B | Self::Flag1B | Self::Flag8B => FRAME_SUFFIX_LEN,
         }
     }
@@ -472,8 +477,9 @@ impl TryFrom<u8> for ConsolidatedFrameFlag {
     type Error = String;
 
     fn try_from(value: u8) -> Result<Self, Self::Error> {
-        Self::from_byte(value)
-            .ok_or_else(|| format!("flag {value:#x} without bit 0x08 is not 0x03, 0x13, or 0x83"))
+        Self::from_byte(value).ok_or_else(|| {
+            format!("flag {value:#x} is not 0x03, 0x13, 0x83, 0x93, 0x0b, 0x1b, or 0x8b")
+        })
     }
 }
 
@@ -1314,17 +1320,17 @@ pub(crate) fn consolidated_frame_lead(byte: u8, allocation_run: bool) -> bool {
 
 const LONGEST_FRAME_HEADER: usize = a_frame::LEN + 4 + FRAME_SUFFIX_LEN;
 
-struct FrameHeader {
-    family: ConsolidatedFamily,
-    token: WidthCodedToken,
-    flag: ConsolidatedFrameFlag,
-    class: u8,
-    payload_at: usize,
-    payload_len: usize,
+pub(crate) struct FrameHeader {
+    pub(crate) family: ConsolidatedFamily,
+    pub(crate) token: WidthCodedToken,
+    pub(crate) flag: ConsolidatedFrameFlag,
+    pub(crate) class: u8,
+    pub(crate) payload_at: usize,
+    pub(crate) payload_len: usize,
 }
 
 impl FrameHeader {
-    fn read(bytes: &[u8], allocation_run: bool) -> Option<Self> {
+    pub(crate) fn read(bytes: &[u8], allocation_run: bool) -> Option<Self> {
         let byte = *bytes.first()?;
         let (family, raw_width, token_at, payload_len) = match byte {
             0xa5..=0xaa => (
@@ -1585,7 +1591,7 @@ mod tests {
             let flag = json::from_value::<ConsolidatedFrameFlag>(cadmpeg_core::json!(byte));
             assert_eq!(
                 flag.is_ok(),
-                matches!(byte, 0x03 | 0x13 | 0x83 | 0x0b | 0x1b | 0x8b)
+                matches!(byte, 0x03 | 0x13 | 0x83 | 0x93 | 0x0b | 0x1b | 0x8b)
             );
             if let Ok(flag) = flag {
                 assert_eq!(

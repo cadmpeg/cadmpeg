@@ -491,7 +491,7 @@ fn build_tessellation(
     };
     let vert_count = positions.len();
     let tri_count = triangles.len();
-    let Ok(lanes) = TessellationMesh::from_checked_list_lanes(positions, triangles, normals) else {
+    let Ok(lanes) = TessellationMesh::from_list_lanes(positions, triangles, normals) else {
         drops.mesh += 1;
         return None;
     };

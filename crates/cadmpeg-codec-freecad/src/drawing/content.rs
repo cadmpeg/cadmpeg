@@ -234,11 +234,7 @@ fn point(node: roxmltree::Node<'_, '_>) -> Option<FiniteVector<2>> {
 }
 
 fn boolean(node: roxmltree::Node<'_, '_>, name: &str) -> Option<bool> {
-    match child(node, name)?.attribute("value")? {
-        "true" | "1" => Some(true),
-        "false" | "0" => Some(false),
-        _ => None,
-    }
+    crate::native::parse_bool(child(node, name)?.attribute("value")?)
 }
 
 fn point_y_down(node: roxmltree::Node<'_, '_>) -> Option<FiniteVector<2>> {

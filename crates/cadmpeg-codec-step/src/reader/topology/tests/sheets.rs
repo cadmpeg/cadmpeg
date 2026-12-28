@@ -7,7 +7,7 @@ use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_test_support::appearance::shown_color;
 
-use crate::test_support::exchange::{decode_source, written_step};
+use crate::test_support::exchange::{decode_sheet, decode_source, written_step};
 use crate::test_support::{assert_valid, reports_loss};
 use crate::StepSchema;
 
@@ -202,16 +202,16 @@ pub(crate) fn decode_builds_a_valid_ap203_sheet_brep() {
 fn decode_builds_a_face_based_surface_model() {
     use cadmpeg_ir::topology::BodyKind;
 
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
+    let result = decode_sheet(&[
+        (
             "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
             "#31=FACE_BASED_SURFACE_MODEL('',(#30));",
-        )
-        .replace(
+        ),
+        (
             "#30=OPEN_SHELL('',(#29));",
             "#30=CONNECTED_FACE_SET('',(#29));",
-        );
-    let result = decode_source(source);
+        ),
+    ]);
 
     assert_eq!(
         result.ir().geometry.bodies.len(),
@@ -233,17 +233,17 @@ fn decode_builds_a_face_based_surface_model() {
 fn decode_builds_faceted_brep_polygon_loops() {
     use cadmpeg_ir::topology::BodyKind;
 
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
+    let result = decode_sheet(&[
+        (
             "#25=EDGE_LOOP('',(#22,#23,#24));",
             "#25=POLY_LOOP('',(#3,#4,#5,#3));",
-        )
-        .replace("#30=OPEN_SHELL('',(#29));", "#30=CLOSED_SHELL('',(#29));")
-        .replace(
+        ),
+        ("#30=OPEN_SHELL('',(#29));", "#30=CLOSED_SHELL('',(#29));"),
+        (
             "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
             "#31=FACETED_BREP('',#30);",
-        );
-    let result = decode_source(source);
+        ),
+    ]);
 
     assert_eq!(
         result.ir().geometry.bodies.len(),
@@ -274,16 +274,16 @@ fn decode_builds_faceted_brep_polygon_loops() {
 
 #[test]
 fn sheet_root_salvages_independent_shells() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
+    let decoded = decode_sheet(&[
+        (
             "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
             "#31=SHELL_BASED_SURFACE_MODEL('',(#33,#34));",
-        )
-        .replace(
+        ),
+        (
             "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
             "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);\n#34=ORIENTED_OPEN_SHELL('',*,#99,.T.);\n#99=UNSUPPORTED_SHELL('',());",
-        );
-    let decoded = decode_source(source);
+        ),
+    ]);
 
     assert_eq!(
         decoded.ir().geometry.bodies.len(),

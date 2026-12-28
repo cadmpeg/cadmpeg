@@ -149,8 +149,13 @@ pub(super) struct CoordinateKey {
 }
 
 pub(crate) trait StepEmit {
-    fn operator_2d_entity(&self) -> &'static str;
-    fn supports_operator_3d(&self) -> bool;
+    fn schema(&self) -> StepSchema;
+    fn operator_2d_entity(&self) -> &'static str {
+        self.schema().operator_2d_entity()
+    }
+    fn supports_operator_3d(&self) -> bool {
+        self.schema().supports_operator_3d()
+    }
     fn non_finite_mark(&self) -> NonFiniteMark;
     fn take_non_finite_since(&mut self, mark: NonFiniteMark) -> bool;
     fn emit_with(&mut self, tally: &'static str, body: impl FnOnce(&mut String)) -> Ref;
@@ -503,15 +508,7 @@ impl Emitter {
     }
 
     fn tally_name(&self, id: TallyId) -> &'static str {
-        let idx = usize::from(id.0);
-        if idx < N_TALLIES {
-            TALLY_NAMES[idx]
-        } else {
-            self.overflow_names
-                .get(idx - N_TALLIES)
-                .copied()
-                .unwrap_or("")
-        }
+        tally_name(id, &self.overflow_names)
     }
 
     fn increment_tally(&mut self, tally: &'static str) -> TallyId {
@@ -558,17 +555,6 @@ impl Emitter {
         context
     }
 
-    pub(crate) fn operator_2d_entity(&self) -> &'static str {
-        match self.schema {
-            StepSchema::Ap203Edition1 => "CARTESIAN_TRANSFORMATION_OPERATOR",
-            _ => "CARTESIAN_TRANSFORMATION_OPERATOR_2D",
-        }
-    }
-
-    pub(crate) fn supports_operator_3d(&self) -> bool {
-        self.schema.supports_operator_3d()
-    }
-
     pub(crate) fn real(v: f64) -> String {
         let mut text = String::new();
         Self::push_real(&mut text, v);
@@ -597,15 +583,12 @@ impl Emitter {
     }
 
     pub(crate) fn take_non_finite_since(&mut self, mark: NonFiniteMark) -> bool {
-        let mut fresh = false;
-        for (_, answered) in self.non_finite.iter_mut().skip(mark.non_finite) {
-            fresh |= !*answered;
-            *answered = true;
-        }
-        if fresh {
-            self.discarded.push(mark.line..self.lines.len());
-        }
-        fresh
+        take_non_finite_since(
+            &mut self.non_finite,
+            mark,
+            self.lines.len(),
+            &mut self.discarded,
+        )
     }
 
     pub(crate) fn emit_with(&mut self, tally: &'static str, body: impl FnOnce(&mut String)) -> Ref {
@@ -634,11 +617,7 @@ impl Emitter {
                 return (reference, None);
             }
         }
-        let tally = if key.direction {
-            "DIRECTION"
-        } else {
-            "CARTESIAN_POINT"
-        };
+        let tally = coordinate_entity(key.direction);
         let index = self.lines.len();
         let id = cadmpeg_core::decode::u64_from_index(index) + 1;
         if !finite {
@@ -751,32 +730,15 @@ impl Emitter {
     }
 
     pub(crate) fn coordinates(&mut self, direction: bool, values: &[f64]) -> Ref {
-        let tally = if direction {
-            "DIRECTION"
-        } else {
-            "CARTESIAN_POINT"
-        };
-        let key = CoordinateKey {
-            direction,
-            bits: std::array::from_fn(|i| values.get(i).copied().unwrap_or(f64::NAN).to_bits()),
-        };
-        let finite = values.iter().all(|v| v.is_finite());
-        let hash = FastBuildHasher::default().hash_one(key);
+        let tally = coordinate_entity(direction);
+        let (key, hash, finite) = coordinate_key(direction, values);
         if finite {
             if let Some(&(_, _, reference)) = self.coordinates.find(hash, |entry| entry.1 == key) {
                 return reference;
             }
         }
         let reference = self.emit_with_checked(tally, Some(!finite), true, |out| {
-            out.push_str(tally);
-            out.push_str("('',(");
-            for (i, &value) in values.iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                Self::push_real(out, value);
-            }
-            out.push_str("))");
+            push_coordinate(out, direction, values);
         });
         if finite {
             self.coordinates
@@ -840,12 +802,8 @@ impl Emitter {
 }
 
 impl StepEmit for Emitter {
-    fn operator_2d_entity(&self) -> &'static str {
-        self.operator_2d_entity()
-    }
-
-    fn supports_operator_3d(&self) -> bool {
-        self.supports_operator_3d()
+    fn schema(&self) -> StepSchema {
+        self.schema
     }
 
     fn non_finite_mark(&self) -> NonFiniteMark {
@@ -1373,19 +1331,12 @@ fn cascade(
         };
         let line = &arena[usize_from_u32(start)..usize_from_u32(end)];
         if dropped.contains(&index)
-            || !instance_references(line)
-                .iter()
-                .any(|referenced| dropped.contains(referenced))
+            || !instance_references(line).any(|referenced| dropped.contains(&referenced))
         {
             continue;
         }
-        let idx = usize::from(tally.0);
-        let tally_name = if idx < N_TALLIES {
-            TALLY_NAMES[idx]
-        } else {
-            overflow_names.get(idx - N_TALLIES).copied().unwrap_or("")
-        };
-        match lists_members(tally_name)
+        let name = tally_name(tally, overflow_names);
+        match lists_members(name)
             .then(|| without_members(line, &dropped))
             .flatten()
         {
@@ -1414,6 +1365,104 @@ fn lists_members(tally: &str) -> bool {
         )
 }
 
+fn tally_name(id: TallyId, overflow_names: &[&'static str]) -> &'static str {
+    let idx = usize::from(id.0);
+    if idx < N_TALLIES {
+        TALLY_NAMES[idx]
+    } else {
+        overflow_names.get(idx - N_TALLIES).copied().unwrap_or("")
+    }
+}
+
+pub(super) fn coordinate_entity(direction: bool) -> &'static str {
+    if direction {
+        "DIRECTION"
+    } else {
+        "CARTESIAN_POINT"
+    }
+}
+
+pub(super) fn coordinate_key(direction: bool, values: &[f64]) -> (CoordinateKey, u64, bool) {
+    let key = CoordinateKey {
+        direction,
+        bits: std::array::from_fn(|i| values.get(i).copied().unwrap_or(f64::NAN).to_bits()),
+    };
+    let finite = values.iter().all(|v| v.is_finite());
+    let hash = FastBuildHasher::default().hash_one(key);
+    (key, hash, finite)
+}
+
+pub(super) fn push_coordinate(out: &mut String, direction: bool, values: &[f64]) {
+    out.push_str(coordinate_entity(direction));
+    out.push_str("('',(");
+    for (i, &value) in values.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        Emitter::push_real(out, value);
+    }
+    out.push_str("))");
+}
+
+pub(super) fn take_non_finite_since(
+    entries: &mut [(usize, bool)],
+    mark: NonFiniteMark,
+    len: usize,
+    discarded: &mut Vec<Range<usize>>,
+) -> bool {
+    let mut fresh = false;
+    for (_, answered) in entries.iter_mut().skip(mark.non_finite) {
+        fresh |= !*answered;
+        *answered = true;
+    }
+    if fresh {
+        discarded.push(mark.line..len);
+    }
+    fresh
+}
+
+/// Yields `(byte_range, target_index)` for each `#N` reference (with `N >= 1`
+/// mapped to `N - 1`) outside single-quoted Part 21 strings.
+pub(super) fn instance_tokens(text: &str) -> impl Iterator<Item = (Range<usize>, usize)> + '_ {
+    let bytes = text.as_bytes();
+    let mut at = 0;
+    let mut quoted = false;
+    std::iter::from_fn(move || {
+        while at < bytes.len() {
+            match bytes[at] {
+                b'\'' => {
+                    quoted = !quoted;
+                    at += 1;
+                }
+                b'#' if !quoted => {
+                    let start = at;
+                    let mut pos = at + 1;
+                    let mut value = 0_usize;
+                    let mut overflow = false;
+                    while pos < bytes.len() && bytes[pos].is_ascii_digit() {
+                        match value
+                            .checked_mul(10)
+                            .and_then(|v| v.checked_add(usize::from(bytes[pos] - b'0')))
+                        {
+                            Some(next) => value = next,
+                            None => overflow = true,
+                        }
+                        pos += 1;
+                    }
+                    at = pos;
+                    if pos > start + 1 && !overflow {
+                        if let Some(index) = value.checked_sub(1) {
+                            return Some((start..pos, index));
+                        }
+                    }
+                }
+                _ => at += 1,
+            }
+        }
+        None
+    })
+}
+
 fn without_members(line: &str, dropped: &BTreeSet<usize>) -> Option<String> {
     let (name, parameters) = line.split_once('=')?;
     let mut out = String::with_capacity(line.len());
@@ -1421,89 +1470,64 @@ fn without_members(line: &str, dropped: &BTreeSet<usize>) -> Option<String> {
     out.push('=');
     let mut open: Vec<(usize, bool)> = Vec::new();
     let mut quoted = false;
-    let mut characters = parameters.char_indices().peekable();
-    while let Some((at, character)) = characters.next() {
-        match character {
-            '\'' => {
-                quoted = !quoted;
-                out.push(character);
-            }
-            _ if quoted => out.push(character),
-            '(' => {
-                open.push((out.len(), false));
-                out.push(character);
-            }
-            ')' => {
-                let (start, removed) = open.pop()?;
-                if removed && out.len() == start + 1 {
-                    return None;
-                }
-                out.push(character);
-            }
-            '#' => {
-                let digits = parameters[at + 1..]
-                    .bytes()
-                    .take_while(u8::is_ascii_digit)
-                    .count();
-                let index = parameters[at + 1..at + 1 + digits]
-                    .parse::<usize>()
-                    .ok()
-                    .and_then(|name| name.checked_sub(1));
-                if !index.is_some_and(|index| dropped.contains(&index)) {
+    let feed = |slice: &str, out: &mut String, open: &mut Vec<(usize, bool)>, quoted: &mut bool| {
+        for character in slice.chars() {
+            match character {
+                '\'' => {
+                    *quoted = !*quoted;
                     out.push(character);
-                    continue;
                 }
-                if open.len() < 2 {
-                    return None;
+                _ if *quoted => out.push(character),
+                '(' => {
+                    open.push((out.len(), false));
+                    out.push(character);
                 }
-                let (_, removed) = open.last_mut()?;
-                *removed = true;
-                for _ in 0..digits {
-                    characters.next();
+                ')' => {
+                    let (start, removed) = open.pop()?;
+                    if removed && out.len() == start + 1 {
+                        return None;
+                    }
+                    out.push(character);
                 }
-                if characters.peek().is_some_and(|(_, next)| *next == ',') {
-                    characters.next();
-                } else if out.ends_with(',') {
-                    out.pop();
-                }
+                _ => out.push(character),
             }
-            _ => out.push(character),
+        }
+        Some(())
+    };
+    let mut cursor = 0;
+    for (range, index) in instance_tokens(parameters) {
+        if !dropped.contains(&index) {
+            continue;
+        }
+        feed(
+            &parameters[cursor..range.start],
+            &mut out,
+            &mut open,
+            &mut quoted,
+        )?;
+        if open.len() < 2 {
+            return None;
+        }
+        open.last_mut()?.1 = true;
+        if parameters.as_bytes().get(range.end) == Some(&b',') {
+            cursor = range.end + 1;
+        } else {
+            if out.ends_with(',') {
+                out.pop();
+            }
+            cursor = range.end;
         }
     }
+    feed(&parameters[cursor..], &mut out, &mut open, &mut quoted)?;
     Some(out)
 }
 
-fn instance_references(line: &str) -> Vec<usize> {
+fn instance_references(line: &str) -> impl Iterator<Item = usize> + '_ {
     let parameters = line.split_once('=').map_or("", |(_, rest)| rest);
-    let mut quoted = false;
-    let mut out = Vec::new();
-    let bytes = parameters.as_bytes();
-    let mut at = 0;
-    while at < bytes.len() {
-        match bytes[at] {
-            b'\'' => quoted = !quoted,
-            b'#' if !quoted => {
-                let digits = bytes[at + 1..]
-                    .iter()
-                    .take_while(|byte| byte.is_ascii_digit())
-                    .count();
-                if let Some(index) = parameters[at + 1..at + 1 + digits]
-                    .parse::<usize>()
-                    .ok()
-                    .and_then(|name| name.checked_sub(1))
-                {
-                    out.push(index);
-                }
-                at += digits;
-            }
-            _ => {}
-        }
-        at += 1;
-    }
-    out
+    instance_tokens(parameters).map(|(_, index)| index)
 }
 
-fn push_intern_key(key: &mut String, type_: &str, params: &str) {
+pub(super) fn push_intern_key(key: &mut String, type_: &str, params: &str) {
     key.push_str(type_);
     key.push('|');
     key.push_str(params);

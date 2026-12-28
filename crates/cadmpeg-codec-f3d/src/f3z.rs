@@ -507,7 +507,7 @@ fn finalize_result(
             &mut ir,
             &mut body.losses,
             |ir, losses| {
-                crate::design_v11::project_with_states(
+                crate::design_v11::project(
                     ctx,
                     token,
                     ir,
@@ -570,7 +570,7 @@ fn finalize_result(
         });
     let mut projected = match walked {
         Some(Ok(projection)) => projection?,
-        Some(Err(error @ CodecError::ResourceLimit(_))) => return Err(error),
+        Some(Err(error)) if error.is_fatal() => return Err(error),
         Some(Err(_)) | None => project(ctx, None)?,
     }
     .unwrap_or_default();
@@ -995,7 +995,7 @@ fn finalize_result(
                             ExecutionAuthority::SpeculativeWorker,
                         );
                         if local.resource_refusal().is_some()
-                            || matches!(result, Err(CodecError::ResourceLimit(_)))
+                            || matches!(&result, Err(error) if error.is_fatal())
                         {
                             return None;
                         }

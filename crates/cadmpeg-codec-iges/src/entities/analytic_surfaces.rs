@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Pointer-defined analytic surface projection.
 
-use super::geometry::{entry_transform, source_object, ProjectionOutcome};
+use super::geometry::{source_object, ProjectionOutcome};
 use super::pointer;
 use super::{push_entity_loss, push_entity_loss_needing};
 use cadmpeg_ir::unknown::part::Cause;
@@ -279,30 +279,14 @@ pub(super) fn project(
         .filter_map(|entry| Some((entry, analytic_directions(entry.entity_type)?)))
     {
         let factor = global.length_factor_mm();
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            push_entity_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_geometry_record(&records, entry, &mut losses) else {
             continue;
         };
-        let transform =
-            match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
-                Ok(transform) => transform,
-                Err(error) => {
-                    let message = error.non_resource()?;
-                    push_entity_loss_needing(
-                        &mut losses,
-                        entry,
-                        message.needs(),
-                        message.cause(),
-                        format_args!("{message}"),
-                    );
-                    continue;
-                }
-            };
+        let Some(transform) =
+            super::require_geometry_transform(entry, &entries, &records, global, ctx, &mut losses)?
+        else {
+            continue;
+        };
         let Some(location_index) = pointer(record, ANALYTIC_LOCATION) else {
             push_entity_loss(
                 &mut losses,

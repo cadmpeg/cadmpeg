@@ -79,6 +79,31 @@ pub struct PolygonalSurface {
     chordal_deflection: Option<NonNegativeReal>,
 }
 
+mod sealed {
+    pub trait VertexPoint {}
+}
+
+/// A vertex coordinate lane accepted by [`PolygonalSurface::from_scaled_deflection`]
+/// and [`PolygonalSurface::new`].
+pub trait VertexPoint: sealed::VertexPoint + Sized {
+    #[doc(hidden)]
+    fn admit_vertices(vertices: Vec<Self>) -> Result<Vec<FinitePoint3>, GeometryLayoutError>;
+}
+
+impl sealed::VertexPoint for Point3 {}
+impl VertexPoint for Point3 {
+    fn admit_vertices(vertices: Vec<Self>) -> Result<Vec<FinitePoint3>, GeometryLayoutError> {
+        admit_finite_vertices(vertices)
+    }
+}
+
+impl sealed::VertexPoint for FinitePoint3 {}
+impl VertexPoint for FinitePoint3 {
+    fn admit_vertices(vertices: Vec<Self>) -> Result<Vec<FinitePoint3>, GeometryLayoutError> {
+        Ok(vertices)
+    }
+}
+
 impl PolygonalSurface {
     /// Admitted polygon vertices in source order.
     pub fn vertices(&self) -> &[FinitePoint3] {
@@ -91,37 +116,24 @@ impl PolygonalSurface {
     }
 
     /// Build a polygonal surface whose triangle indices address `vertices`.
-    pub fn new(
-        vertices: Vec<Point3>,
+    pub fn new<P: VertexPoint>(
+        vertices: Vec<P>,
         triangles: Vec<[u32; 3]>,
         chordal_deflection: f64,
     ) -> Result<Self, GeometryLayoutError> {
-        Self::build(vertices, triangles, admit_finite_vertices, || {
+        Self::build(vertices, triangles, P::admit_vertices, || {
             Ok(Some(admit_chordal_deflection(chordal_deflection)?))
         })
     }
 
     /// Build from admitted source deflection and placement scale.
-    pub fn from_scaled_deflection(
-        vertices: Vec<Point3>,
+    pub fn from_scaled_deflection<P: VertexPoint>(
+        vertices: Vec<P>,
         triangles: Vec<[u32; 3]>,
         chordal_deflection: NonNegativeReal,
         scale: PositiveReal,
     ) -> Result<Self, GeometryLayoutError> {
-        Self::build(vertices, triangles, admit_finite_vertices, || {
-            recorded_scaled_deflection(chordal_deflection, scale)
-        })
-    }
-
-    /// Build from admitted vertices, source deflection and placement scale.
-    /// Only triangle relationships and scaled deflection remain to check.
-    pub fn from_admitted_scaled_deflection(
-        vertices: Vec<FinitePoint3>,
-        triangles: Vec<[u32; 3]>,
-        chordal_deflection: NonNegativeReal,
-        scale: PositiveReal,
-    ) -> Result<Self, GeometryLayoutError> {
-        Self::build(vertices, triangles, Ok, || {
+        Self::build(vertices, triangles, P::admit_vertices, || {
             recorded_scaled_deflection(chordal_deflection, scale)
         })
     }
@@ -666,12 +678,9 @@ fn scale_admitted_points<'a>(
     scale: PositiveReal,
     message: &'static str,
 ) -> Result<(), GeometryLayoutError> {
-    for point in points {
-        *point = point
-            .scaled(scale)
-            .ok_or_else(|| GeometryLayoutError::Layout(message.to_owned()))?;
-    }
-    Ok(())
+    crate::geometry::scaling::scale_finite_points(points, scale, || {
+        GeometryLayoutError::Layout(message.to_owned())
+    })
 }
 
 fn recorded_scaled_deflection(

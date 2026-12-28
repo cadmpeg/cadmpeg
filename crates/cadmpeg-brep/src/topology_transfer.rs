@@ -625,7 +625,7 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
                         &index.to_string(),
                     ))
                     .map_err(|error| CodecError::malformed(error.to_string()))?,
-                    TessellationMesh::from_checked_list_lanes(
+                    TessellationMesh::from_list_lanes(
                         triangulation.nodes().to_vec(),
                         triangulation.triangles().to_vec(),
                         triangulation.normals().map(<[_]>::to_vec),
@@ -1065,7 +1065,7 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
             .map(|index| {
                 let triangulation = index.resolve(self.tables.triangulations)?;
                 let index = index.index();
-                let mesh = TessellationMesh::from_checked_list_lanes(
+                let mesh = TessellationMesh::from_list_lanes(
                     triangulation.nodes().to_vec(),
                     triangulation.triangles().to_vec(),
                     triangulation.normals().map(<[_]>::to_vec),
@@ -1125,7 +1125,7 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
                     ..Surface::new(
                         SurfaceId::mint(id.as_str().to_owned()).map_err(CodecError::malformed)?,
                         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(
-                            PolygonalSurface::from_admitted_scaled_deflection(
+                            PolygonalSurface::from_scaled_deflection(
                                 mesh.vertices(),
                                 triangulation.triangles().to_vec(),
                                 triangulation.deflection,
@@ -1687,7 +1687,7 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
                 };
                 self.procedural_admission
                     .insert(admission)
-                    .add_curve(
+                    .add(
                         &mut ir.geometry,
                         &id,
                         ProceduralCurve::new(
@@ -1763,7 +1763,7 @@ impl<'a, 'c, 'r, 'p, 't> Builder<'a, 'c, 'r, 'p, 't> {
                 };
                 self.procedural_admission
                     .insert(admission)
-                    .add_surface(
+                    .add(
                         &mut ir.geometry,
                         &id.clone(),
                         ProceduralSurface::new(

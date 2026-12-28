@@ -59,7 +59,9 @@ fn project(
     let SolvedSurfaceGeometry::Nurbs(nurbs) = surface else {
         return Ok(surface.nearest_point(point).map(FinitePoint3::get));
     };
-    let Some(uv) = cadmpeg_ir::eval::nurbs_surface_parameter_near_point(ctx, nurbs, point, *seed)?
+    let Some(uv) =
+        cadmpeg_ir::eval::nurbs_surface_parameter_and_point_near_point(ctx, nurbs, point, *seed)
+            .map(|found| found.map(|(uv, _)| uv))?
     else {
         return Ok(None);
     };

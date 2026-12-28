@@ -312,9 +312,9 @@ fn polyline(
     target: f64,
 ) -> Result<Option<Sampled>, CodecError> {
     sample_polyline(ctx, pcurve, range, target, false, |uv| {
-        let point = cadmpeg_ir::eval::finite_or_refusal(
-            cadmpeg_ir::eval::decode::surface_point_solved(ctx, support, uv.u, uv.v),
-        )?;
+        let point = cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::surface_point(
+            ctx, support, uv.u, uv.v,
+        ))?;
         Ok(point.map(FinitePoint3::get))
     })
 }

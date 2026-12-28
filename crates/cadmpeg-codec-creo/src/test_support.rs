@@ -1097,16 +1097,7 @@ pub(crate) fn closed_loop(
     face_id: Option<std::num::NonZeroU32>,
     half_edges: Vec<crate::topology::HalfEdgeId>,
 ) -> crate::topology::Loop {
-    let graph = half_edges
-        .iter()
-        .zip(half_edges.iter().cycle().skip(1))
-        .map(|(id, next)| crate::topology::HalfEdge {
-            id: *id,
-            face_id,
-            next: Some(*next),
-        })
-        .collect::<Vec<_>>();
-    { crate::topology::Loop::new(face_id, half_edges, &graph) }.expect("ring admission")
+    crate::topology::Loop::from_test_ring(face_id, half_edges).expect("ring admission")
 }
 
 pub(crate) fn empty_container_scan() -> crate::container::ContainerScan<'static> {

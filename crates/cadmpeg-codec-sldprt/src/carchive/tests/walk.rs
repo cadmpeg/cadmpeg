@@ -156,7 +156,37 @@ fn tagged_word() -> [u8; 2] {
 }
 
 #[test]
-fn a_snapshot_restores_whether_the_walk_passed_over_bytes() {
+fn a_jump_over_bytes_without_an_object_leaves_the_map_certain() {
+    let bytes = [0x3f; 16];
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = jump_reader(&ctx, &bytes);
+    reader.jump(bytes.len()).expect("the jump moves");
+    assert_eq!((reader.jumped, reader.counter), (false, START_COUNTER));
+}
+
+/// The last bytes of the f64 read as a tag before the small word `bf 00`.
+#[test]
+fn a_jump_takes_the_bytes_of_a_stored_value_as_no_class_tag() {
+    let count = |mantissa: [u8; 5]| {
+        let mut bytes = mantissa.to_vec();
+        bytes.extend_from_slice(&tagged_word());
+        bytes.extend_from_slice(&[0xbf, 0, 0, 0]);
+        let arena = DecodeArena::new();
+        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        let known = HashMap::from([(u32::from(TAGGED_INDEX), "mxTagged_c".into())]);
+        let mut reader = Reader::new(&ctx, &bytes, 0, known, 0x100, None);
+        reader.jump(bytes.len()).expect("the jump moves");
+        reader.counter - 0x100
+    };
+    assert_eq!(count([0xe5, 0xa9, 0xf1, 0xd2, 0x4d]), 0);
+    assert_eq!(count([0; 5]), 1, "a field word after a tag opens an object");
+}
+
+#[test]
+fn a_snapshot_restores_whether_the_walk_passed_over_objects() {
     let mut bytes = declaration("mxAhead_c");
     bytes.extend_from_slice(&tagged_word());
     let arena = DecodeArena::new();
@@ -167,7 +197,7 @@ fn a_snapshot_restores_whether_the_walk_passed_over_bytes() {
     reader.jump(bytes.len()).expect("the jump moves");
     assert!(reader.jumped);
     reader.restore(snapshot);
-    assert!(!reader.jumped, "a read that was undone passed over nothing");
+    assert!(!reader.jumped, "a read that was undone passed no object");
 }
 
 const DECLARED_INDEX: u16 = 40;

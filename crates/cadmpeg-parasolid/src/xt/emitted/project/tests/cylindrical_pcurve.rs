@@ -2,6 +2,8 @@
 //! Cylindrical pcurve derivation for a line along the cylinder axis.
 
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, LineCurve};
+use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
@@ -206,4 +208,73 @@ fn transverse_line_withholds_the_derived_pcurve() {
         Point3::new(5.0, 0.0, 9.0),
     );
     assert!(derive_axial(&brep).is_empty());
+}
+
+/// The unit cylinder with an edge on a rational arc from `from` to `to`, of
+/// which the edge uses `range`.
+fn arc_fixture([from, to]: [f64; 2], range: [f64; 2]) -> ProjectedBrep {
+    let at = |angle: f64, radius: f64| {
+        let (sine, cosine) = angle.sin_cos();
+        Point3::new(radius * cosine, radius * sine, 0.0)
+    };
+    let half = 0.5 * (to - from);
+    let mut brep = axial_line_fixture(
+        Point3::new(0.0, 0.0, 0.0),
+        1.0,
+        at(from, 1.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        at(from, 1.0),
+        at(to, 1.0),
+    );
+    brep.curves[0].geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        NurbsCurve::from_lanes(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![
+                at(from, 1.0),
+                at(from + half, 1.0 / half.cos()),
+                at(to, 1.0),
+            ],
+            Some(vec![1.0, half.cos(), 1.0]),
+            false,
+        )
+        .expect("valid arc fixture"),
+    ));
+    let curve = brep.curves[0].id.clone();
+    brep.edges[0].carrier =
+        cadmpeg_ir::topology::EdgeCarrier::new(Some(curve), Some(range)).expect("valid range");
+    brep
+}
+
+#[test]
+fn the_angle_of_an_arc_across_the_half_turn_goes_on_past_it() {
+    let pcurves = derive_axial(&arc_fixture([3.0, 3.5], [0.0, 1.0]));
+    let [pcurve] = pcurves.as_slice() else {
+        panic!("one derived pcurve");
+    };
+    let angle = |parameter| {
+        cadmpeg_ir::eval::decode::pcurve_uv(
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+            &pcurve.geometry,
+            parameter,
+        )
+        .expect("the pcurve has a value")
+        .u
+    };
+    for (parameter, expected) in [(0.0, 3.0), (0.5, 3.25), (1.0, 3.5)] {
+        assert!((angle(parameter) - expected).abs() <= 1.0e-9, "{parameter}");
+    }
+    let steps = (0..64).map(|step| f64::from(step) / 64.0);
+    assert!(steps
+        .map(|parameter| angle(parameter + 1.0 / 64.0) - angle(parameter))
+        .all(|turn| turn > 0.0 && turn < 0.1));
+}
+
+#[test]
+fn an_arc_used_on_one_side_of_the_half_turn_keeps_its_polar_pcurve() {
+    let pcurves = derive_axial(&arc_fixture([2.5, 3.5], [0.0, 0.4]));
+    let [pcurve] = pcurves.as_slice() else {
+        panic!("one derived pcurve");
+    };
+    assert!(matches!(pcurve.geometry, PcurveGeometry::PolarNurbs { .. }));
 }

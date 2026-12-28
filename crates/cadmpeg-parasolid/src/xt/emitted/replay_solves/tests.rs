@@ -410,7 +410,7 @@ fn support_deviation_and_endpoint_memo_invalidation() {
     assert_ne!(
         solves.support_surface_stamp(&surface_a),
         solves.support_surface_stamp(&surface_neg_zero),
-        "signed zero in surface origin must change SupportStamp"
+        "signed zero in surface origin must change the key"
     );
 
     let calls = Cell::new(0_usize);
@@ -537,7 +537,7 @@ fn support_deviation_and_endpoint_memo_invalidation() {
         }
     });
 
-    let endpoint_key = |doc: &cadmpeg_ir::CadIr, at: &ReplaySolves| -> SupportEndpointKey {
+    let endpoint_key = |doc: &cadmpeg_ir::CadIr| -> CompactInputKey {
         let index = ModelIndex::build(doc);
         let owner = index.curves(int_curve_id.as_str(), StandardIndex).unwrap();
         let proc_curve = &doc.geometry.procedural_curves[proc_slot];
@@ -547,20 +547,20 @@ fn support_deviation_and_endpoint_memo_invalidation() {
             panic!("expected intersection curve");
         };
         let cache_fit = cache.as_ref().map(|c| c.fit_tolerance().get());
-        SupportEndpointKey::from_inputs(at, &index, owner, context, cache_fit).unwrap()
+        CompactInputKey::from_support_endpoints(&index, owner, context, cache_fit).unwrap()
     };
 
     let ok_policy = DecodePolicy::default();
     let ok_ctx = DecodeContext::new(&arena, &ok_policy, DecodeDepth::Design);
-    let key1 = endpoint_key(&ir, &s1);
+    let key1 = endpoint_key(&ir);
     assert_eq!(s1.cached_support_endpoint_check(&ok_ctx, &key1), None);
-    s1.record_support_endpoint_check(&ok_ctx, Some(key1), 0b11);
+    s1.record_support_endpoint_check(&ok_ctx, key1, 0b11);
     assert_eq!(s1.cached_support_endpoint_check(&ok_ctx, &key1), Some(0b11));
     assert_eq!(s2.cached_support_endpoint_check(&ok_ctx, &key1), Some(0b11));
 
     let mut ir_tol = ir.clone();
     ir_tol.tolerances.linear = PositiveLength::new(ir.tolerances.linear.get() * 2.0).unwrap();
-    let key_tol = endpoint_key(&ir_tol, &s2);
+    let key_tol = endpoint_key(&ir_tol);
     assert_ne!(key_tol, key1);
     assert_eq!(s2.cached_support_endpoint_check(&ok_ctx, &key_tol), None);
 
@@ -587,7 +587,7 @@ fn support_deviation_and_endpoint_memo_invalidation() {
             .unwrap();
         }
     });
-    let key_pcurve = endpoint_key(&ir_pcurve, &s2);
+    let key_pcurve = endpoint_key(&ir_pcurve);
     assert_ne!(key_pcurve, key1);
     assert_eq!(s2.cached_support_endpoint_check(&ok_ctx, &key_pcurve), None);
 
@@ -607,7 +607,7 @@ fn support_deviation_and_endpoint_memo_invalidation() {
         .find(|s| s.id == target_surface_id)
         .unwrap();
     surface_slot.geometry = surface_b;
-    let key_surface = endpoint_key(&ir_surface, &s2);
+    let key_surface = endpoint_key(&ir_surface);
     assert_ne!(key_surface, key1);
     assert_eq!(
         s2.cached_support_endpoint_check(&ok_ctx, &key_surface),
@@ -617,7 +617,7 @@ fn support_deviation_and_endpoint_memo_invalidation() {
     assert!(refused_ctx.retain_bytes(1, "fuse").is_err());
     assert!(refused_ctx.resource_refusal().is_some());
     assert_eq!(s2.cached_support_endpoint_check(&refused_ctx, &key1), None);
-    s2.record_support_endpoint_check(&refused_ctx, Some(key_tol), 0b01);
+    s2.record_support_endpoint_check(&refused_ctx, key_tol, 0b01);
     assert_eq!(s2.cached_support_endpoint_check(&ok_ctx, &key_tol), None);
 }
 
@@ -722,6 +722,52 @@ fn a_digest_scope_keeps_the_key_of_a_surface_and_restores_the_outer_scope() {
 }
 
 #[test]
+fn a_rolling_fit_is_solved_again_for_other_boundary_samples_only_on_a_closed_spine() {
+    use cadmpeg_ir::geometry::analytic::CircleCurve;
+
+    let solved = |solved| SurfaceGeometry::Solved(solved);
+    let floor = solved(plane());
+    let wall = solved(SolvedSurfaceGeometry::Plane(
+        PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+    ));
+    let straight = line();
+    let round = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+        CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 1.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        )
+        .unwrap(),
+    ));
+    let vertices = [Point3::new(0.0, 1.0, 0.0), Point3::new(1.0, 1.0, 0.0)];
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    for (spine, fits) in [(&straight, 1), (&round, 2)] {
+        let replay = ReplaySolves::default();
+        let spines = blend_fit::SolvedSpines::default();
+        for middle in [0.25, 0.75] {
+            let boundary = [vertices[0], Point3::new(middle, 1.0, 0.0), vertices[1]];
+            let points = FacePoints {
+                vertices: &vertices,
+                boundary: &boundary,
+            };
+            let sides = [Side::Surface(&floor), Side::Surface(&wall)];
+            drop(
+                ReplaySolves::fit_rolling(Some(&replay), &ctx, spine, sides, 1.0, points, &spines)
+                    .unwrap(),
+            );
+        }
+        assert_eq!(read_lock(&replay.shared.rolling).entries.len(), fits);
+    }
+}
+
+#[test]
 fn torus_parameter_frame_reversed_separates_key_sink_and_endpoint_mask() {
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::geometry::analytic::{CircleCurve, TorusSurface};
@@ -812,7 +858,7 @@ fn torus_parameter_frame_reversed_separates_key_sink_and_endpoint_mask() {
         ));
         ir
     };
-    let endpoint_key = |ir: &CadIr, solves: &ReplaySolves| {
+    let endpoint_key = |ir: &CadIr| {
         let index = ModelIndex::build(ir);
         let proc_curve = &ir.geometry.procedural_curves[0];
         let owner = index
@@ -822,7 +868,7 @@ fn torus_parameter_frame_reversed_separates_key_sink_and_endpoint_mask() {
         else {
             panic!("expected intersection curve");
         };
-        SupportEndpointKey::from_inputs(solves, &index, owner, context, None).unwrap()
+        CompactInputKey::from_support_endpoints(&index, owner, context, None).unwrap()
     };
 
     let pos_geom = torus_surface(false);
@@ -861,7 +907,7 @@ fn torus_parameter_frame_reversed_separates_key_sink_and_endpoint_mask() {
         probe.support_surface_stamp(&SurfaceGeometry::Solved(pos_geom)),
         probe.support_surface_stamp(&SurfaceGeometry::Solved(neg_geom))
     );
-    assert_ne!(endpoint_key(&pos_ir, &probe), endpoint_key(&neg_ir, &probe));
+    assert_ne!(endpoint_key(&pos_ir), endpoint_key(&neg_ir));
 
     // Order A: warming positive must not suppress clearing negative.
     let solves_pos_first = ReplaySolves::default();

@@ -237,22 +237,10 @@ fn pmi_target_reads_design(target: &InstanceTarget<PmiTarget>) -> bool {
 }
 
 fn pmi_definition_reads_design(definition: &PmiDefinition) -> bool {
-    match definition {
-        PmiDefinition::DatumTarget { basis, .. } => basis.iter().any(pmi_target_reads_design),
-        PmiDefinition::GeometricTolerance { zones, .. } => zones
-            .iter()
-            .flat_map(|zone| &zone.projections)
-            .flat_map(crate::pmi::zones::ToleranceProjection::targets)
-            .any(pmi_target_reads_design),
-        PmiDefinition::Dimension(dimension) => match &dimension.dimension {
-            PmiDimensionKind::CurveLength { path } => path.iter().any(pmi_target_reads_design),
-            _ => false,
-        },
-        PmiDefinition::Datum { .. }
-        | PmiDefinition::DatumSystem { .. }
-        | PmiDefinition::Note { .. }
-        | PmiDefinition::Presentation(_) => false,
-    }
+    definition
+        .instance_targets()
+        .into_iter()
+        .any(pmi_target_reads_design)
 }
 
 fn fates<T: ArenaRecord>(
@@ -357,5 +345,81 @@ fn scrub_pmi_definition(definition: &mut PmiDefinition) -> (bool, bool) {
         | PmiDefinition::DatumSystem { .. }
         | PmiDefinition::Note { .. }
         | PmiDefinition::Presentation(_) => (false, false),
+    }
+}
+
+impl Design {
+    /// Visits every occurrence id referenced anywhere in this design's arenas
+    /// through the exhaustive typed design walk, without JSON serialization.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error from `visitor` or depth exhaustion from `ctx`.
+    #[doc(hidden)]
+    pub fn visit_occurrence_references(
+        &self,
+        ctx: &DecodeContext<'_>,
+        visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
+    ) -> Result<(), CodecError> {
+        use crate::schema::rewrite::typed::RewriteIdentities;
+        struct OccurrenceIds<'f>(&'f mut dyn FnMut(&str) -> Result<(), CodecError>);
+        impl<'a> Visit<'a> for OccurrenceIds<'_> {
+            fn reference(&mut self, reference: Reference<'a>) -> Result<(), CodecError> {
+                if reference.kind == Named::Occurrence {
+                    (self.0)(reference.id)?;
+                }
+                Ok(())
+            }
+            fn occurrence_path(&mut self, path: &'a OccurrencePath) -> Result<(), CodecError> {
+                for step in &path.0 {
+                    if let Some(id) = step.occurrence.occurrence_id() {
+                        (self.0)(id.as_str())?;
+                    }
+                }
+                Ok(())
+            }
+        }
+        let mut visit = OccurrenceIds(visitor);
+        self.scopes.walk(ctx, &mut visit)?;
+        self.containers.walk(ctx, &mut visit)?;
+        self.features.walk(ctx, &mut visit)?;
+        self.sketches.walk(ctx, &mut visit)?;
+        self.sketch_entities.walk(ctx, &mut visit)?;
+        self.sketch_constraints.walk(ctx, &mut visit)?;
+        self.spatial_sketches.walk(ctx, &mut visit)?;
+        self.spatial_sketch_entities.walk(ctx, &mut visit)?;
+        self.spatial_sketch_constraints.walk(ctx, &mut visit)?;
+        self.parameters.walk(ctx, &mut visit)?;
+        self.sheet_metal_rules.walk(ctx, &mut visit)?;
+        self.programs.walk(ctx, &mut visit)?;
+        for config in &self.configurations {
+            config.walk(ctx, &mut visit)?;
+            for feature_override in config.overrides.features.values() {
+                if let Some(definition) = &feature_override.definition {
+                    definition.walk(ctx, &mut visit)?;
+                }
+            }
+        }
+        self.arrangements.walk(ctx, &mut visit)?;
+        self.publications.walk(ctx, &mut visit)?;
+        for evaluation in &self.evaluations {
+            if let Some(content) = &evaluation.content {
+                let delta = &content.delta;
+                delta
+                    .members
+                    .keys()
+                    .try_for_each(|id| id.walk(ctx, &mut visit))?;
+                delta
+                    .instance_bodies
+                    .keys()
+                    .try_for_each(|path| visit.occurrence_path(path))?;
+                delta
+                    .poses
+                    .keys()
+                    .try_for_each(|path| visit.occurrence_path(path))?;
+                delta.records.visit_identity_references(ctx, visit.0)?;
+            }
+        }
+        Ok(())
     }
 }

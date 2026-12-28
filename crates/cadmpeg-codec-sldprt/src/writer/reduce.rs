@@ -12,7 +12,7 @@ use cadmpeg_ir::codec::write::{edit_dropped, output_empty};
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::decode::curve_point_solved;
+use cadmpeg_ir::eval::decode::curve_point;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -24,7 +24,7 @@ use cadmpeg_ir::source_fidelity::CodecDigests;
 use cadmpeg_ir::topology::loop_order::open_joints;
 use cadmpeg_ir::topology::Edge;
 use cadmpeg_ir::{Annotations, Exactness};
-use cadmpeg_parasolid::xt::encode::{NoConeRecord, OpaqueOmission};
+use cadmpeg_parasolid::xt::encode::{NoConeRecord, WritableModel};
 
 use crate::design_read::configurations::Configuration;
 use crate::loss::SldprtLossCode;
@@ -158,11 +158,7 @@ fn range_stated_by_vertices(
     ) else {
         return Ok(false);
     };
-    let at = |parameter| match curve_point_solved(
-        EvaluationAdmission::Write(ctx),
-        geometry,
-        parameter,
-    ) {
+    let at = |parameter| match curve_point(EvaluationAdmission::Write(ctx), geometry, parameter) {
         Ok(point) => Ok(Some(point.get())),
         Err(failure) => failure.non_finite().map(|_| None),
     };
@@ -610,7 +606,8 @@ pub(super) fn unwritable_carriers(
     .collect())
 }
 
-pub(super) fn opaque_carriers(opaque: &OpaqueOmission) -> impl Iterator<Item = LossNote> {
+pub(super) fn restated_carriers(writable: &WritableModel<'_>) -> impl Iterator<Item = LossNote> {
+    let opaque = &writable.opaque;
     let faces = opaque
         .faces
         .iter()
@@ -628,6 +625,18 @@ pub(super) fn opaque_carriers(opaque: &OpaqueOmission) -> impl Iterator<Item = L
             "edge or edges have a curve the SLDPRT writer has no record for, and are written \
              without it",
             &opaque.edge_curves,
+        ),
+        note(
+            SldprtLossCode::WriterEdgeCurvesFitted,
+            "edge curve or curves state only a construction the SLDPRT writer has no record \
+             for, and are written as curves fitted to it within the model tolerance",
+            &writable.fitted_curves,
+        ),
+        note(
+            SldprtLossCode::WriterEdgeCurvesFitted,
+            "vertex or vertices and edge or edges on fitted curves take a range from the \
+             vertices with an assumption or a change",
+            &writable.fitted_curve_assumptions,
         ),
     ]
     .into_iter()

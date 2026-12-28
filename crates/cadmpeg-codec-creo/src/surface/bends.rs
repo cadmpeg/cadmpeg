@@ -20,31 +20,19 @@ impl Envelope {
         body: &[u8],
         run: impl Fn(usize, Option<f64>) -> Option<(f64, usize, usize)>,
     ) -> Option<Self> {
-        fn values<const N: usize>(
-            run: impl Fn(usize, Option<f64>) -> Option<(f64, usize, usize)>,
-            cursor: &mut usize,
-            mut previous: Option<f64>,
-        ) -> Option<[f64; N]> {
-            let mut result = [0.0; N];
-            let mut slot = 0usize;
-            while slot < N {
-                let (value, count, end) = run(*cursor, previous)?;
-                let next = slot.checked_add(count)?;
-                result.get_mut(slot..next)?.fill(value);
-                slot = next;
-                *cursor = end;
-                previous = Some(value);
-            }
-            Some(result)
-        }
         let upper = std::f64::consts::FRAC_PI_2;
+        let mut values = [0.0; 10];
+        let mut slot = 0;
         let mut cursor = 0;
-        let [lower, axial_lower] = values::<2>(&run, &mut cursor, None)?;
+        scalar::fill_scalar_runs(&mut values, &mut slot, &mut cursor, 2, &run)?;
         let mut view = View::over_retained(body);
         view.seek(cursor)?;
         (view.u8()? == 0x12).then_some(())?;
+        values[2] = upper;
+        slot = 3;
         cursor = view.read_len();
-        let [axial_upper, x0, y0, z0, x1, y1, z1] = values::<7>(&run, &mut cursor, Some(upper))?;
+        scalar::fill_scalar_runs(&mut values, &mut slot, &mut cursor, 10, &run)?;
+        let [lower, axial_lower, _, axial_upper, x0, y0, z0, x1, y1, z1] = values;
         (axial_lower != axial_upper).then_some(())?;
         view.seek(cursor)?;
         if view.u8() == Some(psb::token::ENTITY_REF) {

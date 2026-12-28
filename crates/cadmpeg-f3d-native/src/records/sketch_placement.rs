@@ -363,14 +363,26 @@ impl DesignSketchFrame {
 }
 
 impl DesignSketchPlacement {
+    fn sole_in_stream<'a>(
+        placements: &'a [Self],
+        stream: &str,
+        mut matches: impl FnMut(&Self) -> bool,
+    ) -> Option<&'a Self> {
+        sole(
+            placements.iter().filter(|placement| {
+                native_stream(&placement.id) == Some(stream) && matches(placement)
+            }),
+        )
+    }
+
     pub fn sole_of_sketch<'a>(
         placements: &'a [Self],
         stream: &str,
         entity: &DesignEntityId,
     ) -> Option<&'a Self> {
-        sole(placements.iter().filter(|placement| {
-            native_stream(&placement.id) == Some(stream) && placement.entity_id == *entity
-        }))
+        Self::sole_in_stream(placements, stream, |placement| {
+            placement.entity_id == *entity
+        })
     }
 
     /// The stream and the entity suffix by which the records of the Sketch name
@@ -387,9 +399,9 @@ impl DesignSketchPlacement {
         stream: &str,
         suffix: u64,
     ) -> Option<&'a Self> {
-        sole(placements.iter().filter(|placement| {
-            native_stream(&placement.id) == Some(stream) && placement.entity_id.suffix() == suffix
-        }))
+        Self::sole_in_stream(placements, stream, |placement| {
+            placement.entity_id.suffix() == suffix
+        })
     }
 
     pub fn byte_offset(&self) -> u64 {
@@ -529,11 +541,7 @@ impl TryFrom<DesignSketchPlacementWire> for DesignSketchPlacement {
         use DesignSketchFrameForm as Form;
         let entity_id = DesignEntityId::try_from(wire.entity_id)?;
         if let Some(name) = wire.display_name.as_deref() {
-            let units = name.encode_utf16().count();
-            if name.trim().is_empty()
-                || !(1..=256).contains(&units)
-                || name.chars().any(char::is_control)
-            {
+            if !super::identity::validate_display_name(name) {
                 return Err(
                     "display_name must be a non-blank 1..=256 UTF-16 string without control characters"
                         .into(),

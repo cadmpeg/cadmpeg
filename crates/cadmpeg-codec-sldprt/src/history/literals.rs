@@ -331,18 +331,84 @@ fn strip_dimension_fit(text: &str) -> Option<&str> {
         .then(|| nominal.trim_end())
 }
 
+/// A `SolidWorks` modifier mark that precedes a decimal number in rendered text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mark {
+    Diameter,
+    Radius,
+    SphericalDiameter,
+    Depth,
+}
+
+impl Mark {
+    const fn tokens(self) -> [&'static str; 2] {
+        match self {
+            Self::Diameter => ["<MOD-DIAM>", "&lt;MOD-DIAM&gt;"],
+            Self::Radius => ["<MOD-RHO>", "&lt;MOD-RHO&gt;"],
+            Self::SphericalDiameter => ["<MOD-SPHDIA>", "&lt;MOD-SPHDIA&gt;"],
+            Self::Depth => ["<HOLE-DEPTH>", "&lt;HOLE-DEPTH&gt;"],
+        }
+    }
+
+    pub(crate) fn strip(self, text: &str) -> Option<&str> {
+        let [raw, escaped] = self.tokens();
+        text.strip_prefix(raw)
+            .or_else(|| text.strip_prefix(escaped))
+    }
+
+    /// Yield `(mark, token_start, parsed_decimal_and_places)` for every
+    /// occurrence of each requested mark in `text`.
+    pub(crate) fn marked_decimals<'a>(
+        text: &'a str,
+        marks: &'a [Self],
+        allow_sign: bool,
+    ) -> impl Iterator<Item = (Self, usize, Option<(cadmpeg_ir::scalar::PositiveReal, u32)>)> + 'a
+    {
+        marks.iter().copied().flat_map(move |mark| {
+            mark.tokens().into_iter().flat_map(move |token| {
+                let mut start = 0;
+                std::iter::from_fn(move || {
+                    let relative = text.get(start..)?.find(token)?;
+                    let token_start = start.checked_add(relative)?;
+                    let token_end = token_start.checked_add(token.len())?;
+                    start = token_end;
+                    let literal = text.get(token_end..)?.trim_start();
+                    let end = literal
+                        .bytes()
+                        .position(|byte| {
+                            !byte.is_ascii_digit()
+                                && byte != b'.'
+                                && (!allow_sign || !matches!(byte, b'+' | b'-'))
+                        })
+                        .unwrap_or(literal.len());
+                    let value_text = literal.get(..end).unwrap_or_default();
+                    let parsed = value_text.split_once('.').and_then(|(whole, fractional)| {
+                        if fractional.is_empty()
+                            || !fractional.bytes().all(|byte| byte.is_ascii_digit())
+                            || (!allow_sign
+                                && (whole.is_empty()
+                                    || !whole.bytes().all(|byte| byte.is_ascii_digit())))
+                        {
+                            return None;
+                        }
+                        let value =
+                            cadmpeg_ir::scalar::PositiveReal::new(value_text.parse::<f64>().ok()?)?;
+                        let places = u32::try_from(fractional.len()).ok()?;
+                        Some((value, places))
+                    });
+                    Some((mark, token_start, parsed))
+                })
+            })
+        })
+    }
+}
+
 pub(crate) fn strip_diameter_modifier(expression: &str) -> Option<&str> {
-    let expression = expression.trim();
-    expression
-        .strip_prefix("<MOD-DIAM>")
-        .or_else(|| expression.strip_prefix("&lt;MOD-DIAM&gt;"))
+    Mark::Diameter.strip(expression.trim())
 }
 
 pub(crate) fn strip_radius_modifier(expression: &str) -> Option<&str> {
-    let expression = expression.trim();
-    expression
-        .strip_prefix("<MOD-RHO>")
-        .or_else(|| expression.strip_prefix("&lt;MOD-RHO&gt;"))
+    Mark::Radius.strip(expression.trim())
 }
 
 pub(crate) fn conic_rho_number(expression: &str) -> Option<f64> {

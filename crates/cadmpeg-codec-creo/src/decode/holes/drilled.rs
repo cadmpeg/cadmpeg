@@ -6,13 +6,12 @@ use crate::vecmath::unit_length;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::PositiveLength;
 
 use crate::container::ContainerScan;
 
 pub(in crate::decode) mod body;
-mod current_definitions;
+pub(in crate::decode::holes) mod current_definitions;
 
 use super::super::feature_history::dimensions::feature_dimension_table_complete;
 use super::super::feature_history::round::unique_surface_parameter_record;
@@ -816,11 +815,7 @@ pub(in crate::decode) fn paired_corner_envelope_axis_spans(
     first: [[f64; 3]; 2],
     second: [[f64; 3]; 2],
 ) -> Option<[[Option<PositiveLength>; 2]; 3]> {
-    let close = |left: f64, right: f64| {
-        FiniteReal::new(left)
-            .zip(FiniteReal::new(right))
-            .is_some_and(|(left, right)| approximately_equal(left, right))
-    };
+    let close = |left: f64, right: f64| approximately_equal(left, right);
     let ranges = PatchRanges::of_corners(&[first, second], close)?;
     Some(ranges.map(|ranges| {
         let [first, second] = ranges.patches;
@@ -908,11 +903,7 @@ pub(in crate::decode) fn simple_drilled_hole_dimension_values<'a>(
             let agrees = [candidate.0, candidate.1, candidate.2]
                 .into_iter()
                 .zip([first_value.0, first_value.1, first_value.2])
-                .all(|(candidate, first)| {
-                    (FiniteReal::new(candidate))
-                        .zip(FiniteReal::new(first))
-                        .is_some_and(|(first, second)| approximately_equal(first, second))
-                });
+                .all(|(candidate, first)| approximately_equal(candidate, first));
             agrees.then_some(())?;
         } else {
             first = Some(candidate);
@@ -929,16 +920,14 @@ pub(in crate::decode) fn dimension_pair_matches_envelope_spans(
     for diameter_axis in 0..3 {
         for depth_axis in 0..3 {
             if diameter_axis != depth_axis
-                && spans[diameter_axis].into_iter().flatten().any(|span| {
-                    (FiniteReal::new(span.get()))
-                        .zip(FiniteReal::new(bore_diameter))
-                        .is_some_and(|(first, second)| approximately_equal(first, second))
-                })
-                && spans[depth_axis].into_iter().flatten().any(|span| {
-                    (FiniteReal::new(span.get()))
-                        .zip(FiniteReal::new(blind_depth))
-                        .is_some_and(|(first, second)| approximately_equal(first, second))
-                })
+                && spans[diameter_axis]
+                    .into_iter()
+                    .flatten()
+                    .any(|span| approximately_equal(span.get(), bore_diameter))
+                && spans[depth_axis]
+                    .into_iter()
+                    .flatten()
+                    .any(|span| approximately_equal(span.get(), blind_depth))
             {
                 return true;
             }

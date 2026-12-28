@@ -249,7 +249,6 @@ impl From<AsmHistory> for AsmHistorySerde {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(try_from = "AsmDeltaStateWire", into = "AsmDeltaStateWire")]
 pub struct AsmDeltaState {
     pub id: String,
     pub parent: String,
@@ -257,12 +256,24 @@ pub struct AsmDeltaState {
     pub state_id: i64,
     pub version_flag: i64,
     pub state_flag: i64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_previous_ref"
+    )]
     pub previous_ref: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_next_ref"
+    )]
     pub next_ref: Option<i64>,
     pub node_index: i64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_partner_ref"
+    )]
     pub partner_ref: Option<i64>,
     pub owner_ref: i64,
     #[serde(default)]
@@ -270,7 +281,11 @@ pub struct AsmDeltaState {
     #[serde(default)]
     pub records: Vec<AsmHistoryRecord>,
     /// Forward change from the state reached by `next_ref` to this state.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_transition"
+    )]
     pub transition: Option<AsmHistoricalTransition>,
 }
 
@@ -286,91 +301,6 @@ impl AsmDeltaState {
 
 pub fn is_default<T: Default + PartialEq>(value: &T) -> bool {
     *value == T::default()
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct AsmDeltaStateWire {
-    id: String,
-    parent: String,
-    byte_offset: u64,
-    state_id: i64,
-    version_flag: i64,
-    state_flag: i64,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_previous_ref"
-    )]
-    previous_ref: Option<i64>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_next_ref"
-    )]
-    next_ref: Option<i64>,
-    node_index: i64,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_partner_ref"
-    )]
-    partner_ref: Option<i64>,
-    owner_ref: i64,
-    #[serde(default)]
-    bulletin_boards: Vec<AsmBulletinBoard>,
-    #[serde(default)]
-    records: Vec<AsmHistoryRecord>,
-    /// Forward change from the state reached by `next_ref` to this state.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_transition"
-    )]
-    transition: Option<AsmHistoricalTransition>,
-}
-
-impl TryFrom<AsmDeltaStateWire> for AsmDeltaState {
-    type Error = String;
-
-    fn try_from(wire: AsmDeltaStateWire) -> Result<Self, Self::Error> {
-        Ok(Self {
-            id: wire.id,
-            parent: wire.parent,
-            byte_offset: wire.byte_offset,
-            state_id: wire.state_id,
-            version_flag: wire.version_flag,
-            state_flag: wire.state_flag,
-            previous_ref: wire.previous_ref,
-            next_ref: wire.next_ref,
-            node_index: wire.node_index,
-            partner_ref: wire.partner_ref,
-            owner_ref: wire.owner_ref,
-            bulletin_boards: wire.bulletin_boards,
-            records: wire.records,
-            transition: wire.transition,
-        })
-    }
-}
-
-impl From<AsmDeltaState> for AsmDeltaStateWire {
-    fn from(state: AsmDeltaState) -> Self {
-        Self {
-            id: state.id,
-            parent: state.parent,
-            byte_offset: state.byte_offset,
-            state_id: state.state_id,
-            version_flag: state.version_flag,
-            state_flag: state.state_flag,
-            previous_ref: state.previous_ref,
-            next_ref: state.next_ref,
-            node_index: state.node_index,
-            partner_ref: state.partner_ref,
-            owner_ref: state.owner_ref,
-            bulletin_boards: state.bulletin_boards,
-            records: state.records,
-            transition: state.transition,
-        }
-    }
 }
 
 /// Record revision occupying one stable entity slot at an ASM history state.
@@ -553,19 +483,21 @@ impl<T: std::fmt::Debug> std::fmt::Debug for SharedVecInner<T> {
 #[derive(Debug)]
 pub struct SharedVec<T>(std::sync::Arc<SharedVecInner<T>>);
 
+type SharedVecFlatten<'a, T> = std::iter::FlatMap<
+    std::slice::Iter<'a, Arc<Vec<T>>>,
+    std::slice::Iter<'a, T>,
+    fn(&'a Arc<Vec<T>>) -> std::slice::Iter<'a, T>,
+>;
+
 pub struct SharedVecIter<'a, T> {
-    pages: std::slice::Iter<'a, Arc<Vec<T>>>,
-    front: std::slice::Iter<'a, T>,
-    back: std::slice::Iter<'a, T>,
+    inner: SharedVecFlatten<'a, T>,
     remaining: usize,
 }
 
 impl<T> Clone for SharedVecIter<'_, T> {
     fn clone(&self) -> Self {
         Self {
-            pages: self.pages.clone(),
-            front: self.front.clone(),
-            back: self.back.clone(),
+            inner: self.inner.clone(),
             remaining: self.remaining,
         }
     }
@@ -576,19 +508,9 @@ impl<'a, T> Iterator for SharedVecIter<'a, T> {
 
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
-        loop {
-            if let Some(item) = self.front.next() {
-                self.remaining -= 1;
-                return Some(item);
-            }
-            if let Some(page) = self.pages.next() {
-                self.front = page.iter();
-            } else {
-                let item = self.back.next()?;
-                self.remaining -= 1;
-                return Some(item);
-            }
-        }
+        let item = self.inner.next()?;
+        self.remaining -= 1;
+        Some(item)
     }
 
     #[inline]
@@ -600,19 +522,9 @@ impl<'a, T> Iterator for SharedVecIter<'a, T> {
 impl<T> DoubleEndedIterator for SharedVecIter<'_, T> {
     #[inline]
     fn next_back(&mut self) -> Option<Self::Item> {
-        loop {
-            if let Some(item) = self.back.next_back() {
-                self.remaining -= 1;
-                return Some(item);
-            }
-            if let Some(page) = self.pages.next_back() {
-                self.back = page.iter();
-            } else {
-                let item = self.front.next_back()?;
-                self.remaining -= 1;
-                return Some(item);
-            }
-        }
+        let item = self.inner.next_back()?;
+        self.remaining -= 1;
+        Some(item)
     }
 }
 
@@ -780,10 +692,9 @@ impl<T> SharedVec<T> {
 
     #[inline]
     pub fn iter(&self) -> SharedVecIter<'_, T> {
+        let page_iter: fn(&Arc<Vec<T>>) -> std::slice::Iter<'_, T> = |page| page.iter();
         SharedVecIter {
-            pages: self.0.pages.iter(),
-            front: [].iter(),
-            back: [].iter(),
+            inner: self.0.pages.iter().flat_map(page_iter),
             remaining: self.0.len,
         }
     }
@@ -946,12 +857,7 @@ impl<T> SharedVec<T> {
     where
         T: Clone,
     {
-        if self.0.len <= 1 {
-            return;
-        }
-        let mut data = self.to_vec();
-        data.sort_unstable_by_key(f);
-        self.commit_pages(chunk_vec_into_pages(data));
+        self.sort_with(|rows| rows.sort_unstable_by_key(f));
     }
 
     #[inline]
@@ -1034,23 +940,28 @@ impl<T> SharedVec<T> {
         }
     }
 
-    pub fn insert(&mut self, index: usize, value: T)
+    fn edit_vec<R>(&mut self, edit: impl FnOnce(&mut Vec<T>) -> R) -> R
     where
         T: Clone,
     {
         let mut data = self.to_vec();
-        data.insert(index, value);
+        let result = edit(&mut data);
         self.commit_pages(chunk_vec_into_pages(data));
+        result
+    }
+
+    pub fn insert(&mut self, index: usize, value: T)
+    where
+        T: Clone,
+    {
+        self.edit_vec(|data| data.insert(index, value));
     }
 
     pub fn remove(&mut self, index: usize) -> T
     where
         T: Clone,
     {
-        let mut data = self.to_vec();
-        let removed = data.remove(index);
-        self.commit_pages(chunk_vec_into_pages(data));
-        removed
+        self.edit_vec(|data| data.remove(index))
     }
 
     pub fn pop(&mut self) -> Option<T>
@@ -1104,9 +1015,7 @@ impl<T> SharedVec<T> {
     where
         T: Clone,
     {
-        let mut data = self.to_vec();
-        data.reverse();
-        self.commit_pages(chunk_vec_into_pages(data));
+        self.edit_vec(|data| data.reverse());
     }
 
     #[inline]
@@ -1143,9 +1052,7 @@ impl<T> SharedVec<T> {
         if self.0.len <= 1 {
             return;
         }
-        let mut data = self.to_vec();
-        sort(&mut data);
-        self.commit_pages(chunk_vec_into_pages(data));
+        self.edit_vec(|data| sort(data));
     }
 
     pub fn reserve_total(&mut self, total: usize) {
@@ -1861,17 +1768,23 @@ pub enum HistoricalFaceSurface {
     Nurbs(SharedHistoricalNurbsSurface),
 }
 
+macro_rules! map_face_surface {
+    ($surface:expr, $target:ident) => {
+        match $surface {
+            Self::Plane(surface) => $target::Plane(*surface),
+            Self::Cylinder(surface) => $target::Cylinder(*surface),
+            Self::Cone(surface) => $target::Cone(*surface),
+            Self::Sphere(surface) => $target::Sphere(*surface),
+            Self::Torus(surface) => $target::Torus(*surface),
+            Self::Nurbs(surface) => $target::Nurbs(surface.0.as_ref().clone()),
+        }
+    };
+}
+
 impl HistoricalFaceSurface {
     pub fn inline(&self) -> cadmpeg_ir::geometry::InlineSurface {
         use cadmpeg_ir::geometry::InlineSurface;
-        match self {
-            Self::Plane(value) => InlineSurface::Plane(*value),
-            Self::Cylinder(value) => InlineSurface::Cylinder(*value),
-            Self::Cone(value) => InlineSurface::Cone(*value),
-            Self::Sphere(value) => InlineSurface::Sphere(*value),
-            Self::Torus(value) => InlineSurface::Torus(*value),
-            Self::Nurbs(value) => InlineSurface::Nurbs(value.0.as_ref().clone()),
-        }
+        map_face_surface!(self, InlineSurface)
     }
 
     pub fn from_solved(geometry: &cadmpeg_ir::geometry::SolvedSurfaceGeometry) -> Option<Self> {
@@ -1891,14 +1804,7 @@ impl HistoricalFaceSurface {
 
     pub fn to_solved(&self) -> cadmpeg_ir::geometry::SolvedSurfaceGeometry {
         use cadmpeg_ir::geometry::SolvedSurfaceGeometry as Solved;
-        match self {
-            Self::Plane(surface) => Solved::Plane(*surface),
-            Self::Cylinder(surface) => Solved::Cylinder(*surface),
-            Self::Cone(surface) => Solved::Cone(*surface),
-            Self::Sphere(surface) => Solved::Sphere(*surface),
-            Self::Torus(surface) => Solved::Torus(*surface),
-            Self::Nurbs(surface) => Solved::Nurbs(surface.0.as_ref().clone()),
-        }
+        map_face_surface!(self, Solved)
     }
 }
 
@@ -2322,17 +2228,12 @@ struct AsmEntityChangeWireRef<'a> {
 
 impl Serialize for AsmEntityChange {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let (kind, old_ref, new_ref) = match self.kind {
-            AsmEntityChangeKind::Insert { new } => {
-                (AsmEntityChangeKindWire::Insert, None, Some(new))
-            }
-            AsmEntityChangeKind::Delete { old } => {
-                (AsmEntityChangeKindWire::Delete, Some(old), None)
-            }
-            AsmEntityChangeKind::Update { old, new } => {
-                (AsmEntityChangeKindWire::Update, Some(old), Some(new))
-            }
+        let kind = match self.kind {
+            AsmEntityChangeKind::Insert { .. } => AsmEntityChangeKindWire::Insert,
+            AsmEntityChangeKind::Delete { .. } => AsmEntityChangeKindWire::Delete,
+            AsmEntityChangeKind::Update { .. } => AsmEntityChangeKindWire::Update,
         };
+        let (old_ref, new_ref) = self.refs();
         AsmEntityChangeWireRef {
             id: &self.id,
             parent: &self.parent,
@@ -2353,22 +2254,20 @@ pub enum AsmEntityChangeKind {
 }
 
 impl AsmEntityChange {
-    pub fn old_ref(&self) -> Option<i64> {
+    fn refs(&self) -> (Option<i64>, Option<i64>) {
         match self.kind {
-            AsmEntityChangeKind::Insert { .. } => None,
-            AsmEntityChangeKind::Delete { old } | AsmEntityChangeKind::Update { old, .. } => {
-                Some(old)
-            }
+            AsmEntityChangeKind::Insert { new } => (None, Some(new)),
+            AsmEntityChangeKind::Delete { old } => (Some(old), None),
+            AsmEntityChangeKind::Update { old, new } => (Some(old), Some(new)),
         }
     }
 
+    pub fn old_ref(&self) -> Option<i64> {
+        self.refs().0
+    }
+
     pub fn new_ref(&self) -> Option<i64> {
-        match self.kind {
-            AsmEntityChangeKind::Delete { .. } => None,
-            AsmEntityChangeKind::Insert { new } | AsmEntityChangeKind::Update { new, .. } => {
-                Some(new)
-            }
-        }
+        self.refs().1
     }
 }
 

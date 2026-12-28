@@ -15,87 +15,85 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroI64;
 
-/// Shared fields of a revision-gated spline-surface form: the revision
-/// integer, optional support bounds and reference-curve endpoints, a
-/// carrier-specific boolean run, and the shared tail enum, discontinuity
-/// arrays, tail boolean, and post-tail boolean run.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
-#[serde(deny_unknown_fields)]
-#[serde(bound(
-    deserialize = "F: ::serde::de::DeserializeOwned + Default, R: ::serde::de::DeserializeOwned"
-))]
-#[derive(cadmpeg_derive::Identities)]
-pub struct RevisionSurfaceForm<F: Default = Vec<bool>, R = f64> {
-    /// Positive serializer-revision integer following the subtype name.
-    pub revision: PositiveI64,
-    /// Optional U/V bound fields following the support surface.
-    pub support_bounds: [Option<R>; 4],
-    /// Optional parameter endpoints following the embedded reference curve.
-    pub reference_endpoints: [Option<R>; 2],
-    /// Optional parameter endpoints following a second embedded curve, used
-    /// by two-curve carriers such as `sum_spl_sur`.
-    pub second_endpoints: [Option<R>; 2],
-    /// Carrier-specific boolean run preceding the shared tail.
-    pub flags: F,
-    /// Approximation-cache form selected by the shared tail enum.
-    pub cache: RevisionCacheForm<RevisionSurfaceParameterization<R>>,
-    /// Six ordered discontinuity arrays following the fit tolerance.
-    pub discontinuities: [Vec<R>; 6],
-    /// Boolean terminating the shared tail.
-    pub tail_flag: bool,
-    /// Boolean run following the shared tail.
-    pub trailing_flags: Vec<bool>,
+macro_rules! define_revision_surface_form {
+    (
+        $(#[$meta:meta])*
+        pub struct $name:ident : $schema:ident {
+            $($(#[$field_meta:meta])* pub $field:ident : $ty:ty),* $(,)?
+        }
+    ) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+        #[serde(deny_unknown_fields)]
+        #[serde(bound(
+            deserialize = "F: ::serde::de::DeserializeOwned + Default, R: ::serde::de::DeserializeOwned"
+        ))]
+        #[derive(cadmpeg_derive::Identities)]
+        pub struct $name<F: Default = Vec<bool>, R = f64> {
+            $($(#[$field_meta])* pub $field: $ty,)*
+        }
+
+        #[cfg(feature = "schema")]
+        #[doc(hidden)]
+        $(#[$meta])*
+        #[derive(JsonSchema)]
+        #[serde(deny_unknown_fields)]
+        #[serde(bound(
+            deserialize = "F: ::serde::de::DeserializeOwned + Default, R: ::serde::de::DeserializeOwned"
+        ))]
+        #[schemars(bound = "F: JsonSchema + Default, R: JsonSchema + Serialize")]
+        pub struct $schema<F: Default = Vec<bool>, R = f64> {
+            $($(#[$field_meta])* pub $field: $ty,)*
+        }
+    };
 }
 
-#[cfg(feature = "schema")]
-#[doc(hidden)]
-/// Shared fields of a revision-gated spline-surface form: the revision
-/// integer, optional support bounds and reference-curve endpoints, a
-/// carrier-specific boolean run, and the shared tail enum, discontinuity
-/// arrays, tail boolean, and post-tail boolean run.
-#[derive(JsonSchema)]
-#[serde(deny_unknown_fields)]
-#[serde(bound(
-    deserialize = "F: ::serde::de::DeserializeOwned + Default, R: ::serde::de::DeserializeOwned"
-))]
-#[schemars(bound = "F: JsonSchema + Default, R: JsonSchema + Serialize")]
-pub struct RevisionSurfaceFormSchema<F: Default = Vec<bool>, R = f64> {
-    /// Positive serializer-revision integer following the subtype name.
-    pub revision: PositiveI64,
-    /// Optional U/V bound fields following the support surface.
-    pub support_bounds: [Option<R>; 4],
-    /// Optional parameter endpoints following the embedded reference curve.
-    pub reference_endpoints: [Option<R>; 2],
-    /// Optional parameter endpoints following a second embedded curve, used
-    /// by two-curve carriers such as `sum_spl_sur`.
-    pub second_endpoints: [Option<R>; 2],
-    /// Carrier-specific boolean run preceding the shared tail.
-    pub flags: F,
-    /// Approximation-cache form selected by the shared tail enum.
-    pub cache: RevisionCacheForm<RevisionSurfaceParameterization<R>>,
-    /// Six ordered discontinuity arrays following the fit tolerance.
-    pub discontinuities: [Vec<R>; 6],
-    /// Boolean terminating the shared tail.
-    pub tail_flag: bool,
-    /// Boolean run following the shared tail.
-    pub trailing_flags: Vec<bool>,
+define_revision_surface_form! {
+    /// Shared fields of a revision-gated spline-surface form: the revision
+    /// integer, optional support bounds and reference-curve endpoints, a
+    /// carrier-specific boolean run, and the shared tail enum, discontinuity
+    /// arrays, tail boolean, and post-tail boolean run.
+    pub struct RevisionSurfaceForm: RevisionSurfaceFormSchema {
+        /// Positive serializer-revision integer following the subtype name.
+        pub revision: PositiveI64,
+        /// Optional U/V bound fields following the support surface.
+        pub support_bounds: [Option<R>; 4],
+        /// Optional parameter endpoints following the embedded reference curve.
+        pub reference_endpoints: [Option<R>; 2],
+        /// Optional parameter endpoints following a second embedded curve, used
+        /// by two-curve carriers such as `sum_spl_sur`.
+        pub second_endpoints: [Option<R>; 2],
+        /// Carrier-specific boolean run preceding the shared tail.
+        pub flags: F,
+        /// Approximation-cache form selected by the shared tail enum.
+        pub cache: RevisionCacheForm<RevisionSurfaceParameterization<R>>,
+        /// Six ordered discontinuity arrays following the fit tolerance.
+        pub discontinuities: [Vec<R>; 6],
+        /// Boolean terminating the shared tail.
+        pub tail_flag: bool,
+        /// Boolean run following the shared tail.
+        pub trailing_flags: Vec<bool>,
+    }
 }
 
 #[cfg(feature = "schema")]
 impl<F: JsonSchema + Default, R: JsonSchema + Serialize> JsonSchema for RevisionSurfaceForm<F, R> {
     fn schema_name() -> std::borrow::Cow<'static, str> {
         let flags = F::schema_name();
-        let flags = match flags.as_ref() {
-            "Array_of_boolean" => "VariableFlags",
-            "Array_size_4_of_boolean" => "FourFlags",
-            other => other,
-        };
         let scalar = R::schema_name();
-        let scalar = match scalar.as_ref() {
-            "double" => "Real",
-            other => other,
-        };
-        format!("RevisionSurfaceForm_{flags}_{scalar}").into()
+        crate::schema_name_mapped(
+            "RevisionSurfaceForm",
+            &[
+                (
+                    flags.as_ref(),
+                    &[
+                        ("Array_of_boolean", "VariableFlags"),
+                        ("Array_size_4_of_boolean", "FourFlags"),
+                    ],
+                ),
+                (scalar.as_ref(), &[("double", "Real")]),
+            ],
+        )
     }
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
         RevisionSurfaceFormSchema::<F, R>::json_schema(generator)
@@ -390,13 +388,13 @@ impl RevisionG2BlendConstruction {
             Some(second),
             Some(cache),
         ) = (
-            FiniteReal::array(wire.leading_parameters),
-            FiniteReal::optional(wire.center_range),
-            FiniteReal::array(wire.radii),
-            FiniteReal::optional(wire.u_range),
-            FiniteReal::optional(wire.v_range),
-            FiniteReal::array([wire.shape_parameter, wire.shape_length]),
-            FiniteReal::lanes(wire.discontinuities),
+            FiniteReal::admit(wire.leading_parameters),
+            FiniteReal::admit(wire.center_range),
+            FiniteReal::admit(wire.radii),
+            FiniteReal::admit(wire.u_range),
+            FiniteReal::admit(wire.v_range),
+            FiniteReal::admit([wire.shape_parameter, wire.shape_length]),
+            FiniteReal::admit(wire.discontinuities),
             first.admit(),
             second.admit(),
             wire.cache.admit(),
@@ -624,7 +622,7 @@ impl RevisionCompoundLoftConstruction {
             Some(entries),
             Some(direction),
         ) = (
-            FiniteReal::lanes(wire.discontinuities),
+            FiniteReal::admit(wire.discontinuities),
             wire.tail.admit(),
             wire.cache.admit(),
             wire.base_profile
@@ -785,7 +783,7 @@ impl<T> RevisionCompoundLoftTail<T> {
                 upper: FiniteReal::new(upper)?,
             },
             Self::Curve { interval, curve } => RevisionCompoundLoftTail::Curve {
-                interval: FiniteReal::array(interval)?,
+                interval: FiniteReal::admit(interval)?,
                 curve,
             },
         })

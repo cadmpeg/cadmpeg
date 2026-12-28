@@ -591,7 +591,7 @@ pub(crate) fn losses(
             } else {
                 directory_offsets
                     .get(*source)
-                    .map(|offset| (*offset, format!("D{source}")))
+                    .map(|offset| (*offset, format!("D{source}:directory")))
             };
             let message = format!(
                 "IGES Directory Entry D{source} {:?} pointer {} has {} resolution; expected {}",

@@ -4,11 +4,11 @@
 use super::{
     bound_trim_range, canonical_trim_range, decoded_tolerance, off_chart_edge_range_with_budget,
     orient_edge_range_for_geometry_with_budget, orient_edge_range_with_budget,
-    polyline_vertex_range, CurvePointCache, EdgeGeometryRange, EdgeRangeReading,
+    polyline_vertex_range, CurvePointCache, EdgeEnds, EdgeGeometryRange, EdgeRangeReading,
 };
 use crate::test_support::with_decode_context;
 use crate::xt::carrier::geometry_work::GeometryWorkBudget;
-use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::math::Point3;
 
@@ -39,6 +39,100 @@ fn a_pcurve_use_range_snaps_to_the_knot_domain() {
         Some([0.0, 0.999_998_949_171_122])
     );
     assert_eq!(super::snap_pcurve_use_range(&geometry, [-1.0, 0.0]), None);
+}
+
+#[test]
+fn snap_pcurve_use_range_bounds_allowance_by_domain_width() {
+    let geometry = cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs {
+        nurbs: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+            1,
+            vec![10_000.0, 10_000.0, 10_001.0, 10_001.0],
+            vec![
+                cadmpeg_ir::math::Point2::new(0.0, 0.0),
+                cadmpeg_ir::math::Point2::new(1.0, 0.0),
+            ],
+            None,
+            false,
+        )
+        .unwrap(),
+    };
+    assert_eq!(
+        super::snap_pcurve_use_range(&geometry, [9_999.99, 10_001.0]),
+        None
+    );
+    assert_eq!(
+        super::snap_pcurve_use_range(&geometry, [9_999.999_5, 10_001.0]),
+        None
+    );
+    assert_eq!(
+        super::snap_pcurve_use_range(&geometry, [9_999.999_999_5, 10_001.0]),
+        Some([10_000.0, 10_001.0])
+    );
+}
+
+#[test]
+fn classify_body_kinds_treats_doubly_periodic_nurbs_whole_face_as_solid() {
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+    use cadmpeg_ir::ids::{BodyId, FaceId, RegionId, ShellId, SurfaceId};
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::topology::{Body, BodyKind, Face, FaceLoops, Region, Sense, Shell};
+
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let surface_id = SurfaceId::mint("t:s0:surface#0").unwrap();
+    let body_id = BodyId::mint("t:s0:body#1").unwrap();
+    let region_id = RegionId::mint("t:s0:region#1").unwrap();
+    let shell_id = ShellId::mint("t:s0:shell#1").unwrap();
+    let face_id = FaceId::mint("t:s0:face#1").unwrap();
+
+    let poles: Vec<Vec<Point3>> = (0..4)
+        .map(|u| {
+            (0..4)
+                .map(|v| {
+                    let a = f64::from(u) * std::f64::consts::FRAC_PI_2;
+                    let b = f64::from(v) * std::f64::consts::FRAC_PI_2;
+                    Point3::new(
+                        (2.0 + b.cos()) * a.cos(),
+                        (2.0 + b.cos()) * a.sin(),
+                        b.sin(),
+                    )
+                })
+                .collect()
+        })
+        .collect();
+    let knots = vec![-0.25, 0.0, 0.25, 0.5, 0.75, 1.0];
+    let nurbs = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(1, knots.clone(), true),
+        NurbsSurfaceAxis::new(1, knots, true),
+        NurbsSurfaceLanes::new(poles, None),
+        false,
+    )
+    .expect("doubly periodic nurbs");
+    ir.geometry.surfaces.push(Surface::new(
+        surface_id.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
+    ));
+    ir.geometry
+        .bodies
+        .push(Body::new(body_id.clone(), BodyKind::Sheet));
+    ir.geometry.regions.push(Region::new(
+        region_id.clone(),
+        body_id,
+        vec![shell_id.clone()],
+    ));
+    ir.geometry
+        .shells
+        .push(Shell::new(shell_id.clone(), region_id));
+    ir.geometry.faces.push(Face::new(
+        face_id,
+        shell_id,
+        surface_id,
+        Sense::Forward,
+        FaceLoops::unspecified(Vec::new()),
+    ));
+
+    super::classify_body_kinds(&mut ir);
+    assert_eq!(ir.geometry.bodies[0].kind, BodyKind::Solid);
 }
 
 #[test]
@@ -102,7 +196,9 @@ fn a_degree_one_pcurve_extends_linearly_over_its_trim_ranges() {
     let pcurves = std::collections::BTreeMap::from([(7, id.clone()), (8, id)]);
     let trim_ranges = std::collections::BTreeMap::from([(7, [0.25, -0.5]), (8, [0.5, 1.5])]);
     assert_eq!(
-        super::extend_linear_pcurve_domains(&mut ir, &pcurves, &trim_ranges).unwrap(),
+        super::extend_linear_pcurve_domains(&mut ir, &pcurves, &trim_ranges)
+            .unwrap()
+            .0,
         1
     );
     let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs } =
@@ -139,7 +235,9 @@ fn a_pcurve_trim_range_within_the_snap_distance_or_a_rational_pcurve_keeps_its_d
     let pcurves = std::collections::BTreeMap::from([(7, id)]);
     let near = std::collections::BTreeMap::from([(7, [-1.0e-9, 1.0])]);
     assert_eq!(
-        super::extend_linear_pcurve_domains(&mut ir, &pcurves, &near).unwrap(),
+        super::extend_linear_pcurve_domains(&mut ir, &pcurves, &near)
+            .unwrap()
+            .0,
         0
     );
     let (mut rational, id) =
@@ -147,9 +245,27 @@ fn a_pcurve_trim_range_within_the_snap_distance_or_a_rational_pcurve_keeps_its_d
     let pcurves = std::collections::BTreeMap::from([(7, id)]);
     let far = std::collections::BTreeMap::from([(7, [-1.0, 1.0])]);
     assert_eq!(
-        super::extend_linear_pcurve_domains(&mut rational, &pcurves, &far).unwrap(),
+        super::extend_linear_pcurve_domains(&mut rational, &pcurves, &far)
+            .unwrap()
+            .0,
         0
     );
+}
+
+#[test]
+fn extending_a_shared_linear_pcurve_records_original_domain_for_untrimmed_use() {
+    use cadmpeg_ir::math::Point2;
+    let (mut ir, id) = model_with_pcurve(
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)],
+        None,
+    );
+    let pcurves = std::collections::BTreeMap::from([(7, id.clone()), (8, id.clone())]);
+    let trim_ranges = std::collections::BTreeMap::from([(7, [-0.2, 1.0])]);
+    let (extended, originals) =
+        super::extend_linear_pcurve_domains(&mut ir, &pcurves, &trim_ranges).unwrap();
+    assert_eq!(extended, 1);
+    assert_eq!(originals.get(&id).copied(), Some([0.0, 1.0]));
 }
 
 #[test]
@@ -305,13 +421,15 @@ fn an_unevaluated_procedural_edge_keeps_its_stated_direction() {
                     geometry: &geometry,
                     curve: &curve,
                     range,
-                    start_position: Point3::new(1.0, 0.0, 0.0),
-                    start_tolerance: None,
-                    end_position: Point3::new(0.0, 0.0, 0.0),
-                    end_tolerance: None,
-                    edge_tolerance: None,
-                    cache_fit_tolerance: None,
-                    document_tolerance: 1.0e-6,
+                    ends: EdgeEnds::new(
+                        [
+                            (Point3::new(1.0, 0.0, 0.0), None),
+                            (Point3::new(0.0, 0.0, 0.0), None),
+                        ],
+                        None,
+                        None,
+                        1.0e-6,
+                    ),
                     procedural_curve: true,
                 },
                 &mut CurvePointCache::default(),
@@ -349,13 +467,7 @@ fn a_full_turn_circle_range_rounded_past_two_pi_keeps_its_phase() {
                 geometry: &geometry,
                 curve: &curve,
                 range,
-                start_position: vertex,
-                start_tolerance: None,
-                end_position: vertex,
-                end_tolerance: None,
-                edge_tolerance: None,
-                cache_fit_tolerance: None,
-                document_tolerance: 1.0e-6,
+                ends: EdgeEnds::new([(vertex, None), (vertex, None)], None, None, 1.0e-6),
                 procedural_curve: false,
             },
             &mut CurvePointCache::default(),
@@ -385,13 +497,15 @@ fn an_arc_range_rounded_below_zero_starts_at_zero() {
                 geometry: &geometry,
                 curve: &curve,
                 range: [-1.0e-17, std::f64::consts::FRAC_PI_2],
-                start_position: Point3::new(6.0, 0.0, 0.0),
-                start_tolerance: None,
-                end_position: Point3::new(0.0, 6.0, 0.0),
-                end_tolerance: None,
-                edge_tolerance: None,
-                cache_fit_tolerance: None,
-                document_tolerance: 1.0e-6,
+                ends: EdgeEnds::new(
+                    [
+                        (Point3::new(6.0, 0.0, 0.0), None),
+                        (Point3::new(0.0, 6.0, 0.0), None),
+                    ],
+                    None,
+                    None,
+                    1.0e-6,
+                ),
                 procedural_curve: false,
             },
             &mut CurvePointCache::default(),
@@ -420,6 +534,23 @@ fn a_body_of_loopless_faces_on_closed_surfaces_is_a_solid() {
 }
 
 #[test]
+fn a_closed_mesh_with_its_own_corners_for_each_triangle_is_a_solid() {
+    let (vertices, triangles) = crate::test_support::mesh::tetrahedron();
+    let corners: Vec<Point3> = triangles
+        .iter()
+        .flatten()
+        .map(|&corner| vertices[usize::try_from(corner).expect("a corner index")])
+        .collect();
+    let split = (0..4).map(|triangle| [0, 1, 2].map(|corner| 3 * triangle + corner));
+    let mut ir = crate::test_support::mesh::mesh_body(corners, split.collect());
+    super::classify_body_kinds(&mut ir);
+    assert_eq!(
+        ir.geometry.bodies[0].kind,
+        cadmpeg_ir::topology::BodyKind::Solid
+    );
+}
+
+#[test]
 fn polyline_vertices_inside_a_chart_bound_its_sub_range() {
     let chart = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
         cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
@@ -438,8 +569,10 @@ fn polyline_vertices_inside_a_chart_bound_its_sub_range() {
     ));
     let ([low, high], reversed) = polyline_vertex_range(
         &chart,
-        [Point3::new(2.5, 0.1, 0.0), Point3::new(0.5, -0.1, 0.0)],
-        0.2,
+        &super::EdgeEnds {
+            positions: [Point3::new(2.5, 0.1, 0.0), Point3::new(0.5, -0.1, 0.0)],
+            allowance: 0.2,
+        },
     )
     .expect("both vertices lie within the allowance");
     assert!((low - 0.5).abs() < 1e-12);
@@ -447,8 +580,10 @@ fn polyline_vertices_inside_a_chart_bound_its_sub_range() {
     assert!(reversed);
     assert!(polyline_vertex_range(
         &chart,
-        [Point3::new(0.5, 0.5, 0.0), Point3::new(2.5, 0.0, 0.0)],
-        0.2,
+        &super::EdgeEnds {
+            positions: [Point3::new(0.5, 0.5, 0.0), Point3::new(2.5, 0.0, 0.0)],
+            allowance: 0.2,
+        },
     )
     .is_none());
 }
@@ -479,13 +614,12 @@ fn trim_limits_that_miss_the_vertices_take_the_range_the_vertices_give() {
                     geometry: &chart,
                     curve: &curve,
                     range,
-                    start_position: vertices[0],
-                    start_tolerance: None,
-                    end_position: vertices[1],
-                    end_tolerance: None,
-                    edge_tolerance: None,
-                    cache_fit_tolerance: Some(0.01),
-                    document_tolerance: 1.0e-6,
+                    ends: EdgeEnds::new(
+                        [(vertices[0], None), (vertices[1], None)],
+                        None,
+                        Some(0.01),
+                        1.0e-6,
+                    ),
                     procedural_curve: false,
                 },
                 Some([0.0, 3.0]),
@@ -556,13 +690,12 @@ fn trim_limits_past_a_b_curve_domain_clamp_and_bind_at_their_vertices() {
                     geometry: &line,
                     curve: &curve,
                     range,
-                    start_position: vertices[0],
-                    start_tolerance: None,
-                    end_position: vertices[1],
-                    end_tolerance: None,
-                    edge_tolerance: None,
-                    cache_fit_tolerance: Some(0.01),
-                    document_tolerance: 1.0e-6,
+                    ends: EdgeEnds::new(
+                        [(vertices[0], None), (vertices[1], None)],
+                        None,
+                        Some(0.01),
+                        1.0e-6,
+                    ),
                     procedural_curve: false,
                 },
                 Some([0.0, 3.0]),
@@ -682,6 +815,20 @@ fn trim_limits_at_the_chart_points_closest_to_off_chart_vertices_bind() {
     let stated = vertices.map(chart_parameter);
     with_decode_context(|geometry_ctx| {
         let budget = GeometryWorkBudget::from_context(geometry_ctx, 1024);
+        let procedural_curve_indices = ir
+            .geometry
+            .procedural_curves
+            .iter()
+            .enumerate()
+            .map(|(index, procedural)| (procedural.id.clone(), index))
+            .collect();
+        let surface_indices = ir
+            .geometry
+            .surfaces
+            .iter()
+            .enumerate()
+            .map(|(index, surface)| (surface.id.clone(), index))
+            .collect();
         let read = |range: [f64; 2], vertices: [Point3; 2]| {
             off_chart_edge_range_with_budget(
                 &ir,
@@ -689,15 +836,16 @@ fn trim_limits_at_the_chart_points_closest_to_off_chart_vertices_bind() {
                     geometry,
                     curve: &carrier,
                     range,
-                    start_position: vertices[0],
-                    start_tolerance: None,
-                    end_position: vertices[1],
-                    end_tolerance: None,
-                    edge_tolerance: None,
-                    cache_fit_tolerance: Some(0.01),
-                    document_tolerance: 1.0e-6,
+                    ends: EdgeEnds::new(
+                        [(vertices[0], None), (vertices[1], None)],
+                        None,
+                        Some(0.01),
+                        1.0e-6,
+                    ),
                     procedural_curve: true,
                 },
+                &procedural_curve_indices,
+                &surface_indices,
                 &mut CurvePointCache::default(),
                 &budget,
             )
@@ -1138,7 +1286,7 @@ fn an_unclamped_open_b_curve_has_no_ring_range() {
 }
 
 #[test]
-fn parallel_vertex_range_nurbs_matches_serial_and_nurbs_vertex_range_ref() {
+fn parallel_vertex_range_nurbs_matches_serial() {
     let mut curves = Vec::new();
     let mut jobs = Vec::new();
     for index in 0..16_u32 {
@@ -1212,15 +1360,6 @@ fn parallel_vertex_range_nurbs_matches_serial_and_nurbs_vertex_range_ref() {
     let (par_results, par_state) = run(4);
     assert_eq!(par_results, serial_results);
     assert_eq!(par_state, serial_state);
-
-    with_decode_context(|ctx| {
-        let solved = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curves[0].clone()));
-        assert_eq!(
-            crate::xt::emitted::project::nurbs_vertex_range_ref(ctx, &curves[0], jobs[0], 1.0e-6)
-                .unwrap(),
-            crate::xt::emitted::project::nurbs_vertex_range(ctx, &solved, jobs[0], 1.0e-6).unwrap(),
-        );
-    });
 }
 
 #[test]
@@ -1444,5 +1583,41 @@ fn curve_sense_preserves_non_trimmed_curves_and_reversed_basis_fallback() {
     assert_eq!(
         super::curve_sense(&graph, &reversed_curves, 50),
         Some(Sense::Reversed)
+    );
+}
+
+#[test]
+fn a_closed_face_with_unread_loops_does_not_close_its_body() {
+    use cadmpeg_ir::topology::{BodyKind, FaceLoops};
+
+    let (vertices, triangles) = crate::test_support::mesh::tetrahedron();
+    let mut ir = crate::test_support::mesh::mesh_body(vertices, triangles);
+    ir.geometry.surfaces[0].geometry =
+        SurfaceGeometry::Solved(cadmpeg_test_support::model::z_sphere(2.0));
+    super::classify_body_kinds(&mut ir);
+    assert_eq!(ir.geometry.bodies[0].kind, BodyKind::Solid);
+    ir.geometry.faces[0].loops = FaceLoops::PartialUnspecified { loops: Vec::new() };
+    super::classify_body_kinds(&mut ir);
+    assert_eq!(ir.geometry.bodies[0].kind, BodyKind::Sheet);
+}
+
+/// The active domain runs from knot `degree` to knot `poles`, not from the
+/// first knot to the last.
+#[test]
+fn a_pcurve_trim_range_ends_at_the_active_domain() {
+    use cadmpeg_ir::math::Point2;
+    let (ir, _) = model_with_pcurve(
+        vec![0.0, 1.0, 2.0, 3.0, 4.0],
+        vec![
+            Point2::new(1.0, 2.0),
+            Point2::new(2.0, 2.0),
+            Point2::new(2.0, 4.0),
+        ],
+        None,
+    );
+    let geometry = &ir.geometry.pcurves[0].geometry;
+    assert_eq!(
+        super::canonical_pcurve_trim_range(geometry, [0.999_999_99, 3.000_000_01]),
+        [1.0, 3.0]
     );
 }

@@ -329,7 +329,7 @@ mod tests {
 
     use super::RevolvedForm;
     use crate::eval::admission::EvaluationAdmission;
-    use crate::eval::decode::{nurbs_surface_point, surface_point_solved};
+    use crate::eval::decode::{nurbs_surface_point, surface_point};
     use crate::geometry::analytic::{ConeSurface, CylinderSurface, SphereSurface, TorusSurface};
     use crate::geometry::nurbs::arc::RationalArc;
     use crate::geometry::SolvedSurfaceGeometry;
@@ -429,7 +429,7 @@ mod tests {
                 for (a, b) in [(part, 0.3), (part, part), (0.7, part)] {
                     let at = [u[0] + a * (u[1] - u[0]), v[0] + b * (v[1] - v[0])];
                     let expected =
-                        surface_point_solved(EvaluationAdmission::Standard, &surface, at[0], at[1])
+                        surface_point(EvaluationAdmission::Standard, &surface, at[0], at[1])
                             .expect("a point of the surface")
                             .get();
                     let found = nurbs_surface_point(

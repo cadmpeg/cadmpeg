@@ -868,7 +868,7 @@ fn streaming_parallel_matches_serial_above_24mib_and_reproduces_refusals() {
 
     struct StopAt(usize);
     impl StepStop for StopAt {
-        fn stops(&mut self, _: &CompactChangeDelta, _: &Source) -> bool {
+        fn stops(&mut self, _: &mut CompactChangeDelta, _: &Source) -> bool {
             if self.0 == 0 {
                 return true;
             }
@@ -1273,20 +1273,23 @@ fn each_want_of_one_state_is_stepped_into_in_any_order_of_its_consumed_bodies() 
     }
 }
 
+fn body_key(ordinal: u32, key: u64) -> cadmpeg_asm::brep::records::BodyNativeKey {
+    cadmpeg_asm::brep::records::BodyNativeKey {
+        source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
+            cadmpeg_f3d_native::ids::ID_FORMAT,
+        ),
+        body: cadmpeg_ir::ids::BodyId::mint(format!("f3d:brep:entity#{ordinal}"))
+            .expect("identity grammar"),
+        record_index: ordinal,
+        body_ordinal: ordinal,
+        source_brep: None,
+        asm_body_key: Some(key),
+    }
+}
+
 #[test]
 fn head_keys_select_by_ordinal_when_the_blob_reads_ordinals() {
-    let body_keys =
-        [(0, 1), (1, 5), (2, 9)].map(|(ordinal, key)| cadmpeg_asm::brep::records::BodyNativeKey {
-            source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
-                cadmpeg_f3d_native::ids::ID_FORMAT,
-            ),
-            body: cadmpeg_ir::ids::BodyId::mint(format!("f3d:brep:entity#{ordinal}"))
-                .expect("identity grammar"),
-            record_index: ordinal,
-            body_ordinal: ordinal,
-            source_brep: None,
-            asm_body_key: Some(key),
-        });
+    let body_keys = [(0, 1), (1, 5), (2, 9)].map(|(ordinal, key)| body_key(ordinal, key));
     let keys = BTreeSet::from([1]);
     let selected = |ordinal_keys| {
         let held = HeadBodies {
@@ -1299,10 +1302,32 @@ fn head_keys_select_by_ordinal_when_the_blob_reads_ordinals() {
             unconsumed: &BTreeSet::new(),
         };
         held.key_bodies(&body_keys)
-            .expect("each key selects one body")
             .get(&1)
             .map(|body| body.as_str().to_owned())
     };
     assert_eq!(selected(false).as_deref(), Some("f3d:brep:entity#0"));
     assert_eq!(selected(true).as_deref(), Some("f3d:brep:entity#1"));
+}
+
+#[test]
+fn a_head_key_that_names_two_bodies_selects_the_first() {
+    let body_keys = [(0, 7), (1, 7), (2, 9)].map(|(ordinal, key)| body_key(ordinal, key));
+    let keys = BTreeSet::from([7, 9]);
+    let held = HeadBodies {
+        prefix: "",
+        current: &BTreeSet::new(),
+        keys: &keys,
+        ordinal_keys: false,
+        null_keys: false,
+        unnamed: false,
+        unconsumed: &BTreeSet::new(),
+    };
+    let selected = held.key_bodies(&body_keys);
+    assert_eq!(
+        selected
+            .iter()
+            .map(|(key, body)| (*key, body.as_str()))
+            .collect::<Vec<_>>(),
+        [(7, "f3d:brep:entity#0"), (9, "f3d:brep:entity#2")]
+    );
 }

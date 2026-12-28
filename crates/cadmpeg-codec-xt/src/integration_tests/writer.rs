@@ -133,8 +133,8 @@ fn a_written_cube_reads_back_with_its_topology_and_preamble() {
         preamble
             .entries
             .iter()
-            .find(|entry| entry.key == b"SCH")
-            .map(|entry| String::from_utf8_lossy(entry.value).into_owned()),
+            .find(|entry| entry.key.as_ref() == b"SCH")
+            .map(|entry| String::from_utf8_lossy(entry.value.as_ref()).into_owned()),
         schema
     );
     let model = &decoded.ir().geometry;
@@ -483,6 +483,30 @@ fn a_coedge_with_two_pcurve_uses_keeps_the_first_and_charges_the_other() {
         .losses
         .iter()
         .any(|loss| loss.code == XtLossCode::WriterPcurveOmitted.kind()));
+}
+
+#[test]
+fn an_edge_on_an_offset_without_a_solved_form_is_written_as_a_fitted_curve() {
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    let curve = cadmpeg_test_support::cacheless::state_first_edge_as_an_offset(&mut ir);
+    let (bytes, report) = write(&ir).unwrap();
+    assert!(
+        report.losses.iter().any(|loss| {
+            loss.code == XtLossCode::WriterCurveFitted.kind()
+                && loss.message.contains(curve.as_str())
+        }),
+        "{:?}",
+        report.losses
+    );
+    let back = read(&bytes);
+    assert_eq!(back.ir().geometry.faces.len(), 6);
+    assert!(back
+        .ir()
+        .geometry
+        .edges
+        .iter()
+        .all(|edge| edge.curve().is_some()));
+    assert_eq!(vertex_positions(back.ir()), vertex_positions(&ir));
 }
 
 #[test]

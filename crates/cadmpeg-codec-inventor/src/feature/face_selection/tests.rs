@@ -532,6 +532,7 @@ fn thread(native: String, diameter: Option<f64>) -> Operation {
         designation: None,
         diameter: diameter.and_then(cadmpeg_ir::scalar::PositiveLength::new),
         pitch: None,
+        decimal_comma_assumed: false,
     }
 }
 

@@ -87,12 +87,9 @@ fn note_owners(
         };
         let pointer = |index: usize| super::super::pointer(record, index);
         let annotation = super::classify(entry.entity_type, entry.form).is_some();
-        let named: Vec<u32> = match entry.entity_type {
-            202 | 204 | 206 | 210 | 216 | 218 | 220 | 222 | 228 if annotation => {
-                pointer(1).into_iter().collect()
-            }
-            208 if annotation => pointer(5).into_iter().collect(),
-            404 if matches!(entry.form, 0 | 1) => {
+        let named: Vec<u32> = match super::annotation_layout(entry.entity_type, entry.form) {
+            Some(layout) if annotation => pointer(layout.note).into_iter().collect(),
+            _ if entry.entity_type == 404 && matches!(entry.form, 0 | 1) => {
                 let width = if entry.form == 1 { 4 } else { 3 };
                 let views = match record.count(1) {
                     Some(views) => views,

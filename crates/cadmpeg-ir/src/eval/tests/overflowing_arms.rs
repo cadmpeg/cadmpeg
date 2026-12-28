@@ -1086,10 +1086,11 @@ fn a_nurbs_surface_whose_second_partial_overflows_keeps_its_first_partials() {
             &surface,
             0.0,
             0.5,
+            None,
         ),
         crate::eval::admission::EvaluationAdmission::Standard
             .within_work_slice(&budget, |admission| {
-                crate::eval::nurbs_surface_partials(admission, &surface, 0.0, 0.5)
+                crate::eval::nurbs_surface_partials(admission, &surface, 0.0, 0.5, None)
             }),
     ] {
         let partials = partials.expect("first partials").into_raw();
@@ -1104,11 +1105,14 @@ fn a_nurbs_surface_whose_second_partial_overflows_keeps_its_first_partials() {
             &surface,
             0.0,
             0.5,
+            None,
         ),
-        crate::eval::admission::EvaluationAdmission::Standard
-            .within_work_slice(&budget, |admission| {
-                crate::eval::nurbs_surface_second_partials(admission, &surface, 0.0, 0.5)
-            }),
+        crate::eval::admission::EvaluationAdmission::Standard.within_work_slice(
+            &budget,
+            |admission| {
+                crate::eval::nurbs_surface_second_partials(admission, &surface, 0.0, 0.5, None)
+            },
+        ),
     ] {
         assert_eq!(
             second.map(crate::eval::SurfaceSecondPartials::into_raw),

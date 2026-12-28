@@ -152,7 +152,7 @@ pub(crate) fn read_e5(
             ),
         },
         E5Mesh::Absent => None,
-        E5Mesh::Unread(note) => Some(note),
+        E5Mesh::Unread(note) => Some(*note),
     };
     let BodyMeshes {
         meshes,
@@ -263,7 +263,7 @@ fn read_e5_chains(tables: &[VisualizationTable], face_count: usize) -> E5Chains 
 
 enum E5Mesh<'a> {
     Absent,
-    Unread(LossNote),
+    Unread(Box<LossNote>),
     Read(Box<Tessellation>, Vec<&'a Face>),
 }
 
@@ -275,11 +275,11 @@ fn read_e5_mesh<'a>(
     stored: Option<[f64; 6]>,
 ) -> Result<E5Mesh<'a>, cadmpeg_core::decode::ResourceLimit> {
     let unread = |text: &str, count| {
-        E5Mesh::Unread(
+        E5Mesh::Unread(Box::new(
             CatiaLossCode::GeometryDisplayMeshSurfacicUnreadable
                 .note(text.to_owned())
                 .with_count(count),
-        )
+        ))
     };
     let (tessellation, groups) = match chains {
         E5Chains::Absent => return Ok(E5Mesh::Absent),

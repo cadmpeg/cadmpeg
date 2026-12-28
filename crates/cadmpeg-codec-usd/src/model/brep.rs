@@ -1151,7 +1151,7 @@ impl super::Builder<'_, '_, '_, '_> {
         );
         geometry.curves.extend(curves);
         geometry.surfaces.extend(surfaces);
-        if let Err(error) = geometry.add_procedural_surfaces(constructions)? {
+        if let Err(error) = geometry.add_procedural_batch(constructions)? {
             geometry.curves.truncate(kept.0);
             geometry.surfaces.truncate(kept.1);
             geometry.procedural_surfaces.truncate(kept.2);

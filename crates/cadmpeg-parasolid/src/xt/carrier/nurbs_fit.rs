@@ -49,8 +49,13 @@ pub(super) fn search_nurbs_surface_parameter(
         if local.is_some() {
             return Ok(local);
         }
-        cadmpeg_ir::eval::nurbs_surface_parameter_within_tolerance_with_budget(
-            ctx, surface, point, seed, tolerance, work,
+        cadmpeg_ir::eval::nurbs_surface_parameter_within_tolerance(
+            ctx,
+            surface,
+            point,
+            seed,
+            tolerance,
+            Some(work),
         )
     })
 }

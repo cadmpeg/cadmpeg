@@ -16,8 +16,8 @@ use crate::container::ContainerScan;
 #[cfg(test)]
 use crate::design::decode::meta::design_primary_frames;
 use crate::design::decode::meta::{
-    metadata_for_bulk_stream, scan_design_primary_frames, typed_primary_frames_from,
-    DesignPrimaryFrame, TypedPrimaryFrame,
+    metadata_for_bulk_stream, scan_design_primary_frames, DesignPrimaryFrame, PrimaryRecords,
+    TypedPrimaryFrame,
 };
 use crate::design::decode::scopes::parameter_scope::parse_parameter_scope_with_type_guid;
 use crate::metastream::IndexedRecordOffsets;
@@ -1905,25 +1905,47 @@ fn malformed_mesh_graph(stream: &str, invariant: &str) -> CodecError {
 /// The typed mesh records of one Design stream. A record that does not parse
 /// goes to `unread` and costs only what names it.
 struct MeshStreamRecords<'a, 'm> {
-    primary_frames: &'m [DesignPrimaryFrame<'a>],
-    meta: &'a crate::metastream::MetaStream,
+    records: PrimaryRecords<'a, 'm>,
     unread: Vec<(&'static str, CodecError)>,
 }
 
 impl<'a> MeshStreamRecords<'a, '_> {
     fn frames(
-        &self,
+        &mut self,
         type_guid: &str,
-        kind: &str,
-    ) -> Result<BTreeMap<u32, TypedPrimaryFrame<'a>>, CodecError> {
-        typed_primary_frames_from(self.primary_frames, self.meta, type_guid, kind)?
-            .into_iter()
-            .map(|frame| {
-                u32::try_from(frame.entity_id)
-                    .map(|index| (index, frame))
-                    .map_err(|_| malformed_frame(kind, frame.entity_id))
-            })
-            .collect()
+        kind: &'static str,
+    ) -> BTreeMap<u32, TypedPrimaryFrame<'a>> {
+        self.frames_where(type_guid, kind, |_| true)
+    }
+
+    /// The records of a type that other designs hold too, so only those that a
+    /// mesh record names.
+    fn frames_where(
+        &mut self,
+        type_guid: &str,
+        kind: &'static str,
+        named: impl Fn(u32) -> bool,
+    ) -> BTreeMap<u32, TypedPrimaryFrame<'a>> {
+        let typed = self.records.typed(type_guid, kind);
+        let named = |entity| u32::try_from(entity).map_or(true, &named);
+        let refused = (typed.refused.into_iter())
+            .filter(|(entity, _)| named(*entity))
+            .map(|(_, error)| (kind, error));
+        self.unread.extend(refused);
+        let mut frames = BTreeMap::new();
+        for frame in typed.frames {
+            match u32::try_from(frame.entity_id) {
+                Ok(_) if !named(frame.entity_id) => {}
+                Ok(index) => {
+                    frames.insert(index, frame);
+                }
+                Err(_) => {
+                    let error = malformed_frame(kind, frame.entity_id);
+                    self.unread.push((kind, error));
+                }
+            }
+        }
+        frames
     }
 
     fn read<T>(
@@ -1935,8 +1957,6 @@ impl<'a> MeshStreamRecords<'a, '_> {
         self.read_where(type_guid, kind, |_| true, parse)
     }
 
-    /// Read the records of a type that other designs hold too, so only those
-    /// that a mesh record names.
     fn read_where<T>(
         &mut self,
         type_guid: &str,
@@ -1944,16 +1964,23 @@ impl<'a> MeshStreamRecords<'a, '_> {
         named: impl Fn(u32) -> bool,
         parse: impl Fn(TypedPrimaryFrame<'a>) -> Result<T, CodecError>,
     ) -> Result<HashMap<u32, T>, CodecError> {
+        let frames = self.frames_where(type_guid, kind, named);
+        self.parse(&frames, kind, parse)
+    }
+
+    fn parse<T>(
+        &mut self,
+        frames: &BTreeMap<u32, TypedPrimaryFrame<'a>>,
+        kind: &'static str,
+        parse: impl Fn(TypedPrimaryFrame<'a>) -> Result<T, CodecError>,
+    ) -> Result<HashMap<u32, T>, CodecError> {
         let mut records = HashMap::new();
-        for (index, frame) in self.frames(type_guid, kind)? {
-            if !named(index) {
-                continue;
-            }
-            match parse(frame) {
+        for (index, frame) in frames {
+            match parse(*frame) {
                 Ok(record) => {
-                    records.insert(index, record);
+                    records.insert(*index, record);
                 }
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                Err(error) if error.is_fatal() => return Err(error),
                 Err(error) => self.unread.push((kind, error)),
             }
         }
@@ -2383,8 +2410,7 @@ where
 {
     let stream = cadmpeg_f3d_native::ids::native_scope(source_entry_name);
     let mut source = MeshStreamRecords {
-        primary_frames,
-        meta,
+        records: PrimaryRecords::new(primary_frames, meta),
         unread: Vec::new(),
     };
     let mut collections = Vec::new();
@@ -2419,17 +2445,6 @@ where
     let mut bodies = source.read(MESH_BODY_TYPE_GUID, "mesh body", |frame| {
         parse_mesh_body_record(ctx, bytes, frame)
     })?;
-    if collections.is_empty()
-        && entry_names.is_empty()
-        && guids.is_empty()
-        && bodies.is_empty()
-        && source.unread.is_empty()
-    {
-        return Ok(MeshGraph {
-            collections_joined: true,
-            ..MeshGraph::default()
-        });
-    }
     let mut texture_tables = source.read(
         MESH_TEXTURE_TABLE_TYPE_GUID,
         "mesh texture table",
@@ -2439,15 +2454,25 @@ where
     let wrappers = source.read(MESH_WRAPPER_TYPE_GUID, "mesh wrapper", |frame| {
         parse_mesh_wrapper_record(bytes, frame)
     })?;
-    let mut scopes = source.read(
-        MESH_FEATURE_SCOPE_TYPE_GUID,
-        "mesh feature scope",
-        |frame| parse_mesh_scope_record(bytes, meta, records, frame),
-    )?;
-    let import_scopes = source
-        .frames(MESH_FEATURE_SCOPE_TYPE_GUID, "mesh feature scope")?
-        .into_keys()
-        .collect::<BTreeSet<_>>();
+    let scope_frames = source.frames(MESH_FEATURE_SCOPE_TYPE_GUID, "mesh feature scope");
+    if collections.is_empty()
+        && entry_names.is_empty()
+        && guids.is_empty()
+        && bodies.is_empty()
+        && texture_tables.is_empty()
+        && wrappers.is_empty()
+        && scope_frames.is_empty()
+        && source.unread.is_empty()
+    {
+        return Ok(MeshGraph {
+            collections_joined: true,
+            ..MeshGraph::default()
+        });
+    }
+    let mut scopes = source.parse(&scope_frames, "mesh feature scope", |frame| {
+        parse_mesh_scope_record(bytes, meta, records, frame)
+    })?;
+    let import_scopes = scope_frames.into_keys().collect::<BTreeSet<_>>();
     let node_indices = bodies
         .values()
         .map(|body| body.scene_node_record_index)
@@ -2484,17 +2509,15 @@ where
         |index| owner_indices.contains(&index),
         |frame| parse_mesh_collection_owner_record(ctx, bytes, frame),
     )?;
-    let filename_frames =
-        source.frames(MESH_TEXTURE_FILENAME_TYPE_GUID, "mesh texture filename")?;
-    let mut body_owner_frames = source.frames(MESH_BODY_OWNER_TYPE_GUID, "mesh body owner")?;
-    body_owner_frames
-        .extend(source.frames(MESH_BODY_OWNER_ALTERNATE_TYPE_GUID, "mesh body owner")?);
+    let filename_frames = source.frames(MESH_TEXTURE_FILENAME_TYPE_GUID, "mesh texture filename");
+    let mut body_owner_frames = source.frames(MESH_BODY_OWNER_TYPE_GUID, "mesh body owner");
+    body_owner_frames.extend(source.frames(MESH_BODY_OWNER_ALTERNATE_TYPE_GUID, "mesh body owner"));
     let operation_context = MeshOperationContext {
         bytes,
         records,
-        scopes: source.frames(MESH_CUT_SCOPE_TYPE_GUID, "mesh cut scope")?,
-        groups: source.frames(MESH_OPERATION_GROUP_TYPE_GUID, "mesh operation group")?,
-        members: source.frames(MESH_OPERATION_MEMBER_TYPE_GUID, "mesh operation member")?,
+        scopes: source.frames(MESH_CUT_SCOPE_TYPE_GUID, "mesh cut scope"),
+        groups: source.frames(MESH_OPERATION_GROUP_TYPE_GUID, "mesh operation group"),
+        members: source.frames(MESH_OPERATION_MEMBER_TYPE_GUID, "mesh operation member"),
     };
     let state_scopes = mesh_state_scopes(bytes, primary_frames, &guids);
     let mut leftovers = MeshLeftovers::unowned(&bodies, &wrappers, &scopes);
@@ -2508,7 +2531,7 @@ where
         scene_nodes,
         states,
         body_states,
-        scene_auxiliary_frames: source.frames(SCENE_AUXILIARY_TYPE_GUID, "mesh Scene auxiliary")?,
+        scene_auxiliary_frames: source.frames(SCENE_AUXILIARY_TYPE_GUID, "mesh Scene auxiliary"),
         body_owner_frames,
         state_scopes,
     };
@@ -2558,7 +2581,7 @@ where
                     unresolved_textures.extend(external_files);
                     Some(table)
                 }
-                Err(error) if super::record::is_fatal(&error) => return Err(error),
+                Err(error) if error.is_fatal() => return Err(error),
                 Err(error) => {
                     losses.push(
                         crate::loss::F3dLossCode::MeshTextureUnresolved.note(format!(
@@ -2604,7 +2627,7 @@ where
                         current_guids.insert(body.guid.record().record_index());
                         feature_bodies.push(body);
                     }
-                    Err(error) if super::record::is_fatal(&error) => return Err(error),
+                    Err(error) if error.is_fatal() => return Err(error),
                     Err(error) => {
                         unjoined_bodies.push(DesignMeshUnjoinedBody {
                             collection_ordinal: ordinal,
@@ -2652,12 +2675,12 @@ where
                     &parts.entry_names,
                 ) {
                     Ok(Some(relation)) => relation,
-                    Err(error) if super::record::is_fatal(&error) => return Err(error),
+                    Err(error) if error.is_fatal() => return Err(error),
                     Ok(None) | Err(_) => continue,
                 };
                 let body = match parts.join(&stream, body.remove(), None) {
                     Ok(body) => body,
-                    Err(error) if super::record::is_fatal(&error) => return Err(error),
+                    Err(error) if error.is_fatal() => return Err(error),
                     Err(error) => {
                         losses.push(crate::loss::F3dLossCode::MeshRecordUnjoined.note(format!(
                             "mesh body {body_index}, which a mesh operation made and no mesh collection lists, does not join its records: {error}"
@@ -2695,7 +2718,7 @@ where
         })();
         match joined {
             Ok(feature) => features.push(feature),
-            Err(error) if super::record::is_fatal(&error) => return Err(error),
+            Err(error) if error.is_fatal() => return Err(error),
             Err(error) => failures.push((collection_index, error)),
         }
     }
@@ -2711,7 +2734,7 @@ where
     if !unresolved_textures.is_empty() {
         let known = || unresolved_textures.iter().map(String::as_str);
         let names = known()
-            .map(|path| format!("{:?}", crate::xref::message_name(path, known())))
+            .map(|path| crate::xref::message_name(path, known()))
             .collect::<Vec<_>>();
         losses.push(crate::loss::F3dLossCode::MeshTextureUnresolved.note(format!(
             "the archive has no single readable image for the mesh texture file(s) {}; the meshes keep the names as external images",
@@ -2776,7 +2799,7 @@ fn decode_mesh_design_records(
         });
         match graph {
             Ok(graph) => out.push(graph),
-            Err(error) if super::record::is_fatal(&error) => return Err(error),
+            Err(error) if error.is_fatal() => return Err(error),
             Err(error) => failed.push((entry.name.as_str(), error)),
         }
     }
@@ -3047,7 +3070,7 @@ pub(crate) fn decode_mesh_bodies(
             .and_then(|bytes| decode_mesh_container(ctx, bytes))
         {
             Ok(container) => container,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(error) if error.is_fatal() => return Err(error),
             Err(error) => {
                 undecoded.insert(base);
                 outcomes.push(MeshContainerOutcome::Failed {
@@ -3082,7 +3105,7 @@ pub(crate) fn decode_mesh_bodies(
                     .and_then(|bytes| decode_mesh_container(ctx, bytes))
                 {
                     Ok(container) => container,
-                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                    Err(error) if error.is_fatal() => return Err(error),
                     Err(error) => {
                         outcomes.push(MeshContainerOutcome::Unplaced {
                             entry_name: entry.name.clone(),
@@ -3110,7 +3133,7 @@ pub(crate) fn decode_mesh_bodies(
                 container,
             ) {
                 Ok(projected) => projected,
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                Err(error) if error.is_fatal() => return Err(error),
                 Err(error) => {
                     outcomes.push(MeshContainerOutcome::Unplaced {
                         entry_name: entry.name.clone(),
@@ -3978,7 +4001,8 @@ mod tests {
         type_guid: &str,
     ) -> TypedPrimaryFrame<'a> {
         let frames = typed_primary_frames(&graph.bytes, &graph.meta, type_guid, "test record")
-            .expect("typed test frame");
+            .expect("typed test frame")
+            .frames;
         let [frame] = frames.as_slice() else {
             panic!("one typed test frame");
         };

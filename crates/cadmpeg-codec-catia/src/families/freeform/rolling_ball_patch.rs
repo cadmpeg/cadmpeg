@@ -154,7 +154,9 @@ pub(super) fn fit_lifted_edge(
     fit_edge_with_error(range, evaluate, MAX_EDGE_ERROR_MM)
 }
 
-pub(super) fn pcurve_seed_knots(pcurve: &cadmpeg_ir::geometry::pcurve::PcurveGeometry) -> &[f64] {
+pub(in crate::families) fn pcurve_seed_knots(
+    pcurve: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
+) -> &[f64] {
     match pcurve {
         cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs } => nurbs.knots().as_slice(),
         _ => &[],
@@ -195,13 +197,14 @@ pub(crate) fn fit_refusable_edge<E>(
 
 pub(in crate::families) fn fit_profile<E>(
     range: [f64; 2],
+    seed_knots: &[f64],
     evaluate: impl Fn(f64) -> Result<Option<[f64; 3]>, E>,
     tolerance: f64,
 ) -> Result<Option<(NurbsCurve, f64)>, E> {
-    let fine = fit_refusable_edge(range, &[], &evaluate, tolerance)?;
+    let fine = fit_refusable_edge(range, seed_knots, &evaluate, tolerance)?;
     let Some(curve) = (match fine {
         Some(curve) => Some(curve),
-        None => fit_refusable_edge(range, &[], &evaluate, PROFILE_FALLBACK_TOLERANCE_MM)?,
+        None => fit_refusable_edge(range, seed_knots, &evaluate, PROFILE_FALLBACK_TOLERANCE_MM)?,
     }) else {
         return Ok(None);
     };
@@ -475,5 +478,23 @@ mod tests {
                 .get();
             assert!(at.distance(Point3::new(t, t.sin(), 0.0)) <= MAX_EDGE_ERROR_MM);
         }
+    }
+
+    #[test]
+    fn fit_profile_seeds_interior_knots_for_non_dyadic_corner() {
+        let kink = 1.0 / 3.0;
+        let eval = |t: f64| {
+            let y = if t <= kink {
+                t * 10.0
+            } else {
+                kink * 10.0 - (t - kink) * 10.0
+            };
+            Ok::<_, std::convert::Infallible>(Some([t * 10.0, y, 0.0]))
+        };
+        let (curve, error) = super::fit_profile([0.0, 1.0], &[kink], eval, 1.5e-4)
+            .expect("ok")
+            .expect("seeded fit must succeed at non-dyadic corner");
+        assert!(error <= 1.0e-6, "seeded fit must be exact, got {error}");
+        assert!(curve.knots().as_slice().contains(&kink));
     }
 }

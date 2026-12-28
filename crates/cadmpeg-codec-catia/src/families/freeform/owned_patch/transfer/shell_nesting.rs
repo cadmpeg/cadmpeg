@@ -6,7 +6,7 @@ use std::borrow::Cow;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::decode::{pcurve_uv, surface_point_solved};
+use cadmpeg_ir::eval::decode::{pcurve_uv, surface_point as solved_surface_point};
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point2, Point3};
@@ -82,7 +82,7 @@ fn chart_point(side: &Use, at: f64) -> Result<Option<Point2>, CodecError> {
 }
 
 fn surface_point(patch: &Patch, uv: Point2) -> Result<Option<Point3>, CodecError> {
-    let point = surface_point_solved(EvaluationAdmission::Standard, &patch.surface, uv.u, uv.v);
+    let point = solved_surface_point(EvaluationAdmission::Standard, &patch.surface, uv.u, uv.v);
     Ok(finite_or_refusal(point)?.map(FinitePoint3::get))
 }
 

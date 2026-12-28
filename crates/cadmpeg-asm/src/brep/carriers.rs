@@ -495,43 +495,20 @@ impl<'a> CarrierDecodes<'a> {
         self,
         ctx: &DecodeContext<'_>,
         tokens: &TokenSlice,
+        fit: SurfaceCacheFit,
     ) -> Option<Result<NurbsSurface, CodecError>> {
-        self.cached(
-            ctx,
-            (|live| &live.surface_caches, |frozen| &frozen.surface_caches),
-            (tokens, 0),
-            || {
-                crate::nurbs::core::surface_cache_resolving_refs(
-                    ctx,
-                    tokens,
-                    self.table,
-                    SurfaceCacheFit::OnConstruction,
-                )
-            },
-        )
-    }
-
-    pub(super) fn untyped_surface_cache(
-        self,
-        ctx: &DecodeContext<'_>,
-        tokens: &TokenSlice,
-    ) -> Option<Result<NurbsSurface, CodecError>> {
-        self.cached(
-            ctx,
-            (
+        let maps: CarrierMaps<'a, NurbsSurface> = match fit {
+            SurfaceCacheFit::OnConstruction => {
+                (|live| &live.surface_caches, |frozen| &frozen.surface_caches)
+            }
+            SurfaceCacheFit::OnCache => (
                 |live| &live.untyped_surface_caches,
                 |frozen| &frozen.untyped_surface_caches,
             ),
-            (tokens, 0),
-            || {
-                crate::nurbs::core::surface_cache_resolving_refs(
-                    ctx,
-                    tokens,
-                    self.table,
-                    SurfaceCacheFit::OnCache,
-                )
-            },
-        )
+        };
+        self.cached(ctx, maps, (tokens, 0), || {
+            crate::nurbs::core::surface_cache_resolving_refs(ctx, tokens, self.table, fit)
+        })
     }
 
     pub(super) fn procedural_curve(

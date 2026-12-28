@@ -1044,6 +1044,19 @@ pub(crate) struct FeatureInputName {
     pub(crate) value: String,
 }
 
+impl FeatureInputName {
+    /// Where the name ends in its stream: behind the class token, the string marker, the count byte
+    /// and the UTF-16 code units.
+    pub(crate) fn end(&self) -> Option<usize> {
+        const HEAD: usize = 6;
+        let text = self.value.encode_utf16().count().checked_mul(2)?;
+        usize::try_from(self.offset)
+            .ok()?
+            .checked_add(HEAD)?
+            .checked_add(text)
+    }
+}
+
 /// The native object identifier trailing a serialized object name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "u32", into = "u32")]

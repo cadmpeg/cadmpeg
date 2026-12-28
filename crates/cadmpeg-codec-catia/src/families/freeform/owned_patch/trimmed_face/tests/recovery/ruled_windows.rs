@@ -104,7 +104,7 @@ fn ruled_shell_recovery_reports_only_emitted_window_extensions() {
         let edges = shell_edges(v);
         let by_edge = edges.iter().map(|edge| (edge.edge, edge)).collect();
         let patch = face
-            .recover_from_shell_edges(&by_edge)
+            .recover_from_shell_edges(&by_edge, &mut crate::nurbs::LaneRefusals::new())
             .expect("bounded ruled recovery");
         if let Some(window) = expected_window {
             let extension = patch.recovery.ruled_extension.expect("window extension");
@@ -115,14 +115,10 @@ fn ruled_shell_recovery_reports_only_emitted_window_extensions() {
             assert!(patch.recovery.ruled_extension.is_none());
         }
         for [u, v] in [[0.2, v[0]], [0.8, v[0]], [0.8, v[1]], [0.2, v[1]]] {
-            let point = eval::decode::surface_point_solved(
-                EvaluationAdmission::Standard,
-                &patch.surface,
-                u,
-                v,
-            )
-            .expect("recovered surface corner")
-            .get();
+            let point =
+                eval::decode::surface_point(EvaluationAdmission::Standard, &patch.surface, u, v)
+                    .expect("recovered surface corner")
+                    .get();
             assert!(point.distance(Point3::new(u, v, 0.25)) <= GAP_MM);
         }
         let (ir, notes) = transfer(patch);
@@ -151,7 +147,9 @@ fn ruled_shell_recovery_rejects_window_overruns_above_the_numeric_bound() {
         let face = ruled_face(v);
         let edges = shell_edges(v);
         let by_edge = edges.iter().map(|edge| (edge.edge, edge)).collect();
-        assert!(face.recover_from_shell_edges(&by_edge).is_none());
+        assert!(face
+            .recover_from_shell_edges(&by_edge, &mut crate::nurbs::LaneRefusals::new())
+            .is_none());
     }
 }
 
@@ -166,7 +164,7 @@ fn ruled_shell_recovery_uses_the_stated_face_window_and_model_bounds() {
     let edges = shell_edges(v);
     let by_edge = edges.iter().map(|edge| (edge.edge, edge)).collect();
     let patch = face
-        .recover_from_shell_edges(&by_edge)
+        .recover_from_shell_edges(&by_edge, &mut crate::nurbs::LaneRefusals::new())
         .expect("stated face window");
     let extension = patch.recovery.ruled_extension.expect("window selection");
     assert_eq!(extension.original_v, [0.0, 1.0]);
@@ -175,14 +173,10 @@ fn ruled_shell_recovery_uses_the_stated_face_window_and_model_bounds() {
     assert!(extension.from_face_bounds);
     for u in [0.2, 0.5, 0.8] {
         for v in [-2.0, 0.5, 3.0] {
-            let point = eval::decode::surface_point_solved(
-                EvaluationAdmission::Standard,
-                &patch.surface,
-                u,
-                v,
-            )
-            .expect("face chart point")
-            .get();
+            let point =
+                eval::decode::surface_point(EvaluationAdmission::Standard, &patch.surface, u, v)
+                    .expect("face chart point")
+                    .get();
             assert!(point.distance(Point3::new(u, v, 0.25)) <= GAP_MM);
         }
     }
@@ -217,6 +211,8 @@ fn ruled_shell_recovery_rejects_face_windows_that_contradict_the_shared_edges() 
     ] {
         let mut face = ruled_face(v);
         face.outer.bounds = Some(stated);
-        assert!(face.recover_from_shell_edges(&by_edge).is_none());
+        assert!(face
+            .recover_from_shell_edges(&by_edge, &mut crate::nurbs::LaneRefusals::new())
+            .is_none());
     }
 }

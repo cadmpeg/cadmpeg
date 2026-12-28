@@ -336,6 +336,7 @@ fn test_nurbs_point_normal(surface: &NurbsSurface, u: f64, v: f64) -> (Point3, V
         surface,
         u,
         v,
+        None,
     )
     .unwrap();
     (

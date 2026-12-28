@@ -7,7 +7,7 @@ use crate::eval::model_surface_point_by_id;
 use crate::eval::tests::bilinear_surface;
 use crate::eval::tests::overflowing_curve_arms::overflowing_placed_line;
 use crate::eval::variable_blend_is_zero_radius;
-use crate::eval::variable_blend_radius;
+use crate::eval::variable_blend_radius_eval;
 use crate::eval::{cacheless_circular_variable_blend_section, ContactTrack, SurfaceFirstOrder};
 use crate::geometry::blends::BlendCrossSection;
 use crate::geometry::blends::BlendRadiusLaw;
@@ -1078,28 +1078,31 @@ fn variable_blend_two_ends_radius_extrapolates_its_calibration_line() {
     .admit()
     .expect("finite value");
     assert_eq!(
-        variable_blend_radius(
+        variable_blend_radius_eval(
             crate::eval::admission::EvaluationAdmission::Standard,
             &value,
-            2.0
+            2.0,
+            false
         )
         .map(FiniteReal::get),
         Ok(5.0)
     );
     assert_eq!(
-        variable_blend_radius(
+        variable_blend_radius_eval(
             crate::eval::admission::EvaluationAdmission::Standard,
             &value,
-            3.0
+            3.0,
+            false
         )
         .map(FiniteReal::get),
         Ok(7.0)
     );
     assert_eq!(
-        variable_blend_radius(
+        variable_blend_radius_eval(
             crate::eval::admission::EvaluationAdmission::Standard,
             &value,
-            5.0
+            5.0,
+            false
         )
         .map(FiniteReal::get),
         Ok(11.0)
@@ -1128,10 +1131,11 @@ fn variable_blend_function_uses_its_first_coordinate_as_radius() {
     .admit()
     .expect("finite value");
     assert_eq!(
-        variable_blend_radius(
+        variable_blend_radius_eval(
             crate::eval::admission::EvaluationAdmission::Standard,
             &value,
-            0.5
+            0.5,
+            false
         )
         .map(FiniteReal::get),
         Ok(3.5)

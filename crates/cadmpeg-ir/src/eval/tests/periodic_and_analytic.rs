@@ -833,7 +833,7 @@ fn a_subset_whose_support_parameter_overflows_reports_the_support_evaluation() {
 fn spindle_torus_parameters_return_points_on_both_sheets() {
     use crate::eval::admission::EvaluationAdmission;
     use crate::eval::analytic_surface_parameters_solved;
-    use crate::eval::decode::surface_point_solved;
+    use crate::eval::decode::surface_point;
 
     let torus = SolvedSurfaceGeometry::Torus(
         crate::geometry::analytic::TorusSurface::try_new(
@@ -846,13 +846,13 @@ fn spindle_torus_parameters_return_points_on_both_sheets() {
         .unwrap(),
     );
     for (u, v) in [(0.7, 0.3), (2.0, 2.9), (4.0, 3.3), (5.5, -2.8)] {
-        let point = surface_point_solved(EvaluationAdmission::Standard, &torus, u, v)
+        let point = surface_point(EvaluationAdmission::Standard, &torus, u, v)
             .unwrap()
             .get();
         let parameters = analytic_surface_parameters_solved(&torus, point)
             .unwrap()
             .get();
-        let found = surface_point_solved(
+        let found = surface_point(
             EvaluationAdmission::Standard,
             &torus,
             parameters.u,

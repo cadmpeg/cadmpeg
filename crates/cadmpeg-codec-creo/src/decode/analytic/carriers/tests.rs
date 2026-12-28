@@ -614,13 +614,17 @@ fn topology_bound_cylinder_transfer_fixture(
 fn topology_bound_cylinder_replaces_an_unknown_visible_carrier() {
     let (scan, mut ir) = topology_bound_cylinder_transfer_fixture([0x01, 0xf6], [10, 11]);
     let mut carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let carrier_state = super::PlacedCarrierState::new(&scan).expect("carrier state");
     let transferred = crate::decode::with_service_context(|ctx| {
         transfer_topology_bound_cylinders(
             ctx,
             &scan,
             &mut ir,
             &mut cadmpeg_ir::annotations::AnnotationBuilder::new(),
-            &BTreeSet::new(),
+            super::TopologicalVertexSource::Solve {
+                carrier_state: &carrier_state,
+                nurbs_endpoint_witnesses: &BTreeSet::new(),
+            },
             &mut carriers,
         )
     })
@@ -798,4 +802,15 @@ fn topology_bound_cylinder_winding_sums_each_loop_with_its_holes() {
         ),
         Some(false)
     );
+}
+
+#[test]
+fn uv_agrees_does_not_scale_angle_tolerance_by_axial_height() {
+    assert!(!super::uv_agrees([0.0, 10_000.0], [0.05, 10_000.0]));
+    assert!(super::uv_agrees([0.0, 10_000.0], [0.0, 10_000.05]));
+    assert!(super::uv_agrees(
+        [0.0, 10_000.0],
+        [std::f64::consts::TAU, 10_000.0]
+    ));
+    assert!(!super::uv_agrees([0.0, 10_000.0], [0.0, 10_001.0]));
 }

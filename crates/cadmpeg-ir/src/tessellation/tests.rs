@@ -89,7 +89,7 @@ fn checked_vertex_lanes_pair_without_retesting_coordinates() {
         .map(|point| FinitePoint3::new(point).unwrap())
         .collect::<Vec<_>>();
     let normals = vec![FiniteVector3::from(UnitVector3::Z_AXIS); positions.len()];
-    let mesh = TessellationMesh::from_checked_list_lanes(
+    let mesh = TessellationMesh::from_list_lanes(
         positions.clone(),
         vec![[0, 1, 2]],
         Some(normals.clone()),
@@ -106,11 +106,8 @@ fn checked_vertex_lanes_pair_without_retesting_coordinates() {
         tessellation.vertex_normals(),
         vec![Vector3::new(0.0, 0.0, 1.0); 4]
     );
-    let refusal = TessellationMesh::from_checked_list_lanes(
-        positions,
-        vec![[0, 1, 2]],
-        Some(normals[..3].to_vec()),
-    );
+    let refusal =
+        TessellationMesh::from_list_lanes(positions, vec![[0, 1, 2]], Some(normals[..3].to_vec()));
     assert_eq!(
         refusal.unwrap_err().to_string(),
         "4 vertex/vertices against 3 vertex normal(s)"
@@ -519,11 +516,11 @@ fn the_wire_spells_the_shading_by_name() {
     assert!(TessellationMesh::from_list_lanes(
         base.mesh().clone().into_raw().vertices(),
         base.triangles(),
-        Some(Vec::new()),
+        Some(Vec::<Vector3>::new()),
     )
     .is_err());
     assert!(matches!(
-        TessellationMesh::from_list_lanes(
+        TessellationMesh::<_, Vector3>::from_list_lanes(
             base.mesh().clone().into_raw().vertices(),
             base.triangles(),
             None
@@ -824,7 +821,22 @@ fn colors_hold_one_value_per_element_of_their_addressing() {
         .clone()
         .with_colors(Some(colors(Triangle, 2)))
         .is_err());
-    assert!(strips.with_colors(Some(colors(Corner, 6))).is_err());
+    assert!(strips.clone().with_colors(Some(colors(Corner, 6))).is_err());
+    assert!(strips
+        .clone()
+        .with_texture_coordinates(vec![coordinates(
+            "uv",
+            TextureCoordinateAddressing::Vertex,
+            4
+        )])
+        .is_ok());
+    assert!(strips
+        .with_texture_coordinates(vec![coordinates(
+            "uv",
+            TextureCoordinateAddressing::Corner,
+            6
+        )])
+        .is_err());
 }
 
 #[test]

@@ -32,6 +32,7 @@ pub(crate) fn interior(
         witnesses[0],
         None,
         EPS_ISOLINE_WITNESS_MM,
+        None,
     )?
     else {
         return Ok(None);

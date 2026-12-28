@@ -273,7 +273,7 @@ pub(super) fn read_thickness(
             ThicknessClass::Part
         } else {
             ThicknessClass::PartDesign {
-                reversed: bool_property(ctx, properties, "Reversed")?.unwrap_or(false),
+                reversed: required!(bool_selector(ctx, properties, "Reversed", false)?),
             }
         },
         faces: ReadFaces::unresolved(links.selection(selection)),
@@ -354,7 +354,7 @@ pub(super) fn read_draft(
             .and_then(|(origin, normal)| Some((FinitePoint3::new(origin)?, normal))),
         pull_source,
         pull,
-        reversed: bool_property(ctx, properties, "Reversed")?.unwrap_or(false),
+        reversed: required!(bool_selector(ctx, properties, "Reversed", false)?),
         angle: required!(SlopeAngle::new(angle.get().to_radians())),
     }))
 }

@@ -27,10 +27,17 @@ pub(in crate::reader) mod mates;
 
 const ASSEMBLY_DEPTH: usize = 64;
 
+#[derive(Clone)]
 enum Rows<'v> {
     Read(&'v [Value]),
     Bounded(String),
     Malformed(String),
+}
+
+#[derive(Clone)]
+struct AssemblyRows<'v> {
+    instances: Rows<'v>,
+    features: Rows<'v>,
 }
 
 fn split_rows<'v>(row: &'v Value, field: &str) -> Rows<'v> {
@@ -430,6 +437,7 @@ pub(super) fn read<'a>(
         joint_ids: BTreeSet::new(),
         mates: Vec::new(),
         grounded: BTreeSet::new(),
+        subassembly_rows: BTreeMap::new(),
         count: 0,
         mate_work: 0,
         mate_notes: 0,
@@ -447,6 +455,7 @@ pub(super) fn read<'a>(
             Some(Transform::identity()),
             false,
             &format!("{definition_path}#/rootAssembly"),
+            None,
         )?;
         structure_root = Some(product.clone());
         if let Some(position) = structure.products.get(&product) {
@@ -692,6 +701,7 @@ struct Structure<'a, 'ctx> {
     joint_ids: BTreeSet<cadmpeg_ir::products::JointId>,
     mates: Vec<mates::Mate>,
     grounded: BTreeSet<OccurrenceId>,
+    subassembly_rows: BTreeMap<index::DefinitionKey, AssemblyRows<'a>>,
     count: usize,
     mate_work: usize,
     mate_notes: usize,
@@ -822,7 +832,7 @@ fn transform(value: &Value) -> Mapping<Transform> {
         .ok_or_else(|| "transform exceeds finite coordinates".into())
 }
 
-impl Structure<'_, '_> {
+impl<'a> Structure<'a, '_> {
     fn insert_product(&mut self, product: ProductDefinition) {
         self.products.insert(
             product.id.clone(),
@@ -864,23 +874,38 @@ impl Structure<'_, '_> {
     }
     fn level(
         &mut self,
-        assembly: &Value,
+        assembly: &'a Value,
         path: &[String],
         parent: Option<Transform>,
         suppressed: bool,
         source: &str,
+        definition_key: Option<index::DefinitionKey>,
     ) -> Result<ProductDefinitionId, Error> {
         let _depth = self.ctx.enter_nested("Onshape assembly structure")?;
         let pid = product_id(&format!("assembly:{}", key(path)))?;
         let mut product = ProductDefinition::new(pid.clone(), Storage::Embedded);
         product.kind = Some(ProductDefinitionKind::Assembly);
-        let instances = match split_rows(assembly, "instances") {
-            Rows::Read(rows) => rows,
+        let parsed = if let Some(key) = definition_key {
+            self.subassembly_rows
+                .entry(key)
+                .or_insert_with(|| AssemblyRows {
+                    instances: split_rows(assembly, "instances"),
+                    features: split_rows(assembly, "features"),
+                })
+                .clone()
+        } else {
+            AssemblyRows {
+                instances: split_rows(assembly, "instances"),
+                features: split_rows(assembly, "features"),
+            }
+        };
+        let instances = match &parsed.instances {
+            Rows::Read(rows) => *rows,
             Rows::Bounded(reason) => {
                 self.report.push_coded(
                     &key(path),
                     OnshapeLossCode::AssemblyRecordUnsupported,
-                    reason,
+                    reason.clone(),
                 );
                 &[]
             }
@@ -892,7 +917,7 @@ impl Structure<'_, '_> {
                         Cause::Unreadable,
                         OnshapeLossCode::AssemblyRecordUnsupported,
                     ),
-                    reason,
+                    reason.clone(),
                 );
                 &[]
             }
@@ -967,7 +992,7 @@ impl Structure<'_, '_> {
         }
         self.ctx.charge_entities(1, "Onshape assembly definition")?;
         self.insert_product(product);
-        mates::project(self, assembly, path, suppressed, source)?;
+        mates::project(self, assembly, &parsed.features, path, suppressed, source)?;
         Ok(pid)
     }
 
@@ -1038,7 +1063,15 @@ impl Structure<'_, '_> {
                 let prototype = match sub {
                     Some((position, sub)) if path.len() < ASSEMBLY_DEPTH => {
                         let source = format!("{}#/subAssemblies/{position}", self.definition);
-                        self.level(sub, &path, trusted_world, suppressed, &source)?
+                        let definition_key = self.index.definition_key(instance);
+                        self.level(
+                            sub,
+                            &path,
+                            trusted_world,
+                            suppressed,
+                            &source,
+                            Some(definition_key),
+                        )?
                     }
                     Some(_) => {
                         self.report.push_coded(

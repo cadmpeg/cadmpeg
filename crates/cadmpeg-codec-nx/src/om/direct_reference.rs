@@ -99,10 +99,7 @@ pub(crate) fn operation_reference_fields(
 ) -> Vec<DirectReferenceFrame<usize>> {
     let prefix = kind.prefix();
     let mut fields = Vec::new();
-    for (marker, window) in record.payload().windows(prefix.len()).enumerate() {
-        if window != prefix {
-            continue;
-        }
+    for marker in super::scan::prefix_matches(record.payload(), &prefix) {
         let Some(token) = marker.checked_add(prefix.len()) else {
             continue;
         };

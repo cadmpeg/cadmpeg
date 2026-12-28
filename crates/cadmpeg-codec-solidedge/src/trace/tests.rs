@@ -267,7 +267,7 @@ fn push_surface(ir: &mut CadIr, number: u64, definition: ProceduralSurfaceDefini
         },
     ));
     ProceduralIndex::new(&ir.geometry)
-        .add_surface(
+        .add(
             &mut ir.geometry,
             &owner,
             ProceduralSurface::new(construction, definition, None),

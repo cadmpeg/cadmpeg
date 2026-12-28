@@ -42,6 +42,7 @@ fn nurbs_surface_parameter_segment_bound_contains_curved_diagonal() {
         &surface,
         parameters,
         chord,
+        None,
     )
     .expect("bound the NURBS surface segment's chord deviation")
     .expect("rational Bézier residual bound");
@@ -53,6 +54,7 @@ fn nurbs_surface_parameter_segment_bound_contains_curved_diagonal() {
         &surface,
         [parameters[1], parameters[0]],
         [chord[1], chord[0]],
+        None,
     )
     .expect("bound the NURBS surface segment's chord deviation")
     .expect("reversed rational Bézier residual bound");
@@ -86,7 +88,8 @@ fn surface_segment_bound_refuses_zero_depth_and_keeps_slice_exhaustion_local() {
     policy.limits.max_recursion_depth = 0;
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let error =
-        nurbs_surface_parameter_segment_chord_bound(&ctx, &surface, parameters, chord).unwrap_err();
+        nurbs_surface_parameter_segment_chord_bound(&ctx, &surface, parameters, chord, None)
+            .unwrap_err();
     assert!(
         matches!(&error, CodecError::ResourceLimit(limit) if limit.dimension == ResourceDimension::RecursionDepth)
     );
@@ -97,8 +100,12 @@ fn surface_segment_bound_refuses_zero_depth_and_keeps_slice_exhaustion_local() {
 
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let budget = WorkBudget::new(0);
-    let bound = crate::eval::nurbs_surface_parameter_segment_chord_bound_with_budget(
-        &ctx, &surface, parameters, chord, &budget,
+    let bound = crate::eval::nurbs_surface_parameter_segment_chord_bound(
+        &ctx,
+        &surface,
+        parameters,
+        chord,
+        Some(&budget),
     )
     .expect("an exhausted caller budget is not a session refusal");
     assert!(bound.is_none());

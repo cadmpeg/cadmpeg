@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Solid feature parameter forms.
 use super::{
-    axis_construction, boolean, bound, features, picks, signed, Angle, Cause, Construction,
+    axis_construction, boolean, bound, features, picks, signed_angle, Cause, Construction,
     ConstructionInput, Context, Dimension, FeatureOperation, Length, OnshapeLossCode, Reading,
     Refusal, Source,
 };
@@ -77,15 +77,10 @@ pub(super) fn transform(
                 .axis(source.record, "transformAxis")?;
             source.usage.account(&["transformAxis"]);
             let reverse = source.required_flag("oppositeDirection")?;
-            let angle = signed(
+            let angle = signed_angle(
                 source,
                 "angle",
                 context.owned(source, "AlongAngle"),
-                || {
-                    source.quantity_value("angle", |value| {
-                        Angle::new(if reverse { -value } else { value })
-                    })
-                },
                 reverse,
             )?;
             TransformStep::Rotate {
@@ -272,7 +267,8 @@ pub(super) fn thicken(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
             "keeping the source sheets has no typed thicken disposition",
         ));
     }
-    let thickness = if source.required_flag("midplane")? {
+    source.required_flag("midplane")?;
+    let thickness = if source.quantity_active("thickness") {
         source
             .usage
             .account(&["thickness1", "thickness2", "oppositeDirection"]);

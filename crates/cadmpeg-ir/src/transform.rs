@@ -63,10 +63,7 @@ impl Transform2 {
     /// Build an affine transform from the two linear rows and translation.
     #[must_use]
     pub fn affine(rows: [[f64; 3]; 2]) -> Option<Self> {
-        rows.iter()
-            .flatten()
-            .all(|value| value.is_finite())
-            .then_some(Self { rows })
+        FiniteReal::admit(rows).map(Self::from_finite_rows)
     }
 
     /// Build an affine transform from finite coefficients. Every coefficient
@@ -221,10 +218,7 @@ impl Transform {
     /// Build an affine transform from the three linear rows and translation.
     #[must_use]
     pub fn affine(rows: [[f64; 4]; 3]) -> Option<Self> {
-        let [Some(x), Some(y), Some(z)] = rows.map(FiniteVector::new) else {
-            return None;
-        };
-        Some(Self { rows: [x, y, z] })
+        FiniteReal::admit(rows).map(Self::from_finite_rows)
     }
 
     /// The linear map that sends the x, y and z axes to `columns`.

@@ -1192,7 +1192,7 @@ mod tests {
         )
         .unwrap();
         let joined = crate::nurbs_join::join_nurbs_segments(&[first, second], 0).unwrap();
-        let actual = cadmpeg_ir::eval::decode::curve_point_solved(
+        let actual = cadmpeg_ir::eval::decode::curve_point(
             cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
             &SolvedCurveGeometry::Nurbs(joined.curve),
             1.5,

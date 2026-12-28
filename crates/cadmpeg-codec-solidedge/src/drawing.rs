@@ -1442,9 +1442,8 @@ fn spline_spans(raw: &[u8]) -> Option<SplineSpans> {
     let (weights, knot_count_at) = if View::u32_le_at(raw, word)? == 0 {
         (None, first)
     } else {
-        let end = first.checked_add(count.checked_mul(8)?)?;
-        let weights = raw
-            .get(first..end)?
+        let (raw_weights, end) = crate::rows_at(raw, first, count, 8)?;
+        let weights = raw_weights
             .chunks_exact(8)
             .map(|weight| View::f64_le_at(weight, 0).filter(|w| w.is_finite() && *w > 0.0))
             .collect::<Option<Vec<_>>>()?;
@@ -1630,8 +1629,8 @@ fn annotation_text(class: &str, bytes: &[u8]) -> Option<String> {
     let text = match class {
         TEXT_BOX_CLASS => crate::counted_utf16(bytes, note::COUNT)?.0,
         BALLOON_CLASS => {
-            let size = usize::from(View::u16_le_at(bytes, balloon::COUNT)?).checked_mul(2)?;
-            let raw = bytes.get(balloon::LEN..)?.get(..size)?;
+            let count = usize::from(View::u16_le_at(bytes, balloon::COUNT)?);
+            let (raw, _) = crate::rows_at(bytes, balloon::LEN, count, 2)?;
             let text = cadmpeg_core::decode::utf16le(raw)?
                 .strip_suffix('\0')?
                 .to_owned();
