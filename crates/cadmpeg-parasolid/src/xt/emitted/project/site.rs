@@ -3104,7 +3104,7 @@ fn spine_turn(spine: &cadmpeg_ir::geometry::CurveGeometry) -> Option<f64> {
             Some(std::f64::consts::TAU)
         }
         SolvedCurveGeometry::Nurbs(nurbs) if nurbs.periodic() => {
-            let domain = cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)?;
+            let domain = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)?;
             let [low, high] = domain.endpoints();
             Some(high - low)
         }
