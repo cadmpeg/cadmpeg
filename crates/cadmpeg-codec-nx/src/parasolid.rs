@@ -192,12 +192,20 @@ fn attach_mesh_files(streams: &mut Vec<Stream>) {
     streams.retain(|_| positions.next().is_none_or(|at| !received.contains(&at)));
 }
 
+enum IndexedRead {
+    Valid {
+        streams: Vec<Stream>,
+        unresolved_strict: Vec<usize>,
+    },
+    Rejected(String),
+}
+
 fn read_indexed_streams<'a>(
     ctx: &DecodeContext<'a>,
     part_view: View<'a>,
     start: usize,
     container: &Container,
-) -> Result<Result<(Vec<Stream>, Vec<usize>), String>, CodecError> {
+) -> Result<IndexedRead, CodecError> {
     let part = part_view.window();
     let mut seen = BTreeMap::new();
     let mut streams = Vec::new();
@@ -225,7 +233,7 @@ fn read_indexed_streams<'a>(
             std::collections::btree_map::Entry::Occupied(_) => false,
         } {
             if seen.get(&offset) != Some(&wrapper.compressed_byte_len) {
-                return Ok(Err(format!(
+                return Ok(IndexedRead::Rejected(format!(
                     "Rejected indexed NX stream directory: conflicting indexed NX member lengths at file offset {}",
                     start + offset
                 )));
@@ -233,7 +241,7 @@ fn read_indexed_streams<'a>(
             continue;
         }
         let Some(compressed_end) = offset.checked_add(wrapper.compressed_byte_len) else {
-            return Ok(Err(format!(
+            return Ok(IndexedRead::Rejected(format!(
                 "Rejected indexed NX stream directory: indexed NX member extent overflows at file offset {}",
                 start + offset
             )));
@@ -247,13 +255,13 @@ fn read_indexed_streams<'a>(
             .nth(1)
             .is_some_and(|(&following, _)| following < compressed_end);
         if overlaps_preceding || overlaps_following {
-            return Ok(Err(format!(
+            return Ok(IndexedRead::Rejected(format!(
                 "Rejected indexed NX stream directory: overlapping indexed NX members at file offset {}",
                 start + offset
             )));
         }
         let Some(source) = part_view.child(offset, compressed_end) else {
-            return Ok(Err(format!(
+            return Ok(IndexedRead::Rejected(format!(
                 "Rejected indexed NX stream directory: indexed NX member exceeds its part payload at file offset {}",
                 start + offset
             )));
@@ -264,13 +272,13 @@ fn read_indexed_streams<'a>(
                 return Err(error);
             }
             Err(ExactZlibError::Member(_)) => {
-                return Ok(Err(format!(
+                return Ok(IndexedRead::Rejected(format!(
                     "Rejected indexed NX stream directory: invalid indexed zlib member at file offset {}",
                     start + offset
                 )));
             }
             Err(ExactZlibError::Trailing { .. }) => {
-                return Ok(Err(format!(
+                return Ok(IndexedRead::Rejected(format!(
                     "Rejected indexed NX stream directory: indexed zlib member length at file offset {} differs from its wrapper",
                     start + offset
                 )));
@@ -288,7 +296,10 @@ fn read_indexed_streams<'a>(
             mesh_file: None,
         });
     }
-    Ok(Ok((streams, unresolved_strict)))
+    Ok(IndexedRead::Valid {
+        streams,
+        unresolved_strict,
+    })
 }
 
 pub(crate) fn extract_streams<'a>(
@@ -322,7 +333,10 @@ pub(crate) fn extract_streams<'a>(
     let mut streams = Vec::new();
     if container.segment_index().is_some() {
         match read_indexed_streams(ctx, part_view, start, container)? {
-            Ok((indexed, unresolved_strict)) => {
+            IndexedRead::Valid {
+                streams: indexed,
+                unresolved_strict,
+            } => {
                 streams = indexed;
                 let indexed_count = streams.len();
                 append_unindexed_structural_streams(ctx, part_view, start, &mut streams, losses)?;
@@ -345,7 +359,7 @@ pub(crate) fn extract_streams<'a>(
                 attach_mesh_files(&mut streams);
                 return Ok(streams);
             }
-            Err(reason) => {
+            IndexedRead::Rejected(reason) => {
                 losses.push(NxLossCode::ContainerNoncanonical.note(reason));
             }
         }

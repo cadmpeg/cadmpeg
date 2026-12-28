@@ -89,7 +89,7 @@ impl<'a> NamedTarget<'a> {
 }
 
 pub(crate) fn named_targets(bytes: &[u8]) -> Vec<NamedTarget<'_>> {
-    super::scan::prefix_matches(bytes, &PREFIX)
+    super::scan::prefix_matches(bytes, PREFIX)
         .filter_map(|offset| NamedTarget::read(bytes, offset))
         .collect()
 }

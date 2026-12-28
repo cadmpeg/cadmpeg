@@ -1533,7 +1533,7 @@ pub(crate) fn pattern_payload_transform_lane(
         _ => return None,
     };
     let decode = |start: usize| {
-        let (row_schema_index, rows) = pattern_rows(record, start, &[0x00, 0x00, 0x01], |at| {
+        let (row_schema_index, rows) = pattern_rows(record, start, [0x00, 0x00, 0x01], |at| {
             (payload.get(*at..*at + prefix_tail.len()) == Some(prefix_tail)).then_some(())?;
             *at += prefix_tail.len();
             let scalar = PatternAtom::read(payload.get(*at..)?)?;
@@ -1554,7 +1554,7 @@ pub(crate) fn pattern_payload_transform_lane(
     };
     let decode_wide = |start: usize| {
         (record.name() == "Pattern Feature").then_some(())?;
-        let (row_schema_index, rows) = pattern_rows(record, start, &[0x00, 0x00, 0x02], |at| {
+        let (row_schema_index, rows) = pattern_rows(record, start, [0x00, 0x00, 0x02], |at| {
             let mut decode_value = |value_ordinal| {
                 let scalar = PatternWide::read(payload.get(*at..*at + 8)?)?;
                 let value = PatternValue {
@@ -1605,7 +1605,7 @@ pub(crate) fn pattern_payload_transform_lane(
 fn pattern_rows<V>(
     record: OperationPayload<'_>,
     start: usize,
-    terminal: &[u8; 3],
+    terminal: [u8; 3],
     value: impl Fn(&mut usize) -> Option<V>,
 ) -> Option<(NonZeroU8, BranchItems<PatternRow<V, LocatedCompactIndex>>)> {
     const ROW_TAIL: [u8; 5] = [0x00, 0x00, 0xff, 0x00, 0x00];
@@ -1638,7 +1638,7 @@ fn pattern_rows<V>(
     }
     let terminal_schema_index = row_schema_index.get() - 1;
     (payload.get(at) == Some(&terminal_schema_index)).then_some(())?;
-    (payload.get(at + 1..at + 4) == Some(terminal)).then_some(())?;
+    (payload.get(at + 1..at + 4) == Some(&terminal)).then_some(())?;
     Some((row_schema_index, BranchItems::new(rows).ok()?))
 }
 

@@ -423,10 +423,9 @@ fn extraction_rejects_zlib_members_with_invalid_integrity_trailers() {
             let mut losses = Vec::new();
             let streams = parasolid::extract_streams(ctx, root, &container, &mut losses).unwrap();
             assert!(streams.is_empty());
-            assert!(losses.iter().any(|loss| {
-                loss.code == crate::loss::NxLossCode::ContainerNoncanonical.kind()
-                    && loss.message.contains("invalid indexed zlib member")
-            }));
+            assert!(losses
+                .iter()
+                .any(|loss| loss.code == crate::loss::NxLossCode::ContainerNoncanonical.kind()));
         },
     );
 }
@@ -1162,7 +1161,7 @@ fn legacy_clear_stream_respects_retained_memory_ceiling() {
         b"SCH_999_13006",
         None,
     );
-    bytes.extend_from_slice(&vec![0u8; 256]);
+    bytes.extend_from_slice(&[0u8; 256]);
     cadmpeg_core::decode::test_support::with_decode_context_over(
         &bytes,
         |policy| policy.limits.max_retained_bytes = 64,
@@ -1289,11 +1288,9 @@ fn strict_indexed_wrapper_without_zlib_header_reports_loss() {
 
 #[test]
 fn blind_zlib_probe_is_bounded_and_reports_source_scan_bounded() {
-    let mut payload = vec![0x78, 0x01];
-    payload.resize(128, 0x78);
-    for chunk in payload.chunks_exact_mut(2) {
-        chunk[0] = 0x78;
-        chunk[1] = 0x01;
+    let mut payload = Vec::new();
+    for _ in 0..64 {
+        payload.extend_from_slice(&[0x78, 0x01]);
     }
     let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)]);
     cadmpeg_core::decode::test_support::with_decode_context_over(

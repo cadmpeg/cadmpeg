@@ -326,9 +326,9 @@ pub(crate) fn has_complete_saved_toggle_stream(container: &Container) -> bool {
         .is_some()
 }
 
-fn read_saved_toggle_stream(
-    bytes: &[u8],
-) -> Option<(Vec<(usize, ToggleId, SavedToggleState)>, usize, [u8; 4])> {
+type ToggleMember = (usize, ToggleId, SavedToggleState);
+
+fn read_saved_toggle_stream(bytes: &[u8]) -> Option<(Vec<ToggleMember>, usize, [u8; 4])> {
     let mut view = View::over_retained(bytes);
     let version = view.u8()?;
     if version != 1 || bytes.len() < 9 {
