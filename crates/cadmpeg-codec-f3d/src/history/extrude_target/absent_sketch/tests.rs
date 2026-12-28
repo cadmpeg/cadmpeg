@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+use std::f64::consts::FRAC_1_SQRT_2;
+
 use super::*;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::test_support::extrusion::{distance, extrusion, prologue, travel};
@@ -31,7 +33,13 @@ fn point([x, y, z]: Corner) -> Point3 {
     Point3::new(f64::from(x), f64::from(y), f64::from(z))
 }
 
+/// The axis of a face that is tipped by an eighth turn about the x axis.
+const TIPPED: usize = 3;
+
 fn unit(axis: usize) -> Vector3 {
+    if axis == TIPPED {
+        return Vector3::new(0.0, -FRAC_1_SQRT_2, FRAC_1_SQRT_2);
+    }
     let mut parts = [0.0; 3];
     parts[axis] = 1.0;
     Vector3::new(parts[0], parts[1], parts[2])
@@ -577,6 +585,26 @@ fn a_cut_through_the_body_needs_whole_holes_and_no_floor() {
     };
     assert!(one(join, &before, &after).is_none());
     assert!(one(Case::new(Cut, -12.0, &[4]), &before, &after).is_none());
+}
+
+#[test]
+fn a_cut_through_the_body_with_a_tipped_floor_shows_no_profile() {
+    let before = block(10, [0, 9], [0, 9], [0, 9]);
+    let mut after = before.clone();
+    after[5].3.push(flat([2, 5], [2, 5], 9));
+    after.extend([(40, 2, true), (41, 5, false)].map(|(slot, y, forward)| {
+        let low = y + 1;
+        let wall = vec![[2, y, low], [5, y, low], [5, y, 9], [2, y, 9]];
+        (slot, 1, forward, vec![wall])
+    }));
+    after.extend([(42, 2, true), (43, 5, false)].map(|(slot, x, forward)| {
+        let wall = vec![[x, 2, 3], [x, 5, 6], [x, 5, 9], [x, 2, 9]];
+        (slot, 0, forward, vec![wall])
+    }));
+    let floor = vec![[2, 2, 3], [5, 2, 3], [5, 5, 6], [2, 5, 6]];
+    after.push((50, TIPPED, true, vec![floor]));
+    let through = Case::through(TravelEnd::ThroughAll, true, &[4]);
+    assert!(one(through, &before, &after).is_none());
 }
 
 fn posts() -> Vec<Face> {
