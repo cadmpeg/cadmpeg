@@ -28,6 +28,29 @@ pub(crate) fn insert_key(scope: &DesignParameterScope) -> Option<(&str, &str)> {
     Some((scope.id.as_str(), scope.component_insert_occurrence_key()?))
 }
 
+/// The record that an occurrence of `scope` names, and the key of that
+/// occurrence: the reference that the insert joins, or the scope. An insert
+/// that joins no reference has no key when a reference has the same key.
+pub(crate) fn placed_insert_key<'a>(
+    references: &'a [XrefReference],
+    scope: &'a DesignParameterScope,
+) -> Option<(&'a str, &'a str)> {
+    let (id, key) = insert_key(scope)?;
+    if let Some(reference) = crate::xref::component_insert_scope_reference(references, scope) {
+        let own = reference_key(reference).map(|(_, own)| own);
+        return Some((reference.id.as_str(), own.unwrap_or(key)));
+    }
+    let stream = cadmpeg_f3d_native::ids::native_stream(id)?;
+    let referenced = references.iter().any(|reference| {
+        reference
+            .placement_source
+            .as_ref()
+            .is_some_and(|source| source.stream == stream)
+            && reference_key(reference).is_some_and(|(_, own)| own.eq_ignore_ascii_case(key))
+    });
+    (!referenced).then_some((id, key))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum KeyMode {
     NativeOnly,
@@ -46,16 +69,16 @@ impl<'a> OperandKeys<'a> {
             let (id, key) = carrier_key(carrier);
             (id, (cadmpeg_f3d_native::ids::native_stream(id), key))
         });
+        let inserts = scopes.iter().filter_map(|scope| {
+            let (id, key) = placed_insert_key(references, scope)?;
+            Some((id, (cadmpeg_f3d_native::ids::native_stream(&scope.id), key)))
+        });
         let references = references.iter().filter_map(|reference| {
             let (id, key) = reference_key(reference)?;
             let stream = reference.placement_source.as_ref()?.stream.as_str();
             Some((id, (Some(stream), key)))
         });
-        let scopes = scopes.iter().filter_map(|scope| {
-            let (id, key) = insert_key(scope)?;
-            Some((id, (cadmpeg_f3d_native::ids::native_stream(id), key)))
-        });
-        Self(carriers.chain(references).chain(scopes).collect())
+        Self(carriers.chain(inserts).chain(references).collect())
     }
 
     pub(crate) fn native_with_stream(

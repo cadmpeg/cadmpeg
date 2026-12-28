@@ -236,7 +236,7 @@ pub struct DesignComponentInsertPlacement {
     )]
     pub carrier_record_index: Option<u32>,
     /// Source occurrence key of the carrier and the offset of its string
-    /// payload.
+    /// payload. Absent when the carrier was not found or gives no key.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -301,8 +301,8 @@ pub struct DesignComponentInsertConstruction {
     /// Source occurrence key of the carrier and the offset of its string
     /// payload.
     pub occurrence_key: Option<Located<DesignRelaxedGuidText>>,
-    /// Whether the carrier stores another pose than the scope: the occurrence
-    /// moved after the insertion.
+    /// Whether an attributed carrier of the 400-byte matrix scope stores another
+    /// pose than the scope: the occurrence moved after the insertion.
     pub carrier_moved: bool,
     /// Explicit scope-local placement and its optional repeated carrier location.
     /// Absence is the encoded identity form.
@@ -371,7 +371,8 @@ struct DesignComponentInsertConstructionWire {
         deserialize_with = "deserialize_occurrence_key_offset"
     )]
     occurrence_key_offset: Option<u64>,
-    /// Whether the carrier stores another pose than the scope.
+    /// Whether an attributed carrier of the 400-byte matrix scope stores another
+    /// pose than the scope.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     carrier_moved: bool,
     /// Row-major local occurrence transform in centimetres.

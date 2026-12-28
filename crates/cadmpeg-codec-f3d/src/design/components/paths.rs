@@ -491,6 +491,87 @@ mod tests {
     }
 
     #[test]
+    fn an_insert_gives_its_key_to_the_reference_of_its_carrier() {
+        use cadmpeg_f3d_native::records::feature::scope::{
+            DesignFeatureKind, DesignScopePayloadMut,
+        };
+        let stream = "f3d:Design/BulkStream.dat";
+        let key = "bc7c305e-42cc-4c2d-a213-063506349b08";
+        let role = "cccccccc-dddd-eeee-ffff-000000000000";
+        let mut scope = DesignParameterScope::try_empty(
+            &format!("{stream}:design-parameter-scope#100"),
+            DesignFeatureKind::ComponentInsert,
+            9,
+        )
+        .unwrap();
+        if let DesignScopePayloadMut::ComponentInsert(slot) = scope.payload_mut() {
+            slot.construction = Some(
+                json::from_value(cadmpeg_core::json!({
+                    "relation_record_index": 8, "carrier_record_index": 7,
+                    "neutron_role": role, "neutron_role_offset": 259,
+                    "occurrence_key": key, "occurrence_key_offset": 40,
+                    "transform": cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY
+                }))
+                .unwrap(),
+            );
+        }
+        let reference =
+            |own: Option<&str>, pose: f64| -> cadmpeg_f3d_native::records::xref::XrefReference {
+                let mut reference: cadmpeg_f3d_native::records::xref::XrefReference =
+                    json::from_value(cadmpeg_core::json!({
+                        "id": "f3d:xref:reference#0", "ordinal": 0,
+                        "from": "root.f3d", "relative_path": "part.f3d",
+                        "neutron_role": role, "neutron_data": "",
+                        "placement_source": {"stream": stream, "carrier_record_index": 7}
+                    }))
+                    .unwrap();
+                reference.placement_source.as_mut().unwrap().occurrence_guid =
+                    own.map(|own| own.to_owned().try_into().unwrap());
+                reference.transform = Some(
+                    [
+                        [1.0, 0.0, 0.0, pose],
+                        [0.0, 1.0, 0.0, 0.0],
+                        [0.0, 0.0, 1.0, 0.0],
+                        [0.0, 0.0, 0.0, 1.0],
+                    ]
+                    .try_into()
+                    .unwrap(),
+                );
+                reference
+            };
+        let occurrence = |id: &str, native: &str| {
+            let mut occurrence = Occurrence::new(
+                OccurrenceId::mint(id).unwrap(),
+                crate::xref::document_definition_id("part.f3d"),
+                Some(cadmpeg_ir::transform::Transform::identity()),
+            );
+            occurrence.native_ref = cadmpeg_ir::native::native_record_id(native.to_owned());
+            occurrence
+        };
+        let referenced = occurrence("f3d:model:occurrence#xref-0-0", "f3d:xref:reference#0");
+        let inserted = occurrence("f3d:model:occurrence#insert", &scope.id);
+        for (reference, occurrences) in [
+            (reference(None, 0.0), vec![referenced.clone()]),
+            (
+                reference(Some(key), 5.0),
+                vec![referenced.clone(), inserted],
+            ),
+        ] {
+            let paths = LocalOccurrencePaths::new(
+                &[],
+                std::slice::from_ref(&reference),
+                &[],
+                &occurrences,
+                std::slice::from_ref(&scope),
+            );
+            assert_eq!(
+                paths.resolve(stream, &[key.to_owned()]),
+                Some((referenced.id.clone(), 1))
+            );
+        }
+    }
+
+    #[test]
     fn residual_keys_are_refused_after_a_local_occurrence_only() {
         let local = OccurrenceId::mint("f3d:model:occurrence#local").unwrap();
         let external = OccurrenceId::mint("f3d:model:occurrence#external").unwrap();

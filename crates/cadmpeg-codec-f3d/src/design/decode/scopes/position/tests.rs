@@ -102,6 +102,28 @@ fn a_zero_marker_wrapper_joins_the_keys_of_each_path_record_that_it_names() {
 }
 
 #[test]
+fn a_budget_that_refuses_joined_path_records_leaves_the_decode_running() {
+    let keys = [OCCURRENCE_KEY; 64];
+    let (mut bytes, scope, mut types) = fixture(&[Some(MOVED)]);
+    crate::test_support::position::append_identity_locator_paths(
+        &mut bytes,
+        &mut types,
+        6,
+        &[&keys, &keys],
+    );
+    let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+    let mut policy = cadmpeg_core::decode::DecodePolicy::service();
+    for (limit, reads) in [(8 * 1024 * 1024, true), (64 * 1024, false)] {
+        policy.limits.max_retained_bytes = limit;
+        crate::test_support::with_decode_policy(&policy, |ctx| {
+            let read = decode(ctx, &bytes, &records, &scope, &types, None).unwrap();
+            assert_eq!(read.is_some(), reads);
+            assert!(ctx.resource_refusal().is_none());
+        });
+    }
+}
+
+#[test]
 fn a_position_target_of_an_unknown_type_keeps_its_number_and_matrix() {
     let (mut bytes, scope, mut types) = fixture(&[Some(MOVED)]);
     crate::test_support::position::append_identity_locator_path(

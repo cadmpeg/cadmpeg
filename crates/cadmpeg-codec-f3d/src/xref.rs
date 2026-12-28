@@ -3555,15 +3555,19 @@ pub(crate) fn placement_occurrence_key(
             offset: details.occurrence_guid_offset,
         }));
     }
-    let grouped = View::u32_le_at(body, 7)
-        .and_then(|record| grouped_component_insert_identity(body, 0, body.len(), record))
+    let Some(record) = View::u32_le_at(body, 7) else {
+        return Ok(None);
+    };
+    let grouped = grouped_component_insert_identity(body, 0, body.len(), record)
         .map(|identity| (identity.occurrence_key, identity.occurrence_key_offset));
     let prefixed = || {
-        let prefix = legacy_occurrence_prefix(body, false)
-            .or_else(|| legacy_occurrence_prefix(body, true))?;
-        prefix.target?;
-        let (key, _) = lp_utf16_bounded_view(body, prefix.key_at, 36..=36, Utf16Controls::Allow)?;
-        Some((key, prefix.key_at + 4))
+        let insert = legacy_occurrence_placement_details(body).is_none();
+        if insert {
+            identity_component_insert_carrier(body, 0, body.len(), record)?;
+        }
+        let key_at = legacy_occurrence_prefix(body, insert)?.key_at;
+        let (key, _) = lp_utf16_bounded_view(body, key_at, 36..=36, Utf16Controls::Allow)?;
+        Some((key, key_at + 4))
     };
     Ok(grouped.or_else(prefixed).and_then(|(key, offset)| {
         Some(LocatedOccurrenceKey {

@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use crate::loss::F3dLossCode;
 use crate::tree::operand_keys::{
-    carrier_key, insert_key, reference_key, KeyedChildren, KeyedOccurrences,
+    carrier_key, placed_insert_key, reference_key, KeyedChildren, KeyedOccurrences,
 };
 use cadmpeg_f3d_native::records::feature::scope_joint::{JointForm, OperandContainer, ScopeJoint};
 
@@ -79,17 +79,8 @@ pub(crate) fn rebind_joint_descent(
     let mut complete_scopes = CompleteJointScopes::new(&types);
     for scope in cadmpeg_f3d_native::native::iter_parameter_scopes(ctx, namespace) {
         let scope = scope?;
-        if let (Some(construction), Some((id, key)), Some(stream)) = (
-            scope.component_insert_construction(),
-            insert_key(&scope),
-            cadmpeg_f3d_native::ids::native_stream(&scope.id),
-        ) {
+        if let Some((id, key)) = placed_insert_key(&references, &scope) {
             insertion_keys.insert(id.to_owned(), key.to_owned());
-            if let Some(reference) =
-                crate::xref::component_insert_reference(&references, stream, construction)
-            {
-                insertion_keys.insert(reference.id.clone(), key.to_owned());
-            }
         }
         complete_scopes.add(scope);
     }

@@ -26,14 +26,20 @@ pub(super) fn state(
     path_of: impl Fn(&DesignAssemblyOperandPath) -> Option<OccurrencePath>,
 ) -> Stated {
     let rows = positions.rows.len();
-    let paths = positions.paths.iter().map(path_of).collect::<Vec<_>>();
-    let (options, stated) = match options(ctx, positions, &paths) {
-        Ok((options, unresolved)) => {
-            let stated = if unresolved == 0 {
-                String::new()
-            } else {
-                format!("states the occurrences of {unresolved} captured rows only as record numbers, and ")
-            };
+    let path_of = |row: &DesignCapturedPosition| path_of(positions.paths.get(row.path_index?)?);
+    let (options, stated) = match options(ctx, positions, path_of) {
+        Ok((options, counts)) => {
+            let mut stated = String::new();
+            for (count, form) in [
+                (counts.unresolved, "only as record numbers"),
+                (counts.linked, "in part only as stored keys of a linked design"),
+            ] {
+                if count != 0 {
+                    stated.push_str(&format!(
+                        "states the occurrences of {count} captured rows {form}, and "
+                    ));
+                }
+            }
             (Some(options), stated)
         }
         Err(limit) => (
@@ -57,12 +63,19 @@ pub(super) fn state(
     }
 }
 
+/// The rows without a component selection, and the rows whose selection has a
+/// native step.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Counts {
+    unresolved: usize,
+    linked: usize,
+}
+
 fn options(
     ctx: &DecodeContext<'_>,
     positions: &DesignCapturedPositions,
-    paths: &[Option<OccurrencePath>],
-) -> Result<(NativeOptions, usize), ResourceLimit> {
-    let path_of = |row: &DesignCapturedPosition| paths.get(row.path_index?)?.as_ref();
+    path_of: impl Fn(&DesignCapturedPosition) -> Option<OccurrencePath>,
+) -> Result<(NativeOptions, Counts), ResourceLimit> {
     let bytes = positions
         .rows
         .iter()
@@ -91,7 +104,7 @@ fn options(
     ctx.admit_optional(bytes, 0, "state F3D captured-position options")?;
     let codec = cadmpeg_ir::codec_id!("f3d");
     let mut options = NativeOptions::new();
-    let mut unresolved = 0;
+    let mut counts = Counts::default();
     for (ordinal, row) in positions.rows.iter().enumerate() {
         let mut members = vec![NativeOption::Integer(Dimension::Literal(i64::from(
             row.target.value,
@@ -106,18 +119,23 @@ fn options(
             )
         }));
         if let Some(path) = path_of(row) {
+            counts.linked += usize::from(
+                path.0
+                    .iter()
+                    .any(|step| matches!(step.occurrence, StepRef::Native(_))),
+            );
             members.push(NativeOption::Selection(SetSelection::one(
                 Anchor::Input,
-                Picked::component(path.clone()),
+                Picked::component(path),
             )));
         } else {
-            unresolved += 1;
+            counts.unresolved += 1;
         }
         if let Some(key) = CodecName::new(&codec, &format!("row:{ordinal}")) {
             options.insert(key, NativeOption::List(members));
         }
     }
-    Ok((options, unresolved))
+    Ok((options, counts))
 }
 
 #[cfg(test)]
@@ -159,9 +177,16 @@ mod tests {
             ],
             paths: Vec::new(),
         };
-        let (options, unresolved) =
-            crate::test_support::with_decode_context(|ctx| options(ctx, &positions, &[])).unwrap();
-        assert_eq!(unresolved, 2);
+        let (options, counts) =
+            crate::test_support::with_decode_context(|ctx| options(ctx, &positions, |_| None))
+                .unwrap();
+        assert_eq!(
+            counts,
+            Counts {
+                unresolved: 2,
+                linked: 0
+            }
+        );
         let key = |name: &str| CodecName::new(&cadmpeg_ir::codec_id!("f3d"), name).unwrap();
         let target = NativeOption::Integer(Dimension::Literal(700));
         let matrix = coefficients
@@ -215,10 +240,16 @@ mod tests {
                 row.path_index = (ordinal >= unresolved).then_some(0);
             }
             let (options, missing) = crate::test_support::with_decode_context(|ctx| {
-                options(ctx, &positions, &[Some(path.clone())])
+                options(ctx, &positions, |row| row.path_index.map(|_| path.clone()))
             })
             .unwrap();
-            assert_eq!(missing, unresolved);
+            assert_eq!(
+                missing,
+                Counts {
+                    unresolved,
+                    linked: 0
+                }
+            );
             for ordinal in 0..2 {
                 let mut members = vec![NativeOption::Integer(Dimension::Literal(700))];
                 if ordinal >= unresolved {

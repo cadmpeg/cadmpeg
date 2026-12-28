@@ -435,24 +435,68 @@ fn a_row_that_continues_in_a_linked_design_states_its_keys_there() {
         panic!("a native step: {linked:?}");
     };
     assert!(matches!(&name.value, NativeNameValue::Text(text) if text.as_str() == LINKED));
+    let omitted = decoded
+        .report()
+        .losses
+        .iter()
+        .find(|loss| loss.code == crate::loss::F3dLossCode::FeatureNativeValueOmitted.kind())
+        .unwrap();
+    assert!(omitted.message.contains(
+        "the occurrences of 1 captured rows in part only as stored keys of a linked design"
+    ));
     super::assert_valid(&decoded);
 }
 
 #[test]
 fn nested_rows_of_a_corpus_assembly_state_their_occurrence_paths() {
+    use cadmpeg_ir::design::options::NativeOption;
+    use cadmpeg_ir::design::selection::{PickContext, Picks};
     let decoded = super::decode(include_bytes!("../../../../corpus/f3d/F30b.f3z").to_vec());
+    let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
+    let positions = native
+        .design_parameter_scopes
+        .iter()
+        .find_map(|scope| scope.captured_positions.as_ref())
+        .unwrap();
+    let moved = decoded
+        .ir()
+        .model
+        .occurrences
+        .iter()
+        .filter(|occurrence| {
+            occurrence.transform.as_ref().is_some_and(|transform| {
+                transform
+                    .rows()
+                    .iter()
+                    .zip([20.0, 30.0, 50.0])
+                    .all(|(row, offset)| (row[3] - offset).abs() < 1.0e-9)
+            })
+        })
+        .collect::<Vec<_>>();
+    let [owner_a] = moved[..] else {
+        panic!("one occurrence at the captured position: {moved:?}");
+    };
     let rows = stated_rows(decoded.ir());
-    assert!(!rows.is_empty());
-    for row in rows {
-        let cadmpeg_ir::design::options::NativeOption::List(members) = &row else {
+    assert_eq!(rows.len(), positions.rows.len());
+    for (row, stored) in rows.iter().zip(&positions.rows) {
+        let NativeOption::List(members) = row else {
             panic!("a row");
         };
-        assert!(
-            matches!(
-                members.last(),
-                Some(cadmpeg_ir::design::options::NativeOption::Selection(_))
-            ),
-            "{row:?}"
-        );
+        let Some(NativeOption::Selection(selection)) = members.last() else {
+            panic!("a selection: {row:?}");
+        };
+        let Picks::Named(picks) = &selection.picks else {
+            panic!("named picks: {selection:?}");
+        };
+        let Some(PickContext::Occurrence(path)) = &picks.as_slice()[0].context else {
+            panic!("an occurrence path: {picks:?}");
+        };
+        let keys = positions.paths[stored.path_index.unwrap()].occurrence_guids();
+        assert_eq!(path.0.len(), keys.len());
+        assert_eq!(path.0[0].occurrence.occurrence_id(), Some(&owner_a.id));
+        assert!(path
+            .0
+            .iter()
+            .all(|step| step.occurrence.occurrence_id().is_some()));
     }
 }

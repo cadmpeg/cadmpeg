@@ -267,6 +267,7 @@ pub(super) struct Targets<'a> {
     paths: LocalOccurrencePaths,
     places: Places<'a>,
     native: KeyedChildren<&'a ProductDefinitionId, usize>,
+    by_id: BTreeMap<&'a OccurrenceId, &'a Occurrence>,
 }
 
 impl<'a> Targets<'a> {
@@ -298,11 +299,15 @@ impl<'a> Targets<'a> {
             ),
             places,
             native,
+            by_id: occurrences
+                .iter()
+                .map(|occurrence| (&occurrence.id, occurrence))
+                .collect(),
         }
     }
 
-    /// The path from `component` through `keys`. The steps inside a linked
-    /// design that the document does not hold are native.
+    /// The path from `component` through `keys`. The keys inside a linked
+    /// design that name no keyed occurrence there are native steps.
     pub(super) fn path(
         &self,
         component: &ProductDefinitionId,
@@ -323,12 +328,10 @@ impl<'a> Targets<'a> {
             paths,
             places,
             native,
+            by_id,
         } = self;
         let (start, consumed) = paths.resolve(stream, keys)?;
-        let start = places
-            .occurrences
-            .iter()
-            .find(|occurrence| occurrence.id == start)?;
+        let start = *by_id.get(&start)?;
         let (_, rest) = keys.split_at(consumed);
         let (named, ambiguous) = places.below_in(native, start, rest);
         if ambiguous.is_some() {

@@ -29,7 +29,7 @@ use cadmpeg_f3d_native::records::feature::scope_joint::{OperandContainer, ScopeJ
 use cadmpeg_f3d_native::records::scene::{DisplayPose, SceneBinding};
 
 pub(crate) mod operand_keys;
-use operand_keys::{carrier_key, insert_key, reference_key, KeyedChildren, Named};
+use operand_keys::{carrier_key, placed_insert_key, reference_key, KeyedChildren, Named};
 
 pub(crate) fn file_root_id() -> ProductDefinitionId {
     ProductDefinitionId::compose(
@@ -887,15 +887,16 @@ pub(crate) fn own_once(
                 let (id, key) = carrier_key(&carrier);
                 native_keys.insert(id.to_owned(), key.to_owned());
             }
-            for reference in cadmpeg_f3d_native::native::iter_xref_references(ctx, namespace) {
-                let reference = reference?;
-                if let Some((id, key)) = reference_key(&reference) {
+            let references = cadmpeg_f3d_native::native::iter_xref_references(ctx, namespace)
+                .collect::<Result<Vec<_>, _>>()?;
+            for reference in &references {
+                if let Some((id, key)) = reference_key(reference) {
                     native_keys.insert(id.to_owned(), key.to_owned());
                 }
             }
             for scope in cadmpeg_f3d_native::native::iter_parameter_scopes(ctx, namespace) {
                 let scope = scope?;
-                if let Some((id, key)) = insert_key(&scope) {
+                if let Some((id, key)) = placed_insert_key(&references, &scope) {
                     native_keys.insert(id.to_owned(), key.to_owned());
                 }
             }
