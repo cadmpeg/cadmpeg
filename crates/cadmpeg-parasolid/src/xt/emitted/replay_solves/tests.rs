@@ -133,6 +133,38 @@ fn fit_word(
 }
 
 #[test]
+fn a_retired_spine_generation_is_evicted_and_a_later_insert_caches() {
+    use crate::xt::emitted::blend_fit::SOLVED_SPINE_BYTES;
+
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let replay = ReplaySolves::default();
+    let calls = Cell::new(0);
+    let bytes = SOLVED_SPINE_BYTES / 3;
+    replay.next_state();
+    for word in 0..2 {
+        replay
+            .shared
+            .spines
+            .remember(&ctx, word, bytes, &calls)
+            .unwrap();
+    }
+    let filled = calls.get();
+    replay.next_state();
+    replay
+        .shared
+        .spines
+        .remember(&ctx, 2, bytes, &calls)
+        .unwrap();
+    replay
+        .shared
+        .spines
+        .remember(&ctx, 2, bytes, &calls)
+        .unwrap();
+    assert_eq!(calls.get(), filled + 1);
+}
+
+#[test]
 fn a_full_budget_evicts_the_entries_of_the_least_recent_state() {
     let arena = DecodeArena::new();
     let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
