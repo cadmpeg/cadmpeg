@@ -6,12 +6,41 @@ use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::brep::Topology;
+use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::topology::{Face, Sense};
 use cadmpeg_ir::transform::Transform;
 
-const POSITION_TOLERANCE: f64 = 1.0e-5;
+use crate::native::POSITION_TOLERANCE_MM as POSITION_TOLERANCE;
+
+/// The position of vertex `id` in the coordinates of its body.
+pub(super) fn vertex_position(records: &TopologyRecords<'_>, id: &str) -> Option<Point3> {
+    let vertex = records.vertices(id)?;
+    let point = records.points(vertex.point.as_str())?;
+    Some(point.position().get())
+}
+
+/// The origin and outward unit normal of planar `face` in its body's coordinates.
+pub(super) fn outward_plane(
+    records: &TopologyRecords<'_>,
+    face: &Face,
+) -> Option<(Point3, UnitVector3)> {
+    let surface = records.surfaces(face.surface.as_str())?;
+    let shown = surface
+        .geometry
+        .solved()
+        .and_then(SolvedSurfaceGeometry::flattened)?;
+    let SolvedSurfaceGeometry::Plane(plane) = shown.as_ref() else {
+        return None;
+    };
+    let normal = match face.sense {
+        Sense::Forward => *plane.frame().axis(),
+        Sense::Reversed => plane.frame().axis().negated(),
+    };
+    Some((plane.origin().get(), normal))
+}
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct StoredShape {
@@ -43,9 +72,7 @@ impl<'a> StoredShapes<'a> {
             .filter_map(|vertex| {
                 Some((
                     vertex.id.as_str(),
-                    records
-                        .points(vertex.point.as_str())
-                        .map(|point| point.position().get())?,
+                    vertex_position(&records, vertex.id.as_str())?,
                 ))
             })
             .collect::<HashMap<_, _>>();

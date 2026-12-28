@@ -162,11 +162,25 @@ fn geometry_limit<Q>(
 
 /// The span of a feature that runs to both sides of its sketch, where the limit
 /// is an amount or the whole part.
-fn symmetric_span<Q: Clone>(limit: &Limit<Q>) -> Option<Span<Q>> {
-    match limit {
-        Limit::Amount(amount) => Some(Span::symmetric(amount.clone(), SymmetricMeasure::Total)),
-        Limit::ThroughAll => Some(Span::each_side(Limit::ThroughAll)),
-        _ => None,
+fn extent_span<S, Q: Clone>(
+    extent: &crate::design::operand::ReadExtent<S>,
+    mut limit: impl FnMut(&S, bool) -> Limit<Q>,
+    dropped: &mut Vec<&'static str>,
+) -> Option<Span<Q>> {
+    use crate::design::operand::ReadExtent;
+    match extent {
+        ReadExtent::OneSided(side) => Some(Span::one_side(limit(side, false))),
+        ReadExtent::TwoSided { first, second } => {
+            Some(Span::between(limit(second, true), limit(first, false)))
+        }
+        ReadExtent::Symmetric(side) => match limit(side, false) {
+            Limit::Amount(amount) => Some(Span::symmetric(amount, SymmetricMeasure::Total)),
+            Limit::ThroughAll => Some(Span::each_side(Limit::ThroughAll)),
+            _ => {
+                dropped.push("mirrored termination");
+                None
+            }
+        },
     }
 }
 
@@ -211,7 +225,7 @@ pub(super) fn index<'a>(
     }
     result
 }
-/// One or two linear runs. A second run repeats the seed only (`seed_only`
+/// One or two linear runs. A second run repeats the first run (`seed_only`
 /// false), which is how both PartDesign patterns and Draft arrays state it.
 pub(super) fn linear_layout(first: LinearRun, second: Option<LinearRun>) -> LinearLayout {
     let seed_only = second.as_ref().map(|_| Dimension::Literal(false));
@@ -977,8 +991,7 @@ mod tests {
     };
     use cadmpeg_ir::design::selection::Anchor;
     use cadmpeg_ir::ids::ProductDefinitionId;
-    use cadmpeg_ir::scalar::FiniteReal;
-    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, FiniteReal, UnitVector3};
 
     use crate::design::pattern::{
         ReadLayout, ReadLinear, ReadPattern, ReadPolar, ReadReference, ReadSeeds, ReadSpacing,

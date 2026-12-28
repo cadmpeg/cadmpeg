@@ -28,17 +28,10 @@ use crate::native::PropertyRecord;
 use crate::product::ParentMap;
 use cadmpeg_brep::topology_transfer::TopologyOccurrence;
 
-/// Minimum projected segment length in millimetres treated as a line rather
-/// than a degenerate point.
-const MIN_LINE_LENGTH: f64 = 1.0e-7;
-
-/// Maximum deviation from 1.0 of `|circle_axis · sketch_normal|` for an
-/// exact circular projection.
-const PARALLEL_NORMAL_TOLERANCE: f64 = 1.0e-6;
-
-/// Relative scale tolerance when checking that a shape transform preserves
-/// circle radii.
-const UNIT_SCALE_TOLERANCE: f64 = 1.0e-6;
+use crate::native::{
+    CONFUSION_MM as MIN_LINE_LENGTH, DIRECTION_TOLERANCE as PARALLEL_NORMAL_TOLERANCE,
+    DIRECTION_TOLERANCE as UNIT_SCALE_TOLERANCE,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SubElement {
@@ -183,9 +176,8 @@ impl<'a> ExternalShapes<'a> {
     }
 
     fn vertex_position(&self, vertex_id: &str, placement: Transform) -> Option<Point3> {
-        let vertex = self.records.vertices(vertex_id)?;
-        let point = self.records.points(vertex.point.as_str())?;
-        Some(placement.apply_point(point.position().get())?.get())
+        let point = super::stored_shape::vertex_position(&self.records, vertex_id)?;
+        Some(placement.apply_point(point)?.get())
     }
 
     fn project_vertex(

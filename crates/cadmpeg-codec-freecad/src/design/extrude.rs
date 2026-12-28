@@ -99,13 +99,6 @@ pub(super) struct ReadSide {
     pub(super) draft: Option<SlopeAngle>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub(super) enum ReadExtent {
-    OneSided { side: ReadSide },
-    TwoSided { first: ReadSide, second: ReadSide },
-    Symmetric { side: ReadSide },
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReadInnerTaper {
     Inverted,
@@ -118,7 +111,7 @@ pub(crate) struct ReadExtrude {
     pub(super) profile: ReadProfile,
     pub(super) profile_normal: Option<Vector3>,
     pub(super) direction: ReadDirection,
-    pub(super) extent: ReadExtent,
+    pub(super) extent: ReadExtent<ReadSide>,
     pub(super) boolean: ReadBoolean,
     pub(super) solid: Option<bool>,
     pub(super) face_maker: Option<String>,
@@ -291,14 +284,16 @@ fn part_extrusion(
     )))
 }
 
-const PART_LENGTH_CONFUSION: f64 = 1e-7;
+use crate::native::CONFUSION_MM as PART_LENGTH_CONFUSION;
+
+use super::operand::ReadExtent;
 
 fn part_extent(
     [forward, reverse]: [f64; 2],
     direction_magnitude: Option<f64>,
     symmetric: bool,
     [draft, reverse_draft]: [Option<SlopeAngle>; 2],
-) -> Option<(ReadExtent, bool)> {
+) -> Option<(ReadExtent<ReadSide>, bool)> {
     let zero = |length: f64| length.abs() < PART_LENGTH_CONFUSION;
     let forward = if zero(forward) && zero(reverse) {
         direction_magnitude?
@@ -327,9 +322,7 @@ fn part_extent(
         })
     };
     let extent = if symmetric && draft == reverse_draft {
-        ReadExtent::Symmetric {
-            side: side(PART_FORWARD, total, draft)?,
-        }
+        ReadExtent::Symmetric(side(PART_FORWARD, total, draft)?)
     } else if symmetric {
         let mirrored = SideNames {
             length: PART_FORWARD.length,
@@ -340,14 +333,10 @@ fn part_extent(
             second: side(mirrored, second, reverse_draft)?,
         }
     } else if zero(second) {
-        ReadExtent::OneSided {
-            side: side(PART_FORWARD, first, draft)?,
-        }
+        ReadExtent::OneSided(side(PART_FORWARD, first, draft)?)
     } else if zero(first) {
         return Some((
-            ReadExtent::OneSided {
-                side: side(PART_REVERSE, second, reverse_draft)?,
-            },
+            ReadExtent::OneSided(side(PART_REVERSE, second, reverse_draft)?),
             !turned,
         ));
     } else if (first < 0.0) != (second < 0.0) && (draft.is_some() || reverse_draft.is_some()) {
@@ -378,16 +367,12 @@ fn pad(
     let side = required!(side_type(ctx, properties)?);
     let read_side = |number| pad_side(ctx, kind, properties, links, number, legacy_two_lengths);
     let extent = match side {
-        0 => ReadExtent::OneSided {
-            side: required!(read_side(1)?),
-        },
+        0 => ReadExtent::OneSided(required!(read_side(1)?)),
         1 => ReadExtent::TwoSided {
             first: required!(read_side(1)?),
             second: required!(read_side(2)?),
         },
-        2 => ReadExtent::Symmetric {
-            side: required!(read_side(1)?),
-        },
+        2 => ReadExtent::Symmetric(required!(read_side(1)?)),
         _ => return Ok(None),
     };
     let use_custom = required!(super::bool_selector(
@@ -485,7 +470,7 @@ fn finish(
     class: ExtrudeClass,
     carried: Carried,
     direction: ReadDirection,
-    extent: ReadExtent,
+    extent: ReadExtent<ReadSide>,
     shape: ShapeFlags,
 ) -> ReadExtrude {
     let boolean = match class {

@@ -9,8 +9,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::Model;
 use cadmpeg_ir::drawings::{
     CurveSource, CurveVisibility, Drawing, DrawingCurve, DrawingCurveGeometry, DrawingDefinition,
-    DrawingId, Placed, ProjectionGroup, TitleBlockField,
+    Placed, ProjectionGroup, TitleBlockField,
 };
+use cadmpeg_ir::ids::DrawingId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteVector, PositiveLength, PositiveReal};
 

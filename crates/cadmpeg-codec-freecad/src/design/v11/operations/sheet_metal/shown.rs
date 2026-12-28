@@ -16,8 +16,7 @@ use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::transform::Transform;
 
-const POSITION_TOLERANCE: f64 = 1.0e-5;
-const DIRECTION_TOLERANCE: f64 = 1.0e-6;
+use crate::native::{DIRECTION_TOLERANCE, POSITION_TOLERANCE_MM as POSITION_TOLERANCE};
 
 #[derive(Debug, Default)]
 pub(super) struct Sheet {
@@ -116,32 +115,28 @@ impl Sheet {
                     Some(placed)
                 })
                 .collect::<Option<Vec<_>>>()?;
+            if let Some((origin, normal)) =
+                crate::design::stored_shape::outward_plane(records, face)
+            {
+                sheet.flats.push(Flat {
+                    origin: point(origin)?,
+                    normal: direction(normal)?,
+                    vertices,
+                });
+                continue;
+            }
             let surface = records.surfaces(face.surface.as_str())?;
-            match surface
+            if let Some(SolvedSurfaceGeometry::Cylinder(cylinder)) = surface
                 .geometry
                 .solved()
                 .and_then(SolvedSurfaceGeometry::flattened)
                 .as_deref()
             {
-                Some(SolvedSurfaceGeometry::Plane(plane)) => {
-                    let normal = direction(*plane.frame().axis())?;
-                    sheet.flats.push(Flat {
-                        origin: point(plane.origin().get())?,
-                        normal: match face.sense {
-                            Sense::Forward => normal,
-                            Sense::Reversed => normal.negated(),
-                        },
-                        vertices,
-                    });
-                }
-                Some(SolvedSurfaceGeometry::Cylinder(cylinder)) => {
-                    sheet.cylinders.push(Cylinder {
-                        origin: point(cylinder.origin().get())?,
-                        axis: direction(*cylinder.frame().axis())?,
-                        radius: cylinder.radius().get(),
-                    });
-                }
-                _ => {}
+                sheet.cylinders.push(Cylinder {
+                    origin: point(cylinder.origin().get())?,
+                    axis: direction(*cylinder.frame().axis())?,
+                    radius: cylinder.radius().get(),
+                });
             }
         }
         Some(sheet)
