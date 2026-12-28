@@ -22,7 +22,7 @@ use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, ProceduralCurveId};
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::{IncreasingParameterInterval, ParameterInterval};
+use cadmpeg_ir::scalar::{IncreasingParameterInterval, ParameterInterval};
 
 #[derive(Clone, Copy)]
 struct RootMap {

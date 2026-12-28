@@ -8,7 +8,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use super::operation::{MirrorPlane, Operation, PatternLaw, Seed};
 use super::result::FeatureResult;
@@ -418,7 +418,7 @@ impl<'a> MirrorIndex<'a> {
         {
             return None;
         }
-        let normal = cadmpeg_ir::units::UnitVector3::normalized(u.cross(v))?;
+        let normal = cadmpeg_ir::scalar::UnitVector3::normalized(u.cross(v))?;
         let origin = plane.origin.map(cadmpeg_ir::scalar::FiniteReal::get);
         let origin = FinitePoint3::new(point_mm(&origin))?;
         let mirror_plane = MirrorPlane {

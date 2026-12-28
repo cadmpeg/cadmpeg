@@ -532,20 +532,18 @@ fn admit_ruled_arc_z_rail(
         &crate::identity::VISIBGEOM_RULED_RAIL,
         format_args!("{surface_id}:{rail_index}"),
     )?;
-    let frame = cadmpeg_ir::units::OrthonormalFrame3::from_units(rail.axis, rail.ref_direction)
+    let frame = cadmpeg_ir::scalar::OrthonormalFrame3::from_units(rail.axis, rail.ref_direction)
         .ok_or_else(|| {
             cadmpeg_core::CodecError::malformed(
                 "CircleCurve.axis/ref_direction must form an orthonormal frame",
             )
         })?;
-    let parameter_range =
-        cadmpeg_ir::topology::IncreasingParameterInterval::new([rail.t0, rail.t1]).ok_or_else(
-            || {
-                cadmpeg_core::CodecError::malformed(
-                    "positional ruled rail requires strictly increasing parameter range",
-                )
-            },
-        )?;
+    let parameter_range = cadmpeg_ir::scalar::IncreasingParameterInterval::new([rail.t0, rail.t1])
+        .ok_or_else(|| {
+            cadmpeg_core::CodecError::malformed(
+                "positional ruled rail requires strictly increasing parameter range",
+            )
+        })?;
     annotate(
         annotations,
         &curve_id,

@@ -424,8 +424,8 @@ fn spooled_canonical_json_multi_arena_document_parity_1_vs_8_workers() {
     use crate::ids::{FaceId, Identity, PointId, ProductDefinitionId};
     use crate::math::Point3;
     use crate::native::NativeRecord;
+    use crate::scalar::FinitePoint3;
     use crate::topology::Point;
-    use crate::units::FinitePoint3;
 
     #[derive(Debug, Default)]
     struct MemSpool(Mutex<Vec<u8>>);

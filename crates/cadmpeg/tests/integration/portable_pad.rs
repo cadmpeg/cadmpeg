@@ -11,7 +11,7 @@ use cadmpeg_core::serde_erase::json::from_slice;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Operand, PlanarCurve, SketchRelation};
-use cadmpeg_ir::units::UnitVector2;
+use cadmpeg_ir::scalar::UnitVector2;
 use cadmpeg_test_support::design;
 use serde_json::Value;
 use zip::ZipArchive;

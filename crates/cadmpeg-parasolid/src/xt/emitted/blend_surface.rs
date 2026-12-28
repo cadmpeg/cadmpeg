@@ -489,7 +489,7 @@ impl<'a> Spine<'a> {
             self.projected.curve,
             self.in_period(parameter),
         ))?;
-        Ok(point.map(cadmpeg_ir::units::FinitePoint3::get))
+        Ok(point.map(cadmpeg_ir::scalar::FinitePoint3::get))
     }
 
     /// The parameter moved into the domain of a closed spine by whole periods.

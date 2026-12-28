@@ -12,8 +12,8 @@ use std::ops::Range;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::scalar::{NonNegativeReal, PositiveReal};
-use cadmpeg_ir::units::FiniteVector;
 
 use crate::chunks::{
     chunk_at, finish_anonymous_chunk, finish_anonymous_direct_chunk, long_chunk_at,
@@ -2967,7 +2967,7 @@ mod tests {
     use crate::test_support::test_dump::{crc_chunk, crc_chunk_excluding};
     use crate::wire::Uuid;
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-    use cadmpeg_ir::units::FiniteVector;
+    use cadmpeg_ir::scalar::FiniteVector;
     use std::ops::Range;
 
     fn finite_interval(endpoints: [f64; 2]) -> Interval {

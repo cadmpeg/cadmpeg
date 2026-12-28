@@ -7,9 +7,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::ids::{AppearanceId, IdentityKey, LayerId};
+use cadmpeg_ir::appearance::AppearanceBinding;
+use cadmpeg_ir::ids::{AppearanceId, CurveId, IdentityKey, LayerId};
 use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
 use cadmpeg_ir::queries::carrier_display::{CarrierRef, UsedCarriers, WireCarriers};
+use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::CadIr;
@@ -51,7 +53,7 @@ pub(super) fn state(
             .body(&body.id)
             .and_then(|sequence| sources.entries.get(&sequence))
         {
-            for level in entry_levels(entry, sources) {
+            for level in entry_levels(entry, sources.entries, sources.records, sources.decoded) {
                 levels
                     .entry(level)
                     .or_default()
@@ -67,7 +69,7 @@ pub(super) fn state(
             .face(&face.id)
             .and_then(|sequence| sources.entries.get(&sequence))
         {
-            for level in entry_levels(entry, sources) {
+            for level in entry_levels(entry, sources.entries, sources.records, sources.decoded) {
                 levels
                     .entry(level)
                     .or_default()
@@ -80,7 +82,7 @@ pub(super) fn state(
 
     // A level that only a Level Function property names is a layer without items.
     for (entry, _) in described_levels(sources) {
-        for level in entry_levels(entry, sources) {
+        for level in entry_levels(entry, sources.entries, sources.records, sources.decoded) {
             levels.entry(level).or_default();
         }
     }
@@ -90,7 +92,7 @@ pub(super) fn state(
         let Some(entry) = sources.entries.get(&sequence) else {
             continue;
         };
-        for level in entry_levels(entry, sources) {
+        for level in entry_levels(entry, sources.entries, sources.records, sources.decoded) {
             levels
                 .entry(level)
                 .or_default()
@@ -127,22 +129,100 @@ pub(super) fn state(
         )));
     }
 
+    for entry in sources.entries.values().filter(|entry| {
+        entry.entity_type == 106
+            && super::super::copious::presentation_form(entry.form)
+            && sources.admitted.contains(&entry.sequence)
+    }) {
+        for level in entry_levels(entry, sources.entries, sources.records, sources.decoded) {
+            levels.entry(level).or_default();
+        }
+    }
+
     let mut descriptions = level_functions(sources, losses);
     for (level, items) in levels {
         ctx.charge_entities(1, "iges_geometry_presentation")?;
-        ir.model.presentation_layers.push(PresentationLayer {
-            description: descriptions.remove(&level),
-            items: items.into_iter().map(Into::into).collect(),
-            ..PresentationLayer::new(
-                LayerId::from(cadmpeg_ir::ids::Identity::compose(
-                    &cadmpeg_ir::identity_namespace!("iges", "model", "layer"),
-                    IdentityKey::encode_key_text(&level.to_string()),
-                )),
-                level.to_string(),
-            )
-        });
+        ir.model.presentation_layers.push(layer(
+            level,
+            descriptions.remove(&level),
+            items.into_iter().map(Into::into).collect(),
+        ));
     }
     Ok(())
+}
+
+/// The binding of `appearance` to the curve `curve`, which is stated after
+/// [`state`] and which no topology uses.
+pub(in crate::entities) fn curve_binding(
+    curve: &CurveId,
+    appearance: AppearanceId,
+) -> AppearanceBinding {
+    CarrierRef::Curve(curve).binding(
+        &cadmpeg_ir::identity_namespace!("iges", "model", "appearance-binding"),
+        appearance,
+        None,
+    )
+}
+
+fn layer_id(level: i64) -> LayerId {
+    LayerId::from(cadmpeg_ir::ids::Identity::compose(
+        &cadmpeg_ir::identity_namespace!("iges", "model", "layer"),
+        IdentityKey::encode_key_text(&level.to_string()),
+    ))
+}
+
+/// The layer of `level`, with its Level Function description where it has one.
+fn layer(
+    level: i64,
+    function: Option<String>,
+    items: BTreeSet<InstanceTarget<PresentationItem>>,
+) -> PresentationLayer {
+    PresentationLayer {
+        description: function,
+        items,
+        ..PresentationLayer::new(layer_id(level), level.to_string())
+    }
+}
+
+/// The layers of a model, for curves that are stated after [`state`].
+pub(in crate::entities) struct Layers {
+    positions: BTreeMap<LayerId, usize>,
+}
+
+impl Layers {
+    pub(in crate::entities) fn of(ir: &CadIr) -> Self {
+        Self {
+            positions: ir
+                .model
+                .presentation_layers
+                .iter()
+                .enumerate()
+                .map(|(position, layer)| (layer.id.clone(), position))
+                .collect(),
+        }
+    }
+
+    pub(in crate::entities) fn states(&self, level: i64) -> bool {
+        self.positions.contains_key(&layer_id(level))
+    }
+
+    /// Adds `curves` to the layer of `level`, which is new where the model
+    /// states none.
+    pub(in crate::entities) fn add(&mut self, ir: &mut CadIr, level: i64, curves: Vec<CurveId>) {
+        let items = curves
+            .into_iter()
+            .map(|curve| InstanceTarget::new(PresentationItem::Curve { curve }))
+            .collect::<BTreeSet<_>>();
+        let layers = &mut ir.model.presentation_layers;
+        let position = self
+            .positions
+            .entry(layer_id(level))
+            .or_insert(layers.len());
+        match layers.get_mut(*position) {
+            Some(stated) => stated.items.extend(items),
+            None => layers.push(layer(level, None, items)),
+        }
+    }
 }
 
 struct LevelGroup {
@@ -195,7 +275,7 @@ pub(super) fn level_functions(
         let index = properties.len();
         properties.push((entry, String::from_utf8_lossy(text).into_owned()));
         let group = groups.entry(level).or_insert_with(|| {
-            let mut levels = entry_levels(entry, sources);
+            let mut levels = entry_levels(entry, sources.entries, sources.records, sources.decoded);
             levels.sort_unstable();
             LevelGroup {
                 members: Vec::new(),
@@ -323,12 +403,19 @@ fn is_iges_source(source: Option<&cadmpeg_ir::SourceObjectAssociation>) -> bool 
     source.is_some_and(|source| source.format == cadmpeg_ir::codec_id!("iges"))
 }
 
-fn entry_levels(entry: &DirectoryEntry, sources: &Sources<'_>) -> Vec<i64> {
+/// The levels an entry is on: its Directory level, or the levels of the
+/// Definition Levels property among `decoded` its negative level points to.
+pub(in crate::entities) fn entry_levels(
+    entry: &DirectoryEntry,
+    entries: &BTreeMap<u32, &DirectoryEntry>,
+    records: &BTreeMap<u32, &ParameterRecord>,
+    decoded: &BTreeSet<u32>,
+) -> Vec<i64> {
     match entry.level {
         Some(level) if level >= 0 => vec![level],
         Some(level) => {
-            let Some(property) = super::definition_levels(level, sources.entries, sources.decoded)
-                .and_then(|property| sources.records.get(&property.sequence))
+            let Some(property) = super::definition_levels(level, entries, decoded)
+                .and_then(|property| records.get(&property.sequence))
             else {
                 return Vec::new();
             };

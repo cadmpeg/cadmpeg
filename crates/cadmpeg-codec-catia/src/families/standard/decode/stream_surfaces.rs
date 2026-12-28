@@ -10,7 +10,7 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 
 use super::{
     standard_surface_evidence, StandardEvidenceStore, StandardSurfaceEvidence,
@@ -296,8 +296,8 @@ mod tests {
     fn the_copy_of_an_extrusion_keeps_its_directrix_parameter() {
         use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
         use cadmpeg_ir::math::Vector3;
-        use cadmpeg_ir::topology::IncreasingParameterInterval;
-        use cadmpeg_ir::units::UnitVector3;
+        use cadmpeg_ir::scalar::IncreasingParameterInterval;
+        use cadmpeg_ir::scalar::UnitVector3;
 
         let interval = |limits| IncreasingParameterInterval::new(limits).expect("interval");
         let (x, z) = (Vector3::new(1.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0));

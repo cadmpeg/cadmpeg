@@ -33,7 +33,7 @@ fn coedge_use_curve_finding_is_reported() {
     ));
     ir.geometry.coedges[0].use_curve = Some(cadmpeg_ir::topology::CoedgeUseCurve {
         curve: curve.id.clone(),
-        parameter_range: cadmpeg_ir::topology::ParameterInterval::new([0.0, 1.0]).unwrap(),
+        parameter_range: cadmpeg_ir::scalar::ParameterInterval::new([0.0, 1.0]).unwrap(),
     });
     ir.geometry.curves.push(curve);
     finds(

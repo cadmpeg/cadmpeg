@@ -290,6 +290,16 @@ pub(super) fn referenced_revolve_reference_loss(
     let length = parameter_scope_payload_length(scope)?;
     let one_body_length = one_body_revolve_length(bytes, scope)?;
     construction.solid?;
+    let start = usize::try_from(scope.byte_offset()).ok()?;
+    if solid_flag_before_angle(
+        bytes,
+        start + revolve::SOLID,
+        construction.angle_record_index,
+    )
+    .is_some()
+    {
+        return None;
+    }
     let operation = construction
         .operation_offset
         .checked_sub(scope.byte_offset())?;
@@ -531,8 +541,25 @@ fn signed_travel(angle: f64) -> Option<(path_features::DesignRevolveTravel, bool
     ))
 }
 
-/// A typed-reference one-sided fixed-angle `Revolve` scope: the unmarked u32-one
-/// prologue with its angle-owner reference in the 51-byte typed spelling. The
+/// The solid flag of a one-sided fixed-angle prologue without a Project Axis flag.
+/// Zero Symmetric and Two Sides flags, the null opposite-angle slot, and the
+/// reference to the angle owner `angle_record_index` follow it.
+fn solid_flag_before_angle(bytes: &[u8], at: usize, angle_record_index: u32) -> Option<bool> {
+    let solid = match bytes.get(at)? {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
+    let mut reference = at.checked_add(revolve::LEN - revolve::SOLID)?;
+    if bytes.get(at + 1..reference)? != [0; 3] {
+        return None;
+    }
+    let (target, _) = cadmpeg_f3d_native::bytes::take_reference(bytes, &mut reference)?.local()?;
+    (target == u64::from(angle_record_index)).then_some(solid)
+}
+
+/// A typed-reference one-sided fixed-angle `Revolve` scope: the unmarked prologue
+/// without a Project Axis flag, with its angle-owner reference in the 51-byte typed spelling. The
 /// table of a Boolean operation lists two more references, the body-operand group
 /// and its member.
 fn typed_unmarked_u32_one_revolve_construction(
@@ -547,7 +574,6 @@ fn typed_unmarked_u32_one_revolve_construction(
         ) != Some(&[0; 10])
         || View::u32_le_at(bytes, start + typed_unmarked_u32_one::EXTENT_KIND) != Some(2)
         || bytes.get(start + typed_unmarked_u32_one::DIRECTION_KIND) != Some(&0)
-        || View::u32_le_at(bytes, start + typed_unmarked_u32_one::U32_ONE) != Some(1)
     {
         return None;
     }
@@ -576,7 +602,12 @@ fn typed_unmarked_u32_one_revolve_construction(
         0,
         RevolveAngleRule::Any,
     )?;
-    one_sided_revolve(bytes, operation_offset, angle, None)
+    let solid = solid_flag_before_angle(
+        bytes,
+        start + typed_unmarked_u32_one::SOLID,
+        angle_record_index,
+    )?;
+    one_sided_revolve(bytes, operation_offset, angle, Some(solid))
 }
 
 const TYPED_UNMARKED_U32_ONE_REVOLVE_LENGTH: u64 = 900;
@@ -726,7 +757,13 @@ fn marker_one_revolve_prologue(bytes: &[u8], scope: &DesignParameterScope, start
         && View::u32_le_at(bytes, start + revolve::ZERO_VALUE) == Some(0)
         && View::u32_le_at(bytes, start + revolve::EXTENT_KIND) == Some(2)
         && bytes.get(start + revolve::DIRECTION_KIND) == Some(&0)
-        && View::u32_le_at(bytes, start + revolve::STRUCTURAL_CONSTANT) == Some(1)
+        && match View::u32_le_at(bytes, start + revolve::SOLID) {
+            Some(1) => true,
+            Some(0) => scope.reference_members().values().any(|&member| {
+                solid_flag_before_angle(bytes, start + revolve::SOLID, member).is_some()
+            }),
+            _ => false,
+        }
 }
 
 pub(super) fn marker_one_revolve_assumed_length(
@@ -945,7 +982,7 @@ pub(super) fn exact_path_feature_construction(
         .ok()
         .and_then(|end| bytes.get(..end))
         .unwrap_or_default();
-    let one_sided = |operation: usize, angle_record_index: Option<u32>| {
+    let one_sided = |operation: usize, solid: usize, angle_record_index: Option<u32>| {
         let angle = revolve_angle_owner(
             scope,
             parameter_owners,
@@ -953,7 +990,8 @@ pub(super) fn exact_path_feature_construction(
             0,
             RevolveAngleRule::Any,
         )?;
-        one_sided_revolve(bytes, start + operation, angle, None)
+        let solid = solid_flag_before_angle(bytes, start + solid, angle.record_index());
+        one_sided_revolve(bytes, start + operation, angle, solid)
             .map(DesignPathFeatureConstruction::Revolve)
     };
     if let Some(construction) = two_sided_revolve_construction(bytes, scope, parameter_owners) {
@@ -977,7 +1015,7 @@ pub(super) fn exact_path_feature_construction(
                     referenced_boolean_revolve_frame(length, scope.reference_members().len())
                 }) =>
         {
-            one_sided(revolve::OPERATION, None)
+            one_sided(revolve::OPERATION, revolve::SOLID, None)
         }
         DesignFeatureFamily::Revolve
             if parameter_scope_payload_length(scope) == Some(372)
@@ -1027,7 +1065,10 @@ pub(super) fn exact_path_feature_construction(
                 ) == Some(&[0; 10])
                 && View::u32_le_at(bytes, start + unmarked_u32_one::EXTENT_KIND) == Some(2)
                 && bytes.get(start + unmarked_u32_one::DIRECTION_KIND) == Some(&0)
-                && View::u32_le_at(bytes, start + unmarked_u32_one::U32_ONE) == Some(1)
+                && matches!(
+                    View::u32_le_at(bytes, start + unmarked_u32_one::SOLID),
+                    Some(0 | 1)
+                )
                 && bytes.get(start + unmarked_u32_one::ANGLE_REFERENCE_MARKER) == Some(&1)
                 && bytes.get(
                     start + unmarked_u32_one::TRAILING_ZERO..start + unmarked_u32_one::LEN,
@@ -1041,7 +1082,11 @@ pub(super) fn exact_path_feature_construction(
             if scope.reference_members().values().nth(6) != Some(&angle_record_index) {
                 return None;
             }
-            one_sided(unmarked_u32_one::OPERATION, Some(angle_record_index))
+            one_sided(
+                unmarked_u32_one::OPERATION,
+                unmarked_u32_one::SOLID,
+                Some(angle_record_index),
+            )
         }
         DesignFeatureFamily::Revolve
             if parameter_scope_payload_length(scope) == Some(373)
@@ -1052,20 +1097,21 @@ pub(super) fn exact_path_feature_construction(
                 ) == Some(&[0; 10])
                 && View::u32_le_at(bytes, start + direction_pair_revolve::EXTENT_KIND)
                     == Some(2)
-                && bytes.get(
-                    start + direction_pair_revolve::DIRECTION_KIND
-                        ..start + direction_pair_revolve::ZERO_RUN_3,
-                ) == Some(&[0, 1])
-                && bytes.get(
-                    start + direction_pair_revolve::ZERO_RUN_3
-                        ..start + direction_pair_revolve::ANGLE_REFERENCE_MARKER,
-                ) == Some(&[0; 3]) =>
+                && bytes.get(start + direction_pair_revolve::DIRECTION_KIND) == Some(&0)
+                && matches!(
+                    View::u32_le_at(bytes, start + direction_pair_revolve::SOLID),
+                    Some(0 | 1)
+                ) =>
         {
             let angle_record_index = marked_record_reference(
                 bytes,
                 start + direction_pair_revolve::ANGLE_REFERENCE_MARKER,
             )?;
-            one_sided(direction_pair_revolve::OPERATION, Some(angle_record_index))
+            one_sided(
+                direction_pair_revolve::OPERATION,
+                direction_pair_revolve::SOLID,
+                Some(angle_record_index),
+            )
         }
         DesignFeatureFamily::Revolve => {
             typed_unmarked_u32_one_revolve_construction(bytes, scope, parameter_owners, start)

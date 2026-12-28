@@ -289,6 +289,66 @@ const CHOICE_LABELS: &[&[u8]] = &[
     b"misc_choice",
 ];
 
+pub(crate) fn section_owner_rows(payload: &[u8], stream_offset: usize) -> Vec<FeatureRow> {
+    let header_end = payload.first().filter(|byte| **byte == b'#').and_then(|_| {
+        payload
+            .iter()
+            .position(|byte| *byte == b'\n')?
+            .checked_add(1)
+    });
+    let mut heads = Vec::new();
+    for offset in 0..payload.len() {
+        if offset != 0
+            && header_end != Some(offset)
+            && !payload
+                .get(..offset)
+                .is_some_and(|head| head.ends_with(b"\xe3"))
+        {
+            continue;
+        }
+        let Some((id, body_start)) = psb::packed_compact_int(payload, offset) else {
+            continue;
+        };
+        let Some(body) = payload.get(body_start..) else {
+            continue;
+        };
+        let Some(attributes) = body.iter().take(16).position(|byte| *byte == 0xe3) else {
+            continue;
+        };
+        let Some(schema_start) = attributes.checked_add(2) else {
+            continue;
+        };
+        if attributes < 2
+            || body.get(attributes.checked_add(1).unwrap_or(body.len())) != Some(&0xf6)
+        {
+            continue;
+        }
+        let Some((class, end)) = psb::complete_compact_int(body, schema_start) else {
+            continue;
+        };
+        if id != 0 && class >= 911 && body.get(end) == Some(&0xe1) {
+            heads.push((offset, body_start, id, SchemaClass::from(class)));
+        }
+    }
+    heads
+        .iter()
+        .enumerate()
+        .filter_map(|(index, &(offset, body_start, feature_id, class))| {
+            let end = heads
+                .get(index.checked_add(1)?)
+                .map_or(payload.len(), |head| head.0);
+            Some(FeatureRow {
+                feature_id,
+                root_schema_class: Some(class),
+                stream_offset,
+                body: FeatureRowBody::try_from(payload.get(body_start..end)?.to_vec()).ok()?,
+                body_offset: stream_offset.checked_add(body_start)?,
+                offset: stream_offset.checked_add(offset)?,
+            })
+        })
+        .collect()
+}
+
 pub(super) fn row_spans(payload: &[u8], feature_ids: &BTreeSet<u32>) -> Vec<(usize, usize, u32)> {
     let section_header_end = if payload.first() == Some(&b'#') {
         payload

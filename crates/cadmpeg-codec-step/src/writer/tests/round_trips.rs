@@ -384,7 +384,7 @@ fn align_sheet_edge_to_pcurve(
             .find(|point| point.id == point_id)
             .expect("sheet edge point")
             .set_position(
-                cadmpeg_ir::units::FinitePoint3::new(position)
+                cadmpeg_ir::scalar::FinitePoint3::new(position)
                     .expect("a finite position is a point"),
             );
     }
@@ -825,7 +825,7 @@ pub(crate) fn ap242_writer_round_trips_indexed_tessellation_and_exact_body_link(
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     ir.model.tessellations.push(
         Tessellation::new(
-            cadmpeg_ir::tessellation::TessellationId::mint("synthetic:test:tessellation#mesh-0")
+            cadmpeg_ir::ids::TessellationId::mint("synthetic:test:tessellation#mesh-0")
                 .expect("valid identity"),
             cadmpeg_ir::tessellation::TessellationMesh::from_list_lanes(
                 vec![
@@ -871,10 +871,8 @@ fn the_mesh_of_a_hidden_body_is_written_hidden() {
         let body = ir.geometry.bodies[0].id.clone();
         ir.model.tessellations.push(
             Tessellation::new(
-                cadmpeg_ir::tessellation::TessellationId::mint(
-                    "synthetic:test:tessellation#hidden",
-                )
-                .expect("valid identity"),
+                cadmpeg_ir::ids::TessellationId::mint("synthetic:test:tessellation#hidden")
+                    .expect("valid identity"),
                 cadmpeg_ir::tessellation::TessellationMesh::from_list_lanes(
                     vec![
                         Point3::new(0.0, 0.0, 0.0),

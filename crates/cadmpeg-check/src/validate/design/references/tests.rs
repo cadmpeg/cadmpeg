@@ -5,7 +5,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::test_support::design::{document, id, parameter};
 
 use super::super::fixture::{arrangement, assert_no_design_finding, design_findings};
-use cadmpeg_ir::appearance::AppearancePrecedence;
+use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::design::configuration::{
     ArrangementAppearance, ArrangementKind, FeatureStateOverride, InstanceAppearance,
     MaterialOverride, MaterialRef, Publication,

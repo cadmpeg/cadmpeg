@@ -713,7 +713,7 @@ fn a_complete_rotation_frame_wins_over_a_coordinate_axis_frame() {
     let (bounds, corners, _) =
         bounded_rotation_envelope(&envelope, &crate::scalar::ScalarCache::default())
             .expect("coordinate-axis envelope");
-    let identity = cadmpeg_ir::units::FiniteVector::new([
+    let identity = cadmpeg_ir::scalar::FiniteVector::new([
         1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
     ])
     .expect("finite frame");

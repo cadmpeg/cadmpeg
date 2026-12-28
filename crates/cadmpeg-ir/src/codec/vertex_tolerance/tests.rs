@@ -10,13 +10,13 @@ use crate::geometry::pcurve::{
 use crate::math::{Point3, Vector3};
 use crate::provenance::Exactness;
 use crate::report::loss::decode::DecodeLossCode;
+use crate::scalar::FinitePoint3;
 use crate::source_fidelity::SourceFidelity;
 use crate::test_support::vertex_tolerance::{
     assert_close, assert_widened_in_deltas, chained_corner_points, delta_vertex_tolerance,
     moved_corner_gap, moved_origin_corner, moved_point, vertex_id, vertex_tolerance,
 };
 use crate::topology::PcurveUse;
-use crate::units::FinitePoint3;
 use crate::CadIr;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::BTreeMap;
@@ -567,7 +567,7 @@ fn single_edge_ir(
     ir.geometry.vertices.push(Vertex::new(v1.clone(), p1));
     ir.geometry.curves.push(Curve {
         parameter_range: curve_range
-            .map(|r| crate::topology::IncreasingParameterInterval::new(r).unwrap()),
+            .map(|r| crate::scalar::IncreasingParameterInterval::new(r).unwrap()),
         ..Curve::new(c0.clone(), curve_geometry)
     });
     ir.geometry.edges.push(Edge {

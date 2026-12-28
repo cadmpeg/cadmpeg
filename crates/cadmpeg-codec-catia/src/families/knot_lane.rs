@@ -3,7 +3,7 @@
 //! carriers state against them.
 
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, View};
-use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 
 use super::spline_record::ChartSplineHead;
 use crate::wire::bytes::{allocation_reference, compact_int, compact_uint};

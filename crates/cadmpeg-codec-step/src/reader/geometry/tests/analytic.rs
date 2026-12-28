@@ -137,7 +137,7 @@ fn assert_surface_28_point(ir: &cadmpeg_ir::CadIr, [u, v]: [f64; 2], expected: P
             u,
             v
         )
-        .map(cadmpeg_ir::units::FinitePoint3::get),
+        .map(cadmpeg_ir::scalar::FinitePoint3::get),
         Ok(expected)
     );
 }
@@ -315,7 +315,7 @@ fn swept_surface_chart_ignores_pcurve_population() {
                 5.0,
                 0.0
             )
-            .map(cadmpeg_ir::units::FinitePoint3::get),
+            .map(cadmpeg_ir::scalar::FinitePoint3::get),
             Ok(Point3::new(5.0, 0.0, 0.0))
         );
         let partials = model_surface_partials_by_id(
