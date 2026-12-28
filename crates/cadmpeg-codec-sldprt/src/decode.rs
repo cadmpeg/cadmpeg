@@ -72,6 +72,7 @@ use crate::resolved_features::scalars::FeatureObjectNames;
 use crate::resolved_features::stream_votes;
 use crate::writer::digests::{brep_digest, LocalDigest};
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
+use cadmpeg_parasolid::records::PrimaryRecords;
 use cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves;
 
 #[derive(Default)]
@@ -1767,9 +1768,20 @@ fn try_decode_brep(
         };
         let geometry_free =
             decoded.faces.is_empty() && decoded.surfaces.is_empty() && decoded.points.is_empty();
-        decoded.stats.source_entity_records == 0
-            && described("partition")
-            && (described("deltas") || (has_local_bodies && geometry_free))
+        let bodiless = || {
+            let payloads = sites[site].iter().map(|index| streams[*index].payload);
+            let mut payloads = payloads.map(PrimaryRecords::states_no_body);
+            payloads.all(|stated| matches!(stated, Ok(true)))
+        };
+        described("partition")
+            && match described("deltas") {
+                true => decoded.stats.source_entity_records == 0,
+                false if has_local_bodies => {
+                    decoded.stats.source_entity_records == 0 && geometry_free
+                }
+                // A partition whose nodes read to the end with no BODY among them.
+                false => geometry_free && bodiless(),
+            }
     };
     let selected_is_empty_model = is_empty_model(
         &decoded_sites[selected_site].0,

@@ -3706,7 +3706,9 @@ partition nor deltas.
 A part whose only geometry is imported stores its bodies here, and leaves
 `Contents/Config-<N>-Partition` an empty partition/deltas model. When
 LocalBodies streams are present, the empty partition can stand without a
-`Config-<N>-Deltas` stream.
+`Config-<N>-Deltas` stream. A partition whose nodes read to the terminator with no BODY
+among them states that the part has no body, also without such streams: its one
+node is a WORLD.
 
 **The bodies are independent.** Each stream reuses the same small attribute ids; each stream is its
 own site, never a partition with its deltas. When `Contents/Config-<N>-Partition` holds geometry,
