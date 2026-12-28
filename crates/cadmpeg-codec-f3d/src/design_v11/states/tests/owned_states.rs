@@ -931,9 +931,13 @@ fn an_unlinked_derive_item_takes_the_state_of_the_scope_that_names_it() {
     .history_smbh();
     let decoded = crate::test_support::round_trip::decode_smbh(&smbh, "two bodies");
     let geometry = decoded.ir().geometry.clone();
-    let mut design = design(&["a", "source"], "source", geometry.bodies.clone());
+    let mut design = design(
+        &["a", "source", "unplace"],
+        "unplace",
+        geometry.bodies.clone(),
+    );
     design.ir.geometry = geometry;
-    for (name, record) in [("a", 10), ("source", 11)] {
+    for (name, record) in [("a", 10), ("source", 11), ("unplace", 12)] {
         let item = (STREAM.to_owned(), record);
         design.scope.items.insert(feature_id(name), item);
     }
@@ -971,7 +975,7 @@ fn an_unlinked_derive_item_takes_the_state_of_the_scope_that_names_it() {
         ((STREAM, 11), own),
         ((STREAM, 72), tail(3, 2, None)),
     ]);
-    let records = document(vec![mirror(72, (2, 3), 11, false)], &[10, 11]);
+    let records = document(vec![mirror(72, (2, 3), 11, false)], &[10, 11, 12]);
     let (losses, _) = super::starts::project_records(&mut design, &tails, &smbh, &[], records);
     assert_eq!(
         ["source", "a"].map(|name| super::held_states::removed_bodies(&design, name)),
