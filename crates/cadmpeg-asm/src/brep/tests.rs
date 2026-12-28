@@ -1620,7 +1620,17 @@ fn decode_graph_purpose_parity_model_neutral_state_unit_history() {
     .expect("State decode");
     let unit = ctx
         .scratch(text.len(), |scratch| {
-            super::inspect_with_table(scratch, &parsed.records, (None, &table), "test", FORMAT)
+            super::inspect(
+                scratch,
+                &parsed.records,
+                super::DecodeOptions {
+                    header: None,
+                    source_bytes: None,
+                    subtypes: super::SubtypeSource::Table(&table),
+                    stream: "test",
+                    format: FORMAT,
+                },
+            )
         })
         .expect("scratch context")
         .expect("Unit inspect");

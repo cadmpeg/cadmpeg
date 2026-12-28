@@ -9,7 +9,9 @@ use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::unknown::part::Cause;
 
 use cadmpeg_asm::brep::given_up::WithheldRecord;
-use cadmpeg_asm::brep::{decode_with_header, inspect_with_header, AsmBrep, DecodePurpose};
+use cadmpeg_asm::brep::{
+    decode_with_header, inspect, AsmBrep, DecodeOptions, DecodePurpose, SubtypeSource,
+};
 use cadmpeg_asm::history::FramedSpan;
 use cadmpeg_asm::kernel_header::{BinaryHeader, KernelFamily};
 use cadmpeg_asm::nurbs::proc_curve::procedural_curve_resolving_refs;
@@ -160,12 +162,16 @@ pub(crate) fn inspect_kernel_carrier(
     header: &BinaryHeader,
 ) -> Result<AsmBrep, CodecError> {
     let solved = frame_kernel_records(scratch, carrier, header)?;
-    inspect_with_header(
+    inspect(
         scratch,
         &solved.records,
-        Some(&header.metadata),
-        &carrier.record_stream(),
-        cadmpeg_asm::asm_format!("inventor"),
+        DecodeOptions {
+            header: Some(&header.metadata),
+            source_bytes: None,
+            subtypes: SubtypeSource::Auto,
+            stream: &carrier.record_stream(),
+            format: cadmpeg_asm::asm_format!("inventor"),
+        },
     )
 }
 

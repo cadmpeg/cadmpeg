@@ -1119,7 +1119,7 @@ pub struct SubtypeTable {
 
 impl SubtypeTable {
     /// Build the table over each framed record's payload tokens, in order.
-    pub fn from_records(records: &[crate::sab::Record]) -> Self {
+    pub fn from_records(records: &[impl AsRef<crate::sab::Record>]) -> Self {
         let parallelism = cadmpeg_core::parallelism();
         if records.len() >= 4_096 && parallelism > 1 {
             let workers = parallelism.min(12);
@@ -1133,7 +1133,7 @@ impl SubtypeTable {
                     let mut local_defs = Vec::new();
                     let mut open_stack = Vec::new();
                     for record in &records[start..end] {
-                        Self::push_record_defs(&mut local_defs, &mut open_stack, record);
+                        Self::push_record_defs(&mut local_defs, &mut open_stack, record.as_ref());
                     }
                     local_defs
                 },
@@ -1148,7 +1148,7 @@ impl SubtypeTable {
                 save_format_version: None,
             };
         }
-        Self::collect(records)
+        Self::collect(records.iter().map(AsRef::as_ref))
     }
 
     /// Build the table over borrowed records without cloning the record table.
