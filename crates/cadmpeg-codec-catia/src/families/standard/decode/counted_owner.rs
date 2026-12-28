@@ -13,7 +13,7 @@ use super::{has_unknown_surface, StandardConsolidatedSource};
 use crate::families::b2::counted_owner_tail::CountedOwnerBounds;
 use crate::families::standard::records::StandardFaceBounds;
 
-const CHART_PARAMETER_TOLERANCE: f64 = 1.0e-9;
+pub(super) const CHART_PARAMETER_TOLERANCE: f64 = 1.0e-9;
 
 pub(super) fn bind_counted_owner_surfaces(
     ctx: &DecodeContext<'_>,
