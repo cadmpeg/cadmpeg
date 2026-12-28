@@ -113,11 +113,6 @@ impl RecordKind {
     pub(super) fn is_analytic_curve(self) -> bool {
         matches!(self, Self::Straight | Self::Ellipse | Self::DegenerateCurve)
     }
-
-    #[inline]
-    pub(super) fn is_known_head(self) -> bool {
-        !matches!(self, Self::MeshSurface | Self::Transform | Self::Other)
-    }
 }
 
 pub(super) const FLAG_HAS_SUBTYPE_OPEN: u8 = TokenSlice::FLAG_HAS_SUBTYPE_OPEN;
