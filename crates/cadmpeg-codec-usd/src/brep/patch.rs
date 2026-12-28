@@ -221,12 +221,8 @@ fn trim_loops(patch: &PatchData, range: [Uv; 2]) -> Result<Vec<Vec<Nurbs<2>>>, S
 }
 
 fn area(polygon: &[Uv]) -> f64 {
-    (0..polygon.len())
-        .map(|index| {
-            let [a, b] = [polygon[index], polygon[(index + 1) % polygon.len()]];
-            a[0] * b[1] - b[0] * a[1]
-        })
-        .sum()
+    cadmpeg_ir::math::planar::polygon_area_twice(polygon)
+        .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get)
 }
 
 fn outside([low, high]: [Uv; 2], point: Uv) -> bool {

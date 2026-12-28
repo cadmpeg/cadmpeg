@@ -92,19 +92,8 @@ fn sample_parameters(range: [f64; 2]) -> impl Iterator<Item = f64> {
 }
 
 pub(super) fn polygon_signed_area_twice(points: &[[f64; 2]]) -> f64 {
-    let Some(origin) = points.first().copied() else {
-        return 0.0;
-    };
-    let mut area = 0.0;
-    for (index, point) in points.iter().enumerate() {
-        let next = points[(index + 1) % points.len()];
-        let (a, b) = (
-            [point[0] - origin[0], point[1] - origin[1]],
-            [next[0] - origin[0], next[1] - origin[1]],
-        );
-        area += a[0] * b[1] - a[1] * b[0];
-    }
-    area
+    cadmpeg_ir::math::planar::polygon_area_twice(points)
+        .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get)
 }
 
 /// The length of the interval that `points` cover on each axis.

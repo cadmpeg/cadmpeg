@@ -2633,12 +2633,7 @@ fn winding(brep: &Brep, loop_: &super::LoopRecord) -> Option<f64> {
     if (first[0] - last[0]).portable_hypot(first[1] - last[1]) > BOX_MARGIN * extent {
         return None;
     }
-    Some(
-        points
-            .windows(2)
-            .map(|pair| pair[0][0] * pair[1][1] - pair[1][0] * pair[0][1])
-            .sum(),
-    )
+    Some(cadmpeg_ir::math::planar::polygon_area_twice(&points)?.get())
 }
 
 /// Reverses each loop of seam pairs only whose pcurves close and wind

@@ -326,15 +326,9 @@ pub(crate) fn loop_polygon(
 
 /// Signed area of a closed polygon; positive for counter-clockwise order.
 pub(crate) fn signed_area(polygon: &[Vec2]) -> f64 {
-    let count = polygon.len();
-    (0..count)
-        .map(|index| {
-            let a = polygon[index];
-            let b = polygon[(index + 1) % count];
-            a[0] * b[1] - b[0] * a[1]
-        })
-        .sum::<f64>()
-        / 2.0
+    cadmpeg_ir::math::planar::polygon_area_twice(polygon)
+        .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get)
+        * 0.5
 }
 
 /// Winding of a face whose loops wrap around the one periodic direction of

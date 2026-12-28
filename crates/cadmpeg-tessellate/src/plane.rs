@@ -13,12 +13,8 @@ pub(crate) fn cross2(origin: Uv, a: Uv, b: Uv) -> f64 {
 /// Twice the signed area of a closed polygon; positive when it runs
 /// counterclockwise.
 pub(crate) fn signed_area(points: &[Uv]) -> f64 {
-    let mut sum = 0.0;
-    for (index, point) in points.iter().enumerate() {
-        let next = points[(index + 1) % points.len()];
-        sum += point[0] * next[1] - next[0] * point[1];
-    }
-    sum
+    cadmpeg_ir::math::planar::polygon_area_twice(points)
+        .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get)
 }
 
 pub(crate) fn midpoint(a: Uv, b: Uv) -> Uv {

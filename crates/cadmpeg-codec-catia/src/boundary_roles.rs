@@ -266,11 +266,8 @@ fn polygon_metrics(polygons: &[Vec<Point2>]) -> (f64, f64, Vec<f64>) {
 }
 
 fn polygon_area(polygon: &[Point2]) -> f64 {
-    polygon
-        .iter()
-        .zip(polygon.iter().cycle().skip(1))
-        .map(|(left, right)| left.u * right.v - right.u * left.v)
-        .sum::<f64>()
+    cadmpeg_ir::math::planar::polygon_area_twice(polygon)
+        .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get)
         * 0.5
 }
 
