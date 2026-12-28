@@ -5353,6 +5353,15 @@ pub struct RailOrders {
 
 type DerivedLane = (cadmpeg_ir::ids::ProceduralCurveId, usize, PcurveGeometry);
 
+/// A derived lane whose rail its support gives.
+pub(super) struct RailLane {
+    pub(super) geometry: PcurveGeometry,
+    /// Whether the lane named the other rail before.
+    pub(super) moved: bool,
+}
+
+pub(super) type RailLanes = BTreeMap<SurfaceId, Vec<RailLane>>;
+
 /// The rail orders in which pcurve completion stated its lanes on blends,
 /// which [`state_blend_supports_in_rail_order`] reads.
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -5476,12 +5485,9 @@ impl CompletedRailOrders {
     /// support, its end for the second. The surface on the other side of the
     /// curve names that support, so that no distance decides it: on a coarse
     /// spine the measured distances of both rails can be alike. Returns the
-    /// lanes with a known rail by their blend, each with whether it was moved.
-    fn state_rails(
-        &self,
-        ir: &mut cadmpeg_ir::document::CadIr,
-    ) -> BTreeMap<SurfaceId, Vec<(PcurveGeometry, bool)>> {
-        let mut settled = BTreeMap::<SurfaceId, Vec<(PcurveGeometry, bool)>>::new();
+    /// lanes with a known rail by their blend.
+    fn state_rails(&self, ir: &mut cadmpeg_ir::document::CadIr) -> RailLanes {
+        let mut settled = RailLanes::new();
         let mut reversed = BTreeMap::<SurfaceId, Vec<DerivedLane>>::new();
         if self.rails.is_empty() {
             return settled;
@@ -5538,7 +5544,7 @@ impl CompletedRailOrders {
                 settled
                     .entry(surface.clone())
                     .or_default()
-                    .push((geometry, moved));
+                    .push(RailLane { geometry, moved });
             }
         }
         reverse_lanes(ir, &reversed.iter().collect());

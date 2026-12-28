@@ -5366,10 +5366,7 @@ pub(super) fn restate_departures(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut CadIr,
     statements: &[(PcurveId, DepartureStatement)],
-    (reordered, rails): (
-        &[SurfaceId],
-        &BTreeMap<SurfaceId, Vec<(PcurveGeometry, bool)>>,
-    ),
+    (reordered, rails): (&[SurfaceId], &super::blend::RailLanes),
 ) -> Result<usize, ResourceLimit> {
     struct Restated<'a> {
         position: usize,
@@ -5399,9 +5396,9 @@ pub(super) fn restate_departures(
                 let statement = *statements.get(&pcurve.id)?;
                 let rail = rails
                     .get(&statement.surface)
-                    .and_then(|lanes| lanes.iter().find(|(lane, _)| *lane == pcurve.geometry));
+                    .and_then(|lanes| lanes.iter().find(|lane| lane.geometry == pcurve.geometry));
                 let changed =
-                    reordered.contains(&statement.surface) || rail.is_some_and(|(_, moved)| *moved);
+                    reordered.contains(&statement.surface) || rail.is_some_and(|lane| lane.moved);
                 (changed && pcurve.metadata == statement.stated).then_some((
                     position,
                     statement,
