@@ -221,8 +221,8 @@ fn root_appearance() -> OccurrenceAppearances {
     }
 }
 
-/// The token of the occurrence has no asset. Its identifiers stay bound where
-/// no record gives the body an appearance, and never replace one.
+/// The token of the occurrence has no asset. Its identifiers are bound where
+/// the body has no decoded appearance, and never replace one.
 #[test]
 fn an_undecoded_occurrence_appearance_is_native_and_replaces_no_appearance() {
     let own = appearance("11111111-2222-3333-4444-555555555555", 0.5);
@@ -230,27 +230,33 @@ fn an_undecoded_occurrence_appearance_is_native_and_replaces_no_appearance() {
         base_color: None,
         ..appearance(RED, 1.0)
     };
-    for (origin, shown) in [
-        (None, false),
-        (Some(OwnAppearance::Unclear), true),
-        (Some(OwnAppearance::Undecoded), true),
-        (Some(OwnAppearance::Undecoded), false),
+    let own_undecoded = Appearance {
+        base_color: None,
+        ..appearance("22222222-2222-3333-4444-555555555555", 1.0)
+    };
+    for (origin, bound_first) in [
+        (None, None),
+        (Some(OwnAppearance::Unclear), Some(&own)),
+        (Some(OwnAppearance::Undecoded), Some(&own)),
+        (Some(OwnAppearance::Undecoded), None),
+        (Some(OwnAppearance::Unclear), Some(&own_undecoded)),
     ] {
+        let shown = bound_first == Some(&own);
         let mut ir = cadmpeg_ir::examples::unit_cube().expect("synthetic cube");
         let body = ir.geometry.bodies[0].id.clone();
-        ir.model.appearances = vec![own.clone(), undecoded.clone()];
+        ir.model.appearances = vec![own.clone(), undecoded.clone(), own_undecoded.clone()];
         ir.model.appearance_bindings = Vec::new();
         let mut appearances = root_appearance();
         if let Some(origin) = origin {
             appearances.insert_own(body.clone(), origin);
         }
-        if shown {
+        if let Some(first) = bound_first {
             ir.model
                 .appearance_bindings
                 .push(cadmpeg_test_support::appearance::bare_binding(
                     "test:model:appearance-binding#own",
                     cadmpeg_ir::appearance::AppearanceTarget::Body(body.clone()),
-                    own.id.clone(),
+                    first.id.clone(),
                 ));
         }
         let unstated = bind(
@@ -258,7 +264,7 @@ fn an_undecoded_occurrence_appearance_is_native_and_replaces_no_appearance() {
             &BTreeMap::new(),
             &HashMap::new(),
             &appearances,
-            &BTreeSet::from([undecoded.id.clone()]),
+            &BTreeSet::from([undecoded.id.clone(), own_undecoded.id.clone()]),
             MAX_BOUND_INSTANCES,
         );
         let expected = Unstated {

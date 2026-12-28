@@ -7014,8 +7014,7 @@ pub(crate) fn resolve_face_appearance_bindings(
         .enumerate()
         .map(|(index, face)| (&face.id, (index, owners.of_face(face))))
         .collect::<HashMap<_, _>>();
-    let appearance_index = AppearanceIndex::decoded(&ir.model.appearances, placeholders);
-    let identifiers = AppearanceIndex::identifiers(&ir.model.appearances, placeholders);
+    let appearance_index = AppearanceIndex::new(&ir.model.appearances);
     let shown = |token: &cadmpeg_f3d_native::records::references::DesignVisualToken| {
         appearance_index
             .token(&ir.model.appearances, token)
@@ -7065,13 +7064,12 @@ pub(crate) fn resolve_face_appearance_bindings(
                 }
                 Selection::Absent => {
                     unresolved.push(face.as_str());
-                    let held = identifiers.token(&ir.model.appearances, visual_guid);
-                    let Some(appearance) = held.appearance() else {
-                        continue;
-                    };
-                    appearance
+                    continue;
                 }
             };
+            if placeholders.contains(&appearance.id) {
+                unresolved.push(face.as_str());
+            }
             if let Some(existing) = bound_faces.get(*face) {
                 if *existing != &appearance.id {
                     return Err(CodecError::malformed(format_args!(

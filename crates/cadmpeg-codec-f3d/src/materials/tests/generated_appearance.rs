@@ -559,6 +559,7 @@ fn an_override_with_an_undecoded_token_replaces_no_decoded_appearance() {
     const OWN_UNDECODED: &str = "22222222-2222-3333-4444-555555555555";
     for (own_token, shown, snapshot) in [
         (Some(BODY_VISUAL), BODY_VISUAL, false),
+        (Some(BODY_VISUAL), BODY_VISUAL, true),
         (Some(OWN_UNDECODED), UNDECODED, false),
         (None, UNDECODED, false),
         (None, UNDECODED, true),
@@ -613,6 +614,15 @@ fn an_override_with_an_undecoded_token_replaces_no_decoded_appearance() {
                 .find(|appearance| appearance.id == binding.appearance)
                 .unwrap();
             assert_eq!(bound.visual_guid.as_deref(), Some(shown));
+            let cadmpeg_ir::appearance::AppearanceTarget::Body(body) = &binding.target.entity
+            else {
+                panic!("a body")
+            };
+            assert_eq!(
+                materials.occurrence_appearances.yields(body),
+                snapshot,
+                "{own_token:?}"
+            );
             let unread = F3dLossCode::BodyAppearanceUnread.kind();
             let unread = materials.losses.iter().filter(|loss| loss.code == unread);
             assert_eq!(unread.count(), 1, "{own_token:?} {:#?}", materials.losses);

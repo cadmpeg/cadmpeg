@@ -182,6 +182,11 @@ impl OccurrenceAppearances {
         *held = origin.max(*held);
     }
 
+    #[cfg(test)]
+    pub(super) fn yields(&self, body: &BodyId) -> bool {
+        self.own.get(body) == Some(&OwnAppearance::Undecoded)
+    }
+
     /// Let the own appearance of each body that `undecoded` admits yield to that
     /// of an occurrence.
     pub(super) fn yield_undecoded(&mut self, undecoded: impl Fn(&BodyId) -> bool) {
@@ -472,36 +477,25 @@ pub(crate) fn bind(
             ..Unstated::default()
         };
     }
-    let select = |index: AppearanceIndex| {
-        appearances
-            .set
-            .iter()
-            .map(|set| {
-                set.visual.as_ref().map_or(Selection::Absent, |visual| {
-                    index.token(&ir.model.appearances, visual)
-                })
+    let index = AppearanceIndex::new(&ir.model.appearances);
+    let selected = appearances
+        .set
+        .iter()
+        .map(|set| {
+            set.visual.as_ref().map_or(Selection::Absent, |visual| {
+                index.token(&ir.model.appearances, visual)
             })
-            .collect::<Vec<_>>()
-    };
-    let ids = |selected: &[Selection<'_>]| {
-        selected
-            .iter()
-            .map(|selection| selection.appearance().map(|shown| shown.id.clone()))
-            .collect::<Vec<Option<AppearanceId>>>()
-    };
-    let selected = select(AppearanceIndex::decoded(
-        &ir.model.appearances,
-        placeholders,
-    ));
-    let assets = ids(&selected);
-    let identifiers = ids(&select(AppearanceIndex::identifiers(
-        &ir.model.appearances,
-        placeholders,
-    )));
-    let own_bindings = ir
+        })
+        .collect::<Vec<_>>();
+    let assets = selected
+        .iter()
+        .map(|selection| selection.appearance().map(|shown| shown.id.clone()))
+        .collect::<Vec<Option<AppearanceId>>>();
+    let decoded_bodies = ir
         .model
         .appearance_bindings
         .iter()
+        .filter(|binding| !placeholders.contains(&binding.appearance))
         .filter_map(|binding| match &binding.target.entity {
             AppearanceTarget::Body(body) => Some(body),
             _ => None,
@@ -627,9 +621,10 @@ pub(crate) fn bind(
             }
             continue;
         }
-        let Some(appearance) = assets[nearest].as_ref().or(identifiers[nearest].as_ref()) else {
+        let Some(appearance) = &assets[nearest] else {
             continue;
         };
+        let has_look = !placeholders.contains(appearance);
         for body in *bodies {
             match appearances.own.get(body) {
                 Some(OwnAppearance::Set) => continue,
@@ -639,7 +634,7 @@ pub(crate) fn bind(
                 }
                 Some(OwnAppearance::Unclear | OwnAppearance::Undecoded) | None => {}
             }
-            if assets[nearest].is_none() && own_bindings.contains(body) {
+            if !has_look && decoded_bodies.contains(body) {
                 continue;
             }
             if bound == limit {
@@ -647,8 +642,7 @@ pub(crate) fn bind(
                 continue;
             }
             bound += 1;
-            match appearances.own.get(body) {
-                _ if assets[nearest].is_none() => {}
+            match appearances.own.get(body).filter(|_| has_look) {
                 Some(OwnAppearance::Undecoded) => {
                     undecoded.insert(body);
                 }
@@ -684,7 +678,11 @@ pub(crate) fn bind(
     for record in (0..appearances.set.len())
         .filter(|record| !repeats.contains(record) && !several.contains(record))
         .filter(|record| {
-            assets[*record].is_none() || !populated.contains(record) || partial.contains(record)
+            assets[*record]
+                .as_ref()
+                .is_none_or(|appearance| placeholders.contains(appearance))
+                || !populated.contains(record)
+                || partial.contains(record)
         })
     {
         native.push(&appearances.set[record].name());

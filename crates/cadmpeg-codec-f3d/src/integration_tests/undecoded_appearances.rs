@@ -2,8 +2,8 @@
 //! Material assignments whose visual token has no decoded appearance.
 //!
 //! The assignment gives an appearance with the identifiers of the token and no
-//! look. A face, an occurrence, or a count of the decoded appearances does not
-//! take it for a decoded one.
+//! look. A face or an occurrence with the token charges a loss, and the
+//! appearance hides no decoded one.
 
 use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_test_support::appearance::shown_color;
@@ -113,10 +113,12 @@ fn an_occurrence_with_the_undecoded_token_of_its_body_is_native() {
         assert_eq!(native, 1, "{map:?}");
         let assumed = losses(&result, "appearance.occurrence-appearance-assumed");
         assert_eq!(assumed, 0, "{map:?}");
-        let [binding] = result.ir().model.appearance_bindings.as_slice() else {
-            panic!("the identifiers of the body alone")
+        let model = &result.ir().model;
+        let [identifiers] = model.appearances.as_slice() else {
+            panic!("the identifiers of the token alone")
         };
-        assert!(binding.target.path.is_none(), "{map:?}");
+        assert_eq!(identifiers.visual_guid.as_deref(), Some(UNDECODED));
+        assert!(!model.appearance_bindings.is_empty(), "{map:?}");
     }
 }
 

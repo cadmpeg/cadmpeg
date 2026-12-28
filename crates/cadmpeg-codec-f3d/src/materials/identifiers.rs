@@ -54,3 +54,6 @@ pub(crate) fn uncover(ir: &mut CadIr, placeholders: &BTreeSet<AppearanceId>) {
             || !placeholders.contains(&binding.appearance)
     });
 }
+
+#[cfg(test)]
+mod tests;
