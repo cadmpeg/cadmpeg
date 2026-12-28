@@ -1328,7 +1328,7 @@ fn summary(artifact: &Artifact, json_output: bool) -> Result<()> {
             }
             if let Some(summary) = &report.summary {
                 if let Some(format) = summary.identity.format() {
-                    rows.push(("inspect_format".to_owned(), format.clone().into()));
+                    rows.push(("inspect_format".to_owned(), format.to_owned().into()));
                 }
                 push_dialect_layers_summary(
                     &mut rows,
@@ -1404,7 +1404,7 @@ fn summary(artifact: &Artifact, json_output: bool) -> Result<()> {
                     None => (None, None),
                 };
                 if let Some(payload) = payload {
-                    rows.push(("export_payload".to_owned(), payload.clone().into()));
+                    rows.push(("export_payload".to_owned(), payload.to_owned().into()));
                 }
                 rows.push((
                     "export_target".to_owned(),
@@ -1535,7 +1535,7 @@ fn push_decode_summary(
     dialects: bool,
 ) -> Result<()> {
     if let Some(format) = decode.identity.format() {
-        rows.push(("decode_format".to_owned(), format.clone().into()));
+        rows.push(("decode_format".to_owned(), format.to_owned().into()));
     }
     if let Some(transfer) = decode
         .transfer
@@ -1677,7 +1677,7 @@ fn push_dialect_summary(
     if let Some(instance) = matched.instance() {
         rows.push((
             format!("{prefix}_dialect_instance"),
-            instance.clone().into(),
+            instance.to_owned().into(),
         ));
     }
     if !matched.declared().is_empty() {
