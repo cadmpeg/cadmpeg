@@ -209,10 +209,10 @@ fn surface(
         INTEGER_COMB,
         "names no position indices",
     )?;
-    let components = read_pool(&position_pool, pools, CombPool::Vectors, |tooth| {
+    let components = read_pool(&position_pool, pools, &CombPool::Vectors, |tooth| {
         tooth.reals("values")
     })?;
-    let indices = read_pool(&position_indices, pools, CombPool::Integers, |tooth| {
+    let indices = read_pool(&position_indices, pools, &CombPool::Integers, |tooth| {
         tooth.integers("values")
     })?;
     let placement = placement(mesh, nodes)?;
@@ -272,12 +272,12 @@ fn vertex_normals(
         "names no normal indices",
     )
     .ok()?;
-    let components = read_pool(&pool, pools, CombPool::Vectors, |tooth| {
+    let components = read_pool(&pool, pools, &CombPool::Vectors, |tooth| {
         tooth.reals("values")
     })
     .ok()?;
     if components.len() / POSITION_COMPONENTS != vertex_count
-        || read_pool(&indices, pools, CombPool::Integers, |tooth| {
+        || read_pool(&indices, pools, &CombPool::Integers, |tooth| {
             tooth.integers("values")
         })
         .ok()?
@@ -324,7 +324,7 @@ enum CombPool {
 fn read_pool<T>(
     comb: &Node<'_>,
     nodes: &BTreeMap<u32, Node<'_>>,
-    pool: CombPool,
+    pool: &CombPool,
     values_of: impl Fn(&Node<'_>) -> Option<Vec<T>>,
 ) -> Result<Vec<T>, &'static str> {
     let (count_field, tooth_kind, missing_count, missing_tooth, missing_values, short) = match pool
