@@ -788,11 +788,11 @@ fn earth_anchor_applies_legacy_zero_reset_unset_and_finiteness_checks() {
     let unset = chunk_for(2, [-1.234_321_012_343_21e308, 0.0, 0.0]);
     assert_eq!(run(&unset, Some(2_348_834_429)).0.expect("unset"), None);
 
-    let nan = chunk_for(2, [f64::NAN, 0.0, 0.0]);
-    assert!(run(&nan, Some(2_348_834_429)).0.is_err());
-
-    let inf = chunk_for(2, [0.0, f64::INFINITY, 0.0]);
-    assert!(run(&inf, Some(2_348_834_429)).0.is_err());
+    for coords in [[f64::NAN, 0.0, 0.0], [0.0, f64::INFINITY, 0.0]] {
+        let (result, warnings) = run(&chunk_for(2, coords), Some(2_348_834_429));
+        assert_eq!(result.expect("the settings record stays readable"), None);
+        assert_eq!(warnings.iter().count(), 1, "{warnings:?}");
+    }
 }
 
 #[test]

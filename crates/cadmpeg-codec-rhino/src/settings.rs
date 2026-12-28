@@ -1492,16 +1492,9 @@ fn parse_earth_anchor<'a>(
 ) -> Result<Option<EarthAnchor>, FramingError> {
     let (mut payload, _) = anonymous_payload(data, reader, archive, "earth anchor", warnings)?;
     let version = anonymous_version(&mut payload, "earth anchor")?;
-    let coord_offset = payload.position();
     let latitude = payload.f64()?;
     let longitude = payload.f64()?;
     let elevation = payload.f64()?;
-    if !latitude.is_finite() || !longitude.is_finite() || !elevation.is_finite() {
-        return Err(FramingError::structural(
-            coord_offset,
-            "earth anchor coordinates are not finite",
-        ));
-    }
     point(&mut payload)?;
     vector(&mut payload)?;
     vector(&mut payload)?;
@@ -1516,6 +1509,12 @@ fn parse_earth_anchor<'a>(
         ],
     )?;
     payload.skip_remaining()?;
+    if !latitude.is_finite() || !longitude.is_finite() || !elevation.is_finite() {
+        warnings.push(format_args!(
+            "earth anchor coordinates are not finite; the anchor is left out"
+        ));
+        return Ok(None);
+    }
     let legacy_zero = version.1 < 2 && latitude == 0.0 && longitude == 0.0 && elevation == 0.0;
     if legacy_zero && writer_version.is_none() {
         warnings.push_coded(
