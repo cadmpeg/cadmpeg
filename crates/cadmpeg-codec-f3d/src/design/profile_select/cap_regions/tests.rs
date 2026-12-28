@@ -11,7 +11,7 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::planar::encloses;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::scalar::{Length, PositiveLength};
 
 use crate::design::geometry::{signed_polygon_area, AtomicSketchRegion, ProfileGeometryWork};
 use cadmpeg_f3d_native::history_records::{
@@ -1381,4 +1381,71 @@ fn an_overlap_between_two_heights_of_many_is_found() {
     for bump in [300, 301] {
         assert!(!disjoint(&right(Some(bump))), "{bump}");
     }
+}
+
+fn straight(start: (f64, f64), end: (f64, f64)) -> super::PlanarSegment {
+    super::PlanarSegment::Line {
+        start: Point2::new(start.0, start.1),
+        end: Point2::new(end.0, end.1),
+    }
+}
+
+#[test]
+fn a_shallow_line_above_an_interior_point_is_inside() {
+    let pieces = [
+        straight((5.0, 0.9), (15.0, 1.1)),
+        straight((15.0, 1.1), (-5.0, 1.5)),
+        straight((-5.0, 1.5), (-5.0, -2.0)),
+        straight((-5.0, -2.0), (5.0, -2.0)),
+        straight((5.0, -2.0), (5.0, 0.9)),
+    ];
+    assert!(super::carrier_pieces_contain(
+        &pieces,
+        Point2::new(0.0, 0.0),
+        1.0
+    ));
+    assert!(!super::carrier_pieces_contain(
+        &pieces,
+        Point2::new(100.0, 0.0),
+        1.0
+    ));
+}
+
+#[test]
+fn a_shallow_arc_above_an_interior_point_is_inside() {
+    let center = Point2::new(10.0, -100.0);
+    let radius = 101.2;
+    let shoulder = |height: f64| std::f64::consts::PI - ((height - center.v) / radius).asin();
+    let start_angle = shoulder(1.15);
+    let end_angle = shoulder(0.9);
+    let at = |angle: f64| {
+        Point2::new(
+            center.u + radius * angle.cos(),
+            center.v + radius * angle.sin(),
+        )
+    };
+    let start = at(start_angle);
+    let end = at(end_angle);
+    let pieces = [
+        super::PlanarSegment::Arc {
+            center,
+            radius: PositiveLength::new(radius).unwrap(),
+            start_angle,
+            end_angle,
+        },
+        straight((end.u, end.v), (end.u, -2.0)),
+        straight((end.u, -2.0), (-5.0, -2.0)),
+        straight((-5.0, -2.0), (-5.0, start.v)),
+        straight((-5.0, start.v), (start.u, start.v)),
+    ];
+    assert!(super::carrier_pieces_contain(
+        &pieces,
+        Point2::new(0.0, 0.0),
+        1.0
+    ));
+    assert!(!super::carrier_pieces_contain(
+        &pieces,
+        Point2::new(100.0, 0.0),
+        1.0
+    ));
 }
