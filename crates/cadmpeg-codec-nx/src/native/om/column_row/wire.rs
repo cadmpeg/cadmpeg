@@ -139,6 +139,7 @@ fn zip_compact_targets<T, const N: usize>(
         .map_err(|_| "compact index count mismatch".to_string())
 }
 
+#[derive(Clone, Copy)]
 pub(in crate::native::om) struct IndexRowQuad<'a> {
     pub(in crate::native::om) indices: &'a [u32; 4],
     pub(in crate::native::om) raw: &'a [NativeBytes<Vec<u8>>; 4],
