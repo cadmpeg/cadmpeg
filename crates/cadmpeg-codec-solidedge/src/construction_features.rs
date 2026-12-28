@@ -298,7 +298,7 @@ pub(crate) fn project(
                 };
                 let direction = read.side_unread.map_or_else(
                     || {
-                        "side 1 is read against the outward face normals and side 2 along them"
+                        "side 1 is read against the outward face normals and side 2 along them, which is assumed for the faces of a construction surface"
                             .to_owned()
                     },
                     |reason| {

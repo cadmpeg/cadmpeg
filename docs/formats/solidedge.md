@@ -3897,18 +3897,23 @@ terminal zero byte. After the name, these slots hold object identifiers:
 The source must have class `CLSID_JMPart` or `CLSID_JMConstruction`.
 The face reference must have class `CLSID_JMTopologyProxy`. The distance
 reference must resolve to a finite dimension or scalar through the measure
-reader. A missing or invalid operand leaves the operation unresolved and
-charges `feature.construction-offset-unread`. The feature has unstated
-members when an operand is unresolved or the face selection is incomplete
-(§7.6). An incomplete face selection charges `feature.selection-unread`. The
-reader retains the source and proxy as a native selection. It reads the
-dimension in metres as the offset distance and the operation as a copy
-offset. Side `1` offsets the faces against their outward normals. The decoder
-reads side `2` along them, as the extent side of §6.2. A distance of zero
-copies the faces in place, and the side then has no effect. When the side does
-not read, the decoder states the offset along the outward normals. This reading
-charges `feature.construction-offset-assumed`: the output closure remains
-unresolved, and so does face membership when the face selection is incomplete.
+reader. A missing or invalid source, face or distance operand leaves the
+operation unresolved and charges `feature.construction-offset-unread`. The
+feature has unstated members when one of these operands is unresolved or the
+face selection is incomplete (§7.6). An incomplete face selection charges
+`feature.selection-unread`. The reader retains the source and proxy as a native
+selection. It reads the dimension in metres as the offset distance and the
+operation as a copy offset.
+
+On the faces of a solid body, side `1` offsets against the outward normals and
+side `2` along them: a planar face moves by the distance, and a cylindrical
+face keeps its axis and changes its radius by the distance. A distance of zero
+copies the faces in place, and the side then has no effect. The decoder reads
+the sides of a construction surface in the same way. A missing or invalid side
+does not leave the operation unresolved: the decoder states the offset along
+the outward normals. Each offset charges `feature.construction-offset-assumed`,
+which names the assumed direction and the output closure, and also face
+membership when the face selection is incomplete.
 
 A construction object with the counted ASCII function name
 `JMExtrudedSurfaceAssocFunc` stores an extruded surface. These slots hold

@@ -385,11 +385,11 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 
 ### DR-3808. Construction offset direction and face membership
 
-**Question.** Which fields select offset direction, face membership and output closure?
+**Question.** How does the side of an offset follow the normal of a construction surface face, which fields complete the face membership, and which field selects output closure?
 
-**Known.** Section 12.1 states the counted offset function and its source, topology proxy and distance slots. The reader checks operand classes. It assumes a copy offset along surface normals and charges `feature.construction-offset-assumed`.
+**Known.** Section 12.1 states the counted offset function, its source, topology proxy, side and distance slots, and the direction of both sides on the faces of a solid body. On a cylindrical face of an extruded arc surface, side `2` offsets away from the axis and side `1` towards it; the relation to the normal of that face is not established. The decoder reads the sides of a construction surface as on a solid body and charges `feature.construction-offset-assumed`. The slot 152 bytes after the function name identifies a `Double Value Object` that holds `109`; it is not read. The proxy holds one geometry record for each selected face, and a selection whose record count differs from the stored count is incomplete (§7.6). The output closure is not read.
 
-**Need.** Save a base part with one construction offset and an unchanged second save. Save one variant per change: reverse direction, select a different face, change distance, enable closure, and use a construction surface as the source. Reopen and rebuild each variant. Compare the function slots and proxy payloads.
+**Need.** Save an offset to each side of a planar construction surface and of two extruded arc surfaces whose profiles run in opposite senses. Save the offset of a face that has a hole with closure enabled and with closure disabled. Save one variant that selects a different face and one that selects a conical, a toroidal and a spline face. Reopen and rebuild each variant. Compare the function slots, the proxy payloads and the faces of the construction body.
 
 ### DR-3809. Revolve sense for a profile across the axis
 
