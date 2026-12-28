@@ -1116,3 +1116,51 @@ fn unreferenced_polyline_and_polygonal_carriers_stay_writable() {
         writable.omitted
     );
 }
+
+#[test]
+fn bounded_edge_on_polyline_reports_dropped_interval() {
+    use cadmpeg_ir::geometry::sampled::{PolylineCurve, PolylineSamples, PolylineVertex};
+    use cadmpeg_ir::geometry::Curve;
+    use cadmpeg_ir::ids::CurveId;
+    use cadmpeg_ir::topology::EdgeCarrier;
+
+    let mut ir = cube();
+    let polyline_id = CurveId::mint("test:model:curve#bounded_polyline").expect("identity grammar");
+    let polyline = PolylineCurve::new(
+        PolylineSamples::Parameterized {
+            vertices: vec![
+                PolylineVertex {
+                    parameter: 0.0,
+                    point: Point3::new(0.0, 0.0, 0.0),
+                },
+                PolylineVertex {
+                    parameter: 1.0,
+                    point: Point3::new(1.0, 0.0, 0.0),
+                },
+                PolylineVertex {
+                    parameter: 2.0,
+                    point: Point3::new(2.0, 0.0, 0.0),
+                },
+            ]
+            .try_into()
+            .expect("polyline samples"),
+        },
+        0.0,
+    )
+    .expect("valid polyline");
+    ir.geometry.curves.push(Curve::new(
+        polyline_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Polyline(polyline)),
+    ));
+    let edge_id = ir.geometry.edges[0].id.clone();
+    ir.geometry.edges[0].carrier =
+        EdgeCarrier::new(Some(polyline_id), Some([0.0, 1.0])).expect("bounded");
+    let writable = writable_model(&ir).expect("the model is writable");
+    assert!(
+        writable
+            .dropped_edge_intervals
+            .contains(&edge_id.to_string()),
+        "bounded polyline edge must report dropped interval: {:?}",
+        writable.dropped_edge_intervals
+    );
+}

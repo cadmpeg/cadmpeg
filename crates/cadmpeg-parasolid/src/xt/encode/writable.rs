@@ -269,7 +269,7 @@ pub fn writable_model(ir: &CadIr) -> Result<WritableModel<'_>, CodecError> {
     let fitted_curves: Vec<_> = curves.iter().map(ToString::to_string).collect();
     let found = FoundSteps::default();
     let ir = ball_supports::with_ball_supports(ir, &found)?;
-    let (ir, mut reduced, dropped_edge_intervals) = reduced_model_of(ir, &found)?;
+    let (ir, mut reduced, mut dropped_edge_intervals) = reduced_model_of(ir, &found)?;
     let rewrite = without_opaque_carriers(ir);
     let (ir, opaque, derived) = (rewrite.ir, rewrite.omission, rewrite.derived);
     reduced.extend(rewrite.reduced);
@@ -292,6 +292,19 @@ pub fn writable_model(ir: &CadIr) -> Result<WritableModel<'_>, CodecError> {
     let restated_sweep_vectors = restated_sweep_vectors(&ir);
     let restated_offset_extensions = restated_offset_extensions(&ir);
     let vertex_intervals = vertex_intervals(&ir)?;
+    {
+        let records = TopologyRecords::new(&ir.geometry);
+        for edge in &ir.geometry.edges {
+            if let EdgeCarrier::Bounded(curve, _) = &edge.carrier {
+                if matches!(
+                    records.curves(curve.as_str()).map(|curve| &curve.geometry),
+                    Some(CurveGeometry::Solved(SolvedCurveGeometry::Polyline(_)))
+                ) {
+                    dropped_edge_intervals.push(edge.id.to_string());
+                }
+            }
+        }
+    }
     Ok(WritableModel {
         ir,
         reduced,

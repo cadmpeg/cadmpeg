@@ -1523,7 +1523,7 @@ fn a_trim_end_that_nothing_places_holds_null_reals() {
 }
 
 #[test]
-fn bounded_edge_on_polyline_states_a_trimmed_curve() {
+fn bounded_edge_on_polyline_writes_untrimmed_polyline_and_reads_back() {
     use cadmpeg_ir::geometry::sampled::{PolylineCurve, PolylineSamples, PolylineVertex};
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::ids::CurveId;
@@ -1559,21 +1559,32 @@ fn bounded_edge_on_polyline_states_a_trimmed_curve() {
         CurveGeometry::Solved(SolvedCurveGeometry::Polyline(polyline)),
     ));
     ir.geometry.edges[0].carrier = EdgeCarrier::new(Some(id), Some([0.0, 1.0])).expect("bounded");
-    let stream = write_transmit_stream(&ir, &profile()).expect("trimmed polyline stream");
+    let stream = write_transmit_stream(&ir, &profile()).expect("polyline stream");
     let records = framed(&stream);
     let [polyline_index] = indices_of(&records, crate::records::node_type::POLYLINE)[..] else {
         panic!("one POLYLINE node");
     };
-    let trim = records
-        .nodes()
-        .find(|node| {
+    assert!(
+        !records.nodes().any(|node| {
             node.kind() == crate::records::node_type::TRIMMED_CURVE
                 && node.pointer("basis_curve") == Some(polyline_index)
-        })
-        .expect("bounded edge on a polyline must emit a TRIMMED_CURVE over it");
-    assert_eq!(
-        [trim.real("parm_1"), trim.real("parm_2")],
-        [Some(0.0), Some(1.0)]
+        }),
+        "must not emit undocumented TRIMMED_CURVE over POLYLINE"
+    );
+    assert!(
+        records.nodes().any(|node| {
+            node.kind() == crate::records::node_type::EDGE
+                && node.pointer("curve") == Some(polyline_index)
+        }),
+        "EDGE.curve must name the POLYLINE directly"
+    );
+    let graph = read_back(&stream);
+    assert!(
+        graph
+            .trimmed_curves()
+            .iter()
+            .all(|trimmed| trimmed.state.basis() != polyline_index),
+        "read-back graph must hold no TRIMMED_CURVE over POLYLINE"
     );
 }
 
@@ -1587,14 +1598,102 @@ fn bounded_edge_on_surface_curve_states_a_trimmed_curve() {
     ir.geometry.edges[0].carrier = EdgeCarrier::new(Some(id), Some([0.0, 1.0])).expect("bounded");
     let stream = write_transmit_stream(&ir, &profile()).expect("trimmed surface curve stream");
     let records = framed(&stream);
+    let [sp_curve] = indices_of(&records, crate::records::node_type::SP_CURVE)[..] else {
+        panic!("one SP_CURVE node");
+    };
     let trim = records
         .nodes()
-        .find(|node| node.kind() == crate::records::node_type::TRIMMED_CURVE)
-        .expect("bounded edge on a surface curve must emit a TRIMMED_CURVE");
+        .find(|node| {
+            node.kind() == crate::records::node_type::TRIMMED_CURVE
+                && node.pointer("basis_curve") == Some(sp_curve)
+        })
+        .expect("bounded edge on a surface curve must emit a TRIMMED_CURVE over it");
     assert_eq!(
         [trim.real("parm_1"), trim.real("parm_2")],
         [Some(0.0), Some(1.0)]
     );
+    let graph = read_back(&stream);
+    assert!(graph
+        .trimmed_curves()
+        .iter()
+        .any(|trimmed| trimmed.state.basis() == sp_curve));
+}
+
+#[test]
+fn bounded_edge_on_trimmed_surface_curve_reads_back() {
+    use cadmpeg_ir::ids::CurveId;
+    use cadmpeg_ir::topology::EdgeCarrier;
+
+    let mut ir = surface_curve_model([0.0, 1.5]);
+    let id = CurveId::mint("test:model:crv#surface-curve").expect("identity grammar");
+    ir.geometry.edges[0].carrier = EdgeCarrier::new(Some(id), Some([0.25, 1.25])).expect("bounded");
+    let stream = write_transmit_stream(&ir, &profile()).expect("nested trimmed surface curve");
+    let records = framed(&stream);
+    let [sp_curve] = indices_of(&records, crate::records::node_type::SP_CURVE)[..] else {
+        panic!("one SP_CURVE node");
+    };
+    let graph = read_back(&stream);
+    let inner = graph
+        .trimmed_curves()
+        .into_iter()
+        .find(|trimmed| trimmed.state.basis() == sp_curve)
+        .expect("inner TRIMMED_CURVE over SP_CURVE");
+    let inner_xmt = inner.xmt;
+    let inner_params = records
+        .nodes()
+        .find(|node| node.index() == inner_xmt)
+        .expect("inner node");
+    assert_eq!(
+        [inner_params.real("parm_1"), inner_params.real("parm_2")],
+        [Some(0.0), Some(1.5)]
+    );
+    let outer = graph
+        .trimmed_curves()
+        .into_iter()
+        .find(|trimmed| trimmed.state.basis() == inner_xmt)
+        .expect("outer TRIMMED_CURVE over inner TRIMMED_CURVE");
+    let outer_params = records
+        .nodes()
+        .find(|node| node.index() == outer.xmt)
+        .expect("outer node");
+    assert_eq!(
+        [outer_params.real("parm_1"), outer_params.real("parm_2")],
+        [Some(0.25), Some(1.25)]
+    );
+    assert!(
+        records.nodes().any(|node| {
+            node.kind() == crate::records::node_type::EDGE
+                && node.pointer("curve") == Some(outer.xmt)
+        }),
+        "EDGE.curve must name the outer TRIMMED_CURVE"
+    );
+}
+
+#[test]
+fn a_curve_with_a_tiny_valid_weight_writes_its_homogeneous_poles() {
+    use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::math::Point3;
+
+    let mut ir = example_cube();
+    let tiny = 1.0e-20_f64;
+    let nurbs = NurbsCurve::from_lanes(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1000.0, 0.0, 0.0)],
+        Some(vec![tiny, tiny]),
+        false,
+    )
+    .expect("valid tiny-weight NURBS curve");
+    ir.geometry.curves[0].geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs));
+    let stream = write_transmit_stream(&ir, &profile()).expect("tiny weight curve must write");
+    let graph = read_back(&stream);
+    let [b_curve] = indices_of(&framed(&stream), crate::records::node_type::B_CURVE)[..] else {
+        panic!("one B_CURVE node");
+    };
+    assert!(graph
+        .get(crate::xt::node_kind::NodeKind::BCurve, b_curve)
+        .is_some());
 }
 
 #[test]

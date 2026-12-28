@@ -251,9 +251,10 @@ pub(crate) fn encode(
     }
     if let Some(first) = writable.dropped_edge_intervals.first() {
         losses.push(XtLossCode::WriterEdgeIntervalDropped.note(format!(
-            "the transmit stream states the procedural carrier of {} edge(s) as its solved \
-             cache, on which the edge interval leaves the knot domain or misses the edge \
-             vertices; the interval does not read back, first {first}",
+            "the transmit stream omits the interval of {} bounded edge(s), either because a \
+             procedural carrier was reduced to its solved cache where the interval leaves the \
+             knot domain or misses the vertices, or because a polyline edge states no \
+             TRIMMED_CURVE, first {first}",
             writable.dropped_edge_intervals.len()
         )));
     }

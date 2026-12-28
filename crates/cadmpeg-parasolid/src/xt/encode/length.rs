@@ -105,9 +105,6 @@ fn homogeneous_poles(
     let mut out = Vec::new();
     for (point, weight) in poles {
         let point = point.get();
-        if weight.is_some_and(|w| w.abs() <= f64::EPSILON) {
-            return None;
-        }
         let homogeneous = [point.x, point.y, point.z].map(|value| match weight {
             Some(w) => weighted_metres(value, w, scale),
             None => metres(value, scale),
