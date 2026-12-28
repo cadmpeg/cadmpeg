@@ -15,6 +15,58 @@
 # and read the diff as a classification change.
 
 [[file]]
+filename = "freecad_fcstd/fixtures/PartRev.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+generator = "freecad_fcstd/author_turn_sense_fixture.py"
+acquisition_date = "2026-12-28"
+license = "CC0-1.0"
+sha256 = "9bab113e3759ec1506e87cb749b19a3a3be810d829497bac3a8afa859620b189"
+notes = "Part revolution through 90 degrees about +Z; a 10 by 5 mm rectangle at radii 10 to 20 mm and heights 5 to 10 mm."
+
+[[file]]
+filename = "freecad_fcstd/fixtures/GrooveFwdtwo.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+generator = "freecad_fcstd/author_turn_sense_fixture.py"
+acquisition_date = "2026-12-28"
+license = "CC0-1.0"
+sha256 = "6b9bfaee69f628fd58499c5f12250be00f63fb99dc6fb3971710eb845892c582"
+notes = "PartDesign Groove with Angle 90 degrees, Angle2 45 degrees, and Reversed false; radial end faces at +90 and -45 degrees about +Z."
+
+[[file]]
+filename = "freecad_fcstd/fixtures/GrooveRevtwo.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+generator = "freecad_fcstd/author_turn_sense_fixture.py"
+acquisition_date = "2026-12-28"
+license = "CC0-1.0"
+sha256 = "03f496458cd60fb04fe3910db0208d518e148c6fc273164ba8501523f16d0c04"
+notes = "PartDesign Groove with Angle 90 degrees, Angle2 45 degrees, and Reversed true; radial end faces at -90 and +45 degrees about +Z."
+
+[[file]]
+filename = "freecad_fcstd/fixtures/RevolutionRevtwo.FCStd"
+format = "fcstd"
+dialect = "fcstd:schema-4"
+author = "cadmpeg project contributors"
+authoring_app = "FreeCAD"
+authoring_app_version = "1.1.4"
+generator = "freecad_fcstd/author_turn_sense_fixture.py"
+acquisition_date = "2026-12-28"
+license = "CC0-1.0"
+sha256 = "94761db7827e7efe6d149c992b8b911e74f8a47feaffe8db61994621776f2096"
+notes = "PartDesign Revolution with Angle 90 degrees, Angle2 45 degrees, and Reversed true; radial end faces at -90 and +45 degrees about +Z."
+
+[[file]]
 filename = "freecad_fcstd/fixtures/application_payloads.FCStd"
 format = "fcstd"
 dialect = "fcstd:schema-4"
