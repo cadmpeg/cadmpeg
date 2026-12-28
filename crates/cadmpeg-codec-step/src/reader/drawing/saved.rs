@@ -181,7 +181,9 @@ impl<'a> Reader<'a> {
         if model.is_none() {
             unstated.push("a draughting model".to_owned());
         }
-        let unit = self.length_unit(model.as_ref().and_then(|(_, area)| area.context))?;
+        let unit = self
+            .context_units(model.as_ref().and_then(|(_, area)| area.context))?
+            .0;
         let values = model.as_ref().and_then(|(_, area)| area.items);
         if let Some((id, _)) = model.as_ref().filter(|_| values.is_none()) {
             unstated.push(format!("the items of draughting model #{id}"));
