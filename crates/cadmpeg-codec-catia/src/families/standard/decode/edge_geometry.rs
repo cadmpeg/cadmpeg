@@ -3,7 +3,6 @@
 
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::brep::procedural::ProceduralIndex;
-use cadmpeg_ir::brep::wire_body::WireBodyIds;
 use cadmpeg_ir::eval::analytic_surface_parameters;
 use cadmpeg_ir::eval::arc_chart::ArcChart;
 use cadmpeg_ir::eval::carrier_ends::edge_curve_misses;
