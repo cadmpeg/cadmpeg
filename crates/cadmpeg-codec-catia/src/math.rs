@@ -55,6 +55,14 @@ pub(crate) fn range_in_knots(range: [f64; 2], knots: [f64; 2]) -> bool {
         && range[1] <= knots[1] + tolerance
 }
 
+/// Whether a line in the parameters of a surface of revolution both turns and
+/// climbs. A line that differs from a ruling or a circle by the rounding of its
+/// stored parameters is no helix.
+pub(crate) fn is_helical(radius: f64, turn: f64, climb: f64) -> bool {
+    const LEAST_MM: f64 = 1.0e-9;
+    (radius * turn).abs() > LEAST_MM && climb.abs() > LEAST_MM
+}
+
 pub(crate) fn degrees_to_radians(degrees: f64) -> f64 {
     degrees * std::f64::consts::PI / 180.0
 }
