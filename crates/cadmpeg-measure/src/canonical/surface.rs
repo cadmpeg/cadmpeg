@@ -416,7 +416,9 @@ impl<'ir> NurbsChart<'ir> {
             u,
             v,
             |uv| {
-                super::column::nurbs_surface_partials_fast_in_domain_with_hint(
+                super::column::nurbs_surface_fast_in_domain_with_hint::<
+                    super::column::PartialsContraction,
+                >(
                     eval,
                     self.surface,
                     uv,
@@ -478,7 +480,9 @@ impl<'ir> NurbsChart<'ir> {
             u,
             v,
             |uv| {
-                super::column::nurbs_surface_point_fast_in_domain_with_hint(
+                super::column::nurbs_surface_fast_in_domain_with_hint::<
+                    super::column::PointContraction,
+                >(
                     eval,
                     self.surface,
                     uv,

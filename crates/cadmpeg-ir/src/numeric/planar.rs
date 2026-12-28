@@ -854,7 +854,7 @@ pub fn align_polygons_periodic(
     };
     let shift = |value: f64, target: f64, period: Option<f64>| {
         period.map_or(0.0, |period| {
-            super::period::nearest_turn(value, target, period) - value
+            crate::math::period::nearest_turn(value, target, period) - value
         })
     };
     let target = middle(&polygons[outer]);

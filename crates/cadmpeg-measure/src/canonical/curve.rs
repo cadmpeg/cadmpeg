@@ -359,6 +359,29 @@ impl<'ir> CurveChart<'ir> {
         magnitude.is_finite().then_some(magnitude)
     }
 
+    fn cached_nurbs_point_and_tangent(
+        &self,
+        eval: &Eval<'_, '_>,
+        t: f64,
+        local: &mut Option<super::column::CurveSpanPower>,
+    ) -> Measure<Option<(Point3, Vector3)>> {
+        let Some(nurbs) = self.nurbs else {
+            return Ok(None);
+        };
+        super::column::nurbs_curve_point_and_tangent_cached(
+            eval,
+            nurbs,
+            t,
+            &self.placement,
+            &self.span_cache,
+            local,
+        )
+    }
+
+    fn unsupported(&self, reason: UnavailableReason) -> MeasureFailure {
+        MeasureFailure::unavailable(reason, Some(self.id()), "the curve has no parameterization")
+    }
+
     pub(crate) fn point_and_tangent(
         &self,
         eval: &Eval<'_, '_>,
@@ -396,25 +419,12 @@ impl<'ir> CurveChart<'ir> {
             }
             CurveShape::Degenerate { point } => Ok((*point, Vector3::new(0.0, 0.0, 0.0))),
             CurveShape::Evaluated => {
-                if let Some(nurbs) = self.nurbs {
-                    if let Some(evaluated) = super::column::nurbs_curve_point_and_tangent_cached(
-                        eval,
-                        nurbs,
-                        t,
-                        &self.placement,
-                        &self.span_cache,
-                        local,
-                    )? {
-                        return Ok(evaluated);
-                    }
+                if let Some(evaluated) = self.cached_nurbs_point_and_tangent(eval, t, local)? {
+                    return Ok(evaluated);
                 }
                 Ok((self.point(eval, t)?, self.tangent(eval, t)?))
             }
-            CurveShape::Unsupported(reason) => Err(MeasureFailure::unavailable(
-                *reason,
-                Some(self.id()),
-                "the curve has no parameterization",
-            )),
+            CurveShape::Unsupported(reason) => Err(self.unsupported(*reason)),
         }
     }
 
@@ -436,18 +446,11 @@ impl<'ir> CurveChart<'ir> {
             }
             CurveShape::Degenerate { point } => Ok(*point),
             CurveShape::Evaluated => {
-                if let Some(nurbs) = self.nurbs {
-                    let mut local = None;
-                    if let Some((point, _)) = super::column::nurbs_curve_point_and_tangent_cached(
-                        eval,
-                        nurbs,
-                        t,
-                        &self.placement,
-                        &self.span_cache,
-                        &mut local,
-                    )? {
-                        return Ok(point);
-                    }
+                let mut local = None;
+                if let Some((point, _)) =
+                    self.cached_nurbs_point_and_tangent(eval, t, &mut local)?
+                {
+                    return Ok(point);
                 }
                 eval.charge(1)?;
                 let local = match &self.curve.geometry {
@@ -462,11 +465,7 @@ impl<'ir> CurveChart<'ir> {
                 };
                 Ok(self.body.point(local.get()))
             }
-            CurveShape::Unsupported(reason) => Err(MeasureFailure::unavailable(
-                *reason,
-                Some(self.id()),
-                "the curve has no parameterization",
-            )),
+            CurveShape::Unsupported(reason) => Err(self.unsupported(*reason)),
         }
     }
 
@@ -485,18 +484,11 @@ impl<'ir> CurveChart<'ir> {
             }
             CurveShape::Degenerate { .. } => Ok(Vector3::new(0.0, 0.0, 0.0)),
             CurveShape::Evaluated => {
-                if let Some(nurbs) = self.nurbs {
-                    let mut local = None;
-                    if let Some((_, tangent)) = super::column::nurbs_curve_point_and_tangent_cached(
-                        eval,
-                        nurbs,
-                        t,
-                        &self.placement,
-                        &self.span_cache,
-                        &mut local,
-                    )? {
-                        return Ok(tangent);
-                    }
+                let mut local = None;
+                if let Some((_, tangent)) =
+                    self.cached_nurbs_point_and_tangent(eval, t, &mut local)?
+                {
+                    return Ok(tangent);
                 }
                 if matches!(
                     self.curve.geometry,
@@ -514,11 +506,7 @@ impl<'ir> CurveChart<'ir> {
                 })?;
                 Ok(self.body.vector(local.get()))
             }
-            CurveShape::Unsupported(reason) => Err(MeasureFailure::unavailable(
-                *reason,
-                Some(self.id()),
-                "the curve has no parameterization",
-            )),
+            CurveShape::Unsupported(reason) => Err(self.unsupported(*reason)),
         }
     }
 
