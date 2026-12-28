@@ -518,6 +518,7 @@ pub(crate) enum F3dLossCode {
     BodyAppearanceOwnerAssumed,
     SnapshotBodyMapOwnerAssumed,
     ParameterExpressionUnbound,
+    ParameterDependencyCycleBroken,
     ParameterReferencedDesignUnscoped,
     ParameterOwnerOutsideTimeline,
     DesignSketchLocusUnplaced,
@@ -729,6 +730,7 @@ pub(crate) enum F3dLossCode {
     FeatureProfileCapOutlineAssumed,
     FeatureProfileCapCarrierAssumed,
     FeatureProfileShortestLoopAssumed,
+    FeatureProfileHalfLineSpanAssumed,
     FeatureProfileHoleBoundaryInferred,
     FeatureProfileRegionHoleInferred,
     FeatureProfileRegionDivisionAssumed,
@@ -1613,6 +1615,7 @@ impl F3dLossCode {
             Self::BodyAppearanceOwnerAssumed => "material.body-appearance-owner-assumed",
             Self::SnapshotBodyMapOwnerAssumed => "material.snapshot-body-map-owner-assumed",
             Self::ParameterExpressionUnbound => "parameter.expression-unbound",
+            Self::ParameterDependencyCycleBroken => "parameter.dependency-cycle-broken",
             Self::ParameterReferencedDesignUnscoped => "parameter.referenced-design-unscoped",
             Self::ParameterOwnerOutsideTimeline => "parameter.owner-outside-timeline",
             Self::DesignSketchLocusUnplaced => "design.sketch-locus-unplaced",
@@ -1862,6 +1865,7 @@ impl F3dLossCode {
             Self::FeatureProfileCapOutlineAssumed => "feature.profile-cap-outline-assumed",
             Self::FeatureProfileCapCarrierAssumed => "feature.profile-cap-carrier-assumed",
             Self::FeatureProfileShortestLoopAssumed => "feature.profile-shortest-loop-assumed",
+            Self::FeatureProfileHalfLineSpanAssumed => "feature.profile-half-line-span-assumed",
             Self::FeatureProfileHoleBoundaryInferred => "feature.profile-hole-boundary-inferred",
             Self::FeatureProfileRegionHoleInferred => "feature.profile-region-hole-inferred",
             Self::FeatureProfileRegionDivisionAssumed => "feature.profile-region-division-assumed",
@@ -2769,6 +2773,7 @@ impl F3dLossCode {
             | Self::VisualTokenAssumed
             | Self::BodyOverrideSuperseded
             | Self::ParameterExpressionUnbound
+            | Self::ParameterDependencyCycleBroken
             | Self::ParameterReferencedDesignUnscoped
             | Self::ParameterOwnerOutsideTimeline
             | Self::ParameterOwnerUnresolvedOmitted
@@ -2930,6 +2935,7 @@ impl F3dLossCode {
             | Self::FeatureProfileCapOutlineAssumed
             | Self::FeatureProfileCapCarrierAssumed
             | Self::FeatureProfileShortestLoopAssumed
+            | Self::FeatureProfileHalfLineSpanAssumed
             | Self::FeatureProfileHoleBoundaryInferred
             | Self::FeatureProfileRegionHoleInferred
             | Self::FeatureProfileRegionDivisionAssumed
@@ -3563,6 +3569,7 @@ impl F3dLossCode {
             | Self::ParameterOwnerUnstored
             | Self::ParameterUnitUntyped
             | Self::ParameterExpressionUnbound
+            | Self::ParameterDependencyCycleBroken
             | Self::ParameterReferencedDesignUnscoped
             | Self::ParameterOwnerOutsideTimeline
             | Self::ParameterOwnerUnresolvedOmitted
@@ -3719,6 +3726,7 @@ impl F3dLossCode {
             | Self::FeatureProfileCapOutlineAssumed
             | Self::FeatureProfileCapCarrierAssumed
             | Self::FeatureProfileShortestLoopAssumed
+            | Self::FeatureProfileHalfLineSpanAssumed
             | Self::FeatureProfileHoleBoundaryInferred
             | Self::FeatureProfileRegionHoleInferred
             | Self::FeatureProfileRegionDivisionAssumed
@@ -4588,6 +4596,7 @@ mod tests {
                 "material.body-appearance-owner-assumed",
                 "material.snapshot-body-map-owner-assumed",
                 "parameter.expression-unbound",
+                "parameter.dependency-cycle-broken",
                 "parameter.referenced-design-unscoped",
                 "parameter.owner-outside-timeline",
                 "design.sketch-locus-unplaced",
@@ -4765,6 +4774,7 @@ mod tests {
                 "feature.profile-cap-outline-assumed",
                 "feature.profile-cap-carrier-assumed",
                 "feature.profile-shortest-loop-assumed",
+                "feature.profile-half-line-span-assumed",
                 "feature.profile-hole-boundary-inferred",
                 "feature.profile-region-hole-inferred",
                 "feature.profile-region-division-assumed",

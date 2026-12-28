@@ -3,11 +3,14 @@
 //! nesting.
 
 use super::{
-    nested_or_apart, profile_boundaries, provably_disjoint, strict_nesting, ProfileBoundary,
-    ProfileGeometryWork,
+    certified_curve_pieces, certified_pieces_separated, nested_or_apart, profile_boundaries,
+    provably_disjoint, strict_nesting, ProfileBoundary, ProfileGeometryWork,
 };
 use crate::design::profiles::SketchProfileRegion;
+use crate::design::sketches::SketchGeometry;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
+use std::collections::HashSet;
 
 pub(in crate::design) fn atomic_loop_regions(
     sketch: &crate::design::sketches::Sketch,
@@ -23,8 +26,13 @@ pub(in crate::design) fn atomic_loop_regions(
         return None;
     }
     let boundaries = profile_boundaries(sketch, entities, tolerance, work)?;
+    if boundaries.iter().any(ProfileBoundary::meets_itself) {
+        return None;
+    }
     let nesting = strict_nesting(&boundaries);
     let mut divided = false;
+    let mut involved = HashSet::new();
+    let mut outers = Vec::new();
     let mut atomic = Vec::new();
     for region in regions {
         let SketchProfileRegion::Loops { loops } = region else {
@@ -70,6 +78,9 @@ pub(in crate::design) fn atomic_loop_regions(
         if !decided {
             return None;
         }
+        involved.insert(outer);
+        involved.extend(related.iter().copied());
+        outers.push(outer);
         for face in covered {
             let face_index = u32::try_from(face).ok()?;
             let mut children = Vec::new();
@@ -82,7 +93,39 @@ pub(in crate::design) fn atomic_loop_regions(
         }
         divided = true;
     }
-    divided.then_some(atomic)
+    if !divided {
+        return None;
+    }
+    let used: HashSet<_> = sketch
+        .profiles
+        .iter()
+        .flatten()
+        .map(|u| &u.entity)
+        .collect();
+    let affected = entities
+        .iter()
+        .filter(|e| {
+            e.sketch == sketch.id
+                && !e.construction
+                && !used.contains(e.id())
+                && !matches!(e.geometry, SketchGeometry::Curve(PlanarCurve::Point(_)))
+        })
+        .any(|e| {
+            let Some(pieces) = certified_curve_pieces(&e.geometry, None, tolerance, work) else {
+                return true;
+            };
+            involved
+                .iter()
+                .any(|&i| !certified_pieces_separated(&pieces, &boundaries[i].pieces, tolerance))
+                || outers.iter().any(|&o| {
+                    pieces.iter().any(|p| {
+                        p.samples()
+                            .into_iter()
+                            .any(|pt| boundaries[o].contains_point(pt) == Some(true))
+                    })
+                })
+        });
+    (!affected).then_some(atomic)
 }
 
 /// Whether every two of `loops`, closed loops of lines and arcs on one plane,
