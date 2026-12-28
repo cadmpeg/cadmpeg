@@ -127,7 +127,7 @@ fn compact_mesh_matrix_accepts_negative_zero_identity() {
         false,
         String::new(),
         cadmpeg_ir::native::bytes::NativeBytes::new(frame.to_vec()),
-        layout,
+        layout.clone(),
     )
     .unwrap();
     assert_eq!(
