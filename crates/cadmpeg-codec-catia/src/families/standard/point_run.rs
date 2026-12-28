@@ -85,6 +85,22 @@ pub(crate) fn display_spine(main: &[u8]) -> Option<DisplaySpine> {
     analytic::display_spine(main)
 }
 
+/// The point-run tables of one face run. `display_spine` still names the single largest run.
+pub(crate) fn display_run(
+    main: &[u8],
+    face_start: usize,
+    face_count: usize,
+) -> Option<DisplaySpine> {
+    let run = FbbFaceRun::try_new(face_start, face_count)?;
+    let tables = analytic::parse_tables_with_mode(main, &run, true)
+        .or_else(|| analytic::parse_tables(main, &run))?;
+    Some(DisplaySpine {
+        face_start: tables.face_start,
+        face_count: tables.face_count,
+        vertices: tables.vertices,
+    })
+}
+
 pub(crate) fn stored_vertices(main: &[u8]) -> Vec<[f64; 3]> {
     crate::container::fbb_run_ranges(main)
         .into_iter()

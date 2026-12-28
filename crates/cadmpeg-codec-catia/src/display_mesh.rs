@@ -339,12 +339,9 @@ fn parse_runs(bytes: &[u8]) -> (Vec<ParsedRun>, usize) {
             }
             continue;
         }
-        let Some(spine) = point_run::display_spine(bytes) else {
+        let Some(spine) = point_run::display_run(bytes, range.start, face_count) else {
             continue;
         };
-        if range.start != spine.face_start || face_count != spine.face_count {
-            continue;
-        }
         let Some(trims) = parse_trim_chain(bytes, range.start, face_count, 1) else {
             continue;
         };
