@@ -5647,14 +5647,9 @@ pub(crate) fn pntpntdist(r: &mut Reader<'_>) -> Res<V> {
         }
     }
     let mut l = 34;
-    if r.st.sk.dimlast()
-        && r.pu16(r.p + DIM_LAST_SHORT_TAIL)
-            .is_ok_and(|n| (1..4096).contains(&n))
-        && r.zeros(r.p + DIM_LAST_SHORT_TAIL + 2, 8)
-        && r.ffs(r.p + DIM_LAST_SHORT_TAIL + 10, 4)
-    {
-        // An arc length dimension's third handle, u16 `1` and u16 `0`, then the first relation
-        // group's count and its first relation.
+    if r.st.sk.dimlast() && relations_after_short_tail(r) {
+        // An arc length dimension's third handle, u16 `1` and u16 `0`, then the counts of the
+        // relation groups up to the first one with a relation, and that relation.
         skip_tail_handle(r, DIM_LAST_SHORT_TAIL)?;
         return Ok(V::from(p));
     }
@@ -5711,6 +5706,29 @@ pub(crate) fn pntpntdist(r: &mut Reader<'_>) -> Res<V> {
     r.skip(l);
     Ok(V::from(p))
 }
+
+/// Whether the short tail of a sketch's last dimension at the reader's position ends before the
+/// relation groups: the first group with a relation, after groups with none, which a third handle
+/// and u16 `1` in the tail tell from the zero bytes of a longer one.
+fn relations_after_short_tail(r: &Reader<'_>) -> bool {
+    let counts = r.p + DIM_LAST_SHORT_TAIL;
+    let empty =
+        (0..RELATION_GROUPS).find(|&group| r.pu16(counts + 2 * group).is_ok_and(|n| n != 0));
+    let Some(empty) = empty else {
+        return false;
+    };
+    let short = || {
+        known_handle_at(r, r.p) && r.eq(counts - DIM_SHORT_TAIL_WORDS.len(), &DIM_SHORT_TAIL_WORDS)
+    };
+    let count = counts + 2 * empty;
+    r.pu16(count).is_ok_and(|n| n < 4096)
+        && r.zeros(count + 2, 8)
+        && r.ffs(count + 10, 4)
+        && (empty == 0 || short())
+}
+
+/// The u16 `1` and u16 `0` after the third handle of a short tail.
+const DIM_SHORT_TAIL_WORDS: [u8; 4] = [1, 0, 0, 0];
 
 /// The bytes of a dimension tail's three u16 and u16 `0` before its third handle.
 const DIM_TAIL_WORDS: usize = 8;
