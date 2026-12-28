@@ -189,6 +189,7 @@ struct Tallies {
     intrinsic: BTreeMap<String, usize>,
     brep_elements: BTreeMap<String, usize>,
     brep_subsets: BTreeMap<String, usize>,
+    brep_underived_pcurves: BTreeMap<String, usize>,
     unstated_boundaries: Vec<String>,
     xform: Vec<String>,
     xform_unread: Vec<String>,
@@ -274,6 +275,7 @@ struct Builder<'s, 'l, 'c, 'a> {
     owned: BTreeMap<Option<String>, Vec<cadmpeg_ir::ids::OccurrenceId>>,
     externals: BTreeMap<cadmpeg_ir::ids::ProductDefinitionId, ProductDefinition>,
     folded: BTreeMap<String, usize>,
+    breps: BTreeMap<String, brep::CachedBrep>,
     prototypes: BTreeMap<String, usize>,
     appearances: BTreeSet<String>,
     physical_materials: BTreeSet<String>,
@@ -312,6 +314,7 @@ pub(crate) fn build<'a>(
         owned: BTreeMap::new(),
         externals: BTreeMap::new(),
         folded: BTreeMap::new(),
+        breps: BTreeMap::new(),
         prototypes: BTreeMap::new(),
         appearances: BTreeSet::new(),
         physical_materials: BTreeSet::new(),
@@ -403,7 +406,10 @@ pub(crate) fn build<'a>(
     builder.finish_physx()?;
     let transferred = builder.transferred;
     let joints_beyond_depth = builder.joints_beyond_depth;
-    let issues = std::mem::take(&mut builder.issues);
+    let mut issues = std::mem::take(&mut builder.issues);
+    for entry in std::mem::take(&mut builder.breps).into_values() {
+        brep::merge_issues(&mut issues, entry.issues);
+    }
     let tallies = std::mem::take(&mut builder.tallies);
     builder.ir.finalize();
     let layer_keys: BTreeSet<&str> = layers
@@ -532,7 +538,7 @@ impl Builder<'_, '_, '_, '_> {
                 return Ok(false);
             }
             Role::Consumed => return Ok(false),
-            Role::Mesh | Role::NurbsPatch if brep::is_fallback(stage, prim, &mut self.issues) => {
+            Role::Mesh | Role::NurbsPatch if self.is_fallback_brep(prim) => {
                 return Ok(false);
             }
             Role::Group if holds_only_shading(stage, prim) => {
@@ -544,7 +550,7 @@ impl Builder<'_, '_, '_, '_> {
             _ => {}
         }
         if role == Role::Group {
-            if let Some(source) = brep::folded(stage, prim, &mut self.issues) {
+            if let Some(source) = self.folded_brep(prim) {
                 self.folded.insert(prim.path.clone(), source);
             }
         }
@@ -1244,7 +1250,12 @@ impl Builder<'_, '_, '_, '_> {
         &mut self,
         surface: &SurfaceShader,
     ) -> Result<cadmpeg_ir::ids::AppearanceId, CodecError> {
-        if !surface.connected.is_empty() {
+        if !surface.connected.is_empty()
+            || surface
+                .inputs
+                .iter()
+                .any(|(_, value)| !matches!(value.len(), 1 | 3))
+        {
             self.tallies.materials.insert(surface.material.clone());
         }
         if self.appearances.insert(surface.material.clone()) {
@@ -1457,7 +1468,7 @@ impl Builder<'_, '_, '_, '_> {
                 reject();
                 continue;
             };
-            let closed = start == end;
+            let closed = start.get().distance(end.get()) <= self.ir.tolerances.linear.get();
             let curve_id = crate::ids::curve(key, ordinal);
             let carrier = EdgeCarrier::new(Some(curve_id.clone()), Some(domain));
             let Ok(carrier) = carrier else {
@@ -1804,8 +1815,16 @@ fn surface_appearance(surface: &SurfaceShader) -> Appearance {
     }
 }
 
+const JOINED_ITEMS_SHOWN: usize = 32;
+
 fn joined(items: impl IntoIterator<Item = String>) -> String {
-    items.into_iter().collect::<Vec<_>>().join(", ")
+    let mut iter = items.into_iter();
+    let mut out: Vec<String> = iter.by_ref().take(JOINED_ITEMS_SHOWN).collect();
+    let rest = iter.count();
+    if rest > 0 {
+        out.push(format!("... ({rest} more)"));
+    }
+    out.join(", ")
 }
 
 fn composition_losses(stage: &Stage<'_>) -> Vec<LossNote> {
@@ -1962,6 +1981,14 @@ fn tally_losses(tallies: &Tallies, issues: &Issues, metrics: &Metrics) -> Vec<Lo
         format!(
             "wire edges and point shells of BrepArray prims were not transferred: {}",
             counted(&tallies.brep_elements)
+        ),
+    );
+    push(
+        UsdLossCode::NurbsTrimNotTransferred,
+        !tallies.brep_underived_pcurves.is_empty(),
+        format!(
+            "trim curves could not be derived for edges of BrepArray prims: {}",
+            counted(&tallies.brep_underived_pcurves)
         ),
     );
     push(

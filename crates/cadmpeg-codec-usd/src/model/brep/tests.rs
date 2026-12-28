@@ -55,6 +55,35 @@ fn a_direction_of_any_finite_length_is_a_direction() {
 }
 
 #[test]
+fn issues_of_a_probed_only_brep_array_are_flushed() {
+    let text =
+        b"#usda 1.0\ndef BrepArray \"B\"\n{\n    double[] brep:intersectTol3d = \"bad\"\n}\n";
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::default();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(text, &arena, &policy)
+        .expect("context");
+    let layer = crate::test_support::parse_layer(&ctx, text).expect("layer");
+    let layers = crate::layers::Layers::single(layer);
+    let stage = crate::stage::compose(&ctx, &layers).expect("stage");
+    let prim = stage.find("/B").expect("prim");
+    let mut cache = std::collections::BTreeMap::new();
+    assert!(!super::has_breps(&mut cache, prim));
+    let mut issues = crate::schema::Issues::default();
+    for entry in cache.into_values() {
+        super::merge_issues(&mut issues, entry.issues);
+    }
+    assert!(
+        issues
+            .malformed
+            .iter()
+            .any(|(path, _)| path == "/B.brep:intersectTol3d"),
+        "{:?}",
+        issues.malformed
+    );
+    ctx.finish_session().expect("session");
+}
+
+#[test]
 fn a_pcurve_direction_of_any_finite_length_is_a_direction() {
     let circle = |length: f64| {
         let brep = Brep {
