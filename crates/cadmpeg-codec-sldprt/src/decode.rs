@@ -435,6 +435,13 @@ fn append_tessellation_losses(ir: &CadIr, report: &mut DecodeBody) {
     }
 }
 
+/// Whether the node that follows a folder named `opening` in stream order is its end tag, so
+/// the folder holds no node.
+fn closes_at_once(opening: Option<&str>, next: Option<&str>) -> bool {
+    let closed = next.and_then(|next| next.strip_suffix(crate::history::classify::END_TAG_SUFFIX));
+    closed.is_some() && closed == opening
+}
+
 fn append_mesh_body_losses(
     ir: &CadIr,
     native: &crate::native::SldprtNative,
@@ -450,12 +457,24 @@ fn append_mesh_body_losses(
     let has_graphics_folder = native.feature_input_lanes.iter().any(|lane| {
         lane.classes
             .iter()
-            .any(|class| class.name == GRAPHICS_FOLDER_CLASS)
+            .filter(|class| class.name == GRAPHICS_FOLDER_CLASS)
+            .any(|class| {
+                let after = lane.names.iter();
+                let mut after = after.filter(|name| name.offset > class.offset);
+                !closes_at_once(
+                    after.next().map(|name| &*name.value),
+                    after.next().map(|name| &*name.value),
+                )
+            })
     }) || native.feature_histories.iter().any(|history| {
-        history
-            .features
-            .iter()
-            .any(|feature| feature.input_class.as_deref() == Some(GRAPHICS_FOLDER_CLASS))
+        let features = history.features.iter();
+        features
+            .enumerate()
+            .filter(|(_, feature)| feature.input_class.as_deref() == Some(GRAPHICS_FOLDER_CLASS))
+            .any(|(at, feature)| {
+                let next = history.features.get(at + 1);
+                !closes_at_once(Some(&feature.name), next.map(|next| &*next.name))
+            })
     });
     let lane_mesh_body_count = native
         .feature_input_lanes
