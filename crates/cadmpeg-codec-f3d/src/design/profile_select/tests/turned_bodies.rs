@@ -17,8 +17,9 @@ use crate::test_support::zip_fixture::with_scan;
 use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 use cadmpeg_f3d_native::records::feature::swept_selection::DesignAxisSense;
-use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::design::construction::AxisValue;
+use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::scalar::{FinitePoint3, Length};
 use std::f64::consts::TAU;
 
 const DISC: [Turned; 3] = [
@@ -39,6 +40,26 @@ fn bind(
     Option<DesignAxisSense>,
     Vec<String>,
 ) {
+    let bound = bind_about(None, operation, angle, solid, elsewhere);
+    assert_eq!(bound.axis.is_some(), bound.sense.is_some());
+    (bound.profile, bound.sense, bound.codes)
+}
+
+struct Bound {
+    profile: Option<PlanarProfileRef>,
+    axis: Option<AxisValue>,
+    sense: Option<DesignAxisSense>,
+    codes: Vec<String>,
+}
+
+/// [`bind`] of a Revolve whose axis selection stores the line `axis`.
+fn bind_about(
+    axis: Option<AxisValue>,
+    operation: &str,
+    angle: f64,
+    solid: Option<bool>,
+    elsewhere: bool,
+) -> Bound {
     let shapes = vec![
         line((0.0, 0.0), (2.0, 0.0)),
         line((2.0, 0.0), (2.0, 4.0)),
@@ -81,11 +102,11 @@ fn bind(
         group: groups[0].id.clone(),
         profile: None,
         inferred: false,
-        axis: None,
+        axis_stored: axis.is_some(),
+        axis,
         axis_sense: None,
         face_against: None,
         elsewhere,
-        axis_stored: false,
     }];
     let resolution = SketchProfileResolution {
         entities: &entities,
@@ -107,12 +128,37 @@ fn bind(
     let codes = bound.losses.iter().map(|loss| loss.code.to_string());
     let codes = codes.collect();
     let [revolution] = revolutions;
-    assert_eq!(revolution.axis.is_some(), revolution.axis_sense.is_some());
     let profile = match revolution.profile {
         Some(ProfileRef::Planar(profile)) => Some(profile),
         _ => None,
     };
-    (profile, revolution.axis_sense, codes)
+    Bound {
+        profile,
+        axis: revolution.axis,
+        sense: revolution.axis_sense,
+        codes,
+    }
+}
+
+#[test]
+fn a_line_that_the_axis_selection_stores_comes_before_the_axis_of_the_body() {
+    let of_body = bind_about(None, "new_body", TAU, None, false).axis.unwrap();
+    let mut stored = of_body.clone();
+    stored.direction = of_body.direction.negated();
+    let bound = bind_about(Some(stored.clone()), "new_body", TAU, None, false);
+    assert!(matches!(
+        bound.profile,
+        Some(PlanarProfileRef::SketchRegions { .. })
+    ));
+    assert_eq!((bound.axis, bound.sense), (Some(stored.clone()), None));
+
+    stored.origin = FinitePoint3::new(Point3::new(0.0, 1.0, 0.0)).unwrap();
+    let bound = bind_about(Some(stored.clone()), "new_body", TAU, None, false);
+    assert!(matches!(
+        bound.profile,
+        Some(PlanarProfileRef::SketchSelection { .. })
+    ));
+    assert_eq!((bound.axis, bound.sense), (Some(stored), None));
 }
 
 #[test]
