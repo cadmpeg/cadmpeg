@@ -133,10 +133,18 @@ pub(super) fn changes_body(feature: &Feature, read: &Read<'_>) -> bool {
         .and_then(|record| record.input_class.as_deref());
     (class == Some(MODELED_THREAD_CLASS) || operation_changes_body(&feature.definition.operation))
         && !feature.is_suppressed()
-        && class != Some("moSketchBitmap_c")
+        && !class.is_some_and(|class| BODILESS_CLASSES.contains(&class))
 }
 
 const MODELED_THREAD_CLASS: &str = "moSweepThread_c";
+
+/// A sketch picture, a cosmetic weld bead, and the folders of the beads.
+const BODILESS_CLASSES: [&str; 4] = [
+    "moSketchBitmap_c",
+    "moCosmeticWeldBead_c",
+    "moCosmeticWeldCutList_c",
+    "moCosmeticWeldSubFolder_c",
+];
 
 /// Whether an operation of the kind of `operation` can change a body: one
 /// that can change a state (§5.4) and is no curve, no thread that the body
