@@ -18,10 +18,11 @@
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::panic::AssertUnwindSafe;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock};
-use std::thread::Scope;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError, RwLock};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeCheckpoint, DecodeTrace};
+use cadmpeg_core::parallelism::join_pool;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::index::ModelIndex;
 
@@ -40,8 +41,6 @@ const SPLITS_IN_ORDER: usize = 16;
 const CANAL_SPLITS_IN_ORDER: usize = 1;
 
 const NODES_PER_THREAD: usize = 4;
-
-const WORKER_STACK_BYTES: usize = 8 << 20;
 
 const RULE_ORDER: [usize; 15] = [7, 0, 14, 1, 13, 2, 12, 3, 11, 4, 10, 5, 9, 6, 8];
 
@@ -102,30 +101,22 @@ pub(crate) fn integrate_piece<const N: usize>(
         node,
         memo: eval.work.memo(),
     };
-    let board = Board::default();
-    std::thread::scope(|scope| {
-        let mut reader = Reader {
-            eval,
-            job: &job,
-            board: &board,
-            scope,
-            threads: 0,
-            evaluated: &evaluated,
-            tried: HashSet::default(),
-            expensive_chart: matches!(chart, Chart::Canal(_) | Chart::Procedural(_)),
-        };
-        let integral = integrate_point(
-            &mut charge,
-            &mut at,
-            Some(&mut reader),
-            [piece.t0, piece.t1],
-            breaks,
-            &GK15,
-            RuleSpec::gk15(target),
-        );
-        board.close();
-        integral
-    })
+    let mut reader = Reader {
+        eval,
+        job: &job,
+        evaluated: &evaluated,
+        tried: HashSet::default(),
+        expensive_chart: matches!(chart, Chart::Canal(_) | Chart::Procedural(_)),
+    };
+    integrate_point(
+        &mut charge,
+        &mut at,
+        Some(&mut reader),
+        [piece.t0, piece.t1],
+        breaks,
+        &GK15,
+        RuleSpec::gk15(target),
+    )
 }
 
 fn take<const N: usize>(
@@ -191,111 +182,15 @@ impl<const N: usize> Job<'_, '_, N> {
     }
 }
 
-struct Board<const N: usize> {
-    state: Mutex<Batch<N>>,
-    posted: Condvar,
-    finished: Condvar,
-}
-
-impl<const N: usize> Default for Board<N> {
-    fn default() -> Self {
-        Self {
-            state: Mutex::new(Batch {
-                number: 0,
-                origin: None,
-                nodes: Vec::new(),
-                evaluated: Vec::new(),
-                next: 0,
-                running: 0,
-                seats: 0,
-                closed: false,
-            }),
-            posted: Condvar::new(),
-            finished: Condvar::new(),
-        }
-    }
-}
-
-struct Batch<const N: usize> {
-    number: usize,
-    origin: Option<Arc<Origin>>,
-    nodes: Vec<f64>,
-    evaluated: Vec<Option<Evaluated<N>>>,
-    next: usize,
-    running: usize,
-    seats: usize,
-    closed: bool,
-}
-
-impl<const N: usize> Board<N> {
-    fn lock(&self) -> MutexGuard<'_, Batch<N>> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn close(&self) {
-        self.lock().closed = true;
-        self.posted.notify_all();
-    }
-
-    fn drain<'b>(
-        &'b self,
-        job: &Job<'_, '_, N>,
-        mut batch: MutexGuard<'b, Batch<N>>,
-    ) -> MutexGuard<'b, Batch<N>> {
-        while batch.next < batch.nodes.len() {
-            let Some(origin) = batch.origin.clone() else {
-                break;
-            };
-            let position = batch.next;
-            let t = batch.nodes[position];
-            batch.next += 1;
-            batch.running += 1;
-            drop(batch);
-            let evaluated = std::panic::catch_unwind(AssertUnwindSafe(|| job.evaluate(&origin, t)))
-                .ok()
-                .flatten();
-            batch = self.lock();
-            batch.evaluated[position] = evaluated;
-            batch.running -= 1;
-        }
-        if batch.running == 0 {
-            self.finished.notify_all();
-        }
-        batch
-    }
-
-    fn work(&self, job: &Job<'_, '_, N>) {
-        let mut seen = 0;
-        let mut batch = self.lock();
-        loop {
-            while !batch.closed && (batch.number == seen || batch.seats == 0) {
-                batch = self
-                    .posted
-                    .wait(batch)
-                    .unwrap_or_else(PoisonError::into_inner);
-            }
-            if batch.closed {
-                return;
-            }
-            seen = batch.number;
-            batch.seats -= 1;
-            batch = self.drain(job, batch);
-        }
-    }
-}
-
-struct Reader<'r, 's, 'env, 'ctx, 'ir, 'm, const N: usize> {
+struct Reader<'r, 'env, 'ctx, 'ir, 'm, const N: usize> {
     eval: &'r Eval<'ctx, 'ir>,
     job: &'env Job<'env, 'm, N>,
-    board: &'env Board<N>,
-    scope: &'s Scope<'s, 'env>,
-    threads: usize,
     evaluated: &'r RefCell<FastMap<u64, Evaluated<N>>>,
     tried: HashSet<u64, FastBuildHasher>,
     expensive_chart: bool,
 }
 
-impl<const N: usize> Ahead for Reader<'_, '_, '_, '_, '_, '_, N> {
+impl<const N: usize> Ahead for Reader<'_, '_, '_, '_, '_, N> {
     fn panels(&mut self, splits: usize, a: f64, b: f64) -> Option<usize> {
         let schedule = Schedule::now_for(self.expensive_chart);
         if splits < schedule.splits_in_order {
@@ -333,52 +228,37 @@ impl<const N: usize> Ahead for Reader<'_, '_, '_, '_, '_, '_, N> {
         if workers == 0 {
             return;
         }
-        let (job, board) = (self.job, self.board);
-        while self.threads < workers {
-            let spawned = std::thread::Builder::new()
-                .stack_size(WORKER_STACK_BYTES)
-                .spawn_scoped(self.scope, move || board.work(job));
-            if spawned.is_err() {
-                break;
-            }
-            self.threads += 1;
-            #[cfg(test)]
-            tally::add(|tally| tally.spawned += 1);
-        }
         let count = nodes.len();
         #[cfg(test)]
         tally::add(|tally| {
             tally.batches += 1;
             tally.evaluated += count;
         });
-        let mut batch = board.lock();
-        batch.number += 1;
-        batch.origin = Some(Arc::new(Origin {
+        let origin = Origin {
             checkpoint: self.eval.ctx.checkpoint(),
             limit: self.eval.work.remaining(),
             clears: self.eval.work.clears(),
-        }));
-        batch.nodes = nodes;
-        batch.evaluated = std::iter::repeat_with(|| None).take(count).collect();
-        batch.next = 0;
-        batch.running = 0;
-        batch.seats = workers.min(self.threads);
-        board.posted.notify_all();
-        batch = board.drain(job, batch);
-        while batch.running > 0 {
-            batch = board
-                .finished
-                .wait(batch)
-                .unwrap_or_else(PoisonError::into_inner);
-        }
-        batch.seats = 0;
-        batch.origin = None;
-        let nodes = std::mem::take(&mut batch.nodes);
-        let results = std::mem::take(&mut batch.evaluated);
-        drop(batch);
+        };
+        let next = AtomicUsize::new(0);
+        let results: Vec<Mutex<Option<Evaluated<N>>>> =
+            (0..count).map(|_| Mutex::new(None)).collect();
+        let job = self.job;
+        let task = || loop {
+            let position = next.fetch_add(1, Ordering::Relaxed);
+            let Some(&t) = nodes.get(position) else {
+                break;
+            };
+            let evaluated = std::panic::catch_unwind(AssertUnwindSafe(|| job.evaluate(&origin, t)))
+                .ok()
+                .flatten();
+            *results[position]
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = evaluated;
+        };
+        join_pool(workers, &task, task);
         let mut evaluated = self.evaluated.borrow_mut();
-        for (t, ahead) in nodes.into_iter().zip(results) {
-            if let Some(ahead) = ahead {
+        for (t, slot) in nodes.into_iter().zip(results) {
+            if let Some(ahead) = slot.into_inner().unwrap_or_else(PoisonError::into_inner) {
                 evaluated.insert(t.to_bits(), ahead);
             }
         }
@@ -422,12 +302,10 @@ pub(crate) mod tally {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Condvar, Mutex, PoisonError, RwLock};
-
     use cadmpeg_ir::index::ModelIndex;
     use cadmpeg_ir::math::{Point3, Vector3};
 
-    use super::{integrate_piece, Batch, Board, Evaluated, Job, Origin, Schedule};
+    use super::{integrate_piece, Schedule};
     use crate::boundary::piece::Piece;
     use crate::budget::PassAllowance;
     use crate::canonical::surface::{Chart, PlaneChart};
@@ -526,86 +404,5 @@ mod tests {
                 "allowance={allowance}"
             );
         }
-    }
-
-    #[test]
-    fn board_handles_late_worker_startup_across_batches() {
-        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
-        let index = ModelIndex::build(&ir);
-        let (chart, piece) = unit_plane_segment();
-        let memo = RwLock::default();
-        let node = |eval: &Eval<'_, '_>, t: f64, _| {
-            eval.charge(1)?;
-            Ok([t * t + 1.0])
-        };
-        let job = Job {
-            index: &index,
-            chart: &chart,
-            piece: &piece,
-            node: &node,
-            memo: &memo,
-        };
-        let board = Board::<1>::default();
-        let gate = (Mutex::new(false), Condvar::new());
-
-        let run_batch = |number: usize, nodes: Vec<f64>| {
-            let ctx = service_context();
-            let count = nodes.len();
-            let mut batch = board.lock();
-            batch.number = number;
-            batch.origin = Some(Arc::new(Origin {
-                checkpoint: ctx.checkpoint(),
-                limit: 1 << 16,
-                clears: 0,
-            }));
-            batch.nodes = nodes;
-            batch.evaluated = std::iter::repeat_with(|| None).take(count).collect();
-            batch.next = 0;
-            batch.running = 0;
-            batch.seats = 1;
-            board.posted.notify_all();
-            batch = board.drain(&job, batch);
-            while batch.running > 0 {
-                batch = board
-                    .finished
-                    .wait(batch)
-                    .unwrap_or_else(PoisonError::into_inner);
-            }
-            batch.seats = 0;
-            batch.origin = None;
-            let evaluated: Vec<Option<Evaluated<1>>> = std::mem::take(&mut batch.evaluated);
-            let nodes = std::mem::take(&mut batch.nodes);
-            drop(batch);
-            for (t, item) in nodes.into_iter().zip(evaluated) {
-                let item = item.expect("node evaluated");
-                assert_eq!(item.value[0], t * t + 1.0);
-            }
-        };
-
-        std::thread::scope(|scope| {
-            let (board_ref, job_ref, gate_ref) = (&board, &job, &gate);
-            scope.spawn(move || {
-                let (lock, cv) = gate_ref;
-                let mut ready = lock.lock().unwrap_or_else(PoisonError::into_inner);
-                while !*ready {
-                    ready = cv.wait(ready).unwrap_or_else(PoisonError::into_inner);
-                }
-                drop(ready);
-                board_ref.work(job_ref);
-            });
-
-            run_batch(1, (0..16).map(|i| f64::from(i) * 0.05).collect());
-
-            {
-                let (lock, cv) = &gate;
-                *lock.lock().unwrap_or_else(PoisonError::into_inner) = true;
-                cv.notify_all();
-            }
-
-            run_batch(2, (16..32).map(|i| f64::from(i) * 0.05).collect());
-            board.close();
-        });
-        let batch: &Batch<1> = &board.lock();
-        assert!(batch.closed);
     }
 }
