@@ -103,6 +103,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | OpenSCAD `.csg` and `.scad`                        | L0    |
 | Universal 3D and 3D PDF `.u3d` and `.pdf`          | L0    |
 | Quality Information Framework (`.qif`)             | L0    |
+| VDA-FS `.vda`                                      | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -1608,6 +1609,32 @@ Content detection for `<QIFDocument>` XML documents, QIF 2.0 / 2.1 / 3.0 dialect
 - **Write:** None.
 
 See [`formats/qif.md`](formats/qif.md) and [`formats/qif-open-items.md`](formats/qif-open-items.md).
+
+## VDA-FS `.vda`
+
+**Container and kernel:** DIN 66301 VDA-FS fixed 80-column ASCII card format across VDA-FS 1.0 (`vda:v1`) and VDA-FS 2.0 (`vda:v2`) for automotive free-form curves, tensor-product polynomial surfaces, point clouds, and trimmed faces.
+
+<!-- generated: dialects vda -->
+
+**Ladder: L0.**
+
+| Dialect       | Read     | Write |
+| ------------- | -------- | ----- |
+| `vda:v1`      | detected | none  |
+| `vda:v2`      | detected | none  |
+| `vda:unknown` | refused  | none  |
+
+<!-- /generated: dialects vda -->
+
+Content detection separating VDA-FS ASCII framing from IGES, STEP, DXF, IDF, OpenSCAD, and BRep, bounded 80-column statement parsing, `HEADER / n` metadata and unit extraction, exact power-basis to B-spline/NURBS conversion for `CURVE` and `SURF`, `POINT`/`PSET`/`MDI`/`CIRCLE`/`GROUP`/`SET`/`BEGINSET`/`TMAT` lowering, and explicit typed losses for untrimmed `FACE` boundaries and `TOP` adjacency establish L0. Checked-in real-file evaluation fixtures, `FACE` trimming loop reconstruction (`VDA-01`), and `TOP` adjacency stitching (`VDA-02`) block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and detection:** Detects DIN 66301 VDA-FS ASCII files (`HEADER / n`, VDA entity statements, `$$` comments, and `END`) while rejecting IGES Fixed ASCII (column-73 section tags), STEP Part 21, DXF, IDF, OpenSCAD, BRep, XML, and binary streams.
+- **Geometry and metadata:** Extracts `HEADER / n` metadata (author, sender, system, date, project, part, units, linear tolerance), lowers `POINT` into wire vertices, `PSET`/`MDI` into `PointCloud` records (preserving `MDI` normals), `CIRCLE` into exact `CircleCurve` edges, `CURVE` piecewise polynomials into exact clamped `NurbsCurve` edges, `SURF` tensor-product patches into exact clamped `NurbsSurface` sheet faces, `GROUP`/`SET`/`BEGINSET` into `PresentationLayer` records, and `TMAT`/`TLIST`/`TRANS`/`COPY` into affine `Transform` placements. Emits explicit typed losses for untrimmed `FACE` boundaries (`vda/face.trimming-not-transferred`), standalone `CONS` (`vda/cons.not-transferred`), `TOP` adjacency (`vda/top.adjacency-not-transferred`), standalone transforms (`vda/tmat.standalone-not-transferred`), discontinuities, and invalid/unsupported statements.
+- **Write:** None.
+
+See [`formats/vda.md`](formats/vda.md) and [`formats/vda-open-items.md`](formats/vda-open-items.md).
 
 ## Maintaining these profiles
 

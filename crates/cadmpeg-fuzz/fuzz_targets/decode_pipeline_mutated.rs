@@ -94,6 +94,8 @@ use cadmpeg_codec_step::StepCodec;
 use cadmpeg_codec_u3d::U3dCodec;
 #[cfg(feature = "usd")]
 use cadmpeg_codec_usd::UsdCodec;
+#[cfg(feature = "vda")]
+use cadmpeg_codec_vda::VdaCodec;
 #[cfg(feature = "vwx")]
 use cadmpeg_codec_vwx::VwxCodec;
 #[cfg(feature = "wire")]
@@ -196,6 +198,8 @@ fuzz_target!(|data: &[u8]| {
         Box::new(DwgCodec),
         #[cfg(feature = "dwf")]
         Box::new(DwfCodec),
+        #[cfg(feature = "vda")]
+        Box::new(VdaCodec),
         #[cfg(feature = "zw3d")]
         Box::new(Zw3dCodec),
         #[cfg(feature = "plasticity")]

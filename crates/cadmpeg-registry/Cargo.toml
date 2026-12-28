@@ -56,6 +56,7 @@ default = [
   "step",
   "u3d",
   "usd",
+  "vda",
   "vwx",
   "wire",
   "xt",
@@ -105,6 +106,7 @@ solidedge = ["_reader", "dep:cadmpeg-codec-solidedge"]
 step = ["_writer", "dep:cadmpeg-codec-step"]
 u3d = ["_reader", "dep:cadmpeg-codec-u3d"]
 usd = ["_writer", "dep:cadmpeg-codec-usd"]
+vda = ["_reader", "dep:cadmpeg-codec-vda"]
 vwx = ["_reader", "dep:cadmpeg-codec-vwx"]
 wire = ["_reader", "dep:cadmpeg-codec-wire"]
 xt = ["_binary", "dep:cadmpeg-codec-xt"]
@@ -167,6 +169,7 @@ cadmpeg-codec-solidedge = { workspace = true, optional = true }
 cadmpeg-codec-step = { workspace = true, optional = true }
 cadmpeg-codec-u3d = { workspace = true, optional = true }
 cadmpeg-codec-usd = { workspace = true, optional = true }
+cadmpeg-codec-vda = { workspace = true, optional = true }
 cadmpeg-codec-vwx = { workspace = true, optional = true }
 cadmpeg-codec-wire = { workspace = true, optional = true }
 cadmpeg-codec-xt = { workspace = true, optional = true }

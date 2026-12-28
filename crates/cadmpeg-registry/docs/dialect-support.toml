@@ -2642,3 +2642,35 @@ dialect = "qif:unknown"
 read = "unclassified-recovered"
 write = "none"
 reason = "`qif:unknown` admits QIF XML documents with an unrecognized or absent `versionQIF` using the `qif:3.0` grammar and charges `qif/source.dialect-unverified`."
+
+
+# --------------------------------------------------------------------------
+# vda
+# --------------------------------------------------------------------------
+
+[format.vda]
+level = 0
+scored = ["vda:v1", "vda:v2"]
+
+[[support]]
+dialect = "vda:v1"
+read = "detected"
+write = "none"
+reason = "Content detection, 80-column ASCII framing inspection, HEADER metadata extraction, POINT/PSET/MDI/GROUP lowering, and exact power-basis to B-spline/NURBS conversion for CURVE and SURF."
+
+[[support]]
+dialect = "vda:v2"
+read = "detected"
+write = "none"
+reason = "Content detection, VDA-FS 2.0 HEADER/CIRCLE/CURVE/SURF/TMAT/TLIST/TRANS/COPY/SET/BEGINSET lowering, untrimmed FACE surface transfer, and explicit losses for CONS trimming loops, TOP adjacency, and standalone transforms."
+
+[[support]]
+dialect = "vda:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`vda:unknown` means no DIN 66301 VDA-FS ASCII statement grammar matched.
+Detection returns Confidence::No and the decoder refuses the input with
+WrongFormat.
+"""

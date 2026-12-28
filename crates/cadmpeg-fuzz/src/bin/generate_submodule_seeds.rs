@@ -392,6 +392,7 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
     write_seed("seeds/jt_codec", "minimal", &synthetic_jt_seed()?)?;
     write_seed("seeds/dwg_codec", "minimal", &synthetic_dwg_seed())?;
     write_seed("seeds/dwf_codec", "minimal", &synthetic_dwf_seed()?)?;
+    write_seed("seeds/vda_codec", "minimal", SYNTHETIC_VDA_SEED)?;
     write_seed("seeds/ifc_codec", "minimal", &synthetic_ifc_seed())?;
     write_seed("seeds/idf_codec", "minimal", &synthetic_idf_seed())?;
 
@@ -993,6 +994,18 @@ fn synthetic_dwf_seed() -> std::io::Result<Vec<u8>> {
     out.extend_from_slice(&cursor.into_inner());
     Ok(out)
 }
+
+const SYNTHETIC_VDA_SEED: &[u8] = concat!(
+    "H1      = HEADER / 2                                                    00000010\n",
+    "VDA-FS 2.0 FUZZ SEED                                                    00000020\n",
+    "UNIT = MM                                                               00000030\n",
+    "P1      = POINT / 0.0, 0.0, 0.0                                         00000040\n",
+    "C1      = CURVE / 1, 0.0, 1.0, 2, 0.0, 10.0, 0.0, 0.0, 0.0, 0.0         00000050\n",
+    "S1      = SURF / 1, 1, 0.0, 1.0, 0.0, 1.0, 2, 2,                        00000060\n",
+    "          0.0, 10.0, 0.0, 0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 0.0, 0.0  00000070\n",
+    "END                                                                     00000080\n",
+)
+.as_bytes();
 
 fn push_skp_mfc_utf16(out: &mut Vec<u8>, text: &str) {
     let units: Vec<u16> = text.encode_utf16().collect();
