@@ -500,14 +500,14 @@ impl AsmEditSet {
     ) -> Result<(), CodecError> {
         if width == RefWidth::Four && i32::try_from(value).is_err() {
             return Err(CodecError::NotImplemented(
-                "F3D NURBS integer edit exceeds BinaryFile4 range".into(),
+                "ASM NURBS integer edit exceeds BinaryFile4 range".into(),
             ));
         }
         let end = offset
             .checked_add(width.bytes())
             .ok_or_else(|| CodecError::Malformed("ASM integer payload offset overflows".into()))?;
         let target = bytes.get_mut(offset..end).ok_or_else(|| {
-            CodecError::Malformed("F3D NURBS integer payload is truncated".into())
+            CodecError::Malformed("ASM NURBS integer payload is truncated".into())
         })?;
         target.copy_from_slice(&value.to_le_bytes()[..width.bytes()]);
         Ok(())
@@ -522,7 +522,7 @@ impl AsmEditSet {
     ) -> Result<(), CodecError> {
         if !matches!(bytes.get(tag_offset), Some(0x04 | 0x0c | 0x15)) {
             return Err(CodecError::Malformed(
-                "F3D tagged integer carrier is missing".into(),
+                "ASM tagged integer carrier is missing".into(),
             ));
         }
         Self::patch_layout_integer(bytes, tag_offset + 1, width, value)
