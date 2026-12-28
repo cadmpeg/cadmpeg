@@ -473,10 +473,10 @@ pub(super) fn section_arc_carrier(
     points: &BTreeMap<u32, [f64; 2]>,
     segment: &crate::feature::definitions::FeatureSegment,
 ) -> Option<SectionArcCarrier> {
-    matches!(
+    (matches!(
         segment.kind,
         crate::feature::definitions::FeatureSegmentKind::Arc(_)
-    )
+    ) && segment.arc_orientation == Some(0))
     .then_some(())?;
     let center = *points.get(&segment.center_id?)?;
     let radius = *radii.get(&segment.radius_ref?)?;
