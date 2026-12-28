@@ -14,8 +14,8 @@ use super::markers::{
     alternate_current_curve_body, compact_legacy_code_two_profile_point_coordinates,
     compact_legacy_coordinate_roster_coordinates, compact_legacy_embedded_geometry_coordinates,
     compact_legacy_marker_body, current_reverse_incidence_endpoint_offsets, finite_coordinate_pair,
-    has_prefix, legacy_header, marker_head, marker_native_code, marker_object_index,
-    packed_legacy_marker_body, sketch_marker_follows, sketch_marker_prefix_at,
+    geometry_point_tail, has_prefix, legacy_header, marker_head, marker_native_code,
+    marker_object_index, packed_legacy_marker_body, sketch_marker_follows, sketch_marker_prefix_at,
 };
 use super::relation_loci::same_dimension_length;
 use super::scalars::operand_kind;
@@ -1942,28 +1942,31 @@ pub(super) fn extended_identity_inline_line_endpoints(
 }
 
 pub(super) fn extended_identity_inline_line_record(payload: &[u8], offset: usize) -> bool {
-    let counted_state = payload.get(offset + 29..offset + 31) == Some(&[0; 2])
-        && payload.get(offset + 74..offset + 84)
-            == Some(&[0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00])
-        && payload.get(offset + 88..offset + 130) == Some(&[0; 42]);
-    let direct_state = payload.get(offset + 29..offset + 31) == Some(&[0; 2])
-        && payload.get(offset + 74..offset + 84)
-            == Some(&[0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00])
-        && payload.get(offset + 88..offset + 126) == Some(&[0; 38])
-        && identity(payload, offset + 126).is_some();
     if !marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
         || !matches!(
             CurveHead::at(payload, offset),
             Some(CurveHead(1 | 2, Locus::Geometry, 1, _, 0x04))
         )
-        || payload.get(offset + 56..offset + 58) != Some(&[0x1e, 0x00])
-        || !(counted_state || direct_state)
-        || payload.get(offset + 84..offset + 88) != Some(&(-2i32).to_le_bytes())
-        || !sketch_marker_follows(payload, offset, 134)
+        || payload.get(offset + 29..offset + 31) != Some(&[0; 2])
     {
         return false;
     }
-    identity(payload, offset + 130).is_some()
+    let counted = geometry_point_tail(
+        payload,
+        offset,
+        56,
+        |state| state == 0x0001_0000,
+        [0, 0, 0, 0, 1, 0],
+    );
+    let direct = payload.get(offset + 56..offset + 58) == Some(&[0x1e, 0x00])
+        && payload.get(offset + 74..offset + 84)
+            == Some(&[0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00])
+        && payload.get(offset + 84..offset + 88) == Some(&(-2i32).to_le_bytes())
+        && payload.get(offset + 88..offset + 126) == Some(&[0; 38])
+        && identity(payload, offset + 126).is_some()
+        && identity(payload, offset + 130).is_some()
+        && sketch_marker_follows(payload, offset, 134);
+    counted || direct
 }
 
 /// The distance of `center` from the first end, where it is more than `least`
