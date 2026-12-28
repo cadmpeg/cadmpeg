@@ -491,7 +491,7 @@ impl Exact {
         };
         moved(&mut self.start);
         moved(&mut self.end);
-        if let Run::Curved(curve) = &mut self.run {
+        if let Run::Spline(curve) = &mut self.run {
             curve.corners.iter_mut().for_each(moved);
             moved(&mut curve.shift);
         }
@@ -500,7 +500,7 @@ impl Exact {
     /// The least and the greatest value of each parameter.
     fn corners(&self) -> [Point2; 2] {
         match &self.run {
-            Run::Curved(curve) => curve.corners,
+            Run::Spline(curve) => curve.corners,
             Run::Parameter | Run::Whole(_) | Run::Slanted => corners([self.start, self.end]),
         }
     }
@@ -542,12 +542,12 @@ enum Run {
     /// Straight across both, without an exact form.
     Slanted,
     /// A curve across both.
-    Curved(Box<Curved>),
+    Spline(Box<SplineRun>),
 }
 
 /// A parameter curve, the corners of its poles after a move by `shift`.
 #[derive(Clone)]
-struct Curved {
+struct SplineRun {
     nurbs: PcurveNurbs,
     corners: [Point2; 2],
     shift: Point2,
@@ -757,7 +757,7 @@ fn exact_image(
             "parameter curve {id} has poles on both sides of a pole of its support"
         )));
     }
-    exact(Run::Curved(Box::new(Curved {
+    exact(Run::Spline(Box::new(SplineRun {
         nurbs: nurbs.clone(),
         corners,
         shift: Point2::new(0.0, 0.0),
@@ -1079,7 +1079,7 @@ fn restated_support(
                 curve.range,
                 [within(curve.start)?, within(curve.end)?],
             )?),
-            (Run::Curved(curved), _) => {
+            (Run::Spline(curved), _) => {
                 let mut source = curved.nurbs.clone();
                 let moved = source.try_map_control_points_in_place(|point| {
                     let (point, shift) = (point.get(), curved.shift);
@@ -1251,7 +1251,7 @@ fn windowed_image(mut image: Exact, axis: usize, start: f64, turns: f64) -> (Vec
         image.piece = Some(0);
         return (vec![image], turns + back);
     }
-    if matches!(image.run, Run::Curved(_)) {
+    if matches!(image.run, Run::Spline(_)) {
         return (vec![image], turns);
     }
     let fraction = (cut - from) / (to - from);
