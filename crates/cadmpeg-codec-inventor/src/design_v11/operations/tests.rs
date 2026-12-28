@@ -660,6 +660,7 @@ fn cosmetic_thread_keeps_standard_size_and_pitch() {
         pitch: Some(positive(0.75)),
         standard,
         designation: Some(cadmpeg_core::nonblank_literal!("M4")),
+        decimal_comma_assumed: false,
     };
     let (FeatureOperation::Thread(value), None) =
         marked(&thread(Some(cadmpeg_core::nonblank_literal!("Synthetic"))))

@@ -14,11 +14,8 @@ use crate::feature::history_states::{Closed, History, Read};
 use crate::kernel::ActiveCarrierState;
 use crate::rse::SegmentKind;
 
-pub(super) fn same_live_owner<G: PartialEq>(
-    previous: &(Option<i64>, G),
-    current: &(Option<i64>, G),
-) -> bool {
-    previous == current
+pub(super) fn before_state(first_output: Option<u32>) -> Option<u32> {
+    first_output?.checked_sub(1)
 }
 
 pub(super) struct OpenHistory<'h, 'a> {

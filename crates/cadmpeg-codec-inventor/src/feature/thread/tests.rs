@@ -312,3 +312,33 @@ fn unified_tapped_hole_converts_minor_diameter_from_inches_to_mm() -> TestResult
     assert!(!fields.is_partial());
     Ok(())
 }
+
+#[test]
+fn parse_decimal_accepts_comma_and_flags_three_digit_comma_fraction() {
+    assert_eq!(
+        parse_decimal("1,25"),
+        Some(Decimal {
+            value: 1.25,
+            ambiguous_comma: false,
+        })
+    );
+    assert_eq!(
+        parse_decimal("1,250"),
+        Some(Decimal {
+            value: 1.25,
+            ambiguous_comma: true,
+        })
+    );
+    assert_eq!(
+        parse_decimal("1.250"),
+        Some(Decimal {
+            value: 1.25,
+            ambiguous_comma: false,
+        })
+    );
+    let loss = decimal_comma_loss(1).expect("decimal comma loss");
+    assert_eq!(
+        loss.code.local_code(),
+        "feature.thread-decimal-comma-assumed"
+    );
+}

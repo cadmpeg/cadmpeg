@@ -383,6 +383,7 @@ pub(super) struct ProfileIndex<'a> {
     incomplete_sketches: HashMap<(&'a str, u32), Vec<Option<LoopCurve>>>,
     non_curves: std::collections::HashSet<String>,
     added: RefCell<HashMap<String, Vec<Vec<CurveUse>>>>,
+    split_limit_hits: std::cell::Cell<usize>,
 }
 
 impl<'a> ProfileIndex<'a> {
@@ -566,7 +567,21 @@ impl<'a> ProfileIndex<'a> {
                 .map(|entity| (entity.id.as_str(), entity))
                 .collect(),
             added: RefCell::default(),
+            split_limit_hits: std::cell::Cell::new(0),
         }
+    }
+
+    pub(in crate::feature) fn split_limit_loss(
+        &self,
+    ) -> Option<cadmpeg_ir::report::loss::LossNote> {
+        crate::loss::InventorLossCode::FeatureProfileSplitLoopLimitReached.counted(
+            self.split_limit_hits.get(),
+            |count| {
+                format!(
+                    "{count} composite profile region(s) exceeded the split-loop cap and stayed unsplit."
+                )
+            },
+        )
     }
 
     pub(in crate::feature) fn added_loops(
@@ -1492,7 +1507,10 @@ impl LoopCurve {
     }
 
     fn middle(self) -> Point2 {
-        self.sample(0.5)
+        match self {
+            Self::Circle { center, radius } => polar(center, radius, 0.0),
+            _ => self.sample(0.5),
+        }
     }
 
     fn sample(self, t: f64) -> Point2 {

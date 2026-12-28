@@ -432,6 +432,7 @@ fn project(
             pitch,
             standard,
             designation,
+            ..
         } => dressup::thread(
             face,
             *diameter,

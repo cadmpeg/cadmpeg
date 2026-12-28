@@ -81,9 +81,7 @@ fn references_in(
     expected: PmDcFeatureReferenceFamily,
 ) -> Option<&[PmDcReference]> {
     match &property.kind {
-        PmDcFeaturePropertyKind::References { family, items }
-            if *family == expected && items.marker() == 2 =>
-        {
+        PmDcFeaturePropertyKind::References { family, items } if *family == expected => {
             Some(items.references())
         }
         _ => None,
@@ -129,7 +127,13 @@ impl<'a, R: Fn(u32) -> Option<&'a PmDcFeatureProperty>> Operands<R> {
         type_id: [u8; 16],
         expected: PmDcFeatureReferenceFamily,
     ) -> Option<&'a [PmDcReference]> {
-        references_in(self.record(reference, type_id)?, expected)
+        let property = self.record(reference, type_id)?;
+        match &property.kind {
+            PmDcFeaturePropertyKind::References { items, .. } if items.marker() == 2 => {
+                references_in(property, expected)
+            }
+            _ => None,
+        }
     }
 
     fn target(&self, inputs: PmDcReference) -> Option<PmDcReference> {

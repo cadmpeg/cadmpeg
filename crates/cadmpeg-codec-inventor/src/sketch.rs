@@ -4004,9 +4004,11 @@ fn placement_axes(
     let [u_axis, _, normal] = placement.linear_columns();
     let u_axis = u_axis.get().unit()?;
     let normal = normal.get().unit()?;
-    let direction_unit = *direction.unit()?.as_raw();
-    if normal.dot(direction_unit) <= 0.0
-        || normal.cross(direction_unit).norm() > EPS_SKETCH_PROJECT_PLACEMENT_E10
+    if cadmpeg_ir::geometry::parallel::directions(
+        cadmpeg_ir::units::UnitVector3::normalized(normal)?,
+        direction.unit()?,
+        (2.0 * EPS_SKETCH_PROJECT_PLACEMENT_E10).sqrt(),
+    ) != Some(cadmpeg_ir::topology::Sense::Forward)
     {
         return None;
     }
@@ -4028,17 +4030,9 @@ pub(crate) fn project_placement(
 }
 
 fn build_profiles(entities: &[&read::ReadEntity]) -> Vec<Vec<read::CurveUse>> {
-    use cadmpeg_ir::math::point_grid::PointGrid;
-    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-    enum End<'a> {
-        Ref(&'a str),
-        Pos(usize),
-    }
     let mut profiles = Vec::new();
     let mut curves = Vec::new();
     let mut ref_ends = Vec::new();
-    let mut pt_keys = Vec::new();
-    let mut grid = PointGrid::<_, 2>::new(crate::units::EPS_POINT_MM);
     for (position, entity) in entities.iter().enumerate() {
         if entity.is_construction() || entity.is_point() {
             continue;
@@ -4055,40 +4049,55 @@ fn build_profiles(entities: &[&read::ReadEntity]) -> Vec<Vec<read::CurveUse>> {
                     reversed: false,
                 }],
             ));
-        } else if let (Some(planar), [start, end]) =
+        } else if let (Some(_), [start, end]) =
             (&entity.curve.planar, entity.endpoint_refs.as_slice())
         {
             curves.push(position);
             ref_ends.push([start.as_str(), end.as_str()]);
-            pt_keys.push(match planar.ends() {
-                Some([a, b]) => [End::Pos(grid.weld(a.get())), End::Pos(grid.weld(b.get()))],
-                None => [End::Ref(start.as_str()), End::Ref(end.as_str())],
-            });
         }
     }
-    let is_line = |curve: usize| {
+    let is_line = |index: usize| {
         matches!(
-            entities[curves[curve]].curve.planar,
+            entities[curves[index]].curve.planar,
             Some(PlanarCurve::Line { .. })
         )
     };
-    let push = |profiles: &mut Vec<_>,
-                found: Vec<Vec<cadmpeg_ir::design::regions::chains::Link>>| {
-        for links in found {
-            if links.len() > 1 && bounds_area(&links, is_line) {
-                let uses = links.iter().map(|link| read::CurveUse {
-                    entity: entities[curves[link.curve]].id.clone(),
-                    reversed: link.reversed,
-                });
-                profiles.push((curves[links[0].curve], uses.collect()));
+    let mut used = vec![false; curves.len()];
+    for links in loops(&ref_ends).closed {
+        if links.len() > 1 && bounds_area(&links, is_line) {
+            for link in &links {
+                used[link.curve] = true;
+            }
+            let uses = links.iter().map(|link| read::CurveUse {
+                entity: entities[curves[link.curve]].id.clone(),
+                reversed: link.reversed,
+            });
+            profiles.push((curves[links[0].curve], uses.collect()));
+        }
+    }
+    let rest: Vec<usize> = (0..curves.len()).filter(|&i| !used[i]).collect();
+    if rest.len() > 1 {
+        let mut grid =
+            cadmpeg_ir::math::point_grid::PointGrid::<_, 2>::new(crate::units::EPS_POINT_MM);
+        let pt_keys: Vec<[usize; 2]> = rest
+            .iter()
+            .filter_map(|&i| {
+                let [a, b] = entities[curves[i]].curve.planar.as_ref()?.ends()?;
+                Some([grid.weld(a.get()), grid.weld(b.get())])
+            })
+            .collect();
+        if pt_keys.len() == rest.len() {
+            let is_rest_line = |index: usize| is_line(rest[index]);
+            for links in loops(&pt_keys).closed {
+                if links.len() > 1 && bounds_area(&links, is_rest_line) {
+                    let uses = links.iter().map(|link| read::CurveUse {
+                        entity: entities[curves[rest[link.curve]]].id.clone(),
+                        reversed: link.reversed,
+                    });
+                    profiles.push((curves[rest[links[0].curve]], uses.collect()));
+                }
             }
         }
-    };
-    let by_ref = loops(&ref_ends).closed;
-    if by_ref.is_empty() {
-        push(&mut profiles, loops(&pt_keys).closed);
-    } else {
-        push(&mut profiles, by_ref);
     }
     profiles.sort_by_key(|(first, _)| *first);
     profiles.into_iter().map(|(_, uses)| uses).collect()

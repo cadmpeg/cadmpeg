@@ -374,6 +374,7 @@ pub(crate) enum Operation {
         pitch: Option<PositiveLength>,
         standard: Option<NonBlankString>,
         designation: Option<NonBlankString>,
+        decimal_comma_assumed: bool,
     },
     MirrorBodies {
         source: BodyOperand,

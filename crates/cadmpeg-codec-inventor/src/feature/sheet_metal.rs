@@ -688,7 +688,7 @@ pub(crate) fn native_kind_losses(
     nodes: super::node::Nodes<'_>,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     use crate::loss::InventorLossCode;
-    let (attached_plates, bends, _) = native_kind_counts(inventory, nodes);
+    let (attached_plates, bends) = native_kind_counts(inventory, nodes);
     let mut losses: Vec<_> = edge_inventory_loss(inventory).into_iter().collect();
     if !inventory.unread_style_versions.is_empty() {
         losses.push(InventorLossCode::FeatureSheetMetalStyleVersionUnread.note(format!(
@@ -832,7 +832,7 @@ fn edge_inventory_loss(
 pub(crate) fn native_kind_counts(
     inventory: &super::FeatureInventory,
     nodes: super::node::Nodes<'_>,
-) -> (usize, usize, usize) {
+) -> (usize, usize) {
     let native: std::collections::HashSet<_> = nodes
         .native()
         .map(|(node, _)| node.record.as_str())
@@ -840,7 +840,6 @@ pub(crate) fn native_kind_counts(
     let labels = crate::label::labels_by_owner(&inventory.labels);
     let mut plates = 0;
     let mut bends = 0;
-    let mut corner_rounds = 0;
     for feature in &inventory.features {
         if !native.contains(feature.id().as_str())
             || contour::is_child(&inventory.sheet_metal_flanges, feature)
@@ -859,11 +858,8 @@ pub(crate) fn native_kind_counts(
         if label.class_id().0.into_inner() == BEND_CLASS_ID {
             bends += 1;
         }
-        if label.class_id() == super::CORNER_ROUND_CLASS_ID {
-            corner_rounds += 1;
-        }
     }
-    (plates, bends, corner_rounds)
+    (plates, bends)
 }
 
 pub(super) const BEND_CLASS: crate::label::ClassId =

@@ -3195,6 +3195,7 @@ pub(crate) fn project(
         .stated()
         .filter(|(_, operation)| operation.has_native_section())
         .count();
+    extrusion_losses.extend(index.profiles.split_limit_loss());
     Ok(FeatureProjection {
         feature_options,
         unresolved_features: total
@@ -3484,6 +3485,7 @@ fn project_thread(
         pitch: thread_fields.pitch,
         standard: thread_fields.standard,
         designation: thread_fields.designation,
+        decimal_comma_assumed: thread_fields.decimal_comma_assumed,
     };
     index.note_operation(&source.id(), operation);
     Some(Ok(()))
@@ -4098,7 +4100,12 @@ fn project_plate(
         .and_then(|record| record.unit())
         .refuse(PlateRefusal::Direction)?;
     require(
-        direction.as_raw().dot(*normal.as_raw()) >= 1.0 - EPS_FEATURE_PROJECT_HOLE_E10,
+        cadmpeg_ir::geometry::parallel::directions(
+            direction,
+            cadmpeg_ir::units::UnitVector3::normalized(*normal.as_raw())
+                .refuse(PlateRefusal::DirectionNormal)?,
+            (2.0 * EPS_FEATURE_PROJECT_HOLE_E10).sqrt(),
+        ) == Some(cadmpeg_ir::topology::Sense::Forward),
         PlateRefusal::DirectionNormal,
     )?;
     let side = slot_property(source, 2, index)

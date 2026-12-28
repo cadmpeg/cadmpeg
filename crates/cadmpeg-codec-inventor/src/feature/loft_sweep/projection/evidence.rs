@@ -925,7 +925,10 @@ fn loft_owned_consistent(
                 _ => false,
             }
         } else if name == LEGACY_CAP_CLASS || name == LEGACY_SIDE_CLASS {
-            if is_other_single_source(&attribute.values, generator) {
+            if matches!(
+                source_summary(&attribute.values),
+                Some((1, first)) if first != i64::from(generator)
+            ) {
                 continue;
             }
             let Some(record) = LegacyRecord::read(attribute) else {
@@ -1153,10 +1156,10 @@ enum LegacyOwner {
     Refused,
 }
 
-fn first_source(values: &[Option<AttributeValue>]) -> Option<i64> {
+fn source_summary(values: &[Option<AttributeValue>]) -> Option<(i64, i64)> {
     match values.get(5..8)? {
-        [Some(AttributeValue::Integer(_)), Some(AttributeValue::Integer(1..)), Some(AttributeValue::Integer(first))] => {
-            Some(*first)
+        [Some(AttributeValue::Integer(_)), Some(AttributeValue::Integer(count @ 1..)), Some(AttributeValue::Integer(first))] => {
+            Some((*count, *first))
         }
         _ => None,
     }
@@ -1184,7 +1187,10 @@ impl LegacyRecord {
 }
 
 fn legacy_name_tail(attribute: &SourceAttribute, generator: u32) -> LegacyOwner {
-    if first_source(&attribute.values) != Some(i64::from(generator)) {
+    if !matches!(
+        source_summary(&attribute.values),
+        Some((_, first)) if first == i64::from(generator)
+    ) {
         return LegacyOwner::Other;
     }
     let owned = || {
@@ -1202,17 +1208,6 @@ struct LegacyFace<'a> {
     tail: Vec<i64>,
 }
 
-fn is_other_single_source(values: &[Option<AttributeValue>], generator: u32) -> bool {
-    matches!(
-        values.get(5..8),
-        Some([
-            Some(AttributeValue::Integer(_)),
-            Some(AttributeValue::Integer(1)),
-            Some(AttributeValue::Integer(first)),
-        ]) if *first != i64::from(generator)
-    )
-}
-
 fn legacy_owned_faces(ir: ResultGeometry<'_>, generator: u32) -> Option<Vec<LegacyFace<'_>>> {
     let mut names = HashMap::new();
     for attribute in ir.attributes {
@@ -1224,7 +1219,10 @@ fn legacy_owned_faces(ir: ResultGeometry<'_>, generator: u32) -> Option<Vec<Lega
             LEGACY_SIDE_CLASS => false,
             _ => continue,
         };
-        if is_other_single_source(&attribute.values, generator) {
+        if matches!(
+            source_summary(&attribute.values),
+            Some((1, first)) if first != i64::from(generator)
+        ) {
             continue;
         }
         let record = LegacyRecord::read(attribute)?;
