@@ -974,14 +974,21 @@ struct LegacyVertex {
 }
 
 impl LegacyVertex {
-    fn into_vertex(mut self) -> Option<RawBrepVertex> {
-        let mut point = [f64::NAN; 3];
-        if self.point_count != 0 {
-            for (axis, coordinate) in point.iter_mut().enumerate() {
-                *coordinate =
-                    scaled_mean(self.point_sum[axis], self.point_count)? * self.point_scale[axis];
-            }
+    fn mean_point(&self) -> Option<[f64; 3]> {
+        let mut point = [0.0; 3];
+        for (axis, coordinate) in point.iter_mut().enumerate() {
+            *coordinate =
+                scaled_mean(self.point_sum[axis], self.point_count)? * self.point_scale[axis];
         }
+        Some(point)
+    }
+
+    fn into_vertex(mut self) -> Option<RawBrepVertex> {
+        let point = if self.point_count == 0 {
+            [f64::NAN; 3]
+        } else {
+            self.mean_point()?
+        };
         self.vertex.point = CoordinateLane::Derived(point);
         Some(self.vertex)
     }
@@ -1492,13 +1499,35 @@ pub(crate) fn legacy_topology(
     }
     let mut edges = Vec::new();
     let mut loose_vertices = std::collections::HashMap::new();
+    // Grouped vertices take every trimmed endpoint before the point map is
+    // seeded, so a trimless edge at that point joins the grouped vertex.
+    for (edge_index, curve) in edge_curves.iter().enumerate() {
+        let Some(trim_index) = edge_trim_indexes[edge_index].first() else {
+            continue;
+        };
+        let endpoints = grouped_edge_vertices(trims, &endpoint_vertices, *trim_index);
+        for (vertex, point) in endpoints
+            .into_iter()
+            .zip([curve.endpoints[0], curve.endpoints[1]])
+        {
+            vertices[vertex].add_point(point);
+        }
+    }
+    for (index, vertex) in vertices.iter().enumerate() {
+        if vertex.point_count == 0 {
+            continue;
+        }
+        let Some(point) = vertex.mean_point() else {
+            continue;
+        };
+        if point.iter().any(|coordinate| coordinate.is_nan()) {
+            continue;
+        }
+        loose_vertices.entry(vertex_key(point)).or_insert(index);
+    }
     for (edge_index, curve) in edge_curves.iter().enumerate() {
         let endpoints = if let Some(trim_index) = edge_trim_indexes[edge_index].first() {
-            let trim = &trims[*trim_index];
-            [
-                endpoint_vertices[legacy_trim_endpoint_for_edge(trim, *trim_index, 0)],
-                endpoint_vertices[legacy_trim_endpoint_for_edge(trim, *trim_index, 1)],
-            ]
+            grouped_edge_vertices(trims, &endpoint_vertices, *trim_index)
         } else {
             let start = legacy_vertex(
                 &mut vertices,
@@ -1512,6 +1541,12 @@ pub(crate) fn legacy_topology(
                 curve.endpoints[1],
                 curve.offset,
             )?;
+            for (vertex, point) in [start, end]
+                .into_iter()
+                .zip([curve.endpoints[0], curve.endpoints[1]])
+            {
+                vertices[vertex].add_point(point);
+            }
             warnings.push_coded(
                 crate::loss::RhinoLossCode::RedundantFieldRepaired,
                 format_args!(
@@ -1520,13 +1555,6 @@ pub(crate) fn legacy_topology(
             );
             [start, end]
         };
-        for (vertex, point) in endpoints
-            .into_iter()
-            .zip([curve.endpoints[0], curve.endpoints[1]])
-        {
-            let vertex = &mut vertices[vertex];
-            vertex.add_point(point);
-        }
         let edge_index_i32 = i32::try_from(edge_index)
             .map_err(|_| error(curve.offset, "legacy Brep edge index overflow"))?;
         let trim_indexes = &edge_trim_indexes[edge_index];
@@ -1727,6 +1755,18 @@ fn legacy_trim_endpoint_for_edge(
         edge_endpoint
     };
     legacy_trim_endpoint(trim_index, trim_endpoint)
+}
+
+fn grouped_edge_vertices(
+    trims: &[RawBrepTrim],
+    endpoint_vertices: &[usize],
+    trim_index: usize,
+) -> [usize; 2] {
+    let trim = &trims[trim_index];
+    [
+        endpoint_vertices[legacy_trim_endpoint_for_edge(trim, trim_index, 0)],
+        endpoint_vertices[legacy_trim_endpoint_for_edge(trim, trim_index, 1)],
+    ]
 }
 
 fn vertex_key(point: [f64; 3]) -> [u64; 3] {
