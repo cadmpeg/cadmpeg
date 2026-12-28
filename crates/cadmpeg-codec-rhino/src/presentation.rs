@@ -3093,6 +3093,7 @@ fn parse_dimstyle_scale_value(
 
 const DIMSTYLE_NO_ARROW_BLOCK_UUIDS_MAX_VERSION: i64 = 2_348_833_437;
 
+#[derive(Clone, Copy)]
 struct DimStyleControlsInput<'a> {
     ctx: &'a cadmpeg_core::decode::DecodeContext<'a>,
     data: &'a [u8],

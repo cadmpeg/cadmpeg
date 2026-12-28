@@ -210,7 +210,7 @@ fn polyedge_mismatched_parameter_count_is_rejected() {
             .native
             .namespace_any("rhino")
             .and_then(|ns| ns.arenas().get("features"))
-            .is_none_or(|features| features.is_empty()),
+            .is_none_or(Vec::is_empty),
         "polyedge with 1 segment and 3 joint parameters must not be admitted: {:?}",
         result.report().losses
     );

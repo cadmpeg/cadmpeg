@@ -1575,7 +1575,7 @@ fn undefined_group_index_member_emits_loss() {
     ));
     obj_body.extend(support::crc_chunk(archive, 0x0200_8072, &attrs));
     obj_body.extend(support::short_chunk(archive, 0x8200_007f, 0));
-    let obj_rec = support::long_chunk(archive, 0x2000_8070, &obj_body);
+    let obj_rec = support::crc_chunk(archive, 0x2000_8070, &obj_body);
     let bytes = support::minimal_document(
         "80",
         &[
