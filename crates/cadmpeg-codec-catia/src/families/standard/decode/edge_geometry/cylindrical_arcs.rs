@@ -2563,10 +2563,10 @@ mod tests {
                 CurveGeometry::Solved(SolvedCurveGeometry::Circle(equator)),
             ));
         }
-        // Edge 0 spans [0, 3*PI/2] (from p0 to p2 via p1), overlapping edge 1's endpoint p1.
+        // Edge 0 spans [0, PI] (from p0 to p2 via p1), overlapping edge 1's endpoint p1.
         ir.geometry.edges.push(Edge::new(
             EdgeId::mint("catia:test:edge#0").expect("e0"),
-            EdgeCarrier::new(Some(c0), Some([0.0, 1.5 * PI])).expect("carrier0"),
+            EdgeCarrier::new(Some(c0), Some([0.0, PI])).expect("carrier0"),
         ));
         ir.geometry.edges.push(Edge::new(
             EdgeId::mint("catia:test:edge#1").expect("e1"),
@@ -2574,7 +2574,7 @@ mod tests {
         ));
         ir.geometry.edges.push(Edge::new(
             EdgeId::mint("catia:test:edge#2").expect("e2"),
-            EdgeCarrier::new(Some(c2), Some([PI, TAU])).expect("carrier2"),
+            EdgeCarrier::new(Some(c2), Some([0.0, std::f64::consts::FRAC_PI_2])).expect("carrier2"),
         ));
 
         let bindings = [(surf_id.clone(), false, 0)];
@@ -2597,7 +2597,7 @@ mod tests {
                 },
             })
             .collect();
-        let edge_vertices = [[0, 2], [1, 2], [2, 0]];
+        let edge_vertices = [[0, 2], [2, 1], [1, 0]];
         let topology = StandardTopology::new(
             &[vec![vec![(0, false), (1, false), (2, false)]]],
             edge_vertices.to_vec(),

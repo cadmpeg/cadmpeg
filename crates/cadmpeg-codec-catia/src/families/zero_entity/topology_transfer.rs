@@ -801,13 +801,15 @@ pub(super) fn transfer_closed_face_topology(
                     let use_curve = if curve == first_curve {
                         None
                     } else {
-                        Some(cadmpeg_ir::topology::CoedgeUseCurve {
-                            curve: copied_id!(curve, CurveId),
-                            parameter_range: cadmpeg_ir::topology::ParameterInterval::new(
-                                (*parameter_range)?,
-                            )
-                            .ok()?,
-                        })
+                        parameter_range
+                            .as_ref()
+                            .and_then(|range| {
+                                cadmpeg_ir::topology::ParameterInterval::new(*range).ok()
+                            })
+                            .map(|parameter_range| cadmpeg_ir::topology::CoedgeUseCurve {
+                                curve: copied_id!(curve, CurveId),
+                                parameter_range,
+                            })
                     };
                     let mut pcurves = Vec::new();
                     if let Some(pcurve) = occurrence.pcurve.as_ref() {
@@ -1708,13 +1710,16 @@ mod tests {
             curve.geometry,
             CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None })
         ));
-        let edge = ir
-            .geometry
-            .edges
-            .iter()
-            .find(|edge| edge.curve() == Some(&test_curve_id(5)))
-            .expect("edge referencing downgraded curve");
-        assert_eq!(edge.param_range(), None);
+        let has_range_on_downgraded =
+            ir.geometry.edges.iter().any(|edge| {
+                edge.curve() == Some(&test_curve_id(5)) && edge.param_range().is_some()
+            }) || ir.geometry.coedges.iter().any(|coedge| {
+                coedge
+                    .use_curve
+                    .as_ref()
+                    .is_some_and(|used| used.curve == test_curve_id(5))
+            });
+        assert!(!has_range_on_downgraded);
     }
 }
 
