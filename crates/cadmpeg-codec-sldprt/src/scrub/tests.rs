@@ -256,3 +256,28 @@ fn xml_property_with_fpvals_cache_is_scrubbed() {
     }
     assert_eq!(report.changed.len(), 4);
 }
+
+#[test]
+fn malformed_binary_saved_property_stream_reports_property_set() {
+    let mut source = crate::test_support::container::scrub_property_fixture(65001, b"SecretName\0");
+    let entry = &mut source[640..768];
+    let name = "Config-0-Properties";
+    entry[..64].fill(0);
+    for (index, unit) in name.encode_utf16().chain(std::iter::once(0)).enumerate() {
+        entry[index * 2..index * 2 + 2].copy_from_slice(&unit.to_le_bytes());
+    }
+    entry[64..66].copy_from_slice(
+        &((u16::try_from(name.encode_utf16().count()).unwrap() + 1) * 2).to_le_bytes(),
+    );
+    // Corrupt the section count (bytes 24..28 of the property stream) while keeping 0xfe 0xff.
+    source[1024 + 24..1024 + 28].copy_from_slice(&0_u32.to_le_bytes());
+    let (_, report) = scrub(&source).unwrap();
+    assert!(
+        report
+            .unchecked
+            .iter()
+            .any(|item| item == "Config-0-Properties: malformed property set"),
+        "{:?}",
+        report.unchecked
+    );
+}

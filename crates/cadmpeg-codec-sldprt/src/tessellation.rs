@@ -1709,17 +1709,22 @@ pub(crate) fn assign_persistent_owners(
     bindings: &[PersistentFaceBinding],
     stored: &HashSet<BodyId>,
 ) -> Vec<cadmpeg_ir::tessellation::TessellationId> {
-    assign_keyed_owners(
-        ir,
+    let face_bodies = ir.geometry.body_owners().of_faces(&ir.geometry.faces);
+    let faces_by_identity = unique_by_key(
         face_identities
             .iter()
-            .map(|(face, identity)| (face, identity)),
+            .filter(|(face, _)| owns_display(&face_bodies, face, stored))
+            .map(|(face, identity)| (identity, face)),
+    );
+    let identities_by_table = unique_by_key(
         bindings
             .iter()
             .map(|binding| (binding.tessellation.as_str(), &binding.identity)),
-        stored,
-        false,
-    )
+    );
+    assign_owners(&mut ir.model.tessellations, &face_bodies, |table| {
+        let identity = identities_by_table.get(table)?.as_ref()?;
+        *faces_by_identity.get(identity)?
+    })
 }
 
 pub(crate) fn assign_face_key_owners(
@@ -1728,46 +1733,26 @@ pub(crate) fn assign_face_key_owners(
     bindings: &[FaceKeyBinding],
     stored: &HashSet<BodyId>,
 ) -> Vec<cadmpeg_ir::tessellation::TessellationId> {
-    assign_keyed_owners(
-        ir,
-        face_keys.iter().map(|(face, key)| (face, *key)),
-        bindings
-            .iter()
-            .map(|binding| (binding.tessellation.as_str(), binding.key)),
-        stored,
-        true,
-    )
-}
-
-fn assign_keyed_owners<'a, K: Eq + std::hash::Hash>(
-    ir: &mut CadIr,
-    face_keys: impl Iterator<Item = (&'a FaceId, K)>,
-    bindings: impl Iterator<Item = (&'a str, K)>,
-    stored: &HashSet<BodyId>,
-    unique_per_key: bool,
-) -> Vec<cadmpeg_ir::tessellation::TessellationId> {
     let face_bodies = ir.geometry.body_owners().of_faces(&ir.geometry.faces);
     let faces_by_key = unique_by_key(
         face_keys
+            .iter()
             .filter(|(face, _)| owns_display(&face_bodies, face, stored))
-            .map(|(face, key)| (key, face)),
+            .map(|(face, key)| (*key, face)),
     );
-    if unique_per_key {
-        let tables_by_key = unique_by_key(bindings.map(|(table, key)| (key, table)));
-        let mut faces_by_table = HashMap::new();
-        for (key, table) in &tables_by_key {
-            if let (Some(table), Some(Some(face))) = (table, faces_by_key.get(key)) {
-                faces_by_table.insert(*table, *face);
-            }
+    let tables_by_key = unique_by_key(
+        bindings
+            .iter()
+            .map(|binding| (binding.key, binding.tessellation.as_str())),
+    );
+    let mut faces_by_table = HashMap::new();
+    for (key, table) in &tables_by_key {
+        if let (Some(table), Some(Some(face))) = (table, faces_by_key.get(key)) {
+            faces_by_table.insert(*table, *face);
         }
-        return assign_owners(&mut ir.model.tessellations, &face_bodies, |table| {
-            faces_by_table.get(table).copied()
-        });
     }
-    let keys_by_table = unique_by_key(bindings);
     assign_owners(&mut ir.model.tessellations, &face_bodies, |table| {
-        let key = keys_by_table.get(table)?.as_ref()?;
-        *faces_by_key.get(key)?
+        faces_by_table.get(table).copied()
     })
 }
 
@@ -3171,11 +3156,11 @@ fn triangulate_polygon(
             let next_idx = next[position];
             let (convex, _) = turn(previous_idx, position, next_idx);
             if convex {
-                if !work.charge_by(reflex.len().max(1)) {
-                    return None;
-                }
                 let stale = blocked[position].is_none_or(|(blocker, end)| next[blocker] != end);
                 if stale {
+                    if !work.charge_by(reflex.len().max(1)) {
+                        return None;
+                    }
                     let previous = polygon[previous_idx];
                     let current = polygon[position];
                     let following = polygon[next_idx];
@@ -3216,8 +3201,13 @@ fn triangulate_polygon(
                                 .as_ref()
                                 .is_some_and(|bounds| bounds.excludes(point))
                             && polygon_strictly_contains(&triangle, point, tolerance);
-                        (inside || diag_blocked(r, next[r]) || diag_blocked(prev[r], r))
-                            .then_some((r, next[r]))
+                        if inside || diag_blocked(r, next[r]) {
+                            Some((r, next[r]))
+                        } else if diag_blocked(prev[r], r) {
+                            Some((prev[r], r))
+                        } else {
+                            None
+                        }
                     });
                 }
                 if blocked[position].is_none() {

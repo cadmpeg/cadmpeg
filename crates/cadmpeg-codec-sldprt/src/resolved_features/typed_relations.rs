@@ -1709,8 +1709,8 @@ fn extended_wide_selected_axis_endpoints<'a>(
     };
     let object_endpoints = encoded.map(|index| resolve_object(index + 1));
     if let [Some(first), Some(second)] = object_endpoints {
-        if first.id() != second.id() && first.coordinates_m != second.coordinates_m {
-            return Some([first, second]);
+        if let Some(pair) = distinct_endpoints([first, second]) {
+            return Some(pair);
         }
     }
     let indices = encoded.map(|index| usize::try_from(index).ok()?.checked_sub(1));
@@ -1718,10 +1718,7 @@ fn extended_wide_selected_axis_endpoints<'a>(
         return None;
     };
     let points = point_roster(markers, curve);
-    let endpoints = [*points.get(first_index)?, *points.get(second_index)?];
-    (endpoints[0].id() != endpoints[1].id()
-        && endpoints[0].coordinates_m != endpoints[1].coordinates_m)
-        .then_some(endpoints)
+    distinct_endpoints([*points.get(first_index)?, *points.get(second_index)?])
 }
 
 pub(super) fn legacy_marker104_arc_endpoints<'a>(
@@ -1819,10 +1816,7 @@ fn legacy_point_roster_line_endpoint_markers<'a>(
     })();
     let indices = indices?;
     let points = point_roster(markers, curve);
-    let endpoints = [*points.get(indices[0])?, *points.get(indices[1])?];
-    (endpoints[0].id() != endpoints[1].id()
-        && endpoints[0].coordinates_m != endpoints[1].coordinates_m)
-        .then_some(endpoints)
+    distinct_endpoints([*points.get(indices[0])?, *points.get(indices[1])?])
 }
 
 pub(super) fn legacy_terminal_profile_indexed_endpoints<'a>(

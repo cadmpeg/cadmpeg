@@ -53,12 +53,16 @@ pub fn scrub(bytes: &[u8]) -> Result<(Vec<u8>, ScrubReport), CodecError> {
         {
             let original = snapshot.open(&ctx, stream)?;
             let mut patched = original.window().to_vec();
-            if is_xml && open(original).is_err() {
+            let opened = open(original);
+            let is_binary_header = matches!(original.window().get(..2), Some([0xfe, 0xff]));
+            if is_xml && opened.is_err() && !is_binary_header {
                 xml_properties(&ctx, &mut patched, name, &mut report);
             } else {
                 let start = report.changed.len();
-                let read =
-                    ctx.run_part(|| properties(&ctx, original, &mut patched, name, &mut report))?;
+                let read = ctx.run_part(|| match opened {
+                    Ok(set) => properties(&ctx, original, set, &mut patched, name, &mut report),
+                    Err(error) => Err(error),
+                })?;
                 if read.is_err() {
                     report.changed.truncate(start);
                     report
@@ -87,11 +91,12 @@ pub fn scrub(bytes: &[u8]) -> Result<(Vec<u8>, ScrubReport), CodecError> {
 fn properties(
     ctx: &DecodeContext<'_>,
     stream: View<'_>,
+    set: cadmpeg_container::property_set::frame::PropertySetStream<'_>,
     patched: &mut [u8],
     name: &str,
     report: &mut ScrubReport,
 ) -> Result<(), CodecError> {
-    for (index, entry) in open(stream)?.sections().enumerate() {
+    for (index, entry) in set.sections().enumerate() {
         if !matches!(
             entry.fmtid,
             SUMMARY_INFORMATION | DOCUMENT_SUMMARY_INFORMATION | USER_DEFINED_PROPERTIES

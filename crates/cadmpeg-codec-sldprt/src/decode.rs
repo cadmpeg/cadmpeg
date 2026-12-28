@@ -277,6 +277,7 @@ fn decode_scan_with_workers(
             parasolid_owner_unread,
             site_given_up,
         )?;
+        crate::swift::append_unsupported_annotation_losses(ctx, &scan, &mut report.losses)?;
         report.losses.append(&mut source_losses);
         report.transfer = cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {};
         let decoded = decode_result(

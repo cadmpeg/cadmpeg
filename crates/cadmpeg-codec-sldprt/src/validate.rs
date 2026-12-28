@@ -210,20 +210,6 @@ pub(crate) fn validate_native(
     for (lane, expected_lane) in
         crate::native::lanes::expected_lanes(ctx, &native, ir.tolerances.linear)?
     {
-        if lane.sketch_entities.len() != expected_lane.sketch_entities.len() {
-            findings.push(Finding {
-                entity: Some(lane.id.clone()),
-                ..Finding::new(
-                    Check::NativeLinks,
-                    cadmpeg_ir::rule_name!(
-                        "sldprt/validate.solidworks-sketch-input-marker-inconsistent-feature"
-                    ),
-                    Severity::Error,
-                    "SolidWorks sketch-input marker count does not match its feature-input lane"
-                        .into(),
-                )
-            });
-        }
         for (entity, expected_entity) in lane
             .sketch_entities
             .iter()

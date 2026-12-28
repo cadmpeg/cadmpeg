@@ -359,6 +359,12 @@ impl WalkCaps {
     }
 }
 
+enum DepthEnter {
+    Expand(usize),
+    Shared,
+    Capped,
+}
+
 #[derive(Default)]
 struct WalkDepths<'a> {
     expanded: BTreeMap<&'a str, usize>,
@@ -367,21 +373,21 @@ struct WalkDepths<'a> {
 }
 
 impl<'a> WalkDepths<'a> {
-    fn enter(&mut self, id: &'a str, depth: usize) -> Option<usize> {
+    fn enter(&mut self, id: &'a str, depth: usize) -> DepthEnter {
         if self
             .expanded
             .get(id)
             .is_some_and(|expanded| *expanded <= depth)
         {
             self.shared = true;
-            return None;
+            return DepthEnter::Shared;
         }
         let Some(child_depth) = swift_child_depth(depth) else {
             self.cut.push(id);
-            return None;
+            return DepthEnter::Capped;
         };
         self.expanded.insert(id, depth);
-        Some(child_depth)
+        DepthEnter::Expand(child_depth)
     }
 
     fn truncated(&self) -> bool {
@@ -477,24 +483,9 @@ pub(crate) fn annotations(
         histories,
     )?;
     projection.append_losses(losses);
-    let unsupported = match root
-        .annotations
-        .references
-        .len()
-        .cmp(&root.annotations.entities.len())
-    {
-        std::cmp::Ordering::Equal => projection.unsupported,
-        _ => {
-            let mut classes = BTreeMap::new();
-            classes.insert(
-                "GdtAnalysisIncompleteAnnotationRoster".to_owned(),
-                root.annotations
-                    .references
-                    .len()
-                    .abs_diff(root.annotations.entities.len()),
-            );
-            classes
-        }
+    let unsupported = match roster_mismatch_classes(&root) {
+        Some(classes) => classes,
+        None => projection.unsupported,
     };
     let mut projected = projection.annotations;
     let (presentations, unresolved_displays) = presentation::annotations(
@@ -601,36 +592,49 @@ enum RootScan {
     Found(Box<ScannedRoot>),
 }
 
-#[cfg(test)]
+pub(crate) fn append_unsupported_annotation_losses(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan<'_>,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    let classes = unsupported_annotation_classes(ctx, scan)?;
+    append_unsupported_classes_loss(&classes, losses);
+    Ok(())
+}
+
+fn roster_mismatch_classes(root: &Entity) -> Option<BTreeMap<String, usize>> {
+    if root.annotations.references.len() == root.annotations.entities.len() {
+        return None;
+    }
+    let mut classes = BTreeMap::new();
+    classes.insert(
+        "GdtAnalysisIncompleteAnnotationRoster".to_owned(),
+        root.annotations
+            .references
+            .len()
+            .abs_diff(root.annotations.entities.len()),
+    );
+    Some(classes)
+}
+
 pub(crate) fn unsupported_annotation_classes(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
 ) -> Result<BTreeMap<String, usize>, CodecError> {
-    let Some(ScannedRoot {
+    let ScannedRoot {
         root,
         rendered_dimensions,
         ..
-    }) = (match scan_root(ctx, scan)? {
-        RootScan::Found(root) => Some(*root),
+    } = match scan_root(ctx, scan)? {
+        RootScan::Found(root) => *root,
         RootScan::Ambiguous => {
             let mut classes = BTreeMap::new();
             classes.insert("GdtAnalysisGraphUnresolved".to_owned(), 1);
             return Ok(classes);
         }
         RootScan::Absent => return Ok(BTreeMap::new()),
-    })
-    else {
-        return Ok(BTreeMap::new());
     };
-    let mut classes = BTreeMap::new();
-    if root.annotations.references.len() != root.annotations.entities.len() {
-        classes.insert(
-            "GdtAnalysisIncompleteAnnotationRoster".to_owned(),
-            root.annotations
-                .references
-                .len()
-                .abs_diff(root.annotations.entities.len()),
-        );
+    if let Some(classes) = roster_mismatch_classes(&root) {
         return Ok(classes);
     }
     Ok(project_with_topology(ctx, &root, None, &rendered_dimensions)?.unsupported)
@@ -2130,7 +2134,7 @@ fn reach_feature<'a>(
     let Some((id, feature)) = feature_index.entry(id) else {
         return Ok(Some(false));
     };
-    let Some(child_depth) = depths.enter(id, depth) else {
+    let DepthEnter::Expand(child_depth) = depths.enter(id, depth) else {
         return Ok(Some(false));
     };
     let _depth = ctx.enter_nested("traverse SWIFT feature reachability")?;
@@ -2304,7 +2308,7 @@ impl<T, F: Fn(&Entity) -> Option<T>> LeafCollector<'_, '_, T, F> {
         let Some((id, feature)) = self.feature_index.entry(id) else {
             return Ok(true);
         };
-        let Some(child_depth) = self.depths.enter(id, depth) else {
+        let DepthEnter::Expand(child_depth) = self.depths.enter(id, depth) else {
             return Ok(true);
         };
         let _depth = ctx.enter_nested(self.operation)?;
@@ -2816,16 +2820,6 @@ fn feature_measurement(
     measure_feature_with(ctx, id, feature_index, |feature| kind.measure(feature))
 }
 
-#[cfg(test)]
-fn measurement_for_feature(
-    ctx: &DecodeContext<'_>,
-    id: &str,
-    feature_index: &FeatureIndex<'_>,
-    direct_measurement: impl Copy + Fn(&Entity) -> Option<PositiveReal>,
-) -> Result<Walk<Option<PositiveReal>>, CodecError> {
-    measure_feature_with(ctx, id, feature_index, direct_measurement)
-}
-
 fn measure_feature_with(
     ctx: &DecodeContext<'_>,
     id: &str,
@@ -2864,9 +2858,6 @@ fn measure_feature<'a>(
     if walk.path.contains(id) {
         return Ok(Walk::Done(None));
     }
-    let Some(child_depth) = swift_child_depth(depth) else {
-        return Ok(Walk::Capped);
-    };
     if let Some(known) = walk.known.get(&(id, depth)) {
         return Ok(Walk::Done(*known));
     }
@@ -2874,12 +2865,18 @@ fn measure_feature<'a>(
     if let Some(measurement) = direct_measurement(feature) {
         return Ok(Walk::Done(Some(measurement)));
     }
-    let Some(_) = walk.depths.enter(id, depth) else {
-        return if walk.depths.truncated() {
-            Ok(Walk::Capped)
-        } else {
-            Ok(Walk::Done(None))
-        };
+    let child_depth = match walk.depths.enter(id, depth) {
+        DepthEnter::Expand(child_depth) => child_depth,
+        DepthEnter::Shared => {
+            let value = walk
+                .depths
+                .expanded
+                .get(id)
+                .and_then(|&expanded_depth| walk.known.get(&(id, expanded_depth)).copied())
+                .flatten();
+            return Ok(Walk::Done(value));
+        }
+        DepthEnter::Capped => return Ok(Walk::Capped),
     };
     walk.path.insert(id);
     let measured = measure_children(
@@ -3477,17 +3474,13 @@ fn compound_hole_position_targets(
     feature_index: &FeatureIndex<'_>,
     topology: Option<&TopologyIdentityIndex>,
 ) -> Result<Option<PositionTargetSelection>, CodecError> {
-    let Some(subfeatures) = unique_related_bounded(compound, "SubFeatures", feature_index) else {
+    let Some(applied_references) = direct_subfeature_references(compound, Some(feature_index))
+    else {
         if feature_index.work.exhausted() {
             feature_index.record_cap();
         }
         return Ok(None);
     };
-    if !related_class_matches(subfeatures, "GdtAppliedFeatureCollection")
-        || subfeatures.entity.related.is_empty()
-    {
-        return Ok(None);
-    }
     let Some(aggregate_identifiers) = cad_identifiers(ctx, compound, feature_index)? else {
         return Ok(None);
     };
@@ -3530,26 +3523,10 @@ fn compound_hole_position_targets(
         }
     }
 
-    let mut applied_names = BTreeSet::new();
-    for applied in &subfeatures.entity.related {
-        if !feature_index.work.charge() {
-            feature_index.record_cap();
-            return Ok(None);
-        }
-        if !related_class_matches(applied, "GdtAppliedFeature")
-            || !applied_names.insert(applied.name.as_str())
-        {
-            return Ok(None);
-        }
-        let [reference] = applied.entity.features.references.as_slice() else {
-            return Ok(None);
-        };
+    for reference in applied_references {
         let Some(child) = feature_index.get(&reference.id) else {
             return Ok(None);
         };
-        if !reference_matches_entity(reference, child) {
-            return Ok(None);
-        }
         let Some(kind) = CompoundHoleChildKind::from_entity(child) else {
             return Ok(None);
         };
@@ -3736,7 +3713,7 @@ fn visit_cad_identifiers(
 ) -> Result<(), CodecError> {
     let _depth = ctx.enter_nested("scan SWIFT CAD identifiers")?;
     if short_class(&entity.class) == "CadRef" {
-        if let Some(identifier) = cad_ref_identifier(entity) {
+        if let Some(identifier) = entity.strings.get("CadIdentifier") {
             visit(identifier)?;
         }
     }
@@ -3788,7 +3765,7 @@ fn visit_expanded_feature_ids<'a>(
         }
         return visit(reference, position_mode).map(Some);
     };
-    let Some(child_depth) = depths.enter(id, depth) else {
+    let DepthEnter::Expand(child_depth) = depths.enter(id, depth) else {
         return Ok(Some(true));
     };
     for subfeature in subfeatures {
@@ -3810,7 +3787,7 @@ fn visit_expanded_feature_ids<'a>(
 
 fn direct_subfeature_references<'a>(
     feature: &'a Entity,
-    strict_index: Option<&FeatureIndex<'a>>,
+    strict_index: Option<&FeatureIndex<'_>>,
 ) -> Option<Vec<&'a Reference>> {
     let collection = match strict_index {
         Some(index) => unique_related_bounded(feature, "SubFeatures", index)?,
