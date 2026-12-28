@@ -6,9 +6,9 @@ use super::{
     DesignDerivedBaseSource,
 };
 use crate::records::entity_header::DesignFeatureTimeline;
-use crate::records::feature::component_item::DesignComponentItem;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::Located;
+use cadmpeg_core::serde_erase::json;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 
@@ -264,17 +264,6 @@ fn the_results_of_an_owner_need_a_read_result_of_each_of_its_scopes() {
         });
         scope
     };
-    let mut created = run(22, 50, &[6]);
-    created.component_item = Some(DesignComponentItem {
-        item: Located {
-            value: 55,
-            offset: 0,
-        },
-        collection: Located {
-            value: 40,
-            offset: 0,
-        },
-    });
     let mut linking = scope(DesignFeatureKind::Extrude, 21, 1, 2, None);
     linking.linked_scopes = vec![20];
     let scopes = [
@@ -289,7 +278,6 @@ fn the_results_of_an_owner_need_a_read_result_of_each_of_its_scopes() {
         run(19, 53, &[9]),
         run(20, 54, &[8]),
         linking,
-        created,
     ];
     let owned = super::owned_results(&scopes, &[timeline(&[18, 21])]);
     assert_eq!(owned.len(), 4);
@@ -297,4 +285,20 @@ fn the_results_of_an_owner_need_a_read_result_of_each_of_its_scopes() {
     assert_eq!(owned[&(STREAM, 50)], Some(vec![8, 7, 9]));
     assert_eq!(owned[&(STREAM, 51)], None);
     assert_eq!(owned[&(STREAM, 52)], None);
+}
+
+#[test]
+fn a_record_of_a_run_without_the_assumed_flag_loads_as_a_stated_owner() {
+    let located = |value| Located { value, offset: 0 };
+    for owner_assumed in [false, true] {
+        let run = super::DesignDerivedBaseRun {
+            owner: located(50),
+            results: vec![located(8)],
+            owner_assumed,
+        };
+        let wire = json::to_value(&run).unwrap();
+        assert_eq!(wire.get("owner_assumed").is_some(), owner_assumed);
+        let read: super::DesignDerivedBaseRun = json::from_value(wire).unwrap();
+        assert_eq!(read, run);
+    }
 }

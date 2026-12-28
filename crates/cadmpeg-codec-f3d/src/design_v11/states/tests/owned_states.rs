@@ -721,23 +721,31 @@ fn an_item_reads_the_scopes_that_it_is_assumed_to_own_as_such() {
 }
 
 #[test]
-fn a_derive_that_is_assumed_to_own_a_scope_gives_way_to_the_other_items_of_the_scope() {
+fn the_owned_states_are_read_again_without_the_scopes_of_an_assumed_owner() {
     let bindings = HashMap::new();
-    for assumed in [true, false] {
-        let mut created = run_of(72, (2, 3), assumed);
-        created.component_item = component(80, (2, 3), 51, 40).component_item;
-        let records = document(vec![created], &[50, 51]);
-        let items = Items::new(&records, &bindings);
-        let read = [50, 51].map(|item| states(&items, item).len());
-        assert_eq!(read, if assumed { [0, 1] } else { [1, 0] });
-
-        let mut linking = scope(DesignFeatureKind::Extrude, 90, (7, 9));
-        linking.linked_scopes = vec![72];
-        let records = document(vec![run_of(72, (2, 3), assumed), linking], &[50, 90]);
-        let items = Items::new(&records, &bindings);
-        assert!(states(&items, 50).is_empty());
-        assert_eq!(items.leaves(STREAM, 72), !assumed);
-    }
+    let members = |items: &[u64]| {
+        items
+            .iter()
+            .map(|item| (feature_id(&format!("i{item}")), (STREAM.to_owned(), *item)))
+            .collect::<BTreeMap<_, _>>()
+    };
+    let read = |scopes: Vec<DesignParameterScope>| {
+        let records = document(scopes, &[50, 51]);
+        Items::readings(&records, &bindings, &members(&[50, 51]))
+            .iter()
+            .map(|items| [50, 51].map(|item| states(items, item).len()))
+            .collect::<Vec<_>>()
+    };
+    let created = || component(80, (2, 3), 51, 40);
+    let assumed = || run_of(72, (2, 4), true);
+    assert_eq!(read(vec![assumed(), created()]), [[1, 1], [0, 1]]);
+    assert_eq!(read(vec![assumed()]), [[1, 0]]);
+    assert_eq!(
+        read(vec![run_of(72, (2, 4), false), created()]),
+        [[1, 1]],
+        "a stated owner has one reading"
+    );
+    assert!(read(Vec::new()).is_empty());
 }
 
 #[test]

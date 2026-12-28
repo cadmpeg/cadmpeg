@@ -252,16 +252,32 @@ fn a_working_body_charges_one_loss_with_and_without_an_owner() {
 }
 
 fn null_keys_beside_a_base_feature(binding: Option<(u64, bool)>) -> Vec<bool> {
+    null_keys_beside(false, binding)
+}
+
+fn null_keys_beside(stored: bool, binding: Option<(u64, bool)>) -> Vec<bool> {
     let mut design = design(&["a"], "a", Vec::new());
     let suffix = NativeOption::Integer(Dimension::Literal(50));
-    design.ir.design.features[0].definition.operation = FeatureOperation::Native {
-        kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), "Base Feature").expect("a codec name"),
-        marker: None,
-        native_options: BTreeMap::from([(
-            cadmpeg_ir::codec_name!("f3d:body_entity_suffixes"),
-            NativeOption::List(vec![suffix]),
-        )]),
-        source_settings: BTreeMap::new(),
+    let native_options = BTreeMap::from([(
+        cadmpeg_ir::codec_name!("f3d:body_entity_suffixes"),
+        NativeOption::List(vec![suffix]),
+    )]);
+    design.ir.design.features[0].definition.operation = if stored {
+        FeatureOperation::Stored {
+            bodies: Some(Vec::new()),
+            tessellations: Vec::new(),
+            origin: cadmpeg_ir::design::feature::StoredOrigin::Base {},
+            native_options,
+            source_settings: BTreeMap::new(),
+        }
+    } else {
+        FeatureOperation::Native {
+            kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), "Base Feature")
+                .expect("a codec name"),
+            marker: None,
+            native_options,
+            source_settings: BTreeMap::new(),
+        }
     };
     let feature = feature_id("a");
     let entry = Entry {
@@ -317,6 +333,11 @@ fn a_null_key_can_be_that_of_a_base_feature_result_without_a_pair() {
     assert_eq!(null_keys_beside_a_base_feature(named), [false, false]);
     let ordinal = Some((50, true));
     assert_eq!(null_keys_beside_a_base_feature(ordinal), [false, true]);
+    assert_eq!(
+        null_keys_beside(true, None),
+        [false, false],
+        "the result bodies of a stored feature explain no null key"
+    );
 }
 
 #[test]

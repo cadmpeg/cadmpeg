@@ -74,6 +74,30 @@ impl<'a> Items<'a> {
     }
 
     pub(super) fn new(records: &'a Records, histories: &'a HashMap<String, String>) -> Self {
+        Self::read(records, histories, true)
+    }
+
+    /// The readings of the owned scopes of `items`, the first that holds first:
+    /// with the scopes that a derive is only assumed to own, then without them.
+    pub(super) fn readings(
+        records: &'a Records,
+        histories: &'a HashMap<String, String>,
+        items: &BTreeMap<FeatureId, (String, u64)>,
+    ) -> Vec<Self> {
+        let all = Self::new(records, histories).within(items);
+        let assumes = all.owned.values().flatten().any(|owned| owned.assumed);
+        let stated = assumes.then(|| Self::read(records, histories, false).within(items));
+        std::iter::once(all)
+            .chain(stated)
+            .filter(|read| !read.is_empty())
+            .collect()
+    }
+
+    fn read(
+        records: &'a Records,
+        histories: &'a HashMap<String, String>,
+        with_assumed: bool,
+    ) -> Self {
         let scopes = &records.design_parameter_scopes;
         let items = timeline_items(&records.design_feature_timelines);
         let stream_of =
@@ -96,6 +120,7 @@ impl<'a> Items<'a> {
             let is_linked = linked.contains(&own);
             let derived = is_derived_base(scope);
             let named = named_owner(scope)
+                .filter(|_| with_assumed || !owner_is_assumed(scope))
                 .filter(|owner| derived && items.contains(&(stream, u64::from(*owner))));
             if scope.component_unread && named.is_none() && !is_linked {
                 unread.insert((stream, false));
@@ -116,9 +141,7 @@ impl<'a> Items<'a> {
             let key = (stream, u64::from(item));
             if can_change_bodies(scope) && items.contains(&key) && !recorded.contains(&key) {
                 if is_linked {
-                    if !owner_is_assumed(scope) {
-                        left.insert(own);
-                    }
+                    left.insert(own);
                     continue;
                 }
                 components

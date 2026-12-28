@@ -10,11 +10,15 @@ use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::zeros_in;
-use cadmpeg_f3d_native::records::entity_header::{SegmentTypeData, DESIGN_MODULE_FUSION};
+use cadmpeg_f3d_native::ids::{native_stream, DEFAULT_STREAM};
+use cadmpeg_f3d_native::records::entity_header::{
+    DesignFeatureTimeline, SegmentTypeData, DESIGN_MODULE_FUSION,
+};
 use cadmpeg_f3d_native::records::feature::component_item::can_change_bodies;
 use cadmpeg_f3d_native::records::feature::derived_base::{
-    is_derived_base, DesignDerivedBaseOwner, DesignDerivedBaseRun, DesignDerivedBaseSource,
-    BODY_REFERENCE_LEN, CONTEXT_TYPE_GUID, REPEAT_FROM_END, TYPE_GUID,
+    is_derived_base, linked_scopes, owner_is_assumed, timeline_items, DesignDerivedBaseOwner,
+    DesignDerivedBaseRun, DesignDerivedBaseSource, BODY_REFERENCE_LEN, CONTEXT_TYPE_GUID,
+    REPEAT_FROM_END, TYPE_GUID,
 };
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::identity::Located;
@@ -111,11 +115,15 @@ struct RunOwners {
     scopes: HashMap<u64, u32>,
 }
 
+/// The type version of each scope whose run is read with an assumed owner, by
+/// stream and record index.
+pub(crate) type AssumedRuns = HashMap<(String, u32), u32>;
+
 pub(crate) fn mark_derived_base_runs(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
-) -> Result<Vec<LossNote>, CodecError> {
-    let mut losses = Vec::new();
+) -> Result<AssumedRuns, CodecError> {
+    let mut assumed = AssumedRuns::new();
     for entry in scan
         .entries
         .iter()
@@ -159,7 +167,6 @@ pub(crate) fn mark_derived_base_runs(
                 .flat_map(|row| row.entities.values().map(|entity| (*entity, row.version)))
                 .collect(),
         };
-        let mut derived = BTreeMap::<(u32, u32), Vec<u32>>::new();
         let view = scan
             .entry_view(&entry.name)
             .ok_or_else(|| CodecError::malformed(format_args!("entry {} not found", entry.name)))?;
@@ -171,33 +178,75 @@ pub(crate) fn mark_derived_base_runs(
                 continue;
             };
             if let Some(frame) = view.child(start, end) {
-                if let Some(owner) = mark_run(scope, frame.window(), start, &owners) {
-                    derived.entry(owner).or_default().push(scope.record_index);
+                if let Some(version) = mark_run(scope, frame.window(), start, &owners) {
+                    assumed.insert((stream.clone(), scope.record_index), version);
                 }
             }
         }
-        losses.extend(derived.into_iter().map(|((owner, version), scopes)| {
-            let scopes = scopes
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(", ");
+    }
+    Ok(assumed)
+}
+
+/// Accepts the assumed owner of a run only for a scope that is no timeline item,
+/// that no timeline item links, and that no component record can give to another
+/// item. Each other scope stays as it is without its run.
+pub(crate) fn settle_assumed_runs(
+    scopes: &mut [DesignParameterScope],
+    timelines: &[DesignFeatureTimeline],
+    assumed: &AssumedRuns,
+) -> Vec<LossNote> {
+    let items = timeline_items(timelines);
+    let claimed = {
+        let linked = linked_scopes(scopes, &items);
+        scopes
+            .iter()
+            .map(|scope| {
+                let stream = native_stream(&scope.id).unwrap_or(DEFAULT_STREAM);
+                let own = (stream, u64::from(scope.record_index));
+                scope.component_item.is_some()
+                    || scope.component_unread
+                    || items.contains(&own)
+                    || linked.contains(&own)
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut read = BTreeMap::<_, Vec<_>>::new();
+    for (scope, claimed) in scopes.iter_mut().zip(claimed) {
+        if !owner_is_assumed(scope) {
+            continue;
+        }
+        if claimed {
+            scope.derived_base_run = None;
+            continue;
+        }
+        let stream = native_stream(&scope.id)
+            .unwrap_or(DEFAULT_STREAM)
+            .to_owned();
+        let key = (stream, scope.record_index);
+        if let (Some(version), Some(run)) = (assumed.get(&key), &scope.derived_base_run) {
+            read.entry((key.0, run.owner.value, *version))
+                .or_default()
+                .push(scope.record_index.to_string());
+        }
+    }
+    read.into_iter()
+        .map(|((stream, owner, version), scopes)| {
+            let scopes = scopes.join(", ");
             F3dLossCode::FeatureDerivedBaseOwnerAssumed.note(format!(
                 "{stream}: the derived base scopes {scopes} of type version {version} are read as scopes of the derive record {owner}, which the reference after their body references names, and the second half of these body references as their result bodies (DR-122)."
             ))
-        }));
-    }
-    Ok(losses)
+        })
+        .collect()
 }
 
-/// Reads the body run of `scope`. Returns its owner and the type version of the
-/// scope where the owner is a derive record.
+/// Reads the body run of `scope`. Returns the type version of the scope where the
+/// owner is a derive record.
 fn mark_run(
     scope: &mut DesignParameterScope,
     frame: &[u8],
     start: usize,
     owners: &RunOwners,
-) -> Option<(u32, u32)> {
+) -> Option<u32> {
     let mirrors = &owners.mirrors;
     let version = owners
         .scopes
@@ -207,14 +256,14 @@ fn mark_run(
     scope.derived_base_run = derived_base_run(frame, start).filter(|run| {
         let owner = u64::from(run.owner.value);
         if owners.derives.contains(&owner) {
-            derive = version.map(|version| (run.owner.value, *version));
+            derive = version.copied();
         }
         derive.is_some() || mirrors.contains(&owner)
     });
     if let Some(run) = &mut scope.derived_base_run {
         run.owner_assumed = derive.is_some();
     }
-    scope.component_unread = scope.derived_base_run.is_none()
+    scope.component_unread = (scope.derived_base_run.is_none() || derive.is_some())
         && scope.derived_base_owner.is_none()
         && can_change_bodies(scope)
         && names_any(frame, mirrors);

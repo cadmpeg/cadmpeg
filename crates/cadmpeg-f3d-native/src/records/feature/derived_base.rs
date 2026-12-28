@@ -66,14 +66,12 @@ pub fn derived_base_owner(scope: &super::scope::DesignParameterScope) -> Option<
         })
 }
 
-/// The owner that the scope states. A derive that is only assumed to own the
-/// scope gives way to the item that creates the component of the scope.
 pub fn named_owner(scope: &super::scope::DesignParameterScope) -> Option<u32> {
     if let Some(owner) = &scope.derived_base_owner {
         return Some(owner.record_index.value);
     }
     if let Some(run) = &scope.derived_base_run {
-        return (!run.owner_assumed || scope.component_item.is_none()).then_some(run.owner.value);
+        return Some(run.owner.value);
     }
     let source = scope.derived_base_source.as_ref()?;
     u32::try_from(source.owner_record.value).ok()
@@ -85,7 +83,6 @@ pub fn owner_is_assumed(scope: &super::scope::DesignParameterScope) -> bool {
         .derived_base_run
         .as_ref()
         .is_some_and(|run| run.owner_assumed)
-        && named_owner(scope).is_some()
 }
 
 /// The scopes that a scope in the timeline `items` links.

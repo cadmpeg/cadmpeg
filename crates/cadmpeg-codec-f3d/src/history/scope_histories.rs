@@ -8,7 +8,7 @@ use cadmpeg_f3d_native::history_records::AsmHistory;
 use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
 use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
 use cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureConstruction;
-use cadmpeg_f3d_native::records::feature::derived_base::derived_base_results;
+use cadmpeg_f3d_native::records::feature::derived_base::{derived_base_results, owner_is_assumed};
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -19,7 +19,8 @@ pub(crate) struct ScopeHistories {
     pub(crate) bound: HashMap<String, String>,
     /// The scopes whose history an edge recipe selects, or that take it from
     /// such a scope, and the scopes of derived bases whose saved result bodies
-    /// the Design body map does not place in the history.
+    /// the Design body map does not place in the history, or whose result bodies
+    /// select it with an assumed owner.
     pub(crate) inferred: HashSet<String>,
 }
 
@@ -90,7 +91,8 @@ pub(crate) fn read_scope_histories(
         let occurrence = cadmpeg_f3d_native::ids::member_key(&scope.id);
         if let Some(history_id) = stored_result_history(scope, group, candidates)
             .or_else(|| {
-                derived_result_history(scope, group, candidates).filter(|_| !results_assumed(scope))
+                derived_result_history(scope, group, candidates)
+                    .filter(|_| !owner_is_assumed(scope))
             })
             .or_else(|| combine_body_node_history(scope, group, candidates))
         {
@@ -145,23 +147,17 @@ pub(crate) fn read_scope_histories(
             &mut inferred_scopes,
             losses,
         );
-        if grouped || consumed {
+        if !grouped && !consumed {
+            break;
+        }
+    }
+    for (scope, candidates) in &candidates {
+        if !owner_is_assumed(scope) || resolved.contains_key(&scope.id) {
             continue;
         }
-        let mut read = false;
-        for (scope, candidates) in candidates
-            .iter()
-            .filter(|(scope, _)| results_assumed(scope) && !resolved.contains_key(&scope.id))
-            .collect::<Vec<_>>()
-        {
-            if let Some(history) = derived_result_history(scope, bodies.group(scope), candidates) {
-                insert_scope_history_binding(&mut resolved, &scope.id, history);
-                inferred_scopes.insert(scope.id.clone());
-                read = true;
-            }
-        }
-        if !read {
-            break;
+        if let Some(history) = derived_result_history(scope, bodies.group(scope), candidates) {
+            insert_scope_history_binding(&mut resolved, &scope.id, history);
+            inferred_scopes.insert(scope.id.clone());
         }
     }
     for scope in unconfirmed {
@@ -481,22 +477,13 @@ fn bind_producers_of_consumed_states(
     bound
 }
 
-/// Whether the result bodies of the scope are read with the assumed owner of its
-/// body run. They select a history only where nothing else does.
-fn results_assumed(scope: &DesignParameterScope) -> bool {
-    scope
-        .derived_base_run
-        .as_ref()
-        .is_some_and(|run| run.owner_assumed)
-}
-
 fn confirms_results(
     scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
     body_bindings: &[&cadmpeg_f3d_native::records::bodies::DesignBodyBinding],
     candidates: &[&AsmHistory],
 ) -> bool {
     let results = derived_base_results(scope);
-    if results.is_empty() || results_assumed(scope) {
+    if results.is_empty() || owner_is_assumed(scope) {
         return true;
     }
     let [sole] = candidates else {

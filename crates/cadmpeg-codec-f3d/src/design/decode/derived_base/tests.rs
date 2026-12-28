@@ -6,7 +6,10 @@ use super::{
 use cadmpeg_f3d_native::records::entity_header::{
     BaseTypeGuid, SegmentTypeData, DESIGN_MODULE_FUSION,
 };
-use cadmpeg_f3d_native::records::feature::derived_base::DesignDerivedBaseOwner;
+use cadmpeg_f3d_native::records::feature::component_item::DesignComponentItem;
+use cadmpeg_f3d_native::records::feature::derived_base::{
+    DesignDerivedBaseOwner, DesignDerivedBaseRun,
+};
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::identity::{Located, ReferenceRun};
 use cadmpeg_f3d_native::records::references::DesignClassTag;
@@ -206,6 +209,7 @@ fn a_body_run_names_a_derive_record_as_the_owner_of_its_scope() {
         .unwrap();
         scope.derived_base_owner = repeated;
         let derive = super::mark_run(&mut scope, &mixed_frame(bodies, typed), 0, owners);
+        assert_eq!(scope.component_unread, owners.mirrors.contains(&41));
         let run = scope.derived_base_run;
         assert_eq!(
             run.as_ref().is_some_and(|run| run.owner_assumed),
@@ -219,14 +223,13 @@ fn a_body_run_names_a_derive_record_as_the_owner_of_its_scope() {
     let derive = owners(&[51], &[], &[6]);
     let two = [(31, false), (41, false)];
     let four = [(31, true), (32, true), (41, true), (42, true)];
-    assert_eq!(
-        read(&two, false, &derive, None),
-        (Some((51, 8)), Some(vec![41]))
-    );
+    assert_eq!(read(&two, false, &derive, None), (Some(8), Some(vec![41])));
     assert_eq!(
         read(&four, true, &derive, None),
-        (Some((51, 8)), Some(vec![41, 42]))
+        (Some(8), Some(vec![41, 42]))
     );
+    let both = owners(&[51], &[41], &[6]);
+    assert_eq!(read(&two, false, &both, None), (Some(8), Some(vec![41])));
     let odd = [(31, false), (32, false), (41, false)];
     assert_eq!(read(&odd, false, &derive, None), (None, None));
     assert_eq!(read(&[], false, &derive, None), (None, None));
@@ -245,4 +248,65 @@ fn a_body_run_names_a_derive_record_as_the_owner_of_its_scope() {
         result_body: None,
     };
     assert_eq!(read(&two, false, &derive, Some(repeated)), (None, None));
+}
+
+#[test]
+fn an_assumed_owner_is_accepted_only_for_a_scope_that_nothing_else_claims() {
+    const STREAM: &str = "f3d:Design/BulkStream.dat";
+    let located = |value| Located { value, offset: 0 };
+    let scope = |record: u32, owner_assumed: Option<bool>| {
+        let mut scope = DesignParameterScope::try_empty(
+            &format!("{STREAM}:design-parameter-scope#{record}"),
+            DesignFeatureKind::native("Derived Base Feature"),
+            record,
+        )
+        .unwrap();
+        scope.derived_base_run = owner_assumed.map(|owner_assumed| DesignDerivedBaseRun {
+            owner: located(51),
+            results: vec![located(41)],
+            owner_assumed,
+        });
+        scope
+    };
+    let mut created = scope(7, Some(true));
+    created.component_item = Some(DesignComponentItem {
+        item: located(52),
+        collection: located(40),
+    });
+    let mut unread = scope(8, Some(true));
+    unread.component_unread = true;
+    let mut linking = scope(10, None);
+    linking.linked_scopes = vec![9];
+    let mut scopes = [
+        scope(5, Some(true)),
+        scope(6, Some(true)),
+        created,
+        unread,
+        scope(9, Some(true)),
+        linking,
+        scope(11, Some(true)),
+        scope(12, Some(false)),
+    ];
+    let timeline =
+        crate::design::test_support::timeline_with(STREAM, 0, 1, 0, 1, &[10, 11, 12, 51]);
+    let versions = [5, 6, 7, 8, 9, 11].map(|record| ((STREAM.to_owned(), record), 8));
+    let losses = super::settle_assumed_runs(
+        &mut scopes,
+        &[timeline],
+        &super::AssumedRuns::from(versions),
+    );
+    let kept = scopes
+        .iter()
+        .filter(|scope| scope.derived_base_run.is_some())
+        .map(|scope| scope.record_index)
+        .collect::<Vec<_>>();
+    assert_eq!(kept, [5, 6, 12]);
+    let [loss] = losses.as_slice() else {
+        panic!("one loss for the two scopes of one record: {losses:?}");
+    };
+    assert_eq!(
+        loss.code,
+        crate::loss::F3dLossCode::FeatureDerivedBaseOwnerAssumed.kind()
+    );
+    assert!(loss.message.contains("scopes 5, 6 of type version 8"));
 }

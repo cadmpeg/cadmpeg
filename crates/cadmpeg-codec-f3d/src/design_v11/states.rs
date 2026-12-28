@@ -717,10 +717,31 @@ pub(crate) fn add_owned_states_pending(
     run: (usize, &SharedDocumentIds),
     (owed, mut pending): (Option<u64>, PendingScope),
 ) -> Result<PendingScope, CodecError> {
-    let owned = owned::Items::new(records, walk.scope_histories).within(&scope.items);
-    if owned.is_empty() {
-        return Ok(pending);
+    for owned in owned::Items::readings(records, walk.scope_histories, &scope.items) {
+        let (left, read) = read_owned_states(
+            ctx,
+            (ir, records, walk),
+            (scope, tails, owned),
+            run,
+            (owed, pending),
+        )?;
+        pending = left;
+        if read {
+            break;
+        }
     }
+    Ok(pending)
+}
+
+/// Reads the states that `owned` gives. Returns whether they replace those of
+/// the pending scope.
+fn read_owned_states(
+    ctx: &DecodeContext<'_>,
+    (ir, records, walk): (&CadIr, &Records, &Inputs<'_>),
+    (scope, tails, owned): (&Scope, &Tails<'_>, owned::Items<'_>),
+    run: (usize, &SharedDocumentIds),
+    (owed, mut pending): (Option<u64>, PendingScope),
+) -> Result<(PendingScope, bool), CodecError> {
     let scope_key = match &pending.outcome {
         PendingOutcome::Resident { receipt, .. } | PendingOutcome::Spilled(receipt) => {
             receipt.scope_key.clone()
@@ -834,7 +855,7 @@ pub(crate) fn add_owned_states_pending(
         if !matches!(pending.outcome, PendingOutcome::Spilled(_)) {
             release_unpinned_history_raw(walk.histories);
         }
-        return Ok(pending);
+        return Ok((pending, false));
     };
     let candidate_ids = read.projection.eval_ids();
     let keeps = pending.keeps_eval_ids(&candidate_ids);
@@ -847,7 +868,8 @@ pub(crate) fn add_owned_states_pending(
             .and_then(|(own, owed)| own.checked_add(owed)?.checked_add(reserve))
             .is_some_and(|owing| owing <= read.left);
     let pre_checkpoint = ctx.checkpoint();
-    if keeps && fits && accept(ctx, &read.outcome).is_ok() {
+    let accepted = keeps && fits && accept(ctx, &read.outcome).is_ok();
+    if accepted {
         let receipt =
             ReplayReceipt::from_projection(pre_checkpoint, scan_mode, scope_key, &read.projection);
         let winning_roots = read.projection.rooted_walks();
@@ -871,7 +893,7 @@ pub(crate) fn add_owned_states_pending(
     if !matches!(pending.outcome, PendingOutcome::Spilled(_)) {
         release_unpinned_history_raw(walk.histories);
     }
-    Ok(pending)
+    Ok((pending, accepted))
 }
 
 /// Replays a spilled Pass-1 candidate cleanly on `receipt.pre_checkpoint.resume(&arena)`
@@ -2602,6 +2624,12 @@ fn design_null_keys(
         .design
         .features
         .iter()
+        .filter(|feature| {
+            matches!(
+                feature.definition.operation,
+                FeatureOperation::Native { .. }
+            )
+        })
         .filter_map(|feature| {
             let suffixes = stored_consumed::suffixes(&feature.definition.operation)?;
             let [suffix] = suffixes[..] else {

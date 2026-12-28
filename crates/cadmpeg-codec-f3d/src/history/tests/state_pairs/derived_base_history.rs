@@ -182,6 +182,7 @@ fn assumed_result_bodies_select_a_history_only_where_nothing_else_does() {
             .iter()
             .map(|source| history(&source.to_string()))
             .collect::<Vec<_>>();
+        let mut losses = Vec::new();
         let read = read_scope_histories(
             scopes,
             &bindings,
@@ -189,8 +190,10 @@ fn assumed_result_bodies_select_a_history_only_where_nothing_else_does() {
             Default::default(),
             &histories,
             &[],
-            &mut Vec::new(),
+            &mut losses,
         );
+        let edge = F3dLossCode::HistoricalEdgeRecipeHistoryInferred.kind();
+        assert!(losses.iter().all(|loss| loss.code != edge), "{losses:?}");
         let id = &scopes[0].id;
         let at = histories
             .iter()
@@ -202,7 +205,7 @@ fn assumed_result_bodies_select_a_history_only_where_nothing_else_does() {
     let taken = [run(true), mirrored(80, 89)];
     assert_eq!(
         read(&['a', 'b'], &taken),
-        (Some('a'), true),
+        (Some('a'), false),
         "the one history that no other scope takes"
     );
     assert_eq!(
