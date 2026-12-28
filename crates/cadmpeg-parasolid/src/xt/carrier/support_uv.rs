@@ -559,7 +559,7 @@ fn solved_lane_is_nearer(
                                 rows[0].u + share * (rows[1].u - rows[0].u),
                                 rows[0].v + share * (rows[1].v - rows[0].v),
                             ),
-                            chart[0] + (chart[1] - chart[0]) * share,
+                            chart[0].translated(chart[1].vector_from(chart[0]), share),
                         )
                     })
                 }),
