@@ -7,9 +7,8 @@ use cadmpeg_ir::design::ops::sketch::{EntityDefinition, EntityForm};
 use cadmpeg_ir::design::selection::{PickContext, PickTarget, Picked, Picks};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::ProductDefinition;
-use cadmpeg_ir::provenance::ExternalDocument;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::{CadIr, Exactness};
+use cadmpeg_ir::{CadIr, Exactness, ExternalDocument};
 
 use super::timeline;
 use crate::design_v11::body::tests::mirror_plane_placement::{placed_at, with_part};

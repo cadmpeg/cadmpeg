@@ -49,7 +49,6 @@ use crate::design::decode::operands::recipe_structure::{
 use crate::design::decode::operands::work_constructions::TRACKED_ENTITY_IDENTITY_TYPE_GUID;
 use crate::design::edge_resolve::shared_edge::common_edges;
 use crate::design::sketch_project::{placement_frame, planar_curve};
-use crate::design::sketches::SketchFrame;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_f3d_native::bytes::{
     empty_prologue_end, is_guid_relaxed, lp_ascii_filtered_view, lp_utf16_bounded, take_reference,

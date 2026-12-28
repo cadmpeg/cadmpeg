@@ -10,7 +10,7 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, EntityForm, SketchEntity, SketchSpace};
 use cadmpeg_ir::design::selection::{Members, PickContext, PickTarget, Picks};
-use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::Exactness;
 
@@ -103,7 +103,7 @@ impl<'a> SketchSources<'a> {
 impl<'a> SourcePicks<'a> {
     pub(in crate::design_v11) fn new(
         sources: &SketchSources<'a>,
-        read: &Read<'a>,
+        read: &Read<'_>,
         components: &HashMap<&FeatureId, &ProductDefinitionId>,
     ) -> Self {
         let held = read.features.iter().filter_map(|sketch| {
@@ -177,7 +177,9 @@ impl<'a> SourcePicks<'a> {
         entities: &mut [SketchEntity<S>],
         stated: &mut StatedSources<'a>,
         marks: &mut Vec<Mark>,
-    ) {
+    ) where
+        S::Entity: AsRef<Identity>,
+    {
         for entity in entities {
             let Some(stream) = entity
                 .native_ref
