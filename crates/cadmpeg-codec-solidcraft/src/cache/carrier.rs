@@ -935,6 +935,20 @@ mod tests {
         assert!((sweep - 1.5 * std::f64::consts::PI).abs() < 1e-12);
     }
 
+    #[test]
+    fn a_witness_at_the_start_of_a_turn_is_refused() {
+        let plane = Turn {
+            axis: [0.0, 0.0, 1.0],
+            reference: [1.0, 0.0, 0.0],
+            centre: [0.0; 3],
+            radii: [1.0; 2],
+        };
+        assert_eq!(
+            plane.through(0.0, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], false),
+            None
+        );
+    }
+
     fn bilinear_patch(flip: bool) -> Surface {
         let points = if flip {
             vec![

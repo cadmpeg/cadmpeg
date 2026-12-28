@@ -281,9 +281,23 @@ pub(super) fn options(record: &Value, skip: &[&str]) -> Stated {
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_ir::design::options::BodyForm;
+    use cadmpeg_ir::design::options::{BodyForm, NativeOption};
 
-    use super::{json, output};
+    use super::{json, option, output};
+
+    #[test]
+    fn an_unsigned_above_i64_keeps_its_decimal() {
+        assert_eq!(
+            option(&json!(i64::MAX)),
+            Some(NativeOption::Integer(
+                cadmpeg_ir::design::dimension::Dimension::Literal(i64::MAX)
+            ))
+        );
+        assert_eq!(
+            option(&json!(u64::MAX)),
+            Some(NativeOption::text("18446744073709551615"))
+        );
+    }
 
     #[test]
     fn solid_extrudes_require_a_known_operation_and_profile() {

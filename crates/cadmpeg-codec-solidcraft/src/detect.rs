@@ -265,6 +265,34 @@ mod tests {
     }
 
     #[test]
+    fn a_brace_prefixed_zip_opens_as_its_detected_container() {
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+        let zip = archive(&[
+            RawEntry::stored("document.json", br#"{"format":"solidcraft/57"}"#),
+            RawEntry::stored("container.json", br#"{"format":"solidcraft-container/1"}"#),
+        ]);
+        let mut bytes = b"{prefix}".to_vec();
+        bytes.extend_from_slice(&zip);
+        let found = confidence(&SolidcraftCodec, &bytes);
+        assert_eq!(found, Confidence::High);
+        let arena = DecodeArena::new();
+        let (ctx, root) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default()).unwrap();
+        let opened = crate::source::Source::open(&ctx, root);
+        let disagreement = match &opened {
+            Ok(source) if source.package.is_some() => None,
+            Ok(_) => Some("opened as a bare document".to_owned()),
+            Err(error) => Some(error.to_string()),
+        };
+        drop(opened);
+        ctx.finish_session().expect("session");
+        if let Some(disagreement) = disagreement {
+            panic!("confidence {found:?}: {disagreement}");
+        }
+    }
+
+    #[test]
     fn a_truncated_zip_with_a_leading_document_is_medium() {
         let bytes = archive(&[
             RawEntry::stored("document.json", br#"{"format":"solidcraft/57"}"#),

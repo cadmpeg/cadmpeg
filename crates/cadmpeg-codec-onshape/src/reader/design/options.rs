@@ -144,3 +144,19 @@ fn query(query: &Value) -> Option<NativeOption> {
             .map(NativeOption::text)
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{name, stored};
+    use cadmpeg_ir::design::options::NativeOption;
+
+    #[test]
+    fn an_unsigned_value_above_i64_keeps_its_decimal() {
+        let row = cadmpeg_core::json!({"parameterId": "count", "value": u64::MAX});
+        let options = stored([&row]);
+        assert_eq!(
+            options.get(&name("count").expect("name")),
+            Some(&NativeOption::text("18446744073709551615"))
+        );
+    }
+}
