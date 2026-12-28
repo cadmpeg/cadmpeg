@@ -892,7 +892,7 @@ fn a_restated_evaluation_past_the_chain_ceiling_refuses_the_session() {
         EncodeInput::new(&partial, None)
             .with_missing_states(MissingStateForm::HistoryTrue)
             .with_limits(ResourceLimits {
-                max_state_chain_depth: 0,
+                max_state_chain_depth: 1,
                 ..ResourceLimits::desktop()
             }),
     );

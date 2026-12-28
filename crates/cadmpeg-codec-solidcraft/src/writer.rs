@@ -230,11 +230,12 @@ fn retained_body(
 mod tests {
     use std::io::Cursor;
 
+    use cadmpeg_core::decode::DecodeDepth;
     use cadmpeg_ir::codec::write::target::{
         target_loss_kind, TargetRequest, SOURCE_DIALECT_DISPLACED,
     };
     use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
-    use cadmpeg_ir::codec::{Codec, DecodeDepth, DecodeOptions};
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
     #[test]
     fn an_off_catalog_source_with_a_dropped_edit_synthesizes_and_charges_displacement() {
