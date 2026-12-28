@@ -305,10 +305,6 @@ impl Default for SolvedSpines {
 }
 
 impl SolvedSpines {
-    pub(super) fn budget(&self) -> &Budget {
-        &self.budget
-    }
-
     #[cfg(test)]
     pub(super) fn remember(
         &self,
