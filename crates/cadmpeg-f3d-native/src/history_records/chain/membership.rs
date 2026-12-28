@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validate transition membership without materializing geometry rows.
-use super::{check_delta_order, intersects, ordered_keys, strictly_sorted};
+use super::{
+    any_retained_row_nonempty, check_delta_order, check_entity_membership,
+    check_persistent_tags_order, check_row_delta_order, EntityMembership,
+};
 use crate::history_records::fast_map::FastSet;
 use crate::history_records::{
     AsmHistoricalEntityDelta, AsmHistoricalRow, AsmHistoricalRowDelta, AsmHistoricalTransition,
@@ -32,6 +35,7 @@ pub(super) struct Memberships {
     persistent_subentity_tags: FastSet<i64>,
     pick_tags: FastSet<i64>,
     body_regions: FastSet<i64>,
+    body_design_links: FastSet<i64>,
     region_shells: FastSet<i64>,
     shell_faces: FastSet<i64>,
     shell_wire_edges: FastSet<i64>,
@@ -52,6 +56,28 @@ pub(super) struct Memberships {
     face_samples: FastSet<i64>,
 }
 
+impl EntityMembership for FastSet<i64> {
+    fn updates_match(&self, delta: &AsmHistoricalEntityDelta, updated: &[i64]) -> bool {
+        updated
+            .iter()
+            .copied()
+            .filter(|slot| self.contains(slot) && delta.deleted.binary_search(slot).is_err())
+            .eq(delta.updated.iter().copied())
+    }
+
+    fn first_present(&self, keys: &[i64]) -> Option<i64> {
+        keys.iter().copied().find(|slot| self.contains(slot))
+    }
+
+    fn first_absent(&self, keys: &[i64]) -> Option<i64> {
+        keys.iter().copied().find(|slot| !self.contains(slot))
+    }
+
+    fn has_between(&self, low: i64, high: i64) -> bool {
+        self.iter().any(|&slot| slot > low && slot < high)
+    }
+}
+
 fn apply_entities(
     current: &mut FastSet<i64>,
     delta: &AsmHistoricalEntityDelta,
@@ -61,22 +87,9 @@ fn apply_entities(
         return Ok(());
     }
     check_delta_order(delta)?;
-    let expected = updated
-        .iter()
-        .copied()
-        .filter(|slot| current.contains(slot) && delta.deleted.binary_search(slot).is_err());
-    if !expected.eq(delta.updated.iter().copied()) {
-        return Err(AsmTransitionError::InvalidUpdate);
-    }
-    if intersects(&delta.inserted, &delta.deleted)
-        || delta.inserted.iter().any(|slot| current.contains(slot))
-    {
-        return Err(AsmTransitionError::InsertedPresent);
-    }
+    check_entity_membership(delta, current, updated)?;
     for slot in &delta.deleted {
-        if !current.remove(slot) {
-            return Err(AsmTransitionError::DeletedAbsent);
-        }
+        current.remove(slot);
     }
     current.extend(&delta.inserted);
     Ok(())
@@ -86,9 +99,7 @@ fn apply_rows<R: AsmHistoricalRow>(
     current: &mut FastSet<i64>,
     delta: &AsmHistoricalRowDelta<R>,
 ) -> Result<(), AsmTransitionError> {
-    if !ordered_keys(&delta.set) || !strictly_sorted(delta.removed.iter().copied()) {
-        return Err(AsmTransitionError::UnsortedFamily);
-    }
+    check_row_delta_order(delta)?;
     for key in &delta.removed {
         if !current.remove(key) {
             return Err(AsmTransitionError::RemovedRowAbsent);
@@ -100,15 +111,7 @@ fn apply_rows<R: AsmHistoricalRow>(
 
 impl Memberships {
     pub(super) fn has_retained_rows(&self) -> bool {
-        !self.face_surfaces.is_empty()
-            || !self.surface_planes.is_empty()
-            || !self.surface_cylinders.is_empty()
-            || !self.face_loops.is_empty()
-            || !self.loop_coedges.is_empty()
-            || !self.coedge_topology.is_empty()
-            || !self.edge_curves.is_empty()
-            || !self.coedge_pcurves.is_empty()
-            || !self.curve_axes.is_empty()
+        any_retained_row_nonempty!(self)
     }
     pub(super) fn apply(
         &mut self,
@@ -190,6 +193,7 @@ impl Memberships {
         )?;
         apply_rows(&mut self.pick_tags, &rows.pick_tags)?;
         apply_rows(&mut self.body_regions, &rows.body_regions)?;
+        apply_rows(&mut self.body_design_links, &rows.body_design_links)?;
         apply_rows(&mut self.region_shells, &rows.region_shells)?;
         apply_rows(&mut self.shell_faces, &rows.shell_faces)?;
         apply_rows(&mut self.shell_wire_edges, &rows.shell_wire_edges)?;
@@ -232,15 +236,7 @@ impl Memberships {
                 return Err(AsmTransitionError::MembershipCoverage);
             }
         }
-        if rows.persistent_subentity_tags.set.iter().any(|group| {
-            group.tags.is_empty()
-                || group
-                    .tags
-                    .iter()
-                    .any(|tag| tag.entity_ref != group.entity_ref)
-        }) {
-            return Err(AsmTransitionError::UnsortedFamily);
-        }
+        check_persistent_tags_order(&rows.persistent_subentity_tags)?;
         Ok(())
     }
 }

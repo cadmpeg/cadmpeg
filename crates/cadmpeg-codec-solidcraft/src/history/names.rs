@@ -41,25 +41,43 @@ pub(crate) fn extrude_caps(
 pub(super) struct ExtrudeFace {
     start: &'static str,
     end: &'static str,
-    sketch: u64,
+    sketch: Option<u64>,
 }
 
 impl ExtrudeFace {
     fn new(flags: (bool, bool, bool, bool), sketch: u64) -> Self {
         let [start, end] = extrude_caps(flags);
-        Self { start, end, sketch }
+        Self {
+            start,
+            end,
+            sketch: Some(sketch),
+        }
     }
 
     fn role(&self, name: &str) -> Option<GenerationRole> {
         match (name == self.start, name == self.end) {
             (true, false) => Some(GenerationRole::Start),
             (false, true) => Some(GenerationRole::End),
+            _ if self.sketch.is_none() && name == "side" => Some(GenerationRole::Side),
             _ => None,
         }
     }
 }
 
 pub(super) fn extrude_face(record: &Value, operation: &FeatureOperation) -> Option<ExtrudeFace> {
+    if let FeatureOperation::Primitive(primitive) = operation {
+        if matches!(
+            primitive.shape,
+            cadmpeg_ir::design::ops::swept::PrimitiveShape::Cylinder { .. }
+        ) {
+            return Some(ExtrudeFace {
+                start: "bottom",
+                end: "top",
+                sketch: None,
+            });
+        }
+        return None;
+    }
     let FeatureOperation::Extrude(extrude) = operation else {
         return None;
     };
@@ -211,11 +229,11 @@ fn generated(name: &str, faces: &BTreeMap<u64, ExtrudeFace>) -> Option<TopoName>
         {
             return None;
         }
+        let sketch = face.sketch?;
         (
             GenerationRole::Side,
             Some(Generator::SketchEntity(make::entity_id(&format!(
-                "{}:{curve}",
-                face.sketch
+                "{sketch}:{curve}"
             )))),
         )
     } else {

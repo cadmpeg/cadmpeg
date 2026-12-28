@@ -103,6 +103,7 @@ fn a_frame_with_a_two_byte_word_stays_in_its_run() {
 fn every_flag_starts_a_frame_where_a_frame_can_start() {
     let frame = |lead: u8, flag: u8| match lead {
         0xa8 => vec![lead, flag, 0x32, 0, 0, 0, 0, 7, 0, 0, 0],
+        0xaa => vec![lead, flag, 0x32, 0, 0, 0, 0, 7, 0, 0, 0, 1, 0],
         0xb7 => vec![lead, flag, 0x5e, 0, 7, 0, 0, 0, 1, 0],
         _ => vec![lead, flag, 0x5e, 0, 7, 0, 0, 0],
     };
@@ -111,16 +112,21 @@ fn every_flag_starts_a_frame_where_a_frame_can_start() {
             .map(|frame| frame.object_id)
             .collect::<Vec<_>>()
     };
-    for (lead, flag, stands_alone) in [
-        (0xa8, 0x03, true),
-        (0xa8, 0x13, true),
-        (0xa8, 0x83, true),
-        (0xa8, 0x93, false),
-        (0xb5, 0x03, true),
-        (0xb5, 0x13, true),
-        (0xb5, 0x83, true),
-        (0xb5, 0x93, false),
-        (0xb7, 0x0b, false),
+    for (lead, flag) in [
+        (0xa8, 0x03),
+        (0xa8, 0x13),
+        (0xa8, 0x83),
+        (0xa8, 0x93),
+        (0xaa, 0x0b),
+        (0xaa, 0x1b),
+        (0xaa, 0x8b),
+        (0xb5, 0x03),
+        (0xb5, 0x13),
+        (0xb5, 0x83),
+        (0xb5, 0x93),
+        (0xb7, 0x0b),
+        (0xb7, 0x1b),
+        (0xb7, 0x8b),
     ] {
         let one = frame(lead, flag);
         assert_eq!(ids(&one), [7]);
@@ -128,7 +134,7 @@ fn every_flag_starts_a_frame_where_a_frame_can_start() {
         let after_a_frame = [frame(0xb5, 0x03), one.clone()].concat();
         assert_eq!(ids(&after_a_frame), [7, 7]);
         let after_other_bytes = [vec![0xff], one].concat();
-        assert_eq!(ids(&after_other_bytes).len(), usize::from(stands_alone));
+        assert_eq!(ids(&after_other_bytes), [7]);
     }
     assert!(ids(&frame(0xb5, 0x23)).is_empty());
 }
@@ -151,4 +157,27 @@ fn an_identity_names_one_record_in_any_header_form() {
     assert_eq!(held(&[&plain, &word]), Some(0));
     assert_eq!(held(&[&plain, &other]), None);
     assert_eq!(held(&[&plain, &other, &plain]), None);
+}
+
+#[test]
+fn object_frame_decodes_width_four_suffixed_ab_headers() {
+    for (lead, flag, family) in [
+        (0xb7, 0x0b, 0xb5),
+        (0xb7, 0x1b, 0xb5),
+        (0xb7, 0x8b, 0xb5),
+        (0xaa, 0x0b, 0xa8),
+        (0xaa, 0x1b, 0xa8),
+        (0xaa, 0x8b, 0xa8),
+    ] {
+        let bytes = if lead == 0xaa {
+            vec![lead, flag, 0x32, 0, 0, 0, 0, 7, 0, 0, 0, 1, 0]
+        } else {
+            vec![lead, flag, 0x5e, 0, 7, 0, 0, 0, 1, 0]
+        };
+        let frame = ObjectFrame::at(&bytes, 0).expect("suffixed width-4 header");
+        assert_eq!(
+            (frame.family, frame.object_id, frame.end),
+            (family, 7, bytes.len())
+        );
+    }
 }
