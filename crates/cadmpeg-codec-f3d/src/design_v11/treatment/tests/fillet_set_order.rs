@@ -58,6 +58,28 @@ fn weights_that_no_short_set_names_follow_the_order_of_the_sets_with_a_loss() {
         .all(|set| section(set).1.weight.is_none()));
 }
 
+#[test]
+fn a_sole_set_without_a_radius_group_takes_the_sole_weight() {
+    let mut set = short_set(200, 100, 20);
+    set["tangent_chain"] = true.into();
+    let stated = Document::new([fillet_scope(cadmpeg_core::json!({
+        "form": "compact", "rolling_ball_corner": true, "sets": [set]
+    }))])
+    .groups([group(0, 100, &[101], EDGES)])
+    .owners([(20, 0.2)])
+    .parameter(
+        "TangencyWeight",
+        ValueKind::Quantity(Quantity::REAL),
+        ParameterValue::Number(FiniteReal::new(0.9).unwrap()),
+    )
+    .stated();
+    let held = fillet(&stated);
+    let [set] = held.sets.as_slice() else {
+        panic!("one set: {:?}", held.sets)
+    };
+    assert!(section(set).1.weight.is_some());
+}
+
 fn variable_set(positions: [f64; 2]) -> Stated {
     Document::new([fillet_scope(cadmpeg_core::json!({
         "form": "current", "rolling_ball_corner": true,

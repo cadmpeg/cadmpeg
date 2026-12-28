@@ -107,9 +107,14 @@ pub(crate) fn rounds<'a>(
             }
         }
     }
-    let group_weights = records
-        .radius_groups()
-        .into_iter()
+    let radius_groups = records.radius_groups();
+    let sole_weight = if radius_groups.is_empty() && groups.len() <= 1 {
+        by_role(None, records).weight
+    } else {
+        None
+    };
+    let group_weights = radius_groups
+        .iter()
         .filter_map(|assigned| {
             let weight = assigned.tangency_weight_parameter_record_index?;
             Some((assigned.group_record_index, records.owner(weight)?))
@@ -121,10 +126,10 @@ pub(crate) fn rounds<'a>(
             .filter(|set| set.is_unweighted_constant() && !set.is_short_constant());
         if let Some(set) = set {
             let weight = group_weights.get(&set.group_record_index);
-            round.weight = weight.copied().map(Scalar::Owner);
+            round.weight = weight.copied().map(Scalar::Owner).or(sole_weight);
         }
     }
-    for assignment in records.radius_groups() {
+    for assignment in radius_groups {
         let group = groups
             .iter()
             .copied()

@@ -219,6 +219,9 @@ pub(super) fn fillet_set_list(
     if count == 0 || compatibility > 1 || (compatibility == 1 && count != 1) {
         return None;
     }
+    let is_plain_compact = form == DesignFilletSetListForm::Compact
+        && !notes.earlier_form_assumed
+        && !notes.run_flag_clear;
     notes.earlier_form_assumed |= form == DesignFilletSetListForm::Compact;
     let mut sets = Vec::new();
     let mut ordinals = Vec::new();
@@ -251,6 +254,11 @@ pub(super) fn fillet_set_list(
             return None;
         }
         notes.earlier_form_assumed = true;
+    }
+    if !(is_plain_compact && sets.iter().all(DesignFilletSet::is_short_constant)) {
+        for set in sets.iter_mut().filter(|set| set.is_short_constant()) {
+            set.tangent_chain = Some(false);
+        }
     }
     Some((
         DesignFilletSetList {
@@ -463,14 +471,15 @@ fn earlier_constant_set(
         members.unset()?;
     }
     let end = members.0.position();
-    lp_ascii_filtered_view(bytes, end, 3..=3, u8::is_ascii_digit)?;
+    let (_, next_index_at) = lp_ascii_filtered_view(bytes, end, 3..=3, u8::is_ascii_digit)?;
     let len = end.checked_sub(start)?;
     let after_owner = start + layout.radius_owner + MARKED_REFERENCE_LEN;
     let is_short = layout.unset_fields
         && !layout.weight
         && len == layout.frame_length(0)
         && tangent_chain == 0
-        && zeros_in(bytes, after_owner..end);
+        && zeros_in(bytes, after_owner..end)
+        && View::u32_le_at(bytes, next_index_at) == Some(group_record_index);
     Some(StoredSet {
         len,
         group_record_index,

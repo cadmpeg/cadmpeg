@@ -101,6 +101,8 @@ pub(crate) struct PairedWeights {
     /// The second set names a face group that the reference table lists after
     /// the first edge group, and the radius of the first set.
     pub(crate) is_radius_shared: bool,
+    /// The sets store the flag 0.
+    pub(crate) is_chain_off: bool,
 }
 
 struct Stream {
@@ -211,7 +213,7 @@ impl Stream {
         self.references.extend([u64::from(group), u64::from(edge)]);
         self.owner(group + 10, "Radius", radius);
         self.owner(group + 13, "TangencyWeight", 1.0);
-        self.earlier_set(ordinal, version, [group + 10, group + 13], EDGE_ROLE);
+        self.earlier_set(ordinal, version, [group + 10, group + 13], EDGE_ROLE, 1);
     }
 
     /// The owner-local order of the weights is the reverse of the set order.
@@ -219,6 +221,7 @@ impl Stream {
         let PairedWeights {
             layouts, weights, ..
         } = paired;
+        let chain = u8::from(!paired.is_chain_off);
         let sets = [(0, 0.1), (1, 0.2)];
         for ((ordinal, _), weight) in sets.into_iter().zip(weights).rev() {
             if let Some(weight) = weight {
@@ -230,7 +233,7 @@ impl Stream {
             let [_, group, edge] = set_records(ordinal);
             if paired.is_radius_shared && ordinal == 1 {
                 let first = set_records(0)[1];
-                self.earlier_set(ordinal, layout, [first + 10, first + 13], FACE_ROLE);
+                self.earlier_set(ordinal, layout, [first + 10, first + 13], FACE_ROLE, chain);
                 continue;
             }
             self.references.extend([u64::from(group), u64::from(edge)]);
@@ -250,13 +253,26 @@ impl Stream {
             }
             let named = if paired.is_crossed { 1 } else { ordinal };
             let named_weight = set_records(named)[1] + 13;
-            self.earlier_set(ordinal, layout, [group + 10, named_weight], EDGE_ROLE);
+            self.earlier_set(
+                ordinal,
+                layout,
+                [group + 10, named_weight],
+                EDGE_ROLE,
+                chain,
+            );
         }
     }
 
     /// The constant set of `version` at `ordinal` with its radius and weight
-    /// owners, and its operand group with `role`.
-    fn earlier_set(&mut self, ordinal: u32, version: u32, [radius, weight]: [u32; 2], role: u64) {
+    /// owners and the flag `chain`, and its operand group with `role`.
+    fn earlier_set(
+        &mut self,
+        ordinal: u32,
+        version: u32,
+        [radius, weight]: [u32; 2],
+        role: u64,
+        chain: u8,
+    ) {
         let [set_record, group, edge] = set_records(ordinal);
         let (flag, group_at, radius_at, ordinal_at, weight_at, length) = match version {
             4 => (23, 26, 57, 72, None, 80),
@@ -269,7 +285,7 @@ impl Stream {
             body[at - 11..at - 11 + bytes.len()].copy_from_slice(bytes);
         };
         put(22, &[1]);
-        put(flag, &[1]);
+        put(flag, &[chain]);
         put(ordinal_at, &ordinal.to_le_bytes());
         for (at, record) in [(group_at, group), (radius_at, radius)]
             .into_iter()

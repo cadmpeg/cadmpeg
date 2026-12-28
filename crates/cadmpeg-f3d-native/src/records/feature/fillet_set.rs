@@ -72,13 +72,7 @@ pub struct DesignFilletSetList {
 
 impl DesignFilletSetList {
     pub fn projects_short_sets(&self, groups: impl IntoIterator<Item = u32>) -> bool {
-        let mut unweighted = self
-            .sets
-            .iter()
-            .filter(|set| set.is_unweighted_constant())
-            .peekable();
-        unweighted.peek().is_some()
-            && unweighted.all(DesignFilletSet::is_short_constant)
+        self.sets.iter().any(DesignFilletSet::is_short_constant)
             && self.supports_set_law_projection()
             && groups
                 .into_iter()

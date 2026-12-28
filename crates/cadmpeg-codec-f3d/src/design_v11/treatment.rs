@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fillets and chamfers in the v11 design layer (§6.4).
 
+use std::collections::BTreeSet;
+
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::{CodecName, NameKind};
@@ -265,7 +267,15 @@ fn assume_weights(rounds: &[Round<'_>], source: &mut Source<'_>) {
             "the tangency weights go to the short sets in the order of their owners and groups",
         );
     }
-    let stated = rounds.iter().filter(|round| round.weight.is_some()).count();
+    let mut records = BTreeSet::new();
+    let stated = rounds
+        .iter()
+        .filter_map(|round| round.weight)
+        .filter(|weight| {
+            let record = treatment_sets::Records::scalar_record(source, *weight);
+            record.is_none_or(|record| records.insert(record))
+        })
+        .count();
     if source.ordered(&["TangencyWeight"], Quantity::REAL).len() > stated {
         source.unstated("a tangency weight");
     }
