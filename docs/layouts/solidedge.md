@@ -3804,6 +3804,44 @@ Unstated regions:
 - `0..104` (104 B): Fields before the marker are not read.
 - `112..158` (46 B): Fields between the target references are not read.
 
+## `dimension_older_348`
+
+Spec §7.1 · layout: byte offsets · size: 166 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/dimension.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 100 | 4 | `marker` | `u32` | little | spec | The 348-byte dimension form · value `1` |
+| 104 | 4 | `target` | `u32` | little | spec | The 348-byte dimension form |
+| 154 | 4 | `target_repeat` | `u32` | little | spec | The 348-byte dimension form |
+| 158 | 8 | `value` | `f64` | little | spec | The 348-byte dimension form |
+
+Unstated regions:
+
+- `0..100` (100 B): Fields before the marker are not read.
+- `108..154` (46 B): Fields between the target references are not read.
+
+## `dimension_legacy_317`
+
+Spec §7.1 · layout: byte offsets · size: 142 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/dimension.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 92 | 4 | `marker` | `u32` | little | spec | The 317-byte dimension form · value `1` |
+| 96 | 4 | `target` | `u32` | little | spec | The 317-byte dimension form |
+| 130 | 4 | `target_repeat` | `u32` | little | spec | The 317-byte dimension form |
+| 134 | 8 | `value` | `f64` | little | spec | The 317-byte dimension form |
+
+Unstated regions:
+
+- `0..92` (92 B): Fields before the marker are not read.
+- `100..130` (30 B): Fields between the target references are not read.
+
 ## `dimension_legacy_325`
 
 Spec §7.1 · layout: byte offsets · size: 150 B
