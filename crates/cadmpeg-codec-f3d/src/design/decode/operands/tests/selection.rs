@@ -474,6 +474,18 @@ fn nested_entity_selection_member_retains_compact_and_expanded_identities() {
         u64_from_index(marked_next_at)
     );
 
+    let mut followed_by_another_record = marked_curve_identity[..marked_next_at].to_vec();
+    indexed_header(&mut followed_by_another_record, *b"268", 114);
+    let followed =
+        parse_entity_selection_operand(&followed_by_another_record, &group, 0, &marked_record)
+            .expect("marked identity with an independent successor");
+    assert_eq!(followed.next_record_index(), 114);
+    assert_eq!(followed.secondary(), marked_operand.secondary());
+    let wire = json::to_vec(&followed).unwrap();
+    let restored: cadmpeg_f3d_native::records::topology::entity_selection::DesignEntitySelectionOperand =
+        json::from_slice(&wire).unwrap();
+    assert_eq!(restored, followed);
+
     let mut invalid_marked = marked_curve_identity.clone();
     invalid_marked[identity_at + 20] = 0;
     assert!(parse_entity_selection_operand(&invalid_marked, &group, 0, &marked_record).is_none());
