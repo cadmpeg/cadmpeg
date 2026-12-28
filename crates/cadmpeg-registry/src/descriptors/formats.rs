@@ -33,6 +33,13 @@ reader!(
 reader!(CGR, cadmpeg_ir::format_id!("cgr"), &["cgr"], || Box::new(
     cadmpeg_codec_cgr::CgrCodec
 ));
+#[cfg(feature = "cocreate")]
+reader!(
+    COCREATE,
+    cadmpeg_ir::format_id!("cocreate"),
+    &["pkg", "bdl", "sdpc", "sdac"],
+    || Box::new(cadmpeg_codec_cocreate::CoCreateCodec)
+);
 #[cfg(feature = "creo")]
 reader!(
     CREO,
@@ -292,6 +299,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &CATIAV4,
     #[cfg(feature = "cgr")]
     &CGR,
+    #[cfg(feature = "cocreate")]
+    &COCREATE,
     #[cfg(feature = "creo")]
     &CREO,
     #[cfg(feature = "dgn")]

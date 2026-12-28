@@ -408,6 +408,11 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
         "minimal",
         b"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" version=\"1.1\" width=\"100mm\" height=\"50mm\" viewBox=\"0 0 100 50\"><g id=\"layer1\"><rect x=\"5\" y=\"5\" width=\"20\" height=\"10\" rx=\"2\"/><path d=\"M30 5 L50 5 A10 10 0 0 1 60 15 Z\"/></g></svg>\n",
     )?;
+    write_seed(
+        "seeds/cocreate_codec",
+        "minimal",
+        &synthetic_cocreate_seed(),
+    )?;
     write_seed("seeds/onshape_codec", "minimal", &synthetic_onshape_seed()?)?;
     write_seed("seeds/xt_codec", "minimal", SYNTHETIC_XT_SEED)?;
     write_seed("seeds/xt_codec", "cube", &synthetic_xt_cube()?)?;
@@ -2057,5 +2062,23 @@ fn synthetic_qif_seed() -> Vec<u8> {
   </Product>
 </QIFDocument>
 "#
+    .to_vec()
+}
+
+fn synthetic_cocreate_seed() -> Vec<u8> {
+    concat!(
+        "SD-Package 3.0\n",
+        "product: Creo Elements/Direct Modeling 20.5\n",
+        "release: 20.5.0.0\n",
+        "units: mm\n",
+        "model_name: SeedPart\n",
+        "BEGIN contents\n",
+        "member body.sdpc type=part size=8\n",
+        "END contents\n",
+        "part P1 name=\"SeedPart\"\n",
+        "BREP solid_01\n",
+        "FEATURE blend_01\n",
+    )
+    .as_bytes()
     .to_vec()
 }

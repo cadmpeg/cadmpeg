@@ -21,6 +21,8 @@ use cadmpeg_codec_catia::CatiaCodec;
 use cadmpeg_codec_catiav4::CatiaV4Codec;
 #[cfg(feature = "cgr")]
 use cadmpeg_codec_cgr::CgrCodec;
+#[cfg(feature = "cocreate")]
+use cadmpeg_codec_cocreate::CoCreateCodec;
 #[cfg(feature = "creo")]
 use cadmpeg_codec_creo::CreoCodec;
 #[cfg(feature = "dgn")]
@@ -239,6 +241,8 @@ fuzz_target!(|data: &[u8]| {
         Box::new(OpenScadCodec),
         #[cfg(feature = "svg")]
         Box::new(SvgCodec),
+        #[cfg(feature = "cocreate")]
+        Box::new(CoCreateCodec),
         #[cfg(feature = "cgr")]
         Box::new(CgrCodec),
         #[cfg(feature = "brep")]

@@ -24,7 +24,7 @@ unreachable_pub = "forbid"
 [features]
 default = [
   "alibre", "solidedge", "ironcad", "f3d", "inventor", "freecad", "sldprt", "catia", "creo", "nx",
-  "rhino", "iges", "sat", "pvz", "edrawings", "usd", "step", "solidcraft", "shapr3d", "skp", "vwx", "prc", "rvt", "dwg", "dwf", "zw3d", "plasticity", "dgn", "catiav4", "wire", "scdoc", "dxf", "pln", "slvs", "ifc", "idf", "idx", "openscad", "u3d", "vda", "svg", "nwd", "fbx", "xt", "3dxml", "jt",
+  "rhino", "iges", "sat", "pvz", "edrawings", "usd", "step", "solidcraft", "shapr3d", "skp", "vwx", "prc", "rvt", "dwg", "dwf", "zw3d", "plasticity", "dgn", "catiav4", "wire", "scdoc", "dxf", "pln", "slvs", "ifc", "idf", "idx", "openscad", "u3d", "vda", "svg", "nwd", "fbx", "cocreate", "xt", "3dxml", "jt",
   "onshape",
   "rhino", "iges", "sat", "pvz", "edrawings", "usd", "step", "solidcraft", "shapr3d", "skp", "vwx", "prc", "rvt", "dwg", "cgr", "xt", "3dxml", "jt",
   "rhino", "iges", "sat", "pvz", "edrawings", "usd", "step", "solidcraft", "shapr3d", "skp", "vwx", "prc", "rvt", "dwg", "brep", "qif", "xt", "3dxml", "jt",
@@ -74,6 +74,7 @@ idx = ["dep:cadmpeg-codec-idx"]
 openscad = ["dep:cadmpeg-codec-openscad"]
 
 svg = ["dep:cadmpeg-codec-svg"]
+cocreate = ["dep:cadmpeg-codec-cocreate"]
 cgr = ["dep:cadmpeg-codec-cgr"]
 brep = ["dep:cadmpeg-codec-brep"]
 u3d = ["dep:cadmpeg-codec-u3d"]
@@ -138,6 +139,7 @@ cadmpeg-codec-idx = { path = "../cadmpeg-codec-idx", optional = true }
 cadmpeg-codec-openscad = { path = "../cadmpeg-codec-openscad", optional = true }
 
 cadmpeg-codec-svg = { path = "../cadmpeg-codec-svg", optional = true }
+cadmpeg-codec-cocreate = { path = "../cadmpeg-codec-cocreate", optional = true }
 cadmpeg-codec-cgr = { path = "../cadmpeg-codec-cgr", optional = true }
 cadmpeg-codec-brep = { path = "../cadmpeg-codec-brep", optional = true }
 cadmpeg-codec-u3d = { path = "../cadmpeg-codec-u3d", optional = true }
@@ -1280,3 +1282,11 @@ test = false
 doc = false
 bench = false
 required-features = ["svg"]
+
+[[bin]]
+name = "cocreate_codec"
+path = "fuzz_targets/cocreate_codec.rs"
+test = false
+doc = false
+bench = false
+required-features = ["cocreate"]

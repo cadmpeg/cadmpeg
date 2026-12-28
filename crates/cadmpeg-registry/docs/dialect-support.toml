@@ -2808,3 +2808,54 @@ reason = """
 node-tree grammar matched. Detection returns Confidence::No and the decoder
 refuses the input with WrongFormat.
 """
+
+
+
+# --------------------------------------------------------------------------
+# cocreate
+# --------------------------------------------------------------------------
+
+[format.cocreate]
+level = 0
+scored = [
+  "cocreate:pkg",
+  "cocreate:bdl",
+  "cocreate:sdpc",
+  "cocreate:sdac",
+]
+
+[[support]]
+dialect = "cocreate:pkg"
+read = "detected"
+write = "none"
+reason = "Content detection across plain, GZIP, Unix compress LZW, and ZIP envelopes, header/version/directory/hierarchy metadata extraction under WorkBudget, container summary, and explicit typed cocreate/* pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "cocreate:bdl"
+read = "detected"
+write = "none"
+reason = "Content detection across plain, GZIP, Unix compress LZW, and ZIP bundle envelopes, contents manifest and multi-member inspection/metadata extraction under WorkBudget, and explicit typed cocreate/* pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "cocreate:sdpc"
+read = "detected"
+write = "none"
+reason = "Content detection across plain, GZIP, Unix compress LZW, and ZIP envelopes, SolidDesigner part-content header/member metadata extraction under WorkBudget, and explicit typed cocreate/* pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "cocreate:sdac"
+read = "detected"
+write = "none"
+reason = "Content detection across plain, GZIP, Unix compress LZW, and ZIP envelopes, SolidDesigner assembly-content hierarchy/transform metadata extraction under WorkBudget, and explicit typed cocreate/* pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "cocreate:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`cocreate:unknown` means no PTC Creo Elements/Direct (CoCreate / SolidDesigner)
+package, bundle, SDPC, or SDAC framing identity matched. Detection returns
+Confidence::No (or Confidence::Low for markerless ZIP prefixes and No on
+whole-input detection) and the decoder refuses the input with WrongFormat.
+"""
