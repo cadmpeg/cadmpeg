@@ -294,7 +294,8 @@ fn property_edits_use_value_order_when_raw_xml_is_identical() {
         ), 0).unwrap(),
     };
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let output = serialize_property(&ctx, &property).expect("required invariant");
+    let (output, dropped) = serialize_property(&ctx, &property).expect("required invariant");
+    assert!(!dropped);
     assert_eq!(output.matches(r#"value="same""#).count(), 1);
     assert_eq!(output.matches(r#"value="changed""#).count(), 1);
     assert!(
@@ -314,10 +315,22 @@ fn xml_serialization_preserves_normalized_whitespace() {
         raw_xml: r#"<String value="old">old</String>"#.into(),
     };
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let serialized = serialize_value(&ctx, &value).expect("required invariant");
+    let (serialized, dropped) = serialize_value(&ctx, &value).expect("required invariant");
+    assert!(!dropped);
     let read = roxmltree::Document::parse(&serialized).expect("the value is well formed");
     assert_eq!(read.root_element().attribute("value"), Some(TEXT));
     assert_eq!(read.root_element().text(), Some(TEXT));
+
+    let bad = ValueRecord {
+        tag: "String".into(),
+        order: 0,
+        attributes: [("value".into(), "a\u{000b}b".into())].into(),
+        text: Some("c\u{0001}d".into()),
+        raw_xml: r#"<String value="old">old</String>"#.into(),
+    };
+    let (sanitized, dropped) = serialize_value(&ctx, &bad).expect("required invariant");
+    assert!(dropped);
+    assert_eq!(sanitized, r#"<String value="ab">cd</String>"#);
 }
 
 fn decoded_product() -> cadmpeg_ir::DecodeResult {
