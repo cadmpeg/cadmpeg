@@ -5,10 +5,10 @@ use std::collections::{HashMap, HashSet};
 
 use super::coverage::arena_kind;
 use super::{record_invalid, rule_invalid, ArenaCoverage, CadirEncoder, EncoderBackend};
-use crate::codec::FormatId;
+use crate::document::native_view::NativeView;
 use crate::document::CadIr;
 use crate::identity_hash::FastBuildHasher;
-use crate::native::view::NativeView;
+use crate::ids::FormatId;
 use crate::report::check::{Finding, ValidationReport};
 use crate::report::loss::LossNote;
 use crate::report::Severity;

@@ -3,9 +3,9 @@
 
 use std::borrow::Cow;
 
-use super::NativeRecord;
 use crate::document::CadIr;
-use crate::unknown::UnknownRecord;
+use crate::native::unknown::UnknownRecord;
+use crate::native::NativeRecord;
 
 #[derive(Clone, Copy)]
 pub enum NativeEntity<'a> {

@@ -24,7 +24,7 @@ pub(super) fn assign(
     let parents = ParentMap::new(products, objects, &properties_by_owner);
     let sketches = objects
         .iter()
-        .filter(|object| super::super::is_sketch(&object.type_name))
+        .filter(|object| crate::type_names::is_sketch(&object.type_name))
         .map(|object| object.id().as_str())
         .collect::<BTreeSet<_>>();
     let mut owners = HashMap::<&str, BTreeSet<&str>>::new();

@@ -25,13 +25,13 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{BodyId, PcurveId, SurfaceId};
 use cadmpeg_ir::index::records::TopologyRecords;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
 use cadmpeg_ir::topology::EdgeCarrier;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{DirectionAboveEpsilon, FinitePoint3, FiniteVector3};
 use cadmpeg_ir::unknown::part::GivenUpPart;
-use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, SourceFidelity, StreamName};
 use cadmpeg_parasolid::records::PrimaryRecords;
 use cadmpeg_parasolid::stream;

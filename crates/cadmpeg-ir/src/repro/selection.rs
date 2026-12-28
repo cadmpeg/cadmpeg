@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded projections of body-local reference closures.
 use super::{CutOptions, Document};
+use crate::document::Arenas;
 use crate::report::check::Finding;
 use cadmpeg_core::CodecError;
 use serde_json::Value;
@@ -166,6 +167,37 @@ impl<'a> Graph<'a> {
             .collect()
     }
 }
+
+macro_rules! declare_graph {
+    ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
+        impl<'a> Arenas<'a> {
+            fn repro_graph(self) -> Graph<'a> {
+                use crate::schema::ArenaRecord;
+                let mut graph = Graph::default();
+                $(for entity in self.$home.$field.iter() {
+                    graph.add(crate::document::arena_label!($field, $home), entity.record_identity());
+                })*
+                graph.index();
+                graph
+            }
+
+            fn repro_edges(self, graph: &mut Graph<'a>) -> Result<(), CodecError> {
+                $(for entity in self.$home.$field.iter() {
+                    graph.references(stringify!($home), stringify!($field), entity)?;
+                })*
+                for region in &self.geometry.regions {
+                    graph.child(region.body.as_str(), region.id.as_str());
+                }
+                for face in &self.geometry.faces {
+                    graph.child(face.shell.as_str(), face.id.as_str());
+                }
+                Ok(())
+            }
+        }
+    };
+}
+
+crate::document::every_arena_registry!(declare_graph);
 
 /// Select body-local rows before applying serialization limits.
 pub fn select(

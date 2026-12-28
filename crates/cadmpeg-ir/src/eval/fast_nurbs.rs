@@ -153,8 +153,11 @@ fn in_coord_range_or_zero(value: f64) -> bool {
     abs_bits == 0 || (COORD_MIN_BITS..=COORD_MAX_BITS).contains(&abs_bits)
 }
 
+/// Acceptance factor for a separable binary64 NURBS evaluation of degrees
+/// `(u_degree, v_degree)` under the `2^-40` relative rounding bound.
 #[inline]
-fn acceptance_for(u_degree: usize, v_degree: usize) -> Option<f64> {
+#[must_use]
+pub fn acceptance_for(u_degree: usize, v_degree: usize) -> Option<f64> {
     let sum = u_degree + v_degree;
     if let Some(&value) = ACCEPTANCE_LUT.get(sum) {
         Some(value)
