@@ -313,6 +313,41 @@ fn a_counterbore_without_its_own_table_takes_the_one_that_its_radius_proves() {
     );
 }
 
+#[test]
+fn a_hole_absent_from_feat_defs_takes_no_counterbore_table() {
+    let (mut scan, mut ir) = two_counterbores_of_one_outer_radius();
+    // Two tables that both match radius 10 disagree, so the search returns nothing
+    // and hides a hole that is not in the entry bytes. One remaining table shows it.
+    scan.features.definitions.pop();
+    let fid = 99;
+    let all_start = scan.features.rows[0].stream_offset;
+    let mut entity_table = feature_entity_table(
+        fid,
+        29,
+        vec![
+            table_entry(fid * 10 + 1, 200, Some(100)),
+            table_entry(fid * 10 + 2, 200, Some(100)),
+        ],
+    )
+    .with_surface_ids([fid * 10 + 1, fid * 10 + 2]);
+    entity_table.offset = all_start;
+    scan.features.entity_tables.push(entity_table);
+    scan.surfaces.rows.push(surface_row(
+        fid * 10 + 1,
+        crate::surface::SurfaceKind::Cylinder,
+        fid,
+        0,
+    ));
+    ir.geometry.surfaces.push(model_surface(
+        fid * 10 + 1,
+        cylinder_geometry([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 10.0),
+    ));
+    assert_eq!(
+        super::counterbore_dimensions(&scan, &ir, &SourceUnitCarriers::default(), fid),
+        None
+    );
+}
+
 /// Holes 40 and 41 with bore radii 4 and 6 and one counterbore radius.
 fn two_counterbores_of_one_outer_radius() -> (
     crate::container::ContainerScan<'static>,
