@@ -1164,10 +1164,32 @@ fn around_a_strip(strip: [f64; 2]) -> [Block; 2] {
     ]
 }
 
+/// `topology` with the blocks 14 and 15 moved by `y`.
+fn with_rest_moved(mut topology: AsmHistoricalTopology, y: f64) -> AsmHistoricalTopology {
+    let points = topology
+        .point_positions
+        .iter_mut()
+        .map(|point| (point.point, &mut point.position));
+    let planes = topology
+        .surface_planes
+        .iter_mut()
+        .map(|plane| (plane.surface, &mut plane.origin));
+    let axes = topology
+        .curve_axes
+        .iter_mut()
+        .map(|axis| (axis.curve, &mut axis.origin));
+    for (slot, position) in points.chain(planes).chain(axes) {
+        if matches!(slot / 1000, 14 | 15) {
+            position.y += y;
+        }
+    }
+    topology
+}
+
 #[test]
 fn a_strip_that_the_step_leaves_inside_a_region_refuses_it() {
     let x = [1.2, 1.3];
-    for depth in [1.0, 5.0] {
+    for (depth, y) in [(1.0, 0.0), (5.0, 0.0), (14.0, -9.0)] {
         let long = |slot, bottom, top| Block {
             y: [0.0, depth],
             ..block(slot, x, bottom, top)
@@ -1175,8 +1197,11 @@ fn a_strip_that_the_step_leaves_inside_a_region_refuses_it() {
         let solid = vec![long(14, -2.0, 12.0)];
         let open = vec![long(14, -4.0, -2.0), long(15, 12.0, 14.0)];
         let shown = |rest: &[Block]| {
-            let cut = step_beside(&around_a_strip(x), rest, 5.0, over_all(OFF));
-            let [full, air] = step_beside(&around_a_strip(x), rest, 2.0, over_all(OFF));
+            let beside = |outer| {
+                step_beside(&around_a_strip(x), rest, outer, over_all(OFF))
+                    .map(|topology| with_rest_moved(topology, y))
+            };
+            let (cut, [full, air]) = (beside(5.0), beside(2.0));
             [
                 picked_from(cut, DesignExtrudeOperation::Cut),
                 picked_from([air, full], DesignExtrudeOperation::Join),
