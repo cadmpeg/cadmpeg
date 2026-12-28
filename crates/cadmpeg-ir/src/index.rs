@@ -365,7 +365,7 @@ macro_rules! define_model_index {
                     + self.ir.geometry.surfaces.len()
                     + self.ir.geometry.curves.len()
                     + self.ir.geometry.pcurves.len();
-                if total < 8_192 {
+                if total < 1_024 {
                     return;
                 }
                 cadmpeg_core::parallelism::Schedule::at_once(workers).map(TASKS, |task| {

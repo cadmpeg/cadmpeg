@@ -2,6 +2,7 @@
 
 mod assembly;
 mod base;
+mod companion;
 mod giveups;
 mod kernel;
 mod mirror;
