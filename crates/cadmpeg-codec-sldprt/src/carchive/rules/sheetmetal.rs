@@ -84,7 +84,7 @@ pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
         if let Some(at) = (r.p..r.p + FLAT_PATTERN_BODY_REACH)
             .find(|&q| isblob(r, q).unwrap_or(false) && r.eq(q + 10, &BLOB_MARK))
         {
-            r.p = at;
+            r.jump(at)?;
             body = super::sketch::blob(r)?;
         }
         let rest = r
@@ -95,7 +95,7 @@ pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
             return Ok(V::map([("n", n), ("body", body)]));
         }
         if let Some(at) = (r.p..r.p + FLAT_PATTERN_DATA_REACH).find(|&q| per_body_data_at(r, q)) {
-            r.p = at;
+            r.jump(at)?;
             let data = r.ptr(Some(&["moPerBodySheetMetalDataNew_c"]))?;
             return Ok(V::map([("n", n), ("body", body), ("data", V::from(data))]));
         }
@@ -534,6 +534,8 @@ mod tests {
             flatpattern(reader).expect("flatpattern reads");
             reader
                 .known
+                .clone()
+                .into_map()
                 .values()
                 .any(|name| &**name == "moFavoriteFolder_c")
         });

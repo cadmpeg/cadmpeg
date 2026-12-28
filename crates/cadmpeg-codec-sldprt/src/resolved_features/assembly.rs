@@ -533,6 +533,17 @@ fn type_scalars_from_archive(
             "a flange of {config_name} takes its bend radius from the bend table {path:?}, whose axes and values stay in the native stream"
         ))
     }));
+    losses.extend(
+        std::mem::take(&mut walk.helix_ranges)
+            .iter()
+            .map(|(feature, records)| {
+                let feature = feature.map_or_else(|| "a helix".to_owned(), |id| format!("helix {id}"));
+                SldprtLossCode::FeatureHelixRangeTableNative.note(format!(
+                    "{feature} in {config_name} holds {} variable-pitch range record(s) whose values stay in the native stream",
+                    records.len()
+                ))
+            }),
+    );
     let tails = ArchiveTails {
         cabinets: std::mem::take(&mut walk.cabinet_tails),
         scales: std::mem::take(&mut walk.scale_tails),

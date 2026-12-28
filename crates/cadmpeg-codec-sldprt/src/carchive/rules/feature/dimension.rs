@@ -507,43 +507,75 @@ fn note_handle_value(r: &mut Reader<'_>, end: usize) -> Res<()> {
 const PLACEMENT_SHORT_MAX: usize = 200;
 
 /// The placement block a back-referenced dimension carries: four
-/// `CString`s, 234 or 262 bytes, a `CString`, 40, 44 or 48 bytes, a
-/// `CString`.
-pub(crate) fn placement(r: &mut Reader<'_>) -> Res<()> {
+/// `CString`s, 234 or 262 bytes, an optional value block, a `CString`, 40, 44
+/// or 48 bytes, a `CString` (or, with `allow_object`, a trailing object).
+pub(crate) fn placement_with(
+    r: &mut Reader<'_>,
+    prefer_262: bool,
+    allow_value_block: bool,
+    allow_object: bool,
+) -> Res<Option<Ptr>> {
     for _ in 0..4 {
         r.cstring()?;
     }
     if !r.eq(r.p + 234, &STRING_MARKER) && !r.eq(r.p + 262, &STRING_MARKER) {
-        // Parts of `swVersion` 10000 can write a shorter block: zero bytes, two strings, 12 bytes and a string
-        // (EV-53).
-        let Some(at) = r.find(&STRING_MARKER, r.p, r.p + PLACEMENT_SHORT_MAX) else {
-            return Err(bad("feature dim placement: no short block"));
-        };
-        let end = r
-            .cstring_end(at)
-            .and_then(|first| r.cstring_end(first))
-            .and_then(|second| second.checked_add(12))
-            .and_then(|tail| r.cstring_end(tail));
-        if end.is_none_or(|end| end > r.len()) {
-            return Err(bad("feature dim placement: short block strings"));
+        if allow_value_block {
+            r.skip(if prefer_262 { 262 } else { 234 });
+        } else {
+            // Parts of `swVersion` 10000 can write a shorter block: zero bytes, two strings, 12 bytes and a string
+            // (EV-53).
+            let Some(at) = r.find(&STRING_MARKER, r.p, r.p + PLACEMENT_SHORT_MAX) else {
+                return Err(bad("feature dim placement: no short block"));
+            };
+            let end = r
+                .cstring_end(at)
+                .and_then(|first| r.cstring_end(first))
+                .and_then(|second| second.checked_add(12))
+                .and_then(|tail| r.cstring_end(tail));
+            if end.is_none_or(|end| end > r.len()) {
+                return Err(bad("feature dim placement: short block strings"));
+            }
+            r.p = at;
+            r.cstring()?;
+            r.cstring()?;
+            r.skip(12);
+            r.cstring()?;
+            return Ok(None);
         }
-        r.p = at;
-        r.cstring()?;
-        r.cstring()?;
-        r.skip(12);
-        r.cstring()?;
-        return Ok(());
+    } else if prefer_262 && r.eq(r.p + 262, &STRING_MARKER) {
+        r.skip(262);
+    } else {
+        let short = r.eq(r.p + 234, &STRING_MARKER) && !r.eq(r.p + 262, &STRING_MARKER);
+        r.skip(if short { 234 } else { 262 });
     }
-    let short = r.eq(r.p + 234, &STRING_MARKER) && !r.eq(r.p + 262, &STRING_MARKER);
-    r.skip(if short { 234 } else { 262 });
+    if allow_value_block
+        && !r.eq(r.p, &STRING_MARKER)
+        && r.eq(r.p, &[1, 0, 0, 0, 1, 0, 0, 0])
+        && r.eq(r.p + super::PLACEMENT_VALUE_BLOCK, &STRING_MARKER)
+    {
+        // u32 `1`, u32 `1` and the value again before the string.
+        r.skip(super::PLACEMENT_VALUE_BLOCK);
+    }
     r.cstring()?;
+    if allow_object
+        && objat(r, r.p)
+        && !(PLACEMENT_GAPS
+            .into_iter()
+            .any(|gap| r.eq(r.p + gap, &STRING_MARKER)))
+    {
+        return r.ptr(None).map(Some);
+    }
     let gap = PLACEMENT_GAPS
         .into_iter()
         .find(|&gap| r.eq(r.p + gap, &STRING_MARKER))
         .unwrap_or(PLACEMENT_GAPS[0]);
     r.skip(gap);
     r.cstring()?;
-    Ok(())
+    Ok(None)
+}
+
+pub(crate) fn placement(r: &mut Reader<'_>) -> Res<()> {
+    placement_with(r, false, false, false).map(|_| ())
 }
 
 pub(crate) fn featdimhandle(r: &mut Reader<'_>) -> Res<V> {
@@ -704,9 +736,20 @@ pub(crate) const DISPLAY: &[&str] = &[
     "moDisplayDim_c",
 ];
 
-pub(crate) fn displays(r: &mut Reader<'_>, dims: &mut Vec<Ptr>) -> Res<()> {
+pub(crate) fn each_display(
+    r: &mut Reader<'_>,
+    mut f: impl FnMut(&mut Reader<'_>, Ptr) -> Res<()>,
+) -> Res<()> {
     while isclass(r, r.p, DISPLAY)? {
-        dims.push(r.ptr(None)?);
+        let p = r.ptr(None)?;
+        f(r, p)?;
     }
     Ok(())
+}
+
+pub(crate) fn displays(r: &mut Reader<'_>, dims: &mut Vec<Ptr>) -> Res<()> {
+    each_display(r, |_, p| {
+        dims.push(p);
+        Ok(())
+    })
 }

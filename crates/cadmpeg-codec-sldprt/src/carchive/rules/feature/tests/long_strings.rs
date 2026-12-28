@@ -49,7 +49,9 @@ fn a_block_tail_stands_behind_a_long_rebuild_message() {
 fn the_values_of_a_named_frame_stand_behind_a_long_name() {
     let mut bytes = long_string(b'n');
     push_fields(&mut bytes, "u32:1 01 00*96 f64:1");
-    let end = read_with(&bytes, None, |reader| feature::named_frame_end(reader, 64));
+    let end = read_with(&bytes, None, |reader| {
+        feature::named_frame_end(reader, 64, None)
+    });
     assert_eq!(end, Some(bytes.len()));
 }
 
