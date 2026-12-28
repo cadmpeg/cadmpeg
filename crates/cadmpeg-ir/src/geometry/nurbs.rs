@@ -2041,7 +2041,10 @@ pub struct SplineCurve<P: CurvePole> {
 }
 
 /// A NURBS curve knot/pole payload.
-#[derive(Clone, PartialEq, cadmpeg_derive::StructuralOrd, cadmpeg_derive::Identities)]
+#[derive(
+    Clone, PartialEq, Serialize, cadmpeg_derive::StructuralOrd, cadmpeg_derive::Identities,
+)]
+#[serde(transparent)]
 #[identities(none)]
 pub struct NurbsCurve(pub(super) SplineCurve<FinitePoint3>);
 
@@ -2083,12 +2086,6 @@ impl JsonSchema for NurbsCurve {
 
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
         SplineCurve::<FinitePoint3>::json_schema(generator)
-    }
-}
-
-impl Serialize for NurbsCurve {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        Serialize::serialize(&self.0, serializer)
     }
 }
 

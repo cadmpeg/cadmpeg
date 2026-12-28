@@ -1654,7 +1654,10 @@ impl TryFrom<PolarPcurveNurbsWire> for PolarPcurveNurbs {
 }
 
 /// Checked two-dimensional NURBS payload for pcurves and sketch curves.
-#[derive(Clone, PartialEq, cadmpeg_derive::StructuralOrd, cadmpeg_derive::Identities)]
+#[derive(
+    Clone, PartialEq, Serialize, cadmpeg_derive::StructuralOrd, cadmpeg_derive::Identities,
+)]
+#[serde(transparent)]
 #[identities(none)]
 pub struct PcurveNurbs(pub(super) SplineCurve<FinitePoint2>);
 
@@ -1696,12 +1699,6 @@ impl JsonSchema for PcurveNurbs {
 
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
         SplineCurve::<FinitePoint2>::json_schema(generator)
-    }
-}
-
-impl Serialize for PcurveNurbs {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        Serialize::serialize(&self.0, serializer)
     }
 }
 
