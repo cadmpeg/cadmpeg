@@ -462,6 +462,7 @@ fn written_document(
             )?;
             let unheld =
                 Unheld::split(properties, originals, &unheld, (&kept, &left_out), &removed);
+            let omitted_text = kept_omitted_text(patch.omitted_text, &left_out);
             return Ok(WrittenDocument::read_back_as(
                 written.xml,
                 &written.graph,
@@ -469,7 +470,7 @@ fn written_document(
                 &held,
                 written.stale,
                 unheld,
-                patch.omitted_text,
+                omitted_text,
             ));
         }
         fall_back(&mut writable, &mut stored, &mut kept, differing);
@@ -481,6 +482,13 @@ fn written_document(
         &held,
         &removed,
     )
+}
+
+fn kept_omitted_text(omitted_text: Vec<String>, left_out: &BTreeSet<String>) -> Vec<String> {
+    omitted_text
+        .into_iter()
+        .filter(|id| !left_out.contains(id))
+        .collect()
 }
 
 struct Written {
