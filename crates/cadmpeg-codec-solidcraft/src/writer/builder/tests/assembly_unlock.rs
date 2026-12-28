@@ -19,7 +19,7 @@ use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::transform::Transform;
 use std::process::Command;
 
-fn assembly_cube(nested: bool) -> (CadIr, cadmpeg_ir::ids::ProductDefinitionId) {
+pub(super) fn assembly_cube(nested: bool) -> (CadIr, cadmpeg_ir::ids::ProductDefinitionId) {
     let mut ir = design::cube();
     let body = ir.geometry.bodies[0].id.clone();
     let part_id: cadmpeg_ir::ids::ProductDefinitionId =
@@ -1343,7 +1343,7 @@ fn two_picks(first: PickTarget, second: PickTarget) -> SetSelection {
     Selection::new(Anchor::Input, Picks::Named(Members::new(picks).unwrap()))
 }
 
-fn hole(start: Option<SetSelection>, targets: Option<Targets>) -> FeatureOperation {
+pub(super) fn hole(start: Option<SetSelection>, targets: Option<Targets>) -> FeatureOperation {
     use cadmpeg_ir::design::ops::dressup::{Bore, Hole, HolePositions, HoleShape};
     let position = Construction::<kinds::Point> {
         inputs: Vec::new(),
