@@ -1246,28 +1246,24 @@ struct Certificates<K, V> {
 }
 
 impl<K: Clone + Eq + Hash, V: Clone + BitEq> Certificates<K, V> {
-    fn new(capacity: usize) -> Self {
+    fn with_counters(capacity: u64, inserted: u64, written: u64) -> Self {
         Self {
-            capacity: cadmpeg_core::decode::u64_from_index(capacity),
+            capacity,
             slots: Vec::new(),
             fifo: VecDeque::new(),
             buckets: HashMap::with_hasher(FastBuildHasher::default()),
-            inserted: 0,
-            written: 0,
+            inserted,
+            written,
             steps: Vec::new(),
         }
     }
 
+    fn new(capacity: usize) -> Self {
+        Self::with_counters(cadmpeg_core::decode::u64_from_index(capacity), 0, 0)
+    }
+
     fn fork(base: &Self) -> Self {
-        Self {
-            capacity: base.capacity,
-            slots: Vec::new(),
-            fifo: VecDeque::new(),
-            buckets: HashMap::with_hasher(FastBuildHasher::default()),
-            inserted: base.inserted,
-            written: base.written,
-            steps: Vec::new(),
-        }
+        Self::with_counters(base.capacity, base.inserted, base.written)
     }
 
     fn holds(capacity: u64, seq: u64, inserted: u64) -> bool {
@@ -1502,71 +1498,149 @@ pub(super) enum SettledRailOrder {
     Unread,
 }
 
+struct ForkedCertificates<K, V> {
+    local: Arc<Certificates<K, V>>,
+    base: Option<Arc<Certificates<K, V>>>,
+}
+
+impl<K: Clone + Eq + Hash, V: Clone + BitEq> ForkedCertificates<K, V> {
+    fn new(capacity: usize) -> Self {
+        Self {
+            local: Arc::new(Certificates::new(capacity)),
+            base: None,
+        }
+    }
+
+    fn frozen(&self) -> Self {
+        Self {
+            local: Arc::clone(&self.local),
+            base: None,
+        }
+    }
+
+    fn fork(&self) -> Self {
+        Self {
+            local: Arc::new(Certificates::fork(&self.local)),
+            base: Some(Arc::clone(&self.local)),
+        }
+    }
+
+    fn get<Q: CertKeyRef<K> + Copy>(&mut self, query: Q) -> Option<V> {
+        Arc::make_mut(&mut self.local).get(self.base.as_deref(), query)
+    }
+
+    fn insert(&mut self, key: K, value: V) {
+        Arc::make_mut(&mut self.local).insert(self.base.as_deref(), key, value);
+    }
+
+    fn admits(&self, fork: &Self) -> bool {
+        fork.base
+            .as_deref()
+            .is_some_and(|base| self.local.admits(&fork.local, base.written))
+    }
+
+    fn absorb(&mut self, fork: Self, mut on_write: impl FnMut(&K)) {
+        if !fork.local.has_writes() {
+            return;
+        }
+        for step in &fork.local.steps {
+            if let Step::Write(key, _) = step {
+                on_write(key);
+            }
+        }
+        let local = Arc::try_unwrap(fork.local).unwrap_or_else(|arc| (*arc).clone());
+        Arc::make_mut(&mut self.local).absorb(local);
+    }
+
+    fn clear(&mut self) {
+        Arc::make_mut(&mut self.local).clear();
+    }
+}
+
 pub(super) struct BlendSurfaceFrameCache {
-    frames: Arc<Certificates<FrameKey, BlendSectionFrame>>,
-    boundary_points: Arc<Certificates<BoundaryPointKey, Point3>>,
-    section_starts: Arc<Certificates<Arc<str>, usize>>,
-    surface_fits: Arc<Certificates<SurfaceFitKey, SurfaceFit>>,
-    blend_feet: Arc<Certificates<BlendFootKey, KnownFoot>>,
+    frames: ForkedCertificates<FrameKey, BlendSectionFrame>,
+    boundary_points: ForkedCertificates<BoundaryPointKey, Point3>,
+    section_starts: ForkedCertificates<Arc<str>, usize>,
+    surface_fits: ForkedCertificates<SurfaceFitKey, SurfaceFit>,
+    blend_feet: ForkedCertificates<BlendFootKey, KnownFoot>,
     section_orders_assumed: BTreeSet<String>,
     section_orders_read: BTreeMap<String, BTreeSet<usize>>,
     settled_section_starts: Arc<BTreeMap<Arc<str>, SettledRailOrder>>,
     warm_surfaces: Arc<HashSet<Arc<str>, FastBuildHasher>>,
-    base: Option<Arc<BlendSurfaceFrameCache>>,
+    base_settled: Option<Arc<BTreeMap<Arc<str>, SettledRailOrder>>>,
     settled_reads: Vec<(Arc<str>, Option<SettledRailOrder>)>,
 }
 
 impl Default for BlendSurfaceFrameCache {
     fn default() -> Self {
-        Self {
-            frames: Arc::new(Certificates::new(MAX_BLEND_SURFACE_FRAME_CACHE_ENTRIES)),
-            boundary_points: Arc::new(Certificates::new(MAX_BLEND_BOUNDARY_POINT_CACHE_ENTRIES)),
-            section_starts: Arc::new(Certificates::new(MAX_BLEND_SECTION_START_CACHE_ENTRIES)),
-            surface_fits: Arc::new(Certificates::new(MAX_SURFACE_FIT_CACHE_ENTRIES)),
-            blend_feet: Arc::new(Certificates::new(MAX_SURFACE_FIT_CACHE_ENTRIES)),
-            section_orders_assumed: BTreeSet::new(),
-            section_orders_read: BTreeMap::new(),
-            settled_section_starts: Arc::new(BTreeMap::new()),
-            warm_surfaces: Arc::new(HashSet::with_hasher(FastBuildHasher::default())),
-            base: None,
-            settled_reads: Vec::new(),
-        }
+        Self::with_tables(
+            ForkedCertificates::new(MAX_BLEND_SURFACE_FRAME_CACHE_ENTRIES),
+            ForkedCertificates::new(MAX_BLEND_BOUNDARY_POINT_CACHE_ENTRIES),
+            ForkedCertificates::new(MAX_BLEND_SECTION_START_CACHE_ENTRIES),
+            ForkedCertificates::new(MAX_SURFACE_FIT_CACHE_ENTRIES),
+            ForkedCertificates::new(MAX_SURFACE_FIT_CACHE_ENTRIES),
+            None,
+        )
     }
 }
 
 impl BlendSurfaceFrameCache {
-    pub(super) fn frozen(&self) -> Option<Arc<Self>> {
-        self.base.is_none().then(|| {
-            Arc::new(Self {
-                frames: Arc::clone(&self.frames),
-                boundary_points: Arc::clone(&self.boundary_points),
-                section_starts: Arc::clone(&self.section_starts),
-                surface_fits: Arc::clone(&self.surface_fits),
-                blend_feet: Arc::clone(&self.blend_feet),
-                section_orders_assumed: BTreeSet::new(),
-                section_orders_read: BTreeMap::new(),
-                settled_section_starts: Arc::clone(&self.settled_section_starts),
-                warm_surfaces: Arc::clone(&self.warm_surfaces),
-                base: None,
-                settled_reads: Vec::new(),
-            })
-        })
-    }
-
-    pub(super) fn fork(base: &Arc<Self>) -> Self {
+    fn with_tables(
+        frames: ForkedCertificates<FrameKey, BlendSectionFrame>,
+        boundary_points: ForkedCertificates<BoundaryPointKey, Point3>,
+        section_starts: ForkedCertificates<Arc<str>, usize>,
+        surface_fits: ForkedCertificates<SurfaceFitKey, SurfaceFit>,
+        blend_feet: ForkedCertificates<BlendFootKey, KnownFoot>,
+        base_settled: Option<Arc<BTreeMap<Arc<str>, SettledRailOrder>>>,
+    ) -> Self {
         Self {
-            frames: Arc::new(Certificates::fork(&base.frames)),
-            boundary_points: Arc::new(Certificates::fork(&base.boundary_points)),
-            section_starts: Arc::new(Certificates::fork(&base.section_starts)),
-            surface_fits: Arc::new(Certificates::fork(&base.surface_fits)),
-            blend_feet: Arc::new(Certificates::fork(&base.blend_feet)),
+            frames,
+            boundary_points,
+            section_starts,
+            surface_fits,
+            blend_feet,
             section_orders_assumed: BTreeSet::new(),
             section_orders_read: BTreeMap::new(),
             settled_section_starts: Arc::new(BTreeMap::new()),
             warm_surfaces: Arc::new(HashSet::with_hasher(FastBuildHasher::default())),
-            base: Some(Arc::clone(base)),
+            base_settled,
             settled_reads: Vec::new(),
         }
+    }
+
+    pub(super) fn frozen(&self) -> Option<Arc<Self>> {
+        self.base_settled.is_none().then(|| {
+            let mut frozen = Self::with_tables(
+                self.frames.frozen(),
+                self.boundary_points.frozen(),
+                self.section_starts.frozen(),
+                self.surface_fits.frozen(),
+                self.blend_feet.frozen(),
+                None,
+            );
+            frozen.settled_section_starts = Arc::clone(&self.settled_section_starts);
+            frozen.warm_surfaces = Arc::clone(&self.warm_surfaces);
+            Arc::new(frozen)
+        })
+    }
+
+    pub(super) fn fork(base: &Arc<Self>) -> Self {
+        Self::with_tables(
+            base.frames.fork(),
+            base.boundary_points.fork(),
+            base.section_starts.fork(),
+            base.surface_fits.fork(),
+            base.blend_feet.fork(),
+            Some(Arc::clone(&base.settled_section_starts)),
+        )
+    }
+
+    fn warm_key(&mut self, surface: &SurfaceId) -> Arc<str> {
+        let key: Arc<str> = Arc::from(surface.as_str());
+        if self.base_settled.is_none() {
+            self.mark_warm(&key);
+        }
+        key
     }
 
     fn mark_warm(&mut self, surface: &Arc<str>) {
@@ -1576,65 +1650,32 @@ impl BlendSurfaceFrameCache {
     }
 
     pub(super) fn admits(&self, fork: &Self) -> bool {
-        let Some(base) = fork.base.as_deref() else {
-            return false;
-        };
-        self.frames.admits(&fork.frames, base.frames.written)
-            && self
-                .boundary_points
-                .admits(&fork.boundary_points, base.boundary_points.written)
-            && self
-                .section_starts
-                .admits(&fork.section_starts, base.section_starts.written)
-            && self
-                .surface_fits
-                .admits(&fork.surface_fits, base.surface_fits.written)
-            && self
-                .blend_feet
-                .admits(&fork.blend_feet, base.blend_feet.written)
+        fork.base_settled.is_some()
+            && self.frames.admits(&fork.frames)
+            && self.boundary_points.admits(&fork.boundary_points)
+            && self.section_starts.admits(&fork.section_starts)
+            && self.surface_fits.admits(&fork.surface_fits)
+            && self.blend_feet.admits(&fork.blend_feet)
             && fork.settled_reads.iter().all(|(surface, seen)| {
                 self.settled_section_starts.get(surface.as_ref()).copied() == *seen
             })
     }
 
     pub(super) fn absorb(&mut self, fork: Self) {
-        if fork.frames.has_writes() {
-            for step in &fork.frames.steps {
-                if let Step::Write((surface, ..), _) = step {
-                    self.mark_warm(surface);
-                }
-            }
-            let frames = Arc::try_unwrap(fork.frames).unwrap_or_else(|arc| (*arc).clone());
-            Arc::make_mut(&mut self.frames).absorb(frames);
-        }
-        if fork.boundary_points.has_writes() {
-            for step in &fork.boundary_points.steps {
-                if let Step::Write((surface, ..), _) = step {
-                    self.mark_warm(surface);
-                }
-            }
-            let boundary_points =
-                Arc::try_unwrap(fork.boundary_points).unwrap_or_else(|arc| (*arc).clone());
-            Arc::make_mut(&mut self.boundary_points).absorb(boundary_points);
-        }
-        if fork.section_starts.has_writes() {
-            for step in &fork.section_starts.steps {
-                if let Step::Write(surface, _) = step {
-                    self.mark_warm(surface);
-                }
-            }
-            let section_starts =
-                Arc::try_unwrap(fork.section_starts).unwrap_or_else(|arc| (*arc).clone());
-            Arc::make_mut(&mut self.section_starts).absorb(section_starts);
-        }
-        if fork.surface_fits.has_writes() {
-            let surface_fits =
-                Arc::try_unwrap(fork.surface_fits).unwrap_or_else(|arc| (*arc).clone());
-            Arc::make_mut(&mut self.surface_fits).absorb(surface_fits);
-        }
-        if fork.blend_feet.has_writes() {
-            let blend_feet = Arc::try_unwrap(fork.blend_feet).unwrap_or_else(|arc| (*arc).clone());
-            Arc::make_mut(&mut self.blend_feet).absorb(blend_feet);
+        let mut warm = Vec::new();
+        self.frames
+            .absorb(fork.frames, |(surface, ..)| warm.push(Arc::clone(surface)));
+        self.boundary_points
+            .absorb(fork.boundary_points, |(surface, ..)| {
+                warm.push(Arc::clone(surface))
+            });
+        self.section_starts.absorb(fork.section_starts, |surface| {
+            warm.push(Arc::clone(surface))
+        });
+        self.surface_fits.absorb(fork.surface_fits, |_| {});
+        self.blend_feet.absorb(fork.blend_feet, |_| {});
+        for surface in &warm {
+            self.mark_warm(surface);
         }
         if !fork.settled_section_starts.is_empty() {
             for surface in fork.settled_section_starts.keys() {
@@ -1655,12 +1696,11 @@ impl BlendSurfaceFrameCache {
         parameter: f64,
         allow_offset_contact: bool,
     ) -> Option<BlendSectionFrame> {
-        let base = self.base.as_deref().map(|base| base.frames.as_ref());
-        let bits = parameter.to_bits();
-        Arc::make_mut(&mut self.frames).get(
-            base,
-            FrameKeyRef(surface.as_str(), bits, allow_offset_contact),
-        )
+        self.frames.get(FrameKeyRef(
+            surface.as_str(),
+            parameter.to_bits(),
+            allow_offset_contact,
+        ))
     }
 
     fn remember(
@@ -1670,16 +1710,9 @@ impl BlendSurfaceFrameCache {
         allow_offset_contact: bool,
         frame: BlendSectionFrame,
     ) {
-        let key: Arc<str> = Arc::from(surface.as_str());
-        if self.base.is_none() {
-            self.mark_warm(&key);
-        }
-        let base = self.base.as_deref().map(|base| base.frames.as_ref());
-        Arc::make_mut(&mut self.frames).insert(
-            base,
-            (key, parameter.to_bits(), allow_offset_contact),
-            frame,
-        );
+        let key = self.warm_key(surface);
+        self.frames
+            .insert((key, parameter.to_bits(), allow_offset_contact), frame);
     }
 
     fn get_boundary_point(
@@ -1688,13 +1721,11 @@ impl BlendSurfaceFrameCache {
         parameter: f64,
         boundary: usize,
     ) -> Option<Point3> {
-        let base = self
-            .base
-            .as_deref()
-            .map(|base| base.boundary_points.as_ref());
-        let bits = parameter.to_bits();
-        Arc::make_mut(&mut self.boundary_points)
-            .get(base, BoundaryPointKeyRef(surface.as_str(), bits, boundary))
+        self.boundary_points.get(BoundaryPointKeyRef(
+            surface.as_str(),
+            parameter.to_bits(),
+            boundary,
+        ))
     }
 
     fn remember_boundary_point(
@@ -1704,47 +1735,29 @@ impl BlendSurfaceFrameCache {
         boundary: usize,
         point: Point3,
     ) {
-        let key: Arc<str> = Arc::from(surface.as_str());
-        if self.base.is_none() {
-            self.mark_warm(&key);
-        }
-        let base = self
-            .base
-            .as_deref()
-            .map(|base| base.boundary_points.as_ref());
-        Arc::make_mut(&mut self.boundary_points).insert(
-            base,
-            (key, parameter.to_bits(), boundary),
-            point,
-        );
+        let key = self.warm_key(surface);
+        self.boundary_points
+            .insert((key, parameter.to_bits(), boundary), point);
     }
 
     pub(super) fn surface_fit(&mut self, query: SurfaceFitQuery<'_>) -> Option<SurfaceFit> {
-        let base = self.base.as_deref().map(|base| base.surface_fits.as_ref());
-        Arc::make_mut(&mut self.surface_fits).get(base, query)
+        self.surface_fits.get(query)
     }
 
     pub(super) fn remember_surface_fit(&mut self, query: SurfaceFitQuery<'_>, fit: SurfaceFit) {
-        let base = self.base.as_deref().map(|base| base.surface_fits.as_ref());
-        Arc::make_mut(&mut self.surface_fits).insert(base, query.into_owned(), fit);
+        self.surface_fits.insert(query.into_owned(), fit);
     }
 
     fn blend_foot(&mut self, query: BlendFootQuery<'_>) -> Option<KnownFoot> {
-        let base = self.base.as_deref().map(|base| base.blend_feet.as_ref());
-        Arc::make_mut(&mut self.blend_feet).get(base, query)
+        self.blend_feet.get(query)
     }
 
     fn remember_blend_foot(&mut self, query: BlendFootQuery<'_>, foot: KnownFoot) {
-        let base = self.base.as_deref().map(|base| base.blend_feet.as_ref());
-        Arc::make_mut(&mut self.blend_feet).insert(base, query.into_owned(), foot);
+        self.blend_feet.insert(query.into_owned(), foot);
     }
 
     fn section_start(&mut self, surface: &SurfaceId) -> Option<usize> {
-        let base = self
-            .base
-            .as_deref()
-            .map(|base| base.section_starts.as_ref());
-        Arc::make_mut(&mut self.section_starts).get(base, surface.as_str())
+        self.section_starts.get(surface.as_str())
     }
 
     pub(super) fn has_surface_warm(&self, surface: &SurfaceId) -> bool {
@@ -1753,15 +1766,8 @@ impl BlendSurfaceFrameCache {
 
     fn remember_section_start(&mut self, surface: &SurfaceId, start: usize) {
         self.note_section_order_read(surface, start);
-        let key: Arc<str> = Arc::from(surface.as_str());
-        if self.base.is_none() {
-            self.mark_warm(&key);
-        }
-        let base = self
-            .base
-            .as_deref()
-            .map(|base| base.section_starts.as_ref());
-        Arc::make_mut(&mut self.section_starts).insert(base, key, start);
+        let key = self.warm_key(surface);
+        self.section_starts.insert(key, start);
     }
 
     pub(super) fn settled_section_start(
@@ -1771,18 +1777,15 @@ impl BlendSurfaceFrameCache {
         if let Some(settled) = self.settled_section_starts.get(surface.as_str()) {
             return Some(*settled);
         }
-        let base = self.base.as_deref()?;
-        let settled = base.settled_section_starts.get(surface.as_str()).copied();
+        let base = self.base_settled.as_deref()?;
+        let settled = base.get(surface.as_str()).copied();
         self.settled_reads
             .push((Arc::from(surface.as_str()), settled));
         settled
     }
 
     pub(super) fn settle_section_start(&mut self, surface: &SurfaceId, settled: SettledRailOrder) {
-        let key: Arc<str> = Arc::from(surface.as_str());
-        if self.base.is_none() {
-            self.mark_warm(&key);
-        }
+        let key = self.warm_key(surface);
         Arc::make_mut(&mut self.settled_section_starts).insert(key, settled);
     }
 
@@ -1815,11 +1818,11 @@ impl BlendSurfaceFrameCache {
     }
 
     pub(super) fn clear(&mut self) {
-        Arc::make_mut(&mut self.frames).clear();
-        Arc::make_mut(&mut self.boundary_points).clear();
-        Arc::make_mut(&mut self.section_starts).clear();
-        Arc::make_mut(&mut self.surface_fits).clear();
-        Arc::make_mut(&mut self.blend_feet).clear();
+        self.frames.clear();
+        self.boundary_points.clear();
+        self.section_starts.clear();
+        self.surface_fits.clear();
+        self.blend_feet.clear();
         Arc::make_mut(&mut self.settled_section_starts).clear();
         Arc::make_mut(&mut self.warm_surfaces).clear();
     }
