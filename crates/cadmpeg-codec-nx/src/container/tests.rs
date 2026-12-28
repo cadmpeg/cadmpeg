@@ -544,7 +544,9 @@ fn an_extref_entry_states_its_handles_in_the_shortest_token() {
         (&[0x7f][..], 126, &[0x7f][..], true),
         (&[0x80, 0x7f], 127, &[0x80, 0x7f], true),
         (&[0x81, 0x2c], 300, &[0x81, 0x2c], true),
-        (&[0x90, 0x10, 0x00], 4096, &[0x90, 0x10, 0x00], true),
+        (&[0x8f, 0xff], 4095, &[0x8f, 0xff], true),
+        // A count beyond the two-byte form.
+        (&[0x90, 0x10, 0x00], 4096, &[0x90, 0x10, 0x00], false),
         // One byte holds this count.
         (&[0x80, 0x7e], 126, &[0x80, 0x7e], false),
         (&[0x80, 0x7f], 127, &[0x80, 0x80], false),
@@ -630,7 +632,7 @@ fn extref_record_parses_all_entries_when_declared_count_exceeds_two() {
         "must parse both entries of declared_count=3"
     );
     assert_eq!(records[0].entry_ordinal, 0);
-    assert_eq!(records[0].id_slots, [0, 1, 2, 3]);
+    assert_eq!(records[0].id_slots, [4, 1, 2, 3]);
     assert_eq!(records[0].offset, 51);
     assert_eq!(records[1].entry_ordinal, 1);
     assert_eq!(records[1].id_slots, [1, 2, 3, 0]);

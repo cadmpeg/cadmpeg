@@ -2963,6 +2963,10 @@ pub(super) fn external_reference_record_children(
     );
     let mut output = Vec::new();
     for record in records {
+        // String zero is the name of the part that owns the stream.
+        if record.id_slots[0] == 0 {
+            continue;
+        }
         let mut record_uses: [Option<&ExternalReferenceRecordStringUse>; 4] = [None; 4];
         let mut count = 0usize;
         let mut duplicate = false;

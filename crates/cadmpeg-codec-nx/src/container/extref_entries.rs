@@ -10,13 +10,12 @@ const HANDLE_TOKEN_LEN: usize = 5;
 const HANDLE_TOKEN_TAG: u8 = 0xe0;
 const ENTRY_MARKER: u8 = 1;
 
-/// The length of the token that states `handles` handles, the shortest form
-/// that holds the number. `None` for a number that no entry states.
+/// The length of the token that states `handles` handles: one byte below 127,
+/// and two bytes up to 4095. `None` for a number that neither form states.
 pub(super) fn count_token_len(handles: usize) -> Option<usize> {
     match handles {
         1..=0x7e => Some(1),
         0x7f..=0x0fff => Some(2),
-        0x1000..=0xf_ffff => Some(3),
         _ => None,
     }
 }

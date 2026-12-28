@@ -32,7 +32,7 @@ impl Serialize for ExtrefHandles {
 impl ExtrefHandles {
     pub(crate) fn new(tokens: Vec<u32>) -> Result<Self, &'static str> {
         if count_token_len(tokens.len()).is_none() {
-            return Err("handles: encoded token count must be in 1..=1048575");
+            return Err("handles: encoded token count must be in 1..=4095");
         }
         if !tokens.windows(2).all(|pair| pair[0] <= pair[1]) {
             return Err("handles: must be non-decreasing");
@@ -53,7 +53,7 @@ impl ExtrefHandles {
     }
 
     pub(crate) fn prefix_byte_len(&self) -> usize {
-        // Each byte of a longer count stands before the handles and behind them.
+        // The second byte of a longer count stands before the handles and behind them.
         let longer = count_token_len(self.0.len()).map_or(0, |len| 2 * (len - 1));
         extrefstream_handle_set_record::LEN + self.0.len() * 5 + 1 + longer
     }
@@ -116,7 +116,6 @@ mod tests {
             (vec![7; 126], vec![7; 125], true, 656),
             (vec![7; 127], vec![7; 126], true, 663),
             (vec![7; 4095], vec![7; 4094], true, 20503),
-            (vec![7; 4096], vec![7; 4095], true, 20510),
         ] {
             let value = ExtrefHandles::new(tokens.clone()).unwrap();
             assert_eq!(value.serialized(), tokens);
@@ -131,7 +130,7 @@ mod tests {
 
     #[test]
     fn construction_rejects_inconsistent_prefixes() {
-        for tokens in [vec![], vec![7; 0x10_0000], vec![9, 7]] {
+        for tokens in [vec![], vec![7; 4096], vec![9, 7]] {
             assert!(ExtrefHandles::new(tokens).is_err());
         }
         for (handles, closing, length, field) in [
