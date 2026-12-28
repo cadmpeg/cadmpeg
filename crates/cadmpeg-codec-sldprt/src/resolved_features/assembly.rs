@@ -119,6 +119,22 @@ fn fillet_zero_block_losses(blocks: Vec<(usize, u32)>) -> Vec<LossNote> {
         .collect()
 }
 
+fn helix_range_losses(
+    config_name: &str,
+    ranges: Vec<(Option<u32>, Vec<Vec<f64>>)>,
+) -> Vec<LossNote> {
+    ranges
+        .into_iter()
+        .map(|(feature, records)| {
+            let feature = feature.map_or_else(|| "a helix".to_owned(), |id| format!("helix {id}"));
+            SldprtLossCode::FeatureHelixRangeTableNative.note(format!(
+                "{feature} in {config_name} holds {} variable-pitch range record(s) whose values stay in the native stream",
+                records.len()
+            ))
+        })
+        .collect()
+}
+
 pub(crate) fn tag_mark_references(lanes: &mut [FeatureInputLane], spans: &MarkSpans) {
     for lane in lanes {
         let Some(spans) = spans.get(&lane.id) else {
@@ -533,6 +549,10 @@ fn type_scalars_from_archive(
             "a flange of {config_name} takes its bend radius from the bend table {path:?}, whose axes and values stay in the native stream"
         ))
     }));
+    losses.extend(helix_range_losses(
+        &config_name,
+        std::mem::take(&mut walk.helix_ranges),
+    ));
     let tails = ArchiveTails {
         cabinets: std::mem::take(&mut walk.cabinet_tails),
         scales: std::mem::take(&mut walk.scale_tails),

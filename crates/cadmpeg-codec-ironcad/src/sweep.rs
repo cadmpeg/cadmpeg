@@ -381,11 +381,8 @@ impl Outline {
                 (0..chords).map(move |at| segment.at(f64::from(at) / f64::from(chords)).0)
             })
             .collect();
-        let area: f64 = polygon
-            .iter()
-            .zip(polygon.iter().cycle().skip(1))
-            .map(|(a, b)| a[0].mul_add(b[1], -(b[0] * a[1])))
-            .sum();
+        let area = cadmpeg_ir::math::planar::polygon_area_twice(&polygon)
+            .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get);
         let side = area.signum();
         Self {
             sides: segments
