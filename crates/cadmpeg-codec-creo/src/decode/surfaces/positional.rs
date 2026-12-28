@@ -349,11 +349,13 @@ fn note_tabulated_cylinder_refusals(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
     for record in refused {
-        let message = format!(
-            "VisibGeom surface row {surface_id} states a tabulated-cylinder replay at offset \
-         {replay_offset} whose {lane} lane forms no carrier: {record}"
+        crate::loss::CreoLossCode::VisibGeomSurfaceUntransferred.push(
+            losses,
+            format_args!(
+                "VisibGeom surface row {surface_id} states a tabulated-cylinder replay at offset \
+                 {replay_offset} whose {lane} lane forms no carrier: {record}"
+            ),
         );
-        losses.push(crate::loss::CreoLossCode::VisibGeomSurfaceUntransferred.note(message));
     }
 }
 

@@ -28,7 +28,7 @@ pub(crate) struct FamilyTable {
     pub(crate) instances: Vec<FamilyTableInstance>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct FamilyTableItem {
     offset: usize,
     item_id: i32,
@@ -38,19 +38,21 @@ pub(crate) struct FamilyTableItem {
     name: legacy::StringValue,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct FamilyTableInstance {
     offset: usize,
     /// Stored instance name. This field is required to be non-empty UTF-8.
     name: String,
     attributes: i32,
     model_object_id: String,
+    #[serde(serialize_with = "serialize_ordered")]
     values: Vec<FamilyTableValue>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct FamilyTableValue {
-    source_object_id: String,
+    /// Offset of the row object. The value field is at `offset`.
+    row_offset: usize,
     offset: usize,
     value: FamilyTableValuePayload,
 }
@@ -91,59 +93,11 @@ impl FamilyTableValuePayload {
     }
 }
 
-impl Serialize for FamilyTableItem {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct Wire<'a> {
-            source_object_id: legacy::SerializedOffsetId,
-            offset: &'a usize,
-            item_id: &'a i32,
-            type_code: &'a i32,
-            invisible: &'a i32,
-            name: &'a legacy::StringValue,
-        }
-        Wire {
-            source_object_id: legacy::serialized_object_node_id(self.offset),
-            offset: &self.offset,
-            item_id: &self.item_id,
-            type_code: &self.type_code,
-            invisible: &self.invisible,
-            name: &self.name,
-        }
-        .serialize(serializer)
-    }
-}
-
-impl Serialize for FamilyTableInstance {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct Wire<'a> {
-            source_object_id: legacy::SerializedOffsetId,
-            offset: &'a usize,
-            name: &'a String,
-            attributes: &'a i32,
-            model_object_id: &'a String,
-            #[serde(serialize_with = "serialize_ordered")]
-            values: &'a Vec<FamilyTableValue>,
-        }
-        Wire {
-            source_object_id: legacy::serialized_object_node_id(self.offset),
-            offset: &self.offset,
-            name: &self.name,
-            attributes: &self.attributes,
-            model_object_id: &self.model_object_id,
-            values: &self.values,
-        }
-        .serialize(serializer)
-    }
-}
-
 impl Serialize for FamilyTableValue {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
 
-        let mut record = serializer.serialize_struct("FamilyTableValue", 4)?;
-        record.serialize_field("source_object_id", &self.source_object_id)?;
+        let mut record = serializer.serialize_struct("FamilyTableValue", 3)?;
         record.serialize_field("offset", &self.offset)?;
         record.serialize_field("type_code", &self.value.type_code())?;
         record.serialize_field("value", &self.value)?;
@@ -151,22 +105,46 @@ impl Serialize for FamilyTableValue {
     }
 }
 
-fn serialize_ordered<T: Serialize, S: serde::Serializer>(
+/// A row that one object of the legacy graph states.
+trait ObjectRow: Serialize {
+    fn object_offset(&self) -> usize;
+}
+
+impl ObjectRow for FamilyTableItem {
+    fn object_offset(&self) -> usize {
+        self.offset
+    }
+}
+
+impl ObjectRow for FamilyTableInstance {
+    fn object_offset(&self) -> usize {
+        self.offset
+    }
+}
+
+impl ObjectRow for FamilyTableValue {
+    fn object_offset(&self) -> usize {
+        self.row_offset
+    }
+}
+
+fn serialize_ordered<T: ObjectRow, S: serde::Serializer>(
     rows: &[T],
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
     #[derive(Serialize)]
     struct OrderedRow<'a, T> {
         ordinal: usize,
+        source_object_id: legacy::SerializedOffsetId,
         #[serde(flatten)]
         row: &'a T,
     }
 
-    serializer.collect_seq(
-        rows.iter()
-            .enumerate()
-            .map(|(ordinal, row)| OrderedRow { ordinal, row }),
-    )
+    serializer.collect_seq(rows.iter().enumerate().map(|(ordinal, row)| OrderedRow {
+        ordinal,
+        source_object_id: legacy::serialized_object_node_id(row.object_offset()),
+        row,
+    }))
 }
 
 struct Index<'a> {
@@ -271,22 +249,6 @@ fn optional_string<'a>(
     }
 }
 
-fn copy_string_value(value: &legacy::StringValue) -> legacy::StringValue {
-    match value {
-        legacy::StringValue::Null => legacy::StringValue::Null,
-        legacy::StringValue::Utf8 { text } => legacy::StringValue::Utf8 {
-            text: text.to_owned(),
-        },
-        legacy::StringValue::EucJp { text, bytes } => legacy::StringValue::EucJp {
-            text: text.to_owned(),
-            bytes: bytes.to_vec().into(),
-        },
-        legacy::StringValue::Bytes { bytes } => legacy::StringValue::Bytes {
-            bytes: bytes.to_vec().into(),
-        },
-    }
-}
-
 fn typed_value(
     index: &Index<'_>,
     value_object: &ObjectRecord,
@@ -319,7 +281,7 @@ fn typed_value(
         51 => {
             let record = (*index.strings_by_parent_name.get(&key)?)?;
             let value = match &record.payload {
-                StringPayload::Scalar { value } => copy_string_value(value),
+                StringPayload::Scalar { value } => value.clone(),
                 StringPayload::Array { .. } => return None,
             };
             Some((record.offset, FamilyTableValuePayload::String { value }))
@@ -376,7 +338,7 @@ fn parse_indexed(persistence: &Persistence, index: &Index<'_>) -> Option<FamilyT
     let Ok(generic_name) = optional_string(index, root.offset, "gen_name") else {
         return None;
     };
-    let generic_name = generic_name.map(copy_string_value);
+    let generic_name = generic_name.cloned();
     let item_rows = index
         .objects
         .array_elements(Some(root.offset), ITEMS_ARRAY)?;
@@ -405,7 +367,7 @@ fn parse_indexed(persistence: &Persistence, index: &Index<'_>) -> Option<FamilyT
             item_id,
             type_code,
             invisible,
-            name: copy_string_value(name),
+            name: name.clone(),
         });
     }
 
@@ -447,7 +409,7 @@ fn parse_indexed(persistence: &Persistence, index: &Index<'_>) -> Option<FamilyT
                 .flatten()?;
             let (offset, value) = typed_value(index, value_row, type_code)?;
             values.push(FamilyTableValue {
-                source_object_id: legacy::checked_object_node_id(value_row.offset),
+                row_offset: value_row.offset,
                 offset,
                 value,
             });
