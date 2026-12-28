@@ -9,18 +9,21 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::provenance::ExternalDocument;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::CadIr;
 
 use super::timeline;
 use crate::design_v11::body::tests::mirror_plane_placement::{placed_at, with_part};
 use crate::design_v11::body::tests::{scope_at, work_plane, Document, SCOPE, STREAM};
 use crate::design_v11::extrude::tests::profile_place::place;
 use crate::loss::F3dLossCode;
+use cadmpeg_f3d_native::records::feature::derived_base::FAMILY;
 use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 use cadmpeg_f3d_native::records::sketch_geometry::{
     SketchCurveGeometry, SketchCurveIdentity, SketchDerivation, SketchDerivationDatumSource,
     SketchDerivationEntityKind, SketchDerivationPlaces, SketchDerivationResolvedSource,
 };
 
+const DERIVE: u32 = 31;
 const PLANE: u32 = 41;
 const OWNER: u32 = 9;
 const CURVE: u32 = 30;
@@ -78,16 +81,21 @@ fn derivation() -> SketchDerivation {
     }
 }
 
-/// The source of the projected curve and the losses, where the timeline has the
-/// records `items` and the root component holds one occurrence `1` of a part.
-fn source(items: [u32; 2], derivation: SketchDerivation) -> (Picked, Vec<LossNote>) {
+/// The design and the losses, where the timeline has the records `items` and the
+/// root component holds one occurrence `1` of a part.
+fn design(items: &[u32], derivations: &[SketchDerivation]) -> (CadIr, Vec<LossNote>) {
     let scopes = [
+        scope_at(DesignFeatureKind::native(FAMILY), DERIVE),
         work_plane(PLANE),
         scope_at(DesignFeatureKind::Sketch, SCOPE),
-    ];
+    ]
+    .into_iter()
+    .filter(|scope| items.contains(&scope.record_index))
+    .collect::<Vec<_>>();
+    let items = items.iter().copied().map(u64::from).collect::<Vec<_>>();
     let (mut placement, _) = crate::design::test_support::placed_sketch(2, SCOPE, u64::from(OWNER));
     placement.id = format!("{STREAM}:design-sketch-placement#2");
-    let mut ir = cadmpeg_ir::CadIr::empty();
+    let mut ir = CadIr::empty();
     let product = with_part(Document::new([]), false, &["1"]);
     let [root, part] = product.definitions.as_slice() else {
         panic!("the root component and the part");
@@ -104,7 +112,7 @@ fn source(items: [u32; 2], derivation: SketchDerivation) -> (Picked, Vec<LossNot
             .set_arena(
                 ctx,
                 "design_feature_timelines",
-                &[timeline(STREAM, 0, &items.map(u64::from))],
+                &[timeline(STREAM, 0, &items)],
             )
             .unwrap();
         native
@@ -114,7 +122,7 @@ fn source(items: [u32; 2], derivation: SketchDerivation) -> (Picked, Vec<LossNot
             .set_arena(ctx, "sketch_curve_identities", &[curve()])
             .unwrap();
         native
-            .set_arena(ctx, "sketch_derivations", &[derivation])
+            .set_arena(ctx, "sketch_derivations", derivations)
             .unwrap();
         crate::design_v11::project(
             ctx,
@@ -127,6 +135,16 @@ fn source(items: [u32; 2], derivation: SketchDerivation) -> (Picked, Vec<LossNot
         )
         .unwrap();
     });
+    (ir, losses)
+}
+
+/// The source of the projected curve and the losses.
+fn source(items: [u32; 2], derivation: SketchDerivation) -> (Picked, Vec<LossNote>) {
+    let (ir, losses) = design(&items, &[derivation]);
+    (picked(&ir), losses)
+}
+
+fn picked(ir: &CadIr) -> Picked {
     let picks = ir
         .design
         .sketch_entities
@@ -152,7 +170,7 @@ fn source(items: [u32; 2], derivation: SketchDerivation) -> (Picked, Vec<LossNot
         pick.native.as_ref().map(|native| &native.value),
         Some(&NativeNameValue::Integers(vec![i64::from(MEMBER)]))
     );
-    (pick.clone(), losses)
+    pick.clone()
 }
 
 fn count(losses: &[LossNote], code: F3dLossCode) -> usize {
@@ -182,6 +200,28 @@ fn a_work_plane_source_is_stated_without_a_native_loss_only_before_the_sketch() 
             1 - native
         );
     }
+}
+
+#[test]
+fn a_sketch_derivation_names_no_source_for_a_derived_base_feature() {
+    let items = [DERIVE, PLANE, SCOPE];
+    let derive = |derivations: &[SketchDerivation]| {
+        let (ir, losses) = design(&items, derivations);
+        let id = crate::record_ids::neutral_feature_id(&scope_at(
+            DesignFeatureKind::native(FAMILY),
+            DERIVE,
+        ));
+        let mut features = ir.design.features.iter();
+        let feature = features.find(|feature| feature.id == id).cloned();
+        let codes = [
+            F3dLossCode::FeatureNativeValueOmitted,
+            F3dLossCode::FeatureDesignOperandOmitted,
+        ];
+        (feature.unwrap(), codes.map(|code| count(&losses, code)))
+    };
+    assert_eq!(derive(&[derivation()]), derive(&[]));
+    let (ir, _) = design(&items, &[derivation()]);
+    assert!(matches!(picked(&ir).target, PickTarget::Datum { .. }));
 }
 
 /// cadir-v11.md §5.8: a pick resolves in the component of its feature unless its
