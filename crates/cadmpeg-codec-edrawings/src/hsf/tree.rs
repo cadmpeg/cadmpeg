@@ -121,7 +121,7 @@ pub(super) struct SegmentRecord<'a> {
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum RecordKind<'a> {
-    ViewCamera,
+    ViewCamera(Span),
     Include {
         path: &'a [u8],
     },
@@ -828,7 +828,7 @@ impl<'a> TreeBuilder<'a, '_, '_> {
                     }
                 }
             }
-            Record::ViewCamera => self.push_record(RecordKind::ViewCamera)?,
+            Record::ViewCamera(_) => self.push_record(RecordKind::ViewCamera(span))?,
             Record::Include { path } => self.push_record(RecordKind::Include { path })?,
             Record::Style { path } => self.push_record(RecordKind::Style { path })?,
             Record::UserOption(bytes) => self.push_record(RecordKind::UserOption(bytes))?,
