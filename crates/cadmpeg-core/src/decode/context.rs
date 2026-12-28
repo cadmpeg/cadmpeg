@@ -260,6 +260,12 @@ impl<'a> DecodeContext<'a> {
             .map_err(Into::into)
     }
 
+    /// Charges a text that decoded output keeps, and copies it.
+    pub fn retain_text(&self, text: &str, operation: &'static str) -> Result<String, CodecError> {
+        self.retain_bytes(u64_from_index(text.len()), operation)?;
+        Ok(text.to_owned())
+    }
+
     /// Retained bytes the session can still afford: the retained-byte
     /// allowance (the smaller of `max_retained_bytes` and the
     /// input-proportional allowance) minus the bytes already retained, or zero

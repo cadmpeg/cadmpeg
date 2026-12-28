@@ -9,12 +9,11 @@ use serde::Serialize;
 
 use super::owner_chart::CatiaOwnerChartRelation;
 use super::{
-    slice_is_empty, CatiaConsolidatedCircle, CatiaConsolidatedCylinder,
-    CatiaConsolidatedCylinderPayload, CatiaConsolidatedCylinderPayloadWire,
-    CatiaConsolidatedOwnerPacket, CatiaConsolidatedParameterPoint, CatiaConsolidatedPlaneCarrier,
-    CatiaFaceNodeRelation, CatiaOwnerBoundaryCycle, CatiaOwnerIdentityEncoding,
-    CatiaOwnerIdentityTarget, CatiaOwnerNumericTail, CatiaOwnerPacketPayload,
-    CatiaOwnerReferenceEncoding, ConsolidatedFrameFlag, ConsolidatedFrameWidth,
+    slice_is_empty, CatiaConsolidatedCircle, CatiaConsolidatedOwnerPacket,
+    CatiaConsolidatedParameterPoint, CatiaConsolidatedPlaneCarrier, CatiaFaceNodeRelation,
+    CatiaOwnerBoundaryCycle, CatiaOwnerIdentityEncoding, CatiaOwnerIdentityTarget,
+    CatiaOwnerNumericTail, CatiaOwnerPacketPayload, CatiaOwnerReferenceEncoding,
+    ConsolidatedFrameFlag, ConsolidatedFrameWidth,
 };
 use crate::families::b2::records::CatiaCircleLayout;
 
@@ -139,66 +138,6 @@ impl Serialize for CatiaConsolidatedCircle {
             range: &self.range,
             full_circle: self.full_circle(),
             chart_shift: &self.chart_shift,
-        }
-        .serialize(serializer)
-    }
-}
-
-#[derive(Serialize)]
-struct CatiaConsolidatedCylinderWireRef<'a> {
-    id: &'a str,
-    byte_offset: u64,
-    header: crate::wire::records::WidthCodedToken,
-    layout: u8,
-    origin: &'a FiniteVector<3>,
-    radius: &'a cadmpeg_ir::scalar::PositiveLength,
-    u_range: &'a cadmpeg_ir::topology::IncreasingParameterInterval,
-    v_range: &'a cadmpeg_ir::topology::IncreasingParameterInterval,
-    payload: CatiaConsolidatedCylinderPayloadWire,
-}
-
-impl Serialize for CatiaConsolidatedCylinder {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        let payload = match &self.payload {
-            CatiaConsolidatedCylinderPayload::Layout52 {
-                frame_token,
-                axis,
-                reference_direction,
-            }
-            | CatiaConsolidatedCylinderPayload::Layout5a {
-                frame_token,
-                axis,
-                reference_direction,
-            } => CatiaConsolidatedCylinderPayloadWire::Resolved {
-                frame_token: *frame_token,
-                axis: *axis,
-                reference_direction: *reference_direction,
-            },
-            CatiaConsolidatedCylinderPayload::RangeOrigin {
-                stored_vector,
-                axis,
-                reference_direction,
-                range_origin,
-            } => CatiaConsolidatedCylinderPayloadWire::RangeOrigin {
-                stored_vector: *stored_vector,
-                axis: *axis,
-                reference_direction: *reference_direction,
-                range_origin: *range_origin,
-            },
-        };
-        CatiaConsolidatedCylinderWireRef {
-            id: &self.id,
-            byte_offset: self.byte_offset,
-            header: self.header,
-            layout: self.payload.layout(),
-            origin: &self.origin,
-            radius: &self.radius,
-            u_range: &self.u_range,
-            v_range: &self.v_range,
-            payload,
         }
         .serialize(serializer)
     }
