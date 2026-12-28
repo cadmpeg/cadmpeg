@@ -425,5 +425,9 @@ mod tests {
         };
         assert_eq!(role, Some(GenerationRole::Side));
         assert_eq!(entity.as_str(), "solidcraft:design:sketch-entity#1%3Ac1");
+        assert_eq!(
+            peel_qualifiers("F2:top#[fn(a,b),F4:split:+]"),
+            Some(("F2:top", vec!["fn(a,b)", "F4:split:+"]))
+        );
     }
 }

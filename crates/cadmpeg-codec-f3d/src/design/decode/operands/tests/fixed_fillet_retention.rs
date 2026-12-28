@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::scope_members::ScopeGroups;
 use cadmpeg_core::serde_erase::json;
 
 #[test]
@@ -88,7 +89,11 @@ fn fixed_fillet_laws_pair_with_the_edge_groups_and_not_with_all_groups() {
         .into_iter()
         .collect();
     let unresolved = |groups: &[DesignConstructionOperandGroup]| {
-        super::super::fillets::fixed_fillet_assignment_is_unresolved(&scope, groups, &edges)
+        super::super::fillets::fixed_fillet_assignment_is_unresolved(
+            &scope,
+            &ScopeGroups::of(groups),
+            &edges,
+        )
     };
     assert!(!unresolved(&[
         group(0, edge),

@@ -21,7 +21,7 @@ use crate::resolved_features::profiles::ExactProfiles;
 use crate::resolved_features::projections::{
     chamfer_record_edges, operand_selections, variable_fillet_radius_groups, RadiusStation,
 };
-use crate::resolved_features::scalars::{FeatureObjectNames, FeatureObjects};
+use crate::resolved_features::scalars::FeatureObjects;
 use crate::resolved_features::selections::{component_vector_at, component_vector_markers};
 use crate::resolved_features::side_generators::LaneTagClasses;
 use crate::resolved_features::stream_votes::StreamVotes;
@@ -684,19 +684,14 @@ impl Read<'_> {
         record: &records::Feature,
         name: &str,
     ) -> Option<f64> {
-        let values = self.lanes.iter().flat_map(|lane| {
-            let named = |scalar: &&records::FeatureInputScalar| {
-                let mut names = lane.names.iter();
-                names.any(|held| held.id == scalar.name && held.value == name)
-            };
-            let owned = |scalar: &&records::FeatureInputScalar| {
-                scalar.feature_ref.as_deref() == Some(record.id.as_str())
-                    && scalar.archive_class == Some(records::ArchiveParameterClass::Length)
-            };
-            let scalars = lane.scalars.iter().filter(owned).filter(named);
-            scalars.filter_map(|scalar| Some(scalar.value?.get()))
-        });
-        sole::unanimous_by(values, |value, first| value.to_bits() == first.to_bits())
+        let entries = self.named_lengths().get(&(record.id.as_str(), name))?;
+        let readings: Vec<_> = entries
+            .iter()
+            .map(|&(lane, bits)| (lane, Some(bits)))
+            .collect();
+        StreamVotes::new(self.hops.active)
+            .decided(&readings)
+            .map(|bits| f64::from_bits(*bits))
     }
 
     fn owned_edges(
@@ -898,8 +893,11 @@ impl Read<'_> {
     /// next object, which can be one that stands in place in it, and the lane
     /// that holds them.
     fn object_span(&self, record: &records::Feature) -> Option<(&FeatureInputLane, Range<usize>)> {
-        let lane = self.lane(|lane| FeatureObjectNames::new(&lane.names).of(record).is_some())?;
-        let span = FeatureObjects::new(self.histories, lane).span(record)?;
+        let lane = self.lane(|lane| {
+            self.lane_objects(lane)
+                .is_some_and(|objects| objects.names().of(record).is_some())
+        })?;
+        let span = self.lane_objects(lane)?.span(record)?;
         Some((lane, span))
     }
 
@@ -910,7 +908,7 @@ impl Read<'_> {
         record: &records::Feature,
     ) -> Option<(&FeatureInputLane, Vec<Range<usize>>)> {
         let (lane, span) = self.object_span(record)?;
-        let objects = FeatureObjects::new(self.histories, lane);
+        let objects = self.lane_objects(lane)?;
         let next = |at| objects.next_start(at).unwrap_or(lane.native_payload.len());
         let exact = self.objects.witnessed.exact_profiles;
         let own = |source| exact.own_spans(&lane.id, source, span.clone(), next);

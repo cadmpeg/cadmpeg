@@ -403,7 +403,6 @@ pub(super) fn check_pmi(ir: &CadIr, findings: &mut Vec<Finding>) {
                 }
                 let id = annotation.id.as_str();
                 nominals::check_bound_nominal(&bound_parameters, id, dimension, findings);
-                tolerances::check_dimension_tolerance(id, dimension, findings);
                 tolerances::check_dimension_statements(
                     stated.then_some(context.as_ref()).flatten(),
                     &bound_parameters,

@@ -27,6 +27,7 @@ use super::prereqs::{
 use super::{extend_unique_assets, F3dLossCode};
 use crate::container::{self, ContainerScan};
 use crate::design::decode::dimension_frames as frames;
+use crate::design::scope_members::{OperandPlaces, Operands, ScopeGroups};
 use crate::history::binding::MAX_HISTORY_BINDING_WORK;
 use crate::loss::named_records::NamedRecords;
 use cadmpeg_f3d_native::history_records::AsmHistory;
@@ -1766,6 +1767,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         ),
     );
     let profile_work = crate::design::geometry::ProfileGeometryWork::new();
+    let entity_operands = Operands::of(&design.design_entity_selection_operands);
     let sketch_resolution = crate::design::profile_select::SketchProfileResolution {
         entities: &prereqs.design_entity_headers,
         histories: &design.asm_histories,
@@ -1774,7 +1776,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         angular_tolerance: geometry.tolerances.angular.get(),
         paths: crate::design::profile_select::EntitySelectionPathResolution {
             profile_curves: &design.design_profile_curve_selections,
-            operands: &design.design_entity_selection_operands,
+            operands: &entity_operands,
             placements: &design.design_sketch_placements,
             curve_identities: &design.sketch_curve_identities,
             sketches: &sketches.planar,
@@ -1806,8 +1808,8 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
     let mut contradicted = HashSet::new();
     let (mesh_records_res, face_profile_losses_res) = {
         let scopes_ref = &design.design_parameter_scopes;
-        let groups_ref = &design.design_construction_operand_groups;
-        let operands_ref = &design.design_face_operands;
+        let groups_ref = &ScopeGroups::of(&design.design_construction_operand_groups);
+        let operands_ref = &Operands::of(&design.design_face_operands);
         let histories_ref = &design.asm_histories;
         let scope_hist_ref = &scope_histories;
         let timeline_ref = &timeline_scopes;
@@ -1924,7 +1926,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                     groups: &design.design_construction_operand_groups,
                     paths: crate::design::profile_select::EntitySelectionPathResolution {
                         profile_curves: &design.design_profile_curve_selections,
-                        operands: &design.design_entity_selection_operands,
+                        operands: &entity_operands,
                         placements: &design.design_sketch_placements,
                         curve_identities: &design.sketch_curve_identities,
                         sketches: &sketches.planar,
@@ -2049,6 +2051,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
         &sketches.planar,
         &mut crate::history::extrude_faces::Inputs {
             resolution: crate::design::face_resolve::ExtrudeFaceResolution {
+                places: &OperandPlaces::of(&design.design_face_operands),
                 faces: geometry.faces,
                 surfaces: geometry.surfaces,
                 groups: &design.design_construction_operand_groups,

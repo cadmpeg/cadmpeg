@@ -290,7 +290,11 @@ impl Scene<'_, '_> {
         }
         let _depth = self.ctx.enter_nested("expand FCStd mesh placement")?;
         if stack.iter().any(|entry| entry == object) {
-            return Err(CodecError::malformed("mesh prototype cycle"));
+            let message = format!(
+                "mesh prototype cycle through {object} at {}",
+                sink.path.join("/")
+            );
+            return push_loss(self.ctx, sink.losses, message);
         }
         if let Some(meshes) = self.meshes.get(object) {
             for mesh in meshes {
@@ -414,7 +418,8 @@ fn world_transform(
         return Ok(*transform);
     }
     if !active.insert(occurrence.id.as_str().to_owned()) {
-        return Err(CodecError::malformed("mesh occurrence parent cycle"));
+        cache.insert(occurrence.id.as_str().to_owned(), None);
+        return Ok(None);
     }
     let parent = match parents.get(&occurrence.id) {
         None => Some(Transform::identity()),

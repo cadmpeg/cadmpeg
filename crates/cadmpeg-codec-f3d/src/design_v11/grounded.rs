@@ -21,7 +21,7 @@ use super::timeline::{container_id, item_feature_id};
 use crate::design::components::paths::LocalOccurrencePaths;
 use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
-use crate::tree::operand_keys::OperandKeys;
+use crate::tree::operand_keys::{KeyMode, KeyedChildren, OperandKeys};
 use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
 use cadmpeg_f3d_native::records::entity_header::PIN_TYPE_GUID;
 
@@ -266,6 +266,7 @@ struct Target<'k> {
 pub(super) struct Targets<'a> {
     paths: LocalOccurrencePaths,
     places: Places<'a>,
+    native: KeyedChildren<&'a ProductDefinitionId, usize>,
 }
 
 impl<'a> Targets<'a> {
@@ -274,6 +275,19 @@ impl<'a> Targets<'a> {
         occurrences: &'a [Occurrence],
         records: &Records,
     ) -> Self {
+        let keys = OperandKeys::new(
+            &records.design_component_occurrences,
+            &records.xref_references,
+            &records.design_parameter_scopes,
+        );
+        let places = Places::new(definitions, occurrences, &keys);
+        let native = keys.index_with(
+            KeyMode::NativeOnly,
+            occurrences
+                .iter()
+                .enumerate()
+                .filter_map(|(at, child)| Some((places.owner(&child.id)?, at, child))),
+        );
         Self {
             paths: LocalOccurrencePaths::new(
                 &records.design_component_occurrences,
@@ -282,15 +296,8 @@ impl<'a> Targets<'a> {
                 occurrences,
                 &records.design_parameter_scopes,
             ),
-            places: Places::new(
-                definitions,
-                occurrences,
-                &OperandKeys::new(
-                    &records.design_component_occurrences,
-                    &records.xref_references,
-                    &records.design_parameter_scopes,
-                ),
-            ),
+            places,
+            native,
         }
     }
 
@@ -312,14 +319,21 @@ impl<'a> Targets<'a> {
         stream: &str,
         keys: &'k [String],
     ) -> Option<Target<'k>> {
-        let Self { paths, places } = self;
+        let Self {
+            paths,
+            places,
+            native,
+        } = self;
         let (start, consumed) = paths.resolve(stream, keys)?;
         let start = places
             .occurrences
             .iter()
             .find(|occurrence| occurrence.id == start)?;
         let (_, rest) = keys.split_at(consumed);
-        let named = places.below(start, rest);
+        let (named, ambiguous) = places.below_in(native, start, rest);
+        if ambiguous.is_some() {
+            return None;
+        }
         let mut occurrence = start;
         let mut path = scope.and_then(|scope| places.path(&start.id, scope));
         let mut linked = false;

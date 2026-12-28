@@ -214,6 +214,119 @@ fn compact_termination_reference_path_rejects_short_parse() {
 }
 
 #[test]
+fn compact_termination_reference_path_reads_intermediate_entry_without_local_id() {
+    let marker = 16;
+    let mut payload = Vec::new();
+    payload.extend_from_slice(&0u32.to_le_bytes());
+    payload.extend_from_slice(&4u32.to_le_bytes());
+    payload.extend_from_slice(&[0, 2, 0, 0]);
+    payload.extend_from_slice(&0u32.to_le_bytes());
+    payload.extend_from_slice(&MARKER_VALUE);
+    payload.extend_from_slice(&[0, 0]);
+    let push_entry = |buf: &mut Vec<u8>, instance: u16, fill: u8, local_id: Option<u32>| {
+        buf.extend_from_slice(&[instance.to_le_bytes()[0], instance.to_le_bytes()[1], 0, 0]);
+        buf.extend_from_slice(&[fill; 12]);
+        if let Some(id) = local_id {
+            buf.extend_from_slice(&id.to_le_bytes());
+        }
+    };
+    push_entry(&mut payload, 0x8125, 1, Some(2));
+    push_entry(&mut payload, 0x814c, 2, None);
+    push_entry(&mut payload, 0x8120, 3, Some(0));
+    payload.extend_from_slice(&[0; 8]);
+    push_entry(&mut payload, 0x8125, 4, Some(3));
+    payload.extend_from_slice(&[0; 16]);
+    let entries = super::super::compact_termination_reference_path_at(&payload, marker)
+        .expect("complete 4-entry path with identifier-less intermediate entry must parse");
+    assert_eq!(entries.len(), 4);
+    assert_eq!(entries[0].local_id, Some(2));
+    assert_eq!(entries[1].instance, Some(0x814c));
+    assert_eq!(entries[1].local_id, None);
+    assert_eq!(entries[2].instance, Some(0x8120));
+    assert_eq!(entries[2].local_id, Some(0));
+    assert_eq!(entries[3].local_id, Some(3));
+}
+
+#[test]
+fn compact_termination_reference_path_counts_null_pointers_with_gaps() {
+    struct Case<'a> {
+        gap1: &'a [u8],
+        gap2: &'a [u8],
+        tail_gap: &'a [u8],
+        trailer: &'a [u8],
+        end: &'a [u8],
+    }
+    let cases = [
+        Case {
+            gap1: &[0; 4],
+            gap2: &[0; 8],
+            tail_gap: &[0; 8],
+            trailer: &[0; 10],
+            end: &[1, 0, 0, 0],
+        },
+        Case {
+            gap1: &[6, 0, 0, 0],
+            gap2: &[6, 0, 0, 0],
+            tail_gap: &[1, 0, 0, 0],
+            trailer: &[0; 10],
+            end: &[1, 0, 0, 0],
+        },
+        Case {
+            gap1: &[0; 4],
+            gap2: &[0; 4],
+            tail_gap: &[0; 4],
+            trailer: &[0; 6],
+            end: &[1, 0, 0, 0],
+        },
+        Case {
+            gap1: &[],
+            gap2: &[],
+            tail_gap: &[],
+            trailer: &[0; 10],
+            end: &[1, 0, 0, 0],
+        },
+        Case {
+            gap1: &[6, 0, 0, 0],
+            gap2: &[6, 0, 0, 0],
+            tail_gap: &[],
+            trailer: &[0; 8],
+            end: &[0x28, 0x23, 0, 0, 0, 0, 0, 0],
+        },
+    ];
+    for case in cases {
+        let marker = 16;
+        let mut payload = Vec::new();
+        payload.extend_from_slice(&0u32.to_le_bytes());
+        payload.extend_from_slice(&5u32.to_le_bytes());
+        payload.extend_from_slice(&[0, 2, 0, 0]);
+        payload.extend_from_slice(&0u32.to_le_bytes());
+        payload.extend_from_slice(&MARKER_VALUE);
+        payload.extend_from_slice(&[0, 0]);
+        let push_entry = |buf: &mut Vec<u8>, instance: u16, fill: u8, local_id: u32| {
+            buf.extend_from_slice(&[instance.to_le_bytes()[0], instance.to_le_bytes()[1], 0, 0]);
+            buf.extend_from_slice(&[fill; 12]);
+            buf.extend_from_slice(&local_id.to_le_bytes());
+        };
+        push_entry(&mut payload, 0x803d, 1, 2);
+        payload.extend_from_slice(case.gap1);
+        push_entry(&mut payload, 0x80c5, 2, 1);
+        payload.extend_from_slice(case.gap2);
+        payload.extend_from_slice(&[0, 0]);
+        push_entry(&mut payload, 0x803d, 3, 3);
+        payload.extend_from_slice(case.tail_gap);
+        payload.extend_from_slice(&[0, 0]);
+        payload.extend_from_slice(case.trailer);
+        payload.extend_from_slice(case.end);
+        let entries = super::super::compact_termination_reference_path_at(&payload, marker)
+            .expect("5-slot path with 3 entries and 2 null pointers must parse");
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0].local_id, Some(2));
+        assert_eq!(entries[1].local_id, Some(1));
+        assert_eq!(entries[2].local_id, Some(3));
+    }
+}
+
+#[test]
 fn ambiguous_exact_terminations_do_not_fall_back_to_grouped_blind() {
     let mut payload = vec![0; 300];
     for anchor in [20, 140] {
