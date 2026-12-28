@@ -2892,3 +2892,35 @@ package, bundle, SDPC, or SDAC framing identity matched. Detection returns
 Confidence::No (or Confidence::Low for markerless ZIP prefixes and No on
 whole-input detection) and the decoder refuses the input with WrongFormat.
 """
+
+
+
+# --------------------------------------------------------------------------
+# brlcad
+# --------------------------------------------------------------------------
+
+[format.brlcad]
+level = 0
+scored = [
+  "brlcad:v5",
+  "brlcad:v4",
+]
+
+[[support]]
+dialect = "brlcad:v5"
+read = "detected"
+write = "none"
+reason = "Content detection, bounded 8-byte-aligned object walking, _GLOBAL metadata/units extraction, v5 minor-type classification, ID_BOT mesh lowering (f64/f32, CW/CCW, optional surface normals), pure-union ID_COMBINATION hierarchy/matrix lowering, and typed losses for CSG primitives, non-union booleans, ID_BREP, and opaque attributes. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "brlcad:v4"
+read = "detected"
+write = "none"
+reason = "Content detection, 128-byte ID_IDENT header metadata and unit extraction, bounded granule inventory scanning, and explicit pending losses for v4 body granules. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "brlcad:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = "`brlcad:unknown` means neither a BRL-CAD v5 Header Object nor a BRL-CAD v4 ID_IDENT granule matched. Detection returns Confidence::No and the forced codec path returns WrongFormat."

@@ -15,6 +15,8 @@ use cadmpeg_codec_alibre::AlibreCodec;
 use cadmpeg_codec_3dxml::ThreeDxmlCodec;
 #[cfg(feature = "brep")]
 use cadmpeg_codec_brep::BrepCodec;
+#[cfg(feature = "brlcad")]
+use cadmpeg_codec_brlcad::BrlcadCodec;
 #[cfg(feature = "catia")]
 use cadmpeg_codec_catia::CatiaCodec;
 #[cfg(feature = "catiav4")]
@@ -251,6 +253,8 @@ fuzz_target!(|data: &[u8]| {
         Box::new(U3dCodec),
         #[cfg(feature = "qif")]
         Box::new(QifCodec),
+        #[cfg(feature = "brlcad")]
+        Box::new(BrlcadCodec),
         #[cfg(feature = "xt")]
         Box::new(XtCodec),
         #[cfg(feature = "jt")]

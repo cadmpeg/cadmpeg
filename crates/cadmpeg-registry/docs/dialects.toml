@@ -3255,3 +3255,37 @@ unknown_kind = "detect-unreachable"
 title = "Input outside the PTC Creo Elements/Direct (CoCreate) container identities"
 discriminants = { container = "any other input, including generic gzip/ZIP/tar and Creo Parametric PSB" }
 witness = "code:crates/cadmpeg-codec-cocreate/src/container.rs"
+
+
+
+# --------------------------------------------------------------------------
+# BRL-CAD (.g)
+# --------------------------------------------------------------------------
+# BRL-CAD geometry databases exist in two binary generations: v5 big-endian
+# 8-byte-aligned object records (opening with a Magic1=0x76 / Magic2=0x35
+# Header Object) and v4 128-byte big-endian granules (opening with an
+# ID_IDENT 'I' granule carrying version "v4").
+[format.brlcad]
+complete = false
+
+[[dialect]]
+id = "brlcad:v5"
+title = "BRL-CAD Database Format v5 (.g)"
+discriminants = { header = "8-byte-aligned big-endian Header Object with Magic1=0x76, DLI=1, MajorType=0, and Magic2=0x35" }
+witness = "spec:docs/formats/brlcad.md"
+
+[[dialect]]
+id = "brlcad:v4"
+title = "BRL-CAD Database Format v4 (.g)"
+discriminants = { header = "128-byte ID_IDENT ('I') granule with unit code 0..=9 and version \"v4\"" }
+witness = "spec:docs/formats/brlcad.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and forced
+# inspect/decode returns `CodecError::WrongFormat` for every input outside
+# `brlcad:v5` and `brlcad:v4`.
+id = "brlcad:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the BRL-CAD v5 and v4 database identities"
+discriminants = { header = "any input lacking a valid BRL-CAD v5 Header Object or v4 ID_IDENT granule" }
+witness = "code:crates/cadmpeg-codec-brlcad/src/container.rs"

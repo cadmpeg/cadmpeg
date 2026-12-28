@@ -1252,4 +1252,32 @@ synthetic",
             assert_detected_as(&catalog, b"(DWF V00.55)(Title 'Sheet')(EndOfDWF)", "dwf");
         }
     }
+
+    #[cfg(feature = "brlcad")]
+    #[test]
+    fn a_brlcad_source_resolves_to_the_read_only_brlcad_codec() {
+        let catalog = InputCatalog::with_builtins();
+        registered_descriptor(&catalog, "brlcad", &["g"]);
+        assert!(crate::Format::from_name("brlcad")
+            .expect("registry loads")
+            .is_none());
+
+        // Minimal BRL-CAD v5 8-byte Header Object (`v......5`).
+        let v5_hdr: [u8; 8] = [0x76, 0x01, 0x00, 0x00, 0x00, 0x00, 0x01, 0x35];
+        assert_detected_as(&catalog, &v5_hdr, "brlcad");
+
+        // Minimal BRL-CAD v4 128-byte ID_IDENT granule.
+        let mut v4_hdr = [0_u8; 128];
+        v4_hdr[0] = b'I';
+        v4_hdr[1] = 1; // mm
+        v4_hdr[2..4].copy_from_slice(b"v4");
+        v4_hdr[8..18].copy_from_slice(b"V4 Fixture");
+        assert_detected_as(&catalog, &v4_hdr, "brlcad");
+
+        // Unrelated bytes must not match brlcad.
+        assert!(matches!(
+            resolve(&catalog, b"not a brlcad database\n", None).expect("non-brlcad"),
+            ResolvedSource::Unrecognized
+        ));
+    }
 }
