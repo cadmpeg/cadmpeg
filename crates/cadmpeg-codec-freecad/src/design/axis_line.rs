@@ -245,7 +245,7 @@ fn selected(
         return Ok(None);
     }
     let owned = required!(properties_by_owner.get(target).map(Vec::as_slice));
-    let sketch = if super::is_sketch(&object.type_name) {
+    let sketch = if crate::type_names::is_sketch(&object.type_name) {
         Some(required!(sketch_lines(ctx, object, owned)?))
     } else {
         None
@@ -312,8 +312,20 @@ pub(super) fn stored_pick(
         Some(Selector::Axis(_)) => ReadLinePick::Unread,
         _ => ReadLinePick::None,
     };
-    let Some(axis) = selected_axis(ctx, property, references, Edges::Lines)? else {
-        return Ok(unread);
+    let axis = match super::linked_frame_axis(property, references) {
+        Some((origin, direction, super::FrameAxis::Axis)) => ReadAxis {
+            origin,
+            direction,
+            pick: ReadLinePick::Read {
+                entity: None,
+                opposite: false,
+            },
+        },
+        Some((_, _, super::FrameAxis::PlaneNormal)) => return Ok(ReadLinePick::None),
+        None => match selected_axis(ctx, property, references, Edges::Lines)? {
+            Some(axis) => axis,
+            None => return Ok(unread),
+        },
     };
     if !collinear((origin, direction), (axis.origin, axis.direction)) {
         return Ok(ReadLinePick::Unread);

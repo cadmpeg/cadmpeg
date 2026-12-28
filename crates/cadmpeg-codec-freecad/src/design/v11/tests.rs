@@ -1506,3 +1506,33 @@ fn missing_unreadable_and_empty_tip_have_distinct_rollback() {
         }
     }
 }
+
+#[test]
+fn nonzero_touched_attribute_is_stale_only_outside_schema_two() {
+    for (schema, touched, expected) in [
+        ("4", r#" Touched="1""#, EvaluationStatus::Stale),
+        ("4", r#" Touched="2""#, EvaluationStatus::Stale),
+        ("4", r#" Touched="0""#, EvaluationStatus::Current),
+        ("3", r#" Touched="-1""#, EvaluationStatus::Stale),
+    ] {
+        let document = format!(
+            r#"<Document SchemaVersion="{schema}" FileVersion="1">
+<Objects Count="2">
+ <Object type="PartDesign::Body" name="Body" id="1"{touched}/>
+ <Object type="Part::Feature" name="First" id="2"/>
+</Objects>
+<ObjectData Count="2">
+ <Object name="Body"><Properties Count="2">
+  <Property name="Group" type="App::PropertyLinkList"><LinkList count="1"><Link value="First"/></LinkList></Property>
+  <Property name="Tip" type="App::PropertyLink"><Link value="First"/></Property>
+ </Properties></Object>
+ <Object name="First"><Properties Count="0"/></Object>
+</ObjectData></Document>"#
+        );
+        let ir = decode(&archive(&document), DecodeDepth::Design);
+        assert_eq!(
+            ir.design.scopes[0].current[0].status, expected,
+            "schema {schema} {touched}"
+        );
+    }
+}

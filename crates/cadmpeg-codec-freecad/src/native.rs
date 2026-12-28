@@ -1722,6 +1722,15 @@ impl ObjectRecord {
     pub(crate) fn name(&self) -> &String {
         self.identity.name()
     }
+
+    /// Whether `Touched` is a nonzero integer. Schema 2 has no restored
+    /// `Touched` state, so callers gate on the document vocabulary.
+    pub(crate) fn is_touched(&self) -> bool {
+        self.attributes
+            .get("Touched")
+            .and_then(|value| value.parse::<i64>().ok())
+            .is_some_and(|value| value != 0)
+    }
 }
 
 #[derive(Deserialize)]

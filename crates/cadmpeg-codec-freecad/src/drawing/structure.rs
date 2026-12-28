@@ -120,10 +120,10 @@ pub(crate) fn transfer(
         };
         if graph.listed.contains(record.object.as_str()) {
             if placements[record.object.as_str()].position.is_some() {
-                reader.facts.consumed.extend(["X", "Y"]);
+                reader.facts.consumed.mark_all(["X", "Y"]);
             }
             if role != Role::Group {
-                reader.facts.consumed.insert("Rotation");
+                reader.facts.consumed.mark("Rotation");
             }
         }
         let mut drawing = Drawing::new(id, definition);
@@ -562,7 +562,7 @@ impl Reader<'_, '_> {
     }
 
     fn template(&mut self) -> Template {
-        self.facts.consumed.insert("EditableTexts");
+        self.facts.consumed.mark("EditableTexts");
         Template {
             size: self.size(),
             ..Template::default()
@@ -615,7 +615,7 @@ impl Reader<'_, '_> {
         graph: &Graph<'_>,
         losses: &mut Vec<LossNote>,
     ) -> View {
-        self.facts.consumed.extend(
+        self.facts.consumed.mark_all(
             self.facts
                 .owned
                 .iter()
@@ -625,11 +625,11 @@ impl Reader<'_, '_> {
         let direction = optional_vector_property(self.facts.owned, "Direction")
             .and_then(NonzeroVector::from_finite);
         if direction.is_some() {
-            self.facts.consumed.insert("Direction");
+            self.facts.consumed.mark("Direction");
         }
         let x_direction = self.normal("XDirection");
         if x_direction.is_none() && self.facts.stored("XDirection").is_some() {
-            self.facts.consumed.insert("XDirection");
+            self.facts.consumed.mark("XDirection");
             losses.push(FreecadLossCode::DrawingViewAxisNotTransferred.note(format!(
                 "{}: XDirection has no admitted finite nonzero model axis",
                 self.record.object
@@ -655,7 +655,7 @@ impl Reader<'_, '_> {
             .and_then(|property| attribute(property, "Integer"))
             .and_then(|text| text.parse().ok());
         if iso_count.is_some() {
-            self.facts.consumed.insert("IsoCount");
+            self.facts.consumed.mark("IsoCount");
         }
         let (scale, scale_from) = if graph.group_of(self.record, id).is_some() {
             (None, None)
@@ -688,7 +688,7 @@ impl Reader<'_, '_> {
         };
         if view.has_parallel_axes() {
             view.x_direction = None;
-            self.facts.consumed.remove("XDirection");
+            self.facts.consumed.unmark("XDirection");
             losses.push(FreecadLossCode::DrawingViewAxisNotTransferred.note(format!(
                 "{}: XDirection is parallel to Direction",
                 self.record.object
@@ -729,7 +729,7 @@ impl Reader<'_, '_> {
                 let center = match self.facts.vector("AnchorPoint").map(FiniteVector::get) {
                     Some([x, y, 0.0]) => FiniteVector::new([x, y]),
                     Some(_) => {
-                        self.facts.consumed.remove("AnchorPoint");
+                        self.facts.consumed.unmark("AnchorPoint");
                         None
                     }
                     None => None,
@@ -775,7 +775,7 @@ impl Reader<'_, '_> {
             }
         }
         if links.is_some() {
-            self.facts.consumed.insert("Views");
+            self.facts.consumed.mark("Views");
         }
         if !left_out.is_empty() {
             self.leave_out(format!("the listed {}", left_out.join(", ")));
@@ -785,7 +785,7 @@ impl Reader<'_, '_> {
 
     fn link(&mut self, name: &'static str, targets: &LinkTargets, role: Role) -> Option<DrawingId> {
         let links = self.record.relationships.get(name)?;
-        self.facts.consumed.insert(name);
+        self.facts.consumed.mark(name);
         let named = one_link(self.record, name, targets, role);
         if named.is_none() {
             let texts = links.iter().flatten().map(link_text).collect::<Vec<_>>();
@@ -811,7 +811,7 @@ impl Reader<'_, '_> {
                 }
             }
             if self.facts.stored(name).is_some() {
-                self.facts.consumed.insert(name);
+                self.facts.consumed.mark(name);
             }
         }
         shows
@@ -835,7 +835,7 @@ impl Reader<'_, '_> {
             Some("Default") => None,
             _ => return None,
         };
-        self.facts.consumed.insert("ProjectionType");
+        self.facts.consumed.mark("ProjectionType");
         angle
     }
 
@@ -855,11 +855,11 @@ impl Reader<'_, '_> {
             .and_then(|(focus, scale)| PositiveLength::new(focus.get() / scale.get()));
         match (perspective, distance) {
             (Some(true), Some(distance)) => {
-                self.facts.consumed.extend(["Perspective", "Focus"]);
+                self.facts.consumed.mark_all(["Perspective", "Focus"]);
                 Some(distance)
             }
             (Some(false), _) => {
-                self.facts.consumed.insert("Perspective");
+                self.facts.consumed.mark("Perspective");
                 None
             }
             _ => None,
@@ -873,7 +873,7 @@ impl Reader<'_, '_> {
             .zip(self.facts.peek_length("Height"))
             .map(|(width, height)| SheetSize { width, height });
         if size.is_some() {
-            self.facts.consumed.extend(["Width", "Height"]);
+            self.facts.consumed.mark_all(["Width", "Height"]);
         }
         size
     }
@@ -882,7 +882,7 @@ impl Reader<'_, '_> {
         let vector = self.facts.vector(name);
         let nonzero = vector.and_then(NonzeroVector::from_finite);
         if nonzero.is_none() {
-            self.facts.consumed.remove(name);
+            self.facts.consumed.unmark(name);
         }
         nonzero
     }
