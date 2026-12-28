@@ -10,13 +10,24 @@ use crate::reader::{Cursor, ListWords};
 
 pub(crate) mod class_offsets;
 
-/// Builds an Inventor type identifier from the `time_low` field of its GUID.
-pub(crate) const fn inventor_id(time_low: u32) -> [u8; 16] {
+/// An Inventor GUID whose first four bytes are `time_low` and whose last twelve
+/// bytes are `tail`.
+pub(crate) const fn guid_with_tail(time_low: u32, tail: [u8; 12]) -> [u8; 16] {
     let first = time_low.to_le_bytes();
     [
-        first[0], first[1], first[2], first[3], 0xd0, 0x11, 0xf8, 0xd1, 0x00, 0x08, 0xca, 0xbc,
-        0x06, 0x63, 0xdc, 0x09,
+        first[0], first[1], first[2], first[3], tail[0], tail[1], tail[2], tail[3], tail[4],
+        tail[5], tail[6], tail[7], tail[8], tail[9], tail[10], tail[11],
     ]
+}
+
+/// Builds an Inventor type identifier from the `time_low` field of its GUID.
+pub(crate) const fn inventor_id(time_low: u32) -> [u8; 16] {
+    guid_with_tail(
+        time_low,
+        [
+            0xd0, 0x11, 0xf8, 0xd1, 0x00, 0x08, 0xca, 0xbc, 0x06, 0x63, 0xdc, 0x09,
+        ],
+    )
 }
 
 pub(crate) fn type_id_string(value: [u8; 16]) -> String {
@@ -646,6 +657,17 @@ mod tests {
     use super::{reference_list, Cursor};
     use cadmpeg_core::decode::View;
     use cadmpeg_core::serde_erase::json;
+
+    #[test]
+    fn a_guid_is_its_time_low_then_one_tail() {
+        assert_eq!(
+            super::inventor_id(0x9087_4d26),
+            [
+                0x26, 0x4d, 0x87, 0x90, 0xd0, 0x11, 0xf8, 0xd1, 0x00, 0x08, 0xca, 0xbc, 0x06, 0x63,
+                0xdc, 0x09,
+            ]
+        );
+    }
 
     #[test]
     fn typed_lists_reject_marker_metadata_width_disagreement() {

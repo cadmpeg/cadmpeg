@@ -780,7 +780,7 @@ fn valid_graphics_overlay_material(source: View<'_>) -> bool {
         return false;
     }
     for _ in 0..21 {
-        if cursor.finite_f32("overlay material component").is_err() {
+        if cursor.f32("overlay material component").is_err() {
             return false;
         }
     }
@@ -858,7 +858,7 @@ fn parse_graphics_primary_color_style(
     let mut colors = [[cadmpeg_ir::scalar::FiniteBinary32::ZERO; 4]; 4];
     for color in &mut colors {
         for component in color {
-            *component = cursor.finite_f32("graphics primary-color component")?;
+            *component = cursor.f32("graphics primary-color component")?;
         }
         cursor.skip(
             legacy_block_len(version),
@@ -1076,25 +1076,25 @@ fn parse_rendering_style<'a>(
     let default_state = cursor.u32("rendering-style default state")?;
     let value = cursor.u32("rendering-style value")?;
     let name_reference = cursor.qualified_index("rendering-style name reference")?;
-    let name = cursor.padded_utf16(ctx, "rendering-style name")?;
+    let name = cursor.utf16(ctx, "rendering-style name")?;
     let comment = if version < 17 {
-        let value = cursor.padded_utf16(ctx, "rendering-style comment")?;
+        let value = cursor.utf16(ctx, "rendering-style comment")?;
         let _comment_state = cursor.u16("rendering-style comment state")?;
         value
     } else {
         String::new()
     };
-    let long_name = cursor.padded_utf16(ctx, "rendering-style long name")?;
+    let long_name = cursor.utf16(ctx, "rendering-style long name")?;
     cursor.skip(
         legacy_block_len(version),
         "rendering-style legacy name padding",
     )?;
     let extension = if version > 16 {
         let style_state = cursor.u16("rendering-style style state")?;
-        let style_label = cursor.padded_utf16(ctx, "rendering-style text 0")?;
-        let asset_guid = cursor.padded_utf16(ctx, "rendering-style text 1")?;
-        let material_id = cursor.padded_utf16(ctx, "rendering-style text 2")?;
-        let asset_library_id = cursor.padded_utf16(ctx, "rendering-style text 3")?;
+        let style_label = cursor.utf16(ctx, "rendering-style text 0")?;
+        let asset_guid = cursor.utf16(ctx, "rendering-style text 1")?;
+        let material_id = cursor.utf16(ctx, "rendering-style text 2")?;
+        let asset_library_id = cursor.utf16(ctx, "rendering-style text 3")?;
         let style_values = [
             cursor.u16("rendering-style style value 0")?,
             cursor.u16("rendering-style style value 1")?,
@@ -1170,19 +1170,6 @@ impl Cursor<'_> {
         Ok(())
     }
 
-    fn finite_f32(
-        &mut self,
-        field: &'static str,
-    ) -> Result<cadmpeg_ir::scalar::FiniteBinary32, CodecError> {
-        let value = self
-            .view
-            .req_f32_le()
-            .map_err(|error| error.during(field))?;
-        cadmpeg_ir::scalar::FiniteBinary32::new(value).ok_or_else(|| {
-            CodecError::malformed(format_args!("Inventor presentation {field} is not finite"))
-        })
-    }
-
     fn qualified_index(&mut self, field: &'static str) -> Result<u32, CodecError> {
         let value = self.u32(field)?;
         if value != 0 && value & 0x8000_0000 == 0 {
@@ -1191,18 +1178,6 @@ impl Cursor<'_> {
             )));
         }
         Ok(value & 0x7fff_ffff)
-    }
-
-    fn padded_utf16(
-        &mut self,
-        _ctx: &DecodeContext<'_>,
-        field: &'static str,
-    ) -> Result<String, CodecError> {
-        let mut bytes = self.counted_units(field)?;
-        while let Some(head) = bytes.strip_suffix(&[0, 0]) {
-            bytes = head;
-        }
-        cadmpeg_core::decode::utf16le_text(bytes, bytes.len() / 2, false)
     }
 
     fn guid(&mut self, field: &'static str) -> Result<String, CodecError> {

@@ -287,12 +287,13 @@ const SYMMETRIC_TYPE: [u8; 16] = [
     0x10, 0x7c, 0xdd, 0x0d, 0xd1, 0x11, 0x9c, 0xe6, 0x80, 0x00, 0x6f, 0xb1, 0xe1, 0x35, 0x54, 0xc7,
 ];
 
-const fn sketch_entity_id(time_low: u32) -> [u8; 16] {
-    let first = time_low.to_le_bytes();
-    [
-        first[0], first[1], first[2], first[3], 0xd0, 0x11, 0xd0, 0xd2, 0x00, 0x08, 0xcc, 0xbc,
-        0x06, 0x63, 0xdc, 0x09,
-    ]
+pub(crate) const fn sketch_entity_id(time_low: u32) -> [u8; 16] {
+    crate::pmdc::guid_with_tail(
+        time_low,
+        [
+            0xd0, 0x11, 0xd0, 0xd2, 0x00, 0x08, 0xcc, 0xbc, 0x06, 0x63, 0xdc, 0x09,
+        ],
+    )
 }
 
 #[derive(Debug, Default)]
@@ -1390,11 +1391,8 @@ fn parse_line(cursor: &mut Cursor<'_>) -> Result<PmDcSketchEntityKind, CodecErro
 fn parse_circle(cursor: &mut Cursor<'_>) -> Result<PmDcSketchEntityKind, CodecError> {
     let (points, auxiliary) = edge_prefix(cursor, 13, "circle")?;
     let center = cursor.reference("circle center reference")?;
-    let radius = cursor.f64("circle radius")?;
+    let radius = cursor.positive_f64("circle radius")?;
     let state = cursor.u8("circle state")?;
-    let radius = PositiveReal::new(radius.get()).ok_or_else(|| {
-        CodecError::Malformed("Inventor PmDc circle radius is not positive".into())
-    })?;
     Ok(PmDcSketchEntityKind::Circle {
         points,
         auxiliary,
@@ -1408,15 +1406,9 @@ fn parse_ellipse(cursor: &mut Cursor<'_>) -> Result<PmDcSketchEntityKind, CodecE
     let (points, auxiliary) = edge_prefix(cursor, 37, "ellipse")?;
     let center = cursor.reference("ellipse center reference")?;
     let major_direction = cursor.f64_array("ellipse major direction")?;
-    let major_radius = cursor.f64("ellipse major radius")?;
-    let minor_radius = cursor.f64("ellipse minor radius")?;
+    let major_radius = cursor.positive_f64("ellipse major radius")?;
+    let minor_radius = cursor.positive_f64("ellipse minor radius")?;
     let state = cursor.u8("ellipse state")?;
-    let major_radius = PositiveReal::new(major_radius.get()).ok_or_else(|| {
-        CodecError::Malformed("Inventor PmDc ellipse radius is not positive".into())
-    })?;
-    let minor_radius = PositiveReal::new(minor_radius.get()).ok_or_else(|| {
-        CodecError::Malformed("Inventor PmDc ellipse radius is not positive".into())
-    })?;
     Ok(PmDcSketchEntityKind::Ellipse {
         points,
         auxiliary,
