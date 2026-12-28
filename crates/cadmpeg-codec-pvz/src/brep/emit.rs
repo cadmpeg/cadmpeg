@@ -987,8 +987,10 @@ impl Writer<'_, '_, '_, '_> {
             .map(|edge| self.ids.edge(*edge))
             .collect();
         let shell_count = shell_of_face.iter().max().map_or(0, |last| last + 1);
-        let mut balances: Vec<cadmpeg_ir::topology::edge_balance::EdgeBalance<&EdgeId>> =
-            (0..shell_count).map(|_| Default::default()).collect();
+        let mut balances: Vec<cadmpeg_ir::topology::edge_balance::EdgeBalance<&EdgeId>> = (0
+            ..shell_count)
+            .map(|_| cadmpeg_ir::topology::edge_balance::EdgeBalance::default())
+            .collect();
         for coedge in coedges {
             if singular.contains(&coedge.edge) {
                 continue;
@@ -997,7 +999,10 @@ impl Writer<'_, '_, '_, '_> {
                 balances[shell].add(&coedge.edge, coedge.sense);
             }
         }
-        let closed: Vec<Option<bool>> = balances.iter().map(|balance| balance.closes()).collect();
+        let closed: Vec<Option<bool>> = balances
+            .iter()
+            .map(cadmpeg_ir::topology::edge_balance::EdgeBalance::closes)
+            .collect();
         let solid = self.ids.body();
         let sheet = if closed.contains(&Some(true)) {
             self.ids.sheet_body()

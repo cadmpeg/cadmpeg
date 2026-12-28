@@ -659,10 +659,10 @@ fn orient(
                 for &(face, along) in list {
                     balance.add(
                         (),
-                        if along != faces[face].reversed {
-                            Sense::Forward
-                        } else {
+                        if along == faces[face].reversed {
                             Sense::Reversed
+                        } else {
+                            Sense::Forward
                         },
                     );
                 }
