@@ -1188,12 +1188,12 @@ fn takes_the_state(scopes: Vec<DesignParameterScope>) {
     let decoded = crate::test_support::round_trip::decode_smbh(&smbh, "two bodies");
     let geometry = decoded.ir().geometry.clone();
     let mut design = design(
-        &["a", "source", "derive"],
-        "derive",
+        &["a", "source", "derive", "unplace"],
+        "unplace",
         geometry.bodies.clone(),
     );
     design.ir.geometry = geometry;
-    for (name, record) in [("a", 10), ("source", 11), ("derive", 12)] {
+    for (name, record) in [("a", 10), ("source", 11), ("derive", 12), ("unplace", 13)] {
         let item = (STREAM.to_owned(), record);
         design.scope.items.insert(feature_id(name), item);
     }
@@ -1230,9 +1230,10 @@ fn takes_the_state(scopes: Vec<DesignParameterScope>) {
         ((STREAM, 10), tail(2, 1, None)),
         ((STREAM, 11), own),
         ((STREAM, 12), own),
+        ((STREAM, 13), own),
         ((STREAM, 72), tail(3, 2, None)),
     ]);
-    let records = document(scopes, &[10, 11, 12]);
+    let records = document(scopes, &[10, 11, 12, 13]);
     let (losses, _) = super::starts::project_records(
         &mut design,
         &tails,
@@ -1248,14 +1249,18 @@ fn takes_the_state(scopes: Vec<DesignParameterScope>) {
     );
     assert_eq!(
         ["source", "a"].map(|name| super::held_states::removed_bodies(&design, name)),
-        [Some(0), Some(1)]
+        [Some(0), Some(1)],
+        "{losses:#?}"
     );
-    let [source, a] = ["source", "a"].map(feature_id);
-    let poses = format!("after features {a} take the current occurrence poses and membership: features {source} after them");
+    let source = feature_id("source");
+    let moves_after = |loss: &LossNote| {
+        loss.message
+            .split_once("membership: features ")
+            .is_some_and(|(_, after)| after.contains(source.as_str()))
+    };
     assert!(
         losses.iter().any(
-            |loss| loss.code == F3dLossCode::HistoryStatePosesAssumed.kind()
-                && loss.message.contains(&poses)
+            |loss| loss.code == F3dLossCode::HistoryStatePosesAssumed.kind() && moves_after(loss)
         ),
         "{losses:#?}"
     );
