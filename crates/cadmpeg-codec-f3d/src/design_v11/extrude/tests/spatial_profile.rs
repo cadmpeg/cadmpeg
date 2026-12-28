@@ -13,7 +13,10 @@ fn over_spatial_sketch(reversed: bool) -> (Document, SpatialSketchEntityId) {
     with_spatial_point(document, 1.0)
 }
 
-fn with_spatial_point(mut document: Document, height: f64) -> (Document, SpatialSketchEntityId) {
+pub(super) fn with_spatial_point(
+    mut document: Document,
+    height: f64,
+) -> (Document, SpatialSketchEntityId) {
     let sketch =
         crate::record_ids::neutral_spatial_sketch_id(&document.records.design_sketch_placements[0]);
     let edge = SpatialSketchEntityId::mint("f3d:model:spatial-sketch-entity#edge").unwrap();

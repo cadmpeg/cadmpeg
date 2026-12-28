@@ -70,8 +70,8 @@ pub(super) fn state(
     }
 }
 
-/// Whether the feature or a Sketch of `picks` belongs to an archive member and
-/// states no component.
+/// Whether the feature belongs to an archive member, and it or one of `picks`
+/// states no component. A pick states one through its planar Sketch.
 fn lacks_component(picks: &[Picked], source: &Source<'_>) -> bool {
     source.lacks_member_component()
         || source.is_of_member() && !source.read.sketches_state_component(picks)
@@ -296,17 +296,18 @@ pub(in crate::design_v11) fn state_revolve(
 
 pub(in crate::design_v11) fn charge(source: &mut Source<'_>) {
     let stored = source.scope.operand_places.as_slice();
-    let known = if source.lacks_member_component() {
-        stored.iter().all(coincides)
-    } else {
-        stored.iter().all(|places| stands(places, source))
-    };
-    if !known {
+    if !stored.iter().all(|places| stands(places, source)) {
         source.unread.push(OPERAND_HOLDER);
     }
 }
 
+/// Whether an operand group whose picks state no context needs none. In an
+/// archive member nothing shows that the picks state their component, so only
+/// one frame at the pick settles it.
 fn stands(places: &DesignProfilePlaces, source: &Source<'_>) -> bool {
+    if source.is_of_member() {
+        return coincides(places);
+    }
     source
         .read
         .place_stands(places, (source.component, None), agree)

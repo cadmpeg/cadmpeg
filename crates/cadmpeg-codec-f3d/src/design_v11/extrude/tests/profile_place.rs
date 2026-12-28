@@ -332,6 +332,25 @@ fn a_member_whose_sketch_states_no_component_keeps_the_rules_of_a_member() {
 }
 
 #[test]
+fn a_member_profile_of_a_spatial_sketch_is_charged_where_the_component_is_stated() {
+    for z in [10.0, 30.0] {
+        let member = of_member(z).stating_component();
+        let (mut document, edge) = super::spatial_profile::with_spatial_point(member, 0.0);
+        document.records.design_parameter_scopes[0].swept_selection = Some(DesignSweptSelection {
+            profile: Some(DesignSelectedProfile::SpatialEntities(vec![edge])),
+            ..DesignSweptSelection::default()
+        });
+        let stated = document.stated();
+        assert!(
+            noted_with(&stated, OMITTED, HOLDER),
+            "{z}: {:?}",
+            stated.losses
+        );
+        assert_charged_alone(&stated, true);
+    }
+}
+
+#[test]
 fn a_profile_of_an_archive_member_with_one_frame_states_nothing() {
     let mut document = of_member(10.0);
     places(&mut document, place(&["1"], 1.0), place(&[], 1.0));
