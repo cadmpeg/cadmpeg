@@ -6,8 +6,8 @@ use cadmpeg_core::serde_erase::json;
 use crate::examples::unit_cube;
 use crate::geometry::SurfaceGeometry;
 use crate::ids::UnknownId;
+use crate::native::unknown::NativeUnknownRecord;
 use crate::test_support::make_first_face_surface_unknown;
-use crate::unknown::NativeUnknownRecord;
 
 #[test]
 fn numerical_audit_large_finite_axis_keeps_an_orthogonal_reference() {

@@ -6,6 +6,7 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::physics::KG_PER_M3_TO_KG_PER_MM3;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use cadmpeg_ir::topology::Color;
 
@@ -31,7 +32,6 @@ const RENDERING_SCALARS: [&str; 7] = [
     "Transparency",
 ];
 const RENDERING_COLORS: [&str; 3] = ["AmbientColor", "SpecularColor", "TransparencyColor"];
-const DENSITY_UNIT: f64 = 1.0e-9;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StoredName<'c> {
@@ -200,7 +200,7 @@ fn density<'n>(named: &NamedRecords<'n>, material: &NamedRecord<'n>) -> StoredDe
         Listed::Unread => return StoredDensity::Unread,
     };
     let stored = match named_value(density.entity, density.catalog).map(|named| named.value) {
-        Some(StoredValue::Real(value)) => PositiveReal::new(value * DENSITY_UNIT),
+        Some(StoredValue::Real(value)) => PositiveReal::new(value * KG_PER_M3_TO_KG_PER_MM3),
         _ => None,
     };
     stored.map_or(StoredDensity::Unread, StoredDensity::Stated)

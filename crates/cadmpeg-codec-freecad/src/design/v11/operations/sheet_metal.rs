@@ -66,7 +66,7 @@ pub(super) fn fold(
     let stated = match read.refold {
         Some(Ok(())) => refold(read, stating, losses),
         Some(Err(cause)) => Err(cause),
-        None => bend(read, stating),
+        None => bend(read, stating, losses),
     };
     match stated {
         Ok(operation) => Some((operation, false)),
@@ -166,7 +166,11 @@ fn contour_flange(
     Ok((operation, shown.radius_side.is_some()))
 }
 
-fn bend(read: &ReadFold, stating: &Stating<'_>) -> Result<FeatureOperation, &'static str> {
+fn bend(
+    read: &ReadFold,
+    stating: &Stating<'_>,
+    losses: &mut Vec<LossNote>,
+) -> Result<FeatureOperation, &'static str> {
     if read.unfold {
         return Err("it shows the sheet unfolded");
     }
@@ -202,12 +206,22 @@ fn bend(read: &ReadFold, stating: &Stating<'_>) -> Result<FeatureOperation, &'st
         line_face: Some(shown.line_face),
         fixed_side: Some(shown.fixed_side),
     };
-    let allowance = BendAllowance::KFactor(stating.dimension(
+    let mut native_options = BTreeMap::new();
+    let mut dropped = Vec::new();
+    let allowance = super::bend_wall::k_factor_allowance(
+        stating,
         NEUTRAL_FACTOR,
+        cadmpeg_ir::codec_name!("fcstd:kfactor"),
         read.neutral_factor,
-        read.neutral_factor.get(),
-    ));
-    Ok(sheet_metal(kind, Some(allowance)))
+        &mut native_options,
+        &mut dropped,
+    );
+    stating.note(&dropped, losses);
+    Ok(FeatureOperation::SheetMetal(Box::new(SheetMetal {
+        allowance,
+        native_options,
+        ..SheetMetal::new(kind)
+    })))
 }
 
 fn refold(
@@ -222,36 +236,41 @@ fn refold(
     };
     let line = Members::new(vec![pick(PickTarget::SketchEntity(line.id.clone()), None)])
         .map_err(|_| "its bend line is not selected")?;
-    stating.note(&["bend line", "bend angle", "bend radius"], losses);
-    let allowance = BendAllowance::KFactor(stating.dimension(
+    let mut dropped = vec!["bend line", "bend angle", "bend radius"];
+    let mut native_options = BTreeMap::from([
+        (
+            cadmpeg_ir::codec_name!("fcstd:BendLine"),
+            NativeOption::Selection(Selection::new(stating.anchor.clone(), Picks::Named(line))),
+        ),
+        (
+            cadmpeg_ir::codec_name!("fcstd:angle"),
+            NativeOption::Angle(stating.dimension(
+                "angle",
+                Angle::from(read.angle),
+                read.angle.get(),
+            )),
+        ),
+        (
+            cadmpeg_ir::codec_name!("fcstd:radius"),
+            NativeOption::Length(stating.dimension(
+                "radius",
+                Length::from(read.radius),
+                read.radius.get(),
+            )),
+        ),
+    ]);
+    let allowance = super::bend_wall::k_factor_allowance(
+        stating,
         NEUTRAL_FACTOR,
+        cadmpeg_ir::codec_name!("fcstd:kfactor"),
         read.neutral_factor,
-        read.neutral_factor.get(),
-    ));
+        &mut native_options,
+        &mut dropped,
+    );
+    stating.note(&dropped, losses);
     Ok(FeatureOperation::SheetMetal(Box::new(SheetMetal {
-        allowance: Some(allowance),
-        native_options: BTreeMap::from([
-            (
-                cadmpeg_ir::codec_name!("fcstd:BendLine"),
-                NativeOption::Selection(Selection::new(stating.anchor.clone(), Picks::Named(line))),
-            ),
-            (
-                cadmpeg_ir::codec_name!("fcstd:angle"),
-                NativeOption::Angle(stating.dimension(
-                    "angle",
-                    Angle::from(read.angle),
-                    read.angle.get(),
-                )),
-            ),
-            (
-                cadmpeg_ir::codec_name!("fcstd:radius"),
-                NativeOption::Length(stating.dimension(
-                    "radius",
-                    Length::from(read.radius),
-                    read.radius.get(),
-                )),
-            ),
-        ]),
+        allowance,
+        native_options,
         ..SheetMetal::new(SheetMetalKind::Refold {
             bends: Some(BendSet::All),
         })

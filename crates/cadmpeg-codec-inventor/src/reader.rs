@@ -303,7 +303,7 @@ impl<'a> Cursor<'a> {
         self.bounded(field, u32::from(count), offset, maximum)
     }
 
-    fn bounded(
+    pub(crate) fn bounded(
         &self,
         field: &'static str,
         count: u32,

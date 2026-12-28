@@ -4,9 +4,11 @@
 //! (`moAllRangeDim_c`), and skipped instance items (`moTablePatternItemId_c`).
 
 use super::super::frame::frame;
-use super::{feature, is_handle_block_version, objat, M12345, PATTERN_INSTANCE_LIMIT, UCS};
+use super::super::sketch::three_sentinel_head_at;
+use super::{feature, objat, PATTERN_INSTANCE_LIMIT, UCS};
 use crate::brep::feature_source::FeatureSourceId;
 use crate::carchive::reader::{bad, Ptr, Reader, Res, TablePatternData, TablePatternSkipped, V};
+use crate::layout::three_sentinel_box_block as sentinel_box;
 
 /// Leading zero bytes of a numerical `moCoordSys_c` body before its first `u32 1`.
 const COORDSYS_HEAD_ZEROS_1: usize = 34;
@@ -83,13 +85,11 @@ pub(crate) fn compcoordsys(r: &mut Reader<'_>) -> Res<V> {
     r.expect_bytes(&[1, 0, 0, 0, 0, 0, 0, 0], "compcoordsys handle head")?;
     let oid = r.u32()?;
     r.expect_zeros(12, "compcoordsys handle zeros")?;
-    r.expect_bytes(&M12345, "compcoordsys handle sentinels")?;
-    r.expect_zeros(4, "compcoordsys handle u32 0")?;
-    if !is_handle_block_version(r, r.p) {
-        return Err(bad("compcoordsys handle version"));
+    if !three_sentinel_head_at(r, r.p) {
+        return Err(bad(format!("compcoordsys handle block at +{}", r.p)));
     }
-    let version = r.u32()?;
-    r.expect_zeros(12, "compcoordsys handle tail zeros")?;
+    let version = r.pu32(r.p + sentinel_box::VERSION)?;
+    r.p += sentinel_box::BOX;
     r.expect_bytes(&[0xff; 4], "compcoordsys handle -1")?;
     let transform = frame(r, "coordinate system component frame")?;
     r.expect_bytes(&[0], "compcoordsys closing zero")?;

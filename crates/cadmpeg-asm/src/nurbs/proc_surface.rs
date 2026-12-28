@@ -3104,27 +3104,11 @@ fn sweep_spl_sur(
         let mode = cur.take_long()?;
         let profile = cur.take_curve_block()?;
         let profile_range = [cur.take_f64()?, cur.take_f64()?];
-        let profile_frame = if cur.take_bool()? {
-            let point = cur.take_position()?;
-            let vector = cur.take_vector3()?;
-            Some((
-                Point3::new(
-                    point[0] * LEN_TO_MM,
-                    point[1] * LEN_TO_MM,
-                    point[2] * LEN_TO_MM,
-                ),
-                Vector3::new(vector[0], vector[1], vector[2]),
-            ))
-        } else {
-            None
-        };
-        let point = cur.take_position()?;
-        let origin = Point3::new(
-            point[0] * LEN_TO_MM,
-            point[1] * LEN_TO_MM,
-            point[2] * LEN_TO_MM,
-        );
-        let directions: [_; 3] = take_vectors(&mut cur)?;
+        let SweepFrameAndAxes {
+            profile_frame,
+            origin,
+            directions,
+        } = take_sweep_frame_and_axes(&mut cur)?;
         if cur.at_integer() {
             let branch = cur.take_long()?;
             let trajectory_flag = cur.take_bool()?;
@@ -3276,27 +3260,11 @@ fn revision_sweep_sur(
     let mode = cur.take_long()?;
     let (profile, profile_endpoints) = bounded_base_nurbs(&mut cur, table)?;
     let profile_range = cur.take_range()?.0;
-    let profile_frame = if cur.take_bool()? {
-        let point = cur.take_position()?;
-        let vector = cur.take_vector3()?;
-        Some((
-            Point3::new(
-                point[0] * LEN_TO_MM,
-                point[1] * LEN_TO_MM,
-                point[2] * LEN_TO_MM,
-            ),
-            Vector3::new(vector[0], vector[1], vector[2]),
-        ))
-    } else {
-        None
-    };
-    let point = cur.take_position()?;
-    let origin = Point3::new(
-        point[0] * LEN_TO_MM,
-        point[1] * LEN_TO_MM,
-        point[2] * LEN_TO_MM,
-    );
-    let directions: [_; 3] = take_vectors(&mut cur)?;
+    let SweepFrameAndAxes {
+        profile_frame,
+        origin,
+        directions,
+    } = take_sweep_frame_and_axes(&mut cur)?;
     let (profile, tail, path_endpoints) = if matches!(cur.peek(), Some(Token::Str(_))) {
         let first_law = propagate_resource!(sweep_law_expression(ctx, &mut cur)?);
         let first_mode = cur.take_long()?;
@@ -4248,28 +4216,43 @@ pub(crate) fn copy_revision_discontinuities(source: &[Vec<f64>; 6]) -> [Vec<f64>
     ]
 }
 
+struct SweepFrameAndAxes {
+    profile_frame: Option<(Point3, Vector3)>,
+    origin: Point3,
+    directions: [Vector3; 3],
+}
+
+fn take_sweep_frame_and_axes(cur: &mut Cur<'_>) -> Option<SweepFrameAndAxes> {
+    let profile_frame = if cur.take_bool()? {
+        let point = cur.take_position()?;
+        let vector = cur.take_vector3()?;
+        Some((millimetres(point), Vector3::from(vector)))
+    } else {
+        None
+    };
+    let origin = millimetres(cur.take_position()?);
+    let directions: [_; 3] = take_vectors(cur)?;
+    Some(SweepFrameAndAxes {
+        profile_frame,
+        origin,
+        directions,
+    })
+}
+
 fn deformable_surface_frame(
     cur: &mut Cur<'_>,
 ) -> Option<cadmpeg_ir::geometry::deformable_surfaces::DeformableSurfaceFrame> {
-    let leading_vectors: [_; 4] = take_vectors(cur)?;
-    let leading_parameter = cur.take_f64()?;
-    let leading_flags = [cur.take_bool()?, cur.take_bool()?, cur.take_bool()?];
+    let leading = deformable_vector_frame(cur)?;
     let secondary_vectors: [_; 3] = take_vectors(cur)?;
     let secondary_parameter = cur.take_f64()?;
-    let secondary_flags = [cur.take_bool()?, cur.take_bool()?];
+    let secondary_flags = take_bools(cur)?;
     let point = cur.take_position()?;
-    let trailing_flags = [
-        cur.take_bool()?,
-        cur.take_bool()?,
-        cur.take_bool()?,
-        cur.take_bool()?,
-        cur.take_bool()?,
-    ];
+    let trailing_flags = take_bools(cur)?;
     Some(
         cadmpeg_ir::geometry::deformable_surfaces::DeformableSurfaceFrame {
-            leading_vectors,
-            leading_parameter,
-            leading_flags,
+            leading_vectors: leading.vectors,
+            leading_parameter: leading.parameter,
+            leading_flags: leading.flags,
             secondary_vectors,
             secondary_parameter,
             secondary_flags,
@@ -4282,14 +4265,21 @@ fn deformable_surface_frame(
 fn deformable_vector_frame(
     cur: &mut Cur<'_>,
 ) -> Option<cadmpeg_ir::geometry::deformable_surfaces::DeformableVectorFrame> {
-    let vectors: [_; 4] = take_vectors(cur)?;
     Some(
         cadmpeg_ir::geometry::deformable_surfaces::DeformableVectorFrame {
-            vectors,
+            vectors: take_vectors(cur)?,
             parameter: cur.take_f64()?,
-            flags: [cur.take_bool()?, cur.take_bool()?, cur.take_bool()?],
+            flags: take_bools(cur)?,
         },
     )
+}
+
+fn take_bools<const N: usize>(cur: &mut Cur<'_>) -> Option<[bool; N]> {
+    let mut flags = [false; N];
+    for flag in &mut flags {
+        *flag = cur.take_bool()?;
+    }
+    Some(flags)
 }
 
 fn take_vectors<const N: usize>(cur: &mut Cur<'_>) -> Option<[Vector3; N]> {
@@ -4301,27 +4291,62 @@ fn take_vectors<const N: usize>(cur: &mut Cur<'_>) -> Option<[Vector3; N]> {
     Some(vectors)
 }
 
+/// Shared mode-3 deformable payload read by both `defm_spl_sur` and `defm_int_cur`.
+pub(super) struct DeformableMode3 {
+    pub(super) leading_vectors: [Vector3; 4],
+    pub(super) leading_parameter: f64,
+    pub(super) leading_flags: [bool; 3],
+    pub(super) trailing_point: Point3,
+    pub(super) trailing_vectors: [Vector3; 2],
+    pub(super) frame_parameter: f64,
+    pub(super) frame_flags: [bool; 2],
+    pub(super) parameters: [f64; 3],
+    pub(super) trailing_flags: [bool; 5],
+    pub(super) trailing_parameter: f64,
+    pub(super) trailing_value: i64,
+}
+
+pub(super) fn take_deformable_mode3(cur: &mut Cur<'_>) -> Option<DeformableMode3> {
+    let leading = deformable_vector_frame(cur)?;
+    let trailing_point = millimetres(cur.take_position()?);
+    let trailing_vectors: [_; 2] = take_vectors(cur)?;
+    let frame_parameter = cur.take_f64()?;
+    let frame_flags = take_bools(cur)?;
+    let parameters = [cur.take_f64()?, cur.take_f64()?, cur.take_f64()?];
+    let trailing_flags = take_bools(cur)?;
+    let trailing_parameter = cur.take_f64()?;
+    let trailing_value = cur.take_long()?;
+    Some(DeformableMode3 {
+        leading_vectors: leading.vectors,
+        leading_parameter: leading.parameter,
+        leading_flags: leading.flags,
+        trailing_point,
+        trailing_vectors,
+        frame_parameter,
+        frame_flags,
+        parameters,
+        trailing_flags,
+        trailing_parameter,
+        trailing_value,
+    })
+}
+
 fn revision_deformable_mode3(
     cur: &mut Cur<'_>,
 ) -> Option<cadmpeg_ir::geometry::deformable_surfaces::DeformableSurfaceData> {
-    let leading_vectors: [_; 4] = take_vectors(cur)?;
-    let leading_parameter = cur.take_f64()?;
-    let leading_flags = [cur.take_bool()?, cur.take_bool()?, cur.take_bool()?];
-    let point = cur.take_position()?;
-    let trailing_point = millimetres(point);
-    let trailing_vectors: [_; 2] = take_vectors(cur)?;
-    let frame_parameter = cur.take_f64()?;
-    let frame_flags = [cur.take_bool()?, cur.take_bool()?];
-    let parameters = [cur.take_f64()?, cur.take_f64()?, cur.take_f64()?];
-    let trailing_flags = [
-        cur.take_bool()?,
-        cur.take_bool()?,
-        cur.take_bool()?,
-        cur.take_bool()?,
-        cur.take_bool()?,
-    ];
-    let trailing_parameter = cur.take_f64()?;
-    let trailing_value = cur.take_long()?;
+    let DeformableMode3 {
+        leading_vectors,
+        leading_parameter,
+        leading_flags,
+        trailing_point,
+        trailing_vectors,
+        frame_parameter,
+        frame_flags,
+        parameters,
+        trailing_flags,
+        trailing_parameter,
+        trailing_value,
+    } = take_deformable_mode3(cur)?;
     Some(
         cadmpeg_ir::geometry::deformable_surfaces::DeformableSurfaceData::RevisionMode3 {
             leading_vectors,

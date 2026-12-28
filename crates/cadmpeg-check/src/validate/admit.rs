@@ -15,8 +15,8 @@ use super::topology::nested::{self, NestRules};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
+use cadmpeg_ir::document::native_view::NativeView;
 use cadmpeg_ir::document::{CadIr, Topology};
-use cadmpeg_ir::native::view::NativeView;
 use cadmpeg_ir::report::check::{Check, Finding, RuleName, ValidationReport};
 use cadmpeg_ir::report::Severity;
 
@@ -250,7 +250,7 @@ pub fn admits_with_additional_native_identities<'a>(
 pub fn admit_with_native_unknowns(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
-    (format, records): (&str, &[cadmpeg_ir::unknown::UnknownRecord]),
+    (format, records): (&str, &[cadmpeg_ir::native::unknown::UnknownRecord]),
     annotations: Option<&Annotations>,
     allowed: &Admission,
 ) -> Result<Result<ValidationReport, cadmpeg_ir::native::NativeConvertError>, CodecError> {
@@ -277,7 +277,7 @@ pub fn admit_with_native_unknowns(
 pub(crate) fn admit_annotation_delta(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
-    (format, records): (&str, &[cadmpeg_ir::unknown::UnknownRecord]),
+    (format, records): (&str, &[cadmpeg_ir::native::unknown::UnknownRecord]),
     annotations: &cadmpeg_ir::annotations::SparseAnnotationTransaction<'_>,
     allowed: &Admission,
 ) -> Result<Result<ValidationReport, cadmpeg_ir::native::NativeConvertError>, CodecError> {
@@ -316,7 +316,7 @@ pub(crate) fn admit_annotation_delta(
 }
 
 fn native_unknown_order(
-    records: &[cadmpeg_ir::unknown::UnknownRecord],
+    records: &[cadmpeg_ir::native::unknown::UnknownRecord],
 ) -> Result<Vec<usize>, cadmpeg_ir::native::NativeConvertError> {
     native_unknown_grammar(records)?;
     let mut order: Vec<usize> = (0..records.len()).collect();
@@ -338,7 +338,7 @@ fn native_unknown_order(
 }
 
 fn native_unknown_grammar(
-    records: &[cadmpeg_ir::unknown::UnknownRecord],
+    records: &[cadmpeg_ir::native::unknown::UnknownRecord],
 ) -> Result<(), cadmpeg_ir::native::NativeConvertError> {
     for record in records {
         for (position, link) in record.links().iter().enumerate() {
@@ -362,7 +362,7 @@ pub(crate) struct NativeUnknownAdmission {
 
 impl NativeUnknownAdmission {
     pub(crate) fn build(
-        records: &[cadmpeg_ir::unknown::UnknownRecord],
+        records: &[cadmpeg_ir::native::unknown::UnknownRecord],
     ) -> Result<Self, cadmpeg_ir::native::NativeConvertError> {
         native_unknown_order(records)?;
         Ok(Self {
@@ -376,7 +376,7 @@ impl NativeUnknownAdmission {
 
     pub(crate) fn check(
         &mut self,
-        records: &[cadmpeg_ir::unknown::UnknownRecord],
+        records: &[cadmpeg_ir::native::unknown::UnknownRecord],
     ) -> Result<Result<(), cadmpeg_ir::native::NativeConvertError>, CodecError> {
         for &position in &self.dirty {
             let record = records

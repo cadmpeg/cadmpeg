@@ -269,8 +269,8 @@ pub(crate) fn bind_source_outputs(
                         }),
                         binding.asm_body_key,
                         binding.selector_ordinal,
-                    )
-                    .ok()??;
+                    )?
+                    .value;
                     let slot = super::body_closures::stable_ref(selected.as_str())?;
                     let source = binding.blob_name().strip_prefix("BREP.")?;
                     let bodies = stored_active.resolve(&[slot], Some(source))?;

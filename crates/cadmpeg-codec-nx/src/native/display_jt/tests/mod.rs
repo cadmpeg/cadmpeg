@@ -210,12 +210,12 @@ fn display_jt_index_requires_every_declared_header() {
             indexed_section_layouts: std::sync::OnceLock::new(),
             om_section_cache: std::sync::OnceLock::new(),
         };
-        let indices = super::display_jt_indices(ctx, &container).unwrap();
+        let mut unread = super::DisplayJtUnreadReasons::default();
+        let indices = super::display_jt_indices(ctx, &container, &mut unread).unwrap();
         assert_eq!(indices[0].version, 9);
         assert_eq!(indices[0].declared_count(), 1);
         assert_eq!(indices[0].rows.first().header_offset, 28);
         assert_eq!(indices[0].rows.first().value.get(), 100);
-        let mut unread = super::DisplayJtUnreadReasons::default();
         let documents =
             super::display_jt_documents(ctx, &container, &indices, &mut unread).unwrap();
         assert_eq!(
@@ -297,6 +297,7 @@ fn display_jt_index_requires_every_declared_header() {
                 ctx,
                 &container,
                 &segments,
+                &mut unread,
             )
         })
         .unwrap();
@@ -328,7 +329,7 @@ fn display_jt_index_requires_every_declared_header() {
 
         let mut malformed = container;
         malformed.data.to_mut()[28] = b'X';
-        assert!(super::display_jt_indices(ctx, &malformed)
+        assert!(super::display_jt_indices(ctx, &malformed, &mut unread)
             .unwrap()
             .is_empty());
     });
@@ -376,7 +377,12 @@ fn display_jt_shape_lod_requires_canonical_end_marker_and_tail() {
         source_offset: 0,
     };
     let elements = with_jt_context(&container, |ctx| {
-        super::display_jt_shape_lod_elements(ctx, &container, std::slice::from_ref(&segment))
+        super::display_jt_shape_lod_elements(
+            ctx,
+            &container,
+            std::slice::from_ref(&segment),
+            &mut super::DisplayJtUnreadReasons::default(),
+        )
     })
     .unwrap();
     assert_eq!(elements.len(), 1);
@@ -401,7 +407,8 @@ fn display_jt_shape_lod_requires_canonical_end_marker_and_tail() {
         with_jt_context(&malformed, |ctx| super::display_jt_shape_lod_elements(
             ctx,
             &malformed,
-            &[segment]
+            &[segment],
+            &mut super::DisplayJtUnreadReasons::default(),
         ))
         .unwrap()
         .is_empty()
@@ -510,6 +517,7 @@ fn display_jt_shape_lod_binding_resolves_property_table_segment_reference() {
             ctx,
             &container,
             &[scene, shape],
+            &mut super::DisplayJtUnreadReasons::default(),
         )
     })
     .unwrap();

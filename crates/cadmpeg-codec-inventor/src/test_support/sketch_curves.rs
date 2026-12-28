@@ -9,24 +9,16 @@ use crate::sketch::{
 use crate::test_support::test_fixtures::{content_at, parse};
 use cadmpeg_core::serde_erase::json;
 
+fn list(bytes: &mut Vec<u8>, values: &[u32]) {
+    crate::test_support::reference_list::push_list(bytes, 2, &[2, 0], values);
+}
+
 fn word(bytes: &mut Vec<u8>, value: u32) {
     bytes.extend_from_slice(&value.to_le_bytes());
 }
 
 fn real(bytes: &mut Vec<u8>, value: f64) {
     bytes.extend_from_slice(&value.to_le_bytes());
-}
-
-fn list(bytes: &mut Vec<u8>, values: &[u32]) {
-    word(bytes, 0x3000_0002);
-    word(bytes, u32::try_from(values.len()).expect("synthetic count"));
-    if !values.is_empty() {
-        word(bytes, 2);
-        word(bytes, 0);
-        for value in values {
-            word(bytes, *value);
-        }
-    }
 }
 
 fn cubic(bytes: &mut Vec<u8>, pole_count: u32, t0: f64) {

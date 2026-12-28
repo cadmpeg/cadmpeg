@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::test_support::extrusion::{distance, group, parameter, prologue};
+use crate::test_support::extrusion::{distance, group, parameter, prologue, shifted_mut};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::records::feature::scope::{DesignExtrudeScope, DesignScopePayload};
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole;
@@ -244,10 +244,10 @@ fn a_start_group_that_does_not_close_states_no_start() {
             DesignExtrudeExtent::OneSidedToFace,
             DesignExtrudeStart::FromFace,
         );
-        let DesignExtrudePrologue::ReferenceAware { operation, .. } = &mut prologue else {
+        let Some(common) = shifted_mut(&mut prologue) else {
             panic!("a reference-aware prologue")
         };
-        *operation = stored;
+        common.operation = stored;
         let mut scope = scope(prologue, None);
         scope
             .try_edit(|draft| {
@@ -312,13 +312,10 @@ fn a_new_body_whose_one_group_is_its_profile_starts_at_an_offset() {
             DesignExtrudeExtent::OneSidedDistance,
             DesignExtrudeStart::FromFace,
         );
-        let DesignExtrudePrologue::ReferenceAware {
-            operation: stored, ..
-        } = &mut form
-        else {
+        let Some(common) = shifted_mut(&mut form) else {
             panic!("reference-aware prologue");
         };
-        *stored = operation;
+        common.operation = operation;
         let mut scope = scope(form, None);
         scope.unclosed_construction_operand_groups = unclosed;
         let travel = read(&scope, groups.iter(), &[&offset]).unwrap();
@@ -603,13 +600,10 @@ fn a_start_whose_offset_is_unread_is_unread() {
 fn two_distances_without_a_sign_run_on_the_stored_side() {
     for reversed in [false, true] {
         let mut prologue = to(DesignExtrudeExtent::TwoSidedDistance);
-        let DesignExtrudePrologue::ReferenceAware {
-            direction_reversed, ..
-        } = &mut prologue
-        else {
+        let Some(common) = shifted_mut(&mut prologue) else {
             panic!("reference-aware prologue");
         };
-        *direction_reversed = reversed;
+        common.direction_reversed = reversed;
         let lanes = distances("distance_construction", 0.5, 0.2);
         let travel = with_lanes(prologue, Some(lanes), &[], &[]);
         assert_eq!(travel.reversed, Some(reversed));

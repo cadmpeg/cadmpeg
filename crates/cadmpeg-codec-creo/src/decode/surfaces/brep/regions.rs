@@ -616,26 +616,21 @@ pub(super) fn group_polygons(
     polygons: &[Vec<[f64; 2]>],
     mode: PolygonGroupMode,
 ) -> Option<Vec<Vec<usize>>> {
-    let signed_area = |polygon: &[[f64; 2]]| -> f64 {
-        let mut sum = 0.0;
-        for (index, point) in polygon.iter().enumerate() {
-            let next = polygon[(index + 1) % polygon.len()];
-            sum += point[0] * next[1] - point[1] * next[0];
-        }
-        0.5 * sum
-    };
-    let areas: Vec<f64> = polygons
+    let areas = polygons
         .iter()
-        .map(|polygon| signed_area(polygon))
-        .collect();
-    let outer_sign = areas
+        .map(|polygon| {
+            cadmpeg_ir::math::planar::polygon_area_twice(polygon.as_slice())
+                .map(|area| area.get() * 0.5)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let outer_area = areas
         .iter()
         .copied()
-        .max_by(|first, second| first.abs().total_cmp(&second.abs()))?
-        .signum();
-    if outer_sign == 0.0 {
+        .max_by(|first, second| first.abs().total_cmp(&second.abs()))?;
+    if outer_area == 0.0 {
         return None;
     }
+    let outer_sign = outer_area.signum();
     let count = polygons.len();
     let mut contains = vec![vec![false; polygons.len()]; polygons.len()];
     let mut has_containment = false;

@@ -18,12 +18,12 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{Identity, UnknownId};
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{
     dropped_with, Cause, DecodeParts, GivenUpPart, GivenUpRecord, Part,
 };
-use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{SourceFidelity, SourceObjectAssociation};
 
 use crate::dialect::StepDialect;
@@ -518,10 +518,14 @@ fn decode_exchange_mode(
         session.charge_pending_ir_entities("step_validation_decode")?;
         let mut counts = pmi::counts::decode(exchange, &product.value, &session.ir, session.ctx)?;
         let mut validation = validation::decode(
-            exchange,
-            &geometry.value,
-            &topology.value,
-            &product.value.product_definition_ids_by_shape,
+            validation::ValidationSources {
+                input,
+                exchange,
+                geometry: &geometry.value,
+                topology: &topology.value,
+                definitions_by_shape: &product.value.product_definition_ids_by_shape,
+            },
+            &mut aspects,
             &mut session.ir,
             session.ctx,
             &counts.claims,

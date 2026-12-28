@@ -2,7 +2,7 @@
 use super::{redrawn_pcurves, undrawn_message, with_redrawn_pcurves};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission::Standard;
-use cadmpeg_ir::eval::decode::{pcurve_uv, surface_point_solved};
+use cadmpeg_ir::eval::decode::{pcurve_uv, surface_point};
 use cadmpeg_ir::eval::model_surface_point_by_id;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
 use cadmpeg_ir::geometry::legacy_cache::{CacheContract, LegacyCache};
@@ -128,7 +128,7 @@ fn largest_gap(ir: &CadIr) -> f64 {
                 model_surface_point_by_id(Standard, &index, &surface.id, native.u, native.v)
                     .expect("a point of the construction")
                     .get();
-            surface_point_solved(Standard, solved, own.u, own.v)
+            surface_point(Standard, solved, own.u, own.v)
                 .expect("a point of the solved form")
                 .get()
                 .distance(expected)

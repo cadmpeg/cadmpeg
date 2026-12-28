@@ -150,7 +150,7 @@ fn legacy_short_sections_are_bounded_by_complete_transmit_headers() {
         |ctx| {
             let root = cadmpeg_core::decode::View::over_retained(&bytes);
 
-            let streams = super::extract_legacy_streams(ctx, root).unwrap();
+            let streams = super::extract_legacy_streams(ctx, root, &mut Vec::new()).unwrap();
 
             assert_eq!(streams.len(), 2);
             assert_eq!(streams[0].file_offset, 0);
@@ -171,7 +171,7 @@ fn legacy_part_with_compressed_sections_yields_its_parasolid_streams() {
         |ctx| {
             let root = cadmpeg_core::decode::View::over_retained(&bytes);
 
-            let streams = super::extract_legacy_streams(ctx, root).unwrap();
+            let streams = super::extract_legacy_streams(ctx, root, &mut Vec::new()).unwrap();
 
             assert_eq!(streams.len(), 1);
             assert_eq!(streams[0].file_offset, member);
@@ -195,7 +195,7 @@ fn legacy_part_view_inside_a_larger_file_scans_its_members_without_failing() {
             let root = cadmpeg_core::decode::View::over_retained(&bytes);
             let part = root.child(part_start, bytes.len()).unwrap();
 
-            let streams = super::extract_legacy_streams(ctx, part).unwrap();
+            let streams = super::extract_legacy_streams(ctx, part, &mut Vec::new()).unwrap();
 
             assert_eq!(streams.len(), 1);
             assert_eq!(streams[0].file_offset, member);
@@ -420,7 +420,12 @@ fn extraction_rejects_zlib_members_with_invalid_integrity_trailers() {
 
             let container =
                 container::scan_bytes(indexed.clone()).expect("test SPLMSSTR container");
-            assert!(parasolid::extract_streams(ctx, root, &container).is_err());
+            let mut losses = Vec::new();
+            let streams = parasolid::extract_streams(ctx, root, &container, &mut losses).unwrap();
+            assert!(streams.is_empty());
+            assert!(losses
+                .iter()
+                .any(|loss| loss.code == crate::loss::NxLossCode::ContainerNoncanonical.kind()));
         },
     );
 }
@@ -646,17 +651,29 @@ fn duplicate_indexed_starts_require_one_compressed_extent_in_either_order() {
                 |ctx| {
                     let container = container::scan_bytes(file.clone()).unwrap();
                     assert_eq!(container.segment_stream_wrappers().count(), 2);
-                    let result = parasolid::extract_streams(
+                    let mut losses = Vec::new();
+                    let streams = parasolid::extract_streams(
                         ctx,
                         cadmpeg_core::decode::View::over_retained(&file),
                         &container,
-                    );
+                        &mut losses,
+                    )
+                    .unwrap();
+                    assert_eq!(streams.len(), 1);
                     if difference == 0 {
-                        assert_eq!(result.unwrap().len(), 1);
+                        assert!(losses.is_empty());
                     } else {
+                        let expected_reason = match (reverse, difference) {
+                            (true, -1) => "invalid indexed zlib member",
+                            (true, 1) => "differs from its wrapper",
+                            _ => "conflicting indexed NX member lengths",
+                        };
                         assert!(
-                            matches!(result, Err(cadmpeg_core::CodecError::Malformed(_))),
-                            "difference={difference}, reverse={reverse}"
+                            losses.iter().any(|loss| {
+                                loss.code == crate::loss::NxLossCode::ContainerNoncanonical.kind()
+                                    && loss.message.contains(expected_reason)
+                            }),
+                            "difference={difference}, reverse={reverse}, losses={losses:?}"
                         );
                     }
                 },
@@ -697,14 +714,21 @@ fn overlapping_indexed_members_are_rejected_in_either_order() {
             |ctx| {
                 let container = container::scan_bytes(file.clone()).unwrap();
                 assert_eq!(container.segment_stream_wrappers().count(), 2);
-                let result = parasolid::extract_streams(
+                let mut losses = Vec::new();
+                let streams = parasolid::extract_streams(
                     ctx,
                     cadmpeg_core::decode::View::over_retained(&file),
                     &container,
-                );
+                    &mut losses,
+                )
+                .unwrap();
+                assert_eq!(streams.len(), 1);
                 assert!(
-                    matches!(result, Err(cadmpeg_core::CodecError::Malformed(message))
-                if message.contains("overlapping indexed NX members"))
+                    losses.iter().any(|loss| {
+                        loss.code == crate::loss::NxLossCode::ContainerNoncanonical.kind()
+                            && loss.message.contains("overlapping indexed NX members")
+                    }),
+                    "losses={losses:?}"
                 );
             },
         );
@@ -806,10 +830,22 @@ fn indexed_member_length_must_equal_the_checksum_validated_extent() {
                 |ctx| {
                     let container = container::scan_bytes(file.clone()).unwrap();
                     let root = cadmpeg_core::decode::View::over_retained(&file);
-                    assert!(matches!(
-                        parasolid::extract_streams(ctx, root, &container),
-                        Err(cadmpeg_core::CodecError::Malformed(_))
-                    ));
+                    let mut losses = Vec::new();
+                    let streams =
+                        parasolid::extract_streams(ctx, root, &container, &mut losses).unwrap();
+                    assert_eq!(streams.len(), 1);
+                    let expected_reason = if declared_len < member.len() {
+                        "invalid indexed zlib member"
+                    } else {
+                        "differs from its wrapper"
+                    };
+                    assert!(
+                        losses.iter().any(|loss| {
+                            loss.code == crate::loss::NxLossCode::ContainerNoncanonical.kind()
+                                && loss.message.contains(expected_reason)
+                        }),
+                        "losses={losses:?}"
+                    );
                 },
             );
         }
@@ -1004,7 +1040,7 @@ fn legacy_text_wrapped_sections_inflate_their_zlib_members() {
         |ctx| {
             let root = cadmpeg_core::decode::View::over_retained(&bytes);
 
-            let streams = super::extract_legacy_streams(ctx, root).unwrap();
+            let streams = super::extract_legacy_streams(ctx, root, &mut Vec::new()).unwrap();
 
             assert_eq!(streams.len(), 2);
             assert_eq!(streams[0].file_offset, first);
@@ -1027,7 +1063,7 @@ fn extract_legacy(bytes: &[u8]) -> Vec<super::Stream> {
         |_| {},
         |ctx| {
             let root = cadmpeg_core::decode::View::over_retained(bytes);
-            super::extract_legacy_streams(ctx, root).unwrap()
+            super::extract_legacy_streams(ctx, root, &mut Vec::new()).unwrap()
         },
     )
 }
@@ -1079,4 +1115,282 @@ fn text_wrapped_search_resumes_after_each_member() {
     assert_eq!(streams.len(), 1);
     assert_eq!(streams[0].file_offset, member);
     assert_eq!(streams[0].inflated, inner);
+}
+
+#[test]
+fn legacy_mesh_file_joins_the_body_stream_before_it() {
+    let partition = transmit_header_of(
+        b": TRANSMIT FILE (partition) created by test",
+        b"SCH_999_13006",
+        None,
+    );
+    let mesh = transmit_header_of(b": MESH FILE created by test", b"SCH_999_13006", None);
+    let mut clear = partition.clone();
+    clear.extend_from_slice(&mesh);
+    let streams = extract_legacy(&clear);
+    assert_eq!(streams.len(), 1, "clear legacy mesh should attach to body");
+    assert_eq!(streams[0].mesh_file.as_deref(), Some(mesh.as_slice()));
+
+    let mut zpartition = partition;
+    zpartition.extend_from_slice(&[0u8; 64]);
+    let mut zmesh = mesh;
+    zmesh.extend_from_slice(&[0u8; 64]);
+    let mut compressed = zlib_compress_at_level(&zpartition, 6);
+    compressed.extend_from_slice(&zlib_compress_at_level(&zmesh, 6));
+    assert!(
+        find(&compressed, b"PS\x00\x00").is_none(),
+        "test fixture must actually compress the headers"
+    );
+    let streams = extract_legacy(&compressed);
+    assert_eq!(
+        streams.len(),
+        1,
+        "NX 9 zlib legacy mesh should attach to body"
+    );
+    assert!(
+        streams[0].compressed,
+        "NX 9 zlib legacy mesh test must hit the zlib path"
+    );
+    assert_eq!(streams[0].mesh_file.as_deref(), Some(zmesh.as_slice()));
+}
+
+#[test]
+fn legacy_clear_stream_respects_retained_memory_ceiling() {
+    let mut bytes = transmit_header_of(
+        b": TRANSMIT FILE (partition) created by test",
+        b"SCH_999_13006",
+        None,
+    );
+    bytes.extend_from_slice(&[0u8; 256]);
+    cadmpeg_core::decode::test_support::with_decode_context_over(
+        &bytes,
+        |policy| policy.limits.max_retained_bytes = 64,
+        |ctx| {
+            let root = cadmpeg_core::decode::View::over_retained(&bytes);
+            let result = super::extract_legacy_streams(ctx, root, &mut Vec::new());
+            assert!(
+                matches!(result, Err(cadmpeg_core::CodecError::ResourceLimit(_))),
+                "expected ResourceLimit, got {:?}",
+                result.map(|s| s.len())
+            );
+        },
+    );
+}
+
+#[test]
+fn corrupt_indexed_zlib_member_rejects_directory_without_refusing_file() {
+    let good = zlib_compress(&primary_point_stream());
+    let bad_plain = crate::test_support::test_bytes::transmit_preamble(
+        ": TRANSMIT FILE (deltas) created by bad indexed member",
+        "SCH_BAD_1_13006",
+    );
+    let mut bad = zlib_compress(&bad_plain);
+    *bad.last_mut().expect("zlib integrity trailer") ^= 0x01;
+    let mut payload = [0u8; 24].to_vec();
+    for (at, word) in [(12, 1_u32), (16, 1), (20, 24)] {
+        payload[at..at + 4].copy_from_slice(&word.to_le_bytes());
+    }
+    let first_wrapper = payload.len();
+    payload.extend_from_slice(&0x8000_0000_u32.to_le_bytes());
+    payload.extend_from_slice(&u32::try_from(good.len()).unwrap().to_le_bytes());
+    payload.extend_from_slice(&good);
+    let second_wrapper = payload.len();
+    payload.extend_from_slice(&0x8000_0000_u32.to_le_bytes());
+    payload.extend_from_slice(&u32::try_from(bad.len()).unwrap().to_le_bytes());
+    payload.extend_from_slice(&bad);
+    payload[0..4].copy_from_slice(&u32::try_from(first_wrapper).unwrap().to_le_bytes());
+    payload[4..8].copy_from_slice(&u32::try_from(second_wrapper).unwrap().to_le_bytes());
+    let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)]);
+    cadmpeg_core::decode::test_support::with_decode_context_over(
+        &file,
+        |_| {},
+        |ctx| {
+            let root = cadmpeg_core::decode::View::over_retained(&file);
+            let decoded = crate::decode::decode(
+                ctx,
+                cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
+                root,
+            )
+            .expect("corrupt indexed member must not refuse the whole file");
+            assert!(
+                decoded
+                    .source_fidelity
+                    .retained_record("nx:container:parasolid#0")
+                    .is_some(),
+                "good stream must be retained"
+            );
+            assert!(
+                decoded
+                    .body
+                    .losses
+                    .iter()
+                    .any(|loss| loss.message.contains("indexed")),
+                "losses must report rejected indexed member: {:?}",
+                decoded.body.losses
+            );
+        },
+    );
+}
+
+#[test]
+fn strict_indexed_wrapper_without_zlib_header_reports_loss() {
+    let good = zlib_compress(&primary_point_stream());
+    let mut bad = zlib_compress(&primary_point_stream());
+    bad[0] ^= 0xff;
+    bad[1] ^= 0xff;
+    let make_c0 = |len: usize| {
+        let mut h = [0u8; 33].to_vec();
+        h[..4].copy_from_slice(&0xc000_0000_u32.to_le_bytes());
+        h[4..8].copy_from_slice(&u32::try_from(len).unwrap().to_le_bytes());
+        h[8..12].copy_from_slice(&37_u32.to_le_bytes());
+        h[12..14].copy_from_slice(&4_u16.to_le_bytes());
+        h
+    };
+    let mut payload = [0u8; 24].to_vec();
+    for (at, word) in [(12, 1_u32), (16, 1), (20, 24)] {
+        payload[at..at + 4].copy_from_slice(&word.to_le_bytes());
+    }
+    let first_wrapper = payload.len();
+    payload.extend_from_slice(&make_c0(good.len()));
+    payload.extend_from_slice(&good);
+    let second_wrapper = payload.len();
+    payload.extend_from_slice(&make_c0(bad.len()));
+    payload.extend_from_slice(&bad);
+    payload[0..4].copy_from_slice(&u32::try_from(first_wrapper).unwrap().to_le_bytes());
+    payload[4..8].copy_from_slice(&u32::try_from(second_wrapper).unwrap().to_le_bytes());
+    let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)]);
+    cadmpeg_core::decode::test_support::with_decode_context_over(
+        &file,
+        |_| {},
+        |ctx| {
+            let root = cadmpeg_core::decode::View::over_retained(&file);
+            let decoded = crate::decode::decode(
+                ctx,
+                cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
+                root,
+            )
+            .expect("decode should succeed");
+            assert!(decoded
+                .source_fidelity
+                .retained_record("nx:container:parasolid#0")
+                .is_some());
+            assert!(
+                decoded.body.losses.iter().any(|loss| {
+                    loss.code == crate::loss::NxLossCode::ContainerNoncanonical.kind()
+                        && loss.message.contains("wrapper")
+                }),
+                "strict wrapper without zlib header must report a loss: {:?}",
+                decoded.body.losses
+            );
+        },
+    );
+}
+
+#[test]
+fn blind_zlib_probe_is_bounded_and_reports_source_scan_bounded() {
+    // Each 7-byte motif is a valid zlib header followed by a valid non-final
+    // stored block wrapping the next 2-byte header, so every candidate reads
+    // through the rest of the payload (40 * 41 / 2 * 7 = 5740 > 16 * 280).
+    let mut payload = Vec::new();
+    for _ in 0..40 {
+        payload.extend_from_slice(&[0x78, 0x01, 0x00, 0x02, 0x00, 0xfd, 0xff]);
+    }
+    let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)]);
+    cadmpeg_core::decode::test_support::with_decode_context_over(
+        &file,
+        |_| {},
+        |ctx| {
+            let root = cadmpeg_core::decode::View::over_retained(&file);
+            let container = container::scan_bytes(file.clone()).unwrap();
+            let mut losses = Vec::new();
+            let streams = parasolid::extract_streams(ctx, root, &container, &mut losses).unwrap();
+            assert!(streams.is_empty());
+            assert!(
+                losses
+                    .iter()
+                    .any(|loss| loss.code == crate::loss::NxLossCode::SourceScanBounded.kind()),
+                "crafted quadratic zlib probe must report SourceScanBounded: {losses:?}"
+            );
+        },
+    );
+}
+
+#[test]
+fn multi_mib_incompressible_payload_finds_trailing_stream_without_capping() {
+    // Deterministic xorshift64 incompressible prefix (~3 MiB) followed by a real
+    // compressed Parasolid stream.
+    let prefix_len = 3 * 1024 * 1024;
+    let mut payload = Vec::new();
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    for _ in 0..prefix_len {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        payload.push(u8::try_from(state & 0xff).unwrap());
+    }
+    let real = primary_point_stream();
+    payload.extend_from_slice(&zlib_compress(&real));
+    let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)]);
+    cadmpeg_core::decode::test_support::with_decode_context_over(
+        &file,
+        |_| {},
+        |ctx| {
+            let root = cadmpeg_core::decode::View::over_retained(&file);
+            let container = container::scan_bytes(file.clone()).unwrap();
+            let mut losses = Vec::new();
+            let streams = parasolid::extract_streams(ctx, root, &container, &mut losses).unwrap();
+            assert!(
+                !losses
+                    .iter()
+                    .any(|loss| loss.code == crate::loss::NxLossCode::SourceScanBounded.kind()),
+                "sound multi-MiB payload must not trip probe cap: {losses:?}"
+            );
+            assert!(
+                streams.iter().any(|stream| stream.inflated == real),
+                "trailing Parasolid stream must be recovered"
+            );
+        },
+    );
+}
+
+#[test]
+fn damaged_text_wrapped_legacy_section_reports_loss() {
+    let stream = partition_stream();
+    let good = zlib_compress(&stream);
+    let mut bad = good.clone();
+    *bad.last_mut().expect("zlib integrity trailer") ^= 0x01;
+    let mut payload = b"\x0d\x01UGII  4".to_vec();
+    payload.extend_from_slice(&[0xc0, 0xd1, 0xf1, 0xed]);
+    payload.extend(text_header(b"*****\n+"));
+    payload.extend_from_slice(&good);
+    payload.extend_from_slice(&[0xc0, 0xd1, 0xf1, 0xed]);
+    payload.extend(text_header(b"**\n"));
+    payload.extend_from_slice(&bad);
+    let file = crate::test_support::test_cfb::legacy_cfb_with_ug_payload(&payload);
+    cadmpeg_core::decode::test_support::with_decode_context_over(
+        &file,
+        |_| {},
+        |ctx| {
+            let root = cadmpeg_core::decode::View::over_retained(&file);
+            let decoded = crate::decode::decode(
+                ctx,
+                cadmpeg_ir::codec::Codec::native_token(&crate::NxCodec),
+                root,
+            )
+            .expect("decode should succeed");
+            assert!(decoded
+                .source_fidelity
+                .retained_record("nx:container:parasolid#0")
+                .is_some());
+            assert!(
+                decoded
+                    .body
+                    .losses
+                    .iter()
+                    .any(|loss| loss.message.contains("text-wrapped")),
+                "damaged text-wrapped section must report a loss: {:?}",
+                decoded.body.losses
+            );
+        },
+    );
 }

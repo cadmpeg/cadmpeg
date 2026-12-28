@@ -10,8 +10,8 @@ use super::{collect_native_items, directory_entity, OverdeclaredCounts};
 
 use crate::directory::{DirectoryEntry, UseFlag};
 use crate::entities::annotation::{
-    classify, is_leader, is_witness_line, parameterized_curve_type, section_boundary_type,
-    AnnotationKind,
+    annotation_layout, classify, dimension_enclosure_type_allowed, is_leader, is_witness_line,
+    parameterized_curve_type, section_boundary_type, AnnotationKind, Child,
 };
 use crate::global::GlobalTable;
 use crate::graph::expectation::{ExpectationLabel, ReferenceExpectation};
@@ -467,7 +467,10 @@ fn flag_note(
     overdeclared: &mut OverdeclaredCounts,
 ) -> NativeAnnotation {
     let record = subject.record;
-    let leaders = subject.leader_list(6, 7, overdeclared);
+    let layout = annotation_layout(208, 0);
+    let (count_index, leader_start) = layout.and_then(|layout| layout.leaders).unwrap_or((6, 7));
+    let note_index = layout.map_or(5, |layout| layout.note);
+    let leaders = subject.leader_list(count_index, leader_start, overdeclared);
     NativeAnnotation::FlagNote {
         id: subject.id(),
         source_entity: subject.source_entity(),
@@ -477,8 +480,8 @@ fn flag_note(
             record.and_then(|record| record.number(3)),
         ],
         rotation: record.and_then(|record| record.number(4)),
-        note: subject.note_link(5),
-        declared_leader_count: record.and_then(|record| record.integer(6)),
+        note: subject.note_link(note_index),
+        declared_leader_count: record.and_then(|record| record.integer(count_index)),
         leaders,
         transformation,
     }
@@ -490,12 +493,15 @@ fn general_label(
     overdeclared: &mut OverdeclaredCounts,
 ) -> NativeAnnotation {
     let record = subject.record;
-    let leaders = subject.leader_list(2, 3, overdeclared);
+    let layout = annotation_layout(210, 0);
+    let (count_index, leader_start) = layout.and_then(|layout| layout.leaders).unwrap_or((2, 3));
+    let note_index = layout.map_or(1, |layout| layout.note);
+    let leaders = subject.leader_list(count_index, leader_start, overdeclared);
     NativeAnnotation::GeneralLabel {
         id: subject.id(),
         source_entity: subject.source_entity(),
-        note: subject.note_link(1),
-        declared_leader_count: record.and_then(|record| record.integer(2)),
+        note: subject.note_link(note_index),
+        declared_leader_count: record.and_then(|record| record.integer(count_index)),
         leaders,
         transformation,
     }
@@ -623,101 +629,126 @@ pub(super) fn build(
                 AnnotationKind::SectionedArea => {
                     sectioned_area(&subject, transformation, overdeclared_counts)
                 }
-                AnnotationKind::AngularDimension => NativeAnnotation::AngularDimension {
-                    id: subject.id(),
-                    source_entity: subject.source_entity(),
-                    note: subject.note_link(1),
-                    witnesses: [subject.witness_link(2), subject.witness_link(3)],
-                    vertex: [
-                        record.and_then(|record| record.number(4)),
-                        record.and_then(|record| record.number(5)),
-                    ],
-                    radius: record.and_then(|record| record.number(6)),
-                    leaders: [subject.leader_link(7), subject.leader_link(8)],
-                    transformation,
-                },
-                AnnotationKind::CurveDimension => NativeAnnotation::CurveDimension {
-                    id: subject.id(),
-                    source_entity: subject.source_entity(),
-                    note: subject.note_link(1),
-                    curves: [
-                        subject.curve_link(2, global_table),
-                        subject.curve_link(3, global_table),
-                    ],
-                    leaders: [subject.leader_link(4), subject.leader_link(5)],
-                    witnesses: [subject.witness_link(6), subject.witness_link(7)],
-                    transformation,
-                },
-                AnnotationKind::DiameterDimension => NativeAnnotation::DiameterDimension {
-                    id: subject.id(),
-                    source_entity: subject.source_entity(),
-                    note: subject.note_link(1),
-                    leaders: [subject.leader_link(2), subject.leader_link(3)],
-                    center: [
-                        record.and_then(|record| record.number(4)),
-                        record.and_then(|record| record.number(5)),
-                    ],
-                    transformation,
-                },
-                AnnotationKind::LinearDimension => NativeAnnotation::LinearDimension {
-                    id: subject.id(),
-                    source_entity: subject.source_entity(),
-                    form: subject.form,
-                    note: subject.note_link(1),
-                    leaders: [subject.leader_link(2), subject.leader_link(3)],
-                    witnesses: [subject.witness_link(4), subject.witness_link(5)],
-                    transformation,
-                },
-                AnnotationKind::OrdinateDimension => NativeAnnotation::OrdinateDimension {
-                    id: subject.id(),
-                    source_entity: subject.source_entity(),
-                    form: subject.form,
-                    note: subject.note_link(1),
-                    ordinate: subject.ordinate_link(2),
-                    supplemental_leader: if subject.form == 1 {
-                        subject.leader_link(3)
-                    } else {
-                        None
-                    },
-                    transformation,
-                },
-                AnnotationKind::PointDimension => NativeAnnotation::PointDimension {
-                    id: subject.id(),
-                    source_entity: subject.source_entity(),
-                    note: subject.note_link(1),
-                    leader: subject.leader_link(2),
-                    enclosure: subject.annotation_entity_link(
-                        3,
-                        global_table,
-                        ExpectationLabel::PointDimensionEnclosure,
-                        |target| {
-                            matches!(
-                                (target.entity_type, target.form),
-                                (100 | 102, 0) | (106, 63)
-                            )
+                AnnotationKind::AngularDimension
+                | AnnotationKind::CurveDimension
+                | AnnotationKind::DiameterDimension
+                | AnnotationKind::LinearDimension
+                | AnnotationKind::OrdinateDimension
+                | AnnotationKind::PointDimension
+                | AnnotationKind::RadiusDimension => {
+                    let layout = annotation_layout(entry.entity_type, subject.form);
+                    let child = |kind: Child, nth: usize| {
+                        layout.and_then(|layout| layout.child_at(kind, nth))
+                    };
+                    let note = layout.and_then(|layout| subject.note_link(layout.note));
+                    let id = subject.id();
+                    let source_entity = subject.source_entity();
+                    let leader =
+                        |nth| child(Child::Leader, nth).and_then(|i| subject.leader_link(i));
+                    let witness =
+                        |nth| child(Child::Witness, nth).and_then(|i| subject.witness_link(i));
+                    match kind {
+                        AnnotationKind::AngularDimension => NativeAnnotation::AngularDimension {
+                            id,
+                            source_entity,
+                            note,
+                            witnesses: [witness(0), witness(1)],
+                            vertex: [
+                                record.and_then(|record| record.number(4)),
+                                record.and_then(|record| record.number(5)),
+                            ],
+                            radius: record.and_then(|record| record.number(6)),
+                            leaders: [leader(0), leader(1)],
+                            transformation,
                         },
-                    ),
-                    transformation,
-                },
-                AnnotationKind::RadiusDimension => NativeAnnotation::RadiusDimension {
-                    id: subject.id(),
-                    source_entity: subject.source_entity(),
-                    form: subject.form,
-                    note: subject.note_link(1),
-                    leaders: [
-                        subject.leader_link(2),
-                        if subject.form == 1 {
-                            subject.leader_link(5)
-                        } else {
-                            None
+                        AnnotationKind::CurveDimension => NativeAnnotation::CurveDimension {
+                            id,
+                            source_entity,
+                            note,
+                            curves: [
+                                child(Child::Curve, 0)
+                                    .and_then(|i| subject.curve_link(i, global_table)),
+                                child(Child::Curve, 1)
+                                    .and_then(|i| subject.curve_link(i, global_table)),
+                            ],
+                            leaders: [leader(0), leader(1)],
+                            witnesses: [witness(0), witness(1)],
+                            transformation,
                         },
-                    ],
-                    center: [
-                        record.and_then(|record| record.number(3)),
-                        record.and_then(|record| record.number(4)),
-                    ],
-                    transformation,
-                },
+                        AnnotationKind::DiameterDimension => NativeAnnotation::DiameterDimension {
+                            id,
+                            source_entity,
+                            note,
+                            leaders: [leader(0), leader(1)],
+                            center: [
+                                record.and_then(|record| record.number(4)),
+                                record.and_then(|record| record.number(5)),
+                            ],
+                            transformation,
+                        },
+                        AnnotationKind::LinearDimension => NativeAnnotation::LinearDimension {
+                            id,
+                            source_entity,
+                            form: subject.form,
+                            note,
+                            leaders: [leader(0), leader(1)],
+                            witnesses: [witness(0), witness(1)],
+                            transformation,
+                        },
+                        AnnotationKind::OrdinateDimension => NativeAnnotation::OrdinateDimension {
+                            id,
+                            source_entity,
+                            form: subject.form,
+                            note,
+                            ordinate: child(Child::Ordinate, 0)
+                                .or_else(|| child(Child::Witness, 0))
+                                .and_then(|i| subject.ordinate_link(i)),
+                            supplemental_leader: leader(0),
+                            transformation,
+                        },
+                        AnnotationKind::PointDimension => NativeAnnotation::PointDimension {
+                            id,
+                            source_entity,
+                            note,
+                            leader: leader(0),
+                            enclosure: child(Child::Enclosure, 0).and_then(|i| {
+                                subject.annotation_entity_link(
+                                    i,
+                                    global_table,
+                                    ExpectationLabel::PointDimensionEnclosure,
+                                    |target| {
+                                        dimension_enclosure_type_allowed(
+                                            target.entity_type,
+                                            target.form,
+                                            global_table,
+                                        )
+                                    },
+                                )
+                            }),
+                            transformation,
+                        },
+                        AnnotationKind::RadiusDimension => NativeAnnotation::RadiusDimension {
+                            id,
+                            source_entity,
+                            form: subject.form,
+                            note,
+                            leaders: [
+                                leader(0),
+                                child(Child::CenterLeader, 0).and_then(|i| subject.leader_link(i)),
+                            ],
+                            center: [
+                                record.and_then(|record| record.number(3)),
+                                record.and_then(|record| record.number(4)),
+                            ],
+                            transformation,
+                        },
+                        other => {
+                            return Err(CodecError::Malformed(format!(
+                                "unexpected annotation kind: {other:?}"
+                            )))
+                        }
+                    }
+                }
             })
         },
     )

@@ -22,9 +22,9 @@ pub use admission::{
     TrackedUnknownEntry,
 };
 pub use engine::{
-    decode_whole_state_local, decode_whole_unit_local, decode_whole_unit_scoped, AsmEngineSnapshot,
-    AsmIncrementalEngine, AsmPagedArenas, AsmRewindCheckpoint, AsmStepError, AsmStepInput,
-    AsmStepOutput, WaveExecutionOutput, WaveStepInput, WaveStepResult,
+    decode_whole_local, decode_whole_unit_scoped, AsmEngineSnapshot, AsmIncrementalEngine,
+    AsmPagedArenas, AsmRewindCheckpoint, AsmStepError, AsmStepInput, AsmStepOutput,
+    WaveExecutionOutput, WaveStepInput, WaveStepResult, WholeDecodeMode,
 };
 pub use paged::{PagedArena, SlotDiffEntry, SlotPagedMap};
 pub use types::{

@@ -574,6 +574,57 @@ impl Builder {
         });
     }
 
+    pub(crate) fn set_last_pcurve_metadata(
+        &mut self,
+        parameter_range: Option<[f64; 2]>,
+        fit_tolerance: Option<f64>,
+    ) {
+        let pcurve = self.ir.geometry.pcurves.last_mut().expect("last pcurve");
+        pcurve.metadata = PcurveMetadata::General {
+            form: cadmpeg_ir::geometry::pcurve::PcurveGeneralForm::try_new(
+                None,
+                parameter_range,
+                fit_tolerance,
+            )
+            .expect("pcurve metadata"),
+        };
+    }
+
+    pub(crate) fn clear_last_pcurve_use_range(
+        &mut self,
+        face: &FaceId,
+        [ring, position]: [usize; 2],
+    ) {
+        let loop_id = self
+            .ir
+            .geometry
+            .faces
+            .iter()
+            .find(|candidate| candidate.id == *face)
+            .and_then(|face| face.loops.stated().nth(ring).cloned())
+            .expect("face loop");
+        let coedge_id = self
+            .ir
+            .geometry
+            .loops
+            .iter()
+            .find(|candidate| candidate.id == loop_id)
+            .and_then(|face_loop| face_loop.coedges().get(position).cloned())
+            .expect("loop coedge");
+        let coedge = self
+            .ir
+            .geometry
+            .coedges
+            .iter_mut()
+            .find(|candidate| candidate.id == coedge_id)
+            .expect("coedge");
+        coedge
+            .pcurves
+            .last_mut()
+            .expect("last pcurve use")
+            .parameter_range = None;
+    }
+
     pub(crate) fn cylinder(&mut self, frame: Frame, radius: f64) -> SurfaceId {
         let (origin, axis, reference) = frame.vectors();
         self.surface(SolvedSurfaceGeometry::Cylinder(

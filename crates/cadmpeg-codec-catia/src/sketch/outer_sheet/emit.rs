@@ -13,8 +13,8 @@ use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
-    BodyId, CoedgeId, CurveId, EdgeId, FaceId, IdentityError, LoopId, PointId, RegionId, ShellId,
-    SurfaceId, VertexId,
+    BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, RegionId, ShellId, SurfaceId,
+    VertexId,
 };
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{planar::polygon_area_twice, Point2, Vector3};
@@ -48,9 +48,9 @@ struct Prepared {
 fn sheet_id<T>(
     kind: &str,
     key: impl Display,
-    mint: impl FnOnce(String) -> Result<T, IdentityError>,
+    mint: impl FnOnce(String) -> Result<T, cadmpeg_ir::ids::IdentityError>,
 ) -> Result<T, CodecError> {
-    mint(format!("catia:outer-sheet:{kind}#{key}")).map_err(CodecError::malformed)
+    crate::ids::scoped_id("outer-sheet", kind, key, mint)
 }
 
 fn lifted(plan: &SheetPlan, point: Point2) -> Option<FinitePoint3> {

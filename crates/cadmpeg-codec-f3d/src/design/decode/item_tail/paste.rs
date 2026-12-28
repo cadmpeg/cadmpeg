@@ -3,6 +3,7 @@
 //! (f3d.md §3.1, "A paste or body-to-component timeline object").
 
 use cadmpeg_core::decode::{bounded_len, unique_keys, View};
+use cadmpeg_f3d_native::bytes::Utf16Controls;
 
 use super::{
     associated_count_at, reference, ClosingForm, ItemTails, COMPANION_TYPE_GUID, KIND_UNITS,
@@ -11,7 +12,7 @@ use super::{
 use crate::design::decode::scopes::base_feature::PASTE_BODIES_TYPE_GUID;
 use crate::design::decode::scopes::parameter_scope::family;
 use crate::layout::named_parameter_scope_tail as tail;
-use cadmpeg_f3d_native::bytes::lp_utf16_bounded_view_no_control;
+use cadmpeg_f3d_native::bytes::lp_utf16_bounded_view;
 use cadmpeg_f3d_native::records::entity_header::{DesignFeatureTimeline, DesignTimelinePaste};
 use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 
@@ -53,7 +54,8 @@ impl ItemTails<'_> {
     }
 
     fn associated(&self, record: &[u8], kind_at: usize) -> Option<Vec<u64>> {
-        let (_, kind_end) = lp_utf16_bounded_view_no_control(record, kind_at, 1..=KIND_UNITS)?;
+        let (_, kind_end) =
+            lp_utf16_bounded_view(record, kind_at, 1..=KIND_UNITS, Utf16Controls::Reject)?;
         let count_at = associated_count_at(record, kind_end)?;
         let mut cursor = count_at.checked_add(4)?;
         let count = bounded_len(
@@ -90,11 +92,10 @@ impl ItemTails<'_> {
     }
 
     fn is_base(&self, target: u64) -> bool {
-        self.types.get(&target).is_some_and(|registered| {
-            registered
-                .iter()
-                .any(|guid| family::from_type_guid(guid) == Some(DesignFeatureKind::BaseFeature))
-        })
+        self.types
+            .of(target)
+            .iter()
+            .any(|guid| family::from_type_guid(guid) == Some(DesignFeatureKind::BaseFeature))
     }
 }
 

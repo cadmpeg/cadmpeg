@@ -16,7 +16,7 @@ mod order;
 mod references;
 mod scope;
 mod unread;
-mod walk;
+pub(in crate::validate) mod walk;
 
 use std::sync::Arc;
 
@@ -98,7 +98,10 @@ fn is_empty(ir: &CadIr) -> bool {
         && process.states.is_empty()
 }
 
-fn as_process<T>(findings: &mut Vec<Finding>, check: impl FnOnce(&mut Vec<Finding>) -> T) -> T {
+pub(in crate::validate) fn as_process<T>(
+    findings: &mut Vec<Finding>,
+    check: impl FnOnce(&mut Vec<Finding>) -> T,
+) -> T {
     let mut design = Vec::new();
     let result = check(&mut design);
     findings.extend(design.into_iter().map(|finding| Finding {
