@@ -767,15 +767,17 @@ impl BodyCount {
     }
 }
 
-/// Whether each seed of `pattern` is a body or a feature that makes one. The
-/// instances of another seed, for example a cut, can part a body.
+/// Whether `pattern` makes only bodies of their own: each seed is a body or a
+/// feature that makes one, and no instance joins its seed. A joined instance
+/// that does not touch its seed is a piece of the same body, and the instances
+/// of another seed, for example a cut, can part a body.
 fn copies_bodies(
     pattern: &cadmpeg_ir::design::ops::body::Pattern,
     lineage: &super::lower::Lineage,
 ) -> bool {
     use cadmpeg_ir::design::ops::body::PatternSeeds;
     match &pattern.seeds {
-        PatternSeeds::Bodies { .. } => true,
+        PatternSeeds::Bodies { join, .. } => !join.unwrap_or(false),
         PatternSeeds::Features { features, .. } => match &features.picks {
             Picks::Named(picks) => picks.as_slice().iter().all(|pick| {
                 matches!(&pick.target, PickTarget::FeatureResult(seed) if lineage.body_counter.is_maker(seed))
@@ -1525,7 +1527,7 @@ fn assembly_body_groups<'a>(
 /// What can make the bodies of a part that the writer does not count.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Uncounted {
-    /// Patterns of bodies alone.
+    /// Patterns that make only bodies of their own.
     Copies,
     /// Also a feature that makes several bodies or parts one.
     Pieces,
@@ -2594,8 +2596,9 @@ fn build_document(
 /// that of another body. The names of an import are certain where no other
 /// record changes a body and no `new_body` comes before the import. The writer
 /// counts no copy that a pattern or a move makes, so records with a live copy
-/// give no such loss, except where the writer finds that another feature can
-/// make bodies that it does not count (`has_pieces`).
+/// give no such loss, except where the writer finds that another feature, or a
+/// pattern that joins its instances, can make bodies that it does not count
+/// (`has_pieces`).
 fn assumed_body_names<'a>(
     ir: &CadIr,
     assembly: &AssemblyPlan,

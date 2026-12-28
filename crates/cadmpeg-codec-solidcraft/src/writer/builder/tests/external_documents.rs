@@ -256,14 +256,17 @@ fn a_record_names_a_body_behind_several_bodies_beside_an_external_document() {
 }
 
 /// The name of the one body that a pattern copies is certain. It can be that of
-/// another body where the copied feature makes several.
+/// another body where the pattern joins its instances to the body, which can
+/// stay apart from it, and where the copied feature makes several.
 #[test]
 fn a_record_names_a_body_beside_its_copies_and_an_external_document() {
-    let mut ir = with_later(extrusion_and_box(), None);
-    attach_sketch(&mut ir, "Small", boss_top(), [1.0, 1.0, 10.0]);
-    design::push_feature(&mut ir, "Copies", body_pattern("Boss", false));
-    remember_records(&mut ir, "Boss", design::cube().geometry);
-    assert_part_with_uncounted_bodies(&state_current(ir), 0);
+    for (join, names) in [(false, 0), (true, 1)] {
+        let mut ir = with_later(extrusion_and_box(), None);
+        attach_sketch(&mut ir, "Small", boss_top(), [1.0, 1.0, 10.0]);
+        design::push_feature(&mut ir, "Copies", body_pattern("Boss", join));
+        remember_records(&mut ir, "Boss", design::cube().geometry);
+        assert_part_with_uncounted_bodies(&state_current(ir), names);
+    }
 
     let mut several = two_rectangles();
     let after_boss = several.geometry.clone();
@@ -334,6 +337,20 @@ pub(super) fn unsupported_and_a_square() -> CadIr {
     design::push_extrusion(&mut ir, "Pad", "Square", Boolean::NewBody, 10.0);
     append_body(&mut ir, second_box());
     ir
+}
+
+/// Beside an external document one import holds all bodies of a part with a
+/// feature that cannot be written.
+#[test]
+fn one_import_holds_a_part_with_an_unsupported_feature_beside_an_external_document() {
+    let ir = state_current(unsupported_and_a_square());
+    let built = build(&with_source(&ir)).unwrap();
+    assert_eq!(built.frozen_imports, 1);
+    let [import] = built.document["features"].as_array().unwrap().as_slice() else {
+        panic!("one import: {}", built.document["features"]);
+    };
+    let names = import["body_names"].as_array().unwrap();
+    assert_eq!(names.len(), ir.geometry.bodies.len());
 }
 
 /// `ir` with a later sketch of a small square, and with the extrusion `Later`

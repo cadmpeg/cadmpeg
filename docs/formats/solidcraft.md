@@ -405,7 +405,8 @@ certain and cause no report where no other feature changes a body and no
 writer counts no copy that a pattern or a move makes, and gives no such report
 where it writes one before the rollback position. A part beside an external
 document that no occurrence places is an exception: the writer gives the report
-where another feature can also make bodies that it does not count. It reports
+where another feature, or a pattern that joins its instances, can also make
+bodies that it does not count. It reports
 `solidcraft/writer.feature-bodies-assumed` for such a part, where a feature can
 make the bodies that the writer does not count. The count for this report
 includes a rolled-back `new_body`.

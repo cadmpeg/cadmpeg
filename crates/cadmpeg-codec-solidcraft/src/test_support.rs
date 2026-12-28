@@ -145,15 +145,8 @@ pub(crate) const CACHED_DESIGN: &[u8] =
     include_bytes!("../tests/golden/fixtures/design-container-v57-cached.sc");
 
 pub(crate) fn with_context<T>(body: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
-    with_policy(&DecodePolicy::default(), body)
-}
-
-pub(crate) fn with_policy<T>(
-    policy: &DecodePolicy,
-    body: impl FnOnce(&DecodeContext<'_>) -> T,
-) -> T {
     let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, policy).unwrap();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
     body(&ctx)
 }
 
