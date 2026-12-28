@@ -1473,6 +1473,9 @@ impl<'a> Reduction<'a> {
     }
 
     fn drop_unwritable_pcurves(&mut self) {
+        if self.ir.geometry.pcurves.is_empty() {
+            return;
+        }
         let native = self
             .ir
             .native

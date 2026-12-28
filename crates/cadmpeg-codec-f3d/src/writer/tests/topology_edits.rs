@@ -532,13 +532,33 @@ fn wire_body_with_straight_direction(direction: [f64; 3], reverse_edge_use: bool
 
 #[test]
 fn straight_curve_nonunit_direction_preserves_scale_on_range_and_origin_edits() {
-    let decoded = decode_full_smbh(&wire_body_with_straight_direction([2.0, 0.0, 0.0], false));
+    let source = wire_body_with_straight_direction([2.0, 0.0, 0.0], false);
+    let decoded = decode_full_smbh(&source);
     let (mut edited_range, _, fidelity) = decoded.clone().into_parts();
     let original_range = edited_range.geometry.edges[0].param_range().unwrap().get();
     let new_end = original_range[1] + 10.0;
     let curve = edited_range.geometry.edges[0].curve().cloned();
     edited_range.geometry.edges[0].carrier =
         cadmpeg_ir::topology::EdgeCarrier::new(curve, Some([original_range[0], new_end])).unwrap();
+    let end_vertex = edited_range.geometry.edges[0].ends.clone().unwrap().end;
+    let end_point = edited_range
+        .geometry
+        .vertices
+        .iter()
+        .find(|v| v.id == end_vertex)
+        .unwrap()
+        .point
+        .clone();
+    edited_range
+        .geometry
+        .points
+        .iter_mut()
+        .find(|p| p.id == end_point)
+        .unwrap()
+        .set_position(
+            cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(new_end, 0.0, 0.0))
+                .unwrap(),
+        );
     let range_round_trip =
         rewrite_and_decode_full(&edited_range, &fidelity, "non-unit straight range edit");
     let got_range = range_round_trip.ir().geometry.edges[0]
@@ -548,10 +568,8 @@ fn straight_curve_nonunit_direction_preserves_scale_on_range_and_origin_edits() 
     assert!(
         (got_range[0] - original_range[0]).abs() < 1.0e-9
             && (got_range[1] - new_end).abs() < 1.0e-9,
-        "original={original_range:?} expected [{}, {new_end}], got {got_range:?}, curve={:?}, edges={:?}",
+        "original={original_range:?} expected [{}, {new_end}], got {got_range:?}",
         original_range[0],
-        range_round_trip.ir().geometry.curves.first(),
-        range_round_trip.ir().geometry.edges.first(),
     );
 
     let (mut edited_origin, _, fidelity) = decoded.into_parts();
@@ -566,8 +584,29 @@ fn straight_curve_nonunit_direction_preserves_scale_on_range_and_origin_edits() 
         *line.direction().as_raw(),
     )
     .unwrap();
-    let origin_round_trip =
-        rewrite_and_decode_full(&edited_origin, &fidelity, "non-unit straight origin edit");
+    let mut patched = Vec::new();
+    crate::test_support::plan_inherited_write(&edited_origin, &fidelity, &mut patched)
+        .expect("non-unit straight origin edit");
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&patched)).expect("zip archive");
+    let mut smbh = Vec::new();
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).unwrap();
+        if entry.name().ends_with(".smbh") {
+            std::io::Read::read_to_end(&mut entry, &mut smbh).unwrap();
+            break;
+        }
+    }
+    let scaled_dir: [u8; 24] = [2.0_f64, 0.0, 0.0]
+        .into_iter()
+        .flat_map(f64::to_le_bytes)
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap();
+    assert!(
+        smbh.windows(24).any(|window| window == scaled_dir),
+        "origin edit must preserve the stored straight direction magnitude 2.0"
+    );
+    let origin_round_trip = crate::test_support::native_fixture::decode_full(&patched);
     let got_origin_range = origin_round_trip.ir().geometry.edges[0]
         .param_range()
         .unwrap()

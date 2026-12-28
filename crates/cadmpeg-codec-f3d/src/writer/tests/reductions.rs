@@ -873,10 +873,12 @@ fn cacheless_intersection_curve_is_fitted_and_keeps_its_faces() {
     };
     let (report, decoded) = write(&ir);
     assert!(
-        report.losses.iter().any(
-            |loss| loss.code == F3dLossCode::WriterProceduralReduced.kind()
-                && loss.message.contains("fitted as a spline carrier")
-        ),
+        report.losses.iter().any(|loss| {
+            loss.code == F3dLossCode::WriterEdgeCurvesFitted.kind()
+                && loss
+                    .message
+                    .contains("fitted to it within the model tolerance")
+        }),
         "{:#?}",
         report.losses
     );

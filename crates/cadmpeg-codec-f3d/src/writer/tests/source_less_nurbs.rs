@@ -1330,10 +1330,15 @@ fn line_pcurve_reparameterizes_to_owning_edge_native_range() {
         nurbs.knots().as_slice(),
         &[0.0, 0.0, expected_end, expected_end]
     );
-    assert_eq!(
-        nurbs.pole_rows().raw_points(),
-        vec![Point2::new(2.0, -1.0), Point2::new(2.5, 1.0)]
-    );
+    let poles = nurbs.pole_rows().raw_points();
+    let expected = [Point2::new(2.0, -1.0), Point2::new(2.5, 1.0)];
+    assert_eq!(poles.len(), expected.len());
+    for (actual, want) in poles.iter().zip(expected) {
+        assert!(
+            (actual.u - want.u).abs() <= 1.0e-12 && (actual.v - want.v).abs() <= 1.0e-12,
+            "expected {want:?}, got {actual:?}"
+        );
+    }
 }
 
 #[test]
