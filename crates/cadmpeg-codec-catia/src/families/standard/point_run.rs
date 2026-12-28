@@ -70,7 +70,6 @@ struct Spine {
 
 pub(crate) struct DisplaySpine {
     pub(crate) face_start: usize,
-    pub(crate) face_count: usize,
     pub(crate) vertices: Vec<[f64; 3]>,
 }
 
@@ -78,7 +77,6 @@ pub(crate) fn display_spine(main: &[u8]) -> Option<DisplaySpine> {
     if let Some(spine) = parse_spine(main) {
         return Some(DisplaySpine {
             face_start: spine.face_start,
-            face_count: spine.face_count,
             vertices: spine.vertices,
         });
     }
@@ -96,7 +94,6 @@ pub(crate) fn display_run(
         .or_else(|| analytic::parse_tables(main, &run))?;
     Some(DisplaySpine {
         face_start: tables.face_start,
-        face_count: tables.face_count,
         vertices: tables.vertices,
     })
 }

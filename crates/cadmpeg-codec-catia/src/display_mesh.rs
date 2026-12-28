@@ -1029,6 +1029,7 @@ fn table_sets(tables: &[VisualizationTable]) -> Vec<BTreeSet<[u64; 3]>> {
     tables.iter().map(|table| row_bits(&table.rows)).collect()
 }
 
+#[cfg(test)]
 fn select_table(run: &ParsedRun, tables: &[VisualizationTable]) -> Option<usize> {
     select_prepared(run, tables, &table_sets(tables))
 }
