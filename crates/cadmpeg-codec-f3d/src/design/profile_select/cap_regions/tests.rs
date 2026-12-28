@@ -1523,3 +1523,50 @@ fn a_line_within_a_chord_of_a_sampled_circle_enters_it() {
         "a line deeper than the chord error of a sampled circle is inside"
     );
 }
+
+#[test]
+fn a_clamped_spline_through_the_middle_of_a_wide_rectangle_enters_it() {
+    let work = ProfileGeometryWork::new();
+    let context = ctx();
+    let edges = polygon(
+        "wide",
+        &[(0.0, 0.0), (200.0, 0.0), (200.0, 20.0), (0.0, 20.0)],
+    );
+    let boundary = edges
+        .iter()
+        .map(|entity| boundary_use(entity, [0.0, 1.0]))
+        .collect();
+    let region = SketchProfileRegion::trimmed(boundary, Vec::new()).unwrap();
+    let enters = |name: &str, height: f64| {
+        let curve = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![Point2::new(0.0, height), Point2::new(200.0, height)],
+            None,
+            false,
+        )
+        .unwrap();
+        let spline = SketchEntity::new(
+            SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap(),
+            xy_sketch().id,
+            SketchGeometry::Curve(PlanarCurve::Nurbs(curve)),
+        );
+        super::overlap::curve_enters_region_interior(
+            &spline,
+            std::slice::from_ref(&region),
+            &edges,
+            TOLERANCE,
+            &work,
+            &context,
+        )
+        .unwrap()
+    };
+    assert!(
+        enters("inside", 10.0),
+        "a clamped spline through the middle of a 200 by 20 rectangle is inside"
+    );
+    assert!(
+        !enters("above", 40.0),
+        "a clamped spline above a 200 by 20 rectangle stays outside"
+    );
+}
