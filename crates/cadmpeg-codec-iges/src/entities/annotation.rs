@@ -1012,15 +1012,7 @@ pub(super) fn project(
                 // Keep valid dimensions in `decoded` so attached notes still find
                 // their owner, while charging EntityRetainedUnprojected because
                 // no neutral dimension record is emitted.
-                super::push_attributed_loss(
-                    &mut losses,
-                    entry,
-                    crate::loss::IgesLossCode::EntityRetainedUnprojected,
-                    format_args!(
-                        "IGES entity type {} form {} retained without neutral projection",
-                        entry.entity_type, entry.form
-                    ),
-                );
+                losses.push(super::retained_note(entry));
             }
             decoded.insert(entry.sequence);
         } else {

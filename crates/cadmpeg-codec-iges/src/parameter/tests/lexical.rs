@@ -20,7 +20,7 @@ fn numeric_parameter_and_delimiter_must_share_a_card() {
     bytes.extend_from_slice(b",2,3,0;");
 
     assert!(matches!(
-        tokenize(&bytes, &[64], b',', b';', GlobalTable::V5Later),
+        tokenize(&bytes, b',', b';', GlobalTable::V5Later),
         Err(TokenizeFailure::Defect(
             ParameterDefect::NumericCrossesCard,
             4
@@ -33,11 +33,10 @@ fn card_crossing_checks_search_the_card_boundaries_of_a_long_record() {
     let fields_per_card = 16;
     let cards = 1 << 14;
     let mut bytes = b"1.0,".repeat(fields_per_card * cards);
-    let boundaries: Vec<_> = (1..=cards).map(|card| card * 64).collect();
     let last = bytes.len() - 1;
     bytes[last] = b';';
 
-    let (tokens, consumed) = tokenize(&bytes, &boundaries, b',', b';', GlobalTable::V5Later)
+    let (tokens, consumed) = tokenize(&bytes, b',', b';', GlobalTable::V5Later)
         .unwrap_or_else(|_| panic!("no field crosses a card"));
     assert_eq!(consumed, bytes.len());
     assert_eq!(tokens.len(), fields_per_card * cards);
@@ -47,7 +46,7 @@ fn card_crossing_checks_search_the_card_boundaries_of_a_long_record() {
     let crossing = last - 64;
     bytes[crossing] = b'0';
     assert!(matches!(
-        tokenize(&bytes, &boundaries, b',', b';', GlobalTable::V5Later),
+        tokenize(&bytes, b',', b';', GlobalTable::V5Later),
         Err(TokenizeFailure::Defect(ParameterDefect::NumericCrossesCard, start))
             if start == crossing - 3
     ));
@@ -55,7 +54,7 @@ fn card_crossing_checks_search_the_card_boundaries_of_a_long_record() {
 
 #[test]
 fn a_zero_hollerith_count_is_not_a_null_string() {
-    let (tokens, _) = tokenize(b"116,0H,2,3,0;", &[64], b',', b';', GlobalTable::V5Later)
+    let (tokens, _) = tokenize(b"116,0H,2,3,0;", b',', b';', GlobalTable::V5Later)
         .unwrap_or_else(|_| panic!("delimited zero-length Hollerith keeps later fields framed"));
     assert_eq!(
         tokens[1].value,
@@ -64,7 +63,7 @@ fn a_zero_hollerith_count_is_not_a_null_string() {
     assert_eq!(tokens[2].value, TokenValue::Integer(2));
 
     assert!(matches!(
-        tokenize(b"116,0Hx,2,3,0;", &[64], b',', b';', GlobalTable::V5Later),
+        tokenize(b"116,0Hx,2,3,0;", b',', b';', GlobalTable::V5Later),
         Err(TokenizeFailure::Defect(
             ParameterDefect::HollerithCountZero,
             4
@@ -77,14 +76,14 @@ fn a_zero_hollerith_count_is_not_a_null_string() {
 
 #[test]
 fn numeric_fields_may_have_leading_but_not_embedded_or_trailing_blanks() {
-    let (tokens, _) = tokenize(b"116, 1,2,3,0;", &[64], b',', b';', GlobalTable::V5Later)
+    let (tokens, _) = tokenize(b"116, 1,2,3,0;", b',', b';', GlobalTable::V5Later)
         .unwrap_or_else(|_| panic!("leading blanks are ignored"));
     assert_eq!(tokens[1].value, TokenValue::Integer(1));
 
     for field in [b"1  ".as_slice(), b"1 2".as_slice()] {
         let bytes = [b"116,".as_slice(), field, b",2,3,0;".as_slice()].concat();
         assert!(matches!(
-            tokenize(&bytes, &[64], b',', b';', GlobalTable::V5Later)
+            tokenize(&bytes, b',', b';', GlobalTable::V5Later)
                 .unwrap_or_else(|_| panic!("framed field"))
                 .0[1]
                 .value,
@@ -178,7 +177,7 @@ fn a_hollerith_payload_may_cross_a_card_but_its_header_may_not() {
     payload_crosses.extend(std::iter::repeat_n(b'0', 56));
     payload_crosses.push(b'1');
     payload_crosses.extend_from_slice(b",4Habcd,;");
-    let (tokens, _) = tokenize(&payload_crosses, &[64], b',', b';', GlobalTable::V5Later)
+    let (tokens, _) = tokenize(&payload_crosses, b',', b';', GlobalTable::V5Later)
         .unwrap_or_else(|_| panic!("a Hollerith payload may cross its card boundary"));
     assert!(matches!(tokens[2].value, TokenValue::String(ref value) if ***value == b"abcd"));
 
@@ -186,7 +185,7 @@ fn a_hollerith_payload_may_cross_a_card_but_its_header_may_not() {
     header_crosses.extend(std::iter::repeat_n(b'0', 57));
     header_crosses.push(b'1');
     header_crosses.extend_from_slice(b",4Habcd,;");
-    let (tokens, _) = tokenize(&header_crosses, &[64], b',', b';', GlobalTable::V5Later)
+    let (tokens, _) = tokenize(&header_crosses, b',', b';', GlobalTable::V5Later)
         .unwrap_or_else(|_| panic!("a split Hollerith header leaves later boundaries known"));
     assert!(matches!(
         tokens[2].value,
@@ -197,14 +196,14 @@ fn a_hollerith_payload_may_cross_a_card_but_its_header_may_not() {
 #[test]
 fn hollerith_string_bytes_follow_the_declared_dialect() {
     let bytes = b"116,3Ha\0c,2,3,0;";
-    let (tokens, _) = tokenize(bytes, &[64], b',', b';', GlobalTable::V4_0)
+    let (tokens, _) = tokenize(bytes, b',', b';', GlobalTable::V4_0)
         .unwrap_or_else(|_| panic!("IGES 4.0 permits ASCII control bytes in strings"));
     assert!(matches!(
         tokens[1].value,
         TokenValue::String(ref value) if ***value == b"a\0c"
     ));
 
-    let (tokens, _) = tokenize(bytes, &[64], b',', b';', GlobalTable::V5Later)
+    let (tokens, _) = tokenize(bytes, b',', b';', GlobalTable::V5Later)
         .unwrap_or_else(|_| panic!("a forbidden byte leaves later boundaries known"));
     assert!(matches!(
         tokens[1].value,

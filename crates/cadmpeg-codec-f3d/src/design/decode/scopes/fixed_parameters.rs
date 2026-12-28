@@ -192,16 +192,17 @@ fn reference_aware_lane_owners(
     prologue: DesignExtrudePrologue,
 ) -> Option<ReferenceAwareLaneOwners> {
     let DesignExtrudePrologue::ReferenceAware {
-        operation_offset,
+        common,
         extent,
-        side_extent_discriminators,
-        side_extent_discriminator_offsets,
         first_side_target_ordinal: None,
         ..
     } = prologue
     else {
         return None;
     };
+    let operation_offset = common.operation_offset;
+    let side_extent_discriminators = common.side_extent_discriminators;
+    let side_extent_discriminator_offsets = common.side_extent_discriminator_offsets;
     if !matches!(
         extent,
         DesignExtrudeExtent::OneSidedDistance

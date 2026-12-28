@@ -2172,7 +2172,7 @@ pub(super) fn project(
         });
 
         ctx.charge_entities(1, "iges_geometry_surfaces")?;
-        let _attached = procedural_admission.add_surface(
+        let _attached = procedural_admission.add(
             &mut ir.geometry,
             &surface_id,
             ProceduralSurface::new(
@@ -2378,7 +2378,7 @@ pub(super) fn project(
             })?;
 
             ctx.charge_entities(1, "iges_geometry_surfaces")?;
-            let _attached = procedural_admission.add_surface(&mut ir.geometry, &surface_id, ProceduralSurface::new(
+            let _attached = procedural_admission.add(&mut ir.geometry, &surface_id, ProceduralSurface::new(
                     procedural_id,
                     ProceduralSurfaceDefinition::Extrusion(
                         cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction::legacy(
@@ -2518,7 +2518,7 @@ pub(super) fn project(
         })?;
 
         ctx.charge_entities(1, "iges_geometry_surfaces")?;
-        let _attached = procedural_admission.add_surface(
+        let _attached = procedural_admission.add(
             &mut ir.geometry,
             &surface_id,
             ProceduralSurface::new(
@@ -2695,7 +2695,7 @@ pub(super) fn project(
             let (surface_id, procedural_id) = push_procedural_surface(ir, sequences, ctx, entry)?;
 
             ctx.charge_entities(1, "iges_geometry_surfaces")?;
-            let _attached = procedural_admission.add_surface(
+            let _attached = procedural_admission.add(
                 &mut ir.geometry,
                 &surface_id,
                 cadmpeg_ir::geometry::surface_payloads::RevolutionSurfaceConstruction::try_new(
@@ -2905,8 +2905,7 @@ pub(super) fn project(
                 ProceduralSurfaceDefinition::Revolution(admitted_payload),
                 Some(bounds),
             );
-            let _attached =
-                procedural_admission.add_surface(&mut ir.geometry, &surface_id, procedural)?;
+            let _attached = procedural_admission.add(&mut ir.geometry, &surface_id, procedural)?;
         }
         decoded.insert(entry.sequence);
     }
@@ -2921,7 +2920,7 @@ pub(super) fn project(
             if let Some(staged) = staged {
                 sequences.record_surface(&staged.surface_id, staged.sequence);
                 ir.geometry.surfaces.push(staged.surface);
-                let _attached = procedural_admission.add_surface(
+                let _attached = procedural_admission.add(
                     &mut ir.geometry,
                     &staged.surface_id,
                     staged.procedural,
@@ -3123,7 +3122,7 @@ pub(super) fn project(
             ir.geometry.surfaces.push(surface);
             if let Some(procedural) = procedural {
                 let _attached =
-                    procedural_admission.add_surface(&mut ir.geometry, &surface_id, procedural)?;
+                    procedural_admission.add(&mut ir.geometry, &surface_id, procedural)?;
             }
         }
     }

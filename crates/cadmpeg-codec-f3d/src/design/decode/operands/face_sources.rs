@@ -303,26 +303,21 @@ pub(crate) fn face_source_record_is_registered(
     let Some(segment) = cadmpeg_f3d_native::ids::design_segment(source_id) else {
         return false;
     };
-    let mut matches = types.iter().filter(|row| {
-        cadmpeg_f3d_native::ids::design_segment(row.id()) == Some(segment)
-            && role.matches(row)
-            && row
-                .entities
-                .values()
-                .any(|entity| *entity == u64::from(record_index))
-    });
-    let Some(row) = matches.next() else {
+    let rows = || {
+        types
+            .iter()
+            .filter(|row| cadmpeg_f3d_native::ids::design_segment(row.id()) == Some(segment))
+            .map(|row| &**row)
+            .enumerate()
+    };
+    let Some((_, row)) = crate::metastream::sole_row(
+        rows().filter(|(_, row)| role.matches(row)),
+        u64::from(record_index),
+    ) else {
         return false;
     };
-    if matches.next().is_some() {
-        return false;
-    }
-    let ordinal = types
-        .iter()
-        .filter(|other| {
-            cadmpeg_f3d_native::ids::design_segment(other.id()) == Some(segment)
-                && other.byte_offset < row.byte_offset
-        })
+    let ordinal = rows()
+        .filter(|(_, other)| other.byte_offset < row.byte_offset)
         .count();
     cadmpeg_f3d_native::records::references::tagged_row(class_tag) == Some(ordinal)
 }

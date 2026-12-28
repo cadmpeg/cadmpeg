@@ -322,7 +322,11 @@ fn read_streams(
             .map(|(code, row)| (*code, (row.type_guid.as_str(), row.version)))
             .collect::<HashMap<_, _>>();
         let body_owners = if full_history_payloads {
-            timeline_body_owners(bytes, &records, class_types.values().copied())
+            timeline_body_owners(
+                bytes,
+                &records,
+                crate::design::decode::meta::bulk_stream_types(types, &entry.name),
+            )
         } else {
             HashMap::new()
         };

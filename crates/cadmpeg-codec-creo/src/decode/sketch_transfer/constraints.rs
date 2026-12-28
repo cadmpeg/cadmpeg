@@ -44,7 +44,6 @@ use crate::decode::sketch_transfer::loci::{
 };
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
-use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::{
     design::ids::ParameterId,
     scalar::{Angle, Length},
@@ -518,9 +517,7 @@ fn admitted_radius_dimensions(
                 let value = dimension.value.resolved().filter(|value| {
                     *value > 0.0
                         && dimension.dimension_type == 3
-                        && FiniteReal::new(*value)
-                            .zip(FiniteReal::new(equation.value.get()))
-                            .is_some_and(|(first, second)| approximately_equal(first, second))
+                        && approximately_equal(*value, equation.value.get())
                 });
                 Ok(value.map(|value| (equation, parameter, value)))
             }),
@@ -659,10 +656,7 @@ fn section_equation_dimension_parameter(
     let Some(Some((parameter, dimension_value))) = parameters.get(&variable) else {
         return None;
     };
-    if (FiniteReal::new(*dimension_value))
-        .zip(FiniteReal::new(value))
-        .is_some_and(|(first, second)| approximately_equal(first, second))
-    {
+    if approximately_equal(*dimension_value, value) {
         Some(parameter.clone())
     } else {
         None
@@ -1079,9 +1073,7 @@ pub(super) fn section_equation_axis_distance_constraints_resolved(
                 return Ok(None);
             };
             if !matches!(dimension.dimension_type, 1..=5)
-                || !(FiniteReal::new(dimension_value))
-                    .zip(FiniteReal::new(equation.value))
-                    .is_some_and(|(first, second)| approximately_equal(first, second))
+                || !approximately_equal(dimension_value, equation.value)
             {
                 return Ok(None);
             }
@@ -1308,15 +1300,7 @@ fn radius_binding_contradicts(
         .relations
         .iter()
         .flat_map(|relations| &relations.rows)
-        .filter(|row| {
-            row.relation_type == 14
-                && row.sign == 1
-                && row.operand_vectors.is_some_and(|vectors| {
-                    vectors[0] == [Some(radius_id), Some(0), Some(0), Some(0)]
-                        && vectors[1] == [Some(0); 4]
-                        && vectors[2] == [Some(15), Some(0), Some(0), Some(0)]
-                })
-        })
+        .filter(|row| row.bound_radius() == Some(radius_id))
         .filter_map(|row| radius_of(row.dimension_id));
     scalars
         .chain(radial_relations)
@@ -1651,43 +1635,36 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                             dimension.dimension_type,
                         ));
                     }
-                    if relation.relation_type == 14
-                        && relation.sign == 1
-                        && matches!(dimension.dimension_type, 1..=5)
-                        && relation.operand_vectors?[1] == [Some(0); 4]
-                        && relation.operand_vectors?[2] == [Some(15), Some(0), Some(0), Some(0)]
-                    {
-                        let vectors = relation.operand_vectors?;
-                        let [Some(radius_id), Some(0), Some(0), Some(0)] = vectors[0] else {
-                            return None;
-                        };
-                        let (external_id, _) = crate::uniqueness::exactly_one(
-                            segments
-                                .iter()
-                                .filter(|segment| {
-                                    matches!(
-                                        segment.kind,
-                                        crate::feature::definitions::FeatureSegmentKind::Arc(_)
+                    if matches!(dimension.dimension_type, 1..=5) {
+                        if let Some(radius_id) = relation.bound_radius() {
+                            let (external_id, _) = crate::uniqueness::exactly_one(
+                                segments
+                                    .iter()
+                                    .filter(|segment| {
+                                        matches!(
+                                            segment.kind,
+                                            crate::feature::definitions::FeatureSegmentKind::Arc(_)
+                                        )
+                                    })
+                                    .map(|segment| (segment.external_id, segment.radius_ref))
+                                    .chain(
+                                        definition
+                                            .segments
+                                            .iter()
+                                            .flat_map(|table| table.rows.circles())
+                                            .map(|segment| {
+                                                (segment.external_id, Some(segment.radius_ref))
+                                            }),
                                     )
-                                })
-                                .map(|segment| (segment.external_id, segment.radius_ref))
-                                .chain(
-                                    definition
-                                        .segments
-                                        .iter()
-                                        .flat_map(|table| table.rows.circles())
-                                        .map(|segment| {
-                                            (segment.external_id, Some(segment.radius_ref))
-                                        }),
-                                )
-                                .filter(|(_, radius_ref)| *radius_ref == Some(radius_id)),
-                        )?;
-                        known_entities.contains(&external_id).then_some(())?;
-                        return Some(circular_dimension_constraint(
-                            sketch_entity_id(sketch, external_id)?,
-                            parameter,
-                            dimension.dimension_type,
-                        ));
+                                    .filter(|(_, radius_ref)| *radius_ref == Some(radius_id)),
+                            )?;
+                            known_entities.contains(&external_id).then_some(())?;
+                            return Some(circular_dimension_constraint(
+                                sketch_entity_id(sketch, external_id)?,
+                                parameter,
+                                dimension.dimension_type,
+                            ));
+                        }
                     }
                     if relation.relation_type != 0 || !matches!(relation.sign, 0 | 1 | 0xf6) {
                         return None;

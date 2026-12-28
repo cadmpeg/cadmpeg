@@ -123,7 +123,7 @@ fn a_face_on_a_cacheless_extrusion_is_left_out_and_the_body_is_written() {
     );
     let faces = loss(&losses, "writer.faces-omitted").unwrap();
     assert!(
-        faces.message.contains(face.as_str()) && faces.message.contains("Extrusion"),
+        faces.message.contains(face.as_str()) && faces.message.contains("extrusion"),
         "{}",
         faces.message
     );

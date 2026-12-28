@@ -2733,7 +2733,7 @@ fn boundary_extent(
                 let parameter =
                     start + (end - start) * f64::from(step) / f64::from(BOUNDARY_EXTENT_STEPS);
                 let Some(point) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                    cadmpeg_ir::eval::decode::curve_point_solved(ctx, geometry, parameter),
+                    cadmpeg_ir::eval::decode::curve_point(ctx, geometry, parameter),
                 )?)?
                 else {
                     continue;
@@ -3394,12 +3394,14 @@ fn stage_trimmed_entry_reading<'entry>(
     let base_losses_len = losses.len();
     let base_dependencies_len = face_dependencies.len();
     let base_curves_apart = reading.curves_apart;
+    let base_dropped_inner = dropped_inner;
     let mut arc_angle_shift: Option<(usize, f64)> = None;
     let mut drafts = Vec::new();
     loop {
         losses.truncate(base_losses_len);
         face_dependencies.truncate(base_dependencies_len);
         reading.curves_apart = base_curves_apart;
+        dropped_inner = base_dropped_inner;
         implicit_boundary_curves.clear();
         implicit_boundary_pcurves.clear();
         loop_ids.clear();

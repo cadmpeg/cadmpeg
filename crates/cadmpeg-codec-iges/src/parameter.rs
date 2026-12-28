@@ -2666,7 +2666,6 @@ pub(crate) fn reread(bytes: &[u8], global: &ResolvedGlobal) -> Option<Vec<Token>
 #[cfg(test)]
 fn tokenize(
     bytes: &[u8],
-    _card_boundaries: &[usize],
     parameter_delimiter: u8,
     record_delimiter: u8,
     global_table: GlobalTable,

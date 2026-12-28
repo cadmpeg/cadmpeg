@@ -241,6 +241,7 @@ fn closed_edge_two_pcurve_chain_resolves_reversed_direction() {
     let co_id = CoedgeId::mint("test:iges:coedge#c").expect("identity grammar");
     let p1_id = PcurveId::mint("test:iges:pcurve#half1").expect("identity grammar");
     let p2_id = PcurveId::mint("test:iges:pcurve#half2").expect("identity grammar");
+    let still = PcurveId::mint("test:iges:pcurve#still").expect("identity grammar");
 
     ir.geometry.points.push(Point::new(
         pt_id.clone(),
@@ -282,16 +283,34 @@ fn closed_edge_two_pcurve_chain_resolves_reversed_direction() {
             .unwrap(),
         )
     };
-    for (id, x_axis, y_axis) in [
-        (p1_id.clone(), Point2::new(1.0, 0.0), Point2::new(0.0, -1.0)),
-        (p2_id.clone(), Point2::new(-1.0, 0.0), Point2::new(0.0, 1.0)),
+    // `still` keeps the start point, so it says nothing about the direction.
+    let half = std::f64::consts::PI;
+    for (id, x_axis, y_axis, end) in [
+        (
+            still.clone(),
+            Point2::new(1.0, 0.0),
+            Point2::new(0.0, -1.0),
+            0.0,
+        ),
+        (
+            p1_id.clone(),
+            Point2::new(1.0, 0.0),
+            Point2::new(0.0, -1.0),
+            half,
+        ),
+        (
+            p2_id.clone(),
+            Point2::new(-1.0, 0.0),
+            Point2::new(0.0, 1.0),
+            half,
+        ),
     ] {
         ir.geometry.pcurves.push(Pcurve {
             id,
             geometry: half_circle(x_axis, y_axis),
             metadata: PcurveMetadata::general(
                 None,
-                Some(cadmpeg_ir::units::FiniteVector::new([0.0, std::f64::consts::PI]).unwrap()),
+                Some(cadmpeg_ir::units::FiniteVector::new([0.0, end]).unwrap()),
                 None,
             ),
         });
@@ -308,10 +327,13 @@ fn closed_edge_two_pcurve_chain_resolves_reversed_direction() {
         owner: "closed edge test",
         coedge: index.records.coedges("test:iges:coedge#c"),
     };
-    let orientation = context
-        .orientation(&[PcurveUse::new(p1_id), PcurveUse::new(p2_id)])
-        .expect("closed chain resolves");
-    assert_eq!(orientation, Sense::Reversed);
+    let chain = [still, p1_id, p2_id].map(PcurveUse::new);
+    for uses in [&chain[1..], &chain[..]] {
+        let checked = context
+            .orientation_checked(uses)
+            .expect("closed chain resolves");
+        assert_eq!(checked, (Sense::Reversed, false));
+    }
 }
 
 #[test]
@@ -394,8 +416,7 @@ fn undecided_closed_pcurve_chain_charges_direction_assumed_loss() {
         coedge: index.records.coedges("test:iges:coedge#c"),
     };
     let mut losses = Vec::new();
-    context
-        .validate_reporting(&[PcurveUse::new(p_id)], &mut losses)
+    validate_brep_pcurve_uses(&context, &[PcurveUse::new(p_id)], &mut losses)
         .expect("undecided closed chain assumes traversal");
     assert_eq!(losses.len(), 1, "{losses:?}");
     assert_eq!(

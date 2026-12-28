@@ -246,7 +246,7 @@ fn text_plane_pcurves_reach_their_vertices_in_the_stream_unit() {
             };
             for uv in nurbs.control_points() {
                 let uv = uv.get();
-                let point = cadmpeg_ir::eval::decode::surface_point_solved(&ctx, plane, uv.u, uv.v)
+                let point = cadmpeg_ir::eval::decode::surface_point(&ctx, plane, uv.u, uv.v)
                     .expect("finite plane point")
                     .get();
                 let miss = vertices
@@ -1257,4 +1257,18 @@ fn sphere_losses_with(
     .unwrap()
     .body
     .losses
+}
+
+#[test]
+fn binary_truncated_tail_keeps_records_and_reports_unread_loss() {
+    let mut source = binary_sphere_stream(BinaryFixtureKind::Acis);
+    source.extend_from_slice(b"\x0d\x05point\x06\x00\x01\x02");
+    let result = decode_bytes(&source);
+    let loss = result
+        .report()
+        .losses
+        .iter()
+        .find(|loss| loss.code == SatLossCode::FramingRecordsUnread.kind())
+        .expect("unread tail loss must be reported");
+    assert!(loss.message.contains("truncated"), "{}", loss.message);
 }

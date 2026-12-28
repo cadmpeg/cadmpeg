@@ -10,7 +10,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::Cause;
 
-use super::super::{pointer, push_attributed_loss, push_entity_loss, push_entity_loss_needing};
+use super::super::{
+    pointer, push_attributed_loss, push_entity_loss, push_entity_loss_needing, retained_note,
+};
 use super::{
     placement_affine, subfigure_definition_directory_fields,
     subfigure_definition_label_display_valid, subfigure_definition_transform_valid,
@@ -351,15 +353,7 @@ pub(super) fn project(
                 // Keep valid Type 408/420 instances in `decoded` so native occurrence
                 // expansion runs, while charging EntityRetainedUnprojected because
                 // no neutral product occurrence is emitted.
-                push_attributed_loss(
-                    losses,
-                    entry,
-                    IgesLossCode::EntityRetainedUnprojected,
-                    format_args!(
-                        "IGES entity type {} form {} retained without neutral projection",
-                        entry.entity_type, entry.form
-                    ),
-                );
+                losses.push(retained_note(entry));
                 decoded.insert(*sequence);
                 continue;
             }

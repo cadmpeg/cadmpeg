@@ -324,27 +324,11 @@ fn reference_slots(
     prologue: DesignExtrudePrologue,
     typed: bool,
 ) -> Option<[Option<u32>; 7]> {
-    let (operation_offset, first_side_extent_offset) = match prologue {
-        DesignExtrudePrologue::ReferenceAware {
-            operation_offset,
-            side_extent_discriminator_offsets: [first_side_extent_offset, _],
-            ..
-        }
-        | DesignExtrudePrologue::ShiftedReferenceAware {
-            operation_offset,
-            side_extent_discriminator_offsets: [first_side_extent_offset, _],
-            ..
-        }
-        | DesignExtrudePrologue::LegacyShifted {
-            operation_offset,
-            side_extent_discriminator_offsets: [first_side_extent_offset, _],
-            ..
-        } => (
-            usize::try_from(operation_offset).ok()?,
-            usize::try_from(first_side_extent_offset).ok()?,
-        ),
-        DesignExtrudePrologue::LegacyDistance { .. } => return None,
-    };
+    let common = prologue.shifted()?;
+    let (operation_offset, first_side_extent_offset) = (
+        usize::try_from(common.operation_offset).ok()?,
+        usize::try_from(common.side_extent_discriminator_offsets[0]).ok()?,
+    );
     let (slots, end) = nullable_slots(
         bytes,
         operation_offset.checked_add(extrude_fields::LEN)?,
@@ -554,10 +538,8 @@ fn exact_class_415_symmetric(
             .is_some()
         && matches!(
             prologue,
-            DesignExtrudePrologue::ReferenceAware {
-                side_extent_discriminator_offsets,
-                ..
-            } if side_extent_discriminator_offsets == sides
+            DesignExtrudePrologue::ReferenceAware { common, .. }
+                if common.side_extent_discriminator_offsets == sides
         )
         && extrude_marked_reference_slots(bytes, prologue)?.map(|slot| slot.is_some())
             == [false, true, true, true, false, true, false])
@@ -1129,8 +1111,11 @@ pub(crate) fn is_tapered_through_all(prologue: DesignExtrudePrologue) -> bool {
     matches!(
         prologue,
         DesignExtrudePrologue::ReferenceAware {
-            direction_face_extend_values: [2, _],
-            side_extent_discriminators: [4, 4],
+            common: cadmpeg_f3d_native::records::feature::extrude::ExtrudeShiftedCommon {
+                direction_face_extend_values: [2, _],
+                side_extent_discriminators: [4, 4],
+                ..
+            },
             extent: DesignExtrudeExtent::TwoSidedThroughAll,
             distance_tail: Some(DesignExtrudeDistanceTail {
                 target_option: 1,

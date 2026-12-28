@@ -92,12 +92,8 @@ fn an_edge_on_the_offset_of_an_ellipse_takes_the_range_between_its_vertices() {
     let linear = ir.tolerances.linear.get();
     for ((found, stated), end) in range.get().into_iter().zip(parameters).zip(ends) {
         assert!((found - stated).abs() <= linear, "{found} is not {stated}");
-        let at = cadmpeg_ir::eval::decode::curve_point_solved(
-            EvaluationAdmission::Standard,
-            form,
-            found,
-        )
-        .expect("the form has a point");
+        let at = cadmpeg_ir::eval::decode::curve_point(EvaluationAdmission::Standard, form, found)
+            .expect("the form has a point");
         assert!(at.get().distance(end) <= 2.0 * linear);
     }
 }

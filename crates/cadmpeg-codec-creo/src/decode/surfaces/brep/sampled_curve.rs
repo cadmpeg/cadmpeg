@@ -332,7 +332,7 @@ pub(super) fn carrier(
             };
             let Some(chart_point) =
                 cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                    cadmpeg_ir::eval::decode::curve_point_solved(ctx, &chart_solved, parameter),
+                    cadmpeg_ir::eval::decode::curve_point(ctx, &chart_solved, parameter),
                 )?)?
             else {
                 return Ok(None);
