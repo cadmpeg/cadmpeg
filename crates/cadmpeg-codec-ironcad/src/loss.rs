@@ -50,6 +50,12 @@ pub(crate) enum IronCadLossCode {
     UnitsUnrecognized,
     UnitsScaleConflict,
     SceneStreamsPending,
+    DrawingSheetsNotTransferred,
+    DrawingViewsNotTransferred,
+    DrawingDimensionsNotTransferred,
+    DrawingAnnotationsNotTransferred,
+    DrawingReferencedScenesExternal,
+    DrawingStreamsPending,
 }
 }
 
@@ -193,6 +199,30 @@ impl IronCadLossCode {
             }
             Self::SceneStreamsPending => (
                 "scene.decode-pending",
+                LossTaxonomy::ObjectRecordsUntransferred,
+            ),
+            Self::DrawingSheetsNotTransferred => (
+                "drawing.sheets-not-transferred",
+                LossTaxonomy::ObjectRecordsUntransferred,
+            ),
+            Self::DrawingViewsNotTransferred => (
+                "drawing.views-not-transferred",
+                LossTaxonomy::ObjectRecordsUntransferred,
+            ),
+            Self::DrawingDimensionsNotTransferred => (
+                "drawing.dimensions-not-transferred",
+                LossTaxonomy::ObjectRecordsUntransferred,
+            ),
+            Self::DrawingAnnotationsNotTransferred => (
+                "drawing.annotations-not-transferred",
+                LossTaxonomy::ObjectRecordsUntransferred,
+            ),
+            Self::DrawingReferencedScenesExternal => (
+                "drawing.referenced-scenes-external",
+                LossTaxonomy::AssemblyComponentsExternal,
+            ),
+            Self::DrawingStreamsPending => (
+                "drawing.decode-pending",
                 LossTaxonomy::ObjectRecordsUntransferred,
             ),
         };
