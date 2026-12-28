@@ -367,6 +367,48 @@ fn group_records_assign_only_paired_deltas_to_a_partition_scope() {
     assert_eq!(groups[1].origin.stream_kind().label(), "deltas");
 }
 
+#[test]
+fn colliding_delta_pairs_do_not_assign_last_partition() {
+    let owned_group = |xmt, node, linked| {
+        let mut bytes = cadmpeg_parasolid::test_support::test_pmarks::prefix(1);
+        let mut record = group_record(xmt, node, linked);
+        record.insert(2, 0xff);
+        bytes.extend(record);
+        cadmpeg_parasolid::test_support::test_pmarks::complete(bytes)
+    };
+    let streams = [
+        stream(
+            cadmpeg_parasolid::xt::XtKind::Partition,
+            "SCH_TEST_13006",
+            primary_group_stream(10, 7, 8),
+        ),
+        stream(
+            cadmpeg_parasolid::xt::XtKind::Partition,
+            "SCH_TEST_13006",
+            primary_group_stream(11, 8, 9),
+        ),
+        stream(
+            cadmpeg_parasolid::xt::XtKind::Deltas,
+            "SCH_TEST",
+            owned_group(12, 9, 10),
+        ),
+    ];
+    let events = crate::native::parasolid::parasolid_deltas_events(&streams);
+    let pairs = BTreeMap::from([(0, vec![2]), (1, vec![2])]);
+
+    let groups = crate::test_support::with_decode_context(|_ctx| {
+        crate::native::parasolid::parasolid_groups(&streams, &pairs, &events)
+    })
+    .unwrap()
+    .0;
+
+    let delta = groups
+        .iter()
+        .find(|group| group.origin.stream_ordinal() == 2)
+        .unwrap();
+    assert_eq!(delta.origin.partition_stream_ordinal(), None);
+}
+
 fn group_record(xmt: u16, node_id: u32, linked_reference: u16) -> Vec<u8> {
     let mut bytes = vec![0, 90];
     bytes.extend_from_slice(&xmt.to_be_bytes());

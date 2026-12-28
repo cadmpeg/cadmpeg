@@ -327,6 +327,25 @@ mod tests {
     }
 
     #[test]
+    fn table_wire_rejects_mismatched_end_offset_and_gaps() {
+        let group = cadmpeg_core::json!({
+            "id": "group", "opener": "0100", "count_prefix": null, "declared_count": 0,
+            "rows": [], "source_offset": 0
+        });
+        let mismatch = cadmpeg_core::json!({
+            "section_link": "section",
+            "source_entry": "om",
+            "table_trailing_bytes": "",
+            "table_end_offset": 99,
+            "groups": [group],
+        });
+        assert!(json::from_value::<super::OmRollForwardStateTable>(mismatch)
+            .unwrap_err()
+            .to_string()
+            .contains("table_end_offset"));
+    }
+
+    #[test]
     fn wire_rows_follow_group_header_and_preceding_tokens() {
         let json = r#"{"id":"group","opener":"0100","count_prefix":1,"declared_count":3,"rows":[{"List":{"ordinal":0,"object_index":1,"raw_object_index":"01","position":1,"raw_position":"01","source_offset":4}},{"Pair":{"ordinal":1,"tag":79,"first":2,"raw_first":"02","second":3,"raw_second":"03","source_offset":8}}],"source_offset":0}"#;
         let group: OmRollForwardStateGroup = serde_json::from_str(json).unwrap();

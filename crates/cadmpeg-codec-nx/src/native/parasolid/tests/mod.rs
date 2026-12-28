@@ -748,6 +748,49 @@ fn entity_51_value_uses_exclude_fixed_leading_references() {
     assert_eq!(u32::from(string_uses[0].referenced_xmt), 71);
 }
 
+#[test]
+fn entity_51_value_uses_reject_cross_family_xmt_collision() {
+    use super::{
+        ParasolidEntity51Record, ParasolidEntity52IntegerRecord, ParasolidEntity54StringRecord,
+    };
+
+    let entity = ParasolidEntity51Record {
+        id: "entity".into(),
+        stream_ordinal: 3,
+        xmt: NonNullXmt::try_from(50).unwrap(),
+        sequence: NonZeroU32::new(7).unwrap(),
+        definition_xmt: 34,
+        leading_references: [60, 61, 70, 71, 72],
+        trailing_references: EntityReferences::new(vec![70]).unwrap(),
+        byte_len: 28,
+        inflated_offset: 200,
+    };
+    let integers = [ParasolidEntity52IntegerRecord {
+        id: "integers".into(),
+        stream_ordinal: 3,
+        xmt: cadmpeg_parasolid::xmt::NonNullXmt::try_from(70).unwrap(),
+        values: cadmpeg_parasolid::xt::attribute::CountedValues::new(vec![1]).unwrap(),
+        byte_len: 12,
+        inflated_offset: 300,
+    }];
+    let strings = [ParasolidEntity54StringRecord {
+        id: "string".into(),
+        stream_ordinal: 3,
+        xmt: cadmpeg_parasolid::xmt::NonNullXmt::try_from(70).unwrap(),
+        value: PrintableString::new("value".to_owned()).unwrap(),
+        byte_len: 14,
+        inflated_offset: 400,
+    }];
+
+    assert!(
+        super::parasolid_entity_51_numeric_uses(std::slice::from_ref(&entity), &integers, &[])
+            .is_empty()
+    );
+    assert!(
+        super::parasolid_entity_51_string_uses(std::slice::from_ref(&entity), &strings).is_empty()
+    );
+}
+
 mod carrier_and_attribute_resolution;
 
 mod delta_events;

@@ -1382,4 +1382,35 @@ mod tests {
             &[10],
         );
     }
+
+    #[test]
+    fn segment_om_links_and_index_agree_with_duplicate_ug_part_entries() {
+        let first_section = size_framed_om_section();
+        let mut second_section = size_framed_om_section();
+        let old = b"UGS::FEATURE_RECORD";
+        let new = b"UGS::Solid::Topol";
+        let at = cadmpeg_core::bytes::find(&second_section, old).expect("feature class");
+        second_section[at - 1] = u8::try_from(new.len() + 1).expect("class length fits u8");
+        second_section.splice(at..at + old.len(), new.iter().copied());
+        let payload_len =
+            u32::try_from(second_section.len() - 16).expect("synthetic OM section length");
+        second_section[8..12].copy_from_slice(&payload_len.to_be_bytes());
+        let make_payload = |section: Vec<u8>| {
+            let mut payload = Vec::new();
+            for word in [32u32, 9, 11, 1, 1, 24] {
+                payload.extend_from_slice(&word.to_le_bytes());
+            }
+            payload.resize(32, 0);
+            payload.extend(section);
+            payload
+        };
+        let file = crate::test_support::test_prt::prt_with_named_payloads(&[
+            ("/Root/UG_PART/UG_PART", make_payload(first_section)),
+            ("/Root/UG_PART/UG_PART", make_payload(second_section)),
+        ]);
+        let container = crate::container::scan_bytes(file).unwrap();
+        let links = super::segment_om_links(&container).unwrap();
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].schema_role, OmSchemaRole::FeatureHistory);
+    }
 }
