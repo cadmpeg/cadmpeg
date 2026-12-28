@@ -215,6 +215,11 @@ fn scalar(node: roxmltree::Node<'_, '_>, name: &str) -> Option<f64> {
     parse_finite(child(node, name)?.attribute("value")?)
 }
 
+/// An integer code. `1.0` and `1e0` are not codes.
+fn integer(node: roxmltree::Node<'_, '_>, name: &str) -> Option<i64> {
+    child(node, name)?.attribute("value")?.parse().ok()
+}
+
 fn point(node: roxmltree::Node<'_, '_>) -> Option<FiniteVector<2>> {
     let z = node.attribute("Z")?.parse::<f64>().ok()?;
     if z != 0.0 {
@@ -238,15 +243,15 @@ fn point_y_down(node: roxmltree::Node<'_, '_>) -> Option<FiniteVector<2>> {
 fn cosmetic(node: roxmltree::Node<'_, '_>, source: CurveSource) -> Option<DrawingCurve> {
     let displayed = boolean(node, "Visible")?;
     let base = node;
-    let geometry_type = scalar(node, "GeometryType")?;
+    let geometry_type = integer(node, "GeometryType")?;
     let expected_source = match source {
-        CurveSource::Cosmetic if geometry_type == 2.0 => 0.0,
-        CurveSource::Cosmetic => 1.0,
-        CurveSource::CenterLine => 2.0,
+        CurveSource::Cosmetic if geometry_type == 2 => 0,
+        CurveSource::Cosmetic => 1,
+        CurveSource::CenterLine => 2,
     };
-    if scalar(base, "Source")? != expected_source
-        || scalar(base, "ExtractType")? != 0.0
-        || scalar(base, "GeomType")? != geometry_type
+    if integer(base, "Source")? != expected_source
+        || integer(base, "ExtractType")? != 0
+        || integer(base, "GeomType")? != geometry_type
     {
         return None;
     }
@@ -259,18 +264,18 @@ fn cosmetic(node: roxmltree::Node<'_, '_>, source: CurveSource) -> Option<Drawin
         CurveVisibility::Hidden
     };
     let geometry = match geometry_type {
-        1.0 => DrawingCurveGeometry::Circle {
+        1 => DrawingCurveGeometry::Circle {
             center: point_y_down(child(node, "Center")?)?,
             radius: PositiveLength::new(scalar(node, "Radius")?)?,
         },
-        2.0 => DrawingCurveGeometry::Arc {
+        2 => DrawingCurveGeometry::Arc {
             center: point(child(node, "Center")?)?,
             radius: PositiveLength::new(scalar(node, "Radius")?)?,
             start: point(child(node, "Start")?)?,
             middle: point(child(node, "Middle")?)?,
             end: point(child(node, "End")?)?,
         },
-        7.0 => {
+        7 => {
             let points: Vec<_> = child(node, "Points")?
                 .children()
                 .filter(|n| n.has_tag_name("Point"))
@@ -294,8 +299,8 @@ fn cosmetic(node: roxmltree::Node<'_, '_>, source: CurveSource) -> Option<Drawin
 }
 
 fn center_line(node: roxmltree::Node<'_, '_>, scale: Option<f64>) -> Option<DrawingCurve> {
-    let references = scalar(node, "Type")?;
-    if ![0.0, 1.0, 2.0].contains(&scalar(node, "Mode")?) || ![0.0, 1.0, 2.0].contains(&references) {
+    let references = integer(node, "Type")?;
+    if ![0, 1, 2].contains(&integer(node, "Mode")?) || ![0, 1, 2].contains(&references) {
         return None;
     }
     let mut curve = cosmetic(node, CurveSource::CenterLine)?;
@@ -308,7 +313,7 @@ fn center_line(node: roxmltree::Node<'_, '_>, scale: Option<f64>) -> Option<Draw
     let shift = [scalar(node, "HShift")?, scalar(node, "VShift")?];
     let turn = scalar(node, "Rotate")?;
     let extend = scalar(node, "Extend")?;
-    let inward = boolean(node, "Flip")? && references == 2.0;
+    let inward = boolean(node, "Flip")? && references == 2;
     if inward {
         std::mem::swap(start, end);
     }
