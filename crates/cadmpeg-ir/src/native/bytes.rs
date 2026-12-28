@@ -243,23 +243,7 @@ impl<'de, T: TryFrom<Vec<u8>>> Deserialize<'de> for NativeBytes<T> {
     }
 }
 
-impl<T> crate::schema::rewrite::typed::RewriteIdentities for NativeBytes<T> {
-    fn visit_identity_references(
-        &self,
-        _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        _visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>,
-    ) -> Result<(), cadmpeg_core::CodecError> {
-        Ok(())
-    }
-
-    fn rewrite_identities(
-        self,
-        _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        _map: &mut crate::schema::rewrite::typed::IdentityMap<'_>,
-    ) -> Result<Self, cadmpeg_core::CodecError> {
-        Ok(self)
-    }
-}
+rewrite_scalar!([T] NativeBytes<T>);
 
 #[cfg(test)]
 mod tests;

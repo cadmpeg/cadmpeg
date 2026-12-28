@@ -25,7 +25,7 @@ pub(super) fn document(bytes: &[u8]) -> String {
     let policy = DecodePolicy::default();
     let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, &policy).unwrap();
     let container = AlibreContainer::open(&ctx, root).unwrap();
-    let guid = container.document_guid(&ctx);
+    let guid = container.document_guid(&ctx).unwrap();
     ctx.finish_session().unwrap();
     guid.expect("a document GUID")
 }

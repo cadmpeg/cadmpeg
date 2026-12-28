@@ -374,7 +374,7 @@ fn saved_line_fixed_coordinate_value(
 #[derive(Clone, Copy)]
 pub(in crate::decode) enum SectionPointSource {
     Point(u32),
-    Value(cadmpeg_ir::units::FiniteVector<2>),
+    Value(cadmpeg_ir::scalar::FiniteVector<2>),
 }
 
 pub(in crate::decode) fn unique_section_skamp_segment(
@@ -520,7 +520,7 @@ pub(in crate::decode) fn section_skamp_incidence_point(
 fn saved_section_point(
     definition: &crate::feature::definitions::FeatureDefinition,
     item: &crate::feature::definitions::FeatureSkampItem,
-) -> Option<cadmpeg_ir::units::FiniteVector<2>> {
+) -> Option<cadmpeg_ir::scalar::FiniteVector<2>> {
     if !saved_section_entity_fallback_allowed(definition, item.entity_id) {
         return None;
     }
@@ -543,7 +543,7 @@ fn saved_section_point(
     let [Some(u), Some(v), _] = coordinates else {
         return None;
     };
-    cadmpeg_ir::units::FiniteVector::new([u, v])
+    cadmpeg_ir::scalar::FiniteVector::new([u, v])
 }
 
 #[cfg(test)]

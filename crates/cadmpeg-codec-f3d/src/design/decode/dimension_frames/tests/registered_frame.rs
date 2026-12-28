@@ -11,15 +11,15 @@ use cadmpeg_f3d_native::records::references::DesignClassTag;
 use cadmpeg_f3d_native::records::sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity};
 
 const FRAME: u64 = 388;
-const SCOPE: u32 = 9;
-const OTHER_SCOPE: u32 = 10;
+pub(super) const SCOPE: u32 = 9;
+pub(super) const OTHER_SCOPE: u32 = 10;
 /// A record that the other scope lists as a reference member.
-const MEMBER: u32 = 600;
+pub(super) const MEMBER: u32 = 600;
 const LINEAR_FRAME_TYPE: &str = "8C780195-72C0-4a56-A911-E43AB14357F2";
-const FRAME_BASE_TYPE: &str = "0C3F3829-F0DB-4379-9479-CFEF71087971";
+pub(super) const FRAME_BASE_TYPE: &str = "0C3F3829-F0DB-4379-9479-CFEF71087971";
 const OTHER_TYPE: &str = "11111111-2222-4333-8444-555555555555";
 
-fn companion(owner: u32, byte_offset: u64) -> DesignParameterCompanion {
+pub(super) fn companion(owner: u32, byte_offset: u64) -> DesignParameterCompanion {
     DesignParameterCompanion::unbound(
         format!(
             "{}:parameter-companion#{}",
@@ -36,7 +36,7 @@ fn companion(owner: u32, byte_offset: u64) -> DesignParameterCompanion {
 }
 
 /// A circle of `radius` millimetres in the sketch entity `owner`.
-fn circle(record_index: u32, owner: u32, radius: f64) -> SketchCurveIdentity {
+pub(super) fn circle(record_index: u32, owner: u32, radius: f64) -> SketchCurveIdentity {
     use cadmpeg_ir::math::{Point3, Vector3};
 
     SketchCurveIdentity {
@@ -68,6 +68,28 @@ fn circle(record_index: u32, owner: u32, radius: f64) -> SketchCurveIdentity {
         tail_marker: Some(0),
         construction: Some(false),
         fixed: Some(false),
+    }
+}
+
+pub(super) fn sketch_header() -> DesignEntityHeader {
+    DesignEntityHeader {
+        id: format!(
+            "{}:entity#{SKETCH_ENTITY}",
+            cadmpeg_f3d_native::ids::native_scope(STREAM)
+        ),
+        byte_offset: 0,
+        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(format!(
+            "0_{SKETCH_ENTITY}"
+        ))
+        .unwrap(),
+        class_tag: DesignClassTag::try_from("269".to_owned()).unwrap(),
+        optional_slot_present: false,
+        registration: DesignEntityRegistration::new(
+            Some(cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_SKETCH.to_owned()),
+            None,
+            cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(Vec::new()),
+        )
+        .unwrap(),
     }
 }
 
@@ -148,25 +170,6 @@ fn decode_measuring(
         class_tag: DesignClassTag::try_from("447".to_owned()).unwrap(),
         byte_offset: member_offset,
     };
-    let entity = DesignEntityHeader {
-        id: format!(
-            "{}:entity#{SKETCH_ENTITY}",
-            cadmpeg_f3d_native::ids::native_scope(STREAM)
-        ),
-        byte_offset: 0,
-        entity_id: cadmpeg_f3d_native::records::identity::DesignEntityId::try_from(format!(
-            "0_{SKETCH_ENTITY}"
-        ))
-        .unwrap(),
-        class_tag: DesignClassTag::try_from("269".to_owned()).unwrap(),
-        optional_slot_present: false,
-        registration: DesignEntityRegistration::new(
-            Some(cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_SKETCH.to_owned()),
-            None,
-            cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(Vec::new()),
-        )
-        .unwrap(),
-    };
     let meta = crate::test_support::streams_fixture::design_metastream_with_records(
         &[(frame_type, FRAME_BASE_TYPE, 3, "Fusion", &[FRAME])],
         &[(FRAME, frame_offset)],
@@ -193,7 +196,7 @@ fn decode_measuring(
             points: &[],
             curves: circles,
         };
-        super::super::decode_dimension_annotation_frames(&inputs, &[entity])
+        super::super::decode_dimension_annotation_frames(&inputs, &[sketch_header()])
             .unwrap()
             .0
             .iter()
@@ -222,7 +225,7 @@ fn unread(frame_type: &str, count: u32, read: &[u64]) -> Vec<u64> {
     let scope = cadmpeg_f3d_native::ids::native_scope(STREAM);
     let read = read.iter().map(|at| (scope.as_str(), *at)).collect();
     crate::test_support::zip_fixture::with_scan(&archive, |scan| {
-        super::super::unread_dimension_frames(scan, &read)
+        super::super::unread_dimension_frames(scan, &read, &std::collections::HashSet::new())
             .unwrap()
             .into_iter()
             .flat_map(|(stream, offsets)| {

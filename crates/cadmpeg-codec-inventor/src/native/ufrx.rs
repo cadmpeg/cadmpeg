@@ -295,179 +295,49 @@ pub(crate) struct UfrxModelStateParameterRecord {
     pub(crate) trailer: u16,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum UfrxRecordState {
-    Absent,
-    ParsedPrefix,
-    Unsupported,
-    Malformed,
-}
-
-#[derive(Deserialize)]
-struct UfrxRecordWire {
-    id: String,
-    state: UfrxRecordState,
-    directory_id: Option<u32>,
-    schema: Option<u16>,
-    section_versions: Vec<u16>,
-    original_file_name: Option<String>,
-    caption: Option<String>,
-    representation: Option<UfrxRepresentationRecord>,
-    #[serde(default, deserialize_with = "deserialize_legacy_active_design_view")]
-    legacy_active_design_view: Option<String>,
-    model_state_count: u64,
-    #[serde(default)]
-    levels_of_detail: Vec<UfrxLevelOfDetailRecord>,
-    reference_count: u64,
-    embedded_reference_count: u64,
-    occurrence_count: u64,
-    tail_len: u64,
-    tail_sha256: Option<String>,
-    detail: Option<String>,
-}
-
-#[derive(Serialize)]
-struct UfrxRecordView<'a> {
-    id: &'a str,
-    state: UfrxRecordState,
-    directory_id: Option<u32>,
-    schema: Option<u16>,
-    section_versions: &'a [u16],
-    original_file_name: Option<&'a str>,
-    caption: Option<&'a str>,
-    representation: Option<&'a UfrxRepresentationRecord>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    legacy_active_design_view: Option<&'a str>,
-    model_state_count: u64,
-    #[serde(skip_serializing_if = "<[_]>::is_empty")]
-    levels_of_detail: &'a [UfrxLevelOfDetailRecord],
-    reference_count: u64,
-    embedded_reference_count: u64,
-    occurrence_count: u64,
-    tail_len: u64,
-    tail_sha256: Option<&'a Sha256Digest>,
-    detail: Option<&'a str>,
-}
-
-impl<'a> TryFrom<&'a UfrxRecord> for UfrxRecordView<'a> {
-    type Error = std::num::TryFromIntError;
-
-    fn try_from(value: &'a UfrxRecord) -> Result<Self, Self::Error> {
-        Ok(match value {
-            UfrxRecord::Absent { id } => Self {
-                id,
-                state: UfrxRecordState::Absent,
-                directory_id: None,
-                schema: None,
-                section_versions: &[],
-                original_file_name: None,
-                caption: None,
-                representation: None,
-                legacy_active_design_view: None,
-                model_state_count: 0,
-                levels_of_detail: &[],
-                reference_count: 0,
-                embedded_reference_count: 0,
-                occurrence_count: 0,
-                tail_len: 0,
-                tail_sha256: None,
-                detail: None,
-            },
-            UfrxRecord::ParsedPrefix(payload) => {
-                let UfrxParsedPrefix {
-                    id,
-                    directory_id,
-                    schema,
-                    section_versions,
-                    original_file_name,
-                    caption,
-                    representation,
-                    legacy_active_design_view,
-                    model_states,
-                    levels_of_detail,
-                    external_references,
-                    embedded_references,
-                    occurrences,
-                    tail_len,
-                    tail_sha256,
-                } = payload.as_ref();
-                Self {
-                    id,
-                    state: UfrxRecordState::ParsedPrefix,
-                    directory_id: Some(*directory_id),
-                    schema: Some(*schema),
-                    section_versions,
-                    original_file_name: Some(original_file_name),
-                    caption: Some(caption),
-                    representation: representation.as_ref(),
-                    legacy_active_design_view: legacy_active_design_view.as_deref(),
-                    model_state_count: cadmpeg_core::decode::u64_from_index(model_states.len()),
-                    levels_of_detail,
-                    reference_count: cadmpeg_core::decode::u64_from_index(
-                        external_references.len(),
-                    ),
-                    embedded_reference_count: cadmpeg_core::decode::u64_from_index(
-                        embedded_references.len(),
-                    ),
-                    occurrence_count: cadmpeg_core::decode::u64_from_index(occurrences.len()),
-                    tail_len: *tail_len,
-                    tail_sha256: Some(tail_sha256),
-                    detail: None,
-                }
-            }
-            UfrxRecord::Unsupported {
-                id,
-                directory_id,
-                schema,
-                section_versions,
-                tail_len,
-                tail_sha256,
-                detail,
-            } => Self {
-                id,
-                state: UfrxRecordState::Unsupported,
-                directory_id: Some(*directory_id),
-                schema: Some(*schema),
-                section_versions,
-                original_file_name: None,
-                caption: None,
-                representation: None,
-                legacy_active_design_view: None,
-                model_state_count: 0,
-                levels_of_detail: &[],
-                reference_count: 0,
-                embedded_reference_count: 0,
-                occurrence_count: 0,
-                tail_len: *tail_len,
-                tail_sha256: Some(tail_sha256),
-                detail: Some(detail),
-            },
-            UfrxRecord::Malformed {
-                id,
-                directory_id,
-                detail,
-            } => Self {
-                id,
-                state: UfrxRecordState::Malformed,
-                directory_id: Some(*directory_id),
-                schema: None,
-                section_versions: &[],
-                original_file_name: None,
-                caption: None,
-                representation: None,
-                legacy_active_design_view: None,
-                model_state_count: 0,
-                levels_of_detail: &[],
-                reference_count: 0,
-                embedded_reference_count: 0,
-                occurrence_count: 0,
-                tail_len: 0,
-                tail_sha256: None,
-                detail: Some(detail),
-            },
-        })
-    }
+#[derive(Serialize, cadmpeg_derive::DeserializeTagged)]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+enum UfrxRecordWire {
+    Absent {
+        id: String,
+    },
+    ParsedPrefix {
+        id: String,
+        directory_id: u32,
+        schema: u16,
+        section_versions: Vec<u16>,
+        original_file_name: String,
+        caption: String,
+        representation: Option<UfrxRepresentationRecord>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_legacy_active_design_view"
+        )]
+        legacy_active_design_view: Option<String>,
+        model_state_count: u64,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        levels_of_detail: Vec<UfrxLevelOfDetailRecord>,
+        reference_count: u64,
+        embedded_reference_count: u64,
+        occurrence_count: u64,
+        tail_len: u64,
+        tail_sha256: Sha256Digest,
+    },
+    Unsupported {
+        id: String,
+        directory_id: u32,
+        schema: u16,
+        section_versions: Vec<u16>,
+        tail_len: u64,
+        tail_sha256: Sha256Digest,
+        detail: String,
+    },
+    Malformed {
+        id: String,
+        directory_id: u32,
+        detail: String,
+    },
 }
 
 impl UfrxRecordWire {
@@ -478,114 +348,91 @@ impl UfrxRecordWire {
         embedded_references: Vec<EmbeddedReferenceRecord>,
         occurrences: Vec<UfrxOccurrenceRecord>,
     ) -> Result<UfrxRecord, String> {
-        let wire = self;
-        if wire.model_state_count != cadmpeg_core::decode::u64_from_index(model_states.len()) {
-            return Err("UFRx model_state_count does not match its arena".into());
-        }
-        if wire.reference_count != cadmpeg_core::decode::u64_from_index(external_references.len()) {
-            return Err("UFRx reference_count does not match its arena".into());
-        }
-        if wire.embedded_reference_count
-            != cadmpeg_core::decode::u64_from_index(embedded_references.len())
-        {
-            return Err("UFRx embedded_reference_count does not match its arena".into());
-        }
-        if wire.occurrence_count != cadmpeg_core::decode::u64_from_index(occurrences.len()) {
-            return Err("UFRx occurrence_count does not match its arena".into());
-        }
-        let has_children = !model_states.is_empty()
-            || !wire.levels_of_detail.is_empty()
-            || !external_references.is_empty()
-            || !embedded_references.is_empty()
-            || !occurrences.is_empty();
-        let has_parsed_fields = wire.original_file_name.is_some()
-            || wire.caption.is_some()
-            || wire.representation.is_some()
-            || has_children;
-        let has_tail = wire.tail_len != 0 || wire.tail_sha256.is_some();
-        let invalid = match wire.state {
-            UfrxRecordState::Absent => {
-                wire.directory_id.is_some()
-                    || wire.schema.is_some()
-                    || !wire.section_versions.is_empty()
-                    || has_parsed_fields
-                    || has_tail
-                    || wire.detail.is_some()
+        let count_ok = |expected, actual: usize, name| {
+            if expected == cadmpeg_core::decode::u64_from_index(actual) {
+                Ok(())
+            } else {
+                Err(format!("UFRx {name} does not match its arena"))
             }
-            UfrxRecordState::Malformed => {
-                wire.schema.is_some()
-                    || !wire.section_versions.is_empty()
-                    || has_parsed_fields
-                    || has_tail
-            }
-            UfrxRecordState::Unsupported => has_parsed_fields,
-            UfrxRecordState::ParsedPrefix => wire.detail.is_some(),
         };
-        if invalid {
-            return Err("UFRx state carries incompatible fields".into());
-        }
-        match wire.state {
-            UfrxRecordState::Absent => Ok(UfrxRecord::Absent { id: wire.id }),
-            UfrxRecordState::ParsedPrefix => {
-                Ok(UfrxRecord::ParsedPrefix(Box::new(UfrxParsedPrefix {
-                    id: wire.id,
-                    directory_id: wire
-                        .directory_id
-                        .ok_or_else(|| "parsed UFRxDoc requires directory_id".to_owned())?,
-                    schema: wire
-                        .schema
-                        .ok_or_else(|| "parsed UFRxDoc requires schema".to_owned())?,
-                    section_versions: wire.section_versions,
-                    original_file_name: wire
-                        .original_file_name
-                        .ok_or_else(|| "parsed UFRxDoc requires original_file_name".to_owned())?,
-                    caption: wire
-                        .caption
-                        .ok_or_else(|| "parsed UFRxDoc requires caption".to_owned())?,
-                    representation: wire.representation,
-                    legacy_active_design_view: wire.legacy_active_design_view,
-                    model_states,
-                    levels_of_detail: wire.levels_of_detail,
-                    external_references,
-                    embedded_references,
-                    occurrences,
-                    tail_len: wire.tail_len,
-                    tail_sha256: Sha256Digest::try_from(
-                        wire.tail_sha256
-                            .ok_or_else(|| "parsed UFRxDoc requires tail_sha256".to_owned())?,
-                    )
-                    .map_err(|detail| format!("tail_sha256: {detail}"))?,
-                })))
-            }
-            UfrxRecordState::Unsupported => Ok(UfrxRecord::Unsupported {
-                id: wire.id,
-                directory_id: wire
-                    .directory_id
-                    .ok_or_else(|| "unsupported UFRxDoc requires directory_id".to_owned())?,
-                schema: wire
-                    .schema
-                    .ok_or_else(|| "unsupported UFRxDoc requires schema".to_owned())?,
-                section_versions: wire.section_versions,
-                tail_len: wire.tail_len,
-                tail_sha256: Sha256Digest::try_from(
-                    wire.tail_sha256
-                        .ok_or_else(|| "unsupported UFRxDoc requires tail_sha256".to_owned())?,
-                )
-                .map_err(|detail| format!("tail_sha256: {detail}"))?,
-                detail: wire
-                    .detail
-                    .ok_or_else(|| "unsupported UFRxDoc requires detail".to_owned())?,
-            }),
-            UfrxRecordState::Malformed => Ok(UfrxRecord::Malformed {
-                id: wire.id,
-                directory_id: wire
-                    .directory_id
-                    .ok_or_else(|| "malformed UFRxDoc requires directory_id".to_owned())?,
-                detail: wire
-                    .detail
-                    .ok_or_else(|| "malformed UFRxDoc requires detail".to_owned())?,
-            }),
-        }
+        let (mc, rc, ec, oc) = match &self {
+            Self::ParsedPrefix {
+                model_state_count,
+                reference_count,
+                embedded_reference_count,
+                occurrence_count,
+                ..
+            } => (
+                *model_state_count,
+                *reference_count,
+                *embedded_reference_count,
+                *occurrence_count,
+            ),
+            Self::Absent { .. } | Self::Unsupported { .. } | Self::Malformed { .. } => (0, 0, 0, 0),
+        };
+        count_ok(mc, model_states.len(), "model_state_count")?;
+        count_ok(rc, external_references.len(), "reference_count")?;
+        count_ok(ec, embedded_references.len(), "embedded_reference_count")?;
+        count_ok(oc, occurrences.len(), "occurrence_count")?;
+        Ok(match self {
+            Self::Absent { id } => UfrxRecord::Absent { id },
+            Self::ParsedPrefix {
+                id,
+                directory_id,
+                schema,
+                section_versions,
+                original_file_name,
+                caption,
+                representation,
+                legacy_active_design_view,
+                levels_of_detail,
+                tail_len,
+                tail_sha256,
+                ..
+            } => UfrxRecord::ParsedPrefix(Box::new(UfrxParsedPrefix {
+                id,
+                directory_id,
+                schema,
+                section_versions,
+                original_file_name,
+                caption,
+                representation,
+                legacy_active_design_view,
+                model_states,
+                levels_of_detail,
+                external_references,
+                embedded_references,
+                occurrences,
+                tail_len,
+                tail_sha256,
+            })),
+            Self::Unsupported {
+                id,
+                directory_id,
+                schema,
+                section_versions,
+                tail_len,
+                tail_sha256,
+                detail,
+            } => UfrxRecord::Unsupported {
+                id,
+                directory_id,
+                schema,
+                section_versions,
+                tail_len,
+                tail_sha256,
+                detail,
+            },
+            Self::Malformed {
+                id,
+                directory_id,
+                detail,
+            } => UfrxRecord::Malformed {
+                id,
+                directory_id,
+                detail,
+            },
+        })
     }
 }
 
@@ -771,8 +618,8 @@ impl ExternalReferenceRecord {
         }
     }
 
-    pub(crate) fn document(&self) -> cadmpeg_ir::products::ExternalDocument {
-        use cadmpeg_ir::products::ExternalDocument;
+    pub(crate) fn document(&self) -> cadmpeg_ir::ExternalDocument {
+        use cadmpeg_ir::ExternalDocument;
         match &self.identity {
             ExternalReferenceIdentity::Path { path, .. } => ExternalDocument {
                 path: Some(path.clone()),
@@ -1017,9 +864,64 @@ impl TryFrom<UfrxOccurrenceRecordWire> for UfrxOccurrenceRecord {
 
 impl Serialize for UfrxRecord {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        UfrxRecordView::try_from(self)
-            .map_err(serde::ser::Error::custom)?
-            .serialize(serializer)
+        let wire = match self {
+            Self::Absent { id } => UfrxRecordWire::Absent { id: id.clone() },
+            Self::ParsedPrefix(payload) => {
+                let payload = payload.as_ref();
+                UfrxRecordWire::ParsedPrefix {
+                    id: payload.id.clone(),
+                    directory_id: payload.directory_id,
+                    schema: payload.schema,
+                    section_versions: payload.section_versions.clone(),
+                    original_file_name: payload.original_file_name.clone(),
+                    caption: payload.caption.clone(),
+                    representation: payload.representation.clone(),
+                    legacy_active_design_view: payload.legacy_active_design_view.clone(),
+                    model_state_count: cadmpeg_core::decode::u64_from_index(
+                        payload.model_states.len(),
+                    ),
+                    levels_of_detail: payload.levels_of_detail.clone(),
+                    reference_count: cadmpeg_core::decode::u64_from_index(
+                        payload.external_references.len(),
+                    ),
+                    embedded_reference_count: cadmpeg_core::decode::u64_from_index(
+                        payload.embedded_references.len(),
+                    ),
+                    occurrence_count: cadmpeg_core::decode::u64_from_index(
+                        payload.occurrences.len(),
+                    ),
+                    tail_len: payload.tail_len,
+                    tail_sha256: payload.tail_sha256.clone(),
+                }
+            }
+            Self::Unsupported {
+                id,
+                directory_id,
+                schema,
+                section_versions,
+                tail_len,
+                tail_sha256,
+                detail,
+            } => UfrxRecordWire::Unsupported {
+                id: id.clone(),
+                directory_id: *directory_id,
+                schema: *schema,
+                section_versions: section_versions.clone(),
+                tail_len: *tail_len,
+                tail_sha256: tail_sha256.clone(),
+                detail: detail.clone(),
+            },
+            Self::Malformed {
+                id,
+                directory_id,
+                detail,
+            } => UfrxRecordWire::Malformed {
+                id: id.clone(),
+                directory_id: *directory_id,
+                detail: detail.clone(),
+            },
+        };
+        wire.serialize(serializer)
     }
 }
 impl UfrxRecord {
@@ -1249,6 +1151,24 @@ mod tests {
             .set_arena(&crate::native::test_ctx(), "ufrx", &[absent])
             .expect("valid test fixture");
         assert!(UfrxRecord::read(&crate::native::test_ctx(), &namespace).is_err());
+
+        let bad_absent = cadmpeg_core::json!({
+            "id": "inventor:ufrx:state#root",
+            "state": "absent",
+            "legacy_active_design_view": "Master",
+            "model_state_count": 0,
+            "reference_count": 0,
+            "embedded_reference_count": 0,
+            "occurrence_count": 0,
+            "tail_len": 0,
+        });
+        namespace
+            .set_arena(&crate::native::test_ctx(), "ufrx", &[bad_absent])
+            .expect("valid test fixture");
+        assert!(
+            UfrxRecord::read(&crate::native::test_ctx(), &namespace).is_err(),
+            "absent UFRx record carrying legacy_active_design_view must fail"
+        );
     }
 }
 

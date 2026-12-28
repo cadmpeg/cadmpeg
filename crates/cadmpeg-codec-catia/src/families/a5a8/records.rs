@@ -19,8 +19,8 @@ use cadmpeg_ir::geometry::nurbs::NurbsError;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector, FiniteVector3, UnitVector3};
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector, FiniteVector3, UnitVector3};
 
 const EPS_GUIDE_DIRECTION_UNIT: f64 = 1.0e-9;
 const EPS_ROLLING_BALL: f64 = 1.0e-9;
@@ -2124,6 +2124,10 @@ fn a5_surface_with_offset(
                     Some((weights, tail, true))
                 });
             let Some((weights, tail, unmarked)) = decoded else {
+                refusal.push_solver(
+                    format_args!("a5 NURBS surface record at byte {source_offset}"),
+                    "states a weight program that fails row, flat, and direct decoding (including non-positive weights)",
+                );
                 return Ok(None);
             };
             let inferred = weights.inferred;

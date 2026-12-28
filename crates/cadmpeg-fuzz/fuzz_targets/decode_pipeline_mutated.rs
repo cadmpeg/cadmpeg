@@ -13,6 +13,8 @@ use cadmpeg_codec_alibre::AlibreCodec;
 
 #[cfg(feature = "3dxml")]
 use cadmpeg_codec_3dxml::ThreeDxmlCodec;
+#[cfg(feature = "brep")]
+use cadmpeg_codec_brep::BrepCodec;
 #[cfg(feature = "catia")]
 use cadmpeg_codec_catia::CatiaCodec;
 #[cfg(feature = "catiav4")]
@@ -23,6 +25,8 @@ use cadmpeg_codec_cgr::CgrCodec;
 use cadmpeg_codec_creo::CreoCodec;
 #[cfg(feature = "dgn")]
 use cadmpeg_codec_dgn::DgnCodec;
+#[cfg(feature = "dwf")]
+use cadmpeg_codec_dwf::DwfCodec;
 #[cfg(feature = "dwg")]
 use cadmpeg_codec_dwg::DwgCodec;
 #[cfg(feature = "dxf")]
@@ -179,6 +183,8 @@ fuzz_target!(|data: &[u8]| {
         Box::new(RvtCodec),
         #[cfg(feature = "dwg")]
         Box::new(DwgCodec),
+        #[cfg(feature = "dwf")]
+        Box::new(DwfCodec),
         #[cfg(feature = "zw3d")]
         Box::new(Zw3dCodec),
         #[cfg(feature = "plasticity")]
@@ -201,6 +207,8 @@ fuzz_target!(|data: &[u8]| {
         Box::new(IfcCodec),
         #[cfg(feature = "cgr")]
         Box::new(CgrCodec),
+        #[cfg(feature = "brep")]
+        Box::new(BrepCodec),
         #[cfg(feature = "xt")]
         Box::new(XtCodec),
         #[cfg(feature = "jt")]

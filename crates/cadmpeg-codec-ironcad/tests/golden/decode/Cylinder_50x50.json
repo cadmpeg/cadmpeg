@@ -1581,7 +1581,7 @@
             "namespace": "ironcad"
           }
         },
-        "message": "stream `Shared Objects` of 2513 bytes is decoded in part",
+        "message": "stream `Public Access Data` of 3028 bytes is decoded in part",
         "severity": "warning"
       },
       {
@@ -1593,7 +1593,7 @@
             "namespace": "ironcad"
           }
         },
-        "message": "stream `Public Access Data` of 3028 bytes is decoded in part",
+        "message": "stream `Shared Objects` of 2513 bytes is decoded in part",
         "severity": "warning"
       }
     ],

@@ -30,10 +30,10 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::{ConeSurface, SphereSurface, TorusSurface};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
+use cadmpeg_ir::scalar::{FinitePoint2, UnitVector3};
 use cadmpeg_ir::topology::BodyKind;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
 
 use cadmpeg_test_support::design;
 
@@ -800,4 +800,57 @@ fn one_region_of_two_is_turned_as_that_region() {
         with(vec![PickTarget::Sketch(sketch_id("profile"))]),
         Err("its profile has several regions".to_owned())
     );
+}
+
+#[test]
+fn a_grooved_shaft_is_written_as_a_revolve() {
+    let groove = vec![
+        (2.0, 0.0),
+        (4.0, 0.0),
+        (4.0, 2.0),
+        (3.0, 2.0),
+        (3.0, 4.0),
+        (4.0, 4.0),
+        (4.0, 6.0),
+        (2.0, 6.0),
+    ];
+    let ir = design(
+        revolved(&groove),
+        profile(&groove, Some(0.0)),
+        revolve(Some(axis("axis"))),
+    );
+    let (report, decoded) = write(&ir);
+    let kinds = decoded
+        .design
+        .features
+        .iter()
+        .map(|f| match f.definition.operation {
+            FeatureOperation::Sketch(_) => "sketch",
+            FeatureOperation::Revolve(_) => "revolve",
+            _ => "other",
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(kinds, ["sketch", "revolve"], "{:#?}", report.losses);
+}
+
+#[test]
+fn a_revolve_about_an_axis_without_a_sketch_line_is_written_as_a_revolve() {
+    let value_axis = Construction::new(Vec::new(), Some(z_axis()));
+    let ir = design(
+        revolved(&tube()),
+        profile(&tube(), None),
+        revolve(Some(value_axis)),
+    );
+    let (report, decoded) = write(&ir);
+    let kinds = decoded
+        .design
+        .features
+        .iter()
+        .map(|f| match f.definition.operation {
+            FeatureOperation::Sketch(_) => "sketch",
+            FeatureOperation::Revolve(_) => "revolve",
+            _ => "other",
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(kinds, ["sketch", "revolve"], "{:#?}", report.losses);
 }

@@ -16,11 +16,11 @@ use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, Tolerances, UnitVector2, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, UnitVector2, UnitVector3};
+use cadmpeg_ir::units::Tolerances;
 
 use super::pattern::PatternAtom;
 
-const OM_SECTION_PREFIX: [u8; 8] = [0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00];
 const OM_SECTION_TAIL_MAGIC: [u8; 4] = [0xc0, 0xd1, 0xf1, 0xed];
 const OM_OBJECT_BASE_OFFSET: usize = 15;
 const EXPRESSION_OBJECT_BASE_OFFSET: usize = 14;
@@ -66,41 +66,17 @@ pub(crate) struct OmSectionSpan<'a> {
 
 /// Scans a part payload buffer for framed `OM` sections.
 pub(crate) fn scan_om_sections(payload: &[u8], payload_file_offset: u64) -> Vec<OmSectionSpan<'_>> {
-    let mut sections = Vec::new();
-    let mut at = 0;
-    while at + 16 <= payload.len() {
-        let Some(rel) = find(&payload[at..], &OM_SECTION_PREFIX) else {
-            break;
-        };
-        let start = at + rel;
-        let Some(payload_len) =
-            View::u32_be_at(payload, start + 8).map(cadmpeg_core::decode::index_from_u32)
-        else {
-            break;
-        };
-        let is_om = payload.get(start + 12..start + 14) == Some(b"OM");
-        let Some(end) = start
-            .checked_add(16)
-            .and_then(|s| s.checked_add(payload_len))
-        else {
-            at = start + 4;
-            continue;
-        };
-        if is_om && end <= payload.len() {
-            if let Some(file_offset) =
-                payload_file_offset.checked_add(cadmpeg_core::decode::u64_from_index(start))
-            {
-                sections.push(OmSectionSpan {
-                    file_offset,
-                    bytes: &payload[start..end],
-                });
-            }
-            at = end;
-        } else {
-            at = start + 4;
-        }
-    }
-    sections
+    super::section_envelopes(payload)
+        .into_iter()
+        .filter_map(|(start, end)| {
+            let file_offset =
+                payload_file_offset.checked_add(cadmpeg_core::decode::u64_from_index(start))?;
+            Some(OmSectionSpan {
+                file_offset,
+                bytes: &payload[start..end],
+            })
+        })
+        .collect()
 }
 
 /// One row of the `feature_history` external-object link table.
@@ -111,10 +87,6 @@ pub(crate) struct ExtLink {
 }
 
 /// Complete external-object link table of a `feature_history` OM section.
-///
-/// Unlike `om::state_counter::StateCounterMap`, this table accepts 4-byte
-/// object IDs (`0xc0..=0xdf`) and 2-byte compact state timestamps
-/// (`0x80..=0xfe`) used in large part files.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ExtLinkTable {
     rows: Vec<ExtLink>,
@@ -125,52 +97,28 @@ impl ExtLinkTable {
     /// rows ending at the section boundary (or before the 16-byte section
     /// checksum trailer).
     pub(crate) fn parse(section: &[u8]) -> Option<Self> {
-        const WIDEST_ROW: usize = 11;
-
-        #[derive(Clone, Copy)]
-        struct Run {
-            rows: usize,
-            end: usize,
-        }
-
-        let valid_end = |end: usize| {
-            end == section.len()
-                || (section.len().checked_sub(end) == Some(16)
-                    && section.ends_with(&OM_SECTION_TAIL_MAGIC))
-        };
-
-        let mut runs = [None::<Run>; WIDEST_ROW + 1];
-        let mut best: Option<(usize, Run)> = None;
-        for at in (0..section.len()).rev() {
-            let run = read_ext_link_row(section, at).and_then(|(_, width)| {
-                let end = at + width;
-                if let Some(next) = runs[end % runs.len()] {
-                    Some(Run {
-                        rows: next.rows + 1,
-                        end: next.end,
-                    })
-                } else if valid_end(end) {
-                    Some(Run { rows: 1, end })
-                } else {
-                    None
-                }
-            });
-            runs[at % runs.len()] = run;
-            if let Some(run) = run {
-                if run.rows >= 2 && best.is_none_or(|(_, prev)| run.rows >= prev.rows) {
-                    best = Some((at, run));
-                }
-            }
-        }
-        let (start, Run { end, rows: count }) = best?;
-        let mut rows = Vec::with_capacity(count);
-        let mut at = start;
-        while at < end {
-            let (row, width) = read_ext_link_row(section, at)?;
-            rows.push(row);
-            at = at.checked_add(width)?;
-        }
-        (at == end).then_some(Self { rows })
+        let rows = super::state_counter::read_trailing_row_table::<
+            _,
+            { super::state_counter::COUNTER_WINDOW },
+        >(
+            section,
+            |slice, at| {
+                let (row, width) = super::state_counter::read_counter_row(slice, at, 0)?;
+                Some((
+                    ExtLink {
+                        section_kind: u8::from(row.kind()),
+                        object_id: row.object().object_number()?,
+                    },
+                    width,
+                ))
+            },
+            |end| {
+                end == section.len()
+                    || (section.len().checked_sub(end) == Some(16)
+                        && section.ends_with(&OM_SECTION_TAIL_MAGIC))
+            },
+        )?;
+        Some(Self { rows })
     }
 
     /// Resolves a zero-based `f0`/`f1` reference index into an external link.
@@ -186,77 +134,27 @@ impl ExtLinkTable {
     }
 }
 
-fn read_ext_link_row(bytes: &[u8], at: usize) -> Option<(ExtLink, usize)> {
-    if bytes.get(at) != Some(&0x05) {
-        return None;
-    }
-    let section_kind = *bytes.get(at + 1)?;
-    if section_kind == 0 || section_kind > 15 {
-        return None;
-    }
-    let mut cursor = at + 2;
-    let object_id = read_state_object_id(bytes, &mut cursor)?;
-    read_compact_u15(bytes, &mut cursor)?;
-    read_compact_u15(bytes, &mut cursor)?;
-    if bytes.get(cursor) != Some(&0x4e) {
-        return None;
-    }
-    cursor += 1;
-    Some((
-        ExtLink {
-            section_kind,
-            object_id,
-        },
-        cursor - at,
-    ))
+/// Reads an object number.
+pub(super) fn read_state_object_id(bytes: &[u8], at: &mut usize) -> Option<u32> {
+    let token = super::state_index::StateIndexToken::read_at(bytes, *at)?;
+    let number = token.object_number()?;
+    *at += token.raw().len();
+    Some(number)
 }
 
-fn read_state_object_id(bytes: &[u8], at: &mut usize) -> Option<u32> {
-    let b0 = *bytes.get(*at)?;
-    match b0 {
-        0x00..=0x7f => {
-            *at += 1;
-            Some(u32::from(b0))
-        }
-        0x80..=0x9f => {
-            let b1 = *bytes.get(*at + 1)?;
-            *at += 2;
-            Some((u32::from(b0 - 0x80) << 8) | u32::from(b1))
-        }
-        0xa0..=0xbf => {
-            let b1 = *bytes.get(*at + 1)?;
-            let b2 = *bytes.get(*at + 2)?;
-            *at += 3;
-            Some((u32::from(b0 - 0xa0) << 16) | (u32::from(b1) << 8) | u32::from(b2))
-        }
-        0xc0..=0xdf => {
-            let b1 = *bytes.get(*at + 1)?;
-            let b2 = *bytes.get(*at + 2)?;
-            let b3 = *bytes.get(*at + 3)?;
-            *at += 4;
-            Some(
-                (u32::from(b0 - 0xc0) << 24)
-                    | (u32::from(b1) << 16)
-                    | (u32::from(b2) << 8)
-                    | u32::from(b3),
-            )
-        }
-        _ => None,
-    }
+/// Reads the length of a list that is not empty. The one-byte form is one more
+/// than the length.
+pub(super) fn read_list_len(bytes: &[u8], at: &mut usize) -> Option<usize> {
+    let one_byte = *bytes.get(*at)? < 0x80;
+    usize::from(read_compact_u15(bytes, at)?)
+        .checked_sub(usize::from(one_byte))
+        .filter(|len| *len != 0)
 }
 
 fn read_compact_u15(bytes: &[u8], at: &mut usize) -> Option<u16> {
-    let b0 = *bytes.get(*at)?;
-    if b0 < 0x80 {
-        *at += 1;
-        Some(u16::from(b0))
-    } else if b0 < 0xff {
-        let b1 = *bytes.get(*at + 1)?;
-        *at += 2;
-        Some((u16::from(b0 - 0x80) << 8) | u16::from(b1))
-    } else {
-        None
-    }
+    let atom = super::compact::CompactIndexAtom::read(bytes.get(*at..)?)?;
+    *at += usize::from(atom.byte_len());
+    u16::try_from(atom.value()).ok()
 }
 
 /// Indexed object table of an NX `model` OM section.
@@ -272,6 +170,65 @@ pub(crate) struct ModelObjectTable<'a> {
     by_oid: BTreeMap<u32, usize>,
 }
 
+fn find_monotone_object_table(
+    section: &[u8],
+    max_off_u32: u32,
+    min_tail: usize,
+    allow_exact_count: bool,
+) -> Option<(usize, usize, usize, usize)> {
+    let mut best: Option<(usize, usize, usize, usize)> = None;
+    let mut at = 16;
+    while at + min_tail <= section.len() {
+        let Some(rel) = find(&section[at..], &[0, 0, 0, 0]) else {
+            break;
+        };
+        let zero_pos = at + rel;
+        let offs_start = zero_pos + 4;
+        let Some(first) = View::u32_le_at(section, offs_start) else {
+            break;
+        };
+        let Some(second) = View::u32_le_at(section, offs_start + 4) else {
+            break;
+        };
+        if first > 0 && first <= second && second <= max_off_u32 {
+            let mut cursor = offs_start;
+            let mut prev = first;
+            let mut run = 0usize;
+            while let Some(value) = View::u32_le_at(section, cursor) {
+                if value >= prev && value <= max_off_u32 {
+                    prev = value;
+                    run += 1;
+                    cursor += 4;
+                } else {
+                    break;
+                }
+            }
+            if run >= 2 {
+                if let Some(count_u32) = View::u32_le_at(section, cursor) {
+                    let count = cadmpeg_core::decode::index_from_u32(count_u32);
+                    let ids_start = cursor + 4;
+                    let ids_end = count
+                        .checked_mul(4)
+                        .and_then(|bytes| ids_start.checked_add(bytes));
+                    let run_ok =
+                        run == count + 1 || run == count + 2 || (allow_exact_count && run == count);
+                    if count >= 1 && run_ok && ids_end.is_some_and(|end| end <= section.len()) {
+                        if best.is_none_or(|(best_count, ..)| count > best_count) {
+                            best = Some((count, offs_start, run, ids_start));
+                        }
+                        at = ids_end.unwrap_or(section.len());
+                        continue;
+                    }
+                }
+            }
+            at = offs_start;
+        } else {
+            at = zero_pos + 1;
+        }
+    }
+    best
+}
+
 impl<'a> ModelObjectTable<'a> {
     /// Locates the largest valid monotone object-offset and object-ID table
     /// inside a framed OM section.
@@ -279,60 +236,8 @@ impl<'a> ModelObjectTable<'a> {
         let section = span.bytes;
         let max_off = section.len().checked_sub(OM_OBJECT_BASE_OFFSET)?;
         let max_off_u32 = u32::try_from(max_off).ok()?;
-
-        let mut best: Option<(usize, usize, usize, usize)> = None;
-        let mut at = 16;
-        while at + 16 <= section.len() {
-            let Some(rel) = find(&section[at..], &[0, 0, 0, 0]) else {
-                break;
-            };
-            let zero_pos = at + rel;
-            let offs_start = zero_pos + 4;
-            let Some(first) = View::u32_le_at(section, offs_start) else {
-                break;
-            };
-            let Some(second) = View::u32_le_at(section, offs_start + 4) else {
-                break;
-            };
-            if first > 0 && first <= second && second <= max_off_u32 {
-                let mut cursor = offs_start;
-                let mut prev = first;
-                let mut run = 0usize;
-                while let Some(value) = View::u32_le_at(section, cursor) {
-                    if value >= prev && value <= max_off_u32 {
-                        prev = value;
-                        run += 1;
-                        cursor += 4;
-                    } else {
-                        break;
-                    }
-                }
-                if run >= 2 {
-                    if let Some(count_u32) = View::u32_le_at(section, cursor) {
-                        let count = cadmpeg_core::decode::index_from_u32(count_u32);
-                        let ids_start = cursor + 4;
-                        let ids_end = count
-                            .checked_mul(4)
-                            .and_then(|bytes| ids_start.checked_add(bytes));
-                        if count >= 1
-                            && (run == count + 1 || run == count + 2)
-                            && ids_end.is_some_and(|end| end <= section.len())
-                        {
-                            if best.is_none_or(|(best_count, ..)| count > best_count) {
-                                best = Some((count, offs_start, run, ids_start));
-                            }
-                            at = ids_end.unwrap_or(section.len());
-                            continue;
-                        }
-                    }
-                }
-                at = offs_start;
-            } else {
-                at = zero_pos + 1;
-            }
-        }
-
-        let (count, offs_start, run, ids_start) = best?;
+        let (count, offs_start, run, ids_start) =
+            find_monotone_object_table(section, max_off_u32, 16, false)?;
         let mut offsets = Vec::with_capacity(run);
         for index in 0..run {
             offsets.push(View::u32_le_at(section, offs_start + index * 4)?);
@@ -404,60 +309,8 @@ impl<'a> ExpressionObjectTable<'a> {
         find(section, b"UGS::EXP_expression")?;
         let max_off = section.len().checked_sub(OM_OBJECT_BASE_OFFSET)?;
         let max_off_u32 = u32::try_from(max_off).ok()?;
-
-        let mut best: Option<(usize, usize, usize, usize)> = None;
-        let mut at = 16;
-        while at + 12 <= section.len() {
-            let Some(rel) = find(&section[at..], &[0, 0, 0, 0]) else {
-                break;
-            };
-            let zero_pos = at + rel;
-            let offs_start = zero_pos + 4;
-            let Some(first) = View::u32_le_at(section, offs_start) else {
-                break;
-            };
-            let Some(second) = View::u32_le_at(section, offs_start + 4) else {
-                break;
-            };
-            if first > 0 && first <= second && second <= max_off_u32 {
-                let mut cursor = offs_start;
-                let mut prev = first;
-                let mut run = 0usize;
-                while let Some(value) = View::u32_le_at(section, cursor) {
-                    if value >= prev && value <= max_off_u32 {
-                        prev = value;
-                        run += 1;
-                        cursor += 4;
-                    } else {
-                        break;
-                    }
-                }
-                if run >= 2 {
-                    if let Some(count_u32) = View::u32_le_at(section, cursor) {
-                        let count = cadmpeg_core::decode::index_from_u32(count_u32);
-                        let ids_start = cursor + 4;
-                        let ids_end = count
-                            .checked_mul(4)
-                            .and_then(|bytes| ids_start.checked_add(bytes));
-                        if count >= 1
-                            && (run == count || run == count + 1 || run == count + 2)
-                            && ids_end.is_some_and(|end| end <= section.len())
-                        {
-                            if best.is_none_or(|(best_count, ..)| count > best_count) {
-                                best = Some((count, offs_start, run, ids_start));
-                            }
-                            at = ids_end.unwrap_or(section.len());
-                            continue;
-                        }
-                    }
-                }
-                at = offs_start;
-            } else {
-                at = zero_pos + 1;
-            }
-        }
-
-        let (count, offs_start, run, ids_start) = best?;
+        let (count, offs_start, run, ids_start) =
+            find_monotone_object_table(section, max_off_u32, 12, true)?;
         let mut offsets = Vec::with_capacity(run.max(count + 1));
         for index in 0..run {
             offsets.push(View::u32_le_at(section, offs_start + index * 4)?);
@@ -717,32 +570,16 @@ pub(crate) fn read_model_ref(bytes: &[u8], at: &mut usize, self_idx: usize) -> O
             *at += 1;
             Some(ModelRef::Null)
         }
-        0x01..=0x7f => {
+        0x00..=0x7f => {
             *at += 1;
             let delta = isize::from(b0) - 0x40;
             let target = self_idx.checked_add_signed(delta)?;
             Some(ModelRef::Index(target))
         }
-        0x80..=0x8f => {
-            let b1 = *bytes.get(*at + 1)?;
-            *at += 2;
-            Some(ModelRef::Index(
-                (usize::from(b0 - 0x80) << 8) | usize::from(b1),
-            ))
-        }
-        0x90 => {
-            let b1 = *bytes.get(*at + 1)?;
-            let b2 = *bytes.get(*at + 2)?;
-            *at += 3;
-            Some(ModelRef::Index((usize::from(b1) << 8) | usize::from(b2)))
-        }
-        0xa0..=0xaf => {
-            let b1 = *bytes.get(*at + 1)?;
-            let b2 = *bytes.get(*at + 2)?;
-            *at += 3;
-            Some(ModelRef::Index(
-                (usize::from(b0 - 0xa0) << 16) | (usize::from(b1) << 8) | usize::from(b2),
-            ))
+        0x80..=0x8f | 0x90 | 0xa0..=0xaf => {
+            let token = super::state_index::StateIndexToken::read_at(bytes, *at)?;
+            *at += token.raw().len();
+            Some(ModelRef::Index(usize::try_from(token.value()).ok()?))
         }
         _ => None,
     }
@@ -813,20 +650,26 @@ pub(crate) fn parse_datum_csys_object(
     frame.is_orthonormal(tolerances).then_some(frame)
 }
 
-/// Decodes a unit direction vector from a `model` `UGS::DIRR` object
-/// (`80 d9 01 03 01 c0 <b1> 00 00 <b2> (01|02) 00 (01|03) <dx> <dy> <dz>`).
-pub(crate) fn parse_direction_vector(bytes: &[u8]) -> Option<UnitVector3> {
-    let pos = find(bytes, &DIRECTION_VECTOR_MARKER)?;
+fn read_vector_marker(bytes: &[u8], marker: &[u8], allow_flag_two: bool) -> Option<usize> {
+    let pos = find(bytes, marker)?;
+    let flag_ok = match bytes.get(pos + 10..pos + 12) {
+        Some([0x01, 0x00]) => true,
+        Some([0x02, 0x00]) => allow_flag_two,
+        _ => false,
+    };
     if bytes.get(pos + 7..pos + 9) != Some(&[0x00, 0x00])
-        || !matches!(bytes.get(pos + 10..pos + 12), Some([0x01 | 0x02, 0x00]))
+        || !flag_ok
         || !matches!(bytes.get(pos + 12), Some(0x01 | 0x03))
     {
         return None;
     }
-    let mut at = pos + 13;
-    let dx = read_om_scalar(bytes, &mut at)?;
-    let dy = read_om_scalar(bytes, &mut at)?;
-    let dz = read_om_scalar(bytes, &mut at)?;
+    Some(pos + 13)
+}
+
+fn read_unit_direction(bytes: &[u8], at: &mut usize) -> Option<UnitVector3> {
+    let dx = read_om_scalar(bytes, at)?;
+    let dy = read_om_scalar(bytes, at)?;
+    let dz = read_om_scalar(bytes, at)?;
     let vec = Vector3::new(dx, dy, dz);
     if (vec.dot(vec).sqrt() - 1.0).abs() > ORTHONORMAL_TOLERANCE {
         return None;
@@ -834,28 +677,21 @@ pub(crate) fn parse_direction_vector(bytes: &[u8]) -> Option<UnitVector3> {
     UnitVector3::normalized(vec)
 }
 
+/// Decodes a unit direction vector from a `model` `UGS::DIRR` object
+/// (`80 d9 01 03 01 c0 <b1> 00 00 <b2> (01|02) 00 (01|03) <dx> <dy> <dz>`).
+pub(crate) fn parse_direction_vector(bytes: &[u8]) -> Option<UnitVector3> {
+    let mut at = read_vector_marker(bytes, &DIRECTION_VECTOR_MARKER, true)?;
+    read_unit_direction(bytes, &mut at)
+}
+
 /// Decodes a 3D axis (origin and unit direction) from a `model` `UGS::AXIS`
 /// object (`80 f1 01 03 01 c0 <b1> 00 00 <b2> 01 00 (01|03) <ox,oy,oz> <dx,dy,dz>`).
 pub(crate) fn parse_axis_object(bytes: &[u8], length_scale: f64) -> Option<AxisValue> {
-    let pos = find(bytes, &AXIS_OBJECT_MARKER)?;
-    if bytes.get(pos + 7..pos + 9) != Some(&[0x00, 0x00])
-        || bytes.get(pos + 10..pos + 12) != Some(&[0x01, 0x00])
-        || !matches!(bytes.get(pos + 12), Some(0x01 | 0x03))
-    {
-        return None;
-    }
-    let mut at = pos + 13;
+    let mut at = read_vector_marker(bytes, &AXIS_OBJECT_MARKER, false)?;
     let origin = read_model_position(bytes, &mut at, length_scale)?;
-    let dx = read_om_scalar(bytes, &mut at)?;
-    let dy = read_om_scalar(bytes, &mut at)?;
-    let dz = read_om_scalar(bytes, &mut at)?;
-    let vec = Vector3::new(dx, dy, dz);
-    if (vec.dot(vec).sqrt() - 1.0).abs() > ORTHONORMAL_TOLERANCE {
-        return None;
-    }
     Some(AxisValue {
         origin: FinitePoint3::new(origin)?,
-        direction: UnitVector3::normalized(vec)?,
+        direction: read_unit_direction(bytes, &mut at)?,
     })
 }
 
@@ -896,14 +732,8 @@ pub(crate) fn parse_datum_plane(
     let pos = find(bytes, &DATUM_PLANE_MARKER).or_else(|| find(bytes, &DATUM_AXIS_MARKER))?;
     let mut at = pos + DATUM_PLANE_MARKER.len();
     let origin = read_model_position(bytes, &mut at, length_scale)?;
-    let nx = read_om_scalar(bytes, &mut at)?;
-    let ny = read_om_scalar(bytes, &mut at)?;
-    let nz = read_om_scalar(bytes, &mut at)?;
+    let normal = read_unit_direction(bytes, &mut at)?;
     if bytes.get(at..at + DATUM_AXIS_SUFFIX.len()) == Some(&DATUM_AXIS_SUFFIX) {
-        return None;
-    }
-    let normal_vec = Vector3::new(nx, ny, nz);
-    if (normal_vec.dot(normal_vec).sqrt() - 1.0).abs() > ORTHONORMAL_TOLERANCE {
         return None;
     }
     let mp = find(bytes, &SKETCH_MATRIX_MARKER)?;
@@ -913,7 +743,7 @@ pub(crate) fn parse_datum_plane(
     let [u, _, _] = parse_matrix(mat_bytes)?;
     let plane = PlaneValue {
         origin: FinitePoint3::new(origin)?,
-        normal: UnitVector3::normalized(normal_vec)?,
+        normal,
         x_axis: UnitVector3::normalized(u)?,
     };
     plane.is_orthonormal(tolerances).then_some(plane)
@@ -1750,6 +1580,27 @@ fn parse_section_chain_curves(table: &ModelObjectTable<'_>, chain_idx: usize, ou
             }
         }
     }
+}
+
+/// Resolves a unique match across candidate `ModelObjectTable`s for `oid`.
+pub(crate) fn resolve_unique_model<T>(
+    tables: &[ModelObjectTable<'_>],
+    oid: u32,
+    mut decode: impl FnMut(&ModelObjectTable<'_>, usize) -> Option<T>,
+) -> Option<T> {
+    let mut found = None;
+    for table in tables {
+        let Some(index) = table.index_by_oid(oid) else {
+            continue;
+        };
+        if let Some(value) = decode(table, index) {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(value);
+        }
+    }
+    found
 }
 
 #[cfg(test)]

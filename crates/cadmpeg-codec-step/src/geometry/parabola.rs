@@ -81,7 +81,7 @@ mod tests {
     use cadmpeg_ir::eval::decode::pcurve_uv;
     use cadmpeg_ir::geometry::pcurve::{ParabolaPcurve, PcurveGeometry};
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::units::{FinitePoint2, HypotDirection2};
+    use cadmpeg_ir::scalar::{FinitePoint2, HypotDirection2};
 
     fn point(parabola: ParabolaPcurve, parameter: f64) -> Point2 {
         *pcurve_uv(

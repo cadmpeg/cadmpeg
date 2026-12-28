@@ -32,26 +32,20 @@ fn identity_text_work(identity: &str) -> usize {
 }
 
 #[inline]
-fn charge_identity_start<P: IndexQuery>(
+fn charge_identity_lookup<P: IndexQuery>(
     query: &P,
     text_work: usize,
-    hash: &'static str,
-    slot: &'static str,
+    found: bool,
+    [hash, slot, collision, comparison]: [&'static str; 4],
 ) -> Result<(), P::Error> {
     query.work(text_work, hash)?;
-    query.work(1, slot)
-}
-
-#[inline]
-fn charge_identity_found<P: IndexQuery>(
-    query: &P,
-    text_work: usize,
-    collision: &'static str,
-    comparison: &'static str,
-) -> Result<(), P::Error> {
-    query.work(1, collision)?;
-    query.work(1, comparison)?;
-    query.work(text_work, comparison)
+    query.work(1, slot)?;
+    if found {
+        query.work(1, collision)?;
+        query.work(1, comparison)?;
+        query.work(text_work, comparison)?;
+    }
+    Ok(())
 }
 
 struct BorrowedIdentityIndex<'ir, V> {
@@ -272,7 +266,7 @@ macro_rules! define_model_index {
             ir: &'a CadIr,
             $($lookup: OnceLock<IdentityIndex<'a>>,)*
             curve_use_hulls: OnceLock<HashMap<&'a str, Option<[f64; 2]>, FastBuildHasher>>,
-            edge_ranges: OnceLock<HashMap<&'a str, Option<crate::units::FiniteVector<2>>, FastBuildHasher>>,
+            edge_ranges: OnceLock<HashMap<&'a str, Option<crate::scalar::FiniteVector<2>>, FastBuildHasher>>,
             vertex_positions: OnceLock<HashMap<&'a str, (Point3, Option<f64>), FastBuildHasher>>,
             single_use_edges: OnceLock<HashMap<&'a str, (), FastBuildHasher>>,
             child_lists: OnceLock<crate::topology::ChildLists<'a>>,
@@ -280,7 +274,7 @@ macro_rules! define_model_index {
             identities: OnceLock<IdentityUniverse<'a>>,
             include_native: bool,
             additional_native_identities: Vec<&'a str>,
-            native_unknowns: Option<(&'a str, &'a [crate::unknown::UnknownRecord], &'a [usize])>,
+            native_unknowns: Option<(&'a str, &'a [crate::native::unknown::UnknownRecord], &'a [usize])>,
         }
 
         impl<'a> ModelIndex<'a> {
@@ -305,21 +299,21 @@ macro_rules! define_model_index {
             pub fn with_native_unknowns(
                 ir: &'a CadIr,
                 format: &'a str,
-                records: &'a [crate::unknown::UnknownRecord],
+                records: &'a [crate::native::unknown::UnknownRecord],
                 order: &'a [usize],
             ) -> Self {
                 Self::with_identity_sources(ir, true, std::iter::empty(), Some((format, records, order)))
             }
 
-            pub fn native_view(&self) -> crate::native::view::NativeView<'a> {
-                crate::native::view::NativeView::new(self.ir, self.native_unknowns)
+            pub fn native_view(&self) -> crate::document::native_view::NativeView<'a> {
+                crate::document::native_view::NativeView::new(self.ir, self.native_unknowns)
             }
 
             fn with_identity_sources(
                 ir: &'a CadIr,
                 include_native: bool,
                 additional: impl IntoIterator<Item = &'a str>,
-                native_unknowns: Option<(&'a str, &'a [crate::unknown::UnknownRecord], &'a [usize])>,
+                native_unknowns: Option<(&'a str, &'a [crate::native::unknown::UnknownRecord], &'a [usize])>,
             ) -> Self {
                 Self {
                     ir,
@@ -426,7 +420,7 @@ macro_rules! define_model_index {
                 });
             }
 
-            pub(crate) fn agreed_edge_range(&self, curve: &str) -> Option<crate::units::FiniteVector<2>> {
+            pub(crate) fn agreed_edge_range(&self, curve: &str) -> Option<crate::scalar::FiniteVector<2>> {
                 self.edge_ranges.get_or_init(|| {
                     let mut ranges = HashMap::default();
                     for edge in &self.ir.geometry.edges {
@@ -450,7 +444,7 @@ macro_rules! define_model_index {
                     let mut hulls = HashMap::default();
                     for edge in &self.ir.geometry.edges {
                         if let Some(curve) = edge.curve() {
-                            let range = edge.param_range().map(crate::units::FiniteVector::get);
+                            let range = edge.param_range().map(crate::scalar::FiniteVector::get);
                             merge_curve_use(&mut hulls, curve.as_str(), range);
                         }
                     }
@@ -643,17 +637,16 @@ impl<'ir> SurfaceLookup<'ir> {
         self.surface
     }
     pub(crate) fn surface<P: IndexQuery>(&self, query: &P) -> Result<&'ir Surface, P::Error> {
-        charge_identity_start(
+        charge_identity_lookup(
             query,
             self.text_work,
-            "model identity lookup hash",
-            "model identity lookup slot",
-        )?;
-        charge_identity_found(
-            query,
-            self.text_work,
-            "model identity lookup collision",
-            "model identity lookup comparison",
+            true,
+            [
+                "model identity lookup hash",
+                "model identity lookup slot",
+                "model identity lookup collision",
+                "model identity lookup comparison",
+            ],
         )?;
         Ok(self.surface)
     }
@@ -663,10 +656,12 @@ impl<'ir> SurfaceLookup<'ir> {
         query: &P,
     ) -> Result<Option<&'ir ProceduralSurface>, P::Error> {
         let operation = "model procedural surface query";
-        charge_identity_start(query, self.text_work, operation, operation)?;
-        if self.procedural.is_some() {
-            charge_identity_found(query, self.text_work, operation, operation)?;
-        }
+        charge_identity_lookup(
+            query,
+            self.text_work,
+            self.procedural.is_some(),
+            [operation; 4],
+        )?;
         Ok(self.procedural)
     }
 }
@@ -696,12 +691,16 @@ impl<'a> ProceduralLookups<'a> {
         let mut surfaces_by_id =
             BorrowedIdentityIndex::with_capacity(ir.geometry.procedural_surfaces.len());
         for procedural in &ir.geometry.procedural_surfaces {
-            surfaces_by_id.entry(procedural.id.as_str(), || procedural);
+            surfaces_by_id
+                .slots
+                .insert(procedural.id.as_str(), procedural);
         }
         let mut curves_by_id =
             BorrowedIdentityIndex::with_capacity(ir.geometry.procedural_curves.len());
         for procedural in &ir.geometry.procedural_curves {
-            curves_by_id.entry(procedural.id.as_str(), || procedural);
+            curves_by_id
+                .slots
+                .insert(procedural.id.as_str(), procedural);
         }
         for carrier in &ir.geometry.surfaces {
             if let Some(construction) = carrier.geometry.procedural_construction() {
@@ -891,7 +890,7 @@ mod tests {
         for point in &points {
             ir.geometry.points.push(crate::topology::Point::new(
                 crate::ids::PointId::mint(point.as_str()).unwrap(),
-                crate::units::FinitePoint3::ZERO,
+                crate::scalar::FinitePoint3::ZERO,
                 None,
             ));
         }
@@ -959,7 +958,7 @@ mod tests {
         let mut ir = CadIr::empty();
         ir.geometry.points.push(crate::topology::Point::new(
             crate::ids::PointId::mint(model_id).unwrap(),
-            crate::units::FinitePoint3::ZERO,
+            crate::scalar::FinitePoint3::ZERO,
             None,
         ));
         let mut namespace = NativeNamespace::default();
@@ -1077,8 +1076,8 @@ mod tests {
         let mut ir = CadIr::empty();
         let id = crate::ids::PointId::mint("test:model:point#duplicate").unwrap();
         for position in [
-            crate::units::FinitePoint3::ZERO,
-            crate::units::FinitePoint3::new(crate::math::Point3::new(1.0, 0.0, 0.0)).unwrap(),
+            crate::scalar::FinitePoint3::ZERO,
+            crate::scalar::FinitePoint3::new(crate::math::Point3::new(1.0, 0.0, 0.0)).unwrap(),
         ] {
             ir.geometry
                 .points
@@ -1107,11 +1106,11 @@ mod tests {
             ProceduralSurfaceId, RegionId, ShellId, SurfaceId, VertexId,
         };
         use crate::math::{Point2, Point3, Vector3};
+        use crate::scalar::{FinitePoint3, UnitVector3};
         use crate::topology::{
             Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point,
             Region, Sense, Shell, Vertex,
         };
-        use crate::units::{FinitePoint3, UnitVector3};
 
         let mut ir = CadIr::empty();
         let region_id = RegionId::mint("test:model:region#0").unwrap();
@@ -1297,5 +1296,74 @@ mod tests {
             warmed.child_lists().stated_shell_faces(&shell_id).len(),
             lazy.child_lists().stated_shell_faces(&shell_id).len()
         );
+    }
+
+    #[test]
+    fn duplicate_procedural_ids_resolve_to_the_same_record_across_lookups() {
+        use crate::geometry::procedural_curves::ProceduralCurveDefinition;
+        use crate::geometry::{Curve, CurveGeometry, ProceduralCurve};
+        use crate::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
+        use crate::math::Vector3;
+
+        let mut ir = CadIr::empty();
+        let ps_id = ProceduralSurfaceId::mint("test:model:proc_surf#dup").unwrap();
+        let s_id = SurfaceId::mint("test:model:surface#owner").unwrap();
+        let first_curve = CurveId::mint("test:model:curve#first").unwrap();
+        let second_curve = CurveId::mint("test:model:curve#second").unwrap();
+        let make_ps = |directrix: CurveId| {
+            ProceduralSurface::new(
+                ps_id.clone(),
+                ProceduralSurfaceDefinition::Extrusion(
+                    crate::geometry::surface_payloads::ExtrusionSurfaceConstruction::try_new(
+                        directrix,
+                        None,
+                        Vector3::new(0.0, 0.0, 1.0),
+                        None,
+                        None,
+                    )
+                    .unwrap(),
+                ),
+                None,
+            )
+        };
+        ir.geometry.procedural_surfaces.push(make_ps(first_curve));
+        ir.geometry.procedural_surfaces.push(make_ps(second_curve));
+        ir.geometry.surfaces.push(Surface::new(
+            s_id.clone(),
+            SurfaceGeometry::Procedural {
+                construction: ps_id.clone(),
+                cache: None,
+            },
+        ));
+        let pc_id = ProceduralCurveId::mint("test:model:proc_curve#dup").unwrap();
+        let c_id = CurveId::mint("test:model:curve#owner_c").unwrap();
+        let make_pc = |native_kind: i64| {
+            ProceduralCurve::new(
+                pc_id.clone(),
+                ProceduralCurveDefinition::Unknown {
+                    native_kind: Some(native_kind.to_string()),
+                    record: None,
+                    cache: None,
+                },
+            )
+        };
+        ir.geometry.procedural_curves.push(make_pc(1));
+        ir.geometry.procedural_curves.push(make_pc(2));
+        ir.geometry.curves.push(Curve::new(
+            c_id.clone(),
+            CurveGeometry::Procedural {
+                construction: pc_id.clone(),
+                cache: None,
+            },
+        ));
+        let index = ModelIndex::new_model_only(&ir);
+        let direct = index.procedural_surfaces(ps_id.as_str(), super::StandardIndex);
+        let via_owner = index.procedural_surface_for_surface(s_id.as_str(), super::StandardIndex);
+        assert_eq!(direct, via_owner);
+        let direct_curve = index.procedural_curves(pc_id.as_str(), super::StandardIndex);
+        let curve_via_owner = index
+            .procedural_curves_for_curve(c_id.as_str(), super::StandardIndex)
+            .and_then(|curves| curves.first().copied());
+        assert_eq!(direct_curve, curve_via_owner);
     }
 }

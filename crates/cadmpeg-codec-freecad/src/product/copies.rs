@@ -8,8 +8,8 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector, UnitVector3};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector, UnitVector3};
 
 use super::{
     bool_list, bool_value, object_placement, parse_placement_list, parse_vector_list,
@@ -94,7 +94,7 @@ impl<'a> Document<'a> {
         };
         let payload = crate::brep::stored_payload(ctx, shape, self.shapes)?
             .ok_or("its Base Shape has no readable payload for the transient placement")?;
-        let tables = crate::brep::Tables::from_shape(&payload)
+        let tables = cadmpeg_brep::Tables::from_shape(&payload)
             .ok_or("its Base Shape is null and states no transient placement")?;
         let [root] = tables.roots else {
             return Err("its Base Shape has no single root for the transient placement".into());

@@ -40,6 +40,7 @@ fn decode(spool: Option<&dyn Spool>) -> DecodeResult {
         decoded(unit_cube().expect("valid unit cube fixture")),
         crate::format_id!("test"),
         &Strictness::default(),
+        crate::codec::ContentDigest::Record,
     )
     .unwrap();
     ctx.finish_session().unwrap();
@@ -137,7 +138,7 @@ fn a_spooled_decode_that_gives_up_a_record_leaves_the_json_of_the_document_it_re
     assert_eq!(
         result
             .rendering()
-            .map(crate::hash::Rendering::content_digest),
+            .map(crate::document_digest::Rendering::content_digest),
         Some(Sha256Digest::digest(&spooled))
     );
     let mut held = held_payload(&result);

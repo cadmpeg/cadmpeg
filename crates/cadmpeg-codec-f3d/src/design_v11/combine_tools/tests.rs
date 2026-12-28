@@ -10,8 +10,9 @@ use cadmpeg_ir::design::selection::{
     DefinitionRef, OccurrencePath, PathStep, PickContext, Picked, Picks, StepRef,
 };
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::ExternalDocument;
 
 use crate::design::test_support::synthetic_feature_timelines;
 use crate::loss::F3dLossCode;
@@ -20,6 +21,7 @@ use cadmpeg_f3d_native::records::feature::combine::{
     DesignCombineBodySelection, DesignCombineExternalBodyIdentity,
     DesignCombineExternalBodyIdentityWire, DesignCombineForm,
     DesignCombineLegacyExternalBodyIdentity, DesignCombineOperation, DesignCombineTools,
+    DesignExternalDocument, DesignExternalSelectorHead,
 };
 use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;
 use cadmpeg_f3d_native::records::feature::scope::{
@@ -72,33 +74,34 @@ fn identity(
 
 fn modern_identity() -> DesignCombineExternalBodyIdentity {
     DesignCombineExternalBodyIdentityWire {
-        selector_asset_id: "11111111-1111-4111-8111-111111111111"
-            .to_owned()
-            .try_into()
-            .expect("GUID"),
-        selector_asset_id_offset: 44,
-        selector_context_id: "22222222-2222-4222-8222-222222222222"
-            .to_owned()
-            .try_into()
-            .expect("GUID"),
-        selector_context_id_offset: 120,
-        occurrence_reference: 500,
-        occurrence_reference_offset: 205,
+        selector: DesignExternalSelectorHead {
+            selector_asset_id: "11111111-1111-4111-8111-111111111111"
+                .to_owned()
+                .try_into()
+                .expect("GUID"),
+            selector_asset_id_offset: 44,
+            selector_context_id: "22222222-2222-4222-8222-222222222222"
+                .to_owned()
+                .try_into()
+                .expect("GUID"),
+            selector_context_id_offset: 120,
+            occurrence_reference: 500,
+            occurrence_reference_offset: 205,
+        },
         external_body_reference: 700,
         external_body_reference_offset: 220,
-        external_segment: 2,
-        external_segment_offset: 229,
-        external_asset_id: "11111111-1111-4111-8111-111111111111"
-            .to_owned()
-            .try_into()
-            .expect("GUID"),
-        external_asset_id_offset: 237,
-        external_link_name: "component-body-link".into(),
-        external_link_name_offset: 314,
-        external_property_key: None,
-        external_property_key_offset: None,
-        external_version_urn: None,
-        external_version_urn_offset: None,
+        document: DesignExternalDocument {
+            external_segment: 2,
+            external_segment_offset: 229,
+            external_asset_id: "11111111-1111-4111-8111-111111111111"
+                .to_owned()
+                .try_into()
+                .expect("GUID"),
+            external_asset_id_offset: 237,
+            external_link_name: "component-body-link".into(),
+            external_link_name_offset: 314,
+            external_version: None,
+        },
         tail_values: [0, 0],
         tail_value_offsets: [359, 371],
     }

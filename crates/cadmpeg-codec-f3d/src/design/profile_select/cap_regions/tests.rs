@@ -8,9 +8,9 @@ use std::f64::consts::TAU;
 use crate::design::profiles::SketchProfileBoundaryUse;
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
-use cadmpeg_ir::math::planar::encloses;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::encloses;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::Length;
 
 use crate::design::geometry::{signed_polygon_area, AtomicSketchRegion, ProfileGeometryWork};
@@ -460,7 +460,7 @@ fn region(entities: &[SketchEntity], ranges: &[[f64; 2]]) -> AtomicSketchRegion 
             .map(|(entity, range)| boundary_use(entity, *range))
             .collect(),
         polyline: Vec::new(),
-        encloses_island: false,
+        holes: Some(Vec::new()),
         island_absence_assumed: false,
     }
 }
@@ -760,8 +760,8 @@ fn a_cut_beside_a_curve_that_no_region_excludes_reports_the_assumption() {
         SketchEntityId::mint("synthetic:test:id#reference").unwrap(),
         window.sketch.id.clone(),
         SketchGeometry::Curve(PlanarCurve::InfiniteLine {
-            through: cadmpeg_ir::units::FinitePoint2::new(Point2::new(100.0, 100.0)).unwrap(),
-            direction: cadmpeg_ir::units::UnitVector2::new([1.0, 0.0]).unwrap(),
+            through: cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(100.0, 100.0)).unwrap(),
+            direction: cadmpeg_ir::scalar::UnitVector2::new([1.0, 0.0]).unwrap(),
         }),
     ));
     let work = crate::design::geometry::ProfileGeometryWork::new();
@@ -1156,7 +1156,7 @@ fn region_sampler_finds_a_band_between_grid_points() {
     let ring = |polyline| AtomicSketchRegion {
         boundary: Vec::new(),
         polyline,
-        encloses_island: false,
+        holes: Some(Vec::new()),
         island_absence_assumed: false,
     };
     let regions = [ring(square(0.0, 100.0)), ring(square(1.0, 99.0))];

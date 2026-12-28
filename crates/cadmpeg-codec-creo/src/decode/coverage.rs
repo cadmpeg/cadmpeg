@@ -46,17 +46,19 @@ pub(super) fn source_section_ref<'a>(scan: &'a ContainerScan<'_>, offset: usize)
         )
 }
 
+const SURFACE_FAMILY_NAMES: [&str; 8] = [
+    "plane",
+    "cylinder",
+    "cone",
+    "torus_or_sphere",
+    "spline",
+    "fillet",
+    "extrusion",
+    "revolution",
+];
+
 pub(super) fn surface_family(kind: crate::surface::SurfaceKind) -> &'static str {
-    match kind {
-        crate::surface::SurfaceKind::Plane => "plane",
-        crate::surface::SurfaceKind::Cylinder => "cylinder",
-        crate::surface::SurfaceKind::Cone => "cone",
-        crate::surface::SurfaceKind::TorusOrSphere => "torus_or_sphere",
-        crate::surface::SurfaceKind::Spline => "spline",
-        crate::surface::SurfaceKind::Fillet => "fillet",
-        crate::surface::SurfaceKind::Revolution => "revolution",
-        crate::surface::SurfaceKind::Extrusion(_) => "extrusion",
-    }
+    SURFACE_FAMILY_NAMES[surface_family_index(kind)]
 }
 
 pub(super) const SURFACE_KINDS: [crate::surface::SurfaceKind; 8] = [
@@ -486,7 +488,7 @@ pub(super) fn surface_transfer_coverage(
     {
         extrusion_surfaces.insert(id);
     }
-    let mut transferred = Vec::new();
+    let mut transferred = BTreeMap::<u32, Vec<crate::surface::SurfaceKind>>::new();
     for surface in surfaces {
         let Some(id) = surface
             .source_object
@@ -504,7 +506,10 @@ pub(super) fn surface_transfer_coverage(
         if solved_kind.is_none() && extra.is_none() {
             continue;
         }
-        transferred.push((id, [solved_kind, extra]));
+        transferred
+            .entry(id)
+            .or_default()
+            .extend([solved_kind, extra].into_iter().flatten());
     }
     let mut unknown_ids = BTreeSet::new();
     for id in surfaces
@@ -539,17 +544,16 @@ pub(super) fn surface_transfer_coverage(
     coverage.names = UntransferredRows::new(rows.iter().map(|row| row.id), &unique_ids);
     for row in unique_rows {
         coverage.record_source_row(row.kind);
-        if transferred.iter().any(|(id, kinds)| {
-            *id == row.id
-                && kinds.iter().flatten().any(|kind| {
-                    kind.same_family(row.kind)
-                        || (matches!(
-                            row.kind,
-                            crate::surface::SurfaceKind::Fillet
-                                | crate::surface::SurfaceKind::Revolution
-                                | crate::surface::SurfaceKind::Extrusion(_)
-                        ) && *kind == crate::surface::SurfaceKind::Spline)
-                })
+        if transferred.get(&row.id).is_some_and(|kinds| {
+            kinds.iter().any(|kind| {
+                kind.same_family(row.kind)
+                    || (matches!(
+                        row.kind,
+                        crate::surface::SurfaceKind::Fillet
+                            | crate::surface::SurfaceKind::Revolution
+                            | crate::surface::SurfaceKind::Extrusion(_)
+                    ) && *kind == crate::surface::SurfaceKind::Spline)
+            })
         }) {
             coverage.record_transferred_row(row.kind);
         } else {

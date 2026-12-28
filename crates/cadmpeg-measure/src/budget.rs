@@ -18,7 +18,7 @@ use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::{EvaluationFailure, PcurvePointTangent};
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::scalar::FinitePoint2;
 
 use crate::cached_values::Placement;
 use crate::cached_values::{CanalColumn, CanalFrame, FootGrid};
@@ -202,20 +202,23 @@ impl PassAllowance {
     }
 
     fn slice(&self, limit: usize) -> ItemBudget<'_> {
-        MEASURING.fetch_add(1, Ordering::Relaxed);
-        ItemBudget {
-            work: self.work.charging_slice(limit),
-            truncated: self.work.remaining() < limit,
-            pass: self,
-            memo: RwLock::default(),
-            clears: Cell::new(0),
-            ahead: None,
-            measuring: true,
-        }
+        ItemBudget::new(
+            self,
+            self.work.charging_slice(limit),
+            self.work.remaining() < limit,
+            true,
+        )
     }
 
+    /// A face slice for a node evaluated ahead. It does not count as a live
+    /// item in `idle_threads`: it runs inside an item that already counts.
     pub(crate) fn ahead_slice<'a>(&'a self, memo: &'a Memo, clears: usize) -> ItemBudget<'a> {
-        let mut slice = self.face_slice();
+        let mut slice = ItemBudget::new(
+            self,
+            self.work.charging_slice(self.face_limit),
+            self.work.remaining() < self.face_limit,
+            false,
+        );
         slice.ahead = Some(Ahead {
             memo,
             clears,
@@ -371,20 +374,23 @@ struct ReusedColumns {
 }
 
 impl ReusedColumns {
-    fn column(&self, canal: (usize, Placement), t: u64) -> Option<CanalColumn> {
+    fn entry(&self, canal: (usize, Placement), t: u64) -> Option<CanalEntry> {
         let canal = self.canals.iter().position(|known| *known == canal)?;
-        match self.columns.get(&(canal, t)).copied()? {
-            CanalEntry::Column(column) => Some(column),
-            CanalEntry::Frame(_) => None,
-        }
+        self.columns.get(&(canal, t)).copied()
     }
 
     fn frame(&self, canal: (usize, Placement), t: u64) -> Option<CanalFrame> {
-        let canal = self.canals.iter().position(|known| *known == canal)?;
-        Some(match self.columns.get(&(canal, t)).copied()? {
-            CanalEntry::Frame(frame) => frame,
-            CanalEntry::Column(column) => column.centre(),
-        })
+        match self.entry(canal, t)? {
+            CanalEntry::Frame(frame) => Some(frame),
+            CanalEntry::Column(column) => Some(column.centre()),
+        }
+    }
+
+    fn column(&self, canal: (usize, Placement), t: u64) -> Option<CanalColumn> {
+        match self.entry(canal, t)? {
+            CanalEntry::Column(column) => Some(column),
+            CanalEntry::Frame(_) => None,
+        }
     }
 
     fn grid(&self, canal: (usize, Placement), support: usize) -> Option<FootGrid> {
@@ -412,17 +418,29 @@ impl ReusedColumns {
     }
 }
 
-impl ItemBudget<'_> {
-    pub(crate) fn local_slice(&self, limit: usize) -> ItemBudget<'_> {
-        ItemBudget {
-            work: self.work.charging_slice(limit),
-            truncated: self.truncated && self.work.remaining() < limit,
-            pass: self.pass,
+impl<'pass> ItemBudget<'pass> {
+    fn new(pass: &'pass PassAllowance, work: WorkBudget, truncated: bool, measuring: bool) -> Self {
+        if measuring {
+            MEASURING.fetch_add(1, Ordering::Relaxed);
+        }
+        Self {
+            work,
+            truncated,
+            pass,
             memo: RwLock::default(),
             clears: Cell::new(0),
             ahead: None,
-            measuring: false,
+            measuring,
         }
+    }
+
+    pub(crate) fn local_slice(&self, limit: usize) -> ItemBudget<'_> {
+        ItemBudget::new(
+            self.pass,
+            self.work.charging_slice(limit),
+            self.truncated && self.work.remaining() < limit,
+            false,
+        )
     }
 
     pub(crate) const fn memo(&self) -> &RwLock<Memo> {
@@ -576,8 +594,20 @@ impl ItemBudget<'_> {
         canal: (usize, Placement),
         t: f64,
     ) -> Option<CanalFrame> {
-        self.known_column_value(MemoKey::Frame(canal, t.to_bits()), |columns| {
-            columns.frame(canal, t.to_bits())
+        let bits = t.to_bits();
+        self.known_column_value(MemoKey::Frame(canal, bits), |columns| {
+            columns.frame(canal, bits)
+        })
+    }
+
+    pub(crate) fn known_canal_column(
+        &self,
+        canal: (usize, Placement),
+        t: f64,
+    ) -> Option<CanalColumn> {
+        let bits = t.to_bits();
+        self.known_column_value(MemoKey::Column(canal, bits), |columns| {
+            columns.column(canal, bits)
         })
     }
 
@@ -598,54 +628,37 @@ impl ItemBudget<'_> {
     }
 
     pub(crate) fn keep_canal_frame(&self, canal: (usize, Placement), t: f64, frame: CanalFrame) {
+        self.keep_entry(canal, t, CanalEntry::Frame(frame));
+    }
+
+    pub(crate) fn keep_canal_column(&self, canal: (usize, Placement), t: f64, column: CanalColumn) {
+        self.keep_entry(canal, t, CanalEntry::Column(column));
+    }
+
+    fn keep_entry(&self, canal: (usize, Placement), t: f64, entry: CanalEntry) {
+        let overwrite = matches!(entry, CanalEntry::Column(_));
         let mut memo = self.write();
         let reused = &mut memo.columns;
         let position = reused.canal(canal);
         let mut kept = position.is_some();
         if let Some(canal_idx) = position {
             let key = (canal_idx, t.to_bits());
-            if !reused.columns.contains_key(&key) {
-                if reused.columns.len() >= MAX_REUSED_CANAL_COLUMNS {
+            let present = reused.columns.contains_key(&key);
+            if overwrite || !present {
+                if !present && reused.columns.len() >= MAX_REUSED_CANAL_COLUMNS {
                     reused.columns.clear();
                     self.clears.set(self.clears.get() + 1);
                     kept = false;
                 }
-                reused.columns.insert(key, CanalEntry::Frame(frame));
+                reused.columns.insert(key, entry);
             }
         }
         if let Some(ahead) = &self.ahead {
-            ahead.keep(Insert::Frame(canal, t, frame), kept);
-        }
-    }
-
-    pub(crate) fn known_canal_column(
-        &self,
-        canal: (usize, Placement),
-        t: f64,
-    ) -> Option<CanalColumn> {
-        self.known_column_value(MemoKey::Column(canal, t.to_bits()), |columns| {
-            columns.column(canal, t.to_bits())
-        })
-    }
-
-    pub(crate) fn keep_canal_column(&self, canal: (usize, Placement), t: f64, column: CanalColumn) {
-        let mut memo = self.write();
-        let reused = &mut memo.columns;
-        let position = reused.canal(canal);
-        let mut kept = position.is_some();
-        if let Some(canal_idx) = position {
-            let key = (canal_idx, t.to_bits());
-            if !reused.columns.contains_key(&key)
-                && reused.columns.len() >= MAX_REUSED_CANAL_COLUMNS
-            {
-                reused.columns.clear();
-                self.clears.set(self.clears.get() + 1);
-                kept = false;
-            }
-            reused.columns.insert(key, CanalEntry::Column(column));
-        }
-        if let Some(ahead) = &self.ahead {
-            ahead.keep(Insert::Column(canal, t, Box::new(column)), kept);
+            let insert = match entry {
+                CanalEntry::Frame(frame) => Insert::Frame(canal, t, frame),
+                CanalEntry::Column(column) => Insert::Column(canal, t, Box::new(column)),
+            };
+            ahead.keep(insert, kept);
         }
     }
 
@@ -751,7 +764,7 @@ mod tests {
         admission: cadmpeg_ir::eval::admission::EvaluationAdmission<'_, '_>,
         geometry: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
         t: f64,
-    ) -> Result<cadmpeg_ir::units::FinitePoint2, cadmpeg_ir::eval::EvaluationFailure<Point2>> {
+    ) -> Result<cadmpeg_ir::scalar::FinitePoint2, cadmpeg_ir::eval::EvaluationFailure<Point2>> {
         cadmpeg_ir::eval::decode::pcurve_uv(admission, geometry, t)
     }
 

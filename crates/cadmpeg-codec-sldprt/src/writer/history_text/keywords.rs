@@ -54,7 +54,15 @@ pub(crate) fn history_member(
     let built = write_history(&mut text, history)
         .map(|()| text.out)
         .map_err(|error| format!("cannot be built: {}", detail(&error)));
-    checked_member(section, built, source, losses, ctx)
+    let member = checked_member(section, built, source, losses, ctx)?;
+    if member.is_some() && text.dropped {
+        losses.push(
+            SldprtLossCode::WriterKeywordsCharactersReplaced.note(format!(
+                "Keywords member {section}: characters XML 1.0 cannot hold were left out"
+            )),
+        );
+    }
+    Ok(member)
 }
 
 #[derive(Clone, Copy)]
@@ -366,6 +374,7 @@ fn write_element(text: &mut KeywordsXml, element: &HistoryElement) {
 struct KeywordsXml {
     out: String,
     after_text: bool,
+    dropped: bool,
 }
 
 impl KeywordsXml {
@@ -386,7 +395,7 @@ impl KeywordsXml {
         self.out.push(' ');
         self.out.push_str(name);
         self.out.push_str("=\"");
-        push_xml(&mut self.out, value, XmlPlace::Attribute);
+        self.dropped |= push_xml(&mut self.out, value, XmlPlace::Attribute);
         self.out.push('"');
     }
 
@@ -397,7 +406,7 @@ impl KeywordsXml {
         if self.after_text {
             self.out.push_str("<!---->");
         }
-        push_xml(&mut self.out, value, XmlPlace::Content);
+        self.dropped |= push_xml(&mut self.out, value, XmlPlace::Content);
         self.after_text = true;
     }
 }

@@ -22,9 +22,9 @@ use crate::feature::definitions::FeatureRelationTable;
 use crate::feature::segment_rows::SegmentRow;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
-use cadmpeg_ir::math::planar::ccw_range;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::numeric::planar::ccw_range;
+use cadmpeg_ir::scalar::FiniteVector;
 use std::collections::BTreeMap;
 
 const EPS_NONDEGENERATE_LINE: f64 = 0.000_000_000_001_f64;

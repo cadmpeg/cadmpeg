@@ -7,7 +7,7 @@ use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_test_support::appearance::shown_color;
 
-use crate::test_support::exchange::{decode_source, written_step};
+use crate::test_support::exchange::{decode_sheet, decode_source, written_step};
 use crate::test_support::{assert_valid, reports_loss};
 use crate::StepSchema;
 
@@ -202,16 +202,16 @@ pub(crate) fn decode_builds_a_valid_ap203_sheet_brep() {
 fn decode_builds_a_face_based_surface_model() {
     use cadmpeg_ir::topology::BodyKind;
 
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
+    let result = decode_sheet(&[
+        (
             "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
             "#31=FACE_BASED_SURFACE_MODEL('',(#30));",
-        )
-        .replace(
+        ),
+        (
             "#30=OPEN_SHELL('',(#29));",
             "#30=CONNECTED_FACE_SET('',(#29));",
-        );
-    let result = decode_source(source);
+        ),
+    ]);
 
     assert_eq!(
         result.ir().geometry.bodies.len(),
@@ -233,17 +233,17 @@ fn decode_builds_a_face_based_surface_model() {
 fn decode_builds_faceted_brep_polygon_loops() {
     use cadmpeg_ir::topology::BodyKind;
 
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
+    let result = decode_sheet(&[
+        (
             "#25=EDGE_LOOP('',(#22,#23,#24));",
             "#25=POLY_LOOP('',(#3,#4,#5,#3));",
-        )
-        .replace("#30=OPEN_SHELL('',(#29));", "#30=CLOSED_SHELL('',(#29));")
-        .replace(
+        ),
+        ("#30=OPEN_SHELL('',(#29));", "#30=CLOSED_SHELL('',(#29));"),
+        (
             "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
             "#31=FACETED_BREP('',#30);",
-        );
-    let result = decode_source(source);
+        ),
+    ]);
 
     assert_eq!(
         result.ir().geometry.bodies.len(),
@@ -274,16 +274,16 @@ fn decode_builds_faceted_brep_polygon_loops() {
 
 #[test]
 fn sheet_root_salvages_independent_shells() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
+    let decoded = decode_sheet(&[
+        (
             "#31=SHELL_BASED_SURFACE_MODEL('',(#33));",
             "#31=SHELL_BASED_SURFACE_MODEL('',(#33,#34));",
-        )
-        .replace(
+        ),
+        (
             "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);",
             "#33=ORIENTED_OPEN_SHELL('',*,#30,.F.);\n#34=ORIENTED_OPEN_SHELL('',*,#99,.T.);\n#99=UNSUPPORTED_SHELL('',());",
-        );
-    let decoded = decode_source(source);
+        ),
+    ]);
 
     assert_eq!(
         decoded.ir().geometry.bodies.len(),
@@ -325,7 +325,7 @@ fn decode_builds_a_sheet_from_a_geometric_surface_set() {
     assert_eq!(
         result.ir().geometry.edges[0]
             .param_range()
-            .map(cadmpeg_ir::units::FiniteVector::get),
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([0.0, std::f64::consts::TAU])
     );
     assert_eq!(
@@ -478,16 +478,39 @@ fn unmeasured_unflagged_boundaries_stay_unclassified() {
 
 #[test]
 fn a_sole_unflagged_boundary_is_the_outer_boundary() {
+    let square = |min: f64, max: f64| {
+        vec![
+            cadmpeg_ir::math::Point2::new(min, min),
+            cadmpeg_ir::math::Point2::new(max, min),
+            cadmpeg_ir::math::Point2::new(max, max),
+            cadmpeg_ir::math::Point2::new(min, max),
+        ]
+    };
     assert_eq!(
-        crate::reader::topology::largest_boundary([None].into_iter()),
+        crate::reader::topology::outer_boundary_by_containment(
+            &[(1, Vec::new(), false, None, None)],
+            [None, None],
+        ),
         Some(0)
     );
     assert_eq!(
-        crate::reader::topology::largest_boundary([Some(1.0), Some(-4.0)].into_iter()),
+        crate::reader::topology::outer_boundary_by_containment(
+            &[
+                (1, Vec::new(), false, Some(1.0), Some(square(1.0, 2.0))),
+                (2, Vec::new(), false, Some(-4.0), Some(square(0.0, 4.0))),
+            ],
+            [None, None],
+        ),
         Some(1)
     );
     assert_eq!(
-        crate::reader::topology::largest_boundary([Some(4.0), None].into_iter()),
+        crate::reader::topology::outer_boundary_by_containment(
+            &[
+                (1, Vec::new(), false, Some(4.0), Some(square(0.0, 4.0))),
+                (2, Vec::new(), false, None, None),
+            ],
+            [None, None],
+        ),
         None
     );
 }
@@ -581,4 +604,116 @@ fn curve_bounded_surface_on_trimmed_revolved_support_classifies_outer_loop() {
         "left its 2 boundaries unclassified"
     ));
     assert_valid(result.ir());
+}
+
+/// A patch of `support`, a cylinder of radius 10 about the z axis whose seam is
+/// the line above the x axis. The patch and the hole in it cross the seam.
+fn patch_across_a_seam(support: &str) -> String {
+    let corner = |angle: f64, z: f64| {
+        let (sine, cosine) = angle.sin_cos();
+        format!(
+            "CARTESIAN_POINT('',({:?},{:?},{z:?}))",
+            10.0 * cosine,
+            10.0 * sine
+        )
+    };
+    let boundary = |id: usize, half: f64, [low, high]: [f64; 2]| {
+        let quarter = std::f64::consts::FRAC_PI_2;
+        let range = [quarter - half, quarter + half];
+        let arc = |id: usize, z: f64| {
+            format!(
+                "#{id}=CARTESIAN_POINT('',(0.,0.,{z:?}));\n\
+                 #{}=AXIS2_PLACEMENT_3D('',#{id},#5,#7);\n\
+                 #{}=CIRCLE('',#{},10.);\n\
+                 #{}=TRIMMED_CURVE('',#{},(PARAMETER_VALUE({:?})),(PARAMETER_VALUE({:?})),.T.,.PARAMETER.);\n",
+                id + 1, id + 2, id + 1, id + 3, id + 2, range[0], range[1]
+            )
+        };
+        let side = |id: usize, angle: f64, from: f64, to: f64| {
+            format!(
+                "#{id}={};\n#{}={};\n\
+                 #{}=B_SPLINE_CURVE_WITH_KNOTS('',1,(#{id},#{}),.POLYLINE_FORM.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);\n",
+                corner(angle, from), id + 1, corner(angle, to), id + 2, id + 1
+            )
+        };
+        let segment = |at: usize, sense: &str, curve: usize| {
+            format!("#{at}=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.{sense}.,#{curve});\n")
+        };
+        [
+            arc(id, low),
+            arc(id + 4, high),
+            side(id + 8, half, low, high),
+            side(id + 11, -half, high, low),
+            segment(id + 14, "T", id + 3),
+            segment(id + 15, "T", id + 10),
+            segment(id + 16, "F", id + 7),
+            segment(id + 17, "T", id + 13),
+            format!(
+                "#{}=BOUNDARY_CURVE('',(#{},#{},#{},#{}),.F.);\n",
+                id + 18,
+                id + 14,
+                id + 15,
+                id + 16,
+                id + 17
+            ),
+        ]
+        .concat()
+    };
+    format!(
+        "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\n\
+         FILE_NAME('','2026-08-18T00:00:00',(''),(''),'','','');\n\
+         FILE_SCHEMA(('AUTOMOTIVE_DESIGN {{ 1 0 10303 214 1 1 1 1 }}'));\nENDSEC;\nDATA;\n\
+         #1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n\
+         #2=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));\n\
+         #3=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#2)) REPRESENTATION_CONTEXT('','3D'));\n\
+         #4=CARTESIAN_POINT('',(0.,0.,0.));\n#5=DIRECTION('',(0.,0.,1.));\n\
+         #6=DIRECTION('',(1.,0.,0.));\n#7=DIRECTION('',(0.,-1.,0.));\n\
+         #8=AXIS2_PLACEMENT_3D('',#4,#5,#6);\n{support}{}{}\
+         #80=CURVE_BOUNDED_SURFACE('',#19,(#68,#38),.F.);\n#81=GEOMETRIC_SET('',(#80));\n\
+         #82=GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION('',(#81),#3);\n\
+         ENDSEC;\nEND-ISO-10303-21;\n",
+        boundary(20, 1.0, [0.0, 10.0]),
+        boundary(50, 0.5, [4.0, 6.0]),
+    )
+}
+
+#[test]
+fn a_curve_bounded_surface_across_a_seam_classifies_its_outer_loop() {
+    for support in [
+        "#10=CIRCLE('',#8,10.);\n#11=VECTOR('',#5,1.);\n\
+         #19=SURFACE_OF_LINEAR_EXTRUSION('',#10,#11);\n",
+        "#10=CIRCLE('',#8,9.);\n#11=VECTOR('',#5,1.);\n\
+         #12=SURFACE_OF_LINEAR_EXTRUSION('',#10,#11);\n\
+         #19=OFFSET_SURFACE('',#12,1.,.F.);\n",
+    ] {
+        let result = decode_source(patch_across_a_seam(support).as_bytes());
+        let ir = result.ir();
+        let cadmpeg_ir::topology::FaceLoops::Classified { outer, inner } =
+            &ir.geometry.faces[0].loops
+        else {
+            panic!("{support}: {:#?}", result.report().losses);
+        };
+        assert!(outer.as_str().contains("#38"), "{outer:?}");
+        assert_eq!(inner.len(), 1);
+        assert_valid(ir);
+    }
+}
+
+#[test]
+fn curve_bounded_surface_disjoint_boundaries_stay_unspecified() {
+    let source = b"ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('disjoint curve-bounded'),'2;1');\nFILE_NAME('disjoint-cb','2026-08-18T00:00:00',('cadmpeg'),('cadmpeg'),'cadmpeg-step','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\n#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n#2=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));\n#3=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#2)) REPRESENTATION_CONTEXT('model','3D'));\n#4=CARTESIAN_POINT('',(0.,0.,0.));\n#5=DIRECTION('',(0.,0.,1.));\n#6=DIRECTION('',(1.,0.,0.));\n#7=AXIS2_PLACEMENT_3D('',#4,#5,#6);\n#8=PLANE('',#7);\n#10=CARTESIAN_POINT('',(0.,0.,0.));\n#11=CARTESIAN_POINT('',(10.,0.,0.));\n#12=CARTESIAN_POINT('',(10.,10.,0.));\n#13=CARTESIAN_POINT('',(0.,10.,0.));\n#14=B_SPLINE_CURVE_WITH_KNOTS('',1,(#10,#11),.POLYLINE_FORM.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);\n#15=B_SPLINE_CURVE_WITH_KNOTS('',1,(#11,#12),.POLYLINE_FORM.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);\n#16=B_SPLINE_CURVE_WITH_KNOTS('',1,(#12,#13),.POLYLINE_FORM.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);\n#17=B_SPLINE_CURVE_WITH_KNOTS('',1,(#13,#10),.POLYLINE_FORM.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);\n#18=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#14);\n#19=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#15);\n#20=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#16);\n#21=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#17);\n#22=BOUNDARY_CURVE('a',(#18,#19,#20,#21),.F.);\n#30=CARTESIAN_POINT('',(20.,0.,0.));\n#31=CARTESIAN_POINT('',(22.,0.,0.));\n#32=CARTESIAN_POINT('',(22.,2.,0.));\n#33=CARTESIAN_POINT('',(20.,2.,0.));\n#34=B_SPLINE_CURVE_WITH_KNOTS('',1,(#30,#31),.POLYLINE_FORM.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);\n#35=B_SPLINE_CURVE_WITH_KNOTS('',1,(#31,#32),.POLYLINE_FORM.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);\n#36=B_SPLINE_CURVE_WITH_KNOTS('',1,(#32,#33),.POLYLINE_FORM.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);\n#37=B_SPLINE_CURVE_WITH_KNOTS('',1,(#33,#30),.POLYLINE_FORM.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);\n#38=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#34);\n#39=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#35);\n#40=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#36);\n#41=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#37);\n#42=BOUNDARY_CURVE('b',(#38,#39,#40,#41),.F.);\n#50=CURVE_BOUNDED_SURFACE('patch',#8,(#22,#42),.F.);\n#51=GEOMETRIC_SET('',(#50));\n#52=GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION('',(#51),#3);\nENDSEC;\nEND-ISO-10303-21;\n";
+    let result = decode_source(source);
+    let face = &result.ir().geometry.faces[0];
+    assert!(
+        matches!(
+            face.loops,
+            cadmpeg_ir::topology::FaceLoops::Unspecified { .. }
+        ),
+        "expected unspecified loops for disjoint boundaries, got {:?}",
+        face.loops
+    );
+    assert!(reports_loss(
+        result.report(),
+        "left its 2 boundaries unclassified"
+    ));
 }

@@ -9,13 +9,14 @@ use std::fmt;
 use cadmpeg_ir::ids::{Identity, VertexId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::unknown::part::{
     dropped_with, gives_up, needs, Cause, DecodeParts, GivenUpPart, GivenUpRecord, Part,
 };
 use cadmpeg_ir::{CadIr, SourceFidelity, StreamName};
 
 use crate::directory::{stated_sequence, DirectoryEntry, QuarantinedDirectoryRecord};
+use crate::ids::DirectoryId;
 use crate::loss::IgesLossCode;
 use crate::parameter::{ParameterRecord, QuarantinedParameterRecord};
 use crate::representation::Representation;
@@ -134,6 +135,18 @@ fn push_attributed_loss(
     message: fmt::Arguments<'_>,
 ) {
     losses.push(attributed_note(entry, code, message));
+}
+
+/// The note of an entity that stays in the native records alone.
+pub(crate) fn retained_note(entry: &DirectoryEntry) -> LossNote {
+    attributed_note(
+        entry,
+        IgesLossCode::EntityRetainedUnprojected,
+        format_args!(
+            "IGES entity type {} form {} retained without neutral projection",
+            entry.entity_type, entry.form
+        ),
+    )
 }
 
 fn push_given_up_loss(
@@ -293,8 +306,7 @@ fn given_up_entity(loss: &LossNote) -> Option<u32> {
 
 fn marker(loss: &LossNote) -> Option<(&Identity, u32)> {
     let (record, needed) = needs(loss)?;
-    let directory = needed.as_str().strip_prefix("iges:entity:directory#")?;
-    Some((record, directory.parse().ok()?))
+    Some((record, DirectoryId::sequence(needed.as_str())?))
 }
 
 fn entity_tag(loss: &LossNote) -> Option<u32> {
@@ -579,7 +591,8 @@ fn settle_needs(
             }
         }
         unplaced.entry(at).or_default().push(format!(
-            "iges:entity:directory#{entity} (Type {})",
+            "{} (Type {})",
+            DirectoryId(entity),
             entry.entity_type
         ));
     }
@@ -695,6 +708,97 @@ fn push_retained_geometry_loss(
     losses.push(geometry_note(entry, reason));
 }
 
+fn require_geometry_record<'a>(
+    records: &BTreeMap<u32, &'a ParameterRecord>,
+    entry: &DirectoryEntry,
+    losses: &mut Vec<LossNote>,
+) -> Option<&'a ParameterRecord> {
+    let record = records.get(&entry.sequence).copied();
+    if record.is_none() {
+        push_geometry_loss(
+            losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("Parameter Data record is missing"),
+        );
+    }
+    record
+}
+
+fn require_entity_finding_record<'a>(
+    records: &BTreeMap<u32, &'a ParameterRecord>,
+    entry: &DirectoryEntry,
+    losses: &mut Vec<LossNote>,
+) -> Option<&'a ParameterRecord> {
+    let record = records.get(&entry.sequence).copied();
+    if record.is_none() {
+        push_entity_finding(
+            losses,
+            entry,
+            format_args!("Parameter Data record is missing"),
+        );
+    }
+    record
+}
+
+fn require_retained_geometry_record<'a>(
+    records: &BTreeMap<u32, &'a ParameterRecord>,
+    entry: &DirectoryEntry,
+    losses: &mut Vec<LossNote>,
+) -> Option<&'a ParameterRecord> {
+    let record = records.get(&entry.sequence).copied();
+    if record.is_none() {
+        push_retained_geometry_loss(
+            losses,
+            entry,
+            format_args!("Parameter Data record is missing"),
+        );
+    }
+    record
+}
+
+fn require_geometry_transform(
+    entry: &DirectoryEntry,
+    entries: &BTreeMap<u32, &DirectoryEntry>,
+    records: &BTreeMap<u32, &ParameterRecord>,
+    global: &crate::global::ProjectedGlobal,
+    ctx: &DecodeContext<'_>,
+    losses: &mut Vec<LossNote>,
+) -> Result<Option<cadmpeg_ir::transform::Transform>, CodecError> {
+    require_geometry_transform_in(
+        entry,
+        entries,
+        records,
+        global.matrix_context(),
+        ctx,
+        losses,
+    )
+}
+
+fn require_geometry_transform_in(
+    entry: &DirectoryEntry,
+    entries: &BTreeMap<u32, &DirectoryEntry>,
+    records: &BTreeMap<u32, &ParameterRecord>,
+    matrices: crate::global::MatrixContext,
+    ctx: &DecodeContext<'_>,
+    losses: &mut Vec<LossNote>,
+) -> Result<Option<cadmpeg_ir::transform::Transform>, CodecError> {
+    match geometry::entry_transform(entry, entries, records, matrices, ctx) {
+        Ok(transform) => Ok(Some(transform)),
+        Err(error) => {
+            let message = error.non_resource()?;
+            push_geometry_loss_needing(
+                losses,
+                entry,
+                message.needs(),
+                message.cause(),
+                format_args!("{message}"),
+            );
+            Ok(None)
+        }
+    }
+}
+
 fn non_resource_error(error: CodecError) -> Result<String, CodecError> {
     match error {
         CodecError::ResourceLimit(_) => Err(error),
@@ -730,8 +834,8 @@ fn vertical_text_flag_valid(value: i64) -> bool {
 }
 
 pub(crate) fn affine_parameter_map(source: [f64; 2], target: [f64; 2]) -> Option<(f64, f64)> {
-    let source = cadmpeg_ir::topology::IncreasingParameterInterval::new(source)?;
-    let target = cadmpeg_ir::topology::IncreasingParameterInterval::new(target)?;
+    let source = cadmpeg_ir::scalar::IncreasingParameterInterval::new(source)?;
+    let target = cadmpeg_ir::scalar::IncreasingParameterInterval::new(target)?;
     let (scale, offset) = source.affine_coefficients_to(target)?;
     Some((scale.get(), offset.get()))
 }
@@ -753,7 +857,7 @@ mod brep;
 mod composite;
 mod conics;
 pub(crate) mod copious;
-mod csg;
+pub(crate) mod csg;
 pub(crate) mod curve_conversion;
 mod curve_uses;
 pub(crate) mod drawing;

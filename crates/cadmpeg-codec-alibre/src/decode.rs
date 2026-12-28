@@ -13,14 +13,15 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
+use cadmpeg_ir::changes::projection::project_layer;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::design::projection::project_layer;
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::native::NativeToken;
-use cadmpeg_ir::products::ExternalDocument;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{DecodeParts, GivenUpPart};
+use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::SourceMeta;
 
 use crate::autograph::Autograph;
 use crate::container::{
@@ -43,21 +44,6 @@ use cadmpeg_asm::units::LEN_TO_MM as HEADER_SCALE_TO_MM;
 const HEADER_SCALE_TOLERANCE: f64 = 1e-9;
 
 pub(crate) fn decode_part<'a>(
-    ctx: &DecodeContext<'a>,
-    token: NativeToken,
-    root: View<'a>,
-    container: &AlibreContainer<'a>,
-) -> Result<Decoded, CodecError> {
-    decode_part_with_facts(
-        ctx,
-        token,
-        root,
-        container,
-        &mut crate::nested::Facts::default(),
-    )
-}
-
-pub(crate) fn decode_part_with_facts<'a>(
     ctx: &DecodeContext<'a>,
     token: NativeToken,
     root: View<'a>,
@@ -93,7 +79,7 @@ pub(crate) fn decode_part_with_facts<'a>(
             message: message.into(),
         });
     };
-    let (mut brep, removed) = decode_kernel_stream(ctx, bytes, &kernel)?;
+    let (mut brep, removed, unread_tail) = decode_kernel_stream(ctx, bytes, &kernel)?;
     let stream = cadmpeg_ir::stream_name!("alibre:").with_suffix(SAB_STREAM);
     let withheld = std::mem::take(&mut brep.withheld)
         .iter()
@@ -107,6 +93,7 @@ pub(crate) fn decode_part_with_facts<'a>(
             .loss_text()
             .map(|text| AlibreLossCode::SourceRecordExtensionsUnprojected.note(text)),
     );
+    losses.extend(unread_tail.map(|text| AlibreLossCode::SourceRecordsUnread.note(text)));
     let undecoded_at = losses.len();
     let step = container.stream(ctx, STEP_STREAM)?;
     let parsed_part = match crate::part21::parse(ctx, step.window()) {
@@ -160,31 +147,22 @@ pub(crate) fn decode_part_with_facts<'a>(
     let version_carried = own_version
         .as_ref()
         .is_some_and(|record| record.is_carried_version(expected_version_kind));
-    let prop_meta = match (
-        parsed_part.as_ref(),
-        container.stream(ctx, PROPERTIES_STREAM),
-    ) {
-        (Some(part), Ok(stream)) => {
+    let prop_meta = parsed_part
+        .as_ref()
+        .zip(readable(container.stream(ctx, PROPERTIES_STREAM))?)
+        .and_then(|(part, stream)| {
             crate::properties::read_and_verify(stream, part, DocumentKind::Part)
-        }
-        (_, Err(error @ CodecError::ResourceLimit(_))) => return Err(error),
-        _ => None,
-    };
-    let light_config_carried = match (
-        parsed_part.as_ref(),
-        container.stream(ctx, LIGHT_CONFIGURATION_STREAM),
-    ) {
-        (Some(part), Ok(stream)) => {
+        });
+    let light_config_carried = parsed_part
+        .as_ref()
+        .zip(readable(container.stream(ctx, LIGHT_CONFIGURATION_STREAM))?)
+        .is_some_and(|(part, stream)| {
             crate::light_config::is_carried(stream, part, DocumentKind::Part)
-        }
-        (_, Err(error @ CodecError::ResourceLimit(_))) => return Err(error),
-        _ => false,
-    };
-    let hole_carried = match (history.as_ref(), container.stream(ctx, HOLE_STREAM)) {
-        (Some(history), Ok(stream)) => crate::hole_stream::is_carried(stream, history),
-        (_, Err(error @ CodecError::ResourceLimit(_))) => return Err(error),
-        _ => false,
-    };
+        });
+    let hole_carried = history
+        .as_ref()
+        .zip(readable(container.stream(ctx, HOLE_STREAM))?)
+        .is_some_and(|(history, stream)| crate::hole_stream::is_carried(stream, history));
     let step_props = parsed_part
         .as_ref()
         .map(crate::properties::step_document_properties)
@@ -206,11 +184,8 @@ pub(crate) fn decode_part_with_facts<'a>(
             .map(crate::presentation::read)
             .unwrap_or_default(),
     };
-    let autograph = match container.stream(ctx, AUTOGRAPH_STREAM) {
-        Ok(stream) => Autograph::parse(stream),
-        Err(error @ CodecError::ResourceLimit(_)) if facts.wants_elements => return Err(error),
-        Err(_) => None,
-    };
+    let autograph = readable(container.stream(ctx, AUTOGRAPH_STREAM))?.and_then(Autograph::parse);
+    let autograph_read = autograph.is_some();
     let face_source = facts.wants_elements.then(|| autograph.clone()).flatten();
     let mut decoded = from_kernel(
         ctx,
@@ -229,26 +204,19 @@ pub(crate) fn decode_part_with_facts<'a>(
         facts.elements.datums.extend(faces.datums);
         facts.elements.refused = faces.refused;
     }
-    let parameters_carried = container
-        .stream(ctx, PARAMETER_STREAM)
-        .ok()
+    let parameters_carried = readable(container.stream(ctx, PARAMETER_STREAM))?
         .is_some_and(|stream| is_carried(stream, &decoded.ir.design.parameters));
-    let mut carried = Vec::new();
-    if parameters_carried {
-        carried.push(PARAMETER_STREAM);
-    }
-    if prop_meta.is_some() {
-        carried.push(PROPERTIES_STREAM);
-    }
-    if version_carried {
-        carried.push(VERSION_STREAM);
-    }
-    if light_config_carried {
-        carried.push(LIGHT_CONFIGURATION_STREAM);
-    }
-    if hole_carried {
-        carried.push(HOLE_STREAM);
-    }
+    let carried: Vec<&str> = [
+        (AUTOGRAPH_STREAM, autograph_read),
+        (PARAMETER_STREAM, parameters_carried),
+        (PROPERTIES_STREAM, prop_meta.is_some()),
+        (VERSION_STREAM, version_carried),
+        (LIGHT_CONFIGURATION_STREAM, light_config_carried),
+        (HOLE_STREAM, hole_carried),
+    ]
+    .into_iter()
+    .filter_map(|(stream, carried)| carried.then_some(stream))
+    .collect();
     if let Some(note) = container.undecoded_streams_loss(ctx, &carried) {
         decoded.body.losses.insert(undecoded_at, note);
     }
@@ -266,7 +234,7 @@ pub(crate) fn decode_kernel_stream(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
     kernel: &KernelStream,
-) -> Result<(AsmBrep, sab::ExtendedBaseRemoval), CodecError> {
+) -> Result<(AsmBrep, sab::ExtendedBaseRemoval, Option<String>), CodecError> {
     let header = &kernel.header;
     let solved = sab::frame_solved(ctx, bytes, kernel.records_at, header)
         .and_then(|solved| Ok(solved.refuse_trailing(bytes, header.width)?))
@@ -275,6 +243,7 @@ pub(crate) fn decode_kernel_stream(
                 CodecError::malformed(format_args!("ACIS SAB framing failed: {error}"))
             })
         })?;
+    let unread_tail = solved.unread_tail_loss();
     let brep = decode_with_header(
         ctx,
         &solved.records,
@@ -284,7 +253,7 @@ pub(crate) fn decode_kernel_stream(
         cadmpeg_asm::asm_format!("alibre"),
         DecodePurpose::Model,
     )?;
-    Ok((brep, solved.removed))
+    Ok((brep, solved.removed, unread_tail))
 }
 
 fn header_attributes(header: &KernelHeader) -> BTreeMap<String, String> {
@@ -408,6 +377,7 @@ fn from_kernel(
         &mut source_fidelity,
         FORMAT,
         remainder.unknowns,
+        &remainder.retained_kinds,
     )?;
     let root = cadmpeg_ir::ids::ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("alibre", "model", "product-definition"),
@@ -468,7 +438,11 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> LossNote {
         | AsmLoss::TolerantCoedgeExtensionTailUnread { .. } => {
             AlibreLossCode::SourceRecordExtensionsUnprojected
         }
-        AsmLoss::RecordsUnread(_) => AlibreLossCode::SourceStreamsUndecoded,
+        AsmLoss::RecordsUnread(_) | AsmLoss::DuplicateRecordIndices { .. } => {
+            AlibreLossCode::SourceStreamsUndecoded
+        }
+        AsmLoss::PcurveTailFlagsDropped { .. } => AlibreLossCode::SourceRecordExtensionsUnprojected,
+        AsmLoss::PcurveIntervalFallback { .. } => AlibreLossCode::GeometryPcurveUndecoded,
         AsmLoss::UnmappedSupportChart { .. } | AsmLoss::SupportPcurveDropped { .. } => {
             AlibreLossCode::GeometrySupportChartUnresolved
         }

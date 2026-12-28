@@ -90,6 +90,35 @@ fn dimension_annotation_empty_metadata_projects_the_governed_parameter_and_entit
 }
 
 #[test]
+fn a_dimension_of_a_sketch_scope_is_read_in_every_language() {
+    let result = decode(f3d_with_generated_sketch_annotation(
+        SketchAnnotationCase::LocalizedKind,
+    ));
+    assert_valid(&result);
+    let native = f3d_native(result.ir());
+    let dimension = native
+        .design_parameters
+        .iter()
+        .find(|parameter| parameter.record_index == 1204)
+        .unwrap();
+    assert_eq!(dimension.source_kind(), "Lineare Skizzenmaß");
+    assert_eq!(
+        dimension.kind(),
+        cadmpeg_f3d_native::records::parameters::DesignParameterKind::Dimension
+    );
+    let [frame] = native.design_dimension_annotation_frames.as_slice() else {
+        panic!("one annotation frame of the localized dimension");
+    };
+    assert_eq!(frame.governing_companion_record_index, 1205);
+    let assumed = F3dLossCode::ParameterRoleAssumed.kind();
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .all(|loss| loss.code != assumed));
+}
+
+#[test]
 fn dimension_annotation_empty_metadata_keeps_ambiguous_and_refused_dimensions_with_losses() {
     for case in [
         SketchAnnotationCase::Ambiguous,

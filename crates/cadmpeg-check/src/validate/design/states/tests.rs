@@ -19,3 +19,22 @@ fn a_state_on_the_current_geometry_holds_each_record_that_its_bodies_name() {
         );
     }
 }
+
+#[test]
+fn an_ordered_container_rollback_naming_no_member_has_no_built_extent() {
+    use crate::validate::design::index::{DesignIndex, StateAt};
+    use cadmpeg_ir::design::container::{Container, Rollback};
+    use cadmpeg_ir::design::refs::{Member, Position};
+    use cadmpeg_ir::queries::design::DesignRecords;
+    use cadmpeg_ir::test_support::design::feature;
+    use std::sync::Arc;
+    let mut ir = document();
+    if let Container::Ordered { rollback, .. } = &mut ir.design.containers[0] {
+        *rollback = Some(Rollback::Before(Member::Feature(feature("missing"))));
+    }
+    let container_id = ir.design.containers[0].id().clone();
+    let records = Arc::new(DesignRecords::new(&ir));
+    let index = DesignIndex::with_records(records);
+    let after = Position::After(Member::Container(container_id));
+    assert!(index.state_features(StateAt::Position(&after)).is_none());
+}

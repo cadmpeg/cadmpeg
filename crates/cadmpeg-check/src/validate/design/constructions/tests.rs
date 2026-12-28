@@ -3,13 +3,25 @@
 use std::collections::BTreeMap;
 
 use crate::validate::design::fixture::design_findings;
-use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue};
+use cadmpeg_core::decode::DecodePolicy;
+use cadmpeg_ir::design::construction::{
+    kinds, Construction, ConstructionInput, FrameAxis, FrameValue, InputReference, InputRole,
+    PostStep, Relation, Subject,
+};
 use cadmpeg_ir::design::container::Container;
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
+use cadmpeg_ir::design::selection::{
+    Anchor, Members, PickTarget, Picked, Picks, PrincipalEntity, Selection,
+};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::normalize::normalize;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::test_support::design::document;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
 
 const IDENTITY: &str = "design.placement-no-inputs-no-bound-step";
 
@@ -50,4 +62,66 @@ fn an_ordered_container_placement_at_the_identity_is_absent() {
         ["test:design:container#timeline"]
     );
     assert!(identity_findings(&placed_at(5.0)).is_empty());
+}
+
+const LEADING_OFFSET: &str = "design.plane-frame-coincident-one-planar-reference";
+
+fn coincident(entity: PrincipalEntity) -> ConstructionInput {
+    ConstructionInput {
+        role: Some(InputRole {
+            subject: Subject::Whole,
+            relation: Relation::Coincident,
+        }),
+        reference: Some(InputReference::Picks(Selection::new(
+            Anchor::Input,
+            Picks::Named(
+                Members::new(vec![Picked::new(PickTarget::Principal {
+                    entity,
+                    container: None,
+                })])
+                .unwrap(),
+            ),
+        ))),
+        ..ConstructionInput::new()
+    }
+}
+
+fn raised_plane(inputs: Vec<ConstructionInput>) -> CadIr {
+    let mut ir = document();
+    ir.design.features[0].definition.operation =
+        FeatureOperation::Datum(Box::new(Datum::new(DatumElement::Plane(Construction::<
+            kinds::Plane,
+        > {
+            inputs,
+            after: vec![PostStep::Translate {
+                axis: FrameAxis::Z,
+                distance: Dimension::Literal(Length::new(10.0).unwrap()),
+            }],
+            solution: None,
+            mode: None,
+            resolved: None,
+            resolved_in: BTreeMap::new(),
+        }))));
+    ir
+}
+
+fn has_leading_offset(ir: &CadIr) -> bool {
+    design_findings(ir)
+        .iter()
+        .any(|finding| finding.rule.as_str() == LEADING_OFFSET)
+}
+
+#[test]
+fn normalizing_leaves_no_plane_whose_leading_z_step_is_an_offset_input() {
+    let mut one = raised_plane(vec![coincident(PrincipalEntity::XyPlane)]);
+    assert!(has_leading_offset(&one));
+    normalize(&mut one, &DecodePolicy::default()).unwrap();
+    assert!(!has_leading_offset(&one));
+
+    let mut two = raised_plane(vec![
+        coincident(PrincipalEntity::XyPlane),
+        coincident(PrincipalEntity::Origin),
+    ]);
+    normalize(&mut two, &DecodePolicy::default()).unwrap();
+    assert!(!has_leading_offset(&two));
 }

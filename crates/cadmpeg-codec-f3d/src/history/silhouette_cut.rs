@@ -11,10 +11,10 @@ use cadmpeg_f3d_native::records::feature::scope::{
     DesignParameterScope, DesignScopePayload, DesignScopePayloadMut,
 };
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
-use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::parallel;
 use std::collections::{BTreeSet, HashMap};
 
 const EPS_SILHOUETTE_CUT_MM: f64 = 1.0e-6;
@@ -233,7 +233,9 @@ fn outline(surface: &HistoricalFaceSurface, direction: Vector3) -> Outline {
             }
             (cylinder.origin().get(), along)
         }
-        HistoricalFaceSurface::Cone(cone) if cone.ratio().get() == 1.0 => {
+        HistoricalFaceSurface::Cone(cone)
+            if (cone.ratio().get() - 1.0).abs() <= super::topology_rows::EPS_CONE_SLOPE =>
+        {
             let axis = Vector3::from(*cone.frame().axis());
             let slope = cone.half_angle().get().tan();
             let apex = cone

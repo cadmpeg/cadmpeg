@@ -3,9 +3,9 @@
 //! copies, coincident bodies, signature bodies and occurrence placement.
 
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::topology::{BodyKind, Sense};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::CadIr;
 
 use crate::compare::{compare, CompareOptions, Comparison, Operand, Pairing, Rule, Verdict};
@@ -274,9 +274,8 @@ fn a_moved_signature_body_disagrees_by_its_vertex_box() {
 
 fn placed_cubes(placements: &[Transform]) -> CadIr {
     use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-    use cadmpeg_ir::products::{
-        ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-    };
+    use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
+    use cadmpeg_ir::ExternalDocument;
     let mut cube = cube();
     let definition = ProductDefinitionId::mint("synthetic:cube:product#1").expect("id");
     let mut part = ProductDefinition::new(definition.clone(), Storage::Embedded);
@@ -355,9 +354,10 @@ fn instances_of_a_reused_part_match_in_any_order() {
 
 #[test]
 fn a_nested_override_places_its_instance() {
+    use cadmpeg_ir::design::nested_override::NestedOverride;
     use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
     use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-    use cadmpeg_ir::products::{NestedOverride, Occurrence, ProductDefinition, Storage};
+    use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
     let nested = |override_x: Option<f64>| {
         let mut ir = placed_cubes(&[Transform::identity()]);
         let part = ir.model.occurrences[0].prototype.clone();

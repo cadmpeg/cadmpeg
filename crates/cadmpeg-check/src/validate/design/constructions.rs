@@ -313,7 +313,12 @@ fn check_construction(
                     if subject == Subject::Whole
                         && matches!(relation, Relation::Coincident)
                         && kind != Kind::Frame
-                        && matches!(picks, [one] if picks_whole_frame(index, one))
+                        && matches!(picks, [one] if picks_datum_or_principal(
+                            index,
+                            one,
+                            |element| matches!(element, DatumElement::Frame(_)),
+                            |entity| *entity == PrincipalEntity::Frame,
+                        ))
                     {
                         error(cadmpeg_ir::rule!(
                             "design.whole-coincident-input-whole-frame-construction",
@@ -605,23 +610,26 @@ fn picks_frame(index: &DesignIndex<'_>, pick: &Picked) -> bool {
     }
 }
 
-fn picks_whole_frame(index: &DesignIndex<'_>, pick: &Picked) -> bool {
+fn picks_datum_or_principal(
+    index: &DesignIndex<'_>,
+    pick: &Picked,
+    datum_ok: impl FnOnce(&DatumElement) -> bool,
+    principal_ok: impl FnOnce(&PrincipalEntity) -> bool,
+) -> bool {
     match &pick.target {
         PickTarget::Datum {
             feature,
             part: None,
-        } => {
-            matches!(
-                datum_element(index, feature.as_str()),
-                DatumFeature::Datum(DatumElement::Frame(_))
-            )
-        }
+        } => matches!(
+            datum_element(index, feature.as_str()),
+            DatumFeature::Datum(element) if datum_ok(element)
+        ),
         PickTarget::Datum {
             part: Some(DatumPart::Principal(entity)),
             ..
         }
         | PickTarget::Principal { entity, .. }
-        | PickTarget::SketchFrame { entity, .. } => *entity == PrincipalEntity::Frame,
+        | PickTarget::SketchFrame { entity, .. } => principal_ok(entity),
         _ => false,
     }
 }
@@ -652,57 +660,31 @@ fn picks_curve(index: &DesignIndex<'_>, pick: &Picked) -> bool {
 }
 
 fn picks_plane(index: &DesignIndex<'_>, pick: &Picked) -> bool {
-    let planar = |entity: &PrincipalEntity| {
-        matches!(
-            entity,
-            PrincipalEntity::XyPlane | PrincipalEntity::XzPlane | PrincipalEntity::YzPlane
-        )
-    };
-    match &pick.target {
-        PickTarget::Datum {
-            feature,
-            part: None,
-        } => {
+    picks_datum_or_principal(
+        index,
+        pick,
+        |element| matches!(element, DatumElement::Plane(_)),
+        |entity| {
             matches!(
-                datum_element(index, feature.as_str()),
-                DatumFeature::Datum(DatumElement::Plane(_))
+                entity,
+                PrincipalEntity::XyPlane | PrincipalEntity::XzPlane | PrincipalEntity::YzPlane
             )
-        }
-        PickTarget::Datum {
-            part: Some(DatumPart::Principal(entity)),
-            ..
-        }
-        | PickTarget::Principal { entity, .. }
-        | PickTarget::SketchFrame { entity, .. } => planar(entity),
-        _ => false,
-    }
+        },
+    )
 }
 
 fn leading_offset(index: &DesignIndex<'_>, construction: ConstructionView<'_>) -> bool {
-    let planar_whole = construction.inputs().iter().any(|input| {
-        let whole_coincident = input
-            .role
-            .as_ref()
-            .is_some_and(|role| role.subject == Subject::Whole && matches!(role.relation, Relation::Coincident));
-        whole_coincident
-            && match &input.reference {
-                Some(InputReference::Picks(selection)) => {
-                    matches!(&selection.picks, Picks::Named(picks) if matches!(picks.as_slice(), [one] if picks_plane(index, one)))
-                }
-                Some(InputReference::Built(built)) => {
-                    matches!(built.as_ref(), cadmpeg_ir::design::construction::AnyConstruction::Plane(_))
-                }
-                None => false,
-            }
-    });
-    planar_whole
-        && matches!(
-            construction.after().first(),
-            Some(PostStep::Translate {
-                axis: cadmpeg_ir::design::construction::FrameAxis::Z,
-                ..
-            })
-        )
+    matches!(
+        construction.after().first(),
+        Some(PostStep::Translate {
+            axis: cadmpeg_ir::design::construction::FrameAxis::Z,
+            ..
+        })
+    ) && cadmpeg_ir::design::construction::sole_planar_whole_coincident(
+        construction.inputs(),
+        |one| picks_plane(index, one),
+    )
+    .is_some()
 }
 
 const fn literal_step(step: &PostStep) -> bool {
