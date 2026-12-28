@@ -26,8 +26,11 @@ use crate::products::{instance_bodies, InstanceState, Occurrence, ProductDefinit
 use crate::queries::presence::Presence;
 use crate::transform::Transform;
 
+/// The most occurrence paths and the most placed bodies that a walk of an
+/// assembly visits. A few definitions that each place the next one twice have
+/// more paths than any walk can finish.
 // resource-cap: MAX_PLACED_INSTANCES = N
-const MAX_PLACED_INSTANCES: usize = 1 << 20;
+pub const MAX_PLACED_INSTANCES: usize = 1 << 20;
 
 /// One instance of a body.
 pub struct PlacedInstance<'ir> {
@@ -165,6 +168,7 @@ pub fn placed_instances<'ir>(
             place(body.id.as_str(), Vec::new(), Transform::identity(), None)?;
         }
     }
+    let mut walked = 0_usize;
     for root in model
         .product_definitions
         .iter()
@@ -181,6 +185,13 @@ pub fn placed_instances<'ir>(
             .collect();
         while let Some((path, above)) = pending.pop() {
             let last = path[path.len() - 1];
+            walked += 1;
+            if walked > MAX_PLACED_INSTANCES {
+                return Err(EnumerationFailure {
+                    refusal: PlacementRefusal::TooMany,
+                    entity: Some(last.id.as_str().to_owned()),
+                });
+            }
             if path[..path.len() - 1]
                 .iter()
                 .any(|earlier| earlier.id == last.id)
