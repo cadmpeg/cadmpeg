@@ -1507,7 +1507,8 @@ the number of copies. The array states its copies in one of two carriers:
   or holds the full placement of each copy of the `Shape`, in the same order, as in
   `corpus/freecad_fcstd/fixtures/polar_arrays.FCStd`. A list that places other copies than the
   `Shape` leaves the copies unstated. The `Shape`
-  is a forward compound whose children are forward uses of one shape. The location of each child
+  is a forward compound whose children are uses of one shape with the same root orientation as
+  the base shape (forward when the base stores no shape). The location of each child
   is a factor chain that starts with the placement of the base and the inverse of that placement,
   and the remaining factors move the copy. The chain proves that the shape is in the frame of the
   base, and the composed location is the full placement of the copy. For a base at the identity, a
@@ -1555,9 +1556,22 @@ interval along one axis. A bound number that the layout does not name emits
 `feature.operand-not-transferred`.
 
 An array of two or more copies that is no such pattern emits `feature.array-layout-unstated`, which
-names the reason: its `ArrayType` is absent or another type, as for a point array or a path array; a number does not
+names the reason: its `ArrayType` is absent or another type, as for a point array or a path array
+outside the line-path rule below; a number does not
 read; an interval, the axis, or the angle is zero; `AxisReference` names an object; `IntervalAxis` is
 not zero; its copies are scaled; or its numbers do not give a stored placement.
+
+A `PathArray` without `ArrayType` is a `PatternLayout::Path` `ComponentPattern` when
+`PathObject` is a local link to a `Sketcher::SketchObject` holding one non-construction
+`Part::GeomLineSegment`, `PathSubelements` is empty or names only `Edge1` of `PathObject`, `Align`
+is absent or false, `Count` is at
+least 2, and `StartOffset` and `EndOffset` are nonnegative lengths leaving a positive span
+`length − StartOffset − EndOffset`. The sketch's `Placement` (identity when absent with no
+`AttachmentSupport`) rotates the segment vector into the array frame. Each copy must agree with
+copy 0 translated by `i · (span / (Count − 1))` along that direction within the same position and
+axis tolerances. The layout names the path sketch, `Spacing::Span` with `Count` and the net span,
+and `InstanceOrientation::Fixed`. Any other `PathArray` keeps its placed copies and emits
+`feature.array-layout-unstated` with the reason.
 
 An array whose copies the file does not prove emits `feature.array-copies-unstated`, which names
 the reason. Its stored shape stays where it has one. The reasons are: `Fuse` or `ExpandArray` is
