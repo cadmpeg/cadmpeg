@@ -310,6 +310,9 @@ fn a_part_keeps_the_features_behind_its_cut_beside_an_external_document() {
 #[test]
 fn a_part_with_a_body_that_no_feature_makes_is_imported_whole_beside_an_external_document() {
     let mut ir = unsupported_and_a_square();
+    let mut stated = design::cube();
+    append_body(&mut stated, second_box());
+    remember_records(&mut ir, "Pad", stated.geometry);
     append_body(&mut ir, third_box());
     let built = build(&with_source(&state_current(ir))).unwrap();
     assert_eq!(built.document["features"].as_array().unwrap().len(), 1);
