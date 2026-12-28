@@ -535,3 +535,14 @@ fn cam_operation_renames_setup_and_tool_identities() {
     assert_eq!(out["name"], "f3d:cam:setup#1");
     assert_eq!(out["strategy"], "adaptive");
 }
+
+#[test]
+fn every_f3d_native_arena_is_classified_for_rescoping() {
+    for &arena in cadmpeg_f3d_native::native::F3D_ARENA_NAMES {
+        assert!(
+            super::identity_fields(arena).is_some(),
+            "arena {arena:?} is missing from f3z::native_ids::identity_fields"
+        );
+    }
+    assert!(super::identity_fields("unknowns").is_some());
+}

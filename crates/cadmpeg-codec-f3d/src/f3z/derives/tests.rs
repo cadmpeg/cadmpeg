@@ -348,3 +348,12 @@ fn apply_prunes_unlinked_external_definitions() {
         .collect();
     assert_eq!(ids, vec![held_id.as_str()]);
 }
+
+#[test]
+fn unique_path_rejects_two_distinct_paths_and_accepts_duplicates() {
+    use super::unique_path;
+    assert_eq!(unique_path(["b.f3d"]), Some("b.f3d"));
+    assert_eq!(unique_path(["b.f3d", "b.f3d"]), Some("b.f3d"));
+    assert_eq!(unique_path(["a.f3d", "b.f3d"]), None);
+    assert_eq!(unique_path(std::iter::empty()), None);
+}

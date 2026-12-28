@@ -405,7 +405,7 @@ fn with_member_walk<R>(
     history_owners: &std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
     source_fidelity: &cadmpeg_ir::SourceFidelity,
     tails_index: &crate::design_v11::StateTailsIndex<'_>,
-    pool: &crate::archive_pool::HistoryArchivePool,
+    pool: &std::sync::Arc<crate::archive_pool::HistoryArchivePool>,
     path: &str,
     run: impl FnOnce(&crate::design_v11::Walk<'_>, &crate::design_v11::states::Tails<'_>) -> R,
 ) -> R {

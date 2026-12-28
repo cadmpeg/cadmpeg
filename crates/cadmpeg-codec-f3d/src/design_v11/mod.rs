@@ -190,17 +190,12 @@ pub(crate) struct Projected {
     pub(crate) loaded_records: Option<records::Records>,
 }
 
-/// Restate `feature.definition-incomplete` in `losses` once pick resolution
-/// has stated every native operand field of the features in `cleared`, and
-/// remove them from `native_incomplete`. A feature in `incomplete` stays
-/// incomplete.
-pub(crate) use body::restate_split_tool_faces;
 pub(crate) use extrude::absent_limit::{take as take_absent_limits, AbsentLimit};
 pub(crate) use output_states::StatedOutputs;
-pub(crate) use sketch::restate_derivation_sources as restate_sketch_derivation_sources;
 pub(crate) use stored::consumed::Restated;
+
 pub(crate) struct RestateState<'a> {
-    pub(crate) absent_limits: &'a mut Vec<AbsentLimit>,
+    pub(crate) absent_limits: &'a mut BTreeMap<FeatureId, AbsentLimit>,
     pub(crate) marks: &'a mut Vec<exactness::Mark>,
     pub(crate) incomplete: &'a mut BTreeSet<FeatureId>,
     pub(crate) native_incomplete: &'a mut BTreeSet<FeatureId>,
@@ -236,6 +231,10 @@ pub(crate) fn finish_restating(
     }
 }
 
+/// Restate `feature.definition-incomplete` in `losses` once pick resolution
+/// has stated every native operand field of the features in `cleared`, and
+/// remove them from `native_incomplete`. A feature in `incomplete` stays
+/// incomplete.
 pub(crate) fn restate_incomplete(
     records: &Records,
     design: &cadmpeg_ir::document::Design,

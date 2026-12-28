@@ -3456,6 +3456,7 @@ enum ContainerBatch {
     Unavailable,
 }
 
+#[derive(Clone, Copy)]
 enum ContainerOutcome {
     None,
     Borrowed(SlotId),
@@ -4684,7 +4685,7 @@ impl<'a, 'w> Binder<'a, 'w> {
             }
         }
         let mut wire_changed = !self.wires.is_empty()
-            && (compact_set_meets_mark(&self.wires, &self.expanded_scratch)
+            && (sets_meet(&self.wires, &self.expanded_scratch)
                 || self.wire_roots_changed_mark(&self.expanded_scratch, versions));
         let restamped_ids = self.restamped_scratch.items().to_vec();
         let restamp_ok = self.restamp_ids(&restamped_ids, versions);
@@ -5525,7 +5526,11 @@ impl<'a, 'w> Binder<'a, 'w> {
         Ok(Some((topology, prior)))
     }
 
-    fn changed_slots<V: SlotVersions>(&self, state: &DeltaStateView<'_>, versions: &V) -> Slots {
+    fn changed_slots(
+        &self,
+        state: &DeltaStateView<'_>,
+        versions: &cadmpeg_asm::history::SlotVersions,
+    ) -> Slots {
         sorted_slots(
             state
                 .changes
@@ -5546,12 +5551,12 @@ impl<'a, 'w> Binder<'a, 'w> {
         )
     }
 
-    fn plan_step_from_state<V: SlotVersions>(
+    fn plan_step_from_state(
         &mut self,
         ordinal: usize,
         newer_ordinal: usize,
         state: &DeltaStateView<'_>,
-        versions: &V,
+        versions: &cadmpeg_asm::history::SlotVersions,
         left: usize,
         stats: &mut Statistics,
     ) -> Option<PlanStep> {

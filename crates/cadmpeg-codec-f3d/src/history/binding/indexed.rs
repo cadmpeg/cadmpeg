@@ -179,30 +179,17 @@ impl<T: Clone> FamilyMap<T> {
             self.set_slice(idx, &[]);
             return;
         }
-        let pages = rows.pages();
-        if let [flat] = pages {
-            self.set_slice(idx, &flat[start..end]);
-            return;
-        }
-        let prefix = rows.page_prefix();
-        let Some(mut page_idx) = prefix.partition_point(|&p| p <= start).checked_sub(1) else {
+        let mut first = true;
+        if !for_each_shared_chunk(rows, start, end, |chunk| {
+            if first {
+                self.set_slice(idx, chunk);
+                first = false;
+            } else {
+                self.extend_slice(idx, chunk);
+            }
+            true
+        }) {
             self.set_slice(idx, &[]);
-            return;
-        };
-        let mut offset = start - prefix[page_idx];
-        let mut remaining = end - start;
-        let first_page = &pages[page_idx];
-        let first_take = (first_page.len() - offset).min(remaining);
-        self.set_slice(idx, &first_page[offset..offset + first_take]);
-        remaining -= first_take;
-        page_idx += 1;
-        offset = 0;
-        while remaining > 0 {
-            let page = &pages[page_idx];
-            let take = (page.len() - offset).min(remaining);
-            self.extend_slice(idx, &page[offset..offset + take]);
-            remaining -= take;
-            page_idx += 1;
         }
     }
 }

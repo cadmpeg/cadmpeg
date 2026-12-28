@@ -13,27 +13,21 @@ pub(super) fn rebind_member(
         return true;
     }
     match decoded {
-        Ok(decoded) => decoded
-            .body
-            .losses
-            .iter()
-            .map(|loss| loss.message.as_str())
-            .chain(decoded.body.notes.iter().map(String::as_str))
-            .all(|message| !has_space_location(message)),
+        Ok(_) => true,
         Err(CodecError::Truncated { location, .. }) => {
             spaces.rebind(&mut location.space);
             true
         }
-        Err(error) => !has_space_location(&error.to_string()),
+        Err(CodecError::Malformed(message)) => !is_core_space_error(message),
+        Err(_) => true,
     }
 }
 
-fn has_space_location(message: &str) -> bool {
-    message
-        .split("space ")
-        .skip(1)
-        .any(|tail| tail.as_bytes().first().is_some_and(u8::is_ascii_digit))
-        || message.contains("SpaceId(")
+fn is_core_space_error(message: &str) -> bool {
+    (message.starts_with("stored slice [") && message.contains(" escapes parent space "))
+        || ((message.starts_with("invalid value during ")
+            || message.starts_with("invalid framing during "))
+            && message.contains(" at space "))
 }
 
 #[cfg(test)]
