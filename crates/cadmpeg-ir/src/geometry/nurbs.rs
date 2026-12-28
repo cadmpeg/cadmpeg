@@ -2407,7 +2407,7 @@ where
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 #[serde(bound(deserialize = "P: ::serde::de::DeserializeOwned"))]
-pub(super) struct SplineWire<P> {
+pub(super) struct SplineWire<P = Point3> {
     pub(super) degree: u32,
     pub(super) knots: Vec<f64>,
     pub(super) poles: NurbsPoles<P>,
