@@ -480,27 +480,21 @@ pub(in crate::decode) fn section_skamp_selected_point_id_with_ordinary_segment(
     }
 }
 
-fn section_skamp_selected_point(
+pub(in crate::decode) fn section_skamp_incidence_point(
     definition: &crate::feature::definitions::FeatureDefinition,
     item: &crate::feature::definitions::FeatureSkampItem,
 ) -> Option<SectionPointSource> {
     section_skamp_selected_point_id(definition, item)
         .map(SectionPointSource::Point)
         .or_else(|| saved_section_point(definition, item).map(SectionPointSource::Value))
-}
-
-pub(in crate::decode) fn section_skamp_incidence_point(
-    definition: &crate::feature::definitions::FeatureDefinition,
-    item: &crate::feature::definitions::FeatureSkampItem,
-) -> Option<SectionPointSource> {
-    section_skamp_selected_point(definition, item).or_else(|| {
-        section_skamp_selected_point_id_with_ordinary_segment(
-            definition,
-            item,
-            unique_decoded_section_segment(definition, item.entity_id),
-        )
-        .map(SectionPointSource::Point)
-    })
+        .or_else(|| {
+            section_skamp_selected_point_id_with_ordinary_segment(
+                definition,
+                item,
+                unique_decoded_section_segment(definition, item.entity_id),
+            )
+            .map(SectionPointSource::Point)
+        })
 }
 
 fn saved_section_point(
