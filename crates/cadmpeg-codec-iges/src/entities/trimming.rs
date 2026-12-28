@@ -22,7 +22,6 @@ use crate::parameter::{ParameterRecord, TokenValue};
 use cadmpeg_check::draft::{CommitSession, ModelDraft};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::eval::end_order::{sense_from_inside, EndMisses, EndOrder};
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::eval::swept::offset_base;
@@ -4439,14 +4438,14 @@ fn stage_trimmed_entry_reading<'entry>(
             let inner = loop_ids.into_iter().filter(|id| *id != outer).collect();
             cadmpeg_ir::topology::FaceLoops::classified(outer, inner)
         }
-        (outer, true) if surface_kind == BoundarySurfaceKind::Trimmed => {
+        (outer, true) => {
             let inner = loop_ids
                 .into_iter()
                 .filter(|id| outer.as_ref() != Some(id))
                 .collect();
             cadmpeg_ir::topology::FaceLoops::PartialClassified { outer, inner }
         }
-        (None, _) => {
+        (None, false) => {
             let (face_loops, unbounded) =
                 cadmpeg_ir::topology::FaceLoops::unspecified_on(loop_ids, face_support.as_ref());
             if let Some(kind) = unbounded {

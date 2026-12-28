@@ -104,13 +104,12 @@ fn declared_numeric_limits() -> NumericLimits {
 fn tokenize_with_declared_limits(value: &str) -> Result<Vec<Token>, TokenizeFailure> {
     super::super::tokenize_with_limits(
         format!("116,{value};").as_bytes(),
-        &[],
         b',',
         b';',
         GlobalTable::V5_0,
         declared_numeric_limits(),
     )
-    .map(|(tokens, _)| tokens)
+    .map(|(tokens, _, _)| tokens)
 }
 
 #[test]

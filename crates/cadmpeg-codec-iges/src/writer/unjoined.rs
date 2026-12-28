@@ -116,7 +116,7 @@ pub(super) fn unjoined_open_shells(
         removed_shells.extend(
             shells
                 .iter()
-                .filter(|shell| **shell != kept_shell)
+                .filter(|shell| ***shell != kept_shell)
                 .map(|shell| (*shell).clone()),
         );
         kept_regions.insert(kept_region.clone(), (body.id.clone(), kept_shell.clone()));

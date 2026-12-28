@@ -4061,7 +4061,7 @@ fn validate_trimmed_sheet_topology<'a>(
                         ))
                         .into());
                     }
-                    used.checked_edge(ctx, index, (face, surface), (coedge, edge))?;
+                    used.checked_edge(ctx, index, (face, surface), (coedge, edge), losses)?;
                 }
             }
             Ok(())
@@ -6216,31 +6216,42 @@ fn revolution_surface_entities(
         }
     })?;
     let axis_direction = axis_direction.to_unit_length();
-    let (axis_geometry, axis_span) =
-        match revolution_axis_curve(ir, axis_origin.get(), *axis_direction.as_raw(), None).filter(
-            |_| {
-                !matches!(
-                    source_curve.geometry.solved(),
-                    Some(SolvedCurveGeometry::Transformed(_))
-                )
+    let (axis_geometry, axis_span) = match (!matches!(
+        source_curve.geometry.solved(),
+        Some(SolvedCurveGeometry::Transformed(_))
+    ))
+    .then(|| {
+        let support_curves: Vec<_> = ir
+            .geometry
+            .curves
+            .iter()
+            .filter(|curve| is_support_curve(curve))
+            .collect();
+        revolution_axis_curve(
+            &support_curves,
+            axis_origin.get(),
+            *axis_direction.as_raw(),
+            None,
+        )
+    })
+    .flatten()
+    {
+        Some(axis) => {
+            let geometry = flatten_curve(solved_curve(axis)?)?;
+            let span = curve_reference_span(ctx, ir, &axis.id, &geometry)?;
+            (geometry, span)
+        }
+        None => (
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                cadmpeg_ir::geometry::analytic::LineCurve::new(axis_origin, axis_direction),
+            )),
+            CurveSpan {
+                range: FiniteVector::from([FiniteReal::ZERO, FiniteReal::ONE]),
+                start: *axis_origin,
+                end: axis_origin.translated(*axis_direction.as_raw(), 1.0),
             },
-        ) {
-            Some(axis) => {
-                let geometry = flatten_curve(solved_curve(axis)?)?;
-                let span = curve_reference_span(ctx, ir, &axis.id, &geometry)?;
-                (geometry, span)
-            }
-            None => (
-                CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                    cadmpeg_ir::geometry::analytic::LineCurve::new(axis_origin, axis_direction),
-                )),
-                CurveSpan {
-                    range: FiniteVector::from([FiniteReal::ZERO, FiniteReal::ONE]),
-                    start: *axis_origin,
-                    end: axis_origin.translated(*axis_direction.as_raw(), 1.0),
-                },
-            ),
-        };
+        ),
+    };
     let generatrix_span = CurveSpan {
         range: FiniteVector::from(cadmpeg_ir::topology::ParameterInterval::from(
             parameter_interval,

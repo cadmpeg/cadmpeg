@@ -355,8 +355,7 @@ impl IgesLossCode {
             | Self::WriterSupportGeometryNotRepresented
             | Self::WriterFreeGeometryOmitted
             | Self::WriterDuplicateCarrierOmitted
-            | Self::WriterPcurveOmitted
-            | Self::WriterPcurveDirectionAssumed => LossTaxonomy::GeometryNotTransferred,
+            | Self::WriterPcurveOmitted => LossTaxonomy::GeometryNotTransferred,
             Self::SplineClaimRecovered
             | Self::SplineDomainExtended
             | Self::LoopOrientationAssumed
