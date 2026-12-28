@@ -6,8 +6,8 @@ use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::history_records::AsmHistoricalEnvelope;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::FiniteVector;
 use std::f64::consts::{PI, TAU};
 use std::hash::Hash;
 

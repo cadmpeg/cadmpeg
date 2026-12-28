@@ -14,9 +14,10 @@ use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::PcurveId;
-use cadmpeg_ir::math::{reflected_knots, Point2, Point3, Vector3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::reflected_knots;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength, PositiveReal};
-use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::scalar::{FiniteVector, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use super::super::graph::{
@@ -282,7 +283,7 @@ pub(super) fn oriented_nurbs_range(
         return Ok(None);
     };
     (|| -> Option<Result<CurvePlan, cadmpeg_core::CodecError>> {
-        let domain = cadmpeg_ir::eval::nurbs_curve_parameter_domain(curve)?.endpoints();
+        let domain = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(curve)?.endpoints();
         let finite =
             |[first, second]: [f64; 2]| Some([FiniteReal::new(first)?, FiniteReal::new(second)?]);
         let domain_ends = finite(domain)?;
@@ -711,7 +712,7 @@ pub(super) fn cylinder_helix(
         let delta_angle = angles[1] - angles[0];
         let heights = endpoints.map(|point| point[1] * chart_scale.get());
         let delta_height = heights[1] - heights[0];
-        if delta_angle == 0.0 || delta_height == 0.0 {
+        if !crate::math::is_helical(radius, delta_angle, delta_height) {
             return None;
         }
         let reference_y = Vector3::from(axis).cross(Vector3::from(reference_x)).into();
@@ -828,7 +829,7 @@ pub(super) fn emit_pcurves(
                 geometry,
                 metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
                     None,
-                    Some(cadmpeg_ir::units::FiniteVector::from(parameter_range)),
+                    Some(cadmpeg_ir::scalar::FiniteVector::from(parameter_range)),
                     None,
                 ),
             });

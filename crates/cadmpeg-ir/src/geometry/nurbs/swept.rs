@@ -12,7 +12,7 @@ use super::{
 };
 use crate::math::{Point3, Vector3};
 use crate::scalar::NonZeroReal;
-use crate::units::{FinitePoint3, UnitVector3};
+use crate::scalar::{FinitePoint3, UnitVector3};
 
 const AXIS_POLE_DISTANCE_SQUARED: f64 = 1.0e-24;
 

@@ -33,7 +33,7 @@ use crate::wire::Uuid;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::Point3 as Position3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 
 const ARCHIVE: ArchiveVersion = ArchiveVersion::V5;
 
@@ -815,12 +815,12 @@ fn reals<const N: usize>(values: [f64; N]) -> NativeOption {
 
 fn position(x: f64, y: f64, z: f64) -> NativeOption {
     let [x, y, z] = [x, y, z].map(|value| FiniteReal::new(value).expect("finite"));
-    NativeOption::Point(cadmpeg_ir::units::FinitePoint3::from_coordinates(x, y, z))
+    NativeOption::Point(cadmpeg_ir::scalar::FinitePoint3::from_coordinates(x, y, z))
 }
 
 fn direction(x: f64, y: f64, z: f64) -> NativeOption {
     NativeOption::Vector(
-        cadmpeg_ir::units::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
+        cadmpeg_ir::scalar::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
             .expect("finite"),
     )
 }

@@ -1,8 +1,9 @@
 use super::super::is_class_token;
 use super::super::selections::component_profile_path_record_at;
+use crate::carchive::rules::feature::sweep_options;
 use crate::declaration::declaration_at;
 use crate::layout::{
-    sweep_component_suffix as suffix, sweep_component_tail as tail, sweep_options as options,
+    sweep_component_suffix as suffix, sweep_component_tail as tail,
     sweep_reference_blob_prefix as blob, sweep_reference_blob_trailer as footer,
     sweep_wire_contact as wire, zlb_wrapper_header as zlb,
 };
@@ -68,21 +69,13 @@ fn component_end(payload: &[u8], source_end: usize) -> Option<usize> {
         }
         _ => return None,
     }
-    let frame = payload.get(end..end.checked_add(suffix::LEN)?)?;
-    (frame[suffix::SENTINEL..suffix::ZEROS] == suffix::SENTINEL_VALUE
-        && frame[suffix::ZEROS..] == suffix::ZEROS_VALUE)
-        .then_some(end + suffix::LEN)
+    let sentinel = payload.get(end..end.checked_add(suffix::ZEROS)?)?;
+    (sentinel == suffix::SENTINEL_VALUE).then_some(end + suffix::ZEROS)
 }
 
 fn circular_radius(payload: &[u8], offset: usize) -> Option<f64> {
-    let frame = payload.get(offset..offset.checked_add(options::LEN)?)?;
-    if View::u16_le_at(frame, options::CIRCULAR_SECTION)? != 1
-        || View::u16_le_at(frame, options::SECTION_WORD)? != options::SECTION_WORD_VALUE
-    {
-        return None;
-    }
-    let diameter_m = View::f64_le_at(frame, options::DIAMETER)?;
-    let radius_mm = diameter_m * 500.0;
+    let (_, options) = sweep_options::at_slice(payload, offset)?;
+    let radius_mm = options.diameter_m? * 500.0;
     (radius_mm.is_finite() && radius_mm > 0.0).then_some(radius_mm)
 }
 

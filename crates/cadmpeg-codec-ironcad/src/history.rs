@@ -14,6 +14,8 @@ use cadmpeg_asm::brep::transfer::transfer_typed;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeDepth, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, SourceAttribute};
+use cadmpeg_ir::brep::Topology;
+use cadmpeg_ir::changes::projection::project_layer;
 use cadmpeg_ir::codec_id;
 use cadmpeg_ir::design::construction::{kinds, AxisValue, Construction, FrameValue};
 use cadmpeg_ir::design::container::{Container, OrderedKind};
@@ -36,18 +38,17 @@ use cadmpeg_ir::design::ops::swept::{
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, LoopNesting, NativeOption, NativeOptions, ProfileRef, SolidOutput,
 };
-use cadmpeg_ir::design::projection::project_layer;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position, StateRef};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, Selection};
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, IdentityKey, ProductDefinitionId};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, UnitVector2, UnitVector3};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector2, UnitVector3};
 
 use crate::container::BREP_DATA;
 use crate::feature_objects::{FeatureObject, RecordKey, Shape, SpecialSweep};

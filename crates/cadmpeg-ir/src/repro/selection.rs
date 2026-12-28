@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded projections of body-local reference closures.
 use super::{CutOptions, Document};
+use crate::document::Arenas;
 use crate::report::check::Finding;
 use cadmpeg_core::CodecError;
 use serde_json::Value;
@@ -167,6 +168,37 @@ impl<'a> Graph<'a> {
     }
 }
 
+macro_rules! declare_graph {
+    ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
+        impl<'a> Arenas<'a> {
+            fn repro_graph(self) -> Graph<'a> {
+                use crate::schema::ArenaRecord;
+                let mut graph = Graph::default();
+                $(for entity in self.$home.$field.iter() {
+                    graph.add(crate::document::arena_label!($field, $home), entity.record_identity());
+                })*
+                graph.index();
+                graph
+            }
+
+            fn repro_edges(self, graph: &mut Graph<'a>) -> Result<(), CodecError> {
+                $(for entity in self.$home.$field.iter() {
+                    graph.references(stringify!($home), stringify!($field), entity)?;
+                })*
+                for region in &self.geometry.regions {
+                    graph.child(region.body.as_str(), region.id.as_str());
+                }
+                for face in &self.geometry.faces {
+                    graph.child(face.shell.as_str(), face.id.as_str());
+                }
+                Ok(())
+            }
+        }
+    };
+}
+
+crate::document::every_arena_registry!(declare_graph);
+
 /// Select body-local rows before applying serialization limits.
 pub fn select(
     document: &Document,
@@ -191,7 +223,7 @@ pub fn select(
     selected.source = document
         .source
         .as_ref()
-        .map(crate::document::SourceMeta::repro_header);
+        .map(crate::provenance::SourceMeta::repro_header);
     selected.tolerances = document.tolerances;
     selected.up_axis = document.up_axis;
     selected.geometry = document.geometry.repro_select(&ids);
@@ -295,7 +327,7 @@ pub fn select(
         }
         Err(error) => return Err(error),
     };
-    let mut value = crate::native::replay::value(&projection).map_err(CodecError::malformed)?;
+    let mut value = crate::json_text::replay::value(&projection).map_err(CodecError::malformed)?;
     for home in crate::document::ArenaHome::ALL {
         let Some(arenas) = value[home.as_str()].as_object_mut() else {
             continue;

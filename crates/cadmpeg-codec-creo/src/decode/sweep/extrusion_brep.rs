@@ -40,10 +40,11 @@ use cadmpeg_ir::ids::{
     SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, Face, IncreasingParameterInterval, Loop as IrLoop, PcurveUse,
-    Point, Region, Sense, Shell, Vertex,
+    Body, BodyKind, Coedge, Edge, Face, Loop as IrLoop, PcurveUse, Point, Region, Sense, Shell,
+    Vertex,
 };
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 use std::collections::BTreeSet;
@@ -417,7 +418,7 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                         extrusion_id!(PointId, "point:{}:{}:{}", profile_index, index, &side_key);
                     let vertex_id =
                         extrusion_id!(VertexId, "vertex:{}:{}:{}", profile_index, index, &side_key);
-                    let finite_position = cadmpeg_ir::units::FinitePoint3::new(Point3::new(
+                    let finite_position = cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(
                         position[0] + offset * transform.normal()[0],
                         position[1] + offset * transform.normal()[1],
                         position[2] + offset * transform.normal()[2],

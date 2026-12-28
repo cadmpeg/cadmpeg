@@ -22,11 +22,11 @@ use crate::ids::{
     SubdId, SurfaceId, VertexId,
 };
 use crate::references::InstanceTarget;
+use crate::scalar::FinitePoint3;
 use crate::scalar::{Angle, Length, NonNegativeLength, PositiveLength};
+use crate::scalar::{FiniteVector, NonzeroVector};
 use crate::tessellation::TessellationId;
 use crate::transform::Transform;
-use crate::units::FinitePoint3;
-use crate::units::{FiniteVector, NonzeroVector};
 
 pub mod display;
 pub mod modifiers;

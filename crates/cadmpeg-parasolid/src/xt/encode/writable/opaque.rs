@@ -192,7 +192,8 @@ fn detached_constructions(
         })
         .map(|procedural| procedural.id.clone())
         .collect();
-    let kinds: BTreeMap<CurveId, String> = ir
+    let records = TopologyRecords::new(&ir.geometry);
+    let kinds: BTreeMap<CurveId, &'static str> = ir
         .geometry
         .curves
         .iter()
@@ -202,7 +203,7 @@ fn detached_constructions(
                 cache: Some(_),
             } if naming.contains(construction) => Some((
                 curve.id.clone(),
-                describe::procedural_curve_kind(ir, construction),
+                describe::procedural_curve_kind(&records, construction),
             )),
             _ => None,
         })
@@ -220,7 +221,7 @@ fn detached_constructions(
             reduced.push(ReducedProcedural {
                 carrier: CarrierFamily::Curve,
                 id: curve.id.to_string(),
-                construction: kind.clone(),
+                construction: (*kind).to_owned(),
             });
         }
     }
@@ -308,17 +309,18 @@ pub(super) fn without_opaque_carriers(ir: Cow<'_, CadIr>) -> OpaqueRewrite<'_> {
                 .procedural_construction()
                 .is_some_and(|construction| opaque.curve_constructions.contains(construction))
         });
+        let records = TopologyRecords::new(&ir.geometry);
         let derived: Vec<OmittedCarrier> = derived_surfaces
             .map(|surface| OmittedCarrier {
                 carrier: CarrierFamily::Surface,
                 id: surface.id.to_string(),
-                kind: describe::surface_kind(&ir, &surface.geometry),
+                kind: describe::surface_kind(&records, &surface.geometry),
                 reason: OmissionReason::NoRecordFamily,
             })
             .chain(derived_curves.map(|curve| OmittedCarrier {
                 carrier: CarrierFamily::Curve,
                 id: curve.id.to_string(),
-                kind: describe::curve_kind(&ir, &curve.geometry),
+                kind: describe::curve_kind(&records, &curve.geometry),
                 reason: OmissionReason::NoRecordFamily,
             }))
             .collect();
@@ -329,15 +331,10 @@ pub(super) fn without_opaque_carriers(ir: Cow<'_, CadIr>) -> OpaqueRewrite<'_> {
             .filter(|face| opaque.surfaces.contains(&face.surface))
             .map(|face| OmittedFace {
                 face: face.id.to_string(),
-                kind: ir
-                    .geometry
-                    .surfaces
-                    .iter()
-                    .find(|surface| surface.id == face.surface)
-                    .map_or_else(
-                        || "unresolved".to_owned(),
-                        |surface| describe::surface_kind(&ir, &surface.geometry),
-                    ),
+                kind: records.surfaces(face.surface.as_str()).map_or_else(
+                    || "unresolved".to_owned(),
+                    |surface| describe::surface_kind(&records, &surface.geometry),
+                ),
             })
             .collect();
         let edges: Vec<EdgeId> = ir

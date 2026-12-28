@@ -14,6 +14,7 @@ use cadmpeg_ir::design::ops::swept::Extrude;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId};
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::topology::Sense;
 
 use super::expression;
@@ -315,19 +316,22 @@ impl<'a, 'p> Faces<'a, 'p> {
             let offset = sub(a, b);
             dot(offset, offset).sqrt() <= self.linear
         };
-        let between = |face: &FaceId, [a, b]: [[f64; 3]; 2]| {
+        let between = |face: &FaceId, [a, b]: [[f64; 3]; 2], middle: Option<[f64; 3]>| {
             on_start_cap.get(face).is_some_and(|shared| {
                 shared.iter().any(|edge| {
-                    self.bodies.ends.get(edge).is_some_and(|&[p, q]| {
+                    let ends_match = self.bodies.ends.get(edge).is_some_and(|&[p, q]| {
                         (near(p, a) && near(q, b)) || (near(p, b) && near(q, a))
-                    })
+                    });
+                    ends_match
+                        && middle
+                            .is_none_or(|mid| self.bodies.edge_covers_point(edge, mid, self.linear))
                 })
             })
         };
         let mut sides = Vec::new();
         for (profile_loop, at) in entries(profile, reversed) {
             let curve = sketch.curves.get(profile_loop.entries[at].curve)?;
-            let (shaped, ends) = match curve.geometry {
+            let (shaped, ends, middle) = match curve.geometry {
                 CurveGeometry::Line { start, end } => {
                     let (a, b) = (model(start)?, model(end)?);
                     let shaped = self.all(|shape| match shape {
@@ -338,34 +342,51 @@ impl<'a, 'p> Faces<'a, 'p> {
                         }
                         Shape::Cylinder { .. } | Shape::Other => false,
                     });
-                    (shaped, Some([a, b]))
+                    (shaped, Some([a, b]), None)
                 }
                 CurveGeometry::Circle { center, radius } => {
-                    (self.on_cylinder(model(center)?, radius, normal), None)
+                    (self.on_cylinder(model(center)?, radius, normal), None, None)
                 }
                 CurveGeometry::Arc {
                     center,
                     start,
                     end,
                     radius,
-                    ..
-                } => (
-                    self.on_cylinder(model(center)?, radius, normal),
-                    Some([model(start)?, model(end)?]),
-                ),
+                    angles,
+                } => {
+                    let [cu, cv] = *sketch.points.get(center)?;
+                    let hi = if angles[1] < angles[0] {
+                        angles[1] + std::f64::consts::TAU
+                    } else {
+                        angles[1]
+                    };
+                    let (sin, cos) = f64::midpoint(angles[0], hi).portable_sin_cos();
+                    let mid = add(
+                        scale(u_axis, (cu + radius * cos) * MM_PER_CM),
+                        scale(v_axis, (cv + radius * sin) * MM_PER_CM),
+                    );
+                    (
+                        self.on_cylinder(model(center)?, radius, normal),
+                        Some([model(start)?, model(end)?]),
+                        Some(mid),
+                    )
+                }
             };
             let side = if let [only] = shaped[..] {
                 only
             } else {
                 let ends = ends?;
-                unique(shaped.into_iter().filter(|face| between(face, ends)))?
+                unique(
+                    shaped
+                        .into_iter()
+                        .filter(|face| between(face, ends, middle)),
+                )?
             };
             sides.push(side);
         }
         let mut all = sides.clone();
         all.extend([start_cap, end_cap]);
-        let distinct = all.iter().collect::<std::collections::BTreeSet<_>>().len();
-        if distinct != all.len() || all.len() != self.shapes.len() {
+        if !one_face_each(&all, self.shapes.len()) {
             return None;
         }
         let links = sides
@@ -420,6 +441,14 @@ impl<'a, 'p> Faces<'a, 'p> {
             Shape::Plane { .. } | Shape::Other => false,
         })
     }
+}
+
+pub(super) fn one_face_each(named: &[&FaceId], stored: usize) -> bool {
+    let distinct = named
+        .iter()
+        .collect::<std::collections::BTreeSet<_>>()
+        .len();
+    distinct == named.len() && named.len() == stored
 }
 
 pub(super) fn unique<T>(mut items: impl Iterator<Item = T>) -> Option<T> {

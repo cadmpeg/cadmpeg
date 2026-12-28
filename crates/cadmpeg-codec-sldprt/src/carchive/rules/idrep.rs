@@ -70,7 +70,7 @@ pub(crate) fn fr(r: &mut Reader<'_>) -> Res<V> {
 const MACRO_FEATURE_REP_WORDS: u32 = 64;
 const MACRO_FEATURE_REP_FIXED: usize = 2;
 
-pub(crate) fn own(c: &str) -> Option<usize> {
+fn own(c: &str) -> Option<usize> {
     Some(match c {
         "moSimpleSurfIdRep_c"
         | "moDraftSurfIdRep_c"
@@ -111,14 +111,7 @@ pub(crate) fn own(c: &str) -> Option<usize> {
         | "moWzdHoleSurfIdRep_c"
         | "moTrimWireExtEdgeIdRep_c"
         | "moNetSideSurfIdRep_c" => 8,
-        "moLPatternSurfIdRep_c"
-        | "moIndirectSurfIdRep_c"
-        | "moIndirectSurfIdRep2_c"
-        | "moSurfaceIdRep_c"
-        | "moDerivedSurfIdRep_c"
-        | "moCirPatternSurfIdRep_c"
-        | "moCirPatternSurfIdRep2_c"
-        | "moMirPatternSurfIdRep_c" => 0,
+        "moSurfaceIdRep_c" => 0,
         _ => return None,
     })
 }

@@ -1,3 +1,107 @@
 {
-  "inspect_error": "malformed container: native ZIP directory or anchored cache-cell geometry is inconsistent"
+  "container_kind": "sldprt-blocks",
+  "entries": [
+    {
+      "attributes": {
+        "family": "png-preview",
+        "offset": "8",
+        "sha256": "cc1cdcbcf0bdb70801a2f0777e9f9c85571461df7f96d1d3f1476f420df37e38",
+        "type_id": "0x00000010"
+      },
+      "expanded": 8,
+      "kind": "deflate",
+      "name": "PreviewPNG",
+      "role": "block",
+      "stored": 10
+    },
+    {
+      "attributes": {
+        "family": "parasolid",
+        "offset": "54",
+        "parasolid_description": "partition body",
+        "parasolid_schema": "SCH_SW_33103_11000",
+        "sha256": "cec7bd4b62b96e490c6ba53b11475dfd3dd4ee3c42eefe748ddf9f734cbdfd27",
+        "type_id": "0x00000020"
+      },
+      "expanded": 49,
+      "kind": "deflate",
+      "name": "Contents/Config-0-Partition",
+      "role": "block",
+      "stored": 45
+    },
+    {
+      "attributes": {
+        "offset": "199",
+        "type_id": "0x00000030"
+      },
+      "kind": "none",
+      "name": "[Content_Types].xml",
+      "role": "directory-entry",
+      "size": {
+        "kind": "payload_only",
+        "payload": 2
+      }
+    }
+  ],
+  "identity": {
+    "dialects": {
+      "extra": [
+        {
+          "admission": {
+            "kind": "admitted"
+          },
+          "declared": {
+            "carrier": "block@54:Contents/Config-0-Partition+0",
+            "schema": "SCH_SW_33103_11000"
+          },
+          "dialect": "parasolid:sch-sw-33103"
+        }
+      ],
+      "primary": {
+        "admission": {
+          "kind": "residual"
+        },
+        "declared": {},
+        "dialect": "sldprt:unknown"
+      }
+    },
+    "kind": "classified"
+  },
+  "losses": [
+    {
+      "code": {
+        "kind": "namespaced",
+        "value": {
+          "code": "source.dialect-unverified",
+          "kind": "source_dialect_unverified",
+          "namespace": "sldprt"
+        }
+      },
+      "message": "the document carries no swSolidWorks swVersion declaration, so no declared identity was verified. The document is read on the `sldprt:unknown` residual path without substituting a declared dialect grammar: the feature-operation form-code padding filter is not applied, and an operation code binds only where the four- and eight-byte candidates agree. Agreement is consistency, not a declaration.",
+      "severity": "warning"
+    },
+    {
+      "code": {
+        "kind": "namespaced",
+        "value": {
+          "code": "record.unreadable",
+          "kind": "decode_diagnostic",
+          "namespace": "decode",
+          "strict_floor": "error"
+        }
+      },
+      "message": "part native-directory stream=\"\" offset=152 length=112 record=sldprt:source:part#29fa92a03e18d0e14df70208608b110e31a2611acefb93400579ac9cb7681c1e: malformed container: native ZIP directory or anchored cache-cell geometry is inconsistent; dropped=[]",
+      "provenance": {
+        "format": "sldprt",
+        "offset": 152,
+        "tag": "native-directory"
+      },
+      "severity": "error"
+    }
+  ],
+  "notes": [
+    "outer version word: 0x00000004; 2 CRC-validated block(s), 1 tail-directory entry/entries, 0 cache-cell(s), 0 compound stream(s)",
+    "active Parasolid B-rep candidate: Contents/Config-0-Partition (49 bytes, schema SCH_SW_33103_11000)",
+    "Parasolid body streams supply the typed topology and analytic carriers used by decode"
+  ]
 }

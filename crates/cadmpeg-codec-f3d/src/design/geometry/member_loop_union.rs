@@ -8,7 +8,7 @@ use super::{
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::sketches::SketchGeometry;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-use cadmpeg_ir::math::planar::boxes_overlap;
+use cadmpeg_ir::numeric::planar::boxes_overlap;
 use std::collections::HashSet;
 
 pub(super) fn validate_twin_circle_coincident(
