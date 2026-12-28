@@ -874,6 +874,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-u3d"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "flate2",
+ "memchr",
+]
+
+[[package]]
 name = "cadmpeg-codec-usd"
 version = "0.7.18"
 dependencies = [
@@ -1153,6 +1166,7 @@ dependencies = [
  "cadmpeg-codec-solidcraft",
  "cadmpeg-codec-solidedge",
  "cadmpeg-codec-step",
+ "cadmpeg-codec-u3d",
  "cadmpeg-codec-usd",
  "cadmpeg-codec-vwx",
  "cadmpeg-codec-wire",

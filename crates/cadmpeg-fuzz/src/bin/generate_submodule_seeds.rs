@@ -385,6 +385,9 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
     let prc = synthetic_prc_seed()?;
     write_seed("seeds/prc_codec", "minimal", &prc)?;
     write_seed("seeds/prc_codec", "pdf3d", &synthetic_3d_pdf_seed(&prc))?;
+    let u3d = synthetic_u3d_seed();
+    write_seed("seeds/u3d_codec", "minimal", &u3d)?;
+    write_seed("seeds/u3d_codec", "pdf3d", &synthetic_u3d_3d_pdf_seed(&u3d))?;
     write_seed("seeds/rvt_codec", "minimal", &synthetic_rvt_seed()?)?;
     write_seed("seeds/jt_codec", "minimal", &synthetic_jt_seed()?)?;
     write_seed("seeds/dwg_codec", "minimal", &synthetic_dwg_seed())?;
@@ -1158,6 +1161,63 @@ fn synthetic_3d_pdf_seed(prc: &[u8]) -> Vec<u8> {
     pdf.extend_from_slice(prc.len().to_string().as_bytes());
     pdf.extend_from_slice(b" >>\nstream\n");
     pdf.extend_from_slice(prc);
+    pdf.extend_from_slice(b"\nendstream\nendobj\n%%EOF\n");
+    pdf
+}
+
+fn synthetic_u3d_seed() -> Vec<u8> {
+    // Minimal ECMA-363 File Header Block (no-compression + defined-units = 0x0c,
+    // 32-byte data section, 0.001 m/unit) followed by a 1-triangle CLOD Base Mesh
+    // Continuation block (0xFFFFFF3B).
+    let mut mesh_data = Vec::new();
+    push_u16(&mut mesh_data, 3);
+    mesh_data.extend_from_slice(b"Tri");
+    push_u32(&mut mesh_data, 0); // chain index
+    push_u32(&mut mesh_data, 1); // base face count
+    push_u32(&mut mesh_data, 3); // base position count
+    push_u32(&mut mesh_data, 0); // base normal count
+    push_u32(&mut mesh_data, 0); // diffuse
+    push_u32(&mut mesh_data, 0); // specular
+    push_u32(&mut mesh_data, 0); // texcoord
+    for coord in [0.0_f32, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0, 0.0] {
+        mesh_data.extend_from_slice(&coord.to_le_bytes());
+    }
+    for word in [0_u32, 0, 1, 2] {
+        push_u32(&mut mesh_data, word);
+    }
+
+    let mut mesh_block = Vec::new();
+    push_u32(&mut mesh_block, 0xFFFF_FF3B);
+    push_u32(&mut mesh_block, u32::try_from(mesh_data.len()).unwrap_or(0));
+    push_u32(&mut mesh_block, 0);
+    mesh_block.extend_from_slice(&mesh_data);
+    while !mesh_block.len().is_multiple_of(4) {
+        mesh_block.push(0);
+    }
+
+    let header_len: usize = 12 + 32;
+    let total_len = header_len + mesh_block.len();
+    let mut out = Vec::with_capacity(total_len);
+    out.extend_from_slice(b"U3D\0");
+    push_u32(&mut out, 32); // data_size
+    push_u32(&mut out, 0); // meta_size
+    out.extend_from_slice(&0_i16.to_le_bytes()); // major
+    out.extend_from_slice(&0_i16.to_le_bytes()); // minor
+    push_u32(&mut out, 0x0000_000c); // no-compression + defined-units
+    push_u32(&mut out, u32::try_from(header_len).unwrap_or(44));
+    out.extend_from_slice(&(u64::try_from(total_len).unwrap_or(44)).to_le_bytes());
+    push_u32(&mut out, 106); // UTF-8
+    out.extend_from_slice(&0.001_f64.to_le_bytes()); // mm
+    out.extend_from_slice(&mesh_block);
+    out
+}
+
+fn synthetic_u3d_3d_pdf_seed(u3d: &[u8]) -> Vec<u8> {
+    let mut pdf = Vec::new();
+    pdf.extend_from_slice(b"%PDF-1.7\n1 0 obj\n<< /Type /3D /Subtype /U3D /Length ");
+    pdf.extend_from_slice(u3d.len().to_string().as_bytes());
+    pdf.extend_from_slice(b" >>\nstream\n");
+    pdf.extend_from_slice(u3d);
     pdf.extend_from_slice(b"\nendstream\nendobj\n%%EOF\n");
     pdf
 }

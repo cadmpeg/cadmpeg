@@ -2926,3 +2926,38 @@ unknown_kind = "detect-unreachable"
 title = "Input outside the OpenSCAD .csg and .scad identities"
 discriminants = { syntax = "any other input" }
 witness = "code:crates/cadmpeg-codec-openscad/src/parser.rs"
+
+
+# --------------------------------------------------------------------------
+# Universal 3D and 3D PDF (.u3d, .pdf)
+# --------------------------------------------------------------------------
+# ECMA-363 Universal 3D streams appear either standalone (opening with the
+# 0x00443355 `U3D\0` File Header Block) or embedded inside a PDF container
+# (`%PDF-`) as a `/Subtype /U3D` 3D stream or embedded-file U3D payload.
+[format.u3d]
+complete = false
+aliases = ["universal3d"]
+
+[[dialect]]
+id = "u3d:stream"
+title = "Standalone ECMA-363 Universal 3D binary stream"
+discriminants = { magic = "U3D\\0 (0x00443355)", header = "valid File Header Block with data_size >= 24, non-negative version, and file_size >= header length" }
+witness = "spec:docs/formats/u3d.md"
+
+[[dialect]]
+id = "u3d:pdf-3d"
+title = "3D PDF container carrying embedded U3D stream(s)"
+discriminants = { container = "PDF (%PDF-)", stream = "/Subtype /U3D or embedded stream opening with a valid U3D File Header Block" }
+seam = "PDF object and stream framing (raw or FlateDecode) wrapping one or more ECMA-363 U3D streams"
+witness = "spec:docs/formats/u3d.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` (including for
+# ordinary 2D PDFs and PRC-only 3D PDFs) and a forced decode or inspect returns
+# `CodecError::WrongFormat` for every input outside `u3d:stream` and
+# `u3d:pdf-3d`.
+id = "u3d:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the U3D stream and 3D PDF U3D identities"
+discriminants = { container = "any other input, including 2D PDFs and non-U3D 3D PDFs" }
+witness = "code:crates/cadmpeg-codec-u3d/src/container.rs"

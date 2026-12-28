@@ -101,6 +101,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | Intermediate Data Format `.emn` and `.emp`         | L0    |
 | ProSTEP iViP EDMD / IDX `.idx`                     | L0    |
 | OpenSCAD `.csg` and `.scad`                        | L0    |
+| Universal 3D and 3D PDF `.u3d` and `.pdf`          | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -1552,6 +1553,32 @@ Content detection distinguishing OpenSCAD `.csg` and `.scad` streams from compet
 
 See [`formats/openscad.md`](formats/openscad.md) and [`formats/openscad-open-items.md`](formats/openscad-open-items.md).
 
+
+## Universal 3D and 3D PDF `.u3d` and `.pdf`
+
+**Container and kernel:** Standalone ECMA-363 Universal 3D binary streams (`U3D\0`, block type `0x00443355`) and 3D PDF documents (`%PDF-`) carrying embedded U3D streams (`/Subtype /U3D` 3D annotations or embedded-file U3D payloads stored raw or with `FlateDecode`). Ordinary 2D PDFs and PRC-only 3D PDFs return `Confidence::No` and are refused on forced open.
+
+<!-- generated: dialects u3d -->
+
+**Ladder: L0.**
+
+| Dialect       | Read     | Write |
+| ------------- | -------- | ----- |
+| `u3d:stream`  | detected | none  |
+| `u3d:pdf-3d`  | detected | none  |
+| `u3d:unknown` | refused  | none  |
+
+<!-- /generated: dialects u3d -->
+
+File header parsing, 4-byte-aligned block walking, modifier-chain unpacking, metadata extraction, scene-node hierarchy projection, uncompressed CLOD base mesh decoding, and typed losses for compressed continuations and unsupported blocks establish **L0** across both `u3d:stream` and `u3d:pdf-3d`. Arithmetic-coded base/progressive continuations, point/line sets, and shading resource lowering remain open (`docs/formats/u3d-open-items.md`), and no evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and detection:** Detects standalone ECMA-363 streams (`u3d:stream`) and 3D PDF containers carrying `/Subtype /U3D` or embedded-file U3D streams (`u3d:pdf-3d`), cleanly separated from `prc` on 3D PDFs and returning `Confidence::No` on 2D PDFs. Reports embedded streams, file headers, modifier chains, and block inventories during `inspect`.
+- **Metadata, scene hierarchy, and base meshes (Partial):** Extracts File Header versions, profile flags, character encoding, optional `Units Scaling Factor`, and key-value metadata into `SourceMeta`. Projects `Group Node` and `Model Node` hierarchy with affine transforms into `ProductDefinition` / `Occurrence`, decodes uncompressed `CLOD Base Mesh Continuation` (`0xFFFFFF3B`) triangles and corner normals into `Tessellation`, and emits typed `u3d/*` losses for arithmetic-coded continuations, progressive refinement, point/line sets, shading resources, unspecified units, unsupported modifiers/blocks, and malformed PDF/U3D framing.
+- **Write:** None.
+
+See [`formats/u3d.md`](formats/u3d.md) and [`formats/u3d-open-items.md`](formats/u3d-open-items.md).
 
 ## Maintaining these profiles
 
