@@ -1043,12 +1043,12 @@ fn binding_drop_reports_both_precedence_and_different_colour() {
         cadmpeg_ir::ids::AppearanceId::try_from("test:model:appearance#blue".to_owned()).unwrap();
     let red = cadmpeg_ir::appearance::Appearance {
         id: red_id.clone(),
-        base_color: Some(cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, 1.0)),
+        base_color: cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, 1.0),
         ..base_appearance.clone()
     };
     let blue = cadmpeg_ir::appearance::Appearance {
         id: blue_id.clone(),
-        base_color: Some(cadmpeg_ir::topology::Color::new(0.0, 0.0, 1.0, 1.0)),
+        base_color: cadmpeg_ir::topology::Color::new(0.0, 0.0, 1.0, 1.0),
         ..base_appearance
     };
     ir.model.appearances = vec![red, blue];

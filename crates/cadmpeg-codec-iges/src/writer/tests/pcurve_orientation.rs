@@ -313,3 +313,89 @@ fn closed_edge_two_pcurve_chain_resolves_reversed_direction() {
         .expect("closed chain resolves");
     assert_eq!(orientation, Sense::Reversed);
 }
+
+#[test]
+fn undecided_closed_pcurve_chain_charges_direction_assumed_loss() {
+    use cadmpeg_ir::geometry::analytic::CircleCurve;
+    use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, LoopId, PointId, VertexId};
+    use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
+    use cadmpeg_ir::units::FinitePoint3;
+
+    test_ctx!(ctx);
+    let surface = SurfaceGeometry::Solved(origin_plane());
+    let mut ir = CadIr::empty();
+    let pt_id = PointId::mint("test:iges:point#seam").expect("identity grammar");
+    let v_id = VertexId::mint("test:iges:vertex#seam").expect("identity grammar");
+    let c_id = CurveId::mint("test:iges:curve#circle").expect("identity grammar");
+    let e_id = EdgeId::mint("test:iges:edge#circle").expect("identity grammar");
+    let l_id = LoopId::mint("test:iges:loop#l").expect("identity grammar");
+    let co_id = CoedgeId::mint("test:iges:coedge#c").expect("identity grammar");
+    let p_id = PcurveId::mint("test:iges:pcurve#degenerate").expect("identity grammar");
+
+    ir.geometry.points.push(Point::new(
+        pt_id.clone(),
+        FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).unwrap(),
+        None,
+    ));
+    ir.geometry.vertices.push(Vertex::new(v_id.clone(), pt_id));
+    ir.geometry.curves.push(Curve::new(
+        c_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            CircleCurve::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                1.0,
+            )
+            .unwrap(),
+        )),
+    ));
+    ir.geometry.edges.push(Edge {
+        ends: Some(EdgeEnds::new(v_id.clone(), v_id)),
+        ..Edge::new(
+            e_id.clone(),
+            EdgeCarrier::new(Some(c_id), Some([0.0, std::f64::consts::TAU])).unwrap(),
+        )
+    });
+    ir.geometry.coedges.push(Coedge::new(
+        co_id.clone(),
+        l_id,
+        e_id,
+        co_id,
+        Sense::Forward,
+    ));
+    // Constant pcurve at (1,0) lies equidistant from forward and backward edge probes.
+    ir.geometry.pcurves.push(Pcurve {
+        id: p_id.clone(),
+        geometry: PcurveGeometry::Line(
+            LinePcurve::try_new(Point2::new(1.0, 0.0), Point2::new(1.0, 0.0)).unwrap(),
+        ),
+        metadata: PcurveMetadata::general(
+            None,
+            Some(cadmpeg_ir::units::FiniteVector::new([0.0, 0.0]).unwrap()),
+            None,
+        ),
+    });
+    let index = TopologyIndex::new(&ir);
+    let context = PcurveOrientationContext {
+        ctx: &ctx,
+        index: &index,
+        surface: &surface,
+        natural_start: Point3::new(1.0, 0.0, 0.0),
+        natural_end: Point3::new(1.0, 0.0, 0.0),
+        direction: UseDirection::traversed(Sense::Forward),
+        tolerance: 1.0e-6,
+        owner: "coedge test:iges:coedge#c",
+        coedge: index.records.coedges("test:iges:coedge#c"),
+    };
+    let mut losses = Vec::new();
+    context
+        .validate_reporting(&[PcurveUse::new(p_id)], &mut losses)
+        .expect("undecided closed chain assumes traversal");
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert_eq!(
+        losses[0].code,
+        crate::loss::IgesLossCode::WriterPcurveDirectionAssumed.kind()
+    );
+}

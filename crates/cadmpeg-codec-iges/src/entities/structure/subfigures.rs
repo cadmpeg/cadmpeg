@@ -348,6 +348,18 @@ pub(super) fn project(
                 });
             let definition_decoded = decoded.contains(&instance.definition);
             if matches!(instance.fields, InstanceFields::Valid) && connected && definition_decoded {
+                // Keep valid Type 408/420 instances in `decoded` so native occurrence
+                // expansion runs, while charging EntityRetainedUnprojected because
+                // no neutral product occurrence is emitted.
+                push_attributed_loss(
+                    losses,
+                    entry,
+                    IgesLossCode::EntityRetainedUnprojected,
+                    format_args!(
+                        "IGES entity type {} form {} retained without neutral projection",
+                        entry.entity_type, entry.form
+                    ),
+                );
                 decoded.insert(*sequence);
                 continue;
             }
@@ -582,11 +594,13 @@ fn settle_definition(
 /// The `count` member pointers of a Type 308 or Type 320 definition, each a
 /// positive odd Directory sequence. A member that the projection does not
 /// hold makes the definition a dependent of that member.
+pub(crate) fn definition_member_pointers(
+    record: &ParameterRecord,
+    count: usize,
+) -> impl Iterator<Item = Option<u32>> + '_ {
+    (0..count).map(|index| pointer(record, 4 + index))
+}
+
 fn definition_members(record: &ParameterRecord, count: usize) -> Option<Vec<u32>> {
-    let mut members = Vec::new();
-    for index in 0..count {
-        let sequence = pointer(record, 4 + index)?;
-        members.push(sequence);
-    }
-    Some(members)
+    definition_member_pointers(record, count).collect()
 }

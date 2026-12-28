@@ -999,7 +999,21 @@ pub(super) fn project(
                     ),
                 );
             }
-            decoded.insert(entry.sequence);
+            if matches!(
+                kind,
+                AnnotationKind::AngularDimension
+                    | AnnotationKind::CurveDimension
+                    | AnnotationKind::DiameterDimension
+                    | AnnotationKind::LinearDimension
+                    | AnnotationKind::OrdinateDimension
+                    | AnnotationKind::PointDimension
+                    | AnnotationKind::RadiusDimension
+            ) {
+                // Leave valid dimensions out of `decoded` so the reader reports
+                // EntityRetainedUnprojected until neutral dimensions are emitted.
+            } else {
+                decoded.insert(entry.sequence);
+            }
         } else {
             let message = match kind {
                 AnnotationKind::AngularDimension

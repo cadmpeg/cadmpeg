@@ -187,12 +187,11 @@ fn a_hollerith_payload_may_cross_a_card_but_its_header_may_not() {
     header_crosses.extend(std::iter::repeat_n(b'0', 57));
     header_crosses.push(b'1');
     header_crosses.extend_from_slice(b",4Habcd,;");
+    let (tokens, _) = tokenize(&header_crosses, &[64], b',', b';', GlobalTable::V5Later)
+        .unwrap_or_else(|_| panic!("a split Hollerith header leaves later boundaries known"));
     assert!(matches!(
-        tokenize(&header_crosses, &[64], b',', b';', GlobalTable::V5Later),
-        Err(TokenizeFailure::Defect(
-            ParameterDefect::HollerithHeaderCrossesCard,
-            63
-        ))
+        tokens[2].value,
+        TokenValue::Unreadable(ParameterDefect::HollerithHeaderCrossesCard)
     ));
 }
 
@@ -206,13 +205,13 @@ fn hollerith_string_bytes_follow_the_declared_dialect() {
         TokenValue::String(ref value) if ***value == b"a\0c"
     ));
 
+    let (tokens, _) = tokenize(bytes, &[64], b',', b';', GlobalTable::V5Later)
+        .unwrap_or_else(|_| panic!("a forbidden byte leaves later boundaries known"));
     assert!(matches!(
-        tokenize(bytes, &[64], b',', b';', GlobalTable::V5Later),
-        Err(TokenizeFailure::Defect(
-            ParameterDefect::HollerithForbiddenByte,
-            4
-        ))
+        tokens[1].value,
+        TokenValue::Unreadable(ParameterDefect::HollerithForbiddenByte)
     ));
+    assert!(matches!(tokens[2].value, TokenValue::Integer(2)));
 }
 
 #[test]

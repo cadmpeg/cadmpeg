@@ -494,6 +494,27 @@ impl<'a> PhysicalParse<'a> {
                 losses.push(code.note(message).with_provenance(entry.loss_provenance()));
                 Ok(())
             })?;
+            record.for_each_recovered_real(|index, source| {
+                if entries.is_empty() {
+                    for entry in &self.directory {
+                        entries.insert(entry.sequence, entry);
+                    }
+                }
+                let entry = entries.get(&record.directory_sequence).ok_or_else(|| {
+                    CodecError::malformed("IGES parameter real has no Directory owner")
+                })?;
+                let message = format!(
+                    "Parameter field {index} in D{} uses noncanonical real syntax {source:?}; \
+                     the decoder recovered its finite value",
+                    record.directory_sequence,
+                );
+                losses.push(
+                    IgesLossCode::ParameterNumericSyntaxRecovered
+                        .note(message)
+                        .with_provenance(entry.loss_provenance()),
+                );
+                Ok(())
+            })?;
         }
         Ok(losses)
     }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::test_lookups::coedge_by_id;
+use crate::test_support::test_lookups::{coedge_by_id, face_by_id};
 use crate::test_support::test_owned::owned_spec;
 use crate::test_support::{
     assert_resolution_bracket, code_count, decode, mentions, reported_count, reports_text,
@@ -394,12 +394,7 @@ fn pcurve_bounds_keep_partial_domains_and_periodic_seams() {
 #[test]
 fn decode_reports_an_out_of_domain_alternate_for_model_preferred_type_142() {
     let result = decode(subrange_nurbs_surface_boundary_file(2));
-    assert!(result
-        .ir()
-        .geometry
-        .faces
-        .iter()
-        .any(|face| face.id.as_str() == "iges:model:face#D9"));
+    let _face = face_by_id(result.ir(), "iges:model:face#D9");
     assert!(
         code_count(
             result.report(),
@@ -432,17 +427,7 @@ fn the_model_curve_on_the_support_replaces_an_out_of_domain_parameter_curve() {
 #[test]
 fn decode_admits_pcurve_whose_source_intervals_reach_support_bounds() {
     let result = decode(subrange_nurbs_surface_boundary_file_with_source_precision());
-
-    assert!(
-        result
-            .ir()
-            .geometry
-            .faces
-            .iter()
-            .any(|face| face.id.as_str() == "iges:model:face#D9"),
-        "losses={:#?}",
-        result.report().losses
-    );
+    let _face = face_by_id(result.ir(), "iges:model:face#D9");
     assert_eq!(
         code_count(
             result.report(),

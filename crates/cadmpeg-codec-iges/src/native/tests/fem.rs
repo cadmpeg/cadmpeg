@@ -2,10 +2,10 @@
 
 use cadmpeg_core::json;
 
-use crate::test_support::decode;
 use crate::test_support::test_owned::{
     owned_test_file_with_global, parse_owned_entities, OwnedTestEntity,
 };
+use crate::test_support::{decode, iges_arena, record_where};
 
 const GLOBAL_V4: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,7Hproduct,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
 const GLOBAL_V5_0: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,8,0,0H;";
@@ -148,10 +148,7 @@ fn assert_fem_namespace(global: &[u8]) {
         json!([1.0, 2.0, 3.0])
     );
 
-    let element_results = fem
-        .iter()
-        .find(|record| record.fields().unwrap()["kind"] == "element_results")
-        .unwrap();
+    let element_results = record_where(fem, "kind", "element_results");
     assert_eq!(element_results.fields().unwrap()["expected_value_count"], 3);
     assert_eq!(
         element_results.fields().unwrap()["elements"][0]["element"],
@@ -166,10 +163,7 @@ fn assert_fem_namespace(global: &[u8]) {
         json!([4.0, 5.0, 6.0])
     );
 
-    let load = fem
-        .iter()
-        .find(|record| record.fields().unwrap()["kind"] == "nodal_load_constraint")
-        .unwrap();
+    let load = record_where(fem, "kind", "nodal_load_constraint");
     assert_eq!(load.fields().unwrap()["node"], "iges:entity:directory#1");
     assert_eq!(
         load.fields().unwrap()["case_references"],
@@ -216,10 +210,11 @@ fn finite_element_missing_node_keeps_its_declared_slot() {
         GLOBAL_V5_0,
     );
     let result = decode(bytes);
-    let element = result.ir().native.namespace_any("iges").unwrap().arenas()["fem_entities"]
-        .iter()
-        .find(|record| record.fields().unwrap()["kind"] == "finite_element")
-        .unwrap();
+    let element = record_where(
+        iges_arena(&result, "fem_entities"),
+        "kind",
+        "finite_element",
+    );
     assert_eq!(
         element.fields().unwrap()["nodes"],
         json!(["iges:entity:directory#1", null])
@@ -237,10 +232,7 @@ fn finite_element_additional_property_group_is_retained_on_generic_entity() {
         GLOBAL_V5_0,
     );
     let result = decode(bytes);
-    let entity = result.ir().native.namespace_any("iges").unwrap().arenas()["entities"]
-        .iter()
-        .find(|record| record.fields().unwrap()["directory_sequence"] == 5)
-        .unwrap();
+    let entity = record_where(iges_arena(&result, "entities"), "directory_sequence", 5);
     assert_eq!(
         entity.fields().unwrap()["property_links"],
         json!(["iges:entity:directory#3"])
