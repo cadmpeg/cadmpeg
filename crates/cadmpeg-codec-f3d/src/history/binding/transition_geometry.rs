@@ -199,7 +199,7 @@ impl TransitionArchive for &ArchiveLease<'_> {
             self.archive()
                 .nonneg_refs(key)
                 .iter()
-                .map(cadmpeg_asm::history::SlotId::get),
+                .map(|slot| slot.get()),
         );
     }
 }
