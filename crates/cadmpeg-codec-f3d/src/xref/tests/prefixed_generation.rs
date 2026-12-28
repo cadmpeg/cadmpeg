@@ -593,7 +593,7 @@ fn a_derive_source_with_a_given_up_part_of_a_scope_is_merged_with_its_losses() {
         .collect::<Vec<_>>();
     assert_eq!(unreadable.len(), 1, "{unreadable:?}");
     assert!(
-        unreadable[0].message.starts_with("xref root.f3d: "),
+        unreadable[0].message.starts_with("xref \"root.f3d\": "),
         "{unreadable:?}"
     );
     let stream = given_up_stream(unreadable[0], decoded.source_fidelity());

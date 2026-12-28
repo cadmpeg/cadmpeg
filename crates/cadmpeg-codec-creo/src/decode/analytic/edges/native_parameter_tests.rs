@@ -749,6 +749,31 @@ fn orients_reversed_nonperiodic_nurbs_edges_within_stored_sample_tolerance() {
 }
 
 #[test]
+fn orients_subspan_on_degree_three_nonperiodic_nurbs_curve() {
+    let mut nurbs = nurbs_curve(
+        3,
+        vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        vec![
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(1.0, 2.0, 0.0),
+            Point3::new(3.0, 2.0, 0.0),
+            Point3::new(4.0, 0.0, 0.0),
+        ],
+        None,
+        false,
+    );
+    let p_start = evaluated(&nurbs, 0.25);
+    let p_end = evaluated(&nurbs, 0.75);
+    let range = with_service_context(|ctx| {
+        orient_nonperiodic_nurbs_edge_carrier(ctx, &mut nurbs, [p_start, p_end])
+    })
+    .expect("orient cubic NURBS subspan")
+    .expect("subspan range");
+    assert!((range[0] - 0.25).abs() < 1.0e-6);
+    assert!((range[1] - 0.75).abs() < 1.0e-6);
+}
+
+#[test]
 fn a_line_off_its_edge_vertices_still_runs_from_start_to_end() {
     let along_x = || {
         CurveGeometry::Solved(SolvedCurveGeometry::Line(

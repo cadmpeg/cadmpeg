@@ -172,28 +172,65 @@ pub(crate) fn curve_ends<const N: usize>(curve: &CurveGeometry<N>) -> Option<[[f
     Some([curve_point(curve, start)?, curve_point(curve, end)?])
 }
 
+/// Most curve evaluations of one [`nearest_distance`] search over `interval`,
+/// scaled by the distinct knot spans of a B-spline.
+pub(crate) fn nearest_point_work<const N: usize>(
+    curve: &CurveGeometry<N>,
+    interval: Vec2,
+) -> Option<usize> {
+    let base = usize::try_from(NEAREST_POINT_WORK).ok()?;
+    let spans = match curve {
+        CurveGeometry::Bspline(bspline) => {
+            let [low, high] = if interval[0] <= interval[1] {
+                interval
+            } else {
+                [interval[1], interval[0]]
+            };
+            let mut count = 1_usize;
+            let mut prev = low;
+            for knot in bspline
+                .knots
+                .iter()
+                .copied()
+                .filter(|knot| *knot > low && *knot < high)
+            {
+                if knot > prev {
+                    count = count.checked_add(1)?;
+                    prev = knot;
+                }
+            }
+            count
+        }
+        _ => 1,
+    };
+    base.checked_mul(spans)
+}
+
 /// Distance from `point` to `curve` over `interval`: the nearest of
-/// [`NEAREST_SAMPLES`] samples, refined by a golden-section search in
-/// the sample intervals next to it. Absent where a point does not evaluate.
+/// [`NEAREST_SAMPLES`] samples (per knot span on B-splines), refined by a
+/// golden-section search in the sample intervals next to it. Unevaluable
+/// parameters are skipped.
 pub(crate) fn nearest_distance<const N: usize>(
     curve: &CurveGeometry<N>,
     interval: Vec2,
     point: [f64; N],
 ) -> Option<f64> {
-    let gap = |t: f64| {
-        curve_point(curve, t)
-            .map(|at| distance(at, point))
-            .ok_or(())
+    let gap = |t: f64| -> Result<f64, std::convert::Infallible> {
+        Ok(curve_point(curve, t).map_or(f64::INFINITY, |at| distance(at, point)))
     };
-    minimum::sampled(
+    let knots = match curve {
+        CurveGeometry::Bspline(bspline) => bspline.knots.as_slice(),
+        _ => &[],
+    };
+    let Ok(found) = minimum::sampled_spans(
         interval,
+        knots,
         NEAREST_SAMPLES,
         NEAREST_REFINEMENT_STEPS,
         f64::NEG_INFINITY,
         gap,
-    )
-    .ok()?
-    .map(|nearest| nearest.value)
+    );
+    found.map(|nearest| nearest.value)
 }
 
 #[cfg(test)]

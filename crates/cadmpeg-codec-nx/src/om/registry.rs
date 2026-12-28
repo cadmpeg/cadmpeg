@@ -86,13 +86,13 @@ impl RegistryDeclaration<'_> {
 
 pub(crate) fn registry_token_at(tail: &[u8], offset: usize) -> Option<RegistryToken> {
     let prefix = *tail.get(offset)?;
-    let value = match prefix {
-        0x00..=0x7f => RegistryValue::Direct(prefix),
-        0x80..=0x8f => {
-            let low = *tail.get(offset + 1)?;
-            RegistryValue::Compact(u16::from(prefix - 0x80) * 256 + u16::from(low) + 1)
-        }
-        0x90 | 0xa0..=0xaf | 0xf1 => {
+    let width = super::state_index::index_token_width(prefix)?;
+    let value = match width {
+        1 => RegistryValue::Direct(prefix),
+        2 => RegistryValue::Compact(
+            u16::from(prefix - 0x80) * 256 + u16::from(*tail.get(offset + 1)?) + 1,
+        ),
+        3 => {
             let high = u32::from(*tail.get(offset + 1)?);
             let low = u32::from(*tail.get(offset + 2)?);
             RegistryValue::Wide(((u32::from(prefix & 0x0f) << 16) | (high << 8) | low) + 1)

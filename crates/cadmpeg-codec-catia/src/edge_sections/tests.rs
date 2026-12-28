@@ -193,7 +193,7 @@ fn points(ir: &CadIr) -> Vec<Point3> {
         (0..=41)
             .map(|step| {
                 let parameter = low + (high - low) * f64::from(step) / 41.0;
-                cadmpeg_ir::eval::decode::curve_point_solved(ctx, curve, parameter)
+                cadmpeg_ir::eval::decode::curve_point(ctx, curve, parameter)
                     .expect("point")
                     .get()
             })
@@ -1033,7 +1033,7 @@ fn a_lifted_pcurve_uses_its_coedge_hint_on_a_self_near_nurbs_surface() {
     let u1 = 3.0_f64;
     let pt = |u: f64| {
         crate::test_support::with_service_context(|ctx| {
-            cadmpeg_ir::eval::decode::surface_point_solved(
+            cadmpeg_ir::eval::decode::surface_point(
                 ctx,
                 &SolvedSurfaceGeometry::Nurbs(ribbon.clone()),
                 u,
@@ -1396,7 +1396,7 @@ fn a_reversed_border_near_zero_evaluates_exact_endpoints() {
     assert!(matches!(found_curve, SolvedCurveGeometry::Nurbs(_)));
     let [start, end] = crate::test_support::with_service_context(|ctx| {
         [low, high].map(|parameter| {
-            cadmpeg_ir::eval::decode::curve_point_solved(ctx, found_curve, parameter)
+            cadmpeg_ir::eval::decode::curve_point(ctx, found_curve, parameter)
                 .expect("endpoint")
                 .get()
         })

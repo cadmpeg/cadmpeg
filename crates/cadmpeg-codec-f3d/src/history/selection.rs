@@ -275,7 +275,10 @@ pub(super) fn bind_face_selection(
     selection: &mut crate::design::face_resolve::FaceSelection,
     scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
     groups: &[cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup],
-    operands: &[cadmpeg_f3d_native::records::topology::face::DesignFaceOperand],
+    operands: &crate::design::scope_members::Operands<
+        '_,
+        cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
+    >,
     updated_face_slots: &[i64],
 ) {
     let crate::design::face_resolve::FaceSelection::Native(native) = selection else {
@@ -311,30 +314,22 @@ pub(super) fn bind_face_selection(
             {
                 return;
             }
-            let member_counts = {
-                let mut counts = FastMap::<(u32, u32), usize>::default();
-                for operand in operands.iter().filter(|operand| {
-                    cadmpeg_f3d_native::ids::native_stream(&operand.id) == Some(stream)
-                        && operand.scope_record_index == scope.record_index
-                        && operand.scope_reference_ordinal == target.scope_reference_ordinal
-                        && operand.group_record_index() == Some(target.record_index)
-                }) {
-                    if let Some(ordinal) = operand.group_member_ordinal() {
-                        *counts.entry((ordinal, operand.record_index())).or_default() += 1;
-                    }
-                }
-                counts
-            };
             if target.members().is_empty()
                 || target
                     .members()
                     .iter()
                     .enumerate()
                     .any(|(ordinal, member)| {
-                        u32::try_from(ordinal)
-                            .ok()
-                            .and_then(|ordinal| member_counts.get(&(ordinal, member.value)))
-                            != Some(&1)
+                        let Ok(ordinal) = u32::try_from(ordinal) else {
+                            return true;
+                        };
+                        operands
+                            .members(target, ordinal, member.value)
+                            .filter(|(_, operand)| {
+                                operand.scope_reference_ordinal == target.scope_reference_ordinal
+                            })
+                            .count()
+                            != 1
                     })
             {
                 return;
@@ -416,22 +411,14 @@ pub(super) fn bind_face_selection(
         *selection = resolved;
         return;
     }
-    let Some(stream) = cadmpeg_f3d_native::ids::native_stream(&scope.id) else {
+    if cadmpeg_f3d_native::ids::native_stream(&scope.id).is_none() {
         return;
-    };
+    }
     let mut faces = Vec::new();
     for record_index in group.members().iter().map(|member| &member.value) {
-        let mut matches = operands.iter().filter(|operand| {
-            cadmpeg_f3d_native::ids::native_stream(&operand.id) == Some(stream)
-                && operand.scope_record_index == scope.record_index
-                && operand.record_index() == *record_index
-        });
-        let Some(operand) = matches.next() else {
+        let Some(operand) = operands.sole(group, *record_index) else {
             return;
         };
-        if matches.next().is_some() {
-            return;
-        }
         let termination = group.extrude_face_role()
             == Some(
                 cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceRole::Termination,

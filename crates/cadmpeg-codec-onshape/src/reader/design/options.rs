@@ -129,7 +129,7 @@ fn query(query: &Value) -> Option<NativeOption> {
         .filter_map(Value::as_str)
         .collect();
     let named = (!ids.is_empty())
-        .then(|| picks::named_ids(ids).ok())
+        .then(|| picks::native_ids(&ids, None).ok())
         .flatten()
         .map(NativeOption::OrderedSelection);
     let stated = |key| {

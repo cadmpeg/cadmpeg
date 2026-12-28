@@ -87,7 +87,7 @@
             }
           ],
           "radial_next": "usd:stage:coedge#/Surfaces/Bilinear:orientedEdge:2",
-          "sense": "forward"
+          "sense": "reversed"
         },
         {
           "edge": "usd:stage:edge#/Surfaces/Bilinear:edge:3",
@@ -103,7 +103,7 @@
             }
           ],
           "radial_next": "usd:stage:coedge#/Surfaces/Bilinear:orientedEdge:3",
-          "sense": "forward"
+          "sense": "reversed"
         },
         {
           "edge": "usd:stage:edge#/Surfaces/Trimmed:edge:0",
@@ -184,10 +184,10 @@
                   {
                     "point": {
                       "x": 10.0,
-                      "y": 4.999999999999997,
-                      "z": 1.9999999999999991
+                      "y": 5.0,
+                      "z": 2.0
                     },
-                    "weight": 0.5000000000000002
+                    "weight": 0.5
                   },
                   {
                     "point": {
@@ -220,12 +220,12 @@
                 "kind": "polynomial",
                 "points": [
                   {
-                    "x": 10.0,
+                    "x": 0.0,
                     "y": 10.0,
                     "z": 0.0
                   },
                   {
-                    "x": 0.0,
+                    "x": 10.0,
                     "y": 10.0,
                     "z": 0.0
                   }
@@ -256,7 +256,7 @@
                   {
                     "point": {
                       "x": 0.0,
-                      "y": 10.0,
+                      "y": 0.0,
                       "z": 0.0
                     },
                     "weight": 1.0
@@ -264,15 +264,15 @@
                   {
                     "point": {
                       "x": 0.0,
-                      "y": 4.999999999999999,
-                      "z": 1.9999999999999996
+                      "y": 5.0,
+                      "z": 2.0
                     },
-                    "weight": 0.5000000000000002
+                    "weight": 0.5
                   },
                   {
                     "point": {
                       "x": 0.0,
-                      "y": 0.0,
+                      "y": 10.0,
                       "z": 0.0
                     },
                     "weight": 1.0
@@ -372,8 +372,8 @@
             ]
           },
           "ends": {
-            "end": "usd:stage:vertex#/Surfaces/Bilinear:vertex:3",
-            "start": "usd:stage:vertex#/Surfaces/Bilinear:vertex:2"
+            "end": "usd:stage:vertex#/Surfaces/Bilinear:vertex:2",
+            "start": "usd:stage:vertex#/Surfaces/Bilinear:vertex:3"
           },
           "id": "usd:stage:edge#/Surfaces/Bilinear:edge:2"
         },
@@ -386,8 +386,8 @@
             ]
           },
           "ends": {
-            "end": "usd:stage:vertex#/Surfaces/Bilinear:vertex:0",
-            "start": "usd:stage:vertex#/Surfaces/Bilinear:vertex:3"
+            "end": "usd:stage:vertex#/Surfaces/Bilinear:vertex:3",
+            "start": "usd:stage:vertex#/Surfaces/Bilinear:vertex:0"
           },
           "id": "usd:stage:edge#/Surfaces/Bilinear:edge:3"
         },

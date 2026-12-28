@@ -37,6 +37,7 @@ pub(crate) enum AlibreLossCode {
     TopologyFacesNotEmitted,
     SourceRecordNameUnresolved,
     SourceRecordExtensionsUnprojected,
+    SourceRecordsUnread,
     SourceDialectUnverified,
     SourceStreamsUndecoded,
     HistoryOperationUnmapped,
@@ -189,6 +190,10 @@ impl AlibreLossCode {
             Self::SourceRecordExtensionsUnprojected => warning(
                 "source.record-extensions-unprojected",
                 LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::SourceRecordsUnread => warning(
+                "source.records-unread",
+                LossTaxonomy::GeometryNotTransferred,
             ),
             Self::SourceDialectUnverified => warning(
                 "source.kernel-dialect-unverified",
@@ -378,6 +383,7 @@ mod tests {
                 "topology.faces-not-emitted",
                 "source.record-name-unresolved",
                 "source.record-extensions-unprojected",
+                "source.records-unread",
                 "source.kernel-dialect-unverified",
                 "source.streams-undecoded",
                 "history.operation-unmapped",

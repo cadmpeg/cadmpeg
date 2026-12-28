@@ -54,41 +54,18 @@ impl CountedPatternReferences<()> {
         }
         let bytes = record.payload();
         let shape = |start: usize| {
-            if bytes.get(start) != Some(&1) {
-                return None;
-            }
-            let count = bytes.get(start + 1)?.checked_sub(1)?;
-            if count == 0 {
-                return None;
-            }
-            let at = start.checked_add(2)?;
-            cadmpeg_core::decode::bounded_len(u64::from(count), 2, bytes.len().checked_sub(at)?)?;
-            let mut scan_at = at;
-            for _ in 0..count {
-                let token = PayloadIndexToken::read(bytes.get(scan_at..)?)?;
-                scan_at += token.raw().len();
-            }
-            let end = scan_at.checked_add(TRAILER.len())?;
-            if bytes.get(scan_at..end) != Some(&TRAILER) {
+            let (items, end_items) = BranchItems::read(bytes, start)?;
+            let end = end_items.checked_add(TRAILER.len())?;
+            if bytes.get(end_items..end) != Some(&TRAILER) {
                 return None;
             }
             record.payload_offset().checked_add(end)?;
-            Some((start, count))
+            Some((start, items))
         };
-        let (start, count) = super::unique_candidate((0..bytes.len()).filter_map(shape))?;
-        let count = usize::from(count);
-
-        let mut entries = Vec::new();
-        let mut at = start.checked_add(2)?;
-        for _ in 0..count {
-            let token = bytes.get(at..).and_then(PayloadIndexToken::read)?;
-            at += token.raw().len();
-            entries.push((token, ()));
-        }
+        let (start, items) = super::unique_candidate((0..bytes.len()).filter_map(shape))?;
         let offset = record.payload_offset().checked_add(start)?;
-        BranchItems::new(entries)
-            .ok()
-            .and_then(|entries| Self::new(u64_from_index(offset), entries).ok())
+        let entries = items.map_indexed(|_, token| (token, ()));
+        Self::new(u64_from_index(offset), entries).ok()
     }
 
     pub(crate) fn resolve<B>(
