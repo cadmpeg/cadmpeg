@@ -34,7 +34,7 @@ fn the_distance_ends_the_second_side_against_the_profile_normal() {
 #[test]
 fn an_absent_second_distance_leaves_the_through_all_side() {
     let stated = document(FORM).stated();
-    assert!(stated.marked);
+    assert!(!stated.marked && stated.lost("a distance of the extent"));
     assert_eq!(limits(&stated), (&Limit::Unread, &Limit::ThroughAll));
 }
 
