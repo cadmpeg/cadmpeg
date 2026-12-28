@@ -13,9 +13,9 @@ use std::hash::BuildHasher;
 use std::sync::Arc;
 
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::evaluation::StateDelta;
 use cadmpeg_ir::design::refs::RecordRef;
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::{BodyId, ProceduralCurveId, ProceduralSurfaceId};
 use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::queries::state_view::{GlobalRowHandle, ResolvedStateView, TopologyArena};

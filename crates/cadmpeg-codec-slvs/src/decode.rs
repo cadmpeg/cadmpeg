@@ -9,13 +9,13 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::{Asset, AssetContent, AssetId};
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::document::SourceMeta;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition};
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{CadIr, SourceFidelity};
 
 use crate::dialect;

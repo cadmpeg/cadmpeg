@@ -2,7 +2,8 @@
 //! Topologies that the reach and placement tests of bodies and the state
 //! tests of validation share.
 
-use crate::document::{CadIr, Topology};
+use crate::brep::Topology;
+use crate::document::CadIr;
 use crate::examples::unit_cube;
 use crate::geometry::pcurve::{
     LinePcurve, Pcurve, PcurveGeneralForm, PcurveGeometry, PcurveMetadata,

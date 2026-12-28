@@ -14,7 +14,7 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeDepth, View};
 use cadmpeg_core::error::readable;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::drawings::{
     Drawing, DrawingDefinition, DrawingId, DrawingSet, SetSheet, Sheet, SheetSize, Template,
 };
@@ -24,6 +24,7 @@ use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::unknown::part::GivenUpPart;
+use cadmpeg_ir::SourceMeta;
 
 use crate::container::{normalized_section_name, ContainerScan, Section};
 use crate::design_read::DesignRead;

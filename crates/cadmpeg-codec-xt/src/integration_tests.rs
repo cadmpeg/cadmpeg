@@ -326,7 +326,7 @@ fn an_assembly_places_its_body_once_per_instance() {
         .any(|finding| finding.check == cadmpeg_ir::report::check::Check::NativeLinks));
 }
 
-fn wire_ends(model: &cadmpeg_ir::document::Topology) -> [[f64; 3]; 2] {
+fn wire_ends(model: &cadmpeg_ir::brep::Topology) -> [[f64; 3]; 2] {
     let [edge] = model.edges.as_slice() else {
         panic!("{} edges", model.edges.len());
     };
@@ -427,7 +427,7 @@ fn written_file(ir: &cadmpeg_ir::document::CadIr) -> Vec<u8> {
 }
 
 fn edge_ranges(
-    model: &cadmpeg_ir::document::Topology,
+    model: &cadmpeg_ir::brep::Topology,
 ) -> Vec<(
     cadmpeg_ir::math::Point3,
     cadmpeg_ir::math::Point3,

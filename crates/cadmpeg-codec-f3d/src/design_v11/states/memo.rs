@@ -9,13 +9,13 @@ use cadmpeg_asm::history::{MemoryLedger, MemoryReservation};
 use cadmpeg_core::decode::{u64_from_index, DecodeCheckpoint, DecodeTrace};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use cadmpeg_ir::design::ids::{ConfigurationId, EvaluationId, FeatureId};
 use cadmpeg_ir::design::names::NameEntry;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated};
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId, UnknownId};
 use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::report::loss::LossNote;

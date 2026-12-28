@@ -95,9 +95,14 @@ jobs:
           python3 scripts/check-fuzz-seeds.py
           rm -rf crates/cadmpeg-fuzz/target/debug
 
+      # The workspace denies warnings, and the unpinned nightly adds lints and
+      # deprecations that the pinned toolchain does not know. Cap them at
+      # warnings here, so that a new nightly cannot stop every target.
+      # cargo-fuzz appends this variable to its own flags.
       - name: Build and run each fuzz target briefly
         env:
           CARGO_BUILD_JOBS: "1"
+          RUSTFLAGS: "--cap-lints=warn"
         run: |
           set -euo pipefail
           # cargo-fuzz lists every [[bin]], including seed generators under

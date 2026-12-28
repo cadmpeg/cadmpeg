@@ -39,6 +39,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, DecodeDepth};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
+use cadmpeg_ir::changes::projection::project_layer;
 use cadmpeg_ir::codec_id;
 use cadmpeg_ir::design::construction::{kinds, Construction, ConstructionInput, FrameValue};
 use cadmpeg_ir::design::container::{Container, Folder, OrderedKind, Rollback};
@@ -61,7 +62,6 @@ use cadmpeg_ir::design::options::{BooleanOp, NativeOptions, SymmetricMeasure};
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
-use cadmpeg_ir::design::projection::project_layer;
 use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::design::regions::linear_form::LinearForm;
 use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};

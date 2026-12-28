@@ -11,7 +11,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::{EntityRewrite, Model};
+use cadmpeg_ir::arenas::home::EntityRewrite;
+use cadmpeg_ir::document::Model;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{Identity, IdentityKey};
 use cadmpeg_ir::native::NativeToken;

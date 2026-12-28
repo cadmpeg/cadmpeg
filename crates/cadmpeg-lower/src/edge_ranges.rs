@@ -14,8 +14,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::codec::write::record_invalid;
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::edge_range::{
     directed_range, forward_arc, is_full_turn, model_curve_period, seed_domain, whole_range,

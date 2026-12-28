@@ -174,7 +174,7 @@ pub(crate) fn occurrences(
                 ctx,
                 crate::ids::document(),
                 &root_ids,
-                &mut cadmpeg_ir::products::RootPlacement {
+                &mut cadmpeg_ir::changes::products::RootPlacement {
                     max_occurrences,
                     admitted: &mut admitted,
                     label: "pvz_occurrence",

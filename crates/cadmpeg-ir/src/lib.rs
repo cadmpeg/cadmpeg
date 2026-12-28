@@ -36,6 +36,7 @@ pub mod arenas;
 pub mod assets;
 pub mod attributes;
 pub mod bounds;
+pub mod brep;
 pub(crate) mod bytes;
 pub mod changes;
 pub mod codec;
@@ -104,7 +105,7 @@ pub use diff::{
     diff, ArenaDiff, ArenaKind, AttributeChange, DialectsChange, IrDiff, ModifiedEntity,
     NonEmptyFields, SourceDiff,
 };
-pub use document::{ArenaHome, ArenaName, CadIr, ScopeViolation, SourceMeta, IR_VERSION};
+pub use document::{ArenaHome, ArenaName, CadIr, ScopeViolation, IR_VERSION};
 pub use ids::{is_valid_identity, IdentityError};
 pub use native::unknown::{NativeUnknownRecord, UnknownRecord};
 pub use native::{
@@ -125,7 +126,7 @@ pub use products::{
 /// Source location attached to a [`report::loss::LossNote`].
 pub use provenance::{
     AnnotationLocation, AnnotationProvenance, EmptyStreamName, Exactness, Provenance,
-    SourceGeometryRole, SourceLocation, SourceObjectAssociation, SourceProvenance,
+    SourceGeometryRole, SourceLocation, SourceMeta, SourceObjectAssociation, SourceProvenance,
     StaticStreamName, StreamName,
 };
 pub use read::{CadirRead, ReadFailure, ReadOptions};

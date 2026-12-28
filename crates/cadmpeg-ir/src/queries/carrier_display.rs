@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 use crate::appearance::{AppearanceBinding, AppearanceTarget};
 use crate::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
-use crate::document::Topology;
+use crate::brep::Topology;
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::{
     AppearanceBindingId, AppearanceId, AttributeId, CurveId, Identity, IdentityKey,

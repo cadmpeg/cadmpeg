@@ -7,7 +7,8 @@ use cadmpeg_ir::codec::write::{
     target::{target_loss_kind, TargetRequest, SOURCE_DIALECT_DISPLACED},
     EncodeInput, Encoder,
 };
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{report::export::FidelityResolution, RetainedSourceRecord, SourceFidelity};
 
 use crate::F3dCodec;

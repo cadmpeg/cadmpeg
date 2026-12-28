@@ -44,7 +44,8 @@ use crate::nurbs::LaneRefusals;
 use cadmpeg_core::decode::{BudgetExhausted, DecodeContext, WorkBudget};
 use cadmpeg_core::matching::complete_within;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::{CadIr, EntityRewrite};
+use cadmpeg_ir::arenas::home::EntityRewrite;
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::arc_chart::ArcChart;
 use cadmpeg_ir::eval::foot::rounding_at;
 use cadmpeg_ir::eval::pole_box::PoleBox;
@@ -2050,7 +2051,7 @@ fn merge_standard_population_outputs(
             remap: &remap,
             ctx,
         };
-        let mut staged_geometry = cadmpeg_ir::document::Topology::default();
+        let mut staged_geometry = cadmpeg_ir::brep::Topology::default();
         let mut staged_model = cadmpeg_ir::document::Model::default();
         let rewritten = staged_geometry
             .extend_rewritten(population.geometry, &mut rewriter)
@@ -5197,7 +5198,7 @@ fn emit_standard_topology(
 
     let mut edge_reversed = Vec::new();
     let mut sampled = Vec::with_capacity(supports.len());
-    let mut procedures = cadmpeg_ir::document::procedural::ProceduralIndex::new(&ir.geometry);
+    let mut procedures = cadmpeg_ir::brep::procedural::ProceduralIndex::new(&ir.geometry);
     let mut native_surfaces = edge_geometry::NativeSurfaceIndex::new(&ir.geometry.surfaces);
     let mut deferred_conics = Vec::<(usize, edge_geometry::DeferredConicFallback)>::new();
 

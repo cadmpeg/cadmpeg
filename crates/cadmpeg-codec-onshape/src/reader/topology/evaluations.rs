@@ -447,7 +447,7 @@ fn records(
     report: &mut crate::reader::Report,
     assumed: &mut BTreeSet<OnshapeLossCode>,
 ) -> Result<(HeldState, Owners), String> {
-    let mut topology = cadmpeg_ir::document::Topology::default();
+    let mut topology = cadmpeg_ir::brep::Topology::default();
     let mut owners = Owners::new();
     let mut names = BTreeMap::new();
     let codec = cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT);
