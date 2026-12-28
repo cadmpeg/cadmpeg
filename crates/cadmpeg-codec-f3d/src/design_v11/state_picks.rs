@@ -37,6 +37,7 @@ use cadmpeg_f3d_native::records::topology::construction::{
     DesignGroupEntity, DesignMemberEvidence, DesignUnresolvedMember, DesignUnresolvedMemberReason,
 };
 use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::anchored::AnchoredStates;
 use cadmpeg_ir::design::construction::{kinds, Construction, ConstructionKind, InputReference};
 use cadmpeg_ir::design::container::Container;
@@ -67,11 +68,12 @@ use cadmpeg_ir::design::selection::{
     Anchor, Keyed, MemberOrder, Members, Ordered, PickResolution, PickTarget, Picked, Picks,
     Selection, SelectionRule, UnresolvedPick, UnresolvedPickReason, Witness,
 };
-use cadmpeg_ir::document::{CadIr, Topology};
-use cadmpeg_ir::geometry::{parallel, InlineSurface};
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, ProductDefinitionId, VertexId};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::Sense;
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::{parallel, Sense};
 use cadmpeg_ir::Exactness;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -548,6 +550,7 @@ fn walk_feature_in_scope(
         scope_record_index,
         asm_move_face_slots: env.inputs.bound_move_faces.contains(&feature.id),
         datum_element: false,
+        datum_face_normal: None,
         assumed_datum: std::cell::Cell::new(false),
         assumed_datum_face: std::cell::Cell::new(false),
         assumed_datum_input: std::cell::Cell::new(false),
@@ -566,8 +569,12 @@ fn walk_feature_in_scope(
     };
     walker.operation(&mut feature.definition.operation);
     let losses = &mut walked.losses;
-    for (code, reason) in std::mem::take(&mut walker.unresolved) {
-        losses.push(code.note(format!("feature {}: {reason}.", feature.id)));
+    for (code, role, reason) in std::mem::take(&mut walker.unresolved) {
+        let note = code
+            .note(format!("feature {}: {reason}.", feature.id))
+            .about(&feature.id)
+            .with_fields([role]);
+        losses.push(note);
     }
     for (code, reason) in std::mem::take(&mut walker.loft_losses) {
         losses.push(code.note(format!("feature {}: {reason}.", feature.id)));
@@ -2641,6 +2648,11 @@ impl<'a> ScopeStates<'a> {
             }
         }
 
+        topo.stored.push(base.geometry);
+        let contents = scope_evals.iter().filter_map(|eval| eval.content.as_ref());
+        topo.stored
+            .extend(contents.map(|content| &content.delta.records));
+
         let mut chains = cadmpeg_ir::queries::state_view::StateChains::new(
             scope_evals.iter().copied(),
             scope
@@ -3069,7 +3081,9 @@ fn entity_matches_slot(id: &str, prefix: &str, brep_source: Option<&str>, slot: 
     else {
         return false;
     };
-    brep_source.is_none_or(|expected| source == expected)
+    brep_source.is_none_or(|expected| {
+        source == expected || cadmpeg_core::text::percent_decodes_to(expected, source)
+    })
 }
 
 fn merge_bits(target: &mut Arc<PagedBits>, source: &Arc<PagedBits>) {
@@ -3182,6 +3196,9 @@ struct FeatureWalker<'a, 'b> {
     scope_record_index: u32,
     asm_move_face_slots: bool,
     datum_element: bool,
+    /// The direction of the solved axis that the face of the input is normal
+    /// to.
+    datum_face_normal: Option<UnitVector3>,
     assumed_datum: std::cell::Cell<bool>,
     assumed_datum_face: std::cell::Cell<bool>,
     assumed_datum_input: std::cell::Cell<bool>,
@@ -3195,7 +3212,7 @@ struct FeatureWalker<'a, 'b> {
     marks: &'a mut Vec<Mark>,
     proven_roles: &'a mut BTreeSet<FeatureId>,
     given_up: &'a mut Vec<GivenUp>,
-    unresolved: Vec<(F3dLossCode, String)>,
+    unresolved: Vec<(F3dLossCode, String, String)>,
     loft_losses: Vec<(F3dLossCode, String)>,
 }
 
@@ -3211,7 +3228,7 @@ impl FeatureWalker<'_, '_> {
         let mut seen = FastSet::default();
         let record_pick = |pick: &Picked,
                            seen: &mut FastSet<u32>,
-                           out: &mut Vec<(F3dLossCode, String)>| {
+                           out: &mut Vec<(F3dLossCode, String, String)>| {
             if pick.resolved.is_some()
                 || pick.context.is_some()
                 || pick.target != (PickTarget::Native { within: None })
@@ -3247,10 +3264,11 @@ impl FeatureWalker<'_, '_> {
             };
             out.push((
                 code,
+                role.to_owned(),
                 format!("its {role} pick {record} keeps its native identity: {reason}"),
             ));
         };
-        let mut out = Vec::new();
+        let mut out: Vec<(F3dLossCode, String, String)> = Vec::new();
         match &selection.picks {
             Picks::Unread => {}
             Picks::Named(members) => {
@@ -3280,6 +3298,7 @@ impl FeatureWalker<'_, '_> {
                 if terms.is_empty() && unbound > 0 {
                     out.push((
                         code,
+                        role.to_owned(),
                         format!("{unbound} of the picks that its {role} group selects together name no entity of the state before the feature"),
                     ));
                 }
@@ -3334,6 +3353,7 @@ impl FeatureWalker<'_, '_> {
         self.unresolved.extend(charged.into_iter().map(|record| {
             (
                 F3dLossCode::FeatureExtrudeLimitFaceUnresolved,
+                role.to_owned(),
                 format!("its {role} pick {record} states no witness geometry: its face is outside the input state and lacks a name of its recipe"),
             )
         }));
@@ -3727,6 +3747,9 @@ impl FeatureWalker<'_, '_> {
             }
         }
         if resolved.is_empty() || (self.datum_element && resolved.len() != 1) {
+            return None;
+        }
+        if self.turns_from_datum(&resolved) {
             return None;
         }
         if self.datum_element {
@@ -4467,12 +4490,16 @@ impl FeatureWalker<'_, '_> {
             if let Some(InputReference::Picks(picks)) = &mut input.reference {
                 let is_datum = at == "element.value" || at.starts_with("element.value.");
                 self.datum_element = is_datum;
+                let axis = self
+                    .datum_face_normal
+                    .take_if(|_| !datum_faces::is_normal(input.role.as_ref()));
                 self.selection(
                     &format!("{at}.inputs.{index}.reference.value"),
                     picks,
                     expected,
                 );
                 self.datum_element = false;
+                self.datum_face_normal = self.datum_face_normal.or(axis);
                 if is_datum {
                     self.unresolved_picks(
                         F3dLossCode::FeatureDatumElementUnresolved,
@@ -5350,7 +5377,10 @@ impl FeatureWalker<'_, '_> {
                     }
                     DatumElement::Axis(axis) => {
                         self.settle_faces(axis, Self::axis_fits);
+                        self.datum_face_normal =
+                            axis.resolved.as_ref().map(|solved| solved.direction);
                         self.construction("element.value", axis, ExpectedKind::Any);
+                        self.datum_face_normal = None;
                     }
                     DatumElement::Frame(frame) => {
                         self.construction("element.value", frame, ExpectedKind::Any);

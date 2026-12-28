@@ -11,9 +11,9 @@ use cadmpeg_ir::pmi::{
     PresentationForm, TextAnchor, VerticalAnchor,
 };
 use cadmpeg_ir::products::{ProductDefinition, Storage};
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::tessellation::Meshed;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
 
 use super::dimensions::shows;

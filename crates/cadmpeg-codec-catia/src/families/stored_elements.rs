@@ -9,7 +9,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
 use super::b5::graph::{one_face_on_each_plane, AXIS_SYSTEM_CARRIERS};
 use super::chart_curve::{lane_values, ChartCurve};
@@ -488,10 +488,25 @@ impl<'s> Store<'s> {
             (Class::CurveIncidence, _) => {
                 let (curves, tail) = self.references(index)?;
                 let stations = Station::read(curves.len(), tail)?;
-                curves
+                let points = curves
                     .into_iter()
                     .zip(stations)
-                    .find_map(|(curve, station)| self.on_curve(self.at(curve)?, station))
+                    .filter_map(|(curve, station)| self.on_curve(self.at(curve)?, station))
+                    .collect::<Vec<_>>();
+                let first = *points.first()?;
+                let tol_sq = super::b5::graph::POINT_TOLERANCE * super::b5::graph::POINT_TOLERANCE;
+                points
+                    .iter()
+                    .all(|point| {
+                        let d = [
+                            point.get().x - first.get().x,
+                            point.get().y - first.get().y,
+                            point.get().z - first.get().z,
+                        ];
+                        let dist_sq = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+                        dist_sq.is_finite() && dist_sq <= tol_sq
+                    })
+                    .then_some(first)
             }
             _ => None,
         }

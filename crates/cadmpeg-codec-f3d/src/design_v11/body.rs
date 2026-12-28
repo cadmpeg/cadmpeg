@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::ids::document_prefix;
 use cadmpeg_f3d_native::records::feature::combine::BooleanKind;
 use cadmpeg_ir::design::construction::{
     kinds, Construction, ConstructionInput, InputReference, InputRole, Relation, Subject,
@@ -34,10 +35,9 @@ use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{FiniteReal, Length, PositiveLength};
 use cadmpeg_ir::topology::Unstated;
-use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
 
 use super::exactness::{self, Mark, MarkOwner};
@@ -53,7 +53,6 @@ use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayload,
 };
-use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
@@ -96,16 +95,11 @@ pub(super) struct Source<'a> {
     absent_limits: bool,
 }
 
-fn turned(
-    owner: SketchPlacementMatrix,
-    source: SketchPlacementMatrix,
-    vector: UnitVector3,
-) -> Option<UnitVector3> {
-    let [owner, source] = [owner, source].map(|pose| Transform::from_matrix(pose.rows()));
-    let in_root = source?.apply_vector(Vector3::from(vector))?.get();
-    let inverse = owner?.try_inverse_affine().ok()?;
-    UnitVector3::normalized(inverse.apply_vector(in_root)?.get())
-}
+/// The readings of a stored value whose frame is assumed.
+const FRAME_UNREAD: &str = "is stated as stored, in the frame of the component that owns the feature, although the locators of its record are not read";
+const FRAME_UNSTATED: &str = "is stated as stored, in the frame of the component that owns the feature, although its record names no locators";
+const FRAME_UNPLACED: &str = "is stated as stored, in the frame of the component that owns the feature, although the locator of that component names no operation table";
+const FRAME_TURNED: &str = "is taken from the frame of the component that its record names into that of the component that owns the feature";
 
 impl<'a> Source<'a> {
     pub(super) fn without_absent_limits(&self) -> Self {
@@ -126,6 +120,21 @@ impl<'a> Source<'a> {
             bound_move_faces: false,
             absent_limits: true,
         }
+    }
+
+    /// The component that the feature works in: the one that it states, or the
+    /// definition of its scope. A feature of an archive member states none, and
+    /// has its model owner, where that reads.
+    pub(super) fn home(&self) -> Option<&'a ProductDefinitionId> {
+        if self.is_of_member() {
+            self.read.member_owners.get(self.feature)
+        } else {
+            Some(self.component.unwrap_or(self.read.definition()))
+        }
+    }
+
+    pub(super) fn is_of_member(&self) -> bool {
+        !document_prefix(&self.scope.id).is_empty()
     }
 
     pub(super) fn lacks_limit(&self, group: &DesignConstructionOperandGroup) -> bool {
@@ -159,41 +168,82 @@ impl<'a> Source<'a> {
         vector: [FiniteReal; 3],
         frame: &DesignDirectionFrame,
     ) -> Option<UnitVector3> {
-        const UNREAD: &str = "the vector of the direction is stated as stored, in the frame of the component that owns the feature, although the locators of its record are not read (DR-4642)";
-        const UNSTATED: &str = "the vector of the direction is stated as stored, in the frame of the component that owns the feature, although its record names no locators (DR-4642)";
-        const UNPLACED: &str = "the vector of the direction is stated as stored, in the frame of the component that owns the feature, although the locator of that component names no operation table (DR-4642)";
-        const TURNED: &str = "the vector of the direction is turned from the frame of the component that its record names into that of the component that owns the feature (DR-4642)";
-        let [x, y, z] = vector.map(FiniteReal::get);
-        let stored = UnitVector3::normalized(Vector3::new(x, y, z))?;
+        let unit = |vector: [FiniteReal; 3]| {
+            let [x, y, z] = vector.map(FiniteReal::get);
+            UnitVector3::normalized(Vector3::new(x, y, z))
+        };
+        let stored = unit(vector)?;
         let split_face = self.scope.kind() == DesignFeatureKind::SplitFace;
         let (resolved, assumed) = match frame {
             DesignDirectionFrame::Owner => (stored, None),
-            DesignDirectionFrame::Unplaced { .. } => (stored, (!split_face).then_some(UNPLACED)),
-            DesignDirectionFrame::Located {
-                owner,
-                source,
-                assumed,
-            } => match turned(owner.pose, source.pose, stored) {
-                Some(resolved) => {
-                    let turn = (Vector3::from(resolved) - Vector3::from(stored)).norm();
-                    if turn > self.read.tolerances.angular.get() {
-                        (resolved, (split_face || *assumed).then_some(TURNED))
-                    } else {
-                        (stored, None)
-                    }
-                }
-                None => (stored, Some(UNREAD)),
-            },
-            DesignDirectionFrame::Unstated => {
-                let one_frame = self.read.has_sole_origin(self.scope);
-                (stored, (!one_frame).then_some(UNSTATED))
+            DesignDirectionFrame::Unplaced { .. } => {
+                (stored, (!split_face).then_some(FRAME_UNPLACED))
             }
-            DesignDirectionFrame::Unread => (stored, Some(UNREAD)),
+            DesignDirectionFrame::Located { assumed, .. } => {
+                match frame.vector(vector).and_then(unit) {
+                    Some(resolved) => {
+                        let turn = (Vector3::from(resolved) - Vector3::from(stored)).norm();
+                        if turn > self.read.tolerances.angular.get() {
+                            (resolved, (split_face || *assumed).then_some(FRAME_TURNED))
+                        } else {
+                            (stored, None)
+                        }
+                    }
+                    None => (stored, Some(FRAME_UNREAD)),
+                }
+            }
+            DesignDirectionFrame::Unstated => {
+                let one_frame = self.read.registers_one_component(self.scope);
+                (stored, (!one_frame).then_some(FRAME_UNSTATED))
+            }
+            DesignDirectionFrame::Unread => (stored, Some(FRAME_UNREAD)),
         };
-        if let Some(text) = assumed {
-            self.assume(F3dLossCode::FeatureDirectionFrameAssumed, text);
+        if let Some(reading) = assumed {
+            self.assume_reading("the vector of the direction", reading);
         }
         Some(resolved)
+    }
+
+    fn assume_reading(&mut self, value: &str, reading: &str) {
+        self.assume(
+            F3dLossCode::FeatureDirectionFrameAssumed,
+            format_args!("{value} {reading} (DR-4642)"),
+        );
+    }
+
+    /// Charge `value`, whose stored numbers have the frames `frames`, where one
+    /// of these frames is assumed.
+    pub(super) fn assume_frames<'f>(
+        &mut self,
+        frames: impl IntoIterator<Item = &'f DesignDirectionFrame>,
+        value: &str,
+    ) {
+        let reading = frames.into_iter().find_map(|frame| match frame {
+            DesignDirectionFrame::Owner => None,
+            DesignDirectionFrame::Located { assumed, .. } => {
+                (*assumed && frame.moves()).then_some(FRAME_TURNED)
+            }
+            DesignDirectionFrame::Unplaced { .. } => Some(FRAME_UNPLACED),
+            DesignDirectionFrame::Unstated => {
+                let one_frame = self.read.registers_one_component(self.scope);
+                (!one_frame).then_some(FRAME_UNSTATED)
+            }
+            DesignDirectionFrame::Unread => Some(FRAME_UNREAD),
+        });
+        if let Some(reading) = reading {
+            self.assume_reading(value, reading);
+        }
+    }
+
+    /// Charge a position on a reconstructed plane whose point-data record has the
+    /// stated frame `frame`: that the plane has this frame too is assumed.
+    pub(super) fn assume_plane_frame(&mut self, frame: &DesignDirectionFrame) {
+        if matches!(frame, DesignDirectionFrame::Located { assumed: false, .. }) && frame.moves() {
+            self.assume_reading(
+                "a position",
+                "is on a reconstructed plane, which is read in the frame of the component that the point-data record names",
+            );
+        }
     }
 
     pub(super) fn charge_zero(&mut self, parameter: Option<&DesignParameter>, operand: &str) {
@@ -427,14 +477,8 @@ impl<'a> Source<'a> {
     }
 
     pub(super) fn is_listed_here(&self, parameter: &DesignParameter) -> bool {
-        let stream = cadmpeg_f3d_native::ids::native_stream(&self.scope.id);
-        parameter
-            .native_ref
-            .as_ref()
-            .and_then(|id| self.places.get(id.as_str()))
-            .is_some_and(|place| {
-                Some(place.list.0.as_str()) == stream && place.list.1 == self.scope.record_index
-            })
+        self.place_in_list(parameter, self.scope.record_index)
+            .is_some()
     }
 
     pub(super) fn is_owned_by(&self, parameter: &DesignParameter, record: u32) -> bool {
@@ -442,16 +486,17 @@ impl<'a> Source<'a> {
     }
 
     fn is_listed_by(&self, parameter: &DesignParameter, list: u32, record: u32) -> bool {
+        self.place_in_list(parameter, list)
+            .is_some_and(|place| place.owner_index == record)
+    }
+
+    fn place_in_list(&self, parameter: &DesignParameter, list: u32) -> Option<&OwnerPlace> {
         let stream = cadmpeg_f3d_native::ids::native_stream(&self.scope.id);
         parameter
             .native_ref
             .as_ref()
             .and_then(|id| self.places.get(id.as_str()))
-            .is_some_and(|place| {
-                Some(place.list.0.as_str()) == stream
-                    && place.list.1 == list
-                    && place.owner_index == record
-            })
+            .filter(|place| Some(place.list.0.as_str()) == stream && place.list.1 == list)
     }
 
     pub(super) fn scalar<T>(
@@ -487,7 +532,10 @@ impl<'a> Source<'a> {
                 F3dLossCode::FilletCachedParameterAssumed,
                 F3dLossCode::FilletParameterUnitAssumed,
             ),
-            _ => return,
+            _ => (
+                F3dLossCode::FeatureCachedParameterAssumed,
+                F3dLossCode::FeatureParameterUnitAssumed,
+            ),
         };
         let held = self
             .own_parameters()
@@ -611,16 +659,18 @@ impl<'a> Source<'a> {
 }
 
 fn matched<T>(parameter: Option<&DesignParameter>, literal: T, value: f64) -> Dimension<T> {
-    const EPS_PARAMETER_MATCH: f64 = 1e-9;
     let Some(parameter) = parameter else {
         return Dimension::Literal(literal);
     };
-    let allowed = EPS_PARAMETER_MATCH * 1.0_f64.max(value.abs());
     match &parameter.value {
-        Some(ParameterValue::Number(number)) if (number.get() - value).abs() <= allowed => {
+        Some(ParameterValue::Number(number))
+            if crate::design::constraints::scalar_close(number.get(), value) =>
+        {
             Dimension::Parameter(parameter.id.clone())
         }
-        Some(ParameterValue::Number(number)) if (number.get() + value).abs() <= allowed => {
+        Some(ParameterValue::Number(number))
+            if crate::design::constraints::scalar_close(number.get(), -value) =>
+        {
             Dimension::Negated(parameter.id.clone())
         }
         _ => Dimension::Literal(literal),
@@ -1306,10 +1356,13 @@ fn split_tool(
         return plane;
     }
     if let Some(reason) = unresolved_split_tool(&picks).filter(|_| !projected) {
-        source.assume(
-            F3dLossCode::FeatureSplitToolFaceUnresolved,
-            format_args!("tool group {}: {reason}", group.record_index),
-        );
+        let note = F3dLossCode::FeatureSplitToolFaceUnresolved
+            .note(format!(
+                "feature {}: tool group {}: {reason}.",
+                source.feature, group.record_index
+            ))
+            .about(source.feature);
+        source.assumed.push(note);
     }
     SplitTool::Geometry {
         tools: source.selection(picks, OPERAND),
@@ -1385,7 +1438,7 @@ pub(crate) fn restate_split_tool_faces(
     if !losses.iter().any(|loss| loss.code == code) {
         return;
     }
-    let cleared: BTreeSet<String> = design
+    let cleared: BTreeSet<&FeatureId> = design
         .features
         .iter()
         .filter_map(|feature| {
@@ -1412,17 +1465,14 @@ pub(crate) fn restate_split_tool_faces(
             };
             unresolved_split_tool(picks.as_slice())
                 .is_none()
-                .then(|| format!("feature {}: tool group ", feature.id))
+                .then_some(&feature.id)
         })
         .collect();
     if cleared.is_empty() {
         return;
     }
     losses.retain(|loss| {
-        !(loss.code == code
-            && cleared
-                .iter()
-                .any(|prefix| loss.message.starts_with(prefix)))
+        !(loss.code == code && cleared.iter().any(|feature| loss.is_about(feature)))
     });
 }
 

@@ -13,8 +13,8 @@ use cadmpeg_core::bytes::{find_from as find, find_in};
 use cadmpeg_core::decode::{bounded_len, index_from_u32};
 use cadmpeg_core::text::number_length;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
-use cadmpeg_ir::math::planar::circle;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::circle;
 
 use crate::axis::Sign;
 use crate::linear_system::{unique_solution, uniquely_solved_variables, LinearRow};
@@ -70,7 +70,7 @@ pub(crate) struct CurveExpressionLocalSystem {
     pub(crate) dimensions: u32,
     pub(crate) count: u32,
     pub(crate) body: Vec<u8>,
-    pub(crate) explicit_slots: Option<cadmpeg_ir::units::FiniteVector<12>>,
+    pub(crate) explicit_slots: Option<cadmpeg_ir::scalar::FiniteVector<12>>,
     pub(crate) offset: usize,
 }
 
@@ -618,7 +618,7 @@ pub(crate) struct Fc05Circle {
     pub(crate) curve_id: u32,
     pub(crate) center_row_frame: [f64; 2],
     pub(crate) radius_mm: f64,
-    pub(crate) sample_direction_row_frame: cadmpeg_ir::units::HypotDirection2,
+    pub(crate) sample_direction_row_frame: cadmpeg_ir::scalar::HypotDirection2,
     pub(crate) angle_parameter: Fc05AngleParameterRelation,
     pub(crate) cap_ordinate_row_frame: Option<f64>,
     pub(crate) point_count: usize,
@@ -8092,8 +8092,8 @@ pub(crate) fn widest_circle_triangle(points: &[Point2]) -> Option<([Point2; 3], 
 pub(crate) fn fit_planar_circle(
     points: &[Point2],
     [first, second, third]: [Point2; 3],
-) -> Option<(cadmpeg_ir::units::FinitePoint2, f64, f64)> {
-    let max_radial_error = |center: cadmpeg_ir::units::FinitePoint2, radius: f64| -> f64 {
+) -> Option<(cadmpeg_ir::scalar::FinitePoint2, f64, f64)> {
+    let max_radial_error = |center: cadmpeg_ir::scalar::FinitePoint2, radius: f64| -> f64 {
         let center = center.get();
         points
             .iter()
@@ -8223,7 +8223,7 @@ pub(crate) fn fc05_circles(parameters: &[CurveParameterRecord]) -> Vec<Fc05Circl
             _ => Fc05AngleParameterRelation::Inconsistent,
         };
         let Some((sample_direction_row_frame, _)) =
-            cadmpeg_ir::units::HypotDirection2::normalized_with_length([
+            cadmpeg_ir::scalar::HypotDirection2::normalized_with_length([
                 first.0 - center_x,
                 first.1 - center_z,
             ])

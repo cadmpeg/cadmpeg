@@ -504,7 +504,7 @@ fn the_second_end_of_a_slot_bows_away_from_the_first() {
                 start_of_record + 10 + index,
                 SketchInputKind::Point,
             );
-            point_marker.coordinates_m = cadmpeg_ir::units::FiniteVector::new(*point);
+            point_marker.coordinates_m = cadmpeg_ir::scalar::FiniteVector::new(*point);
             markers.push(point_marker);
         }
         let markers = markers.iter().collect::<Vec<_>>();

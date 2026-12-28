@@ -51,8 +51,7 @@ use cadmpeg_core::CodecError;
 use crate::annotations::{
     AnnotationBuilder, AnnotationKey, Annotations, ExactnessNote, FieldName, Qualifier,
 };
-use crate::codec::loss::DecodeLossCode;
-use crate::document::Topology;
+use crate::brep::Topology;
 use crate::eval::admission::ModelEvaluationPass;
 use crate::eval::carrier_ends::{
     compared_chunks, pcurve_image_comparisons, ComparedCarrier, CurveEndComparisons,
@@ -63,13 +62,15 @@ use crate::eval::finite_or_refusal;
 use crate::geometry::{Curve, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::identity_hash::FastBuildHasher;
 use crate::index::ModelIndex;
-use crate::math::minimum;
 use crate::math::Point3;
+use crate::numeric::minimum;
 use crate::provenance::Exactness;
 use crate::queries::states::visit::{visit_resolved_states, StateView};
+use crate::report::loss::decode::DecodeLossCode;
 use crate::report::loss::LossNote;
+use crate::scalar::IncreasingParameterInterval;
 use crate::scalar::PositiveLength;
-use crate::topology::{IncreasingParameterInterval, Vertex};
+use crate::topology::Vertex;
 use crate::CadIr;
 
 const CARRIER_DISTANCE_FACTOR: f64 = 2.0;
@@ -1099,8 +1100,10 @@ fn sampled_curve_distance(
         Some(SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_)) => {
             Some([0.0, std::f64::consts::TAU])
         }
-        Some(SolvedCurveGeometry::Nurbs(nurbs)) => crate::eval::nurbs_curve_parameter_domain(nurbs)
-            .map(IncreasingParameterInterval::endpoints),
+        Some(SolvedCurveGeometry::Nurbs(nurbs)) => {
+            crate::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
+                .map(IncreasingParameterInterval::endpoints)
+        }
         _ => None,
     });
     let Some([low, high]) = domain else {
@@ -1112,9 +1115,14 @@ fn sampled_curve_distance(
                 .map_or(f64::INFINITY, |at| Point3::distance(at.get(), point)),
         )
     };
-    let nearest = minimum::sampled(
+    let (knots, samples) = match solved {
+        Some(SolvedCurveGeometry::Nurbs(nurbs)) => (nurbs.knots().as_slice(), CARRIER_SAMPLES / 4),
+        _ => (&[][..], CARRIER_SAMPLES),
+    };
+    let nearest = minimum::sampled_spans(
         [low, high],
-        CARRIER_SAMPLES,
+        knots,
+        samples,
         CARRIER_REFINEMENTS,
         f64::NEG_INFINITY,
         distance_at,
@@ -1145,7 +1153,7 @@ fn best_curve_distance(
 
 fn frame_plane_coords(
     origin: Point3,
-    frame: &crate::units::OrthonormalFrame3,
+    frame: &crate::scalar::OrthonormalFrame3,
     point: Point3,
 ) -> (f64, f64) {
     let x = *frame.reference().as_raw();
@@ -1529,7 +1537,7 @@ mod parallel_tests {
         let mut moved = ir.geometry.points[0].clone();
         let p = moved.position().get();
         moved.set_position(
-            crate::units::FinitePoint3::new(Point3::new(p.x - 0.02, p.y - 0.02, p.z - 0.02))
+            crate::scalar::FinitePoint3::new(Point3::new(p.x - 0.02, p.y - 0.02, p.z - 0.02))
                 .unwrap(),
         );
         let root = ir.design.evaluations[0].clone();

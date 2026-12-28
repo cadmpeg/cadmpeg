@@ -33,8 +33,8 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::units::FinitePoint3;
 
 use super::body::{names_bodies, output, Source, TARGET_BODIES};
 use super::pattern::has_role;
@@ -649,6 +649,7 @@ fn participant_group(
                         | DesignExtrudeExtent::TwoSidedThroughAll
                         | DesignExtrudeExtent::SymmetricThroughAll
                         | DesignExtrudeExtent::TwoSidedDistanceThroughAll
+                        | DesignExtrudeExtent::TwoSidedThroughAllDistance
                         | DesignExtrudeExtent::TwoSidedThroughAllToFace
                 )
             )
@@ -680,12 +681,11 @@ pub(super) fn body_form(solid: Option<bool>) -> Option<BodyForm> {
 /// The plane that `group` selects as a limit or a start of the travel. A work
 /// plane is an assumption where the entity that the selection names does not
 /// reference its scope (DR-400).
-pub(super) fn travel_plane(
+pub(super) fn charge_unconfirmed_work_plane(
     group: &Group,
     operand: &'static str,
     source: &mut Source<'_>,
-) -> Option<Construction<kinds::Plane>> {
-    let plane = plane(group, operand, source)?;
+) {
     let named = group
         .members()
         .first()
@@ -703,6 +703,15 @@ pub(super) fn travel_plane(
             ),
         );
     }
+}
+
+pub(super) fn travel_plane(
+    group: &Group,
+    operand: &'static str,
+    source: &mut Source<'_>,
+) -> Option<Construction<kinds::Plane>> {
+    let plane = plane(group, operand, source)?;
+    charge_unconfirmed_work_plane(group, operand, source);
     Some(plane)
 }
 
@@ -893,7 +902,7 @@ fn to_group(
     let limited = other_component::FaceLimit::Side(side);
     other_component::state(group, limited, &mut target, native_options, source);
     let offset = offset.and_then(|offset| {
-        let turn = facing(group, source).map(|cosine| (cosine * sense.sign).signum());
+        let turn = facing(group, source).map(|(cosine, _)| (cosine * sense.sign).signum());
         match turn.and_then(|turn| offset.length(turn)) {
             Some(distance) => {
                 if !sense.settled {
@@ -954,7 +963,15 @@ fn offset_plane(plane: &mut Construction<kinds::Plane>, offset: &Measure) -> Opt
 fn faces_along(normal: Vector3, sign: f64, source: &Source<'_>) -> bool {
     let prologue = source.scope.extrude_prologue();
     let profile = prologue.and_then(|prologue| target_side::profile_plane(prologue, source));
-    profile.is_some_and(|(_, profile)| 1.0 - sign * normal.dot(profile) <= EPS_PARALLEL)
+    let expected = if sign < 0.0 {
+        cadmpeg_ir::topology::Sense::Reversed
+    } else {
+        cadmpeg_ir::topology::Sense::Forward
+    };
+    profile.is_some_and(|(_, profile)| {
+        crate::design::face_resolve::parallel_vectors(normal, profile, EPS_PARALLEL)
+            == Some(expected)
+    })
 }
 
 fn keep_offset(
@@ -974,11 +991,17 @@ fn keep_offset(
     source.unread.push("the side of a target offset");
 }
 
-fn facing(group: &Group, source: &Source<'_>) -> Option<f64> {
+fn facing(group: &Group, source: &Source<'_>) -> Option<(f64, bool)> {
     const EPS_FACING: f64 = 1e-9;
     let outward = Vector3::from(source.read.face_plane(source.scope, group)?.normal);
     let normal = source.read.profile_normal_at_bodies(source.scope)?;
-    Some(outward.dot(normal)).filter(|cosine| cosine.abs() > EPS_FACING)
+    let cosine = outward.dot(normal);
+    if cosine.abs() <= EPS_FACING {
+        return None;
+    }
+    let parallel =
+        crate::design::face_resolve::parallel_vectors(outward, normal, EPS_PARALLEL).is_some();
+    Some((cosine, parallel))
 }
 
 fn starts_at_an_offset(
@@ -1054,12 +1077,12 @@ fn origin(
             }
         }
     }
-    let cosine = match faces.start[..] {
+    let facing = match faces.start[..] {
         [group] => facing(group, source).or_else(|| target_side::facing(group, prologue, source)),
         _ => None,
     };
     let framed = matches!(faces.start[..], [group] if in_profile_frame(group, source));
-    if stored.is_some() && (cosine.is_none() || reversed.is_none() || !framed) {
+    if stored.is_some() && (facing.is_none() || reversed.is_none() || !framed) {
         losses.push(F3dLossCode::FeatureExtrudeStartOffsetDirectionAssumed.note(format!(
             "Extrude {} states its start-face offset as a distance along the travel; its start face is not read as a plane that crosses the travel in the frame of the profile sketch, or its travel direction is not stated (DR-1085).",
             source.feature
@@ -1071,11 +1094,11 @@ fn origin(
             offset: stored.and_then(|offset| offset.length(1.0)),
         });
     };
-    let offset = stored.and_then(|offset| match cosine {
-        Some(cosine) if 1.0 - cosine.abs() > EPS_PARALLEL => {
+    let offset = stored.and_then(|offset| match facing {
+        Some((cosine, false)) => {
             Length::new(offset.value / (cosine * sign)).map(Dimension::Literal)
         }
-        cosine => offset.length(cosine.map_or(1.0, |cosine| (cosine * sign).signum())),
+        facing => offset.length(facing.map_or(1.0, |(cosine, _)| (cosine * sign).signum())),
     });
     let mut faces = source.members(Some(group), START);
     let limited = other_component::FaceLimit::Start;
@@ -1205,6 +1228,7 @@ fn assumptions(
                 | Form::TwoSidedThroughAll
                 | Form::SymmetricThroughAll
                 | Form::TwoSidedDistanceThroughAll
+                | Form::TwoSidedThroughAllDistance
                 | Form::TwoSidedThroughAllToFace
         )
     ) && source.read.groups(source.scope).iter().any(|group| {
@@ -1278,7 +1302,7 @@ fn unused(
         )
     );
     let against = match extent {
-        Some(Form::TwoSidedDistance) => true,
+        Some(Form::TwoSidedDistance | Form::TwoSidedThroughAllDistance) => true,
         Some(Form::TwoSidedTargetToDistanceOptionZero) => measures.along.is_none(),
         _ => false,
     };

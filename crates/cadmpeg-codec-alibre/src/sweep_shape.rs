@@ -11,12 +11,12 @@ use std::f64::consts::TAU;
 
 use cadmpeg_ir::design::regions::chains::{chains, turn, Chain, Link};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-use cadmpeg_ir::math::planar::ccw_range;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::ccw_range;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::transform::Turn;
-use cadmpeg_ir::units::UnitVector3;
 
 use crate::frame::{Frame, Vec2};
 use crate::history::{History, Operation, SpatialCurve};

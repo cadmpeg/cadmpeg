@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Binding histories and oldest-first state visits.
 
+use std::collections::hash_map::Entry;
+
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_f3d_native::history_records::archive::KEEP_MATERIALIZED_MAX_STATES;
@@ -33,6 +35,32 @@ pub(super) fn map_behind_checkpoints<R: Send>(
             run(start..end)
         })
     })
+}
+
+fn ensure_stepped<'a>(
+    map: &'a mut FastMap<usize, Option<Box<AsmHistoricalTopology>>>,
+    history: &AsmHistory,
+    previous_state_id: Option<i64>,
+    topology: &AsmHistoricalTopology,
+    state_index: usize,
+) -> Option<&'a AsmHistoricalTopology> {
+    let prev_id = previous_state_id?;
+    if let Entry::Vacant(entry) = map.entry(state_index) {
+        let transition = history
+            .states()
+            .get(state_index)
+            .and_then(|s| s.transition.as_ref())
+            .filter(|t| t.previous_state_id == Some(prev_id))?;
+        let mut next = topology.clone();
+        let stepped = transition
+            .apply_topology_without_envelopes(&mut next)
+            .is_ok()
+            && (history.topology_scope
+                != cadmpeg_f3d_native::history_records::AsmTopologyScope::Retained
+                || next.has_retained_rows());
+        entry.insert(stepped.then(|| Box::new(next)));
+    }
+    map.get(&state_index)?.as_deref()
 }
 
 pub(super) fn scope_index(
@@ -548,30 +576,7 @@ pub(crate) fn bind_related_history_sweep(
             let mut stepped_by_state = FastMap::default();
             if let Some(history) = all.get(history_index) {
                 if let Some(previous_state) = history.states().get(previous_index) {
-                    let previous_state_id = previous_state.state_id;
-                    let mut ensure_stepped = |state_index: usize| {
-                        if stepped_by_state.contains_key(&state_index) {
-                            return;
-                        }
-                        let Some(state) = history.states().get(state_index) else {
-                            return;
-                        };
-                        let Some(transition) = state
-                            .transition
-                            .as_ref()
-                            .filter(|t| t.previous_state_id == Some(previous_state_id))
-                        else {
-                            return;
-                        };
-                        let mut next = topology.clone();
-                        let ok = transition
-                            .apply_topology_without_envelopes(&mut next)
-                            .is_ok()
-                            && (history.topology_scope
-                                != cadmpeg_f3d_native::history_records::AsmTopologyScope::Retained
-                                || next.has_retained_rows());
-                        stepped_by_state.insert(state_index, ok.then(|| Box::new(next)));
-                    };
+                    let previous_state_id = Some(previous_state.state_id);
                     if edge_id_plan.is_some() {
                         for job in &edge_id_group {
                             if let Some(current_state_id) = job.current_state_id {
@@ -582,7 +587,13 @@ pub(crate) fn bind_related_history_sweep(
                                     .filter(|(_, s)| s.state_id == current_state_id);
                                 if let Some((idx, _)) = matches.next() {
                                     if matches.next().is_none() {
-                                        ensure_stepped(idx);
+                                        ensure_stepped(
+                                            &mut stepped_by_state,
+                                            history,
+                                            previous_state_id,
+                                            topology,
+                                            idx,
+                                        );
                                     }
                                 }
                             }
@@ -590,7 +601,13 @@ pub(crate) fn bind_related_history_sweep(
                     }
                     if edge_op_plan.is_some() {
                         for job in &edge_op_group {
-                            ensure_stepped(job.state_index);
+                            ensure_stepped(
+                                &mut stepped_by_state,
+                                history,
+                                previous_state_id,
+                                topology,
+                                job.state_index,
+                            );
                         }
                     }
                 }
@@ -885,30 +902,13 @@ fn bind_post_related_history_sweep_workers(
                         history.states().get(previous_index).map(|s| s.state_id);
                     let mut stepped_by_state = FastMap::default();
                     for job in shell_group {
-                        let output_opt = if let Some(prev_id) = previous_state_id {
-                            stepped_by_state
-                                .entry(job.state_index)
-                                .or_insert_with(|| {
-                                    history
-                                        .states()
-                                        .get(job.state_index)
-                                        .and_then(|s| s.transition.as_ref())
-                                        .filter(|t| t.previous_state_id == Some(prev_id))
-                                        .and_then(|transition| {
-                                            let mut next = topology.clone();
-                                            transition
-                                                .apply_topology_without_envelopes(&mut next)
-                                                .ok()?;
-                                            (history.topology_scope
-                                                != cadmpeg_f3d_native::history_records::AsmTopologyScope::Retained
-                                                || next.has_retained_rows())
-                                            .then(|| Box::new(next))
-                                        })
-                                })
-                                .as_deref()
-                        } else {
-                            None
-                        };
+                        let output_opt = ensure_stepped(
+                            &mut stepped_by_state,
+                            history,
+                            previous_state_id,
+                            topology,
+                            job.state_index,
+                        );
                         if let Some(found) = super::shell_walls::visit_shell_wall_job(
                             history, topology, output_opt, job,
                         ) {
@@ -1154,38 +1154,6 @@ fn bind_tail_history_sweep_workers(
                 }
             }
             if let Some(history) = all.get(history_index) {
-                fn ensure_stepped<'a>(
-                    map: &'a mut FastMap<
-                        usize,
-                        Option<Box<cadmpeg_f3d_native::history_records::AsmHistoricalTopology>>,
-                    >,
-                    history: &AsmHistory,
-                    previous_state_id: Option<i64>,
-                    topology: &cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
-                    state_index: usize,
-                ) -> Option<&'a cadmpeg_f3d_native::history_records::AsmHistoricalTopology>
-                {
-                    let prev_id = previous_state_id?;
-                    map.entry(state_index)
-                        .or_insert_with(|| {
-                            history
-                                .states()
-                                .get(state_index)
-                                .and_then(|s| s.transition.as_ref())
-                                .filter(|t| t.previous_state_id == Some(prev_id))
-                                .and_then(|transition| {
-                                    let mut next = topology.clone();
-                                    transition
-                                        .apply_topology_without_envelopes(&mut next)
-                                        .ok()?;
-                                    (history.topology_scope
-                                        != cadmpeg_f3d_native::history_records::AsmTopologyScope::Retained
-                                        || next.has_retained_rows())
-                                    .then(|| Box::new(next))
-                                })
-                        })
-                        .as_deref()
-                }
                 let previous_state_id = history.states().get(previous_index).map(|s| s.state_id);
                 let mut stepped_by_state = FastMap::default();
                 for job in &trim_group {

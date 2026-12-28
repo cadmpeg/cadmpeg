@@ -12,18 +12,19 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{Identity, UnknownId};
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{
     dropped_with, Cause, DecodeParts, GivenUpPart, GivenUpRecord, Part,
 };
-use cadmpeg_ir::unknown::UnknownRecord;
+use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{SourceFidelity, SourceObjectAssociation};
 
 use crate::dialect::StepDialect;
@@ -35,6 +36,7 @@ use self::byte_classes::{ByteAccounting, ByteClass, ByteClasses};
 use self::claims::Claims;
 use self::closure_ids::ClosureIds;
 
+mod anchors;
 mod byte_classes;
 mod claims;
 mod closure_ids;
@@ -354,6 +356,7 @@ fn decode_exchange_mode(
     if ctx.container_only() {
         return Ok(session.into_result(SourceFidelity::new(decode_digest), BTreeSet::new()));
     }
+    session.body.losses.extend(anchors::losses(exchange));
 
     let mut header_spans = Vec::new();
     if diagnostics.iter().any(|diagnostic| {

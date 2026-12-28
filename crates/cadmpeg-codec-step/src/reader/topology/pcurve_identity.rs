@@ -9,13 +9,11 @@
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::{
-    finite_or_refusal, model_curve_point_by_id, nurbs_domain_knots, nurbs_surface_isocurve,
-};
+use cadmpeg_ir::eval::{finite_or_refusal, model_curve_point_by_id, nurbs_surface_isocurve};
 use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve, PlaneSurface};
 use cadmpeg_ir::geometry::isoline::Isoline;
 use cadmpeg_ir::geometry::nurbs::bezier::{homogeneous_spans, HomogeneousBezierSpan};
-use cadmpeg_ir::geometry::nurbs::sameness::ParameterRelation;
+use cadmpeg_ir::geometry::nurbs::nurbs_domain_knots;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -26,6 +24,7 @@ use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::topology::sameness::ParameterRelation;
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::transform::Transform2;
 
@@ -367,7 +366,7 @@ fn plane_nurbs_is_line(
         return false;
     }
     for i in 0..count {
-        let Some(p2) = rows.point_at(i).map(cadmpeg_ir::units::FinitePoint2::get) else {
+        let Some(p2) = rows.point_at(i).map(cadmpeg_ir::scalar::FinitePoint2::get) else {
             return false;
         };
         let p3 = plane.point(p2);
@@ -423,7 +422,7 @@ fn plane_nurbs_is_circle(
     }
     let mut max_z = 0.0_f64;
     for i in 0..count {
-        let Some(p2) = rows.point_at(i).map(cadmpeg_ir::units::FinitePoint2::get) else {
+        let Some(p2) = rows.point_at(i).map(cadmpeg_ir::scalar::FinitePoint2::get) else {
             return false;
         };
         let p3 = plane.point(p2);
@@ -551,7 +550,7 @@ fn nurbs_curve_is_line(curve: &NurbsCurve, line: &LineCurve, sign: f64, bound: f
     };
     let mut controls = Vec::with_capacity(count);
     for i in 0..count {
-        let Some(p) = rows.point_at(i).map(cadmpeg_ir::units::FinitePoint3::get) else {
+        let Some(p) = rows.point_at(i).map(cadmpeg_ir::scalar::FinitePoint3::get) else {
             return false;
         };
         let w = rows.weight_at(i).unwrap_or(1.0);
@@ -640,60 +639,49 @@ fn is_nurbs_surface_isocurve(
     };
     let matched = match curve {
         SolvedCurveGeometry::Nurbs(edge_nurbs) => {
-            if isoline.is_same_curve(
-                edge_nurbs,
-                sense,
-                ParameterRelation::Affine,
-                EPS_TOPOLOGY_READ_EXACT_GEOMETRY,
-                |left, right| left.distance(right) <= bound,
-            ) {
-                true
-            } else if let Some([a, b]) = free_range {
-                let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
-                let slack = nurbs_domain_knots(
-                    isoline.degree(),
-                    isoline.knots().as_slice(),
-                    isoline.pole_count(),
+            matches_curve_or_restriction(&isoline, free_range, |candidate| {
+                candidate.is_same_curve(
+                    edge_nurbs,
+                    sense,
+                    ParameterRelation::Affine,
+                    EPS_TOPOLOGY_READ_EXACT_GEOMETRY,
+                    |left, right| left.distance(right) <= bound,
                 )
-                .map_or(EPS_TOPOLOGY_READ_EXACT_GEOMETRY, |[d0, d1]| {
-                    EPS_TOPOLOGY_READ_EXACT_GEOMETRY * (d1 - d0).abs().max(1.0)
-                });
-                isoline.restricted([lo, hi], slack).is_ok_and(|part| {
-                    part.is_same_curve(
-                        edge_nurbs,
-                        sense,
-                        ParameterRelation::Affine,
-                        EPS_TOPOLOGY_READ_EXACT_GEOMETRY,
-                        |left, right| left.distance(right) <= bound,
-                    )
-                })
-            } else {
-                false
-            }
+            })
         }
         SolvedCurveGeometry::Line(line) => {
-            if nurbs_curve_is_line(&isoline, line, along.signum(), bound) {
-                true
-            } else if let Some([a, b]) = free_range {
-                let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
-                let slack = nurbs_domain_knots(
-                    isoline.degree(),
-                    isoline.knots().as_slice(),
-                    isoline.pole_count(),
-                )
-                .map_or(EPS_TOPOLOGY_READ_EXACT_GEOMETRY, |[d0, d1]| {
-                    EPS_TOPOLOGY_READ_EXACT_GEOMETRY * (d1 - d0).abs().max(1.0)
-                });
-                isoline
-                    .restricted([lo, hi], slack)
-                    .is_ok_and(|part| nurbs_curve_is_line(&part, line, along.signum(), bound))
-            } else {
-                false
-            }
+            matches_curve_or_restriction(&isoline, free_range, |candidate| {
+                nurbs_curve_is_line(candidate, line, along.signum(), bound)
+            })
         }
         _ => false,
     };
     Ok(matched)
+}
+
+fn matches_curve_or_restriction(
+    isoline: &NurbsCurve,
+    free_range: Option<[f64; 2]>,
+    mut check: impl FnMut(&NurbsCurve) -> bool,
+) -> bool {
+    if check(isoline) {
+        return true;
+    }
+    let Some([a, b]) = free_range else {
+        return false;
+    };
+    let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+    let slack = nurbs_domain_knots(
+        isoline.degree(),
+        isoline.knots().as_slice(),
+        isoline.pole_count(),
+    )
+    .map_or(EPS_TOPOLOGY_READ_EXACT_GEOMETRY, |[d0, d1]| {
+        EPS_TOPOLOGY_READ_EXACT_GEOMETRY * (d1 - d0).abs().max(1.0)
+    });
+    isoline
+        .restricted([lo, hi], slack)
+        .is_ok_and(|part| check(&part))
 }
 
 fn is_axis_revolution_circle(

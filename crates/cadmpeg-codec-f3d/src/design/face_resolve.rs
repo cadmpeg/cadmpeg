@@ -22,9 +22,10 @@ use cadmpeg_f3d_native::records::{
         extrude_selection::DesignOperandRole, face::DesignFaceOperand,
     },
 };
-use cadmpeg_ir::geometry::{parallel, SolvedSurfaceGeometry};
+use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::parallel;
 use std::collections::{HashMap, HashSet};
 
 pub(crate) fn effective_faces(
@@ -1816,6 +1817,30 @@ pub(super) fn design_angle(parameter: &DesignParameter) -> Option<cadmpeg_ir::sc
     .then_some(cadmpeg_ir::scalar::Angle::new(
         parameter.evaluated_value().get(),
     )?)
+}
+
+pub(crate) fn parallel_vectors(
+    first: Vector3,
+    second: Vector3,
+    cos_eps: f64,
+) -> Option<cadmpeg_ir::topology::Sense> {
+    parallel::directions(
+        UnitVector3::new(first)?,
+        UnitVector3::new(second)?,
+        (2.0 * cos_eps).sqrt(),
+    )
+}
+
+pub(crate) fn placement_basis(
+    placement: &DesignSketchPlacement,
+    foot_origin: bool,
+) -> (Point3, [Vector3; 3]) {
+    let rows = placement.transform();
+    let column = |index: usize| Vector3::new(rows[0][index], rows[1][index], rows[2][index]);
+    (
+        placement_origin(placement, foot_origin),
+        [column(0), column(1), column(2)],
+    )
 }
 
 pub(crate) fn placement_origin(placement: &DesignSketchPlacement, foot_origin: bool) -> Point3 {

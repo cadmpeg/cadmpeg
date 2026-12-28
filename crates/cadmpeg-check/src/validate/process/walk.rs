@@ -335,7 +335,7 @@ impl Reader {
         };
         let members = std::str::from_utf8(&self.text[open.start..])
             .ok()
-            .and_then(|text| cadmpeg_ir::native::replay::value(text).ok());
+            .and_then(|text| cadmpeg_ir::json_text::replay::value(text).ok());
         self.captures -= 1;
         if self.captures == 0 {
             self.text.clear();

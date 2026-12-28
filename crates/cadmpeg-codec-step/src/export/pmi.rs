@@ -9,9 +9,9 @@ use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::pmi::{
     DatumReference, DatumTargetForm, Movable, PmiAnnotation, PmiDefinition, PmiQuantity, PmiValue,
 };
+use cadmpeg_ir::scalar::NonzeroVector;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::NonzeroVector;
 use cadmpeg_ir::CadIr;
 
 use super::charges::{Charged, Charges};
@@ -20,7 +20,7 @@ use super::Builder;
 use crate::geometry;
 use crate::loss::{told, StepLossCode};
 use crate::pmi_words;
-use crate::writer::{refs, string, Emitter, Ref};
+use crate::writer::{refs, string, Ref};
 
 mod aspects;
 mod dimensions;
@@ -195,7 +195,8 @@ impl<'a> Builder<'a> {
         }
         self.charge(&charges);
         for (why, ids) in restated {
-            let restated = cadmpeg_ir::codec::write::fit_restated("STEP", why, ids);
+            let restated =
+                cadmpeg_ir::codec::write::ListedExportLoss::FitRestated.note("STEP", why, ids);
             self.losses.extend(restated);
         }
         drawn
@@ -516,17 +517,9 @@ impl<'a> Writer<'_, 'a> {
     }
 
     fn direction(&mut self, name: &str, direction: &NonzeroVector<3>) -> Ref {
-        let [x, y, z] = *direction.as_raw();
-        self.b.emitter.emit(
-            "DIRECTION",
-            &format!(
-                "{},({},{},{})",
-                string(name),
-                Emitter::real(x),
-                Emitter::real(y),
-                Emitter::real(z)
-            ),
-        )
+        self.b
+            .emitter
+            .named_coordinates("DIRECTION", name, *direction.as_raw())
     }
 
     fn datum_system(&mut self, annotation: &'a PmiAnnotation, references: &'a [DatumReference]) {

@@ -5,7 +5,7 @@ pub(crate) mod design_records;
 mod presentation_native_projection;
 mod rse_native_projection;
 
-use cadmpeg_ir::geometry::torus_sheet::state_spindle_sheets;
+use cadmpeg_ir::eval::torus_sheet::state_spindle_sheets;
 use cadmpeg_ir::ids::ProceduralSurfaceId;
 use cadmpeg_ir::native::{native_record_id, NativeToken};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -21,16 +21,19 @@ use cadmpeg_core::text::lower_hex;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::{Asset, AssetId};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
+use cadmpeg_ir::brep::Topology;
+use cadmpeg_ir::changes::projection::project_layer;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::design::projection::project_layer;
-use cadmpeg_ir::document::{CadIr, Model, SourceMeta, Topology};
+use cadmpeg_ir::document::{CadIr, Model};
 use cadmpeg_ir::hash::sha256_hex;
 use cadmpeg_ir::ids::{AttributeId, IdentityKey, ProductDefinitionId, UnknownId};
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
+use cadmpeg_ir::products::{ProductDefinition, ProductDefinitionKind};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{
     dropped_with, Cause, DecodeParts, GivenUpPart, GivenUpRecord, Part,
 };
+use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{AnnotationBuilder, SourceFidelity, UnknownRecord};
 
 use crate::container::InventorContainer;
@@ -314,8 +317,14 @@ fn decode_container<'a>(
     let protein_parts = protein.give_ups(ctx)?;
     let protein_members_unread = !protein_parts.is_empty();
     let protein_instances = protein.members;
-    let mut material_catalog =
-        crate::materials::project_catalog(ctx, &protein_instances, &mut admitted_entities)?;
+    let protein_definitions = protein.definitions;
+    let (mut material_catalog, physical_materials, conflicting_physical_materials) =
+        crate::materials::project_catalog(
+            ctx,
+            &protein_instances,
+            &protein_definitions,
+            &mut admitted_entities,
+        )?;
     let ProteinNativeRecords {
         assets: protein_assets,
         rejections: protein_rejections,
@@ -323,6 +332,7 @@ fn decode_container<'a>(
     } = project_protein_records(ctx, protein_instances)?;
     let mut ufrx_rejected = Rejections::default();
     ir.model.appearances = std::mem::take(&mut material_catalog.appearances);
+    ir.model.physical_materials = physical_materials;
     let protein_appearance_count = ir.model.appearances.len();
     let ufrx = project_ufrx_state(ctx, &container.ufrx, &mut ufrx_rejected)?;
     let protein_issue_records = protein_rejected.records;
@@ -917,6 +927,7 @@ fn decode_container<'a>(
         unknowns: mut kernel_unknowns,
         stats: kernel_stats,
         annotation_records: mut kernel_annotations,
+        retained_kinds: mut kernel_retained_kinds,
         ..
     } = remainder;
     let absent = Read::Absent;
@@ -1300,6 +1311,7 @@ fn decode_container<'a>(
                 kernel_loss,
             ));
             kernel_unknowns.extend(remainder.unknowns);
+            kernel_retained_kinds.extend(remainder.retained_kinds);
             kernel_annotations.extend(remainder.annotation_records);
             changed_solid_stats = Some(remainder.stats);
         }
@@ -1402,7 +1414,7 @@ fn decode_container<'a>(
             if segment.kind != crate::rse::SegmentKind::PmDc {
                 continue;
             }
-            let Some(version) = segment.registry.map(|join| join.version_major) else {
+            let Some(version) = segment.version_major() else {
                 continue;
             };
             if crate::pmdc::record_version_supported(version) {
@@ -1631,6 +1643,16 @@ fn decode_container<'a>(
         ) {
             losses.push(loss);
         }
+        let decimal_comma_threads = projected_operations
+            .values()
+            .filter(|operation| {
+                matches!(operation, Operation::Thread { decimal_comma_assumed: true, .. })
+                    || matches!(operation, Operation::Hole(hole) if hole.thread.as_ref().is_some_and(|thread| thread.decimal_comma_assumed))
+            })
+            .count();
+        if let Some(loss) = crate::feature::thread::decimal_comma_loss(decimal_comma_threads) {
+            losses.push(loss);
+        }
         losses.extend(crate::feature::thicken_operand_losses(read));
         let partial_shells = projected_operations
             .values()
@@ -1772,6 +1794,13 @@ fn decode_container<'a>(
                     losses.push(InventorLossCode::ProteinGuidAmbiguous.note(format!(
                         "The Protein catalog contains {} GUID(s) that name different textures; the first texture of each was used.",
                         material_catalog.ambiguous_textures.len()
+                    )));
+                }
+                if !conflicting_physical_materials.is_empty() {
+                    losses.push(InventorLossCode::ProteinGuidAmbiguous.note(format!(
+                        "The Protein catalog contains {} conflicting physical material GUID(s) ({}); the first reading of each was used.",
+                        conflicting_physical_materials.len(),
+                        conflicting_physical_materials.join(", ")
                     )));
                 }
                 losses.extend(
@@ -1944,6 +1973,7 @@ fn decode_container<'a>(
         &mut source_fidelity,
         "inventor",
         kernel_unknowns,
+        &kernel_retained_kinds,
     )?;
     let kernel_unknown_record_count = ir.native_unknowns("inventor")?.len();
     GivenUpPart::commit_all(given_up, ctx, &mut ir, &mut source_fidelity, &mut losses)?;
@@ -2940,11 +2970,28 @@ pub(crate) fn retain_history_unknowns(
         .annotations
         .provenance
         .extend(provenance.build().provenance);
+    let mut retained_kinds = BTreeMap::new();
+    for (ordinal, record) in &state_unknowns {
+        if let Some(kind) = decoded_states
+            .get(ordinal)
+            .and_then(|state| state.retained_kinds.get(record.id()))
+            .copied()
+        {
+            retained_kinds.insert(record.id().clone(), kind);
+        }
+    }
     let records = state_unknowns
         .into_iter()
         .map(|(_, record)| record)
         .collect();
-    retain_records(ctx, ir, source_fidelity, "inventor", records)
+    retain_records(
+        ctx,
+        ir,
+        source_fidelity,
+        "inventor",
+        records,
+        &retained_kinds,
+    )
 }
 
 fn kernel_stream_name(stream: &str) -> cadmpeg_ir::StreamName {
@@ -3913,19 +3960,8 @@ fn preview_bytes<'a>(value: &PropertyValue<'a>) -> Option<(&'a [u8], &'static st
         }
         _ => return None,
     };
-    let media_type = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        "image/png"
-    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
-        "image/jpeg"
-    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        "image/gif"
-    } else if bytes.starts_with(b"BM") {
-        "image/bmp"
-    } else if bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*") {
-        "image/tiff"
-    } else {
-        return None;
-    };
+    let media_type = cadmpeg_ir::assets::image_media_type_from_bytes(bytes)
+        .filter(|mime| *mime != "image/webp")?;
     Some((bytes, media_type))
 }
 
@@ -3991,7 +4027,13 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> LossNote {
         AsmLoss::RecordRetained(RetainedKind::Unnamed) => {
             InventorLossCode::KernelRecordNameUnresolved
         }
-        AsmLoss::RecordsUnread(_) => InventorLossCode::KernelRecordsUnread,
+        AsmLoss::RecordsUnread(_) | AsmLoss::DuplicateRecordIndices { .. } => {
+            InventorLossCode::KernelRecordsUnread
+        }
+        AsmLoss::PcurveTailFlagsDropped { .. } => {
+            InventorLossCode::GeometryTolerantCoedgeExtensionTailUnread
+        }
+        AsmLoss::PcurveIntervalFallback { .. } => InventorLossCode::GeometryPcurveUndecoded,
         AsmLoss::UnmappedSupportChart { .. } | AsmLoss::SupportPcurveDropped { .. } => {
             return InventorLossCode::GeometrySupportChartUnresolved.note(loss.to_string())
         }

@@ -133,11 +133,11 @@ fn zero_height_band_seam_emits_no_point_moves() {
     use cadmpeg_ir::ids::{
         CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, ShellId, SurfaceId, VertexId,
     };
+    use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::topology::{
         Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point,
         Sense, Vertex,
     };
-    use cadmpeg_ir::units::FinitePoint3;
 
     const PROFILE: ParasolidIdentityProfile<'static> = ParasolidIdentityProfile::new("test");
     let mut brep = ProjectedBrep::default();

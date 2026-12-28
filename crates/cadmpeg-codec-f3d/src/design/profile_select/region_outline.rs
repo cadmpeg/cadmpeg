@@ -5,7 +5,7 @@ use crate::design::profiles::{SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::sketches::SketchEntityUse;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveLoop;
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 
 pub(super) fn outline_uses(
     regions: &[SketchProfileRegion],

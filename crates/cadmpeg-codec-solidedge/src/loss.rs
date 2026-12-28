@@ -142,10 +142,14 @@ pub(crate) enum SolidEdgeLossCode {
     FaceProducerUnlinked,
     FacePatternCopyUnstated,
     FeaturePatternUnread,
+    FeaturePatternOccurrencesUnread,
+    FeaturePatternSeedsAssumed,
     FeatureConstructionOffsetAssumed,
     FeatureConstructionOffsetUnread,
     FeatureConstructionExtrudeAssumed,
     FeatureConstructionExtrudeUnread,
+    FeatureConstructionLoftUnread,
+    FeatureConstructionLoftAssumed,
     FeatureConstructionIntersectionAssumed,
     FeatureConstructionIntersectionUnread,
     FeatureSweepCurvePathAssumed,
@@ -178,6 +182,9 @@ pub(crate) enum SolidEdgeLossCode {
     SheetMetalFlangeFieldUnread,
     SheetMetalHemFieldUnread,
     SheetMetalContourFlangeUnread,
+    SheetMetalLoftedFlangeUnread,
+    SheetMetalLoftedFlangeAssumed,
+    SheetMetalLoftedFlangeNotTransferred,
     SheetMetalContourThicknessAssumed,
     SheetMetalBendOperandUnread,
     SheetMetalCornerFieldUnread,
@@ -714,6 +721,14 @@ impl SolidEdgeLossCode {
                 "feature.sweep-curve-path-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
+            Self::FeaturePatternOccurrencesUnread => (
+                "feature.pattern-occurrences-unread",
+                LossTaxonomy::RecordNotTyped,
+            ),
+            Self::FeaturePatternSeedsAssumed => (
+                "feature.pattern-seeds-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::FeaturePatternUnread => ("feature.pattern-unread", LossTaxonomy::RecordNotTyped),
             Self::AssemblyOccurrenceOrderAssumed => (
                 "assembly.occurrence-order-assumed",
@@ -805,6 +820,26 @@ impl SolidEdgeLossCode {
             }
             Self::SheetMetalContourThicknessAssumed => (
                 "sheet-metal.contour-thickness-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::SheetMetalLoftedFlangeUnread => (
+                "sheet-metal.lofted-flange-unread",
+                LossTaxonomy::RecordNotTyped,
+            ),
+            Self::SheetMetalLoftedFlangeAssumed => (
+                "sheet-metal.lofted-flange-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::SheetMetalLoftedFlangeNotTransferred => (
+                "sheet-metal.lofted-flange-not-transferred",
+                LossTaxonomy::RecordNotTyped,
+            ),
+            Self::FeatureConstructionLoftUnread => (
+                "feature.construction-loft-unread",
+                LossTaxonomy::RecordNotTyped,
+            ),
+            Self::FeatureConstructionLoftAssumed => (
+                "feature.construction-loft-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
             Self::SheetMetalContourFlangeUnread => (

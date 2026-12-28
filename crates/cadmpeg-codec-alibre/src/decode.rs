@@ -13,14 +13,15 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
+use cadmpeg_ir::changes::projection::project_layer;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::design::projection::project_layer;
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::native::NativeToken;
-use cadmpeg_ir::products::ExternalDocument;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{DecodeParts, GivenUpPart};
+use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::SourceMeta;
 
 use crate::autograph::Autograph;
 use crate::container::{
@@ -376,6 +377,7 @@ fn from_kernel(
         &mut source_fidelity,
         FORMAT,
         remainder.unknowns,
+        &remainder.retained_kinds,
     )?;
     let root = cadmpeg_ir::ids::ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("alibre", "model", "product-definition"),
@@ -436,7 +438,11 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> LossNote {
         | AsmLoss::TolerantCoedgeExtensionTailUnread { .. } => {
             AlibreLossCode::SourceRecordExtensionsUnprojected
         }
-        AsmLoss::RecordsUnread(_) => AlibreLossCode::SourceStreamsUndecoded,
+        AsmLoss::RecordsUnread(_) | AsmLoss::DuplicateRecordIndices { .. } => {
+            AlibreLossCode::SourceStreamsUndecoded
+        }
+        AsmLoss::PcurveTailFlagsDropped { .. } => AlibreLossCode::SourceRecordExtensionsUnprojected,
+        AsmLoss::PcurveIntervalFallback { .. } => AlibreLossCode::GeometryPcurveUndecoded,
         AsmLoss::UnmappedSupportChart { .. } | AsmLoss::SupportPcurveDropped { .. } => {
             AlibreLossCode::GeometrySupportChartUnresolved
         }

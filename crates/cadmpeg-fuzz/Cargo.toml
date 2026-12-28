@@ -24,7 +24,7 @@ unreachable_pub = "forbid"
 [features]
 default = [
   "alibre", "solidedge", "ironcad", "f3d", "inventor", "freecad", "sldprt", "catia", "creo", "nx",
-  "rhino", "iges", "sat", "pvz", "edrawings", "usd", "step", "solidcraft", "shapr3d", "skp", "vwx", "prc", "rvt", "dwg", "zw3d", "plasticity", "dgn", "catiav4", "wire", "scdoc", "dxf", "pln", "slvs", "ifc", "xt", "3dxml", "jt",
+  "rhino", "iges", "sat", "pvz", "edrawings", "usd", "step", "solidcraft", "shapr3d", "skp", "vwx", "prc", "rvt", "dwg", "dwf", "zw3d", "plasticity", "dgn", "catiav4", "wire", "scdoc", "dxf", "pln", "slvs", "ifc", "xt", "3dxml", "jt",
   "onshape",
   "rhino", "iges", "sat", "pvz", "edrawings", "usd", "step", "solidcraft", "shapr3d", "skp", "vwx", "prc", "rvt", "dwg", "cgr", "xt", "3dxml", "jt",
   "rhino", "iges", "sat", "pvz", "edrawings", "usd", "step", "solidcraft", "shapr3d", "skp", "vwx", "prc", "rvt", "dwg", "brep", "xt", "3dxml", "jt",
@@ -53,6 +53,7 @@ skp = ["dep:cadmpeg-codec-skp"]
 prc = ["dep:cadmpeg-codec-prc"]
 rvt = ["dep:cadmpeg-codec-rvt"]
 dwg = ["dep:cadmpeg-codec-dwg"]
+dwf = ["dep:cadmpeg-codec-dwf"]
 zw3d = ["dep:cadmpeg-codec-zw3d"]
 plasticity = ["dep:cadmpeg-codec-plasticity"]
 dgn = ["dep:cadmpeg-codec-dgn"]
@@ -103,6 +104,7 @@ cadmpeg-codec-skp = { path = "../cadmpeg-codec-skp", optional = true }
 cadmpeg-codec-prc = { path = "../cadmpeg-codec-prc", optional = true }
 cadmpeg-codec-rvt = { path = "../cadmpeg-codec-rvt", optional = true }
 cadmpeg-codec-dwg = { path = "../cadmpeg-codec-dwg", optional = true }
+cadmpeg-codec-dwf = { path = "../cadmpeg-codec-dwf", optional = true }
 cadmpeg-codec-zw3d = { path = "../cadmpeg-codec-zw3d", optional = true }
 cadmpeg-codec-plasticity = { path = "../cadmpeg-codec-plasticity", optional = true }
 cadmpeg-codec-dgn = { path = "../cadmpeg-codec-dgn", optional = true }
@@ -1079,6 +1081,14 @@ test = false
 doc = false
 bench = false
 required-features = ["ifc"]
+
+[[bin]]
+name = "dwf_codec"
+path = "fuzz_targets/dwf_codec.rs"
+test = false
+doc = false
+bench = false
+required-features = ["dwf"]
 
 [[bin]]
 name = "cgr_codec"

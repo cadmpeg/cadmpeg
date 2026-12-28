@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::NonNegativeReal;
-use cadmpeg_ir::units::FinitePoint2;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
 #[derive(Debug, Clone, PartialEq)]
 struct PerNode<T>(Vec<T>);

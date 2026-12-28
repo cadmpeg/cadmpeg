@@ -78,6 +78,8 @@ pub(crate) enum F3dLossCode {
     UnfoldAllBendsFlagAssumed,
     FilletCachedParameterAssumed,
     FilletParameterUnitAssumed,
+    FeatureCachedParameterAssumed,
+    FeatureParameterUnitAssumed,
     EdgeCachedParameterAssumed,
     EdgeParameterUnitAssumed,
     EdgeStoredRadiusInsideAssumed,
@@ -344,6 +346,7 @@ pub(crate) enum F3dLossCode {
     FeatureMeshImportStateAssumed,
     FeatureDerivedInstanceComponentInsertAssumed,
     FeatureComponentInsertMembershipAssumed,
+    FeatureComponentInsertAmbiguous,
     FeatureComponentInsertFrameFormAssumed,
     FeatureDerivedInstanceSourcesUnresolved,
     FeatureDerivedInstanceCarrierPlacementAssumed,
@@ -357,6 +360,9 @@ pub(crate) enum F3dLossCode {
     FeatureTimelineNullSlotAssumed,
     FeatureTimelineOwnerUnpaired,
     FeaturePatternFeatureSeedSubstituted,
+    /// The axis selection of a Revolve identifies no line, or an entity that does
+    /// not state the stored line, so the axis is the line that the selection stores.
+    FeatureRevolveAxisStoredLineAssumed,
     FeatureRevolvePlaneWorkPlaneAssumed,
     FeatureRevolveAxisSenseAssumed,
     FeatureMirrorPlaneWorkPlaneAssumed,
@@ -499,6 +505,8 @@ pub(crate) enum F3dLossCode {
     MaterialDistanceUnitUntyped,
     MaterialTextureUnresolved,
     MaterialTextureAmbiguous,
+    MaterialGuidAmbiguous,
+    MaterialTransparencyInvalid,
     FaceAppearanceAmbiguous,
     FaceAppearanceUnresolved,
     FaceAppearanceUnread,
@@ -549,6 +557,7 @@ pub(crate) enum F3dLossCode {
     HistoryStateBodyConsumerUnresolved,
     HistoricalFaceSlotIdentityAssumed,
     HistoryStateTailAssumed,
+    HistoryHoleThreadStateAssumed,
     HistoryStateOwnerAssumed,
     HistoryStateBodyInherited,
     HistoryStateMemberBodyInherited,
@@ -905,7 +914,6 @@ pub(crate) enum F3dLossCode {
     XrefPlacementLeadingTargetDiffersAssumed,
     XrefPlacementOrdinalPrefixOneAssumed,
     XrefPlacementPoseUnstated,
-    XrefOccurrenceUnplaced,
     XrefPlacementIdentityAssumed,
     XrefPlacementMetadataNative,
     XrefPlacementRoleUnbound,
@@ -1094,6 +1102,8 @@ impl F3dLossCode {
             Self::ConvertRuleAssumed => "feature.convert-rule-assumed",
             Self::FilletCachedParameterAssumed => "feature.fillet-cached-parameter-assumed",
             Self::FilletParameterUnitAssumed => "feature.fillet-parameter-unit-assumed",
+            Self::FeatureCachedParameterAssumed => "feature.cached-parameter-assumed",
+            Self::FeatureParameterUnitAssumed => "feature.parameter-unit-assumed",
             Self::EdgeCachedParameterAssumed => "feature.edge-flange-cached-parameter-assumed",
             Self::EdgeParameterUnitAssumed => "feature.edge-flange-parameter-unit-assumed",
             Self::EdgeStoredRadiusInsideAssumed => {
@@ -1372,6 +1382,7 @@ impl F3dLossCode {
             Self::FeatureComponentInsertMembershipAssumed => {
                 "feature.component-insert-membership-assumed"
             }
+            Self::FeatureComponentInsertAmbiguous => "feature.component-insert-ambiguous",
             Self::FeatureComponentInsertFrameFormAssumed => {
                 "feature.component-insert-frame-form-assumed"
             }
@@ -1413,6 +1424,7 @@ impl F3dLossCode {
             }
             Self::FeatureMirrorPlaneResultAssumed => "feature.mirror-plane-result-assumed",
             Self::FeatureMirrorPlaneUnresolved => "feature.mirror-plane-unresolved",
+            Self::FeatureRevolveAxisStoredLineAssumed => "feature.revolve-axis-stored-line-assumed",
             Self::FeatureRevolvePlaneWorkPlaneAssumed => "feature.revolve-plane-work-plane-assumed",
             Self::FeatureRevolveAxisSenseAssumed => "feature.revolve-axis-sense-assumed",
             Self::FeatureCircularPatternControlsAssumed => {
@@ -1579,6 +1591,8 @@ impl F3dLossCode {
             Self::MaterialDistanceUnitUntyped => "material.distance-unit-untyped",
             Self::MaterialTextureUnresolved => "material.texture-unresolved",
             Self::MaterialTextureAmbiguous => "material.texture-ambiguous",
+            Self::MaterialGuidAmbiguous => "material.guid-ambiguous",
+            Self::MaterialTransparencyInvalid => "material.transparency-invalid",
             Self::FaceAppearanceAmbiguous => "material.face-appearance-ambiguous",
             Self::FaceAppearanceUnresolved => "material.face-appearance-unresolved",
             Self::FaceAppearanceUnread => "material.face-appearance-unread",
@@ -1633,6 +1647,7 @@ impl F3dLossCode {
             Self::HistoryStateBodyConsumerUnresolved => "history.state-body-consumer-unresolved",
             Self::HistoricalFaceSlotIdentityAssumed => "history.face-slot-identity-assumed",
             Self::HistoryStateTailAssumed => "history.state-tail-assumed",
+            Self::HistoryHoleThreadStateAssumed => "history.hole-thread-state-assumed",
             Self::HistoryStateOwnerAssumed => "history.state-owner-assumed",
             Self::HistoryStateBodyInherited => "history.state-body-inherited",
             Self::HistoryStateMemberBodyInherited => "history.state-member-body-inherited",
@@ -2107,7 +2122,6 @@ impl F3dLossCode {
             }
             Self::XrefPlacementUndecoded => "xref.placement-undecoded",
             Self::XrefPlacementPoseUnstated => "xref.placement-pose-unstated",
-            Self::XrefOccurrenceUnplaced => "xref.occurrence-unplaced",
             Self::XrefPlacementIdentityAssumed => "xref.placement-identity-assumed",
             Self::XrefPlacementMetadataNative => "xref.placement-metadata-native",
             Self::XrefPlacementRoleUnbound => "xref.placement-role-unbound",
@@ -2288,6 +2302,8 @@ impl F3dLossCode {
             | Self::MeshInlineCurrentAssumed
             | Self::FilletCachedParameterAssumed
             | Self::FilletParameterUnitAssumed
+            | Self::FeatureCachedParameterAssumed
+            | Self::FeatureParameterUnitAssumed
             | Self::EdgeCachedParameterAssumed
             | Self::EdgeParameterUnitAssumed
             | Self::EdgeStoredRadiusInsideAssumed
@@ -2591,6 +2607,7 @@ impl F3dLossCode {
             | Self::FeatureOutputStateChainUnbound
             | Self::FeatureDerivedInstanceComponentInsertAssumed
             | Self::FeatureComponentInsertMembershipAssumed
+            | Self::FeatureComponentInsertAmbiguous
             | Self::FeatureComponentInsertFrameFormAssumed
             | Self::FeatureDerivedInstanceSourcesUnresolved
             | Self::FeatureDerivedInstanceCarrierPlacementAssumed
@@ -2610,6 +2627,7 @@ impl F3dLossCode {
             | Self::FeatureMirrorPlaneStoredFrameAssumed
             | Self::FeatureMirrorPlaneResultAssumed
             | Self::FeatureMirrorPlaneUnresolved
+            | Self::FeatureRevolveAxisStoredLineAssumed
             | Self::FeatureRevolvePlaneWorkPlaneAssumed
             | Self::FeatureRevolveAxisSenseAssumed
             | Self::FeatureCircularPatternControlsAssumed
@@ -2719,6 +2737,8 @@ impl F3dLossCode {
             | Self::MaterialDistanceUnitUntyped
             | Self::MaterialTextureUnresolved
             | Self::MaterialTextureAmbiguous
+            | Self::MaterialGuidAmbiguous
+            | Self::MaterialTransparencyInvalid
             | Self::FaceAppearanceAmbiguous
             | Self::BodyOpacityNative
             | Self::BodyDisplayAssumed
@@ -2761,6 +2781,7 @@ impl F3dLossCode {
             | Self::HistoryStateBodyConsumerUnresolved
             | Self::HistoricalFaceSlotIdentityAssumed
             | Self::HistoryStateTailAssumed
+            | Self::HistoryHoleThreadStateAssumed
             | Self::HistoryStateOwnerAssumed
             | Self::HistoryStateBodyInherited
             | Self::HistoryStateMemberBodyInherited
@@ -3057,7 +3078,6 @@ impl F3dLossCode {
             | Self::XrefPlacementOrdinalPrefixOneAssumed
             | Self::XrefPlacementUndecoded
             | Self::XrefPlacementPoseUnstated
-            | Self::XrefOccurrenceUnplaced
             | Self::XrefPlacementIdentityAssumed
             | Self::XrefPlacementRoleUnbound
             | Self::XrefCurrentPoseAmbiguous
@@ -3177,6 +3197,8 @@ impl F3dLossCode {
             | Self::MeshInlineCurrentAssumed
             | Self::FilletCachedParameterAssumed
             | Self::FilletParameterUnitAssumed
+            | Self::FeatureCachedParameterAssumed
+            | Self::FeatureParameterUnitAssumed
             | Self::EdgeCachedParameterAssumed
             | Self::EdgeParameterUnitAssumed
             | Self::EdgeStoredRadiusInsideAssumed
@@ -3340,7 +3362,6 @@ impl F3dLossCode {
             | Self::XrefPlacementOrdinalPrefixOneAssumed
             | Self::XrefPlacementUndecoded
             | Self::XrefPlacementPoseUnstated
-            | Self::XrefOccurrenceUnplaced
             | Self::XrefPlacementIdentityAssumed
             | Self::XrefPlacementRoleUnbound
             | Self::XrefPlacementMetadataMissing
@@ -3377,6 +3398,7 @@ impl F3dLossCode {
             | Self::FeatureOutputStateChainUnbound
             | Self::FeatureDerivedInstanceComponentInsertAssumed
             | Self::FeatureComponentInsertMembershipAssumed
+            | Self::FeatureComponentInsertAmbiguous
             | Self::FeatureComponentInsertFrameFormAssumed
             | Self::FeatureDerivedInstanceSourcesUnresolved
             | Self::FeatureDerivedInstanceCarrierPlacementAssumed
@@ -3396,6 +3418,7 @@ impl F3dLossCode {
             | Self::FeatureMirrorPlaneStoredFrameAssumed
             | Self::FeatureMirrorPlaneResultAssumed
             | Self::FeatureMirrorPlaneUnresolved
+            | Self::FeatureRevolveAxisStoredLineAssumed
             | Self::FeatureRevolvePlaneWorkPlaneAssumed
             | Self::FeatureRevolveAxisSenseAssumed
             | Self::FeatureCircularPatternControlsAssumed
@@ -3551,6 +3574,7 @@ impl F3dLossCode {
             | Self::HistoryStateBodyConsumerUnresolved
             | Self::HistoricalFaceSlotIdentityAssumed
             | Self::HistoryStateTailAssumed
+            | Self::HistoryHoleThreadStateAssumed
             | Self::HistoryStateOwnerAssumed
             | Self::HistoryStateBodyInherited
             | Self::HistoryStateMemberBodyInherited
@@ -3876,7 +3900,9 @@ impl F3dLossCode {
             | Self::ConsumedBodyEndAssumed => LossTaxonomy::FeatureHistoryRetained,
             Self::MaterialDistanceUnitUntyped
             | Self::MaterialTextureUnresolved
-            | Self::MaterialTextureAmbiguous => LossTaxonomy::MaterialNotTransferred,
+            | Self::MaterialTextureAmbiguous
+            | Self::MaterialGuidAmbiguous
+            | Self::MaterialTransparencyInvalid => LossTaxonomy::MaterialNotTransferred,
             Self::FaceAppearanceAmbiguous
             | Self::BodyOpacityNative
             | Self::BodyDisplayAssumed
@@ -4160,6 +4186,8 @@ mod tests {
                 "feature.unfold-all-bends-flag-assumed",
                 "feature.fillet-cached-parameter-assumed",
                 "feature.fillet-parameter-unit-assumed",
+                "feature.cached-parameter-assumed",
+                "feature.parameter-unit-assumed",
                 "feature.edge-flange-cached-parameter-assumed",
                 "feature.edge-flange-parameter-unit-assumed",
                 "feature.edge-flange-stored-radius-inside-assumed",
@@ -4400,6 +4428,7 @@ mod tests {
                 "feature.mesh-import-state-assumed",
                 "feature.derived-instance-component-insert-assumed",
                 "feature.component-insert-membership-assumed",
+                "feature.component-insert-ambiguous",
                 "feature.component-insert-frame-form-assumed",
                 "feature.derived-instance-sources-unresolved",
                 "feature.derived-instance-carrier-placement-assumed",
@@ -4413,6 +4442,7 @@ mod tests {
                 "feature.timeline-null-slot-assumed",
                 "feature.timeline-owner-unpaired",
                 "feature.pattern-feature-seed-substituted",
+                "feature.revolve-axis-stored-line-assumed",
                 "feature.revolve-plane-work-plane-assumed",
                 "feature.revolve-axis-sense-assumed",
                 "feature.mirror-plane-work-plane-assumed",
@@ -4530,6 +4560,8 @@ mod tests {
                 "material.distance-unit-untyped",
                 "material.texture-unresolved",
                 "material.texture-ambiguous",
+                "material.guid-ambiguous",
+                "material.transparency-invalid",
                 "material.face-appearance-ambiguous",
                 "material.face-appearance-unresolved",
                 "material.face-appearance-unread",
@@ -4578,6 +4610,7 @@ mod tests {
                 "history.state-body-consumer-unresolved",
                 "history.face-slot-identity-assumed",
                 "history.state-tail-assumed",
+                "history.hole-thread-state-assumed",
                 "history.state-owner-assumed",
                 "history.state-body-inherited",
                 "history.state-member-body-inherited",
@@ -4885,7 +4918,6 @@ mod tests {
                 "xref.placement-leading-target-differs-assumed",
                 "xref.placement-ordinal-prefix-one-assumed",
                 "xref.placement-pose-unstated",
-                "xref.occurrence-unplaced",
                 "xref.placement-identity-assumed",
                 "xref.placement-metadata-native",
                 "xref.placement-role-unbound",

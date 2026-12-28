@@ -113,11 +113,6 @@ impl RecordKind {
     pub(super) fn is_analytic_curve(self) -> bool {
         matches!(self, Self::Straight | Self::Ellipse | Self::DegenerateCurve)
     }
-
-    #[inline]
-    pub(super) fn is_known_head(self) -> bool {
-        !matches!(self, Self::MeshSurface | Self::Transform | Self::Other)
-    }
 }
 
 pub(super) const FLAG_HAS_SUBTYPE_OPEN: u8 = TokenSlice::FLAG_HAS_SUBTYPE_OPEN;
@@ -175,6 +170,7 @@ pub(super) struct RecordTableView {
     pub(super) flags: Vec<u8>,
     pub(super) lookup: RecordLookup,
     pub(super) has_duplicates: bool,
+    pub(super) duplicate_count: usize,
     pub(super) is_sorted_by_index: bool,
     pub(super) analytic_carriers: Vec<usize>,
     pub(super) faces: Vec<usize>,
@@ -252,6 +248,7 @@ impl RecordTableView {
 
         let dense_limit = len.checked_mul(4).map(|scaled| scaled.max(1024));
         let mut has_duplicates = false;
+        let mut duplicate_count = 0_usize;
         let lookup = if len <= SMALL_SORTED_LEN {
             let mut entries: Vec<(i64, u32)> = Vec::with_capacity(len);
             for (pos, &idx) in indices.iter().enumerate() {
@@ -265,6 +262,7 @@ impl RecordTableView {
                 let entry = entries[read];
                 if write > 0 && entries[write - 1].0 == entry.0 {
                     has_duplicates = true;
+                    duplicate_count += 1;
                     entries[write - 1] = entry;
                 } else {
                     entries[write] = entry;
@@ -301,6 +299,7 @@ impl RecordTableView {
                             let slot = &mut table[slot_idx];
                             if *slot != NONE_POS {
                                 has_duplicates = true;
+                                duplicate_count += 1;
                             }
                             *slot = pos_u32;
                         }
@@ -318,6 +317,7 @@ impl RecordTableView {
                         })?;
                         if map.insert(idx, pos_u32).is_some() {
                             has_duplicates = true;
+                            duplicate_count += 1;
                         }
                     }
                     RecordLookup::Sparse(map)
@@ -331,6 +331,7 @@ impl RecordTableView {
             flags,
             lookup,
             has_duplicates,
+            duplicate_count,
             is_sorted_by_index,
             analytic_carriers,
             faces,
@@ -384,6 +385,8 @@ pub(super) const R_EMITTED_PROC_CURVE: u32 = 1 << 20;
 pub(super) const R_KEPT_TRANSFORM: u32 = 1 << 21;
 pub(super) const R_PCURVE_INTCURVE: u32 = 1 << 22;
 pub(super) const R_RANGED_EDGE: u32 = 1 << 23;
+pub(super) const R_COEDGE_OWNER_MISMATCH: u32 = 1 << 24;
+pub(super) const R_CONSUMED_TOPOLOGY: u32 = 1 << 25;
 
 #[derive(Default)]
 pub(super) struct ReachCounts {
@@ -825,5 +828,31 @@ mod tests {
             let scoped = crate::ids::brep_id!(format, cadmpeg_ir::ids::FaceId, "entity", 10);
             assert_eq!(scoped.as_str(), "f3d:brep/blob-7/brep:entity#10");
         });
+    }
+
+    #[test]
+    fn duplicate_record_number_reports_a_loss() {
+        let records = vec![
+            record(5, "point", vec![Token::Position([0.0, 0.0, 0.0])]),
+            record(5, "point", vec![Token::Position([1.0, 0.0, 0.0])]),
+        ];
+        let brep = crate::test_support::with_service_context(&[], |ctx| {
+            super::super::decode_with_header(
+                ctx,
+                &records,
+                &[],
+                None,
+                "stream",
+                crate::asm_format!("f3d"),
+                super::super::DecodePurpose::Model,
+            )
+            .expect("decode succeeds")
+        })
+        .expect("service context");
+        let losses = brep.losses();
+        assert!(
+            !losses.is_empty(),
+            "duplicate record index 5 was silently overwritten with no loss"
+        );
     }
 }

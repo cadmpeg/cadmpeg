@@ -9,8 +9,8 @@ use cadmpeg_ir::eval::swept::SweepMotion;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::CurveId;
-use cadmpeg_ir::math::minimum::{narrowed, Minimum};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::numeric::minimum::{narrowed, Minimum};
 
 use crate::display_mesh::TopologyIndex;
 

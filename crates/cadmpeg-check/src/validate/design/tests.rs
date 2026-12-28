@@ -11,6 +11,7 @@ use cadmpeg_core::json;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
@@ -20,7 +21,7 @@ use cadmpeg_ir::design::names::{
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{PickDomain, PickTarget, Picked, SketchRegion, Witness};
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 
@@ -1277,7 +1278,7 @@ fn spanning_component(ir: &mut CadIr) -> cadmpeg_ir::ids::ProductDefinitionId {
     for definition in &mut ir.model.product_definitions {
         if definition.id == scope {
             definition.storage = cadmpeg_ir::products::Storage::File {
-                document: cadmpeg_ir::products::ExternalDocument::default(),
+                document: cadmpeg_ir::ExternalDocument::default(),
                 source: None,
             };
         }

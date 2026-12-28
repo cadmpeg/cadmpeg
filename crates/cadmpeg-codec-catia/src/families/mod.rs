@@ -4,8 +4,8 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::DecodeBody;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::unknown::UnknownRecord;
+use cadmpeg_ir::native::unknown::UnknownRecord;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::{Annotations, CadIr};
 
 use crate::families::scan::FamilyScan;
@@ -104,4 +104,69 @@ pub(in crate::families) fn pass_or_limit<T>(
         Err(error @ CodecError::ResourceLimit(_)) => Some(Err(error)),
         Err(_) => None,
     }
+}
+
+pub(in crate::families) fn attach_unbound_point_owner(
+    ir: &mut cadmpeg_ir::document::CadIr,
+    annotations: &mut cadmpeg_ir::AnnotationBuilder<
+        impl cadmpeg_ir::annotations::AnnotationStorage,
+    >,
+    admission: &mut crate::admission::FamilyEntityAdmission<'_, '_>,
+    scope: &'static str,
+    source: &'static str,
+) -> Result<(), CodecError> {
+    if ir.geometry.vertices.is_empty() {
+        return Ok(());
+    }
+    let body_id = crate::ids::scoped_id(
+        scope,
+        "body",
+        "unbound-points",
+        cadmpeg_ir::ids::BodyId::mint,
+    )?;
+    let region_id = crate::ids::scoped_id(
+        scope,
+        "region",
+        "unbound-points",
+        cadmpeg_ir::ids::RegionId::mint,
+    )?;
+    let shell_id = crate::ids::scoped_id(
+        scope,
+        "shell",
+        "unbound-points",
+        cadmpeg_ir::ids::ShellId::mint,
+    )?;
+    for key in [
+        cadmpeg_ir::annotations::AnnotationKey::from(&body_id),
+        cadmpeg_ir::annotations::AnnotationKey::from(&region_id),
+        cadmpeg_ir::annotations::AnnotationKey::from(&shell_id),
+    ] {
+        crate::assemble::annotate(
+            annotations,
+            &key,
+            source,
+            None,
+            "unbound_point_owner",
+            cadmpeg_ir::Exactness::Inferred,
+        )?;
+    }
+    let free_vertices = ir
+        .geometry
+        .vertices
+        .iter()
+        .map(|vertex| vertex.id.clone())
+        .collect();
+    for _ in 0..3 {
+        admission.charge()?;
+    }
+    ir.geometry.push_wire_body(
+        cadmpeg_ir::brep::wire_body::WireBodyIds {
+            body: body_id,
+            region: region_id,
+            shell: shell_id,
+        },
+        Vec::new(),
+        free_vertices,
+    );
+    Ok(())
 }

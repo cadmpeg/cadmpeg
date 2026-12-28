@@ -1868,4 +1868,6 @@ pub(crate) fn messages(result: &cadmpeg_ir::codec::DecodeResult, code: &str) -> 
         .collect()
 }
 
+pub(crate) mod pattern_tables;
+
 pub(crate) mod sketch_items;

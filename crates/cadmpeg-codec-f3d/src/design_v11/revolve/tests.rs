@@ -5,8 +5,8 @@ use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use super::*;
 use crate::design_v11::body::tests::{
@@ -27,6 +27,7 @@ fn revolution(stored: &serde_json::Value) -> DesignParameterScope {
         profile: None,
         axis: Some(axis()),
         axis_sense: None,
+        axis_stored: false,
         inferred: false,
     });
     scope
@@ -230,7 +231,21 @@ fn two_targets_are_unread_limits_and_native_options() {
         .stated();
     assert!(!stated.marked && stated.lost(BETWEEN_TARGETS));
     assert!(!stated.lost(TARGET));
-    assert!(stated.noted(F3dLossCode::FeatureRevolvePlaneWorkPlaneAssumed));
+    assert!(!stated.noted(F3dLossCode::FeatureRevolvePlaneWorkPlaneAssumed));
+    let mut unconfirmed = work_plane(40);
+    unconfirmed
+        .work_plane_frame_mut()
+        .unwrap()
+        .work_plane_entity = None;
+    let assumed = Document::new([revolution(&to_targets(true)), unconfirmed])
+        .groups(groups())
+        .groups([
+            group(2, 130, &[131], DesignOperandRole::ROLE_0X5),
+            group(3, 120, &[121], DesignOperandRole::ROLE_0X5),
+        ])
+        .entities([entity(121, 39, None)])
+        .stated();
+    assert!(assumed.noted(F3dLossCode::FeatureRevolvePlaneWorkPlaneAssumed));
     let revolve = revolve(&stated);
     assert_eq!(revolve.span, Some(between(Limit::Unread, Limit::Unread)));
     let target = |key: cadmpeg_ir::design::names::CodecName| match &revolve.native_options[&key] {
@@ -244,6 +259,7 @@ fn two_targets_are_unread_limits_and_native_options() {
 }
 
 mod operand_places;
+mod stored_line;
 
 #[test]
 fn an_angle_that_its_parameter_does_not_hold_is_charged() {

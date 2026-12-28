@@ -121,7 +121,7 @@ fn concatenation_preserves_degree_zero_spans() {
                     parameter
                 )
                 .ok()
-                .map(cadmpeg_ir::units::FinitePoint3::get),
+                .map(cadmpeg_ir::scalar::FinitePoint3::get),
                 Some(point)
             );
         }
@@ -305,7 +305,7 @@ fn reversing_a_subrange_reflects_the_active_nurbs_domain() {
             range[0]
         )
         .ok()
-        .map(cadmpeg_ir::units::FinitePoint3::get),
+        .map(cadmpeg_ir::scalar::FinitePoint3::get),
         Some(Point3::new(5.0, 0.0, 0.0))
     );
     assert_eq!(
@@ -315,7 +315,7 @@ fn reversing_a_subrange_reflects_the_active_nurbs_domain() {
             range[1]
         )
         .ok()
-        .map(cadmpeg_ir::units::FinitePoint3::get),
+        .map(cadmpeg_ir::scalar::FinitePoint3::get),
         Some(Point3::new(2.0, 0.0, 0.0))
     );
 }
@@ -445,7 +445,7 @@ fn decode_projects_mixed_degree_composite_pcurve() {
                 .curve()
                 .is_some_and(|id| id.as_str() == "iges:model:curve#D7"))
             .and_then(cadmpeg_ir::topology::Edge::param_range)
-            .map(cadmpeg_ir::units::FiniteVector::get),
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([0.0, 2.0])
     );
     let face = result

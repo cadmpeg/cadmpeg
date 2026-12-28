@@ -31,9 +31,9 @@
 use super::basis::{bspline_span_search, differentiate_window};
 use super::decode::INLINE_SUPPORT;
 use crate::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, WeightedPole3};
-use crate::math::sum::two_sum;
+use crate::scalar::sum::two_sum;
+use crate::scalar::FinitePoint3;
 use crate::scalar::FiniteReal;
-use crate::units::FinitePoint3;
 use cadmpeg_core::convert::f64_from_index;
 
 #[cfg(test)]
@@ -153,8 +153,11 @@ fn in_coord_range_or_zero(value: f64) -> bool {
     abs_bits == 0 || (COORD_MIN_BITS..=COORD_MAX_BITS).contains(&abs_bits)
 }
 
+/// Acceptance factor for a separable binary64 NURBS evaluation of degrees
+/// `(u_degree, v_degree)` under the `2^-40` relative rounding bound.
 #[inline]
-fn acceptance_for(u_degree: usize, v_degree: usize) -> Option<f64> {
+#[must_use]
+pub fn acceptance_for(u_degree: usize, v_degree: usize) -> Option<f64> {
     let sum = u_degree + v_degree;
     if let Some(&value) = ACCEPTANCE_LUT.get(sum) {
         Some(value)

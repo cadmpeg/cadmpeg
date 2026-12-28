@@ -11,8 +11,12 @@
 # entry that no longer closes a cycle. Do not add one. To list the references:
 #     python3 scripts/module_layers.py CRATE
 
-[cadmpeg-check.backward]
-validate = ["draft"]
+[cadmpeg-check]
+order = [
+    ["checkpoint"],
+    ["validate"],
+    ["draft", "edit"],
+]
 
 [cadmpeg-codec-f3d]
 order = [
@@ -36,26 +40,18 @@ order = [
     ["native"],
 ]
 
-[cadmpeg-ir.backward]
-annotations = ["document", "give_up"]
-bounds = ["document", "give_up", "hash"]
-design = ["document", "eval", "pmi", "process", "report", "unknown"]
-document = ["codec", "give_up", "repro"]
-drawings = ["pmi"]
-geometry = ["document", "eval", "index", "report"]
-hash = ["document", "native"]
-ids = ["annotations", "codec", "schema"]
-math = ["scalar", "units"]
-native = ["codec", "document", "give_up", "unknown"]
-one_zero = ["document", "ids"]
-products = ["design", "document", "pmi"]
-provenance = ["design"]
-references = ["design"]
-report = ["codec", "document", "unknown"]
-scalar = ["geometry", "topology", "units"]
-schema = ["native"]
-source_fidelity = ["codec", "document"]
-tessellation = ["design"]
-topology = ["document", "geometry", "index"]
-units = ["geometry", "topology", "transform"]
-unknown = ["codec", "document", "source_fidelity"]
+[cadmpeg-ir]
+order = [
+    ["arena_records", "bounds", "bytes", "compare", "disjoint_set", "hash", "identity_hash", "json_text", "members", "reference_walk", "structural_order", "up_axis"],
+    ["ids", "math", "numeric", "one_zero", "scalar", "transform", "units"],
+    ["arenas", "assets", "identity_rewrite", "provenance", "schema"],
+    ["brep", "geometry", "point_cloud", "subd", "topology"],
+    ["design"],
+    ["declared_measures", "process", "references", "report", "tessellation"],
+    ["appearance", "attributes", "container", "drawings", "native", "physics", "pmi", "presentation", "products"],
+    ["document"],
+    ["annotations", "display", "document_digest", "index", "native_refs", "past_bounds", "string_values"],
+    ["eval", "normalize", "queries", "source_fidelity", "unknown"],
+    ["changes", "give_up", "part21"],
+    ["codec", "diff", "examples", "read", "repro"],
+]

@@ -14,7 +14,7 @@ use cadmpeg_ir::native::{NativeRecord, NativeToken};
 use cadmpeg_ir::pmi::{PmiAnnotation, PmiDefinition, Presentation, PresentationForm};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Angle;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 use serde_json::{Map, Value};
 
 use crate::loss::VwxLossCode;
@@ -23,8 +23,8 @@ use crate::tables::DocumentTables;
 
 use super::drawings::{placement_for_record, DrawingsIndex};
 use super::offsets::{
-    bitmap_layout, hatch_layout, image_media_type, is_orthonormal, matrix3_at, skip_dexa_prefix,
-    worksheet_layout, BBox2,
+    bitmap_layout, hatch_layout, is_orthonormal, matrix3_at, skip_dexa_prefix, worksheet_layout,
+    BBox2,
 };
 
 const KIND_BITMAP: u8 = 14;
@@ -392,7 +392,9 @@ fn push_bitmap_record(
         out.damaged += 1;
         return;
     };
-    let Some(media_type) = image_media_type(slice) else {
+    let Some(media_type) = cadmpeg_ir::assets::image_media_type_from_bytes(slice)
+        .filter(|mime| matches!(*mime, "image/png" | "image/jpeg"))
+    else {
         out.damaged += 1;
         return;
     };

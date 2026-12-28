@@ -142,7 +142,7 @@ fn pcurve_uv_offset_edits_preserve_neutral_geometry_in_each_record_form() {
     use crate::test_support::smbh_pcurves_fixture::assert_pcurve_geometry_close;
     use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
     use cadmpeg_ir::geometry::pcurve::{PcurveInlineForm, PcurveMetadata};
-    use cadmpeg_ir::units::FiniteVector;
+    use cadmpeg_ir::scalar::FiniteVector;
     for smbh in [
         synthetic_geometry_with_pcurve_smbh(),
         synthetic_geometry_with_rational_pcurve_smbh(),

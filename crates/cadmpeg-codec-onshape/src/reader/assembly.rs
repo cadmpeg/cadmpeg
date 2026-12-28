@@ -11,14 +11,16 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::codec::Decoded;
+use cadmpeg_ir::design::nested_override::RepresentationRef;
 use cadmpeg_ir::ids::{component, BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{
-    ExternalDocument, ListedContent, Occurrence, ProductDefinition, ProductDefinitionKind,
-    Representation, RepresentationContent, RepresentationRef, Storage,
+    ListedContent, Occurrence, ProductDefinition, ProductDefinitionKind, Representation,
+    RepresentationContent, Storage,
 };
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::Cause;
+use cadmpeg_ir::ExternalDocument;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -505,7 +507,7 @@ pub(super) fn read<'a>(
                 .source_holds(cadmpeg_core::decode::ArenaClass::Design);
         }
     } else if let Some(root) = root {
-        cadmpeg_ir::design::projection::project_layer(
+        cadmpeg_ir::changes::projection::project_layer(
             ctx,
             &cadmpeg_ir::codec_id!("onshape"),
             &mut model.ir,
