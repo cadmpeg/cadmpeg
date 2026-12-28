@@ -9,7 +9,10 @@
 //! output, losses and resource charges do not change.
 //!
 //! The parameters of a stored chart are the exception. A reused result takes no
-//! geometry work, so a decode near that limit can state more charts.
+//! geometry work, so a decode near that limit can state more charts. The
+//! compact measurement stores (`support_deviations`, `side_departures`, and
+//! `offset_fits`) memoize pure `WorkBudget`/`GeometryWorkBudget` checks that
+//! make no `DecodeContext` charges.
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
@@ -120,7 +123,7 @@ struct SharedSolves {
     compact_edges: Budget,
     support_deviations: RwLock<CompactMemo<[CompactInputKey; 2], (u64, bool)>>,
     side_departures: RwLock<CompactMemo<[CompactInputKey; 3], (u64, bool)>>,
-    support_endpoint_checks: RwLock<CompactMemo<CompactInputKey, u8>>,
+    support_endpoint_checks: RwLock<Memo<u8, CompactInputKey>>,
     offset_fits: RwLock<CompactMemo<CompactInputKey, Option<u64>>>,
     fin_endpoints: RwLock<Memo<Option<[Point3; 2]>, CompactInputKey>>,
     fin_budget: Budget,
@@ -856,11 +859,9 @@ impl ReplaySolves {
         ctx: &DecodeContext<'_>,
         key: &CompactInputKey,
     ) -> Option<u8> {
-        if ctx.resource_refusal().is_some() {
-            return None;
-        }
-        let state = self.shared.compact_state.load(Ordering::Relaxed);
-        read_lock(&self.shared.support_endpoint_checks).get(key, state)
+        self.shared
+            .compact_edges
+            .lookup(ctx, &self.shared.support_endpoint_checks, key)
     }
 
     pub(crate) fn record_support_endpoint_check(
@@ -868,13 +869,22 @@ impl ReplaySolves {
         ctx: &DecodeContext<'_>,
         key: CompactInputKey,
         mask: u8,
+        trace: DecodeTrace,
     ) {
-        if ctx.resource_refusal().is_some() {
-            return;
-        }
-        let state = self.shared.compact_state.load(Ordering::Relaxed);
-        let min_active = self.shared.compact_min_active.load(Ordering::Relaxed);
-        write_lock(&self.shared.support_endpoint_checks).insert(key, mask, state, min_active);
+        let group: [&dyn Generations; 3] = [
+            &self.shared.curve_parameters,
+            &self.shared.surface_residuals,
+            &self.shared.support_endpoint_checks,
+        ];
+        self.shared.compact_edges.store(
+            ctx,
+            &group,
+            &self.shared.support_endpoint_checks,
+            key,
+            mask,
+            trace,
+            |_| Some(0),
+        );
     }
 
     /// Share the carrier projections of the current state and its replay.
@@ -1049,9 +1059,10 @@ impl ReplaySolves {
                     .solve(ctx, &members, memo, key, run, heap_bytes)
             }
             BudgetGroup::CompactEdges => {
-                let members: [&dyn Generations; 2] = [
+                let members: [&dyn Generations; 3] = [
                     &self.shared.curve_parameters,
                     &self.shared.surface_residuals,
+                    &self.shared.support_endpoint_checks,
                 ];
                 self.shared
                     .compact_edges
@@ -1362,6 +1373,7 @@ impl ReplaySolves {
     ) {
         self.shared.intersection_support_uv_budget.store(
             ctx,
+            &[&self.shared.intersection_support_uvs],
             &self.shared.intersection_support_uvs,
             key,
             result,
@@ -1399,6 +1411,7 @@ impl ReplaySolves {
     ) {
         self.shared.point_chart_budget.store(
             ctx,
+            &[&self.shared.point_charts],
             &self.shared.point_charts,
             key,
             result,
@@ -1642,6 +1655,7 @@ impl Budget {
     fn store<T, K: MemoKey>(
         &self,
         ctx: &DecodeContext<'_>,
+        group: &[&dyn Generations],
         memo: &RwLock<Memo<T, K>>,
         key: K,
         result: T,
@@ -1652,15 +1666,7 @@ impl Budget {
             return;
         }
         let state = self.state.load(Ordering::Relaxed);
-        self.insert_entry(
-            state,
-            &[memo],
-            memo,
-            key,
-            result,
-            Arc::new(trace),
-            heap_bytes,
-        );
+        self.insert_entry(state, group, memo, key, result, Arc::new(trace), heap_bytes);
     }
 
     fn solve<T: Clone, K: MemoKey, E>(

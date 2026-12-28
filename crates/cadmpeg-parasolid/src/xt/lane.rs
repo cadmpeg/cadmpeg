@@ -79,13 +79,15 @@ pub(crate) fn array_header_at(
     tag: u8,
     stride: usize,
 ) -> Option<ArrayHeader> {
+    use crate::layout::bspline_vertices_header as arr_hdr;
+
     (bytes.get(pos..pos + 2) == Some(&[0, tag])).then_some(())?;
-    let escape = usize::from(bytes.get(pos + 2) == Some(&0xff));
-    let count = usize::try_from(View::u32_be_at(bytes, pos + 2 + escape)?).ok()?;
+    let body = pos + 2 + usize::from(bytes.get(pos + 2) == Some(&0xff));
+    let count = usize::try_from(View::u32_be_at(bytes, body + arr_hdr::COUNT)?).ok()?;
     (count > 0).then_some(())?;
-    let (reference, len) = xmt_at(bytes, pos + 6 + escape)?;
+    let (reference, len) = xmt_at(bytes, body + arr_hdr::XMT)?;
     NonNullXmt::try_from(reference).ok()?;
-    let data = pos + 6 + escape + len;
+    let data = body + arr_hdr::XMT + len;
     let end = data.checked_add(count.checked_mul(stride)?)?;
     let raw = bytes.get(data..end)?;
     if stride == 8 {

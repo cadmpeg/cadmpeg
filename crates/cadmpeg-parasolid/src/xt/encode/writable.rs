@@ -1081,8 +1081,7 @@ fn unwritten_surface(geometry: &SurfaceGeometry) -> bool {
 
 const fn unwritten_curve(geometry: &CurveGeometry) -> bool {
     match geometry {
-        CurveGeometry::Procedural { cache: None, .. }
-        | CurveGeometry::Solved(SolvedCurveGeometry::Polyline(_)) => true,
+        CurveGeometry::Procedural { cache: None, .. } => true,
         CurveGeometry::Procedural {
             cache: Some(solved),
             ..

@@ -4392,10 +4392,11 @@ pub fn clear_off_contract_support_pcurves_with_solves(
                         )
                     };
                     let sides = if let (Some(solves), Some(key)) = (solves, key) {
-                        let sides = run()?;
+                        let (sides, trace) = ctx.record_trace(run);
+                        let sides = sides?;
                         if sides.iter().all(|&side| side < 2) {
                             let mask = sides.iter().fold(0_u8, |mask, &side| mask | (1_u8 << side));
-                            solves.record_support_endpoint_check(ctx, key, mask);
+                            solves.record_support_endpoint_check(ctx, key, mask, trace);
                         }
                         sides
                     } else {

@@ -1575,3 +1575,51 @@ fn bounded_edge_on_polyline_states_a_trimmed_curve() {
         "bounded edge on a polyline must emit a TRIMMED_CURVE"
     );
 }
+
+#[test]
+fn bounded_edge_on_surface_curve_states_a_trimmed_curve() {
+    use cadmpeg_ir::ids::CurveId;
+    use cadmpeg_ir::topology::EdgeCarrier;
+
+    let mut ir = surface_curve_model([0.0, 2.0]);
+    let id = CurveId::mint("test:model:crv#surface-curve").expect("identity grammar");
+    ir.geometry.edges[0].carrier = EdgeCarrier::new(Some(id), Some([0.0, 1.0])).expect("bounded");
+    let stream = write_transmit_stream(&ir, &profile()).expect("trimmed surface curve stream");
+    let records = framed(&stream);
+    let trim = records
+        .nodes()
+        .find(|node| node.kind() == crate::records::node_type::TRIMMED_CURVE)
+        .expect("bounded edge on a surface curve must emit a TRIMMED_CURVE");
+    assert_eq!(
+        [trim.real("parm_1"), trim.real("parm_2")],
+        [Some(0.0), Some(1.0)]
+    );
+}
+
+#[test]
+fn two_region_body_links_sibling_regions() {
+    use cadmpeg_ir::ids::RegionId;
+    use cadmpeg_ir::topology::Region;
+
+    let mut ir = example_cube();
+    let body = ir.geometry.bodies[0].id.clone();
+    let second = RegionId::mint("test:model:region#second").expect("identity grammar");
+    ir.geometry
+        .regions
+        .push(Region::new(second, body, Vec::new()));
+    let stream = write_transmit_stream(&ir, &profile()).expect("two-region stream");
+    let records = framed(&stream);
+    let regions: Vec<_> = records
+        .nodes()
+        .filter(|node| node.kind() == crate::records::node_type::REGION)
+        .collect();
+    assert!(regions.len() >= 2);
+    let ids: std::collections::BTreeSet<_> = regions.iter().map(|node| node.index()).collect();
+    let linked = regions.iter().any(|node| {
+        let next = node.pointer("next");
+        let prev = node.pointer("previous");
+        next.is_some_and(|n| n != 1 && ids.contains(&n))
+            || prev.is_some_and(|p| p != 1 && ids.contains(&p))
+    });
+    assert!(linked, "sibling regions must be linked in the REGION chain");
+}

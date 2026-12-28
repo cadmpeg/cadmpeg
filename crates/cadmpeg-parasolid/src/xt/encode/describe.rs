@@ -192,3 +192,52 @@ pub fn pcurve_kind(geometry: &PcurveGeometry) -> &'static str {
         PcurveGeometry::Offset(_) => "offset",
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{curve_kind, surface_kind};
+    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::{
+        CurveGeometry, ProceduralCurve, ProceduralSurface, SurfaceGeometry,
+    };
+    use cadmpeg_ir::ids::{ProceduralCurveId, ProceduralSurfaceId};
+    use cadmpeg_ir::index::records::TopologyRecords;
+
+    #[test]
+    fn procedural_kind_labels_are_stable_prose_not_debug_names() {
+        let mut ir = cadmpeg_ir::examples::unit_cube().expect("example cube");
+        let surf_id = ProceduralSurfaceId::mint("test:model:ps#0").expect("id");
+        ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+            surf_id.clone(),
+            ProceduralSurfaceDefinition::DegenerateTorus { select_outer: true },
+            None,
+        ));
+        let curve_id = ProceduralCurveId::mint("test:model:pc#0").expect("id");
+        ir.geometry.procedural_curves.push(ProceduralCurve::new(
+            curve_id.clone(),
+            ProceduralCurveDefinition::Exact { cache: None },
+        ));
+        let records = TopologyRecords::new(&ir.geometry);
+        assert_eq!(
+            surface_kind(
+                &records,
+                &SurfaceGeometry::Procedural {
+                    construction: surf_id,
+                    cache: None,
+                },
+            ),
+            "procedural degenerate torus with no solved cache"
+        );
+        assert_eq!(
+            curve_kind(
+                &records,
+                &CurveGeometry::Procedural {
+                    construction: curve_id,
+                    cache: None,
+                },
+            ),
+            "procedural exact with no solved cache"
+        );
+    }
+}

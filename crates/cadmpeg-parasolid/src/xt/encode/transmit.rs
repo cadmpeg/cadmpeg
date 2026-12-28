@@ -1309,7 +1309,19 @@ fn allocate_edge_trims(
         };
         let interval = interval.endpoints();
         let parameters = match sources.curve_plans.get(curve) {
-            Some(CurvePlan::Nurbs(_) | CurvePlan::Intersection(_)) => interval,
+            Some(CurvePlan::Nurbs(_) | CurvePlan::Intersection(_) | CurvePlan::Polyline(_)) => {
+                interval
+            }
+            Some(CurvePlan::SurfaceCurve { basis, trim, .. }) => {
+                let written = interval.map(|value| basis.parameters.written(value));
+                if trim
+                    .as_ref()
+                    .is_some_and(|(_, ends)| ends.parameters == written)
+                {
+                    continue;
+                }
+                written
+            }
             Some(CurvePlan::Analytic { kind: kind::LINE }) if sources.profile.line_edge_trims => {
                 interval.map(|endpoint| metres(endpoint, sources.profile))
             }
