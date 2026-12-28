@@ -3603,10 +3603,12 @@ type = "u8"
 source = "spec"
 anchor = "An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` is 62 bytes long."
 
-[[record.gap]]
+[[record.field]]
+name = "state"
 offset = 26
-size = 4
-note = "No field is stated in this range."
+type = "u32"
+source = "spec"
+anchor = "The `u32` at offset 26 holds the"
 
 [[record.field]]
 name = "flags"
@@ -3619,6 +3621,19 @@ anchor = "An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint
 offset = 34
 size = 28
 note = "No field is stated in this range."
+
+[[record]]
+name = "assembly_point_compact"
+kind = "byte"
+size = 34
+section = "9.9"
+anchor = "A shorter form is 34 bytes long."
+parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly/relations.rs"
+
+[[record.gap]]
+offset = 0
+size = 34
+note = "The fields are those of `assembly_point` at the same offsets."
 
 [[record]]
 name = "assembly_gear"

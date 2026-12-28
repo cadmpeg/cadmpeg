@@ -3159,7 +3159,11 @@ An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` is 62 by
 start at offsets 8 and 17. Each group holds a `u32` occurrence identifier,
 a `u32` pick identifier and one key-point selector byte. The selector belongs
 to the operand; a change of target geometry can retain its value. Point,
-plane and axis targets use this class. The `u32` at offset 30 holds flags.
+plane and axis targets use this class. The `u32` at offset 26 holds the
+relation state of §9.7. The `u32` at offset 30 holds flags.
+A shorter form is 34 bytes long. It holds the same fields at the same offsets
+and ends after the flags. Its state word can also hold `0x80000002`. The
+meaning of this value is not stated.
 A change of only the key point of the first operand, from the start point
 to the end point of an edge, changes only the selector byte at offset 16.
 

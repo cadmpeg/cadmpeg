@@ -1484,13 +1484,27 @@ Parsed by:
 | 17 | 4 | `operand_second` | `u32` | little | spec | An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` is 62 bytes long. |
 | 21 | 4 | `pick_second` | `u32` | little | spec | An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` is 62 bytes long. |
 | 25 | 1 | `selector_second` | `u8` | little | spec | An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` is 62 bytes long. |
+| 26 | 4 | `state` | `u32` | little | spec | The `u32` at offset 26 holds the |
 | 30 | 4 | `flags` | `u32` | little | spec | An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` is 62 bytes long. |
 
 Unstated regions:
 
 - `0..8` (8 B): No field is stated in this range.
-- `26..30` (4 B): No field is stated in this range.
 - `34..62` (28 B): No field is stated in this range.
+
+## `assembly_point_compact`
+
+Spec §9.9 · layout: byte offsets · size: 34 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly/relations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+
+Unstated regions:
+
+- `0..34` (34 B): The fields are those of `assembly_point` at the same offsets.
 
 ## `assembly_gear`
 

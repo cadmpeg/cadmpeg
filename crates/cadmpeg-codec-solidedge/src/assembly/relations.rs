@@ -60,8 +60,9 @@ use crate::collection;
 use crate::layout::{
     assembly_angular, assembly_angular_operand, assembly_axial, assembly_axial_compact,
     assembly_axis_pick, assembly_center_plane, assembly_coordinate_system, assembly_gear,
-    assembly_ground, assembly_planar, assembly_plane_pick, assembly_point, assembly_rigid_set,
-    assembly_tangent, old_constraint_entry, old_constraints_collection, references_collection,
+    assembly_ground, assembly_planar, assembly_plane_pick, assembly_point, assembly_point_compact,
+    assembly_rigid_set, assembly_tangent, old_constraint_entry, old_constraints_collection,
+    references_collection,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
@@ -1035,7 +1036,9 @@ fn placement(
             }
         }
         POINT_CLASS => {
-            check_len(bytes, assembly_point::LEN, "point relation")?;
+            if bytes.len() != assembly_point_compact::LEN {
+                check_len(bytes, assembly_point::LEN, "point relation")?;
+            }
             record.kind = "point";
             record.operands = [
                 (assembly_point::OPERAND_FIRST, assembly_point::PICK_FIRST),
@@ -1054,6 +1057,7 @@ fn placement(
                 u32::from(bytes[assembly_point::SELECTOR_FIRST]),
                 u32::from(bytes[assembly_point::SELECTOR_SECOND]),
             ]);
+            record.suppressed = relation_suppressed(bytes, assembly_point::STATE, &mut notes)?;
             let flags = word(bytes, assembly_point::FLAGS)?;
             record.range = Some(flags & POINT_RANGE_BYTE != 0);
             record.flags = Some(flags);

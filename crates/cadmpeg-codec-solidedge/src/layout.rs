@@ -1195,8 +1195,18 @@ pub(crate) mod assembly_point {
     pub(crate) const PICK_SECOND: usize = 21;
     /// Offset of `selector_second` (`u8`). Spec §9.9.
     pub(crate) const SELECTOR_SECOND: usize = 25;
+    /// Offset of `state` (`u32`, little-endian). Spec §9.9.
+    pub(crate) const STATE: usize = 26;
     /// Offset of `flags` (`u32`, little-endian). Spec §9.9.
     pub(crate) const FLAGS: usize = 30;
+}
+
+/// Byte offsets for the `assembly_point_compact` record.
+///
+/// Spec §9.9. Record length 34 B.
+pub(crate) mod assembly_point_compact {
+    /// Record length in bytes. Spec §9.9.
+    pub(crate) const LEN: usize = 34;
 }
 
 /// Byte offsets for the `assembly_gear` record.
