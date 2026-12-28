@@ -627,18 +627,8 @@ impl SlotVersions {
     /// Undo `state`'s bulletin-board changes on this version map without
     /// archived-id validation.
     pub fn apply_undo(&mut self, state: &DeltaStateView<'_>) {
-        for change in &state.changes {
-            match *change {
-                EntityChange::Update { old, new } => {
-                    self.insert(new, old);
-                }
-                EntityChange::Insert { new } => {
-                    self.remove(new);
-                }
-                EntityChange::Delete { old } => {
-                    self.insert(old, old);
-                }
-            }
+        for &change in &state.changes {
+            undo_change(self, change, None);
         }
     }
 }
@@ -746,23 +736,33 @@ impl<'a> ArchivedIds<'a> {
     }
 
     fn rewind(&self, versions: &mut impl VersionMap, changes: &[EntityChange]) -> bool {
-        changes.iter().all(|&change| match change {
-            EntityChange::Update { old, new } => {
-                let undone = versions.contains_slot(new) && self.contains(old);
-                if undone {
-                    versions.set_slot(new, old);
-                }
-                undone
+        changes
+            .iter()
+            .all(|&change| undo_change(versions, change, Some(self)))
+    }
+}
+
+fn undo_change(
+    versions: &mut impl VersionMap,
+    change: EntityChange,
+    archived: Option<&ArchivedIds<'_>>,
+) -> bool {
+    match change {
+        EntityChange::Update { old, new } => {
+            let ok = archived.is_none_or(|a| versions.contains_slot(new) && a.contains(old));
+            if ok {
+                versions.set_slot(new, old);
             }
-            EntityChange::Insert { new } => versions.remove_slot(new),
-            EntityChange::Delete { old } => {
-                let undone = !versions.contains_slot(old) && self.contains(old);
-                if undone {
-                    versions.set_slot(old, old);
-                }
-                undone
+            ok
+        }
+        EntityChange::Insert { new } => versions.remove_slot(new),
+        EntityChange::Delete { old } => {
+            let ok = archived.is_none_or(|a| !versions.contains_slot(old) && a.contains(old));
+            if ok {
+                versions.set_slot(old, old);
             }
-        })
+            ok
+        }
     }
 }
 
