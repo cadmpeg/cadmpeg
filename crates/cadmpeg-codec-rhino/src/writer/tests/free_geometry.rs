@@ -321,7 +321,7 @@ fn standalone_mesh_round_trips_across_archive_versions() {
     let mut ir = CadIr::empty();
     ir.model.tessellations.push(
         Tessellation::new(
-            cadmpeg_ir::tessellation::TessellationId::mint("cadir:model:tessellation#mesh")
+            cadmpeg_ir::ids::TessellationId::mint("cadir:model:tessellation#mesh")
                 .expect("valid identity"),
             cadmpeg_ir::tessellation::TessellationMesh::from_list_lanes(
                 vec![
@@ -409,7 +409,7 @@ fn standalone_mesh_round_trips_across_archive_versions() {
 #[track_caller]
 fn assert_mesh_x_is_a_writer_limit(x: f64) {
     let mesh = Tessellation::new(
-        cadmpeg_ir::tessellation::TessellationId::mint("cadir:model:tessellation#wide-coordinates")
+        cadmpeg_ir::ids::TessellationId::mint("cadir:model:tessellation#wide-coordinates")
             .expect("valid identity"),
         cadmpeg_ir::tessellation::TessellationMesh::List {
             vertices: vec![
@@ -441,7 +441,7 @@ fn mesh_precision_is_target_specific_and_reported() {
     let mut ir = CadIr::empty();
     ir.model.tessellations.push(
         Tessellation::new(
-            cadmpeg_ir::tessellation::TessellationId::mint("cadir:model:tessellation#precision")
+            cadmpeg_ir::ids::TessellationId::mint("cadir:model:tessellation#precision")
                 .expect("valid identity"),
             cadmpeg_ir::tessellation::TessellationMesh::List {
                 vertices: vec![
@@ -527,7 +527,7 @@ fn mesh_auxiliary_channels_round_trip_by_kind() {
     .collect::<Vec<_>>();
     ir.model.tessellations.push(
         cadmpeg_ir::tessellation::Tessellation::new(
-            cadmpeg_ir::tessellation::TessellationId::mint("cadir:model:tessellation#channels")
+            cadmpeg_ir::ids::TessellationId::mint("cadir:model:tessellation#channels")
                 .expect("valid identity"),
             cadmpeg_ir::tessellation::TessellationMesh::List {
                 vertices,
@@ -568,10 +568,8 @@ fn mesh_channel_bytes_cannot_impersonate_nested_chunk_framing() {
     uv_data[4..12].copy_from_slice(&160_i64.to_le_bytes());
     ir.model.tessellations.push(
         Tessellation::new(
-            cadmpeg_ir::tessellation::TessellationId::mint(
-                "cadir:model:tessellation#chunk-like-channel",
-            )
-            .expect("valid identity"),
+            cadmpeg_ir::ids::TessellationId::mint("cadir:model:tessellation#chunk-like-channel")
+                .expect("valid identity"),
             cadmpeg_ir::tessellation::TessellationMesh::List {
                 vertices: vec![
                     Point3::new(0.0, 0.0, 0.0),

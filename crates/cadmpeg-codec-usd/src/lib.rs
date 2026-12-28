@@ -120,7 +120,7 @@ impl CodecBackend for UsdCodec {
         decoded.ir.state_root_definition(
             ctx,
             crate::ids::stage(),
-            cadmpeg_ir::products::ExternalDocument::default(),
+            cadmpeg_ir::ExternalDocument::default(),
         )?;
         Ok(decoded)
     }

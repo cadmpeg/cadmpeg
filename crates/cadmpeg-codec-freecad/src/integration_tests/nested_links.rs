@@ -888,7 +888,7 @@ fn selected(target: &str, selector: &str, follows: bool) -> Vec<String> {
 
 #[test]
 fn links_to_selected_faces_and_solids_keep_only_the_selection_through_three_links() {
-    use cadmpeg_ir::topology::body_reach::{BodyIndex, UsedRecord};
+    use cadmpeg_ir::queries::body_reach::{BodyIndex, UsedRecord};
     for (selector, face_count) in [("Face1", 1), ("Solid2", 3)] {
         for follows in [false, true] {
             let mut objects = vec![

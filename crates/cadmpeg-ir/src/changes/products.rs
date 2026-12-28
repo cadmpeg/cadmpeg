@@ -3,7 +3,8 @@
 
 use crate::document::CadIr;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use crate::products::{ExternalDocument, Occurrence, ProductDefinition};
+use crate::products::{Occurrence, ProductDefinition};
+use crate::provenance::ExternalDocument;
 use crate::transform::Transform;
 
 /// Limits and entity-admission accounting for [`CadIr::place_multiple_roots`].
