@@ -775,65 +775,40 @@ fn native_rolling_ball() -> cadmpeg_ir::geometry::blends::RollingBallConstructio
     }
 }
 
-/// The lane at the section parameter 0, the contact on the second plane, after
-/// the lanes that raise the tolerance of their curve took their rail. The curve
-/// is the line along the spine through `(x, y)`.
-fn lane_moved_beside(
-    [x, y]: [f64; 2],
-    mut stated: std::collections::BTreeSet<(usize, usize)>,
-) -> cadmpeg_ir::geometry::pcurve::PcurveGeometry {
+/// Reorders the blend of [`blend_with_a_completed_lane`]`(s)`. Its curve lies
+/// on the first plane, which the rail order states second.
+fn reorder_with_a_lane_on_the_first_plane(
+    s: f64,
+    stated: &std::collections::BTreeSet<(usize, usize)>,
+) -> CadIr {
     crate::test_support::with_decode_context(|ctx| {
-        let mut ir = blend_with_a_completed_lane(0.0);
-        let curve = ir
-            .geometry
-            .curves
-            .iter_mut()
-            .find(|curve| curve.id == id!(CurveId, "first-rail"))
-            .unwrap();
-        let CurveGeometry::Procedural { cache, .. } = &mut curve.geometry else {
-            panic!("the rail belongs to its construction");
-        };
-        *cache = Some(SolvedCurveGeometry::Line(
-            LineCurve::try_new(Point3::new(x, y, 0.0), Vector3::new(0.0, 0.0, 1.0)).unwrap(),
-        ));
-        reorder_solved(ctx, &mut ir, 0);
-        let ledger = crate::xt::carrier::support_uv::CompletionLedger::default();
-        ledger.require(
-            &ir.geometry.procedural_curves[0].id,
-            cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(4.0 * RADIUS).unwrap(),
-        );
-        let budget = super::super::GeometryWorkBudget::from_context(
+        let mut ir = blend_with_a_completed_lane(s);
+        let reordered = reorder_completed(
             ctx,
-            super::super::MAX_ADAPTIVE_GEOMETRY_WORK,
-        );
-        crate::xt::carrier::pcurves::move_lanes_to_their_rail(
             &mut ir,
-            (0, &mut stated),
-            &ledger,
-            &budget,
-        )
-        .unwrap();
-        lane(&ir).expect("a lane").clone()
+            stated,
+            &std::collections::BTreeSet::new(),
+            &std::collections::BTreeMap::new(),
+        );
+        assert_eq!(reordered, 1);
+        ir
     })
 }
 
 #[test]
-fn a_derived_lane_on_the_wrong_rail_moves_to_the_rail_of_its_curve() {
+fn a_derived_lane_goes_to_the_rail_of_the_support_that_its_curve_lies_on() {
     let derived = std::collections::BTreeSet::new();
-    assert_eq!(lane_moved_beside([0.0, RADIUS], derived), rail_pcurve(1.0));
-}
-
-#[test]
-fn a_derived_lane_stays_where_the_other_rail_is_only_a_little_nearer() {
-    let derived = std::collections::BTreeSet::new();
-    let between = [0.45 * RADIUS, 0.55 * RADIUS];
-    assert_eq!(lane_moved_beside(between, derived), rail_pcurve(0.0));
+    for s in [0.0, 0.05, 0.95, 1.0] {
+        let ir = reorder_with_a_lane_on_the_first_plane(s, &derived);
+        assert_lanes_on_rail(&ir, s.max(1.0 - s));
+    }
 }
 
 #[test]
 fn a_lane_that_the_source_states_stays_on_its_rail() {
     let stated = std::collections::BTreeSet::from([(0, 1)]);
-    assert_eq!(lane_moved_beside([0.0, RADIUS], stated), rail_pcurve(0.0));
+    let ir = reorder_with_a_lane_on_the_first_plane(0.0, &stated);
+    assert_lanes_on_rail(&ir, 0.0);
 }
 
 /// Reorders the blend of [`blend_with_a_completed_lane`]`(0.0)`, whose
