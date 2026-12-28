@@ -293,7 +293,7 @@ impl DecodeSidecar {
             };
             for name in fields.keys() {
                 notes.push(
-                    crate::document::read::loss::ReadLossCode::MemberIgnored
+                    crate::report::read::ReadLossCode::MemberIgnored
                         .note(format!("decode sidecar member `{name}` is ignored")),
                 );
             }
@@ -1405,12 +1405,14 @@ impl SourceFidelity {
         let Some(stored) = self.content_digest.as_ref() else {
             return Ok(true);
         };
-        match crate::hash::content_digest(ctx, ir) {
+        match crate::document_digest::content_digest(ctx, ir) {
             Ok(digest) => Ok(digest != *stored),
-            Err(crate::hash::DigestError::CanonicalJson(
+            Err(crate::document_digest::DigestError::CanonicalJson(
                 crate::hash::finite_json::CanonicalJsonError::Resource(error),
             )) => Err(error),
-            Err(crate::hash::DigestError::Record(error)) if error.resource_limit().is_some() => {
+            Err(crate::document_digest::DigestError::Record(error))
+                if error.resource_limit().is_some() =>
+            {
                 Err(error.into())
             }
             Err(_) => Ok(true),
@@ -2039,7 +2041,7 @@ mod tests {
         let (full_ctx, _) =
             cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &full_policy)
                 .unwrap();
-        let digest = crate::hash::content_digest(&full_ctx, &ir).unwrap();
+        let digest = crate::document_digest::content_digest(&full_ctx, &ir).unwrap();
         let fid = SourceFidelity {
             content_digest: Some(digest),
             ..fidelity()

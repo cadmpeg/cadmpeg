@@ -502,14 +502,19 @@ pub(super) fn cyclic_point_subsequence(
         let dz = left.z - right.z;
         dx.mul_add(dx, dy.mul_add(dy, dz * dz)) <= EPS_HISTORY_CYCLIC_POINT_SUBSEQUENCE_E12
     };
-    let matches_orientation = |candidate: &[cadmpeg_ir::math::Point3]| {
+    let matches_orientation = |reverse: bool| {
+        let first = if reverse {
+            &candidate[candidate.len() - 1]
+        } else {
+            &candidate[0]
+        };
         construction.iter().enumerate().any(|(start, point)| {
-            if !coincident(&candidate[0], point) {
+            if !coincident(first, point) {
                 return false;
             }
             let mut cursor = start;
-            candidate.iter().skip(1).all(|target| {
-                let limit = start + construction.len();
+            let limit = start + construction.len();
+            let mut step = |target: &cadmpeg_ir::math::Point3| {
                 while cursor < limit {
                     cursor += 1;
                     if coincident(target, &construction[cursor % construction.len()]) {
@@ -517,32 +522,18 @@ pub(super) fn cyclic_point_subsequence(
                     }
                 }
                 false
-            })
+            };
+            if reverse {
+                candidate.iter().rev().skip(1).all(&mut step)
+            } else {
+                candidate.iter().skip(1).all(&mut step)
+            }
         })
     };
     if candidate.is_empty() || candidate.len() > construction.len() {
         return false;
     }
-    if matches_orientation(candidate) {
-        return true;
-    }
-    let reversed_matches = construction.iter().enumerate().any(|(start, point)| {
-        if !coincident(&candidate[candidate.len() - 1], point) {
-            return false;
-        }
-        let mut cursor = start;
-        candidate.iter().rev().skip(1).all(|target| {
-            let limit = start + construction.len();
-            while cursor < limit {
-                cursor += 1;
-                if coincident(target, &construction[cursor % construction.len()]) {
-                    return true;
-                }
-            }
-            false
-        })
-    });
-    reversed_matches
+    matches_orientation(false) || matches_orientation(true)
 }
 
 #[derive(Debug, PartialEq)]
