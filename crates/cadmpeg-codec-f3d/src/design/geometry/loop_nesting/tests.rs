@@ -153,3 +153,66 @@ fn region_with_cylinder_loops_takes_only_direct_children_as_holes() {
         Some(loops(0, &[1]))
     );
 }
+
+#[test]
+fn self_intersecting_loop_leaves_the_regions_undivided() {
+    let sketch_id = SketchId::mint("synthetic:test:id#figure-eight").unwrap();
+    let corners = [
+        (0.0, 0.0),
+        (10.0, 10.0),
+        (10.0, 0.0),
+        (0.0, 10.0),
+    ];
+    let mut entities = Vec::new();
+    let mut profile = Vec::new();
+    for (index, (start, end)) in corners
+        .iter()
+        .zip(corners.iter().cycle().skip(1))
+        .enumerate()
+    {
+        let id = SketchEntityId::mint(format!("synthetic:test:id#seg-{index}")).unwrap();
+        profile.push(SketchEntityUse {
+            entity: id.clone(),
+            reversed: false,
+        });
+        entities.push(SketchEntity::new(
+            id,
+            sketch_id.clone(),
+            SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap(),
+        ));
+    }
+    let inner_id = SketchEntityId::mint("synthetic:test:id#inner-circle").unwrap();
+    entities.push(SketchEntity::new(
+        inner_id.clone(),
+        sketch_id.clone(),
+        SketchGeometry::circle(Point2::new(5.0, 2.0), Length::new(0.5).unwrap()).unwrap(),
+    ));
+    let sketch = Sketch {
+        id: sketch_id,
+        name: None,
+        visible: None,
+        frame: crate::design::test_support::sketch_frame(),
+        origin: None,
+        profiles: vec![
+            profile,
+            vec![SketchEntityUse {
+                entity: inner_id,
+                reversed: false,
+            }],
+        ],
+        native_ref: None,
+    };
+    assert_eq!(divide(&sketch, &entities, &[loops(0, &[])]), None);
+}
+
+#[test]
+fn unlooped_curve_crossing_outer_leaves_the_regions_undivided() {
+    let (sketch, mut entities) = circles(&[(0.0, 4.0), (0.0, 1.0)]);
+    let chord_id = SketchEntityId::mint("synthetic:test:id#chord").unwrap();
+    entities.push(SketchEntity::new(
+        chord_id,
+        sketch.id.clone(),
+        SketchGeometry::line(Point2::new(-5.0, 2.0), Point2::new(5.0, 2.0)).unwrap(),
+    ));
+    assert_eq!(divide(&sketch, &entities, &[loops(0, &[])]), None);
+}
