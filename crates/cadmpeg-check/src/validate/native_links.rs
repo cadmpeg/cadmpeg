@@ -21,7 +21,8 @@ mod tests {
     use cadmpeg_ir::assets::{Asset, AssetContent, AssetId};
     use cadmpeg_ir::declared_measures::{DeclaredMeasure, DeclaredQuantity, DeclaredTarget};
     use cadmpeg_ir::document::CadIr;
-    use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, DrawingId};
+    use cadmpeg_ir::drawings::{Drawing, DrawingDefinition};
+    use cadmpeg_ir::ids::DrawingId;
     use cadmpeg_ir::ids::{DeclaredMeasureId, Identity, OccurrenceId, ProductDefinitionId};
     use cadmpeg_ir::native::NativeRecord;
     use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};

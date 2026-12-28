@@ -17,7 +17,7 @@ use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::periods::lifted;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::scalar::FinitePoint2;
 
 use crate::support::{Foot, Support};
 

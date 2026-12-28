@@ -150,8 +150,12 @@ fn each_error_of_the_given_document_is_charged_once() {
     let point = &mut ir.geometry.points[0];
     let at = point.position().get();
     point.set_position(
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(at.x + 1.0, at.y, at.z))
-            .unwrap(),
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+            at.x + 1.0,
+            at.y,
+            at.z,
+        ))
+        .unwrap(),
     );
     let (losses, errors) = validated_losses(&ir);
     assert!(errors > 0);

@@ -45,9 +45,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 fn revolution_unit_axis(
     feature_id: u32,
-    direction: cadmpeg_ir::units::NonzeroVector3,
-) -> Result<cadmpeg_ir::units::UnitVector3, cadmpeg_core::CodecError> {
-    let Some(axis) = cadmpeg_ir::units::UnitVector3::new(direction.get()) else {
+    direction: cadmpeg_ir::scalar::NonzeroVector3,
+) -> Result<cadmpeg_ir::scalar::UnitVector3, cadmpeg_core::CodecError> {
+    let Some(axis) = cadmpeg_ir::scalar::UnitVector3::new(direction.get()) else {
         return Err(cadmpeg_core::CodecError::malformed(format!(
             "feature {feature_id} revolution axis direction does not have unit length"
         )));

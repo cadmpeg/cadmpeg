@@ -749,7 +749,7 @@ fn an_offset_work_plane_resolves_a_matching_sketch_profile_parent_and_rejects_mi
     use cadmpeg_ir::design::units::{Quantity, ValueKind};
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::scalar::FiniteReal;
-    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
     const ALONG: u32 = 408;
     const PROFILE: u32 = 410;

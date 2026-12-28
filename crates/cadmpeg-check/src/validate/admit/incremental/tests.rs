@@ -33,7 +33,8 @@ fn source_records() -> Vec<cadmpeg_ir::UnknownRecord> {
 fn sourced_point(id: &str) -> cadmpeg_ir::topology::Point {
     let mut point = cadmpeg_ir::topology::Point::new(
         id.try_into().unwrap(),
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0)).unwrap(),
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
+            .unwrap(),
         None,
     );
     point.source_object = Some(cadmpeg_ir::SourceObjectAssociation::new(

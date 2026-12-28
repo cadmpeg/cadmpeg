@@ -24,9 +24,10 @@ use cadmpeg_ir::physics::{
     PrincipalInertia, RigidBody,
 };
 use cadmpeg_ir::products::{sole, JointId, Occurrence, Placements};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
+use cadmpeg_ir::transform::ProperRigidTransform;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, ProperRigidTransform};
 
 use cadmpeg_ir::physics::solver::SolverTarget;
 

@@ -83,7 +83,7 @@ fn invalidation_preserves_lanes_with_a_prior_validation_proof() {
                             nurbs
                                 .try_map_control_points(|_, point| {
                                     let point = point.get();
-                                    cadmpeg_ir::units::FinitePoint2::new(
+                                    cadmpeg_ir::scalar::FinitePoint2::new(
                                         cadmpeg_ir::math::Point2::new(point.u + 100.0, point.v),
                                     )
                                     .ok_or(())
@@ -595,7 +595,7 @@ fn support_uv_validation_skips_pending_lanes_after_local_geometry_exhaustion() {
             };
             nurbs
                 .try_map_control_points(|_, _| {
-                    cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(0., 0.))
+                    cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(0., 0.))
                         .ok_or(())
                 })
                 .unwrap();

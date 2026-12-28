@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 
 use cadmpeg_ir::physics::solver::{SolverSettings, SolverTarget, SolverValue};
 use cadmpeg_ir::physics::PhysicsScene;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
-use cadmpeg_ir::units::UnitVector3;
 
 use crate::schema::physx::{Dim, Freedom, Holder, Read};
 use crate::stage::Prim;

@@ -34,6 +34,9 @@ pub(super) struct Timeline {
     pub(super) equation_records: HashSet<String>,
     pub(super) skipped: Vec<(String, FeatureId)>,
     pub(super) grouped: HashSet<FeatureId>,
+    /// The first Origin feature, and those after it, which an inserted part brings.
+    pub(super) origin: Option<FeatureId>,
+    pub(super) further_origins: Vec<(FeatureId, Option<String>)>,
 }
 
 enum Step<'a> {
@@ -146,17 +149,29 @@ pub(super) fn timeline(histories: &[FeatureHistory]) -> Result<Timeline, CodecEr
                     if !emitted.insert(feature.id.as_str()) {
                         continue;
                     }
-                    let operation = if origin {
-                        super::operation::origin()
-                    } else {
-                        super::operation::operation(feature, &history.features, &principal_planes)
-                    };
                     let id = neutral_feature_id(&feature.id)?;
+                    let name = (!feature.name.is_empty()).then(|| feature.name.clone());
+                    let operation = match (&timeline.origin, origin) {
+                        (_, false) => super::operation::operation(
+                            feature,
+                            &history.features,
+                            &principal_planes,
+                        ),
+                        (None, true) => {
+                            timeline.origin = Some(id.clone());
+                            super::operation::origin()
+                        }
+                        (Some(first), true) => {
+                            let on_first = super::operation::further_origin(first.clone());
+                            timeline.further_origins.push((id.clone(), name.clone()));
+                            on_first
+                        }
+                    };
                     timeline
                         .features_by_record
                         .insert(feature.id.clone(), id.clone());
                     timeline.features.push(Feature {
-                        name: (!feature.name.is_empty()).then(|| feature.name.clone()),
+                        name,
                         suppressed: Some(Dimension::Literal(feature.suppressed)),
                         native_ref: native_record_id(feature.id.clone()),
                         ..Feature::new(id, FeatureDefinition::new(operation))

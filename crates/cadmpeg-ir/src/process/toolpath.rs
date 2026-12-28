@@ -19,10 +19,10 @@ use crate::design::evaluation::EvaluationStatus;
 use crate::design::ids::ConfigurationId;
 use crate::design::ids::{MachiningFeatureId, OperationId, ToolpathId};
 use crate::design::units::{AngularSpeed, Duration, Feed};
+use crate::scalar::FinitePoint3;
+use crate::scalar::UnitVector3;
 use crate::scalar::{FiniteReal, Fraction, NonNegativeReal};
 use crate::transform::Transform;
-use crate::units::FinitePoint3;
-use crate::units::UnitVector3;
 
 /// The evaluation of an operation, or of an operation and one of its
 /// features where the source stores one toolpath per pair.

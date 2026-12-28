@@ -1040,7 +1040,7 @@ impl Inputs<'_> {
         let placed = make::frame(FrameValue::from_axes(
             make::point3(base)?,
             axis,
-            cadmpeg_ir::units::reference::ReferenceRule::SOLIDCRAFT_COIL.direction(axis),
+            cadmpeg_ir::scalar::reference::ReferenceRule::SOLIDCRAFT_COIL.direction(axis),
         )?);
         Some(FeatureOperation::HelicalSweep(Box::new(HelicalSweep::new(
             HelicalSection::Generated {

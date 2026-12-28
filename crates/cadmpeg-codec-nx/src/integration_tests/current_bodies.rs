@@ -10,8 +10,8 @@ use cadmpeg_parasolid::test_support::fixed_streams::topology_partition_stream;
 
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchPlane};
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::topology::{BodyKind, Color};
-use cadmpeg_ir::units::FinitePoint2;
 
 use crate::loss::NxLossCode;
 

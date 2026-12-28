@@ -14,8 +14,8 @@ use cadmpeg_ir::design::options::{
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{Ordered, PickTarget, Picked, Selection};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{Length, PositiveLength};
-use cadmpeg_ir::units::UnitVector3;
 
 use super::{
     bend_radius, is_rule_thickness, length_option, positive, rule_bend_radius, rule_thickness,

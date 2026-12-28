@@ -14,8 +14,9 @@ use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::selection::SetSelection;
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::ExternalDocument;
 
 use super::F3zSession;
 use crate::design::decode::external_derive::{

@@ -6,8 +6,8 @@ use crate::geometry::nurbs::{
     admit_knots, map_pole_with, pair_optional_weights, validate_curve_header, KnotValue,
     NurbsError, PoleValue, WeightValue,
 };
+use crate::scalar::FinitePoint2;
 use crate::scalar::FiniteReal;
-use crate::units::FinitePoint2;
 
 pub(super) fn pair_polar_lanes<P, S, W: WeightValue>(
     poles: Vec<PolarNurbsPole<P, S>>,

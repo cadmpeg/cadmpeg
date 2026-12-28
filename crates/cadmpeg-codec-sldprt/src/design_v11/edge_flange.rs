@@ -33,7 +33,7 @@ use cadmpeg_ir::math::array::cross;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::NonNegativeLength;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
 use self::sheet::{Sheet, Vec3};
 use super::parameters::Entries;

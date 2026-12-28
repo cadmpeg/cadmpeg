@@ -2564,7 +2564,8 @@ fn plan_steps_parallel(
     env: &ParallelBindEnv<'_>,
 ) -> Option<Planned> {
     let target_k = if states.len() >= 120 {
-        env.workers.min(12)
+        let cap = if env.active_count > 100_000 { 6 } else { 12 };
+        env.workers.min(cap)
     } else if states.len() >= 72 {
         env.workers.min(4)
     } else {
@@ -3132,7 +3133,7 @@ fn try_bind_parallel(
     let mut traces: Vec<StepFork> = Vec::with_capacity(total_plans);
     let mut remaining_plans = plans;
     while !remaining_plans.is_empty() {
-        let wave_len = cadmpeg_core::decode::wave_ranges(
+        let mut wave_len = cadmpeg_core::decode::wave_ranges(
             &remaining_plans,
             usize::MAX,
             WAVE_RECORD_BUDGET,
@@ -3140,6 +3141,30 @@ fn try_bind_parallel(
         )
         .next()
         .map_or(0, |wave| wave.len());
+        if wave_len == 1
+            && remaining_plans.len() > 1
+            && matches!(
+                remaining_plans[0],
+                ParallelStepPlan::Initial { .. } | ParallelStepPlan::ReplaceFull { .. }
+            )
+        {
+            let mut extra_records = 0_u64;
+            while wave_len < remaining_plans.len() {
+                let next = &remaining_plans[wave_len];
+                if !matches!(next, ParallelStepPlan::Incremental { .. }) {
+                    break;
+                }
+                let count = cadmpeg_core::decode::u64_from_index(next.decoded_record_count());
+                let Some(sum) = extra_records.checked_add(count) else {
+                    break;
+                };
+                if sum > WAVE_RECORD_BUDGET {
+                    break;
+                }
+                extra_records = sum;
+                wave_len += 1;
+            }
+        }
         let rest = remaining_plans.split_off(wave_len);
         let wave = std::mem::replace(&mut remaining_plans, rest);
         let (outputs, wave_traces): (Vec<Option<ParallelStepOutput>>, Vec<StepFork>) =

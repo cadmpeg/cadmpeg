@@ -141,9 +141,9 @@ fn mirror_plane_binding_falls_back_when_identity_has_no_persistent_value() {
     assert_eq!(
         construction.plane,
         cadmpeg_f3d_native::records::feature::patterns::DesignPlane::from_parts(
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
                 .expect("finite plane origin"),
-            cadmpeg_ir::units::FiniteVector3::new(Vector3::new(0.0, 0.0, 1.0))
+            cadmpeg_ir::scalar::FiniteVector3::new(Vector3::new(0.0, 0.0, 1.0))
                 .expect("finite plane normal")
         )
     );
@@ -170,9 +170,9 @@ fn mirror_plane_binding_falls_back_when_identity_has_no_persistent_value() {
     assert_eq!(
         construction.plane,
         cadmpeg_f3d_native::records::feature::patterns::DesignPlane::from_parts(
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                 .expect("finite plane origin"),
-            cadmpeg_ir::units::FiniteVector3::new(Vector3::new(1.0, 0.0, 0.0))
+            cadmpeg_ir::scalar::FiniteVector3::new(Vector3::new(1.0, 0.0, 0.0))
                 .expect("finite plane normal")
         )
     );
@@ -584,8 +584,8 @@ fn an_origin_plane_identity_keeps_its_plane_when_an_asm_face_shares_it() {
     use cadmpeg_ir::math::{Point3, Vector3};
     let plane = |origin, normal| {
         cadmpeg_f3d_native::records::feature::patterns::DesignPlane::from_parts(
-            cadmpeg_ir::units::FinitePoint3::new(origin).expect("finite plane origin"),
-            cadmpeg_ir::units::FiniteVector3::new(normal).expect("finite plane normal"),
+            cadmpeg_ir::scalar::FinitePoint3::new(origin).expect("finite plane origin"),
+            cadmpeg_ir::scalar::FiniteVector3::new(normal).expect("finite plane normal"),
         )
     };
     let historical = plane(Point3::new(1.0, 2.0, 3.0), Vector3::new(0.0, 0.0, 1.0));
@@ -1179,7 +1179,7 @@ fn an_origin_plane_selection_outranks_a_face_reading_with_a_later_recipe() {
 #[test]
 fn origin_mirror_planes_do_not_require_a_unique_history_pair() {
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
     let types =
         crate::test_support::origin_types::origin_design_types("f3d:Design/MetaStream.dat", 39);

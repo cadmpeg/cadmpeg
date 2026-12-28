@@ -399,6 +399,9 @@ pub(crate) enum SldprtLossCode {
     AssemblyComponentsExternal,
     AssemblyVirtualComponentsNotTransferred,
     AssemblyPlacementUnresolved,
+    AssemblyComponentStateUnread,
+    AssemblyComponentDocumentUnread,
+    AssemblyComponentBomUnread,
     AssemblyConfigurationsNotTransferred,
     AssemblyFlexiblePlacementsNotTransferred,
     AssemblyEmbeddedDocumentsNotTransferred,
@@ -523,6 +526,11 @@ pub(crate) enum SldprtLossCode {
     DesignSplitPiecesAssumed,
     /// The angles of a body move do not make its stored transform.
     DesignBodyMoveAnglesDiffer,
+    /// The closing words and the boxes of a surface feature are read by their agreement with the
+    /// features that follow.
+    DesignSurfaceWordsAssumed,
+    /// The side of a surface offset rests on the reversal flag of its object.
+    DesignOffsetSideAssumed,
     DesignFilletRadiusFromRemaining,
     /// Hole starts that no stored result confirms as the start face: the datum
     /// plane that the placement sketch names, and a face reference of that
@@ -558,6 +566,8 @@ pub(crate) enum SldprtLossCode {
     DesignDraftPullSenseAssumed,
     /// The start of a helix without a curve in the solid is taken from the x axis of its sketch.
     DesignHelixFrameAssumed,
+    /// The side and the merge of a thicken are read by the plates of a stored solid.
+    DesignThickenWordsAssumed,
     DesignScaleCenterAssumed,
     /// A sketch-driven pattern keeps two words of its object as native options.
     DesignSketchPatternWordNative,
@@ -965,6 +975,9 @@ impl SldprtLossCode {
                 "assembly.virtual-components-not-transferred"
             }
             Self::AssemblyPlacementUnresolved => "assembly.placement-unresolved",
+            Self::AssemblyComponentStateUnread => "assembly.component-state-unread",
+            Self::AssemblyComponentDocumentUnread => "assembly.component-document-unread",
+            Self::AssemblyComponentBomUnread => "assembly.component-bom-unread",
             Self::AssemblyConfigurationsNotTransferred => "assembly.configurations-not-transferred",
             Self::AssemblyFlexiblePlacementsNotTransferred => {
                 "assembly.flexible-placements-not-transferred"
@@ -1056,6 +1069,8 @@ impl SldprtLossCode {
             Self::DesignInContextConfigurationAssumed => "design.in-context-configuration-assumed",
             Self::DesignSplitPiecesAssumed => "design.split-pieces-assumed",
             Self::DesignBodyMoveAnglesDiffer => "design.body-move-angles-differ",
+            Self::DesignSurfaceWordsAssumed => "design.surface-words-assumed",
+            Self::DesignOffsetSideAssumed => "design.offset-side-assumed",
             Self::DesignFilletRadiusFromRemaining => "design.fillet-radius-from-remaining",
             Self::DesignHoleStartAssumed => "design.hole-start-assumed",
             Self::DesignHoleStartLeastFace => "design.hole-start-least-face",
@@ -1077,6 +1092,7 @@ impl SldprtLossCode {
             Self::DesignDraftSideNative => "design.draft-side-native",
             Self::DesignDraftPullSenseAssumed => "design.draft-pull-sense-assumed",
             Self::DesignHelixFrameAssumed => "design.helix-frame-assumed",
+            Self::DesignThickenWordsAssumed => "design.thicken-words-assumed",
             Self::DesignScaleCenterAssumed => "design.scale-center-assumed",
             Self::DesignSketchPatternWordNative => "design.sketch-pattern-word-native",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
@@ -1473,6 +1489,8 @@ impl SldprtLossCode {
             | Self::DesignInContextConfigurationAssumed
             | Self::DesignSplitPiecesAssumed
             | Self::DesignBodyMoveAnglesDiffer
+            | Self::DesignSurfaceWordsAssumed
+            | Self::DesignOffsetSideAssumed
             | Self::DesignFilletRadiusFromRemaining
             | Self::DesignHoleStartAssumed
             | Self::DesignHoleStartLeastFace
@@ -1494,6 +1512,7 @@ impl SldprtLossCode {
             | Self::DesignDraftSideNative
             | Self::DesignDraftPullSenseAssumed
             | Self::DesignHelixFrameAssumed
+            | Self::DesignThickenWordsAssumed
             | Self::DesignScaleCenterAssumed
             | Self::DesignSketchPatternWordNative
             | Self::DesignFeatureUnresolved
@@ -1528,11 +1547,15 @@ impl SldprtLossCode {
             | Self::DesignDatumPlaneAxisAngled
             | Self::DesignDatumSupportAssumed
             | Self::DesignBlendEdgeGeometryUnavailable
+            | Self::AssemblyComponentStateUnread
+            | Self::AssemblyComponentBomUnread
             | Self::DrawingViewsNotTransferred
             | Self::DrawingSheetSizeUnread
             | Self::AssemblyFlexiblePlacementsNotTransferred => Severity::Warning,
             Self::AssemblyStructureNotTransferred => Severity::Blocking,
-            Self::AssemblyPlacementUnresolved => Severity::Error,
+            Self::AssemblyPlacementUnresolved | Self::AssemblyComponentDocumentUnread => {
+                Severity::Error
+            }
             Self::AssemblyComponentsExternal
             | Self::DrawingModelsExternal
             | Self::AssemblyConfigurationsNotTransferred
@@ -1658,6 +1681,9 @@ impl SldprtLossCode {
             | Self::AssemblyMateLimitsUnread
             | Self::AssemblyMateValueUnread
             | Self::AssemblyPlacementUnresolved
+            | Self::AssemblyComponentStateUnread
+            | Self::AssemblyComponentDocumentUnread
+            | Self::AssemblyComponentBomUnread
             | Self::AssemblyConfigurationsNotTransferred
             | Self::AssemblyFlexiblePlacementsNotTransferred => {
                 LossTaxonomy::AssemblyPlacementsNotTransferred
@@ -1741,6 +1767,8 @@ impl SldprtLossCode {
             | Self::DesignInContextConfigurationAssumed
             | Self::DesignSplitPiecesAssumed
             | Self::DesignBodyMoveAnglesDiffer
+            | Self::DesignSurfaceWordsAssumed
+            | Self::DesignOffsetSideAssumed
             | Self::DesignFilletRadiusFromRemaining
             | Self::DesignHoleStartAssumed
             | Self::DesignHoleStartLeastFace
@@ -1762,6 +1790,7 @@ impl SldprtLossCode {
             | Self::DesignDraftSideNative
             | Self::DesignDraftPullSenseAssumed
             | Self::DesignHelixFrameAssumed
+            | Self::DesignThickenWordsAssumed
             | Self::DesignScaleCenterAssumed
             | Self::DesignSketchPatternWordNative
             | Self::DesignExtrudeSketchEmpty
@@ -2372,6 +2401,9 @@ mod tests {
                 "assembly.components-external",
                 "assembly.virtual-components-not-transferred",
                 "assembly.placement-unresolved",
+                "assembly.component-state-unread",
+                "assembly.component-document-unread",
+                "assembly.component-bom-unread",
                 "assembly.configurations-not-transferred",
                 "assembly.flexible-placements-not-transferred",
                 "assembly.embedded-documents-not-transferred",
@@ -2456,6 +2488,8 @@ mod tests {
                 "design.in-context-configuration-assumed",
                 "design.split-pieces-assumed",
                 "design.body-move-angles-differ",
+                "design.surface-words-assumed",
+                "design.offset-side-assumed",
                 "design.fillet-radius-from-remaining",
                 "design.hole-start-assumed",
                 "design.hole-start-least-face",
@@ -2477,6 +2511,7 @@ mod tests {
                 "design.draft-side-native",
                 "design.draft-pull-sense-assumed",
                 "design.helix-frame-assumed",
+                "design.thicken-words-assumed",
                 "design.scale-center-assumed",
                 "design.sketch-pattern-word-native",
                 "design.extrude-sketch-empty",

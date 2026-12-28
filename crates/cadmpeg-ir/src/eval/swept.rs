@@ -17,9 +17,10 @@ use crate::geometry::{
 use crate::ids::{CurveId, SurfaceId};
 use crate::index::{ModelIndex, StandardIndex};
 use crate::math::portable::Portable;
-use crate::math::{interpolate, Point3, Vector3};
+use crate::math::{Point3, Vector3};
+use crate::scalar::interpolate;
+use crate::scalar::FinitePoint3;
 use crate::scalar::FiniteReal;
-use crate::units::FinitePoint3;
 use cadmpeg_core::convert::f64_from_index;
 use std::convert::Infallible;
 

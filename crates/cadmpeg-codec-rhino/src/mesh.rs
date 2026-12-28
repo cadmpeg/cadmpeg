@@ -17,8 +17,8 @@ use cadmpeg_core::decode::{
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteBinary32;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::tessellation::{Tessellation, TessellationChannel};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use sha1::{Digest, Sha1};
 
 use crate::chunks::{
@@ -153,22 +153,22 @@ pub(crate) struct MeshDecodeOptions<'a> {
 }
 
 pub(crate) enum MeshId {
-    Ready(cadmpeg_ir::tessellation::TessellationId),
+    Ready(cadmpeg_ir::ids::TessellationId),
     ExtrusionCache(usize),
     V5ExtrusionCache(usize),
 }
 
 impl MeshId {
-    fn into_tessellation_id(self) -> Result<cadmpeg_ir::tessellation::TessellationId, CodecError> {
+    fn into_tessellation_id(self) -> Result<cadmpeg_ir::ids::TessellationId, CodecError> {
         match self {
             Self::Ready(id) => Ok(id),
-            Self::ExtrusionCache(index) => cadmpeg_ir::tessellation::TessellationId::mint(format!(
-                "rhino:extrusion:mesh-cache#{index}"
+            Self::ExtrusionCache(index) => {
+                cadmpeg_ir::ids::TessellationId::mint(format!("rhino:extrusion:mesh-cache#{index}"))
+                    .map_err(|error| CodecError::Malformed(error.to_string()))
+            }
+            Self::V5ExtrusionCache(index) => cadmpeg_ir::ids::TessellationId::mint(format!(
+                "rhino:extrusion:v5-mesh-cache#{index}"
             ))
-            .map_err(|error| CodecError::Malformed(error.to_string())),
-            Self::V5ExtrusionCache(index) => cadmpeg_ir::tessellation::TessellationId::mint(
-                format!("rhino:extrusion:v5-mesh-cache#{index}"),
-            )
             .map_err(|error| CodecError::Malformed(error.to_string())),
         }
     }
@@ -1661,7 +1661,7 @@ mod tests {
             writer_version: None,
             association: None,
             id: crate::mesh::MeshId::Ready(
-                cadmpeg_ir::tessellation::TessellationId::mint(id).expect("valid identity"),
+                cadmpeg_ir::ids::TessellationId::mint(id).expect("valid identity"),
             ),
             scale: MillimeterScale::IDENTITY,
             userdata,

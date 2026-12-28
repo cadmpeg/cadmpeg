@@ -283,3 +283,220 @@ fn feature_selection_face_node_with_multiple_faces_merges_as_assumed_form() {
     assert!(!has_loss(&result, CatiaLossCode::DesignNamesUnstated, ""));
     assert!(has_loss(&result, CatiaLossCode::DesignNameFormAssumed, ""));
 }
+
+#[test]
+fn sheet_metal_corner_and_chamfer_name_blended_and_partial_faces() {
+    for (corner_class, corner_id) in [("CATSmCorner", 62_u8), ("CATSmChamfer", 63_u8)] {
+        let shm = 64_u8;
+        let mut records = part(
+            label(FIRST, "2(E(E,1)(E,2))", &[shm, PAD, PAD]),
+            end(SECOND),
+        );
+        records.extend([
+            NamedEntity::new(corner_id, corner_class).roster("_FtrList", &[shm]),
+            NamedEntity::new(shm, "CATSHM_FeatForTopoStorage"),
+        ]);
+        let stream = named_part(&[PAD, corner_id, DRAFT, FILLET, PATTERN], records);
+        let result = decode(
+            outer_container_catpart(&stream).0,
+            &DecodeOptions::default(),
+        );
+        assert_eq!(design_findings(&result), Vec::<String>::new());
+        let ir = result.ir();
+        let pad = feature(ir, PAD);
+        let corner = feature(ir, corner_id);
+        let pad_start = generated(NameKind::Face, &pad, Some(GenerationRole::Start), None);
+        let pad_end = generated(NameKind::Face, &pad, Some(GenerationRole::End), None);
+        let mut between = vec![pad_start, pad_end.clone()];
+        between.sort_unstable();
+        let blend = TopoName::Blend {
+            feature: corner.clone(),
+            between,
+            index: None,
+        };
+        assert_eq!(picked(ir).1, edge_of(blend, pad_end));
+        assert!(!has_loss(&result, CatiaLossCode::DesignNamesUnstated, ""));
+
+        assert!(merges(corner_class));
+        assert!(generates(corner_class));
+        let native = CatiaNative::decode(&stream);
+        let named_records = NamedRecords::new(&stream, &native);
+        let graph = native.object_graphs[0].id.as_str();
+        let mut st = stated();
+        st.features.insert(u32::from(PAD), pad);
+        st.features.insert(u32::from(corner_id), corner.clone());
+        with_service_context(|ctx| {
+            let reports = NamingReports::default();
+            let names = Names::new(
+                ctx,
+                &named_records,
+                graph,
+                &reports,
+                &BTreeMap::new(),
+                &HashMap::new(),
+                st,
+            );
+            let corner_rec = named_records
+                .record(graph, u32::from(corner_id))
+                .expect("rec");
+            let made = Making {
+                record: corner_rec,
+                feature: &corner,
+                key: "1",
+                kind: NameKind::Face,
+            };
+            let mut room = MAX_LABEL_NAME_NODES;
+            let partial = names
+                .partly(&made, &[&Cell::Unnamed], &mut room)
+                .expect("sheet-metal blend generates keyed faces");
+            assert!(matches!(partial, Cell::Entity(entity) if entity.partial && entity.assumed));
+        });
+    }
+}
+
+#[test]
+fn feature_fedge_selects_edge_kind_and_rejects_three_faces() {
+    let mut records = part(side(FIRST), end(SECOND));
+    records.extend([
+        NamedEntity::new(60, "FeatureFEDGE"),
+        NamedEntity::new(61, "FeatureFEDGE"),
+        label(62, "2(E(E,1)(E,2))", &[60, PAD, PAD]),
+        label(63, "2(E(E,1)(E,2)(E,0))", &[61, PAD, PAD, PAD]),
+        label(64, "2(E(E,1))", &[60, PAD]),
+    ]);
+    let stream_with = named_part(&[PAD, DRAFT, FILLET, PATTERN], records);
+    let native = CatiaNative::decode(&stream_with);
+    let named_records = NamedRecords::new(&stream_with, &native);
+    let graph = native.object_graphs[0].id.as_str();
+    let pad = id(PAD);
+    let mut st = stated();
+    st.features.insert(u32::from(PAD), pad.clone());
+    with_service_context(|ctx| {
+        let reports = NamingReports::default();
+        let names = Names::new(
+            ctx,
+            &named_records,
+            graph,
+            &reports,
+            &BTreeMap::new(),
+            &HashMap::new(),
+            st,
+        );
+        assert!(selects("FeatureFEDGE"));
+        assert_eq!(names.own_kind(60), Some(NameKind::Edge));
+        let mut room = MAX_LABEL_NAME_NODES;
+        let two_faces = names
+            .evaluated(
+                named_records.record(graph, 62).expect("two-face"),
+                NameKind::Edge,
+                &mut room,
+            )
+            .expect("edge between two faces");
+        let expected = between(
+            [
+                generated(NameKind::Face, &pad, Some(GenerationRole::Start), None),
+                generated(NameKind::Face, &pad, Some(GenerationRole::End), None),
+            ]
+            .into_iter()
+            .collect(),
+        );
+        assert!(matches!(
+            two_faces.as_ref(),
+            Cell::Entity(entity) if entity.assumed && entity.name == expected
+        ));
+        assert!(names
+            .evaluated(
+                named_records.record(graph, 63).expect("three-face"),
+                NameKind::Edge,
+                &mut room,
+            )
+            .is_none());
+        let passthrough = names
+            .evaluated(
+                named_records.record(graph, 64).expect("one-face"),
+                NameKind::Face,
+                &mut room,
+            )
+            .expect("single-child passthrough");
+        assert!(matches!(passthrough.as_ref(), Cell::Entity(entity) if !entity.assumed));
+    });
+}
+
+#[test]
+fn projected_set_node_resolves_unique_decoded_element_only_without_key() {
+    for (count, label_text) in [(1_usize, "2(E,0(E))"), (1, "2(E,0(E,1))"), (2, "2(E,0(E))")] {
+        let mut records = vec![
+            NamedEntity::new(PAD, "Pad").one("Profile", 9),
+            NamedEntity::new(9, "Profile").list("ProfileList", &[SKETCH]),
+            NamedEntity::new(SKETCH, "PRTSketch")
+                .named("Sketch")
+                .owned_by(9)
+                .roster("_FtrList", &[6, 70]),
+            NamedEntity::new(6, "SolveManager"),
+            NamedEntity::new(71, "R7Imported3DGeometry")
+                .property("DataType", Property::Integer(2))
+                .property(
+                    "DataBloc",
+                    Property::Reals(vec![0.0, 0.0, 1.0, 0.0, 0.0, 5.0, 1.0]),
+                ),
+            NamedEntity::new(72, "R7Imported3DGeometry")
+                .property("DataType", Property::Integer(2))
+                .property(
+                    "DataBloc",
+                    Property::Reals(vec![0.0, 2.0, 1.0, 0.0, 0.0, 5.0, 1.0]),
+                ),
+            NamedEntity::new(70, "R7ProjectedGeometrySet")
+                .one("ImportedGeometry", 73)
+                .roster("_FtrList", if count == 1 { &[71] } else { &[71, 72] }),
+            NamedEntity::new(73, "GSMPlane"),
+            NamedEntity::new(DRAFT, "Draft"),
+            NamedEntity::new(FILLET, "EdgeFillet").list("RibbonList", &[27]),
+            NamedEntity::new(27, "CstEdgeRibbon").list("ObjectList", &[EDGE]),
+            NamedEntity::new(EDGE, "FeatureREDGE").one("Label", 31),
+            NamedEntity::new(31, "BrpIRedge")
+                .one("_LeftSupport", 32)
+                .one("_RightSupport", 33),
+            NamedEntity::new(32, "BrpRsur").one("_Support", FIRST),
+            NamedEntity::new(33, "BrpRsur").one("_Support", SECOND),
+            label(FIRST, label_text, &[PAD_SOLID, 70]),
+            end(SECOND),
+            NamedEntity::new(PATTERN, "RectPattern").one("Line1", 4),
+            NamedEntity::new(PAD_SOLID, "Solid").owned_by(PAD),
+            NamedEntity::new(DRAFT_SOLID, "Solid").owned_by(DRAFT),
+            NamedEntity::new(FILLET_SOLID, "Solid").owned_by(FILLET),
+            NamedEntity::new(BODY_SOLID, "Solid").owned_by(3),
+        ];
+        if count == 1 {
+            records.retain(|e| e.entity_id != 72);
+        }
+        let result = decoded(records, None);
+        assert_eq!(design_findings(&result), Vec::<String>::new());
+        let ir = result.ir();
+        let expected_gen = if count == 1 && label_text == "2(E,0(E))" {
+            assert_eq!(ir.design.sketch_entities.len(), 1);
+            Some(Generator::SketchEntity(
+                ir.design.sketch_entities[0].id.clone(),
+            ))
+        } else {
+            None
+        };
+        let side = generated(
+            NameKind::Face,
+            &feature(ir, PAD),
+            Some(GenerationRole::Side),
+            expected_gen,
+        );
+        let end = generated(
+            NameKind::Face,
+            &feature(ir, PAD),
+            Some(GenerationRole::End),
+            None,
+        );
+        if count == 1 && label_text == "2(E,0(E))" {
+            assert_eq!(picked(ir).1, edge_of(side, end));
+            assert!(!has_loss(&result, CatiaLossCode::DesignNameFormAssumed, ""));
+        } else {
+            assert!(has_loss(&result, CatiaLossCode::DesignNameFormAssumed, ""));
+        }
+    }
+}

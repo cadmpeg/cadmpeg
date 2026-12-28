@@ -265,6 +265,21 @@ fn stored_inputs<'a>(
     stored.into_iter()
 }
 
+/// Those of `features` whose input state is in none of `evaluations`, so that no face stands in it.
+pub(in crate::design_v11) fn unstored_inputs<'a>(
+    timeline: &ContainerId,
+    features: &'a [Feature],
+    evaluations: impl Iterator<Item = &'a Evaluation>,
+) -> impl Iterator<Item = &'a FeatureId> {
+    let states = evaluations.map(|evaluation| &evaluation.of).collect();
+    let held = features.iter();
+    let held = held.map(|feature| (&feature.id, feature.is_stateless()));
+    let stored = stored_inputs(timeline, &held.collect::<Vec<_>>(), &states);
+    let stored = stored.collect::<HashSet<_>>();
+    let ids = features.iter().map(|feature| &feature.id);
+    ids.filter(move |id| !stored.contains(id))
+}
+
 pub(in crate::design_v11) fn current_faces<'a>(
     identities: &'a [NativeIdentity<FaceId>],
     makers: &'a HashMap<&'a FaceId, usize>,
@@ -1266,16 +1281,16 @@ impl Reader<'_, '_> {
         }
         let at = Evaluated::State(Position::After(Member::Feature(feature.clone())));
         found.corner_solids.extend(self.broken_corner(index, state));
+        let lookup = resolved::StateLookup::new(state, identities);
         for next in self.features.iter().skip(index).skip(1) {
             let corners = self
                 .corner_breaks
                 .get(&next.id)
                 .filter(|_| !next.is_stateless());
-            let resolution = resolved::resolve_operation(
+            let resolution = resolved::resolve_operation_in(
                 self.ctx,
                 corners.unwrap_or(&next.definition.operation),
-                state,
-                identities,
+                &lookup,
             )?;
             if corners.is_some() {
                 if let (Some((operation, derived)), false) =

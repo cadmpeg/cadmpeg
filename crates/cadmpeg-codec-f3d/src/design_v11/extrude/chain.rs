@@ -6,9 +6,9 @@ use std::f64::consts::TAU;
 
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::options::WallSide;
-use cadmpeg_ir::math::planar::segment::{counterclockwise_sweep, PlanarSegment};
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::numeric::planar::segment::{counterclockwise_sweep, PlanarSegment};
+use cadmpeg_ir::scalar::FinitePoint2;
 
 const JOIN_TOLERANCE: f64 = 1e-9;
 
