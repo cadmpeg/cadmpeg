@@ -628,7 +628,7 @@ impl Reader<'_> {
 
     fn along(&mut self, operands: &PatternOperands<'_>) -> PatternLayout {
         let path = sole(&operands.paths)
-            .cloned()
+            .copied()
             .and_then(|path| self.sketch(&path.id))
             .unwrap_or_else(|| self.unread_picks("the path of a pattern"));
         PatternLayout::Path {
@@ -656,13 +656,13 @@ impl Reader<'_> {
     }
 
     fn mirror(&mut self, operands: &PatternOperands<'_>) -> PatternLayout {
-        let frame = sole(&operands.planes).cloned();
+        let frame = sole(&operands.planes).copied();
         let walked = self.context.read.mirror(self.record);
         let resolved = frame
             .or_else(|| stored_plane_frame(walked?.stored_plane?))
             .and_then(|frame| datum::plane_value(frame, &self.context.read.tolerances));
         let datum = sole(&operands.plane_sources)
-            .cloned()
+            .copied()
             .or_else(|| self.walked_mirror_plane())
             .and_then(|record| self.context.features.get(&record.id))
             .filter(|feature| self.context.precedes(feature, &self.feature.id))
