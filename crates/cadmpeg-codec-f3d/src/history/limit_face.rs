@@ -191,12 +191,12 @@ pub(crate) fn bind(
                 let operands = places
                     .get_or_insert_with(|| OperandPlaces::of(input.operands))
                     .list(input.operands);
-                group
-                    .members()
-                    .iter()
-                    .flat_map(|member| operands.at(group, member.value))
-                    .any(|operand| is_member(operand, group, stream))
-                    .then_some((group, start, offset, is_sole))
+                let held = group.members().iter().any(|member| {
+                    operands
+                        .at(group, member.value)
+                        .any(|operand| is_member(operand, group, stream))
+                });
+                held.then_some((group, start, offset, is_sole))
             })
             .collect();
         let Some(places) = places.as_ref().filter(|_| !qualifying.is_empty()) else {

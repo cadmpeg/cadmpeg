@@ -724,7 +724,7 @@ fn a_form_selection_group_has_the_version_of_its_only_row() {
         (GROUP, 0, &[1, 1, 2, 5]),
         (GROUP, 0, &[2]),
         (GROUP, 1, &[3]),
-        (FORM_SURFACE_TYPE_GUID, 0, &[4, 5]),
+        (super::FORM_SURFACE_TYPE_GUID, 0, &[4, 5]),
     ]);
     let groups = FormRecordTypes::of(&meta).selection_groups;
     let versions = [1, 2, 3, 4, 5].map(|group| groups.get(&group).copied());
