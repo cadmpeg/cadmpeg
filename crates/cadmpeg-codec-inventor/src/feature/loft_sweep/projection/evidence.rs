@@ -6,7 +6,7 @@ use crate::feature::history_views::{
 };
 use crate::feature::naming_attribute::NamingAttribute;
 use crate::feature::operation::BodyBoolean;
-use crate::feature::profile::selection::{PathCurve, PathSpan, SweepCurve};
+use crate::feature::profile::selection::{PathSpan, SweepCurve};
 use crate::loss::InventorLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -163,15 +163,20 @@ fn owned_faces_in(
     Some(selected)
 }
 
-struct SweepFace<'a> {
-    face: &'a Face,
-    section: i64,
-    span: i64,
-    role: i64,
-    surface: &'a SolvedSurfaceGeometry,
+enum Swept<'a> {
+    Cap {
+        face: &'a Face,
+        role: i64,
+        plane: &'a PlaneSurface,
+    },
+    Side {
+        section: i64,
+        span: i64,
+        surface: &'a SolvedSurfaceGeometry,
+    },
 }
 
-fn sweep_faces(ir: &CadIr, generator: u32, joined: bool) -> Option<Vec<SweepFace<'_>>> {
+fn sweep_faces(ir: &CadIr, generator: u32, joined: bool) -> Option<Vec<Swept<'_>>> {
     owned_faces_in(ir.into(), generator, joined)?
         .into_iter()
         .map(|named| {
@@ -192,13 +197,19 @@ fn sweep_faces(ir: &CadIr, generator: u32, joined: bool) -> Option<Vec<SweepFace
             let SurfaceGeometry::Solved(surface) = &surface.geometry else {
                 return None;
             };
-            Some(SweepFace {
-                face: named.face,
-                section: *section,
-                span: *span,
-                role: *role,
-                surface,
-            })
+            match (*section, *span, *role, surface) {
+                (0, 0, 4 | 12, SolvedSurfaceGeometry::Plane(plane)) => Some(Swept::Cap {
+                    face: named.face,
+                    role: *role,
+                    plane,
+                }),
+                (section, span, 20, surface) => Some(Swept::Side {
+                    section,
+                    span,
+                    surface,
+                }),
+                _ => None,
+            }
         })
         .collect()
 }
@@ -209,23 +220,16 @@ pub(in crate::feature::loft_sweep) fn sweep(
     joined_body: bool,
     radius: f64,
     profile: i64,
-    path: &[(i64, Option<PathCurve>)],
+    path: &[(i64, Option<SweepCurve>)],
     endpoints: [Point3; 2],
 ) -> Option<()> {
     let faces = sweep_faces(ir, generator, joined_body)?;
     let joined = |span: i64| path.iter().find(|(name, _)| *name == span)?.1;
     let mut caps = HashMap::new();
     let mut spans = HashSet::new();
-    for &SweepFace {
-        face,
-        section,
-        span,
-        role,
-        surface,
-    } in &faces
-    {
-        match (section, span, role, surface) {
-            (0, 0, 4 | 12, SolvedSurfaceGeometry::Plane(_)) => {
+    for swept in faces {
+        match swept {
+            Swept::Cap { face, role, .. } => {
                 if caps
                     .insert(role, cap_center(&ir.geometry, face, radius)?)
                     .is_some()
@@ -233,25 +237,31 @@ pub(in crate::feature::loft_sweep) fn sweep(
                     return None;
                 }
             }
-            (section, span, 20, SolvedSurfaceGeometry::Cylinder(cylinder))
-                if section == profile
-                    && (cylinder.radius().get() - radius).abs() <= EPS_SWEEP_RADIUS_MM
-                    && joined(span).is_none_or(|curve| along_line(cylinder, curve)) =>
+            Swept::Side {
+                section,
+                span,
+                surface: SolvedSurfaceGeometry::Cylinder(cylinder),
+            } if section == profile
+                && (cylinder.radius().get() - radius).abs() <= EPS_SWEEP_RADIUS_MM
+                && joined(span).is_none_or(|curve| along_line(cylinder, curve)) =>
             {
                 if !spans.insert(span) {
                     return None;
                 }
             }
-            (section, span, 20, SolvedSurfaceGeometry::Torus(torus))
-                if section == profile
-                    && (torus.minor_radius().get().abs() - radius).abs() <= EPS_SWEEP_RADIUS_MM
-                    && joined(span).is_none_or(|curve| about_arc(torus, curve)) =>
+            Swept::Side {
+                section,
+                span,
+                surface: SolvedSurfaceGeometry::Torus(torus),
+            } if section == profile
+                && (torus.minor_radius().get().abs() - radius).abs() <= EPS_SWEEP_RADIUS_MM
+                && joined(span).is_none_or(|curve| about_arc(torus, curve)) =>
             {
                 if !spans.insert(span) {
                     return None;
                 }
             }
-            _ => return None,
+            Swept::Side { .. } => return None,
         }
     }
     if caps.len() != 2
@@ -397,23 +407,17 @@ fn partition_from(
     let mut caps: Vec<(i64, &PlaneSurface)> = Vec::new();
     let mut pairs = HashSet::new();
     let mut repeated = false;
-    for &SweepFace {
-        section: name,
-        span,
-        role,
-        surface,
-        ..
-    } in &faces
-    {
-        match (name, span, role) {
-            (0, 0, 4 | 12) => {
-                let SolvedSurfaceGeometry::Plane(plane) = surface else {
-                    return None;
-                };
+    for swept in faces {
+        match swept {
+            Swept::Cap { role, plane, .. } => {
                 repeated |= caps.iter().any(|(seen, _)| *seen == role);
                 caps.push((role, plane));
             }
-            (name, span, 20) => {
+            Swept::Side {
+                section: name,
+                span,
+                surface,
+            } => {
                 let curve = section.iter().find(|(key, _)| *key == name)?.1;
                 let (joined, pose) = motions.iter().find(|(joined, _)| joined.name == span)?;
                 if !surface_of_pair(moved(*pose, curve)?, joined.curve, surface) {
@@ -421,7 +425,6 @@ fn partition_from(
                 }
                 repeated |= !pairs.insert((name, span));
             }
-            _ => return None,
         }
     }
     if pairs.is_empty() {
@@ -612,9 +615,9 @@ fn torus_about(
 
 fn along_line(
     cylinder: &cadmpeg_ir::geometry::analytic::CylinderSurface,
-    curve: PathCurve,
+    curve: SweepCurve,
 ) -> bool {
-    let PathCurve::Line { start, end } = curve else {
+    let SweepCurve::Line { start, end } = curve else {
         return false;
     };
     let axis = *cylinder.frame().axis().as_raw();
@@ -630,11 +633,17 @@ fn along_line(
         && off_axis(end) <= EPS_SWEEP_PATH_MM
 }
 
-fn about_arc(torus: &cadmpeg_ir::geometry::analytic::TorusSurface, curve: PathCurve) -> bool {
-    let PathCurve::Arc { center, radius } = curve else {
+fn about_arc(torus: &cadmpeg_ir::geometry::analytic::TorusSurface, curve: SweepCurve) -> bool {
+    let SweepCurve::Arc {
+        center,
+        radius,
+        normal,
+    } = curve
+    else {
         return false;
     };
-    same_point_within(torus.center().get(), center, EPS_SWEEP_PATH_MM)
+    is_parallel(*torus.frame().axis().as_raw(), normal)
+        && same_point_within(torus.center().get(), center, EPS_SWEEP_PATH_MM)
         && (torus.major_radius().get() - radius).abs() <= EPS_SWEEP_RADIUS_MM
 }
 
@@ -916,6 +925,12 @@ fn loft_owned_consistent(
                 _ => false,
             }
         } else if name == LEGACY_CAP_CLASS || name == LEGACY_SIDE_CLASS {
+            if matches!(
+                source_summary(&attribute.values),
+                Some((1, first)) if first != i64::from(generator)
+            ) {
+                continue;
+            }
             let Some(record) = LegacyRecord::read(attribute) else {
                 return false;
             };
@@ -1141,10 +1156,10 @@ enum LegacyOwner {
     Refused,
 }
 
-fn first_source(values: &[Option<AttributeValue>]) -> Option<i64> {
+fn source_summary(values: &[Option<AttributeValue>]) -> Option<(i64, i64)> {
     match values.get(5..8)? {
-        [Some(AttributeValue::Integer(_)), Some(AttributeValue::Integer(1..)), Some(AttributeValue::Integer(first))] => {
-            Some(*first)
+        [Some(AttributeValue::Integer(_)), Some(AttributeValue::Integer(count @ 1..)), Some(AttributeValue::Integer(first))] => {
+            Some((*count, *first))
         }
         _ => None,
     }
@@ -1172,7 +1187,10 @@ impl LegacyRecord {
 }
 
 fn legacy_name_tail(attribute: &SourceAttribute, generator: u32) -> LegacyOwner {
-    if first_source(&attribute.values) != Some(i64::from(generator)) {
+    if !matches!(
+        source_summary(&attribute.values),
+        Some((_, first)) if first == i64::from(generator)
+    ) {
         return LegacyOwner::Other;
     }
     let owned = || {
@@ -1201,6 +1219,12 @@ fn legacy_owned_faces(ir: ResultGeometry<'_>, generator: u32) -> Option<Vec<Lega
             LEGACY_SIDE_CLASS => false,
             _ => continue,
         };
+        if matches!(
+            source_summary(&attribute.values),
+            Some((1, first)) if first != i64::from(generator)
+        ) {
+            continue;
+        }
         let record = LegacyRecord::read(attribute)?;
         if !record.names_source(generator) {
             continue;

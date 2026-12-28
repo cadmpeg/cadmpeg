@@ -397,7 +397,8 @@ pub(crate) fn project(
                 "thread feature {id:#x} leaves pitch, hand, modeled flag, and the \
                  direction code unread{standard_note}"
             )));
-            let incomplete = has_unread || read.thread.spec.length.is_none();
+            let incomplete =
+                has_unread || read.thread.spec.length.is_none() || read.selection_incomplete;
             Ok((FeatureOperation::Thread(Box::new(read.thread)), incomplete))
         },
     );
@@ -762,5 +763,64 @@ mod tests {
         assert!(note.message.contains("0xa"));
         assert!(note.message.contains("direction slot target"));
         assert!(note.message.contains("start slot target"));
+    }
+
+    #[test]
+    fn incomplete_face_proxy_marks_thread_unstated() {
+        let prop = prop_object(
+            DEPTH_MODE_FULL,
+            THREAD_EXTERNAL,
+            8.0,
+            6.647,
+            6.466,
+            "M8",
+            "ISO Test",
+        );
+        let mut face = cylinder_proxy();
+        face[24..28].copy_from_slice(&2_u32.to_le_bytes());
+        let classes = ["CLSID_JMPart", PROP_DATA_CLASS, PROXY_CLASS, DOUBLE_CLASS];
+        let objects = [
+            TestObject {
+                id: 10,
+                form: 0,
+                flags: 0,
+                body: thread_part(11, 12, 0, 0, 0),
+            },
+            TestObject {
+                id: 11,
+                form: 1,
+                flags: 0,
+                body: prop[8..].to_vec(),
+            },
+            TestObject {
+                id: 12,
+                form: 2,
+                flags: 0,
+                body: face,
+            },
+        ];
+        let (cluster_bytes, map_bytes) = cluster_and_map(&objects);
+        let map = SpaceMap::parse(&map_bytes).unwrap();
+        let maps = [(0, map)];
+        let cluster = Cluster::parse_many(&cluster_bytes, &maps).unwrap();
+        let types = TypeTable::parse(&type_table(&classes, &[])).unwrap();
+        let listed = [Listed {
+            object: 10,
+            kind: crate::feature_list::Kind::Function(Some(THREAD_FUNCTION.to_owned())),
+            suppressed: Some(false),
+        }];
+        let operation =
+            FeatureOperation::unresolved(cadmpeg_ir::design::feature::OperationFamily::Thread);
+        let mut ir = crate::test_support::design_of([(10, operation)]);
+        let mut losses = Vec::new();
+        project(&cluster, &types, &listed, &mut ir, &mut losses);
+        assert!(matches!(
+            ir.design.features[0].definition.operation,
+            FeatureOperation::Thread(_)
+        ));
+        assert!(losses
+            .iter()
+            .any(|loss| loss.code.local_code() == "feature.selection-unread"));
+        assert_eq!(ir.design.features[0].unstated, Some(Unstated::Members));
     }
 }

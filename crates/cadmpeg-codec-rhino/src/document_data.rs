@@ -12,7 +12,7 @@ use serde::Serialize;
 use std::ops::Range;
 
 use crate::chunks::{chunk_at, ArchiveVersion, BoundedReader, FramingError};
-use crate::class_wrapper::{parse_userdata, UserdataDescriptor};
+use crate::class_wrapper::{parse_userdata, require_long, require_short_zero, UserdataDescriptor};
 use crate::container::{NativeInstall, Scan};
 use crate::records::{OpaqueRecord, Record};
 use crate::settings::{scaled_coordinate, utf16_retained, MillimeterScale, UnitBinding};
@@ -494,6 +494,7 @@ fn render_userdata(
     data: &[u8],
     record: &Record,
     archive: ArchiveVersion,
+    checksum_warnings: &mut Diagnostics,
 ) -> Result<RenderUserdataDescriptor, FramingError> {
     let mut offset = record.body().start;
     let mut items = Vec::new();
@@ -502,25 +503,14 @@ fn render_userdata(
         let chunk = chunk_at(data, offset, record.body().end, archive, false)?;
         match chunk.typecode {
             CLASS_USERDATA => {
-                if chunk.short() {
-                    return Err(FramingError::structural(
-                        chunk.header_start,
-                        "render userdata item must be a long chunk",
-                    ));
-                }
+                require_long(&chunk, CLASS_USERDATA)?;
 
-                let mut checksum_warnings = Diagnostics::new();
-                let item = parse_userdata(data, &chunk, archive, &mut checksum_warnings)?;
+                let item = parse_userdata(data, &chunk, archive, checksum_warnings)?;
                 items.push(item);
                 offset = chunk.next_offset();
             }
             CLASS_END => {
-                if !chunk.short() || chunk.value()? != 0 {
-                    return Err(FramingError::structural(
-                        chunk.header_start,
-                        "render userdata class end must be a short zero chunk",
-                    ));
-                }
+                require_short_zero(&chunk, CLASS_END)?;
                 return Ok(RenderUserdataDescriptor {
                     source: record.range.clone(),
                     items,
@@ -648,7 +638,6 @@ pub(crate) fn install(
     let mut renders = Vec::new();
     let mut losses = Vec::new();
     let mut opaque_records = Vec::new();
-    let mut render_settings_seen = false;
     for table in &scan.tables {
         if table.typecode & !0x0000_8000 != SETTINGS_TABLE {
             continue;
@@ -721,35 +710,39 @@ pub(crate) fn install(
                 ) {
                     Ok(value) => {
                         renders.push(value);
-                        render_settings_seen = true;
                         Ok(())
                     }
                     Err(error) => Err(error),
                 }
             } else if record.typecode == RENDER_USERDATA {
-                if render_settings_seen {
-                    match render_userdata(scan.data, record, scan.archive) {
-                        Ok(_) => {
-                            opaque_records.push(OpaqueRecord {
-                                table_typecode: table.typecode,
-                                record: record.clone(),
-                            });
-                            continue;
+                let mut checksum_warnings = Diagnostics::new();
+                match render_userdata(scan.data, record, scan.archive, &mut checksum_warnings) {
+                    Ok(_) => {
+                        for warning in checksum_warnings {
+                            let code = warning
+                                .code
+                                .unwrap_or(crate::loss::RhinoLossCode::IntegrityFailure);
+                            losses.push(code.note(warning.message));
                         }
-                        Err(error) => Err(error),
+                        opaque_records.push(OpaqueRecord {
+                            table_typecode: table.typecode,
+                            record: record.clone(),
+                        });
+                        continue;
                     }
-                } else {
-                    opaque_records.push(OpaqueRecord {
-                        table_typecode: table.typecode,
-                        record: record.clone(),
-                    });
-                    continue;
+                    Err(error) => Err(error),
                 }
             } else {
                 continue;
             };
             if let Err(error) = result {
                 let error = error.unless_limit()?;
+                losses.push(crate::loss::RhinoLossCode::PresentationRecordDropped.note(
+                    format_args!(
+                        "setting record {:#010x} at offset {} could not be parsed: {error}",
+                        record.typecode, record.range.start
+                    ),
+                ));
                 opaque_records.push(OpaqueRecord {
                     table_typecode: table.typecode,
                     record: record.clone(),

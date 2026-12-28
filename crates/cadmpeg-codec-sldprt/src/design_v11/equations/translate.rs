@@ -129,9 +129,8 @@ impl Typing<'_> {
     fn blind(&self, quantity: Quantity) -> Option<Blind> {
         match quantity {
             Quantity::REAL => Some(Blind::Dimensionless),
-            Quantity::LENGTH => Some(Blind::Unit(self.length_unit?)),
-            Quantity::ANGLE => Some(Blind::Unit(UnitSymbol::Deg)),
-            _ => None,
+            other => crate::history::parameters::eval::blind_unit(other, self.length_unit)
+                .map(Blind::Unit),
         }
     }
 

@@ -101,7 +101,8 @@ fn unselected(
     {
         return Ok(target.face.is_none());
     }
-    let mut selection = selected_limit(scope, group, inputs.resolution.operands)?;
+    let operands = inputs.resolution.places.list(inputs.resolution.operands);
+    let mut selection = selected_limit(scope, group, &operands)?;
     if let Some(state) = extrude_selection_state(scope, inputs.scope_histories, inputs.histories) {
         let history = &inputs.histories[state.history];
         let transition = history.states()[state.state].transition.as_ref();
@@ -114,7 +115,7 @@ fn unselected(
                 &mut selection,
                 scope,
                 inputs.resolution.groups,
-                inputs.resolution.operands,
+                &operands,
                 &transition.topology.faces.updated,
             );
         }

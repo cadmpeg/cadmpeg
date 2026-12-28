@@ -505,7 +505,7 @@ pub(super) fn linked_coordinate_line_endpoints<'a>(
     {
         return None;
     }
-    (first.id() != second.id()).then_some([first, second])
+    super::typed_relations::distinct_endpoints([first, second])
 }
 
 pub(super) fn coordinate_line_endpoints_with_linked_point<'a>(
