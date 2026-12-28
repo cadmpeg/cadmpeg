@@ -634,7 +634,7 @@ impl TrackedUnknownEntry {
     #[must_use]
     pub const fn retained_kind(&self) -> Option<crate::brep::loss::RetainedKind> {
         use crate::brep::loss::RetainedKind;
-        if matches!(self.order_key.pass(), OrderPass::Shells) {
+        if self.order_key.pass_ordinal() == OrderPass::Shells.ordinal() {
             return Some(RetainedKind::Shell);
         }
         if (self.triggers.0 & PassthroughTriggerMask::INVALID_TVERTEX_TOL) != 0 {
