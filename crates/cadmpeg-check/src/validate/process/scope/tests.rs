@@ -17,10 +17,10 @@ use cadmpeg_ir::process::operation::{GeometryRole, GeometrySource, ProcessGeomet
 use cadmpeg_ir::process::setup::Step;
 use cadmpeg_ir::process::ProcessConstruction;
 use cadmpeg_ir::report::Severity;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::test_support::process::{
     document, id, place_pin, width_through, workpiece_selection,
 };
-use cadmpeg_ir::units::FinitePoint3;
 
 #[test]
 fn every_setup_machines_a_design_scope() {

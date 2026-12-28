@@ -7,7 +7,7 @@ use std::num::NonZeroU32;
 use cadmpeg_core::decode::{bounded_len, index_from_u32, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::scalar::FinitePoint2;
 
 use crate::psb::{self, array_count_and_entity_ref, expand_compact_slot_code};
 use crate::scalar;
@@ -48,7 +48,7 @@ pub(crate) struct FeatureParameterFrame {
     pub(crate) kind: FeatureParameterFrameKind,
     pub(crate) owner: FeatureParameterFrameOwner,
     pub(crate) body: Vec<u8>,
-    pub(crate) decoded_values: Option<cadmpeg_ir::units::FiniteVector<12>>,
+    pub(crate) decoded_values: Option<cadmpeg_ir::scalar::FiniteVector<12>>,
     pub(crate) offset: usize,
 }
 
@@ -531,7 +531,7 @@ impl FeatureTrimEntityTable {
 pub(crate) struct FeatureTrimVertex {
     pub(crate) vertex_id: u32,
     pub(crate) entities: Vec<u32>,
-    pub(crate) section_coordinates: Option<cadmpeg_ir::units::FinitePoint2>,
+    pub(crate) section_coordinates: Option<cadmpeg_ir::scalar::FinitePoint2>,
     pub(crate) offset: usize,
 }
 
@@ -1006,7 +1006,7 @@ pub(crate) struct FeatureSavedConic {
     pub(crate) endpoints: [[Option<f64>; 3]; 2],
     pub(crate) parameters: [Option<f64>; 2],
     pub(crate) coefficients: [Option<f64>; 2],
-    pub(crate) local_system: Option<cadmpeg_ir::units::FiniteVector<12>>,
+    pub(crate) local_system: Option<cadmpeg_ir::scalar::FiniteVector<12>>,
     pub(crate) body: Vec<u8>,
     pub(crate) offset: usize,
 }
@@ -1971,6 +1971,22 @@ enum PrototypeRow {
     Present,
 }
 
+/// Whether the bytes between two segment rows are a separator and not a
+/// damaged row: nothing, one compound close, or a structural trailer that ends
+/// in `e3 e2 <values> e2`.
+fn is_segment_row_separator(gap: &[u8]) -> bool {
+    if matches!(gap, [] | [0xe3]) {
+        return true;
+    }
+    let mut parts = gap.split(|byte| *byte == 0xe2);
+    let (Some(head), Some(values), Some([]), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    head.last() == Some(&0xe3) && !values.is_empty()
+}
+
 fn segment_table_body(
     payload: &[u8],
     table: usize,
@@ -2060,11 +2076,6 @@ fn segment_table_body(
     let mut first_unread = None;
     while cursor < region_end && rows.len() < row_limit {
         let row_start = cursor;
-        if row_start != next_row
-            && !(row_start == next_row + 1 && payload.get(next_row) == Some(&0xe3))
-        {
-            first_unread.get_or_insert(next_row);
-        }
         let kind_offset = if matches!(
             payload.get(cursor..cursor + 2),
             Some([0xc0, 0x80] | [0xc1, 0x00])
@@ -2145,9 +2156,13 @@ fn segment_table_body(
                     _ => {}
                 }
                 rows.push(row);
-                if first_unread.is_none() {
-                    next_row = p + 1;
+                if !payload
+                    .get(next_row..row_start)
+                    .is_some_and(is_segment_row_separator)
+                {
+                    first_unread.get_or_insert(next_row);
                 }
+                next_row = p + 1;
             }
             cursor = p + 1;
         } else {
@@ -3260,9 +3275,9 @@ fn trim_vertex_corner_with(
             .filter(|id| common.all(|other| other == *id) && !ambiguous_points.contains(id))
             .and_then(|id| finite_point(points.get(&id).copied()?));
         if let Some(stored) = stored {
-            let agrees = [first, second].into_iter().all(|segment| {
+            let contradicted = [first, second].into_iter().any(|segment| {
                 let FeatureSegmentKind::Arc(_) = segment.kind else {
-                    return true;
+                    return false;
                 };
                 let Some(center) = segment
                     .center_id
@@ -3270,24 +3285,17 @@ fn trim_vertex_corner_with(
                 else {
                     return false;
                 };
-                let Some(radius_ref) = segment.radius_ref else {
-                    return trim_endpoint_radius(segment, [center.u, center.v], points).is_ok();
-                };
-                let Ok(stored_radius) =
-                    resolved_trim_scalar(variables, VariableType::Radius, radius_ref)
-                else {
-                    return false;
+                let stored_radius = segment.radius_ref.and_then(|radius_ref| {
+                    resolved_trim_scalar(variables, VariableType::Radius, radius_ref).ok()?
+                });
+                let Some(radius) = stored_radius else {
+                    return trim_endpoint_radius(segment, [center.u, center.v], points).is_err();
                 };
                 let distance = (stored.u - center.u).hypot(stored.v - center.v);
-                match stored_radius {
-                    Some(radius) => {
-                        let scale = radius.get().abs().max(distance.abs()).max(1.0);
-                        (radius.get() - distance).abs() <= TRIM_COORDINATE_EPS * scale
-                    }
-                    None => trim_endpoint_radius(segment, [center.u, center.v], points).is_ok(),
-                }
+                let scale = radius.get().abs().max(distance).max(1.0);
+                (radius.get() - distance).abs() > TRIM_COORDINATE_EPS * scale
             });
-            if agrees {
+            if !contradicted {
                 return Some(stored);
             }
         }
@@ -6061,7 +6069,7 @@ fn parameter_frame_owner(
 fn compact_section_location_frame(
     body: &[u8],
     cache: &scalar::ScalarCache,
-) -> Option<cadmpeg_ir::units::FiniteVector<12>> {
+) -> Option<cadmpeg_ir::scalar::FiniteVector<12>> {
     let supports = scalar::decode_compact_plane_rotation(body, cache)?
         .ok()?
         .get();
@@ -6070,7 +6078,7 @@ fn compact_section_location_frame(
     let normal = <[f64; 3]>::from(
         cadmpeg_ir::math::Vector3::from(u_axis).cross(cadmpeg_ir::math::Vector3::from(v_axis)),
     );
-    cadmpeg_ir::units::FiniteVector::new([
+    cadmpeg_ir::scalar::FiniteVector::new([
         u_axis[0],
         u_axis[1],
         u_axis[2],
@@ -6089,14 +6097,14 @@ fn compact_section_location_frame(
 fn section_location_values(
     body: &[u8],
     cache: &scalar::ScalarCache,
-) -> Option<cadmpeg_ir::units::FiniteVector<12>> {
+) -> Option<cadmpeg_ir::scalar::FiniteVector<12>> {
     if scalar::decode_compact_plane_rotation(body, cache)
         .and_then(Result::ok)
         .is_some_and(|frame| {
             frame.get() == [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
         })
     {
-        return cadmpeg_ir::units::FiniteVector::new([
+        return cadmpeg_ir::scalar::FiniteVector::new([
             1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
         ]);
     }

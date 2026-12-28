@@ -32,7 +32,7 @@ fuzz_target!(|data: &[u8]| {
 
     match strategy % 13 {
         0 => {
-            let Some(extreme) = cadmpeg_ir::units::FinitePoint3::new(
+            let Some(extreme) = cadmpeg_ir::scalar::FinitePoint3::new(
                 cadmpeg_ir::math::Point3::new(f64::MAX, f64::MIN, f64::MIN_POSITIVE),
             ) else {
                 return;

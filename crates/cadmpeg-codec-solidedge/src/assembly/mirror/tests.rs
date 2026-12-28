@@ -769,7 +769,7 @@ fn excluded_seeds_keep_each_result_linked_to_its_seed_and_read_both_modes() {
 fn an_offset_part_plane_checks_its_point_and_leaves_the_pivot_unstated() {
     use cadmpeg_ir::design::options::NativeOption;
     use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::units::FinitePoint3;
+    use cadmpeg_ir::scalar::FinitePoint3;
     let seeds = [placed(20, 10, [0.030, 0.0, 0.0])];
     let copies = [placed(21, 10, [-0.036, 0.0, 0.0])];
     let externals = [Some(seeds[0].copy_external_body(

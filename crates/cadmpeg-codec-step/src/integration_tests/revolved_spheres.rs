@@ -12,7 +12,8 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::{FaceLoops, IncreasingParameterInterval, Sense};
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::topology::{FaceLoops, Sense};
 use cadmpeg_ir::CadIr;
 use cadmpeg_measure::test_support::round_trip::measured;
 use cadmpeg_measure::value::Quantity;

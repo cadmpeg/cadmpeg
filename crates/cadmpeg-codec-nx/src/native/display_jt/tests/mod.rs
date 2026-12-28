@@ -1081,9 +1081,9 @@ fn jt_scene_binding_transfers_visible_triangles_in_document_units() {
     );
 
     let mesh = &tessellations[0].0;
-    let copy = mesh.vertex_count() * std::mem::size_of::<cadmpeg_ir::units::FinitePoint3>()
+    let copy = mesh.vertex_count() * std::mem::size_of::<cadmpeg_ir::scalar::FinitePoint3>()
         + mesh.triangle_count() * std::mem::size_of::<[u32; 3]>()
-        + mesh.vertex_normals().len() * std::mem::size_of::<cadmpeg_ir::units::FiniteVector3>()
+        + mesh.vertex_normals().len() * std::mem::size_of::<cadmpeg_ir::scalar::FiniteVector3>()
         + mesh
             .channels()
             .iter()

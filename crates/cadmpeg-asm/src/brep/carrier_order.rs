@@ -360,7 +360,7 @@ impl CarrierReader<'_, '_> {
         (edge, sense): (Option<&Record>, Sense),
         chart: impl FnOnce() -> Option<SupportChart>,
         pre: impl FnOnce(i64, i64) -> Option<&'p PreDecoded<(PcurveNurbs, bool)>>,
-    ) -> Result<Option<(PcurveNurbs, [f64; 2])>, CodecError> {
+    ) -> Result<Option<(PcurveNurbs, [f64; 2], bool)>, CodecError> {
         let Some((mut curve, native_chart)) = self.stored_pcurve(graph, pcurve, pre)? else {
             return Ok(None);
         };
@@ -377,9 +377,9 @@ impl CarrierReader<'_, '_> {
         {
             return Ok(None);
         }
-        let interval =
+        let (interval, fallback) =
             coedge_pcurve_interval(&curve, edge, sense, wrapper_reversed(pcurve) == Some(true));
-        Ok(interval.map(|interval| (curve, interval)))
+        Ok(interval.map(|interval| (curve, interval, fallback)))
     }
 
     fn stored_pcurve<'p>(

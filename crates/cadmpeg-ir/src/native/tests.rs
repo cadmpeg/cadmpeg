@@ -309,7 +309,7 @@ fn deeply_nested_native_values_survive_every_stored_record_reader() {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let mut policy = cadmpeg_core::decode::DecodePolicy::service();
     policy.limits.max_recursion_depth =
-        cadmpeg_core::decode::u64_from_index(super::MAX_NATIVE_NESTING_DEPTH + 2);
+        cadmpeg_core::decode::u64_from_index(crate::json_text::MAX_NATIVE_NESTING_DEPTH + 2);
     let (ctx, _) =
         cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
 
@@ -356,7 +356,8 @@ fn deeply_nested_native_values_survive_every_stored_record_reader() {
 
 #[test]
 fn a_field_nested_past_the_native_bound_never_enters_a_record() {
-    use crate::native::{NativeConvertError, MAX_NATIVE_NESTING_DEPTH};
+    use crate::json_text::MAX_NATIVE_NESTING_DEPTH;
+    use crate::native::NativeConvertError;
 
     #[derive(Debug, PartialEq, serde::Deserialize)]
     struct Record {
@@ -367,7 +368,7 @@ fn a_field_nested_past_the_native_bound_never_enters_a_record() {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let mut policy = cadmpeg_core::decode::DecodePolicy::service();
     policy.limits.max_recursion_depth =
-        cadmpeg_core::decode::u64_from_index(super::MAX_NATIVE_NESTING_DEPTH + 2);
+        cadmpeg_core::decode::u64_from_index(crate::json_text::MAX_NATIVE_NESTING_DEPTH + 2);
     let (ctx, _) =
         cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
 

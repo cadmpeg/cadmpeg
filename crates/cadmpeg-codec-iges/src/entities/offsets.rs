@@ -16,10 +16,10 @@ use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
-use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::scalar::{FiniteVector, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::CadIr;
 use std::borrow::Cow;
@@ -233,8 +233,7 @@ pub(super) fn project(
     ctx: &DecodeContext<'_>,
     sequences: &mut super::geometry::SourceSequences,
 ) -> Result<WireProjectionOutcome, CodecError> {
-    let mut procedural_admission =
-        cadmpeg_ir::document::procedural::ProceduralIndex::new(&ir.geometry);
+    let mut procedural_admission = cadmpeg_ir::brep::procedural::ProceduralIndex::new(&ir.geometry);
 
     let records = crate::parameter::by_directory(parameters);
     let entries = crate::directory::by_sequence(directory);
@@ -674,7 +673,7 @@ pub(super) fn project(
                     let alpha = if span.is_finite() {
                         (independent - control_range[0]) / span
                     } else {
-                        cadmpeg_ir::math::parameter_fraction(
+                        cadmpeg_ir::scalar::parameter_fraction(
                             independent,
                             control_range[0],
                             control_range[1],
@@ -688,7 +687,7 @@ pub(super) fn project(
                     if ordinary.is_finite() {
                         ordinary
                     } else {
-                        cadmpeg_ir::math::interpolate(distances[0], distances[1], alpha)
+                        cadmpeg_ir::scalar::interpolate(distances[0], distances[1], alpha)
                             .map_or(ordinary, cadmpeg_ir::scalar::FiniteReal::get)
                     }
                 };

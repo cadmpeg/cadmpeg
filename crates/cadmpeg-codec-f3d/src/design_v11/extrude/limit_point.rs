@@ -7,7 +7,7 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picked, Witness};
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use super::super::body::Source;
 use super::super::read::{named, LimitReach};

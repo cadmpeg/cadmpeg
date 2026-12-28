@@ -27,8 +27,8 @@ use cadmpeg_f3d_native::records::{
 };
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FinitePoint3;
 use std::collections::{HashMap, HashSet};
 
 pub(crate) fn decode_body_members(

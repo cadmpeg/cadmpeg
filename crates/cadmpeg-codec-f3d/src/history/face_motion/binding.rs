@@ -4,16 +4,19 @@
 
 use crate::design::face_resolve::effective_faces;
 use crate::history::body_closures::stable_ref;
+use crate::history::face_boundaries::{
+    face_delta_across_state_chain, FaceDeltaSummary as FaceChanges,
+};
 use crate::history::face_motion::FaceMotion;
 use cadmpeg_f3d_native::history_records::surface_rows::{Carrier, StateRows};
 use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
-use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::transform::Turn;
-use cadmpeg_ir::units::UnitVector3;
 use std::collections::{BTreeSet, HashSet};
 
 const FACE_MOTION_POSITION_TOLERANCE: f64 = 1.0e-6;
@@ -39,21 +42,33 @@ fn row_follows(before: Carrier<'_>, after: Carrier<'_>, motion: &FaceMotion) -> 
             Carrier::Plane(before),
             Carrier::Plane(after),
         ) => {
-            let shift = after.origin.vector_from(before.origin);
-            same_direction(before.normal, after.normal) == Some(true)
-                && (shift - direction.get().scale(distance.get())).norm()
-                    <= FACE_MOTION_POSITION_TOLERANCE
+            let Some(normal) = before.normal.unit() else {
+                return false;
+            };
+            let shift = direction.get().scale(distance.get());
+            let plane_shift = shift.dot(normal);
+            plane_shift.abs() > FACE_MOTION_POSITION_TOLERANCE
+                && same_direction(before.normal, after.normal) == Some(true)
+                && close(after.origin.vector_from(before.origin).dot(normal) - plane_shift)
         }
         (FaceMotion::Transform { transform }, Carrier::Plane(before), Carrier::Plane(after)) => {
-            let (Some(origin), Some(normal)) = (
+            let (Some(origin), Some(normal), Some(unit_before), Some(unit_after)) = (
                 transform.apply_point(before.origin),
                 transform.apply_normal(before.normal),
+                before.normal.unit(),
+                after.normal.unit(),
             ) else {
                 return false;
             };
-            (after.origin.vector_from(before.origin).norm() > FACE_MOTION_POSITION_TOLERANCE
+            (after
+                .origin
+                .vector_from(before.origin)
+                .dot(unit_before)
+                .abs()
+                > FACE_MOTION_POSITION_TOLERANCE
                 || same_direction(before.normal, after.normal) == Some(false))
-                && origin.get().vector_from(after.origin).norm() <= FACE_MOTION_POSITION_TOLERANCE
+                && origin.get().vector_from(after.origin).dot(unit_after).abs()
+                    <= FACE_MOTION_POSITION_TOLERANCE
                 && same_direction(*normal.as_raw(), after.normal) == Some(true)
         }
         (
@@ -509,37 +524,6 @@ fn shared_surface_selection(
         .then(|| moved.to_vec())
 }
 
-struct FaceChanges {
-    updated: BTreeSet<i64>,
-    deleted: BTreeSet<i64>,
-    inserted: BTreeSet<i64>,
-}
-
-impl FaceChanges {
-    fn updated(updated: &BTreeSet<i64>) -> Self {
-        Self {
-            updated: updated.clone(),
-            deleted: BTreeSet::new(),
-            inserted: BTreeSet::new(),
-        }
-    }
-}
-
-fn face_changes(
-    history: &AsmHistory,
-    state: &AsmDeltaState,
-    previous_state_id: i64,
-) -> Option<FaceChanges> {
-    let mut changes = FaceChanges::updated(&BTreeSet::new());
-    for transition in history.interval(state, previous_state_id)?.transitions() {
-        let faces = &transition.topology.faces;
-        changes.updated.extend(faces.updated.iter().copied());
-        changes.deleted.extend(faces.deleted.iter().copied());
-        changes.inserted.extend(faces.inserted.iter().copied());
-    }
-    Some(changes)
-}
-
 fn recipe_face_selection(
     members: &[u32],
     operands: &[&DesignFaceOperand],
@@ -609,7 +593,7 @@ fn kept_changes(
     (state, previous): (&AsmDeltaState, &AsmDeltaState),
     (input, output): (&AsmHistoricalTopology, &AsmHistoricalTopology),
 ) -> Option<FaceChanges> {
-    let mut changes = face_changes(history, state, previous.state_id)?;
+    let mut changes = face_delta_across_state_chain(history, state, previous.state_id)?;
     changes
         .updated
         .retain(|face| input.faces.contains(face) && output.faces.contains(face));

@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::eval::admission::EvaluationAdmission::Write;
 use cadmpeg_ir::eval::{decode, finite_or_refusal, nurbs_surface_parameter_and_point_near_point};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
@@ -22,9 +22,10 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, PcurveId, SurfaceId};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, Face, PcurveUse};
-use cadmpeg_ir::units::{binding_allowance, FinitePoint3};
+use cadmpeg_ir::units::binding_allowance;
 use cadmpeg_ir::CadIr;
 use cadmpeg_lower::point_uses::span_samples;
 

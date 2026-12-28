@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 use cadmpeg_core::decode::u64_from_index;
 
+use crate::analytic::charts::{ConePayload, CylinderPayload, SpherePayload, TorusPayload};
 use crate::families::a5a8::records::{rolling_ball_jet_site, rolling_ball_site};
 use crate::layout::e5_rolling_ball_tail as d8_tail;
 use cadmpeg_core::decode::View;
@@ -17,14 +18,14 @@ use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::{FiniteReal, PositiveAngle, PositiveLength, PositiveReal};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FiniteReal, PositiveLength, PositiveReal};
+use cadmpeg_ir::scalar::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
-use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 
 use crate::families::e5::graph::Sign;
 use crate::families::e5::{expand_knots, finite_f64_le, read_lane};
-use crate::wire::bytes::{f64_le, f64_point, read_f64_array};
+use crate::wire::bytes::{components_without_zeros, f64_le, f64_point, read_f64_array};
 use crate::wire::records::scan_vertex_records;
 
 /// A class-`0xc8` plane carrier.
@@ -36,9 +37,13 @@ pub(in crate::families::e5) struct E5Plane {
     pub(super) axes: (UnitVector3, UnitVector3),
 }
 
-/// Payload byte `0` of a class-`0xc8` plane.
-const E5_PLANE_PREFIX: u8 = 0x80;
+/// Payload byte `0` of an analytic surface.
+const E5_CHART_LEAD: u8 = 0x80;
 const E5_PLANE_MASK: usize = 25;
+/// The length of a class-`0xc8` payload without a mask.
+const E5_FULL_PLANE_LEN: usize = 121;
+/// The U and V bounds at the end of a class-`0xc8` payload.
+const E5_PLANE_BOUNDS_LEN: usize = 32;
 const E5_PLANE_AXIS_TOLERANCE: f64 = 1.0e-9;
 
 /// Read `ux,uy,uz,vx,vy,vz` from a class-`0xc8` payload.
@@ -46,44 +51,24 @@ const E5_PLANE_AXIS_TOLERANCE: f64 = 1.0e-9;
 /// A set mask bit elides a zero component. The 121-byte payload has no mask
 /// and stores every component. The two markers after the axes are exactly `1.0`.
 pub(in crate::families) fn stored_plane_axes(payload: &[u8]) -> Option<(UnitVector3, UnitVector3)> {
-    if payload.first() != Some(&E5_PLANE_PREFIX) || payload.len() < 48 {
+    if payload.first() != Some(&E5_CHART_LEAD) {
         return None;
     }
-    let mut axes = [0.0; 6];
-    if payload.len() == 121 {
-        for (index, slot) in axes.iter_mut().enumerate() {
-            *slot = f64_le(payload, E5_PLANE_MASK + 8 * index)?.get();
-        }
+    let mut view = View::over_retained(payload);
+    view.seek(E5_PLANE_MASK)?;
+    let omitted = if payload.len() == E5_FULL_PLANE_LEN {
+        0
     } else {
-        let mask = *payload.get(E5_PLANE_MASK)?;
-        if mask & 0xc0 != 0 {
-            return None;
-        }
-        let stored = 6usize.checked_sub(usize::try_from(mask.count_ones()).ok()?)?;
-        if payload.len() != 74 + 8 * stored {
-            return None;
-        }
-        let mut offset = E5_PLANE_MASK + 1;
-        for (bit, component) in axes.iter_mut().enumerate() {
-            if mask & (1u8 << bit) == 0 {
-                *component = f64_le(payload, offset)?.get();
-                offset += 8;
-            }
-        }
-        if offset != payload.len() - 48 {
-            return None;
-        }
-    }
-    let marker_at = payload.len() - 48;
-    let markers = [
-        f64_le(payload, marker_at)?.get(),
-        f64_le(payload, marker_at + 8)?.get(),
-    ];
-    if markers != [1.0, 1.0] {
+        view.u8().filter(|mask| mask >> 6 == 0)?
+    };
+    let u_axis = components_without_zeros(&mut view, omitted)?;
+    let v_axis = components_without_zeros(&mut view, omitted >> 3)?;
+    let markers = [view.f64_le()?, view.f64_le()?];
+    if markers != [1.0, 1.0] || view.remaining() != E5_PLANE_BOUNDS_LEN {
         return None;
     }
-    let u_axis = UnitVector3::new(Vector3::new(axes[0], axes[1], axes[2]))?;
-    let v_axis = UnitVector3::new(Vector3::new(axes[3], axes[4], axes[5]))?;
+    let u_axis = UnitVector3::new(u_axis.into())?;
+    let v_axis = UnitVector3::new(v_axis.into())?;
     (u_axis.as_raw().dot(*v_axis.as_raw()).abs() <= E5_PLANE_AXIS_TOLERANCE)
         .then_some((u_axis, v_axis))
 }
@@ -382,52 +367,10 @@ pub(in crate::families) fn e5_surfaces(
         let pos = record.pos;
         let mut assumed_form = false;
         let decoded = match record.class {
-            0xc9 => e5_cylinder(data, pos).and_then(|(geometry, radius)| {
-                let mark = e5_cylinder_angle_mark(data, record)?;
-                Some((
-                    geometry,
-                    [FiniteReal::new(mark.get() / radius.get())?, FiniteReal::ONE],
-                ))
-            }),
-            0xca => e5_cone(data, pos).and_then(|(geometry, half_angle)| {
-                let left_handed = e5_cone_chart_left_handed(data, pos)?;
-                let chart = crate::layout::e5_cone_payload::U_SCALE;
-                let u_scale = f64_le(data, pos + 13 + chart)?.get();
-                let v_scale =
-                    f64_le(data, pos + 13 + crate::layout::e5_cone_payload::V_SCALE)?.get();
-                if u_scale == 0.0 || v_scale == 0.0 {
-                    return None;
-                }
-                let u_neutral = if left_handed {
-                    -1.0 / u_scale
-                } else {
-                    1.0 / u_scale
-                };
-                Some((
-                    geometry,
-                    [
-                        FiniteReal::new(u_neutral)?,
-                        FiniteReal::new(half_angle.get().cos() / v_scale)?,
-                    ],
-                ))
-            }),
+            0xc9 => e5_cylinder(data, record),
+            0xca => e5_cone(data, record),
             0xcb => e5_sphere(data, record),
-            0xcc => e5_torus(data, pos).and_then(|(geometry, major_radius, minor_radius)| {
-                let [major, minor] = e5_torus_chart_radii(data, record)
-                    .unwrap_or([major_radius, minor_radius].map(PositiveLength::get));
-                let turn = if e5_torus_chart_left_handed(data, record) == Some(true) {
-                    -1.0
-                } else {
-                    1.0
-                };
-                Some((
-                    geometry,
-                    [
-                        FiniteReal::new(turn / major)?,
-                        FiniteReal::new(1.0 / minor)?,
-                    ],
-                ))
-            }),
+            0xcc => e5_torus(data, record),
             0xe7 => {
                 e5_nurbs_surface(data, record, file_offset, refusal)?.map(|(geometry, assumed)| {
                     assumed_form = assumed;
@@ -907,232 +850,127 @@ pub(super) fn read_nurbs_axis(view: &mut View<'_>) -> Option<NurbsAxis> {
     })
 }
 
-fn radius_scaled_right_handed(axes: [[f64; 3]; 3], radius: f64) -> bool {
-    let units = axes.map(|axis| Vector3::from(axis.map(|value| value / radius)));
-    Transform::from_columns(units)
-        .is_some_and(|chart| chart.rigid_mirrored(2.0 * SPHERE_CHART_RELATIVE) == Some(false))
+/// The scalars after the lead byte of an analytic chart.
+fn e5_chart(data: &[u8], record: E5Record) -> Option<&[u8]> {
+    record.read(data)?.1.strip_prefix(&[E5_CHART_LEAD])
 }
 
 fn e5_sphere(data: &[u8], record: E5Record) -> Option<(SurfaceGeometry, [FiniteReal; 2])> {
-    use crate::layout::e5_sphere as sphere;
-    if record.size != sphere::LEN && record.size != sphere::CHART_ORIGIN {
-        return None;
-    }
-    let payload = data.get(record.pos + 13..record.end())?;
-    if payload.get(sphere::LEAD) != Some(&sphere::LEAD_VALUE) {
-        return None;
-    }
-    let center = read_f64_array::<3>(payload, sphere::CENTER)?;
-    let axis_u = read_f64_array::<3>(payload, sphere::AXIS_U)?;
-    let axis_v = read_f64_array::<3>(payload, sphere::AXIS_V)?;
-    let axis_w = read_f64_array::<3>(payload, sphere::AXIS_W)?;
-    let radius = read_f64_array::<1>(payload, sphere::RADIUS)?[0].get();
-    let azimuth = read_f64_array::<2>(payload, sphere::AZIMUTH)?;
-    let latitude = read_f64_array::<2>(payload, sphere::LATITUDE)?;
-    let construction = read_f64_array::<1>(payload, sphere::CONSTRUCTION_RADIUS)?[0].get();
-    let radius_len = PositiveLength::new(radius)?;
-    let axis = |row: [FiniteReal; 3]| [row[0].get(), row[1].get(), row[2].get()];
-    let axis_u = axis(axis_u);
-    let axis_v = axis(axis_v);
-    let axis_w = axis(axis_w);
-    if !radius_scaled_right_handed([axis_u, axis_v, axis_w], radius) {
-        return None;
-    }
-    let expected_origin = crate::analytic::sphere_chart_origin(
-        azimuth.map(FiniteReal::get),
-        latitude.map(FiniteReal::get),
-        PositiveLength::new(construction)?,
+    let sphere = SpherePayload::read(e5_chart(data, record)?)?;
+    let radius = sphere.radius.get();
+    let units = sphere.scaled_frame.map(|axis| {
+        <[f64; 3]>::from(axis.get())
+            .map(|value| value / radius)
+            .into()
+    });
+    let right_handed =
+        Transform::from_columns(units)?.rigid_mirrored(2.0 * SPHERE_CHART_RELATIVE) == Some(false);
+    let origin_agrees = sphere.chart_origin.is_none_or(|stored| {
+        relative_close(stored.get(), sphere.expected_origin, SPHERE_CHART_RELATIVE)
+    });
+    (right_handed && origin_agrees).then_some(())?;
+    let [reference, _, pole] = sphere.scaled_frame;
+    let frame = OrthonormalFrame3::from_units(
+        UnitVector3::normalized(pole.get())?,
+        UnitVector3::normalized(reference.get())?,
     )?;
-    if record.size == sphere::LEN {
-        let chart_origin = f64_le(payload, sphere::CHART_ORIGIN)?.get();
-        if !relative_close(chart_origin, expected_origin, SPHERE_CHART_RELATIVE) {
-            return None;
-        }
-    }
-    let pole = UnitVector3::normalized(cadmpeg_ir::math::Vector3::new(
-        axis_w[0], axis_w[1], axis_w[2],
-    ))?;
-    let reference = UnitVector3::normalized(cadmpeg_ir::math::Vector3::new(
-        axis_u[0], axis_u[1], axis_u[2],
-    ))?;
-    let frame = OrthonormalFrame3::from_units(pole, reference)?;
     let geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
         cadmpeg_ir::geometry::analytic::SphereSurface::new(
-            FinitePoint3::from_coordinates(center[0], center[1], center[2]),
+            sphere.center,
             frame,
-            cadmpeg_ir::scalar::NonZeroLength::from(radius_len),
+            sphere.radius.into(),
         ),
     ));
-    let scale = FiniteReal::new(1.0 / construction)?;
+    let scale = FiniteReal::new(1.0 / sphere.construction_radius.get())?;
     Some((geometry, [scale, scale]))
+}
+
+fn increases([start, end]: [f64; 2]) -> bool {
+    start < end
+}
+
+/// Whether two vectors are perpendicular units.
+fn perpendicular_units(frame_u: Vector3, frame_v: Vector3) -> bool {
+    UnitVector3::new(frame_u).is_some()
+        && UnitVector3::new(frame_v).is_some()
+        && frame_u.dot(frame_v).abs() <= E5_PLANE_AXIS_TOLERANCE
 }
 
 pub(super) fn turn_axis(frame_u: Vector3, frame_v: Vector3, axis: Vector3) -> Option<UnitVector3> {
     let turn = UnitVector3::new(frame_u.cross(frame_v))?;
-    let admitted = UnitVector3::new(frame_u).is_some()
-        && UnitVector3::new(frame_v).is_some()
-        && frame_u.dot(frame_v).abs() <= E5_PLANE_AXIS_TOLERANCE
+    let admitted = perpendicular_units(frame_u, frame_v)
         && turn.as_raw().dot(axis).abs() >= 1.0 - E5_PLANE_AXIS_TOLERANCE;
     admitted.then_some(turn)
 }
 
-fn orthogonal_unit_rows(frame_u: [FiniteReal; 3], frame_v: [FiniteReal; 3]) -> bool {
-    let row = |values: [FiniteReal; 3]| [values[0].get(), values[1].get(), values[2].get()];
-    let frame_u = row(frame_u);
-    let frame_v = row(frame_v);
-    let length = |row: [f64; 3]| (row[0] * row[0] + row[1] * row[1] + row[2] * row[2]).sqrt();
-    let dot = frame_u[0] * frame_v[0] + frame_u[1] * frame_v[1] + frame_u[2] * frame_v[2];
-    (length(frame_u) - 1.0).abs() <= E5_PLANE_AXIS_TOLERANCE
-        && (length(frame_v) - 1.0).abs() <= E5_PLANE_AXIS_TOLERANCE
-        && dot.abs() <= E5_PLANE_AXIS_TOLERANCE
-}
-
-/// A 129-byte chart, or the same chart followed by one scalar that is not
-/// part of the cylinder (137 bytes). Another length has no chart, and the
-/// prefix read still applies.
-fn e5_cylinder_chart_admits(data: &[u8], pos: usize) -> bool {
+/// A record of another length than a chart still states the cylinder, on a chart
+/// of its own radius.
+fn e5_cylinder(data: &[u8], record: E5Record) -> Option<(SurfaceGeometry, [FiniteReal; 2])> {
     use crate::layout::e5_cylinder_payload as chart;
-    let Some(size) = View::u16_le_at(data, pos + 5).map(usize::from) else {
-        return true;
-    };
-    if size != chart::LEN && size != chart::LEN + 8 {
-        return true;
-    }
-    let Some(payload) = data.get(pos + 13..pos + 13 + size) else {
-        return false;
-    };
-    e5_cylinder_payload_admits(payload)
-}
-
-/// A 129-byte or 137-byte cylinder payload with orthogonal unit frames and
-/// strictly increasing UV ranges.
-pub(super) fn e5_cylinder_payload_admits(payload: &[u8]) -> bool {
-    use crate::layout::e5_cylinder_payload as chart;
-    if payload.len() != chart::LEN && payload.len() != chart::LEN + 8 {
-        return false;
-    }
-    if payload.get(chart::LEAD) != Some(&chart::LEAD_VALUE) {
-        return false;
-    }
-    let (Some(frame_u), Some(frame_v)) = (
-        read_f64_array::<3>(payload, chart::FRAME_U),
-        read_f64_array::<3>(payload, chart::FRAME_V),
-    ) else {
-        return false;
-    };
-    let (Some(u_range), Some(v_range), Some(radius)) = (
-        read_f64_array::<2>(payload, chart::U_RANGE),
-        read_f64_array::<2>(payload, chart::V_RANGE),
-        read_f64_array::<1>(payload, chart::RADIUS),
-    ) else {
-        return false;
-    };
-    read_f64_array::<3>(payload, chart::ORIGIN).is_some()
-        && read_f64_array::<1>(payload, chart::MARK_U).is_some()
-        && read_f64_array::<1>(payload, chart::MARK_V).is_some()
-        && orthogonal_unit_rows(frame_u, frame_v)
-        && radius[0].get().is_finite()
-        && radius[0].get() > 0.0
-        && u_range[0].get() < u_range[1].get()
-        && v_range[0].get() < v_range[1].get()
-}
-
-fn e5_cylinder(data: &[u8], pos: usize) -> Option<(SurfaceGeometry, PositiveLength)> {
-    use crate::layout::e5_cylinder_payload as chart;
-    if !e5_cylinder_chart_admits(data, pos) {
-        return None;
-    }
-    let mut c = crate::wire::cursor::Cursor::new_at(data, pos + 13 + chart::ORIGIN)?;
+    let payload = record.read(data)?.1;
+    let mut c = crate::wire::cursor::Cursor::new_at(payload, chart::ORIGIN)?;
     let origin = c.point3()?;
     let (geometry, radius) = crate::analytic::cylinder_uvr(&mut c, origin)?;
-    Some((geometry, radius))
-}
-
-fn e5_cylinder_angle_mark(data: &[u8], record: E5Record) -> Option<PositiveReal> {
-    use crate::layout::e5_cylinder_payload as chart;
-    if record.size != chart::LEN && record.size != chart::LEN + 8 {
-        return Some(PositiveReal::ONE);
-    }
-    PositiveReal::new(f64_le(record.read(data)?.1, chart::MARK_U)?.get())
-}
-
-fn e5_torus_chart_radii(data: &[u8], record: E5Record) -> Option<[f64; 2]> {
-    use crate::layout::e5_torus_payload as chart;
-    let (_, payload) = record.read(data)?;
-    if payload.len() != chart::LEN {
-        return None;
-    }
-    let [major, minor] = read_f64_array::<2>(payload, chart::CHART_MAJOR_RADIUS)?;
-    Some([
-        PositiveReal::new(major.get())?.get(),
-        PositiveReal::new(minor.get())?.get(),
-    ])
-}
-
-/// Whether the frame of a 201-byte torus chart is left-handed.
-fn e5_torus_chart_left_handed(data: &[u8], record: E5Record) -> Option<bool> {
-    use crate::layout::e5_torus_payload as chart;
-    let (_, payload) = record.read(data)?;
-    if payload.len() != chart::LEN {
-        return None;
-    }
-    left_handed_frame(
-        read_f64_array::<3>(payload, chart::FRAME_U)?,
-        read_f64_array::<3>(payload, chart::FRAME_V)?,
-        read_f64_array::<3>(payload, chart::AXIS)?,
-    )
-}
-
-fn e5_cone(data: &[u8], pos: usize) -> Option<(SurfaceGeometry, PositiveAngle)> {
-    let mut c = crate::wire::cursor::Cursor::new_at(data, pos + 14)?;
-    let (geometry, _, half_angle) = crate::analytic::cone_ozra(&mut c)?;
-    Some((geometry, half_angle))
-}
-
-fn left_handed_frame(
-    frame_u: [FiniteReal; 3],
-    frame_v: [FiniteReal; 3],
-    axis: [FiniteReal; 3],
-) -> Option<bool> {
-    let columns = [frame_u, frame_v, axis].map(|row| row.map(FiniteReal::get).into());
-    Transform::from_columns(columns)?.rigid_mirrored(2.0 * E5_PLANE_AXIS_TOLERANCE)
-}
-
-/// A 185-byte cone chart. `frame_u`, `frame_v`, and `axis` are orthogonal unit
-/// rows. The stored frame is left-handed when `axis · (frame_u × frame_v)` is
-/// negative.
-fn e5_cone_chart_left_handed(data: &[u8], pos: usize) -> Option<bool> {
-    use crate::layout::e5_cone_payload as chart;
-    let size = View::u16_le_at(data, pos + 5).map(usize::from)?;
-    if size != chart::LEN {
-        return None;
-    }
-    let payload = data.get(pos + 13..pos + 13 + size)?;
-    if payload.get(chart::LEAD) != Some(&chart::LEAD_VALUE) {
-        return None;
-    }
-    if f64_le(payload, chart::ZERO)?.get() != 0.0 {
-        return None;
-    }
-    let frame_u = read_f64_array::<3>(payload, chart::FRAME_U)?;
-    let frame_v = read_f64_array::<3>(payload, chart::FRAME_V)?;
-    let axis = read_f64_array::<3>(payload, chart::AXIS)?;
-    let (Some(u_range), Some(v_range)) = (
-        read_f64_array::<2>(payload, chart::U_RANGE),
-        read_f64_array::<2>(payload, chart::V_RANGE),
-    ) else {
-        return None;
+    let factor = if payload.len() == chart::LEN || payload.len() == chart::LEN + 8 {
+        let stored = CylinderPayload::read(e5_chart(data, record)?)?;
+        let [frame_u, frame_v] = stored.frame.map(FiniteVector3::get);
+        (perpendicular_units(frame_u, frame_v)
+            && increases(stored.u_range)
+            && increases(stored.v_range))
+        .then_some(stored.angular_factor)?
+    } else {
+        PositiveReal::ONE
     };
-    if !(u_range[0].get() < u_range[1].get() && v_range[0].get() < v_range[1].get()) {
-        return None;
-    }
-    left_handed_frame(frame_u, frame_v, axis)
+    let scale = FiniteReal::new(factor.get() / radius.get())?;
+    Some((geometry, [scale, FiniteReal::ONE]))
 }
 
-fn e5_torus(data: &[u8], pos: usize) -> Option<(SurfaceGeometry, PositiveLength, PositiveLength)> {
-    let mut c = crate::wire::cursor::Cursor::new_at(data, pos + 14)?;
+/// Whether the stored frame of a chart is left-handed. It has no answer where
+/// the rows are not perpendicular units.
+fn left_handed_frame(frame: [FiniteVector3; 3]) -> Option<bool> {
+    Transform::from_columns(frame.map(FiniteVector3::get))?
+        .rigid_mirrored(2.0 * E5_PLANE_AXIS_TOLERANCE)
+}
+
+fn e5_cone(data: &[u8], record: E5Record) -> Option<(SurfaceGeometry, [FiniteReal; 2])> {
+    let chart = e5_chart(data, record)?;
+    let cone = ConePayload::read(chart)?;
+    (cone.slant_shift == FiniteReal::ZERO
+        && increases(cone.angular_range)
+        && increases(cone.slant_range))
+    .then_some(())?;
+    let sense = if left_handed_frame(cone.frame)? {
+        -1.0
+    } else {
+        1.0
+    };
+    let mut c = crate::wire::cursor::Cursor::new_at(chart, 0)?;
+    let (geometry, _, half_angle) = crate::analytic::cone_ozra(&mut c)?;
+    let scale = [
+        FiniteReal::new(sense / cone.angular_scale)?,
+        FiniteReal::new(half_angle.get().cos() / cone.slant_scale.get())?,
+    ];
+    Some((geometry, scale))
+}
+
+/// A record that is shorter than a chart still states the torus, on a chart of
+/// its own radii.
+fn e5_torus(data: &[u8], record: E5Record) -> Option<(SurfaceGeometry, [FiniteReal; 2])> {
+    let payload = record.read(data)?.1.get(1..)?;
+    let mut c = crate::wire::cursor::Cursor::new_at(payload, 0)?;
     let (geometry, major_radius, minor_radius) = crate::analytic::torus_ozrr(&mut c)?;
-    Some((geometry, major_radius, minor_radius))
+    let chart = TorusPayload::read(payload);
+    let [major, minor] = chart.as_ref().map_or_else(
+        || [major_radius, minor_radius].map(PositiveLength::get),
+        |chart| chart.scales.map(PositiveReal::get),
+    );
+    let left_handed = chart.and_then(|chart| left_handed_frame(chart.frame)) == Some(true);
+    let sense = if left_handed { -1.0 } else { 1.0 };
+    let scale = [
+        FiniteReal::new(sense / major)?,
+        FiniteReal::new(1.0 / minor)?,
+    ];
+    Some((geometry, scale))
 }
 
 use super::graph::E5Edge;
@@ -1142,7 +980,7 @@ mod tests {
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::math::Point3;
 
-    use super::{e5_cylinder, e5_rolling_ball_jets, e5_surfaces};
+    use super::{e5_cylinder, e5_records, e5_rolling_ball_jets, e5_surfaces};
     use crate::test_support::test_e5::append_e5_record;
 
     const TEST_F64_TOLERANCE: f64 = 1e-12;
@@ -1215,9 +1053,10 @@ mod tests {
         let mut bytes = cylinder_record(true, [0.0, 1.0], [1.0, 0.0, 0.0]);
         let at = 13 + chart::LEN;
         bytes[at..at + 8].copy_from_slice(&f64::NAN.to_le_bytes());
-        let (_geometry, radius) =
-            e5_cylinder(&bytes, 0).expect("trailing scalar is not the cylinder");
-        assert_eq!(radius.get(), 2.5);
+        let record = e5_records(&bytes).next().expect("one record");
+        let (_geometry, scale) =
+            e5_cylinder(&bytes, record).expect("trailing scalar is not the cylinder");
+        assert_eq!(scale[0].get(), 1.0 / 2.5);
     }
 
     #[test]

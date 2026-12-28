@@ -298,7 +298,7 @@ mod tests {
     use super::*;
     use cadmpeg_ir::design::construction::{AxisValue, Construction};
     use cadmpeg_ir::design::feature::FeatureOperation;
-    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
     #[test]
     fn free_line_axis_round_trips() {

@@ -12,15 +12,16 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::nurbs_curve_point_at;
 use cadmpeg_ir::eval::{
     bounded_nearest_intervals, curve_derivative, finite_or_refusal, interval_distance_to_parameter,
-    nearest_boundary_witness, nurbs_curve_parameter_domain, nurbs_curve_speed_bound_about,
-    nurbs_curve_witness_near_point, BoundaryWitness, MAX_NURBS_SEARCH_INTERVALS,
+    nearest_boundary_witness, nurbs_curve_speed_bound_about, nurbs_curve_witness_near_point,
+    BoundaryWitness, MAX_NURBS_SEARCH_INTERVALS,
 };
+use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength};
-use cadmpeg_ir::topology::{IncreasingParameterInterval, ParameterInterval};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::{IncreasingParameterInterval, ParameterInterval};
 
 use crate::canonical::column::{curve_knot_span, CurveSpanPower};
 use boundary::BoundaryIndex;

@@ -10,7 +10,7 @@ use cadmpeg_ir::eval::decode::{curve_point, outer_refusal};
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum AgreedRange<T> {

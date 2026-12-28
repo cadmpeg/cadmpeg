@@ -709,7 +709,7 @@ fn validate_model_with_index<'ir>(
 fn check_topology_rules(
     ctx: &DecodeContext<'_>,
     index: &cadmpeg_ir::index::ModelIndex<'_>,
-    reach: cadmpeg_ir::native::view::NativeView<'_>,
+    reach: cadmpeg_ir::document::native_view::NativeView<'_>,
     caches: bool,
     scope: Scope<'_>,
     schedule: Option<cadmpeg_core::parallelism::Schedule>,
