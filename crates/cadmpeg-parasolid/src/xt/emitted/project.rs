@@ -685,7 +685,7 @@ fn derived_pcurve(
 }
 
 // resource-cap: MAX_DERIVED_PCURVE_WORKERS = N
-const MAX_DERIVED_PCURVE_WORKERS: usize = 12;
+const MAX_DERIVED_PCURVE_WORKERS: usize = 16;
 
 const PARALLEL_CYLINDRICAL_MIN_CANDIDATES: usize = 32;
 
@@ -707,7 +707,7 @@ fn ordered_on_workers<I: Sync, T: Send>(
         .filter(|_| workers > 1)
         .map(|shared| shared.fit_workers(workers));
     let workers = permit.as_ref().map_or(workers, WorkerLease::count);
-    let schedule = if inputs.len() >= 8 {
+    let schedule = if inputs.len() >= 2 {
         Schedule::at_once(workers)
     } else {
         Schedule {

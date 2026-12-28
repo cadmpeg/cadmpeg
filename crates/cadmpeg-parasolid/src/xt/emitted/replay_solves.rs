@@ -926,7 +926,7 @@ impl ReplaySolves {
             Projections::scoped(shared_projections, || read(ctx, item))
         };
         let (speculated, rest) = items.split_at(speculative);
-        let schedule = if speculated.len() >= 8 {
+        let schedule = if speculated.len() >= 2 {
             Schedule::at_once(fork_workers)
         } else {
             Schedule {

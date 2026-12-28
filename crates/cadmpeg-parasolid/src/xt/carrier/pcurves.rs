@@ -1696,8 +1696,13 @@ pub(super) fn repeat_cache_checks(
     let mut changed = BTreeMap::new();
     {
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+        let workers = cadmpeg_core::parallelism();
+        if workers > 1 && checks.len() >= 2 {
+            index.warm_procedural();
+        }
         let owners = ir.geometry.procedural_curve_owners();
-        for check in checks {
+        let mut jobs = Vec::new();
+        for (slot, check) in checks.iter().enumerate() {
             let Some(procedural) =
                 index.procedural_curves(check.curve.as_str(), cadmpeg_ir::index::StandardIndex)
             else {
@@ -1719,10 +1724,20 @@ pub(super) fn repeat_cache_checks(
             else {
                 continue;
             };
-            let budget =
-                GeometryWorkBudget::from_context(ctx, MAX_CACHE_RAISE_CHECK_LANE_GEOMETRY_WORK);
-            check.found =
-                check_cache_raise_lane(&index, owner, context, (check.held, check.bound), &budget)?;
+            jobs.push((slot, owner, context, (check.held, check.bound), before));
+        }
+        let results = ctx.try_map_ordered_with(
+            cadmpeg_core::parallelism::Schedule::at_once(workers).when(jobs.len() >= 2),
+            &jobs,
+            |ctx, &(_, owner, context, (held, bound), _)| {
+                let budget =
+                    GeometryWorkBudget::from_context(ctx, MAX_CACHE_RAISE_CHECK_LANE_GEOMETRY_WORK);
+                check_cache_raise_lane(&index, owner, context, (held, bound), &budget)
+            },
+        )?;
+        for ((slot, _, _, _, before), found) in jobs.into_iter().zip(results) {
+            let check = &mut checks[slot];
+            check.found = found;
             if check.tolerance() != before {
                 changed.insert(check.curve.clone(), (check.stated, check.tolerance()));
             }
@@ -1927,7 +1942,7 @@ fn raise_cache_tolerances_within_lane_work_with_workers(
 
         let mut cursor = 0_usize;
         let workers = workers.max(1);
-        let batch_cap = workers.max(16);
+        let batch_cap = (workers * 2).max(16);
         if workers > 1 && tasks.len() >= 8 {
             let projections = Projections::current();
             while cursor < tasks.len() && geometry_budget.remaining() >= lane_work {
@@ -1941,7 +1956,7 @@ fn raise_cache_tolerances_within_lane_work_with_workers(
                 let Some(frozen) = geometry_budget.frozen_blend_frame_cache() else {
                     break;
                 };
-                let batch_workers = workers.min(batch.len() / 2).max(1);
+                let batch_workers = workers.min(batch.len()).max(1);
                 let mut fork_iter = geometry_budget
                     .ctx
                     .fork_each(batch_workers, batch, |fork, task| {
@@ -5328,6 +5343,9 @@ pub(crate) fn attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
     let mut attached = Vec::new();
     {
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+        if workers > 1 && deferred.len() >= 4 {
+            index.warm_procedural();
+        }
         let mut candidates = Vec::new();
         for candidate in deferred {
             let Some(coedge) =
