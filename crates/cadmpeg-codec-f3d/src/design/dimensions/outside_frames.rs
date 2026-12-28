@@ -326,9 +326,12 @@ pub(super) fn add_relations(
     conflicts.unused_sectors.sort();
     conflicts.replaced.sort_by(|a, b| a.frame.cmp(&b.frame));
     conflicts.other_values = frames_of_other_values(inputs, &constraints, linear_tolerance);
-    conflicts
-        .other_values
-        .retain(|frame| conflicts.kept.binary_search(frame).is_err());
+    conflicts.other_values.retain(|frame| {
+        let reported = [&conflicts.kept, &conflicts.unused_sectors];
+        reported
+            .iter()
+            .all(|frames| frames.binary_search(frame).is_err())
+    });
     (constraints, conflicts)
 }
 

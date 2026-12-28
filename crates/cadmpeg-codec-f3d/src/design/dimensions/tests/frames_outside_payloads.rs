@@ -455,7 +455,9 @@ fn a_frame_outside_the_payloads_leaves_a_dimension_of_a_spatial_sketch() {
     for settled in [&[settled][..], &[]] {
         assert_eq!(add(settled, HashSet::new()).0, [stated.clone()]);
     }
-    assert!(add(&[], HashSet::from([own.clone()])).0.is_empty());
+    let (constraints, conflicts) = add(&[], HashSet::from([own.clone()]));
+    assert!(constraints.is_empty());
+    assert_eq!(conflicts, TypedFrameConflicts::default());
 }
 
 #[test]
@@ -678,6 +680,7 @@ fn a_distance_with_its_members_in_either_order_is_one_relation() {
 #[test]
 fn a_frame_outside_the_payloads_reports_only_a_relation_that_differs() {
     let document = Diameters::new(&[(20, 5.0)], &[(101, 5.0)]);
+    let of_other_value = frame(20, 101, false, annotation(1, 0.3));
     let frame = frame(20, 101, false, annotation(0, 0.25));
     let parameter = neutral_parameter_id(&document.parameters[0]);
     let own = neutral_sketch_id(&placement());
@@ -738,13 +741,43 @@ fn a_frame_outside_the_payloads_reports_only_a_relation_that_differs() {
         second: SketchLocus::End(id("line")),
         parameter: parameter.clone(),
     };
-    let horizontal = SketchConstraintDefinition::HorizontalDistance {
-        first: point("start"),
-        second: point("end"),
+    let horizontal = |[first, second]: [&str; 2]| SketchConstraintDefinition::HorizontalDistance {
+        first: point(first),
+        second: point(second),
+        parameter: parameter.clone(),
+    };
+    let vertical = |[first, second]: [&str; 2]| SketchConstraintDefinition::VerticalDistance {
+        first: point(first),
+        second: point(second),
         parameter: parameter.clone(),
     };
     let group = offset(&[["line", "beside"], ["beside", "third"]]);
     let open = angle("line", "beside", None);
+    let add = |frame: &DesignDimensionAnnotationFrame, sketch: &SketchId, settled, stated| {
+        let constraint =
+            |id: &str, sketch: &SketchId, native_ref: &str, definition| SketchConstraint {
+                id: SketchConstraintId::mint(format!("synthetic:test:constraint#{id}")).unwrap(),
+                sketch: sketch.clone(),
+                definition,
+                driving: None,
+                native_ref: Some(native_ref.to_owned()),
+            };
+        let settled = constraint("settled", sketch, "companion", settled);
+        let (constraints, found) = document.with_inputs(std::slice::from_ref(frame), |inputs| {
+            add_relations(
+                &DimensionConstraintInputs {
+                    entities: &entities,
+                    ..*inputs
+                },
+                (vec![settled.clone()], TypedFrameConflicts::default()),
+                vec![constraint("stated", &own, &frame.id, stated)],
+                &HashSet::new(),
+                EPS_DIMENSION_PROJECTION_LINEAR,
+            )
+        });
+        assert_eq!(constraints, [settled]);
+        found
+    };
     let conflicts = |kept: bool, sector: bool| TypedFrameConflicts {
         kept: kept.then(|| frame.id.clone()).into_iter().collect(),
         unused_sectors: sector.then(|| frame.id.clone()).into_iter().collect(),
@@ -755,7 +788,26 @@ fn a_frame_outside_the_payloads_reports_only_a_relation_that_differs() {
         (&length, between(["end", "start"]), conflicts(false, false)),
         (&length, between(["start", "other"]), conflicts(true, false)),
         (&length, between(["other", "end"]), conflicts(true, false)),
-        (&length, horizontal, conflicts(true, false)),
+        (
+            &length,
+            horizontal(["start", "end"]),
+            conflicts(true, false),
+        ),
+        (
+            &horizontal(["start", "other"]),
+            horizontal(["other", "twin"]),
+            conflicts(false, false),
+        ),
+        (
+            &vertical(["start", "end"]),
+            vertical(["end", "twin"]),
+            conflicts(false, false),
+        ),
+        (
+            &vertical(["start", "end"]),
+            horizontal(["end", "twin"]),
+            conflicts(true, false),
+        ),
         (
             &between(["start", "other"]),
             between(["other", "twin"]),
@@ -804,27 +856,18 @@ fn a_frame_outside_the_payloads_reports_only_a_relation_that_differs() {
             conflicts(true, false),
         ),
     ] {
-        let constraint = |id: &str, native_ref: &str, definition| SketchConstraint {
-            id: SketchConstraintId::mint(format!("synthetic:test:constraint#{id}")).unwrap(),
-            sketch: own.clone(),
-            definition,
-            driving: None,
-            native_ref: Some(native_ref.to_owned()),
+        let found = add(&frame, &own, settled.clone(), stated.clone());
+        assert_eq!(found, expected, "{settled:?} {stated:?}");
+        let has_loss = found != TypedFrameConflicts::default();
+        let expected = TypedFrameConflicts {
+            other_values: (!has_loss).then(|| frame.id.clone()).into_iter().collect(),
+            ..expected
         };
-        let settled = constraint("settled", "companion", settled.clone());
-        let (constraints, found) = document.with_inputs(std::slice::from_ref(&frame), |inputs| {
-            add_relations(
-                &DimensionConstraintInputs {
-                    entities: &entities,
-                    ..*inputs
-                },
-                (vec![settled.clone()], TypedFrameConflicts::default()),
-                vec![constraint("stated", &frame.id, stated.clone())],
-                &HashSet::new(),
-                EPS_DIMENSION_PROJECTION_LINEAR,
-            )
-        });
-        assert_eq!(constraints, std::slice::from_ref(&settled));
+        let found = add(&of_other_value, &own, settled.clone(), stated.clone());
         assert_eq!(found, expected, "{settled:?} {stated:?}");
     }
+    let elsewhere = SketchId::mint("synthetic:test:sketch#elsewhere").unwrap();
+    let stated = between(["start", "end"]);
+    let found = add(&frame, &elsewhere, length, stated);
+    assert_eq!(found, conflicts(true, false));
 }
