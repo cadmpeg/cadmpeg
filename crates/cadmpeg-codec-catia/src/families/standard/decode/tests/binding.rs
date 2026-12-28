@@ -18,6 +18,7 @@ use crate::families::standard::decode::StandardRollingBallSource;
 use crate::families::standard::decode::StandardSurfaceProcedure;
 use crate::families::standard::decode::{
     add_e5_rolling_ball_procedures, associate_standard_freeform_e5_rolling_ball_jets,
+    merge_e5_freeform_geometries, select_journal_or_trim_plane,
 };
 use crate::families::standard::records::StandardCurveGeometry;
 use crate::families::standard::records::StandardCurveSupport;
@@ -755,4 +756,43 @@ fn standard_freeform_face_uses_exact_e5_direct_nurbs_identity() {
         ));
         assert_eq!(*assumed_form, assumed);
     }
+}
+
+#[test]
+fn merge_e5_freeform_geometries_withholds_conflicts_and_prefers_exact() {
+    let exact = xy_plane(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0));
+    let other = xy_plane(cadmpeg_ir::math::Point3::new(0.0, 0.0, 1.0));
+
+    let mut geometries = HashMap::from([(7, exact.clone())]);
+    let mut e5_tags = std::collections::HashSet::new();
+    let mut assumed_tags = std::collections::HashSet::new();
+    merge_e5_freeform_geometries(
+        &mut geometries,
+        &mut e5_tags,
+        &mut assumed_tags,
+        HashMap::from([(7, (other.clone(), true))]),
+    );
+    assert_eq!(geometries.get(&7), Some(&exact));
+
+    merge_e5_freeform_geometries(
+        &mut geometries,
+        &mut e5_tags,
+        &mut assumed_tags,
+        HashMap::from([(7, (other, false))]),
+    );
+    assert!(!geometries.contains_key(&7));
+}
+
+#[test]
+fn select_journal_or_trim_plane_flags_perpendicular_disagreement() {
+    let approx = xy_plane(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0));
+    let journal = cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+        cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
+        cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+        cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0),
+    )
+    .expect("perpendicular plane");
+    let (selected, disagreed) = select_journal_or_trim_plane(Some(approx.clone()), Some(&journal));
+    assert!(disagreed.is_some());
+    assert_eq!(selected, Some(approx));
 }
