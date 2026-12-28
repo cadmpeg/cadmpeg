@@ -38,13 +38,13 @@ use cadmpeg_ir::annotations::AnnotationBuilder;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::UnknownId;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::report::{
     loss::{LossCategory, LossTaxonomy},
     Severity,
 };
 use cadmpeg_ir::units::Tolerances;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, GivenUpRecord, Part};
-use cadmpeg_ir::unknown::UnknownRecord;
 
 use crate::brep::{self, Brep};
 use crate::container::{self, BrepFacts, ContainerScan, KernelFraming};
@@ -1887,6 +1887,7 @@ impl<'a> F3dDecodeSession<'a> {
             withheld: _,
             undecoded_procedural_curve_edges: _,
             approximated_procedural_curve_edges: _,
+            retained_kinds: _,
         } = asm_remainder;
         let (subds, subd_losses) = crate::tsm::decode(ctx, scan, &mut given_up)?;
         // No v11 form states a `cage` yet (its forms are unresolved), so each
@@ -3374,7 +3375,7 @@ fn project_document(
         history_owners: &decoded.history_owners,
         fidelity: &decoded.source_fidelity,
     };
-    let projected = cadmpeg_ir::design::projection::project_layer(
+    let projected = cadmpeg_ir::changes::projection::project_layer(
         ctx,
         &cadmpeg_ir::codec_id!("f3d"),
         &mut decoded.ir,
@@ -3904,7 +3905,7 @@ fn project_inline_meshes(
             CodecError::malformed(format_args!("inline mesh record {}: {error}", record.id))
         })?;
         let tessellation = cadmpeg_ir::tessellation::Tessellation::from_parts(
-            cadmpeg_ir::tessellation::TessellationId::mint(record.tessellation_id.clone())
+            cadmpeg_ir::ids::TessellationId::mint(record.tessellation_id.clone())
                 .map_err(|error| CodecError::Malformed(error.to_string()))?,
             mesh,
             Vec::new(),
@@ -4864,7 +4865,7 @@ pub(crate) fn document_local_sha256(
 ) -> Result<String, CodecError> {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     ctx.with_arena(&arena, |ctx| {
-        cadmpeg_ir::hash::document_local_sha256(
+        cadmpeg_ir::document_digest::document_local_sha256(
             ctx,
             ir,
             ir.source.as_ref(),
@@ -6559,7 +6560,10 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> cadmpeg_ir::report::loss::LossNote {
         | AsmLoss::UseCurveIntervalInvalid { .. }
         | AsmLoss::TolerantCoedgeExtensionUnsettled { .. }
         | AsmLoss::TolerantCoedgeExtensionTailUnread { .. }
-        | AsmLoss::RecordsUnread(_) => (F3dLossCode::SolvedRecordUntyped, format!("{loss}.")),
+        | AsmLoss::RecordsUnread(_)
+        | AsmLoss::DuplicateRecordIndices { .. }
+        | AsmLoss::PcurveTailFlagsDropped { .. }
+        | AsmLoss::PcurveIntervalFallback { .. } => (F3dLossCode::SolvedRecordUntyped, format!("{loss}.")),
         AsmLoss::FaceBoundaryUnstated(_) => (
             F3dLossCode::TopologyFaceBoundaryUnstated,
             format!("ASM {loss}"),

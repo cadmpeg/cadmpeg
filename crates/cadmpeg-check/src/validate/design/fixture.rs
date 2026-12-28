@@ -8,8 +8,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::test_support::design::{id, stored};
-use cadmpeg_ir::units::FinitePoint2;
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::design::configuration::{Arrangement, ArrangementKind, Overrides};

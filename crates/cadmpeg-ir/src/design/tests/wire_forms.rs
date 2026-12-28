@@ -22,11 +22,11 @@ use crate::design::units::{Duration, Unit, UnitSymbol};
 use crate::geometry::analytic::{CircleCurve, DegenerateCurve, LineCurve};
 use crate::geometry::{InlineCurve, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use crate::math::{Point3, Vector3};
+use crate::scalar::FinitePoint3;
+use crate::scalar::UnitVector3;
 use crate::test_support::design_root::{feature, id, picked};
 use crate::test_support::round_trip::{read_desktop, refuses, to_value};
 use crate::transform::Transform;
-use crate::units::FinitePoint3;
-use crate::units::UnitVector3;
 
 #[test]
 fn a_neutral_expression_is_text_with_side_lists() {

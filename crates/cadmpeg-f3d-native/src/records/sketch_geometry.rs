@@ -9,9 +9,9 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{
     Angle, FiniteReal, NonNegativeLength, NonNegativeReal, PositiveLength, PositiveReal,
 };
+use cadmpeg_ir::scalar::{FinitePoint2, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::topology::Color;
-use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 

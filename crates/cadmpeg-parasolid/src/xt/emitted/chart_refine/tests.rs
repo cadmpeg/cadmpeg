@@ -110,7 +110,7 @@ fn a_chart_where_its_supports_touch_stays_on_both() {
     assert!(refined.chord_error_mm <= super::REFINED_CHORD_TOLERANCE_MM);
     let solved = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(refined.curve));
     for s in [0.0, 0.5, 1.0, 2.0, 3.0] {
-        let point = evaluate::curve_point(&ctx, &solved, s)
+        let point = evaluate::finite(cadmpeg_ir::eval::decode::curve_point(&ctx, &solved, s))
             .unwrap()
             .unwrap()
             .get();
@@ -138,7 +138,7 @@ fn assert_on_circle(curve: NurbsCurve, samples: u32, tolerance: f64) -> [Point3;
     let (low, high) = (knots[0], knots[knots.len() - 1]);
     let solved = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve));
     let point = |t: f64| {
-        evaluate::curve_point(&ctx, &solved, t)
+        evaluate::finite(cadmpeg_ir::eval::decode::curve_point(&ctx, &solved, t))
             .unwrap()
             .unwrap()
             .get()
@@ -404,7 +404,7 @@ fn a_chart_never_refines_onto_the_tangent_past_the_end_of_a_support() {
     for sample in 0..=360 {
         let at = f64::from(sample) / 20.0;
         let on = |curve: &CurveGeometry| {
-            evaluate::curve_point(&ctx, curve, at)
+            evaluate::finite(cadmpeg_ir::eval::decode::curve_point(&ctx, curve, at))
                 .unwrap()
                 .unwrap()
                 .get()
@@ -544,7 +544,7 @@ fn a_chart_that_starts_far_along_a_wound_support_refines_on_its_own_turn() {
     let solved = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(refined.curve));
     for sample in 0..=64 {
         let at = f64::from(sample) / 8.0;
-        let p = evaluate::curve_point(&ctx, &solved, at)
+        let p = evaluate::finite(cadmpeg_ir::eval::decode::curve_point(&ctx, &solved, at))
             .unwrap()
             .unwrap()
             .get();
@@ -623,7 +623,7 @@ fn a_chart_that_ends_at_the_apex_of_a_dome_refines_onto_both() {
     let solved = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(refined.curve));
     for sample in 0..=64 {
         let at = f64::from(sample) / 8.0;
-        let p = evaluate::curve_point(&ctx, &solved, at)
+        let p = evaluate::finite(cadmpeg_ir::eval::decode::curve_point(&ctx, &solved, at))
             .unwrap()
             .unwrap()
             .get();
@@ -683,10 +683,12 @@ fn a_chart_beside_a_contact_track_is_not_on_its_supports() {
     let refined = super::refine(&ctx, &chart, supports).unwrap().unwrap();
     let solved = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(refined.curve));
     for (parameter, y) in [(0.0, 0.25), (0.5, 0.5), (1.0, 0.75)] {
-        let point = evaluate::curve_point(&ctx, &solved, parameter)
-            .unwrap()
-            .unwrap()
-            .get();
+        let point = evaluate::finite(cadmpeg_ir::eval::decode::curve_point(
+            &ctx, &solved, parameter,
+        ))
+        .unwrap()
+        .unwrap()
+        .get();
         assert!(
             point.distance(Point3::new(2.0, y, 0.0)) <= super::REFINED_CHORD_TOLERANCE_MM,
             "{point:?}"

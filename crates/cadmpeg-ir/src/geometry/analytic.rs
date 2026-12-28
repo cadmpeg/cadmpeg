@@ -23,9 +23,9 @@
 
 use crate::math::portable::Portable;
 use crate::math::{Point2, Point3, Vector3};
+use crate::scalar::FinitePoint3;
 use crate::scalar::{Angle, NonNegativeLength, NonZeroLength, PositiveLength, PositiveReal};
-use crate::units::FinitePoint3;
-use crate::units::{OrthonormalFrame3, UnitVector3};
+use crate::scalar::{OrthonormalFrame3, UnitVector3};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -1090,11 +1090,11 @@ impl EllipseCurve {
     /// minor radius is not above it, so only its sign is tested.
     ///
     /// ```
-    /// use cadmpeg_ir::units::FinitePoint3;
+    /// use cadmpeg_ir::scalar::FinitePoint3;
     /// use cadmpeg_ir::geometry::analytic::EllipseCurve;
     /// use cadmpeg_ir::math::{Point3, Vector3};
     /// use cadmpeg_ir::scalar::PositiveReal;
-    /// use cadmpeg_ir::units::OrthonormalFrame3;
+    /// use cadmpeg_ir::scalar::OrthonormalFrame3;
     ///
     /// let center = FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap();
     /// let frame =

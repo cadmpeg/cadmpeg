@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_ir::design::nested_override::NestedOverride;
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{
-    ExternalDocument, InstanceBodies, NestedOverride, Occurrence, ProductDefinition, Storage,
-};
+use cadmpeg_ir::products::{InstanceBodies, Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_test_support::assembly::push_placing_timeline;
 
 use super::enumerate_instances;
@@ -129,6 +129,32 @@ fn skips_external_and_inactive_and_uses_instance_bodies() {
         .unwrap()
         .active = Some(false);
     assert!(enumerate_instances(&ir).unwrap().is_empty());
+}
+
+#[test]
+fn a_ladder_of_doubled_definitions_stops_at_the_limit() {
+    let mut ir = two_level_assembly();
+    for level in 0..40 {
+        let mut step = ProductDefinition::new(prod(&format!("step{level}")), Storage::Embedded);
+        for side in ["left", "right"] {
+            let id = occ(&format!("{side}{level}"));
+            step.occurrences.push(id.clone());
+            let next = prod(&format!("step{}", level + 1));
+            ir.model.occurrences.push(Occurrence::new(id, next, None));
+        }
+        ir.model.product_definitions.push(step);
+    }
+    ir.model
+        .product_definitions
+        .push(ProductDefinition::new(prod("step40"), Storage::Embedded));
+    ir.model
+        .occurrences
+        .push(Occurrence::new(occ("ladder"), prod("step0"), None));
+    ir.model.product_definitions[0]
+        .occurrences
+        .push(occ("ladder"));
+    let err = enumerate_instances(&ir).err().expect("too many paths");
+    assert_eq!(err.reason, UnavailableReason::EvaluationWorkExhausted);
 }
 
 #[test]

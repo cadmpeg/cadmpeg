@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The model entities that the reader made from one record.
 
+use std::collections::BTreeMap;
+
+use cadmpeg_ir::ids::TessellationId;
 use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, FaceId, PointId, SurfaceId, VertexId};
-use cadmpeg_ir::tessellation::TessellationId;
 
 use super::topology::TopologyData;
 use crate::ids::{self, kind};
@@ -18,20 +20,38 @@ pub(super) enum SourceEntity {
     Mesh(TessellationId),
 }
 
+pub(super) fn source_entities<'a, C, T>(
+    map: &'a BTreeMap<u64, C>,
+    id: u64,
+    wrap: fn(T) -> SourceEntity,
+) -> impl Iterator<Item = SourceEntity> + 'a
+where
+    &'a C: IntoIterator<Item = &'a T>,
+    T: Clone + 'a,
+{
+    map.get(&id).into_iter().flatten().cloned().map(wrap)
+}
+
 pub(super) fn topology_entities(
     id: u64,
     topology: &TopologyData,
 ) -> impl Iterator<Item = SourceEntity> + '_ {
-    let bodies = topology.body_by_root.get(&id).into_iter().flatten();
-    let faces = topology.faces_by_source.get(&id).into_iter().flatten();
-    let edges = topology.edges_by_source.get(&id).into_iter().flatten();
-    let vertices = topology.vertices_by_source.get(&id).into_iter().flatten();
-    bodies
-        .cloned()
-        .map(SourceEntity::Body)
-        .chain(faces.cloned().map(SourceEntity::Face))
-        .chain(edges.cloned().map(SourceEntity::Edge))
-        .chain(vertices.cloned().map(SourceEntity::Vertex))
+    source_entities(&topology.body_by_root, id, SourceEntity::Body)
+        .chain(source_entities(
+            &topology.faces_by_source,
+            id,
+            SourceEntity::Face,
+        ))
+        .chain(source_entities(
+            &topology.edges_by_source,
+            id,
+            SourceEntity::Edge,
+        ))
+        .chain(source_entities(
+            &topology.vertices_by_source,
+            id,
+            SourceEntity::Vertex,
+        ))
 }
 
 pub(super) fn first_entities(

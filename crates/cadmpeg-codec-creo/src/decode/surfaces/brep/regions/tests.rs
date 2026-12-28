@@ -7,7 +7,7 @@ use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 
 use crate::decode::analytic::pcurves::NativePcurveCandidates;
 use crate::topology::HalfEdgeId;
@@ -773,4 +773,23 @@ fn concentric_non_overlapping_arcs_and_tangent_shared_endpoints_do_not_cross() {
         &first
     ));
     assert!(segment_arc_crosses([1.0, -2.0], [1.0, 3.0], &first));
+}
+
+#[test]
+fn group_polygons_keeps_nested_loops_far_from_origin() {
+    let square = |inset: f64, counterclockwise: bool| {
+        let (low, high) = (3.0e8 + 0.3 + inset, 3.0e8 + 10.3 - inset);
+        let mut corners = vec![[low, low], [high, low], [high, high], [low, high]];
+        if !counterclockwise {
+            corners.reverse();
+        }
+        corners
+    };
+    assert_eq!(
+        group_polygons(
+            &[square(0.0, true), square(2.0, false), square(4.0, true)],
+            PolygonGroupMode::NestedOnly
+        ),
+        Some(vec![vec![0, 1], vec![2]])
+    );
 }

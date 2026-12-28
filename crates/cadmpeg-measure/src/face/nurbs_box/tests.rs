@@ -166,7 +166,7 @@ fn flat_patch_split_matches_strided_reference_and_tight_nurbs_box() {
             for idx in 0..(count - level) {
                 let (left_slice, right_slice) = work.split_at_mut(idx + 1);
                 for (dst, &next) in left_slice[idx].iter_mut().zip(&right_slice[0]) {
-                    *dst = cadmpeg_ir::math::interpolate(*dst, next, fraction)
+                    *dst = cadmpeg_ir::scalar::interpolate(*dst, next, fraction)
                         .expect("finite interpolation")
                         .get();
                 }

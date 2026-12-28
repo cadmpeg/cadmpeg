@@ -51,7 +51,7 @@ fn point_fixture(dir: &std::path::Path, key: &str) -> std::path::PathBuf {
     ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
         cadmpeg_ir::ids::PointId::mint(format!("cadir:model:point#{key}"))
             .expect("identity grammar"),
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0))
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0))
             .expect("a finite position is a point"),
         None,
     ));
@@ -1574,7 +1574,7 @@ fn source_replay_does_not_report_cadir_read_stubs_as_carried() {
         &policy,
         cadmpeg_core::decode::DecodeDepth::Design,
     );
-    let digest = cadmpeg_ir::hash::content_digest(&ctx, &ir).unwrap();
+    let digest = cadmpeg_ir::document_digest::content_digest(&ctx, &ir).unwrap();
     let sidecar = cadmpeg_ir::decode_sidecar_path(&document).unwrap();
     let mut metadata: serde_json::Value = read_json(&sidecar);
     metadata["ir_sha256"] = json::to_value(cadmpeg_ir::hash::digest::Sha256Digest::digest(

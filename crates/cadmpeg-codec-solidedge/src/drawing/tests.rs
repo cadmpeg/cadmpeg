@@ -483,11 +483,11 @@ fn view_table_lines_circle_and_unknown() {
     };
     assert_eq!(
         *start,
-        cadmpeg_ir::units::FiniteVector::new([100.0, 200.0]).expect("finite start")
+        cadmpeg_ir::scalar::FiniteVector::new([100.0, 200.0]).expect("finite start")
     );
     assert_eq!(
         *end,
-        cadmpeg_ir::units::FiniteVector::new([400.0, 200.0]).expect("finite end")
+        cadmpeg_ir::scalar::FiniteVector::new([400.0, 200.0]).expect("finite end")
     );
     let DrawingCurveGeometry::Circle { radius, .. } = &curves[2].geometry else {
         panic!("circle kind")

@@ -111,6 +111,7 @@ pub(super) fn transfer(
          by assumption",
         &unit_overrides,
     ));
+    let mut owners_with_unhandled_gtol_attrs = std::collections::BTreeSet::new();
     for attribute in attributes.iter().flatten().copied() {
         let (Some(owner), Some(owner_type)) = (attribute.owner, attribute.owner_type) else {
             if attribute.name == b"PTC_GTOL_TYPE" {
@@ -118,17 +119,11 @@ pub(super) fn transfer(
             }
             continue;
         };
-        if matches!(
-            attribute.name,
-            b"PTC_GTOL_TYPE"
-                | b"PTC_GTOL_PRIMARY_TOL"
-                | b"PTC_GTOL_2_TOL_STRING"
-                | b"PTC_GTOL_ALLAROUND_SYMBOL"
-                | b"PTC_GTOL_TEXT_BELOW"
-        ) || datum_field(attribute.name).is_some()
-        {
+        if handled_gtol_field(attribute.name) {
             let tolerance = tolerances.entry((owner, owner_type)).or_default();
             add_attribute(tolerance, attribute);
+        } else if attribute.name.starts_with(b"PTC_GTOL_") {
+            owners_with_unhandled_gtol_attrs.insert((owner, owner_type));
         }
     }
     let mut owners = BTreeMap::<(u32, u32), Option<(elements::Element, &str)>>::new();
@@ -198,6 +193,8 @@ pub(super) fn transfer(
         losses,
     )?;
     let mut emitted = 0usize;
+    let mut missing_associations = 0usize;
+    let mut unresolved_modifiers = 0usize;
     let mut text_magnitudes = Vec::new();
     let mut conflicting = Vec::new();
     let mut datum_state = DatumState::default();
@@ -246,6 +243,8 @@ pub(super) fn transfer(
         if tolerance.duplicate {
             conflicting.push(pmi_record(&first_key));
         }
+        let has_unhandled_modifiers =
+            owners_with_unhandled_gtol_attrs.contains(&(owner, owner_type));
         if let Some(value) = tolerance
             .magnitude
             .and_then(|value| {
@@ -256,6 +255,12 @@ pub(super) fn transfer(
             })
             .and_then(PmiMagnitude::new)
         {
+            if target_faces.is_empty() || references.1.is_some() {
+                missing_associations += 1;
+            }
+            if has_unhandled_modifiers {
+                unresolved_modifiers += 1;
+            }
             let id = push_tolerance(
                 ctx,
                 ir,
@@ -287,6 +292,13 @@ pub(super) fn transfer(
                 })
                 .and_then(PmiMagnitude::new)
             {
+                if target_faces.is_empty() || second_references.1.is_some() {
+                    missing_associations += 1;
+                }
+                if has_unhandled_modifiers || tolerance.secondary.is_some_and(states_diameter_zone)
+                {
+                    unresolved_modifiers += 1;
+                }
                 let id = push_tolerance(
                     ctx,
                     ir,
@@ -386,13 +398,17 @@ pub(super) fn transfer(
         "Geometric tolerances use the first value of conflicting attributes",
         &conflicting,
     ));
-    if emitted != 0 {
+    if missing_associations != 0 {
         losses.push(CreoLossCode::PmiAssociationsUnresolved.note(
             "Geometric-tolerance datum-feature and geometric-target associations remain incomplete."
         ));
+    }
+    if unresolved_modifiers != 0 {
         losses.push(CreoLossCode::PmiModifiersUnresolved.note(format!(
-            "{emitted} geometric tolerance(s) retain unresolved modifiers and zone constraints."
+            "{unresolved_modifiers} geometric tolerance(s) retain unresolved modifiers and zone constraints."
         )));
+    }
+    if emitted != 0 {
         if let Some(conflict) = unit_conflict {
             losses.push(CreoLossCode::PmiLengthUnitAssumed.note(format!(
                 "Geometric-tolerance values use the stored scale while {}",
@@ -543,6 +559,17 @@ fn add_attribute<'a>(tolerance: &mut Tolerance<'a>, attribute: Attribute<'a>) {
     }
 }
 
+fn handled_gtol_field(name: &[u8]) -> bool {
+    matches!(
+        name,
+        b"PTC_GTOL_TYPE"
+            | b"PTC_GTOL_PRIMARY_TOL"
+            | b"PTC_GTOL_2_TOL_STRING"
+            | b"PTC_GTOL_ALLAROUND_SYMBOL"
+            | b"PTC_GTOL_TEXT_BELOW"
+    ) || datum_field(name).is_some()
+}
+
 fn datum_field(name: &[u8]) -> Option<(usize, usize)> {
     match name {
         b"PTC_GTOL_1_DTM_PRIM_STRING" => Some((0, 0)),
@@ -669,13 +696,18 @@ fn datum_part(text: &str) -> Option<(&str, Option<DatumModifier>)> {
     .then_some((label, modifier))
 }
 
-fn text_magnitude(mut text: &[u8]) -> Option<f64> {
-    if let Some(rest) = text.strip_prefix(b"\xe8") {
-        text = rest;
-    }
-    if let Some(rest) = text.strip_prefix("⌀".as_bytes()) {
-        text = rest;
-    }
+fn diameter_zone(text: &[u8]) -> (bool, &[u8]) {
+    let text = text.strip_prefix(b"\xe8").unwrap_or(text);
+    text.strip_prefix("⌀".as_bytes())
+        .map_or((false, text), |rest| (true, rest))
+}
+
+fn states_diameter_zone(text: &[u8]) -> bool {
+    diameter_zone(text).0
+}
+
+fn text_magnitude(text: &[u8]) -> Option<f64> {
+    let (_, text) = diameter_zone(text);
     let count = text
         .iter()
         .take_while(|byte| byte.is_ascii_digit() || **byte == b'.')

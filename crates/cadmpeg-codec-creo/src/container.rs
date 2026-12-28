@@ -72,7 +72,7 @@ const LEGACY_OBJECT_START: &[u8] = b"#P_OBJECT ";
 const LEGACY_OBJECT_END: &[u8] = b"#END_OF_P_OBJECT";
 const LEGACY_BANNER_START: &[u8] = b"#Pro/ENGINEER";
 /// JPEG SOI magic, marking the `THMB_IMG_MAIN` preview payload (never geometry).
-pub(crate) const JPEG_MAGIC: &[u8] = &[0xff, 0xd8, 0xff];
+use cadmpeg_ir::assets::JPEG_MAGIC;
 
 /// ASCII names that appear in the header/TOC framing and look like section
 /// headers but are structural markers, not body sections ([spec §2.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#1-container)).
@@ -3725,11 +3725,11 @@ pub(crate) fn has_thumbnail(scan: &ContainerScan) -> bool {
             .get(payload_start..)
             .is_some_and(|payload| payload.starts_with(UNIX_COMPRESS_MAGIC));
         let expanded_carries_jpeg = expanded_section_for(scan, section)
-            .is_some_and(|expanded| find(&expanded.data, JPEG_MAGIC, 0).is_some());
+            .is_some_and(|expanded| find(&expanded.data, &JPEG_MAGIC, 0).is_some());
         let carries_jpeg = if raw_is_compressed {
             expanded_carries_jpeg
         } else {
-            find(raw, JPEG_MAGIC, 0).is_some() || expanded_carries_jpeg
+            find(raw, &JPEG_MAGIC, 0).is_some() || expanded_carries_jpeg
         };
         if carries_jpeg {
             return true;

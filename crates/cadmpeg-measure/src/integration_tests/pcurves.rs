@@ -532,3 +532,111 @@ fn closed_circle_loops_nest_from_their_pcurves() {
         outer * outer,
     );
 }
+
+#[test]
+fn a_recovered_pcurve_accepts_its_fit_tolerance() {
+    let mut builder = Builder::new();
+    let [a, b, c, d] = corners(&mut builder);
+    let sides = vec![
+        builder.bare_edge(&a, &b),
+        builder.bare_edge(&b, &c),
+        builder.bare_edge(&c, &d),
+        builder.bare_edge(&d, &a),
+    ];
+    let face = square_face(&mut builder, sides);
+    builder.line_pcurve(&face, [0, 0], [0.0, 0.05], [1.0, 0.0], [5.0, 6.0]);
+    builder.set_last_pcurve_metadata(None, Some(0.1));
+    for (position, (origin, direction)) in SIDES.into_iter().enumerate().skip(1) {
+        builder.line_pcurve(&face, [0, position], origin, direction, [0.0, 1.0]);
+    }
+    let ir = builder.finish(BodyKind::Sheet);
+    let report = measure(&ir, &everything());
+    let face = only_face(&report);
+    assert_measured(face.measures().area(), 0.95, 1.0);
+}
+
+#[test]
+fn a_fitted_pcurve_chain_joins_within_its_fit_tolerance() {
+    let mut builder = Builder::new();
+    let [a, b, c, d] = corners(&mut builder);
+    let sides = vec![
+        builder.bare_edge(&a, &b),
+        builder.bare_edge(&b, &c),
+        builder.bare_edge(&c, &d),
+        builder.bare_edge(&d, &a),
+    ];
+    let face = square_face(&mut builder, sides);
+    builder.line_pcurve(&face, [0, 0], [0.0, 0.05], [0.5, 0.0], [0.0, 1.0]);
+    builder.set_last_pcurve_metadata(None, Some(0.1));
+    builder.line_pcurve(&face, [0, 0], [0.5, 0.0], [0.5, 0.0], [0.0, 1.0]);
+    builder.set_last_pcurve_metadata(None, Some(0.1));
+    for (position, (origin, direction)) in SIDES.into_iter().enumerate().skip(1) {
+        builder.line_pcurve(&face, [0, position], origin, direction, [0.0, 1.0]);
+    }
+    let ir = builder.finish(BodyKind::Sheet);
+    let report = measure(&ir, &everything());
+    let face = only_face(&report);
+    assert_measured(face.measures().area(), 0.975, 1.0);
+}
+
+#[test]
+fn disambiguate_keeps_the_direction_of_the_chosen_pcurve_interval() {
+    let mut builder = Builder::new();
+    let a = builder.vertex([0.0, 1.0, 0.0]);
+    let b = builder.vertex([0.0, -1.0, 0.0]);
+    let arc = builder.arc(
+        Circle {
+            frame: Frame {
+                origin: [0.0; 3],
+                axis: [0.0, 0.0, -1.0],
+                reference: [1.0, 0.0, 0.0],
+            },
+            radius: 1.0,
+        },
+        [-PI / 2.0, PI / 2.0],
+        &a,
+        &b,
+    );
+    let chord = builder.bare_edge(&b, &a);
+    let surface = builder.plane([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+    let face = builder.face(
+        &surface,
+        Sense::Forward,
+        &[vec![(arc, Sense::Forward), (chord, Sense::Forward)]],
+        true,
+    );
+    builder.circle_pcurve(&face, [0, 0], [0.0, 0.0], 1.0, [0.0, 1.0]);
+    builder.clear_last_pcurve_use_range(&face, [0, 0]);
+    builder.set_last_pcurve_metadata(Some([PI / 2.0, 3.0 * PI / 2.0]), None);
+    builder.line_pcurve(&face, [0, 1], [0.0, -1.0], [0.0, 2.0], [0.0, 1.0]);
+    let ir = builder.finish(BodyKind::Sheet);
+    let report = measure(&ir, &everything());
+    let face = only_face(&report);
+    assert_measured(face.measures().area(), PI / 2.0, 1.0);
+}
+
+#[test]
+fn a_closed_reversed_half_circle_pcurve_chain_is_flagged_backward() {
+    let mut builder = Builder::new();
+    let vertex = builder.vertex([1.0, 0.0, 0.0]);
+    let edge = builder.circle([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0], 1.0, &vertex);
+    let surface = builder.plane([0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+    let face = builder.face(
+        &surface,
+        Sense::Forward,
+        &[vec![(edge, Sense::Forward)]],
+        true,
+    );
+    builder.circle_pcurve(&face, [0, 0], [0.0, 0.0], 1.0, [0.0, -PI]);
+    builder.circle_pcurve(&face, [0, 0], [0.0, 0.0], 1.0, [-PI, -TAU]);
+    let ir = builder.finish(BodyKind::Sheet);
+    let report = measure(&ir, &everything());
+    let face = only_face(&report);
+    assert_measured(face.measures().area(), PI, 1.0);
+    let caveats: Vec<_> = face
+        .caveats()
+        .iter()
+        .filter(|caveat| caveat.code() == CaveatCode::BoundaryPcurveOrder)
+        .collect();
+    assert_eq!(caveats.len(), 1, "expected one pcurve-order caveat");
+}

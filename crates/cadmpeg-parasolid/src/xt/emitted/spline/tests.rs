@@ -7,7 +7,7 @@ use super::{
 };
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 /// A `00 86` record with attribute 10, node identifier 90 and `fields`
 /// after it; then descriptors 40, 90 and 256 (each with its own carrier).
@@ -90,7 +90,7 @@ fn a_b_curve_without_a_sense_byte_never_reads_its_node_identifier() {
 fn a_pole_whose_weighted_coordinate_overflows_declines_the_patch() {
     let point = FinitePoint3::new(cadmpeg_ir::math::Point3::new(1.0e300, 0.0, 0.0)).unwrap();
     assert_eq!(
-        super::homogeneous_poles(
+        super::curve_homogeneous_poles(
             &NurbsPoles3::Rational {
                 points: vec![cadmpeg_ir::geometry::nurbs::WeightedPole3 {
                     point,
@@ -102,7 +102,7 @@ fn a_pole_whose_weighted_coordinate_overflows_declines_the_patch() {
         None
     );
     assert_eq!(
-        super::homogeneous_poles(
+        super::curve_homogeneous_poles(
             &NurbsPoles3::Rational {
                 points: vec![cadmpeg_ir::geometry::nurbs::WeightedPole3 {
                     point,

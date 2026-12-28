@@ -3,12 +3,13 @@
 //! properties stored.
 
 use cadmpeg_ir::design::ops::sheet_metal::{
-    BendAllowance, CornerRelief, CornerReliefCentre, SheetMetal, SheetMetalKind,
+    CornerRelief, CornerReliefCentre, SheetMetal, SheetMetalKind,
 };
 
 use crate::design::corner_relief::{ReadCut, ReliefForm};
 use crate::design::unfold::ReadFlat;
 
+use super::bend_wall::k_factor_allowance;
 use super::{Dimension, FeatureOperation, LossNote, NativeOption, NativeOptions, Stating};
 
 pub(super) fn corner_relief(
@@ -16,26 +17,33 @@ pub(super) fn corner_relief(
     stating: &Stating<'_>,
     losses: &mut Vec<LossNote>,
 ) -> (FeatureOperation, bool) {
+    let mut dropped = Vec::new();
     for (name, what) in [
         ("Size", "expression of the relief size"),
         ("XOffset", "expression of the relief offset"),
         ("YOffset", "expression of the relief offset"),
     ] {
         if stating.is_driven(name) {
-            stating.note(&[what], losses);
+            dropped.push(what);
         }
     }
+    let mut native_options = NativeOptions::from([(
+        cadmpeg_ir::codec_name!("fcstd:Size"),
+        NativeOption::Length(stating.dimension("Size", read.size.into(), read.size.get())),
+    )]);
+    let allowance = k_factor_allowance(
+        stating,
+        "kfactor",
+        cadmpeg_ir::codec_name!("fcstd:kfactor"),
+        read.k_factor,
+        &mut native_options,
+        &mut dropped,
+    );
+    stating.note(&dropped, losses);
     let measure = Some(Dimension::Literal(read.measure));
     let operation = FeatureOperation::SheetMetal(Box::new(SheetMetal {
-        allowance: Some(BendAllowance::KFactor(stating.dimension(
-            "kfactor",
-            read.k_factor,
-            read.k_factor.get(),
-        ))),
-        native_options: NativeOptions::from([(
-            cadmpeg_ir::codec_name!("fcstd:Size"),
-            NativeOption::Length(stating.dimension("Size", read.size.into(), read.size.get())),
-        )]),
+        allowance,
+        native_options,
         ..SheetMetal::new(SheetMetalKind::CornerRelief {
             corners: vec![read
                 .edges
@@ -56,15 +64,23 @@ pub(super) fn flat_pattern(
     stating: &Stating<'_>,
     losses: &mut Vec<LossNote>,
 ) -> (FeatureOperation, bool) {
+    let mut dropped = Vec::new();
     if read.sketches {
-        stating.note(&["sketch of the flat pattern"], losses);
+        dropped.push("sketch of the flat pattern");
     }
+    let mut native_options = NativeOptions::new();
+    let allowance = k_factor_allowance(
+        stating,
+        "KFactor",
+        cadmpeg_ir::codec_name!("fcstd:KFactor"),
+        read.k_factor,
+        &mut native_options,
+        &mut dropped,
+    );
+    stating.note(&dropped, losses);
     let operation = FeatureOperation::SheetMetal(Box::new(SheetMetal {
-        allowance: Some(BendAllowance::KFactor(stating.dimension(
-            "KFactor",
-            read.k_factor,
-            read.k_factor.get(),
-        ))),
+        allowance,
+        native_options,
         ..SheetMetal::new(SheetMetalKind::FlatPattern {
             fixed: Some(stating.ordered_selection(&read.face)),
         })

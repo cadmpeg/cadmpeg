@@ -2943,7 +2943,9 @@ carrier occurs at most once. `AttachmentSupport` is an `App::PropertyLinkSubList
 `LinkSubList` value whose zero or more `Link` children carry `obj` and `sub` attributes in order.
 FreeCAD before 1.0 names the property `Support`. An object with `MapMode` can use that name in
 place of `AttachmentSupport`, with the same carrier grammar or as an `App::PropertyLinkSub`
-with one `LinkSub` value, which is a list of one link. An object that has both keeps
+with one `LinkSub` value, which is a list of one link. A sketch of an early version has such a
+link and no `MapMode`: the link names the flat face of the sketch, and the mode is `FlatFace`. An
+object that has both names keeps
 `AttachmentSupport`; both names on a primitive retain it natively in the feature arena and
 emit `feature.primitive-placement-unresolved`; the design operation is typed.
 `MapMode` is an

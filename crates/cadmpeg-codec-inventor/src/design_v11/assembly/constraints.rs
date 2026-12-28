@@ -33,15 +33,15 @@ use cadmpeg_ir::design::selection::{
     Anchor, DefinitionRef, OccurrencePath, OrderedSelection, PathStep, PickContext, PickTarget,
     Picked, StepRef,
 };
-use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::ids::{Identity, IdentityKey, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::CadIr;
 
 use crate::assembly::constraints::{

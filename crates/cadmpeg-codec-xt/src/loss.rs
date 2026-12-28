@@ -385,6 +385,7 @@ pub(crate) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
         | XtLoss::IntersectionTerminatorChordAssumed { .. }
         | XtLoss::IntersectionLimitAbsent { .. }
         | XtLoss::IntersectionOffEdgeBoundaryAssumed { .. }
+        | XtLoss::IntersectionCacheToleranceRaised { .. }
         | XtLoss::CarrierBlendSectionOrderAssumed { .. }
         | XtLoss::ChartParametersAssumed { .. }
         | XtLoss::ChartTrimBounded { .. }

@@ -299,3 +299,43 @@ fn a_concentric_relation_of_a_spatial_sketch_names_its_circles() {
     );
     assert!(constraints(&circles(Point3::new(1.0, 2.0, 4.0))).is_empty());
 }
+
+#[test]
+fn a_later_non_spatial_placement_with_the_same_owner_does_not_hide_a_spatial_constraint() {
+    let spatial = placement();
+    let mut non_spatial = placement();
+    non_spatial.id = "f3d:Design/BulkStream.dat:placement#999".to_owned();
+    non_spatial.record_index = 999;
+    let sketch = crate::record_ids::neutral_spatial_sketch_id(&spatial);
+    let curves = [curve(201, 1, None), curve(202, 2, None)];
+    let entities = [
+        (1, Point3::new(1.0, 2.0, 3.0), 4.0),
+        (2, Point3::new(1.0, 2.0, 3.0), 2.0),
+    ]
+    .map(|(primary, center, radius)| {
+        SpatialSketchEntity::new(
+            cadmpeg_f3d_native::ids::neutral_sketch_curve_id(&sketch, primary, 0),
+            sketch.clone(),
+            SpatialSketchGeometry::circle(
+                center,
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                cadmpeg_ir::scalar::Length::new(radius).unwrap(),
+            )
+            .unwrap(),
+        )
+        .with_native_ref(Some(format!(
+            "f3d:Design/BulkStream.dat:curve#{}",
+            200 + primary
+        )))
+    });
+    let constraints = project_spatial_sketch_constraints(
+        &[spatial, non_spatial],
+        &[relation(0x4, [201, 202])],
+        &[],
+        &curves,
+        &[],
+        &entities,
+    );
+    assert_eq!(constraints.len(), 1);
+}

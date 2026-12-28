@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use cadmpeg_asm::brep::annotations::annotate;
 use cadmpeg_asm::brep::identity_rewrite::Qualifier;
-use cadmpeg_asm::brep::loss::{retain_records, settle_losses, AsmLoss, RetainedKind};
+use cadmpeg_asm::brep::loss::{retain_records, settle_losses, AsmLoss};
 use cadmpeg_asm::brep::transfer::transfer_into_ir;
 use cadmpeg_asm::brep::AsmBrep;
 use cadmpeg_asm::dialect::{unverified_message, KernelHeaderRef, DECLARED_CARRIER};
@@ -18,18 +18,18 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::document::SourceMeta;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{
     AttributeId, BodyId, IdentityKey, OccurrenceId, ProductDefinitionId, UnknownId,
 };
 use cadmpeg_ir::native::NativeToken;
-use cadmpeg_ir::products::{
-    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-};
+use cadmpeg_ir::physics::KG_PER_M3_TO_KG_PER_MM3;
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
+use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{CadIr, SourceFidelity, UnknownRecord};
 
 use crate::animation::ANIMATION;
@@ -377,9 +377,11 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> LossNote {
         | AsmLoss::TolerantCoedgeExtensionTailUnread { .. } => {
             IronCadLossCode::BodyExtensionsRetained
         }
-        AsmLoss::RecordRetained(_) | AsmLoss::RecordsUnread(_) => {
-            IronCadLossCode::BodyRecordsRetained
-        }
+        AsmLoss::RecordRetained(_)
+        | AsmLoss::RecordsUnread(_)
+        | AsmLoss::DuplicateRecordIndices { .. } => IronCadLossCode::BodyRecordsRetained,
+        AsmLoss::PcurveTailFlagsDropped { .. } => IronCadLossCode::BodyExtensionsRetained,
+        AsmLoss::PcurveIntervalFallback { .. } => IronCadLossCode::PcurveUndecoded,
         AsmLoss::UnmappedSupportChart { .. } | AsmLoss::SupportPcurveDropped { .. } => {
             IronCadLossCode::GeometrySupportChartUnresolved
         }
@@ -424,6 +426,7 @@ fn transfer(
     }
     let mut annotations = AnnotationBuilder::new();
     let mut unknowns = Vec::new();
+    let mut retained_kinds = std::collections::BTreeMap::new();
     if let Some(brep) = brep {
         let (_, remainder) = transfer_into_ir(ctx, &mut ir, token, brep)?;
         losses.extend(settle_losses(
@@ -434,7 +437,7 @@ fn transfer(
         let untyped = remainder
             .unknowns
             .iter()
-            .filter(|record| RetainedKind::of(record).is_none())
+            .filter(|record| !remainder.retained_kinds.contains_key(record.id()))
             .count();
         if untyped > 0 {
             losses.push(IronCadLossCode::BodyRecordsRetained.note(format!(
@@ -445,6 +448,7 @@ fn transfer(
             cadmpeg_ir::stream_name!("ironcad:").with_suffix(stream)
         })?;
         unknowns = remainder.unknowns;
+        retained_kinds = remainder.retained_kinds;
     }
     for decoded in parasolid {
         let geometry = decoded.geometry;
@@ -539,6 +543,7 @@ fn transfer(
         &mut source_fidelity,
         dialect::registry_ids::FORMAT,
         unknowns,
+        &retained_kinds,
     )?;
     if let Some(root) = ir.state_root_definition(
         ctx,
@@ -1533,8 +1538,6 @@ fn part_definition(
     ir.model.product_definitions.push(definition);
     Ok(definition_id)
 }
-
-const KG_PER_M3_TO_KG_PER_MM3: f64 = 1.0e-9;
 
 fn part_properties(
     ctx: &DecodeContext<'_>,

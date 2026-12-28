@@ -662,8 +662,8 @@ fn native_brep_rejects_ambiguous_model_carriers() {
         .push(crate::surface::OutlinePlane {
             surface_id: 5,
             origin: [0.0, 0.0, 0.0],
-            normal: cadmpeg_ir::units::UnitVector3::Z_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             offset: 0,
         });
     scan.planes
@@ -1117,7 +1117,7 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
         for (id, center) in [(5, -2.0), (6, -2.0), (7, second_center), (8, second_center)] {
             curves.push(Curve {
                 parameter_range: Some(
-                    cadmpeg_ir::topology::IncreasingParameterInterval::new([
+                    cadmpeg_ir::scalar::IncreasingParameterInterval::new([
                         0.0,
                         if half_turn {
                             std::f64::consts::PI
@@ -1726,8 +1726,8 @@ fn cap_edges_whose_values_form_no_carrier_are_charged() {
         .map(|(_, plane, height)| crate::surface::OutlinePlane {
             surface_id: plane,
             origin: [0.0, height, 0.0],
-            normal: cadmpeg_ir::units::UnitVector3::Y_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             offset: 0,
         })
         .to_vec();
@@ -1750,11 +1750,10 @@ fn cap_edges_whose_values_form_no_carrier_are_charged() {
             curve_id,
             center_row_frame: [2.0, 3.0],
             radius_mm: 0.0,
-            sample_direction_row_frame: cadmpeg_ir::units::HypotDirection2::normalized_with_length(
-                [1.0, 0.0],
-            )
-            .expect("unit sample direction")
-            .0,
+            sample_direction_row_frame:
+                cadmpeg_ir::scalar::HypotDirection2::normalized_with_length([1.0, 0.0])
+                    .expect("unit sample direction")
+                    .0,
             angle_parameter: crate::curve::Fc05AngleParameterRelation::Inconsistent,
             cap_ordinate_row_frame: Some(height),
             point_count: 8,
@@ -1839,8 +1838,8 @@ fn cap_pair_cylinder_reconciles_origin_against_resolved_tangent_plane() {
         .map(|(_, id, height)| crate::surface::OutlinePlane {
             surface_id: id,
             origin: [0.0, height, 0.0],
-            normal: cadmpeg_ir::units::UnitVector3::Y_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             offset: 0,
         })
         .to_vec();
@@ -1877,11 +1876,10 @@ fn cap_pair_cylinder_reconciles_origin_against_resolved_tangent_plane() {
             curve_id,
             center_row_frame: [0.0, 0.0],
             radius_mm: 1.0,
-            sample_direction_row_frame: cadmpeg_ir::units::HypotDirection2::normalized_with_length(
-                [1.0, 0.0],
-            )
-            .expect("unit sample direction")
-            .0,
+            sample_direction_row_frame:
+                cadmpeg_ir::scalar::HypotDirection2::normalized_with_length([1.0, 0.0])
+                    .expect("unit sample direction")
+                    .0,
             angle_parameter: crate::curve::Fc05AngleParameterRelation::Inconsistent,
             cap_ordinate_row_frame: Some(height),
             point_count: 8,
@@ -1893,14 +1891,15 @@ fn cap_pair_cylinder_reconciles_origin_against_resolved_tangent_plane() {
         crate::reference::ReferenceCircle::try_new(
             11,
             crate::reference::ReferenceCircleCenter::Stored(
-                cadmpeg_ir::units::FinitePoint3::new([2.0, 0.0, 0.0].into())
+                cadmpeg_ir::scalar::FinitePoint3::new([2.0, 0.0, 0.0].into())
                     .expect("finite center"),
             ),
             cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("positive radius"),
-            cadmpeg_ir::units::UnitVector3::Y_AXIS,
+            cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
             [
-                cadmpeg_ir::units::FinitePoint3::new([3.0, 0.0, 0.0].into()).expect("finite start"),
-                cadmpeg_ir::units::FinitePoint3::new([2.0, 0.0, 1.0].into()).expect("finite end"),
+                cadmpeg_ir::scalar::FinitePoint3::new([3.0, 0.0, 0.0].into())
+                    .expect("finite start"),
+                cadmpeg_ir::scalar::FinitePoint3::new([2.0, 0.0, 1.0].into()).expect("finite end"),
             ],
             8,
         )

@@ -32,7 +32,7 @@ use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 
 use super::brep::{Curve, Curve2, Edge, Face, Frame, Surface};
 use crate::loss::SolidcraftLossCode;
@@ -663,28 +663,12 @@ pub(super) fn analytic_pcurve(
             .ok()
             .map(|nurbs| PcurveGeometry::Nurbs { nurbs })
     };
-    match curve {
+    let eval_edge: Option<[V3; 3]> = match curve {
         SolvedCurveGeometry::Line(line) => {
             let lo: V3 = line.origin().get().into();
             let ld: V3 = (*line.direction().as_raw()).into();
-            let eval_edge = |t: f64| [lo[0] + t * ld[0], lo[1] + t * ld[1], lo[2] + t * ld[2]];
-            let tm = 0.5 * (t0 + t1);
-            let (p0, pm, p1) = (eval_edge(t0), eval_edge(tm), eval_edge(t1));
-            let u0 = [p0, pm, p1]
-                .into_iter()
-                .filter_map(angle_of)
-                .max_by(|first, second| first.1.total_cmp(&second.1))?
-                .0;
-            let v0 = dot(sub(p0, origin), axis);
-            let v1 = dot(sub(p1, origin), axis);
-            for (param, height) in [(t0, v0), (tm, 0.5 * (v0 + v1)), (t1, v1)] {
-                if norm(sub(eval_surface(u0, height), eval_edge(param)))
-                    >= ANALYTIC_PCURVE_FIT_TOLERANCE
-                {
-                    return None;
-                }
-            }
-            linear_pcurve(Point2::new(u0, v0), Point2::new(u0, v1))
+            let eval = |t: f64| [lo[0] + t * ld[0], lo[1] + t * ld[1], lo[2] + t * ld[2]];
+            Some([eval(t0), eval(0.5 * (t0 + t1)), eval(t1)])
         }
         SolvedCurveGeometry::Nurbs(_) => {
             let Curve::Spline { knots, points } = native_edge_curve else {
@@ -701,7 +685,7 @@ pub(super) fn analytic_pcurve(
             let [k0, k1] = [knots[0], knots[2]];
             let span = k1 - k0;
             let [start, end] = [points[0], points[1]];
-            let eval_edge = |param: f64| {
+            let eval = |param: f64| {
                 let frac = (param - k0) / span;
                 [
                     start[0] + frac * (end[0] - start[0]),
@@ -709,70 +693,68 @@ pub(super) fn analytic_pcurve(
                     start[2] + frac * (end[2] - start[2]),
                 ]
             };
-            let tm = 0.5 * (t0 + t1);
-            let (p0, pm, p1) = (eval_edge(t0), eval_edge(tm), eval_edge(t1));
-            let u0 = [p0, pm, p1]
-                .into_iter()
-                .filter_map(angle_of)
-                .max_by(|first, second| first.1.total_cmp(&second.1))?
-                .0;
-            let v0 = dot(sub(p0, origin), axis);
-            let v1 = dot(sub(p1, origin), axis);
-            for (param, height) in [(t0, v0), (tm, 0.5 * (v0 + v1)), (t1, v1)] {
-                if norm(sub(eval_surface(u0, height), eval_edge(param)))
-                    >= ANALYTIC_PCURVE_FIT_TOLERANCE
-                {
-                    return None;
-                }
-            }
-            linear_pcurve(Point2::new(u0, v0), Point2::new(u0, v1))
-        }
-        SolvedCurveGeometry::Circle(circle) => {
-            let c_origin: V3 = circle.center().get().into();
-            let c_z: V3 = (*circle.frame().axis().as_raw()).into();
-            let c_x: V3 = (*circle.frame().reference().as_raw()).into();
-            let c_y = cross(c_z, c_x);
-            let c_r = circle.radius().get();
-            let axis_dot = dot(c_z, axis);
-            if axis_dot.abs() <= 1.0 - ANALYTIC_PCURVE_AXIS_EPSILON {
-                return None;
-            }
-            let sign = if axis_dot >= 0.0 { 1.0 } else { -1.0 };
-            let delta = sub(c_origin, origin);
-            let v0 = dot(delta, axis);
-            let perp = sub(delta, scale(axis, v0));
-            if norm(perp) >= ANALYTIC_PCURVE_FIT_TOLERANCE {
-                return None;
-            }
-            let expected_r = radius_at(v0);
-            if expected_r <= ANALYTIC_PCURVE_RADIAL_FLOOR
-                || (c_r - expected_r).abs() >= ANALYTIC_PCURVE_FIT_TOLERANCE
-            {
-                return None;
-            }
-            let eval_edge = |param: f64| -> V3 {
-                let (ct, st) = (param.portable_cos(), param.portable_sin());
-                [
-                    c_origin[0] + c_r * (ct * c_x[0] + st * c_y[0]),
-                    c_origin[1] + c_r * (ct * c_x[1] + st * c_y[1]),
-                    c_origin[2] + c_r * (ct * c_x[2] + st * c_y[2]),
-                ]
-            };
-            let (u0, _) = angle_of(eval_edge(t0))?;
-            let u1 = u0 + sign * (t1 - t0);
-            for frac in [0.0, 0.25, 0.5, 0.75, 1.0] {
-                let param = t0 + frac * (t1 - t0);
-                let angle = u0 + sign * (param - t0);
-                if norm(sub(eval_surface(angle, v0), eval_edge(param)))
-                    >= ANALYTIC_PCURVE_FIT_TOLERANCE
-                {
-                    return None;
-                }
-            }
-            linear_pcurve(Point2::new(u0, v0), Point2::new(u1, v0))
+            Some([eval(t0), eval(0.5 * (t0 + t1)), eval(t1)])
         }
         _ => None,
+    };
+    if let Some([p0, pm, p1]) = eval_edge {
+        let u0 = [p0, pm, p1]
+            .into_iter()
+            .filter_map(angle_of)
+            .max_by(|first, second| first.1.total_cmp(&second.1))?
+            .0;
+        let v0 = dot(sub(p0, origin), axis);
+        let v1 = dot(sub(p1, origin), axis);
+        for (sample, height) in [(p0, v0), (pm, 0.5 * (v0 + v1)), (p1, v1)] {
+            if norm(sub(eval_surface(u0, height), sample)) >= ANALYTIC_PCURVE_FIT_TOLERANCE {
+                return None;
+            }
+        }
+        return linear_pcurve(Point2::new(u0, v0), Point2::new(u0, v1));
     }
+    let SolvedCurveGeometry::Circle(circle) = curve else {
+        return None;
+    };
+    let c_origin: V3 = circle.center().get().into();
+    let c_z: V3 = (*circle.frame().axis().as_raw()).into();
+    let c_x: V3 = (*circle.frame().reference().as_raw()).into();
+    let c_y = cross(c_z, c_x);
+    let c_r = circle.radius().get();
+    let axis_dot = dot(c_z, axis);
+    if axis_dot.abs() <= 1.0 - ANALYTIC_PCURVE_AXIS_EPSILON {
+        return None;
+    }
+    let sign = if axis_dot >= 0.0 { 1.0 } else { -1.0 };
+    let delta = sub(c_origin, origin);
+    let v0 = dot(delta, axis);
+    let perp = sub(delta, scale(axis, v0));
+    if norm(perp) >= ANALYTIC_PCURVE_FIT_TOLERANCE {
+        return None;
+    }
+    let expected_r = radius_at(v0);
+    if expected_r <= ANALYTIC_PCURVE_RADIAL_FLOOR
+        || (c_r - expected_r).abs() >= ANALYTIC_PCURVE_FIT_TOLERANCE
+    {
+        return None;
+    }
+    let eval_edge = |param: f64| -> V3 {
+        let (ct, st) = (param.portable_cos(), param.portable_sin());
+        [
+            c_origin[0] + c_r * (ct * c_x[0] + st * c_y[0]),
+            c_origin[1] + c_r * (ct * c_x[1] + st * c_y[1]),
+            c_origin[2] + c_r * (ct * c_x[2] + st * c_y[2]),
+        ]
+    };
+    let (u0, _) = angle_of(eval_edge(t0))?;
+    let u1 = u0 + sign * (t1 - t0);
+    for frac in [0.0, 0.25, 0.5, 0.75, 1.0] {
+        let param = t0 + frac * (t1 - t0);
+        let angle = u0 + sign * (param - t0);
+        if norm(sub(eval_surface(angle, v0), eval_edge(param))) >= ANALYTIC_PCURVE_FIT_TOLERANCE {
+            return None;
+        }
+    }
+    linear_pcurve(Point2::new(u0, v0), Point2::new(u1, v0))
 }
 
 pub(super) fn pcurve(

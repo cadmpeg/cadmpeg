@@ -16,9 +16,8 @@ use super::names::CodecName;
 use super::parameter::DesignParameter;
 use super::selection::{Anchor, OrderedSelection, Picks, Selection, SetSelection};
 use super::units::{Area, Quantity, ValueKind};
-use crate::pmi::{PmiQuantity, PmiValue};
 use crate::scalar::{Angle, FiniteReal, Length, PositiveLength, PositiveReal};
-use crate::units::{FinitePoint3, FiniteVector3};
+use crate::scalar::{FinitePoint3, FiniteVector3};
 
 /// Source options that Rule N leaves native, by key. A key is `codec:name`.
 pub type NativeOptions = BTreeMap<CodecName, NativeOption>;
@@ -34,19 +33,6 @@ pub fn state_option(options: &mut NativeOptions, name: CodecName, value: NativeO
         }
         Entry::Occupied(entry) => *entry.get() == value,
     }
-}
-
-pub(crate) fn rewrite_options(
-    options: NativeOptions,
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    map: &mut crate::schema::rewrite::typed::IdentityMap<'_>,
-) -> Result<NativeOptions, cadmpeg_core::CodecError> {
-    use crate::schema::rewrite::typed::RewriteIdentities;
-    let _depth = ctx.enter_nested("native option values")?;
-    options
-        .into_iter()
-        .map(|(key, value)| Ok((key, value.rewrite_identities(ctx, map)?)))
-        .collect()
 }
 
 /// The value of a native option or a source setting. A value that a
@@ -126,23 +112,6 @@ impl NativeOption {
         match i64::try_from(value) {
             Ok(value) => Self::Integer(Dimension::Literal(value)),
             Err(_) => Self::text(value.to_string()),
-        }
-    }
-
-    /// The literal option of a measured value. A ratio is a real.
-    #[must_use]
-    pub fn measured(value: PmiValue) -> Self {
-        match value.quantity {
-            PmiQuantity::Length => {
-                Self::Length(Dimension::Literal(Length::from_assigned_real(value.value)))
-            }
-            PmiQuantity::Angle => {
-                Self::Angle(Dimension::Literal(Angle::from_assigned_real(value.value)))
-            }
-            PmiQuantity::Area => {
-                Self::Area(Dimension::Literal(Area::from_assigned_real(value.value)))
-            }
-            PmiQuantity::Ratio => Self::Real(Dimension::Literal(value.value)),
         }
     }
 }
@@ -757,32 +726,6 @@ cadmpeg_core::named_optional_field!(deserialize_inside<T>, T, "inside");
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
-    #[test]
-    fn area_option_preserves_area_quantity() {
-        let measured = NativeOption::measured(PmiValue::from_parts(
-            FiniteReal::new(25.0).unwrap(),
-            PmiQuantity::Area,
-        ));
-        assert_eq!(
-            measured,
-            NativeOption::Area(Dimension::Literal(Area::new(25.0).unwrap()))
-        );
-        let parameter = DesignParameter {
-            kind: Some(ValueKind::Quantity(Quantity::AREA)),
-            ..DesignParameter::new(
-                crate::design::ids::ParameterId::mint("test:design:parameter#area").unwrap(),
-                crate::ids::ProductDefinitionId::mint("test:model:product-definition#part")
-                    .unwrap(),
-                crate::design::parameter::ParameterDefinition::Unset,
-            )
-        };
-        assert_eq!(
-            NativeOption::of_parameter(&parameter),
-            Some(NativeOption::Area(Dimension::Parameter(parameter.id)))
-        );
-    }
 
     #[cfg(feature = "schema")]
     #[test]

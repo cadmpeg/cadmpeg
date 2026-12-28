@@ -887,7 +887,7 @@ fn exact_rectangular_pattern_secondary_direction(
         let Some(value) = finite_reals_at::<3>(bytes, at) else {
             continue;
         };
-        cadmpeg_ir::units::UnitVector3::normalized(cadmpeg_ir::math::Vector3::from(
+        cadmpeg_ir::scalar::UnitVector3::normalized(cadmpeg_ir::math::Vector3::from(
             value.map(FiniteReal::get),
         ))?;
         let candidate = cadmpeg_f3d_native::records::identity::Located {

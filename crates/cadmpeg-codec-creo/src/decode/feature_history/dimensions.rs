@@ -68,6 +68,14 @@ pub(in crate::decode) fn dimension_measurement_value(
     value.is_finite().then_some(value)
 }
 
+pub(in crate::decode) fn linear_dimension_measurement_value(
+    dimension: &crate::feature::definitions::FeatureDimension,
+) -> Option<f64> {
+    matches!(dimension.dimension_type, 1..=5)
+        .then(|| dimension_measurement_value(dimension))
+        .flatten()
+}
+
 pub(in crate::decode) fn diameter_projection_losses(
     scan: &ContainerScan,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {

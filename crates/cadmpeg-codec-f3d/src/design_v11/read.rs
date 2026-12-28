@@ -9,6 +9,7 @@ use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_ir::assets::{Asset, AssetContent};
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::construction::PlaneValue;
 use cadmpeg_ir::design::construction::{AxisValue, FrameValue};
 use cadmpeg_ir::design::container::Container;
@@ -28,17 +29,16 @@ use cadmpeg_ir::design::selection::{
     PickContext, PickDomain, PickResolution, PickTarget, Picked, Picks, PrincipalEntity, RuleTerm,
     Selection, SelectionRule, UnresolvedPick, Witness,
 };
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::{InlineCurve, InlineSurface, ProceduralSurface};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId, SubdId};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::subd::SubdSurface;
 use cadmpeg_ir::topology::{Body, BodyKind};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
 
 use super::combine_tools::{self, Inserted};
@@ -127,7 +127,7 @@ pub(super) struct Index<'a> {
     pub(super) placements: &'a [DesignPlacementConstruction],
     sketch_placements: HashMap<(&'a str, u64), Option<&'a DesignSketchPlacement>>,
     sketch_placements_by_scope: HashMap<(&'a str, u32), Option<&'a DesignSketchPlacement>>,
-    curves: FastMap<(&'a str, u32, u64), Vec<&'a SketchCurveIdentity>>,
+    curves: crate::design::sketch_curves::SketchCurveIndex<'a>,
     curves_by_record: FastMap<(&'a str, u32), Option<&'a SketchCurveIdentity>>,
     points: HashMap<(&'a str, u64, u64), Option<&'a SketchPoint>>,
     origins: HashMap<&'a str, HashMap<u64, OriginEntity>>,
@@ -380,7 +380,6 @@ impl<'a> Index<'a> {
         for groups in groups.values_mut() {
             groups.sort_by_key(|group| group.scope_reference_ordinal);
         }
-        let mut by_owner = FastMap::<_, Vec<_>>::default();
         let mut by_record = FastMap::<_, Option<&SketchCurveIdentity>>::default();
         for curve in &records.sketch_curve_identities {
             if let Some(stream) = native_stream(&curve.id) {
@@ -389,12 +388,6 @@ impl<'a> Index<'a> {
                     (stream, curve.record_index),
                     curve,
                 );
-                if let Some(owner) = curve.owner_reference {
-                    by_owner
-                        .entry((stream, owner, curve.primary_id.get()))
-                        .or_default()
-                        .push(curve);
-                }
             }
         }
         let mut threads = FastMap::<_, Vec<_>>::default();
@@ -609,7 +602,9 @@ impl<'a> Index<'a> {
                         ))
                     }),
             ),
-            curves: by_owner,
+            curves: crate::design::sketch_curves::SketchCurveIndex::new(
+                &records.sketch_curve_identities,
+            ),
             curves_by_record: by_record,
             points: unique_index(records.sketch_points.iter().filter_map(|point| {
                 Some((
@@ -811,11 +806,15 @@ impl<'a> Read<'a> {
         suffixes: impl IntoIterator<Item = u64>,
     ) -> Option<Vec<BodyId>> {
         let stream = native_stream(&scope.id)?;
-        let bodies = suffixes
-            .into_iter()
-            .map(|suffix| self.index.body_rows.row(stream, suffix)?.body.clone())
-            .collect::<Option<Vec<_>>>()?;
-        self.current(bodies)
+        let bodies = crate::design::stored_results::bound_bodies_in_stream(
+            &self.index.body_rows,
+            stream,
+            suffixes,
+        )?;
+        bodies
+            .iter()
+            .all(|body| self.index.bodies.contains_key(body))
+            .then_some(bodies)
     }
 
     pub(super) fn outputs(&self, scope: &DesignParameterScope) -> Option<Vec<BodyId>> {
@@ -1888,14 +1887,15 @@ impl<'a> Read<'a> {
                 return None;
             }
         }
-        let [curve] = self
+        let curve = self
             .index
             .curves
-            .get(&(stream, owner, curve_identity))?
-            .as_slice()
-        else {
-            return None;
-        };
+            .sole(crate::design::sketch_curves::CurveName {
+                stream,
+                owner,
+                primary: curve_identity,
+                secondary: None,
+            })?;
         self.sketch_entity(&curve.id)
     }
 
@@ -2042,18 +2042,17 @@ impl<'a> Read<'a> {
         secondary: Option<u64>,
     ) -> Option<PickTarget> {
         let owner = u32::try_from(sketch).ok()?;
-        let mut curves = self
-            .index
+        let name = crate::design::sketch_curves::CurveName {
+            stream,
+            owner,
+            primary,
+            secondary,
+        };
+        self.index
             .curves
-            .get(&(stream, owner, primary))
-            .into_iter()
-            .flatten()
-            .filter(|curve| secondary.is_none_or(|identity| curve.secondary_id == identity));
-        match (curves.next(), curves.next()) {
-            (Some(curve), None) => self.sketch_entity(&curve.id),
-            _ => None,
-        }
-        .or_else(|| self.within(stream, sketch))
+            .sole(name)
+            .and_then(|curve| self.sketch_entity(&curve.id))
+            .or_else(|| self.within(stream, sketch))
     }
 
     fn curve_axis(&self, target: &PickTarget) -> Option<AxisValue> {
@@ -3680,7 +3679,7 @@ mod tests {
         use cadmpeg_ir::design::evaluation::EvaluationStatus;
         use cadmpeg_ir::design::ops::sketch::{Sketch, SketchSolve};
         use cadmpeg_ir::math::Point2;
-        use cadmpeg_ir::units::FinitePoint2;
+        use cadmpeg_ir::scalar::FinitePoint2;
 
         let sketch = SketchId::mint("f3d:model:sketch#1").unwrap();
         let line = SketchEntityId::mint("f3d:model:sketch-entity#1").unwrap();

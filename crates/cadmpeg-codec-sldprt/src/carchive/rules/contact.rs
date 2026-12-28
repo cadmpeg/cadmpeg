@@ -3,7 +3,7 @@
 
 use super::super::reader::{bad, Reader, Res, V};
 use super::feature::axis::axistail;
-use super::feature::{f64s, isver, objat, ptrs, u32s, M12345};
+use super::feature::{f64s, isver, objat, u32s, M12345};
 use super::refs::handle_run;
 
 const DELETE_FACES: u16 = 4096;
@@ -226,18 +226,6 @@ pub(crate) fn contactdata(r: &mut Reader<'_>) -> Res<V> {
         ("tolerance", tolerance),
         ("words", V::List(words)),
     ]))
-}
-
-const CURVE_CONTACTS: u16 = 4096;
-
-/// `moCurveContact_c`: a little-endian u16 count and that many
-/// `moCurveContactData_c`.
-pub(crate) fn curvecontact(r: &mut Reader<'_>) -> Res<V> {
-    let n = r.u16()?;
-    if n > CURVE_CONTACTS {
-        return Err(bad("curve contact count"));
-    }
-    Ok(V::from(ptrs(r, usize::from(n))?))
 }
 
 const CURVE_CONTACT_AXIS_LEAD: usize = 128;
