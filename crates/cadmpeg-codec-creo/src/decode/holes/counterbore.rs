@@ -76,6 +76,11 @@ pub(in crate::decode) fn counterbore_dimensions(
         .filter(|definition| definition.identity.id() == 911)
         .filter_map(|definition| Some((definition.offset, definition.dimensions.as_ref()?)))
         .collect::<Vec<_>>();
+    let has_feat_defs = scan
+        .framing
+        .sections
+        .iter()
+        .any(|section| section.name() == "FeatDefs");
     let own_entry = super::drilled::current_definitions::current_entry_range(scan, feature_id);
     let own = tables
         .iter()
@@ -86,8 +91,12 @@ pub(in crate::decode) fn counterbore_dimensions(
         })
         .map(|(_, table)| *table)
         .collect::<Vec<_>>();
-    // Without a table in its own entry, a hole takes the table that its surfaces prove.
-    let proving = if own.is_empty() {
+    // A FeatDefs section that names no range for this hole contributes no table.
+    // An entry that holds no 911 table, and a file with no FeatDefs section, are
+    // proved from every 911 table.
+    let proving = if has_feat_defs && own_entry.is_none() {
+        Vec::new()
+    } else if own.is_empty() {
         tables.into_iter().map(|(_, table)| table).collect()
     } else {
         own.clone()
