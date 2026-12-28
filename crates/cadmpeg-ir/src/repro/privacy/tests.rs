@@ -312,3 +312,49 @@ fn non_private_native_guid_and_digit_strings_are_redacted() {
     assert!(!dumped.contains(guid));
     assert!(!dumped.contains(serial));
 }
+
+#[test]
+fn a_well_formed_guid_is_replaced_and_a_constant_guid_is_kept() {
+    const CLASS_GUID: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    const ZERO_GUID: &str = "00000000-0000-0000-0000-000000000000";
+    #[derive(serde::Deserialize, serde::Serialize)]
+    struct Wire {
+        id: String,
+        source_asset: String,
+        class_id: String,
+    }
+    #[derive(serde::Deserialize, serde::Serialize)]
+    #[serde(try_from = "Wire")]
+    struct GuidRecord {
+        id: String,
+        source_asset: String,
+        class_id: String,
+    }
+    impl TryFrom<Wire> for GuidRecord {
+        type Error = &'static str;
+        fn try_from(wire: Wire) -> Result<Self, Self::Error> {
+            if wire.source_asset == ZERO_GUID || !is_guid_hyphenated(&wire.source_asset) {
+                return Err("source_asset must be a non-zero hyphenated GUID");
+            }
+            if wire.class_id != CLASS_GUID {
+                return Err("class_id must match constant GUID");
+            }
+            Ok(Self {
+                id: wire.id,
+                source_asset: wire.source_asset,
+                class_id: wire.class_id,
+            })
+        }
+    }
+    let asset = "11111111-2222-4333-8444-555555555555";
+    let row = projected_record(&GuidRecord {
+        id: String::new(),
+        source_asset: asset.into(),
+        class_id: CLASS_GUID.into(),
+    });
+    assert_ne!(row["source_asset"], asset);
+    assert_eq!(row["class_id"], CLASS_GUID);
+    let reloaded: GuidRecord = cadmpeg_core::serde_erase::json::from_value(row).unwrap();
+    assert_ne!(reloaded.source_asset, asset);
+    assert_eq!(reloaded.class_id, CLASS_GUID);
+}

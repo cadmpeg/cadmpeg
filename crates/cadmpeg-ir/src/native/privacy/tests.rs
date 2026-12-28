@@ -163,3 +163,38 @@ fn repro_native_privacy_classifies_records_nested_past_serde_json_default_depth(
         Some(&tokens(&["/kind"]))
     );
 }
+
+#[test]
+fn repro_native_privacy_counts_second_guid_probe() {
+    #[derive(serde::Deserialize)]
+    struct Wire {
+        source_asset: String,
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(try_from = "Wire")]
+    struct GuidOnly;
+    impl TryFrom<Wire> for GuidOnly {
+        type Error = &'static str;
+        fn try_from(wire: Wire) -> Result<Self, Self::Error> {
+            if cadmpeg_core::text::is_guid_hyphenated(&wire.source_asset) {
+                Ok(Self)
+            } else {
+                Err("expected hyphenated GUID")
+            }
+        }
+    }
+    let json = r#"{"source_asset":"11111111-2222-4333-8444-555555555555"}"#;
+    assert!(collect(1, || {
+        observe::<GuidOnly>("synthetic:s:record#1", json);
+        Ok(())
+    })
+    .is_err());
+    let fields = collect(2, || {
+        observe::<GuidOnly>("synthetic:s:record#1", json);
+        Ok(())
+    })
+    .unwrap();
+    assert!(!fields
+        .get("synthetic:s:record#1")
+        .is_some_and(|record| record.tokens.contains("/source_asset")));
+}
