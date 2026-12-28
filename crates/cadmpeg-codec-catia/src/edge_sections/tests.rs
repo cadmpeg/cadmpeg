@@ -1906,6 +1906,22 @@ fn an_edge_along_a_seam_is_the_seam_though_its_points_lie_on_both_sides() {
 }
 
 #[test]
+fn an_edge_that_starts_at_a_seam_is_the_isoline_though_its_end_foot_is_across() {
+    let centers = [[0.0, 0.0], [0.5, 0.5], [0.0, 1.0]];
+    let tube = || SolvedSurfaceGeometry::Nurbs(closed_tube(false, &centers));
+    let samples = [-2.0e-6_f64, 0.7, 1.4, 2.1, 2.8].map(|turn| {
+        let (sine, cosine) = turn.sin_cos();
+        Point3::new(cosine + 0.21, sine, 0.3)
+    });
+    let mut ir = edge_between([tube(), tube()], &samples, true);
+    assert!(complete(&mut ir).is_empty());
+    let SolvedCurveGeometry::Nurbs(found) = curve(&ir).0 else {
+        panic!("the ring is a spline");
+    };
+    assert_eq!((found.degree(), found.control_points().len()), (2, 9));
+}
+
+#[test]
 fn upgrade_sampled_replaces_polyline_when_adjacent_surface_gains_a_cache() {
     let row = |x: f64, z: f64| vec![Point3::new(x, 0.0, z), Point3::new(x, 4.0, z)];
     let swept = NurbsSurface::from_lanes(
