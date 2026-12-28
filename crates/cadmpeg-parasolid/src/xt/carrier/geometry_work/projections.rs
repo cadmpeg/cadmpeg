@@ -63,10 +63,15 @@ impl Store {
         if self.exhausted == Some(self.generation) {
             return false;
         }
+        let evict_before = if self.min_active != 0 {
+            self.min_active.min(self.generation)
+        } else {
+            self.generation
+        };
         let mut evictable = self
             .surfaces
             .iter()
-            .filter(|(_, surface)| surface.running.is_empty() && surface.used < self.generation)
+            .filter(|(_, surface)| surface.running.is_empty() && surface.used < evict_before)
             .map(|(key, surface)| (surface.used, Arc::clone(key)))
             .collect::<Vec<_>>();
         evictable.sort_unstable_by_key(|(used, _)| *used);
@@ -163,6 +168,14 @@ impl Projections {
         let mut store = lock(&self.store);
         if let Some(next) = store.generation.checked_add(1) {
             store.generation = next;
+        }
+    }
+
+    pub(crate) fn set_min_active(&self, min_active: u64) {
+        let mut store = lock(&self.store);
+        if store.min_active != min_active {
+            store.min_active = min_active;
+            store.exhausted = None;
         }
     }
 

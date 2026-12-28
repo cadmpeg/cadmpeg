@@ -972,6 +972,7 @@ impl ReplaySolves {
     }
 
     fn advance_state(&self, ordinal: u64, min_active: u64) {
+        self.shared.projections.set_min_active(min_active);
         self.shared
             .compact_state
             .fetch_max(ordinal, Ordering::Relaxed);
@@ -985,6 +986,7 @@ impl ReplaySolves {
     }
 
     fn set_min_active(&self, min_active: u64) {
+        self.shared.projections.set_min_active(min_active);
         self.shared
             .compact_min_active
             .store(min_active, Ordering::Relaxed);
