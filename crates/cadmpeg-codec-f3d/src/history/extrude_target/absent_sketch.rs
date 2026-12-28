@@ -61,6 +61,10 @@ pub(crate) struct CapProfile {
     feature: FeatureId,
     profile: DesignExtrudeCapProfile,
     source: Source,
+    /// The asset GUID of the selection, when it is not the one of the Design.
+    foreign_asset: Option<String>,
+    /// The stored kind of the ring entries, when it is read by assumption.
+    assumed_kind: Option<u32>,
 }
 
 enum Source {
@@ -155,6 +159,8 @@ pub(crate) fn read(
                 feature: extrusion.feature.clone(),
                 profile: record(&shown)?,
                 source,
+                foreign_asset: selection.is_foreign.then(|| selection.asset_guid.clone()),
+                assumed_kind: selection.assumed_kind(),
             })
         });
         found.extend(read);
@@ -194,7 +200,17 @@ impl CapProfile {
             .is_some_and(|rest| rest.starts_with(follows))
     }
 
-    pub(crate) fn loss(&self) -> LossNote {
+    pub(crate) fn losses(&self) -> impl Iterator<Item = LossNote> {
+        let kind = self.assumed_kind.map(|kind| {
+            F3dLossCode::FeatureProfileEntryKindAssumed.note(format!(
+                "Feature {}: the selection of its profile stores curve entries of kind {kind}, which are read as entries of kind 2 (DR-124).",
+                self.feature
+            ))
+        });
+        std::iter::once(self.loss()).chain(kind)
+    }
+
+    fn loss(&self) -> LossNote {
         let reading = match &self.source {
             Source::EndFaces { met: false } => {
                 "the end faces that it makes are read as its profile".to_owned()
@@ -209,8 +225,14 @@ impl CapProfile {
                 "the holes that it cuts into the face that it enters are read as its profile, and the plane of that face as its profile plane".to_owned()
             }
         };
+        let asset = self
+            .foreign_asset
+            .as_ref()
+            .map_or_else(String::new, |guid| {
+                format!(", whose asset GUID {guid} is not the Design's asset GUID")
+            });
         F3dLossCode::FeatureExtrudeProfileCapAssumed.note(format!(
-            "Feature {}: the design does not hold the Sketch of its profile; {reading}.",
+            "Feature {}: the design does not hold the Sketch of its profile{asset}; {reading}.",
             self.feature
         ))
     }
