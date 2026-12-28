@@ -2274,8 +2274,7 @@ fn lift_chart_curve_to_3d(
                 return Ok::<_, ResourceLimit>(None);
             };
             let [u, v] = chart.point(uv);
-            let point =
-                eval::finite_or_refusal(eval::decode::surface_point_solved(ctx, surface, u, v))?;
+            let point = eval::finite_or_refusal(eval::decode::surface_point(ctx, surface, u, v))?;
             Ok(point.map(|point| point.get().into()))
         },
         DIRECTRIX_FIT_TOLERANCE_MM,

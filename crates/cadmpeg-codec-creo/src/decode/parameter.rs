@@ -2,11 +2,11 @@
 //! The parameters a file states, as the decoder reads them: the rows of
 //! dimension tables and the assignments of curve relations.
 
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveReal};
 
 use crate::curve::{CurveExpressionAssignment, CurveExpressionQuantity};
+use crate::decode::build::units::LengthScaleOverflow;
 use crate::feature::definitions::FeatureDimension;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -46,13 +46,11 @@ impl Parameter {
     pub(super) fn read(
         mut stored: Self,
         length_scale_mm: Option<PositiveReal>,
-    ) -> Result<Self, CodecError> {
+    ) -> Result<Self, LengthScaleOverflow> {
         if let (Some(scale), Some(ParameterReading::Length(length))) =
             (length_scale_mm, &mut stored.reading)
         {
-            *length = Length::new(length.get() * scale.get()).ok_or_else(|| {
-                CodecError::NotImplemented("Creo scaled length must be finite".into())
-            })?;
+            crate::decode::build::units::scale_length_checked(length, scale)?;
         }
         Ok(stored)
     }

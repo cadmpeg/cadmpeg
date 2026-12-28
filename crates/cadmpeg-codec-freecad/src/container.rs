@@ -253,7 +253,7 @@ fn open_members<'a>(
     use cadmpeg_core::parallelism::parallelism;
 
     const WAVE_ENTRIES: usize = 128;
-    const WAVE_BYTES: u64 = 128 * 1024 * 1024;
+    let wave_bytes = cadmpeg_core::decode::u64_from_index(crate::native::WAVE_BYTES);
 
     let files = archive.entries();
     let inflate_parallel = |file: &cadmpeg_container::EntryRecord| {
@@ -272,13 +272,13 @@ fn open_members<'a>(
         }
     };
     let workers = parallelism();
-    for wave in wave_ranges(files, WAVE_ENTRIES, WAVE_BYTES, weight) {
+    for wave in wave_ranges(files, WAVE_ENTRIES, wave_bytes, weight) {
         let wave_files = &files[wave];
         let mut inflated = ctx
             .fork_each_with(
                 ForkOptions {
                     workers,
-                    max_inflight_weight: Some(WAVE_BYTES),
+                    max_inflight_weight: Some(wave_bytes),
                 },
                 wave_files,
                 weight,

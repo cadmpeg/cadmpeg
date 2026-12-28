@@ -5,8 +5,8 @@
 use super::own_rings::{self, Coincident};
 use super::stored_rings::{member_selections, Ring};
 use super::{
-    native_stream, profile_curve_selection_candidates, DesignOperandRole, DesignParameterScope,
-    ScopedExtrudeProfileResolution, SketchCurveSelectionResolution,
+    native_stream, profile_curve_selection_candidates, selection_in_group, DesignOperandRole,
+    DesignParameterScope, ScopedExtrudeProfileResolution, SketchCurveSelectionResolution,
 };
 use crate::design::geometry::{
     boundary_use_carrier, boundary_use_samples, detached_curves, entities_share_carrier,
@@ -232,12 +232,11 @@ fn names_curves(
     selection: &SketchCurveSelectionResolution<'_>,
 ) -> bool {
     profile_groups(scope, selection).any(|group| {
-        selection.paths.profile_curves.iter().any(|curves| {
-            native_stream(&curves.id) == native_stream(&group.id)
-                && curves.scope_record_index == group.scope_record_index
-                && curves.group_record_index == group.record_index
-                && !curves.groups.is_empty()
-        })
+        selection
+            .paths
+            .profile_curves
+            .iter()
+            .any(|curves| selection_in_group(curves, group) && !curves.groups.is_empty())
     })
 }
 
