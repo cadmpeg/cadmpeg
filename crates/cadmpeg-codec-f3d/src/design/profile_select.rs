@@ -2188,7 +2188,7 @@ fn bind_one_extrude_profile_selection_indexed(
                 *inferred = true;
                 has_unstated = unstated(profile);
                 losses.push(crate::loss::F3dLossCode::FeatureProfilePartsOutlineAssumed.note(
-                    format!("Feature {feature_id} takes its profile from the stored outline of its picked parts; the stored rings of a part state no area in the Sketch, and each curve that the outline does not name lies between parts (DR-4294).")
+                    format!("Feature {feature_id} takes its profile from the stored outline of its picked parts; the stored rings of a part state no area in the Sketch, and each curve that the outline does not name lies between parts or along a cut into one (DR-4294).")
                 ));
             }
         }
