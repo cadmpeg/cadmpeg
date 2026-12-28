@@ -4,6 +4,12 @@ use super::{GroupMemberTarget, ParasolidGroupMember};
 use cadmpeg_parasolid::records::group::{MembershipKind, MembershipRecord};
 use std::collections::{BTreeMap, BTreeSet};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::native) struct BrokenGroupChain {
+    pub(in crate::native) stream_ordinal: u32,
+    pub(in crate::native) group_node_id: u32,
+}
+
 pub(super) struct GroupState {
     records: BTreeMap<u32, Option<MembershipKind>>,
 }
@@ -23,6 +29,7 @@ impl GroupState {
         &self,
         stream_ordinal: u32,
         members: &mut Vec<ParasolidGroupMember>,
+        broken: &mut Vec<BrokenGroupChain>,
     ) {
         let unique_record = |xmt| self.records.get(&xmt).copied().flatten();
         let groups_by_node = cadmpeg_core::decode::unique_btree_index(
@@ -40,6 +47,10 @@ impl GroupState {
         );
         for (&group_node_id, unique) in &groups_by_node {
             let Some((group_xmt, head, selector)) = *unique else {
+                broken.push(BrokenGroupChain {
+                    stream_ordinal,
+                    group_node_id,
+                });
                 continue;
             };
             let mut chain = Vec::new();
@@ -84,7 +95,14 @@ impl GroupState {
                 expected_previous = current;
                 current = next_member;
             }
-            if !complete || chain.is_empty() {
+            if !complete {
+                broken.push(BrokenGroupChain {
+                    stream_ordinal,
+                    group_node_id,
+                });
+                continue;
+            }
+            if chain.is_empty() {
                 continue;
             }
             for (ordinal, (list_record_xmt, member_xmt, target)) in chain.into_iter().enumerate() {

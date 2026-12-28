@@ -9,7 +9,7 @@ use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
 
 mod borrowed_wires;
-mod wire;
+pub(super) mod wire;
 
 /// Self-framed index row in contiguous offset-store column storage.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -168,6 +168,22 @@ pub(in crate::native) fn data_block_target_index_rows(
     )
 }
 
+pub(super) fn for_each_offset_store_section(
+    container: &Container,
+    mut f: impl FnMut(usize, &str, u64, &[u8], &[crate::om::EntityRecord<'_>]) -> Result<(), CodecError>,
+) -> Result<(), CodecError> {
+    for (section_ordinal, (entry, section)) in
+        container.indexed_om_sections().into_iter().enumerate()
+    {
+        let Some((_, storage, records)) = section.as_offset_only() else {
+            continue;
+        };
+        let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
+        f(section_ordinal, &entry.name, entry_offset, storage, records)?;
+    }
+    Ok(())
+}
+
 fn project_column_rows<R, F, T>(
     container: &Container,
     scan: impl Fn(&[u8]) -> Vec<R>,
@@ -175,58 +191,52 @@ fn project_column_rows<R, F, T>(
     project: impl Fn(usize, u32, u32, F, String, (String, u32)) -> T,
 ) -> Result<Vec<T>, CodecError> {
     let mut result = Vec::new();
-    for (section_ordinal, (entry, section)) in
-        container.indexed_om_sections().into_iter().enumerate()
-    {
-        let Some((_, storage, records)) = section.as_offset_only() else {
-            continue;
-        };
-        let Some(storage_offset) = records.first().map(|record| record.offset) else {
-            continue;
-        };
-        let source_base = entry
-            .file_span()
-            .map_or(0, |(offset, _)| offset)
-            .checked_add(u64_from_index(storage_offset))
-            .ok_or_else(|| CodecError::malformed("NX column row source base overflows"))?;
-        let block_count = records.len() + 1;
-        let rows = scan(storage);
-        let mut ordinal = 0usize;
-        for row in rows {
-            let Some((offset, frame)) = resolve(row, section_ordinal, block_count, source_base)
-            else {
-                continue;
+    for_each_offset_store_section(
+        container,
+        |section_ordinal, entry_name, entry_offset, storage, records| {
+            let Some(storage_offset) = records.first().map(|record| record.offset) else {
+                return Ok(());
             };
-            let Some(opening_offset) = storage_offset.checked_add(offset) else {
-                continue;
-            };
-
-            let Some((block_ordinal, block_offset)) =
-                column_storage_block_at(records, opening_offset)
-            else {
-                continue;
-            };
-
-            let section_number = u32::try_from(section_ordinal).map_err(|_| {
-                CodecError::malformed("NX column row section ordinal overflows u32")
-            })?;
-            let row_number = u32::try_from(ordinal)
-                .map_err(|_| CodecError::malformed("NX column row ordinal overflows u32"))?;
-            let opening = (
-                crate::container::OffsetBlockId::mint(section_ordinal, block_ordinal),
-                block_offset,
-            );
-            let source_entry = entry.name.clone();
-            result.push(project(
-                section_ordinal,
-                section_number,
-                row_number,
-                frame,
-                source_entry,
-                opening,
-            ));
-            ordinal += 1;
-        }
-    }
+            let source_base = entry_offset
+                .checked_add(u64_from_index(storage_offset))
+                .ok_or_else(|| CodecError::malformed("NX column row source base overflows"))?;
+            let block_count = records.len() + 1;
+            let rows = scan(storage);
+            let mut ordinal = 0usize;
+            for row in rows {
+                let Some((offset, frame)) = resolve(row, section_ordinal, block_count, source_base)
+                else {
+                    continue;
+                };
+                let Some(opening_offset) = storage_offset.checked_add(offset) else {
+                    continue;
+                };
+                let Some((block_ordinal, block_offset)) =
+                    column_storage_block_at(records, opening_offset)
+                else {
+                    continue;
+                };
+                let section_number = u32::try_from(section_ordinal).map_err(|_| {
+                    CodecError::malformed("NX column row section ordinal overflows u32")
+                })?;
+                let row_number = u32::try_from(ordinal)
+                    .map_err(|_| CodecError::malformed("NX column row ordinal overflows u32"))?;
+                let opening = (
+                    crate::container::OffsetBlockId::mint(section_ordinal, block_ordinal),
+                    block_offset,
+                );
+                result.push(project(
+                    section_ordinal,
+                    section_number,
+                    row_number,
+                    frame,
+                    entry_name.to_owned(),
+                    opening,
+                ));
+                ordinal += 1;
+            }
+            Ok(())
+        },
+    )?;
     Ok(result)
 }

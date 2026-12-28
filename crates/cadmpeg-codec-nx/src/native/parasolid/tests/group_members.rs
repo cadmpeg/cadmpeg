@@ -87,12 +87,15 @@ fn group_members_follow_complete_bidirectional_type_91_chain() {
     let tail_member = membership_record(16, 101, Some(51), Vec::new());
     let records = [group, head, tail, head_member, tail_member];
 
-    let members = {
-        let mut members = Vec::new();
-        crate::native::parasolid::group_state::GroupState::from_records(&records)
-            .append_members(4, &mut members);
-        members
-    };
+    let (members, broken_valid) =
+        {
+            let mut members = Vec::new();
+            let mut broken = Vec::new();
+            crate::native::parasolid::group_state::GroupState::from_records(&records)
+                .append_members(4, &mut members, &mut broken);
+            (members, broken)
+        };
+    assert!(broken_valid.is_empty());
 
     assert_eq!(members.len(), 2);
     assert_eq!(members[0].list_record_xmt, 30);
@@ -125,13 +128,18 @@ fn group_members_follow_complete_bidirectional_type_91_chain() {
         next_member: 1,
         previous_member: 99,
     };
-    let broken_members = {
-        let mut members = Vec::new();
-        crate::native::parasolid::group_state::GroupState::from_records(&broken)
-            .append_members(4, &mut members);
-        members
-    };
+    let (broken_members, broken_reported) =
+        {
+            let mut members = Vec::new();
+            let mut broken_chains = Vec::new();
+            crate::native::parasolid::group_state::GroupState::from_records(&broken)
+                .append_members(4, &mut members, &mut broken_chains);
+            (members, broken_chains)
+        };
     assert!(broken_members.is_empty());
+    assert_eq!(broken_reported.len(), 1);
+    assert_eq!(broken_reported[0].stream_ordinal, 4);
+    assert_eq!(broken_reported[0].group_node_id, 7);
 }
 
 #[test]
@@ -182,13 +190,15 @@ fn group_members_reject_ambiguous_owners_cycles_and_wrong_selectors() {
     for duplicate in [0, 1, 3] {
         let mut ambiguous = records.to_vec();
         ambiguous.push(records[duplicate]);
-        let members = crate::test_support::with_decode_context(|_ctx| {
+        let (members, broken) = crate::test_support::with_decode_context(|_ctx| {
             let state = crate::native::parasolid::group_state::GroupState::from_records(&ambiguous);
             let mut members = Vec::new();
-            state.append_members(4, &mut members);
-            members
+            let mut broken = Vec::new();
+            state.append_members(4, &mut members, &mut broken);
+            (members, broken)
         });
         assert!(members.is_empty());
+        assert_eq!(broken.len(), 1);
     }
     for replacement in [
         MembershipKind::Member {
@@ -218,13 +228,15 @@ fn group_members_reject_ambiguous_owners_cycles_and_wrong_selectors() {
     ] {
         let mut broken = records;
         broken[2].kind = replacement;
-        let members = crate::test_support::with_decode_context(|_ctx| {
+        let (members, broken_chains) = crate::test_support::with_decode_context(|_ctx| {
             let state = crate::native::parasolid::group_state::GroupState::from_records(&broken);
             let mut members = Vec::new();
-            state.append_members(4, &mut members);
-            members
+            let mut broken_chains = Vec::new();
+            state.append_members(4, &mut members, &mut broken_chains);
+            (members, broken_chains)
         });
         assert!(members.is_empty());
+        assert_eq!(broken_chains.len(), 1);
     }
     let mut wrong_selector = records;
     wrong_selector[0].kind = MembershipKind::Group {
@@ -236,8 +248,10 @@ fn group_members_reject_ambiguous_owners_cycles_and_wrong_selectors() {
         let state =
             crate::native::parasolid::group_state::GroupState::from_records(&wrong_selector);
         let mut members = Vec::new();
-        state.append_members(4, &mut members);
+        let mut broken = Vec::new();
+        state.append_members(4, &mut members, &mut broken);
         assert!(members.is_empty());
+        assert_eq!(broken.len(), 1);
     });
 }
 
