@@ -4075,28 +4075,21 @@ fn build_profiles(entities: &[&read::ReadEntity]) -> Vec<Vec<read::CurveUse>> {
             profiles.push((curves[links[0].curve], uses.collect()));
         }
     }
-    let rest: Vec<usize> = (0..curves.len()).filter(|&i| !used[i]).collect();
-    if rest.len() > 1 {
-        let mut grid =
-            cadmpeg_ir::math::point_grid::PointGrid::<_, 2>::new(crate::units::EPS_POINT_MM);
-        let pt_keys: Vec<[usize; 2]> = rest
-            .iter()
-            .filter_map(|&i| {
-                let [a, b] = entities[curves[i]].curve.planar.as_ref()?.ends()?;
-                Some([grid.weld(a.get()), grid.weld(b.get())])
-            })
-            .collect();
-        if pt_keys.len() == rest.len() {
-            let is_rest_line = |index: usize| is_line(rest[index]);
-            for links in loops(&pt_keys).closed {
-                if links.len() > 1 && bounds_area(&links, is_rest_line) {
-                    let uses = links.iter().map(|link| read::CurveUse {
-                        entity: entities[curves[rest[link.curve]]].id.clone(),
-                        reversed: link.reversed,
-                    });
-                    profiles.push((curves[rest[links[0].curve]], uses.collect()));
-                }
-            }
+    let mut grid = cadmpeg_ir::math::point_grid::PointGrid::<_, 2>::new(crate::units::EPS_POINT_MM);
+    let (rest, point_ends): (Vec<usize>, Vec<[usize; 2]>) = (0..curves.len())
+        .filter(|&index| !used[index])
+        .filter_map(|index| {
+            let [start, end] = entities[curves[index]].curve.planar.as_ref()?.ends()?;
+            Some((index, [grid.weld(start.get()), grid.weld(end.get())]))
+        })
+        .unzip();
+    for links in loops(&point_ends).closed {
+        if links.len() > 1 && bounds_area(&links, |index| is_line(rest[index])) {
+            let uses = links.iter().map(|link| read::CurveUse {
+                entity: entities[curves[rest[link.curve]]].id.clone(),
+                reversed: link.reversed,
+            });
+            profiles.push((curves[rest[links[0].curve]], uses.collect()));
         }
     }
     profiles.sort_by_key(|(first, _)| *first);
