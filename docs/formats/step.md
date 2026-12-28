@@ -442,11 +442,23 @@ explicit file qualifier that fails to resolve never falls back to searching
 other loaded members, and an ambiguous match in one member is never discarded
 when searching unqualified targets across members. Unrecognized tolerance or
 size subtypes report `step/decode.opaque-record-preserved`, malformed or
-negative magnitudes report `step/pmi.tolerance-magnitude-unread`, unresolved
-datum systems (including invalid explicit precedence ranks rather than falling
+negative magnitudes (as well as incomplete diameter deviation pairs or range
+limits where one bound is supplied and its partner is absent, without
+inventing zero or symmetry) report `step/pmi.tolerance-magnitude-unread`,
+duplicate XML `uid` definitions within the same document scope refuse to
+select any candidate and report `step/container.reference-unresolved` naming
+the conflicting `uid` and affected references while leaving targets unresolved,
+unresolved datum systems (including invalid explicit precedence ranks rather than falling
 back to document order) report `step/pmi.datum-system-unresolved`, and
 unresolved or non-length explicit unit references (without falling back to an
 enclosing unit or document default) report `step/pmi.length-unit-unresolved`.
+For `AxisPlacement` placement pairs, a genuinely omitted `<RefDirection>`
+keeps the deterministic orthogonal basis, while a present but damaged
+`<Position>`, `<Axis>`, or `<RefDirection>` (empty, malformed, non-finite,
+zero/degenerate, or parallel to `<Axis>`) is never collapsed to absence or
+replaced with a silent fallback orientation; it leaves the occurrence placement
+unresolved and reports `step/product.nauo-placement-unresolved` naming the
+occurrence, placement `uid`, and field without altering sibling occurrences.
 The codec does not discover a same-stem XML
 file or infer an association from `FILE_NAME`, filename suffix, XML prefix,
 `Uos`, XML `uid`, XML `Id`, text value, or serialization order. A caller that
