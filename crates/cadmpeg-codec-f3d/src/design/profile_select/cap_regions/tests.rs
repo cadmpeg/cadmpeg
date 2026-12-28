@@ -1484,3 +1484,42 @@ fn a_line_through_the_middle_of_a_long_rectangle_enters_it() {
         "a centre line of a 200 by 2 rectangle is inside"
     );
 }
+
+#[test]
+fn a_line_within_a_chord_of_a_sampled_circle_enters_it() {
+    let work = ProfileGeometryWork::new();
+    let context = ctx();
+    let step = TAU / 64.0;
+    let bisector = step / 2.0;
+    let enters = |name: &str, gap: f64| {
+        let disc = circle("disc", (0.0, 0.0), 1.0);
+        let region =
+            SketchProfileRegion::trimmed(vec![boundary_use(&disc, [0.0, TAU])], Vec::new())
+                .unwrap();
+        let radius = bisector.cos() - gap;
+        let at = (radius * bisector.cos(), radius * bisector.sin());
+        let tangent = (-bisector.sin(), bisector.cos());
+        let curve = line(
+            name,
+            at,
+            (at.0 + 1.0e-4 * tangent.0, at.1 + 1.0e-4 * tangent.1),
+        );
+        super::overlap::curve_enters_region_interior(
+            &curve,
+            &[region],
+            std::slice::from_ref(&disc),
+            TOLERANCE,
+            &work,
+            &context,
+        )
+        .unwrap()
+    };
+    assert!(
+        !enters("sliver", 5.0e-4),
+        "a line in the chord sliver of a sampled circle stays outside"
+    );
+    assert!(
+        enters("deeper", 0.04),
+        "a line deeper than the chord error of a sampled circle is inside"
+    );
+}
