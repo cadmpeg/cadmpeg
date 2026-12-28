@@ -1563,6 +1563,9 @@ impl Idle {
 /// it. A side that they name with the area across counts there when the step
 /// changes the region across. A side that they do not name counts when no region
 /// that can be picked lies across: rings around both regions omit it too.
+///
+/// Rings that give the area to one side of a curve alone, with a picked region
+/// on each side, contradict the pick.
 fn picked_by_sides(
     names: &NamedSides<'_>,
     outlines: &[Outline<'_>],
@@ -1571,7 +1574,13 @@ fn picked_by_sides(
     tolerance: f64,
 ) -> Option<Vec<usize>> {
     let holders = holders_of_sides(outlines);
+    let lies_across = |region: usize, around: &[usize], regions: &[usize]| {
+        around
+            .iter()
+            .any(|other| *other != region && regions.contains(other))
+    };
     let mut picked = Vec::new();
+    let mut one_sided = Vec::new();
     for region in idle {
         let outline = &outlines[*region];
         let area = outline.area();
@@ -1582,13 +1591,16 @@ fn picked_by_sides(
             let Some(on_left) = side.has_on_left(&area, tolerance) else {
                 continue;
             };
-            let is_across = |regions: &[usize]| {
-                holders[&side.key]
-                    .iter()
-                    .any(|other| other != region && regions.contains(other))
-            };
-            match names.beside(side.key.0, side.middle_parameter(), on_left) {
-                Some(Named::Here) => inside += length,
+            let around = &holders[&side.key];
+            let is_across = |regions: &[usize]| lies_across(*region, around, regions);
+            let named = |on_left| names.beside(side.key.0, side.middle_parameter(), on_left);
+            match named(on_left) {
+                Some(Named::Here) => {
+                    inside += length;
+                    if named(!on_left) == Some(Named::Across) {
+                        one_sided.push((*region, around));
+                    }
+                }
                 Some(Named::Across) if is_across(shown) => outside += length,
                 Some(Named::Nowhere) if !is_across(shown) && !is_across(idle) => outside += length,
                 Some(Named::Across | Named::Nowhere) | None => {}
@@ -1601,7 +1613,11 @@ fn picked_by_sides(
             _ => return None,
         }
     }
-    Some(picked)
+    let contradicts = one_sided.into_iter().any(|(region, around)| {
+        picked.contains(&region)
+            && (lies_across(region, around, shown) || lies_across(region, around, &picked))
+    });
+    (!contradicts).then_some(picked)
 }
 
 /// The regions over which the step of an Extrude changes material.
