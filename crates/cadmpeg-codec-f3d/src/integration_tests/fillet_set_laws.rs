@@ -197,12 +197,14 @@ fn a_clear_run_flag_is_a_loss_and_the_sets_are_still_read() {
 
     let (_, _, losses) = read(&f3d_with_fillet(&synthetic_geometry_smbh(), &sets));
     assert!(unread(&losses).is_empty(), "{losses:#?}");
+    let assumed = F3dLossCode::FeatureFilletSetVersionAssumed.kind();
+    assert!(losses.iter().all(|loss| loss.code != assumed));
 }
 
 #[test]
-fn an_earlier_set_version_and_a_zero_corner_byte_are_charged_as_assumed() {
+fn an_earlier_set_version_is_charged_as_assumed() {
     let smbh = synthetic_geometry_smbh();
-    for (version, corner, charged) in [(9, 1, 0), (9, 0, 1), (7, 1, 1), (7, 0, 1)] {
+    for (version, corner) in [(9, 1), (9, 0), (7, 1), (7, 0)] {
         let (ir, sets, losses) = read(&f3d_with_earlier_fillet(&smbh, version, corner));
         assert_eq!(sets.len(), 1);
         assert_set(&ir, &sets[0], "radius", &[1.0], None);
@@ -212,7 +214,7 @@ fn an_earlier_set_version_and_a_zero_corner_byte_are_charged_as_assumed() {
         };
         assert_eq!(
             count(F3dLossCode::FeatureFilletSetVersionAssumed),
-            charged,
+            1,
             "version {version}, corner {corner}"
         );
         assert_eq!(count(F3dLossCode::FeatureFilletSetListNative), 0);

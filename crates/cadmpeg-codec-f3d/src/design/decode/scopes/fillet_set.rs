@@ -39,8 +39,8 @@ pub(crate) const SCOPE_TYPE_GUID: &str = "A07D5F17-68CB-464D-9935-BF68E98A865F";
 pub(crate) const SET_TYPE_GUID: &str = "4A557CE2-375C-4F69-AA76-2403109F1493";
 /// Scope type version that stores the compact flag run.
 const COMPACT_SCOPE_VERSION: u32 = 2;
-/// Set type version with a compact constant layout that the specification gives.
-const COMPACT_SET_VERSION: u32 = 9;
+/// Set type version of the current form.
+const CURRENT_SET_VERSION: u32 = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct FilletSetNotes {
@@ -215,6 +215,7 @@ pub(super) fn fillet_set_list(
     if count == 0 || compatibility > 1 || (compatibility == 1 && count != 1) {
         return None;
     }
+    notes.earlier_form_assumed |= form == DesignFilletSetListForm::Compact;
     let mut sets = Vec::new();
     let mut ordinals = Vec::new();
     for (set_record_index, group_record_index) in set_references.into_iter().zip(group_references) {
@@ -392,20 +393,18 @@ fn stored_set(
     version: Option<u32>,
     types: &StreamTypes<'_>,
 ) -> Option<(StoredSet, bool)> {
-    let read = |layout: &EarlierConstantLayout, contradicted: bool| {
-        let set = earlier_constant_set(layout, bytes, start, types)?;
-        let inline_types = set.len != layout.frame_length(0);
-        let assumed = contradicted || inline_types || layout.version < COMPACT_SET_VERSION;
-        Some((set, assumed))
+    let earlier = |layout: &EarlierConstantLayout| {
+        Some((earlier_constant_set(layout, bytes, start, types)?, true))
     };
-    let named = version.and_then(EarlierConstantLayout::of_version);
-    named
-        .and_then(|layout| read(&layout, false))
-        .or_else(|| Some((current_set(bytes, start)?, named.is_some())))
+    version
+        .and_then(EarlierConstantLayout::of_version)
+        .and_then(|layout| earlier(&layout))
         .or_else(|| {
-            let mut fits = EarlierConstantLayout::ALL
-                .iter()
-                .filter_map(|layout| read(layout, version.is_some()));
+            let assumed = version.is_some_and(|version| version != CURRENT_SET_VERSION);
+            Some((current_set(bytes, start)?, assumed))
+        })
+        .or_else(|| {
+            let mut fits = EarlierConstantLayout::ALL.iter().filter_map(earlier);
             let set = fits.next()?;
             fits.next().is_none().then_some(set)
         })
@@ -527,7 +526,7 @@ fn fillet_set(
             )
         })
         .flatten()
-        .map(|set| (set, 0, false));
+        .map(|set| (set, 0, true));
     stored.or(unweighted)
 }
 

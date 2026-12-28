@@ -19,7 +19,7 @@ const STREAM: &str = "f3d:Design/BulkStream.dat";
 const SCOPE: u32 = 90;
 const SCOPE_TYPE: &str = "A07D5F17-68CB-464D-9935-BF68E98A865F";
 const SET_TYPE: &str = "4A557CE2-375C-4F69-AA76-2403109F1493";
-const GROUP_TYPE: &str = "00000000-0000-0000-0000-00000000000a";
+const OTHER_TYPE: &str = "00000000-0000-0000-0000-00000000000a";
 const SETS: [u32; 2] = [200, 201];
 const GROUPS: [u32; 2] = [300, 310];
 const RADII: [u32; 2] = [400, 410];
@@ -36,7 +36,6 @@ struct Version {
     ordinal: usize,
     weight: Option<usize>,
     length: usize,
-    assumed: bool,
 }
 
 const VERSIONS: [Version; 5] = [
@@ -49,7 +48,6 @@ const VERSIONS: [Version; 5] = [
         ordinal: 64,
         weight: None,
         length: 68,
-        assumed: true,
     },
     Version {
         number: 4,
@@ -60,7 +58,6 @@ const VERSIONS: [Version; 5] = [
         ordinal: 72,
         weight: None,
         length: 80,
-        assumed: true,
     },
     Version {
         number: 6,
@@ -71,7 +68,6 @@ const VERSIONS: [Version; 5] = [
         ordinal: 72,
         weight: Some(76),
         length: 91,
-        assumed: true,
     },
     Version {
         number: 7,
@@ -82,7 +78,6 @@ const VERSIONS: [Version; 5] = [
         ordinal: 73,
         weight: Some(77),
         length: 92,
-        assumed: true,
     },
     Version {
         number: 9,
@@ -93,7 +88,6 @@ const VERSIONS: [Version; 5] = [
         ordinal: 74,
         weight: Some(78),
         length: 93,
-        assumed: false,
     },
 ];
 
@@ -101,6 +95,15 @@ fn reference(record: u32) -> Vec<u8> {
     let mut out = vec![1];
     out.extend(record.to_le_bytes());
     out.extend([0; 6]);
+    out
+}
+
+fn typed_reference(record: u32, guid: &str) -> Vec<u8> {
+    let mut out = vec![1];
+    out.extend(u64::from(record).to_le_bytes());
+    out.extend(36_u32.to_le_bytes());
+    out.extend(guid.bytes());
+    out.extend([0; 2]);
     out
 }
 
@@ -131,15 +134,25 @@ impl Version {
 }
 
 fn scope(flag_run: &[u8]) -> (Vec<u8>, DesignParameterScope) {
+    scope_of(&SETS.map(reference), &GROUPS.map(reference), 0, flag_run)
+}
+
+fn scope_of(
+    sets: &[Vec<u8>],
+    groups: &[Vec<u8>],
+    compatibility: u32,
+    flag_run: &[u8],
+) -> (Vec<u8>, DesignParameterScope) {
+    let count = |list: &[Vec<u8>]| u32::try_from(list.len()).unwrap().to_le_bytes();
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"336", SCOPE);
     bytes.extend([0; 10]);
-    bytes.extend(2_u32.to_le_bytes());
-    bytes.extend(SETS.into_iter().flat_map(reference));
-    bytes.extend(0_u32.to_le_bytes());
+    bytes.extend(count(sets));
+    bytes.extend(sets.concat());
+    bytes.extend(compatibility.to_le_bytes());
     bytes.extend(flag_run);
-    bytes.extend(2_u32.to_le_bytes());
-    bytes.extend(GROUPS.into_iter().flat_map(reference));
+    bytes.extend(count(groups));
+    bytes.extend(groups.concat());
     bytes.extend(36_u32.to_le_bytes());
     let mut scope = DesignParameterScope::try_empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#0",
@@ -150,6 +163,7 @@ fn scope(flag_run: &[u8]) -> (Vec<u8>, DesignParameterScope) {
     scope
         .try_edit(|draft| {
             draft.reference_members = ReferenceRun::unlocated(GROUPS.to_vec());
+            draft.paired_byte_offset = 400;
             draft.layout_fixture_frame();
         })
         .unwrap();
@@ -165,6 +179,12 @@ fn parameters() -> (Vec<DesignParameter>, Vec<DesignParameterOwner>) {
         .map(|record| (record, "Radius", Some("mm")))
         .into_iter()
         .chain(WEIGHTS.map(|record| (record, "TangencyWeight", None)));
+    parameters_of(kinds)
+}
+
+fn parameters_of(
+    kinds: impl IntoIterator<Item = (u32, &'static str, Option<&'static str>)>,
+) -> (Vec<DesignParameter>, Vec<DesignParameterOwner>) {
     (0..)
         .zip(kinds)
         .map(|(local_ordinal, (record, kind, unit))| {
@@ -178,7 +198,7 @@ fn parameters() -> (Vec<DesignParameter>, Vec<DesignParameterOwner>) {
                 expression: "1".into(),
                 expression_offset: 40,
                 source_kind_offset: 60,
-                unit: unit.map(|unit: &str| RecordedValue {
+                unit: unit.map(|unit| RecordedValue {
                     value: unit.into(),
                     offset: 70,
                 }),
@@ -212,7 +232,16 @@ fn read_in(
     flag_run: &[u8],
     sets: &[Vec<u8>; 2],
 ) -> Option<(DesignFilletSetList, FilletSetNotes)> {
-    let (mut bytes, scope) = scope(flag_run);
+    read_scope(scope(flag_run), scope_version, version, sets, parameters())
+}
+
+fn read_scope(
+    (mut bytes, scope): (Vec<u8>, DesignParameterScope),
+    scope_version: u32,
+    version: Option<u32>,
+    sets: &[Vec<u8>],
+    (parameters, owners): (Vec<DesignParameter>, Vec<DesignParameterOwner>),
+) -> Option<(DesignFilletSetList, FilletSetNotes)> {
     bytes.extend(sets.concat());
     indexed_header(&mut bytes, *b"257", 500);
     let types = std::iter::once((u64::from(SCOPE), (SCOPE_TYPE, scope_version)))
@@ -223,11 +252,11 @@ fn read_in(
         )
         .collect::<StreamTypes<'_>>();
     let records = indexed_record_offsets_for_test(&bytes);
-    let (parameters, owners) = parameters();
     fillet_set_list(&bytes, &records, &scope, &parameters, &owners, &types)
 }
 
 const RUN: [u8; 11] = [1, 1, 0, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a];
+const CURRENT_RUN: [u8; 12] = [1, 0, 1, 0, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a];
 
 #[test]
 fn the_type_version_of_a_set_selects_its_layout() {
@@ -235,7 +264,7 @@ fn the_type_version_of_a_set_selects_its_layout() {
         let number = version.number;
         let (list, notes) = read(number, &RUN, &[version.set(0, 0), version.set(1, 1)])
             .unwrap_or_else(|| panic!("version {number}"));
-        assert_eq!(notes.earlier_form_assumed, version.assumed, "{number}");
+        assert!(notes.earlier_form_assumed, "{number}");
         assert_eq!(list.form, DesignFilletSetListForm::Compact);
         assert!(list.rolling_ball_corner);
         for (place, set) in list.sets.iter().enumerate() {
@@ -267,12 +296,7 @@ fn a_set_in_the_layout_of_another_version_is_read_and_charged() {
             let sets = [stored.set(0, 0), stored.set(1, 0)];
             let (list, notes) = read(number, &RUN, &sets)
                 .unwrap_or_else(|| panic!("stored {}, registered {number}", stored.number));
-            assert_eq!(
-                notes.earlier_form_assumed,
-                stored.assumed || number != stored.number,
-                "stored {}, registered {number}",
-                stored.number
-            );
+            assert!(notes.earlier_form_assumed);
             for (place, set) in list.sets.iter().enumerate() {
                 assert_eq!(set.group_record_index, GROUPS[place]);
                 assert_eq!(set.frame_length, u64::try_from(stored.length).unwrap());
@@ -284,27 +308,103 @@ fn a_set_in_the_layout_of_another_version_is_read_and_charged() {
 #[test]
 fn a_reference_with_an_inline_type_moves_the_fields_after_it() {
     for version in &VERSIONS {
-        let sets = [0, 1].map(|place| {
-            let mut frame = version.set(place, 0);
-            let mut typed = vec![1];
-            typed.extend(u64::from(GROUPS[place]).to_le_bytes());
-            typed.extend(36_u32.to_le_bytes());
-            typed.extend(GROUP_TYPE.bytes());
-            typed.extend([0; 2]);
-            frame.splice(version.group..version.group + 11, typed);
-            frame
-        });
-        let (list, notes) =
-            read(version.number, &RUN, &sets).unwrap_or_else(|| panic!("{}", version.number));
-        assert!(notes.earlier_form_assumed);
-        for (place, set) in list.sets.iter().enumerate() {
-            assert_eq!(set.group_record_index, GROUPS[place]);
-            assert_eq!(
-                set.frame_length,
-                u64::try_from(version.length + 40).unwrap()
-            );
-            assert!(set.frame_length_matches_law());
+        let weight = version.weight.map(|at| (at, WEIGHTS));
+        for (at, records) in [(version.group, GROUPS), (version.radius, RADII)]
+            .into_iter()
+            .chain(weight)
+        {
+            let sets = [0, 1].map(|place| {
+                let mut frame = version.set(place, 0);
+                frame.splice(at..at + 11, typed_reference(records[place], OTHER_TYPE));
+                frame
+            });
+            let (list, notes) = read(version.number, &RUN, &sets)
+                .unwrap_or_else(|| panic!("version {}, offset {at}", version.number));
+            assert!(notes.earlier_form_assumed);
+            for (place, set) in list.sets.iter().enumerate() {
+                assert_eq!(set.group_record_index, GROUPS[place]);
+                assert_eq!(
+                    set.law,
+                    DesignFilletSetLaw::Constant {
+                        radius_owner_record_index: RADII[place]
+                    }
+                );
+                assert_eq!(
+                    set.frame_length,
+                    u64::try_from(version.length + 40).unwrap()
+                );
+                assert!(set.frame_length_matches_law());
+            }
         }
+    }
+}
+
+#[test]
+fn an_inline_type_in_a_list_of_the_scope_is_charged() {
+    let plain = (SETS.map(reference), GROUPS.map(reference));
+    let typed = (
+        SETS.map(|set| typed_reference(set, SET_TYPE)),
+        GROUPS.map(|group| typed_reference(group, OTHER_TYPE)),
+    );
+    for (sets, groups, assumed) in [
+        (&plain.0, &plain.1, false),
+        (&typed.0, &plain.1, true),
+        (&plain.0, &typed.1, true),
+    ] {
+        let (list, notes) = read_scope(
+            scope_of(sets, groups, 0, &CURRENT_RUN),
+            3,
+            Some(10),
+            &[current_set(0), current_set(1)],
+            parameters(),
+        )
+        .expect("a list of two sets");
+        assert_eq!(notes.earlier_form_assumed, assumed);
+        for (place, set) in list.sets.iter().enumerate() {
+            assert_eq!(set.record_index, SETS[place]);
+            assert_eq!(set.group_record_index, GROUPS[place]);
+        }
+    }
+}
+
+#[test]
+fn the_asymmetric_form_without_a_weight_is_charged_for_each_version() {
+    let mut frame = Vec::new();
+    indexed_header(&mut frame, *b"350", SETS[0]);
+    frame.resize(97, 0);
+    frame[21] = 1;
+    put(&mut frame, 27, &1_u32.to_le_bytes());
+    put(&mut frame, 31, &reference(RADII[0]));
+    put(&mut frame, 42, &reference(RADII[1]));
+    put(&mut frame, 72, &reference(GROUPS[0]));
+    put(&mut frame, 84, &2_u32.to_le_bytes());
+    put(&mut frame, 93, &3_u32.to_le_bytes());
+    for version in [None, Some(7), Some(9), Some(10)] {
+        let (list, notes) = read_scope(
+            scope_of(
+                &[reference(SETS[0])],
+                &[reference(GROUPS[0])],
+                1,
+                &CURRENT_RUN,
+            ),
+            3,
+            version,
+            std::slice::from_ref(&frame),
+            parameters_of([
+                (RADII[0], "EdgeOffset1", Some("mm")),
+                (RADII[1], "EdgeOffset2", Some("mm")),
+            ]),
+        )
+        .unwrap_or_else(|| panic!("version {version:?}"));
+        assert!(notes.earlier_form_assumed, "version {version:?}");
+        assert_eq!(
+            list.sets[0].law,
+            DesignFilletSetLaw::Asymmetric {
+                offset_one_owner_record_index: RADII[0],
+                offset_two_owner_record_index: RADII[1],
+                reversed: false,
+            }
+        );
     }
 }
 
@@ -319,7 +419,7 @@ fn both_bytes_of_a_compact_flag_run_are_read_and_reported() {
             read(9, &run, &[version.set(0, 0), version.set(1, 0)]).expect("a list of two sets");
         assert_eq!(list.form, DesignFilletSetListForm::Compact);
         assert_eq!(list.rolling_ball_corner, corner == 1);
-        assert_eq!(notes.earlier_form_assumed, corner == 0);
+        assert!(notes.earlier_form_assumed);
         assert_eq!(notes.run_flag_clear, flag == 0);
         assert!(!notes.padding_assumed);
     }
@@ -332,11 +432,10 @@ fn both_bytes_of_a_compact_flag_run_are_read_and_reported() {
 fn a_set_without_a_known_version_takes_the_one_layout_that_fits() {
     for stored in &VERSIONS {
         for version in [None, Some(5), Some(8)] {
-            let assumed = stored.assumed || version.is_some();
             let sets = [stored.set(0, 0), stored.set(1, 0)];
             let (list, notes) = read(version, &RUN, &sets)
                 .unwrap_or_else(|| panic!("stored {}, version {version:?}", stored.number));
-            assert_eq!(notes.earlier_form_assumed, assumed);
+            assert!(notes.earlier_form_assumed);
             for (place, set) in list.sets.iter().enumerate() {
                 assert_eq!(set.group_record_index, GROUPS[place]);
                 assert_eq!(set.frame_length, u64::try_from(stored.length).unwrap());
@@ -430,25 +529,34 @@ fn current_set(place: usize) -> Vec<u8> {
 }
 
 #[test]
-fn the_current_forms_are_read_under_an_earlier_version() {
-    let current_run = [1, 0, 1, 0, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a];
-    for (scope_version, version, assumed) in [3, 4, 6, 7, 9]
-        .into_iter()
-        .flat_map(|version| [(2, version, true), (3, version, true)])
-        .chain([(2, 10, true), (3, 10, false)])
-    {
-        let sets = [current_set(0), current_set(1)];
-        let (list, notes) = read_in(scope_version, Some(version), &current_run, &sets)
-            .unwrap_or_else(|| panic!("scope {scope_version}, set {version}"));
-        assert_eq!(list.form, DesignFilletSetListForm::Current);
-        assert_eq!(
-            notes.earlier_form_assumed, assumed,
-            "scope {scope_version}, set {version}"
-        );
-        assert!(!notes.run_flag_clear);
-        for set in &list.sets {
-            assert_eq!(set.curvature_continuity, Some(false));
-            assert_eq!(set.tangent_chain, Some(true));
+fn only_the_current_run_and_the_current_form_of_version_10_are_read_without_a_charge() {
+    let runs = [
+        (&CURRENT_RUN[..], DesignFilletSetListForm::Current),
+        (&RUN[..], DesignFilletSetListForm::Compact),
+    ];
+    for (run, form) in runs {
+        for scope_version in [2, 3] {
+            for version in [None, Some(10)]
+                .into_iter()
+                .chain([3, 4, 5, 6, 7, 8, 9].map(Some))
+            {
+                let sets = [current_set(0), current_set(1)];
+                let (list, notes) = read_in(scope_version, version, run, &sets)
+                    .unwrap_or_else(|| panic!("scope {scope_version}, set {version:?}"));
+                assert_eq!(list.form, form);
+                let settled = form == DesignFilletSetListForm::Current
+                    && scope_version == 3
+                    && matches!(version, None | Some(10));
+                assert_eq!(
+                    notes.earlier_form_assumed, !settled,
+                    "{form:?}, scope {scope_version}, set {version:?}"
+                );
+                assert!(!notes.run_flag_clear);
+                for set in &list.sets {
+                    assert_eq!(set.curvature_continuity, Some(false));
+                    assert_eq!(set.tangent_chain, Some(true));
+                }
+            }
         }
     }
 }

@@ -1186,7 +1186,7 @@ fn decode_header_chunk(
                     }
                     if notes.earlier_form_assumed {
                         losses.push(crate::loss::F3dLossCode::FeatureFilletSetVersionAssumed.note(format!(
-                            "Fillet {} stores a set or a flag run whose reading is assumed: a set of a type version below 9, a form that the type version does not name, a reference with an inline type, sets that state no order, or a compact flag run whose first byte is zero (DR-390).",
+                            "Fillet {} stores a set or a flag run whose reading is assumed: a set in another form than the current one or of another type version than 10, a compact flag run, the current flag run in a scope of type version 2, a reference with an inline type, or sets that state no order (DR-390).",
                             scope.id
                         )));
                     }
