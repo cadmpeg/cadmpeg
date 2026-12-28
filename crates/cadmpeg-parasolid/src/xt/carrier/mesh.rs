@@ -18,6 +18,7 @@ use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::tessellation::{ShadedVertex, Tessellation, TessellationId, TessellationMesh};
 use cadmpeg_ir::topology::Face;
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use super::linked;
@@ -276,7 +277,7 @@ fn vertex_normals(
     components
         .chunks_exact(POSITION_COMPONENTS)
         .map(|normal| {
-            let [x, y, z] = placement.orient([normal[0], normal[1], normal[2]]);
+            let [x, y, z] = placement.orient([normal[0], normal[1], normal[2]])?;
             FiniteVector3::new(Vector3::new(x, y, z))
         })
         .collect()
@@ -372,9 +373,30 @@ struct Placement {
     rotation: [f64; 9],
     translation: [f64; 3],
     scale: f64,
+    transform: Transform,
 }
 
 impl Placement {
+    fn new(rotation: [f64; 9], translation: [f64; 3], scale: f64) -> Result<Self, &'static str> {
+        let [m0, m1, m2, m3, m4, m5, m6, m7, m8] = rotation;
+        let [tx, ty, tz] = translation;
+        let transform = Transform::affine([
+            [scale * m0, scale * m1, scale * m2, scale * tx],
+            [scale * m3, scale * m4, scale * m5, scale * ty],
+            [scale * m6, scale * m7, scale * m8, scale * tz],
+        ])
+        .ok_or("states a transform with a non-finite entry")?;
+        if transform.orientation().is_none() {
+            return Err("states a transform with a singular rotation matrix");
+        }
+        Ok(Self {
+            rotation,
+            translation,
+            scale,
+            transform,
+        })
+    }
+
     fn apply(&self, point: [f64; 3]) -> [f64; 3] {
         let [m0, m1, m2, m3, m4, m5, m6, m7, m8] = self.rotation;
         [
@@ -385,32 +407,22 @@ impl Placement {
     }
 
     fn turns_triangles(&self) -> bool {
-        let [m0, m1, m2, m3, m4, m5, m6, m7, m8] = self.rotation;
-        let [x, y, z] = cadmpeg_ir::math::array::cross([m3, m4, m5], [m6, m7, m8]);
-        (m0 * x + m1 * y + m2 * z) * self.scale.signum() < 0.0
+        self.transform.orientation().is_some_and(|sign| sign < 0.0)
     }
 
-    fn orient(&self, normal: [f64; 3]) -> [f64; 3] {
-        if self.rotation == IDENTITY_ROTATION && self.scale > 0.0 {
-            return normal;
+    fn orient(&self, normal: [f64; 3]) -> Option<[f64; 3]> {
+        if self.rotation == IDENTITY_ROTATION && self.scale > 0.0 || normal == [0.0; 3] {
+            return Some(normal);
         }
-        let [m0, m1, m2, m3, m4, m5, m6, m7, m8] = self.rotation;
-        let sign = self.scale.signum();
-        [
-            sign * (m0 * normal[0] + m1 * normal[1] + m2 * normal[2]),
-            sign * (m3 * normal[0] + m4 * normal[1] + m5 * normal[2]),
-            sign * (m6 * normal[0] + m7 * normal[1] + m8 * normal[2]),
-        ]
+        let unit = self.transform.apply_normal(Vector3::from(normal))?;
+        let raw = unit.as_raw();
+        Some([raw.x, raw.y, raw.z])
     }
 }
 
 fn placement(mesh: &Node<'_>, nodes: &BTreeMap<u32, Node<'_>>) -> Result<Placement, &'static str> {
     let Some(transform) = mesh.pointer("transform").filter(|index| *index != NULL_XMT) else {
-        return Ok(Placement {
-            rotation: IDENTITY_ROTATION,
-            translation: [0.0; 3],
-            scale: 1.0,
-        });
+        return Placement::new(IDENTITY_ROTATION, [0.0; 3], 1.0);
     };
     let node = linked(
         nodes,
@@ -430,11 +442,7 @@ fn placement(mesh: &Node<'_>, nodes: &BTreeMap<u32, Node<'_>>) -> Result<Placeme
     if !scale.is_finite() || scale == 0.0 {
         return Err("states a transform with a non-finite or zero scale");
     }
-    Ok(Placement {
-        rotation,
-        translation,
-        scale,
-    })
+    Placement::new(rotation, translation, scale)
 }
 
 #[cfg(test)]

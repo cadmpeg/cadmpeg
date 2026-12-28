@@ -76,8 +76,9 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moSurfaceBodyRef_w" => |r| feature::bodyref(r),
         "moDerivedFeatRef_w" => |r| refs::derivedfeatref(r),
         "moBendSketchLineData_c" => |r| feature::bendsketchline(r),
+        // moBlend_c shares loft::loft as its sole rule reader.
         "moBlend_c" => |r| {
-            let value = either(r, feature::blend, feature::loft::loft)?;
+            let value = feature::loft::loft(r)?;
             feature::loft::note_merge(r);
             Ok(value)
         },
@@ -246,8 +247,18 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moFeatGraphicsBodyFolder_c" => |r| feature::ftrfolder(r, "moFtrFolder_c"),
         "moMeshBodyFeatureFolder_c" => |r| feature::feature(r, "moMeshBodyFeatureFolder_c"),
         "moStock_c" => |r| feature::feature(r, "moStock_c"),
-        "moMeshFeatureContainer_c" => |r| feature::meshcontainer(r),
-        "moMeshBodyFeature_c" => |r| feature::meshbody(r),
+        "moMeshFeatureContainer_c" => {
+            |r| feature::mesh_feature(r, "moMeshFeatureContainer_c", 0, "count", false)
+        }
+        "moMeshBodyFeature_c" => |r| {
+            feature::mesh_feature(
+                r,
+                "moMeshBodyFeature_c",
+                feature::MESH_BODY_HEAD,
+                "index",
+                true,
+            )
+        },
         "moFeatSolidBodyFolder_c" => |r| feature::zero12(r, None),
         "moFeatSurfaceBodyFolder_c" => |r| feature::zero12(r, None),
         "moFeatureDimHandle_c" => |r| feature::dimension::featdimhandle(r),
@@ -284,7 +295,9 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moDelFace_c" => |r| feature::framedfeature(r),
         "moDelFaceData_c" => |r| contact::delfacedata(r),
         "moOffsetSurfData_c" => |r| contact::delfacedata(r),
-        "moCurveContact_c" => |r| contact::curvecontact(r),
+        "moCurveContact_c" => |r| {
+            feature::counted_ptrs(r, feature::COUNTED_PTR_LIMIT, "curve contact count").map(V::from)
+        },
         "moCurveContactData_c" => |r| contact::curvecontactdata(r),
         "moContactData_c" => |r| contact::contactdata(r),
         "moFillRefSurface_c" => |r| feature::framedfeature(r),
@@ -420,7 +433,10 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moAssembly_c" => |r| config::part(r),
         "moReference_c" => |r| feature::component_reference(r),
         "moReferencePattern_c" => |r| feature::component_reference(r),
-        "moToolboxPartSpecArray_c" => |r| feature::toolbox_spec_array(r),
+        "moToolboxPartSpecArray_c" => |r| {
+            feature::counted_ptrs(r, feature::COUNTED_PTR_LIMIT, "toolbox specification count")
+                .map(V::from)
+        },
         "moToolboxPartSpec_c" => |r| feature::toolbox_spec(r),
         "moSmartPartData_c" => |r| feature::smart_part_data(r),
         "moPerBodyChooserDataWithFileName_c" => |r| feature::perbody(r),
