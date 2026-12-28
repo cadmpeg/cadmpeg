@@ -1008,19 +1008,19 @@ Unstated regions:
 
 ## `smart_pattern_group`
 
-Spec §8.3 · layout: byte offsets · size: 56 B
+Spec §8.3 · layout: byte offsets · size: 48 B
 
 Parsed by:
-- `crates/cadmpeg-codec-solidedge/src/patterns.rs`
+- `crates/cadmpeg-codec-solidedge/src/patterns/occurrences.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 40 | 4 | `occurrence_count` | `u32` | little | spec | \| 40 \| `u32` occurrence count `n` (`n >= 2`) \| |
-| 44 | 12 | `header` | `u32[3]` | little | spec | \| 44 \| three `u32` header words: `1`, `0`, `1` \| |
+| 40 | 4 | `first_count` | `u32` | little | spec | \| 40 \| `u32` first count \| |
+| 44 | 4 | `second_count` | `u32` | little | spec | \| 44 \| `u32` second count, `1` for a circular pattern \| |
 
 Unstated regions:
 
-- `0..40` (40 B): §8.3 states no field before the occurrence count.
+- `0..40` (40 B): Fields before the instance counts.
 
 ## `smart_pattern_driver`
 
@@ -2400,7 +2400,7 @@ Unstated regions:
 
 ## `construction_extrude_slots`
 
-Spec §12.1 · layout: byte offsets · size: 160 B
+Spec §12.1 · layout: byte offsets · size: 412 B
 
 Offsets start after the function name, including its zero byte.
 
@@ -2412,7 +2412,10 @@ Parsed by:
 | 72 | 4 | `profile` | `u32` | little | spec | \| 72 \| surface profile (§5.3) \| |
 | 100 | 4 | `kind` | `u32` | little | spec | \| 100 \| surface extent kind `Double Value Object` \| |
 | 128 | 4 | `side` | `u32` | little | spec | \| 128 \| surface side `Double Value Object` \| |
-| 156 | 4 | `depth` | `u32` | little | spec | \| 156 \| surface depth dimension \| |
+| 156 | 4 | `depth` | `u32` | little | spec | \| 156 \| surface depth dimension or key-point extent \| |
+| 352 | 4 | `second_kind` | `u32` | little | spec | \| 352 \| second direction: extent kind \| |
+| 380 | 4 | `second_side` | `u32` | little | spec | \| 380 \| second direction: side \| |
+| 408 | 4 | `second_depth` | `u32` | little | spec | \| 408 \| second direction: depth dimension or key-point extent \| |
 
 Unstated regions:
 
@@ -2420,6 +2423,34 @@ Unstated regions:
 - `76..100` (24 B): Other fields.
 - `104..128` (24 B): Other fields.
 - `132..156` (24 B): Other fields.
+- `160..352` (192 B): Other fields.
+- `356..380` (24 B): Other fields.
+- `384..408` (24 B): Other fields.
+
+## `construction_loft_slots`
+
+Spec §12.1 · layout: byte offsets · size: 420 B
+
+Offsets are relative to the end of the function name, plus 20 bytes for each section.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/construction_features.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 112 | 4 | `first_end` | `u32` | little | spec | \| 112 + 20·`n` \| end kind at the first section, a `Double Value Object` \| |
+| 140 | 4 | `last_end` | `u32` | little | spec | \| 140 + 20·`n` \| end kind at the last section, a `Double Value Object` \| |
+| 168 | 4 | `first_value` | `u32` | little | spec | \| 168 + 20·`n` \| value for the first section, a `Double Value Object` \| |
+| 236 | 4 | `last_value` | `u32` | little | spec | \| 236 + 20·`n` \| value for the last section, a `Double Value Object` \| |
+| 416 | 4 | `part` | `u32` | little | spec | \| 416 + 20·`n` \| a `CLSID_JMPart` object, or `0` \| |
+
+Unstated regions:
+
+- `0..112` (112 B): Other feature fields.
+- `116..140` (24 B): Other feature fields.
+- `144..168` (24 B): Other feature fields.
+- `172..236` (64 B): Other feature fields.
+- `240..416` (176 B): Other feature fields.
 
 ## `construction_intersection_slots`
 
@@ -3086,6 +3117,31 @@ Unstated regions:
 
 - `0..68` (68 B): Other feature fields.
 - `72..96` (24 B): Other feature fields.
+
+## `lofted_flange_slots`
+
+Spec §15.8 · layout: byte offsets · size: 228 B
+
+Offsets are relative to the end of the function name, plus 20 bytes for each section.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sheet_metal/lofted.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 112 | 4 | `thickness` | `u32` | little | spec | \| 112 + 20·`n` \| `Double Value Object`, read as the sheet thickness \| |
+| 140 | 4 | `thickness_side` | `u32` | little | spec | \| 140 + 20·`n` \| `Double Value Object`, read as the thickness side \| |
+| 168 | 4 | `radius` | `u32` | little | spec | \| 168 + 20·`n` \| `Double Value Object`, read as the inside bend radius \| |
+| 196 | 4 | `neutral_factor` | `u32` | little | spec | \| 196 + 20·`n` \| `Double Value Object`, read as the neutral factor \| |
+| 224 | 4 | `option_code` | `u32` | little | spec | \| 224 + 20·`n` \| `Double Value Object`, read as the option code \| |
+
+Unstated regions:
+
+- `0..112` (112 B): Other feature fields.
+- `116..140` (24 B): Other feature fields.
+- `144..168` (24 B): Other feature fields.
+- `172..196` (24 B): Other feature fields.
+- `200..224` (24 B): Other feature fields.
 
 ## `refold_slots`
 
@@ -4537,6 +4593,50 @@ Parsed by:
 | 12 | 24 | `low` | `f64[3]` | little | spec | three `f64`: least x, y and z |
 | 36 | 24 | `high` | `f64[3]` | little | spec | three `f64`: greatest x, y and z |
 | 60 | 4 | `suffix` | `bytes[4]` | little | spec | four zero bytes follow it · value `[0, 0, 0, 0]` |
+
+## `pattern_occurrence_table`
+
+Spec §8.1 · layout: byte offsets · size: 78 B
+
+Offsets start after the parameter GUID, with the older parameter shift when applicable.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/patterns/occurrences.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 74 | 4 | `count` | `u32` | little | spec | \| `E` + 74 \| `u32` occurrence count `n` \| |
+
+Unstated regions:
+
+- `0..74` (74 B): Fields before the occurrence count.
+
+## `pattern_occurrence`
+
+Spec §8.1 · layout: byte offsets · size: 12 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/patterns/occurrences.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `first_index` | `u16` | little | spec | \| 0 \| `u16` index along the first direction, from 0 \| |
+| 2 | 2 | `second_index` | `u16` | little | spec | \| 2 \| `u16` index along the second direction, from 0 \| |
+| 4 | 4 | `suppressed` | `u32` | little | spec | \| 4 \| `u32` suppression state: `0` active, `1` suppressed \| |
+| 8 | 4 | `suppressed_repeat` | `u32` | little | spec | \| 8 \| `u32` suppression state, repeated \| |
+
+## `smart_pattern_occurrence`
+
+Spec §8.3 · layout: byte offsets · size: 12 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/patterns/occurrences.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `made` | `u32` | little | spec | \| 0 \| `u32` made state: `1` for a copy, `0` for the seed or a suppressed occurrence \| |
+| 4 | 4 | `separator` | `u32` | little | spec | \| 4 \| `u32` `1` \| |
+| 8 | 4 | `name_length` | `u32` | little | spec | \| 8 \| `u32` name byte count, with its zero byte \| |
 
 ## Not tabulated
 

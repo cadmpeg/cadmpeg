@@ -2095,6 +2095,41 @@ pub(crate) fn first_side_shared_edges(operands: &[&DesignEdgeOperand]) -> Option
     covering_edges(&primary_side_changed_group_candidate_sets(operands)?)
 }
 
+/// Whether each of the two names that a recipe gives the faces of its edge
+/// belongs to one face of the preceding state, and `edge` is the only edge that
+/// the two faces share among the edges that the transition deletes. A face that
+/// only some Design references of a name join has the name too.
+pub(crate) fn is_edge_of_sole_faces(operand: &DesignEdgeOperand, edge: i64) -> bool {
+    let [_, _, 2, first, _, second, _, ..] = *operand.recipe_program.as_slice() else {
+        return false;
+    };
+    let (Ok(first), Ok(second)) = (usize::try_from(first), usize::try_from(second)) else {
+        return false;
+    };
+    let lanes =
+        cadmpeg_f3d_native::records::dimensions::reference_lanes(&operand.recipe_references);
+    let sole_face = |ordinal: usize| {
+        let context =
+            DesignEdgeRecipeReferenceContext::at(&operand.recipe_reference_contexts, ordinal)?;
+        let [face] = context.preceding_faces.as_slice() else {
+            return None;
+        };
+        let lane = lanes.get(ordinal).copied().unwrap_or_default();
+        lane.iter()
+            .flat_map(|reference| &reference.candidate_faces)
+            .all(|named| named == face)
+            .then_some(face)
+    };
+    let shared = common_edges([first, second].map(|name| changed_reference_edges(operand, name)));
+    sole_face(first)
+        .zip(sole_face(second))
+        .is_some_and(|(first, second)| first != second)
+        && shared.is_some_and(|mut shared| {
+            shared.retain(|edge| operand.transition_deleted_edge_slots.contains(edge));
+            shared == [edge]
+        })
+}
+
 /// The candidate edges of an unresolved member by each reading of its recipe
 /// that gives some: its selectors and references, and its first side.
 pub(crate) fn member_edge_readings(operand: &DesignEdgeOperand) -> Vec<Vec<i64>> {

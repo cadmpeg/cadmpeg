@@ -846,6 +846,20 @@ fn runs_inside(
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
 ) -> Result<Option<bool>, CodecError> {
+    let segment = boundary_use_carrier(use_, resolution.entities, Some(resolution.profile_work));
+    match segment {
+        Some(segment) => is_inside(segment.middle(), region, sketch, resolution),
+        None => Ok(None),
+    }
+}
+
+/// Whether `point` lies inside `region` and not on its boundary.
+pub(super) fn is_inside(
+    point: Point2,
+    region: &SketchProfileRegion,
+    sketch: &Sketch,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<Option<bool>, CodecError> {
     let carrier = |use_: &SketchProfileBoundaryUse| {
         boundary_use_carrier(use_, resolution.entities, Some(resolution.profile_work))
     };
@@ -856,17 +870,16 @@ fn runs_inside(
             .map(carrier)
             .collect::<Option<Vec<_>>>()
     });
-    let (Some(segment), Some(around)) = (carrier(use_), around) else {
+    let Some(around) = around else {
         return Ok(None);
     };
-    let middle = segment.middle();
     if around
         .iter()
-        .any(|segment| segment.distance(middle) <= resolution.linear_tolerance)
+        .any(|segment| segment.distance(point) <= resolution.linear_tolerance)
     {
         return Ok(Some(false));
     }
-    contains(region, middle, sketch, resolution)
+    contains(region, point, sketch, resolution)
 }
 
 fn holds_outline(

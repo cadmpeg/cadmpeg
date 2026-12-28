@@ -3,6 +3,7 @@ use cadmpeg_test_support::wire;
 
 mod association;
 mod local_frame;
+mod named_envelopes;
 mod plane_charts;
 mod spline_rows;
 

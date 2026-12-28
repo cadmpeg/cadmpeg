@@ -1435,6 +1435,7 @@ fn smartpaint_appearances_layers_and_empty_auxiliary_streams_project_cleanly() {
     let model = &result.ir().model;
     assert_eq!(model.appearances.len(), 2);
     assert_eq!(model.appearance_bindings.len(), 5);
+    assert_eq!(model.tessellations.len(), 5);
     assert_eq!(model.presentation_layers.len(), 3);
     let layer_summary: Vec<_> = model
         .presentation_layers
@@ -1552,6 +1553,87 @@ fn legacy_scene_decodes_embedded_image_assets_and_layers() {
                 so.len()
             )
     }));
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
+        .unwrap()
+        .is_ok());
+}
+
+#[test]
+fn legacy_scene_decodes_smartpaint_item_seven_appearance() {
+    let sat = minimal_sat_plane();
+    let mut sd = vec![0u8; 32];
+    let brep_start = u64::try_from(sd.len()).unwrap();
+    sd.extend_from_slice(&[0u8; 16]);
+    sd.extend_from_slice(&1_u32.to_le_bytes());
+    sd.extend_from_slice(&1_u32.to_le_bytes());
+    sd.extend_from_slice(&u32::try_from(sat.len()).unwrap().to_le_bytes());
+    sd.extend_from_slice(&sat);
+    let paint_start = u64::try_from(sd.len()).unwrap();
+    let mut paint = vec![0_u8; 185];
+    paint[..16].copy_from_slice(&[
+        0x53, 0x8f, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x46,
+    ]);
+    paint[20..28].copy_from_slice(&0.75_f64.to_le_bytes());
+    paint[28..36].copy_from_slice(&0.25_f64.to_le_bytes());
+    paint[36..44].copy_from_slice(&0.5_f64.to_le_bytes());
+    paint[92..100].copy_from_slice(&150.0_f64.to_le_bytes());
+    paint[140..148].copy_from_slice(&1.5_f64.to_le_bytes());
+    sd.extend_from_slice(&paint);
+    let paint_end = u64::try_from(sd.len()).unwrap();
+    let place = legacy_placement_sd(0.0, 0.0, 0.0);
+    sd.extend_from_slice(&place);
+    let place_end = u64::try_from(sd.len()).unwrap();
+    sd.resize(sd.len().max(4096), 0);
+
+    let item = |kind: u16, off: u64| {
+        let mut b = Vec::with_capacity(24);
+        b.extend_from_slice(&kind.to_le_bytes());
+        b.extend_from_slice(&0x8003_u16.to_le_bytes());
+        b.extend_from_slice(&1_u32.to_le_bytes());
+        b.extend_from_slice(&0_u64.to_le_bytes());
+        b.extend_from_slice(&off.to_le_bytes());
+        b
+    };
+    let end = |off: u64| {
+        let mut b = vec![0u8; 16];
+        b.extend_from_slice(&off.to_le_bytes());
+        b
+    };
+    let mut sc = 0x88_u32.to_le_bytes().to_vec();
+    sc.resize(16, 0);
+    sc.extend_from_slice(&item(0x0c, brep_start));
+    sc.extend_from_slice(&item(0x07, paint_start));
+    sc.extend_from_slice(&end(paint_end));
+    sc.extend_from_slice(&9_u32.to_le_bytes());
+    sc.push(5);
+    sc.extend_from_slice(b"Plate");
+    sc.extend_from_slice(&0_u32.to_le_bytes());
+    sc.extend_from_slice(&item(0x04, paint_end));
+    sc.extend_from_slice(&end(place_end));
+    sc.resize(sc.len().max(4096), 0);
+
+    let mut pa = legacy_access_one_part(0xfffd, 9);
+    pa.resize(pa.len().max(4096), 0);
+    let mut dd = legacy_doc_data(0x11, 0.1, "Millimeters", "mm");
+    dd.resize(dd.len().max(4096), 0);
+
+    let bytes = scene_cfb(&[
+        (crate::container::DOCUMENT_DATA, &dd),
+        (crate::container::PUBLIC_ACCESS, &pa),
+        (crate::container::SHAPE_CONTENTS, &sc),
+        (crate::container::SHAPE_DATA, &sd),
+    ]);
+    let result = IronCadCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    let model = &result.ir().model;
+    assert_eq!(model.appearances.len(), 1);
+    assert_eq!(model.appearance_bindings.len(), 1);
+    assert_eq!(
+        model.appearances[0].schema.as_deref(),
+        Some("IronCAD SmartPaint")
+    );
     assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .unwrap()
         .is_ok());
