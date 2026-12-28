@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::ids::{EdgeId, FaceId, VertexId};
 use cadmpeg_ir::pmi::PmiTarget;
 

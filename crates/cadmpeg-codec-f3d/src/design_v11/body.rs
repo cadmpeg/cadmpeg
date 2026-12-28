@@ -34,9 +34,9 @@ use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{FiniteReal, Length, PositiveLength};
 use cadmpeg_ir::topology::Unstated;
-use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
 
 use super::exactness::{self, Mark, MarkOwner};
@@ -461,14 +461,8 @@ impl<'a> Source<'a> {
     }
 
     pub(super) fn is_listed_here(&self, parameter: &DesignParameter) -> bool {
-        let stream = cadmpeg_f3d_native::ids::native_stream(&self.scope.id);
-        parameter
-            .native_ref
-            .as_ref()
-            .and_then(|id| self.places.get(id.as_str()))
-            .is_some_and(|place| {
-                Some(place.list.0.as_str()) == stream && place.list.1 == self.scope.record_index
-            })
+        self.place_in_list(parameter, self.scope.record_index)
+            .is_some()
     }
 
     pub(super) fn is_owned_by(&self, parameter: &DesignParameter, record: u32) -> bool {
@@ -476,16 +470,17 @@ impl<'a> Source<'a> {
     }
 
     fn is_listed_by(&self, parameter: &DesignParameter, list: u32, record: u32) -> bool {
+        self.place_in_list(parameter, list)
+            .is_some_and(|place| place.owner_index == record)
+    }
+
+    fn place_in_list(&self, parameter: &DesignParameter, list: u32) -> Option<&OwnerPlace> {
         let stream = cadmpeg_f3d_native::ids::native_stream(&self.scope.id);
         parameter
             .native_ref
             .as_ref()
             .and_then(|id| self.places.get(id.as_str()))
-            .is_some_and(|place| {
-                Some(place.list.0.as_str()) == stream
-                    && place.list.1 == list
-                    && place.owner_index == record
-            })
+            .filter(|place| Some(place.list.0.as_str()) == stream && place.list.1 == list)
     }
 
     pub(super) fn scalar<T>(
@@ -521,7 +516,10 @@ impl<'a> Source<'a> {
                 F3dLossCode::FilletCachedParameterAssumed,
                 F3dLossCode::FilletParameterUnitAssumed,
             ),
-            _ => return,
+            _ => (
+                F3dLossCode::FeatureCachedParameterAssumed,
+                F3dLossCode::FeatureParameterUnitAssumed,
+            ),
         };
         let held = self
             .own_parameters()
@@ -645,16 +643,18 @@ impl<'a> Source<'a> {
 }
 
 fn matched<T>(parameter: Option<&DesignParameter>, literal: T, value: f64) -> Dimension<T> {
-    const EPS_PARAMETER_MATCH: f64 = 1e-9;
     let Some(parameter) = parameter else {
         return Dimension::Literal(literal);
     };
-    let allowed = EPS_PARAMETER_MATCH * 1.0_f64.max(value.abs());
     match &parameter.value {
-        Some(ParameterValue::Number(number)) if (number.get() - value).abs() <= allowed => {
+        Some(ParameterValue::Number(number))
+            if crate::design::constraints::scalar_close(number.get(), value) =>
+        {
             Dimension::Parameter(parameter.id.clone())
         }
-        Some(ParameterValue::Number(number)) if (number.get() + value).abs() <= allowed => {
+        Some(ParameterValue::Number(number))
+            if crate::design::constraints::scalar_close(number.get(), -value) =>
+        {
             Dimension::Negated(parameter.id.clone())
         }
         _ => Dimension::Literal(literal),
@@ -807,11 +807,10 @@ pub(super) fn project(
             }
             if !selected.native.is_empty() {
                 native.insert(feature.id.clone());
-                losses.push(F3dLossCode::FeatureDesignOperandNative.note(format!(
-                    "feature {}: the design operation states all or part of {} in the terms of the source alone.",
-                    feature.id,
-                    Vec::from_iter(selected.native).join(", ")
-                )));
+                losses.push(super::state_picks::native_operand_loss(
+                    &feature.id,
+                    &selected.native,
+                ));
             }
         }
         let Source {
@@ -1341,10 +1340,13 @@ fn split_tool(
         return plane;
     }
     if let Some(reason) = unresolved_split_tool(&picks).filter(|_| !projected) {
-        source.assume(
-            F3dLossCode::FeatureSplitToolFaceUnresolved,
-            format_args!("tool group {}: {reason}", group.record_index),
-        );
+        let note = F3dLossCode::FeatureSplitToolFaceUnresolved
+            .note(format!(
+                "feature {}: tool group {}: {reason}.",
+                source.feature, group.record_index
+            ))
+            .about(source.feature);
+        source.assumed.push(note);
     }
     SplitTool::Geometry {
         tools: source.selection(picks, OPERAND),
@@ -1420,7 +1422,7 @@ pub(crate) fn restate_split_tool_faces(
     if !losses.iter().any(|loss| loss.code == code) {
         return;
     }
-    let cleared: BTreeSet<String> = design
+    let cleared: BTreeSet<&FeatureId> = design
         .features
         .iter()
         .filter_map(|feature| {
@@ -1447,17 +1449,14 @@ pub(crate) fn restate_split_tool_faces(
             };
             unresolved_split_tool(picks.as_slice())
                 .is_none()
-                .then(|| format!("feature {}: tool group ", feature.id))
+                .then_some(&feature.id)
         })
         .collect();
     if cleared.is_empty() {
         return;
     }
     losses.retain(|loss| {
-        !(loss.code == code
-            && cleared
-                .iter()
-                .any(|prefix| loss.message.starts_with(prefix)))
+        !(loss.code == code && cleared.iter().any(|feature| loss.is_about(feature)))
     });
 }
 

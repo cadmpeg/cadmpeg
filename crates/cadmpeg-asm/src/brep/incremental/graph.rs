@@ -474,7 +474,7 @@ impl LiveSlotGraph {
                         self.face_surface_counts.get(surf).copied().unwrap_or(0)
                     });
                 }
-                self.unlink_face_walk(face_slot, &old_walk, &mut delta, &mut accum);
+                self.sync_face_walk(face_slot, &old_walk, false, &mut delta, &mut accum);
             }
             if self.kind(face_slot) == Some(RecordKind::Face) {
                 let new_walk =
@@ -502,14 +502,14 @@ impl LiveSlotGraph {
                         affected_shells.insert(sh);
                     }
                 }
-                self.link_face_walk(face_slot, &new_walk, &mut delta, &mut accum);
+                self.sync_face_walk(face_slot, &new_walk, true, &mut delta, &mut accum);
                 self.face_walks.insert(face_slot, new_walk);
             } else {
                 if let Some((_, _, Some(old_sh), _)) = prior_chain {
                     affected_shells.insert(old_sh);
                 }
                 self.face_walks.remove(face_slot);
-                self.clear_reach_bit(face_slot, R_FACE);
+                self.set_reach_bit(face_slot, R_FACE, false);
             }
         }
 
@@ -1070,13 +1070,149 @@ impl LiveSlotGraph {
     }
 
     #[inline]
-    fn add_rev(map: &mut SlotPagedMap<SmallRevSet<i64>>, target: i64, referrer: i64) {
-        map.insert_rev(target, referrer);
+    fn sync_rev(map: &mut SlotPagedMap<SmallRevSet<i64>>, target: i64, referrer: i64, link: bool) {
+        if link {
+            map.insert_rev(target, referrer);
+        } else {
+            map.remove_rev(target, &referrer);
+        }
     }
 
     #[inline]
-    fn remove_rev(map: &mut SlotPagedMap<SmallRevSet<i64>>, target: i64, referrer: i64) {
-        map.remove_rev(target, &referrer);
+    fn sync_set(set: &mut SlotPagedSet, slot: i64, link: bool) {
+        if link {
+            set.insert(slot);
+        } else {
+            set.remove(slot);
+        }
+    }
+
+    fn sync_slot_indices(
+        &mut self,
+        slot: i64,
+        rec: &Record,
+        kind: RecordKind,
+        flags: u8,
+        link: bool,
+    ) {
+        if (flags & FLAG_ENDS_WITH_ATTRIB) != 0 {
+            Self::sync_set(&mut self.live_attribs, slot, link);
+            if let Some(next) = attribute_next(rec) {
+                Self::sync_rev(&mut self.attr_next_rev, next, slot, link);
+            }
+            if let Some(owner) = attribute_owner(rec) {
+                Self::sync_rev(&mut self.attr_owner_rev, owner, slot, link);
+            }
+        }
+
+        if let Some(first_attr) = rec.ref_at(0) {
+            if matches!(
+                kind,
+                RecordKind::Body
+                    | RecordKind::Face
+                    | RecordKind::Edge
+                    | RecordKind::TEdge
+                    | RecordKind::Shell
+                    | RecordKind::RegionOrLump
+                    | RecordKind::Loop
+                    | RecordKind::Coedge
+                    | RecordKind::TCoedge
+                    | RecordKind::Vertex
+                    | RecordKind::TVertex
+            ) {
+                Self::sync_rev(&mut self.attr_first_rev, first_attr, slot, link);
+            }
+        }
+
+        match kind {
+            RecordKind::Face => {
+                Self::sync_set(&mut self.live_faces, slot, link);
+                if let Some(surf) = rec.ref_at(7) {
+                    Self::sync_rev(&mut self.surface_faces, surf, slot, link);
+                }
+                if let Some(owner) = rec.ref_at(5) {
+                    Self::sync_rev(&mut self.subshell_faces_rev, owner, slot, link);
+                    Self::sync_rev(&mut self.shell_ref_faces_rev, owner, slot, link);
+                }
+            }
+            RecordKind::Loop => {
+                if let Some(face) = rec.ref_at(5) {
+                    Self::sync_rev(&mut self.face_loops_rev, face, slot, link);
+                }
+            }
+            RecordKind::Coedge | RecordKind::TCoedge => {
+                if let Some(lp) = rec.ref_at(8) {
+                    Self::sync_rev(&mut self.loop_coedges_rev, lp, slot, link);
+                }
+                if let Some(edge) = rec.ref_at(6) {
+                    Self::sync_rev(&mut self.edge_coedges_rev, edge, slot, link);
+                }
+                if let Some(partner) = rec.ref_at(5) {
+                    Self::sync_rev(&mut self.coedge_partner_rev, partner, slot, link);
+                }
+                if let Some(pc) = coedge_pcurve_ref(rec) {
+                    Self::sync_rev(&mut self.pcurve_coedges_rev, pc, slot, link);
+                }
+            }
+            RecordKind::Edge | RecordKind::TEdge => {
+                Self::sync_set(&mut self.live_edges, slot, link);
+                if let Some(cv) = rec.ref_at(8) {
+                    Self::sync_rev(&mut self.curve_edges_rev, cv, slot, link);
+                }
+                for field in [3, 5] {
+                    if let Some(v) = rec.ref_at(field) {
+                        Self::sync_rev(&mut self.vertex_edges_rev, v, slot, link);
+                    }
+                }
+            }
+            RecordKind::Vertex | RecordKind::TVertex => {
+                if let Some(pt) = vertex_point_ref(rec) {
+                    Self::sync_rev(&mut self.point_vertices_rev, pt, slot, link);
+                }
+            }
+            RecordKind::Pcurve => {
+                if let Some(ic) = rec.ref_at(4) {
+                    Self::sync_rev(&mut self.intcurve_pcurves_rev, ic, slot, link);
+                }
+            }
+            RecordKind::Shell => {
+                Self::sync_set(&mut self.live_shells, slot, link);
+                if rec.ref_at(6).is_some() {
+                    if link {
+                        self.inc_shell_wire_root_count(slot);
+                    } else {
+                        self.dec_shell_wire_root_count(slot);
+                    }
+                }
+                if let Some(reg) = rec.ref_at(7) {
+                    Self::sync_rev(&mut self.region_shells_rev, reg, slot, link);
+                }
+            }
+            RecordKind::Subshell => {
+                Self::sync_set(&mut self.live_subshells, slot, link);
+                if let Some(parent) = rec.ref_at(3) {
+                    Self::sync_rev(&mut self.subshell_children_rev, parent, slot, link);
+                }
+            }
+            RecordKind::Wire => {
+                if let Some(owner) = rec.ref_at(5) {
+                    Self::sync_rev(&mut self.wire_owner_rev, owner, slot, link);
+                }
+            }
+            RecordKind::RegionOrLump => {
+                Self::sync_set(&mut self.live_regions, slot, link);
+                if let Some(body) = rec.ref_at(5) {
+                    Self::sync_rev(&mut self.body_regions_rev, body, slot, link);
+                }
+            }
+            RecordKind::Body => {
+                Self::sync_set(&mut self.live_bodies, slot, link);
+                if let Some(tr) = rec.ref_at(5) {
+                    Self::sync_rev(&mut self.transform_bodies_rev, tr, slot, link);
+                }
+            }
+            _ => {}
+        }
     }
 
     fn unlink_slot(&mut self, slot: i64) {
@@ -1086,125 +1222,13 @@ impl LiveSlotGraph {
         let rec = old_slot_rec.as_record();
         let kind = self.kinds.remove(slot).unwrap_or(RecordKind::Other);
         let flags = self.flags.remove(slot).unwrap_or(0);
-
-        if (flags & FLAG_ENDS_WITH_ATTRIB) != 0 {
-            self.live_attribs.remove(slot);
-            if let Some(next) = attribute_next(rec) {
-                Self::remove_rev(&mut self.attr_next_rev, next, slot);
-            }
-            if let Some(owner) = attribute_owner(rec) {
-                Self::remove_rev(&mut self.attr_owner_rev, owner, slot);
-            }
-        }
-
-        if let Some(first_attr) = rec.ref_at(0) {
-            if matches!(
-                kind,
-                RecordKind::Body
-                    | RecordKind::Face
-                    | RecordKind::Edge
-                    | RecordKind::TEdge
-                    | RecordKind::Shell
-                    | RecordKind::RegionOrLump
-                    | RecordKind::Loop
-                    | RecordKind::Coedge
-                    | RecordKind::TCoedge
-                    | RecordKind::Vertex
-                    | RecordKind::TVertex
-            ) {
-                Self::remove_rev(&mut self.attr_first_rev, first_attr, slot);
-            }
-        }
-
-        match kind {
-            RecordKind::Face => {
-                self.live_faces.remove(slot);
-                if let Some(surf) = rec.ref_at(7) {
-                    Self::remove_rev(&mut self.surface_faces, surf, slot);
-                }
-                if let Some(owner) = rec.ref_at(5) {
-                    Self::remove_rev(&mut self.subshell_faces_rev, owner, slot);
-                    Self::remove_rev(&mut self.shell_ref_faces_rev, owner, slot);
+        self.sync_slot_indices(slot, rec, kind, flags, false);
+        if kind == RecordKind::Subshell {
+            if let Some(old_anc) = self.subshell_ancestor_shells.remove(slot) {
+                if rec.ref_at(7).is_some() {
+                    self.dec_shell_wire_root_count(old_anc);
                 }
             }
-            RecordKind::Loop => {
-                if let Some(face) = rec.ref_at(5) {
-                    Self::remove_rev(&mut self.face_loops_rev, face, slot);
-                }
-            }
-            RecordKind::Coedge | RecordKind::TCoedge => {
-                if let Some(lp) = rec.ref_at(8) {
-                    Self::remove_rev(&mut self.loop_coedges_rev, lp, slot);
-                }
-                if let Some(edge) = rec.ref_at(6) {
-                    Self::remove_rev(&mut self.edge_coedges_rev, edge, slot);
-                }
-                if let Some(partner) = rec.ref_at(5) {
-                    Self::remove_rev(&mut self.coedge_partner_rev, partner, slot);
-                }
-                if let Some(pc) = coedge_pcurve_ref(rec) {
-                    Self::remove_rev(&mut self.pcurve_coedges_rev, pc, slot);
-                }
-            }
-            RecordKind::Edge | RecordKind::TEdge => {
-                self.live_edges.remove(slot);
-                if let Some(cv) = rec.ref_at(8) {
-                    Self::remove_rev(&mut self.curve_edges_rev, cv, slot);
-                }
-                for field in [3, 5] {
-                    if let Some(v) = rec.ref_at(field) {
-                        Self::remove_rev(&mut self.vertex_edges_rev, v, slot);
-                    }
-                }
-            }
-            RecordKind::Vertex | RecordKind::TVertex => {
-                if let Some(pt) = vertex_point_ref(rec) {
-                    Self::remove_rev(&mut self.point_vertices_rev, pt, slot);
-                }
-            }
-            RecordKind::Pcurve => {
-                if let Some(ic) = rec.ref_at(4) {
-                    Self::remove_rev(&mut self.intcurve_pcurves_rev, ic, slot);
-                }
-            }
-            RecordKind::Shell => {
-                self.live_shells.remove(slot);
-                if rec.ref_at(6).is_some() {
-                    self.dec_shell_wire_root_count(slot);
-                }
-                if let Some(reg) = rec.ref_at(7) {
-                    Self::remove_rev(&mut self.region_shells_rev, reg, slot);
-                }
-            }
-            RecordKind::Subshell => {
-                self.live_subshells.remove(slot);
-                if let Some(parent) = rec.ref_at(3) {
-                    Self::remove_rev(&mut self.subshell_children_rev, parent, slot);
-                }
-                if let Some(old_anc) = self.subshell_ancestor_shells.remove(slot) {
-                    if rec.ref_at(7).is_some() {
-                        self.dec_shell_wire_root_count(old_anc);
-                    }
-                }
-            }
-            RecordKind::Wire => {
-                if let Some(owner) = rec.ref_at(5) {
-                    Self::remove_rev(&mut self.wire_owner_rev, owner, slot);
-                }
-            }
-            RecordKind::RegionOrLump => {
-                self.live_regions.remove(slot);
-                if let Some(body) = rec.ref_at(5) {
-                    Self::remove_rev(&mut self.body_regions_rev, body, slot);
-                }
-            }
-            RecordKind::Body => {
-                self.live_bodies.remove(slot);
-                if let Some(tr) = rec.ref_at(5) {
-                    Self::remove_rev(&mut self.transform_bodies_rev, tr, slot);
-                }
-            }
-            _ => {}
         }
     }
 
@@ -1212,122 +1236,7 @@ impl LiveSlotGraph {
         let rec = slot_rec.as_record();
         let kind = RecordKind::from_head(rec.head());
         let flags = record_flags(rec);
-
-        if (flags & FLAG_ENDS_WITH_ATTRIB) != 0 {
-            self.live_attribs.insert(slot);
-            if let Some(next) = attribute_next(rec) {
-                Self::add_rev(&mut self.attr_next_rev, next, slot);
-            }
-            if let Some(owner) = attribute_owner(rec) {
-                Self::add_rev(&mut self.attr_owner_rev, owner, slot);
-            }
-        }
-
-        if let Some(first_attr) = rec.ref_at(0) {
-            if matches!(
-                kind,
-                RecordKind::Body
-                    | RecordKind::Face
-                    | RecordKind::Edge
-                    | RecordKind::TEdge
-                    | RecordKind::Shell
-                    | RecordKind::RegionOrLump
-                    | RecordKind::Loop
-                    | RecordKind::Coedge
-                    | RecordKind::TCoedge
-                    | RecordKind::Vertex
-                    | RecordKind::TVertex
-            ) {
-                Self::add_rev(&mut self.attr_first_rev, first_attr, slot);
-            }
-        }
-
-        match kind {
-            RecordKind::Face => {
-                self.live_faces.insert(slot);
-                if let Some(surf) = rec.ref_at(7) {
-                    Self::add_rev(&mut self.surface_faces, surf, slot);
-                }
-                if let Some(owner) = rec.ref_at(5) {
-                    Self::add_rev(&mut self.subshell_faces_rev, owner, slot);
-                    Self::add_rev(&mut self.shell_ref_faces_rev, owner, slot);
-                }
-            }
-            RecordKind::Loop => {
-                if let Some(face) = rec.ref_at(5) {
-                    Self::add_rev(&mut self.face_loops_rev, face, slot);
-                }
-            }
-            RecordKind::Coedge | RecordKind::TCoedge => {
-                if let Some(lp) = rec.ref_at(8) {
-                    Self::add_rev(&mut self.loop_coedges_rev, lp, slot);
-                }
-                if let Some(edge) = rec.ref_at(6) {
-                    Self::add_rev(&mut self.edge_coedges_rev, edge, slot);
-                }
-                if let Some(partner) = rec.ref_at(5) {
-                    Self::add_rev(&mut self.coedge_partner_rev, partner, slot);
-                }
-                if let Some(pc) = coedge_pcurve_ref(rec) {
-                    Self::add_rev(&mut self.pcurve_coedges_rev, pc, slot);
-                }
-            }
-            RecordKind::Edge | RecordKind::TEdge => {
-                self.live_edges.insert(slot);
-                if let Some(cv) = rec.ref_at(8) {
-                    Self::add_rev(&mut self.curve_edges_rev, cv, slot);
-                }
-                for field in [3, 5] {
-                    if let Some(v) = rec.ref_at(field) {
-                        Self::add_rev(&mut self.vertex_edges_rev, v, slot);
-                    }
-                }
-            }
-            RecordKind::Vertex | RecordKind::TVertex => {
-                if let Some(pt) = vertex_point_ref(rec) {
-                    Self::add_rev(&mut self.point_vertices_rev, pt, slot);
-                }
-            }
-            RecordKind::Pcurve => {
-                if let Some(ic) = rec.ref_at(4) {
-                    Self::add_rev(&mut self.intcurve_pcurves_rev, ic, slot);
-                }
-            }
-            RecordKind::Shell => {
-                self.live_shells.insert(slot);
-                if rec.ref_at(6).is_some() {
-                    self.inc_shell_wire_root_count(slot);
-                }
-                if let Some(reg) = rec.ref_at(7) {
-                    Self::add_rev(&mut self.region_shells_rev, reg, slot);
-                }
-            }
-            RecordKind::Subshell => {
-                self.live_subshells.insert(slot);
-                if let Some(parent) = rec.ref_at(3) {
-                    Self::add_rev(&mut self.subshell_children_rev, parent, slot);
-                }
-            }
-            RecordKind::Wire => {
-                if let Some(owner) = rec.ref_at(5) {
-                    Self::add_rev(&mut self.wire_owner_rev, owner, slot);
-                }
-            }
-            RecordKind::RegionOrLump => {
-                self.live_regions.insert(slot);
-                if let Some(body) = rec.ref_at(5) {
-                    Self::add_rev(&mut self.body_regions_rev, body, slot);
-                }
-            }
-            RecordKind::Body => {
-                self.live_bodies.insert(slot);
-                if let Some(tr) = rec.ref_at(5) {
-                    Self::add_rev(&mut self.transform_bodies_rev, tr, slot);
-                }
-            }
-            _ => {}
-        }
-
+        self.sync_slot_indices(slot, rec, kind, flags, true);
         self.records.insert(slot, slot_rec);
         self.kinds.insert(slot, kind);
         self.flags.insert(slot, flags);
@@ -1479,26 +1388,25 @@ impl LiveSlotGraph {
         let mut dangling_pcurve_count = 0_usize;
         let mut walk_ordinal = 0_usize;
 
-        let mut loop_ref = face.ref_at(4);
-        while let Some(li) = loop_ref {
-            if self.kind(li) != Some(RecordKind::Loop) || !seen_loops.insert(li) {
-                break;
-            }
-            loops.push(li);
-            let Some(lp_rec) = self.record(li) else {
-                break;
-            };
-            if let Some(first_ce) = lp_rec.ref_at(4) {
-                let mut ce_ref = Some(first_ce);
-                while let Some(ci) = ce_ref {
-                    if !self.kind(ci).is_some_and(RecordKind::is_coedge) || !seen_coedges.insert(ci)
-                    {
-                        break;
+        let Ok(()) = crate::brep::topology::walk_face_coedges::<std::convert::Infallible>(
+            face_slot,
+            face,
+            |idx| self.record(idx),
+            |idx| self.kind(idx),
+            |entry| match entry {
+                crate::brep::topology::FaceLink::Loop(li, _) => {
+                    if !seen_loops.insert(li) {
+                        return Ok(false);
+                    }
+                    loops.push(li);
+                    Ok(true)
+                }
+                crate::brep::topology::FaceLink::MismatchedCoedge(_) => Ok(false),
+                crate::brep::topology::FaceLink::Coedge(ci, ce_rec) => {
+                    if !seen_coedges.insert(ci) {
+                        return Ok(false);
                     }
                     coedges.push(ci);
-                    let Some(ce_rec) = self.record(ci) else {
-                        break;
-                    };
                     let edge_ref = ce_rec.ref_at(6);
                     let pc_ref = coedge_pcurve_ref(ce_rec);
                     if let Some(pc) = pc_ref {
@@ -1542,14 +1450,10 @@ impl LiveSlotGraph {
                         }
                     }
                     walk_ordinal += 1;
-                    ce_ref = ce_rec.ref_at(3);
-                    if ce_ref == Some(first_ce) {
-                        break;
-                    }
+                    Ok(true)
                 }
-            }
-            loop_ref = lp_rec.ref_at(3);
-        }
+            },
+        );
 
         FaceWalkSummary {
             kept: true,
@@ -1619,124 +1523,74 @@ impl LiveSlotGraph {
         }
     }
 
-    fn unlink_face_walk(
-        &mut self,
-        face_slot: i64,
-        walk: &FaceWalkSummary,
-        delta: &mut Subphase0Builder,
-        accum: &mut FaceWalkAccum,
-    ) {
-        if !walk.kept {
-            return;
-        }
-        if let Some(surf) = walk.surface_slot {
-            Self::dec_count(&mut self.face_surface_counts, surf);
-        }
-        for &lp in walk.loops.iter() {
-            Self::remove_rev(&mut self.walked_loop_faces_rev, lp, face_slot);
-            if Self::dec_count(&mut self.face_loop_counts, lp) > 0 {
-                accum.shared_loops.push(lp);
-            } else {
-                self.clear_reach_bit(lp, R_LOOP);
-            }
-            delta.dirty_loops.insert(lp);
-        }
-        for &ce in walk.coedges.iter() {
-            Self::remove_rev(&mut self.walked_coedge_faces_rev, ce, face_slot);
-            if Self::dec_count(&mut self.face_coedge_counts, ce) > 0 {
-                accum.shared_coedges.push(ce);
-            } else {
-                self.clear_reach_bit(ce, R_COEDGE);
-            }
-            delta.dirty_coedges.insert(ce);
-        }
-        for &e in walk.edges.iter() {
-            Self::remove_rev(&mut self.edge_walk_faces_rev, e, face_slot);
-            Self::dec_count(&mut self.face_edge_counts, e);
-            accum.touched_edges_for_saved.insert(e);
-            accum.touched_edges_for_uses.insert(e);
-            delta.dirty_edges.insert(e);
-        }
-        for &(pc, _) in walk.pcurve_uses.iter() {
-            Self::remove_rev(&mut self.pcurve_walk_faces_rev, pc, face_slot);
-            accum.touched_pcurves.insert(pc);
-        }
-        for &v in walk.vertices.iter() {
-            delta.dirty_vertices.insert(v);
-        }
-        for &p in walk.points.iter() {
-            delta.dirty_points.insert(p);
-        }
-    }
-
-    fn link_face_walk(
-        &mut self,
-        face_slot: i64,
-        walk: &FaceWalkSummary,
-        delta: &mut Subphase0Builder,
-        accum: &mut FaceWalkAccum,
-    ) {
-        if !walk.kept {
-            return;
-        }
-        if let Some(surf) = walk.surface_slot {
-            Self::inc_count(&mut self.face_surface_counts, surf);
-        }
-        for &lp in walk.loops.iter() {
-            Self::add_rev(&mut self.walked_loop_faces_rev, lp, face_slot);
-            if Self::inc_count(&mut self.face_loop_counts, lp) > 1 {
-                accum.shared_loops.push(lp);
-            }
-            self.set_reach_bit(lp, R_LOOP);
-            delta.dirty_loops.insert(lp);
-        }
-        for &ce in walk.coedges.iter() {
-            Self::add_rev(&mut self.walked_coedge_faces_rev, ce, face_slot);
-            if Self::inc_count(&mut self.face_coedge_counts, ce) > 1 {
-                accum.shared_coedges.push(ce);
-            }
-            self.set_reach_bit(ce, R_COEDGE);
-            delta.dirty_coedges.insert(ce);
-        }
-        for &e in walk.edges.iter() {
-            Self::add_rev(&mut self.edge_walk_faces_rev, e, face_slot);
-            Self::inc_count(&mut self.face_edge_counts, e);
-            accum.touched_edges_for_saved.insert(e);
-            accum.touched_edges_for_uses.insert(e);
-            delta.dirty_edges.insert(e);
-        }
-        for &(pc, _) in walk.pcurve_uses.iter() {
-            Self::add_rev(&mut self.pcurve_walk_faces_rev, pc, face_slot);
-            accum.touched_pcurves.insert(pc);
-        }
-        for &v in walk.vertices.iter() {
-            delta.dirty_vertices.insert(v);
-        }
-        for &p in walk.points.iter() {
-            delta.dirty_points.insert(p);
-        }
-    }
-
-    fn set_reach_bit(&mut self, slot: i64, bit: u32) {
-        if let Some(&cur) = self.reach_bits.get(slot) {
-            if (cur & bit) != 0 {
-                return;
-            }
-            if let Some(entry) = self.reach_bits.get_mut_dense(slot) {
-                *entry |= bit;
-                return;
-            }
-            self.reach_bits.insert(slot, cur | bit);
+    #[inline]
+    fn adjust_count(map: &mut SlotPagedMap<u32>, key: i64, link: bool) -> u32 {
+        if link {
+            Self::inc_count(map, key)
         } else {
-            self.reach_bits.insert(slot, bit);
+            Self::dec_count(map, key)
         }
     }
 
-    fn clear_reach_bit(&mut self, slot: i64, bit: u32) {
-        let Some(&cur) = self.reach_bits.get(slot) else {
+    fn sync_face_walk(
+        &mut self,
+        face_slot: i64,
+        walk: &FaceWalkSummary,
+        link: bool,
+        delta: &mut Subphase0Builder,
+        accum: &mut FaceWalkAccum,
+    ) {
+        if !walk.kept {
             return;
-        };
-        let next = cur & !bit;
+        }
+        if let Some(surf) = walk.surface_slot {
+            Self::adjust_count(&mut self.face_surface_counts, surf, link);
+        }
+        let shared_threshold = u32::from(link);
+        for &lp in walk.loops.iter() {
+            Self::sync_rev(&mut self.walked_loop_faces_rev, lp, face_slot, link);
+            let count = Self::adjust_count(&mut self.face_loop_counts, lp, link);
+            if count > shared_threshold {
+                accum.shared_loops.push(lp);
+            }
+            if link || count == 0 {
+                self.set_reach_bit(lp, R_LOOP, link);
+            }
+            delta.dirty_loops.insert(lp);
+        }
+        for &ce in walk.coedges.iter() {
+            Self::sync_rev(&mut self.walked_coedge_faces_rev, ce, face_slot, link);
+            let count = Self::adjust_count(&mut self.face_coedge_counts, ce, link);
+            if count > shared_threshold {
+                accum.shared_coedges.push(ce);
+            }
+            if link || count == 0 {
+                self.set_reach_bit(ce, R_COEDGE, link);
+            }
+            delta.dirty_coedges.insert(ce);
+        }
+        for &e in walk.edges.iter() {
+            Self::sync_rev(&mut self.edge_walk_faces_rev, e, face_slot, link);
+            Self::adjust_count(&mut self.face_edge_counts, e, link);
+            accum.touched_edges_for_saved.insert(e);
+            accum.touched_edges_for_uses.insert(e);
+            delta.dirty_edges.insert(e);
+        }
+        for &(pc, _) in walk.pcurve_uses.iter() {
+            Self::sync_rev(&mut self.pcurve_walk_faces_rev, pc, face_slot, link);
+            accum.touched_pcurves.insert(pc);
+        }
+        for &v in walk.vertices.iter() {
+            delta.dirty_vertices.insert(v);
+        }
+        for &p in walk.points.iter() {
+            delta.dirty_points.insert(p);
+        }
+    }
+
+    fn set_reach_bit(&mut self, slot: i64, bit: u32, present: bool) {
+        let cur = self.reach_bits.get(slot).copied().unwrap_or(0);
+        let next = if present { cur | bit } else { cur & !bit };
         if next == cur {
             return;
         }
@@ -1763,13 +1617,13 @@ impl LiveSlotGraph {
             }
         }
         sites.sort_unstable();
-        if sites.is_empty() {
-            self.pcurve_use_sites.remove(pc_slot);
-            self.clear_reach_bit(pc_slot, R_PCURVE_ENCOUNTERED);
-        } else {
+        let present = !sites.is_empty();
+        if present {
             self.pcurve_use_sites.insert(pc_slot, Arc::from(sites));
-            self.set_reach_bit(pc_slot, R_PCURVE_ENCOUNTERED);
+        } else {
+            self.pcurve_use_sites.remove(pc_slot);
         }
+        self.set_reach_bit(pc_slot, R_PCURVE_ENCOUNTERED, present);
     }
 
     fn rebuild_edge_face_uses(&mut self, edge_slot: i64) {
@@ -1800,11 +1654,7 @@ impl LiveSlotGraph {
                 || self.saved_free_edges.contains(edge_slot)
                 || self.wire_edge_counts.get(edge_slot).copied().unwrap_or(0) > 0);
         let was_reached = self.has_reach(edge_slot, R_EDGE);
-        if reached {
-            self.set_reach_bit(edge_slot, R_EDGE);
-        } else {
-            self.clear_reach_bit(edge_slot, R_EDGE);
-        }
+        self.set_reach_bit(edge_slot, R_EDGE, reached);
         if reached || was_reached {
             if let Some(edge) = self.record(edge_slot) {
                 for field in [3_usize, 5] {
@@ -1869,7 +1719,7 @@ impl LiveSlotGraph {
             if let Some(old) = &old_summary {
                 for (ord, &e) in old.wire_edges.iter().enumerate() {
                     Self::dec_count(&mut self.wire_edge_counts, e);
-                    Self::remove_wire_order(&mut self.wire_edge_shells_rev, e, (shell_slot, ord));
+                    self.wire_edge_shells_rev.remove_rev(e, &(shell_slot, ord));
                 }
                 for &v in old.free_vertices.iter() {
                     Self::dec_count(&mut self.free_vertex_counts, v);
@@ -1882,7 +1732,7 @@ impl LiveSlotGraph {
             // Add new shell summary incrementally.
             for (ord, &e) in new_summary.wire_edges.iter().enumerate() {
                 Self::inc_count(&mut self.wire_edge_counts, e);
-                Self::add_wire_order(&mut self.wire_edge_shells_rev, e, (shell_slot, ord));
+                self.wire_edge_shells_rev.insert_rev(e, (shell_slot, ord));
             }
             for &v in new_summary.free_vertices.iter() {
                 Self::inc_count(&mut self.free_vertex_counts, v);
@@ -1927,24 +1777,6 @@ impl LiveSlotGraph {
                 self.shell_wires.insert(shell_slot, Arc::new(new_summary));
             }
         }
-    }
-
-    #[inline]
-    fn add_wire_order(
-        map: &mut SlotPagedMap<SmallRevSet<(i64, usize)>>,
-        edge: i64,
-        pos: (i64, usize),
-    ) {
-        map.insert_rev(edge, pos);
-    }
-
-    #[inline]
-    fn remove_wire_order(
-        map: &mut SlotPagedMap<SmallRevSet<(i64, usize)>>,
-        edge: i64,
-        pos: (i64, usize),
-    ) {
-        map.remove_rev(edge, &pos);
     }
 
     fn walk_single_shell_wires(
@@ -2102,49 +1934,46 @@ impl LiveSlotGraph {
         }
     }
 
-    pub(crate) fn walk_region_shell_chain(&self, region_slot: i64) -> Vec<i64> {
+    fn walk_owned_chain(
+        &self,
+        owner_slot: i64,
+        head_field: usize,
+        expected_kind: RecordKind,
+        owner_field: usize,
+        required_reach: u32,
+    ) -> Vec<i64> {
         let mut out = Vec::new();
         let mut visited = FastSet::default();
-        let mut cur = self.ref_at_slot(region_slot, 4);
+        let mut cur = self.ref_at_slot(owner_slot, head_field);
         while let Some(index) = cur {
-            if !visited.insert(index) || self.kind(index) != Some(RecordKind::Shell) {
+            if !visited.insert(index) || self.kind(index) != Some(expected_kind) {
                 break;
             }
-            if self.ref_at_slot(index, 7) != Some(region_slot) {
+            if self.ref_at_slot(index, owner_field) != Some(owner_slot) {
                 break;
             }
-            out.push(index);
+            if required_reach == 0 || self.has_reach(index, required_reach) {
+                out.push(index);
+            }
             cur = self.ref_at_slot(index, 3);
         }
         out
     }
 
+    pub(crate) fn walk_region_shell_chain(&self, region_slot: i64) -> Vec<i64> {
+        self.walk_owned_chain(region_slot, 4, RecordKind::Shell, 7, 0)
+    }
+
     pub(crate) fn walk_body_region_chain(&self, body_slot: i64) -> Vec<i64> {
-        let mut out = Vec::new();
-        let mut visited = FastSet::default();
-        let mut cur = self.ref_at_slot(body_slot, 3);
-        while let Some(index) = cur {
-            if !visited.insert(index) || self.kind(index) != Some(RecordKind::RegionOrLump) {
-                break;
-            }
-            if self.ref_at_slot(index, 5) != Some(body_slot) {
-                break;
-            }
-            out.push(index);
-            cur = self.ref_at_slot(index, 3);
-        }
-        out
+        self.walk_owned_chain(body_slot, 3, RecordKind::RegionOrLump, 5, 0)
     }
 
     /// Recompute `R_VERTEX` and `R_POINT` reachability strictly for dirty vertices
     /// and points (and update `R_FACE` for dirty faces).
     fn recompute_vertex_point_reach(&mut self, delta: &mut Subphase0Builder) {
         for &face_slot in &delta.dirty_faces {
-            if self.face_walks.get(face_slot).is_some_and(|w| w.kept) {
-                self.set_reach_bit(face_slot, R_FACE);
-            } else {
-                self.clear_reach_bit(face_slot, R_FACE);
-            }
+            let kept = self.face_walks.get(face_slot).is_some_and(|w| w.kept);
+            self.set_reach_bit(face_slot, R_FACE, kept);
         }
 
         // Dirty vertices: reached iff live vertex AND (referenced by at least one
@@ -2152,11 +1981,7 @@ impl LiveSlotGraph {
         let dirty_verts: Vec<i64> = delta.dirty_vertices.iter().copied().collect();
         for v_slot in dirty_verts {
             let reached = self.is_vertex_structurally_reached(v_slot);
-            if reached {
-                self.set_reach_bit(v_slot, R_VERTEX);
-            } else {
-                self.clear_reach_bit(v_slot, R_VERTEX);
-            }
+            self.set_reach_bit(v_slot, R_VERTEX, reached);
             if let Some(vrec) = self.record(v_slot) {
                 if let Some(pt) = vertex_point_ref(vrec) {
                     delta.dirty_points.insert(pt);
@@ -2173,11 +1998,7 @@ impl LiveSlotGraph {
                     .point_vertices_rev
                     .get(p_slot)
                     .is_some_and(|verts| verts.iter().any(|v| self.has_reach(v, R_VERTEX)));
-            if reached {
-                self.set_reach_bit(p_slot, R_POINT);
-            } else {
-                self.clear_reach_bit(p_slot, R_POINT);
-            }
+            self.set_reach_bit(p_slot, R_POINT, reached);
         }
     }
 
@@ -2222,23 +2043,8 @@ impl LiveSlotGraph {
         out
     }
 
-    /// Walk a face's loop chain matching `loop_chain_dense` (`topology.rs:1166-1195`).
+    #[inline]
     pub(crate) fn face_loop_chain(&self, face_slot: i64) -> Vec<i64> {
-        let mut out = Vec::new();
-        let mut visited = FastSet::default();
-        let mut cur = self.ref_at_slot(face_slot, 4);
-        while let Some(li) = cur {
-            if !visited.insert(li) || self.kind(li) != Some(RecordKind::Loop) {
-                break;
-            }
-            if self.ref_at_slot(li, 5) != Some(face_slot) {
-                break;
-            }
-            if self.has_reach(li, R_LOOP) {
-                out.push(li);
-            }
-            cur = self.ref_at_slot(li, 3);
-        }
-        out
+        self.walk_owned_chain(face_slot, 4, RecordKind::Loop, 5, R_LOOP)
     }
 }

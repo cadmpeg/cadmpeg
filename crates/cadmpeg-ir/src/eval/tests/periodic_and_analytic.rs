@@ -97,7 +97,7 @@ fn analytic_parabola_and_hyperbola_use_step_parameterization() {
             &parabola,
             1.5
         )
-        .map(crate::units::FinitePoint3::get),
+        .map(crate::scalar::FinitePoint3::get),
         Ok(Point3::new(4.5, 6.0, 0.0))
     );
 
@@ -149,7 +149,7 @@ fn transformed_carriers_preserve_basis_parameters() {
             &curve,
             3.0
         )
-        .map(crate::units::FinitePoint3::get),
+        .map(crate::scalar::FinitePoint3::get),
         Ok(Point3::new(-4.0, 5.0, 6.0))
     );
 
@@ -174,7 +174,7 @@ fn transformed_carriers_preserve_basis_parameters() {
             2.0,
             3.0
         )
-        .map(crate::units::FinitePoint3::get),
+        .map(crate::scalar::FinitePoint3::get),
         Ok(Point3::new(0.0, 11.0, 6.0))
     );
 }
@@ -202,7 +202,7 @@ fn polyline_carriers_evaluate_in_both_parameter_directions() {
             &increasing,
             2.0
         )
-        .map(crate::units::FinitePoint3::get),
+        .map(crate::scalar::FinitePoint3::get),
         Ok(Point3::new(1.0, 0.0, 0.0))
     );
 
@@ -227,7 +227,7 @@ fn polyline_carriers_evaluate_in_both_parameter_directions() {
             &decreasing,
             2.5
         )
-        .map(crate::units::FinitePoint3::get),
+        .map(crate::scalar::FinitePoint3::get),
         Ok(Point3::new(0.5, 0.0, 0.0))
     );
 }
@@ -268,7 +268,7 @@ fn analytic_surface_points_that_overflow_report_the_non_finite_point() {
             -f64::MAX,
             0.0
         )
-        .map(crate::units::FinitePoint3::get),
+        .map(crate::scalar::FinitePoint3::get),
         Ok(Point3::new(0.0, 0.0, 0.0))
     );
     assert_eq!(
@@ -279,7 +279,7 @@ fn analytic_surface_points_that_overflow_report_the_non_finite_point() {
                 -f64::MAX,
                 0.0
             ))
-            .map(crate::units::FinitePoint3::get),
+            .map(crate::scalar::FinitePoint3::get),
         Ok(Point3::new(0.0, 0.0, 0.0))
     );
 }
@@ -330,7 +330,7 @@ fn a_placed_surface_reports_the_point_its_placement_reaches_where_its_basis_poin
             -f64::MAX,
             0.0
         )
-        .map(crate::units::FinitePoint3::get),
+        .map(crate::scalar::FinitePoint3::get),
         Ok(Point3::new(0.0, 0.0, 1.0))
     );
 }
@@ -546,7 +546,7 @@ fn conic_arms_refuse_points_and_derivatives_that_overflow() {
 
 #[test]
 fn curve_evaluators_hand_back_admitted_values_and_refuse_overflow() {
-    use crate::units::{FinitePoint3, FiniteVector3};
+    use crate::scalar::{FinitePoint3, FiniteVector3};
 
     let line = |origin: Point3| {
         SolvedCurveGeometry::Line(
@@ -628,11 +628,11 @@ fn curve_evaluators_hand_back_admitted_values_and_refuse_overflow() {
     ));
     assert_eq!(
         crate::eval::analytic_surface_parameters(&plane, Point3::new(2.0, -3.0, 5.0)),
-        crate::units::FinitePoint2::new(crate::math::Point2::new(2.0, -3.0))
+        crate::scalar::FinitePoint2::new(crate::math::Point2::new(2.0, -3.0))
     );
     assert_eq!(
         crate::eval::analytic_surface_parameters(&plane, Point3::new(f64::MAX, 0.0, 0.0)),
-        crate::units::FinitePoint2::new(crate::math::Point2::new(f64::MAX, 0.0))
+        crate::scalar::FinitePoint2::new(crate::math::Point2::new(f64::MAX, 0.0))
     );
 }
 
@@ -824,7 +824,7 @@ fn a_subset_whose_support_parameter_overflows_reports_the_support_evaluation() {
             0.0,
             0.5
         )
-        .map(crate::units::FinitePoint3::get),
+        .map(crate::scalar::FinitePoint3::get),
         Ok(Point3::new(1.0e308, 0.5, 0.0))
     );
 }
@@ -833,7 +833,7 @@ fn a_subset_whose_support_parameter_overflows_reports_the_support_evaluation() {
 fn spindle_torus_parameters_return_points_on_both_sheets() {
     use crate::eval::admission::EvaluationAdmission;
     use crate::eval::analytic_surface_parameters_solved;
-    use crate::eval::decode::surface_point_solved;
+    use crate::eval::decode::surface_point;
 
     let torus = SolvedSurfaceGeometry::Torus(
         crate::geometry::analytic::TorusSurface::try_new(
@@ -846,13 +846,13 @@ fn spindle_torus_parameters_return_points_on_both_sheets() {
         .unwrap(),
     );
     for (u, v) in [(0.7, 0.3), (2.0, 2.9), (4.0, 3.3), (5.5, -2.8)] {
-        let point = surface_point_solved(EvaluationAdmission::Standard, &torus, u, v)
+        let point = surface_point(EvaluationAdmission::Standard, &torus, u, v)
             .unwrap()
             .get();
         let parameters = analytic_surface_parameters_solved(&torus, point)
             .unwrap()
             .get();
-        let found = surface_point_solved(
+        let found = surface_point(
             EvaluationAdmission::Standard,
             &torus,
             parameters.u,

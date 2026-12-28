@@ -12,7 +12,7 @@ use cadmpeg_ir::annotations::{AnnotationBuilder, StreamHandle};
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::Point3;
@@ -21,14 +21,15 @@ use cadmpeg_ir::products::{
 };
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal, UnitBinary32};
 use cadmpeg_ir::tessellation::{
     ChannelAddressing, Tessellation, TessellationChannel, TessellationId, TessellationMesh,
 };
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::Exactness;
+use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{SourceFidelity, SourceObjectAssociation};
 use cadmpeg_jt::container::{
     format_guid_hex, inflate_segment_payload, parse_file_header, parse_segment_header, parse_toc,
@@ -1045,10 +1046,9 @@ impl SceneWalkContext<'_, '_> {
         ))
         .map_err(|error| CodecError::malformed(format_args!("jt tessellation id: {error}")))?;
 
-        let mesh = TessellationMesh::from_checked_list_lanes(vertices, triangles, normal_vectors)
-            .map_err(|error| {
-            CodecError::malformed(format_args!("jt tessellation mesh: {error}"))
-        })?;
+        let mesh = TessellationMesh::from_list_lanes(vertices, triangles, normal_vectors).map_err(
+            |error| CodecError::malformed(format_args!("jt tessellation mesh: {error}")),
+        )?;
         let tessellation = Tessellation::from_parts(tess_id.clone(), mesh, channels)
             .map_err(|error| CodecError::malformed(format_args!("jt tessellation: {error}")))?;
         let Some(tessellation) = tessellation.placed(placement).ok() else {

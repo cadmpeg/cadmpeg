@@ -11,10 +11,10 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId, LoopId, RegionId, ShellId, SurfaceId};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::OrthonormalFrame3;
 use cadmpeg_ir::topology::{
     radial_rings, Body, Coedge, Face, FaceLoops, Loop, PcurveUse, Region, Sense, Shell,
 };
-use cadmpeg_ir::units::OrthonormalFrame3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use super::super::graph::{controls::B5FramingControl, B5Face, B5Graph, B5Surface};

@@ -360,12 +360,7 @@ fn offset_known_parent(source: &Source<'_>, distance: f64) -> Option<Picked> {
                         .work_plane_for_identity(source.scope, selection.primary_identity)
                         .filter(|parent| parent.record_index != source.scope.record_index)?;
                     let parent_id = crate::record_ids::neutral_feature_id(parent_scope);
-                    if source
-                        .read
-                        .order
-                        .as_ref()
-                        .is_some_and(|order| !order.precedes(&parent_id, source.feature))
-                    {
+                    if !source.read.precedes_if_ordered(&parent_id, source.feature) {
                         return None;
                     }
                     let parent_frame = work_plane(parent_scope, &tolerances)?;
@@ -401,11 +396,9 @@ fn offset_known_parent(source: &Source<'_>, distance: f64) -> Option<Picked> {
             let (sketch, sketch_feature, sketch_frame) = source
                 .read
                 .sketch_for_scope(source.scope, profile.sketch_record_index)?;
-            if source
+            if !source
                 .read
-                .order
-                .as_ref()
-                .is_some_and(|order| !order.precedes(&sketch_feature, source.feature))
+                .precedes_if_ordered(&sketch_feature, source.feature)
             {
                 return None;
             }
@@ -1132,9 +1125,6 @@ fn path_rule_inputs(
                 return Err("its input is not a recipe selection with one registered type");
             };
             if cadmpeg_f3d_native::records::feature::path_features::pipe::is_recipe(design_type) {
-                if !has_extra && path_records.len() != 1 {
-                    return Err(TABLE);
-                }
                 resolved_paths.push(PathInput::Recipe(path));
                 continue;
             }
@@ -1435,7 +1425,7 @@ pub(super) fn point(
 
 fn point_reference(
     reference: &DesignWorkPointInput,
-    position: cadmpeg_ir::units::FinitePoint3,
+    position: cadmpeg_ir::scalar::FinitePoint3,
     source: &mut Source<'_>,
 ) -> OrderedSelection {
     let record = reference.record_index();

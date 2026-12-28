@@ -633,7 +633,7 @@ fn unread_sel<O: cadmpeg_ir::design::selection::MemberOrder>() -> Selection<O> {
 }
 
 fn feature_stub(oid: u32, operation: FeatureOperation) -> Feature {
-    cadmpeg_test_support::design::bare_feature(crate::feature_list::feature_id(oid), operation)
+    crate::test_support::feature_of(oid, operation)
 }
 
 fn run_link_scenario(
@@ -1514,8 +1514,8 @@ fn named_sketch_dimensions_link_to_parameters_and_diameter_prefers_tail() {
     };
 
     use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::scalar::FinitePoint2;
     use cadmpeg_ir::scalar::{Length, PositiveLength};
-    use cadmpeg_ir::units::FinitePoint2;
 
     let frame_xy = ProfileFrame {
         origin: [0.0, 0.0, 0.0],

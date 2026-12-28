@@ -3,7 +3,7 @@
 
 use cadmpeg_ir::eval::edge_range::forward_range;
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
-use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 
 const EPS_CURVE_CONVERSION_EXACT_GEOMETRY: f64 = 1.0e-12;
 

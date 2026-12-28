@@ -13,11 +13,13 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
+use cadmpeg_ir::brep::wire_body::WireBodyIds;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::degree_one::DegreeOneSpline;
 use cadmpeg_ir::eval::edge_range::{canonical_periodic_range, seam_allowance, within_domain};
 use cadmpeg_ir::eval::end_order::{EndMisses, EndOrder};
-use cadmpeg_ir::eval::{finite_or_refusal, nurbs_pcurve_parameter_domain};
+use cadmpeg_ir::eval::finite_or_refusal;
+use cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::{
     intersection_curves::IntcurveSupportContext, intersection_curves::IntcurveSupportSide,
@@ -32,15 +34,14 @@ use cadmpeg_ir::ids::{
     ProceduralCurveId, ProceduralSurfaceId, RegionId, ShellId, SurfaceId, UnknownId, VertexId,
 };
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::native::unknown::UnknownRecord;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::topology::shell_components::{Join, ShellArenas};
-use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, Face, IncreasingParameterInterval, Loop, Point, Region, Shell,
-    Vertex,
+    Body, BodyKind, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::unknown::part::Cause;
-use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, SourceObjectAssociation};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -52,9 +53,10 @@ use super::carrier::pcurves::{
     attach_tolerant_edge_intersections_with_budget, check_fin_endpoints_with_workers,
     complete_exact_boundary_intersection_pcurves_with_budget_and_workers,
     complete_tolerant_intersection_pcurves_from_serialized_branches_for_stream_with_budget,
-    ordered_parameter_range, pcurve_matches_edge_range_with_index_and_budget,
-    pcurve_parameter_range, DeferredFinPcurve, EndpointWitnesses, IntersectionEntityStarts,
-    IntersectionIncidenceIndex, PcurveEndpointCheck, TransferBudget,
+    ordered_parameter_range, pcurve_closes_on_ring,
+    pcurve_matches_edge_range_with_index_and_budget, pcurve_parameter_range, DeferredFinPcurve,
+    EndpointWitnesses, IntersectionEntityStarts, IntersectionIncidenceIndex, PcurveEndpointCheck,
+    TransferBudget,
 };
 use super::carrier::support_uv::{blend_check_reads_incomplete_lane, CompletionLedger};
 use super::carrier::SurfaceRefusal;
@@ -126,6 +128,7 @@ pub(crate) struct TopologyStream<'inputs> {
     pub(crate) trimmed_curves: &'inputs [TrimmedCurve],
     pub(crate) surface_curves: &'inputs [SurfaceCurve],
     pub(crate) trim_ranges: &'inputs BTreeMap<u32, [f64; 2]>,
+    pub(crate) extended_pcurve_domains: &'inputs BTreeMap<PcurveId, [f64; 2]>,
     pub(crate) chart_fit_tolerances: &'inputs BTreeMap<CurveId, f64>,
     pub(crate) source_stream: &'inputs cadmpeg_ir::annotations::StreamHandle,
     pub(crate) intersection_starts: IntersectionEntityStarts,
@@ -209,8 +212,7 @@ pub(crate) fn emit_topology(
         parts,
         part_stream,
     } = topology_losses;
-    let mut procedural_admission =
-        cadmpeg_ir::document::procedural::ProceduralIndex::new(&ir.geometry);
+    let mut procedural_admission = cadmpeg_ir::brep::procedural::ProceduralIndex::new(&ir.geometry);
 
     let &TopologyBudgets {
         exact_transfer: exact_transfer_budget,
@@ -235,6 +237,7 @@ pub(crate) fn emit_topology(
         trimmed_curves,
         surface_curves,
         trim_ranges,
+        extended_pcurve_domains,
         chart_fit_tolerances,
         source_stream,
         intersection_starts,
@@ -300,10 +303,11 @@ pub(crate) fn emit_topology(
                     if !omitted.insert(loop_xmt) {
                         break;
                     }
-                    match graph.face_loop_rings_omitting(
+                    match graph.face_loop_rings_until(
                         *face_xmt,
                         &omitted,
                         host.unpaired_fin_link,
+                        None,
                     ) {
                         Ok(rings) => {
                             face_loop_rings.insert(*face_xmt, rings);
@@ -323,11 +327,11 @@ pub(crate) fn emit_topology(
                         loop_xmt: cut_loop,
                         previous_xmt: graph.loop_chain_predecessor(*face_xmt, cut_loop),
                     };
-                    match graph.face_loop_rings_before(
+                    match graph.face_loop_rings_until(
                         *face_xmt,
-                        cut_loop,
                         &omitted,
                         host.unpaired_fin_link,
+                        Some(cut_loop),
                     ) {
                         Ok(prefix) => {
                             face_loop_rings.insert(*face_xmt, prefix);
@@ -370,7 +374,11 @@ pub(crate) fn emit_topology(
     let mut valid_edge_xmts = BTreeSet::new();
     let mut valid_vertex_xmts = BTreeSet::new();
     for xmt in &valid_fin_xmts {
-        let fields = graph.fin_fields_of(*xmt);
+        let decoded = graph.decoded_fin_of(*xmt);
+        let fields = match decoded {
+            Some(crate::xt::topology::DecodedFin::Edge(fields)) => Some(fields),
+            _ => None,
+        };
         if let Some(edge) = fields.and_then(|fields| fields.edge.map(u32::from)) {
             valid_edge_xmts.insert(edge);
         }
@@ -379,9 +387,12 @@ pub(crate) fn emit_topology(
                 .filter(|fields| fields.other.is_some_and(|target| u32::from(target) > 1))
                 .and_then(|fields| graph.fin_fields_of(u32::from(fields.other?)))
                 .and_then(|fields| fields.vertex.map(u32::from));
-            let vertex_loop_vertex = graph
-                .vertex_loop_fin_fields_of(*xmt)
-                .and_then(|fields| fields.vertex.map(u32::from));
+            let vertex_loop_vertex = match decoded {
+                Some(crate::xt::topology::DecodedFin::VertexLoop(fields)) => {
+                    fields.vertex.map(u32::from)
+                }
+                _ => None,
+            };
             for vertex in [
                 fields.and_then(|fields| fields.vertex.map(u32::from)),
                 partner_vertex,
@@ -777,6 +788,23 @@ pub(crate) fn emit_topology(
     for (index, pcurve) in ir.geometry.pcurves.iter().enumerate() {
         pcurve_indices.insert(pcurve.id.clone(), index);
     }
+    let mut surface_indices: Lookup<SurfaceId, usize> = Lookup::with_capacity_and_hasher(
+        ir.geometry.surfaces.len(),
+        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
+    );
+    for (index, surface) in ir.geometry.surfaces.iter().enumerate() {
+        surface_indices.entry(surface.id.clone()).or_insert(index);
+    }
+    let mut procedural_curve_indices: Lookup<ProceduralCurveId, usize> =
+        Lookup::with_capacity_and_hasher(
+            ir.geometry.procedural_curves.len(),
+            cadmpeg_ir::identity_hash::FastBuildHasher::default(),
+        );
+    for (index, procedural) in ir.geometry.procedural_curves.iter().enumerate() {
+        procedural_curve_indices
+            .entry(procedural.id.clone())
+            .or_insert(index);
+    }
     let mut curve_indices: Lookup<CurveId, usize> = Lookup::default();
     for (index, curve) in ir.geometry.curves.iter().enumerate() {
         if !curve_indices.contains_key(&curve.id) {
@@ -934,7 +962,7 @@ pub(crate) fn emit_topology(
                 let surface = surface_ref.clone();
                 let parameter_range = pcurve
                     .parameter_range()
-                    .map(cadmpeg_ir::units::FiniteVector::get)
+                    .map(cadmpeg_ir::scalar::FiniteVector::get)
                     .or(param_range)
                     .or_else(|| pcurve_parameter_range(&pcurve.geometry));
                 let Some(parameter_range) = parameter_range.and_then(ordered_parameter_range)
@@ -1138,7 +1166,7 @@ pub(crate) fn emit_topology(
                 ));
                 curve_indices.insert(carrier.clone(), ir.geometry.curves.len() - 1);
 
-                let _attached = procedural_admission.add_curve(
+                let _attached = procedural_admission.add(
                     &mut ir.geometry,
                     &carrier.clone(),
                     ProceduralCurve::new(
@@ -1337,11 +1365,11 @@ pub(crate) fn emit_topology(
             let curve = ir.geometry.curves.get(index)?;
             curve
                 .parameter_range
-                .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+                .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
                 .or_else(|| match curve.geometry.solved() {
                     Some(SolvedCurveGeometry::Nurbs(nurbs)) if !nurbs.periodic() => {
-                        cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)
-                            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+                        cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
+                            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
                     }
                     _ => None,
                 })
@@ -1379,6 +1407,8 @@ pub(crate) fn emit_topology(
                     None if !range_from_domain => off_chart_edge_range_with_budget(
                         ir,
                         &edge_geometry_range,
+                        &procedural_curve_indices,
+                        &surface_indices,
                         &mut curve_point_cache,
                         adaptive_geometry_budget,
                     )?,
@@ -1802,7 +1832,10 @@ pub(crate) fn emit_topology(
                     xmt,
                 )?,
             );
-        } else if graph.vertex_loop_fin_fields_of(*xmt).is_none() {
+        } else if !matches!(
+            graph.decoded_fin_of(*xmt),
+            Some(crate::xt::topology::DecodedFin::VertexLoop(_))
+        ) {
             if let Some(node) = graph.get(NodeKind::Fin, *xmt) {
                 left_out.drop_with_or_give_up(
                     (NodeKind::Fin, node),
@@ -1868,7 +1901,7 @@ pub(crate) fn emit_topology(
                 let parameter_range = use_range
                     .or(carrier
                         .parameter_range()
-                        .map(cadmpeg_ir::units::FiniteVector::get))
+                        .map(cadmpeg_ir::scalar::FiniteVector::get))
                     .or_else(|| pcurve_parameter_range(&carrier.geometry));
                 Some((*fin_xmt, edge, support, carrier, parameter_range))
             })
@@ -1885,8 +1918,23 @@ pub(crate) fn emit_topology(
         {
             let endpoints = match check {
                 PcurveEndpointCheck::Matched(endpoints) => endpoints,
+                PcurveEndpointCheck::Mismatched(ends)
+                    if graph.closed_null_fin_edge(fin_xmt)
+                        && pcurve_closes_on_ring(
+                            fin_pcurve_check_budget.ctx,
+                            &index,
+                            edge,
+                            carrier
+                                .fit_tolerance()
+                                .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
+                            ends,
+                        )? =>
+                {
+                    valid_pcurve_fins.insert(fin_xmt);
+                    continue;
+                }
                 check => {
-                    let missed = check == PcurveEndpointCheck::Mismatched;
+                    let missed = matches!(check, PcurveEndpointCheck::Mismatched(_));
                     if !missed || blend_check_reads_incomplete_lane(&index, support) {
                         deferred_fins.insert(
                             fin_xmt,
@@ -2080,7 +2128,12 @@ pub(crate) fn emit_topology(
             }
         }
         let attached_pcurve_use_range = pcurve.as_ref().and_then(|pcurve_id| {
-            let range = pcurve_use_range?;
+            let Some(range) = pcurve_use_range else {
+                return stated_range
+                    .is_none()
+                    .then(|| extended_pcurve_domains.get(pcurve_id).copied())
+                    .flatten();
+            };
             let geometry = pcurve_indices
                 .get(pcurve_id)
                 .and_then(|index| ir.geometry.pcurves.get(*index))
@@ -2135,7 +2188,7 @@ pub(crate) fn emit_topology(
                         None,
                         stated_range
                             .map(|range| {
-                                cadmpeg_ir::units::FiniteVector::new(range)
+                                cadmpeg_ir::scalar::FiniteVector::new(range)
                                     .ok_or(PcurveMetadata::NON_FINITE_PARAMETER_RANGE)
                                     .map_err(cadmpeg_core::CodecError::malformed)
                             })
@@ -2168,6 +2221,7 @@ pub(crate) fn emit_topology(
                     use_range,
                     drops_interval: stated_range.is_some() && use_range.is_none(),
                     missed_before_completion: missed,
+                    vertexless_ring: graph.closed_null_fin_edge(fin_xmt),
                 });
             } else if edge_curve.is_some()
                 && fields
@@ -2181,7 +2235,7 @@ pub(crate) fn emit_topology(
         if let Some(pcurve) = pcurve {
             pcurve_uses.push(cadmpeg_ir::topology::PcurveUse {
                 parameter_range: attached_pcurve_use_range
-                    .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new)
+                    .map(cadmpeg_ir::scalar::DirectedParameterRange::new)
                     .transpose()
                     .map_err(CodecError::malformed)?,
                 ..cadmpeg_ir::topology::PcurveUse::new(pcurve)
@@ -2272,16 +2326,9 @@ pub(crate) fn emit_topology(
             loops.push(id.clone());
         }
     }
-    let mut surface_indices: Lookup<&str, usize> = Lookup::with_capacity_and_hasher(
-        ir.geometry.surfaces.len(),
-        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
-    );
-    for (index, surface) in ir.geometry.surfaces.iter().enumerate() {
-        surface_indices.entry(surface.id.as_str()).or_insert(index);
-    }
     let pending_surface_indices: Vec<Option<usize>> = pending_faces
         .iter()
-        .map(|pending| surface_indices.get(pending.surface.as_str()).copied())
+        .map(|pending| surface_indices.get(&pending.surface).copied())
         .collect();
     drop(surface_indices);
     for (pending, surface_idx) in pending_faces.into_iter().zip(pending_surface_indices) {
@@ -2534,11 +2581,10 @@ fn leave_out_unresolved_boundaries(
     }
     let mut fins_by_loop: BTreeMap<u32, Vec<&Node>> = BTreeMap::new();
     for fin in graph.of_kind(NodeKind::Fin) {
-        let loop_xmt = match graph.fin_fields_of(fin.xmt()) {
-            Some(fields) => fields.loop_xmt,
-            None => graph
-                .vertex_loop_fin_fields_of(fin.xmt())
-                .and_then(|fields| fields.loop_xmt),
+        let loop_xmt = match graph.decoded_fin_of(fin.xmt()) {
+            Some(crate::xt::topology::DecodedFin::Edge(fields)) => fields.loop_xmt,
+            Some(crate::xt::topology::DecodedFin::VertexLoop(fields)) => fields.loop_xmt,
+            None => None,
         };
         if let Some(loop_xmt) = loop_xmt {
             fins_by_loop
@@ -2594,8 +2640,8 @@ fn leave_out_unresolved_boundaries(
             continue;
         };
         for fin in fins_by_loop.get(&node.xmt()).into_iter().flatten() {
-            let (needs, edges, vertex) = match graph.fin_fields_of(fin.xmt()) {
-                Some(fields) => {
+            let (needs, edges, vertex) = match graph.decoded_fin_of(fin.xmt()) {
+                Some(crate::xt::topology::DecodedFin::Edge(fields)) => {
                     left_out.drop_with(
                         (NodeKind::Fin, fin.xmt()),
                         id(XtIdentityKind::Coedge, fin.xmt())?,
@@ -2612,13 +2658,10 @@ fn leave_out_unresolved_boundaries(
                         .collect::<Vec<_>>();
                     (fin_entry, edges, fields.vertex)
                 }
-                None => (
-                    loop_entry.clone(),
-                    Vec::new(),
-                    graph
-                        .vertex_loop_fin_fields_of(fin.xmt())
-                        .and_then(|fields| fields.vertex),
-                ),
+                Some(crate::xt::topology::DecodedFin::VertexLoop(fields)) => {
+                    (loop_entry.clone(), Vec::new(), fields.vertex)
+                }
+                None => (loop_entry.clone(), Vec::new(), None),
             };
             for edge in edges {
                 if !edge_candidates.contains(&edge) && graph.get(NodeKind::Edge, edge).is_some() {
@@ -3341,12 +3384,11 @@ fn lifted_curve_point(
         return Ok(None);
     };
     let uv = uv.get();
-    let u = super::carrier::blend::parameter_in_closed_spine(index, surface, uv.u, vertex_budget)?;
     Ok(
         super::carrier::blend::decoded_surface_point_inner_with_budget(
             index,
             surface,
-            u,
+            uv.u,
             uv.v,
             0,
             vertex_budget,
@@ -3369,9 +3411,10 @@ fn canonical_trim_range_solved(solved: &SolvedCurveGeometry, raw: [f64; 2]) -> O
             let range = [raw[0] * 1000.0, raw[1] * 1000.0];
             range.into_iter().all(f64::is_finite).then_some(range)
         }
-        SolvedCurveGeometry::Nurbs(nurbs) => {
-            clamped_to_domain(cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)?, raw)
-        }
+        SolvedCurveGeometry::Nurbs(nurbs) => clamped_to_domain(
+            cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)?,
+            raw,
+        ),
         _ => Some(raw),
     }
 }
@@ -3386,7 +3429,7 @@ pub(crate) fn bound_trim_range_solved(
     if nurbs.periodic() {
         return canonical_trim_range_solved(solved, raw);
     }
-    let domain = cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)?.endpoints();
+    let domain = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)?.endpoints();
     let range = raw.map(|value| value.clamp(domain[0], domain[1]));
     (raw.into_iter().all(f64::is_finite) && (range[0] != range[1] || raw[0] == raw[1]))
         .then_some(range)
@@ -3605,8 +3648,6 @@ fn model_normal_reversed(graph: &Graph, xmt: u32) -> bool {
     .unwrap_or(false)
 }
 
-const PCURVE_DOMAIN_SNAP_RELATIVE: f64 = 1.0e-6;
-
 /// Move the trim of each ring EDGE that lies whole widths of the knot domain
 /// outside its parameter-space curve into the domain, where the curve then runs
 /// between the two points of the `TRIMMED_CURVE` (`parasolid.md` §6.4). Any
@@ -3708,11 +3749,13 @@ pub(crate) fn extend_linear_pcurve_domains(
     ir: &mut CadIr,
     pcurves: &BTreeMap<u32, PcurveId>,
     trim_ranges: &BTreeMap<u32, [f64; 2]>,
-) -> Result<usize, CodecError> {
+) -> Result<(usize, BTreeMap<PcurveId, [f64; 2]>), CodecError> {
     let mut positions: Option<HashMap<&str, usize>> = None;
     let mut hulls: BTreeMap<&PcurveId, (usize, [f64; 2])> = BTreeMap::new();
-    for (xmt, range) in trim_ranges {
-        let Some(pcurve_id) = pcurves.get(xmt) else {
+    let mut untrimmed: BTreeSet<&PcurveId> = BTreeSet::new();
+    for (xmt, pcurve_id) in pcurves {
+        let Some(range) = trim_ranges.get(xmt) else {
+            untrimmed.insert(pcurve_id);
             continue;
         };
         let positions = positions.get_or_insert_with(|| {
@@ -3738,9 +3781,13 @@ pub(crate) fn extend_linear_pcurve_domains(
         hull[0] = hull[0].min(lower);
         hull[1] = hull[1].max(upper);
     }
-    let hulls: Vec<(usize, [f64; 2])> = hulls.into_values().collect();
+    let hulls: Vec<(PcurveId, usize, [f64; 2])> = hulls
+        .into_iter()
+        .map(|(id, (position, hull))| (id.clone(), position, hull))
+        .collect();
     let mut extended = 0;
-    for (position, [lower, upper]) in hulls {
+    let mut original_domains = BTreeMap::new();
+    for (pcurve_id, position, [lower, upper]) in hulls {
         let Some(pcurve) = ir.geometry.pcurves.get_mut(position) else {
             continue;
         };
@@ -3750,6 +3797,9 @@ pub(crate) fn extend_linear_pcurve_domains(
         let (Some(&first), Some(&last)) = (knots.first(), knots.last()) else {
             continue;
         };
+        if untrimmed.contains(&pcurve_id) {
+            original_domains.insert(pcurve_id, [first, last]);
+        }
         if lower < first {
             let point = linear_pcurve_point(&knots[1..3], &points[0..2], lower);
             knots.insert(0, lower);
@@ -3771,7 +3821,7 @@ pub(crate) fn extend_linear_pcurve_domains(
         pcurve.geometry = PcurveGeometry::Nurbs { nurbs };
         extended += 1;
     }
-    Ok(extended)
+    Ok((extended, original_domains))
 }
 
 fn linear_pcurve_points(geometry: &PcurveGeometry) -> Option<(Vec<f64>, Vec<Point2>)> {
@@ -3785,7 +3835,7 @@ fn linear_pcurve_points(geometry: &PcurveGeometry) -> Option<(Vec<f64>, Vec<Poin
     let points: Vec<Point2> = nurbs
         .control_points()
         .into_iter()
-        .map(cadmpeg_ir::units::FinitePoint2::get)
+        .map(cadmpeg_ir::scalar::FinitePoint2::get)
         .collect();
     let count = points.len();
     let clamped = count >= 2
@@ -3811,30 +3861,34 @@ pub fn fin_trim_use_range(range: [f64; 2]) -> Option<[f64; 2]> {
     (range.iter().all(|value| value.is_finite()) && range[0] != range[1]).then_some(range)
 }
 
+fn pcurve_domain_allowance(lower: f64, upper: f64) -> f64 {
+    EPS_EMIT_CANONICAL_TRIM_RANGE_E6 * (upper - lower).abs().max(1.0)
+}
+
 /// Snap a pcurve trim range onto the pcurve's knot domain, admitting modeler
-/// floating-point noise as a relative distance of the domain width.
+/// floating-point noise of `1e-6 * max(|domain width|, 1.0)`.
 ///
-/// A periodic pcurve keeps a range no wider than one period, which may cross
-/// the seam. Returns `None` when an endpoint leaves the domain by more than
-/// the snap distance.
+/// A periodic pcurve keeps a range no wider than one period plus the same
+/// allowance, which may cross the seam. Returns `None` when an endpoint leaves
+/// the domain by more than the allowance.
 pub fn snap_pcurve_use_range(geometry: &PcurveGeometry, range: [f64; 2]) -> Option<[f64; 2]> {
     if let PcurveGeometry::Nurbs { nurbs } = geometry {
         if nurbs.periodic() {
-            let [lower, upper] = cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
+            let [lower, upper] = cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain(
                 nurbs.degree(),
                 nurbs.knots().as_slice(),
                 nurbs.pole_rows().count(),
             )?
             .endpoints();
             let period = upper - lower;
-            let tolerance = PCURVE_DOMAIN_SNAP_RELATIVE * period.abs().max(1.0);
+            let tolerance = pcurve_domain_allowance(lower, upper);
             return ((range[1] - range[0]).abs() <= period + tolerance).then_some(range);
         }
     }
     let Some([lower, upper]) = pcurve_parameter_range(geometry) else {
         return Some(range);
     };
-    let tolerance = PCURVE_DOMAIN_SNAP_RELATIVE * (upper - lower).abs().max(1.0);
+    let tolerance = pcurve_domain_allowance(lower, upper);
     range_within_domain(
         range,
         IncreasingParameterInterval::new([lower, upper])?,
@@ -4021,13 +4075,14 @@ fn open_polyline(geometry: &CurveGeometry) -> Option<DegreeOneSpline<'_>> {
 fn intersection_supports<'ir>(
     ir: &'ir CadIr,
     geometry: &CurveGeometry,
+    procedural_curve_indices: &Lookup<ProceduralCurveId, usize>,
+    surface_indices: &Lookup<SurfaceId, usize>,
 ) -> Option<[&'ir SurfaceGeometry; 2]> {
     let construction = geometry.procedural_construction()?;
     let procedural = ir
         .geometry
         .procedural_curves
-        .iter()
-        .find(|procedural| &procedural.id == construction)?;
+        .get(*procedural_curve_indices.get(construction)?)?;
     let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition() else {
         return None;
     };
@@ -4035,8 +4090,7 @@ fn intersection_supports<'ir>(
         let support = side.surface.as_ref()?;
         ir.geometry
             .surfaces
-            .iter()
-            .find(|surface| &surface.id == support)
+            .get(*surface_indices.get(support)?)
             .map(|surface| &surface.geometry)
     });
     Some([first?, second?])
@@ -4045,6 +4099,8 @@ fn intersection_supports<'ir>(
 fn off_chart_edge_range_with_budget(
     ir: &CadIr,
     edge_geometry_range: &EdgeGeometryRange<'_>,
+    procedural_curve_indices: &Lookup<ProceduralCurveId, usize>,
+    surface_indices: &Lookup<SurfaceId, usize>,
     curve_point_cache: &mut CurvePointCache,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<ReadEdgeRange>, CodecError> {
@@ -4055,9 +4111,10 @@ fn off_chart_edge_range_with_budget(
         ends,
         procedural_curve: _,
     } = edge_geometry_range;
-    let (Some(polyline), Some(supports)) =
-        (open_polyline(geometry), intersection_supports(ir, geometry))
-    else {
+    let (Some(polyline), Some(supports)) = (
+        open_polyline(geometry),
+        intersection_supports(ir, geometry, procedural_curve_indices, surface_indices),
+    ) else {
         return Ok(None);
     };
     let range = if range[0] > range[1] {
@@ -4217,7 +4274,7 @@ pub(crate) struct OffsetEmitter<'a> {
     pub(crate) ir: &'a mut CadIr,
     pub(crate) annotations: &'a mut AnnotationBuilder,
     pub(crate) surfaces_by_xmt: &'a mut BTreeMap<u32, SurfaceId>,
-    pub(crate) procedural_admission: &'a mut cadmpeg_ir::document::procedural::ProceduralIndex,
+    pub(crate) procedural_admission: &'a mut cadmpeg_ir::brep::procedural::ProceduralIndex,
     pub(crate) saved: &'a BTreeMap<u32, (SurfaceId, f64)>,
     pub(crate) counts: &'a mut XtCarrierCensus,
     pub(crate) scope: &'a XtIdScope,
@@ -4321,7 +4378,7 @@ impl OffsetEmitter<'_> {
                 .map_err(cadmpeg_core::CodecError::malformed)?;
         }
         let procedural = ProceduralSurface::new(procedural_id, definition, None);
-        let _attached = self.procedural_admission.add_surface(
+        let _attached = self.procedural_admission.add(
             &mut self.ir.geometry,
             &surface_id.clone(),
             procedural,
@@ -4600,9 +4657,6 @@ pub enum DerivedBodyKind {
 
 fn loopless_whole_surface(geometry: &SurfaceGeometry) -> bool {
     match geometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) => {
-            surface.u_periodic() && surface.v_periodic()
-        }
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(_)) => true,
         _ => closed_surface(geometry),
     }
@@ -4872,6 +4926,9 @@ pub(crate) fn closed_surface(geometry: &SurfaceGeometry) -> bool {
         SurfaceGeometry::Solved(
             SolvedSurfaceGeometry::Sphere(_) | SolvedSurfaceGeometry::Torus(_),
         ) => true,
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) => {
+            surface.u_periodic() && surface.v_periodic()
+        }
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(polygonal)) => {
             let mut places = HashMap::new();
             let corners: Vec<usize> = polygonal

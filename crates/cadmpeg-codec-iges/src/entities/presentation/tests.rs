@@ -328,7 +328,7 @@ fn decode_keeps_raw_display_pointers_when_definition_targets_do_not_resolve() {
     assert_eq!(pointer_losses.len(), 3);
     assert!(pointer_losses
         .iter()
-        .all(|loss| { source_tag(loss) == Some("D1") }));
+        .all(|loss| { source_tag(loss) == Some("D1:directory") }));
 }
 
 #[test]

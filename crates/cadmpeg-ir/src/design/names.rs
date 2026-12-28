@@ -207,7 +207,7 @@ pub struct NameTable(
 
 impl Serialize for NameTable {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        crate::document::records::serialize_pairs(&self.0, serializer)
+        crate::arena_records::serialize_pairs(&self.0, serializer)
     }
 }
 

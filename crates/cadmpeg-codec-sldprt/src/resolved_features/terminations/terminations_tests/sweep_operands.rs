@@ -272,3 +272,19 @@ fn a_declared_section_is_preferred_over_a_classless_candidate_and_charges_it() {
         .any(|note| note.code
             == crate::loss::SldprtLossCode::FeatureSweepSectionSourceAssumed.kind()));
 }
+
+#[test]
+fn two_lanes_with_same_unsourced_section_reference_keep_profile() {
+    let mut input = input(false, false, false);
+    let prefix = input.section_prefix;
+    identified_reference(&mut input.lane.native_payload, prefix, 99, 0x1f);
+    let other = other_configuration(&input);
+    enrich_history_sweep_profiles(
+        std::slice::from_mut(&mut input.history),
+        &[input.lane.clone(), other],
+    );
+    assert!(
+        profile(&input).is_some(),
+        "two lanes with the same unsourced section reference must agree"
+    );
+}

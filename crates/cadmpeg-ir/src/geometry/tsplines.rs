@@ -235,7 +235,7 @@ impl TSplineSubtransform {
 pub struct TSplineSurfaceConstruction {
     /// U and V native parameter intervals, `None` in a direction where the
     /// source records none.
-    pub(super) parameter_ranges: [Option<crate::topology::ParameterInterval>; 2],
+    pub(super) parameter_ranges: [Option<crate::scalar::ParameterInterval>; 2],
     /// Native T-spline type integer.
     pub(super) type_code: i64,
     /// Inline or referenced shared subtransform object.
@@ -273,12 +273,12 @@ impl TSplineSurfaceConstruction {
     ) -> Result<Self, ProceduralGeometryError> {
         let [u, v] = parameter_ranges.map(|range| {
             range
-                .map(crate::topology::ParameterInterval::new)
+                .map(crate::scalar::ParameterInterval::new)
                 .transpose()
                 .map_err(ProceduralGeometryError::Payload)
         });
         let parameter_ranges = [u?, v?];
-        let discontinuities = FiniteReal::lanes(discontinuities).ok_or(
+        let discontinuities = FiniteReal::admit(discontinuities).ok_or(
             ProceduralGeometryError::Payload("T-spline discontinuities must be finite"),
         )?;
         let cache = cache
@@ -300,7 +300,7 @@ impl TSplineSurfaceConstruction {
     }
 
     /// Return the recorded U and V intervals.
-    pub fn parameter_ranges(&self) -> [Option<crate::topology::ParameterInterval>; 2] {
+    pub fn parameter_ranges(&self) -> [Option<crate::scalar::ParameterInterval>; 2] {
         self.parameter_ranges
     }
 

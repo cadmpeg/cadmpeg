@@ -5,7 +5,9 @@ use cadmpeg_ir::scalar::FiniteReal;
 use serde::{Deserialize, Serialize};
 
 use super::branch_items::BranchItems;
-use super::scalar::ShiftedBinary64;
+use super::scalar::{
+    is_shifted_ieee_f32_marker, is_shifted_ieee_f64_marker, shifted_four_bytes, ShiftedBinary64,
+};
 
 const PATTERN_ATOM_SCALE: f64 = 0.25;
 
@@ -16,23 +18,12 @@ impl Eq for PatternNarrow {}
 
 impl PatternNarrow {
     pub(crate) fn read(bytes: &[u8]) -> Option<Self> {
-        let raw = <[u8; 4]>::try_from(bytes).ok()?;
-        if !matches!(raw[0], 0x40..=0x5f | 0xc0..=0xdf) {
-            return None;
-        }
-        let widened = [
-            raw[0] - 0x10,
-            raw[1],
-            raw[2],
-            raw[2],
-            raw[2],
-            raw[2],
-            raw[2],
-            raw[3],
-        ];
+        let atom = shifted_four_bytes(bytes)?;
+        let [b0, b1, b2, b3] = atom.decoded;
+        let widened = [b0, b1, b2, b2, b2, b2, b2, b3];
         // endian-exception: reconstructed-scalar
         let value = FiniteReal::new(f64::from_be_bytes(widened) * PATTERN_ATOM_SCALE)?;
-        Some(Self(raw, value))
+        Some(Self(atom.raw, value))
     }
 
     pub(crate) fn value(self) -> FiniteReal {
@@ -73,10 +64,13 @@ pub(crate) enum PatternAtom {
 
 impl PatternAtom {
     pub(crate) fn read(bytes: &[u8]) -> Option<Self> {
-        match bytes.first()? {
-            0x40..=0x5f | 0xc0..=0xdf => PatternNarrow::read(bytes.get(..4)?).map(Self::Narrow),
-            0x20..=0x3f | 0xa0..=0xbf => PatternWide::read(bytes.get(..8)?).map(Self::Wide),
-            _ => None,
+        let &first = bytes.first()?;
+        if is_shifted_ieee_f32_marker(first) {
+            PatternNarrow::read(bytes.get(..4)?).map(Self::Narrow)
+        } else if is_shifted_ieee_f64_marker(first) {
+            PatternWide::read(bytes.get(..8)?).map(Self::Wide)
+        } else {
+            None
         }
     }
 

@@ -415,7 +415,10 @@ token even when it emits more than one channel.
 
 `_principal_sys_units_id` is a complete compact integer that identifies the
 active coordinate unit system. All declarations must agree on the complete
-integer value. A two-byte selector is not identified by its first byte alone.
+integer value. Declarations are scanned from section bodies (excluding section
+headers, thumbnails, and raw compressed bodies); sections with a known role
+decide first, and opaque sections are consulted under the same agreement rule
+only when no known-role section declares a unit. A two-byte selector is not identified by its first byte alone.
 When the length unit is unread, transferred geometry uses millimetres and
 reports `geometry.length-unit-assumed`.
 
@@ -4372,7 +4375,10 @@ no variable row body validates; its derived point set is then empty.
 The `segtab_ptr` header retains its declared count and table-class reference
 when no segment row body validates.
 After the positional table prototype closes, each replay row begins either
-immediately or after a compound-close-terminated structural trailer. A replay
+immediately, after one `e3`, or after a structural trailer. A trailer is an
+optional attribute head, then `e3 e2 <values> e2`, and holds no other `e2`.
+Other bytes between two rows are a damaged row, and the table is incomplete
+even when the number of decoded rows equals the declared count. A replay
 row is admitted only when its complete fixed field sequence and final
 compound-close decode within the table extent.
 A type-10 `segtab` row is a full circle. It has no endpoint identifiers;
@@ -8025,13 +8031,15 @@ and upper bounds. In a save whose banner release is 4, they are deviations: the
 lower bound is the nominal minus the lower value and the upper bound is the
 nominal plus the upper value.
 `+- Symmetric` stores a deviation magnitude in `PTC_DIM_TOL_VALUE`.
-`Plus-Minus` stores deviation magnitudes in `PTC_DIM_LOWER_TOL_VALUE` and
-`PTC_DIM_UPPER_TOL_VALUE`; the lower deviation is negative. Without both of
-these attributes, the two bounds state the deviations, and both can lie on one
-side of the nominal. CADIR decision: a
-pair of equal values states no tolerance and stays native, and the deviation of
-a limit is the shortest decimal that gives the limit when it is added to the
-nominal. Length values use
+`Plus-Minus` stores the upper deviation in `PTC_DIM_UPPER_TOL_VALUE` and the
+lower deviation with the opposite sign in `PTC_DIM_LOWER_TOL_VALUE`: a positive
+stored lower value lies below the nominal. CADIR decision: a negative stored
+value keeps its sign, so both deviations can lie on one side of the nominal.
+Without both of these attributes, the two bounds state the deviations, and both
+can lie on one side of the nominal. CADIR decision: a pair of equal values
+states no tolerance and stays native, and the deviation of a limit is the
+shortest decimal that gives the limit when it is added to the nominal. Length
+values use
 the model length unit. Angular numeric values use radians; the
 `PTC_DIM_ANGULARDIM_UNIT` field selects the display unit.
 

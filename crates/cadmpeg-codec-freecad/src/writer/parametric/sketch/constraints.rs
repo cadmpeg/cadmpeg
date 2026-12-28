@@ -11,7 +11,7 @@ use cadmpeg_ir::design::ops::sketch::{
 };
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::selection::PrincipalEntity;
-use cadmpeg_ir::math::planar::orientation;
+use cadmpeg_ir::numeric::planar::orientation;
 
 use super::super::local_settings;
 use super::super::parameters::{LengthValue, Parameters};

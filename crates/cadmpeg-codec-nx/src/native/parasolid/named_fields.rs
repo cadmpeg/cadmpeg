@@ -11,7 +11,6 @@ pub(in crate::native) struct NamedField {
 }
 
 #[derive(Clone, Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
 pub(super) struct FieldNamesWire {
     id: String,
     stream_ordinal: u32,
@@ -21,63 +20,51 @@ pub(super) struct FieldNamesWire {
     names: Vec<String>,
 }
 
-struct ValueRecords<'a>(&'a [NamedField]);
-struct Names<'a>(&'a [NamedField]);
+struct FieldColumn<'a>(&'a [NamedField], fn(&NamedField) -> &str);
 
-impl Serialize for ValueRecords<'_> {
+impl Serialize for FieldColumn<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.iter().map(|field| &field.value_record))
+        serializer.collect_seq(self.0.iter().map(self.1))
     }
 }
 
-impl Serialize for Names<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.iter().map(|field| &field.name))
-    }
-}
+struct NamedFieldColumns<'a>(&'a [NamedField]);
 
-#[derive(Serialize)]
-struct FieldNamesRef<'a> {
-    id: &'a str,
-    stream_ordinal: u32,
-    attribute_definition: &'a str,
-    field_names_record: &'a str,
-    value_records: ValueRecords<'a>,
-    names: Names<'a>,
+impl Serialize for NamedFieldColumns<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(Some(2))?;
+        map.serialize_entry(
+            "value_records",
+            &FieldColumn(self.0, |field| field.value_record.as_str()),
+        )?;
+        map.serialize_entry("names", &FieldColumn(self.0, |field| field.name.as_str()))?;
+        map.end()
+    }
 }
 
 impl Serialize for ParasolidAttributeFieldNames {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        FieldNamesRef {
+        #[derive(Serialize)]
+        struct View<'a> {
+            id: &'a str,
+            stream_ordinal: u32,
+            attribute_definition: &'a str,
+            field_names_record: &'a str,
+            #[serde(flatten)]
+            fields: NamedFieldColumns<'a>,
+        }
+        View {
             id: &self.id,
             stream_ordinal: self.stream_ordinal,
             attribute_definition: &self.attribute_definition,
             field_names_record: &self.field_names_record,
-            value_records: ValueRecords(&self.fields),
-            names: Names(&self.fields),
+            fields: NamedFieldColumns(&self.fields),
         }
         .serialize(serializer)
     }
 }
 
-#[cfg(test)]
-impl From<ParasolidAttributeFieldNames> for FieldNamesWire {
-    fn from(value: ParasolidAttributeFieldNames) -> Self {
-        let (value_records, names) = value
-            .fields
-            .into_iter()
-            .map(|field| (field.value_record, field.name))
-            .unzip();
-        Self {
-            id: value.id,
-            stream_ordinal: value.stream_ordinal,
-            attribute_definition: value.attribute_definition,
-            field_names_record: value.field_names_record,
-            value_records,
-            names,
-        }
-    }
-}
 impl TryFrom<FieldNamesWire> for ParasolidAttributeFieldNames {
     type Error = &'static str;
     fn try_from(wire: FieldNamesWire) -> Result<Self, Self::Error> {
@@ -102,7 +89,7 @@ impl TryFrom<FieldNamesWire> for ParasolidAttributeFieldNames {
 #[cfg(test)]
 mod tests {
     use super::ParasolidAttributeFieldNames;
-    use crate::test_support::test_wire::assert_borrowed_matches_owned;
+    use crate::test_support::test_wire::assert_canonical_wire;
     use cadmpeg_core::serde_erase::json;
 
     #[test]
@@ -111,9 +98,7 @@ mod tests {
             let json = format!(
                 r#"{{"id":"relation","stream_ordinal":3,"attribute_definition":"definition","field_names_record":"list","value_records":{records},"names":{names}}}"#
             );
-            let relation: ParasolidAttributeFieldNames = serde_json::from_str(&json).unwrap();
-            assert_eq!(json::to_string(&relation).unwrap(), json);
-            assert_borrowed_matches_owned::<_, super::FieldNamesWire>(&relation);
+            let relation: ParasolidAttributeFieldNames = assert_canonical_wire(&json);
             for field in ["value_records", "names"] {
                 let mut wire = json::to_value(&relation).unwrap();
                 wire[field].as_array_mut().unwrap().push("extra".into());

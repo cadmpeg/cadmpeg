@@ -501,7 +501,7 @@ fn plane_line_topology() -> E5Topology {
 #[test]
 fn e5_plane_carrier_keeps_the_stored_frame() {
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-    use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_ir::scalar::UnitVector3;
 
     let axis = |row: [f64; 3]| UnitVector3::new(Vector3::from(row)).expect("unit axis");
     let mut plane =

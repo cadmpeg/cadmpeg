@@ -8,9 +8,9 @@ use std::collections::HashSet;
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::ids::ConfigurationId;
-use cadmpeg_ir::document::SourceMeta;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::members::DistinctMembers;
+use cadmpeg_ir::SourceMeta;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Configuration {
@@ -53,7 +53,7 @@ pub(crate) fn of_record<'a>(
 }
 
 pub(crate) fn configuration_source_needs_update(
-    source: Option<&cadmpeg_ir::document::SourceMeta>,
+    source: Option<&cadmpeg_ir::SourceMeta>,
     (id, ordinal): (Option<&str>, u32),
     source_index: Option<u32>,
 ) -> bool {

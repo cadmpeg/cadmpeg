@@ -189,7 +189,7 @@ pub(crate) fn inspect(
         notes.push(format!("{duplicate_count} duplicate TOC entries omitted"));
     }
 
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         DialectLayers::of(dialect),
         ContainerKind::Binary,
         entries,

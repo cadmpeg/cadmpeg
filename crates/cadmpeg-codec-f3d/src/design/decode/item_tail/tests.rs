@@ -62,13 +62,15 @@ fn read(bytes: &[u8]) -> Option<DesignScopeTailFlags> {
 }
 
 fn read_with(bytes: &[u8], tables: &[u64]) -> Option<DesignScopeTailFlags> {
-    let mut types = HashMap::from([
-        (RESULTS, vec![RESULTS_TYPE_GUID]),
-        (COMPANION, vec![COMPANION_TYPE_GUID]),
-        (TIMESTAMPS, vec![TIMESTAMPS_TYPE_GUID]),
-        (OWNER, vec![OWNER_GUID]),
-    ]);
-    types.extend(tables.iter().map(|table| (*table, vec![RESULTS_TYPE_GUID])));
+    let types = [
+        (RESULTS, RESULTS_TYPE_GUID),
+        (COMPANION, COMPANION_TYPE_GUID),
+        (TIMESTAMPS, TIMESTAMPS_TYPE_GUID),
+        (OWNER, OWNER_GUID),
+    ]
+    .into_iter()
+    .chain(tables.iter().map(|table| (*table, RESULTS_TYPE_GUID)))
+    .collect();
     ItemTails {
         bytes,
         types: &types,
@@ -133,11 +135,11 @@ fn item_record(states: [u32; 2], kind: &str, label: &str, linked: &[u64]) -> Vec
 }
 
 fn unlinked_derive(bytes: &[u8], type_guid: &'static str) -> bool {
-    let types = HashMap::from([
-        (ITEM, vec![type_guid]),
-        (RESULTS, vec![RESULTS_TYPE_GUID]),
-        (COMPANION, vec![COMPANION_TYPE_GUID]),
-        (TIMESTAMPS, vec![TIMESTAMPS_TYPE_GUID]),
+    let types = RegisteredTypes::from_iter([
+        (ITEM, type_guid),
+        (RESULTS, RESULTS_TYPE_GUID),
+        (COMPANION, COMPANION_TYPE_GUID),
+        (TIMESTAMPS, TIMESTAMPS_TYPE_GUID),
     ]);
     let tails = ItemTails {
         bytes,

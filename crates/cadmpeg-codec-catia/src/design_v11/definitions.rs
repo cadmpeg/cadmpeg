@@ -40,17 +40,19 @@ fn input(
 
 impl Value {
     fn length(self) -> Option<Dimension<Length>> {
-        match self.kind {
-            ScalarKind::Length => Some(Dimension::Parameter(self.id)),
-            ScalarKind::Real => Length::new(self.stored).map(Dimension::Literal),
-            ScalarKind::Angle | ScalarKind::Integer => None,
-        }
+        self.dimension(ScalarKind::Length, Length::new)
     }
 
     fn real(self) -> Option<Dimension<FiniteReal>> {
+        self.dimension(ScalarKind::Real, FiniteReal::new)
+    }
+
+    /// The value as a dimension of `kind`: its parameter, or its number where
+    /// a definition stores a length for a ratio or a ratio for a length.
+    fn dimension<Q>(self, kind: ScalarKind, number: fn(f64) -> Option<Q>) -> Option<Dimension<Q>> {
         match self.kind {
-            ScalarKind::Real => Some(Dimension::Parameter(self.id)),
-            ScalarKind::Length => FiniteReal::new(self.stored).map(Dimension::Literal),
+            own if own == kind => Some(Dimension::Parameter(self.id)),
+            ScalarKind::Length | ScalarKind::Real => number(self.stored).map(Dimension::Literal),
             ScalarKind::Angle | ScalarKind::Integer => None,
         }
     }
@@ -736,20 +738,19 @@ fn native_relation(name: &str) -> Option<Relation> {
 
 const ALONG_DIRECTION: i32 = 1;
 
-fn position([x, y, z]: [Value; 3]) -> Option<ScalarDimension> {
-    Some(ScalarDimension::Position {
-        x: x.length()?,
-        y: y.length()?,
-        z: z.length()?,
-    })
+fn position(values: [Value; 3]) -> Option<ScalarDimension> {
+    triple(values, Value::length).map(|[x, y, z]| ScalarDimension::Position { x, y, z })
 }
 
-fn components([x, y, z]: [Value; 3]) -> Option<ScalarDimension> {
-    Some(ScalarDimension::Components {
-        x: x.real()?,
-        y: y.real()?,
-        z: z.real()?,
-    })
+fn components(values: [Value; 3]) -> Option<ScalarDimension> {
+    triple(values, Value::real).map(|[x, y, z]| ScalarDimension::Components { x, y, z })
+}
+
+fn triple<Q>(
+    [x, y, z]: [Value; 3],
+    read: fn(Value) -> Option<Dimension<Q>>,
+) -> Option<[Dimension<Q>; 3]> {
+    Some([read(x)?, read(y)?, read(z)?])
 }
 
 fn angle_dimension(angle: Value, opposite: bool) -> Option<Dimension<Angle>> {

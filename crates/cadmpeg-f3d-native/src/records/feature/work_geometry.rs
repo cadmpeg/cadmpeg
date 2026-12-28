@@ -634,7 +634,7 @@ fn validate_selection_offsets(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DesignWorkPointPlaneSelection {
+struct WorkPointSelectionHeader {
     pub class_tag: DesignClassTag,
     asset_id: DesignRelaxedGuidText,
     asset_id_offset: u64,
@@ -642,6 +642,105 @@ pub struct DesignWorkPointPlaneSelection {
     context_id_offset: u64,
     serialization_form: SelectionSerializationForm,
     identity_record_offset: u64,
+}
+
+impl WorkPointSelectionHeader {
+    fn try_new(
+        record_index: u32,
+        draft: WorkPointSelectionHeaderDraft,
+        frame_len: u64,
+        arity_err: &'static str,
+    ) -> Result<Self, String> {
+        if record_index.checked_add(3) != Some(draft.identity_record_index)
+            || record_index.checked_add(4) != Some(draft.next_record_index)
+        {
+            return Err(arity_err.into());
+        }
+        validate_selection_offsets(
+            [
+                draft.asset_id_offset,
+                draft.context_id_offset,
+                draft.identity_record_offset,
+            ],
+            frame_len,
+        )?;
+        if draft.identity_record_offset + frame_len != draft.next_byte_offset {
+            return Err("next_byte_offset disagrees with frame layout".into());
+        }
+        Ok(Self {
+            class_tag: draft.class_tag,
+            asset_id: draft.asset_id,
+            asset_id_offset: draft.asset_id_offset,
+            context_id: draft.context_id,
+            context_id_offset: draft.context_id_offset,
+            serialization_form: draft.serialization_form,
+            identity_record_offset: draft.identity_record_offset,
+        })
+    }
+
+    fn into_draft(self, record_index: u32, frame_len: u64) -> WorkPointSelectionHeaderDraft {
+        WorkPointSelectionHeaderDraft {
+            class_tag: self.class_tag,
+            asset_id: self.asset_id,
+            asset_id_offset: self.asset_id_offset,
+            context_id: self.context_id,
+            context_id_offset: self.context_id_offset,
+            serialization_form: self.serialization_form,
+            identity_record_index: record_index + 3,
+            identity_record_offset: self.identity_record_offset,
+            next_record_index: record_index + 4,
+            next_byte_offset: self.identity_record_offset + frame_len,
+        }
+    }
+
+    fn wire_ref(
+        &self,
+        record_index: u32,
+        frame_len: u64,
+    ) -> serialize::WorkPointSelectionHeaderRef<'_> {
+        serialize::WorkPointSelectionHeaderRef {
+            class_tag: self.class_tag.as_str(),
+            asset_id: &self.asset_id,
+            asset_id_offset: self.asset_id_offset,
+            context_id: &self.context_id,
+            context_id_offset: self.context_id_offset,
+            serialization_form: self.serialization_form,
+            identity_record_index: record_index + 3,
+            identity_record_offset: self.identity_record_offset,
+            next_record_index: record_index + 4,
+            next_byte_offset: self.identity_record_offset + frame_len,
+        }
+    }
+}
+
+/// Shared header fields for unadmitted `DesignWorkPoint*SelectionDraft` types.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WorkPointSelectionHeaderDraft {
+    /// Source per-file dynamic primary class tag.
+    pub class_tag: DesignClassTag,
+    /// Asset UUID qualifying the selection namespace.
+    pub asset_id: DesignRelaxedGuidText,
+    /// Byte offset of the asset identifier's UTF-16LE code units.
+    pub asset_id_offset: u64,
+    /// UUID of the selection context.
+    pub context_id: DesignRelaxedGuidText,
+    /// Byte offset of the context UUID's UTF-16LE code units.
+    pub context_id_offset: u64,
+    #[serde(default, skip_serializing_if = "crate::history_records::is_default")]
+    pub serialization_form: SelectionSerializationForm,
+    /// Nested indexed record carrying the persistent identity.
+    pub identity_record_index: u32,
+    /// Byte offset of the nested identity record.
+    pub identity_record_offset: u64,
+    /// Identity of the indexed record closing the selection envelope.
+    pub next_record_index: u32,
+    /// Byte offset of the indexed record closing the selection envelope.
+    pub next_byte_offset: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DesignWorkPointPlaneSelection {
+    header: WorkPointSelectionHeader,
     /// Serialized primary identity that names the `WorkPlane` scope.
     pub primary_identity: u64,
     pub work_plane_scope_record_index: u32,
@@ -652,109 +751,58 @@ impl DesignWorkPointPlaneSelection {
         record_index: u32,
         draft: DesignWorkPointPlaneSelectionDraft,
     ) -> Result<Self, String> {
-        if record_index.checked_add(3) != Some(draft.identity_record_index) {
-            return Err("carrier.identity_record_index must follow record_index by 3".into());
-        }
-        if record_index.checked_add(4) != Some(draft.next_record_index) {
-            return Err("carrier.next_record_index must follow record_index by 4".into());
-        }
-        validate_selection_offsets(
-            [
-                draft.asset_id_offset,
-                draft.context_id_offset,
-                draft.identity_record_offset,
-            ],
+        let header = WorkPointSelectionHeader::try_new(
+            record_index,
+            draft.header,
             29,
+            "carrier.identity_record_index/next_record_index must follow record_index by 3/4",
         )?;
         let value = Self {
-            class_tag: draft.class_tag,
-            asset_id: draft.asset_id,
-            asset_id_offset: draft.asset_id_offset,
-            context_id: draft.context_id,
-            context_id_offset: draft.context_id_offset,
-            serialization_form: draft.serialization_form,
-            identity_record_offset: draft.identity_record_offset,
+            header,
             primary_identity: draft.primary_identity,
             work_plane_scope_record_index: draft.work_plane_scope_record_index,
         };
-        if value.next_byte_offset() != draft.next_byte_offset {
-            return Err("next_byte_offset disagrees with frame layout".into());
-        }
         if value.primary_identity_offset() != draft.primary_identity_offset {
             return Err("primary_identity_offset disagrees with frame layout".into());
         }
         Ok(value)
     }
     fn into_draft(self, record_index: u32) -> DesignWorkPointPlaneSelectionDraft {
-        let next_byte_offset = self.next_byte_offset();
         let primary_identity_offset = self.primary_identity_offset();
         DesignWorkPointPlaneSelectionDraft {
-            class_tag: self.class_tag,
-            asset_id: self.asset_id,
-            asset_id_offset: self.asset_id_offset,
-            context_id: self.context_id,
-            context_id_offset: self.context_id_offset,
-            serialization_form: self.serialization_form,
-            identity_record_index: record_index + 3,
-            identity_record_offset: self.identity_record_offset,
+            header: self.header.into_draft(record_index, 29),
             primary_identity: self.primary_identity,
             primary_identity_offset,
             work_plane_scope_record_index: self.work_plane_scope_record_index,
-            next_record_index: record_index + 4,
-            next_byte_offset,
         }
     }
+    pub fn class_tag(&self) -> &DesignClassTag {
+        &self.header.class_tag
+    }
     pub fn asset_id_offset(&self) -> u64 {
-        self.asset_id_offset
+        self.header.asset_id_offset
     }
     fn primary_identity_offset(&self) -> u64 {
-        self.identity_record_offset + 21
-    }
-    fn next_byte_offset(&self) -> u64 {
-        self.identity_record_offset + 29
+        self.header.identity_record_offset + 21
     }
 }
 
 /// Unadmitted `DesignWorkPointPlaneSelection` fields.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DesignWorkPointPlaneSelectionDraft {
-    /// Source per-file dynamic primary class tag.
-    pub class_tag: DesignClassTag,
-    /// Asset UUID qualifying the selection namespace.
-    pub asset_id: DesignRelaxedGuidText,
-    /// Byte offset of the asset identifier's UTF-16LE code units.
-    pub asset_id_offset: u64,
-    /// UUID of the selection context.
-    pub context_id: DesignRelaxedGuidText,
-    /// Byte offset of the context UUID's UTF-16LE code units.
-    pub context_id_offset: u64,
-    #[serde(default, skip_serializing_if = "crate::history_records::is_default")]
-    pub serialization_form: SelectionSerializationForm,
-    /// Nested indexed record carrying the persistent identity.
-    pub identity_record_index: u32,
-    /// Byte offset of the nested identity record.
-    pub identity_record_offset: u64,
+    #[serde(flatten)]
+    pub header: WorkPointSelectionHeaderDraft,
     /// Serialized primary identity immediately preceding the `WorkPlane` scope.
     pub primary_identity: u64,
     /// Byte offset of the primary identity.
     pub primary_identity_offset: u64,
     /// Selected `WorkPlane` scope record index.
     pub work_plane_scope_record_index: u32,
-    /// Identity of the indexed record closing the selection envelope.
-    pub next_record_index: u32,
-    /// Byte offset of the indexed record closing the selection envelope.
-    pub next_byte_offset: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DesignWorkPointOriginPlaneSelection {
-    pub class_tag: DesignClassTag,
-    asset_id: DesignRelaxedGuidText,
-    asset_id_offset: u64,
-    context_id: DesignRelaxedGuidText,
-    context_id_offset: u64,
-    serialization_form: SelectionSerializationForm,
-    identity_record_offset: u64,
+    header: WorkPointSelectionHeader,
     pub primary_identity: u64,
     pub plane: u8,
 }
@@ -764,113 +812,71 @@ impl DesignWorkPointOriginPlaneSelection {
         record_index: u32,
         draft: DesignWorkPointOriginPlaneSelectionDraft,
     ) -> Result<Self, String> {
-        if record_index.checked_add(3) != Some(draft.identity_record_index) {
-            return Err("carrier.identity_record_index must follow record_index by 3".into());
-        }
-        if record_index.checked_add(4) != Some(draft.next_record_index) {
-            return Err("carrier.next_record_index must follow record_index by 4".into());
-        }
         if draft.plane > 2 {
             return Err("carrier.plane must be 0 (XY), 1 (XZ), or 2 (YZ)".into());
         }
-        validate_selection_offsets(
-            [
-                draft.asset_id_offset,
-                draft.context_id_offset,
-                draft.identity_record_offset,
-            ],
+        let header = WorkPointSelectionHeader::try_new(
+            record_index,
+            draft.header,
             29,
+            "carrier.identity_record_index/next_record_index must follow record_index by 3/4",
         )?;
         let value = Self {
-            class_tag: draft.class_tag,
-            asset_id: draft.asset_id,
-            asset_id_offset: draft.asset_id_offset,
-            context_id: draft.context_id,
-            context_id_offset: draft.context_id_offset,
-            serialization_form: draft.serialization_form,
-            identity_record_offset: draft.identity_record_offset,
+            header,
             primary_identity: draft.primary_identity,
             plane: draft.plane,
         };
-        if value.next_byte_offset() != draft.next_byte_offset {
-            return Err("next_byte_offset disagrees with frame layout".into());
-        }
         if value.primary_identity_offset() != draft.primary_identity_offset {
             return Err("primary_identity_offset disagrees with frame layout".into());
         }
         Ok(value)
     }
     fn into_draft(self, record_index: u32) -> DesignWorkPointOriginPlaneSelectionDraft {
-        let next_byte_offset = self.next_byte_offset();
         let primary_identity_offset = self.primary_identity_offset();
         DesignWorkPointOriginPlaneSelectionDraft {
-            class_tag: self.class_tag,
-            asset_id: self.asset_id,
-            asset_id_offset: self.asset_id_offset,
-            context_id: self.context_id,
-            context_id_offset: self.context_id_offset,
-            serialization_form: self.serialization_form,
-            identity_record_index: record_index + 3,
-            identity_record_offset: self.identity_record_offset,
+            header: self.header.into_draft(record_index, 29),
             primary_identity: self.primary_identity,
             primary_identity_offset,
             plane: self.plane,
-            next_record_index: record_index + 4,
-            next_byte_offset,
         }
     }
+    pub fn class_tag(&self) -> &DesignClassTag {
+        &self.header.class_tag
+    }
     pub fn asset_id(&self) -> &DesignRelaxedGuidText {
-        &self.asset_id
+        &self.header.asset_id
     }
     pub fn asset_id_offset(&self) -> u64 {
-        self.asset_id_offset
+        self.header.asset_id_offset
     }
     pub fn context_id(&self) -> &DesignRelaxedGuidText {
-        &self.context_id
+        &self.header.context_id
     }
     pub fn context_id_offset(&self) -> u64 {
-        self.context_id_offset
+        self.header.context_id_offset
     }
     pub fn identity_record_offset(&self) -> u64 {
-        self.identity_record_offset
+        self.header.identity_record_offset
     }
     pub fn primary_identity_offset(&self) -> u64 {
-        self.identity_record_offset + 21
+        self.header.identity_record_offset + 21
     }
     pub fn next_byte_offset(&self) -> u64 {
-        self.identity_record_offset + 29
+        self.header.identity_record_offset + 29
     }
 }
 
 /// Unadmitted `DesignWorkPointOriginPlaneSelection` fields.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DesignWorkPointOriginPlaneSelectionDraft {
-    /// Source per-file dynamic primary class tag.
-    pub class_tag: DesignClassTag,
-    /// Asset UUID qualifying the selection namespace.
-    pub asset_id: DesignRelaxedGuidText,
-    /// Byte offset of the asset identifier's UTF-16LE code units.
-    pub asset_id_offset: u64,
-    /// UUID of the selection context.
-    pub context_id: DesignRelaxedGuidText,
-    /// Byte offset of the context UUID's UTF-16LE code units.
-    pub context_id_offset: u64,
-    #[serde(default, skip_serializing_if = "crate::history_records::is_default")]
-    pub serialization_form: SelectionSerializationForm,
-    /// Nested indexed record carrying the persistent identity.
-    pub identity_record_index: u32,
-    /// Byte offset of the nested identity record.
-    pub identity_record_offset: u64,
+    #[serde(flatten)]
+    pub header: WorkPointSelectionHeaderDraft,
     /// Serialized primary identity naming the origin plane.
     pub primary_identity: u64,
     /// Byte offset of the primary identity.
     pub primary_identity_offset: u64,
     /// Origin plane ordinal (`0` XY, `1` XZ, `2` YZ).
     pub plane: u8,
-    /// Identity of the indexed record closing the selection envelope.
-    pub next_record_index: u32,
-    /// Byte offset of the indexed record closing the selection envelope.
-    pub next_byte_offset: u64,
 }
 
 /// Identity record layout of a direct sketch-point selection.
@@ -917,13 +923,7 @@ impl DesignWorkPointSketchPointIdentityForm {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DesignWorkPointSketchPointSelection {
-    pub class_tag: DesignClassTag,
-    asset_id: DesignRelaxedGuidText,
-    asset_id_offset: u64,
-    context_id: DesignRelaxedGuidText,
-    context_id_offset: u64,
-    serialization_form: SelectionSerializationForm,
-    identity_record_offset: u64,
+    header: WorkPointSelectionHeader,
     identity_form: DesignWorkPointSketchPointIdentityForm,
     pub sketch_record_index: u32,
     pub point_persistent_id: u64,
@@ -935,35 +935,20 @@ impl DesignWorkPointSketchPointSelection {
         record_index: u32,
         draft: DesignWorkPointSketchPointSelectionDraft,
     ) -> Result<Self, String> {
-        if record_index.checked_add(3) != Some(draft.identity_record_index)
-            || record_index.checked_add(4) != Some(draft.next_record_index)
-        {
-            return Err("carrier identity/next_record_index disagree with input frame".into());
-        }
-        validate_selection_offsets(
-            [
-                draft.asset_id_offset,
-                draft.context_id_offset,
-                draft.identity_record_offset,
-            ],
-            u64_from_index(draft.identity_form.len()),
+        let frame_len = u64_from_index(draft.identity_form.len());
+        let header = WorkPointSelectionHeader::try_new(
+            record_index,
+            draft.header,
+            frame_len,
+            "carrier identity/next_record_index disagree with input frame",
         )?;
         let value = Self {
-            class_tag: draft.class_tag,
-            asset_id: draft.asset_id,
-            asset_id_offset: draft.asset_id_offset,
-            context_id: draft.context_id,
-            context_id_offset: draft.context_id_offset,
-            serialization_form: draft.serialization_form,
-            identity_record_offset: draft.identity_record_offset,
+            header,
             identity_form: draft.identity_form,
             sketch_record_index: draft.sketch_record_index,
             point_persistent_id: draft.point_persistent_id,
             point_native_id: draft.point_native_id,
         };
-        if value.next_byte_offset() != draft.next_byte_offset {
-            return Err("next_byte_offset disagrees with frame layout".into());
-        }
         if value.sketch_record_index_offset() != draft.sketch_record_index_offset {
             return Err("sketch_record_index_offset disagrees with frame layout".into());
         }
@@ -973,63 +958,40 @@ impl DesignWorkPointSketchPointSelection {
         Ok(value)
     }
     fn into_draft(self, record_index: u32) -> DesignWorkPointSketchPointSelectionDraft {
-        let next_byte_offset = self.next_byte_offset();
         let sketch_record_index_offset = self.sketch_record_index_offset();
         let point_persistent_id_offset = self.point_persistent_id_offset();
+        let frame_len = u64_from_index(self.identity_form.len());
         DesignWorkPointSketchPointSelectionDraft {
-            class_tag: self.class_tag,
-            asset_id: self.asset_id,
-            asset_id_offset: self.asset_id_offset,
-            context_id: self.context_id,
-            context_id_offset: self.context_id_offset,
-            serialization_form: self.serialization_form,
-            identity_record_index: record_index + 3,
-            identity_record_offset: self.identity_record_offset,
+            header: self.header.into_draft(record_index, frame_len),
             identity_form: self.identity_form,
             sketch_record_index: self.sketch_record_index,
             sketch_record_index_offset,
             point_persistent_id: self.point_persistent_id,
             point_persistent_id_offset,
             point_native_id: self.point_native_id,
-            next_record_index: record_index + 4,
-            next_byte_offset,
         }
     }
+    pub fn class_tag(&self) -> &DesignClassTag {
+        &self.header.class_tag
+    }
     pub fn asset_id_offset(&self) -> u64 {
-        self.asset_id_offset
+        self.header.asset_id_offset
     }
     fn sketch_record_index_offset(&self) -> u64 {
-        self.identity_record_offset
+        self.header.identity_record_offset
             + u64_from_index(self.identity_form.sketch_record_index_offset())
     }
     fn point_persistent_id_offset(&self) -> u64 {
-        self.identity_record_offset
+        self.header.identity_record_offset
             + u64_from_index(self.identity_form.point_persistent_id_offset())
-    }
-    fn next_byte_offset(&self) -> u64 {
-        self.identity_record_offset + u64_from_index(self.identity_form.len())
     }
 }
 
 /// Unadmitted `DesignWorkPointSketchPointSelection` fields.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DesignWorkPointSketchPointSelectionDraft {
-    /// Source per-file dynamic primary class tag.
-    pub class_tag: DesignClassTag,
-    /// Asset UUID qualifying the selection namespace.
-    pub asset_id: DesignRelaxedGuidText,
-    /// Byte offset of the asset identifier's UTF-16LE code units.
-    pub asset_id_offset: u64,
-    /// UUID of the selection context.
-    pub context_id: DesignRelaxedGuidText,
-    /// Byte offset of the context UUID's UTF-16LE code units.
-    pub context_id_offset: u64,
-    #[serde(default, skip_serializing_if = "crate::history_records::is_default")]
-    pub serialization_form: SelectionSerializationForm,
-    /// Nested indexed record carrying the persistent identity.
-    pub identity_record_index: u32,
-    /// Byte offset of the nested identity record.
-    pub identity_record_offset: u64,
+    #[serde(flatten)]
+    pub header: WorkPointSelectionHeaderDraft,
     /// Layout of the nested identity record.
     #[serde(default, skip_serializing_if = "crate::history_records::is_default")]
     pub identity_form: DesignWorkPointSketchPointIdentityForm,
@@ -1043,10 +1005,6 @@ pub struct DesignWorkPointSketchPointSelectionDraft {
     pub point_persistent_id_offset: u64,
     /// Native id of the decoded sketch-point record selected by this frame.
     pub point_native_id: String,
-    /// Identity of the indexed record closing the selection envelope.
-    pub next_record_index: u32,
-    /// Byte offset of the indexed record closing the selection envelope.
-    pub next_byte_offset: u64,
 }
 
 /// Construction rule whose input arity and decoded carrier roles agree.
@@ -1288,3 +1246,122 @@ impl DesignWorkPointInput {
 }
 
 mod serialize;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn work_point_selection_round_trips_serialization_form_one() {
+        let guid =
+            |s: &str| DesignRelaxedGuidText::try_from(s.to_owned()).expect("valid relaxed guid");
+        let class_tag: DesignClassTag = "311".to_owned().try_into().expect("valid class tag");
+        let asset_id = guid("11111111-1111-1111-1111-111111111111");
+        let context_id = guid("22222222-2222-2222-2222-222222222222");
+
+        let origin = DesignWorkPointOriginPlaneSelection::try_new(
+            10,
+            DesignWorkPointOriginPlaneSelectionDraft {
+                header: WorkPointSelectionHeaderDraft {
+                    class_tag: class_tag.clone(),
+                    asset_id: asset_id.clone(),
+                    asset_id_offset: 100,
+                    context_id: context_id.clone(),
+                    context_id_offset: 200,
+                    serialization_form: SelectionSerializationForm::One,
+                    identity_record_index: 13,
+                    identity_record_offset: 300,
+                    next_record_index: 14,
+                    next_byte_offset: 329,
+                },
+                primary_identity: 42,
+                primary_identity_offset: 321,
+                plane: 0,
+            },
+        )
+        .unwrap();
+        let plane = DesignWorkPointPlaneSelection::try_new(
+            20,
+            DesignWorkPointPlaneSelectionDraft {
+                header: WorkPointSelectionHeaderDraft {
+                    class_tag: class_tag.clone(),
+                    asset_id: asset_id.clone(),
+                    asset_id_offset: 100,
+                    context_id: context_id.clone(),
+                    context_id_offset: 200,
+                    serialization_form: SelectionSerializationForm::One,
+                    identity_record_index: 23,
+                    identity_record_offset: 300,
+                    next_record_index: 24,
+                    next_byte_offset: 329,
+                },
+                primary_identity: 43,
+                primary_identity_offset: 321,
+                work_plane_scope_record_index: 5,
+            },
+        )
+        .unwrap();
+        let sketch_point = DesignWorkPointSketchPointSelection::try_new(
+            30,
+            DesignWorkPointSketchPointSelectionDraft {
+                header: WorkPointSelectionHeaderDraft {
+                    class_tag,
+                    asset_id,
+                    asset_id_offset: 100,
+                    context_id,
+                    context_id_offset: 200,
+                    serialization_form: SelectionSerializationForm::One,
+                    identity_record_index: 33,
+                    identity_record_offset: 300,
+                    next_record_index: 34,
+                    next_byte_offset: 300
+                        + u64_from_index(DesignWorkPointSketchPointIdentityForm::Compact.len()),
+                },
+                identity_form: DesignWorkPointSketchPointIdentityForm::Compact,
+                sketch_record_index: 7,
+                sketch_record_index_offset: 300
+                    + u64_from_index(
+                        DesignWorkPointSketchPointIdentityForm::Compact
+                            .sketch_record_index_offset(),
+                    ),
+                point_persistent_id: 99,
+                point_persistent_id_offset: 300
+                    + u64_from_index(
+                        DesignWorkPointSketchPointIdentityForm::Compact
+                            .point_persistent_id_offset(),
+                    ),
+                point_native_id: "f3d:Design/BulkStream.dat:sketch-point#99".into(),
+            },
+        )
+        .unwrap();
+
+        for (record_index, carrier) in [
+            (
+                10,
+                DesignWorkPointInputCarrier::OriginPlane { selection: origin },
+            ),
+            (
+                20,
+                DesignWorkPointInputCarrier::WorkPlane { selection: plane },
+            ),
+            (
+                30,
+                DesignWorkPointInputCarrier::SketchPoint {
+                    selection: sketch_point,
+                },
+            ),
+        ] {
+            let input =
+                DesignWorkPointInput::try_new(record_index, 50, Some(Box::new(carrier))).unwrap();
+            let json = cadmpeg_core::serde_erase::json::to_value(&input).unwrap();
+            assert_eq!(
+                json["carrier"]["selection"]["serialization_form"],
+                cadmpeg_core::json!(1),
+                "serialization_form must be preserved for record_index {record_index}"
+            );
+            let round_tripped: DesignWorkPointInput =
+                cadmpeg_core::serde_erase::json::from_value(json).unwrap();
+            assert_eq!(round_tripped, input);
+        }
+    }
+}

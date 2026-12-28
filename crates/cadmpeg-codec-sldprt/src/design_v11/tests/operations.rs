@@ -339,7 +339,7 @@ fn draft_faces_keep_their_native_paths_without_duplicate_picks() {
     use crate::resolved_features::drafts::{DraftAnchor, DraftOperands};
     use cadmpeg_ir::design::names::NativeNameValue;
     use cadmpeg_ir::math::Vector3;
-    use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_ir::scalar::UnitVector3;
 
     let ir = part_with_history(
         br#"<Keywords Name="Part"><Feature Name="Draft1" id="9"/></Keywords>"#,
@@ -651,14 +651,24 @@ fn a_rib_takes_the_one_sketch_it_owns() {
     let (ir, read) = super::state_zero::read_fixture_for(ir);
     let native = crate::test_support::native::sldprt_native(&ir);
     let objects = objects(&native.feature_histories, &native.feature_input_lanes);
-    let (timeline, _, _) = super::typed_timeline_with_read(&ir, &native, None, objects, &read);
+    let (timeline, _, typed) = super::typed_timeline_with_read(&ir, &native, None, objects, &read);
     let Operation::Sketch(sketch) = &timeline_feature(&timeline, "Sketch1").definition.operation
     else {
         panic!("expected sketch")
     };
-    let Operation::Rib(rib) = &timeline_feature(&timeline, "Rib1").definition.operation else {
+    let rib_feature = timeline_feature(&timeline, "Rib1");
+    let Operation::Rib(rib) = &rib_feature.definition.operation else {
         panic!("expected rib")
     };
+    assert!(
+        typed
+            .inferred
+            .iter()
+            .any(|(id, field)| id == &rib_feature.id
+                && *field == "definition.operation.value.boolean"),
+        "{:?}",
+        typed.inferred
+    );
     let Picks::Named(picks) = &rib.profile.picks else {
         panic!("expected a pick")
     };
@@ -996,6 +1006,14 @@ fn a_loft_of_three_sections_states_their_assumed_order() {
                 note.message,
                 format!("{} takes its 3 sections in stored order.", feature.id)
             );
+            assert!(
+                typed.operations.iter().any(|note| {
+                    note.code == SldprtLossCode::DesignOperandUnread.kind()
+                        && note.message.contains("the spine of a loft")
+                }),
+                "{:#?}",
+                typed.operations
+            );
         },
     );
 }
@@ -1288,11 +1306,7 @@ fn a_rib_with_no_body_before_it_makes_the_body() {
         let (timeline, _, typed) = super::typed_timeline(&ir, &native);
         let feature = timeline_feature(&timeline, "Rib1");
         let marks = typed.inferred.iter().filter(|(id, _)| *id == feature.id);
-        let assumed: &[&str] = if joins {
-            &[]
-        } else {
-            &["definition.operation.value.boolean"]
-        };
+        let assumed: &[&str] = &["definition.operation.value.boolean"];
         assert_eq!(marks.map(|(_, field)| *field).collect::<Vec<_>>(), assumed);
         let Operation::Rib(rib) = &feature.definition.operation else {
             panic!("expected rib")
