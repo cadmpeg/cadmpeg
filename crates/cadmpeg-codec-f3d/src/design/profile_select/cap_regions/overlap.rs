@@ -5,7 +5,9 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use std::f64::consts::TAU;
 
 use super::{boundary_use_samples, clearance, ScanRing, CURVE_SAMPLES};
-use crate::design::geometry::{sketch_geometry_point, ProfileGeometryWork};
+use crate::design::geometry::{
+    sketch_geometry_parameter_range, sketch_geometry_point, ProfileGeometryWork,
+};
 use crate::design::profiles::SketchProfileRegion;
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::math::planar::encloses;
@@ -73,14 +75,13 @@ pub(in crate::design::profile_select) fn curve_enters_region_interior(
     ctx: &DecodeContext<'_>,
 ) -> Result<bool, CodecError> {
     let [from, to] = match &curve.geometry {
-        SketchGeometry::Curve(PlanarCurve::Line { .. }) => [0.0, 1.0],
         SketchGeometry::Curve(PlanarCurve::Circle { .. }) => [0.0, TAU],
-        SketchGeometry::Curve(PlanarCurve::Arc {
-            start: start_angle,
-            end: end_angle,
-            ..
-        }) => [start_angle.get(), end_angle.get()],
-        _ => return Ok(false),
+        geometry => {
+            let Some(range) = sketch_geometry_parameter_range(geometry) else {
+                return Ok(false);
+            };
+            range
+        }
     };
     let Some(sampled) = sampled_rings(regions, entities, work, ctx)? else {
         return Ok(false);
