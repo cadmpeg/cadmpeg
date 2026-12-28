@@ -592,7 +592,7 @@ pub(super) fn reference_line_records(scan: &ContainerScan) -> Vec<CreoReferenceL
 pub(super) fn reference_circle_records(scan: &ContainerScan) -> Vec<CreoReferenceCircleRecord> {
     let mut records = Vec::new();
     for circle in &scan.references.circles {
-        let id = format!("creo:mdl_ref_info:arc_z_record#{}", circle.offset);
+        let id = offset_record_id("creo:mdl_ref_info:arc_z_record", circle.offset);
         records.push(CreoReferenceCircleRecord {
             id,
             entity_id: circle.entity_id,
@@ -616,7 +616,7 @@ pub(super) fn reference_conic_records<'a>(
 ) -> Vec<CreoReferenceConicRecord<'a>> {
     let mut records = Vec::new();
     for conic in &scan.references.conics {
-        let id = format!("creo:mdl_ref_info:conic_record#{}", conic.offset);
+        let id = offset_record_id("creo:mdl_ref_info:conic_record", conic.offset);
         records.push(CreoReferenceConicRecord {
             id,
             entity_id: conic.entity_id,
@@ -641,8 +641,8 @@ pub(super) fn reference_conic_records<'a>(
 pub(super) fn reference_ellipse_records(scan: &ContainerScan) -> Vec<CreoReferenceEllipseRecord> {
     let mut records = Vec::new();
     for ellipse in &scan.references.ellipses {
-        let id = format!("creo:mdl_ref_info:ellipse_carrier#{}", ellipse.offset);
-        let source_conic_id = format!("creo:mdl_ref_info:conic_record#{}", ellipse.offset);
+        let id = offset_record_id("creo:mdl_ref_info:ellipse_carrier", ellipse.offset);
+        let source_conic_id = offset_record_id("creo:mdl_ref_info:conic_record", ellipse.offset);
         records.push(CreoReferenceEllipseRecord {
             id,
             source_conic_id,
@@ -833,12 +833,37 @@ pub(super) struct CreoFeaturePlacementInstructionRecord<'a> {
     source_section: &'a str,
 }
 
+fn offset_record_id(prefix: &str, offset: usize) -> String {
+    format!("{prefix}#{offset}")
+}
+
 fn repeated_number_id(prefix: &str, number: u32, offset: usize, unique: &HashSet<u32>) -> String {
     if unique.contains(&number) {
         format!("{prefix}{number}")
     } else {
         format!("{prefix}{number}-{offset:020}")
     }
+}
+
+fn map_repeated_number_records<'a, T, R>(
+    scan: &'a ContainerScan,
+    items: &'a [T],
+    prefix: &str,
+    identity: impl Fn(&T) -> (u32, usize),
+    build: impl Fn(&'a T, String, &'a str) -> R,
+) -> Vec<R> {
+    let unique = cadmpeg_core::decode::unique_keys(items.iter().map(|item| identity(item).0));
+    items
+        .iter()
+        .map(|item| {
+            let (number, offset) = identity(item);
+            build(
+                item,
+                repeated_number_id(prefix, number, offset, &unique),
+                source_section_ref(scan, offset),
+            )
+        })
+        .collect()
 }
 
 pub(super) fn feature_entity_records<'a>(
@@ -871,7 +896,7 @@ pub(super) fn feature_entity_reference_records(
 ) -> Vec<CreoFeatureEntityReferenceRecord> {
     let mut records = Vec::new();
     for reference in &scan.features.entity_references {
-        let id = format!("creo:allfeatur:entity_reference#{}", reference.offset);
+        let id = offset_record_id("creo:allfeatur:entity_reference", reference.offset);
         records.push(CreoFeatureEntityReferenceRecord {
             id,
             source_entity_id: reference.source_entity_id,
@@ -913,7 +938,7 @@ pub(super) fn feature_entity_table_records(
                 non_surface_entity_ids.push(entry.entity_id);
             }
         }
-        let id = format!("creo:allfeatur:entity_table#{}", table.offset);
+        let id = offset_record_id("creo:allfeatur:entity_table", table.offset);
         records.push(CreoFeatureEntityTableRecord {
             id,
             owner_feature_id: table.feature_id,
@@ -933,7 +958,7 @@ pub(super) fn feature_geometry_table_records<'a>(
 ) -> Vec<CreoFeatureGeometryTableRecord<'a>> {
     let mut records = Vec::new();
     for table in &scan.features.geometry_tables {
-        let id = format!("creo:feature:geometry_table#{}", table.offset);
+        let id = offset_record_id("creo:feature:geometry_table", table.offset);
         records.push(CreoFeatureGeometryTableRecord {
             id,
             owner_feature_id: table.feature_id,
@@ -952,7 +977,7 @@ pub(super) fn feature_loop_history_entry_records<'a>(
 ) -> Vec<CreoFeatureLoopHistoryEntryRecord<'a>> {
     let mut records = Vec::new();
     for entry in &scan.features.loop_history_entries {
-        let id = format!("creo:feature:loop_history_entry#{}", entry.offset);
+        let id = offset_record_id("creo:feature:loop_history_entry", entry.offset);
         records.push(CreoFeatureLoopHistoryEntryRecord {
             id,
             owner_feature_id: entry.feature_id,
@@ -982,7 +1007,7 @@ pub(super) fn feature_affected_id_records<'a>(
 ) -> Vec<CreoFeatureAffectedIdsRecord<'a>> {
     let mut records = Vec::new();
     for record in &scan.features.affected_ids {
-        let id = format!("creo:feature:affected_ids#{}", record.offset);
+        let id = offset_record_id("creo:feature:affected_ids", record.offset);
         records.push(CreoFeatureAffectedIdsRecord {
             id,
             owner_feature_id: record.feature_id,
@@ -1000,7 +1025,7 @@ pub(super) fn feature_replay_affected_id_records<'a>(
 ) -> Vec<CreoFeatureReplayAffectedIdsRecord<'a>> {
     let mut records = Vec::new();
     for record in &scan.features.replay_affected_ids {
-        let id = format!("creo:feature:replay_affected_ids#{}", record.offset);
+        let id = offset_record_id("creo:feature:replay_affected_ids", record.offset);
         records.push(CreoFeatureReplayAffectedIdsRecord {
             id,
             owner_feature_id: record.feature_id,
@@ -1020,9 +1045,9 @@ pub(super) fn surface_merge_replay_affected_id_records<'a>(
 ) -> Vec<CreoSurfaceMergeReplayAffectedIdsRecord<'a>> {
     let mut records = Vec::new();
     for record in &scan.features.surface_merge_replay_affected_ids {
-        let id = format!(
-            "creo:feature:surface_merge_replay_affected_ids#{}",
-            record.offset
+        let id = offset_record_id(
+            "creo:feature:surface_merge_replay_affected_ids",
+            record.offset,
         );
         records.push(CreoSurfaceMergeReplayAffectedIdsRecord {
             id,
@@ -1045,7 +1070,7 @@ pub(super) fn feature_loop_restore_direction_records<'a>(
 ) -> Vec<CreoFeatureLoopRestoreDirectionRecord<'a>> {
     let mut records = Vec::new();
     for record in &scan.features.loop_restore_directions {
-        let id = format!("creo:feature:loop_restore_direction#{}", record.offset);
+        let id = offset_record_id("creo:feature:loop_restore_direction", record.offset);
         records.push(CreoFeatureLoopRestoreDirectionRecord {
             id,
             owner_feature_id: record.feature_id,
@@ -1066,7 +1091,7 @@ pub(super) fn feature_revolution_extent_records<'a>(
 ) -> Vec<CreoFeatureRevolutionExtentRecord<'a>> {
     let mut records = Vec::new();
     for record in &scan.features.revolution_extents {
-        let id = format!("creo:feature:revolution_extent#{}", record.offset);
+        let id = offset_record_id("creo:feature:revolution_extent", record.offset);
         records.push(CreoFeatureRevolutionExtentRecord {
             id,
             owner_feature_id: record.feature_id,
@@ -1084,7 +1109,7 @@ pub(super) fn feature_choice_records<'a>(
 ) -> Vec<CreoFeatureChoiceRecord<'a>> {
     let mut records = Vec::new();
     for choice in &scan.features.choices {
-        let id = format!("creo:feature:choice#{}", choice.offset);
+        let id = offset_record_id("creo:feature:choice", choice.offset);
         records.push(CreoFeatureChoiceRecord {
             id,
             owner_feature_id: choice.feature_id,
@@ -1106,7 +1131,7 @@ fn feature_rows<'a>(
     header: impl Fn(&crate::feature::rows::FeatureRow) -> [u8; 2],
 ) -> Vec<CreoFeatureRowRecord<'a>> {
     rows.iter()
-        .map(|row| feature_row_record(scan, row, format!("{prefix}#{}", row.offset), header(row)))
+        .map(|row| feature_row_record(scan, row, offset_record_id(prefix, row.offset), header(row)))
         .collect()
 }
 
@@ -1154,7 +1179,7 @@ pub(super) fn feature_choice_field_records<'a>(
 ) -> Vec<CreoFeatureChoiceFieldRecord<'a>> {
     let mut records = Vec::new();
     for field in &scan.features.choice_fields {
-        let id = format!("creo:feature:choice_field#{}", field.offset);
+        let id = offset_record_id("creo:feature:choice_field", field.offset);
         records.push(CreoFeatureChoiceFieldRecord {
             id,
             owner_feature_id: field.feature_id,
@@ -1253,7 +1278,7 @@ pub(super) fn loop_array_frame_records<'a>(
     }
     let mut records = Vec::new();
     for frame in &scan.loop_arrays.frames {
-        let id = format!("creo:loop_array:frame#{}", frame.offset);
+        let id = offset_record_id("creo:loop_array:frame", frame.offset);
         records.push(CreoLoopArrayFrameRecord {
             id,
             variant: frame.variant,
@@ -1275,7 +1300,7 @@ pub(super) fn loop_array_record_records<'a>(
 ) -> Vec<CreoLoopArrayRecord<'a>> {
     let mut records = Vec::new();
     for record in &scan.loop_arrays.records {
-        let id = format!("creo:loop_array:record#{}", record.offset);
+        let id = offset_record_id("creo:loop_array:record", record.offset);
         records.push(CreoLoopArrayRecord {
             id,
             frame_offset: record.frame_offset,
@@ -1347,21 +1372,12 @@ pub(super) fn face_component_records<'a>(
 pub(super) fn fc_curve_coordinate_records<'a>(
     scan: &'a ContainerScan,
 ) -> Vec<CreoFcCurveCoordinateRecord<'a>> {
-    let unique = cadmpeg_core::decode::unique_keys(
-        scan.curves
-            .fc_coordinates
-            .iter()
-            .map(|record| record.curve_id),
-    );
-    let mut records = Vec::new();
-    for record in &scan.curves.fc_coordinates {
-        let id = repeated_number_id(
-            "creo:curve:fc_coordinates#",
-            record.curve_id,
-            record.offset,
-            &unique,
-        );
-        records.push(CreoFcCurveCoordinateRecord {
+    map_repeated_number_records(
+        scan,
+        &scan.curves.fc_coordinates,
+        "creo:curve:fc_coordinates#",
+        |record| (record.curve_id, record.offset),
+        |record, id, source_section| CreoFcCurveCoordinateRecord {
             id,
             curve_id: record.curve_id,
             subtype: record.subtype,
@@ -1370,68 +1386,47 @@ pub(super) fn fc_curve_coordinate_records<'a>(
             tokens: &record.tokens,
             opaque_spans: &record.opaque_spans,
             offset: record.offset,
-            source_section: source_section_ref(scan, record.offset),
-        });
-    }
-    records
+            source_section,
+        },
+    )
 }
 
 pub(super) fn prototype_pcurve_records<'a>(
     scan: &'a ContainerScan,
 ) -> Vec<CreoPrototypePcurveRecord<'a>> {
-    let unique = cadmpeg_core::decode::unique_keys(
-        scan.curves
-            .prototype_pcurves
-            .iter()
-            .map(|record| record.curve_id),
-    );
-    let mut records = Vec::new();
-    for record in &scan.curves.prototype_pcurves {
-        let id = repeated_number_id(
-            "creo:curve:prototype_pcurve#",
-            record.curve_id,
-            record.offset,
-            &unique,
-        );
-        records.push(CreoPrototypePcurveRecord {
+    map_repeated_number_records(
+        scan,
+        &scan.curves.prototype_pcurves,
+        "creo:curve:prototype_pcurve#",
+        |record| (record.curve_id, record.offset),
+        |record, id, source_section| CreoPrototypePcurveRecord {
             id,
             curve_id: record.curve_id,
             face_0_endpoints: record.face_0_endpoints,
             face_1_endpoints: record.face_1_endpoints,
             offset: record.offset,
-            source_section: source_section_ref(scan, record.offset),
-        });
-    }
-    records
+            source_section,
+        },
+    )
 }
 
 pub(super) fn curve_prototype_topology_records<'a>(
     scan: &'a ContainerScan,
 ) -> Vec<CreoCurvePrototypeTopologyRecord<'a>> {
-    let unique = cadmpeg_core::decode::unique_keys(
-        scan.curves
-            .prototype_topology
-            .iter()
-            .map(|record| record.curve_id),
-    );
-    let mut records = Vec::new();
-    for record in &scan.curves.prototype_topology {
-        let id = repeated_number_id(
-            "creo:curve:prototype_topology#",
-            record.curve_id,
-            record.offset,
-            &unique,
-        );
-        records.push(CreoCurvePrototypeTopologyRecord {
+    map_repeated_number_records(
+        scan,
+        &scan.curves.prototype_topology,
+        "creo:curve:prototype_topology#",
+        |record| (record.curve_id, record.offset),
+        |record, id, source_section| CreoCurvePrototypeTopologyRecord {
             id,
             curve_id: record.curve_id,
             faces: record.stored_face_ids(),
             next_edges: record.next_edges,
             offset: record.offset,
-            source_section: source_section_ref(scan, record.offset),
-        });
-    }
-    records
+            source_section,
+        },
+    )
 }
 
 pub(super) fn curve_prototype_records<'a>(
@@ -2018,12 +2013,12 @@ pub(super) fn surface_row_records<'a>(
     rows: &'a [crate::surface::SurfaceRow],
     namespace: &str,
 ) -> Vec<CreoSurfaceRowRecord<'a>> {
-    let unique = cadmpeg_core::decode::unique_keys(rows.iter().map(|row| row.id));
-    let prefix = format!("creo:{namespace}:surface_row#");
-    let mut records = Vec::new();
-    for row in rows {
-        let id = repeated_number_id(&prefix, row.id, row.offset, &unique);
-        records.push(CreoSurfaceRowRecord {
+    map_repeated_number_records(
+        scan,
+        rows,
+        &format!("creo:{namespace}:surface_row#"),
+        |row| (row.id, row.offset),
+        |row, id, source_section| CreoSurfaceRowRecord {
             id,
             surface_id: row.id,
             type_byte: row.kind.canonical_type_byte(),
@@ -2034,10 +2029,9 @@ pub(super) fn surface_row_records<'a>(
             boundary_type: row.boundary_type.code(),
             next_surface: row.next_surface,
             offset: row.offset,
-            source_section: source_section_ref(scan, row.offset),
-        });
-    }
-    records
+            source_section,
+        },
+    )
 }
 
 pub(super) fn surface_prototype_records<'a>(
@@ -2054,7 +2048,10 @@ pub(super) fn surface_prototype_records<'a>(
     }
     let mut records = Vec::new();
     for record in prototypes {
-        let id = format!("creo:{id_namespace}:surface_prototype#{}", record.offset);
+        let id = offset_record_id(
+            &format!("creo:{id_namespace}:surface_prototype"),
+            record.offset,
+        );
         let family = match &record.family {
             SurfacePrototypeFamily::Plane => std::borrow::Cow::Borrowed("plane"),
             SurfacePrototypeFamily::Cylinder => std::borrow::Cow::Borrowed("cylinder"),
@@ -2263,12 +2260,12 @@ pub(super) fn curve_parameter_records<'a>(
     parameters: &'a [crate::curve::CurveParameterRecord],
     id_namespace: &str,
 ) -> Vec<CreoCurveParameterRecord<'a>> {
-    let unique = cadmpeg_core::decode::unique_keys(parameters.iter().map(|record| record.curve_id));
-    let prefix = format!("creo:{id_namespace}:curve_parameter#");
-    let mut records = Vec::new();
-    for record in parameters {
-        let id = repeated_number_id(&prefix, record.curve_id, record.offset, &unique);
-        records.push(CreoCurveParameterRecord {
+    map_repeated_number_records(
+        scan,
+        parameters,
+        &format!("creo:{id_namespace}:curve_parameter#"),
+        |record| (record.curve_id, record.offset),
+        |record, id, source_section| CreoCurveParameterRecord {
             id,
             curve_id: record.curve_id,
             type_byte: record.type_byte,
@@ -2284,26 +2281,20 @@ pub(super) fn curve_parameter_records<'a>(
             offset: record.offset,
             body_offset: record.body_offset,
             suffix_offset: record.suffix_offset,
-            source_section: source_section_ref(scan, record.offset),
-        });
-    }
-    records
+            source_section,
+        },
+    )
 }
 
 pub(super) fn cross_section_curve_row_records<'a>(
     scan: &'a ContainerScan,
 ) -> Vec<CreoCrossSectionCurveRowRecord<'a>> {
-    let unique =
-        cadmpeg_core::decode::unique_keys(scan.curves.cross_section_rows.iter().map(|row| row.id));
-    let mut records = Vec::new();
-    for row in &scan.curves.cross_section_rows {
-        let id = repeated_number_id(
-            "creo:cross_section_geometry:curve_row#",
-            row.id,
-            row.offset,
-            &unique,
-        );
-        records.push(CreoCrossSectionCurveRowRecord {
+    map_repeated_number_records(
+        scan,
+        &scan.curves.cross_section_rows,
+        "creo:cross_section_geometry:curve_row#",
+        |row| (row.id, row.offset),
+        |row, id, source_section| CreoCrossSectionCurveRowRecord {
             id,
             curve_id: row.id,
             type_byte: row.type_byte,
@@ -2316,10 +2307,9 @@ pub(super) fn cross_section_curve_row_records<'a>(
             references: ProjectSeq(&row.references, CurveReference),
             opaque_spans: ProjectSeq(&row.opaque_spans, CurveOpaqueSpan),
             offset: row.offset,
-            source_section: source_section_ref(scan, row.offset),
-        });
-    }
-    records
+            source_section,
+        },
+    )
 }
 
 pub(super) fn curve_topology_row_records<'a>(
@@ -2327,12 +2317,12 @@ pub(super) fn curve_topology_row_records<'a>(
     rows: &'a [crate::curve::CurveTopologyRow],
     id_namespace: &str,
 ) -> Vec<CreoCurveTopologyRowRecord<'a>> {
-    let unique = cadmpeg_core::decode::unique_keys(rows.iter().map(|row| row.id));
-    let prefix = format!("creo:{id_namespace}:curve_topology#");
-    let mut records = Vec::new();
-    for row in rows {
-        let id = repeated_number_id(&prefix, row.id, row.offset, &unique);
-        records.push(CreoCurveTopologyRowRecord {
+    map_repeated_number_records(
+        scan,
+        rows,
+        &format!("creo:{id_namespace}:curve_topology#"),
+        |row| (row.id, row.offset),
+        |row, id, source_section| CreoCurveTopologyRowRecord {
             id,
             curve_id: row.id,
             type_byte: row.type_byte,
@@ -2341,10 +2331,9 @@ pub(super) fn curve_topology_row_records<'a>(
             faces: row.stored_face_ids(),
             next_edges: row.next_edges,
             offset: row.offset,
-            source_section: source_section_ref(scan, row.offset),
-        });
-    }
-    records
+            source_section,
+        },
+    )
 }
 
 pub(super) fn tabulated_cylinder_curve_replay_records<'a>(
@@ -2570,7 +2559,7 @@ pub(super) fn feature_reference_name_records(
 ) -> Vec<CreoFeatureReferenceNameRecord> {
     let mut records = Vec::new();
     for record in &scan.features.reference_names {
-        let id = format!("creo:mdlrefinfo:feature_name#{}", record.offset);
+        let id = offset_record_id("creo:mdlrefinfo:feature_name", record.offset);
         let name = String::from_utf8_lossy(&record.name_bytes).into_owned();
         let name_bytes = record.name_bytes.clone();
         records.push(CreoFeatureReferenceNameRecord {
