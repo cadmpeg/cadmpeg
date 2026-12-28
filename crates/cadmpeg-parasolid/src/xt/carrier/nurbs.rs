@@ -706,34 +706,7 @@ fn surface_descriptors<'a>(
             }
         }
 
-        if let Some(state) = index.get_mut(&xmt) {
-            let Some(current) = state.take() else {
-                continue;
-            };
-
-            *state = if current == descriptor {
-                None
-            } else {
-                let mut left = current.clone();
-                let mut right = descriptor.clone();
-                left.payload = None;
-                right.payload = None;
-                if left == right {
-                    match (current.payload, descriptor.payload) {
-                        (Some(left), Some(right)) if left != right => None,
-                        (Some(payload), _) | (_, Some(payload)) => Some(SurfaceDescriptor {
-                            payload: Some(payload),
-                            ..current
-                        }),
-                        (None, None) => Some(current),
-                    }
-                } else {
-                    None
-                }
-            };
-        } else {
-            index.insert(xmt, Some(descriptor));
-        }
+        cadmpeg_core::decode::insert_unique(&mut index, xmt, descriptor);
     }
     (index, inline_payloads)
 }
@@ -921,25 +894,7 @@ fn curve_descriptors(nurbs: &NurbsLayout, bytes: &[u8]) -> RecordIndex<CurveDesc
             continue;
         };
 
-        if let Some(state) = index.get_mut(&xmt) {
-            let Some(current) = state.take() else {
-                continue;
-            };
-
-            *state = if current == descriptor {
-                None
-            } else if current.basis == descriptor.basis
-                && current.vertices == descriptor.vertices
-                && current.references.multiplicities() == descriptor.references.multiplicities()
-                && current.references.knots() == descriptor.references.knots()
-            {
-                Some(current)
-            } else {
-                None
-            };
-        } else {
-            index.insert(xmt, Some(descriptor));
-        }
+        cadmpeg_core::decode::insert_unique(&mut index, xmt, descriptor);
     }
     index
 }
