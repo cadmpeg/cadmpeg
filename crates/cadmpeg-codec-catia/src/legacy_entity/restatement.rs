@@ -739,9 +739,9 @@ impl<'r> Locations<'r> {
     fn opened(&self, root: u32, room: &mut usize) -> Option<Location> {
         let mut label = "2".to_owned();
         let mut entities = Vec::new();
-        let used = crate::native::inline_location::walk(
+        crate::naming_report::walk_location(
             root,
-            *room,
+            room,
             MAX_LOCATION_DEPTH,
             |id| {
                 let node = self.nodes.get(&id)?;
@@ -749,7 +749,7 @@ impl<'r> Locations<'r> {
             },
             |event| {
                 match event {
-                    crate::native::inline_location::WalkEvent::Open { value: node, .. } => {
+                    crate::naming_report::WalkEvent::Open { value: node, .. } => {
                         label.push('(');
                         match (node.entity, &*node.key) {
                             (Some(entity), key) => {
@@ -767,12 +767,11 @@ impl<'r> Locations<'r> {
                             (None, _) => label.push(UNREAD),
                         }
                     }
-                    crate::native::inline_location::WalkEvent::Close { .. } => label.push(')'),
+                    crate::naming_report::WalkEvent::Close { .. } => label.push(')'),
                 }
                 Some(())
             },
         )?;
-        *room -= used;
         Some(Location { label, entities })
     }
 }

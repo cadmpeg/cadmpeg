@@ -2097,9 +2097,10 @@ fn opened<'t>(root: u32, read: impl Fn(u32) -> Option<LocationNode>) -> Option<N
     let mut nodes = Vec::<Node<'t>>::new();
     let mut entities = Vec::new();
     let mut closed = 0;
-    inline_location::walk(
+    let mut room = MAX_NAME_NODES;
+    crate::naming_report::walk_location(
         root,
-        MAX_NAME_NODES,
+        &mut room,
         MAX_NAME_DEPTH,
         |id| {
             let stored = read(id)?;
@@ -2109,7 +2110,7 @@ fn opened<'t>(root: u32, read: impl Fn(u32) -> Option<LocationNode>) -> Option<N
             ))
         },
         |event| match event {
-            inline_location::WalkEvent::Open {
+            crate::naming_report::WalkEvent::Open {
                 value: (entity, key),
                 parent,
                 index,
@@ -2132,7 +2133,7 @@ fn opened<'t>(root: u32, read: impl Fn(u32) -> Option<LocationNode>) -> Option<N
                 });
                 Some(())
             }
-            inline_location::WalkEvent::Close { index } => {
+            crate::naming_report::WalkEvent::Close { index } => {
                 closed += 1;
                 nodes[index].closed = closed;
                 Some(())
