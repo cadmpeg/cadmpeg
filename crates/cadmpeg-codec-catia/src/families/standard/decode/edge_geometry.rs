@@ -1364,7 +1364,7 @@ pub(super) fn build_standard_edge_curve_with_deferred(
                         cache: None,
                     },
                 );
-                let _attached = procedures.add_curve(&mut ir.geometry, &id, procedural)?;
+                let _attached = procedures.add(&mut ir.geometry, &id, procedural)?;
                 param_range = Some(curve_parameter_range);
             }
         }

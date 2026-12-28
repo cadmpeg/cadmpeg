@@ -762,10 +762,9 @@ fn a_spatial_offset_of_a_spline_is_fitted_over_the_domain_of_the_spline() {
     for t in [0.0_f64, 0.31, 0.77, 1.0] {
         let normal = 0.25 / 1.0_f64.hypot(2.0 * t);
         let expected = Point3::new(2.0 * t - 2.0 * t * normal, 2.0 * t * t + normal, 0.0);
-        let actual =
-            crate::eval::decode::curve_point_solved(EvaluationAdmission::Standard, &fitted, t)
-                .unwrap()
-                .get();
+        let actual = crate::eval::decode::curve_point(EvaluationAdmission::Standard, &fitted, t)
+            .unwrap()
+            .get();
         assert!(actual.distance(expected) <= ir.tolerances.linear.get());
     }
 }
