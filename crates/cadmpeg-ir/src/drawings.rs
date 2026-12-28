@@ -1236,6 +1236,37 @@ mod tests {
     }
 
     #[test]
+    fn a_view_frame_is_perpendicular_for_the_near_parallel_pair() {
+        use super::View;
+        use crate::units::NonzeroVector;
+
+        let s = 1.0 / 3.0_f64.sqrt();
+        let axis = [s, s, s];
+        let axes = |tilt: f64| {
+            let view = View {
+                direction: NonzeroVector::new(axis),
+                x_direction: NonzeroVector::new([s + tilt, s, s]),
+                ..View::default()
+            };
+            view.axes()
+        };
+        let mut failures = Vec::new();
+        if axes(1.0e-12).is_some() {
+            failures.push("the 1e-12 step was accepted".to_owned());
+        }
+        match axes(2.0e-9) {
+            None => failures.push("the 2e-9 step was refused".to_owned()),
+            Some([x, _, z]) => {
+                let dot = z.dot(x).abs();
+                if dot > 1.0e-15 {
+                    failures.push(format!("2e-9 |dot| = {dot}"));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:?}");
+    }
+
+    #[test]
     fn a_stand_in_states_native_and_no_type() {
         let wire = record(&cadmpeg_core::json!({"kind": "native"}));
         let drawing: Drawing = json::from_value(wire.clone()).unwrap();
