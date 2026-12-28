@@ -1402,7 +1402,7 @@ fn decode_container<'a>(
             if segment.kind != crate::rse::SegmentKind::PmDc {
                 continue;
             }
-            let Some(version) = segment.registry.map(|join| join.version_major) else {
+            let Some(version) = segment.version_major() else {
                 continue;
             };
             if crate::pmdc::record_version_supported(version) {
@@ -1629,6 +1629,16 @@ fn decode_container<'a>(
         if let Some(loss) = crate::feature::thread::layout_native_loss(
             feature_inventory.thread_definition_layout_native,
         ) {
+            losses.push(loss);
+        }
+        let decimal_comma_threads = projected_operations
+            .values()
+            .filter(|operation| {
+                matches!(operation, Operation::Thread { decimal_comma_assumed: true, .. })
+                    || matches!(operation, Operation::Hole(hole) if hole.thread.as_ref().is_some_and(|thread| thread.decimal_comma_assumed))
+            })
+            .count();
+        if let Some(loss) = crate::feature::thread::decimal_comma_loss(decimal_comma_threads) {
             losses.push(loss);
         }
         losses.extend(crate::feature::thicken_operand_losses(read));

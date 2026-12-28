@@ -37,7 +37,7 @@ pub(crate) enum NativeReason {
 }
 
 impl NativeReason {
-    pub(crate) fn note(self) -> cadmpeg_ir::report::loss::LossNote {
+    fn note_for(self, corner: bool) -> cadmpeg_ir::report::loss::LossNote {
         let reason = match self {
             Self::VariableSets => {
                 "slot 1 variable-radius set collection is unresolved or empty".into()
@@ -76,8 +76,18 @@ impl NativeReason {
             Self::Radius => "edge-set radius length is unresolved or nonpositive".into(),
             Self::Result => "result-body collection is unresolved".into(),
         };
-        crate::loss::InventorLossCode::FeatureFilletOperandsNative
-            .note(format!("Retained Inventor fillet natively: {reason}."))
+        let (code, kind) = if corner {
+            (
+                crate::loss::InventorLossCode::FeatureSheetMetalCornerRoundOperandsNative,
+                "sheet-metal corner round",
+            )
+        } else {
+            (
+                crate::loss::InventorLossCode::FeatureFilletOperandsNative,
+                "fillet",
+            )
+        };
+        code.note(format!("Retained Inventor {kind} natively: {reason}."))
     }
 }
 
@@ -85,7 +95,7 @@ pub(crate) fn native_loss(
     reason: NativeReason,
     corner: bool,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    (corner || reason != NativeReason::EmptyItems).then(|| reason.note())
+    (corner || reason != NativeReason::EmptyItems).then(|| reason.note_for(corner))
 }
 
 const FORMLESS_SLOTS: usize = 10;
