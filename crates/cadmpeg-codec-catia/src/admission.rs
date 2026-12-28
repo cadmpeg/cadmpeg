@@ -38,15 +38,16 @@ impl<'a, 'b> FamilyEntityAdmission<'a, 'b> {
             // would record the trial and fuse the session, so the fallback
             // that still fits could not be kept.
             let limit = self.ctx.policy().limits.max_entities;
-            let used = base.checked_add(self.admitted);
-            let fits = used
-                .and_then(|used| limit.checked_sub(used))
-                .is_some_and(|left| count <= left);
-            if !fits {
+            let Some(used) = base.checked_add(self.admitted) else {
+                return Err(CodecError::malformed(
+                    "CATIA trial entity count overflows u64",
+                ));
+            };
+            if limit.checked_sub(used).is_none_or(|left| count > left) {
                 return Err(cadmpeg_core::decode::ResourceLimit::budget_exceeded(
                     cadmpeg_core::decode::ResourceDimension::Entities,
                     limit,
-                    used.unwrap_or(u64::MAX),
+                    used,
                     count,
                     operation,
                 )
