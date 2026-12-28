@@ -502,10 +502,7 @@ fn periodic_surface_lookup_rejects_a_cyclic_offset_graph() {
 
     let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
     assert_eq!(
-        crate::xt::carrier::offset::surface_parameter_periods_with_index(
-            &model_index,
-            &surfaces[0]
-        ),
+        cadmpeg_ir::eval::swept::model_surface_periods(&model_index, &surfaces[0]),
         [None, None]
     );
 }

@@ -2,14 +2,14 @@
 
 use super::*;
 use crate::document::CadIr;
-use crate::geometry::analytic::LineCurve;
+use crate::geometry::analytic::{CircleCurve, LineCurve};
 use crate::geometry::nurbs::NurbsCurve;
 use crate::geometry::surface_payloads::{
     AxisRevolutionSurfaceConstruction, LinearSweepSurfaceConstruction, OffsetSurfaceConstruction,
 };
 use crate::geometry::{Curve, CurveGeometry, SurfaceGeometry};
 use crate::ids::ProceduralSurfaceId;
-use std::f64::consts::FRAC_PI_2;
+use std::f64::consts::{FRAC_PI_2, TAU};
 
 fn surface_id(name: &str) -> SurfaceId {
     SurfaceId::mint(format!("test:ir:surface#{name}")).unwrap()
@@ -162,4 +162,42 @@ fn a_seed_on_a_turned_line_reaches_the_target() {
         .unwrap();
     assert!((u - FRAC_PI_2).abs() < 1.0e-12, "{u}");
     assert!((v - 500.0).abs() < 1.0e-9, "{v}");
+}
+
+#[test]
+fn a_sweep_and_its_offsets_repeat_with_the_directrix() {
+    let circle = |center| {
+        let axis = Vector3::new(0.0, 1.0, 0.0);
+        let circle = CircleCurve::try_new(center, axis, Vector3::new(1.0, 0.0, 0.0), 2.0);
+        SolvedCurveGeometry::Circle(circle.unwrap())
+    };
+    let origin = Point3::new(0.0, 0.0, 0.0);
+    let periods = |ir: &CadIr, surface: &SurfaceId| {
+        model_surface_periods(&ModelIndex::new_model_only(ir), surface)
+    };
+
+    let mut ir = CadIr::empty();
+    let tube = line_sweep(&mut ir, circle(origin), Vector3::new(0.0, 3.0, 0.0));
+    let offset = push_offset(&mut ir, "offset", tube.clone(), 0.5);
+    assert_eq!(periods(&ir, &tube), [Some(TAU), None]);
+    assert_eq!(periods(&ir, &offset), [Some(TAU), None]);
+
+    let mut ir = CadIr::empty();
+    let flat = line_sweep(
+        &mut ir,
+        line(origin, Vector3::new(1.0, 0.0, 0.0)),
+        Vector3::new(0.0, 0.0, 1.0),
+    );
+    assert_eq!(periods(&ir, &flat), [None, None]);
+
+    let mut ir = CadIr::empty();
+    let directrix = push_directrix(&mut ir, circle(Point3::new(8.0, 0.0, 0.0)));
+    let axis = Vector3::new(0.0, 0.0, 1.0);
+    let ring = AxisRevolutionSurfaceConstruction::try_new(directrix, origin, axis).unwrap();
+    let ring = push_surface(
+        &mut ir,
+        "ring",
+        ProceduralSurfaceDefinition::AxisRevolution(ring),
+    );
+    assert_eq!(periods(&ir, &ring), [Some(TAU), Some(TAU)]);
 }
