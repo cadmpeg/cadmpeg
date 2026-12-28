@@ -278,7 +278,19 @@ fn plate_group_regions(island_copies: bool) -> Option<Vec<SketchProfileRegion>> 
         )
     })
     .unwrap();
+    work.finish_selection();
     assert!(work.losses().is_empty());
+    let losses = work.coincident_losses([0; 2], "Feature 1");
+    let codes = losses
+        .iter()
+        .map(|loss| loss.code.local_code())
+        .collect::<Vec<_>>();
+    let expected: &[&str] = if selected.is_some() {
+        &["feature.profile-coincident-direction-assumed"]
+    } else {
+        &[]
+    };
+    assert_eq!(codes, expected);
     selected.map(|selected| {
         let crate::design::profiles::ProfileRef::Planar(
             crate::design::profiles::PlanarProfileRef::SketchRegions { regions, .. },

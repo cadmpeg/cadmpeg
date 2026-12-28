@@ -2687,7 +2687,17 @@ impl MemberRingRegions {
         allow_assumptions || !self.unnamed_split_ignored
     }
 
+    /// The assumptions that a selection reports. One ring with several walks
+    /// keeps the coincident-direction assumption of every ring.
     pub(super) fn assumed(&self, allow_assumptions: bool) -> ProfileNotes {
+        let by_identity = !allow_assumptions && self.identity_unique;
+        self.assumptions
+            .without(ProfileNotes::COINCIDENT.when(by_identity))
+    }
+
+    /// The assumptions that choose a region. A coincident edge on a ring with
+    /// one walk chooses none.
+    pub(super) fn deciding(&self, allow_assumptions: bool) -> ProfileNotes {
         let by_identity = !allow_assumptions && !self.coincident_direction;
         self.assumptions
             .without(ProfileNotes::COINCIDENT.when(by_identity))

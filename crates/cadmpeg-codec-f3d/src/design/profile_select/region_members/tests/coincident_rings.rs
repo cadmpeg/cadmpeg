@@ -88,6 +88,12 @@ fn a_coincident_exterior_and_an_island_settled_by_flags_select_both_atomic_regio
         )?;
         work.finish_selection();
         assert!(work.losses().is_empty());
+        let losses = work.coincident_losses([0; 2], "Feature 1");
+        let codes = losses
+            .iter()
+            .map(|loss| loss.code.local_code())
+            .collect::<Vec<_>>();
+        assert_eq!(codes, ["feature.profile-coincident-direction-assumed"]);
         Ok(selected)
     });
     let Some(PlanarProfileRef::SketchRegions { regions, .. }) = selected else {

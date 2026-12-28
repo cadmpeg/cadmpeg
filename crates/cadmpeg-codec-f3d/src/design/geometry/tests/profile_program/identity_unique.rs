@@ -126,4 +126,5 @@ fn a_coincident_edge_on_a_ring_with_two_walks_needs_its_direction_flag() {
     .unwrap();
     assert!(!selected.identity_unique);
     assert!(selected.assumed(false).holds(ProfileNotes::COINCIDENT));
+    assert!(selected.deciding(false).holds(ProfileNotes::COINCIDENT));
 }
