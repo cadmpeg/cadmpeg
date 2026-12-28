@@ -1878,7 +1878,7 @@ impl CurvePole for FinitePoint3 {
     fn from_homogeneous(
         spline: homogeneous::HomogeneousSpline,
     ) -> Result<SplineCurve<Self>, NurbsError> {
-        spline.into_curve()
+        spline.into_curve().map(|curve| curve.0)
     }
 }
 
@@ -1906,7 +1906,7 @@ impl CurvePole for FinitePoint2 {
     fn from_homogeneous(
         spline: homogeneous::HomogeneousSpline,
     ) -> Result<SplineCurve<Self>, NurbsError> {
-        spline.into_pcurve()
+        spline.into_pcurve().map(|pcurve| pcurve.0)
     }
 }
 
@@ -2211,10 +2211,10 @@ where
 #[serde(deny_unknown_fields)]
 #[serde(bound(deserialize = "P: ::serde::de::DeserializeOwned"))]
 pub(super) struct SplineWire<P> {
-    degree: u32,
-    knots: Vec<f64>,
-    poles: NurbsPoles<P>,
-    periodic: bool,
+    pub(super) degree: u32,
+    pub(super) knots: Vec<f64>,
+    pub(super) poles: NurbsPoles<P>,
+    pub(super) periodic: bool,
 }
 
 macro_rules! impl_spline_wrapper {
