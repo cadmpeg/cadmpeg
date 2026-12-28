@@ -374,7 +374,7 @@ fn design_state_base_rule(
 ) {
     use cadmpeg_ir::report::check::Check;
     use cadmpeg_ir::rule_name;
-    use StateBaseIssue::*;
+    use StateBaseIssue::{Current, Empty, Fragment, Missing, Rollback};
     match issue {
         Rollback => (
             Check::Design,

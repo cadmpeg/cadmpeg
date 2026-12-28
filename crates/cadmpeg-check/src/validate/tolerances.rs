@@ -21,6 +21,7 @@ pub(super) enum ToleranceIssue {
     NoRule,
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct ToleranceSubject<'a> {
     pub(super) entity: &'a str,
     pub(super) quantity: Option<PmiQuantity>,

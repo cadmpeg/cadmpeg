@@ -87,7 +87,7 @@ pub(super) fn check_dimension_statements(
 }
 
 fn dimension_rule(issue: ToleranceIssue) -> (Check, cadmpeg_ir::report::check::RuleName) {
-    use ToleranceIssue::*;
+    use ToleranceIssue::{Caps, Dec, Fit, Limit, Mate, NoEntry, NoRule, Order, Qty};
     match issue {
         Qty => (
             Check::Pmi,

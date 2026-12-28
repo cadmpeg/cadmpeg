@@ -21,7 +21,7 @@ fn check_profile_or_path<O: cadmpeg_ir::design::selection::MemberOrder>(
     field: &str,
     noun: &str,
     selection: &cadmpeg_ir::design::selection::Selection<O>,
-    rules: [cadmpeg_ir::report::check::RuleName; 2],
+    rules: &[cadmpeg_ir::report::check::RuleName; 2],
     allowed: impl Fn(Class) -> bool,
     findings: &mut Vec<Finding>,
 ) {
@@ -76,7 +76,7 @@ pub(super) fn check_profile(
                 )
         )
     };
-    check_profile_or_path(site, field, "profile", profile, rules, ok, findings);
+    check_profile_or_path(site, field, "profile", profile, &rules, ok, findings);
 }
 
 pub(super) fn check_path(
@@ -105,7 +105,7 @@ pub(super) fn check_path(
                 | Class::Name(NameKind::Edge | NameKind::Curve)
         )
     };
-    check_profile_or_path(site, field, "path", path, rules, ok, findings);
+    check_profile_or_path(site, field, "path", path, &rules, ok, findings);
 }
 
 #[derive(Clone, Copy)]

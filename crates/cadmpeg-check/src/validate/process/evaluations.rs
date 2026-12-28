@@ -375,7 +375,9 @@ fn process_state_base_rule(
     cadmpeg_ir::report::check::Check,
     cadmpeg_ir::report::check::RuleName,
 ) {
-    use crate::validate::design::evaluations::StateBaseIssue::*;
+    use crate::validate::design::evaluations::StateBaseIssue::{
+        Current, Empty, Fragment, Missing, Rollback,
+    };
     use cadmpeg_ir::report::check::Check;
     use cadmpeg_ir::rule_name;
     match issue {

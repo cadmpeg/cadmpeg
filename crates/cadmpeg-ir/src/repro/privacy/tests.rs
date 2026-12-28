@@ -125,12 +125,13 @@ fn projected_record<T: serde::de::DeserializeOwned + serde::Serialize>(record: &
     })
     .unwrap();
     let mut replacements = BTreeMap::from([(id.to_owned(), id.to_owned())]);
+    let empty = RecordFields::default();
     sanitize(
         &mut row,
         "",
         "",
         false,
-        SanitizeTarget::Native(&fields[id]),
+        SanitizeTarget::Native(fields.get(id).unwrap_or(&empty)),
         &mut replacements,
     );
     row
