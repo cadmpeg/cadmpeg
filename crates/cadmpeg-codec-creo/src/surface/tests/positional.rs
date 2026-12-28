@@ -230,6 +230,36 @@ fn positional_torus_frame_rejects_nonfinite_or_invalid_components() {
 mod cones;
 
 #[test]
+fn positional_torus_admits_rotation_prefix_within_support_frame_tolerance() {
+    // Column 0 = (1 + 3e-10, 0, 0), column 1 = (0, 1, 0), column 2 = (0, 0, 1).
+    // rigid_deviation is ~6e-10: within 1e-9 (admitted by rotation_plane_axes),
+    // outside 2e-10 (previously rejected by orthonormal_local_system_frame).
+    let mut body = Vec::new();
+    let near_unit = 1.0 + 3.0e-10;
+    body.push(0x28);
+    body.extend_from_slice(&near_unit.to_be_bytes()[1..]);
+    // Remaining 8 rotation slots + 3 origin slots: 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0
+    body.extend_from_slice(&[0x18, 0xe5, 0x0f, 0x18, 0xe5, 0x0f, 0x18, 0xe5]);
+    // major radius = 10.0, minor radius = 2.0 (0x2d = 0x40-high 7-byte IEEE form).
+    body.push(0x2d);
+    body.extend_from_slice(&10.0_f64.to_be_bytes()[1..]);
+    body.push(0x2d);
+    body.extend_from_slice(&2.0_f64.to_be_bytes()[1..]);
+
+    let cache = crate::scalar::ScalarCache::default();
+    let prefix = crate::scalar::decode_cylinder_rotation_prefix(&body, &cache);
+    assert!(
+        prefix.is_some(),
+        "test setup must be admitted by decode_cylinder_rotation_prefix"
+    );
+    let torus = crate::surface::decode_positional_torus_after_envelope(&body, 0, &cache);
+    assert!(
+        torus.is_some(),
+        "decode_positional_torus_after_envelope must match decode_cylinder_rotation_prefix tolerance"
+    );
+}
+
+#[test]
 fn positional_frames_admit_by_the_ir_orthonormal_frame_measurement() {
     use crate::surface::PositionalFrame;
     use cadmpeg_ir::math::Vector3;

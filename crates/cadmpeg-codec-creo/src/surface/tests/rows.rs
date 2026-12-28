@@ -115,6 +115,70 @@ fn a_header_inside_a_prototype_parameter_does_not_repeat_the_id_of_a_row() {
 }
 
 #[test]
+fn a_header_inside_a_prototype_parameter_gap_does_not_remove_a_real_row() {
+    let payload = b"srf_array\0\xf8\x01srf_prim_ptr(torus)\0\xe3\
+        \xe0\x02radius1\0\x0e\xe3\x07\x26\x04\x01\x00\x00\
+        \xe0\x02radius2\0\x0e\xe3\x07\x26\x05\x01\x00\x00";
+
+    let ids_and_features: Vec<_> = rows(payload)
+        .iter()
+        .map(|row| (row.id, row.feature_id))
+        .collect();
+    assert_eq!(ids_and_features, [(7, 5)]);
+}
+
+#[test]
+fn contour_records_report_a_loss_for_a_truncated_contour_chain() {
+    let mut payload = b"srf_array\0\xf8\x01".to_vec();
+    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
+    payload.extend_from_slice(&[0x18, 0xe3, 0x18, 0xe3]);
+    // Canonical 2-byte curve header id (0x80, 0x01), trv = 0x01, truncated envelope.
+    payload.extend_from_slice(&[0x80, 0x01, 0x01, 0x18]);
+    let parsed_rows = rows(&payload);
+    assert_eq!(parsed_rows.len(), 1);
+    let mut losses = Vec::new();
+    let contours = super::with_decode_ctx(&payload, |ctx| {
+        crate::surface::contour_records_for_rows_cached(
+            ctx,
+            &crate::scalar::ScalarCache::from_section(&payload),
+            &payload,
+            &parsed_rows,
+            &[],
+            &mut losses,
+        )
+    });
+    assert!(contours.is_empty());
+    assert!(
+        !losses.is_empty(),
+        "truncated contour chain must push a loss note"
+    );
+}
+
+#[test]
+fn tabulated_cylinder_curve_replay_reports_a_loss_when_damaged() {
+    let mut payload = b"srf_array\0\xf8\x01".to_vec();
+    payload.extend_from_slice(&[7, 0x2c, 4, 0x01, 0, 0, 0x18, 0xe3]);
+    // Curve id 5 followed by the 12-byte tabulated replay SIGNATURE, then truncated bytes.
+    payload.extend_from_slice(&[
+        0x05, 0x13, 0xe2, 0x01, 0x00, 0x03, 0x18, 0xe6, 0x0f, 0xe6, 0xf8, 0x04, 0xf7,
+    ]);
+    payload.extend_from_slice(b"crv_array\0\xf8\x00");
+
+    let result = crate::test_support::decode_section("ND:0:VisibGeom:0", payload);
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            loss.kind == cadmpeg_ir::report::loss::LossKind::GeometryNotTransferred
+                && !matches!(
+                    loss.code.as_str(),
+                    "geometry.visibgeom-surface-untransferred"
+                )
+        }),
+        "damaged tabulated cylinder replay must record a loss note: {:?}",
+        result.report().losses
+    );
+}
+
+#[test]
 fn tabulated_cylinder_frame_rejects_nonfinite_coordinates() {
     let prefixes = [0x18; 6];
     for index in 0..6 {
