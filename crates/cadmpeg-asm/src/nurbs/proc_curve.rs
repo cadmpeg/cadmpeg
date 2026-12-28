@@ -2703,15 +2703,29 @@ pub(crate) fn parse_analytic_surface(
         "cone" => {
             let axis = cur.take_vector3()?;
             let major = cur.take_vector3()?;
-            let ratio = cur.take_f64()?;
-            skip_cone_bound(cur)?;
-            skip_cone_bound(cur)?;
-            let sine = cur.take_f64()?;
-            let cosine = cur.take_f64()?;
-            let u_scale = cur.take_f64()?;
+            let (ratio, sine, cosine, u_scale) = if with_chart {
+                let ratio = cur.take_f64()?;
+                skip_cone_bound(cur)?;
+                skip_cone_bound(cur)?;
+                let sine = cur.take_f64()?;
+                let cosine = cur.take_f64()?;
+                let u_scale = cur.take_f64()?;
+                (ratio, sine, cosine, Some(u_scale))
+            } else {
+                let ratio = cur.take_f64().unwrap_or(1.0);
+                // Short/legacy cone records omit optional bound flags and `u_scale`.
+                for _ in 0..2 {
+                    if cur.take_bool() == Some(true) {
+                        cur.take_f64()?;
+                    }
+                }
+                let sine = cur.take_f64().unwrap_or(0.0);
+                let cosine = cur.take_f64().unwrap_or(1.0);
+                (ratio, sine, cosine, None)
+            };
             let surface = analytic::cone(origin, axis, major, ratio, [sine, cosine])?;
             let chart = with_chart
-                .then(|| SupportChart::cone(sine, cosine, ratio, u_scale, cur.take_bool()?))
+                .then(|| SupportChart::cone(sine, cosine, ratio, u_scale?, cur.take_bool()?))
                 .map(|c| c.ok_or(()))
                 .transpose()
                 .ok()?;

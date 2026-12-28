@@ -2148,13 +2148,7 @@ impl AsmIncrementalEngine {
         for (slot, res_opt) in s1.pcurves {
             if let Some(old) = old_pcurves.get(slot) {
                 self.state.unit_trace_totals.remove_trace(&old.trace);
-                if old.undecoded_uses > 0 {
-                    stats_sub_kind(
-                        &mut self.state.stats.undecoded_pcurve_kinds,
-                        &old.head_name,
-                        old.undecoded_uses,
-                    );
-                }
+                apply_raw_pcurve_stats(&mut self.state.stats, old, false);
                 if let Some((k, _)) = &old.raw_pcurve {
                     AsmPagedArenas::remove(
                         &mut self.state.arenas.pcurves,
@@ -2166,13 +2160,7 @@ impl AsmIncrementalEngine {
             }
             if let Some(res) = res_opt {
                 self.state.unit_trace_totals.add_trace(&res.trace);
-                if res.undecoded_uses > 0 {
-                    stats_add_kind(
-                        &mut self.state.stats.undecoded_pcurve_kinds,
-                        &res.head_name,
-                        res.undecoded_uses,
-                    );
-                }
+                apply_raw_pcurve_stats(&mut self.state.stats, &res, true);
                 if let Some((k, pc)) = &res.raw_pcurve {
                     AsmPagedArenas::set(
                         &mut self.state.arenas.pcurves,
@@ -3418,13 +3406,7 @@ impl AsmIncrementalEngine {
                 .is_some_and(|u| u.pcurve_decoded);
             if let Some(old) = self.state.raw_pcurve_units.remove(slot) {
                 self.state.unit_trace_totals.remove_trace(&old.trace);
-                if old.undecoded_uses > 0 {
-                    stats_sub_kind(
-                        &mut self.state.stats.undecoded_pcurve_kinds,
-                        &old.head_name,
-                        old.undecoded_uses,
-                    );
-                }
+                apply_raw_pcurve_stats(&mut self.state.stats, &old, false);
                 if let Some((k, _)) = &old.raw_pcurve {
                     AsmPagedArenas::remove(
                         &mut self.state.arenas.pcurves,
@@ -3437,13 +3419,7 @@ impl AsmIncrementalEngine {
             let new_decoded = res_opt.as_ref().is_some_and(|r| r.pcurve_decoded);
             if let Some(res) = res_opt {
                 self.state.unit_trace_totals.add_trace(&res.trace);
-                if res.undecoded_uses > 0 {
-                    stats_add_kind(
-                        &mut self.state.stats.undecoded_pcurve_kinds,
-                        &res.head_name,
-                        res.undecoded_uses,
-                    );
-                }
+                apply_raw_pcurve_stats(&mut self.state.stats, &res, true);
                 if let Some((k, pc)) = &res.raw_pcurve {
                     AsmPagedArenas::set(
                         &mut self.state.arenas.pcurves,
@@ -5667,6 +5643,35 @@ fn find_emitted_curve_in(
         }
     }
     None
+}
+
+fn apply_raw_pcurve_stats(stats: &mut Stats, unit: &RawPcurveUnitResult, add: bool) {
+    if unit.undecoded_uses > 0 {
+        if add {
+            stats_add_kind(
+                &mut stats.undecoded_pcurve_kinds,
+                &unit.head_name,
+                unit.undecoded_uses,
+            );
+        } else {
+            stats_sub_kind(
+                &mut stats.undecoded_pcurve_kinds,
+                &unit.head_name,
+                unit.undecoded_uses,
+            );
+        }
+    }
+    if add {
+        stats.pcurve_interval_fallbacks += unit.interval_fallbacks;
+        stats.pcurve_tail_flags_dropped += unit.tail_flags_dropped;
+    } else {
+        stats.pcurve_interval_fallbacks = stats
+            .pcurve_interval_fallbacks
+            .saturating_sub(unit.interval_fallbacks);
+        stats.pcurve_tail_flags_dropped = stats
+            .pcurve_tail_flags_dropped
+            .saturating_sub(unit.tail_flags_dropped);
+    }
 }
 
 fn stats_add_kind(map: &mut BTreeMap<String, usize>, key: &str, count: usize) {

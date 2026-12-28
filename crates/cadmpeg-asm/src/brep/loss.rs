@@ -2,7 +2,6 @@
 //! What a kernel decode left out or assumed, and the retention of the source
 //! records that hold it.
 
-use super::attributes::UNNAMED_RECORD;
 use super::stats::{self, Stats};
 use super::transfer::AsmTransferRemainder;
 use super::{
@@ -31,7 +30,8 @@ pub fn unmapped_support_chart_message(curve_id: &str, side: usize) -> String {
 type Kinds = BTreeMap<String, usize>;
 
 /// Why the decode kept a source record beside the document.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum RetainedKind {
     /// A tolerant vertex whose tolerance is not positive and finite.
     Vertex,
@@ -41,24 +41,6 @@ pub enum RetainedKind {
     Shell,
     /// A record whose name has no leading component.
     Unnamed,
-}
-
-impl RetainedKind {
-    /// Reads the kind from the identity that the decode gives a retained
-    /// record. `None` for the source record of a carrier; no [`AsmLoss`] counts
-    /// these records.
-    #[must_use]
-    pub fn of(record: &UnknownRecord) -> Option<Self> {
-        let id = record.id().as_str();
-        let scope = id.split_once('#').map_or(id, |(scope, _)| scope);
-        match scope.rsplit(':').next()? {
-            "tvertex" => Some(Self::Vertex),
-            "tedge" => Some(Self::Edge),
-            "shell" => Some(Self::Shell),
-            UNNAMED_RECORD => Some(Self::Unnamed),
-            _ => None,
-        }
-    }
 }
 
 /// One thing that a kernel decode left out or assumed. The text names what is
@@ -394,7 +376,7 @@ impl AsmTransferRemainder {
 
 fn losses<'a>(
     unknowns: &'a [UnknownRecord],
-    retained_kinds: &'a crate::fast_hash::FastMap<cadmpeg_ir::ids::UnknownId, RetainedKind>,
+    retained_kinds: &'a BTreeMap<cadmpeg_ir::ids::UnknownId, RetainedKind>,
     unbounded_faces: &'a [UnboundedFace],
     stats: &'a Stats,
     undecoded_edges: &'a [UndecodedProceduralCurveEdge],
@@ -450,12 +432,7 @@ fn losses<'a>(
     losses.extend(
         unknowns
             .iter()
-            .filter_map(|record| {
-                retained_kinds
-                    .get(record.id())
-                    .copied()
-                    .or_else(|| RetainedKind::of(record))
-            })
+            .filter_map(|record| retained_kinds.get(record.id()).copied())
             .map(AsmLoss::RecordRetained),
     );
     losses.extend(unbounded_faces.iter().map(AsmLoss::FaceBoundaryUnstated));
@@ -569,13 +546,14 @@ pub fn retain_records(
     fidelity: &mut SourceFidelity,
     format: &str,
     records: Vec<UnknownRecord>,
+    retained_kinds: &BTreeMap<cadmpeg_ir::ids::UnknownId, RetainedKind>,
 ) -> Result<(), CodecError> {
     let records = records
         .into_iter()
         .map(|record| {
             // A tolerant vertex or edge is in the topology without its tolerance.
             let typed = matches!(
-                RetainedKind::of(&record),
+                retained_kinds.get(record.id()).copied(),
                 Some(RetainedKind::Vertex | RetainedKind::Edge)
             );
             if record.untyped().is_empty() && !typed {

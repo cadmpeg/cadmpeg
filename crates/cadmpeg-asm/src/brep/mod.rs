@@ -172,8 +172,7 @@ pub struct AsmBrep {
     #[serde(skip)]
     pub approximated_procedural_curve_edges: Vec<ApproximatedProceduralCurveEdge>,
     /// Structural retention reasons recorded alongside `unknowns`.
-    #[serde(skip)]
-    pub retained_kinds: FastMap<cadmpeg_ir::ids::UnknownId, loss::RetainedKind>,
+    pub retained_kinds: std::collections::BTreeMap<cadmpeg_ir::ids::UnknownId, loss::RetainedKind>,
 }
 
 /// A face record that states no loop on a surface whose domain is unbounded.
@@ -340,7 +339,7 @@ impl<'de> Deserialize<'de> for AsmBrep {
             withheld: Vec::new(),
             undecoded_procedural_curve_edges: Vec::new(),
             approximated_procedural_curve_edges: Vec::new(),
-            retained_kinds: FastMap::default(),
+            retained_kinds: std::collections::BTreeMap::new(),
         })
     }
 }

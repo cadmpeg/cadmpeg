@@ -171,6 +171,14 @@ impl Stats {
         }
     }
 
+    pub(crate) fn record_pcurve_interval_fallback(&mut self, fell_back: bool) {
+        self.pcurve_interval_fallbacks += usize::from(fell_back);
+    }
+
+    pub(crate) fn record_pcurve_tail_flags_dropped(&mut self, dropped: bool) {
+        self.pcurve_tail_flags_dropped += usize::from(dropped);
+    }
+
     pub(super) fn merge(&mut self, other: &Self) {
         let (plain, by_kind) = self.counts(other);
         for (total, count) in plain {

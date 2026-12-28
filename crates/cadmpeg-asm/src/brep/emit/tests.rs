@@ -1876,6 +1876,11 @@ fn body_with_undecodable_transform_reports_a_loss() {
     assert_eq!(brep.bodies.len(), 1);
     assert!(brep.bodies[0].transform.is_none());
     assert!(
+        brep.transform_hints.is_empty(),
+        "undecodable body transform must not emit transform_hints: {:?}",
+        brep.transform_hints
+    );
+    assert!(
         !brep.losses().is_empty() || !brep.unknowns.is_empty(),
         "undecodable body transform (scale=0) was silently dropped with no loss or retained record"
     );

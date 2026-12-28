@@ -56,7 +56,7 @@ pub struct AsmTransferRemainder {
     pub approximated_procedural_curve_edges: Vec<ApproximatedProceduralCurveEdge>,
     /// Structural retention reasons recorded alongside `unknowns`.
     pub retained_kinds:
-        crate::fast_hash::FastMap<cadmpeg_ir::ids::UnknownId, super::loss::RetainedKind>,
+        std::collections::BTreeMap<cadmpeg_ir::ids::UnknownId, super::loss::RetainedKind>,
 }
 
 /// Neutral geometry and source links available to an inspecting codec.

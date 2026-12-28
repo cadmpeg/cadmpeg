@@ -393,7 +393,7 @@ fn build_result(
     let mut given_up = Vec::new();
     let mut kept = Vec::with_capacity(remainder.unknowns.len());
     for record in std::mem::take(&mut remainder.unknowns) {
-        if RetainedKind::of(&record) != Some(RetainedKind::Shell) {
+        if remainder.retained_kinds.get(record.id()).copied() != Some(RetainedKind::Shell) {
             kept.push(record);
             continue;
         }
@@ -478,6 +478,7 @@ fn build_result(
         &mut source_fidelity,
         FORMAT,
         remainder.unknowns,
+        &remainder.retained_kinds,
     )?;
     GivenUpPart::commit_all(
         given_up,

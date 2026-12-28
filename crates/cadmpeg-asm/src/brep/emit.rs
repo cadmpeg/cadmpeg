@@ -4071,9 +4071,8 @@ pub(super) fn emit_pcurves_dense(
                 }
             }
             let (metadata, tail_flags_dropped) = pcurve_metadata(r)?;
-            if tail_flags_dropped {
-                out.stats.pcurve_tail_flags_dropped += 1;
-            }
+            out.stats
+                .record_pcurve_tail_flags_dropped(tail_flags_dropped);
             out.pcurves.push(Pcurve {
                 id: <PcurveId>::from(id_cache.for_pos(canon, i)),
                 geometry,
@@ -4818,7 +4817,8 @@ pub(super) fn emit_containers_dense(
                 if let Some(t_pos) = transform_pos.filter(|_| decoded_transform.is_some()) {
                     reach.insert(t_pos, R_KEPT_TRANSFORM);
                 }
-                if let Some(transform) = transform_record.filter(|_| !reach.neutral && !reach.unit)
+                if let Some(transform) = transform_record
+                    .filter(|_| decoded_transform.is_some() && !reach.neutral && !reach.unit)
                 {
                     let mut flags = transform.tokens.iter().filter_map(|token| match token {
                         Token::True => Some(true),
@@ -5108,6 +5108,7 @@ pub(super) fn count_other_records_dense(
         | R_LOOP
         | R_COEDGE
         | super::dense::R_COEDGE_OWNER_MISMATCH
+        | super::dense::R_CONSUMED_TOPOLOGY
         | R_EDGE
         | R_VERTEX
         | R_POINT

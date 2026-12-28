@@ -94,12 +94,14 @@ fn settle_losses_excludes_only_carrier_records_and_includes_support_charts() {
         Vec::new(),
         Vec::new(),
     ));
+    let tvertex_id = UnknownId::try_from("test:brep:tvertex#1").unwrap();
     brep.unknowns.push(UnknownRecord::retained(
-        UnknownId::try_from("test:brep:tvertex#1").unwrap(),
+        tvertex_id.clone(),
         0,
         Vec::new(),
         Vec::new(),
     ));
+    brep.retained_kinds.insert(tvertex_id, RetainedKind::Vertex);
     brep.stats.partial_procedural_supports = 2;
     brep.stats.other_record_kinds.insert("mesh_data".into(), 3);
 
@@ -191,4 +193,51 @@ fn unread_record_named_like_sentinel_is_reported_as_unread() {
         )),
         "unread records matching sentinel keys were dropped or misclassified: {losses:#?}"
     );
+}
+
+#[test]
+fn referenced_subshell_and_wire_are_not_reported_unread() {
+    use crate::brep::{decode_with_header, DecodePurpose};
+    use crate::sab::{Record, Token};
+    let rec = |index: usize, name: &str, refs: &[i64], extra: Vec<Token>| {
+        let mut tokens: Vec<Token> = refs.iter().copied().map(Token::Ref).collect();
+        tokens.extend(extra);
+        Record {
+            index,
+            name: name.into(),
+            tokens: tokens.into(),
+            offset: 0,
+            len: 0,
+        }
+    };
+    let records = [
+        rec(0, "body", &[-1, -1, -1, 1], vec![]),
+        rec(1, "lump", &[-1, -1, -1, -1, 2, 0], vec![]),
+        rec(2, "shell", &[-1, -1, -1, -1, 3, -1, -1, 1], vec![]),
+        rec(3, "subshell", &[-1, -1, -1, 2, -1, -1, -1, 4], vec![]),
+        rec(4, "wire", &[-1, -1, -1, -1, -1, 3, -1], vec![Token::False]),
+        // Unreferenced records of the same kinds must still be reported unread.
+        rec(10, "subshell", &[-1, -1, -1, -1, -1, -1, -1, -1], vec![]),
+        rec(
+            11,
+            "wire",
+            &[-1, -1, -1, -1, -1, -1, -1],
+            vec![Token::False],
+        ),
+    ];
+    let brep = crate::test_support::with_service_context(&[], |ctx| {
+        decode_with_header(
+            ctx,
+            &records,
+            &[],
+            None,
+            "stream",
+            crate::asm_format!("f3d"),
+            DecodePurpose::Model,
+        )
+        .expect("decode succeeds")
+    })
+    .expect("service context");
+    assert_eq!(brep.stats.unread_record_kinds.get("subshell"), Some(&1));
+    assert_eq!(brep.stats.unread_record_kinds.get("wire"), Some(&1));
 }

@@ -323,6 +323,10 @@ pub(crate) struct RawPcurveUnitResult {
     pub(crate) coedge_ranges: FastMap<i64, [f64; 2]>,
     /// Count of failed coedge uses of this pcurve (`stats.undecoded_pcurve_kinds[head]`).
     pub(crate) undecoded_uses: usize,
+    /// Count of coedge uses that fell back to the full pcurve knot domain.
+    pub(crate) interval_fallbacks: usize,
+    /// Count of emitted pcurves whose four inline tail flags were dropped.
+    pub(crate) tail_flags_dropped: usize,
     pub(crate) head_name: String,
     pub(crate) trace: DecodeTrace,
 }
@@ -361,6 +365,8 @@ fn compute_raw_pcurve_unit_inner(
             raw_nurbs: None,
             coedge_ranges: FastMap::default(),
             undecoded_uses: 0,
+            interval_fallbacks: 0,
+            tail_flags_dropped: 0,
             head_name: String::new(),
             trace: empty_trace,
         });
@@ -372,6 +378,8 @@ fn compute_raw_pcurve_unit_inner(
             raw_nurbs: None,
             coedge_ranges: FastMap::default(),
             undecoded_uses: 0,
+            interval_fallbacks: 0,
+            tail_flags_dropped: 0,
             head_name: String::new(),
             trace: empty_trace,
         });
@@ -388,6 +396,7 @@ fn compute_raw_pcurve_unit_inner(
     let mut last_nurbs: Option<PcurveNurbs> = None;
     let mut coedge_ranges = FastMap::default();
     let mut undecoded_uses = 0_usize;
+    let mut interval_fallbacks = 0_usize;
 
     for &PcurveUseSite {
         coedge_slot,
@@ -407,7 +416,8 @@ fn compute_raw_pcurve_unit_inner(
             || surface_chart(surface_slot.and_then(|s| graph.record(s))),
             |_, _| None,
         )?;
-        if let Some((nurbs_pc, interval, _fallback)) = normalized {
+        if let Some((nurbs_pc, interval, fallback)) = normalized {
+            interval_fallbacks += usize::from(fallback);
             last_nurbs = Some(nurbs_pc);
             coedge_ranges.insert(coedge_slot, interval);
         } else {
@@ -415,8 +425,10 @@ fn compute_raw_pcurve_unit_inner(
         }
     }
 
+    let mut tail_flags_dropped = 0_usize;
     let raw_pcurve = if let Some(nurbs_pc) = &last_nurbs {
-        let (metadata, _tail_flags_dropped) = pcurve_metadata(prec)?;
+        let (metadata, dropped) = pcurve_metadata(prec)?;
+        tail_flags_dropped = usize::from(dropped);
         let pcurve = Arc::new(Pcurve {
             id: minter.pcurve(pc_slot),
             geometry: PcurveGeometry::Nurbs {
@@ -435,6 +447,8 @@ fn compute_raw_pcurve_unit_inner(
         raw_nurbs: last_nurbs,
         coedge_ranges,
         undecoded_uses,
+        interval_fallbacks,
+        tail_flags_dropped,
         head_name: prec.head().to_owned(),
         trace: empty_trace,
     })

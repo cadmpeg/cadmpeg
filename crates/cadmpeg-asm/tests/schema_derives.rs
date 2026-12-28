@@ -31,6 +31,10 @@ fn every_asm_brep_schema_position_has_one_spelling() {
     ] {
         map.insert("synthetic".to_owned(), 1);
     }
+    populated.retained_kinds.insert(
+        cadmpeg_ir::ids::UnknownId::try_from("f3d:brep:tvertex#1").expect("unknown id"),
+        cadmpeg_asm::brep::loss::RetainedKind::Vertex,
+    );
     let populated = json::to_value(populated).expect("B-rep serializes");
     let mut native = empty.clone();
     let id = "f3d:brep:entity#1";

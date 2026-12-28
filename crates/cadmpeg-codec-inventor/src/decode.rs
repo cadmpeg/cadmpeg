@@ -914,6 +914,7 @@ fn decode_container<'a>(
         unknowns: mut kernel_unknowns,
         stats: kernel_stats,
         annotation_records: mut kernel_annotations,
+        retained_kinds: mut kernel_retained_kinds,
         ..
     } = remainder;
     let absent = Read::Absent;
@@ -1297,6 +1298,7 @@ fn decode_container<'a>(
                 kernel_loss,
             ));
             kernel_unknowns.extend(remainder.unknowns);
+            kernel_retained_kinds.extend(remainder.retained_kinds);
             kernel_annotations.extend(remainder.annotation_records);
             changed_solid_stats = Some(remainder.stats);
         }
@@ -1941,6 +1943,7 @@ fn decode_container<'a>(
         &mut source_fidelity,
         "inventor",
         kernel_unknowns,
+        &kernel_retained_kinds,
     )?;
     let kernel_unknown_record_count = ir.native_unknowns("inventor")?.len();
     GivenUpPart::commit_all(given_up, ctx, &mut ir, &mut source_fidelity, &mut losses)?;
@@ -2937,11 +2940,28 @@ pub(crate) fn retain_history_unknowns(
         .annotations
         .provenance
         .extend(provenance.build().provenance);
+    let mut retained_kinds = BTreeMap::new();
+    for (ordinal, record) in &state_unknowns {
+        if let Some(kind) = decoded_states
+            .get(ordinal)
+            .and_then(|state| state.retained_kinds.get(record.id()))
+            .copied()
+        {
+            retained_kinds.insert(record.id().clone(), kind);
+        }
+    }
     let records = state_unknowns
         .into_iter()
         .map(|(_, record)| record)
         .collect();
-    retain_records(ctx, ir, source_fidelity, "inventor", records)
+    retain_records(
+        ctx,
+        ir,
+        source_fidelity,
+        "inventor",
+        records,
+        &retained_kinds,
+    )
 }
 
 fn kernel_stream_name(stream: &str) -> cadmpeg_ir::StreamName {

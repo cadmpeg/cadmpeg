@@ -425,17 +425,14 @@ pub(crate) fn edge_curve_sense(record: &Record) -> Option<(i64, Sense)> {
     Some((record.ref_at(8)?, sense_at(record, 9)))
 }
 
-pub(super) fn curve_use_flag(sense: Sense) -> u8 {
-    match sense {
-        Sense::Forward => 1,
-        Sense::Reversed => 2,
-    }
-}
-
 pub(crate) fn curve_senses(records: &[Record]) -> crate::fast_hash::FastMap<i64, u8> {
     let mut senses = crate::fast_hash::FastMap::default();
     for (index, sense) in records.iter().filter_map(edge_curve_sense) {
-        *senses.entry(index).or_insert(0u8) |= curve_use_flag(sense);
+        let bit = match sense {
+            Sense::Forward => 1,
+            Sense::Reversed => 2,
+        };
+        *senses.entry(index).or_insert(0u8) |= bit;
     }
     senses
 }
@@ -1479,5 +1476,50 @@ mod tests {
         };
         assert!(is_point_edge(RecordKind::Edge, &with_ident));
         assert!(is_point_edge(RecordKind::TEdge, &tedge));
+    }
+
+    #[test]
+    fn decode_surface_reads_short_cone_record_without_u_scale_or_bounds() {
+        let short_cone = Record {
+            index: 1,
+            name: "cone-surface".into(),
+            tokens: vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Position([0.0, 0.0, 0.0]),
+                Token::Vector3([0.0, 0.0, 1.0]),
+                Token::Vector3([1.0, 0.0, 0.0]),
+                Token::Double(1.0),
+                Token::Double(0.0),
+                Token::Double(1.0),
+            ]
+            .into(),
+            offset: 0,
+            len: 0,
+        };
+        let (surface, inward) =
+            super::decode_surface(&short_cone).expect("short cone without bounds or u_scale");
+        assert!(!inward);
+        assert!(matches!(
+            surface,
+            SolvedSurfaceGeometry::Cone { .. } | SolvedSurfaceGeometry::Cylinder { .. }
+        ));
+        let minimal_cone = Record {
+            index: 2,
+            name: "cone-surface".into(),
+            tokens: vec![
+                Token::Ref(-1),
+                Token::Long(-1),
+                Token::Ref(-1),
+                Token::Position([0.0, 0.0, 0.0]),
+                Token::Vector3([0.0, 0.0, 1.0]),
+                Token::Vector3([2.0, 0.0, 0.0]),
+            ]
+            .into(),
+            offset: 0,
+            len: 0,
+        };
+        assert!(super::decode_surface(&minimal_cone).is_some());
     }
 }

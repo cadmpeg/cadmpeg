@@ -375,9 +375,7 @@ fn walk_single_face(
                                 },
                             )?;
                             if let Some((decoded, parameter_range, interval_fallback)) = decoded {
-                                if interval_fallback {
-                                    out.stats.pcurve_interval_fallbacks += 1;
-                                }
+                                out.stats.record_pcurve_interval_fallback(interval_fallback);
                                 carriers.pcurve_geo.insert(
                                     super::PcurveRecordIndex(pc),
                                     PcurveGeometry::Nurbs { nurbs: decoded },
@@ -592,7 +590,8 @@ pub(super) fn collect_wire_topology_dense(
         let mut wire_guard = FastSet::default();
         let mut shell_edges = FastSet::default();
         let mut shell_vertices = FastSet::default();
-        for root in shell_wire_roots_dense(shell_pos, shell, records, view, subshell_shells) {
+        for root in shell_wire_roots_dense(shell_pos, shell, records, view, subshell_shells, reach)
+        {
             let mut wire_ref = Some(root);
             while let Some(wire_index) = wire_ref {
                 if !wire_guard.insert(wire_index) {
@@ -607,6 +606,7 @@ pub(super) fn collect_wire_topology_dense(
                     break;
                 };
                 let wire = records[w_pos].as_ref();
+                reach.insert(view.canon_pos(w_pos), super::dense::R_CONSUMED_TOPOLOGY);
                 let side = match wire.chunk(7) {
                     Some(Token::True) => Some(WireSide::In),
                     Some(Token::False) => Some(WireSide::Out),
@@ -851,9 +851,9 @@ pub(super) fn classify_edge_curve_senses_dense(
         if !reach.has(c_pos, R_CURVE) {
             continue;
         }
-        let flag = match super::geometry::curve_use_flag(sense_at(edge, 9)) {
-            2 => R_CURVE_REVERSED_USE,
-            _ => R_CURVE_FORWARD_USE,
+        let flag = match sense_at(edge, 9) {
+            Sense::Reversed => R_CURVE_REVERSED_USE,
+            Sense::Forward => R_CURVE_FORWARD_USE,
         };
         reach.insert(c_pos, flag);
     }
@@ -1033,7 +1033,7 @@ fn walk_subshells_dense(
     records: &[impl AsRef<Record>],
     view: &RecordTableView,
     subshell_shells: &FastMap<i64, i64>,
-    mut visit: impl FnMut(&Record),
+    mut visit: impl FnMut(usize, &Record),
 ) {
     let shell_index = view.indices[shell_pos];
     walk_subshells(shell.ref_at(4), |index| {
@@ -1042,7 +1042,7 @@ fn walk_subshells_dense(
                 && subshell_shells.get(&index) == Some(&shell_index)
         })?;
         let subshell = records[pos].as_ref();
-        visit(subshell);
+        visit(pos, subshell);
         Some([4, 5].map(|slot| subshell.ref_at(slot)))
     });
 }
@@ -1067,7 +1067,10 @@ pub(super) fn shell_faces_dense(
         &mut out,
     );
     let shell = (shell_pos, shell);
-    walk_subshells_dense(shell, records, view, subshell_shells, |subshell| {
+    walk_subshells_dense(shell, records, view, subshell_shells, |pos, subshell| {
+        state
+            .reach
+            .insert(view.canon_pos(pos), super::dense::R_CONSUMED_TOPOLOGY);
         face_chain_dense(
             subshell.ref_at(6),
             |face| face.ref_at(5).is_some_and(in_shell),
@@ -1089,10 +1092,12 @@ fn shell_wire_roots_dense(
     records: &[impl AsRef<Record>],
     view: &RecordTableView,
     subshell_shells: &FastMap<i64, i64>,
+    reach: &mut ReachableBits,
 ) -> Vec<i64> {
     let mut out = Vec::from_iter(shell.ref_at(6));
     let shell = (shell_pos, shell);
-    walk_subshells_dense(shell, records, view, subshell_shells, |subshell| {
+    walk_subshells_dense(shell, records, view, subshell_shells, |pos, subshell| {
+        reach.insert(view.canon_pos(pos), super::dense::R_CONSUMED_TOPOLOGY);
         out.extend(subshell.ref_at(7));
     });
     out
