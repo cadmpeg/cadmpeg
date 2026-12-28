@@ -146,10 +146,10 @@ fn controlled_thicken_rejects_empty_or_null_face_collection() {
             let PmDcFeaturePropertyKind::References { items, .. } = &mut p.kind else {
                 panic!("face collection")
             };
-            *items = crate::pmdc::PmDcReferenceList::new(2, items.metadata().copied(), Vec::new())
+            *items = crate::pmdc::PmDcReferenceList::new(2, items.metadata().cloned(), Vec::new())
                 .expect("empty face collection");
         });
-    assert_eq!(empty.raw_operation(), Err(NativeReason::Slot(0)));
+    assert_eq!(empty.raw_operation().err(), Some(NativeReason::Slot(0)));
 
     let mut null = fixture();
     null.properties
@@ -162,7 +162,7 @@ fn controlled_thicken_rejects_empty_or_null_face_collection() {
             };
             *faces = PmDcReference::from_packed(0);
         });
-    assert_eq!(null.raw_operation(), Err(NativeReason::Slot(0)));
+    assert_eq!(null.raw_operation().err(), Some(NativeReason::Slot(0)));
 }
 
 #[test]
@@ -175,7 +175,10 @@ fn controlled_thicken_rejects_mismatched_cached_length_and_control() {
         .find(|p| Some(p.identity.record_ordinal) == parameter.record_ordinal())
         .expect("dimension parameter")
         .edit(|p| p.model_value = cadmpeg_ir::scalar::FiniteReal::new(0.9).expect("scalar"));
-    assert_eq!(bad_length.raw_operation(), Err(NativeReason::Slot(9)));
+    assert_eq!(
+        bad_length.raw_operation().err(),
+        Some(NativeReason::Slot(9))
+    );
 
     let mut bad_control = fixture();
     let control = bad_control.source.properties.references()[12];
@@ -185,5 +188,8 @@ fn controlled_thicken_rejects_mismatched_cached_length_and_control() {
         .find(|p| Some(p.identity.record_ordinal) == control.record_ordinal())
         .expect("control parameter")
         .edit(|p| p.model_value = cadmpeg_ir::scalar::FiniteReal::new(99.0).expect("scalar"));
-    assert_eq!(bad_control.raw_operation(), Err(NativeReason::Slot(12)));
+    assert_eq!(
+        bad_control.raw_operation().err(),
+        Some(NativeReason::Slot(12))
+    );
 }
