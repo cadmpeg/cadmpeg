@@ -694,7 +694,7 @@ fn free_carrier_fallback_keeps_procedural_surface_link_and_exactness() {
             None,
         )
         .expect("valid extrusion construction");
-    let procedure = cadmpeg_ir::ProceduralSurface::new(
+    let procedure = cadmpeg_ir::geometry::ProceduralSurface::new(
         proc_id.clone(),
         cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Extrusion(
             construction,
