@@ -1175,20 +1175,26 @@ fn parse_artifact<'de>(
     }
 }
 
+fn escaped_byte(byte: u8) -> Option<&'static str> {
+    match byte {
+        b'\\' => Some("\\\\"),
+        b'\t' => Some("\\t"),
+        b'\n' => Some("\\n"),
+        b'\r' => Some("\\r"),
+        _ => None,
+    }
+}
+
 pub(crate) fn write_cell(out: &mut impl std::io::Write, text: &str) -> std::io::Result<()> {
     let mut start = 0;
     for (index, byte) in text.bytes().enumerate() {
-        let escaped = match byte {
-            b'\\' => b"\\\\",
-            b'\t' => b"\\t",
-            b'\n' => b"\\n",
-            b'\r' => b"\\r",
-            _ => continue,
+        let Some(escaped) = escaped_byte(byte) else {
+            continue;
         };
         if start < index {
             out.write_all(&text.as_bytes()[start..index])?;
         }
-        out.write_all(escaped)?;
+        out.write_all(escaped.as_bytes())?;
         start = index + 1;
     }
     if start < text.len() {
@@ -1213,9 +1219,18 @@ pub(crate) fn write_tsv_row<S: AsRef<str>>(
 }
 
 pub(crate) fn cell(text: &str) -> String {
-    let mut out = Vec::with_capacity(text.len());
-    write_cell(&mut out, text).expect("writing escaped cell to Vec cannot fail");
-    String::from_utf8(out).expect("escaped cell remains valid UTF-8")
+    let mut out = String::with_capacity(text.len());
+    let mut start = 0;
+    for (index, byte) in text.bytes().enumerate() {
+        let Some(escaped) = escaped_byte(byte) else {
+            continue;
+        };
+        out.push_str(&text[start..index]);
+        out.push_str(escaped);
+        start = index + 1;
+    }
+    out.push_str(&text[start..]);
+    out
 }
 
 /// `text` with each character that `escapes` names replaced.

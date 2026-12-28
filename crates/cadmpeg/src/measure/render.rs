@@ -402,7 +402,11 @@ fn surface_row(surface: &SurfaceMeasures) -> Vec<String> {
     row
 }
 
-pub(super) fn tsv(report: &MeasureReport, level: Level) -> String {
+pub(super) fn write_tsv(
+    out: &mut impl Write,
+    report: &MeasureReport,
+    level: Level,
+) -> io::Result<()> {
     let (header, rows): (&[&str], Vec<Vec<String>>) = match level {
         Level::Bodies => (&BODY_HEADER, report.bodies().iter().map(body_row).collect()),
         Level::Faces => (&FACE_HEADER, report.faces().iter().map(face_row).collect()),
@@ -412,12 +416,11 @@ pub(super) fn tsv(report: &MeasureReport, level: Level) -> String {
             report.surfaces().iter().map(surface_row).collect(),
         ),
     };
-    let mut out = Vec::new();
-    crate::query::write_tsv_row(&mut out, header).expect("writing TSV header to Vec cannot fail");
+    crate::query::write_tsv_row(out, header)?;
     for row in rows {
-        crate::query::write_tsv_row(&mut out, row).expect("writing TSV row to Vec cannot fail");
+        crate::query::write_tsv_row(out, row)?;
     }
-    String::from_utf8(out).expect("TSV output remains valid UTF-8")
+    Ok(())
 }
 
 fn errors<T>(measured: &Measured<T>) -> String {

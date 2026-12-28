@@ -173,6 +173,7 @@ impl CadirDocument {
         })
     }
 
+    #[cfg(test)]
     pub(super) fn from_value(root: Value) -> Result<Self> {
         let mut arenas = Vec::new();
         visit_arenas(root, &mut arenas)?;

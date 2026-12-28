@@ -193,11 +193,7 @@ pub(crate) fn measure(
             Output::Json => writeln!(stdout, "{}", command_report_json("measure", &payload)?)?,
             Output::Tsv => match &mesh_report {
                 Some(mesh_report) => mesh::write_tsv(&mut stdout, mesh_report)?,
-                None => write!(
-                    stdout,
-                    "{}",
-                    render::tsv(&report, command.selection.level())
-                )?,
+                None => render::write_tsv(&mut stdout, &report, command.selection.level())?,
             },
             Output::Text => {
                 if let Some(state) = &selected {
