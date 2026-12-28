@@ -524,16 +524,27 @@ impl<P: ReportBody> Serialize for Payload<'_, P> {
     }
 }
 
+cadmpeg_core::named_optional_field!(deserialize_input_format, String, "input_format");
+cadmpeg_core::named_optional_field!(deserialize_max_input_bytes, u64, "max_input_bytes");
+
 #[derive(Debug, Clone, Serialize, serde::Deserialize)]
 pub(crate) struct CheckReplay {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_input_format"
+    )]
     pub(crate) input_format: Option<String>,
     #[serde(default)]
     pub(crate) container_only: bool,
     #[serde(default)]
     pub(crate) no_salvage: bool,
     pub(crate) limits: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_max_input_bytes"
+    )]
     pub(crate) max_input_bytes: Option<u64>,
 }
 
