@@ -869,7 +869,7 @@ macro_rules! declare_home_rewrite {
 
 /// The identity rewrite of a home whose record types have no typed one.
 macro_rules! declare_home_rescope {
-    ($home:ident, $($field:ident: $ty:ty;)*) => {
+    ($home:ident, $schema_home:literal, $($field:ident: $ty:ty;)*) => {
         impl $home {
             pub(crate) fn rescope_arenas(
                 &mut self,
@@ -877,7 +877,13 @@ macro_rules! declare_home_rescope {
                 identity: crate::codec::member::Moved<'_>,
             ) -> Result<(), CodecError> {
                 $(for record in &mut self.$field {
-                    *record = crate::codec::member::rescoped(ctx, record, identity)?;
+                    *record = crate::codec::member::rescoped_record(
+                        ctx,
+                        record,
+                        $schema_home,
+                        stringify!($field),
+                        identity,
+                    )?;
                 })*
                 Ok(())
             }
@@ -1187,7 +1193,7 @@ macro_rules! declare_design {
         }
 
         declare_home_arenas!(Design, $($field: $ty;)*);
-        declare_home_rescope!(Design, $($field: $ty;)*);
+        declare_home_rescope!(Design, "design", $($field: $ty;)*);
         declare_home_zero!(Design, {$($field,)* names});
 
         /// Every design arena borrowed in canonical identity order.
@@ -1274,7 +1280,7 @@ macro_rules! declare_process {
         }
 
         declare_home_arenas!(Process, $($field: $ty;)*);
-        declare_home_rescope!(Process, $($field: $ty;)*);
+        declare_home_rescope!(Process, "process", $($field: $ty;)*);
         declare_home_zero!(Process, {$($field,)*});
 
         /// Every process arena borrowed in canonical identity order.
@@ -1368,7 +1374,7 @@ macro_rules! declare_document_arenas {
 
             pub(crate) fn repro_edges(self, graph: &mut crate::repro::selection::Graph<'a>) -> Result<(), CodecError> {
                 $(for entity in self.$home.$field.iter() {
-                    graph.references(entity)?;
+                    graph.references(stringify!($home), stringify!($field), entity)?;
                 })*
                 for region in &self.geometry.regions {
                     graph.child(region.body.as_str(), region.id.as_str());

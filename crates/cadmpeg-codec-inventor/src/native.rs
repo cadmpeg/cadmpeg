@@ -352,8 +352,7 @@ pub(crate) struct PropertySetIssueRecord {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct AssemblyOccurrenceRecord {
-    pub(crate) id: String,
+pub(crate) struct AssemblyOccurrence {
     pub(crate) segment_token: String,
     pub(crate) record_ordinal: u32,
     pub(crate) header_value: u32,
@@ -367,6 +366,26 @@ pub(crate) struct AssemblyOccurrenceRecord {
     pub(crate) related_references: Vec<u32>,
     pub(crate) child_reference: u32,
     pub(crate) occurrence_id: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct AssemblyOccurrenceRecord {
+    pub(crate) id: String,
+    #[serde(flatten)]
+    pub(crate) occurrence: AssemblyOccurrence,
+}
+
+impl std::ops::Deref for AssemblyOccurrenceRecord {
+    type Target = AssemblyOccurrence;
+    fn deref(&self) -> &Self::Target {
+        &self.occurrence
+    }
+}
+
+impl std::ops::DerefMut for AssemblyOccurrenceRecord {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.occurrence
+    }
 }
 
 /// One entry of the reference table in a schema-26 `RSeDb` band extension.

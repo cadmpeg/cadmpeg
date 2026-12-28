@@ -244,6 +244,36 @@ fn omit_null(member: &mut serde_json::Map<String, serde_json::Value>) {
     }
 }
 
+#[cfg(feature = "schema")]
+pub(crate) fn schema_name_mapped(
+    prefix: &str,
+    parts: &[(&str, &[(&str, &str)])],
+) -> std::borrow::Cow<'static, str> {
+    let mut name = String::from(prefix);
+    for (raw, renames) in parts {
+        let mapped = renames
+            .iter()
+            .find_map(|(from, to)| (*from == *raw).then_some(*to))
+            .unwrap_or(raw);
+        name.push('_');
+        name.push_str(mapped);
+    }
+    name.into()
+}
+
+#[cfg(feature = "schema")]
+pub(crate) fn constrained_json_schema<T: schemars::JsonSchema>(
+    generator: &mut schemars::SchemaGenerator,
+    description: &str,
+    keyword: &str,
+    limit: impl Into<serde_json::Value>,
+) -> schemars::Schema {
+    let mut schema = T::json_schema(generator);
+    schema.insert("description".into(), description.into());
+    schema.insert(keyword.into(), limit.into());
+    schema
+}
+
 #[cfg(test)]
 mod integration_tests;
 

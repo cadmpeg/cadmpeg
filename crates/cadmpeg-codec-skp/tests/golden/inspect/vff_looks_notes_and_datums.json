@@ -1,0 +1,103 @@
+{
+  "container_kind": "zip",
+  "entries": [
+    {
+      "attributes": {
+        "central_header_offset": "1650",
+        "crc32": "42b74488",
+        "data_offset": "43",
+        "header_offset": "0"
+      },
+      "expanded": 109,
+      "kind": "deflate",
+      "name": "meta/meta.dat",
+      "role": "metadata",
+      "stored": 105
+    },
+    {
+      "attributes": {
+        "central_header_offset": "1709",
+        "crc32": "1969aeff",
+        "data_offset": "206",
+        "header_offset": "148"
+      },
+      "expanded": 682,
+      "kind": "deflate",
+      "name": "materials/Paint/material.xml",
+      "role": "material-texture",
+      "stored": 339
+    },
+    {
+      "attributes": {
+        "central_header_offset": "1783",
+        "crc32": "e05b69bd",
+        "data_offset": "599",
+        "header_offset": "545"
+      },
+      "expanded": 33,
+      "kind": "deflate",
+      "name": "materials/Paint/tile.png",
+      "role": "material-texture",
+      "stored": 30
+    },
+    {
+      "attributes": {
+        "central_header_offset": "1853",
+        "crc32": "7894cead",
+        "data_offset": "694",
+        "header_offset": "629"
+      },
+      "expanded": 279,
+      "kind": "deflate",
+      "name": "materials/Layer_Layer0/material.xml",
+      "role": "material-texture",
+      "stored": 187
+    },
+    {
+      "attributes": {
+        "central_header_offset": "1934",
+        "crc32": "d92ccc08",
+        "data_offset": "935",
+        "header_offset": "881"
+      },
+      "expanded": 315,
+      "kind": "deflate",
+      "name": "styles/Default/style.xml",
+      "role": "auxiliary",
+      "stored": 181
+    },
+    {
+      "attributes": {
+        "central_header_offset": "2004",
+        "crc32": "c438cc88",
+        "data_offset": "1155",
+        "header_offset": "1116"
+      },
+      "expanded": 1309,
+      "kind": "deflate",
+      "name": "model.dat",
+      "role": "model-data",
+      "stored": 495
+    }
+  ],
+  "identity": {
+    "dialects": {
+      "extra": [],
+      "primary": {
+        "admission": {
+          "kind": "admitted"
+        },
+        "declared": {
+          "skp_version": "26.0.0",
+          "vff_major": "1",
+          "vff_minor": "20",
+          "zip_offset": "65"
+        },
+        "dialect": "skp:vff"
+      }
+    },
+    "kind": "classified"
+  },
+  "losses": [],
+  "notes": []
+}

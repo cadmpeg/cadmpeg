@@ -4903,7 +4903,7 @@ fn note_source_annotation(
     tag: &str,
 ) {
     if let Some(stream) =
-        cadmpeg_f3d_native::ids::record_stream(source_id).and_then(|scope| streams.get(scope))
+        cadmpeg_f3d_native::ids::native_stream(source_id).and_then(|scope| streams.get(scope))
     {
         annotations.note(key, stream, None, Some(tag));
     }
@@ -4933,7 +4933,7 @@ fn note_source_family<R: Sync>(
         for (offset, row) in rows.iter().enumerate() {
             let source_id = id(row);
             let key = cadmpeg_ir::ids::Identity::new(source_id).map_err(CodecError::malformed)?;
-            if let Some(stream) = cadmpeg_f3d_native::ids::record_stream(source_id)
+            if let Some(stream) = cadmpeg_f3d_native::ids::native_stream(source_id)
                 .and_then(|scope| streams.get(scope))
             {
                 batch.note(u64_from_index(start + offset), key, stream, None, Some(tag));
