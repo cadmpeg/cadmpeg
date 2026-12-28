@@ -36,6 +36,7 @@ default = [
   "dxf",
   "edrawings",
   "f3d",
+  "fbx",
   "fcstd",
   "idf",
   "idx",
@@ -92,6 +93,7 @@ dwg = ["cadmpeg-registry/dwg"]
 dxf = ["cadmpeg-registry/dxf"]
 edrawings = ["cadmpeg-registry/edrawings"]
 f3d = ["cadmpeg-registry/f3d", "dep:cadmpeg-codec-f3d"]
+fbx = ["cadmpeg-registry/fbx"]
 fcstd = ["cadmpeg-registry/fcstd", "dep:cadmpeg-codec-freecad"]
 idf = ["cadmpeg-registry/idf"]
 idx = ["cadmpeg-registry/idx"]

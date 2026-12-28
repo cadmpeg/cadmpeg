@@ -27,6 +27,7 @@ default = [
   "dxf",
   "edrawings",
   "f3d",
+  "fbx",
   "fcstd",
   "idf",
   "idx",
@@ -79,6 +80,7 @@ dwg = ["_reader", "dep:cadmpeg-codec-dwg"]
 dxf = ["_reader", "dep:cadmpeg-codec-dxf"]
 edrawings = ["_reader", "dep:cadmpeg-codec-edrawings"]
 f3d = ["_binary", "dep:cadmpeg-codec-f3d"]
+fbx = ["_reader", "dep:cadmpeg-codec-fbx"]
 fcstd = ["_binary", "dep:cadmpeg-codec-freecad"]
 idf = ["_reader", "dep:cadmpeg-codec-idf"]
 idx = ["_reader", "dep:cadmpeg-codec-idx"]
@@ -144,6 +146,7 @@ cadmpeg-codec-dwg = { workspace = true, optional = true }
 cadmpeg-codec-dxf = { workspace = true, optional = true }
 cadmpeg-codec-edrawings = { workspace = true, optional = true }
 cadmpeg-codec-f3d = { workspace = true, optional = true }
+cadmpeg-codec-fbx = { workspace = true, optional = true }
 cadmpeg-codec-freecad = { workspace = true, optional = true }
 cadmpeg-codec-idf = { workspace = true, optional = true }
 cadmpeg-codec-idx = { workspace = true, optional = true }

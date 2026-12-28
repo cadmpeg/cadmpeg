@@ -2769,3 +2769,42 @@ canonical detection is recovered under `nwd:unknown` with explicit
 `nwd/container.noncanonical` and `nwd/header.unreadable` losses when opened
 with forced codec selection.
 """
+
+
+
+# --------------------------------------------------------------------------
+# fbx
+# --------------------------------------------------------------------------
+
+[format.fbx]
+level = 0
+scored = ["fbx:binary-7100", "fbx:binary-7500", "fbx:ascii"]
+
+[[support]]
+dialect = "fbx:binary-7100"
+read = "detected"
+write = "none"
+reason = "Content detection, 32-bit binary node-tree inspection and decode (primitives, uncompressed and zlib-compressed arrays), UnitScaleFactor conversion to mm, polygon mesh triangulation, Model hierarchy/transform lowering, and explicit typed fbx/* losses for unlowered domains."
+
+[[support]]
+dialect = "fbx:binary-7500"
+read = "detected"
+write = "none"
+reason = "Content detection, 64-bit binary node-tree inspection and decode (primitives, uncompressed and zlib-compressed arrays), UnitScaleFactor conversion to mm, polygon mesh triangulation, Model hierarchy/transform lowering, and explicit typed fbx/* losses for unlowered domains."
+
+[[support]]
+dialect = "fbx:ascii"
+read = "detected"
+write = "none"
+reason = "Content detection, ASCII node-tree inspection and decode (v6/v7 FBXHeaderExtension, GlobalSettings, Objects, Connections), UnitScaleFactor conversion to mm, polygon mesh triangulation, Model hierarchy/transform lowering, and explicit typed fbx/* losses for unlowered domains."
+
+[[support]]
+dialect = "fbx:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`fbx:unknown` means neither the binary Kaydara FBX header nor the FBX ASCII
+node-tree grammar matched. Detection returns Confidence::No and the decoder
+refuses the input with WrongFormat.
+"""

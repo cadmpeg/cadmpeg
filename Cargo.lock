@@ -457,6 +457,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-fbx"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "flate2",
+]
+
+[[package]]
 name = "cadmpeg-codec-freecad"
 version = "0.7.18"
 dependencies = [
@@ -1188,6 +1201,7 @@ dependencies = [
  "cadmpeg-codec-dxf",
  "cadmpeg-codec-edrawings",
  "cadmpeg-codec-f3d",
+ "cadmpeg-codec-fbx",
  "cadmpeg-codec-freecad",
  "cadmpeg-codec-idf",
  "cadmpeg-codec-idx",

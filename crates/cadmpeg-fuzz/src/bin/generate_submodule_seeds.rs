@@ -392,6 +392,7 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
     write_seed("seeds/jt_codec", "minimal", &synthetic_jt_seed()?)?;
     write_seed("seeds/dwg_codec", "minimal", &synthetic_dwg_seed())?;
     write_seed("seeds/dwf_codec", "minimal", &synthetic_dwf_seed()?)?;
+    write_seed("seeds/fbx_codec", "minimal", SYNTHETIC_FBX_SEED)?;
     write_seed("seeds/vda_codec", "minimal", SYNTHETIC_VDA_SEED)?;
 
     write_seed("seeds/nwd_codec", "minimal", &synthetic_nwd_seed()?)?;
@@ -1002,6 +1003,39 @@ fn synthetic_dwf_seed() -> std::io::Result<Vec<u8>> {
     out.extend_from_slice(&cursor.into_inner());
     Ok(out)
 }
+
+const SYNTHETIC_FBX_SEED: &[u8] = concat!(
+    "; FBX 7.4.0 project file\n",
+    "FBXHeaderExtension: {\n",
+    "\tFBXHeaderVersion: 1003\n",
+    "\tFBXVersion: 7400\n",
+    "}\n",
+    "GlobalSettings: {\n",
+    "\tProperties70: {\n",
+    "\t\tP: \"UnitScaleFactor\", \"double\", \"Number\", \"\",1\n",
+    "\t}\n",
+    "}\n",
+    "Objects: {\n",
+    "\tGeometry: 100, \"Geometry::Tri\", \"Mesh\" {\n",
+    "\t\tVertices: *9 {\n",
+    "\t\t\ta: 0,0,0,1,0,0,0,1,0\n",
+    "\t\t}\n",
+    "\t\tPolygonVertexIndex: *3 {\n",
+    "\t\t\ta: 0,1,-3\n",
+    "\t\t}\n",
+    "\t}\n",
+    "\tModel: 200, \"Model::Tri\", \"Mesh\" {\n",
+    "\t\tProperties70: {\n",
+    "\t\t\tP: \"Lcl Translation\", \"Lcl Translation\", \"\", \"A\", 1, 2, 3\n",
+    "\t\t}\n",
+    "\t}\n",
+    "}\n",
+    "Connections: {\n",
+    "\tC: \"OO\",100,200\n",
+    "\tC: \"OO\",200,0\n",
+    "}\n",
+)
+.as_bytes();
 
 const SYNTHETIC_VDA_SEED: &[u8] = concat!(
     "H1      = HEADER / 2                                                    00000010\n",
