@@ -81,7 +81,7 @@ fn push_assignment(
 }
 
 fn finalize_assignments(
-    mut assignments: Vec<RmDisplayColorAssignment>,
+    assignments: Vec<RmDisplayColorAssignment>,
 ) -> Result<Vec<RmDisplayColorAssignment>, CodecError> {
     super::finalize_rm_records(
         assignments,

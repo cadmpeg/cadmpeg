@@ -450,7 +450,7 @@ impl TryFrom<DataBlockIndexRowWire> for DataBlockColumnRow<IndexRow<String, u64>
 
 #[cfg(test)]
 impl From<DataBlockColumnRow<IndexRow<String, u64>>> for DataBlockIndexRowWire {
-    fn from(value: DataBlockIndexRow) -> Self {
+    fn from(value: DataBlockColumnRow<IndexRow<String, u64>>) -> Self {
         let (first_index, raw_first_index) = owned_atom(value.frame.first_index().atom);
         Self {
             meta: ColumnRowMetaWire::from_parts(
@@ -521,7 +521,7 @@ impl TryFrom<DataBlockLinkedIndexRowWire> for DataBlockColumnRow<LinkedRow<Strin
 
 #[cfg(test)]
 impl From<DataBlockColumnRow<LinkedRow<String, u64>>> for DataBlockLinkedIndexRowWire {
-    fn from(value: DataBlockLinkedIndexRow) -> Self {
+    fn from(value: DataBlockColumnRow<LinkedRow<String, u64>>) -> Self {
         let (first_index, raw_first_index) = owned_atom(value.frame.first_index().atom);
         Self {
             meta: ColumnRowMetaWire::from_parts(
@@ -578,7 +578,7 @@ impl TryFrom<DataBlockTargetIndexRowWire> for DataBlockColumnRow<TargetRow<Strin
 
 #[cfg(test)]
 impl From<DataBlockColumnRow<TargetRow<String, u64>>> for DataBlockTargetIndexRowWire {
-    fn from(value: DataBlockTargetIndexRow) -> Self {
+    fn from(value: DataBlockColumnRow<TargetRow<String, u64>>) -> Self {
         Self {
             meta: ColumnRowMetaWire::from_parts(
                 value.id,

@@ -61,7 +61,7 @@ fn push_relation(
 }
 
 fn finalize_relations(
-    mut relations: Vec<RmCreationDisplayDataRelation>,
+    relations: Vec<RmCreationDisplayDataRelation>,
 ) -> Result<Vec<RmCreationDisplayDataRelation>, CodecError> {
     super::finalize_rm_records(
         relations,

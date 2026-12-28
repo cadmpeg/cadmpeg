@@ -46,7 +46,7 @@ impl StateFrameWire for StateSlotLane<u64> {
     }
 
     fn from_wire(source_offset: u64, wire: Self::Wire) -> Result<Self, String> {
-        Self::new(source_offset, wire.slots)
+        Self::new(source_offset, wire.slots).map_err(str::to_owned)
     }
 }
 

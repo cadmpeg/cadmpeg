@@ -4,6 +4,7 @@
 use super::DataBlockColumnRow;
 use crate::om::column_row::{IndexRow, LinkedRow, TargetRow};
 use crate::om::compact::{CompactIndexAtom, PositionedIndex, RawCompactIndex};
+use cadmpeg_core::iter_wire::IterWire;
 use serde::ser::SerializeMap;
 use serde::Serialize;
 
@@ -29,11 +30,11 @@ fn serialize_indices<M: SerializeMap, const N: usize>(
 ) -> Result<(), M::Error> {
     wire.serialize_entry(
         "indices",
-        &indices.each_ref().map(|index| index.atom.value()),
+        &IterWire(indices.iter().map(|index| index.atom.value())),
     )?;
     wire.serialize_entry(
         "raw_indices",
-        &indices.each_ref().map(|index| RawCompactIndex(index.atom)),
+        &IterWire(indices.iter().map(|index| RawCompactIndex(index.atom))),
     )
 }
 

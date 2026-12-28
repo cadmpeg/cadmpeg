@@ -361,12 +361,12 @@ impl<F: StateFrameWire> From<OmOperationStateRecord<F>> for OmStateRecordWire<F:
     }
 }
 
-fn resolve_section_entry<'a>(
-    index: &'a OmLinkIndex<'a>,
+fn resolve_section_entry<'a, 's>(
+    index: &'a OmLinkIndex<'s>,
     link: &SegmentOmLink,
 ) -> Option<(
-    &'a crate::container::EntryRef<'a>,
-    &'a crate::om::Section<'a>,
+    &'a crate::container::entry_ref::EntryRef<'s>,
+    &'a crate::om::Section<'s>,
     u64,
 )> {
     let (entry, section) = index.sections.get(&link.location.section_offset())?;
@@ -382,10 +382,10 @@ struct StateRowHeader {
     entry_offset: u64,
 }
 
-fn collect_operation_state_rows<I, Item, R>(
-    index: &OmLinkIndex<'_>,
+fn collect_operation_state_rows<'a, 's, I, Item, R>(
+    index: &'a OmLinkIndex<'s>,
     prefix: &str,
-    mut scan: impl FnMut(&crate::om::Section<'_>) -> Result<Option<I>, CodecError>,
+    mut scan: impl FnMut(&'a crate::om::Section<'s>) -> Result<Option<I>, CodecError>,
     mut project: impl FnMut(StateRowHeader, Item) -> Result<Option<R>, CodecError>,
 ) -> Result<Vec<R>, CodecError>
 where
@@ -4473,7 +4473,7 @@ fn collect_fixed_record_items<Item, I, Out>(
     container: &Container,
     ordinal_overflow: &'static str,
     offset_overflow: &'static str,
-    mut items: impl FnMut(&crate::om::EntityRecord<'_>, usize) -> I,
+    mut items: impl FnMut(&crate::om::FixedEntityRecord<'_>, usize) -> I,
     item_offset: impl Fn(&Item) -> usize,
     mut build: impl FnMut(usize, usize, String, u32, &str, u32, u64, Item) -> Result<Out, CodecError>,
 ) -> Result<Vec<Out>, CodecError>

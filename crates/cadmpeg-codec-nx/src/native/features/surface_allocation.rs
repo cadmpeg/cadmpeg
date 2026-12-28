@@ -281,7 +281,7 @@ pub(in crate::native) fn feature_surface_construction_payloads(
         if check_byte_adjacent(spans.into_iter()).is_err() {
             continue;
         }
-        let data_blocks = source_rows
+        let data_blocks: Vec<String> = source_rows
             .into_iter()
             .map(|(block, _, _)| block.to_owned())
             .collect();
@@ -366,24 +366,26 @@ pub(in crate::native) fn admit_surface_allocations(
             return Err(fail());
         }
         let mut rows = Vec::new();
-        let push_reference =
-            |by_id: &BTreeMap<&str, Option<&FeatureSurfaceConstructionReference>>,
-             id: &str,
-             ordinal: usize,
-             rows: &mut Vec<(&str, u32, u64)>|
-             -> Result<(), NativeConvertError> {
-                let Some(Some(reference)) = by_id.get(id) else {
-                    return Err(fail());
-                };
-                if reference.operation_label != op
-                    || usize::try_from(reference.ordinal).ok() != Some(ordinal)
-                {
-                    return Err(fail());
-                }
-                let block = reference.data_block.as_deref().ok_or_else(fail)?;
-                rows.push((block, reference.token.value(), reference.source_offset));
-                Ok(())
+        let push_reference = |by_id: &std::collections::HashMap<
+            &str,
+            Option<&FeatureSurfaceConstructionReference>,
+        >,
+                              id: &str,
+                              ordinal: usize,
+                              rows: &mut Vec<(&str, u32, u64)>|
+         -> Result<(), NativeConvertError> {
+            let Some(Some(reference)) = by_id.get(id) else {
+                return Err(fail());
             };
+            if reference.operation_label != op
+                || usize::try_from(reference.ordinal).ok() != Some(ordinal)
+            {
+                return Err(fail());
+            }
+            let block = reference.data_block.as_deref().ok_or_else(fail)?;
+            rows.push((block, reference.token.value(), reference.source_offset));
+            Ok(())
+        };
         for (ordinal, id) in payload.construction_references.iter().enumerate() {
             push_reference(&envelopes_by_id, id, ordinal, &mut rows)?;
         }

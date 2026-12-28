@@ -4,7 +4,7 @@
 use super::{column_storage_block_at, control_index_data_block};
 use crate::container::Container;
 use crate::om::column_row::{IndexRow, LinkedRow, TargetRow};
-use crate::om::compact::LocatedCompactIndex;
+use crate::om::compact::{CompactIndexAtom, PositionedIndex};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
 
@@ -40,9 +40,9 @@ fn resolve_target_and_indices<R, F>(
     block_count: usize,
     source_base: u64,
     offset: impl FnOnce(&R) -> usize,
-    target_index: impl FnOnce(&R) -> LocatedCompactIndex<usize>,
-    indices: impl FnOnce(&R) -> [LocatedCompactIndex<usize>; 3],
-    resolve: impl FnOnce(R, u64, &mut dyn FnMut(usize) -> Option<String>) -> Option<F>,
+    target_index: impl FnOnce(&R) -> PositionedIndex<'_, (), usize>,
+    indices: impl FnOnce(&R) -> [PositionedIndex<'_, (), usize>; 3],
+    resolve: impl FnOnce(R, u64, &mut dyn FnMut(CompactIndexAtom) -> Option<String>) -> Option<F>,
 ) -> Option<(usize, F)> {
     let row_offset = offset(&row);
     let target = control_index_data_block(section, block_count, target_index(&row).atom.value());

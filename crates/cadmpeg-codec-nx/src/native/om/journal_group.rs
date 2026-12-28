@@ -59,7 +59,7 @@ impl StateFrameWire for JournalGroup {
     }
 
     fn from_wire(source_offset: u64, wire: Self::Wire) -> Result<Self, String> {
-        Self::new(*wire.selector, source_offset, wire.rows)
+        Self::new(*wire.selector, source_offset, wire.rows).map_err(str::to_owned)
     }
 }
 
