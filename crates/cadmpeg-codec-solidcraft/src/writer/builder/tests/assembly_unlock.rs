@@ -8,9 +8,10 @@ use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::design::container::{OrderedKind, UnorderedKind};
 use cadmpeg_ir::design::ops::assembly::Place;
-use cadmpeg_ir::design::options::NativeOption;
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{
-    MemberOrder, NativeOwner, OccurrencePath, SetSelection, Unordered,
+    Anchor, MemberOrder, NativeOwner, OccurrencePath, PathStep, Picked, SetSelection, StepRef,
+    Unordered,
 };
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::export::{FeatureOperationKind, LoweringOutcome};
@@ -518,16 +519,15 @@ fn inactive_or_unrepresented_markers_cannot_fall_back() {
         let mut rolled = ir.clone();
         mark_before(&mut rolled, &design::feature_id("Marker"));
         refuses(&rolled);
-        let options = match &mut design::feature(&mut ir, "Marker").definition.operation {
-            FeatureOperation::Place(place) => &mut place.native_options,
-            FeatureOperation::Native { native_options, .. } => native_options,
-            _ => panic!("marker"),
-        };
-        options.insert(
-            cadmpeg_ir::codec_name!("f3d:unread"),
-            NativeOption::Bool(Dimension::Literal(true)),
-        );
-        refuses(&ir);
+        if let FeatureOperation::Place(place) =
+            &mut design::feature(&mut ir, "Marker").definition.operation
+        {
+            place.native_options.insert(
+                cadmpeg_ir::codec_name!("f3d:unread"),
+                NativeOption::Bool(Dimension::Literal(true)),
+            );
+            refuses(&ir);
+        }
     }
     let (mut constrained, _) = assembly_cube(false);
     add_place(&mut constrained, "Constrained", vec![joint_from_source()]);
@@ -546,6 +546,103 @@ fn inactive_or_unrepresented_markers_cannot_fall_back() {
         add_native(&mut ir, "Marker", kind);
         refuses(&ir);
     }
+}
+
+/// The loss of a `marker` with `options` beside a written cube.
+#[track_caller]
+fn omitted_with_options(
+    marker: TimelineMarker,
+    options: NativeOptions,
+) -> cadmpeg_ir::report::loss::LossNote {
+    let (mut ir, part) = assembly_cube(false);
+    ground_first(&mut ir);
+    add_native(&mut ir, "Marker", marker);
+    let FeatureOperation::Native { native_options, .. } =
+        &mut design::feature(&mut ir, "Marker").definition.operation
+    else {
+        panic!("marker");
+    };
+    *native_options = options;
+    add_cube_features(&mut ir, Some(part), 10.0);
+    let (output, _, imported, _, losses) = document(&ir, Encoding::Json, None).unwrap();
+    assert!(!imported);
+    assert_eq!(names_of(&output), ["Sketch", "Extrude"]);
+    assert_eq!(output["occurrences"][0]["grounded"], true);
+    let id = design::feature_id("Marker");
+    let mut losses = losses
+        .into_iter()
+        .filter(|loss| loss.message.contains(id.as_str()));
+    let loss = losses.next().expect("a loss for the marker");
+    assert!(losses.next().is_none());
+    loss
+}
+
+fn picked_occurrence() -> NativeOption {
+    let (ir, _) = assembly_cube(false);
+    NativeOption::Selection(SetSelection::one(
+        Anchor::Input,
+        Picked::component(OccurrencePath(vec![PathStep {
+            occurrence: StepRef::Occurrence(ir.model.occurrences[0].id.clone()),
+            configuration: None,
+        }])),
+    ))
+}
+
+#[test]
+fn a_captured_position_with_rows_is_omitted_and_the_loss_names_the_rows() {
+    let row = NativeOption::List(vec![
+        NativeOption::Integer(Dimension::Literal(700)),
+        picked_occurrence(),
+    ]);
+    let loss = omitted_with_options(
+        TimelineMarker::PositionCapture,
+        BTreeMap::from([
+            (cadmpeg_ir::codec_name!("f3d:row:0"), row.clone()),
+            (cadmpeg_ir::codec_name!("f3d:row:1"), row),
+        ]),
+    );
+    assert_eq!(
+        loss.code,
+        SolidcraftLossCode::WriterPositionHistoryBaked.kind()
+    );
+    assert!(
+        ["f3d:row:0", "f3d:row:1"]
+            .iter()
+            .all(|name| loss.message.contains(name)),
+        "{loss:?}"
+    );
+}
+
+#[test]
+fn a_ground_pin_with_its_occurrence_is_omitted_and_the_loss_names_the_option() {
+    let loss = omitted_with_options(
+        TimelineMarker::Grounding,
+        BTreeMap::from([(
+            cadmpeg_ir::codec_name!("f3d:occurrence"),
+            picked_occurrence(),
+        )]),
+    );
+    assert_eq!(
+        loss.code,
+        SolidcraftLossCode::WriterAssemblyMarkerOmitted.kind()
+    );
+    assert!(loss.message.contains("f3d:occurrence"), "{loss:?}");
+}
+
+#[test]
+fn a_component_creation_with_an_option_is_omitted_and_the_loss_names_the_option() {
+    let loss = omitted_with_options(
+        TimelineMarker::ComponentCreation,
+        BTreeMap::from([(
+            cadmpeg_ir::codec_name!("f3d:unread"),
+            NativeOption::Bool(Dimension::Literal(true)),
+        )]),
+    );
+    assert_eq!(
+        loss.code,
+        SolidcraftLossCode::WriterAssemblyMarkerOmitted.kind()
+    );
+    assert!(loss.message.contains("f3d:unread"), "{loss:?}");
 }
 
 #[test]
