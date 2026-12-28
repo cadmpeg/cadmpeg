@@ -510,6 +510,7 @@ fn a_whole_body_target_selects_the_face_that_holds_the_centre_with_its_normal() 
     assert!(at(Point3::new(40.0, 30.0, 0.001), Z).is_empty());
     let on_chord = |part: f64| Point3::new(45.0, 30.0 + RADIUS * part, 0.0);
     assert_eq!(at(on_chord(1.0), Y), face(12));
+    assert!(at(on_chord(1.0), Y.scale(-1.0)).is_empty());
     assert_eq!(at(on_chord(0.995), Y), face(12));
     assert!(at(on_chord(0.98), Y).is_empty());
     assert!(at(on_chord(1.001), Y).is_empty());
