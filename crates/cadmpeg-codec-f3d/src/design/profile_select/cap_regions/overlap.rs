@@ -93,20 +93,11 @@ pub(in crate::design::profile_select) fn curve_enters_region_interior(
         };
         points.push(point);
     }
-    Ok(sampled.iter().any(|rings| {
+    Ok(regions.iter().zip(&sampled).any(|(region, rings)| {
         let Some((outer, holes)) = rings.split_first() else {
             return false;
         };
-        let margin = rings
-            .iter()
-            .flat_map(|ring| {
-                (0..ring.len()).map(|index| {
-                    let next = ring[(index + 1) % ring.len()];
-                    let point = ring[index];
-                    (next.u - point.u).hypot(next.v - point.v)
-                })
-            })
-            .fold(tolerance, f64::max);
+        let margin = interior_margin(region, rings, entities, work, tolerance);
         points.iter().any(|point| {
             encloses(outer.iter().copied(), *point)
                 && holes
@@ -115,6 +106,54 @@ pub(in crate::design::profile_select) fn curve_enters_region_interior(
                 && rings.iter().all(|ring| clearance(*point, ring) > margin)
         })
     }))
+}
+
+fn sampled_chord_error(
+    use_: &crate::design::profiles::SketchProfileBoundaryUse,
+    entity: &SketchEntity,
+) -> Option<f64> {
+    let [from, to] = use_.parameter_range.endpoints();
+    let step = (to - from).abs() / f64::from(CURVE_SAMPLES);
+    match &entity.geometry {
+        SketchGeometry::Curve(PlanarCurve::Line { .. }) => Some(0.0),
+        SketchGeometry::Curve(
+            PlanarCurve::Circle { radius, .. } | PlanarCurve::Arc { radius, .. },
+        ) => Some(radius.get() * (1.0 - (step / 2.0).cos())),
+        _ => None,
+    }
+}
+
+fn longest_sample_chord(rings: &[Vec<Point2>]) -> f64 {
+    rings
+        .iter()
+        .flat_map(|ring| {
+            (0..ring.len()).map(|index| {
+                let next = ring[(index + 1) % ring.len()];
+                let point = ring[index];
+                (next.u - point.u).hypot(next.v - point.v)
+            })
+        })
+        .fold(0.0, f64::max)
+}
+
+fn interior_margin(
+    region: &SketchProfileRegion,
+    rings: &[Vec<Point2>],
+    entities: &[SketchEntity],
+    work: &ProfileGeometryWork,
+    tolerance: f64,
+) -> f64 {
+    let mut error = 0.0;
+    for use_ in region.trimmed_uses() {
+        let Some(piece) = work
+            .find_entity(entities, &use_.entity)
+            .and_then(|entity| sampled_chord_error(use_, entity))
+        else {
+            return longest_sample_chord(rings).max(tolerance);
+        };
+        error = error.max(piece);
+    }
+    tolerance + error
 }
 
 pub(super) fn interiors_are_disjoint(
