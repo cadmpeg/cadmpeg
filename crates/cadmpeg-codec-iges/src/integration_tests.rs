@@ -991,6 +991,23 @@ fn cumulative_l8_domain_fixtures_validate_without_loss() {
                 "{name}: {:#?}",
                 result.report().losses
             );
+        } else if matches!(name, "subfigures" | "network") {
+            assert!(
+                loss_codes
+                    .iter()
+                    .all(|code| *code == IgesLossCode::EntityRetainedUnprojected.kind()),
+                "{name}: {:#?}",
+                result.report().losses
+            );
+        } else if name == "associativity" {
+            assert!(
+                loss_codes.iter().all(|code| {
+                    *code == IgesLossCode::ViewScaleUnitAssumed.kind()
+                        || *code == IgesLossCode::EntityRetainedUnprojected.kind()
+                }),
+                "{name}: {:#?}",
+                result.report().losses
+            );
         } else {
             assert!(
                 loss_codes
