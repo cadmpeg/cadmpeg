@@ -341,6 +341,7 @@ pub(crate) fn project(
             folders.join(", ")
         )));
     }
+    losses.extend(typed::further_origins(&timeline.further_origins));
     timeline.grouped =
         sketch::owners_outside(&sketch::records::Records::of(read), &timeline.features);
     timeline
@@ -915,10 +916,14 @@ pub(crate) fn project(
                     .filter_map(|(face, maker)| Some((face, *order.get(maker)?)))
                     .collect::<HashMap<_, _>>()
             };
+            let evaluations = states.evaluations.iter().chain(&between.evaluations);
+            let unstored = states::between::unstored_inputs(&id, &timeline.features, evaluations);
+            let mut startless = between.stored_elsewhere.clone();
+            startless.extend(unstored.cloned());
             losses.extend(states::between::apply_plane_starts(
                 &mut timeline.features,
                 &between.hole_start_carriers,
-                &between.stored_elsewhere,
+                &startless,
                 &states::between::current_faces(names.identities(), &makers, &ir.geometry),
                 &sketches.records,
                 &sketches.entities,
@@ -943,20 +948,21 @@ pub(crate) fn project(
                 let makers = names.lone_makers(&ir.geometry.faces);
                 states::booleans::sole_makers(&ir.geometry, &bodies, &makers)
             };
+            let stored = states::booleans::Settled {
+                scope: &definition,
+                evaluations: states
+                    .evaluations
+                    .iter()
+                    .chain(&between.evaluations)
+                    .collect(),
+                configuration: configurations.active.as_ref(),
+                current: (&at, &bodies),
+                faces: &ir.geometry.faces,
+                alone,
+            };
             let settled = states::booleans::settle(
                 &mut timeline.features,
-                &states::booleans::Settled {
-                    scope: &definition,
-                    evaluations: states
-                        .evaluations
-                        .iter()
-                        .chain(&between.evaluations)
-                        .collect(),
-                    configuration: configurations.active.as_ref(),
-                    current: (&at, &bodies),
-                    faces: &ir.geometry.faces,
-                    alone,
-                },
+                &stored,
                 &ctx.policy().limits,
                 &mut unread,
                 |feature| {
@@ -983,6 +989,13 @@ pub(crate) fn project(
                         .map(|feature| (feature, ops::BOOLEAN_FIELD)),
                 );
             }
+            let separate = states::booleans::separate_joins(
+                &mut timeline.features,
+                &stored,
+                &ctx.policy().limits,
+                &ir.geometry.bodies,
+            );
+            inferred.extend(separate);
             (states, between)
         } else {
             (

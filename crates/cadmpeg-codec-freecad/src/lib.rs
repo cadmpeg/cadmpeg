@@ -570,6 +570,7 @@ fn native_findings(
         .chain(ir.geometry.loops.iter().map(|entity| entity.id.as_str()))
         .chain(ir.geometry.faces.iter().map(|entity| entity.id.as_str()))
         .chain(ir.geometry.shells.iter().map(|entity| entity.id.as_str()))
+        .chain(ir.geometry.regions.iter().map(|entity| entity.id.as_str()))
         .chain(ir.geometry.bodies.iter().map(|entity| entity.id.as_str()))
         .collect::<HashSet<_>>();
     for map in &element_maps {
@@ -1080,6 +1081,14 @@ impl CodecBackend for FcstdCodec {
             )?;
             let (shape_payloads, topology_occurrences) =
                 shapes_read.install_topology(&mut ir, &mut transfer_losses);
+            let link_selections = product::selections::project(
+                ctx,
+                &mut ir,
+                product_nodes,
+                &graph.properties,
+                &entry_records,
+                &mut transfer_losses,
+            )?;
             let (mut entry_records, mut archived) = native::entry_read::Archived::split(
                 entry_records,
                 &scan.data,
@@ -1173,6 +1182,7 @@ impl CodecBackend for FcstdCodec {
                     payloads: &shape_payloads,
                     bodies: &ir.geometry.bodies,
                     tessellations: &ir.model.tessellations,
+                    selections: &link_selections,
                 },
                 deferred,
                 &mut transfer_losses,

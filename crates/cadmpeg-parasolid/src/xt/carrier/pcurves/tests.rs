@@ -1633,4 +1633,148 @@ mod fin_endpoint_key_tests {
             (1, 0, 0)
         );
     }
+    #[test]
+    fn fin_endpoints_defer_negative_none_on_exhausted_budget_and_replay_traces() {
+        use crate::xt::emitted::replay_solves::MemoHit;
+        use cadmpeg_core::decode::ResourceLimits;
+
+        let arena = DecodeArena::new();
+        let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+        let solves = ReplaySolves::default();
+        let workers = cadmpeg_core::parallelism().clamp(1, 4);
+        let shallow_policy = DecodePolicy {
+            limits: ResourceLimits {
+                max_recursion_depth: 0,
+                ..ResourceLimits::default()
+            },
+        };
+
+        // 1. Exhausted geometry_budget must NOT publish negative Ok(None) into
+        //    fin_endpoints via attach_deferred_fin_pcurves_with_budget_and_workers_and_solves.
+        let (miss_ir, miss_def, miss_blend) = blend_fin_fixture(50.0, 0.001, None);
+        let miss_key = fin_key(&miss_ir, &miss_def, &miss_blend);
+        let exhausted_budget =
+            GeometryWorkBudget::from_context(&ctx, MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK);
+        exhausted_budget.exhaust();
+        let exhausted_outcome = attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
+            &mut miss_ir.clone(),
+            &miss_def,
+            &exhausted_budget,
+            workers,
+            Some(&solves),
+        )
+        .unwrap();
+        assert_eq!(exhausted_outcome.rejected, 1);
+        solves.next_state();
+        assert!(
+            solves.lookup_fin_endpoint(&ctx, &miss_key).is_none(),
+            "exhausted budget must not leak negative Ok(None) into fin_endpoints"
+        );
+
+        // 2. Committed non-exhausted Ok(None) IS published and replays its trace.
+        let miss_budget =
+            GeometryWorkBudget::from_context(&ctx, MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK);
+        let miss_outcome = attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
+            &mut miss_ir.clone(),
+            &miss_def,
+            &miss_budget,
+            workers,
+            Some(&solves),
+        )
+        .unwrap();
+        assert!(!miss_budget.exhausted());
+        assert_eq!(miss_outcome.rejected, 1);
+        solves.next_state();
+        assert!(
+            matches!(
+                solves.lookup_fin_endpoint(&ctx, &miss_key),
+                Some(MemoHit(None))
+            ),
+            "committed non-exhausted Ok(None) should hit for a generous context"
+        );
+        let shallow_none = DecodeContext::new(&arena, &shallow_policy, DecodeDepth::Design);
+        assert!(
+            solves
+                .lookup_fin_endpoint(&shallow_none, &miss_key)
+                .is_none(),
+            "cached Ok(None) must replay its committed trace and reject shallow recursion limit"
+        );
+
+        // 3. Committed Some([p0, p1]) IS published and replays its trace.
+        let (ir, deferred, blend) = blend_fin_fixture(2.0005, 0.001, None);
+        let key = fin_key(&ir, &deferred, &blend);
+        let mut full_ir = ir;
+        let full_budget =
+            GeometryWorkBudget::from_context(&ctx, MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK);
+        let full_outcome = attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
+            &mut full_ir,
+            &deferred,
+            &full_budget,
+            workers,
+            Some(&solves),
+        )
+        .unwrap();
+        assert_eq!(full_ir.geometry.coedges[0].pcurves.len(), 1);
+        assert_eq!((full_outcome.assumed, full_outcome.rejected), (0, 0));
+        solves.next_state();
+        assert!(matches!(
+            solves.lookup_fin_endpoint(&ctx, &key),
+            Some(MemoHit(Some(_)))
+        ));
+        let shallow_some = DecodeContext::new(&arena, &shallow_policy, DecodeDepth::Design);
+        assert!(
+            solves.lookup_fin_endpoint(&shallow_some, &key).is_none(),
+            "lookup_fin_endpoint must replay committed trace and reject shallow recursion limit"
+        );
+    }
+}
+
+#[test]
+fn boundary_curve_speed_bound_respects_reversed_torus_frame() {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+    use cadmpeg_ir::document::CadIr;
+    use cadmpeg_ir::geometry::analytic::TorusSurface;
+    use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry};
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+    use cadmpeg_ir::ids::SurfaceId;
+    use cadmpeg_ir::index::ModelIndex;
+    use cadmpeg_ir::math::{Point2, Point3, Vector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, NonZeroLength, OrthonormalFrame3, PositiveLength};
+
+    use crate::xt::carrier::geometry_work::GeometryWorkBudget;
+
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let budget = GeometryWorkBudget::from_context(&ctx, 1024);
+
+    let speed_at = |reversed: bool, v: f64, du: f64| {
+        let mut ir = CadIr::empty();
+        let id = SurfaceId::mint("test:torus:speed#0").unwrap();
+        let torus = TorusSurface::with_parameter_frame_reversed(
+            FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            OrthonormalFrame3::new(Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0))
+                .unwrap(),
+            PositiveLength::new(10.0).unwrap(),
+            NonZeroLength::from(PositiveLength::new(2.0).unwrap()),
+            reversed,
+        );
+        ir.geometry.surfaces.push(Surface::new(
+            id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus)),
+        ));
+        let index = ModelIndex::new_model_only(&ir);
+        let pcurve = PcurveGeometry::Line(
+            LinePcurve::try_new(Point2::new(0.0, v), Point2::new(du, 0.0)).unwrap(),
+        );
+        super::boundary_curve_speed_bound_with_index(&index, &id, &pcurve, &budget)
+            .unwrap()
+            .unwrap()
+    };
+
+    let pi = std::f64::consts::PI;
+    let du = 1.5;
+    assert!((speed_at(true, pi, du) - 12.0 * du).abs() < 1.0e-12);
+    assert!((speed_at(false, pi, du) - 8.0 * du).abs() < 1.0e-12);
+    assert!((speed_at(true, 0.0, du) - 8.0 * du).abs() < 1.0e-12);
+    assert!((speed_at(false, 0.0, du) - 12.0 * du).abs() < 1.0e-12);
 }
