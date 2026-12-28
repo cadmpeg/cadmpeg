@@ -262,7 +262,7 @@ impl<'o> Separated<'o, KeyText<'o>> {
     }
 }
 
-impl<'de, 'o, V: Visitor<'de, Value = ()>> DeserializeSeed<'de> for Separated<'o, V> {
+impl<'de, V: Visitor<'de, Value = ()>> DeserializeSeed<'de> for Separated<'_, V> {
     type Value = ();
 
     fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
@@ -555,7 +555,7 @@ impl<'de> DeserializeSeed<'de> for FieldKey<'_> {
 }
 
 impl FieldKey<'_> {
-    fn field(&self, value: &[u8]) -> Option<Field> {
+    fn field(self, value: &[u8]) -> Option<Field> {
         if value == self.0.tag.as_bytes() {
             Some(Field::Tag)
         } else if value == self.0.content.as_bytes() {

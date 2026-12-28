@@ -691,8 +691,10 @@ impl SerializeMap for ErasedMap<'_> {
         )
     }
     fn end(self) -> Result<(), SerError> {
-        self.0
-            .end(|s| s.erased_end(), PrettyVecRenderer::end_object)
+        self.0.end(
+            ErasedSerializeMap::erased_end,
+            PrettyVecRenderer::end_object,
+        )
     }
 }
 
@@ -1897,7 +1899,7 @@ struct ConcreteAccess<'a, 'de, A, E> {
     _marker: std::marker::PhantomData<&'de ()>,
 }
 
-impl<'a, 'de, A, E: fmt::Display> ConcreteAccess<'a, 'de, A, E> {
+impl<'a, A, E: fmt::Display> ConcreteAccess<'a, '_, A, E> {
     fn new(inner: A, error: &'a mut Option<E>) -> Self {
         Self {
             inner,

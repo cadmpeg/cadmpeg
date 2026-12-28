@@ -752,6 +752,31 @@ mod tests {
         use serde::ser::SerializeMap as _;
         use std::collections::BTreeMap;
 
+        #[derive(serde::Serialize)]
+        enum Key {
+            Alpha,
+        }
+
+        struct RawMap;
+        impl serde::Serialize for RawMap {
+            fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                let mut m = s.serialize_map(Some(2))?;
+                m.serialize_entry("raw_key", &1_u8)?;
+                m.serialize_entry(&Key::Alpha, &2_u8)?;
+                m.end()
+            }
+        }
+
+        struct RawWrappedMap;
+        impl serde::Serialize for RawWrappedMap {
+            fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                use serde::ser::SerializeStruct as _;
+                let mut st = s.serialize_struct("$serde_json::private::RawValue", 1)?;
+                st.serialize_field("$serde_json::private::RawValue", &RawMap)?;
+                st.end()
+            }
+        }
+
         let map = BTreeMap::from([(Some("k"), 1_u8)]);
         let mut batch = PrettyBatch::new(JsonFloats::Canonical);
 
@@ -781,31 +806,6 @@ mod tests {
             matches!(err, FiniteJsonError::Serialize(ref e) if e.to_string().contains("key must be a string")),
             "render_serialize_str_at accepted Some key: {str_out:?} / {err:?}"
         );
-
-        #[derive(serde::Serialize)]
-        enum Key {
-            Alpha,
-        }
-
-        struct RawMap;
-        impl serde::Serialize for RawMap {
-            fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-                let mut m = s.serialize_map(Some(2))?;
-                m.serialize_entry("raw_key", &1_u8)?;
-                m.serialize_entry(&Key::Alpha, &2_u8)?;
-                m.end()
-            }
-        }
-
-        struct RawWrappedMap;
-        impl serde::Serialize for RawWrappedMap {
-            fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-                use serde::ser::SerializeStruct as _;
-                let mut st = s.serialize_struct("$serde_json::private::RawValue", 1)?;
-                st.serialize_field("$serde_json::private::RawValue", &RawMap)?;
-                st.end()
-            }
-        }
 
         let expected = "{\n  \"raw_key\": 1,\n  \"Alpha\": 2\n}";
         vec_out.clear();
