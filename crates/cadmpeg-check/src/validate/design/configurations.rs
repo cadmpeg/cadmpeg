@@ -815,23 +815,18 @@ fn check_occurrence_override(
     if let (Some(configuration), Some(prototype)) = (&value.configuration, prototype) {
         check_configuration_ref(index, configuration, Some(prototype), holder, findings);
     }
-    if let Some(shown) = &value.representation {
-        check_representation(index, prototype, shown, holder, findings);
-    }
+    value.visit_representations(|path, shown| {
+        let target = match path {
+            None => prototype,
+            Some(path) => settled_prototype(index, path),
+        };
+        check_representation(index, target, shown, holder, findings);
+    });
     let mut paths = BTreeSet::new();
     let moved = index.moved_occurrences();
     for nested in &value.nested {
         check_path(index, prototype, &nested.path, moved, holder, findings);
         check_unconfigured(&nested.path, holder, "a nested override's path", findings);
-        if let Some(shown) = &nested.representation {
-            check_representation(
-                index,
-                settled_prototype(index, &nested.path),
-                shown,
-                holder,
-                findings,
-            );
-        }
         if !paths.insert(&nested.path) {
             super::error(
                 findings,

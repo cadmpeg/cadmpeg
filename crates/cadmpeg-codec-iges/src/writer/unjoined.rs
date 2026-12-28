@@ -89,6 +89,9 @@ pub(super) fn unjoined_open_shells(
     let mut unjoined_faces = (unjoined.geometry.faces.iter_mut())
         .map(|face| (face.id.clone(), face))
         .collect::<BTreeMap<_, _>>();
+    let mut removed_regions = BTreeSet::new();
+    let mut removed_shells = BTreeSet::new();
+    let mut kept_regions = BTreeMap::new();
     for body in geometry.bodies.iter().filter(|body| restated_kind(body)) {
         let regions = children.stated_body_regions(&body.id);
         let shells = regions
@@ -104,34 +107,19 @@ pub(super) fn unjoined_open_shells(
         }
         let kept_shell = first.shell.clone();
         let kept_region = records.shells(kept_shell.as_str())?.region.clone();
-        let removed_regions = regions
-            .iter()
-            .map(|region| region.id.clone())
-            .filter(|region| *region != kept_region)
-            .collect::<BTreeSet<_>>();
-        let removed_shells = shells
-            .iter()
-            .map(|shell| (*shell).clone())
-            .filter(|shell| *shell != kept_shell)
-            .collect::<BTreeSet<_>>();
-        unjoined
-            .geometry
-            .regions
-            .retain(|region| !removed_regions.contains(&region.id));
-        unjoined
-            .geometry
-            .shells
-            .retain(|shell| !removed_shells.contains(&shell.id));
-        let region = unjoined
-            .geometry
-            .regions
-            .iter_mut()
-            .find(|region| region.id == kept_region)?;
-        *region = Region::new(
-            kept_region.clone(),
-            body.id.clone(),
-            vec![kept_shell.clone()],
+        removed_regions.extend(
+            regions
+                .iter()
+                .filter(|region| region.id != kept_region)
+                .map(|region| region.id.clone()),
         );
+        removed_shells.extend(
+            shells
+                .iter()
+                .filter(|shell| ***shell != kept_shell)
+                .map(|shell| (*shell).clone()),
+        );
+        kept_regions.insert(kept_region.clone(), (body.id.clone(), kept_shell.clone()));
         let mut bodies = Vec::new();
         for (ordinal, face) in faces.iter().enumerate().skip(1) {
             let body_id = BodyId::try_from(format!("{}{RESTATED}{ordinal}", body.id)).ok()?;
@@ -155,6 +143,23 @@ pub(super) fn unjoined_open_shells(
             sources.insert(body_id, body.id.clone());
         }
         split_bodies.insert(body.id.as_str(), (faces.len(), bodies));
+    }
+    if !removed_regions.is_empty() {
+        unjoined
+            .geometry
+            .regions
+            .retain(|region| !removed_regions.contains(&region.id));
+    }
+    if !removed_shells.is_empty() {
+        unjoined
+            .geometry
+            .shells
+            .retain(|shell| !removed_shells.contains(&shell.id));
+    }
+    for region in &mut unjoined.geometry.regions {
+        if let Some((body_id, kept_shell)) = kept_regions.get(&region.id) {
+            *region = Region::new(region.id.clone(), body_id.clone(), vec![kept_shell.clone()]);
+        }
     }
     let faces = geometry.body_owners().of_faces(&geometry.faces);
     let body_of_loop = loops_from_faces(&faces, &geometry.loops);

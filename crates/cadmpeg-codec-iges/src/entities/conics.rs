@@ -17,7 +17,7 @@ use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
-use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::scalar::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::CadIr;
 use std::cell::LazyCell;
 use std::collections::BTreeSet;
@@ -338,7 +338,7 @@ pub(super) fn project(
             } else {
                 basis_y
             };
-            let Some(focal) = cadmpeg_ir::math::product_quotient(
+            let Some(focal) = cadmpeg_ir::scalar::product_quotient(
                 [coeff_e, factor, scale_x, scale_x],
                 [4.0, coeff_a, scale_y],
             )
@@ -353,7 +353,7 @@ pub(super) fn project(
             };
             let focal_distance = focal.get();
             let parameter = |point: Point3, axis: Vector3| {
-                cadmpeg_ir::math::multiply_divide(
+                cadmpeg_ir::scalar::multiply_divide(
                     cadmpeg_ir::scalar::FiniteReal::new(
                         point
                             .vector_from(plane_origin.get())
@@ -408,7 +408,7 @@ pub(super) fn project(
             } else {
                 basis_x
             };
-            let Some(focal) = cadmpeg_ir::math::product_quotient(
+            let Some(focal) = cadmpeg_ir::scalar::product_quotient(
                 [coeff_d, factor, scale_y, scale_y],
                 [4.0, coeff_c, scale_x],
             )
@@ -423,7 +423,7 @@ pub(super) fn project(
             };
             let focal_distance = focal.get();
             let parameter = |point: Point3, axis: Vector3| {
-                cadmpeg_ir::math::multiply_divide(
+                cadmpeg_ir::scalar::multiply_divide(
                     cadmpeg_ir::scalar::FiniteReal::new(
                         point
                             .vector_from(plane_origin.get())

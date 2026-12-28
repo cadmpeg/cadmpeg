@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Attached-plate dimensions and retained construction controls.
 
-use cadmpeg_ir::geometry::parallel::directions;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{Length, NonNegativeLength, PositiveLength};
+use cadmpeg_ir::topology::parallel::directions;
 use cadmpeg_ir::topology::Sense;
-use cadmpeg_ir::units::UnitVector3;
 
 use super::refusal::{require, PlateRefusal, Refuse};
 use super::{style::Style, Attachment, SheetMetalProperty};

@@ -227,7 +227,7 @@ fn a_bounded_om_entry_already_retained_is_not_copied_twice() {
     use cadmpeg_ir::annotations::AnnotationBuilder;
     use cadmpeg_ir::hash::digest::Sha256Digest;
     use cadmpeg_ir::ids::UnknownId;
-    use cadmpeg_ir::unknown::UnknownRecord;
+    use cadmpeg_ir::native::unknown::UnknownRecord;
 
     let file = crate::test_support::test_prt::prt_with_named_payloads(&[(
         "/Root/UG_PART/UG_PART",

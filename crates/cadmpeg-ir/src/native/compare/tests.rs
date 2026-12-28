@@ -133,7 +133,7 @@ fn borrowed_comparison_enforces_native_depth_even_when_the_actual_record_differs
     }))
     .unwrap();
     let mut data = serde_json::Value::Null;
-    for _ in 0..=super::super::MAX_NATIVE_NESTING_DEPTH {
+    for _ in 0..=crate::json_text::MAX_NATIVE_NESTING_DEPTH {
         data = serde_json::Value::Array(vec![data]);
     }
     let expected = cadmpeg_core::json!({ "id": stored.id(), "data": data });

@@ -136,7 +136,7 @@ fn cone_chordal_display_list_uses_analytic_normal_for_ownership() {
 fn conical_trim_uses_scaled_angular_coordinate() {
     let trim = RuledRevolvedTrim {
         origin: Point3::new(0.0, 0.0, 0.0),
-        frame: cadmpeg_ir::units::OrthonormalFrame3::new(
+        frame: cadmpeg_ir::scalar::OrthonormalFrame3::new(
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
@@ -259,7 +259,7 @@ fn conical_face_with_generator_line_retains_trim() {
 #[test]
 fn major_cylinder_face_uses_arc_parameter_range() {
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-    use cadmpeg_ir::topology::ParameterInterval;
+    use cadmpeg_ir::scalar::ParameterInterval;
     let mut ir = model_with_body();
     let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
         cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(

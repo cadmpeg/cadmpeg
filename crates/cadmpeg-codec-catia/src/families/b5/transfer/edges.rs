@@ -11,13 +11,12 @@ use cadmpeg_ir::eval::foot::{bounded_pcurve_foot, FootAxis, FootSearch};
 use cadmpeg_ir::eval::{finite_or_refusal, surface_partials};
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
-use cadmpeg_ir::geometry::procedural_curves::{
-    DirectedParameterRange, ProceduralCurveDefinition, SupportPcurve,
-};
+use cadmpeg_ir::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
 use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{CurveId, EdgeId, ProceduralCurveId, SurfaceId, VertexId};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{Edge, Sense};
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
@@ -369,7 +368,7 @@ pub(super) fn b5_supports_follow_curve(
                 &curve.geometry,
                 start + (end - start) * share,
             ))?)?;
-            Ok(point.map(cadmpeg_ir::units::FinitePoint3::get))
+            Ok(point.map(cadmpeg_ir::scalar::FinitePoint3::get))
         })? {
             return Ok(false);
         }
@@ -388,8 +387,7 @@ pub(super) fn emit_edges(
 ) -> Result<HashMap<u32, EdgeId>, cadmpeg_core::CodecError> {
     let mut edge_id_map = HashMap::new();
     let edge_ids = std::mem::take(&mut plan.edge_ids);
-    let mut procedural_admission =
-        cadmpeg_ir::document::procedural::ProceduralIndex::new(&ir.geometry);
+    let mut procedural_admission = cadmpeg_ir::brep::procedural::ProceduralIndex::new(&ir.geometry);
     for edge_id in edge_ids {
         let index = cadmpeg_core::decode::index_from_u32(edge_id);
         let id = crate::resource::compose_index_id(

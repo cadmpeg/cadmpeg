@@ -28,7 +28,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::codec::write::{edit_dropped, value_unwritable};
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::design::configuration::{
     DefinitionOverride, DesignConfiguration, FeatureStateOverride, Overrides, ParameterOverride,
     PartNumber,
@@ -413,18 +413,17 @@ struct Charges {
 
 impl Restated {
     pub(crate) fn into_rows(self, losses: &mut Vec<LossNote>) -> RestatedRows {
-        losses.extend(edit_dropped(
-            EntityKind::DesignConfiguration,
+        losses.extend(ListedExportLoss::EditDropped(EntityKind::DesignConfiguration).note(
             "F3D",
             "drops these configuration edits, which a row of the configuration table cannot state",
             self.charges.unstated,
         ));
-        losses.extend(value_unwritable(
+        losses.extend(ListedExportLoss::ValueUnwritable.note(
             "F3D",
             "writes these parameter cells with the cached value each names: the writer cannot evaluate the cell's expression in the configuration of its row",
             self.charges.uncached,
         ));
-        losses.extend(value_unwritable(
+        losses.extend(ListedExportLoss::ValueUnwritable.note(
             "F3D",
             "writes these parameter cells with the value of their expression in the configuration of their row in place of the value the configuration states, which that expression does not give there: a cell caches the value of its expression (f3d.md §1.2)",
             self.charges.stale,

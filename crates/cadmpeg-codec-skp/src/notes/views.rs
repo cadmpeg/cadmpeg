@@ -8,8 +8,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, DrawingId, View};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::NonzeroVector;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::units::NonzeroVector;
 use cadmpeg_ir::CadIr;
 
 use crate::ids;

@@ -2,7 +2,7 @@
 //! Round and chamfer radius reconstruction from support geometry.
 
 use super::super::surfaces::prototypes::{prototype_scalar, unique_surface_prototype_associations};
-use super::selections::agreed_feature_geometry_ids;
+use super::selections::affected_geometry;
 use crate::container::ContainerScan;
 use crate::decode::analytic::equations::{
     circular_cone, solve_planes, ConeEquation, CylinderEquation,
@@ -653,11 +653,12 @@ fn round_cap_and_support_ids<'a>(
     scan: &'a ContainerScan<'_>,
     feature_id: u32,
 ) -> Option<([u32; 2], &'a [u32])> {
-    let affected_ids = agreed_feature_geometry_ids(
+    let affected_ids = affected_geometry(
         &scan.features.affected_ids,
         &scan.features.replay_affected_ids,
         feature_id,
-    )?;
+    )
+    .map(|(ids, _)| ids)?;
     let [first_cap_id, second_cap_id, support_ids @ ..] = affected_ids else {
         return None;
     };
@@ -1039,11 +1040,12 @@ pub(in super::super) fn chamfer_constant_distance(
         };
         cones.push(cone);
     }
-    let Some(affected_ids) = agreed_feature_geometry_ids(
+    let Some(affected_ids) = affected_geometry(
         &scan.features.affected_ids,
         &scan.features.replay_affected_ids,
         feature_id,
-    ) else {
+    )
+    .map(|(ids, _)| ids) else {
         return Ok(None);
     };
     let local_planes = placed_planes(scan)?;

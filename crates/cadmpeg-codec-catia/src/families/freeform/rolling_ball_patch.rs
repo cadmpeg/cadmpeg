@@ -92,17 +92,11 @@ impl ClosedPatch {
                 )
                 .ok()?
                 .get();
-                points.push([uv.u, uv.v]);
+                points.push(uv);
             }
         }
-        let area_twice = points
-            .iter()
-            .zip(points.iter().cycle().skip(1))
-            .take(points.len())
-            .map(|(first, second)| first[0] * second[1] - second[0] * first[1])
-            .sum::<f64>();
-        (area_twice.is_finite() && area_twice.abs() > 2.0 * MIN_LOOP_UV_AREA)
-            .then_some(area_twice > 0.0)
+        let area_twice = cadmpeg_ir::numeric::planar::polygon_area_twice(&points)?.get();
+        (area_twice.abs() > 2.0 * MIN_LOOP_UV_AREA).then_some(area_twice > 0.0)
     }
 }
 
@@ -369,15 +363,15 @@ pub(super) fn closed_patch(
                     .collect::<Vec<_>>();
                 let points = points
                     .into_iter()
-                    .map(cadmpeg_ir::units::FiniteVector::get)
+                    .map(cadmpeg_ir::scalar::FiniteVector::get)
                     .collect::<Vec<_>>();
                 let first = first
                     .into_iter()
-                    .map(cadmpeg_ir::units::FiniteVector::get)
+                    .map(cadmpeg_ir::scalar::FiniteVector::get)
                     .collect::<Vec<_>>();
                 let second = second
                     .into_iter()
-                    .map(cadmpeg_ir::units::FiniteVector::get)
+                    .map(cadmpeg_ir::scalar::FiniteVector::get)
                     .collect::<Vec<_>>();
                 let geometry = crate::assemble::quintic_jet_pcurve(
                     crate::wire::records::ConsolidatedPcurve::DEGREE,

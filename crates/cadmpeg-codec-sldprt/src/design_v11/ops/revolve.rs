@@ -17,11 +17,12 @@ use cadmpeg_ir::design::ops::swept::Revolve;
 use cadmpeg_ir::design::options::{Boolean, SolidOutput, SymmetricMeasure};
 use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
 use cadmpeg_ir::design::selection::PickTarget;
-use cadmpeg_ir::geometry::{parallel, SurfaceGeometry};
+use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{Angle, PositiveAngle};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::topology::parallel;
 
 use super::super::swept::Context;
 use super::super::typed::{counted_note, named, profile_differs, profile_unchecked};
@@ -31,6 +32,7 @@ use super::swept::{source_boolean, Profiles, SourceBoolean};
 use super::Reader;
 use crate::carchive::reader::WalkedEntity;
 use crate::classification::{native_object_class, FeatureClass, NativeClassKind};
+use crate::history::parameters::EndConditionToken as Token;
 use crate::loss::SldprtLossCode;
 use crate::records::classify;
 use crate::resolved_features::assembly::is_supplemental_config_lane;
@@ -247,15 +249,16 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
         derived_chord,
         sketch.as_ref(),
     );
-    let two_sided = record
+    let end_condition = record
         .properties
         .get("EndCondition")
-        .is_some_and(|condition| condition.eq_ignore_ascii_case("TwoSided"));
+        .map(|condition| Token::parse(condition));
+    let two_sided = end_condition == Some(Some(Token::TwoSided));
     let has_second =
         record.parameters.contains_key("Angle2") || record.parameters.contains_key("D2");
-    let symmetric = record.properties.get("EndCondition").map_or_else(
+    let symmetric = end_condition.map_or_else(
         || context.read.turn_end(record) == Some(MID_PLANE),
-        |condition| condition.eq_ignore_ascii_case("Symmetric"),
+        |condition| condition == Some(Token::Symmetric),
     );
     let unstated = has_second && !record.properties.contains_key("EndCondition");
     let span = if symmetric {
@@ -786,7 +789,7 @@ fn line_on_axis(
     };
     let origin = from_origin(frame.origin);
     let (u, v) = (Vector3::from(frame.x_axis), Vector3::from(frame.y_axis));
-    let place = |p: cadmpeg_ir::units::FinitePoint2| origin + u.scale(p.u) + v.scale(p.v);
+    let place = |p: cadmpeg_ir::scalar::FinitePoint2| origin + u.scale(p.u) + v.scale(p.v);
     let dist = |p: Vector3| {
         let offset = p - line_origin;
         (offset - direction.scale(offset.dot(direction))).norm()

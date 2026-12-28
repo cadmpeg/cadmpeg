@@ -213,7 +213,7 @@ fn encode_reports_a_digest_mismatch_as_a_declined_patch() {
     let mut edited = decoded.ir().clone();
     edited.geometry.points.push(Point::new(
         PointId::mint("test:model:point#edited").expect("identity grammar"),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(7.0, 8.0, 9.0))
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(7.0, 8.0, 9.0))
             .expect("a finite position is a point"),
         None,
     ));

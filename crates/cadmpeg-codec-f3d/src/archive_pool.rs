@@ -1053,7 +1053,7 @@ mod tests {
         put_fields, put_header, put_int, put_name, put_plain, put_state, REF,
     };
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
-    use cadmpeg_ir::document::Topology;
+    use cadmpeg_ir::brep::Topology;
     use cadmpeg_ir::units::Tolerances;
     use std::collections::BTreeSet;
 
