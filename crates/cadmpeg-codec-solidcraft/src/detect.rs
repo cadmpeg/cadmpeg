@@ -18,27 +18,28 @@ use crate::package::{is_design_member, DOCUMENT_MEMBER, MARKER_MEMBER};
 
 const BOM: &[u8] = &[0xef, 0xbb, 0xbf];
 
-pub(crate) fn is_container(bytes: &[u8]) -> bool {
-    ArchiveSnapshot::is_archive(bytes, |bytes| {
-        let text = bytes.strip_prefix(BOM).unwrap_or(bytes);
-        text.trim_ascii_start().starts_with(b"{")
-    })
+fn evidence(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<PackageEvidence, CodecError> {
+    PackageEvidence::read(ctx, prefix, is_design_member, |_| false)
+}
+
+/// Whether `bytes` are a package. A ZIP whose directory lists a design member
+/// is a package even when the bytes start as JSON.
+pub(crate) fn is_container(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<bool, CodecError> {
+    Ok(evidence(ctx, bytes)? != PackageEvidence::None)
 }
 
 pub(crate) fn confidence(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<Confidence, CodecError> {
-    Ok(
-        match PackageEvidence::read(ctx, prefix, is_design_member, |_| false)? {
-            PackageEvidence::None => json_confidence(prefix),
-            PackageEvidence::Zip => Confidence::Low,
-            PackageEvidence::Listed | PackageEvidence::Named | PackageEvidence::Signed => {
-                if lists_marker_and_document(ctx, prefix)? {
-                    Confidence::High
-                } else {
-                    Confidence::Medium
-                }
+    Ok(match evidence(ctx, prefix)? {
+        PackageEvidence::None => json_confidence(prefix),
+        PackageEvidence::Zip => Confidence::Low,
+        PackageEvidence::Listed | PackageEvidence::Named | PackageEvidence::Signed => {
+            if lists_marker_and_document(ctx, prefix)? {
+                Confidence::High
+            } else {
+                Confidence::Medium
             }
-        },
-    )
+        }
+    })
 }
 
 /// Whether the ZIP directory at the end of `bytes` names both the marker and
