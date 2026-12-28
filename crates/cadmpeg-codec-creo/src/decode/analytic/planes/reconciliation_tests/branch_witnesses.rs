@@ -38,7 +38,7 @@ fn fc05_witness_scan() -> crate::container::ContainerScan<'static> {
         curve_id: 7,
         center_row_frame: [0.0, 0.0],
         radius_mm: 1.0,
-        sample_direction_row_frame: cadmpeg_ir::units::HypotDirection2::normalized_with_length([
+        sample_direction_row_frame: cadmpeg_ir::scalar::HypotDirection2::normalized_with_length([
             1.0, 0.0,
         ])
         .expect("unit sample direction")
@@ -56,14 +56,15 @@ fn fc05_witness_scan() -> crate::container::ContainerScan<'static> {
         crate::reference::ReferenceCircle::try_new(
             7,
             crate::reference::ReferenceCircleCenter::Stored(
-                cadmpeg_ir::units::FinitePoint3::new([1.0, 0.0, 0.5].into())
+                cadmpeg_ir::scalar::FinitePoint3::new([1.0, 0.0, 0.5].into())
                     .expect("finite center"),
             ),
             cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("positive radius"),
-            cadmpeg_ir::units::UnitVector3::Y_AXIS,
+            cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
             [
-                cadmpeg_ir::units::FinitePoint3::new([2.0, 0.0, 0.5].into()).expect("finite start"),
-                cadmpeg_ir::units::FinitePoint3::new([1.0, 0.0, 1.5].into()).expect("finite end"),
+                cadmpeg_ir::scalar::FinitePoint3::new([2.0, 0.0, 0.5].into())
+                    .expect("finite start"),
+                cadmpeg_ir::scalar::FinitePoint3::new([1.0, 0.0, 1.5].into()).expect("finite end"),
             ],
             8,
         )
@@ -160,8 +161,8 @@ fn a_cap_circle_on_two_rows_of_one_curve_id_gives_no_cylinder_witness() {
     scan.planes.outlines.push(crate::surface::OutlinePlane {
         surface_id: 1,
         origin: [0.0, 2.0, 0.0],
-        normal: cadmpeg_ir::units::UnitVector3::Y_AXIS,
-        u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+        normal: cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
+        u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
         offset: 5,
     });
     assert!(!super::super::fc05_cylinder_branch_witnesses(&scan).is_empty());
@@ -179,8 +180,8 @@ fn a_cylinder_with_two_equal_positions_is_reported() {
     scan.planes.outlines.push(crate::surface::OutlinePlane {
         surface_id: 1,
         origin: [0.0, 2.0, 0.0],
-        normal: cadmpeg_ir::units::UnitVector3::Y_AXIS,
-        u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+        normal: cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
+        u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
         offset: 5,
     });
     let mut ir = cadmpeg_ir::document::CadIr::empty();
@@ -761,8 +762,8 @@ fn fc05_branch_witness_rejects_missing_cap_ordinate() {
     scan.planes.outlines.push(crate::surface::OutlinePlane {
         surface_id: 1,
         origin: [0.0, 0.0, 0.0],
-        normal: cadmpeg_ir::units::UnitVector3::Y_AXIS,
-        u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+        normal: cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
+        u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
         offset: 0,
     });
     assert!(!super::super::fc05_cylinder_branch_witnesses(&scan).is_empty());

@@ -605,6 +605,10 @@ impl ExternalReferenceRecord {
         }
     }
 
+    pub(crate) fn display_name(&self) -> &str {
+        &self.display_name
+    }
+
     pub(crate) fn ordinal(&self) -> u32 {
         self.ordinal
     }
@@ -618,8 +622,8 @@ impl ExternalReferenceRecord {
         }
     }
 
-    pub(crate) fn document(&self) -> cadmpeg_ir::products::ExternalDocument {
-        use cadmpeg_ir::products::ExternalDocument;
+    pub(crate) fn document(&self) -> cadmpeg_ir::ExternalDocument {
+        use cadmpeg_ir::ExternalDocument;
         match &self.identity {
             ExternalReferenceIdentity::Path { path, .. } => ExternalDocument {
                 path: Some(path.clone()),

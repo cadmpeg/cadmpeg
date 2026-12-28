@@ -65,6 +65,7 @@ FORMAT_BEFORE = re.compile(r"\b([A-Za-z0-9_]+)\s+$")
 NON_ITEM_PREFIXES = frozenset({
     "CRC",
     "CTC",
+    "ECMA",
     "FTC",
     "ID",
     "IEEE",

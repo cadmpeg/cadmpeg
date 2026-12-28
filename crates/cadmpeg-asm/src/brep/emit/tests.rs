@@ -1127,7 +1127,7 @@ fn a_tolerant_coedge_interval_off_its_knot_domain_by_noise_names_the_domain_end(
     )
     .unwrap();
     let interval =
-        |start: f64, end: f64| cadmpeg_ir::topology::ParameterInterval::new([start, end]).unwrap();
+        |start: f64, end: f64| cadmpeg_ir::scalar::ParameterInterval::new([start, end]).unwrap();
     let noisy = interval(0.995_674_133_300_731_2, upper + 2.0e-13);
     assert_eq!(
         clamp_to_knot_domain(noisy, &curve).endpoints(),
@@ -1736,7 +1736,7 @@ fn a_cacheless_sum_of_a_conic_and_a_line_can_be_fitted() {
         assert_eq!(
             conic
                 .parameter_range
-                .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
+                .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints),
             Some(range)
         );
         assert_eq!(line.parameter_range, None);

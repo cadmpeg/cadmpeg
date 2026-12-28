@@ -27,8 +27,8 @@ use cadmpeg_ir::geometry::revision_forms::{
 };
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveI64};
-use cadmpeg_ir::units::UnitVector3;
 use std::convert::Infallible;
 use std::num::NonZeroI64;
 
@@ -3775,7 +3775,7 @@ fn rot_spl_sur(
                     origin[2] * LEN_TO_MM,
                 ),
                 axis_direction: UnitVector3::normalized_nonzero(
-                    cadmpeg_ir::units::FiniteVector3::new(Vector3::from(axis))?,
+                    cadmpeg_ir::scalar::FiniteVector3::new(Vector3::from(axis))?,
                 )?,
                 angular_interval,
                 parameter_interval,
@@ -3827,7 +3827,7 @@ fn rot_spl_sur(
                     origin[2] * LEN_TO_MM,
                 ),
                 axis_direction: UnitVector3::normalized_nonzero(
-                    cadmpeg_ir::units::FiniteVector3::new(Vector3::from(axis))?,
+                    cadmpeg_ir::scalar::FiniteVector3::new(Vector3::from(axis))?,
                 )?,
                 angular_interval,
                 parameter_interval,
@@ -3845,7 +3845,7 @@ fn rot_spl_sur(
         origin[2] * LEN_TO_MM,
     );
     let axis = cur.take_vector3()?;
-    let axis_direction = UnitVector3::normalized_nonzero(cadmpeg_ir::units::FiniteVector3::new(
+    let axis_direction = UnitVector3::normalized_nonzero(cadmpeg_ir::scalar::FiniteVector3::new(
         Vector3::from(axis),
     )?)?;
     let cache = cur.take_surface_block()?;
@@ -4183,7 +4183,7 @@ fn t_spl_sur(
     if parameter_ranges
         .iter()
         .flatten()
-        .any(|range| cadmpeg_ir::topology::ParameterInterval::new(*range).is_err())
+        .any(|range| cadmpeg_ir::scalar::ParameterInterval::new(*range).is_err())
     {
         return None;
     }

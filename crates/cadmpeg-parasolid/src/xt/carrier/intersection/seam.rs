@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector};
 
 use super::{IntersectionCurve, SupportUv, SupportUvLane};
 use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;

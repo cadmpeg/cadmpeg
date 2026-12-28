@@ -757,6 +757,18 @@ impl SketchNotes {
     }
 }
 
+/// One note naming the Origin features of inserted parts, which the first Origin places.
+pub(super) fn further_origins(origins: &[(FeatureId, Option<String>)]) -> Option<LossNote> {
+    counted_note(
+        SldprtLossCode::DesignDatumSupportAssumed,
+        origins,
+        format_args!(
+            "Origin features of inserted parts are assumed to lie on the origin of the part"
+        ),
+        |(feature, name)| named(feature, name.as_deref()),
+    )
+}
+
 pub(super) fn counted_note<T>(
     code: SldprtLossCode,
     items: &[T],
@@ -993,7 +1005,7 @@ mod tests {
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::options::Boolean;
     use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, Picked, SketchRegion};
-    use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_ir::scalar::UnitVector3;
     use cadmpeg_test_support::design::{
         cube, feature_id, frame, line, polygon, push_extrusion, push_sketch, sketch_id,
     };

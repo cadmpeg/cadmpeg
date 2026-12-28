@@ -11,11 +11,11 @@ use super::{named_parameter, RecordExt, ValueExt};
 use crate::reader::instance_is_lost;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::appearance::{
-    Appearance, AppearanceBinding, AppearancePrecedence, AppearanceTarget,
-};
+use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::design::selection::OccurrencePath;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::TessellationId;
 use cadmpeg_ir::ids::{
     AppearanceId, BodyId, IdentityKey, LayerId, OccurrenceId, PmiId, ProductDefinitionId,
 };
@@ -23,7 +23,7 @@ use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Fraction;
-use cadmpeg_ir::tessellation::{Meshed, TessellationId};
+use cadmpeg_ir::tessellation::Meshed;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::unknown::part::Cause;
 

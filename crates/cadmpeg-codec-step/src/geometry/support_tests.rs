@@ -170,7 +170,7 @@ fn a_direction_whose_length_overflows_keeps_its_orientation() {
     const EPS_UNIT_COMPONENT: f64 = 1.0e-15;
     let mut emitter = crate::writer::Emitter::new();
     let direction =
-        cadmpeg_ir::units::DirectionAboveEpsilon::new(Vector3::new(1.3e308, 1.3e308, 0.0))
+        cadmpeg_ir::scalar::DirectionAboveEpsilon::new(Vector3::new(1.3e308, 1.3e308, 0.0))
             .expect("finite nonzero direction");
     super::direction(&mut emitter, direction);
     let lines = emitter.into_lines();

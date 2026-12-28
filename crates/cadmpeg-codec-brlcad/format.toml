@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+id = "brlcad"
+name = "BRL-CAD"
+scopes = ["brlcad"]
+codec = "BrlcadCodec"
+extensions = ["g"]

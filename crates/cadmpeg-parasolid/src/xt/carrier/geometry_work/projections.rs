@@ -10,7 +10,7 @@ use cadmpeg_ir::eval::nurbs_projection::{SupportFeet, SurfaceKey};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::scalar::FinitePoint2;
 
 use crate::xt::flight::{lock, Claim, Flight, Flights, Landing};
 

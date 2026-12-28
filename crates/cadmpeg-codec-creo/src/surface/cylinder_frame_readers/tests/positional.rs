@@ -152,7 +152,7 @@ fn bounded_rotation_envelope_rejects_multi_turn_angular_span() {
             .is_none(),
         "angular span 10.0 > TAU must be rejected"
     );
-    let identity = cadmpeg_ir::units::FiniteVector::new([
+    let identity = cadmpeg_ir::scalar::FiniteVector::new([
         1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
     ])
     .expect("finite frame");

@@ -8287,7 +8287,7 @@ pub(crate) fn compbody(r: &mut Reader<'_>) -> Res<V> {
             // An in-context body: the component transforms, the external object of the
             // source document, then its identifier maps up to the next object.
             let transforms = r.slice(r.p, ext - r.p).to_vec();
-            r.jump(ext)?;
+            r.p = ext;
             let source = r.ptr(Some(&["moExtObject_c"]))?;
             let Some(next) = next_object_within(r, r.p, COMP_BODY_CONTEXT_REACH)? else {
                 return Err(bad(format!(

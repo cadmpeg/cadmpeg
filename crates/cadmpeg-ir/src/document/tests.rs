@@ -346,7 +346,7 @@ fn json_round_trip_preserves_ulp_edge_scalars_exactly() {
     {
         let moved = point.position().get();
         point.set_position(
-            crate::units::FinitePoint3::new(Point3::new(*value, moved.y, moved.z))
+            crate::scalar::FinitePoint3::new(Point3::new(*value, moved.y, moved.z))
                 .expect("a finite position is a point"),
         );
     }

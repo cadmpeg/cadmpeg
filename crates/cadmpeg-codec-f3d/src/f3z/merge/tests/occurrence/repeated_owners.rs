@@ -20,7 +20,8 @@ fn check_repeated_owners(placements: usize) {
     use crate::test_support::zip_fixture::f3d_with_smbh;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_ir::ids::OccurrenceId;
-    use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+    use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+    use cadmpeg_ir::ExternalDocument;
 
     let mut child_matrix = Transform::identity().rows();
     child_matrix[1][3] = 0.5;

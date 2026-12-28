@@ -2,8 +2,8 @@
 //! State-dependent point association tails.
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::math::planar::segment::{point_chord_distance, PlanarSegment};
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::segment::{point_chord_distance, PlanarSegment};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use serde::{Deserialize, Serialize};
 

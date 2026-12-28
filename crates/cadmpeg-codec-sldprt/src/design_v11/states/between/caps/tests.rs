@@ -12,8 +12,8 @@ use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks, SketchRegion};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::FaceId;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::topology::LoopBoundary;
-use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_test_support::design::{
     circle, cube, feature_id, frame, line, polygon, push_extrusion, push_sketch,
 };

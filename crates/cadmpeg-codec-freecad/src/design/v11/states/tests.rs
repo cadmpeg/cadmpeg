@@ -19,7 +19,7 @@ use cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction;
 use cadmpeg_ir::geometry::{ProceduralCurve, ProceduralSurface};
 use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::units::FiniteVector3;
+use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::{CadIr, Codec, DecodeOptions};
 
 use super::{Owners, Resolved, Restate, Rows, Snapshot};

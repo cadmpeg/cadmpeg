@@ -5,7 +5,7 @@ use cadmpeg_ir::eval::edge_range::conic_angle_within;
 use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use crate::families::standard::records::{StandardCurveSupport, StandardFaceBounds};
 
@@ -41,7 +41,7 @@ pub(in crate::families::standard::decode) fn bounded_circle_branch(
     }
     let mut candidates = [None, None];
     for (slot, axis) in [axis, axis.reversed()].into_iter().enumerate() {
-        let reference = cadmpeg_ir::geometry::derive_reference_direction(*axis.as_raw());
+        let reference = cadmpeg_ir::scalar::reference::derive_reference_direction(*axis.as_raw());
         let tangent = axis.as_raw().cross(reference);
         let circle = CircleCurve::try_new(center, *axis.as_raw(), reference, radius).ok()?;
         let circle = SolvedCurveGeometry::Circle(circle);

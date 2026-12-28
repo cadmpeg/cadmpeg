@@ -3,8 +3,8 @@
 
 use std::convert::Infallible;
 
-use cadmpeg_ir::math::minimum::{narrowed, Minimum};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::numeric::minimum::{narrowed, Minimum};
 
 use super::{delta, Trim, ROOT_STEPS, TRIM_STEPS};
 

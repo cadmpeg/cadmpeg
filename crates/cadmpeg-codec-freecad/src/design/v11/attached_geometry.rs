@@ -16,11 +16,13 @@ use cadmpeg_ir::eval::{curve_derivative, finite_or_refusal};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::{interpolate, Point3, Vector3};
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::interpolate;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, Tolerances};
+use cadmpeg_ir::units::Tolerances;
 
 use super::sketches::{support_links, Attached, Scope, Targets};
 use super::Source;

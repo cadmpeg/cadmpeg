@@ -69,7 +69,7 @@ impl LengthMeasurement for HypotLength {
 /// derivation and serde — admits exactly the same directions.
 ///
 /// Every measurement and tolerance admits a subset of the IR
-/// [`cadmpeg_ir::units::UnitVector3`] set, whose admission is the `hypot`
+/// [`cadmpeg_ir::scalar::UnitVector3`] set, whose admission is the `hypot`
 /// length within `1e-9` of one. A squared length within `1e-9` of one puts
 /// the norm within about `5e-10` of one, and the square-root and `hypot`
 /// measurements differ from each other by a few units in the last place. The
@@ -77,7 +77,7 @@ impl LengthMeasurement for HypotLength {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "[f64; 3]", into = "[f64; 3]")]
 pub(crate) struct UnitVector3<Tolerance: DeviationTolerance, Measurement: LengthMeasurement>(
-    cadmpeg_ir::units::UnitVector3,
+    cadmpeg_ir::scalar::UnitVector3,
     PhantomData<(Tolerance, Measurement)>,
 );
 
@@ -99,7 +99,7 @@ impl<Tolerance: DeviationTolerance, Measurement: LengthMeasurement>
 {
     pub(crate) fn new(value: [f64; 3]) -> Option<Self> {
         admits_length::<Tolerance>(Measurement::length(value)).then_some(())?;
-        cadmpeg_ir::units::UnitVector3::new(Vector3::from(value))
+        cadmpeg_ir::scalar::UnitVector3::new(Vector3::from(value))
             .map(|direction| Self(direction, PhantomData))
     }
 
@@ -115,7 +115,7 @@ impl<Tolerance: DeviationTolerance, Measurement: LengthMeasurement>
 }
 
 impl<Tolerance: DeviationTolerance, Measurement: LengthMeasurement>
-    From<UnitVector3<Tolerance, Measurement>> for cadmpeg_ir::units::UnitVector3
+    From<UnitVector3<Tolerance, Measurement>> for cadmpeg_ir::scalar::UnitVector3
 {
     fn from(value: UnitVector3<Tolerance, Measurement>) -> Self {
         value.0
@@ -142,7 +142,7 @@ impl<Tolerance: DeviationTolerance, Measurement: LengthMeasurement>
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct UnitFrame3<Tolerance: DeviationTolerance, Measurement: LengthMeasurement>(
-    cadmpeg_ir::units::OrthonormalFrame3,
+    cadmpeg_ir::scalar::OrthonormalFrame3,
     PhantomData<(Tolerance, Measurement)>,
 );
 
@@ -158,7 +158,7 @@ impl<Tolerance: DeviationTolerance, Measurement: LengthMeasurement>
         reference: UnitVector3<Tolerance, Measurement>,
         binormal: UnitVector3<Tolerance, Measurement>,
     ) -> Option<Self> {
-        cadmpeg_ir::units::OrthonormalFrame3::right_handed(axis.0, reference.0, binormal.0)
+        cadmpeg_ir::scalar::OrthonormalFrame3::right_handed(axis.0, reference.0, binormal.0)
             .map(|frame| Self(frame, PhantomData))
     }
 
@@ -172,7 +172,7 @@ impl<Tolerance: DeviationTolerance, Measurement: LengthMeasurement>
         [transverse.0, transverse.0.reversed()]
             .into_iter()
             .find_map(|binormal| {
-                cadmpeg_ir::units::OrthonormalFrame3::right_handed(axis.0, reference.0, binormal)
+                cadmpeg_ir::scalar::OrthonormalFrame3::right_handed(axis.0, reference.0, binormal)
             })
             .map(|frame| Self(frame, PhantomData))
     }
@@ -199,7 +199,7 @@ impl UnitFrame3<RelaxedDeviation, SquaredLength> {
         reference: RelaxedUnitVector3,
         transverse: RelaxedUnitVector3,
     ) -> Option<Self> {
-        use cadmpeg_ir::units::OrthonormalFrame3;
+        use cadmpeg_ir::scalar::OrthonormalFrame3;
         let stored = [transverse.0, transverse.0.reversed()]
             .into_iter()
             .find_map(|binormal| {
@@ -220,7 +220,7 @@ impl UnitFrame3<RelaxedDeviation, SquaredLength> {
 }
 
 impl<Tolerance: DeviationTolerance, Measurement: LengthMeasurement>
-    From<UnitFrame3<Tolerance, Measurement>> for cadmpeg_ir::units::OrthonormalFrame3
+    From<UnitFrame3<Tolerance, Measurement>> for cadmpeg_ir::scalar::OrthonormalFrame3
 {
     fn from(value: UnitFrame3<Tolerance, Measurement>) -> Self {
         value.0
@@ -316,14 +316,14 @@ mod tests {
 
     #[test]
     fn admitted_directions_convert_to_the_ir_direction_with_the_same_components() {
-        fn same_ir_direction(components: [f64; 3], converted: cadmpeg_ir::units::UnitVector3) {
+        fn same_ir_direction(components: [f64; 3], converted: cadmpeg_ir::scalar::UnitVector3) {
             let raw = *converted.as_raw();
             assert_eq!(
                 [raw.x, raw.y, raw.z].map(f64::to_bits),
                 components.map(f64::to_bits)
             );
             assert_eq!(
-                cadmpeg_ir::units::UnitVector3::new(raw),
+                cadmpeg_ir::scalar::UnitVector3::new(raw),
                 Some(converted),
                 "the IR admission accepts every value the codec admission accepts"
             );
@@ -354,8 +354,8 @@ mod tests {
         let frame = UnitFrame3::right_handed(axis, reference, binormal).expect("right-handed");
         assert_eq!((frame.axis(), frame.reference()), (axis, reference));
         assert_eq!(
-            cadmpeg_ir::units::OrthonormalFrame3::from(frame),
-            cadmpeg_ir::units::OrthonormalFrame3::right_handed(
+            cadmpeg_ir::scalar::OrthonormalFrame3::from(frame),
+            cadmpeg_ir::scalar::OrthonormalFrame3::right_handed(
                 axis.into(),
                 reference.into(),
                 binormal.into(),
