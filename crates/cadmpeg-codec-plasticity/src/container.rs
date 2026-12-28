@@ -328,7 +328,7 @@ pub(crate) fn summary(
             opened.unknown_tags.join(", ")
         ));
     }
-    Ok(ContainerSummary::unclassified(
+    Ok(ContainerSummary::new(
         cadmpeg_ir::codec_id!("plasticity"),
         ContainerKind::Binary,
         entries,

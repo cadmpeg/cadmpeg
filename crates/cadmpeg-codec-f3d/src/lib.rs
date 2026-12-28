@@ -77,7 +77,7 @@
 //! knots, weights, and UV parameters keep their native scale. Inspect
 //! [`cadmpeg_ir::report::decode::DecodeReport::losses`] before consuming
 //! decoded data. Unmapped passthrough carrier bytes remain attached as
-//! [`cadmpeg_ir::unknown::UnknownRecord`] values.
+//! [`cadmpeg_ir::native::unknown::UnknownRecord`] values.
 
 mod act;
 pub(crate) mod archive_pool;
@@ -121,8 +121,9 @@ use cadmpeg_ir::codec::write::{
     target::{Catalog, ResolvedWrite},
     EditSupport, EncodeInput, EncoderBackend, ExportBody,
 };
-use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
+use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::ContainerSummary;
 

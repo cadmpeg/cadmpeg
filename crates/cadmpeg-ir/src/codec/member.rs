@@ -8,6 +8,7 @@
 //! states the `File` definition of the component and takes out, with
 //! [`Decoded::retain_records`], what the document already holds.
 
+use crate::source_fidelity::Moved;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::CodecError;
@@ -21,10 +22,6 @@ use crate::ids::{is_valid_identity, Identity, ProductDefinitionId};
 use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use crate::source_fidelity::SourceFidelity;
 use crate::NativeRecord;
-
-/// The identity or the stream name that a text of a component has in the
-/// document that places the component. `None` keeps the text.
-pub type Moved<'m> = &'m dyn Fn(&str) -> Option<String>;
 
 const NATIVE_SOURCE_TEXT: &[&str] = &["name", "label", "source_name", "description", "expression"];
 
@@ -140,6 +137,36 @@ pub fn rescoped<T: Serialize + DeserializeOwned>(
     json::from_value(value).map_err(CodecError::malformed)
 }
 
+/// Rescopes each record of an arena whose home has no typed identity rewrite.
+macro_rules! rescope_arena {
+    (design, $ir:ident, $field:ident, $ctx:ident, $identity:ident) => {
+        for record in &mut $ir.design.$field {
+            *record = rescoped_record($ctx, record, "design", stringify!($field), $identity)?;
+        }
+    };
+    (process, $ir:ident, $field:ident, $ctx:ident, $identity:ident) => {
+        for record in &mut $ir.process.$field {
+            *record = rescoped_record($ctx, record, "process", stringify!($field), $identity)?;
+        }
+    };
+    ($home:ident, $($rest:tt)*) => {};
+}
+
+macro_rules! declare_rescope_records {
+    ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
+        fn rescope_records(
+            ir: &mut CadIr,
+            ctx: &DecodeContext<'_>,
+            identity: Moved<'_>,
+        ) -> Result<(), CodecError> {
+            $(rescope_arena!($home, ir, $field, ctx, identity);)*
+            Ok(())
+        }
+    };
+}
+
+crate::document::every_arena_registry!(declare_rescope_records);
+
 fn rescoped_native(record: &NativeRecord, identity: Moved<'_>) -> Result<NativeRecord, CodecError> {
     let mut fields = record.fields().map_err(CodecError::from)?;
     rescope_members(&mut fields, identity);
@@ -170,7 +197,7 @@ impl Decoded {
         ir.geometry.extend_rewritten(geometry, &mut scope)?;
         let model = std::mem::take(&mut ir.model);
         ir.model.extend_rewritten(model, &mut scope)?;
-        ir.design.rescope_arenas(ctx, identity)?;
+        rescope_records(ir, ctx, identity)?;
         ir.design.names = std::mem::take(&mut ir.design.names)
             .into_entries()
             .into_iter()
@@ -182,7 +209,6 @@ impl Decoded {
             })
             .collect::<Result<std::collections::BTreeMap<_, _>, CodecError>>()?
             .into();
-        ir.process.rescope_arenas(ctx, identity)?;
         for namespace in ir.native.0.values_mut() {
             for record in namespace.arenas_mut().values_mut().flatten() {
                 *record = rescoped_native(record, identity)?;

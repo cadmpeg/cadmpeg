@@ -1540,14 +1540,11 @@ impl crate::geometry::nurbs::KnotVector {
         first: usize,
         last: usize,
     ) -> Option<Vec<IncreasingParameterInterval>> {
-        let knots = self.get(first..=last)?;
-        let mut spans = Vec::new();
-        for pair in knots.windows(2) {
-            if pair[0] < pair[1] {
-                spans.push(IncreasingParameterInterval([pair[0], pair[1]]));
-            }
-        }
-        Some(spans)
+        Some(
+            crate::geometry::nurbs::nonzero_knot_spans(self.as_slice(), first, last)?
+                .map(|(_, pair)| IncreasingParameterInterval(pair))
+                .collect(),
+        )
     }
 }
 

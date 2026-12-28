@@ -32,13 +32,13 @@ use crate::geometry::{
 };
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
+use crate::native::unknown::NativeUnknownRecord;
 use crate::native::Native;
 use crate::products::{Occurrence, ProductDefinition};
 use crate::subd::SubdSurface;
 use crate::tessellation::Tessellation;
 use crate::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};
 use crate::units::{CanonicalUnitsWire, Tolerances};
-use crate::unknown::NativeUnknownRecord;
 use crate::up_axis::UpAxis;
 use cadmpeg_core::text::NonBlankString;
 
@@ -48,6 +48,8 @@ pub mod census;
 pub mod design_records;
 mod design_references;
 pub(crate) mod legacy;
+#[doc(hidden)]
+pub mod native_view;
 pub(crate) mod one_zero;
 pub mod procedural;
 
@@ -860,30 +862,6 @@ macro_rules! declare_home_rewrite {
     };
 }
 
-/// The identity rewrite of a home whose record types have no typed one.
-macro_rules! declare_home_rescope {
-    ($home:ident, $schema_home:literal, $($field:ident: $ty:ty;)*) => {
-        impl $home {
-            pub(crate) fn rescope_arenas(
-                &mut self,
-                ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-                identity: crate::codec::member::Moved<'_>,
-            ) -> Result<(), CodecError> {
-                $(for record in &mut self.$field {
-                    *record = crate::codec::member::rescoped_record(
-                        ctx,
-                        record,
-                        $schema_home,
-                        stringify!($field),
-                        identity,
-                    )?;
-                })*
-                Ok(())
-            }
-        }
-    };
-}
-
 macro_rules! declare_topology {
     ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
         /// The current geometry: B-rep topology, its carriers, and
@@ -1172,7 +1150,6 @@ macro_rules! declare_design {
         }
 
         declare_home_arenas!(Design, $($field: $ty;)*);
-        declare_home_rescope!(Design, "design", $($field: $ty;)*);
         declare_home_zero!(Design, {$($field,)* names});
 
         /// Every design arena borrowed in canonical identity order.
@@ -1252,7 +1229,6 @@ macro_rules! declare_process {
         }
 
         declare_home_arenas!(Process, $($field: $ty;)*);
-        declare_home_rescope!(Process, "process", $($field: $ty;)*);
         declare_home_zero!(Process, {$($field,)*});
 
         /// Every process arena borrowed in canonical identity order.
@@ -1327,29 +1303,6 @@ macro_rules! declare_document_arenas {
                     + self.design.entity_count()
                     + self.process.entity_count()
             }
-
-            pub(crate) fn repro_graph(self) -> crate::repro::selection::Graph<'a> {
-                use crate::schema::ArenaRecord;
-                let mut graph = crate::repro::selection::Graph::default();
-                $(for entity in self.$home.$field.iter() {
-                    graph.add(arena_label!($field, $home), entity.record_identity());
-                })*
-                graph.index();
-                graph
-            }
-
-            pub(crate) fn repro_edges(self, graph: &mut crate::repro::selection::Graph<'a>) -> Result<(), CodecError> {
-                $(for entity in self.$home.$field.iter() {
-                    graph.references(stringify!($home), stringify!($field), entity)?;
-                })*
-                for region in &self.geometry.regions {
-                    graph.child(region.body.as_str(), region.id.as_str());
-                }
-                for face in &self.geometry.faces {
-                    graph.child(face.shell.as_str(), face.id.as_str());
-                }
-                Ok(())
-            }
         }
 
         impl CadIr {
@@ -1360,7 +1313,7 @@ macro_rules! declare_document_arenas {
                         .iter()
                         .filter(|entity| entity.record_identity() == id)
                         .collect();
-                    return (!copies.is_empty()).then(|| crate::give_up::record_text(&copies));
+                    return (!copies.is_empty()).then(|| crate::arenas::record_text(&copies));
                 })*
                 None
             }
@@ -1375,47 +1328,6 @@ macro_rules! declare_document_arenas {
                 0
             }
 
-            /// The references of the document added to `references`, which
-            /// counts the ids it names that the document does not hold, by
-            /// the walk its naming states (§3.3).
-            pub(crate) fn references_from(
-                &self,
-                mut references: crate::give_up::References,
-            ) -> crate::give_up::References {
-                use crate::schema::ArenaRecord;
-                $({
-                    let arena = crate::arenas::Arena::Home {
-                        home: stringify!($home),
-                        field: stringify!($field),
-                    };
-                    for entity in self.$home.$field.iter().filter(|_| arena.identifies()) {
-                        references.hold(entity.record_identity());
-                    }
-                })*
-                self.native.hold_ids(&mut references);
-                self.names_of(references)
-            }
-
-            /// The names the records of the document hold of the ids
-            /// `references` counts or names, added to `references`, by the
-            /// walk its naming states (§3.3).
-            pub(crate) fn names_of(
-                &self,
-                mut references: crate::give_up::References,
-            ) -> crate::give_up::References {
-                $({
-                    let arena = crate::arenas::Arena::Home {
-                        home: stringify!($home),
-                        field: stringify!($field),
-                    };
-                    crate::give_up::add_references!($home, references, &arena, &self.$home.$field);
-                })*
-                if references.native_links == crate::give_up::NativeLinks::Read {
-                    self.native.add_holders(&mut references);
-                }
-                references
-            }
-
             pub(crate) fn copies_of(&self, id: &str) -> usize {
                 let mut copies = 0;
                 $({
@@ -1424,7 +1336,7 @@ macro_rules! declare_document_arenas {
                         field: stringify!($field),
                     };
                     if arena.identifies() {
-                        copies += crate::give_up::records(&self.$home.$field, id).len();
+                        copies += crate::arenas::records(&self.$home.$field, id).len();
                     }
                 })*
                 for records in self
@@ -1440,38 +1352,6 @@ macro_rules! declare_document_arenas {
                         .count();
                 }
                 copies
-            }
-
-            pub(crate) fn holder(
-                &self,
-                native_links: crate::give_up::NativeLinks,
-                arena: &crate::arenas::Arena,
-                id: &str,
-                gone: &std::collections::BTreeSet<String>,
-            ) -> Option<crate::give_up::Holder> {
-                let crate::arenas::Arena::Home { home, field } = arena else {
-                    return match native_links {
-                        crate::give_up::NativeLinks::Read => self.native.holder(arena, id, gone),
-                        crate::give_up::NativeLinks::Unread => None,
-                    };
-                };
-                $(if *home == stringify!($home) && *field == stringify!($field) {
-                    let names: Vec<(String, String)> = crate::give_up::records(&self.$home.$field, id)
-                        .iter()
-                        .filter_map(|entity| {
-                            crate::give_up::Holder::named(native_links, arena, id, entity, |text| {
-                                gone.get(text).map(String::as_str)
-                            })
-                        })
-                        .flat_map(|holder| holder.names)
-                        .collect();
-                    return (!names.is_empty()).then(|| crate::give_up::Holder {
-                        arena: arena.clone(),
-                        id: id.to_owned(),
-                        names,
-                    });
-                })*
-                None
             }
 
             pub(crate) fn remove_ids(
@@ -1508,7 +1388,7 @@ macro_rules! declare_document_arenas {
                     return false;
                 };
                 $(if *home == stringify!($home) && *field == stringify!($field) {
-                    let records = crate::give_up::records_mut(&mut self.$home.$field, id);
+                    let records = crate::arenas::records_mut(&mut self.$home.$field, id);
                     let mut rewritten: Vec<$ty> = Vec::with_capacity(records.len());
                     for entity in records.iter() {
                         let Ok(mut value) = crate::hash::finite_json::to_json_value(entity) else {
@@ -1757,7 +1637,7 @@ macro_rules! declare_arena_name {
                 $(if scope.holds(arena_class!($class)) {
                     let arena = crate::arenas::Arena::Home { home: stringify!($home), field: stringify!($field) };
                     if self.$home.$field.iter().any(|record| {
-                        crate::give_up::Holder::of(
+                        crate::arenas::Holder::of(
                             &arena,
                             crate::schema::ArenaRecord::record_identity(record),
                             record,
@@ -3285,7 +3165,7 @@ impl CadIr {
 
     /// Count arena rows and native loss tallies without running validation.
     pub fn census(&self) -> BTreeMap<CensusKey, usize> {
-        census::count(crate::native::view::NativeView::new(self, None))
+        census::count(crate::document::native_view::NativeView::new(self, None))
     }
 }
 

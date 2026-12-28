@@ -274,7 +274,7 @@ macro_rules! define_model_index {
             identities: OnceLock<IdentityUniverse<'a>>,
             include_native: bool,
             additional_native_identities: Vec<&'a str>,
-            native_unknowns: Option<(&'a str, &'a [crate::unknown::UnknownRecord], &'a [usize])>,
+            native_unknowns: Option<(&'a str, &'a [crate::native::unknown::UnknownRecord], &'a [usize])>,
         }
 
         impl<'a> ModelIndex<'a> {
@@ -299,21 +299,21 @@ macro_rules! define_model_index {
             pub fn with_native_unknowns(
                 ir: &'a CadIr,
                 format: &'a str,
-                records: &'a [crate::unknown::UnknownRecord],
+                records: &'a [crate::native::unknown::UnknownRecord],
                 order: &'a [usize],
             ) -> Self {
                 Self::with_identity_sources(ir, true, std::iter::empty(), Some((format, records, order)))
             }
 
-            pub fn native_view(&self) -> crate::native::view::NativeView<'a> {
-                crate::native::view::NativeView::new(self.ir, self.native_unknowns)
+            pub fn native_view(&self) -> crate::document::native_view::NativeView<'a> {
+                crate::document::native_view::NativeView::new(self.ir, self.native_unknowns)
             }
 
             fn with_identity_sources(
                 ir: &'a CadIr,
                 include_native: bool,
                 additional: impl IntoIterator<Item = &'a str>,
-                native_unknowns: Option<(&'a str, &'a [crate::unknown::UnknownRecord], &'a [usize])>,
+                native_unknowns: Option<(&'a str, &'a [crate::native::unknown::UnknownRecord], &'a [usize])>,
             ) -> Self {
                 Self {
                     ir,

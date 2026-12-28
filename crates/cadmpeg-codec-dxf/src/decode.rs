@@ -83,7 +83,7 @@ pub(crate) fn summary(
         doc.entity_count,
     )];
 
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         dialect::layers(version, declared),
         encoding.container_kind(),
         entries,

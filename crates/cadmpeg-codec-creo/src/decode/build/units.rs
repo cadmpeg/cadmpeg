@@ -85,27 +85,57 @@ pub(in crate::decode) fn scale_nonzero_length_checked(
     Ok(())
 }
 
-pub(in crate::decode) fn scale_surface_geometry(
-    ctx: &DecodeContext<'_>,
-    geometry: &mut SolvedSurfaceGeometry,
-    scale: PositiveReal,
-) -> Result<(), CodecError> {
-    let owned = std::mem::replace(geometry, SolvedSurfaceGeometry::Unknown { record: None });
-    *geometry = owned
-        .scaled_owned(ctx, scale)?
-        .map_err(|refusal| scale_refusal(refusal, "surface", scale))?;
-    Ok(())
+pub(in crate::decode) trait ScaledSolvedGeometry: Sized {
+    const CARRIER: &'static str;
+    fn unknown() -> Self;
+    fn scaled_owned(
+        self,
+        ctx: &DecodeContext<'_>,
+        scale: PositiveReal,
+    ) -> Result<Result<Self, ScaleRefusal>, CodecError>;
 }
 
-pub(in crate::decode) fn scale_curve_geometry(
+impl ScaledSolvedGeometry for SolvedSurfaceGeometry {
+    const CARRIER: &'static str = "surface";
+
+    fn unknown() -> Self {
+        Self::Unknown { record: None }
+    }
+
+    fn scaled_owned(
+        self,
+        ctx: &DecodeContext<'_>,
+        scale: PositiveReal,
+    ) -> Result<Result<Self, ScaleRefusal>, CodecError> {
+        Self::scaled_owned(self, ctx, scale)
+    }
+}
+
+impl ScaledSolvedGeometry for SolvedCurveGeometry {
+    const CARRIER: &'static str = "curve";
+
+    fn unknown() -> Self {
+        Self::Unknown { record: None }
+    }
+
+    fn scaled_owned(
+        self,
+        ctx: &DecodeContext<'_>,
+        scale: PositiveReal,
+    ) -> Result<Result<Self, ScaleRefusal>, CodecError> {
+        Self::scaled_owned(self, ctx, scale)
+    }
+}
+
+pub(in crate::decode) fn scale_solved_geometry<G: ScaledSolvedGeometry>(
     ctx: &DecodeContext<'_>,
-    geometry: &mut SolvedCurveGeometry,
+    geometry: &mut G,
     scale: PositiveReal,
 ) -> Result<(), CodecError> {
-    let owned = std::mem::replace(geometry, SolvedCurveGeometry::Unknown { record: None });
+    let owned = std::mem::replace(geometry, G::unknown());
     *geometry = owned
         .scaled_owned(ctx, scale)?
-        .map_err(|refusal| scale_refusal(refusal, "curve", scale))?;
+        .map_err(|refusal| scale_refusal(refusal, G::CARRIER, scale))?;
     Ok(())
 }
 
@@ -296,6 +326,99 @@ pub(in crate::decode) fn surface_parameter_scales(
         | SolvedSurfaceGeometry::Polygonal(_)
         | SolvedSurfaceGeometry::Unknown { .. } => [1.0, 1.0],
     })
+}
+
+fn directrix_parameter_scale(
+    ctx: &DecodeContext<'_>,
+    ir: &cadmpeg_ir::document::CadIr,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+    directrix: &cadmpeg_ir::ids::CurveId,
+    length_scale_mm: PositiveReal,
+) -> Result<f64, CodecError> {
+    let scale = source_carriers
+        .curve_geometry_by_id(ir, directrix)
+        .and_then(cadmpeg_ir::geometry::CurveGeometry::solved)
+        .map(|geometry| curve_parameter_scale(ctx, geometry, length_scale_mm))
+        .transpose()?
+        .flatten();
+    Ok(scale.map_or(1.0, PositiveReal::get))
+}
+
+fn procedural_definition_parameter_scales(
+    ctx: &DecodeContext<'_>,
+    ir: &cadmpeg_ir::document::CadIr,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+    definition: &cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition,
+    length_scale_mm: PositiveReal,
+) -> Result<Option<[f64; 2]>, CodecError> {
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+
+    let directrix = |id| directrix_parameter_scale(ctx, ir, source_carriers, id, length_scale_mm);
+    let support = match definition {
+        // Sweep direction vectors are already scaled by length_scale_mm in
+        // scale_procedural_surface, so only the directrix parameter scales.
+        ProceduralSurfaceDefinition::Extrusion(payload) => {
+            return Ok(Some([directrix(payload.directrix())?, 1.0]));
+        }
+        ProceduralSurfaceDefinition::LinearSweep(payload) => {
+            return Ok(Some([directrix(payload.directrix())?, 1.0]));
+        }
+        ProceduralSurfaceDefinition::AxisRevolution(payload) => {
+            return Ok(Some([1.0, directrix(payload.directrix())?]));
+        }
+        ProceduralSurfaceDefinition::Revolution(payload) => {
+            let scale = directrix(payload.directrix())?;
+            return Ok(Some(if *payload.transposed() {
+                [1.0, scale]
+            } else {
+                [scale, 1.0]
+            }));
+        }
+        ProceduralSurfaceDefinition::Offset(payload) => payload.support(),
+        ProceduralSurfaceDefinition::ParallelOffset(payload) => payload.support(),
+        ProceduralSurfaceDefinition::Subset(payload) => payload.support(),
+        ProceduralSurfaceDefinition::SubSurface(payload) => payload.support(),
+        ProceduralSurfaceDefinition::CurveBounded { support, .. } => support,
+        ProceduralSurfaceDefinition::Replica { source, .. } => source,
+        _ => return Ok(None),
+    };
+    let _depth = ctx.enter_nested("creo surface parameter scale nesting")?;
+    let Some(surface) = ir.geometry.surfaces.iter().find(|item| item.id == *support) else {
+        return Ok(None);
+    };
+    surface_geometry_parameter_scales(ctx, ir, surface, source_carriers, length_scale_mm)
+}
+
+pub(in crate::decode) fn surface_geometry_parameter_scales(
+    ctx: &DecodeContext<'_>,
+    ir: &cadmpeg_ir::document::CadIr,
+    surface: &cadmpeg_ir::geometry::Surface,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+    length_scale_mm: PositiveReal,
+) -> Result<Option<[f64; 2]>, CodecError> {
+    if let Some(construction_id) = surface.geometry.procedural_construction() {
+        if let Some(procedural) = ir
+            .geometry
+            .procedural_surfaces
+            .iter()
+            .find(|item| item.id == *construction_id)
+        {
+            if let Some(scales) = procedural_definition_parameter_scales(
+                ctx,
+                ir,
+                source_carriers,
+                procedural.definition(),
+                length_scale_mm,
+            )? {
+                return Ok(Some(scales));
+            }
+        }
+    }
+    source_carriers
+        .surface_geometry(surface)
+        .solved()
+        .map(|geometry| surface_parameter_scales(ctx, geometry, length_scale_mm.get()))
+        .transpose()
 }
 
 #[cfg(test)]
@@ -567,5 +690,77 @@ mod tests {
             .expect("service"),
             [2.0, 2.0]
         );
+    }
+
+    #[test]
+    fn procedural_extrusion_surface_scales_line_directrix_axis_only() {
+        let mut ir = CadIr::empty();
+        let mut source_carriers =
+            crate::decode::source_carriers::SourceUnitCarriers::new(Some(positive(25.4)));
+        let curve_id = mint::<cadmpeg_ir::ids::CurveId>("test:model:entity#line-directrix");
+        let surface_id = mint::<cadmpeg_ir::ids::SurfaceId>("test:model:entity#proc-extrusion");
+        crate::decode::with_service_context(|ctx| {
+            source_carriers.admit_curve(
+                ctx,
+                &mut ir,
+                cadmpeg_ir::geometry::Curve::new(
+                    curve_id.clone(),
+                    CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                        cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+                            Point3::new(0.0, 0.0, 0.0),
+                            Vector3::new(1.0, 0.0, 0.0),
+                        )
+                        .expect("line"),
+                    )),
+                ),
+            )?;
+            source_carriers.admit_surface(
+                ctx,
+                &mut ir,
+                cadmpeg_ir::geometry::Surface::new(
+                    surface_id.clone(),
+                    cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+                        record: None,
+                    }),
+                ),
+            )
+        })
+        .expect("admissions");
+        let definition =
+            cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Extrusion(
+                cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction::try_new(
+                    curve_id,
+                    Some([0.0, 1.0]),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    None,
+                    None,
+                )
+                .expect("extrusion"),
+            );
+        source_carriers
+            .admit_procedural_surface(
+                &mut ir,
+                &surface_id,
+                cadmpeg_ir::geometry::ProceduralSurface::new(
+                    mint::<cadmpeg_ir::ids::ProceduralSurfaceId>(
+                        "test:model:entity#proc-extrusion-def",
+                    ),
+                    definition,
+                    None,
+                ),
+            )
+            .expect("procedural admission");
+        let surface = &ir.geometry.surfaces[0];
+        let scales = crate::decode::with_service_context(|ctx| {
+            super::surface_geometry_parameter_scales(
+                ctx,
+                &ir,
+                surface,
+                &source_carriers,
+                positive(25.4),
+            )
+        })
+        .expect("scales");
+        assert_eq!(scales, Some([25.4, 1.0]));
     }
 }

@@ -7,7 +7,7 @@ use super::{
 };
 use cadmpeg_core::graph::{cycles, dependency_order};
 use cadmpeg_core::{json, CodecError};
-use cadmpeg_ir::codec::write::dependency_cycle_broken;
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::{Planar, SketchOffset};
@@ -367,7 +367,7 @@ pub(super) fn lower_all(
     ctx.lineage
         .losses
         .borrow_mut()
-        .extend(dependency_cycle_broken(
+        .extend(ListedExportLoss::DependencyCycleBroken.note(
             "SolidCraft",
             "refreshes each sketch offset once, and leaves out one offset of each cycle, the one \
              that gives these curves",
