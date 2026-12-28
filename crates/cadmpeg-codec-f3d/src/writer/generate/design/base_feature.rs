@@ -8,7 +8,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::AttributeTarget;
-use cadmpeg_ir::codec::write::record_residual_unavailable;
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId};
 use cadmpeg_ir::report::loss::LossNote;
@@ -55,7 +55,7 @@ pub(super) const DURATION: f64 = 0.000_631;
 /// place of the `252` f3d.md §3.1 states for the stream's generation words,
 /// and the duration DR-913 leaves open.
 pub(super) fn item_tail_loss(scope: u32) -> Option<LossNote> {
-    record_residual_unavailable(
+    ListedExportLoss::RecordResidualUnavailable.note(
         "F3D",
         &format!(
             "writes evaluation epoch {EPOCH} in both epoch fields of the Base Feature item tail, where f3d.md §3.1 states 252 for the generation words 1234, 8, 36 the Design stream stores, because the decoder reads an empty-label tail of epoch 252 beside these record indices as named (F3D-EPOCH); and writes evaluation duration {DURATION}, which f3d-open-items.md DR-913 leaves open"
@@ -236,7 +236,7 @@ impl BaseFeaturePlan<'_> {
                 CodecError::NotImplemented("Base Feature face tokens overflow".into())
             })?;
         }
-        Ok(record_residual_unavailable(
+        Ok(ListedExportLoss::RecordResidualUnavailable.note(
             "F3D",
             "numbers the faces of these later Base Feature bodies by the multi-body rule that f3d-open-items.md DR-887 leaves open",
             self.bodies.iter().skip(1).map(|body| body.id.to_string()),
@@ -1289,16 +1289,17 @@ fn residual_losses(indices: &Indices, bodies: &[BodyRecords]) -> Vec<LossNote> {
         "record {} (component record-timestamp table)",
         indices.component_timestamps
     )];
-    record_residual_unavailable(
-        "F3D",
-        "writes these Design records with zero bytes where the specification states no value",
-        records,
-    )
-    .into_iter()
-    .chain(record_residual_unavailable(
-        "F3D",
-        roster::FIXED_CLOCK,
-        stamp_records,
-    ))
-    .collect()
+    ListedExportLoss::RecordResidualUnavailable
+        .note(
+            "F3D",
+            "writes these Design records with zero bytes where the specification states no value",
+            records,
+        )
+        .into_iter()
+        .chain(ListedExportLoss::RecordResidualUnavailable.note(
+            "F3D",
+            roster::FIXED_CLOCK,
+            stamp_records,
+        ))
+        .collect()
 }

@@ -21,9 +21,9 @@ use cadmpeg_core::decode::{unique_entries, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::scalar::PositiveReal;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::FiniteVector;
 use serde::{Deserialize, Serialize};
 
 pub mod blend_bound_state;

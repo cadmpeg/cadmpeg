@@ -9,7 +9,7 @@ use crate::ids::CurveId;
 use crate::index::{ModelIndex, StandardIndex};
 use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
-use crate::units::{OrthonormalFrame3, UnitVector3};
+use crate::scalar::{OrthonormalFrame3, UnitVector3};
 
 mod source_bounds;
 
@@ -48,7 +48,7 @@ pub(super) fn fit(
         _ => return None,
     };
     let mut evaluate = |curve: &CurveId, t| {
-        budget.samples = budget.samples.checked_sub(1)?;
+        budget.take_sample()?;
         let point = keep_refusal(
             &evaluation.refusal,
             evaluation
@@ -58,11 +58,11 @@ pub(super) fn fit(
                 }),
         );
         evaluation.settle(1);
-        point.map(crate::units::FinitePoint3::get)
+        point.map(crate::scalar::FinitePoint3::get)
     };
     let mut breaks = vec![range[0]];
     if let SolvedCurveGeometry::Nurbs(curve) = source_geometry {
-        let domain = crate::eval::nurbs_curve_parameter_domain(curve)?.endpoints();
+        let domain = crate::geometry::nurbs::nurbs_curve_parameter_domain(curve)?.endpoints();
         if range[0] < domain[0] || range[1] > domain[1] {
             return None;
         }

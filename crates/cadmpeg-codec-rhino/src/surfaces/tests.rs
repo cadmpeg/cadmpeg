@@ -75,7 +75,7 @@ fn read_poles(
     scale: MillimeterScale,
 ) -> Result<
     (
-        Vec<cadmpeg_ir::units::FinitePoint3>,
+        Vec<cadmpeg_ir::scalar::FinitePoint3>,
         Option<Vec<cadmpeg_ir::scalar::NonZeroReal>>,
     ),
     GeometryError,
@@ -95,7 +95,7 @@ fn revolution_nurbs(
     super::revolution_nurbs(
         profile,
         origin,
-        cadmpeg_ir::units::UnitVector3::new(axis).expect("unit axis"),
+        cadmpeg_ir::scalar::UnitVector3::new(axis).expect("unit axis"),
         cadmpeg_ir::geometry::nurbs::arc::RationalArc::circular(angle, parameter)
             .expect("increasing intervals"),
         transposed,

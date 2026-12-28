@@ -33,6 +33,7 @@ fn map_overflowing_two_chart(face_7: Surface) -> TwoChartMapping {
             ctx,
             &scan,
             &ModelSurfaceIndex::new(&ir.geometry.surfaces),
+            &std::collections::BTreeSet::new(),
             &pcurve,
             &crate::decode::source_carriers::SourceUnitCarriers::default(),
         )
@@ -182,18 +183,17 @@ fn bounded_cylinder_envelope_selects_the_circle_interval() {
         ));
         let range = |points| {
             let mut geometry = circle.clone();
-            let selected = crate::decode::with_service_context(|ctx| {
-                super::super::bounded_cylinder_circle_parameter_range(
-                    ctx,
-                    &scan,
-                    &mut geometry,
-                    [10, 0],
+            let selected = super::super::bounded_cylinder_circle_parameter_range(
+                &scan,
+                &mut geometry,
+                [10, 0],
+                (
                     &surfaces,
-                    points,
-                    &crate::decode::source_carriers::SourceUnitCarriers::default(),
-                )
-            })
-            .expect("bounded circle interval");
+                    &super::super::ModelSurfacePositions::new(&surfaces),
+                ),
+                points,
+                &crate::decode::source_carriers::SourceUnitCarriers::default(),
+            );
             (selected, geometry)
         };
         for points in [
@@ -240,4 +240,90 @@ fn bounded_cylinder_envelope_selects_the_circle_interval() {
         }
         assert!(range([[2.0, 0.0, 0.0], [0.0, -2.0, 0.0]]).0.is_none());
     }
+}
+
+#[test]
+fn bounded_cylinder_projects_out_axial_residual_when_orienting_circle() {
+    let origin = [1000.0, 0.0, 0.0];
+    let radius = 0.5;
+    let frame = crate::surface::PositionalCylinderFrame::new(
+        origin,
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+        radius,
+        None,
+    )
+    .expect("cylinder frame");
+    let mut geometry = CurveGeometry::Solved(circle_geometry(
+        origin,
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+        radius,
+    ));
+    // z = 1e-8 passes curve_contains_points (<= 1e-7), while |dot(normalize(p0 - c), axis)| = 2e-8 > 1e-9.
+    let points = [[1000.5, 0.0, 1.0e-8], [1000.0, 0.5, 0.0]];
+    let selected = crate::decode::analytic::edges::circle_interval_in_cylinder_frames(
+        &mut geometry,
+        points,
+        [(frame, [[0.0, std::f64::consts::FRAC_PI_2], [0.0, 4.0]])],
+        crate::decode::analytic::edges::CylinderIntervalTolerances {
+            position_scale: 1.0e-9,
+            angle_eps: 1.0e-9,
+        },
+    )
+    .expect("axial residual must be projected out before CircleCurve::try_new");
+    assert!(selected[0].abs() < 1.0e-12);
+    assert!((selected[1] - std::f64::consts::FRAC_PI_2).abs() < 1.0e-6);
+}
+
+#[test]
+fn bounded_cylinder_lifts_angles_across_seam_and_skips_full_turn() {
+    let frame = crate::surface::PositionalCylinderFrame::new(
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+        2.0,
+        None,
+    )
+    .expect("cylinder frame");
+    let mut geometry = CurveGeometry::Solved(circle_geometry(
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+        2.0,
+    ));
+    let p0 = [2.0 * 2.5_f64.cos(), 2.0 * 2.5_f64.sin(), 0.0];
+    let p1 = [2.0 * 4.0_f64.cos(), 2.0 * 4.0_f64.sin(), 0.0];
+    let tolerances = crate::decode::analytic::edges::CylinderIntervalTolerances {
+        position_scale: 1.0e-9,
+        angle_eps: 1.0e-9,
+    };
+    assert!(
+        crate::decode::analytic::edges::circle_interval_in_cylinder_frames(
+            &mut geometry,
+            [p0, p1],
+            [(
+                frame,
+                [[-std::f64::consts::PI, std::f64::consts::PI], [0.0, 4.0]]
+            )],
+            tolerances,
+        )
+        .is_none(),
+        "full-turn frame alone must be skipped"
+    );
+    let selected = crate::decode::analytic::edges::circle_interval_in_cylinder_frames(
+        &mut geometry,
+        [p0, p1],
+        [
+            (
+                frame,
+                [[-std::f64::consts::PI, std::f64::consts::PI], [0.0, 4.0]],
+            ),
+            (frame, [[2.5, 4.0], [0.0, 4.0]]),
+        ],
+        tolerances,
+    )
+    .expect("seam-crossing arc should be lifted into [2.5, 4.0]");
+    assert!(selected[0].abs() < 1.0e-12);
+    assert!((selected[1] - 1.5).abs() < 1.0e-9);
 }

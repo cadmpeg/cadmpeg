@@ -14,17 +14,19 @@ fn patch_point(patch: &SolvedSurfaceGeometry, u: f64, v: f64) -> Point3 {
     let policy = cadmpeg_core::decode::DecodePolicy::service();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
         .expect("empty test input fits the service policy");
-    crate::xt::emitted::evaluate::nurbs_surface_point(&ctx, surface, u, v)
-        .expect("the evaluation stays in budget")
-        .expect("the patch evaluates")
-        .get()
+    crate::xt::emitted::evaluate::finite(cadmpeg_ir::eval::decode::nurbs_surface_point(
+        &ctx, surface, u, v,
+    ))
+    .expect("the evaluation stays in budget")
+    .expect("the patch evaluates")
+    .get()
 }
 
 #[test]
 fn an_ellipse_directrix_sweeps_through_its_full_turn() {
     let ellipse = EllipseCurve::try_from_parts(
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 0.0)).expect("finite"),
-        cadmpeg_ir::units::OrthonormalFrame3::new(
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 2.0, 0.0)).expect("finite"),
+        cadmpeg_ir::scalar::OrthonormalFrame3::new(
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )

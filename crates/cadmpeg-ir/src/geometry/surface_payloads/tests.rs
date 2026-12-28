@@ -222,7 +222,7 @@ fn an_exact_spline_layout_carries_only_the_keys_its_own_arm_owns() {
         trailing_flags: Vec::new(),
     };
     let unstated = ExactSurfacePayload::try_new(Some([[0.0, 1.0]; 2]), None).unwrap();
-    let interval = crate::topology::IncreasingParameterInterval::between(
+    let interval = crate::scalar::IncreasingParameterInterval::between(
         crate::scalar::FiniteReal::new(0.0).unwrap(),
         crate::scalar::FiniteReal::new(1.0).unwrap(),
     )
@@ -322,7 +322,10 @@ fn exact_and_compound_payloads_reject_nonfinite_nested_parameters() {
     let mut invalid = wire;
     invalid["parameter_ranges"][0] = cadmpeg_core::json!([2.0, 1.0]);
     assert!(json::from_value::<ProceduralSurfaceDefinition>(invalid).is_err());
-    assert!(CompoundSurfacePayload::try_new(Vec::new(), None).is_ok());
+    assert!(matches!(
+        CompoundSurfacePayload::try_new(Vec::new(), None),
+        Err(crate::geometry::legacy_cache::ProceduralGeometryError::Payload(_))
+    ));
     for parameter in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         assert!(CompoundSurfacePayload::try_new(
             vec![CompoundComponent {
@@ -816,8 +819,8 @@ fn the_revision_gated_surface_admissions_refuse_every_non_finite_form_scalar() {
     };
     use crate::ids::CurveId;
     use crate::math::{Point3, Vector3};
-    use crate::units::FinitePoint3;
-    use crate::units::UnitVector3;
+    use crate::scalar::FinitePoint3;
+    use crate::scalar::UnitVector3;
 
     #[derive(Clone, Copy)]
     struct Fields {
@@ -1353,8 +1356,8 @@ fn a_revolution_admits_a_finite_axis_origin_and_a_unit_axis_direction() {
     use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use crate::ids::CurveId;
     use crate::math::{Point3, Vector3};
-    use crate::units::FinitePoint3;
-    use crate::units::UnitVector3;
+    use crate::scalar::FinitePoint3;
+    use crate::scalar::UnitVector3;
 
     let directrix = CurveId::mint("synthetic:test:curve#directrix").unwrap();
     let wire = |axis_origin: Point3, axis_direction: Vector3| RevolutionSurfaceConstructionWire {
@@ -1500,4 +1503,24 @@ fn an_extrusion_states_a_rising_directrix_interval() {
             )
         );
     }
+}
+
+#[test]
+fn extrusion_refuses_zero_direction_and_compound_surface_refuses_empty_components() {
+    use super::{CompoundSurfacePayload, ExtrusionSurfaceConstruction};
+    use crate::ids::CurveId;
+    use crate::math::Vector3;
+
+    assert!(ExtrusionSurfaceConstruction::try_new(
+        CurveId::mint("test:model:curve#directrix").unwrap(),
+        None,
+        Vector3::new(0.0, 0.0, 0.0),
+        None,
+        None,
+    )
+    .is_err());
+    assert!(matches!(
+        CompoundSurfacePayload::try_new(Vec::new(), None),
+        Err(crate::geometry::legacy_cache::ProceduralGeometryError::Payload(_))
+    ));
 }

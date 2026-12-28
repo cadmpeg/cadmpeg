@@ -7,10 +7,10 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    parse_property, property, PmDcFeatureProperty, PmDcFeaturePropertyKind,
-    PmDcFeaturePropertyPayload, PmDcFeatureReferenceFamily, PropertyParser,
+    parse_property, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload,
+    PmDcFeatureReferenceFamily, PropertyParser,
 };
-use crate::pmdc::{reference_list, state_content_header, type_id_string, PmDcReference};
+use crate::pmdc::{type_id_string, PmDcReference};
 use crate::reader::Cursor;
 
 pub(crate) mod contour;
@@ -164,23 +164,18 @@ fn parse_attachment_state(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = state_content_header(&mut cursor, version)?;
-    let state = cursor.i32("attachment state")?;
-    let thickness = cursor.reference("attachment state thickness")?;
-    let radius = cursor.reference("attachment state radius")?;
-    let attachment = cursor.reference("attachment state control")?;
-    let relief_width = cursor.reference("attachment state relief width")?;
-    let minimum_remnant = cursor.reference("attachment state minimum remnant")?;
-    let options = [
-        cursor.reference("attachment state first option")?,
-        cursor.reference("attachment state second option")?,
-    ];
-    cursor.finish("attachment state")?;
-    Ok(property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::SheetMetal {
+    super::parse_state_property(source, version, "attachment state", |cursor| {
+        let state = cursor.i32("attachment state")?;
+        let thickness = cursor.reference("attachment state thickness")?;
+        let radius = cursor.reference("attachment state radius")?;
+        let attachment = cursor.reference("attachment state control")?;
+        let relief_width = cursor.reference("attachment state relief width")?;
+        let minimum_remnant = cursor.reference("attachment state minimum remnant")?;
+        let options = [
+            cursor.reference("attachment state first option")?,
+            cursor.reference("attachment state second option")?,
+        ];
+        Ok(PmDcFeaturePropertyKind::SheetMetal {
             definition: SheetMetalProperty::AttachmentState {
                 state,
                 thickness,
@@ -190,8 +185,8 @@ fn parse_attachment_state(
                 minimum_remnant,
                 options,
             },
-        },
-    ))
+        })
+    })
 }
 
 /// The attachment control of a plate.
@@ -410,13 +405,12 @@ fn parse_enumeration(
     expected: &[i16],
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
     sheet_metal_property(source, version, "sheet-metal enumeration", |cursor| {
-        let type_value = cursor.i16("sheet-metal enumeration type_value")?;
+        let (type_value, value) = super::enumeration_fields(cursor, "sheet-metal enumeration")?;
         if !expected.contains(&type_value) {
             return Err(CodecError::malformed(format_args!(
                 "Inventor sheet-metal enumeration type {type_value} is outside {expected:?}"
             )));
         }
-        let value = cursor.u16("sheet-metal enumeration value")?;
         Ok(SheetMetalProperty::Enumeration { type_value, value })
     })
 }
@@ -462,17 +456,10 @@ fn parse_attachment_selections(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    parse_property(
+    super::parse_references(
         source,
         version,
-        "sheet-metal attachment selections",
-        |cursor| {
-            let items = reference_list(cursor, 2, "sheet-metal attachment selections")?;
-            Ok(PmDcFeaturePropertyKind::References {
-                family: PmDcFeatureReferenceFamily::SheetMetalAttachmentSelections,
-                items,
-            })
-        },
+        PmDcFeatureReferenceFamily::SheetMetalAttachmentSelections,
     )
 }
 
@@ -701,7 +688,7 @@ pub(crate) fn native_kind_losses(
     nodes: super::node::Nodes<'_>,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     use crate::loss::InventorLossCode;
-    let (attached_plates, bends, corner_rounds) = native_kind_counts(inventory, nodes);
+    let (attached_plates, bends) = native_kind_counts(inventory, nodes);
     let mut losses: Vec<_> = edge_inventory_loss(inventory).into_iter().collect();
     if !inventory.unread_style_versions.is_empty() {
         losses.push(InventorLossCode::FeatureSheetMetalStyleVersionUnread.note(format!(
@@ -719,9 +706,6 @@ pub(crate) fn native_kind_losses(
         )));
     losses.extend(InventorLossCode::FeatureSheetMetalBendControlsNative.counted(bends, |bends| format!(
             "Retained {bends} separate bend record(s) as native history features: the attached plate or repeated bend operands do not close the neutral construction."
-        )));
-    losses.extend(InventorLossCode::FeatureSheetMetalCornerRoundOperandsNative.counted(corner_rounds, |corner_rounds| format!(
-            "Retained {corner_rounds} sheet-metal corner round(s) as native: the edge selections, radius operands, controls, or result references do not close the neutral fillet."
         )));
     for (node, family) in nodes.native() {
         if family == "SheetMetalCorner" {
@@ -848,7 +832,7 @@ fn edge_inventory_loss(
 pub(crate) fn native_kind_counts(
     inventory: &super::FeatureInventory,
     nodes: super::node::Nodes<'_>,
-) -> (usize, usize, usize) {
+) -> (usize, usize) {
     let native: std::collections::HashSet<_> = nodes
         .native()
         .map(|(node, _)| node.record.as_str())
@@ -856,7 +840,6 @@ pub(crate) fn native_kind_counts(
     let labels = crate::label::labels_by_owner(&inventory.labels);
     let mut plates = 0;
     let mut bends = 0;
-    let mut corner_rounds = 0;
     for feature in &inventory.features {
         if !native.contains(feature.id().as_str())
             || contour::is_child(&inventory.sheet_metal_flanges, feature)
@@ -875,11 +858,8 @@ pub(crate) fn native_kind_counts(
         if label.class_id().0.into_inner() == BEND_CLASS_ID {
             bends += 1;
         }
-        if label.class_id() == super::CORNER_ROUND_CLASS_ID {
-            corner_rounds += 1;
-        }
     }
-    (plates, bends, corner_rounds)
+    (plates, bends)
 }
 
 pub(super) const BEND_CLASS: crate::label::ClassId =

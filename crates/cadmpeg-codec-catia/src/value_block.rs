@@ -232,45 +232,140 @@ pub(crate) fn groups(payload: &[u8]) -> Option<Vec<Vec<Property<'_>>>> {
 }
 
 // resource-cap: MAX_VALUE_DEPTH = 2
-const MAX_VALUE_DEPTH: usize = 16;
+pub(crate) const MAX_VALUE_DEPTH: usize = 16;
 
-fn property_value(payload: &[u8], at: usize, depth: usize) -> Option<(Option<&[u8]>, usize)> {
-    let framed = |length_at: usize| {
-        let length = usize::try_from(View::u32_le_at(payload, length_at)?).ok()?;
-        length_at.checked_add(4)?.checked_add(length)
+pub(crate) trait DisplayValueCursor<'a> {
+    fn bytes(&self) -> &'a [u8];
+    fn at(&mut self) -> &mut usize;
+    fn read_selector(&mut self) -> Option<u32>;
+    fn read_name(&mut self) -> Option<()>;
+    fn read_tag_8f(&mut self) -> Option<()>;
+    fn read_u32(&self, at: usize) -> Option<u32>;
+    fn allows_extended_8e(&self) -> bool {
+        false
+    }
+    fn charge(&mut self) -> bool {
+        true
+    }
+}
+
+pub(crate) enum DisplayWalk<'a> {
+    Value,
+    Inline(&'a [u8]),
+}
+
+pub(crate) fn walk_display_value<'a, C: DisplayValueCursor<'a>>(
+    cursor: &mut C,
+    depth: usize,
+) -> Option<DisplayWalk<'a>> {
+    let bytes = cursor.bytes();
+    let peek = |at: usize| bytes.get(at).copied();
+    let at = *cursor.at();
+    let kind = peek(at)?;
+    *cursor.at() = at.checked_add(1)?;
+    let next = *cursor.at();
+    let framed = |cursor: &C, at: usize| {
+        let len = usize::try_from(cursor.read_u32(at)?).ok()?;
+        let end = at.checked_add(4)?.checked_add(len)?;
+        (end <= bytes.len()).then_some(end)
     };
-    let end = match (*payload.get(at)?, payload.get(at + 1).copied()) {
-        (0x81, _) => at + 1,
-        (0x83..=0x86, _) => entity_identity(payload, at + 1)?.1,
-        (0x87, Some(0xe6)) => at + 10,
-        (0x87, Some(0xe7..=0xe9)) => at + 2,
-        (0x8c | 0x8f, _) => catalog_entry(payload, at + 1)?.1,
-        (0x8d, _) if depth < MAX_VALUE_DEPTH => {
-            let (count, mut next) = entity_identity(payload, at + 1)?;
-            for _ in 0..count {
-                (_, next) = property_value(payload, next, depth + 1)?;
+    let take_slice = |at: usize, skip: usize, len: usize| {
+        let start = at.checked_add(skip)?;
+        let end = start.checked_add(len)?;
+        Some((bytes.get(start..end)?, end))
+    };
+    let end = match kind {
+        0x81 => next,
+        0x8f => {
+            cursor.read_tag_8f()?;
+            *cursor.at()
+        }
+        0x83..=0x86 => {
+            cursor.read_selector()?;
+            *cursor.at()
+        }
+        0x87 => {
+            let step = match peek(next)? {
+                0xe6 => 9,
+                0xe7..=0xe9 => 1,
+                _ => return None,
+            };
+            next.checked_add(step)?
+        }
+        0x8c => {
+            cursor.read_name()?;
+            *cursor.at()
+        }
+        0x8d if depth < MAX_VALUE_DEPTH => {
+            for _ in 0..cursor.read_selector()? {
+                cursor.charge().then_some(())?;
+                walk_display_value(cursor, depth + 1)?;
             }
-            next
+            *cursor.at()
         }
-        (0x8e, Some(code @ 0xe8..=0xef)) => {
-            let start = at + 3;
-            let end = start + usize::from(code - 0xe7);
-            return Some((Some(payload.get(start..end)?), end));
-        }
-        (0x8e, Some(code @ 0xf0..=0xfd)) => {
-            if payload.get(at + 2) != Some(&0x04) {
-                return None;
+        0x8e => match peek(next)? {
+            0xe5 => framed(cursor, next.checked_add(1)?)?,
+            code @ 0xe8..=0xef => {
+                let (slice, end) = take_slice(next, 2, usize::from(code - 0xe7))?;
+                *cursor.at() = end;
+                return Some(DisplayWalk::Inline(slice));
             }
-            let start = at + 3;
-            let end = start + usize::from(code - 0xe7);
-            payload.get(start..end)?;
-            end
-        }
-        (0x8e, Some(0xe5)) => framed(at + 2)?,
-        (0xe5, _) => framed(at + 1)?,
+            code @ 0xf0..=0xfd if cursor.allows_extended_8e() => {
+                if peek(next.checked_add(1)?) != Some(0x04) {
+                    return None;
+                }
+                take_slice(next, 2, usize::from(code - 0xe7))?.1
+            }
+            _ => return None,
+        },
+        0xe5 => framed(cursor, next)?,
         _ => return None,
     };
-    (end <= payload.len()).then_some((None, end))
+    (end <= bytes.len()).then(|| {
+        *cursor.at() = end;
+        DisplayWalk::Value
+    })
+}
+
+struct PayloadCursor<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl<'a> DisplayValueCursor<'a> for PayloadCursor<'a> {
+    fn bytes(&self) -> &'a [u8] {
+        self.bytes
+    }
+    fn at(&mut self) -> &mut usize {
+        &mut self.at
+    }
+    fn read_selector(&mut self) -> Option<u32> {
+        let (value, next) = entity_identity(self.bytes, self.at)?;
+        self.at = next;
+        Some(value)
+    }
+    fn read_name(&mut self) -> Option<()> {
+        self.at = catalog_entry(self.bytes, self.at)?.1;
+        Some(())
+    }
+    fn read_tag_8f(&mut self) -> Option<()> {
+        self.read_name()
+    }
+    fn read_u32(&self, at: usize) -> Option<u32> {
+        View::u32_le_at(self.bytes, at)
+    }
+    fn allows_extended_8e(&self) -> bool {
+        true
+    }
+}
+
+fn property_value(payload: &[u8], at: usize, depth: usize) -> Option<(Option<&[u8]>, usize)> {
+    let mut cursor = PayloadCursor { bytes: payload, at };
+    let inline = match walk_display_value(&mut cursor, depth)? {
+        DisplayWalk::Value => None,
+        DisplayWalk::Inline(slice) => Some(slice),
+    };
+    Some((inline, cursor.at))
 }
 
 pub(crate) fn parse(bytes: &[u8]) -> Vec<ValueBlock> {

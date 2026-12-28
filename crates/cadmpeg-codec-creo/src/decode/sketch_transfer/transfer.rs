@@ -896,6 +896,12 @@ pub(in super::super) fn transfer_sketches(
             Exactness::Derived,
         )?;
         ctx.charge_entities(1, "admit Creo model sketches")?;
+        source_carriers.record_resolved_section(
+            definition.offset,
+            definition.identity.id(),
+            variable_points,
+            radii,
+        );
         let length_scale_mm = source_carriers.length_scale_mm();
         source_carriers.admit_section(Section {
             id: sketch_id.clone(),

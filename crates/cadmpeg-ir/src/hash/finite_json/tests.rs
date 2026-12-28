@@ -88,8 +88,9 @@ fn to_json_value_matches_serde_json_on_a_document() {
 #[test]
 fn every_writer_writes_negative_zero_as_zero() {
     let mut text = Vec::new();
-    super::write_serde_json(
+    super::write_json(
         super::admission::CanonicalAdmission::unlimited(),
+        super::JsonFloats::SerdeJson,
         None,
         &mut text,
         &[-0.0_f64, 0.0],

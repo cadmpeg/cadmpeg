@@ -396,23 +396,32 @@ fn object_references(
     Ok(values)
 }
 
-fn geometries(
+fn anonymous_chunk_list<T>(
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
-) -> Result<Vec<EmbeddedGeometry>, FramingError> {
-    let (list, next, _) = anonymous(
+    min_minor: u32,
+    version_error: &str,
+    read_item: impl FnMut(&mut BoundedReader<'_>) -> Result<T, FramingError>,
+) -> Result<Vec<T>, FramingError> {
+    let (list, next, minor) = anonymous(
         reader.backing_bytes(),
         reader.position(),
         reader.end(),
         archive,
     )?;
-    chunk_list(reader, list, next, |nested| {
-        let class = next_class_wrapper(
-            nested.backing_bytes(),
-            nested,
-            archive,
-            &mut Diagnostics::new(),
-        )?;
+    if minor < min_minor {
+        return Err(FramingError::unsupported(list.position(), version_error));
+    }
+    chunk_list(reader, list, next, read_item)
+}
+
+fn geometries(
+    reader: &mut BoundedReader<'_>,
+    archive: ArchiveVersion,
+    warnings: &mut Diagnostics,
+) -> Result<Vec<EmbeddedGeometry>, FramingError> {
+    anonymous_chunk_list(reader, archive, 0, "", |nested| {
+        let class = next_class_wrapper(nested.backing_bytes(), nested, archive, warnings)?;
         Ok(EmbeddedGeometry {
             class_id: class.class_uuid,
             class_data_range: class.class_data_range,
@@ -490,13 +499,7 @@ fn poly_edges(
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
 ) -> Result<Vec<HistoryPolyEdge>, FramingError> {
-    let (list, next, _) = anonymous(
-        reader.backing_bytes(),
-        reader.position(),
-        reader.end(),
-        archive,
-    )?;
-    chunk_list(reader, list, next, |nested| {
+    anonymous_chunk_list(reader, archive, 0, "", |nested| {
         let (value, value_next) = poly_edge(
             nested.backing_bytes(),
             nested.position(),
@@ -562,29 +565,23 @@ fn subd_edge_chains(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<Vec<SubdEdgeChain>, FramingError> {
-    let (list, next, minor) = anonymous(
-        reader.backing_bytes(),
-        reader.position(),
-        reader.end(),
+    anonymous_chunk_list(
+        reader,
         archive,
-    )?;
-    if minor < 1 {
-        return Err(FramingError::unsupported(
-            list.position(),
-            "unsupported SubD edge-chain list version",
-        ));
-    }
-    chunk_list(reader, list, next, |nested| {
-        let (value, value_next) = subd_edge_chain(
-            nested.backing_bytes(),
-            nested.position(),
-            nested.end(),
-            archive,
-            warnings,
-        )?;
-        nested.skip(value_next - nested.position())?;
-        Ok(value)
-    })
+        1,
+        "unsupported SubD edge-chain list version",
+        |nested| {
+            let (value, value_next) = subd_edge_chain(
+                nested.backing_bytes(),
+                nested.position(),
+                nested.end(),
+                archive,
+                warnings,
+            )?;
+            nested.skip(value_next - nested.position())?;
+            Ok(value)
+        },
+    )
 }
 
 #[cfg(test)]
@@ -623,7 +620,7 @@ fn parse_value_with_warnings(
             utf16_retained(ctx, reader, "Rhino history string")
         })?),
         9 => Value::ObjectReferences(object_references(&mut reader, archive)?),
-        10 => Value::Geometries(geometries(&mut reader, archive)?),
+        10 => Value::Geometries(geometries(&mut reader, archive, warnings)?),
         11 => Value::Uuids(array(&mut reader, 16, uuid)?),
         13 => Value::PolyEdges(poly_edges(&mut reader, archive)?),
         14 => Value::SubdEdgeChains(subd_edge_chains(&mut reader, archive, warnings)?),
@@ -669,8 +666,7 @@ fn parse_record(
     reader.skip(next - reader.position())?;
     let (antecedents, next) = uuid_list(bytes, reader.position(), reader.end(), archive)?;
     reader.skip(next - reader.position())?;
-    let (list, next, _) = anonymous(bytes, reader.position(), reader.end(), archive)?;
-    let values = chunk_list(&mut reader, list, next, |nested| {
+    let values = anonymous_chunk_list(&mut reader, archive, 0, "", |nested| {
         let (value, value_next) = parse_value_with_warnings(
             ctx,
             bytes,
@@ -724,7 +720,11 @@ pub(crate) fn parse_records(
     for record in records {
         let parsed = parse_record(ctx, bytes, record, archive, warnings);
         let label = format!("history record at {} degraded", record.range.start);
-        match warnings.optional(parsed, None, label)? {
+        match warnings.optional(
+            parsed,
+            crate::loss::RhinoLossCode::ContainerScanDiagnostic,
+            label,
+        )? {
             Some(value) => result.records.push(value),
             None => result.opaque_records.push(OpaqueRecord {
                 table_typecode,
@@ -741,15 +741,20 @@ pub(crate) enum ProjectionError {
     Codec(CodecError),
 }
 
-fn record_keys(records: &[HistoryRecord]) -> Vec<String> {
+fn record_keys(records: &[HistoryRecord]) -> (Vec<String>, usize) {
     let mut seen = HashSet::new();
-    records
+    let mut duplicates = 0_usize;
+    let keys = records
         .iter()
         .map(|record| {
+            if !record.id.is_nil() && seen.contains(&record.id) {
+                duplicates += 1;
+            }
             let place = format_args!("offset-{}", record.source_range.start);
             crate::wire::record_key(&mut seen, record.id, place)
         })
-        .collect()
+        .collect();
+    (keys, duplicates)
 }
 
 fn feature_id_text(key: &str) -> String {
@@ -760,20 +765,23 @@ fn native_record_id(key: &str) -> String {
     format!("rhino:history:record#{key}")
 }
 
+pub(crate) struct HistoryProjection {
+    pub(crate) dropped_dependencies: usize,
+    pub(crate) duplicate_ids: usize,
+}
+
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
     records: &[HistoryRecord],
     ir: &mut cadmpeg_ir::document::CadIr,
-) -> Result<usize, ProjectionError> {
-    let native_ids: Vec<String> = record_keys(records)
-        .into_iter()
-        .map(|key| native_record_id(&key))
-        .collect();
+) -> Result<HistoryProjection, ProjectionError> {
+    let (keys, duplicate_ids) = record_keys(records);
+    let native_ids: Vec<String> = keys.into_iter().map(|key| native_record_id(&key)).collect();
     let producers = v11::producers(records);
     let dropped_dependencies = records
         .iter()
-        .flat_map(|record| &record.antecedents)
+        .flat_map(|record| v11::distinct(&record.antecedents))
         .filter(|antecedent| matches!(producers.get(antecedent), Some(None)))
         .count();
     let native = records
@@ -801,7 +809,10 @@ pub(crate) fn project(
                 _ => ProjectionError::Admission(detail),
             }
         })?;
-    Ok(dropped_dependencies)
+    Ok(HistoryProjection {
+        dropped_dependencies,
+        duplicate_ids,
+    })
 }
 
 pub(crate) mod v11;

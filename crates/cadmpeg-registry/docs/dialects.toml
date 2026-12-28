@@ -944,7 +944,7 @@ complete = false
 # `looks_like_nx` (crates/cadmpeg-codec-nx/src/container.rs:912-915), hard
 # check at container.rs:952-956. Two further structural markers are required:
 # ASCII `HEADER` at offset 25 (layout.rs:83-86) and ASCII `FOOTER` at the
-# 48-bit footer offset (container.rs:975-982).
+# 64-bit footer offset (container.rs).
 # Fixture verified: nx_topology_part.prt is `SPLMSSTR` at byte 0, version tag
 # 0x06 at byte 8, footer offset 340, `HEADER` at 25, `FOOTER` at 340. Its one
 # entry is `/Root/UG_PART/UG_PART` with a zlib payload, so no `SCH_` or `NX `
@@ -2744,3 +2744,46 @@ unknown_kind = "detect-unreachable"
 title = "Input outside the Open CASCADE BRep text V1..V3 or binary V1..V4 identity"
 discriminants = { header = "any other input" }
 witness = "code:crates/cadmpeg-codec-brep/src/detect.rs"
+
+# --------------------------------------------------------------------------
+# Autodesk DWF and DWFx (.dwf, .dwfx)
+# --------------------------------------------------------------------------
+# Autodesk Design Web Format uses three container generations:
+#   - Legacy DWF (`dwf:legacy`): ASCII/binary Whip! stream starting with
+#     `(DWF VMM.mm)` where major version `MM < 6` (typically `V00.xx`).
+#   - DWF v6 (`dwf:v6`): ZIP package (optionally prefixed with 12-byte
+#     `(DWF V06.xx)`) carrying `manifest.xml` (`<dwf:Manifest>`), section
+#     `descriptor.xml` metadata, and `.w2d`/`.w3d` resources.
+#   - DWFx (`dwf:dwfx`): ECMA-376 OPC / XPS ZIP package carrying
+#     `[Content_Types].xml`, `_rels/.rels`, `dwf/documents/.../manifest.xml`
+#     or DWFx relationships, and XPS/W2D/W3D section streams.
+[format.dwf]
+complete = false
+aliases = ["dwfx"]
+
+[[dialect]]
+id = "dwf:legacy"
+title = "Autodesk Legacy DWF stream (<v6)"
+discriminants = { container = "stream", header = "(DWF VMM.mm) with MM < 6" }
+witness = "spec:docs/formats/dwf.md"
+
+[[dialect]]
+id = "dwf:v6"
+title = "Autodesk DWF v6 ZIP package (.dwf)"
+discriminants = { container = "zip", header = "optional (DWF V06.xx) prefix and manifest.xml (<dwf:Manifest>)" }
+witness = "spec:docs/formats/dwf.md"
+
+[[dialect]]
+id = "dwf:dwfx"
+title = "Autodesk DWFx OPC/XPS ZIP package (.dwfx)"
+discriminants = { container = "zip-opc", marker = "[Content_Types].xml with DWFx relationships or dwf/ manifest" }
+witness = "spec:docs/formats/dwf.md"
+
+[[dialect]]
+# Detection yields `Confidence::No` (and `open()` refuses) for inputs that
+# match none of `dwf:legacy`, `dwf:v6`, or `dwf:dwfx`.
+id = "dwf:unknown"
+title = "Unrecognized DWF input"
+unknown_kind = "detect-unreachable"
+discriminants = { container = "unmatched" }
+witness = "code:crates/cadmpeg-codec-dwf/src/container.rs"

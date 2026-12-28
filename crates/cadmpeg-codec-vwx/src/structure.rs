@@ -9,26 +9,26 @@ use cadmpeg_core::decode::{index_from_u32, DecodeContext, View, WorkBudget};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{
-    Appearance, AppearanceBinding, AppearancePrecedence, AppearanceTarget, TextureAssetId,
-    TextureMap2d, TextureRef,
+    Appearance, AppearanceBinding, AppearanceTarget, TextureAssetId, TextureMap2d, TextureRef,
 };
 use cadmpeg_ir::assets::{Asset, AssetId};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
+use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::design::units::UnitSystem;
+use cadmpeg_ir::ids::TessellationId;
 use cadmpeg_ir::ids::{
     AppearanceBindingId, AppearanceId, AttributeId, BodyId, Identity, IdentityKey, LayerId,
     OccurrenceId, ProductDefinitionId,
 };
 use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
-use cadmpeg_ir::products::{
-    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::tessellation::{Meshed, TessellationId};
+use cadmpeg_ir::tessellation::Meshed;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 
 use crate::loss::VwxLossCode;
 use crate::records::{kind, Record, RecordHeaderLayout, RecordTree};
@@ -52,8 +52,7 @@ const NONZERO_ELEVATION_TOL_MM: f64 = 1.0e-6;
 const MIN_ELEVATION_MM: f64 = 1.0e-9;
 const UNIT_SCALE_TOL: f64 = 1.0e-9;
 
-const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
-const JPEG_MAGIC: &[u8] = b"\xff\xd8\xff";
+use cadmpeg_ir::assets::{JPEG_MAGIC, PNG_MAGIC};
 const IMAGE_TAG_OFFSET_IN_PAYLOAD: usize = 0x48;
 const IMAGE_DATA_START_IN_PAYLOAD: usize = 0x9a;
 const IMAGE_META_MARKER_OFFSET: usize = 0x98;
@@ -2532,12 +2531,8 @@ pub(crate) fn collect_record_formats(
             else {
                 break;
             };
-            let name = ctx.utf16le_lossy_text(
-                name_buf,
-                name_buf.len() / 2,
-                true,
-                "vwx.format-field-name",
-            )?;
+            let name =
+                cadmpeg_core::decode::utf16le_lossy_text(name_buf, name_buf.len() / 2, true)?;
             field_name_bytes = field_name_bytes
                 .checked_add(u64::try_from(name.len()).unwrap_or(0))
                 .unwrap_or(field_name_bytes);
@@ -2657,7 +2652,7 @@ fn record_key(rec: Record<'_>) -> String {
 }
 
 fn extract_bom_utf16_at(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     payload: &[u8],
     len_offset: usize,
 ) -> Result<Option<(String, usize)>, CodecError> {
@@ -2678,7 +2673,7 @@ fn extract_bom_utf16_at(
         return Ok(None);
     }
     let body = &slice[2..];
-    let text = ctx.utf16le_lossy_text(body, body.len() / 2, false, "vwx.user-data-text")?;
+    let text = cadmpeg_core::decode::utf16le_lossy_text(body, body.len() / 2, false)?;
     Ok(Some((text.trim_end_matches('\0').to_owned(), end)))
 }
 
@@ -2712,7 +2707,7 @@ type Record48Parse = (Vec<(String, FieldValue)>, bool, usize);
 type LegacyRecord48Parse = (Vec<(String, FieldValue)>, bool, usize, bool);
 
 fn parse_r48_v200(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     p: &[u8],
     fixed_start: usize,
     fmt: &RecordFormatDef,
@@ -2780,8 +2775,7 @@ fn parse_r48_v200(
                     continue;
                 };
                 max_end = max_end.max(s_end);
-                let raw_text =
-                    ctx.utf16le_lossy_text(slice, len / 2, false, "vwx.record-string")?;
+                let raw_text = cadmpeg_core::decode::utf16le_lossy_text(slice, len / 2, false)?;
                 let text = if is_choice_kind(field.kind) {
                     raw_text.split('\0').next().unwrap_or("").to_owned()
                 } else {
@@ -2887,7 +2881,7 @@ fn parse_r48_v195_legacy(
 }
 
 fn extract_wkt_from_ferg(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     work: &WorkBudget,
     payload: &[u8],
 ) -> Result<Option<String>, CodecError> {
@@ -2902,11 +2896,10 @@ fn extract_wkt_from_ferg(
             if (2..=65_536).contains(&blen) && blen.is_multiple_of(2) {
                 if let Some(end) = cursor.checked_add(blen) {
                     if let Some(slice) = payload.get(cursor + 2..end) {
-                        let text = ctx.utf16le_lossy_text(
+                        let text = cadmpeg_core::decode::utf16le_lossy_text(
                             slice,
                             slice.len() / 2,
                             false,
-                            "vwx.georef-text",
                         )?;
                         let trimmed = text.trim_end_matches('\0');
                         if saw_wkt_key
@@ -2932,8 +2925,8 @@ fn extract_wkt_from_ferg(
 pub(crate) fn extract_image_119_payload(payload: &[u8]) -> Option<(&'static str, &[u8])> {
     let tag = payload.get(IMAGE_TAG_OFFSET_IN_PAYLOAD..IMAGE_TAG_OFFSET_IN_PAYLOAD + 4)?;
     let (media_type, magic): (&'static str, &[u8]) = match tag {
-        b" gnp" => ("image/png", PNG_MAGIC),
-        b"gepj" => ("image/jpeg", JPEG_MAGIC),
+        b" gnp" => ("image/png", PNG_MAGIC.as_slice()),
+        b"gepj" => ("image/jpeg", JPEG_MAGIC.as_slice()),
         _ => return None,
     };
     let tail = payload.get(IMAGE_DATA_START_IN_PAYLOAD..)?;

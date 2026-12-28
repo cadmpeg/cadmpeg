@@ -41,9 +41,6 @@ pub(in super::super) fn transfer_fillet_surfaces(
             &crate::identity::VISIBGEOM_SURFACE,
             row.id,
         )?;
-        if source_carriers.holds_surface(&id) {
-            continue;
-        }
         let Some(nurbs) = rolling_ball_fillet_nurbs_surface(ctx, carrier)? else {
             continue;
         };
@@ -51,7 +48,7 @@ pub(in super::super) fn transfer_fillet_surfaces(
             crate::surface::SurfaceBodyBoundary::NamedRecord => "prototype_fillet_surface",
             _ => "positional_fillet_surface",
         };
-        source_carriers.admit_row_surface(
+        if source_carriers.admit_row_surface(
             ctx,
             ir,
             annotations,
@@ -63,8 +60,9 @@ pub(in super::super) fn transfer_fillet_surfaces(
                 tag: annotation_kind,
                 object: format_args!("VisibGeom:{}", row.id),
             },
-        )?;
-        transferred += 1;
+        )? {
+            transferred += 1;
+        }
     }
     Ok(transferred)
 }

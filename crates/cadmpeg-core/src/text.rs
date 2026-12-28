@@ -769,22 +769,14 @@ macro_rules! codec_id {
 
 /// Whether `value` can be an exact decimal halfway value at the last digit of
 /// `text`, where a formatter that rounds half to even and one that rounds half
-/// away from zero disagree.
+/// away from zero disagree. Widening a finite `f32` via `f64::from` preserves
+/// its exact lowest bit (and fixes subnormal `f32` exponents).
 #[inline]
 pub fn maybe_halfway_tie_f64(value: f64, text: &str) -> bool {
     let bits = value.to_bits();
     let exp = i32::from(u16::try_from((bits >> 52) & 0x7ff).unwrap_or(0)) - 1023;
     let tz = i32::from(u8::try_from(bits.trailing_zeros()).unwrap_or(0));
     ends_halfway(exp - 52 + tz, text)
-}
-
-/// Binary32 counterpart to [`maybe_halfway_tie_f64`].
-#[inline]
-pub fn maybe_halfway_tie_f32(value: f32, text: &str) -> bool {
-    let bits = value.to_bits();
-    let exp = i32::from(u16::try_from((bits >> 23) & 0xff).unwrap_or(0)) - 127;
-    let tz = i32::from(u8::try_from(bits.trailing_zeros()).unwrap_or(0));
-    ends_halfway(exp - 23 + tz, text)
 }
 
 #[inline]

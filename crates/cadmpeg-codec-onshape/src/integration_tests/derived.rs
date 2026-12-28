@@ -51,9 +51,9 @@ fn derived_studio_states_stored_geometry_and_generated_boolean_operands() {
     assert_eq!(
         root.storage,
         cadmpeg_ir::products::Storage::File {
-            document: cadmpeg_ir::products::ExternalDocument {
+            document: cadmpeg_ir::ExternalDocument {
                 version: cadmpeg_core::text::NonBlankString::new("222222222222222222222222"),
-                ..cadmpeg_ir::products::ExternalDocument::document_id("111111111111111111111111")
+                ..cadmpeg_ir::ExternalDocument::document_id("111111111111111111111111")
                     .with_object("studio")
             },
             source: None,
@@ -1178,5 +1178,93 @@ fn incomplete_namespace_does_not_enable_a_frozen_import() {
             .iter()
             .any(|loss| loss.code.as_deref() == Some("onshape/history.derived-link-severed")));
         assert!(has_unsupported(&report));
+    }
+}
+
+#[test]
+fn derived_fallback_name_does_not_bind_second_body_to_sole_part() {
+    use crate::test_support::review::decode;
+    use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
+    use cadmpeg_ir::design::names::NativeNameValue;
+    use cadmpeg_ir::design::selection::Picks;
+    let ref_prefix =
+        "references/111111111111111111111111/222222222222222222222222/444444444444444444444444";
+    let ref_studio = format!("{ref_prefix}/partstudios/444444444444444444444444");
+    let bodydetails_zero = format!("{ref_studio}/bodydetails/0.json");
+    let bodydetails_index = format!("{ref_studio}/bodydetails/index.json");
+    let ref_features = format!("{ref_studio}/features.json");
+    let ref_step = format!("{ref_studio}/export.step");
+    let named_tool_step = {
+        let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        for body in &mut ir.geometry.bodies {
+            body.name = Some("Tool".to_owned());
+        }
+        crate::test_support::encode_step(&ir)
+    };
+    let bytes = {
+        let base = fixture("derived");
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&base)).unwrap();
+        let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let opts = zip::write::SimpleFileOptions::default();
+        for i in 0..zip.len() {
+            let mut file = zip.by_index(i).unwrap();
+            let name = file.name().unwrap().into_owned();
+            let mut buf = Vec::new();
+            file.read_to_end(&mut buf).unwrap();
+            if name == bodydetails_zero {
+                let mut val: Value = json::from_slice(&buf).unwrap();
+                val["bodies"] = json!([{
+                    "id":"JHD","type":"SOLID","properties":{"name":"DifferentName"},
+                    "edges":[],"faces":[],"vertices":[]
+                }]);
+                buf = json::to_vec(&val).unwrap();
+            } else if name == bodydetails_index {
+                buf = b"[0]".to_vec();
+            } else if name == ref_features {
+                let mut val: Value = json::from_slice(&buf).unwrap();
+                val["features"] = json!([]);
+                val["rollbackIndex"] = json!(0);
+                buf = json::to_vec(&val).unwrap();
+            } else if name == ref_step {
+                buf = named_tool_step.clone();
+            }
+            out.start_file(name, opts).unwrap();
+            out.write_all(&buf).unwrap();
+        }
+        out.finish().unwrap().into_inner()
+    };
+    let result = decode(&bytes);
+    let derived = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|f| f.name.as_deref() == Some("Derived"))
+        .expect("Derived feature present");
+    let FeatureOperation::Stored {
+        origin: StoredOrigin::Linked(link),
+        ..
+    } = &derived.definition.operation
+    else {
+        panic!(
+            "expected Stored::Linked, got {:?}",
+            derived.definition.operation
+        );
+    };
+    let source = link.source.as_ref().expect("linked source present");
+    let Picks::Named(members) = &source.picks else {
+        panic!("expected Named picks");
+    };
+    assert!(!members.as_slice().is_empty());
+    for pick in members.as_slice() {
+        let native = pick.native.as_ref().expect("native name present");
+        let NativeNameValue::Text(text) = &native.value else {
+            continue;
+        };
+        assert_ne!(
+            text.as_str(),
+            "JHD",
+            "part with conflicting name must not bind to JHD"
+        );
     }
 }

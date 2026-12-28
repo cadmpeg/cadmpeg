@@ -5,8 +5,8 @@ use std::collections::HashMap;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FinitePoint3;
 
 use super::{exact_plane, profile_frame, selects_for, sole, Inputs};
 use crate::design::decode::operands::limit_places::LimitPlaces;
@@ -21,7 +21,7 @@ use crate::history::vertex_recipes::common_recipe_vertex;
 use cadmpeg_f3d_native::history_records::face_points::VertexPositions;
 use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
 use cadmpeg_f3d_native::records::feature::extrude::limit_face::DesignExtrudeLimitVertex;
-use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 
@@ -81,14 +81,9 @@ pub(crate) fn bind(
 }
 
 pub(crate) fn state(scopes: &mut [DesignParameterScope], vertices: LimitVertices) {
-    for (id, vertex) in vertices {
-        let Some(scope) = scopes.iter_mut().find(|scope| scope.id == id) else {
-            continue;
-        };
-        if let DesignScopePayloadMut::Extrude(Some(extrude)) = scope.payload_mut() {
-            extrude.extrude_limit_vertices.push(vertex);
-        }
-    }
+    crate::history::extrude_target::apply_extrude_state(scopes, vertices, |extrude, vertex| {
+        extrude.extrude_limit_vertices.push(vertex);
+    });
 }
 
 impl Inputs<'_> {

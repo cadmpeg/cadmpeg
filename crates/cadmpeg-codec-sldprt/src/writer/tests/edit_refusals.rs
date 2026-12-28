@@ -8,7 +8,7 @@ use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::export::ExportReport;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use crate::test_support::native::update_sldprt_native;

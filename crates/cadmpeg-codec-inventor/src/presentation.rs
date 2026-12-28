@@ -1195,14 +1195,14 @@ impl Cursor<'_> {
 
     fn padded_utf16(
         &mut self,
-        ctx: &DecodeContext<'_>,
+        _ctx: &DecodeContext<'_>,
         field: &'static str,
     ) -> Result<String, CodecError> {
         let mut bytes = self.counted_units(field)?;
         while let Some(head) = bytes.strip_suffix(&[0, 0]) {
             bytes = head;
         }
-        ctx.utf16le_text(bytes, bytes.len() / 2, false, "retain Inventor text")
+        cadmpeg_core::decode::utf16le_text(bytes, bytes.len() / 2, false)
     }
 
     fn guid(&mut self, field: &'static str) -> Result<String, CodecError> {

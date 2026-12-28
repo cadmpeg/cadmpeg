@@ -7,9 +7,10 @@ use std::io::Cursor;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::codec::write::EncodeInput;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::{CadIr, DecodeOptions};
 
 use crate::{build_encoder, DetectionOutcome, Format, InputCatalog};
@@ -44,6 +45,16 @@ fn write(ir: &CadIr) -> Vec<u8> {
     bytes
 }
 
+/// The curves and the surfaces that a file states, in one order. The order of
+/// the records in a file follows the ids of the document, which state no order.
+fn carriers(file: &[u8]) -> Vec<&str> {
+    let text = std::str::from_utf8(file).expect("utf-8");
+    let (tables, _) = text.split_once("TShapes ").expect("shape table");
+    let mut lines = tables.lines().collect::<Vec<_>>();
+    lines.sort_unstable();
+    lines
+}
+
 #[test]
 fn a_solid_survives_the_file() {
     let bytes = write(&cube(5.0));
@@ -68,7 +79,7 @@ fn a_solid_survives_the_file() {
     assert_eq!(ir.geometry.edges.len(), 12);
     assert_eq!(ir.geometry.vertices.len(), 8);
     assert!(ir.native.namespace_any("fcstd").is_none());
-    assert_eq!(write(&ir), bytes);
+    assert_eq!(carriers(&write(&ir)), carriers(&bytes));
 }
 
 #[test]
@@ -125,6 +136,32 @@ fn placed_instances_write_a_compound() {
         .expect("read B-rep compound")
         .into_parts()
         .0;
-    assert_eq!(decoded.geometry.bodies.len(), 2);
+    // One body per root shape: a compound of solids is a solid with one region
+    // for each of them (`freecad_fcstd.md` §7).
+    let [body] = decoded.geometry.bodies.as_slice() else {
+        panic!("the compound is not one body")
+    };
+    assert_eq!(body.kind, BodyKind::Solid);
+    assert_eq!(decoded.geometry.regions.len(), 2);
     assert_eq!(decoded.geometry.faces.len(), 12);
+    let mut corners = decoded
+        .geometry
+        .points
+        .iter()
+        .map(|point| {
+            let at = point.position().get();
+            [at.x, at.y, at.z]
+        })
+        .collect::<Vec<_>>();
+    let mut expected = [[20.0, 0.0], [0.0, 30.0]]
+        .into_iter()
+        .flat_map(|[x, y]| {
+            [0.0, 10.0].into_iter().flat_map(move |z| {
+                [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]].map(|[u, v]| [x + u, y + v, z])
+            })
+        })
+        .collect::<Vec<_>>();
+    corners.sort_by(|a, b| a.partial_cmp(b).expect("finite corner"));
+    expected.sort_by(|a, b| a.partial_cmp(b).expect("finite corner"));
+    assert_eq!(corners, expected);
 }

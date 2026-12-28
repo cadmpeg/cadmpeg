@@ -113,6 +113,26 @@ fn only_a_blob_that_a_neutral_record_states_is_not_marked() {
 }
 
 #[test]
+fn decoded_canvas_blob_is_not_charged_as_payload_undecoded() {
+    let png: &[u8] = b"\x89PNG image";
+    let used = blob_name(png, "png");
+    let mut document = box_document("solidcraft/57");
+    document["canvases"] = json!([{"id": 1, "format": "png", "image_blob": used}]);
+    let bytes = container(&document, &[(&used, png)]);
+    let result = decoded(&bytes, DecodeDepth::Design);
+    assert_eq!(result.ir().model.assets.len(), 1);
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .all(|loss| loss.code != crate::loss::SolidcraftLossCode::PayloadUndecoded.kind()),
+        "{:?}",
+        result.report().losses
+    );
+}
+
+#[test]
 fn a_document_without_features_keeps_its_components_and_parameters() {
     let mut document = box_document("solidcraft/57");
     document.as_object_mut().unwrap().remove("features");

@@ -2,8 +2,8 @@
 //! The node sequence of a partition or plain stream.
 
 use super::{
-    base, own_definition, positive, read_definition, AssumedFieldLists, AssumedSchema, BaseVersion,
-    BorrowedField, DataType, SchemaBase, SchemaField, SchemaPlan,
+    base, node_type, own_definition, positive, read_definition, AssumedFieldLists, AssumedSchema,
+    BaseVersion, BorrowedField, DataType, SchemaBase, SchemaField, SchemaPlan,
 };
 use crate::xmt::NonNullXmt;
 use cadmpeg_core::decode::View;
@@ -364,7 +364,7 @@ const MESH_BODY_FIELDS: [&str; 36] = [
 
 fn has_mesh_body_layout(version: BaseVersion, record: &PrimaryRecord) -> bool {
     let kind = record.definition.kind;
-    if kind != super::node_type::BODY {
+    if kind != node_type::BODY {
         return false;
     }
     let Some(base) = base::fields(version, kind) else {
@@ -494,6 +494,21 @@ impl<'a> PrimaryRecords<'a> {
     /// Returns an error when an embedded field name is outside printable ASCII.
     pub fn has_record(stream: &'a [u8]) -> Result<bool, CodecError> {
         Self::has_sequence_record(stream, Sequence::Transmit)
+    }
+
+    /// Whether the nodes of `stream` read to its terminator and none of them is a BODY.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when an embedded field name is outside printable ASCII.
+    pub fn states_no_body(stream: &'a [u8]) -> Result<bool, CodecError> {
+        let read = Self::read(stream)?;
+        Ok(read.is_some_and(|read| {
+            let mut kinds = read.records.iter().map(|record| record.definition.kind);
+            read.is_complete()
+                && !read.records.is_empty()
+                && kinds.all(|kind| kind != node_type::BODY)
+        }))
     }
 
     /// Report whether a `MESH FILE` stream frames at least one node record
@@ -642,7 +657,7 @@ fn step(
     let Some(kind) = view.u16_be() else {
         return Ok(Step::Stop(StopReason::MissingTerminator));
     };
-    if kind == 1 {
+    if kind == node_type::TERMINATOR {
         return Ok(if positive(view) == Some(0) {
             Step::Terminator
         } else {

@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector};
 
 use super::{IntersectionCurve, SupportUv, SupportUvLane};
 use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
@@ -55,10 +55,7 @@ pub(crate) fn curve_arcs(
         let Some(fin_fields) = graph.fin_fields_of(fin.xmt()) else {
             continue;
         };
-        let Some(other) = fin_fields
-            .opening_fin()
-            .and_then(|target| graph.fin_fields_of(u32::from(target)))
-        else {
+        let Some(other) = graph.opening_fin_fields(&fin_fields) else {
             continue;
         };
         let edge_tolerance = decoded_tolerance(fields.tolerance());

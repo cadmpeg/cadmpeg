@@ -19,11 +19,11 @@ use cadmpeg_ir::ids::{
     ProceduralSurfaceId, ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse,
     Point, Sense, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
 
 use super::{key, with_decode_context, DerivedPassPolicy};
 use crate::xt::emitted::project::site::{transfer_charted_blend_pcurves, DroppedBlendPcurves};

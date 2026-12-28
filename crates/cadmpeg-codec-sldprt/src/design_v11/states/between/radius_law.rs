@@ -9,6 +9,7 @@ use std::collections::HashMap;
 
 use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_ir::annotations::FieldName;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
@@ -17,12 +18,11 @@ use cadmpeg_ir::design::ops::dressup::{
 };
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::selection::{OrderedSelection, Picks};
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::eval::blend_rails::{BlendEdge, BlendRails};
 use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::ids::FaceId;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::NonNegativeLength;
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 use crate::design_v11::edge_flange::length_of;

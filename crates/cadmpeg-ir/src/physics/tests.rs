@@ -18,7 +18,7 @@ fn an_explicit_null_mass_is_refused() {
 #[test]
 fn a_primitive_collider_with_a_zero_radius_is_refused() {
     use crate::math::Point3;
-    use crate::units::FinitePoint3;
+    use crate::scalar::FinitePoint3;
     let sphere = ColliderShape::Sphere {
         center: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
         radius: PositiveReal::new(1.0).unwrap(),
