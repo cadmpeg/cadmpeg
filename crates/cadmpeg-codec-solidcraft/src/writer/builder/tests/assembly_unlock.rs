@@ -311,10 +311,7 @@ fn an_occurrence_that_hides_an_unwritten_one_is_written_with_a_loss() {
         ..cadmpeg_ir::products::NestedOverride::new(OccurrencePath(
             steps
                 .into_iter()
-                .map(|occurrence| PathStep {
-                    occurrence,
-                    configuration: None,
-                })
+                .map(|occurrence| PathStep::new(occurrence))
                 .collect(),
         ))
     };
@@ -628,10 +625,9 @@ fn picked_occurrence() -> NativeOption {
     let (ir, _) = assembly_cube(false);
     NativeOption::Selection(SetSelection::one(
         Anchor::Input,
-        Picked::component(OccurrencePath(vec![PathStep {
-            occurrence: StepRef::Occurrence(ir.model.occurrences[0].id.clone()),
-            configuration: None,
-        }])),
+        Picked::component(OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
+            ir.model.occurrences[0].id.clone(),
+        ))])),
     ))
 }
 
