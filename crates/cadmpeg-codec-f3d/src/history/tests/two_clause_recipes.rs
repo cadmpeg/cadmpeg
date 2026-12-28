@@ -5,7 +5,7 @@
 use super::one_side_recipes::{bind_recipe, bind_recipe_updating, Names};
 use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalPersistentSubentityTag,
-    AsmHistoricalRelation, AsmHistoricalTopology,
+    AsmHistoricalPickTags, AsmHistoricalRelation, AsmHistoricalTopology,
 };
 use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
@@ -243,6 +243,38 @@ fn one_clause_that_fits_an_end_tells_mirrored_edges_apart() {
     let mut other_end = NAMES;
     other_end[3].1 = "other";
     assert_eq!(read_ends([&[0, 2, 1], changed], &other_end).1, None);
+}
+
+#[test]
+fn one_clause_selects_no_edge_that_the_tags_of_the_picks_exclude() {
+    // The first clause fits the left edge. The operand has the record index 20,
+    // and 30 is another member of its scope.
+    let read = |left: &[u32], right: &[u32]| {
+        let mut before = block(&NAMES, &[]);
+        before.pick_tags = [(LEFT, left), (RIGHT, right)]
+            .into_iter()
+            .map(|(entity_ref, picks)| AsmHistoricalPickTags {
+                entity_ref,
+                entity_kind: AsmHistoricalEntityKind::Edge,
+                picks: picks.to_vec(),
+            })
+            .collect();
+        let (operand, notes) = bind_recipe(
+            DesignFeatureKind::Fillet,
+            &program(&PLAIN, [&[0, 2, 1], &[0, 3, 0, 1]]),
+            &REFERENCES,
+            before,
+            block(&NAMES, &[LEFT, RIGHT]),
+        );
+        (operand.resolved_edge_slot, notes.len())
+    };
+    assert_eq!(read(&[], &[]), (Some(LEFT), 1));
+    assert_eq!(read(&[20], &[20]), (Some(LEFT), 1));
+    assert_eq!(read(&[20], &[20, 30]), (Some(LEFT), 1));
+    // The left edge is the one tagged edge of the other member.
+    assert_eq!(read(&[20, 30], &[20]), (None, 0));
+    // The one tagged edge of the operand is the other edge.
+    assert_eq!(read(&[30], &[20]), (Some(RIGHT), 0));
 }
 
 #[test]

@@ -544,6 +544,45 @@ pub(super) struct EdgeOperandCaches<'a> {
     pick_tags: SnapshotCache<'a, AsmHistoricalTopology, super::pick_tags::PickTagIndex>,
 }
 
+/// Whether `edge` is the one tagged edge of a member of the scope other than
+/// `record`.
+fn has_other_tagged_member(
+    edge: i64,
+    record: u32,
+    transition: &EdgeOperandTransition<'_, '_>,
+    index: &super::pick_tags::PickTagIndex,
+) -> bool {
+    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind::Edge;
+
+    transition
+        .topology
+        .pick_tags
+        .iter()
+        .filter(|row| row.entity_kind == Edge && row.entity_ref == edge)
+        .flat_map(|row| &row.picks)
+        .any(|&pick| {
+            pick != record
+                && index.sole(Edge, pick) == Some(edge)
+                && transition.scope.names_record(pick)
+        })
+}
+
+/// Whether the tags of the preceding state admit `edge` as the edge of the
+/// member `record`: they do not name the member, or `edge` is one of its tagged
+/// edges and not the one tagged edge of another member.
+fn tags_admit(
+    edge: i64,
+    record: u32,
+    transition: &EdgeOperandTransition<'_, '_>,
+    index: &super::pick_tags::PickTagIndex,
+) -> bool {
+    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind::Edge;
+
+    let tagged = index.entities(Edge, record);
+    tagged.is_empty()
+        || tagged.contains(&edge) && !has_other_tagged_member(edge, record, transition, index)
+}
+
 /// Select the one edge of the preceding state that is tagged with the record
 /// index of `operand`, in place of the edge that its recipe gives. Of several
 /// such edges, the edge that the recipe gives stands unless it is the one edge
@@ -567,18 +606,7 @@ fn select_tagged_edge<'a>(
         [] => return false,
         [edge] => vec![*edge],
         _ => {
-            let taken = |edge: i64| {
-                topology
-                    .pick_tags
-                    .iter()
-                    .filter(|row| row.entity_kind == Edge && row.entity_ref == edge)
-                    .flat_map(|row| &row.picks)
-                    .any(|&pick| {
-                        pick != record
-                            && index.sole(Edge, pick) == Some(edge)
-                            && transition.scope.names_record(pick)
-                    })
-            };
+            let taken = |edge: i64| has_other_tagged_member(edge, record, transition, index);
             if !operand
                 .resolved_edge_slot
                 .is_some_and(|edge| tagged.contains(&edge) && taken(edge))
@@ -681,6 +709,7 @@ fn bind_edge_operand_transition<'a>(
         treatment: treatment_cache,
         topology_queries,
         transition_edge_sets,
+        pick_tags,
         ..
     } = caches;
     let Some(sets) = transition_edge_sets
@@ -1034,7 +1063,11 @@ fn bind_edge_operand_transition<'a>(
                 let edges = recipes.node_open_edges(&node, lanes, &clause_candidates);
                 (!edges.is_empty()).then(|| recipes.edge_by_one_end(&node, lanes, &edges))
             });
-            if let Some(edge) = edge.flatten() {
+            let record = operand.record_index();
+            if let Some(edge) = edge.flatten().filter(|&edge| {
+                let index = pick_tags.get(topology, super::pick_tags::PickTagIndex::new);
+                tags_admit(edge, record, transition, index)
+            }) {
                 operand.resolved_edge_slot = Some(edge);
                 return Ok(EdgeReading::OneEnd);
             }

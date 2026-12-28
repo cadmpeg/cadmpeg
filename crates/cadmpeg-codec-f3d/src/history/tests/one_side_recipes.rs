@@ -8,7 +8,7 @@ use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmEntityVersion, AsmHistoricalCoedge, AsmHistoricalEdge,
     AsmHistoricalPersistentSubentityTag, AsmHistoricalRelation, AsmHistoricalTopology,
 };
-use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 use std::collections::HashMap;
@@ -118,16 +118,14 @@ pub(super) fn bind_recipe_updating(
     updated: &[i64],
 ) -> (DesignEdgeOperand, Vec<String>) {
     let stream = "f3d:Design/BulkStream.dat";
-    let mut scope =
-        DesignParameterScope::try_empty(&format!("{stream}:design-parameter-scope#10"), kind, 10)
-            .unwrap();
-    scope
-        .try_edit(|draft| {
-            draft.history_state_id = Some(2);
-            draft.previous_history_state_id = Some(1);
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
+    let scope = crate::test_support::history::referencing_history_scope(
+        &format!("{stream}:design-parameter-scope#10"),
+        kind,
+        10,
+        2,
+        1,
+        vec![20, 30],
+    );
     let references = references
         .iter()
         .enumerate()
