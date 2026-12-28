@@ -15,14 +15,24 @@ const ORIGIN_PLANE: &[u8] =
     include_bytes!("../../../../corpus/f3d/mirror_bodies_root_origin_plane.f3d");
 const WORK_PLANE: &[u8] = include_bytes!("../../../../corpus/f3d/mirror_body_root_plane.f3d");
 
+/// Features of an inner component that sweep a sketch of the root component. The inner
+/// component moved after the pick.
+const NESTED_SKETCH: &[u8] =
+    include_bytes!("../../../../corpus/f3d/extrude_root_sketch_nested_moved.f3d");
+const PASTED_SKETCH: &[u8] =
+    include_bytes!("../../../../corpus/f3d/extrude_root_sketch_pasted_moved.f3d");
+const REVOLVED_SKETCH: &[u8] =
+    include_bytes!("../../../../corpus/f3d/revolve_root_sketch_moved.f3d");
+const PROFILE_PLACEMENT: &str = "f3d:ProfilePlacement";
+
 type Places = BTreeMap<String, (Option<String>, Vec<serde_json::Value>)>;
 
-/// Each pick context of `value`, in document order.
+/// Each pick context and each profile placement of `value`, in document order.
 fn contexts(value: &serde_json::Value, found: &mut Vec<serde_json::Value>) {
     match value {
         serde_json::Value::Object(fields) => {
             for (key, value) in fields {
-                if key == "context" && !value.is_null() {
+                if (key == "context" && !value.is_null()) || key == PROFILE_PLACEMENT {
                     found.push(value.clone());
                 } else {
                     contexts(value, found);
@@ -101,6 +111,29 @@ fn a_linked_document_states_the_owners_and_contexts_of_the_document_alone() {
         let unstated = F3dLossCode::HistoryMemberComponentUnstated.kind();
         let losses = &archived.report().losses;
         assert!(losses.iter().all(|loss| loss.code != unstated));
+    }
+}
+
+#[test]
+fn a_linked_document_keeps_the_placement_of_a_profile_whose_component_moved() {
+    let omitted = F3dLossCode::FeatureDesignOperandOmitted.kind();
+    for member in [NESTED_SKETCH, PASTED_SKETCH, REVOLVED_SKETCH] {
+        let root =
+            f3d_with_identity_xrefs("assembly-design", "root.f3d", &[("member.f3d", XREF_ROLE)]);
+        let archived = decode_full(&f3z_archive(
+            "root.f3d",
+            &[("root.f3d", &root), ("member.f3d", member)],
+        ));
+        assert_as_alone(archived.ir(), ("", "member.f3d"), member);
+        let alone = decode_full(member);
+        let placements = |result: &cadmpeg_ir::codec::DecodeResult| {
+            let losses = result.report().losses.iter();
+            losses
+                .filter(|loss| loss.code == omitted && loss.message.contains(PROFILE_PLACEMENT))
+                .count()
+        };
+        assert!(placements(&alone) > 0);
+        assert_eq!(placements(&archived), placements(&alone));
     }
 }
 

@@ -19,7 +19,6 @@ use super::other_component::frame;
 use crate::design::decode::operands::limit_places::selects_profile;
 use crate::loss::F3dLossCode;
 use crate::xref::operation_pose::agree;
-use cadmpeg_f3d_native::ids::document_prefix;
 use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
 use cadmpeg_f3d_native::records::feature::input_state::DesignInputEntity;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
@@ -37,7 +36,7 @@ pub(super) fn state(
         return;
     };
     let picks = members.as_slice();
-    if stored.is_empty() || !document_prefix(&source.scope.id).is_empty() {
+    if stored.is_empty() {
         return;
     }
     let groups = source.read.groups(source.scope).iter();
@@ -157,7 +156,7 @@ pub(in crate::design_v11) fn state_revolve(
     source: &mut Source<'_>,
 ) {
     let stored = source.scope.operand_places.as_slice();
-    if stored.is_empty() || !document_prefix(&source.scope.id).is_empty() {
+    if stored.is_empty() {
         return;
     }
     let of = |role: DesignOperandRole| {
@@ -219,9 +218,7 @@ pub(in crate::design_v11) fn state_revolve(
 
 pub(in crate::design_v11) fn charge(source: &mut Source<'_>) {
     let stored = source.scope.operand_places.as_slice();
-    if document_prefix(&source.scope.id).is_empty()
-        && !stored.iter().all(|places| stands(places, source))
-    {
+    if !stored.iter().all(|places| stands(places, source)) {
         source.unread.push(OPERAND_HOLDER);
     }
 }

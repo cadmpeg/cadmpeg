@@ -231,6 +231,21 @@ fn a_profile_that_also_selects_in_the_component_of_the_feature_states_no_placeme
     }
 }
 
+#[test]
+fn a_placement_of_the_file_itself_does_not_move_its_root_component() {
+    for (z, charged) in [(10.0, false), (30.0, true)] {
+        let mut document = of_root_sketch(z);
+        places(&mut document, place(&["1"], 1.0), place(&["3"], 0.0));
+        let mut assembly = ProductDefinition::new(component("assembly"), Storage::Embedded);
+        assembly.occurrences = vec![occurrence("9")];
+        let mut placed = Occurrence::new(occurrence("9"), crate::tree::file_root_id(), None);
+        placed.transform = raised(50.0);
+        document.occurrences.push(placed);
+        document.definitions.push(assembly);
+        assert_charged_alone(&document.stated(), charged);
+    }
+}
+
 type Change = fn(&mut Document);
 
 #[test]
