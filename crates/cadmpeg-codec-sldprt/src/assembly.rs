@@ -27,11 +27,12 @@ use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::ids::{IdentityKey, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 
 use cadmpeg_core::bytes::contains;
 
@@ -1136,7 +1137,7 @@ impl<'a> Walk<'_, 'a> {
                 continue;
             };
             let configuration = self.models.get(model).and_then(|data| data.configuration);
-            let document = cadmpeg_ir::products::ExternalDocument::path(path)
+            let document = cadmpeg_ir::ExternalDocument::path(path)
                 .with_object(configuration.unwrap_or_default());
             self.tally.linked.push(definition.to_string());
             self.native.push_link(native::AssemblyLink {

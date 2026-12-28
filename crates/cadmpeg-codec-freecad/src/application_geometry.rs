@@ -216,7 +216,7 @@ fn parse_mesh(property: &PropertyRecord, bytes: &[u8]) -> Result<Tessellation, C
     }
     reader.finish("mesh payload")?;
     Ok(Tessellation::from_parts(
-        cadmpeg_ir::tessellation::TessellationId::mint(format!("{}:mesh", property.id))
+        cadmpeg_ir::ids::TessellationId::mint(format!("{}:mesh", property.id))
             .map_err(|error| CodecError::malformed(error.to_string()))?,
         cadmpeg_ir::tessellation::TessellationMesh::List {
             vertices,

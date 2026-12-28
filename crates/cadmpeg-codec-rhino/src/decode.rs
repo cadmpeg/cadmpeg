@@ -2,7 +2,8 @@
 //! Decode Rhino metadata and retain object records for later geometry phases.
 
 use crate::loss::Diagnostics;
-use cadmpeg_check::draft::{DraftAccounting, ModelCheckpoint, ModelDraft};
+use cadmpeg_check::checkpoint::ModelCheckpoint;
+use cadmpeg_check::draft::{DraftAccounting, ModelDraft};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::text::write_separated;
 use cadmpeg_core::CodecError;
@@ -800,7 +801,7 @@ impl<'a> DecodeContext<'a> {
                         writer_version: self.scan.metadata.properties.writer_version,
                         association: Some(self.source_association(identity)?),
                         id: crate::mesh::MeshId::Ready(
-                            cadmpeg_ir::tessellation::TessellationId::mint(format!(
+                            cadmpeg_ir::ids::TessellationId::mint(format!(
                                 "rhino:object:tessellation#{key}"
                             ))
                             .map_err(|error| {
@@ -2206,7 +2207,7 @@ impl<'a> DecodeContext<'a> {
         if let Some(root) = document.state_root_definition(
             ctx,
             crate::product::root_definition_id(),
-            cadmpeg_ir::products::ExternalDocument::default(),
+            cadmpeg_ir::ExternalDocument::default(),
         )? {
             root.units = self
                 .scan
@@ -3001,7 +3002,7 @@ impl<'a> DecodeContext<'a> {
                 )?);
             }
             for (index, mut mesh) in extrusion.meshes.into_iter().enumerate() {
-                mesh.tessellation.id = cadmpeg_ir::tessellation::TessellationId::mint(format!(
+                mesh.tessellation.id = cadmpeg_ir::ids::TessellationId::mint(format!(
                     "rhino:object:tessellation#{key}.cache-{index}"
                 ))
                 .map_err(|error| error.to_string())?;
@@ -4071,7 +4072,7 @@ fn stage_brep_carriers(
                     writer_version,
                     association: Some(association.clone()),
                     id: crate::mesh::MeshId::Ready(
-                        cadmpeg_ir::tessellation::TessellationId::mint(id).map_err(|error| {
+                        cadmpeg_ir::ids::TessellationId::mint(id).map_err(|error| {
                             cadmpeg_core::CodecError::Malformed(error.to_string())
                         })?,
                     ),

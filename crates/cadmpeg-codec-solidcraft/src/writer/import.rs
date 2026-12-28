@@ -24,7 +24,7 @@ pub(super) fn boundary_ir(
     ir.geometry = topology.clone();
     let mut root = cadmpeg_ir::products::ProductDefinition::root(
         scope.clone(),
-        cadmpeg_ir::products::ExternalDocument::default(),
+        cadmpeg_ir::ExternalDocument::default(),
     );
     root.bodies = topology.bodies.iter().map(|body| body.id.clone()).collect();
     ir.model.product_definitions.push(root);

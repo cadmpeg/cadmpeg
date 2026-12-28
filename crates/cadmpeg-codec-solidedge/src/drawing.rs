@@ -16,11 +16,12 @@ use crate::units::MM_PER_M;
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::drawings::{
-    Drawing, DrawingDefinition, DrawingId, DrawingSet, Placed, ProjectionAngle, SetSheet, Sheet,
-    SheetSize, View as DrawingView, ViewDerivation,
+    Drawing, DrawingDefinition, DrawingSet, Placed, ProjectionAngle, SetSheet, Sheet, SheetSize,
+    View as DrawingView, ViewDerivation,
 };
 use cadmpeg_ir::geometry::nurbs::homogeneous::{HomogeneousSpline, RANGE_ROUNDING};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+use cadmpeg_ir::ids::DrawingId;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
