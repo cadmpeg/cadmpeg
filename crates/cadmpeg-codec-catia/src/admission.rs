@@ -38,12 +38,15 @@ impl<'a, 'b> FamilyEntityAdmission<'a, 'b> {
             // would record the trial and fuse the session, so the fallback
             // that still fits could not be kept.
             let limit = self.ctx.policy().limits.max_entities;
-            let used = base.saturating_add(self.admitted);
-            if count > limit.saturating_sub(used) {
+            let used = base.checked_add(self.admitted);
+            let fits = used
+                .and_then(|used| limit.checked_sub(used))
+                .is_some_and(|left| count <= left);
+            if !fits {
                 return Err(cadmpeg_core::decode::ResourceLimit::budget_exceeded(
                     cadmpeg_core::decode::ResourceDimension::Entities,
                     limit,
-                    used,
+                    used.unwrap_or(u64::MAX),
                     count,
                     operation,
                 )

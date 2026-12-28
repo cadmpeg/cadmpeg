@@ -340,7 +340,7 @@ fn parse_runs(bytes: &[u8]) -> (Vec<ParsedRun>, usize) {
                                     .is_some_and(|found| found.len() == face_count)
                         });
                     if vertices.is_none() || !other_width {
-                        omitted = omitted.saturating_add(face_count);
+                        omitted = omitted.checked_add(face_count).unwrap_or(omitted);
                     }
                 }
             }
