@@ -3,6 +3,7 @@
 
 mod act_links;
 mod align;
+mod archive_profile_placement;
 mod archive_session;
 mod archive_states;
 mod body_appearances;
@@ -76,6 +77,7 @@ mod fusion_feature_owners;
 mod fusion_folds;
 mod fusion_gated_occurrence_carriers;
 mod fusion_hidden_contained;
+mod fusion_hole_axis_frames;
 mod fusion_hole_on_edge;
 mod fusion_hole_participants;
 mod fusion_join_participants;
@@ -90,6 +92,7 @@ mod fusion_mirror_remove;
 mod fusion_mirror_root_plane;
 mod fusion_motion_links;
 mod fusion_occurrence_placements;
+mod fusion_occurrence_states;
 mod fusion_path_patterns;
 mod fusion_patterns;
 mod fusion_pipes;

@@ -17,20 +17,22 @@ use cadmpeg_ir::design::ops::swept::{
     Helix, HelixLaw, HelixShape, HelixStart, HelixTaper, SpineLimits,
 };
 use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, Hand, NativeOption, NativeOptions, PathRef, SectionCondition, SheetOutput,
-    SolidOutput, Solidify, Support, Thickness,
+    BodyForm, Boolean, BooleanOp, Hand, NativeOption, NativeOptions, PathRef, SectionCondition,
+    SheetOutput, SolidOutput, Solidify, Support, Thickness, WallSide,
 };
 use cadmpeg_ir::design::selection::{
     Members, OrderedSelection, PickTarget, Picks, RuleTerm, SelectionRule, SetSelection,
 };
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::scalar::FinitePoint3;
-use cadmpeg_ir::scalar::UnitVector3;
-use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength, PositiveReal};
+use cadmpeg_ir::scalar::{
+    Angle, FinitePoint3, FiniteReal, Length, NonNegativeLength, PositiveLength, PositiveReal,
+    UnitVector3,
+};
 
 use super::picks;
 use super::sizes::{ANGLE, LENGTH, REAL};
 use super::Reader;
+use crate::carchive::surface_words::SurfaceWords;
 use crate::classification::FeatureClass;
 use crate::records::classify;
 use crate::sole::sole;
@@ -41,22 +43,71 @@ const CONTACT_AT_EDGE: u32 = 0x10;
 const UNREAD_OUTPUT: SheetOutput = SheetOutput::new();
 
 pub(super) fn thicken(mut reader: Reader<'_>) -> FeatureOperation {
-    reader.unread("the side and the boolean of a thicken");
+    let words = match reader.context.read.surface_words(reader.record) {
+        Some(SurfaceWords::Thicken { side, merge }) => {
+            reader.out.thicken_words.push(reader.feature.id.clone());
+            Some((side, merge == 1))
+        }
+        _ => None,
+    };
+    let side = match words {
+        Some((0, _)) => Some(WallSide::Outside),
+        Some((1, _)) => Some(WallSide::Inside),
+        _ => None,
+    };
+    if side.is_none() {
+        reader.unread("the side of a thicken");
+    }
+    if words.is_none() {
+        reader.unread("the boolean of a thicken");
+    }
+    let boolean = words.and_then(|(_, merge)| {
+        if merge {
+            reader.boolean(
+                Some(&BooleanOp::Join),
+                true,
+                super::swept::OWN_BOOLEAN_FIELD,
+            )
+        } else {
+            Some(Boolean::NewBody)
+        }
+    });
     FeatureOperation::Thicken(Box::new(Thicken {
         thickness: Some(Thickness::OneSide {
             value: reader.size(&LENGTH, PositiveLength::new, "the thickness of a thicken"),
-            side: None,
+            side,
         }),
+        boolean,
         ..Thicken::new(reader.stored_faces("the thickened faces"))
     }))
 }
 
 pub(super) fn offset(mut reader: Reader<'_>) -> FeatureOperation {
-    reader.unread("the side of a surface offset");
+    let distance = reader.size(&LENGTH, Length::new, "the distance of a surface offset");
+    let distance = match reader.context.read.surface_words(reader.record) {
+        Some(SurfaceWords::Offset { reversed }) => {
+            reader.out.offset_sides.push(reader.feature.id.clone());
+            distance.and_then(|distance| match distance {
+                Dimension::Literal(value) if reversed => {
+                    Length::new(-value.get()).map(Dimension::Literal)
+                }
+                Dimension::Parameter(parameter) if reversed => Some(Dimension::Negated(parameter)),
+                stated => Some(stated),
+            })
+        }
+        _ => {
+            reader.unread("the side of a surface offset");
+            distance
+        }
+    };
+    let faces = match reader.walked_list() {
+        Some(faces) => faces,
+        None => reader.stored_faces("the faces of a surface offset"),
+    };
     FeatureOperation::Offset(Box::new(Offset {
         sets: vec![OffsetSet {
-            distance: reader.size(&LENGTH, Length::new, "the distance of a surface offset"),
-            ..OffsetSet::new(reader.stored_faces("the faces of a surface offset"))
+            distance,
+            ..OffsetSet::new(faces)
         }],
         ..Offset::new(OffsetResult::Copy(UNREAD_OUTPUT))
     }))
@@ -180,13 +231,43 @@ pub(super) fn ruled(mut reader: Reader<'_>) -> FeatureOperation {
 }
 
 pub(super) fn knit(mut reader: Reader<'_>) -> FeatureOperation {
-    reader.unread("the merge, the solid and the tolerance of a knit");
-    let elements = if reader.context.read.faces(reader.record).len() < 2 {
-        reader.unread_picks("the elements of a knit")
-    } else {
-        reader.stored_faces("the elements of a knit")
+    let words = match reader.context.read.surface_words(reader.record) {
+        Some(SurfaceWords::Knit {
+            solid,
+            merge,
+            tolerance_m,
+        }) => NonNegativeLength::new(tolerance_m * crate::stored::NATIVE_TO_IR).map(|tolerance| {
+            let solid = if solid {
+                Solidify::IfClosed
+            } else {
+                Solidify::Sheet
+            };
+            (solid, merge, tolerance)
+        }),
+        _ => None,
     };
-    FeatureOperation::Knit(Box::new(Knit::new(elements, UNREAD_OUTPUT)))
+    if words.is_some() {
+        reader.out.surface_words.push(reader.feature.id.clone());
+    } else {
+        reader.unread("the merge, the solid and the tolerance of a knit");
+    }
+    // One stored selection is not yet the set that a knit joins.
+    let elements = match reader.walked_list() {
+        Some(elements) => elements,
+        None if reader.context.read.faces(reader.record).len() < 2 => {
+            reader.unread_picks("the elements of a knit")
+        }
+        None => reader.stored_faces("the elements of a knit"),
+    };
+    let output = SheetOutput {
+        solid: words.map(|(solid, ..)| solid),
+        ..SheetOutput::new()
+    };
+    FeatureOperation::Knit(Box::new(Knit {
+        tolerance: words.map(|(.., tolerance)| Dimension::Literal(tolerance)),
+        simplify: words.map(|(_, merge, _)| Dimension::Literal(merge)),
+        ..Knit::new(elements, output)
+    }))
 }
 
 pub(super) fn boundary_fill(mut reader: Reader<'_>) -> FeatureOperation {

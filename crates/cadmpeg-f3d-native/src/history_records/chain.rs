@@ -296,6 +296,7 @@ type HeldStateCells = Vec<std::cell::OnceCell<Option<Arc<AsmHistoricalTopology>>
 pub struct HeldTopologies<'a> {
     histories: &'a [AsmHistory],
     held: Vec<std::cell::OnceCell<HeldStateCells>>,
+    face_envelopes: std::cell::RefCell<FastMap<(usize, usize), Option<AsmHistoricalEnvelopeCache>>>,
 }
 
 impl<'a> HeldTopologies<'a> {
@@ -306,7 +307,33 @@ impl<'a> HeldTopologies<'a> {
                 .iter()
                 .map(|_| std::cell::OnceCell::new())
                 .collect(),
+            face_envelopes: std::cell::RefCell::default(),
         }
+    }
+
+    fn position(&self, history: &AsmHistory, state: &AsmDeltaState) -> Option<(usize, usize)> {
+        let position = self
+            .histories
+            .iter()
+            .position(|member| std::ptr::eq(member, history))?;
+        let index = history.state_index(state)?;
+        Some((position, index))
+    }
+
+    /// The face bounds of `state`, replayed once for a state of these histories.
+    pub fn face_envelopes(
+        &self,
+        history: &AsmHistory,
+        state: &AsmDeltaState,
+    ) -> Option<AsmHistoricalEnvelopeCache> {
+        let Some(key) = self.position(history, state) else {
+            return history.face_envelopes(state);
+        };
+        self.face_envelopes
+            .borrow_mut()
+            .entry(key)
+            .or_insert_with(|| history.face_envelopes(state))
+            .clone()
     }
 
     pub fn topology(
@@ -314,11 +341,7 @@ impl<'a> HeldTopologies<'a> {
         history: &AsmHistory,
         state: &AsmDeltaState,
     ) -> Option<&AsmHistoricalTopology> {
-        let position = self
-            .histories
-            .iter()
-            .position(|member| std::ptr::eq(member, history))?;
-        let index = history.state_index(state)?;
+        let (position, index) = self.position(history, state)?;
         let slots = self.held.get(position)?.get_or_init(|| {
             history
                 .states
@@ -2951,28 +2974,33 @@ impl AsmHistory {
         Some(bodies.to_vec())
     }
 
-    pub fn topology_pair_with_envelopes(
-        &self,
-        before: &AsmDeltaState,
-        after: &AsmDeltaState,
-    ) -> Option<(Arc<AsmHistoricalTopology>, Arc<AsmHistoricalTopology>)> {
-        let before_index = self.state_index(before)?;
-        let after_index = self.state_index(after)?;
+    /// The face bounds of `state`, which [`Self::topology`] leaves out.
+    pub fn face_envelopes(&self, state: &AsmDeltaState) -> Option<AsmHistoricalEnvelopeCache> {
+        let index = self.state_index(state)?;
         let order = self.bound_chain_newest_first()?;
-        let before_pos = self.chain_rank(order, before_index)?;
-        let after_pos = self.chain_rank(order, after_index)?;
-        if before_pos != after_pos.checked_add(1)? {
+        if !self.transition_validity(order).get(index).copied()? {
             return None;
         }
-        let base_before = self.topology(before)?;
-        let base_after = self.topology(after)?;
-        let before_rank = order.len() - 1 - before_pos;
+        let position = self.chain_rank(order, index)?;
+        self.envelopes_at(order, index, position)
+            .map(|(faces, _)| faces)
+    }
+
+    /// The face and the edge bounds of the state `index`, which has the place
+    /// `position` in `order`.
+    fn envelopes_at(
+        &self,
+        order: &[usize],
+        index: usize,
+        position: usize,
+    ) -> Option<(AsmHistoricalEnvelopeCache, AsmHistoricalEnvelopeCache)> {
+        let state_rank = order.len() - 1 - position;
         let spacing = checkpoint_spacing(self.states.len());
         let lookup_envelope = |cache: &StateCache| {
             cache
                 .envelope_checkpoints
                 .values()
-                .filter(|(rank, _, _)| *rank <= before_rank)
+                .filter(|(rank, _, _)| *rank <= state_rank)
                 .max_by_key(|(rank, _, _)| *rank)
                 .map_or(
                     (
@@ -2992,7 +3020,7 @@ impl AsmHistory {
                 .unwrap_or_else(PoisonError::into_inner);
             lookup_envelope(&cache)
         };
-        if before_rank
+        if state_rank
             .checked_sub(start_rank)
             .is_some_and(|gap| gap > spacing)
         {
@@ -3007,26 +3035,20 @@ impl AsmHistory {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             (start_rank, face_env, edge_env) = lookup_envelope(&cache);
-            if before_rank
+            if state_rank
                 .checked_sub(start_rank)
                 .is_some_and(|gap| gap > spacing)
             {
                 env_gate = Some(guard);
             }
         }
-        let start_pos = order.len() - 1 - start_rank;
-        let replayed = if before_rank >= start_rank {
-            before_rank - start_rank + 1
-        } else {
-            1
-        };
-        if start_rank <= before_rank {
-            for &ordinal in order.get(before_pos..=start_pos)?.iter().rev() {
-                let transition = self.states.get(ordinal)?.transition.as_ref()?;
-                transition
-                    .apply_envelopes_sorted(&mut face_env, &mut edge_env)
-                    .ok()?;
-            }
+        // A checkpoint of this state itself leaves nothing to replay.
+        let replayed = state_rank + 1 - start_rank;
+        for &ordinal in order.get(position..position + replayed)?.iter().rev() {
+            let transition = self.states.get(ordinal)?.transition.as_ref()?;
+            transition
+                .apply_envelopes_sorted(&mut face_env, &mut edge_env)
+                .ok()?;
         }
         if replayed >= 16 {
             let mut cache = self
@@ -3034,14 +3056,30 @@ impl AsmHistory {
                 .states
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            cache.sized(self.states.len()).checkpoint_envelopes(
-                before_index,
-                before_rank,
-                &face_env,
-                &edge_env,
-            );
+            cache
+                .sized(self.states.len())
+                .checkpoint_envelopes(index, state_rank, &face_env, &edge_env);
         }
         drop(env_gate);
+        Some((face_env, edge_env))
+    }
+
+    pub fn topology_pair_with_envelopes(
+        &self,
+        before: &AsmDeltaState,
+        after: &AsmDeltaState,
+    ) -> Option<(Arc<AsmHistoricalTopology>, Arc<AsmHistoricalTopology>)> {
+        let before_index = self.state_index(before)?;
+        let after_index = self.state_index(after)?;
+        let order = self.bound_chain_newest_first()?;
+        let before_pos = self.chain_rank(order, before_index)?;
+        let after_pos = self.chain_rank(order, after_index)?;
+        if before_pos != after_pos.checked_add(1)? {
+            return None;
+        }
+        let base_before = self.topology(before)?;
+        let base_after = self.topology(after)?;
+        let (face_env, edge_env) = self.envelopes_at(order, before_index, before_pos)?;
         let mut after_face_env = face_env.clone();
         let mut after_edge_env = edge_env.clone();
         let after_transition = self.states.get(after_index)?.transition.as_ref()?;

@@ -282,6 +282,14 @@ pub(crate) fn chain_order(
         .ok_or("a part has no predecessor slot")?;
         predecessors.insert(object.id, previous);
     }
+    if predecessors.is_empty() {
+        predecessors.extend(constructions(cluster, types).map(|object| {
+            (
+                object.id,
+                construction_predecessor(object.bytes).unwrap_or(0),
+            )
+        }));
+    }
     follow_constructions(cluster, types, &mut predecessors);
     let group_to_carrier: BTreeMap<u32, u32> = carriers
         .iter()
@@ -292,7 +300,30 @@ pub(crate) fn chain_order(
             *previous = carrier;
         }
     }
-    placed_chain(&predecessors, &carriers)
+    let mut order = placed_chain(&predecessors, &carriers)?;
+    order.extend(surface_after(cluster, types, &order));
+    Ok(order)
+}
+
+fn constructions<'c, 'a>(
+    cluster: &'c Cluster<'a>,
+    types: &'c TypeTable,
+) -> impl Iterator<Item = Object<'a>> + 'c {
+    cluster.objects().filter(move |object| {
+        types.class_name(object.form, object.flags) == Some(CONSTRUCTION_CLASS)
+    })
+}
+
+fn surface_after(cluster: &Cluster<'_>, types: &TypeTable, order: &[u32]) -> Option<u32> {
+    let last = order.last()?;
+    let mut surfaces = constructions(cluster, types)
+        .filter(|object| !order.contains(&object.id))
+        .filter(|object| {
+            crate::construction_features::loft_surface_part(object.bytes) == Some(*last)
+        })
+        .map(|object| object.id);
+    let surface = surfaces.next()?;
+    surfaces.next().is_none().then_some(surface)
 }
 
 /// Add each construction object that a predecessor link reaches to
@@ -338,6 +369,17 @@ fn chain_assumption(cluster: &Cluster<'_>, types: &TypeTable, listed: &[Listed])
             "; the chain passes through construction objects, whose predecessor is read after \
              their function name; one with no readable predecessor starts the chain",
         );
+    }
+    if listed
+        .iter()
+        .skip(1)
+        .filter_map(|entry| cluster.object(entry.object))
+        .any(|object| {
+            types.class_name(object.form, object.flags) == Some(CONSTRUCTION_CLASS)
+                && crate::construction_features::loft_surface_part(object.bytes).is_some()
+        })
+    {
+        text.push_str("; one lofted construction surface with no predecessor follows the last feature, which its part slot names");
     }
     let grouped = listed
         .iter()
@@ -872,6 +914,7 @@ fn function_family(function: &str) -> Option<OperationFamily> {
         | "JMFlangeFunction"
         | "JMMultiFlangeFunction"
         | "JMBaseContourFlangeFunction"
+        | crate::sketches::LOFTED_FLANGE_FUNCTION
         | "JMHemAssocFunction"
         | "JMUnfoldFunction"
         | "JMRefoldFunction" => OperationFamily::SheetMetal,
@@ -891,6 +934,11 @@ fn operation(kind: &Kind) -> Option<(FeatureOperation, Option<String>)> {
         }
         Kind::Construction(Some(function)) if function == EXTRUDE_FUNCTION => {
             Some(OperationFamily::Extrude)
+        }
+        Kind::Construction(Some(function))
+            if function == crate::feature_list::LOFT_SURFACE_FUNCTION =>
+        {
+            Some(OperationFamily::Loft)
         }
         Kind::Construction(Some(function)) if function == INTERSECTION_FUNCTION => {
             Some(OperationFamily::Curve)
@@ -1577,6 +1625,7 @@ pub(crate) fn project<'a>(
     crate::sheet_metal::contour::project(cluster, types, &listed, ir, losses);
     crate::sheet_metal::unfold::project(cluster, types, &listed, ir, losses);
     crate::sheet_metal::corner::project(cluster, types, &listed, ir, losses);
+    crate::sheet_metal::lofted::project(cluster, types, &listed, ir, losses);
     crate::lofts::project(cluster, types, &listed, ir, losses);
     crate::extents::create_first_body(&listed, ir);
     crate::dressup::project(cluster, types, &listed, ir, losses);
