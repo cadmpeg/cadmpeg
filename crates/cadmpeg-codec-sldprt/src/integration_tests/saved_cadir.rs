@@ -355,10 +355,7 @@ fn parameter_mm(ir: &CadIr, name: &str) -> Option<f64> {
         .iter()
         .find(|parameter| parameter.name.as_ref().is_some_and(|n| n == name))?;
     match parameter.value.as_ref()? {
-        cadmpeg_ir::changes::Literal::Number { value, unit } => {
-            let (scale, quantity) = unit.canonical()?;
-            (quantity == cadmpeg_ir::design::units::Quantity::LENGTH).then_some(value.get() * scale)
-        }
+        cadmpeg_ir::design::parameter::ParameterValue::Number(value) => Some(value.get()),
         _ => None,
     }
 }

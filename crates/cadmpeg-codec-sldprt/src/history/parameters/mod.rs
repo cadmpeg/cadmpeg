@@ -600,7 +600,7 @@ pub(crate) fn parameters_with_unevaluable_expressions(
         for values in &mut states {
             let own = values.remove_entry(&parameter.id);
             let read = |name: &str| values.get(names.resolve(name, parameter.owner.as_ref())?);
-            let evaluated = equation.value(ctx, read)?;
+            let evaluated = equation.value(ctx, None, read)?;
             if let Some((id, value)) = own {
                 values.insert(id, value);
             }
@@ -650,7 +650,7 @@ pub(crate) fn parameters_with_incoherent_evaluated_values(
         for values in &mut states {
             let own = values.remove_entry(&parameter.id);
             let read = |name: &str| values.get(names.resolve(name, parameter.owner.as_ref())?);
-            let evaluated = equation.value(ctx, read)?;
+            let evaluated = equation.value(ctx, None, read)?;
             let incoherent =
                 own.as_ref()
                     .zip(evaluated.as_ref())

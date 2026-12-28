@@ -8,7 +8,7 @@ use cadmpeg_core::decode::{
     View,
 };
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::unknown::part::{Cause, GivenUpPart, Part};
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 
 use crate::layout::zip_central_header as central;
 use crate::layout::zip_eocd_header as eocd;
@@ -567,7 +567,7 @@ pub(crate) fn validate(
         Some(tail) => {
             blocks.retain(|block| tail.members.contains(&block.offset));
             unreadable.retain(|(offset, _)| tail.members.contains(offset));
-            *directory = tail.entries;
+            **directory = tail.entries;
             unreadable.as_slice()
         }
         None => &[],
@@ -608,7 +608,7 @@ pub(crate) fn validate(
         return Ok(limit);
     };
     let mut previous_end = outer_hdr::LEN;
-    for cell in cells {
+    for cell in cells.iter_mut() {
         let anchor = extents
             .iter()
             .map(|&(_, end)| end)
