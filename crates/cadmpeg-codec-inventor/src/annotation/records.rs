@@ -440,6 +440,9 @@ pub(super) struct ThreadNote {
     pub(super) thread_depth: u32,
     /// Whether the diameter has tolerance form 0 and zero deviations.
     pub(super) untoleranced: bool,
+    /// Whether a decimal text in this thread note used a comma before three
+    /// digits, read as a decimal separator rather than thousands grouping.
+    pub(super) decimal_comma_assumed: bool,
 }
 
 const HOLE_KIND_COUNTERSINK: u32 = 1;
@@ -526,11 +529,15 @@ fn thread_note(ctx: &DecodeContext<'_>, segment: &Segment<'_>, tail: &[u8]) -> O
     let Designation::Metric { diameter, pitch } = Designation::read(&designation)? else {
         return None;
     };
-    let pitch = decimal(pitch)?;
-    let diameter = decimal(diameter)?;
-    if decimal(&size)? != diameter {
+    let pitch = crate::feature::thread::parse_decimal(pitch)?;
+    let diameter = crate::feature::thread::parse_decimal(diameter)?;
+    let size = crate::feature::thread::parse_decimal(&size)?;
+    if size.value != diameter.value {
         return None;
     }
+    let decimal_comma_assumed =
+        pitch.ambiguous_comma || diameter.ambiguous_comma || size.ambiguous_comma;
+    let (pitch, diameter) = (pitch.value, diameter.value);
     let mut thread = Cursor::new(View::over_retained(tail.get(start..)?));
     let mut parameters = [0; 4];
     for parameter in &mut parameters {
@@ -560,6 +567,7 @@ fn thread_note(ctx: &DecodeContext<'_>, segment: &Segment<'_>, tail: &[u8]) -> O
         hole_depth,
         thread_depth,
         untoleranced,
+        decimal_comma_assumed,
     })
 }
 
@@ -596,17 +604,6 @@ fn counted_text_before(
 
 // resource-cap: MAX_THREAD_TEXT_UNITS = 1
 const MAX_THREAD_TEXT_UNITS: usize = 64;
-
-fn decimal(text: &str) -> Option<f64> {
-    let (whole, fraction) = text.split_once('.').unwrap_or((text, "0"));
-    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
-    if !(digits(whole) && digits(fraction)) {
-        return None;
-    }
-    text.parse::<f64>()
-        .ok()
-        .filter(|value| value.is_finite() && *value > 0.0)
-}
 
 /// The hole kind of the structured prefix, and the offset of the hole
 /// parameters behind it.

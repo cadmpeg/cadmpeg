@@ -131,10 +131,6 @@ const EMPTY_CONTENT_SHA1: [u8; 20] = [
 const MAX_LEVELS: usize = 64;
 // resource-cap: MAX_COMPONENTS_PER_LEVEL = 2
 const MAX_COMPONENTS_PER_LEVEL: usize = 4_000_000;
-// resource-cap: MAX_INCIDENT_COMPONENTS = 1
-const MAX_INCIDENT_COMPONENTS: usize = 65_535;
-// resource-cap: MAX_SAVED_LIMIT_POINTS = 1
-const MAX_SAVED_LIMIT_POINTS: usize = 65_535;
 
 #[derive(Debug, Clone)]
 pub(crate) struct DecodedSubd {
@@ -543,28 +539,48 @@ fn embedded_subd_end(
     }
 }
 
+#[derive(Clone, Copy)]
+enum ChunkFinish {
+    Direct,
+    ChecksumOnly,
+}
+
+fn read_versioned_chunk<T>(
+    parent: &mut BoundedReader<'_>,
+    archive: ArchiveVersion,
+    chunk_label: &str,
+    version_label: &str,
+    finish: ChunkFinish,
+    warnings: &mut Diagnostics,
+    parse: impl FnOnce(&mut BoundedReader<'_>, i32) -> Result<T, SubdError>,
+) -> Result<(T, Range<usize>), SubdError> {
+    let (chunk, mut reader, minor) =
+        versioned_chunk(parent, archive, chunk_label, version_label, 0)?;
+    if matches!(finish, ChunkFinish::ChecksumOnly) {
+        warn_checksum(parent.backing_bytes(), &chunk, chunk_label, warnings)?;
+    }
+    let value = parse(&mut reader, minor)?;
+    match finish {
+        ChunkFinish::Direct => finish_direct_chunk(parent, &chunk, reader, warnings)?,
+        ChunkFinish::ChecksumOnly => parent.skip(chunk.next_offset() - parent.position())?,
+    }
+    Ok((value, chunk.range()))
+}
+
 fn read_proxy_sha1(
     parent: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<([u8; 20], Range<usize>), SubdError> {
-    let (chunk, mut reader, _) = versioned_chunk(
+    read_versioned_chunk(
         parent,
         archive,
         "SubD mesh proxy SHA-1",
         "SubD mesh proxy SHA-1",
-        0,
-    )?;
-    warn_checksum(
-        parent.backing_bytes(),
-        &chunk,
-        "SubD mesh proxy SHA-1",
+        ChunkFinish::ChecksumOnly,
         warnings,
-    )?;
-    let mut digest = [0_u8; 20];
-    digest.copy_from_slice(reader.take(20)?);
-    parent.skip(chunk.next_offset() - parent.position())?;
-    Ok((digest, chunk.range()))
+        |reader, _| Ok(reader.array()?),
+    )
 }
 
 fn identity_userdata_transform(data: &[u8], range: &Range<usize>) -> Result<bool, SubdError> {
@@ -776,19 +792,9 @@ fn read_vertex(
     let point = point(reader, "SubD control point")?;
     let edge_count = usize::from(reader.u16()?);
     let face_count = usize::from(reader.u16()?);
-    if edge_count > MAX_INCIDENT_COMPONENTS || face_count > MAX_INCIDENT_COMPONENTS {
-        return Err(malformed(
-            reader.position() - 4,
-            "SubD vertex incidence exceeds cap",
-        ));
-    }
     let saved_limit_marker = reader.u8()?;
     if saved_limit_marker != 0 {
-        let limit_count = capped_u32(
-            reader,
-            face_count.min(MAX_SAVED_LIMIT_POINTS),
-            "saved SubD limit-point count",
-        )?;
+        let limit_count = capped_u32(reader, face_count, "saved SubD limit-point count")?;
         if limit_count == 0 {
             return Err(malformed(
                 reader.position() - 4,
@@ -1146,10 +1152,10 @@ fn read_pointers(
     count: usize,
     allow_null: bool,
 ) -> Result<Vec<ComponentPointer>, SubdError> {
-    if count > MAX_INCIDENT_COMPONENTS || count > reader.remaining() / 5 {
+    if count > reader.remaining() / 5 {
         return Err(malformed(
             reader.position(),
-            "SubD pointer count exceeds bounded cap",
+            "SubD pointer count exceeds remaining bytes",
         ));
     }
     let mut pointers = Vec::new();
@@ -1577,21 +1583,23 @@ fn read_mapping_tag(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<[u8; 16], SubdError> {
-    let (chunk, mut reader, minor) = versioned_chunk(
+    let (id, _) = read_versioned_chunk(
         parent,
         archive,
         "SubD texture mapping tag",
         "SubD mapping-tag",
-        0,
+        ChunkFinish::Direct,
+        warnings,
+        |reader, minor| {
+            let id = reader.array()?;
+            reader.i32()?;
+            read_finite_values(reader, 16, "SubD mapping transform")?;
+            if minor >= 1 {
+                reader.u32()?;
+            }
+            Ok(id)
+        },
     )?;
-    let mut id = [0; 16];
-    id.copy_from_slice(reader.take(16)?);
-    reader.i32()?;
-    read_finite_values(&mut reader, 16, "SubD mapping transform")?;
-    if minor >= 1 {
-        reader.u32()?;
-    }
-    finish_direct_chunk(parent, &chunk, reader, warnings)?;
     Ok(id)
 }
 

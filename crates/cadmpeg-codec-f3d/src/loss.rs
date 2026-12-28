@@ -78,6 +78,8 @@ pub(crate) enum F3dLossCode {
     UnfoldAllBendsFlagAssumed,
     FilletCachedParameterAssumed,
     FilletParameterUnitAssumed,
+    FeatureCachedParameterAssumed,
+    FeatureParameterUnitAssumed,
     EdgeCachedParameterAssumed,
     EdgeParameterUnitAssumed,
     EdgeStoredRadiusInsideAssumed,
@@ -500,6 +502,8 @@ pub(crate) enum F3dLossCode {
     MaterialDistanceUnitUntyped,
     MaterialTextureUnresolved,
     MaterialTextureAmbiguous,
+    MaterialGuidAmbiguous,
+    MaterialTransparencyInvalid,
     FaceAppearanceAmbiguous,
     FaceAppearanceUnresolved,
     FaceAppearanceUnread,
@@ -1094,6 +1098,8 @@ impl F3dLossCode {
             Self::ConvertRuleAssumed => "feature.convert-rule-assumed",
             Self::FilletCachedParameterAssumed => "feature.fillet-cached-parameter-assumed",
             Self::FilletParameterUnitAssumed => "feature.fillet-parameter-unit-assumed",
+            Self::FeatureCachedParameterAssumed => "feature.cached-parameter-assumed",
+            Self::FeatureParameterUnitAssumed => "feature.parameter-unit-assumed",
             Self::EdgeCachedParameterAssumed => "feature.edge-flange-cached-parameter-assumed",
             Self::EdgeParameterUnitAssumed => "feature.edge-flange-parameter-unit-assumed",
             Self::EdgeStoredRadiusInsideAssumed => {
@@ -1580,6 +1586,8 @@ impl F3dLossCode {
             Self::MaterialDistanceUnitUntyped => "material.distance-unit-untyped",
             Self::MaterialTextureUnresolved => "material.texture-unresolved",
             Self::MaterialTextureAmbiguous => "material.texture-ambiguous",
+            Self::MaterialGuidAmbiguous => "material.guid-ambiguous",
+            Self::MaterialTransparencyInvalid => "material.transparency-invalid",
             Self::FaceAppearanceAmbiguous => "material.face-appearance-ambiguous",
             Self::FaceAppearanceUnresolved => "material.face-appearance-unresolved",
             Self::FaceAppearanceUnread => "material.face-appearance-unread",
@@ -2288,6 +2296,8 @@ impl F3dLossCode {
             | Self::MeshInlineCurrentAssumed
             | Self::FilletCachedParameterAssumed
             | Self::FilletParameterUnitAssumed
+            | Self::FeatureCachedParameterAssumed
+            | Self::FeatureParameterUnitAssumed
             | Self::EdgeCachedParameterAssumed
             | Self::EdgeParameterUnitAssumed
             | Self::EdgeStoredRadiusInsideAssumed
@@ -2720,6 +2730,8 @@ impl F3dLossCode {
             | Self::MaterialDistanceUnitUntyped
             | Self::MaterialTextureUnresolved
             | Self::MaterialTextureAmbiguous
+            | Self::MaterialGuidAmbiguous
+            | Self::MaterialTransparencyInvalid
             | Self::FaceAppearanceAmbiguous
             | Self::BodyOpacityNative
             | Self::BodyDisplayAssumed
@@ -3177,6 +3189,8 @@ impl F3dLossCode {
             | Self::MeshInlineCurrentAssumed
             | Self::FilletCachedParameterAssumed
             | Self::FilletParameterUnitAssumed
+            | Self::FeatureCachedParameterAssumed
+            | Self::FeatureParameterUnitAssumed
             | Self::EdgeCachedParameterAssumed
             | Self::EdgeParameterUnitAssumed
             | Self::EdgeStoredRadiusInsideAssumed
@@ -3876,7 +3890,9 @@ impl F3dLossCode {
             | Self::ConsumedBodyEndAssumed => LossTaxonomy::FeatureHistoryRetained,
             Self::MaterialDistanceUnitUntyped
             | Self::MaterialTextureUnresolved
-            | Self::MaterialTextureAmbiguous => LossTaxonomy::MaterialNotTransferred,
+            | Self::MaterialTextureAmbiguous
+            | Self::MaterialGuidAmbiguous
+            | Self::MaterialTransparencyInvalid => LossTaxonomy::MaterialNotTransferred,
             Self::FaceAppearanceAmbiguous
             | Self::BodyOpacityNative
             | Self::BodyDisplayAssumed
@@ -4160,6 +4176,8 @@ mod tests {
                 "feature.unfold-all-bends-flag-assumed",
                 "feature.fillet-cached-parameter-assumed",
                 "feature.fillet-parameter-unit-assumed",
+                "feature.cached-parameter-assumed",
+                "feature.parameter-unit-assumed",
                 "feature.edge-flange-cached-parameter-assumed",
                 "feature.edge-flange-parameter-unit-assumed",
                 "feature.edge-flange-stored-radius-inside-assumed",
@@ -4531,6 +4549,8 @@ mod tests {
                 "material.distance-unit-untyped",
                 "material.texture-unresolved",
                 "material.texture-ambiguous",
+                "material.guid-ambiguous",
+                "material.transparency-invalid",
                 "material.face-appearance-ambiguous",
                 "material.face-appearance-unresolved",
                 "material.face-appearance-unread",
