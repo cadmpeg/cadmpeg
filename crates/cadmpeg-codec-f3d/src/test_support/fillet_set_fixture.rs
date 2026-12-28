@@ -12,6 +12,7 @@ use super::{indexed_header, lp_utf16, push_reference_u64};
 const SCOPE: u32 = 1400;
 const SCOPE_ENTITY: u64 = 1400;
 const EDGE_ROLE: u64 = 0x0000_0008_0000_0000;
+const FACE_ROLE: u64 = 0x0000_0010_0000_0000;
 const BASE_TYPE: &str = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
 const TYPES: [&str; 5] = [
     "00000000-0000-0000-0000-000000001410",
@@ -82,12 +83,18 @@ struct Earlier {
     paired: Option<PairedWeights>,
 }
 
-/// Two constant sets with their weights before their radii in the reference
-/// table.
+/// Two constant sets of one scope and the weights in its reference table.
 #[derive(Clone, Copy)]
-struct PairedWeights {
-    layouts: [u32; 2],
-    weights: [Option<f64>; 2],
+pub(crate) struct PairedWeights {
+    pub(crate) layouts: [u32; 2],
+    pub(crate) weights: [Option<f64>; 2],
+    /// Each radius is before its weight in the reference table.
+    pub(crate) is_radius_first: bool,
+    /// The first set names the weight that the table pairs with the second.
+    pub(crate) is_crossed: bool,
+    /// The reference table lists a face group without members after each edge
+    /// group.
+    pub(crate) has_empty_face_groups: bool,
 }
 
 struct Stream {
@@ -198,11 +205,14 @@ impl Stream {
         self.references.extend([u64::from(group), u64::from(edge)]);
         self.owner(group + 10, "Radius", radius);
         self.owner(group + 13, "TangencyWeight", 1.0);
-        self.earlier_set(ordinal, version);
+        self.earlier_set(ordinal, version, set_records(ordinal)[1] + 13);
     }
 
     /// The owner-local order of the weights is the reverse of the set order.
-    fn paired_weights(&mut self, PairedWeights { layouts, weights }: PairedWeights) {
+    fn paired_weights(&mut self, paired: PairedWeights) {
+        let PairedWeights {
+            layouts, weights, ..
+        } = paired;
         let sets = [(0, 0.1), (1, 0.2)];
         for ((ordinal, _), weight) in sets.into_iter().zip(weights).rev() {
             if let Some(weight) = weight {
@@ -213,14 +223,27 @@ impl Stream {
         for (((ordinal, radius), weight), layout) in sets.into_iter().zip(weights).zip(layouts) {
             let [_, group, edge] = set_records(ordinal);
             self.references.extend([u64::from(group), u64::from(edge)]);
-            self.references
-                .extend(weight.map(|_| u64::from(group + 13)));
+            if paired.has_empty_face_groups {
+                let face_group = group + 50;
+                self.references.push(u64::from(face_group));
+                let body = operand_group(face_group, &[], FACE_ROLE);
+                self.append(Kind::Group, face_group, &body);
+                indexed_header(&mut self.bytes, *b"259", face_group);
+            }
+            let weight = weight.map(|_| u64::from(group + 13));
+            if !paired.is_radius_first {
+                self.references.extend(weight);
+            }
             self.owner(group + 10, "Radius", radius);
-            self.earlier_set(ordinal, layout);
+            if paired.is_radius_first {
+                self.references.extend(weight);
+            }
+            let named = if paired.is_crossed { 1 } else { ordinal };
+            self.earlier_set(ordinal, layout, set_records(named)[1] + 13);
         }
     }
 
-    fn earlier_set(&mut self, ordinal: u32, version: u32) {
+    fn earlier_set(&mut self, ordinal: u32, version: u32, weight: u32) {
         let [set_record, group, edge] = set_records(ordinal);
         let (flag, group_at, radius_at, ordinal_at, weight_at, length) = match version {
             4 => (23, 26, 57, 72, None, 80),
@@ -237,14 +260,18 @@ impl Stream {
         put(ordinal_at, &ordinal.to_le_bytes());
         for (at, record) in [(group_at, group), (radius_at, group + 10)]
             .into_iter()
-            .chain(weight_at.map(|at| (at, group + 13)))
+            .chain(weight_at.map(|at| (at, weight)))
         {
             let mut reference = Vec::new();
             push_reference_u64(&mut reference, u64::from(record));
             put(at, &reference);
         }
         self.append(Kind::Set, set_record, &body);
-        self.append(Kind::Group, group, &edge_group(group, edge));
+        self.append(
+            Kind::Group,
+            group,
+            &operand_group(group, &[u64::from(edge)], EDGE_ROLE),
+        );
         indexed_header(&mut self.bytes, *b"259", group);
     }
 
@@ -311,7 +338,11 @@ impl Stream {
         body.extend_from_slice(&[set.padding; 4]);
         self.append(Kind::Set, set_record, &body);
 
-        self.append(Kind::Group, group, &edge_group(group, edge));
+        self.append(
+            Kind::Group,
+            group,
+            &operand_group(group, &[u64::from(edge)], EDGE_ROLE),
+        );
         indexed_header(&mut self.bytes, *b"259", group);
     }
 }
@@ -336,12 +367,12 @@ fn run(out: &mut Vec<u8>, targets: &[u64]) {
     }
 }
 
-fn edge_group(group: u32, edge: u32) -> Vec<u8> {
+fn operand_group(group: u32, members: &[u64], role: u64) -> Vec<u8> {
     let mut out = vec![0; 10];
-    run(&mut out, &[u64::from(edge)]);
+    run(&mut out, members);
     out.extend_from_slice(&[0; 2]);
     out.extend_from_slice(&0_u32.to_le_bytes());
-    out.extend_from_slice(&EDGE_ROLE.to_le_bytes());
+    out.extend_from_slice(&role.to_le_bytes());
     out.extend_from_slice(&[0; 10]);
     out.extend_from_slice(&1_u32.to_le_bytes());
     out.extend_from_slice(&1.0_f64.to_le_bytes());
@@ -404,16 +435,12 @@ pub(crate) fn f3d_with_earlier_fillet(smbh: &[u8], version: u32, corner: u8) -> 
 
 /// Two sets of type version 4 in the given layouts, each weight paired with its
 /// set by the reference table alone.
-pub(crate) fn f3d_with_paired_fillet_weights(
-    smbh: &[u8],
-    layouts: [u32; 2],
-    weights: [Option<f64>; 2],
-) -> Vec<u8> {
+pub(crate) fn f3d_with_paired_fillet_weights(smbh: &[u8], paired: PairedWeights) -> Vec<u8> {
     let sets = [0.1, 0.2].map(|radius| Set::new(Law::Radius(radius)));
     let earlier = Earlier {
         version: 4,
         corner: 1,
-        paired: Some(PairedWeights { layouts, weights }),
+        paired: Some(paired),
     };
     archive(smbh, &sets, true, false, Some(earlier))
 }

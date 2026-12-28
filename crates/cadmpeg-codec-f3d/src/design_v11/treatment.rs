@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fillets and chamfers in the v11 design layer (§6.4).
 
+use std::collections::BTreeSet;
+
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::{CodecName, NameKind};
@@ -103,6 +105,10 @@ impl<'a> treatment_sets::Records<'a> for Source<'a> {
             .copied()
             .filter(|group| !group.members().is_empty())
             .collect()
+    }
+
+    fn reference_table(&self) -> Vec<u32> {
+        self.scope.reference_members().values().copied().collect()
     }
 
     fn radius_groups(&self) -> Vec<&'a DesignFilletRadiusGroup> {
@@ -265,8 +271,11 @@ fn assume_weights(rounds: &[Round<'_>], source: &mut Source<'_>) {
             "the tangency weights go to the short sets in the order of their owners and groups",
         );
     }
-    let stated = rounds.iter().filter(|round| round.weight.is_some()).count();
-    if source.ordered(&["TangencyWeight"], Quantity::REAL).len() > stated {
+    let stated = rounds
+        .iter()
+        .filter_map(|round| treatment_sets::Records::scalar_record(source, round.weight?))
+        .collect::<BTreeSet<_>>();
+    if source.ordered(&["TangencyWeight"], Quantity::REAL).len() > stated.len() {
         source.unstated("a tangency weight");
     }
 }

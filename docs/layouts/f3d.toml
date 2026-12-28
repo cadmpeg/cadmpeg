@@ -2759,7 +2759,7 @@ offset = 23
 type = "u8"
 source = "derived"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
-note = "Assumed for set type versions 3, 4, 6, and 7 (DR-390)."
+note = "Assumed for set type versions 3, 4, 6, and 7: the text above the table in DR-390."
 
 [[record.field]]
 name = "zero_run_at_24"
@@ -2795,7 +2795,7 @@ offset = 68
 type = "bytes[4]"
 source = "derived"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
-note = "Assumed for set type versions 3, 4, 6, and 7 (DR-390)."
+note = "Assumed for set type versions 3, 4, 6, and 7: the text above the table in DR-390."
 
 [[record.field]]
 name = "set_ordinal"
@@ -2803,7 +2803,7 @@ offset = 72
 type = "u32"
 source = "derived"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
-note = "Assumed for set type versions 3, 4, 6, and 7 (DR-390)."
+note = "Assumed for set type versions 3, 4, 6, and 7: the text above the table in DR-390."
 
 [[record.field]]
 name = "end_padding"
@@ -2811,7 +2811,7 @@ offset = 76
 type = "bytes[4]"
 source = "derived"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
-note = "Assumed for set type versions 3, 4, 6, and 7 (DR-390)."
+note = "Assumed for set type versions 3, 4, 6, and 7: the text above the table in DR-390."
 
 [[record]]
 name = "fillet_set_constant_version_3"
@@ -2820,7 +2820,7 @@ kind = "byte"
 section = "3.1"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
 size = 68
-note = "Assumed for set type versions 3, 4, 6, and 7 (DR-390)."
+note = "Assumed for set type version 3: row 3 of the table in DR-390."
 
 [[record.field]]
 name = "indexed_header"
@@ -2828,7 +2828,7 @@ offset = 0
 type = "bytes[11]"
 source = "derived"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
-note = "Assumed for set type versions 3, 4, 6, and 7 (DR-390)."
+note = "Assumed for set type version 3: row 3 of the table in DR-390."
 
 [[record.field]]
 name = "zero_run_at_11"
@@ -2836,7 +2836,7 @@ offset = 11
 type = "bytes[11]"
 source = "derived"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
-note = "Assumed for set type versions 3, 4, 6, and 7 (DR-390)."
+note = "Assumed for set type version 3: row 3 of the table in DR-390."
 
 [[record.field]]
 name = "form_marker"
@@ -2844,7 +2844,7 @@ offset = 22
 type = "u8"
 source = "derived"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
-note = "Assumed for set type versions 3, 4, 6, and 7 (DR-390)."
+note = "Assumed for set type version 3: row 3 of the table in DR-390."
 
 [[record.field]]
 name = "flag"
@@ -2852,7 +2852,7 @@ offset = 23
 type = "u8"
 source = "derived"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
-note = "Assumed for set type versions 3, 4, 6, and 7 (DR-390)."
+note = "Assumed for set type version 3: row 3 of the table in DR-390."
 
 [[record.field]]
 name = "zero_run_at_24"
@@ -2860,7 +2860,7 @@ offset = 24
 type = "bytes[1]"
 source = "derived"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
-note = "Assumed for set type versions 3, 4, 6, and 7 (DR-390)."
+note = "Assumed for set type version 3: row 3 of the table in DR-390."
 
 [[record.field]]
 name = "edge_group_reference"
@@ -2868,7 +2868,7 @@ offset = 25
 type = "bytes[11]"
 source = "derived"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
-note = "Assumed for set type versions 3, 4, 6, and 7 (DR-390)."
+note = "Assumed for set type version 3: row 3 of the table in DR-390."
 
 [[record.field]]
 name = "zero_run_at_36"
@@ -2876,7 +2876,7 @@ offset = 36
 type = "bytes[17]"
 source = "derived"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
-note = "Assumed for set type versions 3, 4, 6, and 7 (DR-390)."
+note = "Assumed for set type version 3: row 3 of the table in DR-390."
 
 [[record.field]]
 name = "radius_owner_reference"
@@ -2884,7 +2884,7 @@ offset = 53
 type = "bytes[11]"
 source = "derived"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
-note = "Assumed for set type versions 3, 4, 6, and 7 (DR-390)."
+note = "Assumed for set type version 3: row 3 of the table in DR-390."
 
 [[record.field]]
 name = "set_ordinal"
@@ -2892,7 +2892,7 @@ offset = 64
 type = "u32"
 source = "derived"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
-note = "Assumed for set type versions 3, 4, 6, and 7 (DR-390)."
+note = "Assumed for set type version 3: row 3 of the table in DR-390."
 
 [[record]]
 name = "fillet_set_constant_version_6"
@@ -2901,7 +2901,7 @@ kind = "byte"
 section = "3.1"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
 size = 91
-note = "Assumed for set type versions 3, 4, 6, and 7 (DR-390)."
+note = "Assumed for set type version 6: row 6 of the table in DR-390."
 
 [[record.field]]
 name = "indexed_header"
@@ -2909,7 +2909,7 @@ offset = 0
 type = "bytes[11]"
 source = "derived"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
-note = "Assumed for set type versions 3, 4, 6, and 7 (DR-390)."
+note = "Assumed for set type version 6: row 6 of the table in DR-390."
 
 [[record.field]]
 name = "zero_run_at_11"
@@ -2917,7 +2917,7 @@ offset = 11
 type = "bytes[11]"
 source = "derived"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
-note = "Assumed for set type versions 3, 4, 6, and 7 (DR-390)."
+note = "Assumed for set type version 6: row 6 of the table in DR-390."
 
 [[record.field]]
 name = "form_marker"
@@ -2925,7 +2925,7 @@ offset = 22
 type = "u8"
 source = "derived"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
-note = "Assumed for set type versions 3, 4, 6, and 7 (DR-390)."
+note = "Assumed for set type version 6: row 6 of the table in DR-390."
 
 [[record.field]]
 name = "flag"
@@ -2933,7 +2933,7 @@ offset = 23
 type = "u8"
 source = "derived"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
-note = "Assumed for set type versions 3, 4, 6, and 7 (DR-390)."
+note = "Assumed for set type version 6: row 6 of the table in DR-390."
 
 [[record.field]]
 name = "zero_run_at_24"
@@ -2941,7 +2941,7 @@ offset = 24
 type = "bytes[2]"
 source = "derived"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
-note = "Assumed for set type versions 3, 4, 6, and 7 (DR-390)."
+note = "Assumed for set type version 6: row 6 of the table in DR-390."
 
 [[record.field]]
 name = "edge_group_reference"
@@ -2949,7 +2949,7 @@ offset = 26
 type = "bytes[11]"
 source = "derived"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
-note = "Assumed for set type versions 3, 4, 6, and 7 (DR-390)."
+note = "Assumed for set type version 6: row 6 of the table in DR-390."
 
 [[record.field]]
 name = "zero_run_at_37"
@@ -2957,7 +2957,7 @@ offset = 37
 type = "bytes[20]"
 source = "derived"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
-note = "Assumed for set type versions 3, 4, 6, and 7 (DR-390)."
+note = "Assumed for set type version 6: row 6 of the table in DR-390."
 
 [[record.field]]
 name = "radius_owner_reference"
@@ -2965,7 +2965,7 @@ offset = 57
 type = "bytes[11]"
 source = "derived"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
-note = "Assumed for set type versions 3, 4, 6, and 7 (DR-390)."
+note = "Assumed for set type version 6: row 6 of the table in DR-390."
 
 [[record.field]]
 name = "radius_owner_padding"
@@ -2973,7 +2973,7 @@ offset = 68
 type = "bytes[4]"
 source = "derived"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
-note = "Assumed for set type versions 3, 4, 6, and 7 (DR-390)."
+note = "Assumed for set type version 6: row 6 of the table in DR-390."
 
 [[record.field]]
 name = "set_ordinal"
@@ -2981,7 +2981,7 @@ offset = 72
 type = "u32"
 source = "derived"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
-note = "Assumed for set type versions 3, 4, 6, and 7 (DR-390)."
+note = "Assumed for set type version 6: row 6 of the table in DR-390."
 
 [[record.field]]
 name = "tangency_weight_owner_reference"
@@ -2989,7 +2989,7 @@ offset = 76
 type = "bytes[11]"
 source = "derived"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
-note = "Assumed for set type versions 3, 4, 6, and 7 (DR-390)."
+note = "Assumed for set type version 6: row 6 of the table in DR-390."
 
 [[record.field]]
 name = "tangency_weight_owner_padding"
@@ -2997,7 +2997,7 @@ offset = 87
 type = "bytes[4]"
 source = "derived"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
-note = "Assumed for set type versions 3, 4, 6, and 7 (DR-390)."
+note = "Assumed for set type version 6: row 6 of the table in DR-390."
 
 [[record]]
 name = "fillet_set_constant_version_7"
@@ -3006,7 +3006,7 @@ kind = "byte"
 section = "3.1"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
 size = 92
-note = "Assumed for set type versions 3, 4, 6, and 7 (DR-390)."
+note = "Assumed for set type version 7: row 7 of the table in DR-390."
 
 [[record.field]]
 name = "indexed_header"
@@ -3014,7 +3014,7 @@ offset = 0
 type = "bytes[11]"
 source = "derived"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
-note = "Assumed for set type versions 3, 4, 6, and 7 (DR-390)."
+note = "Assumed for set type version 7: row 7 of the table in DR-390."
 
 [[record.field]]
 name = "zero_run_at_11"
@@ -3022,7 +3022,7 @@ offset = 11
 type = "bytes[11]"
 source = "derived"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
-note = "Assumed for set type versions 3, 4, 6, and 7 (DR-390)."
+note = "Assumed for set type version 7: row 7 of the table in DR-390."
 
 [[record.field]]
 name = "form_marker"
@@ -3030,7 +3030,7 @@ offset = 22
 type = "u8"
 source = "derived"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
-note = "Assumed for set type versions 3, 4, 6, and 7 (DR-390)."
+note = "Assumed for set type version 7: row 7 of the table in DR-390."
 
 [[record.field]]
 name = "flag"
@@ -3038,7 +3038,7 @@ offset = 23
 type = "u8"
 source = "derived"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
-note = "Assumed for set type versions 3, 4, 6, and 7 (DR-390)."
+note = "Assumed for set type version 7: row 7 of the table in DR-390."
 
 [[record.field]]
 name = "zero_run_at_24"
@@ -3046,7 +3046,7 @@ offset = 24
 type = "bytes[2]"
 source = "derived"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
-note = "Assumed for set type versions 3, 4, 6, and 7 (DR-390)."
+note = "Assumed for set type version 7: row 7 of the table in DR-390."
 
 [[record.field]]
 name = "edge_group_reference"
@@ -3054,7 +3054,7 @@ offset = 26
 type = "bytes[11]"
 source = "derived"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
-note = "Assumed for set type versions 3, 4, 6, and 7 (DR-390)."
+note = "Assumed for set type version 7: row 7 of the table in DR-390."
 
 [[record.field]]
 name = "zero_run_at_37"
@@ -3062,7 +3062,7 @@ offset = 37
 type = "bytes[21]"
 source = "derived"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
-note = "Assumed for set type versions 3, 4, 6, and 7 (DR-390)."
+note = "Assumed for set type version 7: row 7 of the table in DR-390."
 
 [[record.field]]
 name = "radius_owner_reference"
@@ -3070,7 +3070,7 @@ offset = 58
 type = "bytes[11]"
 source = "derived"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
-note = "Assumed for set type versions 3, 4, 6, and 7 (DR-390)."
+note = "Assumed for set type version 7: row 7 of the table in DR-390."
 
 [[record.field]]
 name = "radius_owner_padding"
@@ -3078,7 +3078,7 @@ offset = 69
 type = "bytes[4]"
 source = "derived"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
-note = "Assumed for set type versions 3, 4, 6, and 7 (DR-390)."
+note = "Assumed for set type version 7: row 7 of the table in DR-390."
 
 [[record.field]]
 name = "set_ordinal"
@@ -3086,7 +3086,7 @@ offset = 73
 type = "u32"
 source = "derived"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
-note = "Assumed for set type versions 3, 4, 6, and 7 (DR-390)."
+note = "Assumed for set type version 7: row 7 of the table in DR-390."
 
 [[record.field]]
 name = "tangency_weight_owner_reference"
@@ -3094,7 +3094,7 @@ offset = 77
 type = "bytes[11]"
 source = "derived"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
-note = "Assumed for set type versions 3, 4, 6, and 7 (DR-390)."
+note = "Assumed for set type version 7: row 7 of the table in DR-390."
 
 [[record.field]]
 name = "tangency_weight_owner_padding"
@@ -3102,7 +3102,7 @@ offset = 88
 type = "bytes[4]"
 source = "derived"
 anchor = "The assumed constant layouts include a flag byte, a set ordinal"
-note = "Assumed for set type versions 3, 4, 6, and 7 (DR-390)."
+note = "Assumed for set type version 7: row 7 of the table in DR-390."
 
 [[record]]
 name = "fillet_set_full_round"

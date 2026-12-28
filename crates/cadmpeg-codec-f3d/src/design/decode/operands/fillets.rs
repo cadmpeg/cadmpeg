@@ -174,14 +174,16 @@ pub(crate) fn decode_fillet_radius_groups(
             continue;
         };
         let mut scope_groups = groups.of_scope(scope).to_vec();
-        let sets_give_the_laws = scope.fillet_sets().is_some_and(|sets| {
+        if scope.fillet_sets().is_some_and(|sets| {
             sets.projects_unweighted_sets(
                 scope_groups
                     .iter()
                     .filter(|group| !group.members().is_empty())
                     .map(|group| group.record_index),
             )
-        });
+        }) {
+            continue;
+        }
         scope_groups.sort_by_key(|group| group.scope_reference_ordinal);
         let scope_owners = scope.referenced_owners(owners).collect::<Vec<_>>();
         let named_owners = scope_owners
@@ -194,7 +196,7 @@ pub(crate) fn decode_fillet_radius_groups(
             })
             .collect::<Vec<_>>();
         if named_owners.len() == scope_owners.len() {
-            if let Some(sets) = reference_order_sets(scope, &scope_groups, &named_owners) {
+            if let Some(sets) = scope_order_sets(scope, &scope_groups, &named_owners) {
                 for (ordinal, (group, radius, weight)) in sets.into_iter().enumerate() {
                     let Ok(group_ordinal) = u32::try_from(ordinal) else {
                         continue;
@@ -212,9 +214,6 @@ pub(crate) fn decode_fillet_radius_groups(
                 }
                 continue;
             }
-        }
-        if sets_give_the_laws {
-            continue;
         }
         let mut owned_parameters = named_owners
             .iter()
@@ -379,21 +378,11 @@ pub(crate) fn decode_fillet_radius_groups(
     out
 }
 
-fn reference_order_sets<'a>(
+fn scope_order_sets<'a>(
     scope: &DesignParameterScope,
     scope_groups: &[&'a DesignConstructionOperandGroup],
     named_owners: &[(&DesignParameterOwner, &'a DesignParameter)],
-) -> Option<
-    Vec<(
-        &'a DesignConstructionOperandGroup,
-        &'a DesignParameter,
-        Option<&'a DesignParameter>,
-    )>,
-> {
-    enum Entry<'a> {
-        Group(&'a DesignConstructionOperandGroup),
-        Parameter(&'a DesignParameter),
-    }
+) -> Option<Vec<TableSet<'a, &'a DesignParameter>>> {
     let position = |record_index: u32| {
         scope
             .reference_members()
@@ -402,15 +391,43 @@ fn reference_order_sets<'a>(
     };
     let mut entries = scope_groups
         .iter()
-        .map(|group| Some((position(group.record_index)?, Entry::Group(group))))
+        .map(|group| Some((position(group.record_index)?, TableEntry::Group(*group))))
         .chain(named_owners.iter().map(|(owner, parameter)| {
-            Some((position(owner.record_index())?, Entry::Parameter(parameter)))
+            let entry = if parameter.source_kind() == "TangencyWeight" {
+                TableEntry::Weight(*parameter)
+            } else if parameter.is_fillet_radius() {
+                TableEntry::Radius(*parameter)
+            } else {
+                TableEntry::Other
+            };
+            Some((position(owner.record_index())?, entry))
         }))
         .collect::<Option<Vec<_>>>()?;
     entries.sort_by_key(|(position, _)| *position);
     if entries.windows(2).any(|pair| pair[0].0 == pair[1].0) {
         return None;
     }
+    reference_order_sets(entries.into_iter().map(|(_, entry)| entry))
+}
+
+/// An entry of the reference table of a Fillet scope.
+pub(crate) enum TableEntry<'a, P> {
+    Group(&'a DesignConstructionOperandGroup),
+    Weight(P),
+    Radius(P),
+    /// A parameter of another kind.
+    Other,
+}
+
+/// A group with the radius and the weight that the reference table pairs with
+/// it.
+pub(crate) type TableSet<'a, P> = (&'a DesignConstructionOperandGroup, P, Option<P>);
+
+/// The constant sets of a reference table that stores each of them as its
+/// groups, its weight if it has one, and its radius.
+pub(crate) fn reference_order_sets<'a, P: Copy>(
+    entries: impl IntoIterator<Item = TableEntry<'a, P>>,
+) -> Option<Vec<TableSet<'a, P>>> {
     let is_set = |groups: &[&DesignConstructionOperandGroup]| {
         matches!(
             groups
@@ -425,17 +442,13 @@ fn reference_order_sets<'a>(
     let mut sets = Vec::new();
     let mut pending = Vec::new();
     let mut weight = None;
-    for (_, entry) in entries {
+    for entry in entries {
         match entry {
-            Entry::Group(group) if weight.is_none() => pending.push(group),
-            Entry::Parameter(parameter)
-                if parameter.source_kind() == "TangencyWeight"
-                    && !pending.is_empty()
-                    && weight.is_none() =>
-            {
+            TableEntry::Group(group) if weight.is_none() => pending.push(group),
+            TableEntry::Weight(parameter) if !pending.is_empty() && weight.is_none() => {
                 weight = Some(parameter);
             }
-            Entry::Parameter(parameter) if parameter.is_fillet_radius() && is_set(&pending) => {
+            TableEntry::Radius(parameter) if is_set(&pending) => {
                 sets.extend(pending.drain(..).map(|group| (group, parameter, weight)));
                 weight = None;
             }
