@@ -135,7 +135,11 @@ impl<'a> Source<'a> {
 
     /// Whether the feature belongs to an archive member and states no component.
     pub(super) fn lacks_member_component(&self) -> bool {
-        self.component.is_none() && !document_prefix(&self.scope.id).is_empty()
+        self.component.is_none() && self.is_of_member()
+    }
+
+    pub(super) fn is_of_member(&self) -> bool {
+        !document_prefix(&self.scope.id).is_empty()
     }
 
     pub(super) fn lacks_limit(&self, group: &DesignConstructionOperandGroup) -> bool {

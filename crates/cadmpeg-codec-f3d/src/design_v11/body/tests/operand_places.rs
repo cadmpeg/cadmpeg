@@ -90,3 +90,14 @@ fn an_operand_of_an_archive_member_in_another_frame_is_charged_where_it_did_not_
         }
     }
 }
+
+#[test]
+fn an_operand_of_a_member_that_states_its_component_is_charged_only_where_it_moved() {
+    for held in HELD {
+        for (z, charged) in [(10.0, false), (30.0, true)] {
+            let document = of_root_operand(held(), z).in_archive().stating_component();
+            let stated = document.stated();
+            assert_eq!(stated.lost(HOLDER), charged, "{z}: {:?}", stated.losses);
+        }
+    }
+}

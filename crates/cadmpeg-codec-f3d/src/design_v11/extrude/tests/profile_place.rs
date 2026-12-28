@@ -315,6 +315,23 @@ fn a_member_that_states_its_component_follows_the_rules_of_the_root_document() {
 }
 
 #[test]
+fn a_member_whose_sketch_states_no_component_keeps_the_rules_of_a_member() {
+    let mut unread = of_member(10.0).stating_component();
+    unread.sketch_components.clear();
+    let stated = unread.stated();
+    assert_eq!(height(&stated), Some(-10.0));
+    assert_eq!(context(&stated), None);
+    assert!(noted_with(&stated, OMITTED, PLACEMENT));
+    assert!(noted_with(&stated, OMITTED, HOLDER), "{:?}", stated.losses);
+
+    let mut outside = of_member(10.0).stating_component();
+    for held in outside.sketch_components.values_mut() {
+        *held = component("outside");
+    }
+    assert_charged_alone(&outside.stated(), true);
+}
+
+#[test]
 fn a_profile_of_an_archive_member_with_one_frame_states_nothing() {
     let mut document = of_member(10.0);
     places(&mut document, place(&["1"], 1.0), place(&[], 1.0));

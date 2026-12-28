@@ -1877,6 +1877,19 @@ impl<'a> Read<'a> {
         })
     }
 
+    /// Whether each Sketch of `picks` states its component: its model owner
+    /// reads and belongs to the span of the scope.
+    pub(super) fn sketches_state_component(&self, picks: &[Picked]) -> bool {
+        picks
+            .iter()
+            .filter_map(|pick| self.picked_sketch(pick))
+            .all(|sketch| {
+                self.sketch_components
+                    .get(sketch)
+                    .is_some_and(|component| self.scope.spanned.contains(component))
+            })
+    }
+
     /// Whether the two paths of `places` lead to the model owner of `scope` and
     /// to the model owner of the Sketch of each of `picks`, in the document of
     /// `scope`. `None` where a path or an owner does not read and nothing

@@ -45,7 +45,7 @@ pub(super) fn state(
         [places] if sole => Some(places),
         _ => None,
     };
-    if source.lacks_member_component() {
+    if lacks_component(picks, source) {
         state_without_component(
             stored,
             sole.as_slice(),
@@ -70,8 +70,15 @@ pub(super) fn state(
     }
 }
 
-/// Keep the placement at the pick for a selection of an archive member whose
-/// feature states no component. The present placements then reach no reader,
+/// Whether the feature or a Sketch of `picks` belongs to an archive member and
+/// states no component.
+fn lacks_component(picks: &[Picked], source: &Source<'_>) -> bool {
+    source.lacks_member_component()
+        || source.is_of_member() && !source.read.sketches_state_component(picks)
+}
+
+/// Keep the placement at the pick for a selection of an archive member where
+/// the feature or its Sketch states no component. The present placements then reach no reader,
 /// and a component that stands as at the pick needs the placement as well.
 /// `covered` are the entries of `stored` for the groups of `picks`; they give
 /// one placement.
@@ -240,7 +247,7 @@ pub(in crate::design_v11) fn state_revolve(
         }
         _ => None,
     };
-    if source.lacks_member_component() {
+    if lacks_component(&picks, source) {
         let covered: &[_] = match &pair {
             Some(pair) => pair,
             None => &[],
