@@ -440,6 +440,9 @@ pub(super) struct ThreadNote {
     pub(super) thread_depth: u32,
     /// Whether the diameter has tolerance form 0 and zero deviations.
     pub(super) untoleranced: bool,
+    /// Whether a decimal text in this thread note used a comma before three
+    /// digits, read as a decimal separator rather than thousands grouping.
+    pub(super) decimal_comma_assumed: bool,
 }
 
 const HOLE_KIND_COUNTERSINK: u32 = 1;
@@ -526,11 +529,15 @@ fn thread_note(ctx: &DecodeContext<'_>, segment: &Segment<'_>, tail: &[u8]) -> O
     let Designation::Metric { diameter, pitch } = Designation::read(&designation)? else {
         return None;
     };
-    let pitch = decimal(pitch)?;
-    let diameter = decimal(diameter)?;
-    if decimal(&size)? != diameter {
+    let pitch = crate::feature::thread::parse_decimal(pitch)?;
+    let diameter = crate::feature::thread::parse_decimal(diameter)?;
+    let size = crate::feature::thread::parse_decimal(&size)?;
+    if size.value != diameter.value {
         return None;
     }
+    let decimal_comma_assumed =
+        pitch.ambiguous_comma || diameter.ambiguous_comma || size.ambiguous_comma;
+    let (pitch, diameter) = (pitch.value, diameter.value);
     let mut thread = Cursor::new(View::over_retained(tail.get(start..)?));
     let mut parameters = [0; 4];
     for parameter in &mut parameters {
@@ -560,6 +567,7 @@ fn thread_note(ctx: &DecodeContext<'_>, segment: &Segment<'_>, tail: &[u8]) -> O
         hole_depth,
         thread_depth,
         untoleranced,
+        decimal_comma_assumed,
     })
 }
 
@@ -596,17 +604,6 @@ fn counted_text_before(
 
 // resource-cap: MAX_THREAD_TEXT_UNITS = 1
 const MAX_THREAD_TEXT_UNITS: usize = 64;
-
-fn decimal(text: &str) -> Option<f64> {
-    let (whole, fraction) = text.split_once('.').unwrap_or((text, "0"));
-    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
-    if !(digits(whole) && digits(fraction)) {
-        return None;
-    }
-    text.parse::<f64>()
-        .ok()
-        .filter(|value| value.is_finite() && *value > 0.0)
-}
 
 /// The hole kind of the structured prefix, and the offset of the hole
 /// parameters behind it.
@@ -1299,43 +1296,16 @@ pub(super) fn face_selector(
     })
 }
 
-pub(super) fn edge_selector(
+pub(super) fn item_selector(
     segment: &Segment<'_>,
     payload: View<'_>,
-) -> Result<Selector, CodecError> {
-    let mut cursor = Cursor::new(payload);
-    let selector = item_selector(
-        segment,
-        &mut cursor,
-        Selected::Edge,
-        &[EDGE_ITEM, WORK_AXIS],
-    )?;
-    if cursor.u8("selector flag")? > 1 {
-        return Err(CodecError::malformed(
-            "Inventor edge selector flag exceeds 1",
-        ));
-    }
-    cursor.finish("edge selector")?;
-    Ok(selector)
-}
-
-pub(super) fn axis_selector(
-    segment: &Segment<'_>,
-    payload: View<'_>,
-) -> Result<Selector, CodecError> {
-    let mut cursor = Cursor::new(payload);
-    let selector = item_selector(segment, &mut cursor, Selected::AxisFace, &[WORK_AXIS])?;
-    cursor.finish("axis selector")?;
-    Ok(selector)
-}
-
-fn item_selector(
-    segment: &Segment<'_>,
-    cursor: &mut Cursor<'_>,
     selected: Selected,
     item_types: &[[u8; 16]],
+    has_flag: bool,
+    label: &'static str,
 ) -> Result<Selector, CodecError> {
-    let header = state_content_header(cursor, segment.version)?;
+    let mut cursor = Cursor::new(payload);
+    let header = state_content_header(&mut cursor, segment.version)?;
     let body = if cursor.i32("selector state")? == ITEM_SELECTOR_STATE
         && cursor.u8("selector enabled")? == SELECTOR_ENABLED
         && cursor.u8("selector form")? == SELECTOR_FORM
@@ -1356,8 +1326,8 @@ fn item_selector(
             "Inventor item selector naming words differ",
         ));
     }
-    u32_list(cursor, 8, "selector generators")?;
-    u32_list(cursor, 8, "selector secondary names")?;
+    u32_list(&mut cursor, 8, "selector generators")?;
+    u32_list(&mut cursor, 8, "selector secondary names")?;
     if cursor.u8("selector separator")? != 0 {
         return Err(CodecError::malformed(
             "Inventor selector separator is not 0",
@@ -1366,6 +1336,12 @@ fn item_selector(
     let item = cursor.reference("selector item")?;
     let table = cursor.reference("selector context")?;
     let key = cursor.u32("selector key")?;
+    if has_flag && cursor.u8("selector flag")? > 1 {
+        return Err(CodecError::malformed(
+            "Inventor edge selector flag exceeds 1",
+        ));
+    }
+    cursor.finish(label)?;
     Ok(Selector {
         selected,
         source: header.source_index,

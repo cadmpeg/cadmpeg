@@ -40,10 +40,11 @@ use cadmpeg_ir::ids::{
     SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, Face, IncreasingParameterInterval, Loop as IrLoop, PcurveUse,
-    Point, Region, Sense, Shell, Vertex,
+    Body, BodyKind, Coedge, Edge, Face, Loop as IrLoop, PcurveUse, Point, Region, Sense, Shell,
+    Vertex,
 };
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 use std::collections::BTreeSet;
@@ -417,7 +418,7 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                         extrusion_id!(PointId, "point:{}:{}:{}", profile_index, index, &side_key);
                     let vertex_id =
                         extrusion_id!(VertexId, "vertex:{}:{}:{}", profile_index, index, &side_key);
-                    let finite_position = cadmpeg_ir::units::FinitePoint3::new(Point3::new(
+                    let finite_position = cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(
                         position[0] + offset * transform.normal()[0],
                         position[1] + offset * transform.normal()[1],
                         position[2] + offset * transform.normal()[2],
@@ -428,7 +429,7 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                     source_carriers
                         .admit_point(ir, Point::new(copy_id!(point_id), finite_position, None))?;
                     ctx.charge_entities(1, "admit Creo model vertices")?;
-                    source_carriers.admit_vertex(ir, Vertex::new(copy_id!(vertex_id), point_id))?;
+                    source_carriers.admit_vertex(ir, Vertex::new(copy_id!(vertex_id), point_id));
                     arena.push(vertex_id);
                 }
             }
@@ -862,7 +863,7 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                         side_sense(&sketch_geometry, entity.reversed()),
                         cadmpeg_ir::topology::FaceLoops::unspecified(vec![loop_id]),
                     ),
-                )?;
+                );
             }
         }
         ctx.charge_entities(1, "admit Creo model faces")?;
@@ -875,7 +876,7 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                 Sense::Reversed,
                 cadmpeg_ir::topology::FaceLoops::unspecified(bottom_loops),
             ),
-        )?;
+        );
         ctx.charge_entities(1, "admit Creo model faces")?;
         source_carriers.admit_face(
             ir,
@@ -886,7 +887,7 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                 Sense::Forward,
                 cadmpeg_ir::topology::FaceLoops::unspecified(top_loops),
             ),
-        )?;
+        );
         ctx.charge_entities(1, "admit Creo model shells")?;
         ir.geometry.shells.push(shell);
         ctx.charge_entities(1, "admit Creo model regions")?;

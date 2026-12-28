@@ -37,7 +37,7 @@ fn shared_edge_alignment_handles_a_stationary_parameter_endpoint() {
         let t = f64::from(step) / f64::from(LOCUS_STEPS);
         let uv = evaluate_uv(&second.pcurve, t).expect("fitted pcurve");
         let point =
-            eval::decode::surface_point_solved(EvaluationAdmission::Standard, &surface, uv.u, uv.v)
+            eval::decode::surface_point(EvaluationAdmission::Standard, &surface, uv.u, uv.v)
                 .expect("lift")
                 .get();
         assert!(point.distance(curve_point(&first.curve, t).expect("edge")) <= GAP_MM);
@@ -46,13 +46,13 @@ fn shared_edge_alignment_handles_a_stationary_parameter_endpoint() {
 
 #[test]
 fn analytic_reprojection_preserves_both_torus_chart_branches() {
-    use crate::families::b2::records::{b2_torus_geometry, owned_torus_charts};
+    use crate::families::b2::records::{b2_torus_charts, b2_torus_geometry};
     use crate::test_support::test_b2::b2_torus_stream;
     use crate::wire::records::consolidated_records;
 
     let bytes = b2_torus_stream();
     let records = consolidated_records(&bytes);
-    let (torus, _) = owned_torus_charts(&bytes, &records)
+    let torus = b2_torus_charts(&bytes, &records)
         .next()
         .expect("synthetic torus");
     let SurfaceGeometry::Solved(surface) = b2_torus_geometry(&torus) else {
@@ -60,14 +60,9 @@ fn analytic_reprojection_preserves_both_torus_chart_branches() {
     };
     let uv = [[6.1, 6.1], [6.1, 6.5]];
     let position = |t| {
-        eval::decode::surface_point_solved(
-            EvaluationAdmission::Standard,
-            &surface,
-            6.1,
-            6.1 + 0.4 * t,
-        )
-        .ok()
-        .map(cadmpeg_ir::units::FinitePoint3::get)
+        eval::decode::surface_point(EvaluationAdmission::Standard, &surface, 6.1, 6.1 + 0.4 * t)
+            .ok()
+            .map(cadmpeg_ir::scalar::FinitePoint3::get)
     };
     let curve = fit_edge_with_error(
         [0.0, 1.0],

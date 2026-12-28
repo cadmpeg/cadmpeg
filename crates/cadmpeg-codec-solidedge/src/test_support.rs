@@ -865,6 +865,11 @@ pub(crate) struct Slots {
     pub(crate) angle: Slot,
 }
 
+/// A bare feature carrying the Solid Edge identifier for `object`.
+pub(crate) fn feature_of(object: u32, operation: FeatureOperation) -> DesignFeature {
+    bare_feature(crate::feature_list::feature_id(object), operation)
+}
+
 /// A document with these features in the active state and nothing else.
 pub(crate) fn design_of(features: impl IntoIterator<Item = (u32, FeatureOperation)>) -> CadIr {
     let mut ir = CadIr::empty();
@@ -873,7 +878,7 @@ pub(crate) fn design_of(features: impl IntoIterator<Item = (u32, FeatureOperatio
             .into_iter()
             .map(|(object, operation)| DesignFeature {
                 suppressed: Some(Dimension::Literal(false)),
-                ..bare_feature(crate::feature_list::feature_id(object), operation)
+                ..feature_of(object, operation)
             }),
     );
     ir
@@ -1174,6 +1179,7 @@ fn extent_document_in_form(
                 };
                 let mut proxy = vec![0_u8; 16];
                 if let Some(point) = point {
+                    proxy[7..11].copy_from_slice(&1_u32.to_le_bytes());
                     proxy.extend_from_slice(&[0x72, 0xc7, 0xd4, 0x1d, 0x15, 0x3a]);
                     proxy
                         .extend_from_slice(&[0xce, 0x11, 0x9a, 0x5e, 0x08, 0, 0x36, 0x9b, 0x41, 2]);
@@ -1496,6 +1502,7 @@ fn slotted_document(
             }
             Dress::Vertex(point) => {
                 let mut bytes = proxy_geometry_prefix();
+                bytes[1..5].copy_from_slice(&1_u32.to_le_bytes());
                 for value in point {
                     bytes.extend_from_slice(&value.to_le_bytes());
                 }

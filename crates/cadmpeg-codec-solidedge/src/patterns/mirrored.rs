@@ -13,7 +13,7 @@ use cadmpeg_ir::design::ops::shared::{
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Angle;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use super::{
     carrier_seed_list, function_span, group_function_part, mirror_copy_entries, mirror_layout,

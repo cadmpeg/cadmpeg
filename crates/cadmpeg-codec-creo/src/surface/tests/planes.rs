@@ -43,8 +43,8 @@ fn derives_one_held_coordinate_outline_plane() {
         vec![OutlinePlane {
             surface_id: 42,
             origin: [3.0, 0.0, 0.0],
-            normal: cadmpeg_ir::units::UnitVector3::X_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::Y_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
             offset: 20,
         }]
     );

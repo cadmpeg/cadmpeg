@@ -356,32 +356,32 @@ impl EntryStorage {
         }
     }
 
+    fn sizes(&self) -> (Option<u64>, Option<u64>) {
+        match self {
+            Self::Directory => (None, None),
+            Self::Verbatim { size, .. } => match size {
+                VerbatimSize::Unreported => (None, None),
+                VerbatimSize::PayloadOnly(payload) => (None, Some(*payload)),
+                VerbatimSize::StoredOnly(stored) => (Some(*stored), None),
+                VerbatimSize::Exact(size) => (Some(*size), Some(*size)),
+                VerbatimSize::Framed(span) => (Some(span.stored()), Some(span.payload())),
+            },
+            Self::Compressed {
+                stored, expanded, ..
+            } => (*stored, *expanded),
+        }
+    }
+
     /// Stored span in bytes, absent when the container reports none.
     #[must_use]
     pub fn stored_size(&self) -> Option<u64> {
-        match self {
-            Self::Directory => None,
-            Self::Verbatim { size, .. } => match size {
-                VerbatimSize::Unreported | VerbatimSize::PayloadOnly(_) => None,
-                VerbatimSize::StoredOnly(size) | VerbatimSize::Exact(size) => Some(*size),
-                VerbatimSize::Framed(span) => Some(span.stored()),
-            },
-            Self::Compressed { stored, .. } => *stored,
-        }
+        self.sizes().0
     }
 
     /// Expanded size in bytes, absent when the container reports none.
     #[must_use]
     pub fn expanded_size(&self) -> Option<u64> {
-        match self {
-            Self::Directory => None,
-            Self::Verbatim { size, .. } => match size {
-                VerbatimSize::Unreported | VerbatimSize::StoredOnly(_) => None,
-                VerbatimSize::PayloadOnly(payload) | VerbatimSize::Exact(payload) => Some(*payload),
-                VerbatimSize::Framed(span) => Some(span.payload()),
-            },
-            Self::Compressed { expanded, .. } => *expanded,
-        }
+        self.sizes().1
     }
 }
 

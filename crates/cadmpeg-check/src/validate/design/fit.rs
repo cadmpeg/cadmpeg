@@ -261,81 +261,68 @@ fn resolved_admits(pick: &Picked, admits: fn(&EntityRef) -> bool) -> bool {
         .is_none_or(|resolved| resolved.iter().all(admits))
 }
 
-fn may_be_point(index: &DesignIndex<'_>, pick: &Picked) -> bool {
-    let target = match &pick.target {
-        PickTarget::Entity(name) => {
-            let kinds = name.kinds();
-            kinds.is_empty() || kinds.contains(&NameKind::Vertex) || kinds.contains(&NameKind::Body)
-        }
-        PickTarget::SketchEntity(entity) => index
-            .sketch_entities
-            .get(entity.as_str())
-            .is_none_or(|entity| EntityShape::of(&entity.definition).may_be_point()),
-        PickTarget::SpatialSketchEntity(entity) => index
-            .spatial_sketch_entities
-            .get(entity.as_str())
-            .is_none_or(|entity| EntityShape::of(&entity.definition).may_be_point()),
-        PickTarget::Datum { feature, part } => match part {
-            Some(DatumPart::Point(_)) => true,
-            Some(DatumPart::Principal(entity)) => *entity == PrincipalEntity::Origin,
-            None => matches!(
-                datum_element(index, feature.as_str()),
-                DatumFeature::Unstated | DatumFeature::Datum(DatumElement::Points(_))
-            ),
-        },
-        PickTarget::Principal { entity, .. } | PickTarget::SketchFrame { entity, .. } => {
-            *entity == PrincipalEntity::Origin
-        }
-        PickTarget::Native { .. }
-        | PickTarget::Sketch(_)
-        | PickTarget::Feature(_)
-        | PickTarget::FeatureResult(_)
-        | PickTarget::ContainerResult(_)
-        | PickTarget::Publication(_)
-        | PickTarget::TemplateInput { .. } => true,
-        PickTarget::SketchRegion { .. }
-        | PickTarget::SketchLoopRegion { .. }
-        | PickTarget::Component => false,
-    };
-    target
-        && resolved_admits(pick, |entity| {
-            matches!(entity, EntityRef::Vertex(_) | EntityRef::Body(_))
-        })
+struct TargetFit {
+    entity_kind: fn(NameKind) -> bool,
+    sketch_shape: fn(EntityShape) -> bool,
+    datum_point: bool,
+    datum_element: fn(&DatumElement) -> bool,
+    principal: fn(&PrincipalEntity) -> bool,
+    resolved: fn(&EntityRef) -> bool,
 }
 
-pub(super) fn may_be_straight_edge(index: &DesignIndex<'_>, pick: &Picked) -> bool {
-    let axis = |entity: &PrincipalEntity| {
+const POINT_FIT: TargetFit = TargetFit {
+    entity_kind: |kind| matches!(kind, NameKind::Vertex | NameKind::Body),
+    sketch_shape: EntityShape::may_be_point,
+    datum_point: true,
+    datum_element: |element| matches!(element, DatumElement::Points(_)),
+    principal: |entity| *entity == PrincipalEntity::Origin,
+    resolved: |entity| matches!(entity, EntityRef::Vertex(_) | EntityRef::Body(_)),
+};
+
+const STRAIGHT_EDGE_FIT: TargetFit = TargetFit {
+    entity_kind: |kind| matches!(kind, NameKind::Edge | NameKind::Curve | NameKind::Body),
+    sketch_shape: EntityShape::may_be_straight,
+    datum_point: false,
+    datum_element: |element| matches!(element, DatumElement::Axis(_)),
+    principal: |entity| {
         matches!(
             entity,
             PrincipalEntity::XAxis | PrincipalEntity::YAxis | PrincipalEntity::ZAxis
         )
-    };
+    },
+    resolved: |entity| {
+        matches!(
+            entity,
+            EntityRef::Edge(_) | EntityRef::Curve(_) | EntityRef::Body(_)
+        )
+    },
+};
+
+fn may_fit(index: &DesignIndex<'_>, pick: &Picked, fit: &TargetFit) -> bool {
     let target = match &pick.target {
         PickTarget::Entity(name) => {
             let kinds = name.kinds();
-            kinds.is_empty()
-                || kinds.contains(&NameKind::Edge)
-                || kinds.contains(&NameKind::Curve)
-                || kinds.contains(&NameKind::Body)
+            kinds.is_empty() || kinds.iter().copied().any(fit.entity_kind)
         }
         PickTarget::SketchEntity(entity) => index
             .sketch_entities
             .get(entity.as_str())
-            .is_none_or(|entity| EntityShape::of(&entity.definition).may_be_straight()),
+            .is_none_or(|entity| (fit.sketch_shape)(EntityShape::of(&entity.definition))),
         PickTarget::SpatialSketchEntity(entity) => index
             .spatial_sketch_entities
             .get(entity.as_str())
-            .is_none_or(|entity| EntityShape::of(&entity.definition).may_be_straight()),
+            .is_none_or(|entity| (fit.sketch_shape)(EntityShape::of(&entity.definition))),
         PickTarget::Datum { feature, part } => match part {
-            Some(DatumPart::Principal(entity)) => axis(entity),
-            Some(DatumPart::Point(_)) => false,
-            None => matches!(
-                datum_element(index, feature.as_str()),
-                DatumFeature::Unstated | DatumFeature::Datum(DatumElement::Axis(_))
-            ),
+            Some(DatumPart::Point(_)) => fit.datum_point,
+            Some(DatumPart::Principal(entity)) => (fit.principal)(entity),
+            None => match datum_element(index, feature.as_str()) {
+                DatumFeature::Unstated => true,
+                DatumFeature::Datum(element) => (fit.datum_element)(element),
+                DatumFeature::Other => false,
+            },
         },
         PickTarget::Principal { entity, .. } | PickTarget::SketchFrame { entity, .. } => {
-            axis(entity)
+            (fit.principal)(entity)
         }
         PickTarget::Native { .. }
         | PickTarget::Sketch(_)
@@ -348,13 +335,15 @@ pub(super) fn may_be_straight_edge(index: &DesignIndex<'_>, pick: &Picked) -> bo
         | PickTarget::SketchLoopRegion { .. }
         | PickTarget::Component => false,
     };
-    target
-        && resolved_admits(pick, |entity| {
-            matches!(
-                entity,
-                EntityRef::Edge(_) | EntityRef::Curve(_) | EntityRef::Body(_)
-            )
-        })
+    target && resolved_admits(pick, fit.resolved)
+}
+
+fn may_be_point(index: &DesignIndex<'_>, pick: &Picked) -> bool {
+    may_fit(index, pick, &POINT_FIT)
+}
+
+pub(super) fn may_be_straight_edge(index: &DesignIndex<'_>, pick: &Picked) -> bool {
+    may_fit(index, pick, &STRAIGHT_EDGE_FIT)
 }
 
 pub(super) const fn curved(carrier: &SolvedCurveGeometry) -> bool {

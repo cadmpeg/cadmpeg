@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::document::SourceMeta;
+use cadmpeg_ir::SourceMeta;
 
 use super::{project, OVER_BUDGET, UNREAD_NOTES};
 use super::{

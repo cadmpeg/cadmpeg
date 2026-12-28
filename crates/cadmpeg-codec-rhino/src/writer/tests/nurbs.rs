@@ -47,7 +47,9 @@ fn shared_rational_nurbs_edge_round_trips_c3_and_reversed_c2() {
             .edges
             .iter()
             .find(|edge| {
-                edge.param_range().map(cadmpeg_ir::units::FiniteVector::get) == Some([2.0, 5.0])
+                edge.param_range()
+                    .map(cadmpeg_ir::scalar::FiniteVector::get)
+                    == Some([2.0, 5.0])
             })
             .expect("NURBS edge domain");
         let curve = decoded
@@ -148,7 +150,7 @@ fn explicit_nurbs_pcurve_sheet(wrapped: bool) -> CadIr {
                 metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
                     Some(wrapper_reversed),
                     Some(
-                        cadmpeg_ir::units::FiniteVector::new([2.0, 5.0])
+                        cadmpeg_ir::scalar::FiniteVector::new([2.0, 5.0])
                             .expect("finite fixture range"),
                     ),
                     Some(
@@ -159,7 +161,7 @@ fn explicit_nurbs_pcurve_sheet(wrapped: bool) -> CadIr {
             });
         ir.geometry.coedges[coedge].pcurves = vec![cadmpeg_ir::topology::PcurveUse {
             parameter_range: wrapper_reversed.then(|| {
-                cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new([5.0, 2.0])
+                cadmpeg_ir::scalar::DirectedParameterRange::new([5.0, 2.0])
                     .expect("finite fixture range")
             }),
             ..cadmpeg_ir::topology::PcurveUse::new(id)
@@ -193,7 +195,7 @@ fn assert_explicit_nurbs_pcurves_round_trip(ir: &CadIr) {
             pcurve.wrapper_reversed() == Some(false)
                 && pcurve
                     .parameter_range()
-                    .map(cadmpeg_ir::units::FiniteVector::get)
+                    .map(cadmpeg_ir::scalar::FiniteVector::get)
                     == Some([2.0, 5.0])
                 && matches!(
                     pcurve.geometry,
@@ -221,7 +223,7 @@ fn sheet_with_stated_pcurves(last_digits: f64) -> CadIr {
             if index == 1 {
                 point.x += last_digits;
             }
-            cadmpeg_ir::units::FinitePoint3::new(point).ok_or_else(|| {
+            cadmpeg_ir::scalar::FinitePoint3::new(point).ok_or_else(|| {
                 cadmpeg_ir::geometry::nurbs::NurbsError::Structure("a finite pole".into())
             })
         })
@@ -258,7 +260,7 @@ fn a_planar_pcurve_ends_within_the_tolerance_of_its_vertex() {
                 let at = point.position().get();
                 let beside = Point3::new(at.x + 0.005, at.y, at.z);
                 point.set_position(
-                    cadmpeg_ir::units::FinitePoint3::new(beside).expect("a finite point"),
+                    cadmpeg_ir::scalar::FinitePoint3::new(beside).expect("a finite point"),
                 );
             }
             assert_eq!(
@@ -380,7 +382,7 @@ fn a_pcurve_use_on_another_surface_is_left_out_of_the_face() {
         .expect("valid identity");
     let mut metadata = cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
         None,
-        Some(cadmpeg_ir::units::FiniteVector::new([20.0, 23.0]).expect("finite fixture range")),
+        Some(cadmpeg_ir::scalar::FiniteVector::new([20.0, 23.0]).expect("finite fixture range")),
         None,
     );
     if let cadmpeg_ir::geometry::pcurve::PcurveMetadata::General { form } = &mut metadata {
@@ -450,7 +452,8 @@ fn explicit_line_pcurve_round_trips_as_native_c2() {
             metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
                 None,
                 Some(
-                    cadmpeg_ir::units::FiniteVector::new([0.0, 2.0]).expect("finite fixture range"),
+                    cadmpeg_ir::scalar::FiniteVector::new([0.0, 2.0])
+                        .expect("finite fixture range"),
                 ),
                 Some(
                     cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(0.002)
@@ -481,7 +484,7 @@ fn explicit_line_pcurve_round_trips_as_native_c2() {
         assert_eq!(
             pcurve
                 .parameter_range()
-                .map(cadmpeg_ir::units::FiniteVector::get),
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
             Some([0.0, 2.0])
         );
         let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs } = &pcurve.geometry else {
@@ -559,7 +562,7 @@ fn mixed_plane_and_nurbs_faces_round_trip_shared_edge() {
         assert_eq!(
             decoded.ir().geometry.edges[1]
                 .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get),
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
             Some([30.0, 32.0])
         );
         let shared_uses = decoded
@@ -608,7 +611,7 @@ fn mixed_plane_and_nurbs_faces_round_trip_shared_edge() {
             .find(|pcurve| {
                 pcurve
                     .parameter_range()
-                    .map(cadmpeg_ir::units::FiniteVector::get)
+                    .map(cadmpeg_ir::scalar::FiniteVector::get)
                     == Some([30.0, 32.0])
                     && pcurve
                         .fit_tolerance()
@@ -781,7 +784,7 @@ fn large_domain_trim_finding(
         },
         metadata: PcurveMetadata::general(
             None,
-            Some(cadmpeg_ir::units::FiniteVector::new(domain).expect("finite fixture range")),
+            Some(cadmpeg_ir::scalar::FiniteVector::new(domain).expect("finite fixture range")),
             Some(
                 cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(0.001)
                     .expect("finite non-negative fixture tolerance"),

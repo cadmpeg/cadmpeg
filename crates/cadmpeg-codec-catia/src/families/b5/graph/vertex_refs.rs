@@ -2,7 +2,7 @@
 
 use super::super::vecmath::coordinates;
 use super::B5LogicalVertex;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

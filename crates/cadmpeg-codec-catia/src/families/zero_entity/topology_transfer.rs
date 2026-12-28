@@ -2,7 +2,7 @@
 //! Lower complete zero-entity endpoint relations into neutral B-rep topology.
 
 use cadmpeg_core::decode::{u64_from_index, WorkBudget};
-use cadmpeg_ir::eval::nurbs_domain_knots;
+use cadmpeg_ir::geometry::nurbs::nurbs_domain_knots;
 
 use std::collections::{HashMap, HashSet};
 
@@ -14,12 +14,12 @@ use cadmpeg_ir::ids::{
     SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{
     radial_rings, Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Region, Sense, Shell,
     Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::admission::FamilyEntityAdmission;
@@ -71,6 +71,14 @@ pub(in crate::families::zero_entity) struct ZeroEntityTopologyCounts {
 }
 
 #[derive(Debug, Clone)]
+struct OrientedCurve {
+    id: CurveId,
+    parameter_range: [f64; 2],
+    /// Whether the curve still has a geometry that the range can address.
+    placed: bool,
+}
+
+#[derive(Debug, Clone)]
 struct Occurrence {
     support_record_ordinal: u32,
     support_pos: usize,
@@ -80,7 +88,7 @@ struct Occurrence {
     oriented_endpoints: [FinitePoint3; 2],
     model_parameters: Option<[f64; 2]>,
     curve: CurveId,
-    oriented_curve: Option<(CurveId, [f64; 2])>,
+    oriented_curve: Option<OrientedCurve>,
     pcurve: Option<OccurrencePcurve>,
 }
 
@@ -315,56 +323,59 @@ pub(super) fn transfer_closed_face_topology(
                 }
             };
             let raw_is_oriented = raw_indices == [0, 1];
-            let (oriented_curve, oriented_curve_parameter_range) =
-                if let Some((parameter_range, reversed)) = direct_orientation {
-                    let needs_reverse = reversed == raw_is_oriented;
-                    if needs_reverse {
-                        let reversed_range = reverse_support_curve(
-                            ir,
-                            curve_index,
-                            construction,
-                            parameter_range,
-                            refusal,
-                        );
-                        if reversed_range.is_none() {
-                            if construction.is_some() {
-                                return None;
-                            }
-                            ir.geometry.curves[curve_index].geometry =
-                                CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
-                                    record: None,
-                                });
+            let (parameter_range, placed) = if let Some((parameter_range, reversed)) =
+                direct_orientation
+            {
+                let needs_reverse = reversed == raw_is_oriented;
+                if needs_reverse {
+                    let reversed_range = reverse_support_curve(
+                        ir,
+                        curve_index,
+                        construction,
+                        parameter_range,
+                        refusal,
+                    );
+                    if reversed_range.is_none() {
+                        if construction.is_some() {
+                            return None;
                         }
-                        admitted!(annotations
-                            .derived(&occurrence.curve, "geometry")
-                            .map(|_| ())
-                            .map_err(cadmpeg_core::CodecError::from));
-                        (
-                            copied_id!(occurrence.curve, CurveId),
-                            reversed_range.unwrap_or(parameter_range),
-                        )
-                    } else {
-                        (copied_id!(occurrence.curve, CurveId), parameter_range)
-                    }
-                } else {
-                    let parameter_range = source_range.or_else(|| {
-                        occurrence
-                            .pcurve
-                            .as_ref()
-                            .map(|pcurve| pcurve.parameter_range)
-                    })?;
-                    let curve = &mut ir.geometry.curves[curve_index];
-                    if construction.is_none() {
-                        curve.geometry =
+                        ir.geometry.curves[curve_index].geometry =
                             CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None });
                     }
                     admitted!(annotations
                         .derived(&occurrence.curve, "geometry")
                         .map(|_| ())
                         .map_err(cadmpeg_core::CodecError::from));
-                    (copied_id!(occurrence.curve, CurveId), parameter_range)
-                };
-            occurrence.oriented_curve = Some((oriented_curve, oriented_curve_parameter_range));
+                    (
+                        reversed_range.unwrap_or(parameter_range),
+                        reversed_range.is_some(),
+                    )
+                } else {
+                    (parameter_range, true)
+                }
+            } else {
+                let parameter_range = source_range.or_else(|| {
+                    occurrence
+                        .pcurve
+                        .as_ref()
+                        .map(|pcurve| pcurve.parameter_range)
+                })?;
+                let curve = &mut ir.geometry.curves[curve_index];
+                if construction.is_none() {
+                    curve.geometry =
+                        CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None });
+                }
+                admitted!(annotations
+                    .derived(&occurrence.curve, "geometry")
+                    .map(|_| ())
+                    .map_err(cadmpeg_core::CodecError::from));
+                (parameter_range, construction.is_some())
+            };
+            occurrence.oriented_curve = Some(OrientedCurve {
+                id: copied_id!(occurrence.curve, CurveId),
+                parameter_range,
+                placed,
+            });
         }
 
         let support_count = support_runs
@@ -567,7 +578,7 @@ pub(super) fn transfer_closed_face_topology(
                 geometry: pcurve.geometry.clone(),
                 metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
                     None,
-                    Some(cadmpeg_ir::units::FiniteVector::new(
+                    Some(cadmpeg_ir::scalar::FiniteVector::new(
                         pcurve.parameter_range,
                     )?),
                     None,
@@ -606,8 +617,10 @@ pub(super) fn transfer_closed_face_topology(
                 candidate.record_ordinal,
                 EdgeId::mint
             ));
-            let (oriented_curve, parameter_range) = first_occurrence.oriented_curve.as_ref()?;
-            let param_range = Some(*parameter_range);
+            let oriented_curve = first_occurrence.oriented_curve.as_ref()?;
+            let param_range = oriented_curve
+                .placed
+                .then_some(oriented_curve.parameter_range);
             let oriented_vertices = &occurrence_vertex_pairs
                 [*occurrence_by_support.get(&candidate.uses[0].support_record_ordinal)?];
             admitted!(annotate(
@@ -648,7 +661,7 @@ pub(super) fn transfer_closed_face_topology(
                 ..Edge::new(
                     copied_id!(edge_id, EdgeId),
                     cadmpeg_ir::topology::EdgeCarrier::new(
-                        Some(copied_id!(oriented_curve, CurveId)),
+                        Some(copied_id!(oriented_curve.id, CurveId)),
                         param_range,
                     )
                     .ok()?,
@@ -793,15 +806,15 @@ pub(super) fn transfer_closed_face_topology(
                     } else {
                         return None;
                     };
-                    let (curve, parameter_range) = occurrence.oriented_curve.as_ref()?;
-                    let (first_curve, _) = first_occurrence.oriented_curve.as_ref()?;
-                    let use_curve = if curve == first_curve {
+                    let curve = occurrence.oriented_curve.as_ref()?;
+                    let first_curve = first_occurrence.oriented_curve.as_ref()?;
+                    let use_curve = if curve.id == first_curve.id {
                         None
                     } else {
                         Some(cadmpeg_ir::topology::CoedgeUseCurve {
-                            curve: copied_id!(curve, CurveId),
-                            parameter_range: cadmpeg_ir::topology::ParameterInterval::new(
-                                *parameter_range,
+                            curve: copied_id!(curve.id, CurveId),
+                            parameter_range: cadmpeg_ir::scalar::ParameterInterval::new(
+                                curve.parameter_range,
                             )
                             .ok()?,
                         })
@@ -1063,8 +1076,8 @@ mod tests {
     use cadmpeg_ir::ids::CurveId;
     use cadmpeg_ir::ids::SurfaceId;
     use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::topology::BodyKind;
-    use cadmpeg_ir::units::FinitePoint3;
     use cadmpeg_ir::AnnotationBuilder;
 
     fn support(ordinal: u32, start: Point3, end: Point3) -> ZeroEntitySupportOccurrence {
@@ -1468,10 +1481,18 @@ mod tests {
         carrier: &CurveGeometry,
         parameters: [f64; 2],
     ) -> (CadIr, Vec<ZeroEntitySupportRun>) {
-        let mut runs = vec![run(10, 1, TRIANGLE, false), run(11, 4, TRIANGLE, true)];
+        let mut runs = triangle_runs();
         runs[1].supports[1].model_curve = Some(carrier.clone());
         runs[1].supports[1].model_parameters =
             Some(crate::test_support::test_b5::finite_pair(parameters));
+        (with_support_curves(&runs), runs)
+    }
+
+    fn triangle_runs() -> Vec<ZeroEntitySupportRun> {
+        vec![run(10, 1, TRIANGLE, false), run(11, 4, TRIANGLE, true)]
+    }
+
+    fn with_support_curves(runs: &[ZeroEntitySupportRun]) -> CadIr {
         let mut ir = CadIr::empty();
         ir.geometry
             .surfaces
@@ -1482,7 +1503,7 @@ mod tests {
                 support.model_curve.clone().expect("fixture carrier"),
             ));
         }
-        (ir, runs)
+        ir
     }
 
     fn transfer(
@@ -1679,6 +1700,55 @@ mod tests {
         incomplete.edges.pop();
         assert_eq!(transfer(&mut ir, &runs, &incomplete), None);
         assert_eq!(ir.geometry, source.geometry);
+    }
+
+    #[test]
+    fn an_edge_on_a_curve_that_becomes_unknown_has_no_parameter_range() {
+        let far = CurveGeometry::Solved(SolvedCurveGeometry::Parabola(
+            cadmpeg_ir::geometry::analytic::ParabolaCurve::try_new(
+                Point3::new(10.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, -1.0),
+                Vector3::new(-1.0, 0.0, 0.0),
+                0.25,
+            )
+            .expect("valid ParabolaCurve fixture"),
+        ));
+        for (run, support, on_edge) in [(1, 1, false), (0, 1, true)] {
+            let mut runs = triangle_runs();
+            runs[run].supports[support].model_curve = Some(far.clone());
+            runs[run].supports[support].model_parameters =
+                Some(crate::test_support::test_b5::finite_pair([0.0, 2.0]));
+            let ordinal = runs[run].supports[support].record_ordinal;
+            let mut ir = with_support_curves(&runs);
+            transfer(&mut ir, &runs, &allocation(&runs)).expect("topology remains transferable");
+
+            let curve = ir
+                .geometry
+                .curves
+                .iter()
+                .find(|curve| curve.id == test_curve_id(ordinal))
+                .expect("the curve stays");
+            assert!(matches!(
+                curve.geometry,
+                CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None })
+            ));
+            let edges: Vec<_> = ir
+                .geometry
+                .edges
+                .iter()
+                .filter(|edge| edge.curve() == Some(&curve.id))
+                .collect();
+            assert_eq!(edges.len(), usize::from(on_edge));
+            assert!(edges.iter().all(|edge| edge.param_range().is_none()));
+            let uses = ir
+                .geometry
+                .coedges
+                .iter()
+                .filter_map(|coedge| coedge.use_curve.as_ref())
+                .filter(|used| used.curve == curve.id)
+                .count();
+            assert_eq!(uses, usize::from(!on_edge));
+        }
     }
 }
 

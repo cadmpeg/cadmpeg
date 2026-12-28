@@ -11,7 +11,6 @@ use crate::design::decode::meta::{
     asset_settings_registration, decode_types, metadata_for_bulk_stream,
     scan_cached_primary_frames, stream_types_by_class_tag, AssetSettingsRegistration,
 };
-use crate::design::decode::record::is_fatal;
 use crate::design::decode::scopes::position::has_no_references;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::design::decode::text::design_record_id;
@@ -21,6 +20,7 @@ use crate::layout::grouped_recipe_reference_prefix as grouped_recipe;
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
@@ -1944,11 +1944,9 @@ fn registered_dimension_frames(
     }) else {
         return Ok(Vec::new());
     };
-    let frames = match scan_cached_primary_frames(scan, bulk_entry_name) {
-        Ok(frames) => frames.unwrap_or_default(),
-        Err(error) if is_fatal(&error) => return Err(error),
-        Err(_) => return Ok(Vec::new()),
-    };
+    let frames = readable(scan_cached_primary_frames(scan, bulk_entry_name))?
+        .flatten()
+        .unwrap_or_default();
     Ok(frames
         .iter()
         .filter(|frame| {
@@ -2005,7 +2003,7 @@ fn frame_owner(bytes: &[u8], start: usize, end: usize) -> Option<u32> {
     let record_index = View::u32_le_at(bytes, start.checked_add(7)?)?;
     let operands = start.checked_add(24)?;
     let scan_end = end.checked_add(11)?.min(bytes.len());
-    let (paired, _) = paired_record(bytes.get(..scan_end)?, operands, record_index)
+    let (paired, _) = paired_record(bytes.get(..scan_end)?, None, operands, record_index)
         .filter(|(paired, _)| *paired < end)?;
     let reaches_paired = |run_end: usize| {
         bytes

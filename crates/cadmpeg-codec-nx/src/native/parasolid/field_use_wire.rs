@@ -9,7 +9,6 @@ use cadmpeg_parasolid::xt::attribute::FieldPosition;
 use super::{ParasolidAttributeFieldUse, ParasolidAttributeFieldValueKind};
 
 #[derive(Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
 pub(super) struct FieldUseWire {
     /// Globally unique relation identity.
     id: String,
@@ -70,26 +69,6 @@ impl Serialize for ParasolidAttributeFieldUse {
             inflated_offset: self.inflated_offset,
         }
         .serialize(serializer)
-    }
-}
-
-#[cfg(test)]
-impl From<ParasolidAttributeFieldUse> for FieldUseWire {
-    fn from(value: ParasolidAttributeFieldUse) -> Self {
-        Self {
-            field_ordinal: value.position.field_ordinal(),
-            reference_ordinal: value.position.reference_ordinal(),
-            field_code: value.value_kind.field_code(),
-            id: value.id,
-            stream_ordinal: value.stream_ordinal,
-            attribute_class_use: value.attribute_class_use,
-            entity_51_record: value.entity_51_record,
-            attribute_definition: value.attribute_definition,
-            value_kind: value.value_kind,
-            value_use: value.value_use,
-            value_record: value.value_record,
-            inflated_offset: value.inflated_offset,
-        }
     }
 }
 

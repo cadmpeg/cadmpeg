@@ -65,7 +65,7 @@ pub fn frame(
     width: RefWidth,
 ) -> Result<Vec<Record>, StreamError> {
     framed(bytes, start, |ctx| {
-        crate::sab::frame(ctx, bytes, start, limit, width, None)
+        crate::sab::frame(ctx, bytes, start, limit, width)
     })
 }
 
@@ -77,7 +77,7 @@ pub fn frame_history(
     width: RefWidth,
 ) -> Result<Vec<Record>, StreamError> {
     framed(bytes, start, |ctx| {
-        crate::sab::frame_history(ctx, bytes, start, limit, width, None)
+        crate::sab::frame_history(ctx, bytes, start, limit, width)
     })
 }
 

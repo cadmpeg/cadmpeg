@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
 
 use crate::codec::{
-    Codec, CodecBackend, Confidence, DecodeBody, DecodeOptions, DecodeResult, Decoded, FormatId,
+    Codec, CodecBackend, Confidence, DecodeBody, DecodeOptions, DecodeResult, Decoded,
 };
 use crate::design::configuration::{
     Arrangement, ArrangementKind, ArrangementRef, DesignConfiguration, OccurrenceOverride,
@@ -17,6 +17,7 @@ use crate::design::scope::OccurrenceDesign;
 use crate::design::selection::{OccurrencePath, PathStep, StepRef, Witness};
 use crate::geometry::nurbs::NurbsCurve;
 use crate::geometry::{Curve, CurveGeometry, InlineCurve, SolvedCurveGeometry};
+use crate::ids::FormatId;
 use crate::ids::{EdgeId, OccurrenceId, ProductDefinitionId};
 use crate::math::Point3;
 use crate::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
@@ -1651,8 +1652,8 @@ fn normalizing_preserves_block_instance_placements_and_references() {
 
     use crate::math::Point2;
     use crate::one_zero::OneZero;
+    use crate::scalar::FinitePoint2;
     use crate::transform::Transform2;
-    use crate::units::FinitePoint2;
 
     let mut ir = CadIr::empty();
     let host: SketchId = id("sketch", "host");

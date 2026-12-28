@@ -7,7 +7,7 @@
 use cadmpeg_ir::declared_measures::{
     DeclaredMeasure, DeclaredQuantity, DeclaredTarget, MeasureBasis,
 };
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use super::Builder;
 use crate::loss::{measure_not_written, StepLossCode};
@@ -250,14 +250,7 @@ impl Builder<'_> {
 
     fn validation_point(&mut self, name: &str, point: &FinitePoint3) -> Ref {
         let point = point.get();
-        self.emitter.emit(
-            "CARTESIAN_POINT",
-            &format!(
-                "'{name}',({},{},{})",
-                Emitter::real(point.x),
-                Emitter::real(point.y),
-                Emitter::real(point.z)
-            ),
-        )
+        self.emitter
+            .named_coordinates("CARTESIAN_POINT", name, [point.x, point.y, point.z])
     }
 }

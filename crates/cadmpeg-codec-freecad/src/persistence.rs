@@ -49,6 +49,7 @@ struct DependencyInfo {
 }
 
 pub(crate) struct Graph {
+    pub(crate) schema: Vocabulary,
     pub(crate) objects: Vec<ObjectRecord>,
     pub(crate) extensions: Vec<ExtensionRecord>,
     pub(crate) properties: Vec<PropertyRecord>,
@@ -487,6 +488,7 @@ pub(crate) fn parse_document(
     }
 
     Ok(Graph {
+        schema,
         objects,
         extensions,
         properties,

@@ -204,51 +204,27 @@ fn native_namespace_retains_all_consolidated_cylinder_layouts() {
     let [explicit, implicit, range_origin] = native.consolidated_cylinders.as_slice() else {
         panic!("three consolidated cylinders")
     };
-    assert_eq!(explicit.payload.layout(), 0x5a);
+    for (cylinder, frame, radius) in [
+        (explicit, [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], 2.0),
+        (implicit, [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], 2.0),
+        (range_origin, [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]], 4.0),
+    ] {
+        let surface = cylinder.surface;
+        assert_eq!(
+            [surface.frame().axis(), surface.frame().reference()]
+                .map(|axis| <[f64; 3]>::from(*axis.as_raw())),
+            frame
+        );
+        assert_eq!(surface.radius().get(), radius);
+        assert_eq!(cylinder.angular_factor, 1.0);
+    }
     assert_eq!(
-        explicit.origin,
-        crate::test_support::test_b5::finite_vector([1.0, 2.0, 3.0])
+        explicit.surface.origin().get(),
+        cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0)
     );
-    assert_eq!(explicit.radius.get(), 2.0);
-    assert!(matches!(
-        explicit.payload,
-        crate::native::CatiaConsolidatedCylinderPayload::Layout5a {
-            frame_token: 0x19,
-            axis,
-            reference_direction,
-        } if axis.get() == [1.0, 0.0, 0.0] && reference_direction.get() == [0.0, 1.0, 0.0]
-    ));
-    assert_eq!(implicit.payload.layout(), 0x52);
-    assert!(matches!(
-        implicit.payload,
-        crate::native::CatiaConsolidatedCylinderPayload::Layout52 { .. }
-    ));
-    assert_eq!(range_origin.payload.layout(), 0x62);
-    assert_eq!(range_origin.radius.get(), 4.0);
-    assert!(matches!(
-        range_origin.payload,
-        crate::native::CatiaConsolidatedCylinderPayload::RangeOrigin {
-            stored_vector,
-            axis,
-            reference_direction,
-            range_origin,
-        } if stored_vector.get() == [0.0, 1.0]
-            && axis.get() == [0.0, 1.0, 0.0]
-            && reference_direction.get() == [0.0, 0.0, 1.0]
-            && range_origin.to_bits()
-                == ((0.0 + 8.0) * 0.5 - std::f64::consts::PI * 4.0).to_bits()
-    ));
+    assert_eq!(range_origin.u_range.endpoints(), [0.0, 8.0]);
 
     crate::test_support::assert_native_round_trip(&native);
-
-    let mut invalid = native;
-    let crate::native::CatiaConsolidatedCylinderPayload::RangeOrigin { range_origin, .. } =
-        &mut invalid.consolidated_cylinders[2].payload
-    else {
-        panic!("range-origin cylinder")
-    };
-    *range_origin += 1.0;
-    crate::test_support::assert_native_load_refuses(&invalid);
 }
 
 #[test]
@@ -423,7 +399,7 @@ fn native_namespace_retains_resolved_consolidated_revolution_carriers() {
             (
                 matched_payload.angular_interval().endpoints(),
                 &matched_payload.parameter_interval().map(
-                    cadmpeg_ir::topology::IncreasingParameterInterval::endpoints
+                    cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints
                 ),
             ),
             (angular_interval, Some([-4.0, 9.0]),)
@@ -453,11 +429,7 @@ fn consolidated_cylinder_frames_round_trip_at_the_stored_pair_tolerance_edge() {
     let [cylinder] = native.consolidated_cylinders.as_slice() else {
         panic!("one consolidated cylinder at the tolerance edge")
     };
-    let crate::native::CatiaConsolidatedCylinderPayload::Layout5a { axis, .. } = cylinder.payload
-    else {
-        panic!("layout 0x5a frame")
-    };
-    assert_eq!(axis.get(), [component, 0.0, 0.0]);
+    assert_eq!(cylinder.surface.frame().reference().as_raw().y, component);
 
     let wire = json::to_value(cylinder).expect("serialize CATIA cylinder");
     assert_eq!(
