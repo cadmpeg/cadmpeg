@@ -629,6 +629,24 @@ impl TrackedUnknownEntry {
     pub const fn triggers(&self) -> PassthroughTriggerMask {
         self.triggers
     }
+
+    /// Structural retention reason for this tracked unknown entry, if any.
+    #[must_use]
+    pub const fn retained_kind(&self) -> Option<crate::brep::loss::RetainedKind> {
+        use crate::brep::loss::RetainedKind;
+        if matches!(self.order_key.pass(), OrderPass::Shells) {
+            return Some(RetainedKind::Shell);
+        }
+        if (self.triggers.0 & PassthroughTriggerMask::INVALID_TVERTEX_TOL) != 0 {
+            Some(RetainedKind::Vertex)
+        } else if (self.triggers.0 & PassthroughTriggerMask::INVALID_TEDGE_TOL) != 0 {
+            Some(RetainedKind::Edge)
+        } else if (self.triggers.0 & PassthroughTriggerMask::EMPTY_HEAD) != 0 {
+            Some(RetainedKind::Unnamed)
+        } else {
+            None
+        }
+    }
 }
 
 /// Layer A tracker covering:
@@ -783,6 +801,23 @@ impl PassthroughUnknownTracker {
     /// Iterate all `Pass::Unknowns` entries in ascending slot order.
     pub fn passthrough_entries(&self) -> impl Iterator<Item = (i64, &Arc<TrackedUnknownEntry>)> {
         self.passthrough_entries.iter()
+    }
+
+    /// Structural retention reasons across both `Pass::Shells` and `Pass::Unknowns`.
+    #[must_use]
+    pub fn retained_kinds(
+        &self,
+    ) -> std::collections::BTreeMap<cadmpeg_ir::ids::UnknownId, crate::brep::loss::RetainedKind>
+    {
+        self.shell_entries
+            .iter()
+            .chain(self.passthrough_entries.iter())
+            .filter_map(|(_, entry)| {
+                entry
+                    .retained_kind()
+                    .map(|kind| (entry.record().id().clone(), kind))
+            })
+            .collect()
     }
 
     /// Iterate all `Pass::Shells` entries in ascending slot order.

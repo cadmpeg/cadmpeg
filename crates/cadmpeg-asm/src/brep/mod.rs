@@ -287,6 +287,8 @@ struct AsmBrepWire {
     unknowns: Vec<UnknownRecord>,
     /// Loss accounting for the report.
     stats: Stats,
+    /// Structural retention reasons recorded alongside `unknowns`.
+    retained_kinds: std::collections::BTreeMap<cadmpeg_ir::ids::UnknownId, loss::RetainedKind>,
 }
 
 #[cfg(feature = "schema")]
@@ -339,7 +341,7 @@ impl<'de> Deserialize<'de> for AsmBrep {
             withheld: Vec::new(),
             undecoded_procedural_curve_edges: Vec::new(),
             approximated_procedural_curve_edges: Vec::new(),
-            retained_kinds: std::collections::BTreeMap::new(),
+            retained_kinds: wire.retained_kinds,
         })
     }
 }

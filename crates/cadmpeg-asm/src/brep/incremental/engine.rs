@@ -284,6 +284,8 @@ pub struct AsmStepOutput {
     trace_totals: AdditiveTraceTotals,
     chain_order_body_regions: SlotPagedMap<Arc<[RegionId]>>,
     chain_order_shell_faces: SlotPagedMap<Arc<[FaceId]>>,
+    retained_kinds:
+        std::collections::BTreeMap<cadmpeg_ir::ids::UnknownId, crate::brep::loss::RetainedKind>,
 }
 
 impl AsmStepOutput {
@@ -370,6 +372,7 @@ impl AsmStepOutput {
                 .arenas
                 .approximated_procedural_curve_edges
                 .to_vec(),
+            retained_kinds: self.retained_kinds.clone(),
             ..AsmBrep::default()
         }
     }
@@ -781,6 +784,7 @@ impl AsmIncrementalEngine {
             trace_totals: self.state.total_trace_totals(),
             chain_order_body_regions: self.state.chain_order_body_regions.clone(),
             chain_order_shell_faces: self.state.chain_order_shell_faces.clone(),
+            retained_kinds: self.state.unknowns.retained_kinds(),
         };
         out.to_asm_brep()
     }
@@ -2937,6 +2941,7 @@ impl AsmIncrementalEngine {
             trace_totals: total_trace,
             chain_order_body_regions: self.state.chain_order_body_regions.clone(),
             chain_order_shell_faces: self.state.chain_order_shell_faces.clone(),
+            retained_kinds: self.state.unknowns.retained_kinds(),
         })
     }
 
@@ -4558,6 +4563,7 @@ impl AsmIncrementalEngine {
             trace_totals: total_trace,
             chain_order_body_regions: self.state.chain_order_body_regions.clone(),
             chain_order_shell_faces: self.state.chain_order_shell_faces.clone(),
+            retained_kinds: self.state.unknowns.retained_kinds(),
         })
     }
 
@@ -5665,14 +5671,22 @@ fn apply_raw_pcurve_stats(stats: &mut Stats, unit: &RawPcurveUnitResult, add: bo
         stats.pcurve_interval_fallbacks += unit.interval_fallbacks;
         stats.pcurve_tail_flags_dropped += unit.tail_flags_dropped;
     } else {
-        stats.pcurve_interval_fallbacks = stats
-            .pcurve_interval_fallbacks
-            .checked_sub(unit.interval_fallbacks)
-            .unwrap_or(0);
-        stats.pcurve_tail_flags_dropped = stats
-            .pcurve_tail_flags_dropped
-            .checked_sub(unit.tail_flags_dropped)
-            .unwrap_or(0);
+        sub_or_zero(
+            &mut stats.pcurve_interval_fallbacks,
+            unit.interval_fallbacks,
+        );
+        sub_or_zero(
+            &mut stats.pcurve_tail_flags_dropped,
+            unit.tail_flags_dropped,
+        );
+    }
+}
+
+fn sub_or_zero(total: &mut usize, count: usize) {
+    if *total <= count {
+        *total = 0;
+    } else {
+        *total -= count;
     }
 }
 
