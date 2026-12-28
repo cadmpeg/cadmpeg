@@ -1198,7 +1198,7 @@ fn decode_header_chunk(
                     }
                     if notes.earlier_form_assumed {
                         losses.push(crate::loss::F3dLossCode::FeatureFilletSetVersionAssumed.note(format!(
-                            "Fillet {} stores a set or a flag run whose reading is assumed: a set in another form than the current one or of another type or type version than 10, a compact flag run, the current flag run in a scope of another type or type version than 3, a reference with an inline type, sets that state no order, or a set that names no tangency weight; the radius groups of the Fillet then state its sets, without a tangent chain (DR-390).",
+                            "Fillet {} stores a set or a flag run whose reading is assumed: a set in another form than the current one or of another type or type version than 10, a compact flag run, the current flag run in a scope of another type or type version than 3, a reference with an inline type, sets that state no order, or a set that names no tangency weight; the Fillet is then read as one without a set list, without a tangent chain and a curvature continuity (DR-390).",
                             scope.id
                         )));
                     }

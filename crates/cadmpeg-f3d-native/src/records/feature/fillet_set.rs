@@ -39,6 +39,7 @@ impl DesignFilletScope {
     ) -> Self {
         match sets {
             Some(sets) => Self {
+                fixed: fixed.filter(|_| sets.treating_sets().is_empty()),
                 sets: Some(sets),
                 ..Self::default()
             },
@@ -72,8 +73,8 @@ pub struct DesignFilletSetList {
 
 impl DesignFilletSetList {
     /// The sets that state the treatment of the scope: none when a set other
-    /// than a short constant set names no `TangencyWeight` owner. The radius
-    /// groups then state the treatment.
+    /// than a short constant set names no `TangencyWeight` owner. The scope is
+    /// then treated as one without a set list.
     pub fn treating_sets(&self) -> &[DesignFilletSet] {
         let is_open =
             |set: &DesignFilletSet| set.is_unweighted_constant() && !set.is_short_constant();
@@ -85,7 +86,9 @@ impl DesignFilletSetList {
     }
 
     pub fn projects_short_sets(&self, groups: impl IntoIterator<Item = u32>) -> bool {
-        self.sets.iter().any(DesignFilletSet::is_short_constant)
+        self.treating_sets()
+            .iter()
+            .any(DesignFilletSet::is_short_constant)
             && self.supports_set_law_projection()
             && groups
                 .into_iter()

@@ -112,7 +112,7 @@ pub(super) fn validate_fillet_radius_groups<'a>(
                     let explicit_pair_order = scope
                         .and_then(|scope| scope.fillet_sets())
                         .is_some_and(|list| {
-                            list.sets.iter().any(|set| {
+                            list.treating_sets().iter().any(|set| {
                                 set.group_record_index == assignment.group_record_index
                                     && matches!(
                                         set.law,

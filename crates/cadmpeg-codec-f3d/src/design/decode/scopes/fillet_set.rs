@@ -722,9 +722,7 @@ pub(crate) fn settle_fillet_sets(
             }
             continue;
         }
-        if sets.treating_sets().is_empty() {
-            continue;
-        }
+        let is_open = sets.treating_sets().is_empty();
         let owned_parameter = |owner_record_index: u32| {
             scope
                 .sole_owner_at(owner_record_index, parameter_owners)
@@ -750,6 +748,9 @@ pub(crate) fn settle_fillet_sets(
                 continue;
             }
             differs = true;
+            if is_open {
+                continue;
+            }
             let before = group.clone();
             if let Some(law) = set.law.radius_law(owned_parameter) {
                 group.law = law;
@@ -781,7 +782,7 @@ pub(crate) fn fillet_set_conflict_loss(
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
     (!conflicts.is_empty()).then(|| {
         crate::loss::F3dLossCode::FeatureFilletSetConflict.note(format!(
-            "{} Fillet scope(s) store set records whose owners differ from the radius groups paired by owner order; the sets are kept, and each radius group takes the parameters of its set: {}.",
+            "{} Fillet scope(s) store set records whose owners differ from the radius groups paired by owner order; the sets are kept, and each radius group takes the parameters of its set, unless a set of the scope names no tangency weight: {}.",
             conflicts.len(),
             conflicts.join(", ")
         ))

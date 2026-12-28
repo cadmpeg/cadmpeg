@@ -270,10 +270,11 @@ fn paired_weights(paired: PairedWeights) -> (Vec<Option<f64>>, Vec<LossNote>) {
 fn the_radius_groups_state_a_list_with_a_set_that_names_no_weight() {
     let assumed = F3dLossCode::FeatureFilletSetVersionAssumed;
     let omitted = F3dLossCode::FeatureDesignOperandOmitted;
+    let conflict = F3dLossCode::FeatureFilletSetConflict;
     for (layouts, is_radius_first, is_crossed, is_last_weight_unlisted, expected, code) in [
         ([4, 4], true, false, false, [Some(1.1), Some(0.9)], assumed),
-        ([9, 4], true, false, false, [Some(1.1), Some(0.9)], assumed),
-        ([9, 4], false, true, false, [Some(0.9), Some(1.1)], assumed),
+        ([9, 4], true, false, false, [Some(1.1), Some(0.9)], conflict),
+        ([9, 4], false, true, false, [Some(0.9), Some(1.1)], conflict),
         ([4, 4], false, false, true, [Some(0.9), None], omitted),
     ] {
         let (weights, losses) = paired_weights(PairedWeights {
@@ -288,7 +289,33 @@ fn the_radius_groups_state_a_list_with_a_set_that_names_no_weight() {
         assert_eq!(weights, expected, "{layouts:?}");
         let is_charged = |code: F3dLossCode| losses.iter().any(|loss| loss.code == code.kind());
         assert!(is_charged(code), "{layouts:?}");
-        assert!(!is_charged(F3dLossCode::FeatureFilletSetConflict));
+        assert!(is_charged(assumed), "{layouts:?}");
+        assert_eq!(is_charged(conflict), layouts == [9, 4]);
+    }
+}
+
+#[test]
+fn a_radius_group_that_differs_from_a_list_with_an_unnamed_weight_is_valid() {
+    let paired = PairedWeights {
+        layouts: [9, 4],
+        weights: [Some(0.9), Some(1.1)],
+        is_radius_first: false,
+        is_crossed: true,
+        is_last_weight_unlisted: false,
+        is_radius_shared: false,
+        is_chain_off: false,
+    };
+    let bytes = f3d_with_paired_fillet_weights(&synthetic_geometry_smbh(), paired);
+    let result = crate::test_support::native_fixture::decode_full(&bytes);
+    let native = crate::test_support::native_fixture::f3d_native(result.ir());
+    assert_eq!(native.design_fillet_radius_groups.len(), 2);
+    let findings = crate::test_support::with_decode_context(|ctx| {
+        crate::validate::validate_native(ctx, result.ir()).unwrap()
+    });
+    for group in &native.design_fillet_radius_groups {
+        assert!(findings
+            .iter()
+            .all(|finding| finding.entity.as_deref() != Some(group.id.as_str())));
     }
 }
 
