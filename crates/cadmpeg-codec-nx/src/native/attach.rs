@@ -1410,7 +1410,7 @@ fn attach_feature_operations(
                     .and_then(|s| s.parse::<u32>().ok())
                     == Some(matched.body_xmt)
             });
-            if let Some(body) = bodies.next().filter(|_| bodies.next().is_none()) {
+            if let Some(body) = crate::om::unique_candidate(bodies) {
                 let owned = body.id.clone();
                 body_id_candidates.insert(write.id.as_str(), owned);
             }
@@ -2878,10 +2878,11 @@ fn operation_record<'a>(
     operation_label: &str,
     records: &'a [crate::native::features::operation_record::FeatureOperationRecord],
 ) -> Option<&'a crate::native::features::operation_record::FeatureOperationRecord> {
-    let mut matching = records
-        .iter()
-        .filter(|record| record.operation_label == operation_label);
-    matching.next().filter(|_| matching.next().is_none())
+    crate::om::unique_candidate(
+        records
+            .iter()
+            .filter(|record| record.operation_label == operation_label),
+    )
 }
 
 fn linked_face_tables(
