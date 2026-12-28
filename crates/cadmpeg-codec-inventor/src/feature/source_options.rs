@@ -231,3 +231,56 @@ pub(crate) fn controls<'a>(
     }
     options
 }
+
+#[cfg(test)]
+mod tests {
+    use super::controls;
+    use crate::feature::operation::{operands::EdgeRead, Operation};
+    use crate::feature::sheet_metal::SheetMetalProperty;
+    use crate::feature::tests::{test_feature, test_property};
+    use crate::feature::PmDcFeaturePropertyKind;
+    use cadmpeg_ir::design::options::NativeOption;
+
+    #[test]
+    fn corner_seam_ignores_labels_for_unexpected_enum_type_values() {
+        let source = test_feature(10, 20, &[(0, 1), (13, 2)]);
+        let seam_prop = test_property(
+            1,
+            PmDcFeaturePropertyKind::SheetMetal {
+                definition: SheetMetalProperty::Enumeration {
+                    type_value: 99,
+                    value: 0,
+                },
+            },
+        );
+        let relief_prop = test_property(
+            2,
+            PmDcFeaturePropertyKind::SheetMetal {
+                definition: SheetMetalProperty::Enumeration {
+                    type_value: 99,
+                    value: 100,
+                },
+            },
+        );
+        let operation = Operation::CornerSeam {
+            edges: EdgeRead::Native("edges".to_owned()),
+            seam: None,
+        };
+        let options = controls(&operation, &source, |ordinal| match ordinal {
+            1 => Some(&seam_prop),
+            2 => Some(&relief_prop),
+            _ => None,
+        });
+        for key in [
+            cadmpeg_ir::codec_name!("inventor:seam_option"),
+            cadmpeg_ir::codec_name!("inventor:gap_measure"),
+            cadmpeg_ir::codec_name!("inventor:relief_shape"),
+        ] {
+            assert!(
+                !matches!(options.get(&key), Some(NativeOption::Text(_))),
+                "unexpected text label for {key:?}: {:?}",
+                options.get(&key)
+            );
+        }
+    }
+}

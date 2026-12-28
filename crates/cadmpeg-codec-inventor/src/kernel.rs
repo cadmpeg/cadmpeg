@@ -559,6 +559,22 @@ mod tests {
     }
 
     #[test]
+    fn parse_carrier_reports_truncated_location_on_short_payload() {
+        let full = carrier_fixture(b"ASM BinaryFile4 synthetic", 18);
+        for len in [4, 14] {
+            let slice = &full[..len];
+            with_view(slice, |view| {
+                let err = parse_carrier(view, &cadmpeg_ir::identity_key!("token"), 7, 100, 18)
+                    .expect_err("truncated carrier");
+                assert!(
+                    matches!(err, CodecError::Truncated { .. }),
+                    "len {len}: expected Truncated, got {err:?}"
+                );
+            });
+        }
+    }
+
+    #[test]
     fn typed_carrier_envelope_selects_family_and_exact_footer() {
         let bytes = carrier_fixture(b"ASM BinaryFile4 synthetic", 18);
         with_view(&bytes, |view| {
