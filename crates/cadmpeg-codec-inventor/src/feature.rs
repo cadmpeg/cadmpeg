@@ -1057,100 +1057,112 @@ fn parse_pattern_feature(
     version: u8,
     family: PmDcPatternFamily,
 ) -> Result<PmDcPatternFeaturePayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = state_content_header(&mut cursor, version)?;
-    let state = cursor.u32("pattern-feature state")?.cast_signed();
-    let outline_value = cursor.u32("pattern-feature outline value")?;
-    let properties = reference_list(&mut cursor, 2, "pattern-feature properties")?;
-    let value = cursor.u32("pattern-feature value")?;
-    let participants = reference_list(&mut cursor, 2, "pattern-feature participants")?;
-    let mut property_slots = Vec::new();
-    for _ in 0..6 {
-        property_slots.push(cursor.reference("pattern-feature property slot")?);
-    }
-    let control = cursor.u8("pattern-feature control")?;
-    let mut extension_values = Vec::new();
-    match family {
-        PmDcPatternFamily::Rectangular if version >= 29 => {
-            pattern_slots(&mut cursor, 12, &mut property_slots)?;
-            pattern_values(&mut cursor, 8, &mut extension_values)?;
-            pattern_slots(&mut cursor, 14, &mut property_slots)?;
-            if version >= 30 {
-                pattern_values(&mut cursor, 6, &mut extension_values)?;
+    crate::pmdc::parse_state_record(
+        source,
+        version,
+        "pattern-feature state",
+        "pattern feature",
+        |cursor, header, state| {
+            let outline_value = cursor.u32("pattern-feature outline value")?;
+            let properties = reference_list(cursor, 2, "pattern-feature properties")?;
+            let value = cursor.u32("pattern-feature value")?;
+            let participants = reference_list(cursor, 2, "pattern-feature participants")?;
+            let mut property_slots = Vec::new();
+            for _ in 0..6 {
+                property_slots.push(cursor.reference("pattern-feature property slot")?);
             }
-        }
-        PmDcPatternFamily::Rectangular => {
-            let remaining = if version > 20 { 26 } else { 20 };
-            pattern_slots(&mut cursor, remaining, &mut property_slots)?;
-        }
-        PmDcPatternFamily::Circular => {
-            let slots = cursor.remaining() / 4;
-            pattern_slots(&mut cursor, slots, &mut property_slots)?;
-        }
-        PmDcPatternFamily::Mirror => {
-            pattern_slots(&mut cursor, 5, &mut property_slots)?;
-            if version > 20 {
-                pattern_values(&mut cursor, 6, &mut extension_values)?;
+            let control = cursor.u8("pattern-feature control")?;
+            let mut extension_values = Vec::new();
+            match family {
+                PmDcPatternFamily::Rectangular if version >= 29 => {
+                    pattern_slots(cursor, 12, &mut property_slots)?;
+                    pattern_values(cursor, 8, &mut extension_values)?;
+                    pattern_slots(cursor, 14, &mut property_slots)?;
+                    if version >= 30 {
+                        pattern_values(cursor, 6, &mut extension_values)?;
+                    }
+                }
+                PmDcPatternFamily::Rectangular => {
+                    let remaining = if version > 20 { 26 } else { 20 };
+                    pattern_slots(cursor, remaining, &mut property_slots)?;
+                }
+                PmDcPatternFamily::Circular => {
+                    let slots = cursor.remaining() / 4;
+                    pattern_slots(cursor, slots, &mut property_slots)?;
+                }
+                PmDcPatternFamily::Mirror => {
+                    pattern_slots(cursor, 5, &mut property_slots)?;
+                    if version > 20 {
+                        pattern_values(cursor, 6, &mut extension_values)?;
+                    }
+                    if version >= 29 {
+                        pattern_slots(cursor, 1, &mut property_slots)?;
+                        pattern_values(cursor, 8, &mut extension_values)?;
+                        pattern_slots(cursor, 1, &mut property_slots)?;
+                    } else {
+                        pattern_slots(cursor, 2, &mut property_slots)?;
+                    }
+                }
             }
-            if version >= 29 {
-                pattern_slots(&mut cursor, 1, &mut property_slots)?;
-                pattern_values(&mut cursor, 8, &mut extension_values)?;
-                pattern_slots(&mut cursor, 1, &mut property_slots)?;
-            } else {
-                pattern_slots(&mut cursor, 2, &mut property_slots)?;
-            }
-        }
-    }
-    cursor.finish("pattern feature")?;
-    Ok(PmDcPatternFeaturePayload {
-        save_version_major: version,
-        header,
-        state,
-        outline_value,
-        properties,
-        value,
-        participants,
-        family,
-        property_slots,
-        control,
-        extension_values,
-    })
+            Ok(PmDcPatternFeaturePayload {
+                save_version_major: version,
+                header,
+                state,
+                outline_value,
+                properties,
+                value,
+                participants,
+                family,
+                property_slots,
+                control,
+                extension_values,
+            })
+        },
+    )
 }
 
 pub(crate) fn parse_feature(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = state_content_header(&mut cursor, version)?;
-    let state = cursor.u32("feature state")?.cast_signed();
-    let outline_value = cursor.u32("feature outline value")?;
-    let properties = reference_list(&mut cursor, 2, "feature property list")?;
-    let value = cursor.u32("feature value")?;
-    cursor.finish("feature")?;
-    Ok(PmDcFeaturePayload {
-        save_version_major: version,
-        header,
-        state,
-        outline_value,
-        properties,
-        value,
-    })
+    crate::pmdc::parse_state_record(
+        source,
+        version,
+        "feature state",
+        "feature",
+        |cursor, header, state| {
+            let outline_value = cursor.u32("feature outline value")?;
+            let properties = reference_list(cursor, 2, "feature property list")?;
+            let value = cursor.u32("feature value")?;
+            Ok(PmDcFeaturePayload {
+                save_version_major: version,
+                header,
+                state,
+                outline_value,
+                properties,
+                value,
+            })
+        },
+    )
 }
 
 fn parse_terminator(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeatureTerminatorPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = state_content_header(&mut cursor, version)?;
-    let state = cursor.u32("feature terminator state")?.cast_signed();
-    cursor.finish("feature terminator")?;
-    Ok(PmDcFeatureTerminatorPayload {
-        save_version_major: version,
-        header,
-        state,
-    })
+    crate::pmdc::parse_state_record(
+        source,
+        version,
+        "feature terminator state",
+        "feature terminator",
+        |_, header, state| {
+            Ok(PmDcFeatureTerminatorPayload {
+                save_version_major: version,
+                header,
+                state,
+            })
+        },
+    )
 }
 
 type PropertyParser =
