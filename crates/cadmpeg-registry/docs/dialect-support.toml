@@ -950,6 +950,26 @@ built: no .ipt or .iam file exists in the repository, so the profile's L1
 has no fixture"""
 
 [[support]]
+dialect = "inventor:idw"
+read = "detected"
+write = "none"
+reason = """
+content detection, CFB container inspection, RSe segment and drawing-record
+inventory, OLE summary/design-tracking metadata and referenced-model
+extraction, and explicit losses for unmodeled 2D drawing views, sheets, and
+annotations; no real .idw fixture is committed"""
+
+[[support]]
+dialect = "inventor:ipn"
+read = "detected"
+write = "none"
+reason = """
+content detection, CFB container inspection, RSe segment inventory, OLE
+summary/design-tracking metadata and referenced-model extraction, and explicit
+losses for unmodeled exploded-view tweaks, trails, and storyboard timelines; no
+real .ipn fixture is committed"""
+
+[[support]]
 dialect = "inventor:unknown"
 read = "unclassified-recovered"
 write = "none"
