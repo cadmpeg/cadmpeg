@@ -152,11 +152,13 @@ impl<'a> Index<'a> {
                             previous.entry(member).or_insert_with(|| id.clone());
                         }
                     }
-                    if kinds
-                        .get(member)
-                        .is_some_and(|kind| super::first_feature::is_solid_feature(kind))
-                    {
-                        if let Some(id) = features.get(member) {
+                    if let (Some(kind), Some(id)) = (kinds.get(member), features.get(member)) {
+                        if !super::is_sketch(kind)
+                            && !crate::type_names::is_datum(kind)
+                            && !super::is_part_construction_geometry(kind)
+                            && !super::is_binder(kind)
+                            && !is_app_datum(kind)
+                        {
                             prior = Some(id);
                         }
                     }
@@ -302,16 +304,22 @@ fn seeds(
     {
         if let Some(feature) = features.get(target) {
             seeds.push(feature.clone());
-        } else if !references.objects.get(target).is_some_and(|object| {
-            matches!(
-                object.type_name.as_str(),
-                "App::Line" | "App::Plane" | "App::Point" | "App::CoordinateSystem"
-            )
-        }) {
+        } else if !references
+            .objects
+            .get(target)
+            .is_some_and(|object| is_app_datum(&object.type_name))
+        {
             return None;
         }
     }
     (!seeds.is_empty()).then_some(seeds)
+}
+
+fn is_app_datum(kind: &str) -> bool {
+    matches!(
+        kind,
+        "App::Line" | "App::Plane" | "App::Point" | "App::CoordinateSystem"
+    )
 }
 
 fn stage_seeds(stage: &str, sources: Sources<'_, '_>) -> Option<Vec<FeatureId>> {

@@ -73,12 +73,18 @@ fn read_direction(
     Ok(direction)
 }
 
+pub(super) fn read_real_pair(
+    source: &mut impl RecordSource,
+    label: &str,
+) -> Result<[FiniteReal; 2], CodecError> {
+    Ok([source.real(label)?, source.real(label)?])
+}
+
 pub(super) fn read_range(
     source: &mut impl RecordSource,
     label: &str,
 ) -> Result<[FiniteReal; 2], CodecError> {
-    let range = [source.real(label)?, source.real(label)?];
-    increasing_range(label, range)
+    increasing_range(label, read_real_pair(source, label)?)
 }
 
 fn nested<T, N>(admit: fn(T) -> Result<N, String>, record: T) -> Result<N, CodecError> {

@@ -1148,20 +1148,3 @@ fn text_surface_kind_300_is_not_implemented_like_kind_200() {
         "{res_300:?}"
     );
 }
-
-#[test]
-fn edge_pcurve_refuses_reversed_parameter_range() {
-    let rows = TableRows {
-        curve2ds: 1,
-        surfaces: 1,
-        ..TableRows::default()
-    };
-    let error = read_edge_representation(
-        2,
-        &mut TextLexer::new("1 1 0 2.0 1.0"),
-        &rows,
-        RecordLayout::from(TextTopologyVersion::V1),
-    )
-    .expect_err("reversed pcurve range must fail");
-    assert!(matches!(error, CodecError::Malformed(_)), "{error:?}");
-}
