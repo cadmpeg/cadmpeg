@@ -1090,28 +1090,37 @@ fn emit_standard_extrusion_definition(
     Ok(ProceduralSurfaceDefinition::Extrusion(definition))
 }
 
+fn insert_agreeing<K: Eq + std::hash::Hash, V>(
+    table: &mut HashMap<K, Option<V>>,
+    key: K,
+    value: V,
+    agrees: impl FnOnce(&V, &V) -> bool,
+) {
+    match table.get_mut(&key) {
+        Some(stored) => {
+            if stored
+                .as_ref()
+                .is_some_and(|existing| !agrees(existing, &value))
+            {
+                *stored = None;
+            }
+        }
+        None => {
+            table.insert(key, Some(value));
+        }
+    }
+}
+
 fn standard_freeform_e5_carrier_ids(data: &[u8]) -> HashMap<u32, u32> {
     let mut face_surfaces = HashMap::<u32, Option<u32>>::new();
     for (face, surface) in crate::families::e5::graph::face_surface_references(data) {
-        if let Some(stored) = face_surfaces.get_mut(&face) {
-            if *stored != Some(surface) {
-                *stored = None;
-            }
-        } else {
-            face_surfaces.insert(face, Some(surface));
-        }
+        insert_agreeing(&mut face_surfaces, face, surface, PartialEq::eq);
     }
 
     let mut wrappers = HashMap::<u32, Option<u32>>::new();
     for wrapper in crate::families::e5::records::e5_surface_wrappers(data) {
         let surface = wrapper.underlying_surface();
-        if let Some(stored) = wrappers.get_mut(&wrapper.record_id) {
-            if *stored != Some(surface) {
-                *stored = None;
-            }
-        } else {
-            wrappers.insert(wrapper.record_id, Some(surface));
-        }
+        insert_agreeing(&mut wrappers, wrapper.record_id, surface, PartialEq::eq);
     }
     let record_classes = crate::families::e5::graph::unique_record_classes(data);
     let mut carriers = HashMap::new();
@@ -1149,19 +1158,12 @@ fn associate_standard_freeform_e5_surfaces(
 
     let mut surfaces = HashMap::<u32, Option<(SurfaceGeometry, bool)>>::new();
     for surface in crate::families::e5::records::e5_surfaces(data, file_offset, refusal)? {
-        if let Some(stored) = surfaces.get_mut(&surface.record_id) {
-            if stored
-                .as_ref()
-                .is_some_and(|(geometry, _)| geometry != &surface.geometry)
-            {
-                *stored = None;
-            }
-        } else {
-            surfaces.insert(
-                surface.record_id,
-                Some((surface.geometry, surface.assumed_form)),
-            );
-        }
+        insert_agreeing(
+            &mut surfaces,
+            surface.record_id,
+            (surface.geometry, surface.assumed_form),
+            |existing, incoming| existing.0 == incoming.0,
+        );
     }
     let mut associated = HashMap::new();
     for record in records {
@@ -1251,13 +1253,7 @@ fn associate_standard_freeform_e5_rolling_ball_jets(
     let carrier_ids = standard_freeform_e5_carrier_ids(data);
     let mut jets = HashMap::<u32, Option<&crate::families::e5::records::E5RollingBallJet>>::new();
     for jet in decoded_jets {
-        if let Some(stored) = jets.get_mut(&jet.record_id) {
-            if stored.is_some_and(|existing| existing != jet) {
-                *stored = None;
-            }
-        } else {
-            jets.insert(jet.record_id, Some(jet));
-        }
+        insert_agreeing(&mut jets, jet.record_id, jet, PartialEq::eq);
     }
     let mut associated = HashMap::new();
     for record in records {
@@ -1288,6 +1284,33 @@ fn associate_standard_freeform_e5_rolling_ball_jets(
         );
     }
     associated
+}
+
+fn merge_e5_freeform_geometries(
+    geometries: &mut HashMap<u32, SurfaceGeometry>,
+    e5_tags: &mut HashSet<u32>,
+    assumed_tags: &mut HashSet<u32>,
+    incoming: HashMap<u32, (SurfaceGeometry, bool)>,
+) {
+    for (tag, (geometry, assumed_form)) in incoming {
+        match geometries.get(&tag) {
+            Some(existing) if existing != &geometry => {
+                if !assumed_form {
+                    geometries.remove(&tag);
+                    e5_tags.remove(&tag);
+                    assumed_tags.remove(&tag);
+                }
+            }
+            Some(_) => {}
+            None => {
+                geometries.insert(tag, geometry);
+                e5_tags.insert(tag);
+                if assumed_form {
+                    assumed_tags.insert(tag);
+                }
+            }
+        }
+    }
 }
 
 fn add_e5_rolling_ball_procedures(
@@ -1955,7 +1978,15 @@ fn merge_standard_population_outputs(
             );
         }
         merge_population_losses(&mut merged.report.losses, output.report.losses, &scope)?;
-        merged.given_up.extend(output.given_up);
+        for mut part in output.given_up {
+            part.rename_released(ctx, |id| {
+                remap
+                    .get(id)
+                    .cloned()
+                    .unwrap_or_else(|| rescope_standard_id(id, &scope))
+            })?;
+            merged.given_up.push(part);
+        }
         shared_provenance_index = next_shared_index;
     }
     for (key, value) in population_coverage {
@@ -2295,13 +2326,12 @@ fn try_decode_standard_population<'a>(
     };
     let mut e5_freeform_tags = HashSet::new();
     let mut assumed_e5_tags = HashSet::new();
-    for (tag, (geometry, assumed_form)) in e5_freeform_geometries {
-        freeform_geometries.insert(tag, geometry);
-        e5_freeform_tags.insert(tag);
-        if assumed_form {
-            assumed_e5_tags.insert(tag);
-        }
-    }
+    merge_e5_freeform_geometries(
+        &mut freeform_geometries,
+        &mut e5_freeform_tags,
+        &mut assumed_e5_tags,
+        e5_freeform_geometries,
+    );
     let mut freeform_procedural_surfaces = std::mem::take(&mut object_evidence.procedural_surfaces);
     let mut assumed_ball_tags = HashSet::new();
     add_e5_rolling_ball_procedures(
@@ -2421,7 +2451,7 @@ fn try_decode_standard_population<'a>(
         {
             continue;
         }
-        let decoded = if prefix.kind == AnalyticSurfaceKind::Plane {
+        let (decoded, plane_disagreed) = if prefix.kind == AnalyticSurfaceKind::Plane {
             let approx_plane = planes
                 .get(&prefix.target)
                 .and_then(crate::families::standard::records::decode_plane);
@@ -2434,9 +2464,9 @@ fn try_decode_standard_population<'a>(
                     prefix.target,
                 ))]);
             }
-            selected
+            (selected, disagreement.is_some())
         } else {
-            curved_surfaces[i].clone()
+            (curved_surfaces[i].clone(), false)
         };
         match decoded {
             Some(geom) => {
@@ -2466,7 +2496,7 @@ fn try_decode_standard_population<'a>(
                             format!("surfacic_reps_{:02x}", prefix.kind.marker()))
                     };
                 let exactness = if prefix.kind == AnalyticSurfaceKind::Plane
-                    && inferred_plane_normals.contains(&prefix.target)
+                    && (plane_disagreed || inferred_plane_normals.contains(&prefix.target))
                 {
                     refusal.push_plane_normal_inferred(prefix.target, prefix.pos);
                     Exactness::Derived
@@ -2888,6 +2918,7 @@ fn try_decode_standard_population<'a>(
             &owner_binding_budget,
             a5_carriers,
         ));
+    let owner_binding_exhausted = owner_binding_budget.exhausted();
     let withheld_spline_surfaces =
         disjoint_splines::withhold_disjoint_spline_surfaces(&mut ir, &face_bounds);
     shared.ensure_owners(&scan.data);
@@ -3039,6 +3070,7 @@ topology_failure.map(StandardTopologyFailure::message));
             failure.message(),
         ));
     }
+    note_owner_binding_budget_exhausted(&mut report, owner_binding_exhausted);
     if crate::families::standard::records::roster_uses_ffff_freeform(brep, &records) {
         report.losses.push(CatiaLossCode::GeometryFreeformCoreMidBytesAssumed.note(
             "A face-local freeform roster core stores `ff ff` after the tag; the decoder admits the core under the `00 00` bounds and sense layout.",
@@ -3543,18 +3575,16 @@ fn standard_object_evidence(
             .into_iter()
             .filter(|pcurve| requested_pcurves.contains(&pcurve.object_id))
         {
-            pcurves
-                .entry(pcurve.object_id)
-                .and_modify(|stored| {
-                    if stored.as_ref().is_some_and(|stored| {
-                        stored.support_id != pcurve.support_id
-                            || stored.sites != pcurve.sites
-                            || stored.range != pcurve.range
-                    }) {
-                        *stored = None;
-                    }
-                })
-                .or_insert(Some(pcurve));
+            insert_agreeing(
+                &mut pcurves,
+                pcurve.object_id,
+                pcurve,
+                |existing, incoming| {
+                    existing.support_id == incoming.support_id
+                        && existing.sites == incoming.sites
+                        && existing.range == incoming.range
+                },
+            );
         }
         for (edge, references) in edge_pcurves {
             let sides = references.map(|reference| -> Result<_, cadmpeg_core::CodecError> {
@@ -3583,14 +3613,7 @@ fn standard_object_evidence(
                 parameter_range: first.parameter_range,
             };
 
-            edge_support_candidates
-                .entry(edge)
-                .and_modify(|stored| {
-                    if stored.as_ref().is_some_and(|stored| stored != &evidence) {
-                        *stored = None;
-                    }
-                })
-                .or_insert(Some(evidence));
+            insert_agreeing(&mut edge_support_candidates, edge, evidence, PartialEq::eq);
         }
         let scope = crate::families::b5::graph::B5GraphScope::TopologyCarriers;
         let Some(graph) =
@@ -3762,10 +3785,7 @@ fn attach_standard_faces(
         .map_err(cadmpeg_core::CodecError::malformed)?;
     let shell_id = ShellId::mint("catia:standard:shell#0-0".to_owned())
         .map_err(cadmpeg_core::CodecError::malformed)?;
-    let mut surface_indices = HashMap::new();
-    for (index, stored) in ir.geometry.surfaces.iter().enumerate() {
-        surface_indices.insert(stored.id.clone(), index);
-    }
+    let surface_indices = edge_geometry::surface_index_map(ir);
     for (face_index, (surface, forward, offset)) in bindings.iter().enumerate() {
         let face_id = FaceId::mint(format!("catia:standard:face#{face_index:01}"))
             .map_err(CodecError::malformed)?;
@@ -4681,8 +4701,7 @@ fn standard_id<T>(
     key: std::fmt::Arguments<'_>,
     mint: impl FnOnce(String) -> Result<T, cadmpeg_ir::ids::IdentityError>,
 ) -> Result<T, CodecError> {
-    let id = format!("catia:standard:{kind}#{key}");
-    mint(id).map_err(CodecError::malformed)
+    crate::ids::scoped_id("standard", kind, key, mint)
 }
 
 fn standard_face_loops(
@@ -5052,6 +5071,7 @@ fn emit_standard_topology(
     let mut edge_reversed = Vec::new();
     let mut sampled = Vec::with_capacity(supports.len());
     let mut procedures = cadmpeg_ir::document::procedural::ProceduralIndex::new(&ir.geometry);
+    let mut native_surfaces = edge_geometry::NativeSurfaceIndex::new(&ir.geometry.surfaces);
     let mut deferred_conics = Vec::<(usize, edge_geometry::DeferredConicFallback)>::new();
 
     for (edge_index, (support, &[start_point, end_point])) in
@@ -5097,6 +5117,7 @@ fn emit_standard_topology(
                 admission,
             },
             &mut procedures,
+            &mut native_surfaces,
             edge_samples.get(edge_index).and_then(Option::as_deref),
             Some(&mut deferred_slot),
         )?;
@@ -5167,6 +5188,11 @@ fn emit_standard_topology(
     )?;
     for (&row, &arc) in &cylindrical_arc_ranges {
         let Some(arc) = arc else {
+            let edge = &mut ir.geometry.edges[row];
+            if edge.param_range().is_some() {
+                edge.carrier = cadmpeg_ir::topology::EdgeCarrier::new(edge.curve().cloned(), None)
+                    .map_err(CodecError::malformed)?;
+            }
             continue;
         };
         if let Some(gap) = arc.bounds_excess {
@@ -5625,13 +5651,7 @@ fn standard_plane_normals_from_face_frames(
         let Some(normal) = face_frame_vectors.get(face).copied().flatten() else {
             continue;
         };
-        if let Some(stored) = candidates.get_mut(&prefix.target) {
-            if stored.is_some_and(|stored| stored != normal) {
-                *stored = None;
-            }
-        } else {
-            candidates.insert(prefix.target, Some(normal));
-        }
+        insert_agreeing(&mut candidates, prefix.target, normal, PartialEq::eq);
     }
     let mut normals = HashMap::new();
     for (target, normal) in candidates {
@@ -5665,6 +5685,17 @@ fn point_on_nurbs_surface(
     }
     let mut parameters = surface.nearest_pole_parameters(point);
     on_nurbs_surface(ctx, surface, point, reach, &mut parameters)
+}
+
+fn note_owner_binding_budget_exhausted(
+    report: &mut cadmpeg_ir::codec::DecodeBody,
+    exhausted: bool,
+) {
+    if exhausted {
+        report.losses.push(CatiaLossCode::TopologyFaceBoundaryUnstated.note(format!(
+            "Owner-to-face surface binding reached MAX_BINDING_OPERATIONS ({MAX_BINDING_OPERATIONS}); remaining unknown faces stay unbound."
+        )));
+    }
 }
 
 fn invariant_face_carrier_bindings(
@@ -5917,6 +5948,26 @@ mod circle_axis_tests {
             circle_axis_from_carrier(Point3::new(0.0, 0.0, 2.0), 10.0, &torus),
             Some(unit(z()))
         );
+    }
+
+    #[test]
+    fn owner_binding_budget_exhaustion_is_distinguished_and_reported() {
+        let budget = cadmpeg_core::decode::WorkBudget::new(0);
+        let face_edges = vec![vec![(0_usize, vec![0_usize])]];
+        assert_eq!(
+            super::invariant_face_carrier_bindings(&face_edges, 1, &budget),
+            None
+        );
+        assert!(budget.exhausted());
+
+        let mut report = cadmpeg_ir::codec::DecodeBody::new(
+            cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {},
+        );
+        super::note_owner_binding_budget_exhausted(&mut report, budget.exhausted());
+        assert!(report
+            .losses
+            .iter()
+            .any(|note| note.message.contains("MAX_BINDING_OPERATIONS")));
     }
 
     #[test]

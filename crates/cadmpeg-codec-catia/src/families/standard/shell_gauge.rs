@@ -169,6 +169,14 @@ fn planar_loop_readings<'ctx, 'arena: 'ctx>(
             .iter()
             .map(|(_, area, _)| area.abs())
             .fold(0.0, f64::max);
+        if rings
+            .iter()
+            .filter(|(_, area, _)| area.abs() >= largest)
+            .count()
+            != 1
+        {
+            continue;
+        }
         readings.extend(
             rings
                 .into_iter()
@@ -493,6 +501,14 @@ fn reverse_loop(ir: &mut CadIr, index: &Places, loop_id: &LoopId) -> Result<(), 
             .and_then(|range| DirectedParameterRange::new(range.get()).ok()))
     };
     let loop_ = &mut ir.geometry.loops[loop_index];
+    if loop_.coedges().iter().any(|coedge_id| {
+        index
+            .coedges
+            .get(coedge_id)
+            .is_some_and(|&ci| ir.geometry.coedges[ci].use_curve.is_some())
+    }) {
+        return Ok(());
+    }
     for coedge_id in loop_.coedges() {
         let Some(&coedge_index) = index.coedges.get(coedge_id) else {
             return Err(CodecError::malformed(
@@ -1084,5 +1100,54 @@ mod tests {
             orient(&mut ir);
             assert_eq!(ir.geometry.faces[0].sense, sense);
         }
+    }
+
+    #[test]
+    fn equal_area_planar_loops_do_not_both_count_as_outer() {
+        let mut ir = patch(
+            unit_plane(),
+            &[
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(1.0, 0.0, 0.0),
+                Point3::new(0.0, 1.0, 0.0),
+                Point3::new(2.0, 0.0, 0.0),
+                Point3::new(3.0, 0.0, 0.0),
+                Point3::new(2.0, 1.0, 0.0),
+                Point3::new(0.0, 0.0, 10.0),
+                Point3::new(1.0, 0.0, 10.0),
+                Point3::new(0.0, 1.0, 10.0),
+            ],
+            &[
+                &[(0, 2, None), (2, 1, None), (1, 0, None)],
+                &[(3, 5, None), (5, 4, None), (4, 3, None)],
+            ],
+            vec![[6, 7, 8]],
+        );
+        orient(&mut ir);
+        assert_eq!(coedge_senses(&ir), vec![Sense::Forward; 6]);
+    }
+
+    #[test]
+    fn reverse_loop_skips_loops_with_coedge_use_curve() {
+        let mut ir = patch(
+            unit_plane(),
+            &[
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(2.0, 0.0, 0.0),
+                Point3::new(1.0, 1.0, 0.0),
+            ],
+            &[&TRIANGLE],
+            vec![[0, 1, 2]],
+        );
+        let curve = ir.geometry.edges[0].curve().cloned().expect("curve");
+        ir.geometry.coedges[0].use_curve = Some(cadmpeg_ir::topology::CoedgeUseCurve {
+            curve,
+            parameter_range: cadmpeg_ir::topology::ParameterInterval::new([0.0, 1.0])
+                .expect("interval"),
+        });
+        let loop_id = ir.geometry.loops[0].id.clone();
+        let lookup = Places::new(&ir);
+        reverse_loop(&mut ir, &lookup, &loop_id).expect("reverse skipped");
+        assert_eq!(coedge_senses(&ir), vec![Sense::Forward; 3]);
     }
 }

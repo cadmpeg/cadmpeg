@@ -61,6 +61,7 @@ cadmpeg_ir::loss_codes! {
     IntersectionChartParametersAssumed => ("intersection.chart-parameters-assumed", Warning, ObjectRecordsUntransferred),
     IntersectionChartTrimBoundAssumed => ("intersection.chart-trim-bound-assumed", Warning, ObjectRecordsUntransferred),
     IntersectionOffEdgeBoundaryAssumed => ("intersection.off-edge-boundary-assumed", Warning, ObjectRecordsUntransferred),
+    IntersectionCacheToleranceRaised => ("intersection.cache-tolerance-raised", Warning, ObjectRecordsUntransferred),
     IntersectionCacheToleranceUnverified => ("intersection.cache-tolerance-unverified", Warning, ObjectRecordsUntransferred),
     IntersectionRecordsOpaque => ("intersection.records-opaque", Warning, ObjectRecordsUntransferred),
     IntersectionIdentityDuplicated => ("intersection.identity-duplicated", Warning, ObjectRecordsUntransferred),
@@ -239,6 +240,9 @@ pub(crate) fn xt_loss(fact: &cadmpeg_parasolid::xt::issue::XtLoss) -> LossNote {
         XtLoss::IntersectionOffEdgeBoundaryAssumed { .. } => {
             NxLossCode::IntersectionOffEdgeBoundaryAssumed
         }
+        XtLoss::IntersectionCacheToleranceRaised { .. } => {
+            NxLossCode::IntersectionCacheToleranceRaised
+        }
         XtLoss::IntersectionCacheToleranceUnverified { .. } => {
             NxLossCode::IntersectionCacheToleranceUnverified
         }
@@ -338,6 +342,7 @@ mod tests {
                 "intersection.chart-parameters-assumed",
                 "intersection.chart-trim-bound-assumed",
                 "intersection.off-edge-boundary-assumed",
+                "intersection.cache-tolerance-raised",
                 "intersection.cache-tolerance-unverified",
                 "intersection.records-opaque",
                 "intersection.identity-duplicated",

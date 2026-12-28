@@ -3,10 +3,10 @@
 
 use cadmpeg_core::decode::{index_from_u32, DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::math::planar::segments_intersect;
+use cadmpeg_ir::math::planar::{segments_intersect, strictly_inside_polygon};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
-use crate::boundary_roles::{strictly_inside_planar_polygon, MAX_PLANAR_BOUNDARY_POINTS};
+use crate::boundary_roles::MAX_PLANAR_BOUNDARY_POINTS;
 use crate::native::entity_record::{CatiaEntityRecord, CatiaEntityRecordBody};
 use crate::native::paired_records::pair_in_graph;
 use crate::native::{CatiaCatalog, CatiaNative, CatiaObjectGraph};
@@ -640,8 +640,8 @@ fn valid_components(
         for (index, other) in components.iter().enumerate().skip(outer + 1) {
             let polygon = &polygons[index];
             let reverse = &polygons[outer];
-            if strictly_inside_planar_polygon(vertex(&component[0]), polygon, coordinate_tolerance)
-                || strictly_inside_planar_polygon(vertex(&other[0]), reverse, coordinate_tolerance)
+            if strictly_inside_polygon(vertex(&component[0]), polygon, coordinate_tolerance)
+                || strictly_inside_polygon(vertex(&other[0]), reverse, coordinate_tolerance)
             {
                 return Ok(false);
             }

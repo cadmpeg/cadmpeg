@@ -116,6 +116,14 @@ pub(super) fn display_spine(main: &[u8]) -> Option<DisplaySpine> {
 }
 
 pub(super) fn parse_tables(main: &[u8], run: &FbbFaceRun) -> Option<Tables> {
+    parse_tables_with_mode(main, run, false)
+}
+
+pub(super) fn parse_tables_with_mode(
+    main: &[u8],
+    run: &FbbFaceRun,
+    only_kind_one: bool,
+) -> Option<Tables> {
     let face_count = run.face_count();
     if face_count == 0 {
         return None;
@@ -127,7 +135,7 @@ pub(super) fn parse_tables(main: &[u8], run: &FbbFaceRun) -> Option<Tables> {
         let header = main.get(position..position.checked_add(2)?)?;
         let kind = match header {
             [0x01, 0x01] => 1u8,
-            [0x01, 0x02] => 2u8,
+            [0x01, 0x02] if !only_kind_one => 2u8,
             _ => break,
         };
         if kinds.len() == 2 {
@@ -160,7 +168,12 @@ pub(super) fn parse_tables(main: &[u8], run: &FbbFaceRun) -> Option<Tables> {
             return None;
         }
     }
-    if kinds.as_slice() != [1] && kinds.as_slice() != [2] && kinds.as_slice() != [1, 2] {
+    let valid_kinds = if only_kind_one {
+        kinds.as_slice() == [1]
+    } else {
+        kinds.as_slice() == [1] || kinds.as_slice() == [2] || kinds.as_slice() == [1, 2]
+    };
+    if !valid_kinds {
         return None;
     }
     if main.get(position..position.checked_add(2)?) != Some(&[0x01, 0x06]) {

@@ -1624,7 +1624,7 @@ impl TryFrom<CompoundSurfacePayloadWire> for CompoundSurfacePayload {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub enum LoftClosure<R = f64> {
     /// The surface is open.
     Open {},
@@ -1656,7 +1656,7 @@ pub enum LoftClosure<R = f64> {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub enum LoftLayout<R = f64> {
     /// Pre-revision loft record.
     Legacy {
@@ -2667,11 +2667,13 @@ impl ExactSurfacePayload {
     }
 
     pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
-        match &mut self.asm {
-            Some(ExactSpline::Legacy { cache, .. }) => Some(LegacyCacheSlot::Optional(cache)),
-            Some(ExactSpline::Revision { .. }) => None,
-            None => Some(LegacyCacheSlot::Optional(&mut self.cache)),
-        }
+        use super::legacy_cache::AsmCacheSlot;
+        let asm_slot = match &mut self.asm {
+            Some(ExactSpline::Legacy { cache, .. }) => AsmCacheSlot::Legacy(cache),
+            Some(ExactSpline::Revision { .. }) => AsmCacheSlot::Revision,
+            None => AsmCacheSlot::Absent,
+        };
+        super::legacy_cache::asm_legacy_cache_slot(asm_slot, &mut self.cache)
     }
 }
 
@@ -2693,11 +2695,13 @@ impl OffsetSurfaceConstruction {
     }
 
     pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
-        match &mut self.asm {
-            Some(OffsetAsm::Legacy { cache, .. }) => Some(LegacyCacheSlot::Optional(cache)),
-            Some(_) => None,
-            None => Some(LegacyCacheSlot::Optional(&mut self.cache)),
-        }
+        use super::legacy_cache::AsmCacheSlot;
+        let asm_slot = match &mut self.asm {
+            Some(OffsetAsm::Legacy { cache, .. }) => AsmCacheSlot::Legacy(cache),
+            Some(_) => AsmCacheSlot::Revision,
+            None => AsmCacheSlot::Absent,
+        };
+        super::legacy_cache::asm_legacy_cache_slot(asm_slot, &mut self.cache)
     }
 }
 

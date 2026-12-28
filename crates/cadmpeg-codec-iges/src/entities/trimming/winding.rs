@@ -407,7 +407,7 @@ fn curved_model_parameters(geometry: &CurveGeometry, range: [f64; 2]) -> Vec<f64
     let Some(knots) = geometry
         .solved()
         .and_then(underlying_nurbs)
-        .map(NurbsCurve::knots)
+        .map(|curve| curve.knots())
     else {
         return sample_parameters_with(range, CURVED_MODEL_BOUNDARY_SAMPLES).collect();
     };

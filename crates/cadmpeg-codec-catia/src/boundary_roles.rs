@@ -4,9 +4,10 @@
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::period::{nearest_turn, whole_periods};
-use cadmpeg_ir::math::planar::{point_segment_distance, ray_crosses, segments_intersect};
+use cadmpeg_ir::math::planar::{
+    align_polygons_periodic, holes_nest_once, polygon_boundaries_intersect,
+};
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::units::FinitePoint2;
 
 const EPS_PLANAR_COORDINATE: f64 = 1.0e-10;
 const EPS_AXIS_NEIGHBORHOOD: f64 = 1.0e-8;
@@ -15,122 +16,6 @@ const PLANAR_CURVE_FIT_TOLERANCE_MM: f64 = 0.002;
 
 // resource-cap: MAX_PLANAR_BOUNDARY_POINTS = 4
 pub(crate) const MAX_PLANAR_BOUNDARY_POINTS: usize = 16384;
-
-pub(crate) fn strictly_inside_planar_polygon(
-    point: Point2,
-    polygon: &[Point2],
-    tolerance: f64,
-) -> bool {
-    let within = |at: f64, a: f64, b: f64| at >= a.min(b) - tolerance && at <= a.max(b) + tolerance;
-    let mut inside = false;
-    for (left, right) in polygon.iter().zip(polygon.iter().cycle().skip(1)) {
-        if within(point.u, left.u, right.u)
-            && within(point.v, left.v, right.v)
-            && touches_segment(point, *left, *right, tolerance)
-        {
-            return false;
-        }
-        inside ^= ray_crosses(point, *left, *right);
-    }
-    inside
-}
-
-fn touches_segment(point: Point2, left: Point2, right: Point2, tolerance: f64) -> bool {
-    match [point, left, right].map(FinitePoint2::new) {
-        [Some(point), Some(left), Some(right)] => {
-            point_segment_distance(point, left, right) <= tolerance
-        }
-        _ => false,
-    }
-}
-
-struct Segment {
-    index: usize,
-    start: Point2,
-    end: Point2,
-    min_u: f64,
-    max_u: f64,
-    min_v: f64,
-    max_v: f64,
-}
-
-fn sorted_segments(polygon: &[Point2], clip: [Point2; 2], tolerance: f64) -> Vec<Segment> {
-    let [low, high] = clip;
-    let mut segments = polygon
-        .iter()
-        .zip(polygon.iter().cycle().skip(1))
-        .take(polygon.len())
-        .enumerate()
-        .filter_map(|(index, (&start, &end))| {
-            let min_u = start.u.min(end.u);
-            let max_u = start.u.max(end.u);
-            let min_v = start.v.min(end.v);
-            let max_v = start.v.max(end.v);
-            (max_u >= low.u - tolerance
-                && min_u <= high.u + tolerance
-                && max_v >= low.v - tolerance
-                && min_v <= high.v + tolerance)
-                .then_some(Segment {
-                    index,
-                    start,
-                    end,
-                    min_u,
-                    max_u,
-                    min_v,
-                    max_v,
-                })
-        })
-        .collect::<Vec<_>>();
-    segments.sort_unstable_by(|left, right| left.min_u.total_cmp(&right.min_u));
-    segments
-}
-
-fn polygon_boundaries_intersect(
-    left: &[Point2],
-    right: &[Point2],
-    tolerance: f64,
-    same_polygon: bool,
-) -> bool {
-    let [left_box, right_box] = [left, right].map(chart_box);
-    let left_segments = sorted_segments(left, right_box, tolerance);
-    let right_segments = sorted_segments(right, left_box, tolerance);
-    let mut first_right = 0usize;
-    for left_seg in &left_segments {
-        while first_right < right_segments.len()
-            && right_segments[first_right].max_u < left_seg.min_u - tolerance
-        {
-            first_right += 1;
-        }
-        // Only segments whose u-intervals overlap can intersect.
-        for right_seg in &right_segments[first_right..] {
-            if right_seg.min_u > left_seg.max_u + tolerance {
-                break;
-            }
-            if right_seg.max_v < left_seg.min_v - tolerance
-                || right_seg.min_v > left_seg.max_v + tolerance
-            {
-                continue;
-            }
-            if same_polygon
-                && (left_seg.index == right_seg.index
-                    || (left_seg.index + 1) % left.len() == right_seg.index
-                    || (right_seg.index + 1) % right.len() == left_seg.index)
-            {
-                continue;
-            }
-            if segments_intersect(
-                left_seg.start,
-                left_seg.end,
-                right_seg.start,
-                right_seg.end,
-                tolerance,
-            ) {
-                return true;
-            }
-        }
-    }
-    false
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OuterBoundary {
@@ -234,7 +119,7 @@ fn outer_polygon(mut polygons: Vec<Vec<Point2>>, periodic_u: bool) -> OuterBound
     }
     if periodic_u {
         if let Some(outer) = largest_abs(&areas) {
-            align_periodic(&mut polygons, outer, [Some(std::f64::consts::TAU), None]);
+            align_polygons_periodic(&mut polygons, outer, [Some(std::f64::consts::TAU), None]);
         }
     }
     match unique_largest(&areas, area_tolerance) {
@@ -292,57 +177,9 @@ fn unique_largest(areas: &[f64], area_tolerance: f64) -> Option<usize> {
 /// Whether the holes `polygons[1..]` lie inside the outer boundary
 /// `polygons[0]`, apart from one another.
 pub(crate) fn holes_lie_inside(mut polygons: Vec<Vec<Point2>>, periods: [Option<f64>; 2]) -> bool {
-    align_periodic(&mut polygons, 0, periods);
+    align_polygons_periodic(&mut polygons, 0, periods);
     let (tolerance, _, _) = polygon_metrics(&polygons);
     holes_nest_once(&polygons, 0, tolerance)
-}
-
-fn holes_nest_once(polygons: &[Vec<Point2>], outer: usize, tolerance: f64) -> bool {
-    let apart = polygons.iter().enumerate().all(|(index, polygon)| {
-        !polygons[index + 1..]
-            .iter()
-            .any(|other| polygon_boundaries_intersect(polygon, other, tolerance, false))
-    });
-    let inside = |hole: &[Point2], of: &[Point2]| {
-        hole.first()
-            .is_some_and(|point| strictly_inside_planar_polygon(*point, of, tolerance))
-    };
-    apart
-        && polygons.iter().enumerate().all(|(index, hole)| {
-            index == outer
-                || polygons
-                    .iter()
-                    .enumerate()
-                    .all(|(of, polygon)| of == index || inside(hole, polygon) == (of == outer))
-        })
-}
-
-fn align_periodic(polygons: &mut [Vec<Point2>], outer: usize, [u, v]: [Option<f64>; 2]) {
-    let middle = |polygon: &[Point2]| {
-        let [low, high] = chart_box(polygon);
-        Point2::new(low.u.midpoint(high.u), low.v.midpoint(high.v))
-    };
-    let shift = |value: f64, target: f64, period: Option<f64>| {
-        period.map_or(0.0, |period| nearest_turn(value, target, period) - value)
-    };
-    let target = middle(&polygons[outer]);
-    for polygon in polygons {
-        let from = middle(polygon);
-        let [du, dv] = [shift(from.u, target.u, u), shift(from.v, target.v, v)];
-        for point in polygon {
-            *point = Point2::new(point.u + du, point.v + dv);
-        }
-    }
-}
-
-fn chart_box(polygon: &[Point2]) -> [Point2; 2] {
-    let empty = [f64::INFINITY, f64::NEG_INFINITY].map(|at| Point2::new(at, at));
-    polygon.iter().fold(empty, |[low, high], point| {
-        [
-            Point2::new(low.u.min(point.u), low.v.min(point.v)),
-            Point2::new(high.u.max(point.u), high.v.max(point.v)),
-        ]
-    })
 }
 
 fn project_axial(

@@ -56,6 +56,7 @@ use cadmpeg_ir::products::{
     InstanceState, Occurrence, Presence, ProductDefinition, ProductDefinitionKind, Storage,
 };
 use cadmpeg_ir::queries::carrier_display::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
+use cadmpeg_ir::queries::DisplayQueries;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{
     ColorAddressing, MeshProperty, Meshed, Tessellation, TessellationMesh,
@@ -624,6 +625,7 @@ struct Writer<'ir, 'spool> {
     definitions: FastMap<&'ir ProductDefinitionId, &'ir ProductDefinition>,
     occurrences: FastMap<&'ir OccurrenceId, &'ir Occurrence>,
     display: DisplayIndex<'ir>,
+    placed: DisplayQueries<'ir>,
     ir: &'ir CadIr,
     loose: LooseCarriers<'ir>,
     supports: usize,
@@ -863,6 +865,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             unwritten: Unwritten::default(),
             materials: BTreeMap::new(),
             display: DisplayIndex::of(ir),
+            placed: DisplayQueries::of(ir),
             group_bindings,
             definitions,
             occurrences,
@@ -2423,14 +2426,14 @@ impl<'ir> Writer<'ir, '_> {
                     path: instance,
                     state,
                 };
-                self.ir.effective_display_color(&target).ok().map(|color| {
+                self.placed.color(&target).ok().map(|color| {
                     color.or_else(|| {
                         let body = AppearanceTarget::Body(body?.id.clone());
                         let target = cadmpeg_ir::references::InstanceTarget {
                             entity: body,
                             ..target
                         };
-                        self.ir.effective_display_color(&target).ok().flatten()
+                        self.placed.color(&target).ok().flatten()
                     })
                 })
             };
@@ -3383,24 +3386,30 @@ impl<'ir> Writer<'ir, '_> {
                 unwritten.rounded_points
             )));
         }
-        losses.extend(cadmpeg_ir::codec::write::value_unwritable(
-            "USD",
-            "leaves out the prims whose geometry holds a point past the binary32 range of its \
+        losses.extend(
+            cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+                "USD",
+                "leaves out the prims whose geometry holds a point past the binary32 range of its \
              `point3f` coordinates",
-            unwritten.past_range_prims.iter().cloned(),
-        ));
-        losses.extend(cadmpeg_ir::codec::write::value_unwritable(
-            "USD",
-            "leaves out the attribute values past the binary32 range of their `float` type; \
+                unwritten.past_range_prims.iter().cloned(),
+            ),
+        );
+        losses.extend(
+            cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+                "USD",
+                "leaves out the attribute values past the binary32 range of their `float` type; \
              each attribute takes its fallback value",
-            unwritten.past_range_values.iter().cloned(),
-        ));
-        losses.extend(cadmpeg_ir::codec::write::value_unwritable(
-            "USD",
-            "leaves out the relationship targets and connections that name a prim left out, \
+                unwritten.past_range_values.iter().cloned(),
+            ),
+        );
+        losses.extend(
+            cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+                "USD",
+                "leaves out the relationship targets and connections that name a prim left out, \
              the joints that name one, and the prims whose references or inherits reach one",
-            unwritten.cut_links.iter().cloned(),
-        ));
+                unwritten.cut_links.iter().cloned(),
+            ),
+        );
         losses
     }
 }

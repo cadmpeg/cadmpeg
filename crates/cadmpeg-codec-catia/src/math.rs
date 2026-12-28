@@ -1,8 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared numerical operations for CATIA geometry.
 
-use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::geometry::analytic::CircleCurve;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::UnitVector3;
+
+pub(crate) fn circle_point(circle: &CircleCurve, angle: f64) -> Point3 {
+    let radius = circle.radius().get();
+    let (sine, cosine) = angle.sin_cos();
+    circle
+        .center()
+        .get()
+        .translated(*circle.frame().reference().as_raw(), radius * cosine)
+        .translated(*circle.frame().binormal().as_raw(), radius * sine)
+}
 
 pub(crate) fn unit_vector<V>(value: V) -> Option<UnitVector3>
 where

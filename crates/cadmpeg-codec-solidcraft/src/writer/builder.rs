@@ -17,8 +17,8 @@ use cadmpeg_core::serde_erase::ErasedSerialize;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
-    value_unwritable, ArenaCoverage, ArenaDisposition, ArenaDispositions, Consumption,
-    DesignArenaDispositions, EncodeInput, ExportBody, NativeDispositions, ProcessArenaDispositions,
+    ArenaCoverage, ArenaDisposition, ArenaDispositions, Consumption, DesignArenaDispositions,
+    EncodeInput, ExportBody, ListedExportLoss, NativeDispositions, ProcessArenaDispositions,
     WritePath,
 };
 use cadmpeg_ir::design::construction::{ConstructionInput, ScalarDimension};
@@ -1361,7 +1361,11 @@ fn serialize_features(
         .collect::<Result<Vec<_>, _>>()?;
     let live = lowered.features.iter().skip(write.start);
     let treated = live.filter(|item| write.makes_result(item) && item.feature.treats_its_result());
-    lowered.lineage.losses.get_mut().extend(value_unwritable(
+    lowered
+        .lineage
+        .losses
+        .get_mut()
+        .extend(ListedExportLoss::ValueUnwritable.note(
         "SolidCraft",
         "has no record for the Boolean tolerance and the removal of splitter boundaries of these \
          features",
