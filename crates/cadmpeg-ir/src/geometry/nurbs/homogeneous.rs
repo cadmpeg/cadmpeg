@@ -7,10 +7,10 @@ use super::bezier::{
     homogeneous_spans, insert_knot, knot_multiplicity, BezierWorkingSpline, HomogeneousBezierSpan,
 };
 use super::{
-    require_curve_cardinality, KnotVector, NurbsCurve, NurbsError, NurbsPoles3, NurbsSurface,
-    NurbsSurfaceAxis, NurbsSurfaceLanes,
+    require_curve_cardinality, CurvePole, KnotVector, NurbsCurve, NurbsError, NurbsPoles,
+    NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes, SplineCurve,
 };
-use crate::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
+use crate::geometry::pcurve::PcurveNurbs;
 use crate::math::{multiply_divide, power_of_two_bound, power_of_two_product, reflected_knots};
 use crate::math::{Point2, Point3, Vector3};
 use crate::scalar::FiniteReal;
@@ -126,17 +126,28 @@ fn raise(poles: &mut Vec<[f64; 4]>, degree: u32, target: u32) {
 
 impl From<&NurbsCurve> for HomogeneousSpline {
     fn from(curve: &NurbsCurve) -> Self {
-        let rows = curve.pole_rows();
-        let (poles, rational) = match rows {
-            NurbsPoles3::Polynomial { points } => (
-                homogeneous_poles(points.iter().map(|point| (point.get(), 1.0))),
+        Self::from(&curve.0)
+    }
+}
+
+impl From<&PcurveNurbs> for HomogeneousSpline {
+    fn from(pcurve: &PcurveNurbs) -> Self {
+        Self::from(&pcurve.0)
+    }
+}
+
+impl<P: CurvePole> From<&SplineCurve<P>> for HomogeneousSpline {
+    fn from(curve: &SplineCurve<P>) -> Self {
+        let (poles, rational) = match curve.pole_rows() {
+            NurbsPoles::Polynomial { points } => (
+                homogeneous_poles(points.iter().map(|point| (point.to_point3(), 1.0))),
                 false,
             ),
-            NurbsPoles3::Rational { points } => (
+            NurbsPoles::Rational { points } => (
                 homogeneous_poles(
                     points
                         .iter()
-                        .map(|pole| (pole.point.get(), pole.weight.get())),
+                        .map(|pole| (pole.point.to_point3(), pole.weight.get())),
                 ),
                 true,
             ),
@@ -147,33 +158,6 @@ impl From<&NurbsCurve> for HomogeneousSpline {
             poles,
             rational,
             periodic: curve.periodic(),
-        }
-    }
-}
-
-impl From<&PcurveNurbs> for HomogeneousSpline {
-    fn from(pcurve: &PcurveNurbs) -> Self {
-        let lift = |point: Point2| Point3::new(point.u, point.v, 0.0);
-        let (poles, rational) = match pcurve.pole_rows() {
-            PcurveNurbsPoles::Polynomial { points } => (
-                homogeneous_poles(points.iter().map(|point| (lift(point.get()), 1.0))),
-                false,
-            ),
-            PcurveNurbsPoles::Rational { points } => (
-                homogeneous_poles(
-                    points
-                        .iter()
-                        .map(|pole| (lift(pole.point.get()), pole.weight.get())),
-                ),
-                true,
-            ),
-        };
-        Self {
-            degree: pcurve.degree(),
-            knots: pcurve.knots().to_vec(),
-            poles,
-            rational,
-            periodic: pcurve.periodic(),
         }
     }
 }
@@ -520,7 +504,7 @@ impl HomogeneousSpline {
     ///
     /// Refuses a pole that is not finite and a weight of zero.
     pub fn into_curve(self) -> Result<NurbsCurve, NurbsError> {
-        let poles = NurbsPoles3::from_lanes(self.points().collect(), self.weights())?;
+        let poles = NurbsPoles::from_lanes(self.points().collect(), self.weights())?;
         NurbsCurve::new(self.degree, self.knots, poles, self.periodic)
     }
 
@@ -535,7 +519,7 @@ impl HomogeneousSpline {
             .points()
             .map(|point| Point2::new(point.x, point.y))
             .collect();
-        let poles = PcurveNurbsPoles::from_lanes(points, self.weights())?;
+        let poles = NurbsPoles::from_lanes(points, self.weights())?;
         PcurveNurbs::new(self.degree, self.knots, poles, self.periodic)
     }
 }
@@ -546,7 +530,7 @@ fn is_clamped_over(degree: u32, knots: &[f64], [first, last]: [f64; 2]) -> bool 
         && knots.iter().rev().take(repeats).all(|knot| *knot == last)
 }
 
-impl NurbsCurve {
+impl<P: CurvePole> SplineCurve<P> {
     /// The clamped part of this curve over `range`, as
     /// [`HomogeneousSpline::restricted`] cuts it. The whole of a clamped curve
     /// is that curve.
@@ -559,24 +543,7 @@ impl NurbsCurve {
             return Ok(self.clone());
         }
         let spline = HomogeneousSpline::from(self);
-        Ok(spline.restricted(range, slack)?.into_curve()?)
-    }
-}
-
-impl PcurveNurbs {
-    /// The clamped part of this pcurve over `range`, as
-    /// [`HomogeneousSpline::restricted`] cuts it. The whole of a clamped pcurve
-    /// is that pcurve.
-    ///
-    /// # Errors
-    ///
-    /// Refuses a range that has no part of the pcurve.
-    pub fn restricted(&self, range: [f64; 2], slack: f64) -> Result<Self, RestrictionError> {
-        if !self.periodic() && is_clamped_over(self.degree(), self.knots(), range) {
-            return Ok(self.clone());
-        }
-        let spline = HomogeneousSpline::from(self);
-        Ok(spline.restricted(range, slack)?.into_pcurve()?)
+        Ok(P::from_homogeneous(spline.restricted(range, slack)?)?)
     }
 }
 

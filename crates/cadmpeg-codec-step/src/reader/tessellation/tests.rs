@@ -838,3 +838,119 @@ fn tessellated_geometric_set_mesh_is_owned_by_product_definition() {
         cadmpeg_ir::tessellation::Meshed::Definition { .. }
     ));
 }
+
+#[test]
+fn transformed_shape_relationship_does_not_link_product_tessellation() {
+    let extra = "#90=(REPRESENTATION_RELATIONSHIP('transformed','',#39,#8) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#91) SHAPE_REPRESENTATION_RELATIONSHIP());\n\
+         #91=ITEM_DEFINED_TRANSFORMATION('','',#92,#92);\n\
+         #92=AXIS2_PLACEMENT_3D('',#93,#94,#95);\n\
+         #93=CARTESIAN_POINT('',(0.,0.,0.));\n\
+         #94=DIRECTION('',(0.,0.,1.));\n\
+         #95=DIRECTION('',(1.,0.,0.));\n\
+         #80=PRODUCT('part','part','',(#81));\n\
+         #81=PRODUCT_CONTEXT('',#82,'mechanical');\n\
+         #82=APPLICATION_CONTEXT('');\n\
+         #83=PRODUCT_DEFINITION_FORMATION('','',#80);\n\
+         #84=PRODUCT_DEFINITION('','',#83,#85);\n\
+         #85=PRODUCT_DEFINITION_CONTEXT('',#82,'design');\n\
+         #86=PRODUCT_DEFINITION_SHAPE('','',#84);\n\
+         #87=SHAPE_DEFINITION_REPRESENTATION(#86,#39);"
+        .to_string();
+    let decoded = decode_tessellation(
+        &[(
+            "#39=MANIFOLD_SURFACE_SHAPE_REPRESENTATION('',(#38),#2);",
+            "#39=SHAPE_REPRESENTATION('carrier',(#92),#2);",
+        )],
+        &extra,
+    );
+    let mesh = mesh_by_id(&decoded, "step:tessellation:mesh#7");
+    assert_eq!(mesh.of, cadmpeg_ir::tessellation::Meshed::Unresolved);
+    assert!(has_loss(
+        &decoded.report().losses,
+        StepLossCode::TessellationItemUndeclared.kind(),
+        &["tessellation item #7"],
+    ));
+    assert!(!has_loss(
+        &decoded.report().losses,
+        StepLossCode::TessellationItemBodyUnresolved.kind(),
+        &["tessellation item #7"],
+    ));
+}
+
+#[test]
+fn body_owned_repositioned_mesh_reports_unapplied_placement_and_stays_opaque() {
+    let decoded = decode_tessellation(
+        &[(
+            "#4=TRIANGULATED_FACE('triangle',#3,3,((0.,0.,1.)),$,(),((1,2,3)));",
+            "#4=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#83) REPRESENTATION_ITEM('triangle') TESSELLATED_FACE(#3,3,((0.,0.,1.)),$) TESSELLATED_ITEM() TRIANGULATED_FACE((),((1,2,3))));",
+        )],
+        "#80=CARTESIAN_POINT('',(100.,200.,300.));\n\
+         #81=DIRECTION('',(0.,0.,1.));\n\
+         #82=DIRECTION('',(1.,0.,0.));\n\
+         #83=AXIS2_PLACEMENT_3D('body placement',#80,#81,#82);",
+    );
+    let exact_mesh = mesh_by_id(&decoded, "step:tessellation:mesh#4");
+    assert_point3_close(exact_mesh.vertices()[0].get(), Point3::new(0.0, 0.0, 0.0));
+    assert!(has_loss(
+        &decoded.report().losses,
+        StepLossCode::TessellationPlacementUnresolved.kind(),
+        &["#4", "exact body"],
+    ));
+    assert!(retains_record_number(decoded.ir(), 4));
+}
+
+#[test]
+fn malformed_tessellated_solid_item_keeps_valid_file_geometry() {
+    let decoded = decode_tessellation(&[], "#100=TESSELLATED_SOLID('',($),$);");
+    assert!(!decoded.ir().geometry.bodies.is_empty());
+    assert_eq!(decoded.ir().model.tessellations.len(), 2);
+    assert!(retains_record_number(decoded.ir(), 100));
+    assert!(has_loss(
+        &decoded.report().losses,
+        StepLossCode::DecodeWarning.kind(),
+        &["TESSELLATED_SOLID #100", "container skipped"],
+    ));
+}
+
+#[test]
+fn product_linked_bodyless_repositioned_mesh_applies_placement_and_is_claimed() {
+    let extra = format!(
+        "#80=CARTESIAN_POINT('',(100.,200.,300.));\n\
+         #81=DIRECTION('',(0.,0.,1.));\n\
+         #82=DIRECTION('',(1.,0.,0.));\n\
+         #83=AXIS2_PLACEMENT_3D('placement',#80,#81,#82);\n\
+         #84=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#83) REPRESENTATION_ITEM('moved') TESSELLATED_GEOMETRIC_SET((#7)) TESSELLATED_ITEM());\n{}",
+        crate::test_support::exchange::product_chain(90, "part", 8),
+    );
+    let decoded = decode_tessellation(
+        &[(
+            "#8=TESSELLATED_SHAPE_REPRESENTATION('complex mesh',(#7),#2);",
+            "#8=TESSELLATED_SHAPE_REPRESENTATION('complex mesh',(#84),#2);",
+        )],
+        &extra,
+    );
+    let mesh = mesh_by_id(&decoded, "step:tessellation:mesh#7");
+    assert_point3_close(mesh.vertices()[0].get(), Point3::new(110.0, 210.0, 300.0));
+    assert!(!retains_record_number(decoded.ir(), 84));
+}
+
+#[test]
+fn valid_outer_with_broken_inner_repositioning_keeps_source_coordinates() {
+    let decoded = decode_tessellation(
+        &[],
+        "#80=CARTESIAN_POINT('',(100.,200.,300.));\n\
+         #81=DIRECTION('',(0.,0.,1.));\n\
+         #82=DIRECTION('',(1.,0.,0.));\n\
+         #83=AXIS2_PLACEMENT_3D('outer placement',#80,#81,#82);\n\
+         #84=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM($) REPRESENTATION_ITEM('broken inner') TESSELLATED_GEOMETRIC_SET((#7)) TESSELLATED_ITEM());\n\
+         #88=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#83) REPRESENTATION_ITEM('valid outer') TESSELLATED_GEOMETRIC_SET((#84)) TESSELLATED_ITEM());\n\
+         #89=TESSELLATED_ANNOTATION_OCCURRENCE('outer',(),#88);",
+    );
+    let mesh = mesh_by_id(&decoded, "step:tessellation:mesh#7");
+    assert_point3_close(mesh.vertices()[0].get(), Point3::new(10.0, 10.0, 0.0));
+    assert!(has_loss(
+        &decoded.report().losses,
+        StepLossCode::TessellationPlacementUnresolved.kind(),
+        &["repositioned tessellated item #84"],
+    ));
+}

@@ -62,7 +62,7 @@ impl CodecBackend for OnshapeCodec {
         let bundle = archive::Bundle::open(ctx, root)?;
         let manifest = bundle.json("manifest.json")?;
         dialect::validate(manifest)?;
-        Ok(ContainerSummary::classified(
+        Ok(ContainerSummary::new(
             dialect::layers(manifest["schema"].as_str()),
             ContainerKind::Zip,
             bundle

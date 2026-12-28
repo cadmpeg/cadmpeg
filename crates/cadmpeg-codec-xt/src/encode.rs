@@ -322,11 +322,13 @@ pub(crate) fn encode(
         )));
     }
     losses.extend(opaque_losses(&writable.opaque));
-    losses.extend(cadmpeg_ir::codec::write::value_unwritable(
-        "XT",
-        "states a face colour as red, green and blue and writes each of these faces opaque",
-        profile.faces_without_opacity(&writable.ir),
-    ));
+    losses.extend(
+        cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+            "XT",
+            "states a face colour as red, green and blue and writes each of these faces opaque",
+            profile.faces_without_opacity(&writable.ir),
+        ),
+    );
     if let Some(first) = omitted_bodies.first() {
         losses.push(XtLossCode::WriterBodyOmitted.note(format!(
             "the transmit stream omits {} bod(ies) with no B-Rep region and no mesh, first \

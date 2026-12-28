@@ -6,7 +6,7 @@ use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::{
-    CircleCurve, ConeSurface, CylinderSurface, PlaneSurface, SphereSurface, TorusSurface,
+    CircleCurve, ConeSurface, CylinderSurface, LineCurve, PlaneSurface, SphereSurface, TorusSurface,
 };
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
@@ -19,8 +19,8 @@ use cadmpeg_ir::geometry::surface_payloads::{
     LinearSweepSurfaceConstruction, OffsetSurfaceConstruction, RevolutionSurfaceConstruction,
 };
 use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
-    SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    Curve, CurveGeometry, PlacedCurve, PlacedSurface, ProceduralCurve, ProceduralSurface,
+    SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, ProceduralCurveId,
@@ -37,6 +37,7 @@ use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point,
     Sense, Vertex,
 };
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector3};
 
 use super::trace::{Outlines, MAX_TRACE_STEPS_PER_ITEM};
@@ -187,18 +188,69 @@ fn curve(ir: &CadIr) -> (&SolvedCurveGeometry, [f64; 2]) {
     )
 }
 
+/// Parameters over a range, none of them past its end by a rounding step.
+fn stations([low, high]: [f64; 2]) -> impl Iterator<Item = f64> {
+    (0..=41).map(move |step| (low + (high - low) * f64::from(step) / 41.0).min(high))
+}
+
 fn points(ir: &CadIr) -> Vec<Point3> {
-    let (curve, [low, high]) = curve(ir);
+    let (curve, range) = curve(ir);
     crate::test_support::with_service_context(|ctx| {
-        (0..=41)
-            .map(|step| {
-                let parameter = low + (high - low) * f64::from(step) / 41.0;
+        stations(range)
+            .map(|parameter| {
                 cadmpeg_ir::eval::decode::curve_point(ctx, curve, parameter)
                     .expect("point")
                     .get()
             })
             .collect()
     })
+}
+
+fn assert_image_stays_in_the_ranges(surface: &SurfaceGeometry, image: &PcurveGeometry) {
+    let (Some(SolvedSurfaceGeometry::Nurbs(surface)), PcurveGeometry::Nurbs { nurbs }) =
+        (surface.solved(), image)
+    else {
+        return;
+    };
+    let ranges = [surface.u_knots(), surface.v_knots()]
+        .map(|knots| [knots.as_slice()[0], knots.as_slice()[knots.len() - 1]]);
+    for pole in nurbs.control_points() {
+        for (value, [low, high]) in [pole.get().u, pole.get().v].into_iter().zip(ranges) {
+            assert!((low..=high).contains(&value), "{value}");
+        }
+    }
+}
+
+fn assert_every_coedge_has_the_image_of_the_edge(ir: &CadIr, limit: f64) {
+    let (_, range) = curve(ir);
+    let curve_points = points(ir);
+    let sides = ir.geometry.coedges.len();
+    assert_eq!(ir.geometry.pcurves.len(), sides);
+    assert_eq!(
+        test_geometry::assert_pcurve_uses_follow_their_coedges(&ir.geometry, 1.0e-6),
+        sides
+    );
+    for (side, pcurve) in ir.geometry.pcurves.iter().enumerate() {
+        assert_eq!(pcurve.parameter_range().expect("range").get(), range);
+        assert_eq!(ir.geometry.coedges[side].pcurves[0].pcurve, pcurve.id);
+        assert_image_stays_in_the_ranges(&ir.geometry.surfaces[side].geometry, &pcurve.geometry);
+        crate::test_support::with_service_context(|ctx| {
+            for (parameter, expected) in stations(range).zip(&curve_points) {
+                let uv = cadmpeg_ir::eval::decode::pcurve_uv(ctx, &pcurve.geometry, parameter)
+                    .expect("parameters")
+                    .get();
+                let image = cadmpeg_ir::eval::decode::surface_point(
+                    ctx,
+                    &ir.geometry.surfaces[side].geometry,
+                    uv.u,
+                    uv.v,
+                )
+                .expect("image")
+                .get();
+                assert!(image.distance(*expected) < limit);
+            }
+        });
+    }
 }
 
 fn count(losses: &[LossNote], code: &str) -> Option<u64> {
@@ -620,40 +672,7 @@ fn unequal_cylinders_state_the_measured_distance_of_a_fit() {
     }
     assert_eq!(curve_points[0], samples[0]);
     assert_eq!(curve_points[41], samples[4]);
-    assert_eq!(ir.geometry.pcurves.len(), 2);
-    assert_eq!(
-        crate::test_support::test_geometry::assert_pcurve_uses_follow_their_coedges(
-            &ir.geometry,
-            1.0e-6
-        ),
-        2
-    );
-    let (_, [low, high]) = curve(&ir);
-    for (side, pcurve) in ir.geometry.pcurves.iter().enumerate() {
-        assert_eq!(pcurve.parameter_range().expect("range").get(), [low, high]);
-        assert_eq!(ir.geometry.coedges[side].pcurves[0].pcurve, pcurve.id);
-        crate::test_support::with_service_context(|ctx| {
-            for (step, expected) in curve_points.iter().enumerate() {
-                let fraction = f64::from(u32::try_from(step).expect("few points")) / 41.0;
-                let uv = cadmpeg_ir::eval::decode::pcurve_uv(
-                    ctx,
-                    &pcurve.geometry,
-                    low + (high - low) * fraction,
-                )
-                .expect("parameters")
-                .get();
-                let image = cadmpeg_ir::eval::decode::surface_point(
-                    ctx,
-                    &ir.geometry.surfaces[side].geometry,
-                    uv.u,
-                    uv.v,
-                )
-                .expect("image")
-                .get();
-                assert!(image.distance(*expected) < 1.0e-2);
-            }
-        });
-    }
+    assert_every_coedge_has_the_image_of_the_edge(&ir, 1.0e-2);
 }
 
 #[test]
@@ -939,6 +958,138 @@ fn a_plane_along_an_isoline_takes_the_isoline() {
     for point in points(&ir) {
         assert!((point.y - 1.0).abs() < 1.0e-9);
         assert!((point.z - point.x * (2.0 - point.x)).abs() < 1.0e-9);
+    }
+}
+
+#[test]
+fn an_edge_on_a_parameter_line_gives_each_coedge_its_parameter_curve() {
+    let along = [0.0, 1.3, 2.9, 4.6, 6.2, 8.1, 10.0];
+    let against = [10.0, 8.1, 6.2, 4.6, 2.9, 1.3, 0.0];
+    let up = turned(0.0, 0.0, 1.0).vector_from(turned(0.0, 0.0, 0.0));
+    let ahead = turned(1.0, 0.0, 0.0).vector_from(turned(0.0, 0.0, 0.0));
+    for samples in [along, against] {
+        for border in BORDERS {
+            let touching = [
+                SolvedSurfaceGeometry::Nurbs(grazing(border)),
+                plane(turned(0.0, 0.0, 0.0), up, ahead),
+            ];
+            let mut ir = edge_between(touching, &samples.map(grazed), true);
+            assert!(complete(&mut ir).is_empty());
+            assert!(matches!(curve(&ir).0, SolvedCurveGeometry::Nurbs(_)));
+            assert_every_coedge_has_the_image_of_the_edge(&ir, 1.0e-4);
+        }
+    }
+}
+
+#[test]
+fn an_edge_on_a_displayed_border_gives_each_coedge_its_parameter_curve() {
+    let samples =
+        [0.0, 2.5, 5.0, 7.5, 10.0].map(|x: f64| Point3::new(x, 0.04 * x * (10.0 - x), 0.0));
+    let mut ir = edge_between([cornered(0.0), plane(ORIGIN, Z, X)], &samples, true);
+    assert!(complete(&mut ir).is_empty());
+    assert_every_coedge_has_the_image_of_the_edge(&ir, 1.0e-4);
+}
+
+#[test]
+fn a_parameter_line_that_ends_beside_zero_gives_each_coedge_its_parameter_curve() {
+    let (low, high) = (-1.515_971_652_896_143_8, 1.065_814_103_64e-14);
+    let row = |x: f64, z: f64| vec![Point3::new(x, 0.0, z), Point3::new(x, 4.0, z)];
+    let swept = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(2, vec![low, low, low, high, high, high], false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceLanes::new(vec![row(0.0, 0.0), row(1.0, 2.0), row(2.0, 0.0)], None),
+        false,
+    )
+    .expect("surface");
+    let samples = [0.0_f64, 0.5, 1.0, 1.5, 2.0].map(|x| Point3::new(x, 1.0, x * (2.0 - x)));
+    let cut = plane(Point3::new(0.0, 1.0, 0.0), Y, X);
+    let mut ir = edge_between([SolvedSurfaceGeometry::Nurbs(swept), cut], &samples, true);
+    assert!(complete(&mut ir).is_empty());
+    assert_eq!(curve(&ir).1, [low, high]);
+    assert_every_coedge_has_the_image_of_the_edge(&ir, 1.0e-4);
+}
+
+#[test]
+fn a_parameter_curve_from_two_stations_reaches_a_collapsed_corner_at_either_end() {
+    let poles = [
+        ORIGIN,
+        Point3::new(5.0, 2.0, 0.0),
+        Point3::new(10.0, 0.0, 0.0),
+    ];
+    let reversed = [poles[2], poles[1], poles[0]];
+    let ir = edge_between(
+        [cornered(0.0), plane(ORIGIN, Z, X)],
+        &[poles[0], poles[2]],
+        false,
+    );
+    let index = ModelIndex::build(&ir);
+    let support = Support::new(&index, &ir.geometry.surfaces[0]).expect("support");
+    crate::test_support::with_service_context(|ctx| {
+        let sides = super::fit::Sides {
+            ctx,
+            supports: vec![&support],
+        };
+        for poles in [poles, reversed] {
+            let border = NurbsCurve::from_lanes(
+                2,
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                poles.to_vec(),
+                None,
+                false,
+            )
+            .expect("border");
+            let (_, distance) = super::fit::parameter_curve(
+                &sides,
+                0,
+                &SolvedCurveGeometry::Nurbs(border),
+                &[0.0, 1.0],
+            )
+            .expect("within the session limits")
+            .expect("the image of the border");
+            assert!(distance < 1.0e-4, "{distance}");
+        }
+    });
+}
+
+#[test]
+fn only_a_line_or_a_conic_on_an_analytic_surface_has_a_closed_form() {
+    let line = SolvedCurveGeometry::Line(LineCurve::try_new(ORIGIN, X).expect("line"));
+    let circle =
+        SolvedCurveGeometry::Circle(CircleCurve::try_new(ORIGIN, Z, X, 3.0).expect("circle"));
+    let spline = SolvedCurveGeometry::Nurbs(
+        NurbsCurve::from_lanes(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![ORIGIN, Point3::new(1.0, 0.0, 0.0)],
+            None,
+            false,
+        )
+        .expect("spline"),
+    );
+    let placed = |basis: SolvedSurfaceGeometry| {
+        SolvedSurfaceGeometry::Transformed(
+            PlacedSurface::try_new(Box::new(basis), Transform::identity()).expect("placement"),
+        )
+    };
+    let analytic = [plane(ORIGIN, Z, X), cylinder(Z, X, 3.0)];
+    let other = [
+        cornered(0.0),
+        placed(cornered(0.0)),
+        SolvedSurfaceGeometry::Unknown { record: None },
+    ];
+    for curve in [&line, &circle] {
+        for surface in &analytic {
+            assert!(super::has_closed_form(curve, surface), "{surface:?}");
+        }
+        for surface in &other {
+            assert!(!super::has_closed_form(curve, surface), "{surface:?}");
+        }
+    }
+    let placed_spline = SolvedCurveGeometry::Transformed(
+        PlacedCurve::try_new(Box::new(spline.clone()), Transform::identity()).expect("placement"),
+    );
+    for curve in [&spline, &placed_spline] {
+        assert!(!super::has_closed_form(curve, &analytic[0]), "{curve:?}");
     }
 }
 

@@ -57,7 +57,7 @@ pub(crate) fn inspect(
     )];
 
     match &opened.package {
-        Package::Bare => Ok(ContainerSummary::classified(
+        Package::Bare => Ok(ContainerSummary::new(
             layers,
             ContainerKind::Iso10303ClearText,
             logical_entries,
@@ -88,7 +88,7 @@ pub(crate) fn inspect(
                 zip.archive.entries().len(),
                 zip.data_start
             ));
-            Ok(ContainerSummary::classified(
+            Ok(ContainerSummary::new(
                 layers,
                 ContainerKind::Iso10303Zip,
                 entries,

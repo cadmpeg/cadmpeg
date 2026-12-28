@@ -14,7 +14,7 @@ use super::{
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::value_unwritable;
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::placement::composed;
 use cadmpeg_ir::geometry::placement::image::{
@@ -437,7 +437,7 @@ pub(super) fn placed_bodies<'ir>(
         }
     }
 
-    let mut losses = value_unwritable(
+    let mut losses = ListedExportLoss::ValueUnwritable.note(
         "IGES",
         "drops the tolerance of these records, which the body transform scales out of the finite \
          range",

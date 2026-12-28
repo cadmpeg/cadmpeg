@@ -154,7 +154,7 @@ impl StepCodec {
             Package::Gzip => cadmpeg_ir::ContainerKind::Iso10303Gzip,
             Package::Zip(zip) => return Ok(summarize_zip(&zip, inspected, references)),
         };
-        Ok(ContainerSummary::classified(
+        Ok(ContainerSummary::new(
             DialectLayers::of(inspected.matched),
             kind,
             inspected.entries,
@@ -552,7 +552,7 @@ fn summarize_zip(
     losses.extend(archive::excluded_root_losses(zip));
     losses.extend(references.losses);
     notes.extend(references.notes);
-    ContainerSummary::classified(
+    ContainerSummary::new(
         DialectLayers::of(inspected.matched),
         cadmpeg_ir::ContainerKind::Iso10303Zip,
         entries,

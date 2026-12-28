@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::{edit_dropped, output_empty};
+use cadmpeg_ir::codec::write::{output_empty, ListedExportLoss};
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
@@ -231,11 +231,13 @@ pub(super) fn unwritable_content(
         .bodies
         .iter_mut()
         .for_each(|body| body.visible = None);
-    losses.extend(cadmpeg_ir::codec::write::value_unwritable(
-        "SLDPRT",
-        "stores no display state of a body and shows each of these hidden bodies",
-        hidden,
-    ));
+    losses.extend(
+        cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+            "SLDPRT",
+            "stores no display state of a body and shows each of these hidden bodies",
+            hidden,
+        ),
+    );
     let mut named = Vec::new();
     for appearance in &mut ir.model.appearances {
         let fields = [
@@ -331,13 +333,14 @@ fn pmi(
          the retained SWIFT block nor a written Keywords history holds any of them",
         &omitted,
     ));
-    losses.extend(edit_dropped(
-        EntityKind::PmiAnnotation,
-        "SLDPRT",
-        "has no encoder for an edit of a history note and writes the note as the Keywords \
+    losses.extend(
+        ListedExportLoss::EditDropped(EntityKind::PmiAnnotation).note(
+            "SLDPRT",
+            "has no encoder for an edit of a history note and writes the note as the Keywords \
          history states it",
-        edited_notes,
-    ));
+            edited_notes,
+        ),
+    );
     if !retained || LocalDigest::Pmi.matches(ctx, held.digests, ir)? {
         return Ok(losses);
     }
@@ -351,13 +354,14 @@ fn pmi(
     if ids.is_empty() {
         ids.push("SWIFT PMI".to_owned());
     }
-    losses.extend(edit_dropped(
-        EntityKind::PmiAnnotation,
-        "SLDPRT",
-        "has no encoder for an edit of the retained SWIFT PMI and holds the PMI as the source \
+    losses.extend(
+        ListedExportLoss::EditDropped(EntityKind::PmiAnnotation).note(
+            "SLDPRT",
+            "has no encoder for an edit of the retained SWIFT PMI and holds the PMI as the source \
          file stores it; the PMI digest does not isolate the edited record among these",
-        ids,
-    ));
+            ids,
+        ),
+    );
     Ok(losses)
 }
 

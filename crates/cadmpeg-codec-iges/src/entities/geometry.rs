@@ -217,15 +217,19 @@ impl PlanarPairBudget {
         ))
     }
 
-    pub(super) fn remaining(&self) -> usize {
-        self.0.remaining()
+    pub(super) fn work(&self) -> &cadmpeg_core::decode::WorkBudget {
+        &self.0
     }
 
     pub(super) fn admit(&self, points: usize) -> bool {
-        points
-            .checked_mul(points)
-            .is_some_and(|pairs| pairs <= self.0.remaining() && self.0.charge_by(pairs))
+        admit_planar_pairs(&self.0, points)
     }
+}
+
+pub(super) fn admit_planar_pairs(budget: &cadmpeg_core::decode::WorkBudget, points: usize) -> bool {
+    points
+        .checked_mul(points)
+        .is_some_and(|pairs| pairs <= budget.remaining() && budget.charge_by(pairs))
 }
 
 pub(super) fn planar_segments_contain_point(point: [f64; 2], segment: [[f64; 2]; 2]) -> bool {

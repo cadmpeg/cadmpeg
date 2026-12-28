@@ -1423,7 +1423,8 @@ units. A support UV pair uses the parameter order and units of a parameter-space
 curve on the same support surface. On a support with a periodic model parameter,
 that parameter of each later lane pair takes the representative, by integral
 periods, nearest the preceding lane pair; OFFSET_SURF inherits the periods of
-its recursive support. A serialized support lane transfers only when every evaluable lane point
+its recursive support, and the first parameter of a BLEND_SURF has the period of
+its spine curve. A serialized support lane transfers only when every evaluable lane point
 reproduces its corresponding 3D chart point within the effective chart
 tolerance. A finite lane that demonstrably misses the chart supplies no support
 pcurve and remains eligible for independent inversion or coupled continuation.
@@ -1619,7 +1620,11 @@ carries lists its supports in rail order: the support whose contact is the
 runs from its first support as the FIN and intersection SP_CURVEs on the
 blend state `s`. The rail order is read at the spine parameters nearest the
 vertices of the blend's FACEs; a construction whose sections there do not
-evaluate, or disagree, keeps the serialized order. The source record retains both
+evaluate, or disagree, keeps the serialized order. A lane that the reader derives
+for the intersection of the blend with one of its two supports lies on the rail of
+that support when its `v` is constant. The support gives that rail, not a measured
+distance: beside a coarse spine both rails can lie equally far from the curve. The
+source record retains both
 signed support offsets and both dimensionless thumb weights in serialized
 support order.
 
@@ -1650,11 +1655,13 @@ For an offset-intersection spine, each complete spine-side pcurve maps the spine
 
 For an intersection CHART_s point on a constant-radius BLEND_SURF, the nearest resolved spine point over the complete active knot domain supplies an initial `t`. The normalized ball-centre-to-chart vector supplies the initial section direction. Its signed angle from `E0` about `T`, divided by `α`, supplies an initial `s`, including integral-turn alternatives. When this pair does not reproduce the chart within `chordal_error`, coupled least-squares refinement minimizes the three-dimensional canal residual in `(t,s)`. Each accepted refinement step decreases squared model-space distance; backtracking rejects an increasing step, and a finite NURBS spine domain bounds `t`. The derived `(t,s)` lane transfers only when the spine is an evaluable line or NURBS carrier, both support contact points resolve, and forward canal evaluation reproduces every CHART_s point within `chordal_error`. Continuation seeds select between equal-distance spine branches after the first chart point; they do not restrict the closest-point domain.
 
+A row of the spine chart gives the contact `Q_i` on a support only where the distance from `Q_i` to `C` is `r` within the cache-fit tolerance of the spine carrier. The rows of a coarse spine can name another point of the support; the contact there is solved from the support and `C`. A wrong contact beside the end of a blend whose two rails meet there also inverts `a(t)`, and `s = 1` then names the other rail.
+
 A nested circular-blend support obtains its contact direction from the closest spine station and the nearest admissible section-angle branch, including both section boundaries. The section angle sets the contact direction in the section plane, and the component of the station-to-centre direction along the spine tangent stays. At a station whose radial is not normal to the spine tangent, such as a vertex of a degree-1 spine, the contact is the point of the station ball toward the outer ball centre when the angle lies on the section arc. This construction-specific contact solve precedes general surface inversion. Canonical grid search is not recursively entered while evaluating a nested support; failure of the construction-specific solve rejects that nested evaluation and leaves the bounded grid fallback to the outer inverse.
 
 For a finite NURBS spine, failure of the nearest-centre initial pair invokes a bounded canonical-patch search over the complete active spine domain and section interval `s ∈ [0,1]`. A `9 × 5` grid includes both domain boundaries. Undefined canal evaluations reject only their grid positions. The closest finite grid position seeds the same decreasing-residual refinement, and a refined fallback leaving the closed section interval is rejected. Forward evaluation within `chordal_error` remains mandatory.
 
-When a BLEND_SURF spine is itself a procedural curve represented by a cached carrier, forward support-chart evaluation uses the sum of the chart's `chordal_error` and the spine carrier's cache-fit tolerance. A completed support lane raises the dependent intersection curve's effective cache-fit tolerance to at least that sum. The CHART_s `chordal_error` keeps its serialized value, and the decoded construction retains that value as its stated tolerance next to the effective one. An exact line or NURBS spine contributes no additional tolerance. This propagation preserves the independently serialized radius and bounds the accumulated deviation of nested cached constructions.
+When a BLEND_SURF spine is itself a procedural curve represented by a cached carrier, forward support-chart evaluation uses the sum of the chart's `chordal_error` and the spine carrier's cache-fit tolerance. The sum is a bound and not a measured distance. A stored support-UV lane that reproduces CHART_s within `chordal_error` transfers as it stands. A stored lane that reproduces CHART_s only within the sum seeds the inverse solve of the chart, and a solved lane takes its place when it reproduces CHART_s within `chordal_error` and the farthest distance of the stored lane from the chart, at its points and between them, is more than twice that of the solved lane. Both distances hold the error of the cached spine, so that a smaller difference does not show which lane is nearer. Without such a solved lane, the stored lane transfers. A completed support lane raises the dependent intersection curve's effective cache-fit tolerance to at least that sum. The CHART_s `chordal_error` keeps its serialized value, and the decoded construction retains that value as its stated tolerance next to the effective one. An exact line or NURBS spine contributes no additional tolerance. This propagation preserves the independently serialized radius and bounds the accumulated deviation of nested cached constructions.
 
 When pcurve inversion produces multiple equal-distance parameters, every parameter remains available to the model-space boundary witness. The preceding accepted parameter orders those candidates but does not eliminate a candidate before forward boundary evaluation. The first candidate whose boundary point reproduces the solved intersection point within `chordal_error` selects the branch.
 

@@ -351,7 +351,7 @@ fn attempt(
     };
     let mut design_registry = GeneratedDesignRegistry::new(target, &native, &attributes, selection)
         .map_err(design_failure)?;
-    let unstated_visibility = cadmpeg_ir::codec::write::value_unwritable(
+    let unstated_visibility = cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "writes these bodies as visible: the source did not record their visibility",
         std::mem::take(&mut design_registry.guessed_visible),
@@ -413,7 +413,7 @@ fn attempt(
             });
         }
         losses.extend(unstated_visibility);
-        losses.extend(cadmpeg_ir::codec::write::value_unwritable(
+        losses.extend(cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
             "F3D",
             "writes these bodies as visible: the written Design records hold no body visibility",
             target
@@ -547,7 +547,11 @@ fn attempt(
     }
     let mut configuration_losses = table_losses;
     configuration_losses.extend(renamed.into_iter().filter_map(|(fault, entries)| {
-        cadmpeg_ir::codec::write::value_unwritable("F3D", &fault.reason(), entries)
+        cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+            "F3D",
+            &fault.reason(),
+            entries,
+        )
     }));
     let mut design_bulk = encode_design_bulkstream(
         target,

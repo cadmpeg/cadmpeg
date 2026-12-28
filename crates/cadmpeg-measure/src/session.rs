@@ -845,6 +845,7 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
         let mut surface_out = Vec::new();
         let mut emitted_surfaces: BTreeSet<&'ir str> = BTreeSet::new();
         let mut orientation_sets = OrientationSets::default();
+        let display = cadmpeg_ir::queries::DisplayQueries::of(self.input.ir);
 
         for instance in &enumerated {
             let body_id = instance.body.as_str();
@@ -865,7 +866,7 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
                 row.placement = placement.clone();
                 if row.visible != Some(false) {
                     row.visible = crate::visibility::body_instance(
-                        self.input.ir,
+                        &display,
                         instance.body,
                         &instance.chain,
                         ctx,

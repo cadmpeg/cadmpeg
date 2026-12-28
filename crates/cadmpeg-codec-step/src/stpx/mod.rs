@@ -227,7 +227,7 @@ pub(crate) fn inspect(
             notes.insert(0, format!("root {}", zip.root_name));
             losses.extend(archive::recovery::losses(&zip.archive));
             losses.extend(archive::excluded_root_losses(zip));
-            return Ok(ContainerSummary::classified(
+            return Ok(ContainerSummary::new(
                 DialectLayers::of(matched),
                 ContainerKind::Zip,
                 zip_entries,
@@ -237,7 +237,7 @@ pub(crate) fn inspect(
         }
     };
 
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         DialectLayers::of(matched),
         kind,
         entries,

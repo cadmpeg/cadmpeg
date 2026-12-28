@@ -76,6 +76,9 @@ const MAX_LOCATION_NODES_PER_RECORD: usize = 64;
 pub(crate) struct DesignSource<'a> {
     bytes: Cow<'a, [u8]>,
     streams: Vec<(u64, u64)>,
+    /// A design run could not be restated completely: omitted unnamed fields,
+    /// parallel lists, or malformed identifier references.
+    unread_count: u64,
 }
 
 impl<'a> DesignSource<'a> {
@@ -88,17 +91,20 @@ impl<'a> DesignSource<'a> {
         let mut source = Self {
             bytes: Cow::Borrowed(data),
             streams: Vec::new(),
+            unread_count: 0,
         };
         for run in designs(ctx, data, runs, outer)? {
-            let restated = run
-                .proxy_records()
-                .filter(|proxies| !proxies.is_empty())
-                .and_then(restate_proxies)
-                .or_else(|| run.records().and_then(restate))
+            let restated =
+                if let Some(proxies) = run.proxy_records().filter(|proxies| !proxies.is_empty()) {
+                    restate_proxies(proxies).map(|stream| (stream, 0))
+                } else {
+                    run.records().and_then(restate_with_unread)
+                }
                 .zip(run.catalog_offset());
-            let Some((stream, run)) = restated else {
+            let Some(((stream, unread), run)) = restated else {
                 continue;
             };
+            source.unread_count += unread;
             let copied = if source.streams.is_empty() {
                 data.len()
             } else {
@@ -114,6 +120,10 @@ impl<'a> DesignSource<'a> {
             source.bytes.to_mut().extend(stream);
         }
         Ok(source)
+    }
+
+    pub(crate) fn unread_count(&self) -> u64 {
+        self.unread_count
     }
 
     pub(crate) fn bytes(&self) -> &[u8] {
@@ -187,21 +197,28 @@ fn designs<'r, 'a>(
     Ok(selected)
 }
 
+#[cfg(test)]
 fn restate(design: &DesignRecords<'_>) -> Option<Vec<u8>> {
+    restate_with_unread(design).map(|(stream, _)| stream)
+}
+
+fn restate_with_unread(design: &DesignRecords<'_>) -> Option<(Vec<u8>, u64)> {
     (!design.records.is_empty()).then_some(())?;
     let mut names = Names::new();
     let mut locations = Locations::new(&design.records);
     let product_catalog = product_catalog(&design.records);
     let mut entities = Vec::new();
     let mut objects = Vec::new();
+    let mut unread = 0_u64;
     for record in &design.records {
         let location = locations.of(record);
-        entities.extend(entity(record, location.as_ref(), &mut names)?);
+        entities.extend(entity(record, location.as_ref(), &mut names, &mut unread)?);
         objects.extend(object(
             record,
             location.as_ref(),
             product_catalog,
             &mut names,
+            &mut unread,
         )?);
     }
     let mut stream = entities;
@@ -220,7 +237,7 @@ fn restate(design: &DesignRecords<'_>) -> Option<Vec<u8>> {
         stream.push(NULL);
     }
     stream.extend(names.catalog()?);
-    Some(stream)
+    Some((stream, unread))
 }
 
 fn restate_proxies(proxies: &[ProxyRecord<'_>]) -> Option<Vec<u8>> {
@@ -370,6 +387,7 @@ fn entity(
     record: &DesignRecord<'_>,
     location: Option<&Location>,
     names: &mut Names,
+    unread: &mut u64,
 ) -> Option<Vec<u8>> {
     let (class, second) = match (&record.class, record.value_name) {
         (_, Some(name)) => (
@@ -393,7 +411,7 @@ fn entity(
     definition.extend(record.entity_id.to_le_bytes());
     let mut properties = Vec::new();
     for field in &record.fields {
-        properties.extend(property(field, names)?);
+        properties.extend(property(field, names, unread)?);
     }
     if let Some(location) = location {
         properties.extend(names.token(LABEL));
@@ -451,8 +469,9 @@ fn real(value: f64) -> Vec<u8> {
     token
 }
 
-fn property(field: &Field<'_>, names: &mut Names) -> Option<Vec<u8>> {
+fn property(field: &Field<'_>, names: &mut Names, unread: &mut u64) -> Option<Vec<u8>> {
     let Some(role) = text(field.role) else {
+        *unread += 1;
         return Some(Vec::new());
     };
     let mut items = Vec::new();
@@ -514,6 +533,7 @@ fn object(
     location: Option<&Location>,
     product_catalog: Option<ProductCatalog>,
     names: &mut Names,
+    unread: &mut u64,
 ) -> Option<Vec<u8>> {
     let object = record.object.as_ref();
     let mut body = Vec::new();
@@ -538,7 +558,7 @@ fn object(
     if let Some(persistent) = persistent {
         lead |= IDENTITY_SLOT;
         head.push(IDENTITY_MARKER);
-        head.extend(head_reference(persistent)?);
+        head.extend(reference_token(persistent, unread)?);
     }
     if let Some(Reference::Entity(owner)) = object.and_then(|object| object.owner) {
         lead |= OWNER_SLOT;
@@ -556,8 +576,12 @@ fn object(
         }
     } else {
         for (name, value) in object.map_or(&[][..], |object| &object.fields) {
+            if matches!(value, Value::ParallelLists) {
+                *unread += 1;
+                continue;
+            }
             payload.extend(names.token(&String::from_utf8_lossy(name)));
-            payload.extend(self::value(value, names)?);
+            payload.extend(self::value(value, names, unread)?);
         }
     }
     payload.push(NULL);
@@ -565,14 +589,14 @@ fn object(
     framed(OBJECT, &body)
 }
 
-fn value(value: &Value<'_>, names: &mut Names) -> Option<Vec<u8>> {
+fn value(value: &Value<'_>, names: &mut Names, unread: &mut u64) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     match value {
         Value::One(item) => {
             if item.field.is_some() {
                 bytes.push(0xfd);
             }
-            bytes.extend(member(*item, names)?);
+            bytes.extend(member(*item, names, unread)?);
         }
         Value::List(items) => {
             bytes.extend(count(items.len())?);
@@ -582,13 +606,14 @@ fn value(value: &Value<'_>, names: &mut Names) -> Option<Vec<u8>> {
                         if item.field.is_some() {
                             bytes.push(0x09);
                         }
-                        bytes.extend(member(*item, names)?);
+                        bytes.extend(member(*item, names, unread)?);
                     }
                     None => bytes.extend(identity(0)),
                 }
                 bytes.push(NO_SELECTOR);
             }
         }
+        Value::ParallelLists => return None,
     }
     Some(bytes)
 }
@@ -606,7 +631,7 @@ fn identity_item(bytes: Option<&[u8]>) -> Option<Vec<u8>> {
     Some(item)
 }
 
-fn head_reference(reference: Reference<'_>) -> Option<Vec<u8>> {
+fn reference_token(reference: Reference<'_>, unread: &mut u64) -> Option<Vec<u8>> {
     let mut token = Vec::new();
     match reference {
         Reference::Entity(entity) => token.extend(identity(entity)),
@@ -622,6 +647,7 @@ fn head_reference(reference: Reference<'_>) -> Option<Vec<u8>> {
             token.extend(identity(0));
         }
         Reference::Identifier(_) => {
+            *unread += 1;
             token.extend([0xe5, 0, 0, 0, 0]);
             token.extend(identity(0));
         }
@@ -630,19 +656,8 @@ fn head_reference(reference: Reference<'_>) -> Option<Vec<u8>> {
 }
 
 /// `(E5 <length:u32le> <identity>)? <entity> <field>?`.
-fn member(item: Item<'_>, names: &mut Names) -> Option<Vec<u8>> {
-    let external = |link: &[u8]| {
-        let mut token = vec![0xe5];
-        token.extend(length(link.len())?);
-        token.extend_from_slice(link);
-        token.extend(identity(0));
-        Some(token)
-    };
-    let mut token = match item.reference {
-        Reference::Entity(entity) => identity(entity),
-        Reference::Document(link) => external(link)?,
-        Reference::Identifier(_) => external(&[])?,
-    };
+fn member(item: Item<'_>, names: &mut Names, unread: &mut u64) -> Option<Vec<u8>> {
+    let mut token = reference_token(item.reference, unread)?;
     if let Some(field) = item.field {
         token.extend(names.token(&String::from_utf8_lossy(field)));
     }
@@ -775,7 +790,7 @@ fn node<'r>(record: &'r DesignRecord<'_>) -> Option<Node<'r>> {
         let items = match field {
             Some((_, Value::One(item))) => vec![Some(*item)],
             Some((_, Value::List(items))) => items.clone(),
-            None => Vec::new(),
+            Some((_, Value::ParallelLists)) | None => Vec::new(),
         };
         let entity = |item: Option<Item<'_>>| match item?.reference {
             Reference::Entity(entity) => Some(entity),
