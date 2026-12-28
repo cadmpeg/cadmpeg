@@ -13,11 +13,10 @@ use std::sync::Arc;
 
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-use cadmpeg_ir::math::planar::segment::PlanarSegment;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::Angle;
-use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
+use cadmpeg_ir::scalar::{Angle, FinitePoint2, UnitVector3};
 
 use super::changed_faces;
 use crate::design::decode::operands::sketch_profiles::SketchlessProfile;

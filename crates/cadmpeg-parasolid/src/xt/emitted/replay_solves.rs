@@ -33,8 +33,8 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::OrthonormalFrame3;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::OrthonormalFrame3;
 
 use crate::xt::carrier::geometry_work::projections::Projections;
 use crate::xt::carrier::intersection::SupportUv;
@@ -2296,9 +2296,8 @@ impl CompactInputKey {
                 .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get);
             key.optional(surface_fit)?;
             key.optional_range(
-                side.pcurve_parameter_range().map(
-                    cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints,
-                ),
+                side.pcurve_parameter_range()
+                    .map(cadmpeg_ir::scalar::DirectedParameterRange::endpoints),
             )?;
             key.pcurve(&pcurve.geometry)?;
         }

@@ -51,7 +51,7 @@ pub(crate) fn inspect<'a>(
         package.structure_name(),
         package.geometry_names().len()
     )];
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         DialectLayers::of(matched),
         ContainerKind::Zip,
         entries,

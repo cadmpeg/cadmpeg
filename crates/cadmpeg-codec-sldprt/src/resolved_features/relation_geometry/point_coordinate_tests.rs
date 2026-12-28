@@ -336,7 +336,7 @@ impl Readings {
                     let point = PointId::mint(format!("synthetic:test:id#point-{index}")).unwrap();
                     points.push(BrepPoint::new(
                         point.clone(),
-                        cadmpeg_ir::units::FinitePoint3::new(Point3::new(place.u, place.v, 0.0))
+                        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(place.u, place.v, 0.0))
                             .unwrap(),
                         None,
                     ));

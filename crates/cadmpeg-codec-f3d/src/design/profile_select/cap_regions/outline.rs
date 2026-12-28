@@ -3,8 +3,8 @@
 
 use std::f64::consts::{PI, TAU};
 
-use cadmpeg_ir::math::planar::segment::{loop_winding, PlanarSegment};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::segment::{loop_winding, PlanarSegment};
 
 use super::{
     edge_piece, oriented_loops, sides_of_middle, HistoricalTopologyIndex, PlaneFrame, PARALLEL_CAP,

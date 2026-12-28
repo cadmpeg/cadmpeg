@@ -59,7 +59,7 @@ fn a_coloured_cube_writes_its_attribute_family() {
 
 pub(super) fn pcurve_model() -> cadmpeg_ir::document::CadIr {
     use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry};
-    use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+    use cadmpeg_ir::scalar::DirectedParameterRange;
     use cadmpeg_ir::topology::PcurveUse;
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("the example cube");
     let mut ends = crate::test_support::pcurve::first_coedge_ends(&ir).expect("the coedge ends");
@@ -187,8 +187,8 @@ fn carrier_model() -> cadmpeg_ir::document::CadIr {
         ),
     );
     let poles = vec![
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("finite pole"),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).expect("finite pole"),
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("finite pole"),
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).expect("finite pole"),
     ];
     let nurbs_curve = NurbsCurve::new(
         1,
@@ -217,8 +217,9 @@ pub(super) fn extended_model() -> cadmpeg_ir::document::CadIr {
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::ids::{CurveId, PointId, ShellId, VertexId};
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::topology::{CoedgeUseCurve, ParameterInterval, Point, Shell, Vertex};
-    use cadmpeg_ir::units::FinitePoint3;
+    use cadmpeg_ir::scalar::FinitePoint3;
+    use cadmpeg_ir::scalar::ParameterInterval;
+    use cadmpeg_ir::topology::{CoedgeUseCurve, Point, Shell, Vertex};
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("the example cube");
     let curve_id = CurveId::mint("test:model:curve#local").expect("identity grammar");
     ir.geometry.curves.push(Curve::new(
@@ -325,7 +326,7 @@ fn a_pcurve_range_trims_a_use_that_states_no_range() {
             cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
                 None,
                 range.map(|range| {
-                    cadmpeg_ir::units::FiniteVector::new(range).expect("finite range")
+                    cadmpeg_ir::scalar::FiniteVector::new(range).expect("finite range")
                 }),
                 None,
             );
@@ -477,7 +478,7 @@ fn bounded_edge_trim(
     }
     ir.geometry.edges[0].carrier = cadmpeg_ir::topology::EdgeCarrier::Bounded(
         curve,
-        cadmpeg_ir::topology::ParameterInterval::new(interval).expect("an interval"),
+        cadmpeg_ir::scalar::ParameterInterval::new(interval).expect("an interval"),
     );
     let stream = write_transmit_stream(&ir, &profile()).expect("the edge states a stream");
     let graph = read_back(&stream);
@@ -1024,7 +1025,7 @@ fn a_periodic_spline_states_that_it_is_closed() {
     let mut in_space = carrier_model();
     let points = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
         .map(|[x, y]| {
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, y, 0.0)).expect("finite pole")
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(x, y, 0.0)).expect("finite pole")
         })
         .to_vec();
     let curve = NurbsCurve::new(
@@ -1432,7 +1433,7 @@ fn a_pcurve_range_that_rounds_to_its_domain_states_no_fin_trim() {
         },
         metadata: PcurveMetadata::general(
             None,
-            Some(cadmpeg_ir::units::FiniteVector::new(range).expect("finite range")),
+            Some(cadmpeg_ir::scalar::FiniteVector::new(range).expect("finite range")),
             None,
         ),
     };
@@ -1460,7 +1461,7 @@ fn spun_profile_limits_read_back_as_profile_parameters() {
     use cadmpeg_ir::geometry::surface_payloads::AxisRevolutionSurfaceConstruction;
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::topology::IncreasingParameterInterval;
+    use cadmpeg_ir::scalar::IncreasingParameterInterval;
     let half = std::f64::consts::FRAC_PI_2;
     for range in [None, Some([-half, half]), Some([0.0, std::f64::consts::PI])] {
         let mut ir = example_cube();

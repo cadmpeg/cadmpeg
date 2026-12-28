@@ -9,8 +9,7 @@ use cadmpeg_f3d_native::records::feature::scope::{
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::scalar::{FinitePoint2, PositiveLength};
 
 fn along(curve: PlanarCurve) -> DesignExtrudeCapCurve {
     DesignExtrudeCapCurve {

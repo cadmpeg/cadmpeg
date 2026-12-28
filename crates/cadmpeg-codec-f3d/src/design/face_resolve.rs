@@ -22,9 +22,10 @@ use cadmpeg_f3d_native::records::{
         extrude_selection::DesignOperandRole, face::DesignFaceOperand,
     },
 };
-use cadmpeg_ir::geometry::{parallel, SolvedSurfaceGeometry};
+use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::parallel;
 use std::collections::{HashMap, HashSet};
 
 pub(crate) fn effective_faces(

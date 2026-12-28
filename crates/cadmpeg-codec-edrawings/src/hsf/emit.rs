@@ -36,13 +36,13 @@ use cadmpeg_ir::products::{
 };
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveReal;
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, FiniteVector3};
 use cadmpeg_ir::tessellation::{
     ColorAddressing, MeshColors, Meshed, Tessellation, TessellationMesh,
     TessellationTextureAssignment, TextureCoordinateAddressing, TextureCoordinates,
 };
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector3};
 use cadmpeg_ir::unknown::part::{dropped_with, Cause, GivenUpPart, GivenUpRecord};
 
 use super::appearance::{
@@ -1861,8 +1861,8 @@ mod tests {
     fn build_tessellation_drops_only_bad_extras() {
         use super::{body_id, build_tessellation, MeshData, MeshExtras, TessellationDrops};
         use cadmpeg_ir::assets::AssetId;
+        use cadmpeg_ir::scalar::FinitePoint2;
         use cadmpeg_ir::topology::Color;
-        use cadmpeg_ir::units::FinitePoint2;
 
         let body = body_id("body0");
         let mesh = MeshData {

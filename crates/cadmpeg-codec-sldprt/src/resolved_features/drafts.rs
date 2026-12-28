@@ -13,7 +13,7 @@ use crate::records::classify;
 use crate::records::{FeatureInputComponentPathEntry, FeatureInputLane};
 use crate::stored::{self, finite_f64};
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 use std::collections::HashMap;
 
 use crate::layout::draft_addressed_face_reference as face_ref;

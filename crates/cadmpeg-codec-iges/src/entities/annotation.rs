@@ -48,7 +48,7 @@ fn sectioned_area_pattern_plane(
     let point = transform.apply_point(Point3::new(0.0, 0.0, z))?.get();
     let normal = transform
         .apply_normal(Vector3::new(0.0, 0.0, 1.0))
-        .and_then(|normal| cadmpeg_ir::units::FiniteVector3::from(normal).unit_nonzero())?;
+        .and_then(|normal| cadmpeg_ir::scalar::FiniteVector3::from(normal).unit_nonzero())?;
     Some((point, normal))
 }
 
@@ -998,6 +998,21 @@ pub(super) fn project(
                         entry.sequence
                     ),
                 );
+            }
+            if matches!(
+                kind,
+                AnnotationKind::AngularDimension
+                    | AnnotationKind::CurveDimension
+                    | AnnotationKind::DiameterDimension
+                    | AnnotationKind::LinearDimension
+                    | AnnotationKind::OrdinateDimension
+                    | AnnotationKind::PointDimension
+                    | AnnotationKind::RadiusDimension
+            ) {
+                // Keep valid dimensions in `decoded` so attached notes still find
+                // their owner, while charging EntityRetainedUnprojected because
+                // no neutral dimension record is emitted.
+                losses.push(super::retained_note(entry));
             }
             decoded.insert(entry.sequence);
         } else {

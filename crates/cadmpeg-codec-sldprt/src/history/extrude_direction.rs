@@ -6,16 +6,16 @@ use std::cell::OnceCell;
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::WorkBudget;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::regions::linear_form::Side;
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
-use cadmpeg_ir::math::planar::ray_crosses;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::ray_crosses;
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::tessellation::Tessellation;
 use cadmpeg_ir::topology::{Face, Sense};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint2;
 
 use crate::frame::Frame;
 
@@ -625,7 +625,7 @@ fn evidence(
                     vertices
                         .get(cadmpeg_core::decode::index_from_u32(i))
                         .and_then(|p| cap.transform.apply_point(p.get()))
-                        .map(cadmpeg_ir::units::FinitePoint3::get)
+                        .map(cadmpeg_ir::scalar::FinitePoint3::get)
                 });
                 if let [Some(a), Some(b), Some(c)] = points {
                     if [a, b, c].iter().all(|p| {

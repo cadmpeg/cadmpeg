@@ -3,8 +3,8 @@
 
 use std::f64::consts::TAU;
 
-use cadmpeg_ir::math::planar::segment::PlanarSegment;
 use cadmpeg_ir::math::{Point2, Vector3};
+use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 
 use super::{holds_the_stored_loops, Inputs, Shown};
 use crate::design::profile_select::cap_regions::outline::{

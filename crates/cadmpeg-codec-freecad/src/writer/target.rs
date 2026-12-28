@@ -14,10 +14,10 @@ use cadmpeg_core::dialect::DialectId;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
-    edit_dropped, edit_unverified,
+    edit_unverified,
     target::{ResolvedWrite, WrittenRow},
-    ArenaCoverage, Consumption, EncodeInput, ExportBody, NativeDisposition, NativeDispositions,
-    PatchConsumption, WritePath,
+    ArenaCoverage, Consumption, EncodeInput, ExportBody, ListedExportLoss, NativeDisposition,
+    NativeDispositions, PatchConsumption, WritePath,
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
@@ -362,8 +362,7 @@ fn patch_edits(
 }
 
 fn document_edit_dropped(resolution: &Resolution<'_>) -> Option<LossNote> {
-    edit_dropped(
-        EntityKind::DesignFeature,
+    ListedExportLoss::EditDropped(EntityKind::DesignFeature).note(
         "FCStd",
         "patches the retained Document.xml with the carried native records and the parameter \
          edits and holds the other records as the source stores them; the uncarried digest \
@@ -395,17 +394,18 @@ fn finish(
              carried native records and holds no other edit"
         ))),
         Baseline::Edited(None) => losses.extend(document_edit_dropped(resolution)),
-        Baseline::Edited(Some(reason)) => losses.extend(edit_dropped(
-            EntityKind::DesignFeature,
-            "FCStd",
-            &format!(
-                "patches the retained Document.xml with the carried native records and holds \
+        Baseline::Edited(Some(reason)) => losses.extend(
+            ListedExportLoss::EditDropped(EntityKind::DesignFeature).note(
+                "FCStd",
+                &format!(
+                    "patches the retained Document.xml with the carried native records and holds \
                  the other records as the source stores them; the `{UNCARRIED_DIGEST}` codec \
                  digest the sidecar holds does not compute ({reason}), so a record it covers \
                  is edited, and the entry names the document"
+                ),
+                [resolution.document().id.clone()],
             ),
-            [resolution.document().id.clone()],
-        )),
+        ),
     }
     Ok(patched_body(bytes, outcome, losses))
 }

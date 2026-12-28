@@ -15,9 +15,9 @@ use cadmpeg_ir::document::{ArenaName, CadIr, ScopeViolation};
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::Severity;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::test_support::design::{configuration, document, feature, id, unresolved};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::NativeRecord;
 
 const SCOPE_RULES: [&str; 3] = [
@@ -255,7 +255,7 @@ fn design_ids_have_a_known_scope_qualifier() {
         "test:model:product-definition#pin".try_into().unwrap(),
         cadmpeg_ir::products::Storage::File {
             document: cadmpeg_ir::products::ExternalDocument::default(),
-            source: Some(cadmpeg_ir::document::SourceMeta::classified(
+            source: Some(cadmpeg_ir::SourceMeta::classified(
                 cadmpeg_core::dialect::DialectLayers::of(
                     cadmpeg_core::dialect::DialectMatch::admitted(cadmpeg_core::dialect_id!(
                         "test:root"

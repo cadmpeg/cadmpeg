@@ -23,9 +23,6 @@ const READS: usize = 16;
 pub(in crate::legacy_entity) const NODE_ENTITY: &str = "_Creating_Spec";
 pub(in crate::legacy_entity) const NODE_CHILDREN: &str = "_Idents";
 
-// resource-cap: MAX_DISPLAY_DEPTH = 2
-const MAX_DISPLAY_DEPTH: usize = 16;
-
 const PROTOTYPE_SLOT: u8 = 1;
 const NUMBER_SLOT: u8 = 2;
 const OWNER_SLOT: u8 = 4;
@@ -48,6 +45,7 @@ pub(crate) struct Item<'a> {
 pub(crate) enum Value<'a> {
     One(Item<'a>),
     List(Vec<Option<Item<'a>>>),
+    ParallelLists,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -64,10 +62,11 @@ impl<'a> ObjectRecord<'a> {
             .fields
             .iter()
             .find(|(name, _)| *name == role.as_bytes())?;
-        Some(match value {
-            Value::One(item) => vec![item.reference],
-            Value::List(items) => items.iter().flatten().map(|item| item.reference).collect(),
-        })
+        match value {
+            Value::One(item) => Some(vec![item.reference]),
+            Value::List(items) => Some(items.iter().flatten().map(|item| item.reference).collect()),
+            Value::ParallelLists => None,
+        }
     }
 }
 
@@ -485,7 +484,7 @@ impl<'a> Reader<'a, '_> {
         let value = if self.take(PARALLEL_LISTS) {
             matches!(form, Form::Item).then_some(())?;
             self.parallel_lists()?;
-            Value::List(Vec::new())
+            Value::ParallelLists
         } else {
             match form {
                 Form::List { dimensions } => self.list(true, dimensions)?,
@@ -562,48 +561,10 @@ impl<'a> Reader<'a, '_> {
     }
 
     fn display_value(&mut self, depth: usize) -> Option<Inline<'a>> {
-        let kind = self.peek()?;
-        self.at += 1;
-        match kind {
-            0x81 | 0x8f => {}
-            0x83..=0x86 => {
-                self.selector()?;
-            }
-            0x87 => {
-                self.at += match self.peek()? {
-                    0xe6 => 9,
-                    0xe7..=0xe9 => 1,
-                    _ => return None,
-                };
-            }
-            0x8c => {
-                self.name()?;
-            }
-            0x8d if depth < MAX_DISPLAY_DEPTH => {
-                for _ in 0..self.selector()? {
-                    self.reads.charge().then_some(())?;
-                    self.display_value(depth + 1)?;
-                }
-            }
-            0x8e => match self.peek()? {
-                LINK => {
-                    self.framed()?;
-                }
-                code @ 0xe8..=0xef => {
-                    let start = self.at.checked_add(2)?;
-                    let end = start.checked_add(usize::from(code - 0xe7))?;
-                    self.at = end;
-                    return Some(Inline(Some(self.bytes.get(start..end)?)));
-                }
-                _ => return None,
-            },
-            LINK => {
-                self.at -= 1;
-                self.framed()?;
-            }
-            _ => return None,
+        match crate::value_block::walk_display_value(self, depth)? {
+            crate::value_block::DisplayWalk::Value => Some(Inline(None)),
+            crate::value_block::DisplayWalk::Inline(slice) => Some(Inline(Some(slice))),
         }
-        Some(Inline(None))
     }
 
     fn at_dimensions(&self) -> bool {
@@ -617,6 +578,31 @@ impl<'a> Reader<'a, '_> {
                     .chunks(2)
                     .all(|pair| matches!(pair, [digit, b'_'] if digit.is_ascii_digit())),
             })
+    }
+}
+
+impl<'a> crate::value_block::DisplayValueCursor<'a> for Reader<'a, '_> {
+    fn bytes(&self) -> &'a [u8] {
+        self.bytes
+    }
+    fn at(&mut self) -> &mut usize {
+        &mut self.at
+    }
+    fn read_selector(&mut self) -> Option<u32> {
+        self.selector()
+    }
+    fn read_name(&mut self) -> Option<()> {
+        self.name()?;
+        Some(())
+    }
+    fn read_tag_8f(&mut self) -> Option<()> {
+        Some(())
+    }
+    fn read_u32(&self, at: usize) -> Option<u32> {
+        self.form.order.u32_at(self.bytes, at)
+    }
+    fn charge(&mut self) -> bool {
+        self.reads.charge()
     }
 }
 

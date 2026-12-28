@@ -43,15 +43,17 @@ fn fill(
             }
         }
         SheetMetalKind::Flange(flange) => {
-            flange.edges = faces(operands, Field::Edge, reach)?;
+            flange.edges = reach.records_or_unread(&operands.faces, Field::Edge)?;
             if let Some(outline) = &mut flange.outline {
                 *outline = section(operands, reach)?;
             }
             if let Some(FlangeHeight::UpTo { target, .. }) = &mut flange.height {
-                *target = tool(operands, Field::Any, reach)?;
+                *target = reach.records_or_unread(operands.tool.as_slice(), Field::Any)?;
             }
         }
-        SheetMetalKind::Bend { line, .. } => *line = faces(operands, Field::BendLine, reach)?,
+        SheetMetalKind::Bend { line, .. } => {
+            *line = reach.records_or_unread(&operands.faces, Field::BendLine)?;
+        }
         SheetMetalKind::Connect {
             between: ConnectBetween::Apart(sides),
             ..
@@ -62,7 +64,7 @@ fn fill(
         }
         SheetMetalKind::Unfold { fixed, bends } => {
             if let Some(fixed) = fixed {
-                *fixed = tool(operands, Field::Face, reach)?;
+                *fixed = reach.records_or_unread(operands.tool.as_slice(), Field::Face)?;
             }
             folded(bends, operands, reach)?;
         }
@@ -75,10 +77,11 @@ fn fill(
                 profile, open_edge, ..
             } => {
                 *profile = section(operands, reach)?;
-                *open_edge = tool(operands, Field::SketchCurve, reach)?;
+                *open_edge =
+                    reach.records_or_unread(operands.tool.as_slice(), Field::SketchCurve)?;
             }
             StampForm::StiffeningRib { bend, at, .. } => {
-                *bend = tool(operands, Field::Face, reach)?;
+                *bend = reach.records_or_unread(operands.tool.as_slice(), Field::Face)?;
                 *at = placed(operands, reach)?;
             }
             StampForm::Bridge { .. } => {}
@@ -102,35 +105,13 @@ fn section<O: MemberOrder>(
     Ok(section)
 }
 
-fn faces<O: MemberOrder>(
-    operands: &Operands,
-    field: Field,
-    reach: Reach<'_>,
-) -> Result<Selection<O>, CodecError> {
-    if operands.faces.is_empty() {
-        return Ok(unread(reach.place.anchor()));
-    }
-    reach.records(&operands.faces, field)
-}
-
-fn tool<O: MemberOrder>(
-    operands: &Operands,
-    field: Field,
-    reach: Reach<'_>,
-) -> Result<Selection<O>, CodecError> {
-    operands.tool.as_ref().map_or_else(
-        || Ok(unread(reach.place.anchor())),
-        |tool| reach.one(tool, field),
-    )
-}
-
 fn folded(
     bends: &mut Option<BendSet>,
     operands: &Operands,
     reach: Reach<'_>,
 ) -> Result<(), CodecError> {
     if let Some(BendSet::Selected(selected)) = bends {
-        *selected = faces(operands, Field::Face, reach)?;
+        *selected = reach.records_or_unread(&operands.faces, Field::Face)?;
     }
     Ok(())
 }

@@ -828,12 +828,17 @@ impl Index {
                 depth + 1,
             );
         }
-        let Body::Struct(Fields::Named(fields)) = &decl.body else {
+        let Body::Struct(struct_fields) = &decl.body else {
             return Payload::Value;
         };
         if has(&metas, "transparent") {
-            return self.payload(&fields.named[0].ty, Some(decl), &decl.file, depth + 1);
+            if let Some(field) = struct_fields.iter().next() {
+                return self.payload(&field.ty, Some(decl), &decl.file, depth + 1);
+            }
         }
+        let Fields::Named(fields) = struct_fields else {
+            return Payload::Value;
+        };
         if !derives(&decl.attrs, "Serialize") {
             if let Some(tokens) = self.hand_serialize.get(&name) {
                 return self.hand_payload(&name, tokens);

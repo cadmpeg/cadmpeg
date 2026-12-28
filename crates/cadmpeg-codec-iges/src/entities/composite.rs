@@ -27,8 +27,8 @@ use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector};
 use cadmpeg_ir::topology::{Point, Sense};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector};
 use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::CadIr;
 use std::borrow::Cow;
@@ -465,7 +465,7 @@ pub(super) fn reverse_nurbs(
         });
     }
     let reflect = |parameter| {
-        cadmpeg_ir::math::reflect_parameter(parameter, lower, upper)
+        cadmpeg_ir::scalar::reflect_parameter(parameter, lower, upper)
             .map(FiniteReal::get)
             .ok_or_else(non_finite)
     };
@@ -1486,8 +1486,7 @@ fn project_with_type_130_policy(
             wire_edges,
         });
     }
-    let mut procedural_admission =
-        cadmpeg_ir::document::procedural::ProceduralIndex::new(&ir.geometry);
+    let mut procedural_admission = cadmpeg_ir::brep::procedural::ProceduralIndex::new(&ir.geometry);
 
     let mut index = CompositeIndex::from_ir(ir);
     let join_tolerance = global.minimum_resolution_mm();

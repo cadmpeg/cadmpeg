@@ -16,7 +16,8 @@ use cadmpeg_f3d_native::records::{
     identity::RecordedValue,
     sketch_geometry::{curves_by_record, SketchCurveGeometry},
 };
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::brep::Topology;
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::blends::BlendRadiusLaw;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveMetadata, PcurveNurbs};
@@ -244,6 +245,12 @@ pub(super) fn validate_edge_ownership_edits(
     native: PatchNatives<'_>,
     target: &CadIr,
 ) -> Result<BTreeMap<usize, i64>, CodecError> {
+    let coedges_by_id = target
+        .geometry
+        .coedges
+        .iter()
+        .map(|coedge| (coedge.id.as_str(), coedge))
+        .collect::<std::collections::HashMap<_, _>>();
     record_edits(
         native.rows(|native| &native.edge_ownerships),
         "edge-ownership",
@@ -253,16 +260,11 @@ pub(super) fn validate_edge_ownership_edits(
             let Some(owner) = &after.owner_coedge else {
                 return Ok((after.record_index, -1));
             };
-            let coedge = target
-                .geometry
-                .coedges
-                .iter()
-                .find(|coedge| coedge.id == *owner)
-                .ok_or_else(|| {
-                    CodecError::malformed(format_args!(
-                        "F3D edge ownership {id} references missing coedge {owner}"
-                    ))
-                })?;
+            let coedge = coedges_by_id.get(owner.as_str()).copied().ok_or_else(|| {
+                CodecError::malformed(format_args!(
+                    "F3D edge ownership {id} references missing coedge {owner}"
+                ))
+            })?;
             if coedge.edge != after.edge {
                 return Err(CodecError::malformed(format_args!(
                     "F3D edge ownership {id} selects a coedge of another edge"
@@ -740,11 +742,12 @@ pub(super) fn validate_material_assignment_appearances(
             )));
         }
     }
+    let target_assignments_by_id = target_assignments
+        .iter()
+        .map(|assignment| (assignment.id.as_str(), assignment))
+        .collect::<std::collections::HashMap<_, _>>();
     for before in baseline_assignments {
-        let Some(after) = target_assignments
-            .iter()
-            .find(|assignment| assignment.id == before.id)
-        else {
+        let Some(after) = target_assignments_by_id.get(before.id.as_str()).copied() else {
             continue;
         };
         let selected = target_index
@@ -1592,6 +1595,16 @@ pub(in crate::writer) fn validate_body_native_key_edits(
                     joined.push((stream, offset));
                 }
             }
+            joined.extend(
+                baseline_body_bindings
+                    .iter()
+                    .filter(|binding| {
+                        !binding.selector_ordinal
+                            && binding.body.as_ref() == Some(&before.body)
+                            && binding.asm_body_key == old_key
+                    })
+                    .map(|binding| (binding.stream().to_owned(), binding.asm_body_key_offset())),
+            );
         }
         if !joined.is_empty() {
             let design_key = after.asm_body_key.ok_or_else(|| {
@@ -2166,7 +2179,7 @@ pub(super) fn validate_edge_range_edits(
                 rest.curve().cloned(),
                 before
                     .param_range()
-                    .map(cadmpeg_ir::units::FiniteVector::get),
+                    .map(cadmpeg_ir::scalar::FiniteVector::get),
             )
             .map_err(CodecError::malformed)?;
             rest.tolerance = before.tolerance;
@@ -2439,10 +2452,10 @@ pub(super) fn validate_pcurve_edits(
                     support,
                     native_geometry: after_native,
                     periodic,
-                    uv_offset: uv_offset.map(cadmpeg_ir::units::FiniteVector::get),
+                    uv_offset: uv_offset.map(cadmpeg_ir::scalar::FiniteVector::get),
                     stored_uv_offset: after
                         .uv_offset()
-                        .map_or([0.0, 0.0], cadmpeg_ir::units::FiniteVector::get),
+                        .map_or([0.0, 0.0], cadmpeg_ir::scalar::FiniteVector::get),
                 }
             }
             PcurveMetadata::AsmInline { .. } | PcurveMetadata::General { .. } => {
@@ -2456,10 +2469,10 @@ pub(super) fn validate_pcurve_edits(
                     native_tail_flags: (before.native_tail_flags() != after.native_tail_flags())
                         .then_some(after.native_tail_flags())
                         .flatten(),
-                    uv_offset: uv_offset.map(cadmpeg_ir::units::FiniteVector::get),
+                    uv_offset: uv_offset.map(cadmpeg_ir::scalar::FiniteVector::get),
                     stored_uv_offset: after
                         .uv_offset()
-                        .map_or([0.0, 0.0], cadmpeg_ir::units::FiniteVector::get),
+                        .map_or([0.0, 0.0], cadmpeg_ir::scalar::FiniteVector::get),
                     fit_tolerance: (before.fit_tolerance() != after.fit_tolerance())
                         .then_some(after.fit_tolerance())
                         .flatten()
@@ -2880,11 +2893,11 @@ fn definition_without_legacy_cache(
 fn spring_patch_shape_agrees(
     before: &cadmpeg_ir::geometry::surface_curves::SpringLayout<
         cadmpeg_ir::scalar::FiniteReal,
-        cadmpeg_ir::topology::ParameterInterval,
+        cadmpeg_ir::scalar::ParameterInterval,
     >,
     after: &cadmpeg_ir::geometry::surface_curves::SpringLayout<
         cadmpeg_ir::scalar::FiniteReal,
-        cadmpeg_ir::topology::ParameterInterval,
+        cadmpeg_ir::scalar::ParameterInterval,
     >,
 ) -> bool {
     match (before, after) {
@@ -3028,7 +3041,7 @@ mod tests {
         );
         let mut ranged = line.clone();
         ranged[0].parameter_range =
-            cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, 1.0]);
+            cadmpeg_ir::scalar::IncreasingParameterInterval::new([0.0, 1.0]);
         assert!(ranged[0].parameter_range.is_some());
         let refused = "changes fields other than its solved geometry: f3d:brep:entity#7";
         assert_refused(
@@ -3050,7 +3063,7 @@ mod tests {
             let id = cadmpeg_ir::ids::PointId::mint("f3d:brep:entity#8").expect("identity grammar");
             vec![cadmpeg_ir::topology::Point::new(
                 id,
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                     .expect("finite position"),
                 source_object,
             )]
