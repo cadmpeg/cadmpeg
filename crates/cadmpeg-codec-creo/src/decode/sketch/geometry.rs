@@ -43,13 +43,6 @@ pub(in crate::decode) fn section_line_geometry(
     };
     let start = points.get(&start)?;
     let end = points.get(&end)?;
-    let scale = start
-        .iter()
-        .chain(end)
-        .map(|value| value.abs())
-        .fold(1.0, f64::max);
-    (((end[0] - start[0]) / scale).hypot((end[1] - start[1]) / scale) > EPS_POINT_NONZERO)
-        .then_some(())?;
     SectionGeometry::line(
         cadmpeg_ir::math::Point2::new(start[0], start[1]),
         cadmpeg_ir::math::Point2::new(end[0], end[1]),

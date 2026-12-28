@@ -104,11 +104,24 @@ impl SectionGeometry {
     }
 
     pub(super) fn line(start: Point2, end: Point2) -> Result<Self, &'static str> {
-        const LINE: &str = "section line endpoints must be finite";
-        Ok(Self::Line {
-            start: finite(start, LINE)?,
-            end: finite(end, LINE)?,
-        })
+        const FINITE: &str = "section line endpoints must be finite";
+        const SEPARATED: &str = "section line endpoints must be separated at the section scale";
+        const EPS_POINT_NONZERO: f64 = 1.0e-12;
+        let start = finite(start, FINITE)?;
+        let end = finite(end, FINITE)?;
+        let left = start.get();
+        let right = end.get();
+        let scale = left
+            .u
+            .abs()
+            .max(left.v.abs())
+            .max(right.u.abs())
+            .max(right.v.abs())
+            .max(1.0);
+        if ((right.u - left.u) / scale).hypot((right.v - left.v) / scale) <= EPS_POINT_NONZERO {
+            return Err(SEPARATED);
+        }
+        Ok(Self::Line { start, end })
     }
 
     pub(super) fn reference_line(origin: Point2, direction: Point2) -> Result<Self, &'static str> {
