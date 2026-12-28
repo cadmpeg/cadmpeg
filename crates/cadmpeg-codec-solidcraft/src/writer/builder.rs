@@ -34,7 +34,7 @@ use cadmpeg_ir::design::ops::body::Retention;
 use cadmpeg_ir::design::ops::dressup::FilletSet;
 use cadmpeg_ir::design::ops::shared::{RadialDimension, ToolDisposition};
 use cadmpeg_ir::design::ops::swept::PrimitiveShape;
-use cadmpeg_ir::design::options::{Boolean, Targets};
+use cadmpeg_ir::design::options::{Boolean, NativeOptions, Targets};
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner};
 use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks, Selection};
@@ -392,33 +392,28 @@ fn is_omitted_timeline_marker(
         }
         FeatureOperation::Native {
             marker: Some(marker),
-            native_options,
             ..
-        } => {
-            let present = match marker {
-                TimelineMarker::ReferenceImage
-                | TimelineMarker::Weldment
-                | TimelineMarker::BodyExport => return Ok(true),
-                TimelineMarker::ComponentCreation => {
-                    !assembly.component_records.is_empty()
-                        || !assembly.omitted_components.is_empty()
-                }
-                TimelineMarker::Grounding => {
-                    assembly.has_grounded_occurrence || grounds_omitted_occurrence(ir, assembly)
-                }
-                TimelineMarker::PositionCapture => {
-                    (!assembly.occurrences.is_empty() || assembly.has_omissions())
-                        && !has_joints
-                        && ir
-                            .design
-                            .scopes
-                            .iter()
-                            .flat_map(|scope| &scope.current)
-                            .all(|state| state.poses.is_empty())
-                }
-            };
-            present && native_options.is_empty()
-        }
+        } => match marker {
+            TimelineMarker::ReferenceImage
+            | TimelineMarker::Weldment
+            | TimelineMarker::BodyExport => return Ok(true),
+            TimelineMarker::ComponentCreation => {
+                !assembly.component_records.is_empty() || !assembly.omitted_components.is_empty()
+            }
+            TimelineMarker::Grounding => {
+                assembly.has_grounded_occurrence || grounds_omitted_occurrence(ir, assembly)
+            }
+            TimelineMarker::PositionCapture => {
+                (!assembly.occurrences.is_empty() || assembly.has_omissions())
+                    && !has_joints
+                    && ir
+                        .design
+                        .scopes
+                        .iter()
+                        .flat_map(|scope| &scope.current)
+                        .all(|state| state.poses.is_empty())
+            }
+        },
         _ => return Ok(false),
     };
     if !represented || item.suppressed || item.rolled_back || is_partial(&item.feature) {
@@ -628,6 +623,18 @@ impl<'a> OmittedBodies<'a> {
     }
 }
 
+/// The sentence that names the options of an omitted marker.
+fn discarded_options(options: &NativeOptions) -> String {
+    if options.is_empty() {
+        return String::new();
+    }
+    let names: Vec<_> = options.keys().map(|name| name.as_str()).collect();
+    format!(
+        " It also discards the native options {} of the feature.",
+        names.join(", ")
+    )
+}
+
 fn omit_marker(
     item: &LoweredFeature,
     lineage: &mut super::lower::Lineage,
@@ -635,6 +642,10 @@ fn omit_marker(
 ) {
     let id = &item.feature.id;
     lineage.leave_out(id);
+    let options = match &item.feature.definition.operation {
+        FeatureOperation::Native { native_options, .. } => discarded_options(native_options),
+        _ => String::new(),
+    };
     let loss = match &item.feature.definition.operation {
         FeatureOperation::Spreadsheet(sheet) => SolidcraftLossCode::WriterSpreadsheetLayoutOmitted
             .note(format!(
@@ -642,28 +653,28 @@ fn omit_marker(
             )),
         FeatureOperation::Native { kind, marker: Some(marker), .. } => match marker {
             TimelineMarker::ReferenceImage => SolidcraftLossCode::WriterPresentationFeatureOmitted.note(format!(
-                "The writer omits feature {id}. The operation {kind} is a reference image."
+                "The writer omits feature {id}. The operation {kind} is a reference image.{options}"
             )),
             TimelineMarker::PositionCapture if assembly.occurrences.is_empty() => SolidcraftLossCode::WriterPositionHistoryBaked.note(format!(
-                "The writer omits feature {id} ({kind}). Every occurrence is left out."
+                "The writer omits feature {id} ({kind}). Every occurrence is left out.{options}"
             )),
             TimelineMarker::PositionCapture => SolidcraftLossCode::WriterPositionHistoryBaked.note(format!(
-                "The writer omits feature {id} ({kind}). It keeps the final occurrence transforms and discards the position history."
+                "The writer omits feature {id} ({kind}). It keeps the final occurrence transforms and discards the position history.{options}"
             )),
             TimelineMarker::ComponentCreation if assembly.component_records.is_empty() => SolidcraftLossCode::WriterAssemblyMarkerOmitted.note(format!(
-                "The writer omits feature {id} ({kind}). Every component is left out."
+                "The writer omits feature {id} ({kind}). Every component is left out.{options}"
             )),
             TimelineMarker::Grounding if !assembly.has_grounded_occurrence => SolidcraftLossCode::WriterAssemblyMarkerOmitted.note(format!(
-                "The writer omits feature {id} ({kind}). Every grounded occurrence is left out."
+                "The writer omits feature {id} ({kind}). Every grounded occurrence is left out.{options}"
             )),
             TimelineMarker::ComponentCreation | TimelineMarker::Grounding => SolidcraftLossCode::WriterAssemblyMarkerOmitted.note(format!(
-                "The assembly records replace feature {id} ({kind})."
+                "The assembly records replace feature {id} ({kind}).{options}"
             )),
             TimelineMarker::Weldment => SolidcraftLossCode::WriterProductMarkerOmitted.note(format!(
-                "The writer omits feature {id} ({kind}). It marks a weldment, and the target groups no bodies into cut lists."
+                "The writer omits feature {id} ({kind}). It marks a weldment, and the target groups no bodies into cut lists.{options}"
             )),
             TimelineMarker::BodyExport => SolidcraftLossCode::WriterProductMarkerOmitted.note(format!(
-                "The writer omits feature {id} ({kind}). It writes bodies to files of their own and changes none of them."
+                "The writer omits feature {id} ({kind}). It writes bodies to files of their own and changes none of them.{options}"
             )),
         },
         _ => return,
