@@ -9,33 +9,13 @@ use cadmpeg_core::decode::u64_from_index;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u8", into = "u8")]
 #[repr(u8)]
+#[wire(repr = u8, error = "surface family must be 0x14 or 0x50")]
 pub(crate) enum SurfaceFamily {
     Form14 = 0x14,
     Form50 = 0x50,
-}
-
-impl From<SurfaceFamily> for u8 {
-    fn from(value: SurfaceFamily) -> Self {
-        match value {
-            SurfaceFamily::Form14 => 0x14,
-            SurfaceFamily::Form50 => 0x50,
-        }
-    }
-}
-
-impl TryFrom<u8> for SurfaceFamily {
-    type Error = &'static str;
-
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            0x14 => Ok(Self::Form14),
-            0x50 => Ok(Self::Form50),
-            _ => Err("surface family must be 0x14 or 0x50"),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

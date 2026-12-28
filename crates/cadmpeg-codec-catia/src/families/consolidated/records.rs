@@ -120,36 +120,17 @@ pub(crate) struct ConsolidatedOwnerBoundaryCycle {
 }
 
 /// Class of a consolidated edge-definition frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u8", into = "u8")]
+#[wire(
+    repr = u8,
+    start = 0x23,
+    error_fmt = "edge-definition class {value:#x} is not 0x23, 0x24, or 0x25"
+)]
 pub(crate) enum ConsolidatedEdgeDefinitionClass {
     Class23,
     Class24,
     Class25,
-}
-
-impl From<ConsolidatedEdgeDefinitionClass> for u8 {
-    fn from(class: ConsolidatedEdgeDefinitionClass) -> Self {
-        match class {
-            ConsolidatedEdgeDefinitionClass::Class23 => 0x23,
-            ConsolidatedEdgeDefinitionClass::Class24 => 0x24,
-            ConsolidatedEdgeDefinitionClass::Class25 => 0x25,
-        }
-    }
-}
-
-impl TryFrom<u8> for ConsolidatedEdgeDefinitionClass {
-    type Error = String;
-    fn try_from(class: u8) -> Result<Self, Self::Error> {
-        match class {
-            0x23 => Ok(Self::Class23),
-            0x24 => Ok(Self::Class24),
-            0x25 => Ok(Self::Class25),
-            _ => Err(format!(
-                "edge-definition class {class:#x} is not 0x23, 0x24, or 0x25"
-            )),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

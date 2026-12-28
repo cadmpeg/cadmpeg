@@ -155,20 +155,27 @@ impl B2ParameterPointPayload {
 }
 
 /// Stored scalar layout of a consolidated class-`0x27` plane.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u8", into = "u8")]
+#[wire(repr = u8, error_fmt = "unknown plane selector {value:#04x}")]
 pub(crate) enum B2PlaneCarrierLayout {
     /// Point and bounds; U is implicit +X.
+    #[wire(code = 0xec)]
     ImplicitX,
     /// Point, stored U-X component, and bounds; U-Y is zero.
+    #[wire(code = 0xe4)]
     DirectionX,
     /// Point, both stored XY components of U, and bounds.
+    #[wire(code = 0xc4)]
     DirectionXY,
     /// Point and bounds; U is implicit +Y.
+    #[wire(code = 0xdc)]
     ImplicitY,
     /// Point, stored U-Y component, and bounds; U-X is zero.
+    #[wire(code = 0xd4)]
     DirectionY,
     /// Origin XYZ and bounds; U is implicit +Y.
+    #[wire(code = 0xd8)]
     SpatialImplicitY,
 }
 
@@ -190,35 +197,6 @@ impl B2PlaneCarrierLayout {
                 Self::DirectionY => x == 0.0,
                 Self::DirectionXY => true,
             }
-    }
-}
-
-impl From<B2PlaneCarrierLayout> for u8 {
-    fn from(value: B2PlaneCarrierLayout) -> Self {
-        match value {
-            B2PlaneCarrierLayout::ImplicitX => 0xec,
-            B2PlaneCarrierLayout::DirectionX => 0xe4,
-            B2PlaneCarrierLayout::DirectionXY => 0xc4,
-            B2PlaneCarrierLayout::ImplicitY => 0xdc,
-            B2PlaneCarrierLayout::DirectionY => 0xd4,
-            B2PlaneCarrierLayout::SpatialImplicitY => 0xd8,
-        }
-    }
-}
-
-impl TryFrom<u8> for B2PlaneCarrierLayout {
-    type Error = String;
-
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            0xec => Ok(Self::ImplicitX),
-            0xe4 => Ok(Self::DirectionX),
-            0xc4 => Ok(Self::DirectionXY),
-            0xdc => Ok(Self::ImplicitY),
-            0xd4 => Ok(Self::DirectionY),
-            0xd8 => Ok(Self::SpatialImplicitY),
-            other => Err(format!("unknown plane selector {other:#04x}")),
-        }
     }
 }
 
@@ -2474,39 +2452,22 @@ pub(in crate::families) fn offset_support_carriers(
 }
 
 /// Selected class of a fixed-nine owner identity target.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u8", into = "u8")]
+#[wire(repr = u8, error_fmt = "target_class {value:#x} is not 0x5d or 0x5e")]
 pub(crate) enum CatiaOwnerIdentityClass {
     /// Class-`0x5d` vertex record.
+    #[wire(code = 0x5d)]
     Vertex,
     /// Class-`0x5e` edge record.
+    #[wire(code = 0x5e)]
     Edge,
 }
 
-impl From<CatiaOwnerIdentityClass> for u8 {
-    fn from(value: CatiaOwnerIdentityClass) -> Self {
-        match value {
-            CatiaOwnerIdentityClass::Vertex => 0x5d,
-            CatiaOwnerIdentityClass::Edge => 0x5e,
-        }
-    }
-}
-
-impl TryFrom<u8> for CatiaOwnerIdentityClass {
-    type Error = String;
-
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            0x5d => Ok(Self::Vertex),
-            0x5e => Ok(Self::Edge),
-            other => Err(format!("target_class {other:#x} is not 0x5d or 0x5e")),
-        }
-    }
-}
-
 /// Payload-layout discriminator of a consolidated arc-length circle.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u8", into = "u8")]
+#[wire(repr = u8, start = 0x32, error_fmt = "layout {value:#x} is not 0x32..=0x34")]
 pub(crate) enum CatiaCircleLayout {
     /// Identity packed in six bits (`0x32`).
     PackedSix,
@@ -2516,58 +2477,17 @@ pub(crate) enum CatiaCircleLayout {
     Word,
 }
 
-impl From<CatiaCircleLayout> for u8 {
-    fn from(value: CatiaCircleLayout) -> Self {
-        match value {
-            CatiaCircleLayout::PackedSix => 0x32,
-            CatiaCircleLayout::Byte => 0x33,
-            CatiaCircleLayout::Word => 0x34,
-        }
-    }
-}
-
-impl TryFrom<u8> for CatiaCircleLayout {
-    type Error = String;
-
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            0x32 => Ok(Self::PackedSix),
-            0x33 => Ok(Self::Byte),
-            0x34 => Ok(Self::Word),
-            other => Err(format!("layout {other:#x} is not 0x32..=0x34")),
-        }
-    }
-}
-
 /// Reference-token dialect of a consolidated surface of revolution.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u8", into = "u8")]
+#[wire(repr = u8, error_fmt = "reference_token {value:#x} is not 0x08 or 0x0a")]
 pub(crate) enum CatiaRevolutionReferenceToken {
     /// Reference lead `0x08` followed by a two-byte value.
+    #[wire(code = 0x08)]
     Lead08,
     /// Reference lead `0x0a` followed by a two-byte value.
+    #[wire(code = 0x0a)]
     Lead0a,
-}
-
-impl From<CatiaRevolutionReferenceToken> for u8 {
-    fn from(value: CatiaRevolutionReferenceToken) -> Self {
-        match value {
-            CatiaRevolutionReferenceToken::Lead08 => 0x08,
-            CatiaRevolutionReferenceToken::Lead0a => 0x0a,
-        }
-    }
-}
-
-impl TryFrom<u8> for CatiaRevolutionReferenceToken {
-    type Error = String;
-
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            0x08 => Ok(Self::Lead08),
-            0x0a => Ok(Self::Lead0a),
-            other => Err(format!("reference_token {other:#x} is not 0x08 or 0x0a")),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2617,34 +2537,14 @@ impl CatiaOwnerChartTerminalControl {
 }
 
 /// Record class of a consolidated B-family class-`0x5b` or class-`0x5c` frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u8", into = "u8")]
+#[wire(repr = u8, start = 0x5b, error_fmt = "class {value:#x} is not 0x5b or 0x5c")]
 pub(crate) enum CatiaClass5b5c {
     /// Class `0x5b`.
     Class5b,
     /// Class `0x5c`.
     Class5c,
-}
-
-impl From<CatiaClass5b5c> for u8 {
-    fn from(value: CatiaClass5b5c) -> Self {
-        match value {
-            CatiaClass5b5c::Class5b => 0x5b,
-            CatiaClass5b5c::Class5c => 0x5c,
-        }
-    }
-}
-
-impl TryFrom<u8> for CatiaClass5b5c {
-    type Error = String;
-
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            0x5b => Ok(Self::Class5b),
-            0x5c => Ok(Self::Class5c),
-            other => Err(format!("class {other:#x} is not 0x5b or 0x5c")),
-        }
-    }
 }
 
 pub(crate) struct PackedRoster<'a> {

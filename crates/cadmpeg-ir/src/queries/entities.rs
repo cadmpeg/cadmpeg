@@ -747,8 +747,9 @@ fn select_records(topology: &Topology, record_slots: &[u32], visited: &[u64]) ->
 
 /// Which arena of [`Topology`] a [`GlobalRowHandle`] addresses, in canonical
 /// [`topology_arenas!`] order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, cadmpeg_derive::WireCode)]
 #[repr(u8)]
+#[wire(repr = usize, method = index)]
 pub enum TopologyArena {
     /// `Topology::bodies`
     Bodies = 0,
@@ -804,28 +805,6 @@ impl TopologyArena {
         Self::ProceduralSurfaces,
         Self::ProceduralCurves,
     ];
-
-    /// Dense zero-based arena ordinal (`0..TopologyArena::COUNT`).
-    #[must_use]
-    pub const fn index(self) -> usize {
-        match self {
-            Self::Bodies => 0,
-            Self::Regions => 1,
-            Self::Shells => 2,
-            Self::Faces => 3,
-            Self::Loops => 4,
-            Self::Coedges => 5,
-            Self::Edges => 6,
-            Self::Vertices => 7,
-            Self::Points => 8,
-            Self::Surfaces => 9,
-            Self::Curves => 10,
-            Self::Subds => 11,
-            Self::Pcurves => 12,
-            Self::ProceduralSurfaces => 13,
-            Self::ProceduralCurves => 14,
-        }
-    }
 
     /// Number of records held by `topology` in this arena.
     #[must_use]

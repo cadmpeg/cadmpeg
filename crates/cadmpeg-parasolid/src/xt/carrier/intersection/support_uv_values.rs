@@ -6,7 +6,8 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::FiniteVector;
 
 /// The exact packing marker of a support-UV values array.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, cadmpeg_derive::WireCode)]
+#[wire(repr = u8, start = 2, method = marker, error = "marker: must be 2, 3, or 4")]
 pub enum SupportUvPacking {
     /// Marker 2: two scalars per tuple.
     Form2,
@@ -16,25 +17,7 @@ pub enum SupportUvPacking {
     Form4,
 }
 
-impl TryFrom<u8> for SupportUvPacking {
-    type Error = &'static str;
-    fn try_from(marker: u8) -> Result<Self, Self::Error> {
-        match marker {
-            2 => Ok(Self::Form2),
-            3 => Ok(Self::Form3),
-            4 => Ok(Self::Form4),
-            _ => Err("marker: must be 2, 3, or 4"),
-        }
-    }
-}
 impl SupportUvPacking {
-    fn marker(self) -> u8 {
-        match self {
-            Self::Form2 => 2,
-            Self::Form3 => 3,
-            Self::Form4 => 4,
-        }
-    }
     fn width(self) -> usize {
         match self {
             Self::Form2 | Self::Form3 => 2,

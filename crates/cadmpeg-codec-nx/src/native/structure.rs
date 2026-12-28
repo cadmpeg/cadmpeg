@@ -100,32 +100,12 @@ impl From<RosterIdentity> for String {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u8", into = "u8")]
+#[wire(repr = u8, start = 0, error = "occurrence_lane_form: expected 0 or 1")]
 enum OccurrenceLaneForm {
     Base,
     Extended,
-}
-
-impl TryFrom<u8> for OccurrenceLaneForm {
-    type Error = &'static str;
-
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            0 => Ok(Self::Base),
-            1 => Ok(Self::Extended),
-            _ => Err("occurrence_lane_form: expected 0 or 1"),
-        }
-    }
-}
-
-impl From<OccurrenceLaneForm> for u8 {
-    fn from(value: OccurrenceLaneForm) -> Self {
-        match value {
-            OccurrenceLaneForm::Base => 0,
-            OccurrenceLaneForm::Extended => 1,
-        }
-    }
 }
 
 /// Lane-state bytes after the occurrence lane form: one or more `00` or `01`
@@ -176,35 +156,16 @@ impl From<OccurrenceLaneFlags> for NativeBytes {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::WireCode)]
 #[serde(try_from = "u8", into = "u8")]
+#[wire(repr = u8, error = "marker: expected 49, 57, or 58")]
 enum OccurrenceMarker {
+    #[wire(code = 49)]
     One,
+    #[wire(code = 57)]
     Nine,
+    #[wire(code = 58)]
     Colon,
-}
-
-impl TryFrom<u8> for OccurrenceMarker {
-    type Error = &'static str;
-
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            49 => Ok(Self::One),
-            57 => Ok(Self::Nine),
-            58 => Ok(Self::Colon),
-            _ => Err("marker: expected 49, 57, or 58"),
-        }
-    }
-}
-
-impl From<OccurrenceMarker> for u8 {
-    fn from(value: OccurrenceMarker) -> Self {
-        match value {
-            OccurrenceMarker::One => 49,
-            OccurrenceMarker::Nine => 57,
-            OccurrenceMarker::Colon => 58,
-        }
-    }
 }
 
 /// One-based slot in a count-minus-one roster table.
