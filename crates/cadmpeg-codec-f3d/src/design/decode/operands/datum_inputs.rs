@@ -179,6 +179,7 @@ pub(crate) fn limit_vertices(
     limits: &HashMap<String, LimitPlaces>,
     inputs: DatumInputRecords<'_>,
 ) -> Result<HashMap<String, Vec<DesignRecipeReference>>, CodecError> {
+    let headers = indexed_operand_headers(inputs.headers);
     let mut vertices = HashMap::new();
     for group in inputs.groups {
         let (Some(stream), [member], true) = (
@@ -188,12 +189,6 @@ pub(crate) fn limit_vertices(
         ) else {
             continue;
         };
-        let mut headers = OperandHeaderIndex::default();
-        for header in inputs.headers.iter().filter(|header| {
-            header.record_index == member.value && native_stream(&header.id) == Some(stream)
-        }) {
-            headers.insert((stream, header.record_index), header);
-        }
         let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
         else {
             continue;
