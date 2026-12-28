@@ -85,6 +85,12 @@ pub(crate) struct FaceFamilies {
     pub(crate) population_starts: Vec<usize>,
 }
 
+fn face_ordinal(value: usize, family: &'static str) -> Result<u32, CodecError> {
+    u32::try_from(value).map_err(|_| {
+        CodecError::malformed(format_args!("{family} face ordinal does not fit in u32"))
+    })
+}
+
 impl FaceFamilies {
     pub(crate) fn record(&mut self, id: FaceId, family: FaceFamily) {
         self.families.insert(id, family);
@@ -121,8 +127,7 @@ impl FaceFamilies {
     }
 
     pub(crate) fn record_standard(&mut self, id: FaceId, ordinal: usize) -> Result<(), CodecError> {
-        let ordinal = u32::try_from(ordinal)
-            .map_err(|_| CodecError::malformed("standard face ordinal does not fit in u32"))?;
+        let ordinal = face_ordinal(ordinal, "standard")?;
         self.record(
             id,
             FaceFamily::Standard {
@@ -138,8 +143,7 @@ impl FaceFamilies {
         id: FaceId,
         ordinal: usize,
     ) -> Result<(), CodecError> {
-        let ordinal = u32::try_from(ordinal)
-            .map_err(|_| CodecError::malformed("point-run face ordinal does not fit in u32"))?;
+        let ordinal = face_ordinal(ordinal, "point-run")?;
         self.record(id, FaceFamily::PointRun { ordinal });
         Ok(())
     }
@@ -151,11 +155,8 @@ impl FaceFamilies {
         ordinal: usize,
         row: usize,
     ) -> Result<(), CodecError> {
-        let number = |value: usize| {
-            u32::try_from(value)
-                .map_err(|_| CodecError::malformed("point-run face ordinal does not fit in u32"))
-        };
-        let (ordinal, row) = (number(ordinal)?, number(row)?);
+        let ordinal = face_ordinal(ordinal, "mesh-bound")?;
+        let row = face_ordinal(row, "mesh-bound")?;
         self.record(
             id,
             FaceFamily::MeshBound {
