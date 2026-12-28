@@ -506,9 +506,10 @@ Older type declarations use `PartObject`, `GrouFeatureObject`,
 `CLSID_JMGroup`, `CLSID_JMPartOwner` and `CLSID_JMPartReference`.
 `ReferencePlaneObject` keeps its name.
 `Pattern Profile Object`, `JDim Object`, `Hole Data Holder`,
-`TopologyProxyObject` and `Construction object` use `CLSID_JPatternProfile`,
-`CLSID_JDim`, `CLSID_JMHolePropData`, `CLSID_JMTopologyProxy` and
-`CLSID_JMConstruction` layouts under
+`TopologyProxyObject`, `Construction object` and
+`linear key-point extent Object` use `CLSID_JPatternProfile`,
+`CLSID_JDim`, `CLSID_JMHolePropData`, `CLSID_JMTopologyProxy`,
+`CLSID_JMConstruction` and `CLSID_JMKeyPointExtent` layouts under
 `feature.legacy-operands-assumed`.
 `ProfileSet Object`, `Profile Object`, `Profile2d Object`, `Line Object`, `Circle Object`,
 `Arc Object`, `Hole2d Object`, `ReferenceAxisObject` and
