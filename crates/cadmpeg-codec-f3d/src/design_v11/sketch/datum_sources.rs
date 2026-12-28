@@ -24,7 +24,7 @@ pub(in crate::design_v11) struct DatumSources<'a>(
 impl<'a> DatumSources<'a> {
     pub(in crate::design_v11) fn new(
         derivations: &'a [SketchDerivation],
-        read: &Read<'a>,
+        read: &Read<'_>,
         components: &HashMap<&FeatureId, &ProductDefinitionId>,
     ) -> Self {
         let sources = derivations.iter().filter_map(|derivation| {

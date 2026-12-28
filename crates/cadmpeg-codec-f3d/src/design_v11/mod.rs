@@ -802,6 +802,11 @@ pub(crate) fn project(
             .iter()
             .filter_map(|feature| Some((&feature.id, feature.component.as_ref()?)))
             .collect::<HashMap<_, _>>();
+        let datum_sources = sketch::datum_sources::DatumSources::new(
+            &records.sketch_derivations,
+            &read,
+            &components,
+        );
         read.sketch_components
             .extend(scope_sketches.records.iter().filter_map(|sketch| {
                 let component = *components.get(&sketch.owner)?;
@@ -824,11 +829,6 @@ pub(crate) fn project(
         native_incomplete.extend(body_projected.native);
         bound_move_faces.extend(body_projected.bound_move_faces);
         absent_limits.extend(body_projected.absent_limits);
-        let datum_sources = sketch::datum_sources::DatumSources::new(
-            &records.sketch_derivations,
-            &read,
-            &components,
-        );
         datum_sources_stated |= datum_sources.state(&mut scope_sketches);
         sketches.append(scope_sketches);
         ctx.charge_entities(1, "project F3D v11 design scope")?;
