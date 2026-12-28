@@ -740,7 +740,7 @@ fn is_identity_transform(transform: Option<cadmpeg_ir::transform::Transform>) ->
     })
 }
 
-const DERIVATION_PICKS: &str = "definition.value.form.value.source.picks.value";
+pub(super) const DERIVATION_PICKS: &str = "definition.value.form.value.source.picks.value";
 
 struct DerivedSketches<'a> {
     features: &'a [cadmpeg_ir::design::feature::Feature],
@@ -1126,16 +1126,19 @@ fn resolve_sketch_derivation_picks(
         )));
     }
     losses.extend(assumed_source_losses(
+        F3dLossCode::DesignSketchDerivationSourceAssumed,
         &assumed_sources,
         "that the record admits and whose compared points and directions agree with the solved results",
         "their solved results",
     ));
     losses.extend(assumed_source_losses(
+        F3dLossCode::DesignSketchDerivationOperandAssumed,
         &first_operand_sources,
         "of the first operand of its recipe whose boundary agrees with the solved results; the solved results do not rule out a face that another operand names",
         "the first operands of their recipes",
     ));
     losses.extend(assumed_source_losses(
+        F3dLossCode::DesignSketchDerivationSourceAssumed,
         &every_name_sources,
         "of those that its recipe binds whose bound faces carry every persistent name of the recipe (DR-4065L)",
         "the persistent names of their recipes",
@@ -1145,17 +1148,35 @@ fn resolve_sketch_derivation_picks(
 const ASSUMED_SOURCE_NOTES: usize = 16;
 
 fn assumed_source_losses(
+    code: F3dLossCode,
     derivations: &BTreeSet<&str>,
     rule: &str,
     evidence: &str,
 ) -> Vec<LossNote> {
-    let code = F3dLossCode::DesignSketchDerivationSourceAssumed;
+    derivation_losses(
+        code,
+        derivations,
+        &format!(
+            "does not name one model entity; its source is assumed to be the one entity {rule}"
+        ),
+        evidence,
+    )
+}
+
+/// One note of `code` for each of the first `derivations`, which says that its
+/// selection record `states` something, and one note for the rest.
+pub(super) fn derivation_losses(
+    code: F3dLossCode,
+    derivations: &BTreeSet<&str>,
+    states: &str,
+    evidence: &str,
+) -> Vec<LossNote> {
     let mut losses = derivations
         .iter()
         .take(ASSUMED_SOURCE_NOTES)
         .map(|derivation| {
             code.note(format!(
-                "The selection record of sketch derivation {derivation} does not name one model entity; its source is assumed to be the one entity {rule}."
+                "The selection record of sketch derivation {derivation} {states}."
             ))
         })
         .collect::<Vec<_>>();

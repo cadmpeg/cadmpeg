@@ -686,7 +686,7 @@ pub(crate) fn project(
     let mut projected_features = Vec::new();
     let mut bound_move_faces = BTreeSet::new();
     let mut absent_limits = BTreeMap::new();
-    let mut datum_sources_stated = false;
+    let mut stated_sources = sketch::source_picks::StatedSources::default();
     let derivation_sources = sketch::source_picks::SketchSources::new(
         &records.sketch_derivations,
         &records.design_parameter_scopes,
@@ -832,7 +832,7 @@ pub(crate) fn project(
         native_incomplete.extend(body_projected.native);
         bound_move_faces.extend(body_projected.bound_move_faces);
         absent_limits.extend(body_projected.absent_limits);
-        datum_sources_stated |= source_picks.state(&mut scope_sketches);
+        source_picks.state(&mut scope_sketches, &mut stated_sources, &mut marks);
         sketches.append(scope_sketches);
         ctx.charge_entities(1, "project F3D v11 design scope")?;
         ir.design.scopes.push(DesignScope {
@@ -893,7 +893,8 @@ pub(crate) fn project(
     ir.design
         .spatial_sketch_constraints
         .extend(sketches.spatial_constraints);
-    if datum_sources_stated {
+    losses.extend(stated_sources.losses());
+    if stated_sources.has_datum() {
         sketch::restate_derivation_sources(&ir.design, losses);
     }
     let diameter = |measure: &RadialMeasure, value: &Dimension<_>| match (measure, value) {

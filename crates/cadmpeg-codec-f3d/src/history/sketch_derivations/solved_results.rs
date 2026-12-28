@@ -205,10 +205,11 @@ impl SolvedResults {
                 continue;
             }
             let fit = match self.project(traces, *edge) {
-                Some(edge) => self
-                    .fits(&edge, budget)?
-                    .first()
-                    .map_or(Fit::No, |(_, fit)| *fit),
+                Some(edge) => match self.fits(&edge, budget)?.first() {
+                    Some((_, fit)) => *fit,
+                    None if self.can_give_a_line(&edge) => Fit::Unsettled,
+                    None => Fit::No,
+                },
                 None => Fit::Unsettled,
             };
             if fit == Fit::No {
@@ -316,7 +317,7 @@ impl SolvedResults {
                     return Ok(Fit::No);
                 }
                 settled = false;
-                unread |= self.has_line;
+                unread |= self.can_give_a_line(&edge);
             }
             settled &= fits.iter().all(|(_, fit)| *fit == Fit::Yes);
             matched.extend(fits.into_iter().map(|(index, _)| index));
@@ -330,6 +331,13 @@ impl SolvedResults {
         } else {
             Fit::Unsettled
         })
+    }
+
+    /// Whether `edge`, whose ends fit no result, can still project to a line of
+    /// the results.
+    fn can_give_a_line(&self, edge: &Projected) -> bool {
+        let [start, end] = edge.ends;
+        self.has_line && edge.middle.is_none() && near(start, end)
     }
 
     fn project(&self, traces: &EdgeTraces, edge: i64) -> Option<Projected> {
@@ -942,6 +950,30 @@ mod tests {
             );
             assert_eq!(found, Open);
         }
+
+        let straight = [line([0.0, 0.0], [10.0, 0.0])];
+        let named = [vec![BOTTOM], vec![FRONT]];
+        for (closed, expected) in [(false, One(100)), (true, Open)] {
+            let shared = closed.then_some(120);
+            let faces = boundaries_with([
+                (
+                    BOTTOM,
+                    [100, 101, 102, 103].into_iter().chain(shared).collect(),
+                ),
+                (
+                    FRONT,
+                    [100, 109, 104, 108].into_iter().chain(shared).collect(),
+                ),
+            ]);
+            let found = SolvedResults::new(&ground(), &straight).unwrap().edge(
+                &named,
+                &[],
+                &faces,
+                &EdgeTraces::new(&topology),
+                &budget(),
+            );
+            assert_eq!(found, expected);
+        }
     }
 
     #[test]
@@ -992,6 +1024,27 @@ mod tests {
                 Open
             );
         }
+    }
+
+    #[test]
+    fn a_budget_that_ends_at_another_operand_marks_the_face_of_the_first() {
+        let results = SolvedResults::new(&ground(), &square()).unwrap();
+        let traces = EdgeTraces::new(&prism());
+        let picks = (0..200)
+            .map(|limit| {
+                results.face(
+                    (&[vec![BOTTOM], vec![FRONT]], 1),
+                    &boundaries(),
+                    &traces,
+                    &WorkBudget::new(limit),
+                )
+            })
+            .collect::<Vec<_>>();
+        let marked = picks.partition_point(|pick| *pick == Open);
+        let compared =
+            marked + picks[marked..].partition_point(|pick| *pick == OfFirstOperand(BOTTOM));
+        assert!(0 < marked && marked < compared && compared < picks.len());
+        assert!(picks[compared..].iter().all(|pick| *pick == One(BOTTOM)));
     }
 
     #[test]

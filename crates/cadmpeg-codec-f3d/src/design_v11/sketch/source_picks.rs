@@ -3,7 +3,7 @@
 //! source, and the components that hold the sources (f3d.md §3.1, "Sketch
 //! derivation record").
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use cadmpeg_core::decode::unique_index;
 use cadmpeg_ir::design::ids::FeatureId;
@@ -11,9 +11,14 @@ use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, EntityForm, SketchEntity, SketchSpace};
 use cadmpeg_ir::design::selection::{Members, PickContext, PickTarget, Picks};
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::Exactness;
 
 use super::Sketches;
+use crate::design_v11::exactness::{Mark, MarkOwner};
 use crate::design_v11::read::Read;
+use crate::design_v11::state_picks::{derivation_losses, DERIVATION_PICKS};
+use crate::loss::F3dLossCode;
 use crate::xref::operation_pose::agree;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::ids::native_stream;
@@ -21,11 +26,42 @@ use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::sketch_geometry::SketchDerivation;
 
 /// What the pick of each selection record states, by stream and record.
-pub(in crate::design_v11) struct SourcePicks<'a>(FastMap<(&'a str, i64), SourcePick>);
+pub(in crate::design_v11) struct SourcePicks<'a>(FastMap<(&'a str, i64), SourcePick<'a>>);
 
-struct SourcePick {
+struct SourcePick<'a> {
+    derivation: &'a str,
     datum: Option<PickTarget>,
     context: Option<PickContext>,
+}
+
+/// The derivations whose picks state an entity or a component that their
+/// selection records name.
+#[derive(Default)]
+pub(in crate::design_v11) struct StatedSources<'a> {
+    datums: BTreeSet<&'a str>,
+    components: BTreeSet<&'a str>,
+}
+
+impl StatedSources<'_> {
+    pub(in crate::design_v11) fn has_datum(&self) -> bool {
+        !self.datums.is_empty()
+    }
+
+    pub(in crate::design_v11) fn losses(&self) -> Vec<LossNote> {
+        let mut losses = derivation_losses(
+            F3dLossCode::DesignSketchDerivationSourceAssumed,
+            &self.datums,
+            "names a construction or origin entity of the Design stream; this entity is assumed to be the source of the solved results",
+            "the construction and origin entities that their selection records name",
+        );
+        losses.extend(derivation_losses(
+            F3dLossCode::DesignSketchDerivationComponentAssumed,
+            &self.components,
+            "has two locators; its source is assumed to be in the component of the second one, and the stored placements are assumed to be those of the complete occurrence paths",
+            "the components of the second locators of their selection records",
+        ));
+        losses
+    }
 }
 
 /// The derivations of each Sketch feature, in stored order.
@@ -76,6 +112,9 @@ impl<'a> SourcePicks<'a> {
             let stream = native_stream(&derivation.id)?;
             let component = components.get(sketch).copied();
             if let Some(places) = &derivation.source_places {
+                if places.own.is_same_occurrence(&places.source) {
+                    return None;
+                }
                 let record = derivation
                     .resolved_source
                     .as_ref()
@@ -92,6 +131,7 @@ impl<'a> SourcePicks<'a> {
                     return None;
                 }
                 let pick = SourcePick {
+                    derivation: &derivation.id,
                     datum: None,
                     context: Some(reach.context?),
                 };
@@ -101,6 +141,7 @@ impl<'a> SourcePicks<'a> {
             let (target, context) =
                 read.datum_entity((sketch, scope), source.entity_record_index, component)?;
             let pick = SourcePick {
+                derivation: &derivation.id,
                 datum: Some(target),
                 context,
             };
@@ -109,18 +150,26 @@ impl<'a> SourcePicks<'a> {
         Self(sources.collect())
     }
 
-    /// State the sources in `sketches`. Returns whether a derivation takes a
-    /// construction or origin entity.
-    pub(in crate::design_v11) fn state(&self, sketches: &mut Sketches) -> bool {
+    /// State the sources in `sketches`, and add their derivations to `stated`.
+    pub(in crate::design_v11) fn state(
+        &self,
+        sketches: &mut Sketches,
+        stated: &mut StatedSources<'a>,
+        marks: &mut Vec<Mark>,
+    ) {
         if self.0.is_empty() {
-            return false;
+            return;
         }
-        let planar = self.state_entities(&mut sketches.entities);
-        self.state_entities(&mut sketches.spatial_entities) || planar
+        self.state_entities(&mut sketches.entities, stated, marks);
+        self.state_entities(&mut sketches.spatial_entities, stated, marks);
     }
 
-    fn state_entities<S: SketchSpace>(&self, entities: &mut [SketchEntity<S>]) -> bool {
-        let mut stated = false;
+    fn state_entities<S: SketchSpace>(
+        &self,
+        entities: &mut [SketchEntity<S>],
+        stated: &mut StatedSources<'a>,
+        marks: &mut Vec<Mark>,
+    ) {
         for entity in entities {
             let Some(stream) = entity
                 .native_ref
@@ -159,10 +208,18 @@ impl<'a> SourcePicks<'a> {
             }
             if let Ok(held) = Members::new(vec![pick]) {
                 *members = held;
-                stated |= source.datum.is_some();
+                if source.datum.is_some() {
+                    stated.datums.insert(source.derivation);
+                    marks.push(Mark {
+                        owner: MarkOwner::SketchEntity((&entity.id).into()),
+                        field: format!("{DERIVATION_PICKS}.0.target"),
+                        exactness: Exactness::Inferred,
+                    });
+                } else {
+                    stated.components.insert(source.derivation);
+                }
             }
         }
-        stated
     }
 }
 
@@ -260,6 +317,13 @@ mod tests {
                 "{assumed}"
             );
             assert_eq!(context(derivation(assumed, &[], &["2"]), 17.0), None);
+        }
+    }
+
+    #[test]
+    fn a_source_in_the_occurrence_of_the_sketch_states_no_context() {
+        for assumed in [true, false] {
+            assert_eq!(context(derivation(assumed, &["1"], &["1"]), 17.0), None);
         }
     }
 

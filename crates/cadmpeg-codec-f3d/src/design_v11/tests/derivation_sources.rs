@@ -1,18 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The construction entity that a projected sketch curve takes as its source in
-//! the design of a whole document.
+//! What the source of a projected sketch curve states in the design of a whole
+//! document.
 
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, EntityForm};
-use cadmpeg_ir::design::selection::{PickTarget, Picks};
+use cadmpeg_ir::design::selection::{PickContext, PickTarget, Picked, Picks};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::products::ProductDefinition;
+use cadmpeg_ir::provenance::ExternalDocument;
+use cadmpeg_ir::report::loss::LossNote;
 
 use super::timeline;
-use crate::design_v11::body::tests::{scope_at, work_plane, SCOPE, STREAM};
+use crate::design_v11::body::tests::mirror_plane_placement::{placed_at, with_part};
+use crate::design_v11::body::tests::{scope_at, work_plane, Document, SCOPE, STREAM};
+use crate::design_v11::extrude::tests::profile_place::place;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 use cadmpeg_f3d_native::records::sketch_geometry::{
     SketchCurveGeometry, SketchCurveIdentity, SketchDerivation, SketchDerivationDatumSource,
+    SketchDerivationEntityKind, SketchDerivationPlaces, SketchDerivationResolvedSource,
 };
 
 const PLANE: u32 = 41;
@@ -72,9 +78,9 @@ fn derivation() -> SketchDerivation {
     }
 }
 
-/// The target of the source of the projected curve, and the number of losses of
-/// a native source, where the timeline has the records `items`.
-fn source(items: [u32; 2]) -> (PickTarget, usize) {
+/// The source of the projected curve and the losses, where the timeline has the
+/// records `items` and the root component holds one occurrence `1` of a part.
+fn source(items: [u32; 2], derivation: SketchDerivation) -> (Picked, Vec<LossNote>) {
     let scopes = [
         work_plane(PLANE),
         scope_at(DesignFeatureKind::Sketch, SCOPE),
@@ -82,7 +88,14 @@ fn source(items: [u32; 2]) -> (PickTarget, usize) {
     let (mut placement, _) = crate::design::test_support::placed_sketch(2, SCOPE, u64::from(OWNER));
     placement.id = format!("{STREAM}:design-sketch-placement#2");
     let mut ir = cadmpeg_ir::CadIr::empty();
-    cadmpeg_ir::examples::add_document_root(&mut ir);
+    let product = with_part(Document::new([]), false, &["1"]);
+    let [root, part] = product.definitions.as_slice() else {
+        panic!("the root component and the part");
+    };
+    let mut file = ProductDefinition::root(root.id.clone(), ExternalDocument::default());
+    file.occurrences.clone_from(&root.occurrences);
+    ir.model.product_definitions = vec![file, part.clone()];
+    ir.model.occurrences.clone_from(&product.occurrences);
     let mut losses = Vec::new();
     crate::test_support::with_decode_context(|ctx| {
         let native = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
@@ -101,7 +114,7 @@ fn source(items: [u32; 2]) -> (PickTarget, usize) {
             .set_arena(ctx, "sketch_curve_identities", &[curve()])
             .unwrap();
         native
-            .set_arena(ctx, "sketch_derivations", &[derivation()])
+            .set_arena(ctx, "sketch_derivations", &[derivation])
             .unwrap();
         crate::design_v11::project(
             ctx,
@@ -139,9 +152,12 @@ fn source(items: [u32; 2]) -> (PickTarget, usize) {
         pick.native.as_ref().map(|native| &native.value),
         Some(&NativeNameValue::Integers(vec![i64::from(MEMBER)]))
     );
-    let native = F3dLossCode::DesignSketchDerivationSourceNative.kind();
-    let native = losses.iter().filter(|loss| loss.code == native).count();
-    (pick.target.clone(), native)
+    (pick.clone(), losses)
+}
+
+fn count(losses: &[LossNote], code: F3dLossCode) -> usize {
+    let code = code.kind();
+    losses.iter().filter(|loss| loss.code == code).count()
 }
 
 #[test]
@@ -151,9 +167,55 @@ fn a_work_plane_source_is_stated_without_a_native_loss_only_before_the_sketch() 
         feature: plane,
         part: None,
     };
-    assert_eq!(source([PLANE, SCOPE]), (stated, 0));
-    assert_eq!(
-        source([SCOPE, PLANE]),
-        (PickTarget::Native { within: None }, 1)
-    );
+    for (items, target, native) in [
+        ([PLANE, SCOPE], stated, 0),
+        ([SCOPE, PLANE], PickTarget::Native { within: None }, 1),
+    ] {
+        let (pick, losses) = source(items, derivation());
+        assert_eq!(pick.target, target);
+        assert_eq!(
+            count(&losses, F3dLossCode::DesignSketchDerivationSourceNative),
+            native
+        );
+        assert_eq!(
+            count(&losses, F3dLossCode::DesignSketchDerivationSourceAssumed),
+            1 - native
+        );
+    }
+}
+
+/// cadir-v11.md §5.8: a pick resolves in the component of its feature unless its
+/// context names another one.
+#[test]
+fn a_source_in_the_component_of_the_second_locator_states_its_occurrence_and_a_loss() {
+    for (own, context) in [
+        (&[][..], Some(PickContext::Occurrence(placed_at("1")))),
+        (&["1"], None),
+    ] {
+        let (pick, losses) = source(
+            [PLANE, SCOPE],
+            SketchDerivation {
+                datum_source: None,
+                resolved_source: Some(SketchDerivationResolvedSource {
+                    member_record_index: MEMBER,
+                    state_id: 1,
+                    brep_source: Some("BREP.b.smbh".to_owned()),
+                    entity_kind: SketchDerivationEntityKind::Face,
+                    slot: 10,
+                    history_assumed: false,
+                    every_name: false,
+                }),
+                source_places: Some(SketchDerivationPlaces {
+                    own: place(own, 0.0),
+                    source: place(&["1"], 0.0),
+                }),
+                ..derivation()
+            },
+        );
+        assert_eq!(
+            count(&losses, F3dLossCode::DesignSketchDerivationComponentAssumed),
+            usize::from(context.is_some())
+        );
+        assert_eq!(pick.context, context);
+    }
 }

@@ -1716,8 +1716,8 @@ pub struct SketchDerivation {
         deserialize_with = "deserialize_resolved_sketch_source"
     )]
     pub resolved_sketch_source: Option<SketchDerivationSketchSource>,
-    /// The entity that the member names where its identity is a record of the
-    /// Design stream and no sketch entity.
+    /// The record of the Design stream that the identity of the member names,
+    /// where the decoder proves no earlier-sketch source.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -2866,7 +2866,7 @@ mod tests {
     use cadmpeg_core::serde_erase::json;
 
     #[test]
-    fn a_stored_derivation_keeps_the_assumptions_of_its_sources() {
+    fn a_stored_derivation_keeps_its_sources_and_their_assumptions() {
         let source = |every_name: bool| super::SketchDerivationResolvedSource {
             member_record_index: 40,
             state_id: 3,
@@ -2875,6 +2875,13 @@ mod tests {
             slot: 21,
             history_assumed: false,
             every_name,
+        };
+        let place = |keys: &[&str]| super::DesignOccurrencePlace {
+            keys: keys
+                .iter()
+                .map(|key| (*key).to_owned().try_into().unwrap())
+                .collect(),
+            placement: crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY,
         };
         let derivation = super::SketchDerivation {
             id: "f3d:Design/BulkStream.dat:sketch-derivation#9".into(),
@@ -2888,13 +2895,20 @@ mod tests {
             results: vec![Some(50), None],
             resolved_source: Some(source(true)),
             resolved_sketch_source: None,
-            datum_source: None,
+            datum_source: Some(super::SketchDerivationDatumSource {
+                member_record_index: 40,
+                entity_record_index: 12,
+            }),
             sibling_candidates: vec![source(false), source(true)],
             sibling_occurrence_records: Vec::new(),
             assumed_source: Some(super::SketchDerivationAssumedSource {
                 source: source(false),
                 occurrence_records: vec![60],
-                of_first_operand: false,
+                of_first_operand: true,
+            }),
+            source_places: Some(super::SketchDerivationPlaces {
+                own: place(&[]),
+                source: place(&["1", "2"]),
             }),
         };
         let stored = json::to_value(&derivation).unwrap();

@@ -1886,7 +1886,10 @@ impl<'a> Read<'a> {
             if !self.precedes_if_ordered(&feature, holder) {
                 return None;
             }
-            let context = if datum.product_owner == scope.product_owner {
+            let own = component.unwrap_or(self.scope.definition);
+            let context = if datum.product_owner == scope.product_owner
+                || self.datum_component(datum) == Some(own)
+            {
                 None
             } else {
                 Some(self.datum_context(datum, component)?)
@@ -2391,16 +2394,19 @@ impl<'a> Read<'a> {
         plane: &DesignParameterScope,
         component: Option<&ProductDefinitionId>,
     ) -> Option<PickContext> {
+        self.component_context(self.datum_component(plane)?, component)
+    }
+
+    fn datum_component(&self, plane: &DesignParameterScope) -> Option<&'a ProductDefinitionId> {
         let stream = native_stream(&plane.id)?;
-        let home = match plane.product_owner.as_ref()? {
+        Some(match plane.product_owner.as_ref()? {
             DesignScopeOwner::Component(_) => {
                 self.component_definition(stream, &scope_component_uuid(plane)?)?
             }
             DesignScopeOwner::Document => cadmpeg_f3d_native::ids::member_key(stream)
                 .is_none()
                 .then_some(self.scope.definition)?,
-        };
-        self.component_context(home, component)
+        })
     }
 
     pub(super) fn origin_plane_elsewhere(

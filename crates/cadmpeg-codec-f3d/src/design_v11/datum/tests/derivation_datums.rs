@@ -116,6 +116,15 @@ fn a_work_plane_before_the_sketch_is_a_source_and_a_later_one_is_none() {
 }
 
 #[test]
+fn a_work_plane_of_the_document_is_in_the_root_component() {
+    let mut document = document(false, ROOT_UUID);
+    document.records.design_parameter_scopes[1].product_owner =
+        Some(cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner::Document);
+    let (_, context) = entity(&document, PLANE - 1).expect("the work plane");
+    assert_eq!(context, None);
+}
+
+#[test]
 fn a_work_axis_and_a_work_point_are_sources() {
     const DATUM: u32 = 46;
     for kind in [DesignFeatureKind::WorkAxis, DesignFeatureKind::WorkPoint] {

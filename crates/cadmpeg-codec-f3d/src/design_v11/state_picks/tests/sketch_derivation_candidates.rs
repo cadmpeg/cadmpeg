@@ -392,7 +392,10 @@ fn an_assumed_face_of_the_first_operand_binds_with_one_note() {
         bound.resolved,
         Some(vec![EntityRef::Face(FaceId::mint(LIVE).unwrap())])
     );
-    assert_eq!(assumed_notes(&bound.losses), 1);
+    assert_eq!(assumed_notes(&bound.losses), 0);
+    let code = F3dLossCode::DesignSketchDerivationOperandAssumed.kind();
+    let operand = bound.losses.iter().filter(|loss| loss.code == code);
+    assert_eq!(operand.count(), 1);
 }
 
 #[test]
@@ -433,6 +436,7 @@ fn assumed_sources_past_the_limit_share_one_note() {
         .collect::<Vec<_>>();
     let losses = |count: usize| {
         assumed_source_losses(
+            F3dLossCode::DesignSketchDerivationSourceAssumed,
             &names.iter().take(count).map(String::as_str).collect(),
             "rule",
             "evidence",
