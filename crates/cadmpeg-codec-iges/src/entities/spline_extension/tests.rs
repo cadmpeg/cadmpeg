@@ -243,7 +243,8 @@ fn an_active_range_past_the_curve_knots_decodes_with_its_loss() {
     assert_valid_model(result.ir());
     let edge = &result.ir().geometry.edges[0];
     assert_eq!(
-        edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+        edge.param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([0.0, 1.25])
     );
     let end = result

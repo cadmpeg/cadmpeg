@@ -23,7 +23,7 @@ fn parameter_inference_ir() -> CadIr {
     for (number, x) in [(1, 0.0), (2, 1.0)] {
         ir.geometry.points.push(Point::new(
             PointId::from(crate::ids::data(crate::ids::kind!("point"), number)),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, 0.0, 0.0)).expect("finite point"),
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(x, 0.0, 0.0)).expect("finite point"),
             None,
         ));
         ir.geometry.vertices.push(Vertex::new(
@@ -79,7 +79,7 @@ fn an_edge_over_a_trimmed_circle_spans_the_trim() {
         });
         let range = ir.geometry.edges[0]
             .param_range()
-            .map(cadmpeg_ir::units::FiniteVector::get);
+            .map(cadmpeg_ir::scalar::FiniteVector::get);
         if arc.against {
             assert_eq!(range, None, "{arc:?}");
         } else {
@@ -416,7 +416,7 @@ fn off_carrier_edge_ir(axial: f64) -> CadIr {
     ] {
         ir.geometry.points.push(Point::new(
             PointId::mint(format!("step:test:point#{id}")).expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(position).expect("finite point"),
+            cadmpeg_ir::scalar::FinitePoint3::new(position).expect("finite point"),
             None,
         ));
     }

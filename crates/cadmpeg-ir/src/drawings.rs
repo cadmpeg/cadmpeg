@@ -21,9 +21,9 @@ use crate::ids::Identity;
 use crate::math::Vector3;
 use crate::pmi::PmiTarget;
 use crate::references::InstanceTarget;
+use crate::scalar::FinitePoint3;
 use crate::scalar::{Angle, PositiveLength, PositiveReal};
-use crate::units::FinitePoint3;
-use crate::units::{FiniteVector, NonzeroVector, UnitVector2};
+use crate::scalar::{FiniteVector, NonzeroVector, UnitVector2};
 
 crate::ids::id_type!(
     /// Stable identity of one neutral drawing record.
@@ -1412,7 +1412,7 @@ mod tests {
     fn a_piece_of_a_conic_is_complete_from_one_turn_on() {
         use super::DrawingCurveGeometry as Geometry;
         use crate::scalar::PositiveLength;
-        use crate::units::{FiniteVector, UnitVector2};
+        use crate::scalar::{FiniteVector, UnitVector2};
         use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
         let piece = |minor: f64, range| {

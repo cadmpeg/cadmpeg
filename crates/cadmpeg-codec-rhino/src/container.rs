@@ -12,11 +12,12 @@ use cadmpeg_core::dialect::DialectMatch;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::ContainerSummary;
+use cadmpeg_ir::SourceMeta;
 
 use crate::chunks::{
     checked_count_bytes, checksum_children_through_class_end, chunk_at, direct_checksum_ranges,
@@ -1297,7 +1298,7 @@ fn summarize(scan: &Scan<'_>) -> cadmpeg_ir::ContainerSummary {
     }
     let matched = dialect_match(scan);
     let ScanFindings { losses, notes } = scan_findings(scan, &matched);
-    ContainerSummary::classified(
+    ContainerSummary::new(
         cadmpeg_core::dialect::DialectLayers::of(matched),
         cadmpeg_ir::ContainerKind::ThreeDmChunks,
         entries,
@@ -1447,7 +1448,7 @@ pub(crate) fn inspect(
             &mut notes,
             format_args!("archive version {}", header.archive_version.value()),
         );
-        return Ok(ContainerSummary::classified(
+        return Ok(ContainerSummary::new(
             cadmpeg_core::dialect::DialectLayers::of(matched),
             cadmpeg_ir::ContainerKind::ThreeDmChunks,
             Vec::new(),

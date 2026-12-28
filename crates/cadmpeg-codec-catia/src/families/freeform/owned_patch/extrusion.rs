@@ -5,8 +5,8 @@ use crate::checked::ExactUnitVector3;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use crate::families::consolidated::records::class25::{self, Class25SourceRelation};
 use crate::wire::bytes::{allocation_reference, compact_int, AllocationReference};

@@ -125,8 +125,8 @@ fn blend_issues_follow_face_order_across_levels_and_concurrent_states() {
                 .issues
         };
         assert_eq!(complete(), expected);
-        let _busy = solves.blend_workers(cadmpeg_core::parallelism());
-        assert_eq!(solves.blend_workers(2).count, 0);
+        let _busy = solves.fit_workers(cadmpeg_core::parallelism());
+        assert_eq!(solves.fit_workers(2).count(), 0);
         assert_eq!(complete(), expected);
     });
 }

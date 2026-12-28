@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Builders that the tests of `document::read::stand_ins` in
+//! Builders that the tests of `read::stand_ins` in
 //! cadmpeg-ir and cadmpeg-check share.
 
 use crate::design::configuration::{Arrangement, ArrangementKind, Overrides};
@@ -13,8 +13,8 @@ use crate::design::ops::sketch::{
 use crate::design::refs::Member;
 use crate::give_up::stand_in;
 use crate::products::{Occurrence, ProductDefinition};
+use crate::scalar::FinitePoint2;
 use crate::test_support::design::{document, id, parameter};
-use crate::units::FinitePoint2;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;

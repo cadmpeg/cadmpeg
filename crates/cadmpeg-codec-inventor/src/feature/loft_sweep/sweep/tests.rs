@@ -271,7 +271,7 @@ mod proof {
     use super::*;
     use crate::feature::loft_sweep::projection::evidence::tests::model;
     use crate::feature::operation::PathRead;
-    use crate::feature::profile::selection::{PathCurve, PathSpan, SectionWire, SweepCurve};
+    use crate::feature::profile::selection::{PathSpan, SectionWire, SweepCurve};
     use cadmpeg_ir::math::{Point3, Vector3};
 
     const GENERATOR: u32 = 17;
@@ -288,14 +288,6 @@ mod proof {
         SelectedPath {
             reference: PathRead::Native("test:pmdc:path#native".to_owned()),
             names: vec![EDGE],
-            curves: if joined {
-                vec![PathCurve::Line {
-                    start: ends[0],
-                    end: ends[1],
-                }]
-            } else {
-                Vec::new()
-            },
             endpoints: ends,
             spans: if joined {
                 vec![PathSpan {

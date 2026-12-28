@@ -17,9 +17,10 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{BodyId, CoedgeId, CurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::ParameterInterval;
 use cadmpeg_ir::scalar::{Angle, NonNegativeLength, PositiveReal};
 use cadmpeg_ir::tessellation::{Tessellation, TessellationMesh};
-use cadmpeg_ir::topology::{radial_rings, BodyKind, CoedgeUseCurve, ParameterInterval};
+use cadmpeg_ir::topology::{radial_rings, BodyKind, CoedgeUseCurve};
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::ids::mint;
 use cadmpeg_test_support::solids::source_less_cube;
@@ -322,6 +323,25 @@ fn a_mesh_the_display_list_cannot_hold_is_left_out_and_the_others_are_written() 
         left_out.message
     );
     assert_eq!(encode_decode(&ir).model.tessellations.len(), 1);
+}
+
+#[test]
+fn an_edge_on_an_offset_without_a_solved_form_is_written_as_a_fitted_curve() {
+    let mut ir = source_less_cube();
+    let curve = cadmpeg_test_support::cacheless::state_first_edge_as_an_offset(&mut ir);
+    let losses = plan_losses(&ir);
+    let fitted = losses
+        .iter()
+        .find(|loss| loss.code == crate::loss::SldprtLossCode::WriterEdgeCurvesFitted.kind())
+        .unwrap_or_else(|| panic!("{losses:#?}"));
+    assert!(fitted.message.contains(curve.as_str()), "{fitted:?}");
+    let back = encode_decode(&ir);
+    assert_eq!(back.geometry.faces.len(), 6);
+    assert!(back
+        .geometry
+        .edges
+        .iter()
+        .all(|edge| edge.curve().is_some()));
 }
 
 #[test]

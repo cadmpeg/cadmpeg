@@ -6,7 +6,7 @@ use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, PlanarCurve, Sketch, SketchPlane, SketchSolve,
 };
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::scalar::FinitePoint2;
 
 fn span_angles(count: u32, span: f64, skipped: &[i32]) -> Vec<f64> {
     let full = (span - std::f64::consts::TAU).abs() <= 1e-9;

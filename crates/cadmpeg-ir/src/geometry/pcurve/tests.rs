@@ -10,7 +10,7 @@ use cadmpeg_core::serde_erase::json;
 
 #[test]
 fn admitted_pcurve_point_replacement_preserves_weights_and_rejects_short_lanes() {
-    use crate::units::FinitePoint2;
+    use crate::scalar::FinitePoint2;
 
     let mut curve = pcurve();
     let prior = curve.clone();
@@ -37,7 +37,7 @@ fn admitted_pcurve_point_replacement_preserves_weights_and_rejects_short_lanes()
 
 #[track_caller]
 fn assert_second_pole_refusal_changes_nothing(curve: &mut PcurveNurbs) {
-    use crate::units::FinitePoint2;
+    use crate::scalar::FinitePoint2;
 
     let original = curve.clone();
     let refusal = curve.try_map_control_points(|index, point| {
@@ -54,7 +54,7 @@ fn assert_second_pole_refusal_changes_nothing(curve: &mut PcurveNurbs) {
 
 #[test]
 fn polynomial_pcurve_map_updates_all_poles_and_refuses_last_atomically() {
-    use crate::units::FinitePoint2;
+    use crate::scalar::FinitePoint2;
 
     let mut curve = PcurveNurbs::from_lanes(
         1,
@@ -83,7 +83,7 @@ fn polynomial_pcurve_map_updates_all_poles_and_refuses_last_atomically() {
 
 #[test]
 fn rational_pcurve_map_updates_all_poles_keeps_weights_and_refuses_last_atomically() {
-    use crate::units::FinitePoint2;
+    use crate::scalar::FinitePoint2;
 
     let mut curve = pcurve();
     let weights = curve.weights();
@@ -454,6 +454,26 @@ fn a_reflected_great_circle_moves_its_origin_and_negates_its_rate() {
     );
     assert!(pcurve.reflected(f64::MAX).is_none());
     assert!(pcurve.reflected(f64::NAN).is_none());
+}
+
+#[test]
+fn harmonic_and_hyperbolic_report_non_finite_before_zero_variation() {
+    use crate::geometry::pcurve::{HarmonicPcurve, HyperbolicPcurve, PolarHarmonicPcurve};
+
+    let origin = Point2::new(0.0, 0.0);
+    let nan = Point2::new(f64::NAN, 0.0);
+    assert_eq!(
+        HarmonicPcurve::try_new(origin, nan, origin).unwrap_err(),
+        "HarmonicPcurve.cosine must be finite"
+    );
+    assert_eq!(
+        HyperbolicPcurve::try_new(origin, nan, origin).unwrap_err(),
+        "HyperbolicPcurve.cosine must be finite"
+    );
+    assert_eq!(
+        PolarHarmonicPcurve::try_new(origin, nan, origin, 0.0, 0.0, 0.0).unwrap_err(),
+        "PolarHarmonicPcurve.radial_cos must be finite"
+    );
 }
 
 mod line_parameters;

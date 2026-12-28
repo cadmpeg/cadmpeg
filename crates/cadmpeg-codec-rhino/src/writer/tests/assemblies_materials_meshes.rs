@@ -19,12 +19,12 @@ use cadmpeg_ir::products::{
 };
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::tessellation::{
     ColorAddressing, MeshColors, Meshed, Tessellation, TessellationId, TessellationMesh,
 };
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FiniteVector3;
 
 use crate::{RhinoArchiveVersion, RhinoCodec};
 

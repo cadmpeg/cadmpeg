@@ -17,7 +17,7 @@ use cadmpeg_ir::unknown::part::{dropped_with, GivenUpRecord};
 use crate::compact_matrix::CompactMatrix;
 use crate::native::ufrx::{ExternalReferenceRecord, UfrxOccurrenceRecord};
 use crate::native::{
-    AssemblyGroundingRecord, AssemblyOccurrenceRecord, AssemblyPlacementRecord,
+    AssemblyGroundingRecord, AssemblyOccurrence, AssemblyOccurrenceRecord, AssemblyPlacementRecord,
     ComponentInstanceRecord, DatabaseReferenceRecord, DesignViewRepresentationRecord,
     DesignViewVisibilityOffRecord,
 };
@@ -123,23 +123,6 @@ pub(crate) struct ComponentInstance {
     pub(crate) occurrence_id: u32,
     pub(crate) occurrence_key: u32,
     pub(crate) instance_number: u32,
-}
-
-#[derive(Debug)]
-pub(crate) struct AssemblyOccurrence {
-    pub(crate) segment_token: String,
-    pub(crate) record_ordinal: u32,
-    pub(crate) header_value: u32,
-    pub(crate) header_id: u16,
-    pub(crate) next_reference: u32,
-    pub(crate) flags: u32,
-    pub(crate) owner_reference: u32,
-    pub(crate) node_index: u32,
-    pub(crate) state: [i32; 2],
-    pub(crate) ordinal_key: u32,
-    pub(crate) related_references: Vec<u32>,
-    pub(crate) child_reference: u32,
-    pub(crate) occurrence_id: u32,
 }
 
 #[derive(Debug)]
@@ -1799,19 +1782,21 @@ mod tests {
     fn assembly_occurrence(occurrence_id: u32) -> AssemblyOccurrenceRecord {
         AssemblyOccurrenceRecord {
             id: format!("inventor:assembly:occurrence#{occurrence_id}"),
-            segment_token: "synthetic".into(),
-            record_ordinal: occurrence_id,
-            header_value: 0,
-            header_id: 0,
-            next_reference: 0,
-            flags: 0,
-            owner_reference: 0,
-            node_index: 0,
-            state: [0, 0],
-            ordinal_key: occurrence_id,
-            related_references: Vec::new(),
-            child_reference: 0,
-            occurrence_id,
+            occurrence: crate::native::AssemblyOccurrence {
+                segment_token: "synthetic".into(),
+                record_ordinal: occurrence_id,
+                header_value: 0,
+                header_id: 0,
+                next_reference: 0,
+                flags: 0,
+                owner_reference: 0,
+                node_index: 0,
+                state: [0, 0],
+                ordinal_key: occurrence_id,
+                related_references: Vec::new(),
+                child_reference: 0,
+                occurrence_id,
+            },
         }
     }
 

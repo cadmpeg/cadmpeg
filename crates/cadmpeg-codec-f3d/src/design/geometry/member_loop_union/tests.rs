@@ -301,8 +301,8 @@ fn ellipse_rings_refuse_before_spending_the_shared_arrangement_budget() {
         SketchEntityId::mint("synthetic:test:id#ellipse").unwrap(),
         sketch.id.clone(),
         SketchGeometry::Curve(PlanarCurve::Ellipse {
-            center: cadmpeg_ir::units::FinitePoint2::new(Point2::new(1.0, 1.0)).unwrap(),
-            major: cadmpeg_ir::units::UnitVector2::new([1.0, 0.0]).unwrap(),
+            center: cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(1.0, 1.0)).unwrap(),
+            major: cadmpeg_ir::scalar::UnitVector2::new([1.0, 0.0]).unwrap(),
             radii: [0.25, 0.125]
                 .map(|radius| cadmpeg_ir::scalar::PositiveLength::new(radius).unwrap()),
             range: None,

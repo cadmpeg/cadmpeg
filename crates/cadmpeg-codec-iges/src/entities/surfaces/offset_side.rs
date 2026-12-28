@@ -132,7 +132,7 @@ fn vertices_lie_on_offset(
             return Ok(false);
         };
         let partials = finite_or_refusal(cadmpeg_ir::eval::nurbs_surface_partials(
-            ctx, support, at.u, at.v,
+            ctx, support, at.u, at.v, None,
         ))?;
         let Some(normal) =
             partials.and_then(|partials| super::unit_vector(partials.du.cross(partials.dv.get())))

@@ -12,41 +12,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::sampled::PolylineCurve;
 
 use super::super::EmitterProfile;
-use super::declaration::{declare, pointer, value, Descriptor};
-use super::{metres_vec, node, node_with_count, Sink};
-
-const POLYLINE: u16 = 200;
-const POLYLINE_DATA: u16 = 185;
-const POINT_VALUES: u16 = 85;
-
-pub(super) const MAXIMUM_NODE_TYPE: u16 = POLYLINE;
-
-const POLYLINE_FIELDS: [Descriptor; 8] = [
-    value("node_id", "d"),
-    pointer("attributes_features", 1019),
-    pointer("owner", 1010),
-    pointer("next", 1008),
-    pointer("previous", 1008),
-    pointer("geometric_owner", 141),
-    value("sense", "c"),
-    pointer("data", 185),
-];
-
-const POLYLINE_DATA_FIELDS: [Descriptor; 4] = [
-    value("n_pvecs", "d"),
-    value("closed", "l"),
-    value("base_parm", "f"),
-    pointer("pvec", 85),
-];
-
-pub(super) fn declaration(kind: u16) -> Option<Vec<u8>> {
-    let (name, description, fields): (&str, &str, &[Descriptor]) = match kind {
-        POLYLINE => ("POLYLINE", "Polyline", &POLYLINE_FIELDS),
-        POLYLINE_DATA => ("POLYLINE_DATA", "Polyline data", &POLYLINE_DATA_FIELDS),
-        _ => return None,
-    };
-    declare(name, description, fields)
-}
+use super::{kind, metres_vec, node, node_with_count, Sink};
 
 #[derive(Clone)]
 pub(super) struct PolylinePlan {
@@ -88,20 +54,20 @@ pub(super) fn write(
         .point_count()
         .checked_sub(1)
         .is_some_and(|last| last > 0 && polyline.point_at(0) == polyline.point_at(last));
-    node(out, POLYLINE, xmt, |f| {
+    node(out, kind::POLYLINE, xmt, |f| {
         f.u32(xmt);
         f.ptr(1)?;
         f.carrier(owner)?;
         f.byte(b'+');
         f.ptr(plan.data)
     })?;
-    node(out, POLYLINE_DATA, plan.data, |f| {
+    node(out, kind::POLYLINE_DATA, plan.data, |f| {
         f.u32(count);
         f.byte(u8::from(closed));
         f.real(base);
         f.ptr(plan.values)
     })?;
-    node_with_count(out, POINT_VALUES, Some(count), plan.values, |f| {
+    node_with_count(out, kind::POINT_VALUES, Some(count), plan.values, |f| {
         for point in polyline.points() {
             f.vector(metres_vec(point.get(), profile));
         }

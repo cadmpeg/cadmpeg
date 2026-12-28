@@ -12,9 +12,9 @@ use cadmpeg_ir::design::ops::body::{BodyMate, TransformMode, TransformStep, Tran
 use cadmpeg_ir::design::ops::shared::{Alignment, JointConnector, JointKind};
 use cadmpeg_ir::design::selection::{PickTarget, Picked, Picks, PrincipalEntity, SetSelection};
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::UnitVector3;
 
 use super::picks;
 use super::sizes::LENGTH;
