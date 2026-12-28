@@ -239,21 +239,14 @@ pub(super) fn decode(
             continue;
         }
         let listed = relations.get(&property).map_or(&[][..], Vec::as_slice);
-        let representations = listed
-            .iter()
-            .map(|(_, representation)| *representation)
-            .collect::<BTreeSet<_>>();
-        let [Some(representation)] = representations.into_iter().collect::<Vec<_>>()[..] else {
-            losses.push(unread(
-                "it has no single property definition representation",
-            ));
-            continue;
-        };
-        let Some((item, item_record)) = representation::single_item(exchange, representation)
-        else {
-            losses.push(unread("its representation has no single item"));
-            continue;
-        };
+        let (representation, item, item_record) =
+            match representation::single_property_item(exchange, listed) {
+                Ok(found) => found,
+                Err(reason) => {
+                    losses.push(unread(reason));
+                    continue;
+                }
+            };
         let read = match attribute_value(exchange, item, item_record, &mut losses, ctx)? {
             Ok(read) => read,
             Err(reason) => {
