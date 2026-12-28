@@ -182,9 +182,8 @@ use super::om::{
 use super::parasolid::{
     parasolid_attribute_class_uses, parasolid_attribute_definitions, parasolid_attribute_facts,
     parasolid_attribute_field_names, parasolid_attribute_field_uses, parasolid_blend_bound_records,
-    parasolid_chart_records, parasolid_deltas_events_from_records,
-    parasolid_entity_51_numeric_uses, parasolid_entity_51_records, parasolid_entity_51_string_uses,
-    parasolid_entity_51_structured_uses, parasolid_entity_value_records_with_parsed,
+    parasolid_chart_records, parasolid_deltas_events_from_records, parasolid_entity_51_records,
+    parasolid_entity_51_value_uses, parasolid_entity_value_records_with_parsed,
     parasolid_field_names_records, parasolid_groups_with_parsed, parasolid_support_uv_records,
     parasolid_term_use_records, parasolid_topology_attribute_class_uses,
     parasolid_topology_attribute_list_references, per_parasolid_stream, resolve_group_members,
@@ -311,6 +310,7 @@ pub(in crate::native) struct DisplayJtRecords {
 pub(in crate::native) struct ParasolidRecords {
     pub(super) group_records: Vec<ParasolidGroupRecord>,
     pub(super) group_members: Vec<ParasolidGroupMember>,
+    pub(super) broken_group_chains: Vec<super::parasolid::group_state::BrokenGroupChain>,
     pub(super) deltas_transmit_headers: Vec<ParasolidDeltasTransmitHeader>,
     pub(super) deltas_records: Vec<ParasolidDeltasRecord>,
     pub(super) deltas_instances: Vec<ParasolidDeltasInstance>,
@@ -832,7 +832,7 @@ impl NativeModel {
         );
         let main_lines = super::main_line::MainLines::read(streams, parsed, &delta_pairs)?;
         let deltas_events = parasolid_deltas_events_from_records(streams, parsed.take_deltas())?;
-        let (parasolid_group_records, mut parasolid_group_members) =
+        let (parasolid_group_records, mut parasolid_group_members, broken_group_chains) =
             parasolid_groups_with_parsed(streams, Some(parsed), &delta_pairs, &deltas_events)?;
         resolve_group_members(&mut parasolid_group_members, parsed);
         let parasolid_blend_surface_records =
@@ -853,6 +853,19 @@ impl NativeModel {
         let parasolid_attribute_definitions = parasolid_attribute_definitions(&attribute_facts)?;
         let parasolid_entity_51_records = parasolid_entity_51_records(streams, parsed)?;
         let value_records = parasolid_entity_value_records_with_parsed(streams, Some(parsed))?;
+        let parasolid_field_names_records = parasolid_field_names_records(streams, parsed)?;
+        let parasolid_attribute_field_names = parasolid_attribute_field_names(
+            &attribute_facts,
+            &parasolid_attribute_definitions,
+            &parasolid_field_names_records,
+            &value_records.strings,
+            &value_records.unicode,
+        )?;
+        let (
+            parasolid_entity_51_numeric_uses,
+            parasolid_entity_51_string_uses,
+            parasolid_entity_51_structured_uses,
+        ) = parasolid_entity_51_value_uses(&parasolid_entity_51_records, &value_records);
         let parasolid_entity_52_integer_records = value_records.integers;
         let parasolid_entity_53_double_records = value_records.doubles;
         let parasolid_entity_54_string_records = value_records.strings;
@@ -860,30 +873,6 @@ impl NativeModel {
         let parasolid_entity_57_axis_records = value_records.axes;
         let parasolid_entity_58_tag_records = value_records.tags;
         let parasolid_entity_62_unicode_records = value_records.unicode;
-        let parasolid_field_names_records = parasolid_field_names_records(streams, parsed)?;
-        let parasolid_attribute_field_names = parasolid_attribute_field_names(
-            &attribute_facts,
-            &parasolid_attribute_definitions,
-            &parasolid_field_names_records,
-            &parasolid_entity_54_string_records,
-            &parasolid_entity_62_unicode_records,
-        )?;
-        let parasolid_entity_51_numeric_uses = parasolid_entity_51_numeric_uses(
-            &parasolid_entity_51_records,
-            &parasolid_entity_52_integer_records,
-            &parasolid_entity_53_double_records,
-        );
-        let parasolid_entity_51_string_uses = parasolid_entity_51_string_uses(
-            &parasolid_entity_51_records,
-            &parasolid_entity_54_string_records,
-        );
-        let parasolid_entity_51_structured_uses = parasolid_entity_51_structured_uses(
-            &parasolid_entity_51_records,
-            &parasolid_entity_vector_records,
-            &parasolid_entity_57_axis_records,
-            &parasolid_entity_58_tag_records,
-            &parasolid_entity_62_unicode_records,
-        );
         let parasolid_attribute_class_uses = parasolid_attribute_class_uses(
             &parasolid_entity_51_records,
             &parasolid_attribute_definitions,
@@ -1601,6 +1590,7 @@ impl NativeModel {
             parasolid: ParasolidRecords {
                 group_records: parasolid_group_records,
                 group_members: parasolid_group_members,
+                broken_group_chains,
                 deltas_transmit_headers,
                 deltas_records,
                 deltas_instances,
