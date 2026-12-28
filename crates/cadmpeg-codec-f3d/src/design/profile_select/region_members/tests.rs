@@ -500,6 +500,51 @@ fn island(flag: u32, primaries: std::ops::RangeInclusive<u32>) -> Vec<StoredMemb
     primaries.map(|primary| (primary, flag, [1, 1])).collect()
 }
 
+fn labeled_exteriors(
+    labeled: &[(u32, SketchEntity, SketchCurveIdentity)],
+    profile: &DesignSketchProfileOperand,
+) -> Option<Vec<Vec<u32>>> {
+    let entities: Vec<_> = labeled
+        .iter()
+        .map(|(_, entity, _)| entity.clone())
+        .collect();
+    let curves: Vec<_> = labeled.iter().map(|(_, _, curve)| curve.clone()).collect();
+    let sketch = sketch_of(rounded_id());
+    let selected = with_resolution(&entities, |_, resolution| {
+        resolve(
+            "stream",
+            profile,
+            &sketch,
+            &curves,
+            &entities,
+            resolution,
+            Reading::STATED,
+        )
+    });
+    let PlanarProfileRef::SketchRegions { regions, .. } = selected? else {
+        panic!("sketch regions");
+    };
+    let exteriors = regions.iter().map(|region| {
+        let SketchProfileRegion::Trimmed { outer_boundary, .. } = region else {
+            panic!("a trimmed region");
+        };
+        let named = |entity: &SketchEntityId| {
+            labeled
+                .iter()
+                .find(|(_, listed, _)| listed.id() == entity)
+                .unwrap()
+                .0
+        };
+        outer_boundary
+            .iter()
+            .map(|use_| named(&use_.entity))
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    });
+    Some(exteriors.collect())
+}
+
 fn selected_exteriors(
     entities: &[SketchEntity],
     profile: &DesignSketchProfileOperand,
@@ -566,6 +611,72 @@ fn a_clockwise_exterior_loop_selects_the_face_that_the_atomic_regions_leave_open
 
     let held = atomic_operand_of_loops(&loops(false), &[plate, (inner.as_slice(), None)]);
     assert_eq!(selected_exteriors(&entities, &held).unwrap(), filled);
+}
+
+fn piece(
+    id: &SketchId,
+    primary: u64,
+    secondary: u64,
+    record: u32,
+    a: (f64, f64),
+    b: (f64, f64),
+) -> (u32, SketchEntity, SketchCurveIdentity) {
+    (
+        u32::try_from(primary).unwrap(),
+        SketchEntity::new(
+            cadmpeg_f3d_native::ids::neutral_sketch_curve_id(id, primary, secondary),
+            id.clone(),
+            SketchGeometry::line(Point2::new(a.0, a.1), Point2::new(b.0, b.1)).unwrap(),
+        ),
+        stream_sketch_curve(record, primary, secondary),
+    )
+}
+
+#[test]
+fn a_clockwise_exterior_beside_a_split_plate_line_is_selected() {
+    let id = rounded_id();
+    let mut labeled: Vec<(u32, SketchEntity, SketchCurveIdentity)> = vec![
+        piece(&id, 1, 1, 11, (0., 0.), (5., 0.)),
+        piece(&id, 1, 2, 12, (5., 0.), (10., 0.)),
+    ];
+    for (primary, a, b) in [
+        (2u64, (10., 0.), (10., 8.)),
+        (3, (10., 8.), (0., 8.)),
+        (4, (0., 8.), (0., 0.)),
+        (5, (3., 3.), (5., 3.)),
+        (6, (5., 3.), (5., 5.)),
+        (7, (5., 5.), (3., 5.)),
+        (8, (3., 5.), (3., 3.)),
+    ] {
+        labeled.push(piece(
+            &id,
+            primary,
+            0,
+            u32::try_from(primary).unwrap(),
+            a,
+            b,
+        ));
+    }
+    let (clockwise, plate_loop) = (island(1, 5..=8), island(0, 1..=4));
+    let profile = atomic_operand_of_loops(
+        &[
+            (plate_loop.as_slice(), false),
+            (clockwise.as_slice(), false),
+        ],
+        &[(plate_loop.as_slice(), Some(clockwise.as_slice()))],
+    );
+    let mut exteriors = labeled_exteriors(&labeled, &profile);
+    if let Some(exteriors) = exteriors.as_mut() {
+        exteriors.sort();
+    }
+    assert_eq!(
+        exteriors,
+        Some(vec![
+            (1..=4).collect::<Vec<_>>(),
+            (5..=8).collect::<Vec<_>>(),
+        ]),
+        "a clockwise exterior beside a split plate line is part of the selection"
+    );
 }
 
 #[test]
