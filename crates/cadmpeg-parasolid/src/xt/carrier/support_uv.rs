@@ -987,26 +987,12 @@ fn serialized_support_uv_seed_for_side(
     None
 }
 
-#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn complete_ext11_support_uv_with_budget(
     ir: &mut CadIr,
     pending: &[PendingExt11SupportUv],
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    complete_ext11_support_uv_with_budget_and_workers(
-        ir,
-        pending,
-        geometry_budget,
-        cadmpeg_core::parallelism(),
-    )
-}
-
-pub(crate) fn complete_ext11_support_uv_with_budget_and_workers(
-    ir: &mut CadIr,
-    pending: &[PendingExt11SupportUv],
-    geometry_budget: &GeometryWorkBudget<'_>,
-    workers: usize,
-) -> Result<(), cadmpeg_core::CodecError> {
+    let workers = geometry_budget.workers();
     struct Ext11Task<'a> {
         procedural_id: &'a ProceduralCurveId,
         points: Vec<Point3>,
@@ -4820,22 +4806,7 @@ pub fn attach_completed_intersection_pcurves_for_stream_with_budget(
     annotations: &mut AnnotationBuilder,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    attach_completed_intersection_pcurves_for_stream_with_budget_and_workers(
-        ir,
-        intersection_stream,
-        annotations,
-        geometry_budget,
-        cadmpeg_core::parallelism(),
-    )
-}
-
-pub(crate) fn attach_completed_intersection_pcurves_for_stream_with_budget_and_workers(
-    ir: &mut CadIr,
-    intersection_stream: IntersectionStream<'_>,
-    annotations: &mut AnnotationBuilder,
-    geometry_budget: &GeometryWorkBudget<'_>,
-    workers: usize,
-) -> Result<(), cadmpeg_core::CodecError> {
+    let workers = geometry_budget.workers();
     let IntersectionStream {
         graph,
         scope,
@@ -4875,24 +4846,7 @@ pub fn attach_completed_intersection_pcurves_for_model_with_budget(
     proofs: (&EndpointWitnesses, &CompletionLedger),
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    attach_completed_intersection_pcurves_for_model_with_budget_and_workers(
-        ir,
-        sources,
-        annotations,
-        proofs,
-        geometry_budget,
-        cadmpeg_core::parallelism(),
-    )
-}
-
-pub(crate) fn attach_completed_intersection_pcurves_for_model_with_budget_and_workers(
-    ir: &mut CadIr,
-    sources: &[IntersectionCompletionSource<'_>],
-    annotations: &mut AnnotationBuilder,
-    proofs: (&EndpointWitnesses, &CompletionLedger),
-    geometry_budget: &GeometryWorkBudget<'_>,
-    workers: usize,
-) -> Result<(), cadmpeg_core::CodecError> {
+    let workers = geometry_budget.workers();
     attach_completed_intersection_pcurves_for_sources_with_budget(
         ir,
         sources,

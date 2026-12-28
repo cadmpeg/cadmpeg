@@ -1113,22 +1113,7 @@ pub fn complete_intersection_pcurves_from_opposite_charts_with_budget(
     transfer_budget: &TransferBudget<'_>,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    complete_intersection_pcurves_from_opposite_charts_with_budget_and_workers(
-        ir,
-        scope,
-        transfer_budget,
-        geometry_budget,
-        cadmpeg_core::parallelism(),
-    )
-}
-
-pub(crate) fn complete_intersection_pcurves_from_opposite_charts_with_budget_and_workers(
-    ir: &mut CadIr,
-    scope: (usize, &CompletionLedger),
-    transfer_budget: &TransferBudget<'_>,
-    geometry_budget: &GeometryWorkBudget<'_>,
-    workers: usize,
-) -> Result<(), cadmpeg_core::CodecError> {
+    let workers = geometry_budget.workers();
     let (procedural_start, ledger) = scope;
     let mut edge_tolerances = BTreeMap::<CurveId, f64>::new();
     for edge in &ir.geometry.edges {
@@ -2412,24 +2397,7 @@ pub fn complete_exact_boundary_intersection_pcurves_with_budget(
     transfer_budget: &TransferBudget<'_>,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
-    complete_exact_boundary_intersection_pcurves_with_budget_and_workers(
-        ir,
-        annotations,
-        scope,
-        transfer_budget,
-        geometry_budget,
-        cadmpeg_core::parallelism(),
-    )
-}
-
-pub(crate) fn complete_exact_boundary_intersection_pcurves_with_budget_and_workers(
-    ir: &mut CadIr,
-    annotations: &mut AnnotationBuilder,
-    scope: (usize, &CompletionLedger),
-    transfer_budget: &TransferBudget<'_>,
-    geometry_budget: &GeometryWorkBudget<'_>,
-    workers: usize,
-) -> Result<(), cadmpeg_core::CodecError> {
+    let workers = geometry_budget.workers();
     let (procedural_start, raises) = scope;
     let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
     let vertex_points = vertex_point_positions(ir);
