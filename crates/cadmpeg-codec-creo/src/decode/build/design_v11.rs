@@ -118,6 +118,23 @@ pub(super) fn project(
             &unread_starts,
         ),
     );
+    let unread_extents = ir
+        .design
+        .features
+        .iter()
+        .filter_map(|feature| match &feature.definition.operation {
+            FeatureOperation::Extrude(extrude) if extrude.span.is_none() => {
+                Some(feature.id.to_string())
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    losses.extend(
+        crate::loss::CreoLossCode::ExtrudeExtentUnresolved.notes_naming(
+            "Extrusion termination is unread; source choices and dimensions remain native",
+            &unread_extents,
+        ),
+    );
     let mut name_records =
         |code: crate::loss::CreoLossCode, text: &str, holds: fn(&Operation) -> bool| {
             let named = timeline

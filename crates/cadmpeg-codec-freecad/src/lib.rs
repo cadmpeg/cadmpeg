@@ -84,6 +84,8 @@ pub struct FcstdCodec;
 pub use builder::{FcstdDocumentBuilder, FcstdPropertyValue};
 #[doc(hidden)]
 pub use mutation::FcstdPropertyOwner;
+#[doc(hidden)]
+pub use writer::plan_brep_file;
 
 impl FcstdCodec {
     /// The carrier census of each exact-shape payload that the retained
@@ -1064,7 +1066,7 @@ impl CodecBackend for FcstdCodec {
             if keeps_native {
                 namespace.set_arena(ctx, "attachments", &attachments)?;
             }
-            shapes_read.install_tables(&mut ir)?;
+            shapes_read.install_tables(&mut ir);
             geometry_transferred =
                 !ir.geometry.curves.is_empty() || !ir.geometry.surfaces.is_empty();
             geometry_transferred |= application_geometry::transfer(

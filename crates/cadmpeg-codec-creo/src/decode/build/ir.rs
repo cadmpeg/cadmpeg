@@ -422,15 +422,31 @@ fn transfer_datum_plane_surfaces(
             &crate::identity::ACTDATUM_SURFACE,
             plane.id,
         )?;
+        let (origin, axis, reference) = plane.stored_frame().map_or_else(
+            || {
+                (
+                    normal.map(|component| component * plane.plane().offset()),
+                    normal,
+                    cadmpeg_ir::geometry::derive_reference_direction(Vector3::from(normal)),
+                )
+            },
+            |frame| {
+                (
+                    frame.origin(),
+                    frame.axis(),
+                    Vector3::from(frame.ref_direction()),
+                )
+            },
+        );
         let Some(carrier) = stated_plane(
             losses,
             format_args!(
                 "ActDatums plane {} at byte {}",
                 plane.id, plane.offset_in_payload
             ),
-            normal.map(|component| component * plane.plane().offset()),
-            normal,
-            cadmpeg_ir::geometry::derive_reference_direction(Vector3::from(normal)),
+            origin,
+            axis,
+            reference,
         ) else {
             continue;
         };
@@ -525,9 +541,6 @@ fn transfer_placed_planes(
         } else {
             "VisibGeom"
         };
-        if source_carriers.holds_surface(&id) {
-            continue;
-        }
         let positional = scan
             .planes
             .positional_frames
@@ -539,19 +552,20 @@ fn transfer_placed_planes(
                 .outlines
                 .iter()
                 .any(|outline| outline.surface_id == surface_id && outline.offset == offset);
-        if let Some(frame) = prototype_frames.get(&surface_id).filter(|_| outline) {
-            if super::super::surfaces::prototypes::frame_places_plane(
-                *frame,
-                plane.origin,
-                plane.normal,
-            ) {
-                continue;
-            }
-            losses.push(CreoLossCode::PlaneOutlineAssumed.note(format!(
-                "Plane {surface_id} has a prototype frame that places another plane than its \
-                 outline at byte {offset}; the outline is used"
-            )));
-        }
+        let already_held = source_carriers.holds_surface(&id);
+        let outline_assumed =
+            if let Some(frame) = prototype_frames.get(&surface_id).filter(|_| outline) {
+                if super::super::surfaces::prototypes::frame_places_plane(
+                    *frame,
+                    plane.origin,
+                    plane.normal,
+                ) {
+                    continue;
+                }
+                true
+            } else {
+                false
+            };
         let tag = if positional {
             "plane_positional_corner_frame"
         } else if outline {
@@ -559,8 +573,24 @@ fn transfer_placed_planes(
         } else {
             "plane_local_system"
         };
+        let envelope_assumed = section_name == "NovisGeom"
+            && scan
+                .planes
+                .nonvisible_envelopes
+                .iter()
+                .any(|envelope| envelope.surface_id == surface_id && envelope.offset == offset)
+            && !scan
+                .planes
+                .nonvisible_frames
+                .iter()
+                .any(|stored| stored.row.id == surface_id && stored.row.offset == offset);
+        let mut ignored_losses = Vec::new();
         let Some(carrier) = stated_plane(
-            losses,
+            if already_held {
+                &mut ignored_losses
+            } else {
+                losses
+            },
             format_args!("{section_name} plane {surface_id} at byte {offset}"),
             plane.origin,
             plane.normal,
@@ -568,7 +598,7 @@ fn transfer_placed_planes(
         ) else {
             continue;
         };
-        source_carriers.admit_row_surface(
+        if !source_carriers.admit_row_surface(
             ctx,
             ir,
             annotations,
@@ -580,7 +610,20 @@ fn transfer_placed_planes(
                 tag,
                 object: format_args!("{section_name}:{surface_id}"),
             },
-        )?;
+        )? {
+            continue;
+        }
+        if outline_assumed {
+            losses.push(CreoLossCode::PlaneOutlineAssumed.note(format!(
+                "Plane {surface_id} has a prototype frame that places another plane than its \
+                 outline at byte {offset}; the outline is used"
+            )));
+        }
+        if envelope_assumed {
+            losses.push(crate::loss::CreoLossCode::ConstructionPlaneEnvelopeAssumed.note(format!(
+                "NovisGeom plane {surface_id} at byte {offset} assumes the held outline coordinate defines its plane; the stored frame was not admitted"
+            )));
+        }
     }
     Ok(())
 }
@@ -674,6 +717,7 @@ pub(in super::super) fn build_ir(
         &mut coverage,
         &mut source_carriers,
     )?;
+    transfer_losses.extend(source_carriers.take_losses());
     if native_arenas {
         attach_expanded_sections(ctx, token, scan, &mut ir, &mut annotations)?;
     }

@@ -17,7 +17,7 @@ use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
 
 use super::dimensions::shows;
-use super::{DrawingPlacement, Plan, Writer};
+use super::{DrawingPlacement, Plan, Writer, SHAPE_ASPECT};
 use crate::dialect::StepSchema;
 use crate::export::drawing::flat_placement;
 use crate::export::representations::Uses;
@@ -589,7 +589,7 @@ impl<'a> Writer<'_, 'a> {
         let side = self.side_of_shape(&targets, shape.unwrap_or(self.aspects.default_shape));
         self.charge_lost(annotation, &side);
         if !side.parts.is_empty() {
-            definitions.push(self.plain_aspect(&side));
+            definitions.push(self.aspect(&side, &[SHAPE_ASPECT]));
         }
         definitions
     }

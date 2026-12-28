@@ -13,7 +13,7 @@ use cadmpeg_f3d_native::records::feature::patterns::{
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::ops::body::PatternInstances;
+use cadmpeg_ir::design::ops::body::{InstanceChange, PatternInstances};
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::math::Vector3;
 
@@ -840,6 +840,31 @@ fn a_circular_component_pattern_counts_its_copies_from_the_seed() {
 }
 
 #[test]
+fn circular_component_pattern_reports_unkeyed_suppressed_and_dr925_assumption() {
+    use super::super::body::tests::circular_with;
+    let held = ["seed", "a", "b"];
+    let mut unkeyed = circular_with(3, std::f64::consts::TAU, Some((true, vec![99])), false);
+    list_components(&mut unkeyed, 1, &[2, 3], &held);
+    let stated = Document::new([unkeyed]).occurrences(&held).stated();
+    assert!(
+        stated.lost("a suppressed instance"),
+        "unkeyed suppressed key must report 'a suppressed instance'"
+    );
+
+    let mut keyed = circular_with(4, std::f64::consts::FRAC_PI_2, Some((true, vec![3])), false);
+    list_components(&mut keyed, 1, &[2, 4], &held);
+    let stated = Document::new([keyed]).occurrences(&held).stated();
+    assert!(
+        stated.losses.iter().any(|loss| {
+            loss.code == F3dLossCode::FeatureCircularPatternControlsAssumed.kind()
+                && loss.message.contains("suppressed instances are assumed to alternate")
+        }),
+        "symmetric circular component pattern with keyed suppressed instance must emit DR-925 assumption: {:?}",
+        stated.losses
+    );
+}
+
+#[test]
 fn the_assumed_sense_of_travel_is_charged_where_it_exchanges_the_copies() {
     use super::super::body::tests::{circular_with, noted_with};
     use cadmpeg_f3d_native::records::feature::patterns::DesignCircularPatternAxis;
@@ -973,4 +998,64 @@ fn the_optimized_compute_option_of_feature_seeds_is_read_as_adjust() {
     };
     assert_eq!(*method, Some(PatternMethod::Adjust { against: None }));
     assert!(pattern.native_options.is_empty());
+}
+
+#[test]
+fn dimensioned_pattern_count_is_not_retyped_to_integer() {
+    use cadmpeg_ir::scalar::FiniteReal;
+    use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+    let scope = scope([3, 1], [1.5, 0.0], 8, false);
+    let feature = crate::record_ids::neutral_feature_id(&scope);
+    let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id).unwrap();
+    let mut parameter =
+        super::super::tests::parameter("count", Some(feature.as_str()), "3 mm", "mm", 0.3);
+    parameter.record = format!("{stream}:design-parameter#count");
+    let places = HashMap::from([(
+        parameter.record.clone(),
+        OwnerPlace {
+            list: (stream.to_owned(), scope.record_index),
+            ordinal: 0,
+            owner_index: 11,
+            evaluated: FiniteReal::new(3.0).unwrap(),
+        },
+    )]);
+    let mut parameters = super::super::parameters::project(
+        &[parameter],
+        &places,
+        &BTreeMap::from([(String::new(), crate::tree::file_root_id())]),
+        &BTreeSet::new(),
+        &BTreeSet::from([feature.as_str()]),
+        &mut Vec::new(),
+    );
+    assert_eq!(
+        parameters[0].kind,
+        Some(ValueKind::Quantity(Quantity::LENGTH))
+    );
+    type_counts(
+        &[pattern_feature(feature)],
+        &[scope],
+        &mut parameters,
+        &places,
+    );
+    assert_ne!(
+        parameters[0].kind,
+        Some(ValueKind::Integer),
+        "dimensioned count parameter must not be re-typed to Integer: {:?}",
+        parameters[0]
+    );
+}
+
+#[test]
+fn two_axis_pattern_without_distribution_leaves_instance_index_unknown() {
+    let mut scope = scope([2, 2], [1.0, 1.0], 8, false);
+    let construction = stored(&mut scope);
+    construction.set_distribution(None);
+    assert_eq!(symmetric(construction, 0), None);
+    assert_eq!(symmetric(construction, 1), None);
+    assert_eq!(
+        instance(construction, [1, 1]),
+        None,
+        "unknown symmetry must not default to one-sided positive indices"
+    );
 }

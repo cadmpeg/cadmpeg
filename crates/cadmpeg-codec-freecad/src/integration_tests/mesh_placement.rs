@@ -703,3 +703,30 @@ fn a_mesh_link_to_an_array_uses_local_elements_and_preserves_hidden_members() {
         .iter()
         .any(|code| code == "fcstd/geometry.mesh-placement-not-transferred"));
 }
+
+#[test]
+fn a_cycle_between_mesh_links_finishes_and_reports_the_cycle() {
+    let result = decode(
+        &[
+            ("Mesh", "Mesh::Feature", mesh_properties([0.0; 3], false)),
+            (
+                "PartA",
+                "App::Part",
+                vec![link_list_property("Group", &["Mesh", "LinkToB"])],
+            ),
+            ("LinkToB", "App::Link", linked("PartB", true)),
+            (
+                "PartB",
+                "App::Part",
+                vec![link_list_property("Group", &["LinkToA"])],
+            ),
+            ("LinkToA", "App::Link", linked("PartA", true)),
+        ],
+        &[],
+    );
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.to_string() == "fcstd/geometry.mesh-placement-not-transferred"));
+}

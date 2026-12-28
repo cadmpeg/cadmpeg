@@ -7,11 +7,14 @@
 //! cannot hold stays as the source stores it, and a retained record the archive
 //! cannot hold is left out; the report names each (§3.4, Paths item 4).
 
+mod brep;
 mod parametric;
 mod raw_member;
 mod synthesis;
 pub(crate) mod target;
 mod topology;
+
+pub use brep::plan_brep_file;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{Seek, Write};

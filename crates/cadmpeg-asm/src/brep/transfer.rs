@@ -234,6 +234,27 @@ pub fn transfer_typed(
     ))
 }
 
+/// The record counts of the topology and carrier arenas, which [`AsmBrep`] and
+/// [`Topology`] name alike.
+macro_rules! arena_counts {
+    ($graph:ident) => {
+        [
+            $graph.bodies.len(),
+            $graph.regions.len(),
+            $graph.shells.len(),
+            $graph.faces.len(),
+            $graph.loops.len(),
+            $graph.coedges.len(),
+            $graph.edges.len(),
+            $graph.vertices.len(),
+            $graph.points.len(),
+            $graph.surfaces.len(),
+            $graph.curves.len(),
+            $graph.pcurves.len(),
+        ]
+    };
+}
+
 /// Localizes subset curves, charges entity counts, and attaches procedural
 /// arenas directly onto `geometry` without an intermediate [`AsmBrep`].
 pub fn finalize_state_topology(
@@ -255,33 +276,31 @@ pub fn finalize_state_topology(
         &mut geometry.coedges,
         &procedural_curves,
     )?;
-    let counts = [
-        geometry.bodies.len(),
-        geometry.regions.len(),
-        geometry.shells.len(),
-        geometry.faces.len(),
-        geometry.loops.len(),
-        geometry.coedges.len(),
-        geometry.edges.len(),
-        geometry.vertices.len(),
-        geometry.points.len(),
-        geometry.surfaces.len(),
-        geometry.curves.len(),
-        geometry.pcurves.len(),
-        procedural_surfaces.len(),
-        procedural_curves.len(),
-        attributes,
-    ];
-    charge_graph(ctx, counts)?;
+    charge_graph(
+        ctx,
+        arena_counts!(geometry),
+        [
+            procedural_surfaces.len(),
+            procedural_curves.len(),
+            attributes,
+        ],
+    )?;
     attach_constructions(geometry, procedural_surfaces, procedural_curves)
 }
 
-fn charge_graph(ctx: &DecodeContext<'_>, counts: [usize; 15]) -> Result<(), CodecError> {
-    let total = counts.into_iter().try_fold(0_u64, |total, count| {
-        total
-            .checked_add(u64_from_index(count))
-            .ok_or_else(|| CodecError::malformed("ASM entity count overflows u64"))
-    })?;
+fn charge_graph(
+    ctx: &DecodeContext<'_>,
+    arenas: [usize; 12],
+    others: [usize; 3],
+) -> Result<(), CodecError> {
+    let total = arenas
+        .into_iter()
+        .chain(others)
+        .try_fold(0_u64, |total, count| {
+            total
+                .checked_add(u64_from_index(count))
+                .ok_or_else(|| CodecError::malformed("ASM entity count overflows u64"))
+        })?;
     ctx.charge_entities(total, "admit ASM entities")
 }
 
@@ -309,24 +328,15 @@ pub fn transfer_geometry(
         &mut brep.coedges,
         &brep.procedural_curves,
     )?;
-    let counts = [
-        brep.bodies.len(),
-        brep.regions.len(),
-        brep.shells.len(),
-        brep.faces.len(),
-        brep.loops.len(),
-        brep.coedges.len(),
-        brep.edges.len(),
-        brep.vertices.len(),
-        brep.points.len(),
-        brep.surfaces.len(),
-        brep.curves.len(),
-        brep.pcurves.len(),
-        brep.procedural_surfaces.len(),
-        brep.procedural_curves.len(),
-        attributes,
-    ];
-    charge_graph(ctx, counts)?;
+    charge_graph(
+        ctx,
+        arena_counts!(brep),
+        [
+            brep.procedural_surfaces.len(),
+            brep.procedural_curves.len(),
+            attributes,
+        ],
+    )?;
     move_arena(&mut geometry.bodies, &mut brep.bodies);
     move_arena(&mut geometry.regions, &mut brep.regions);
     move_arena(&mut geometry.shells, &mut brep.shells);

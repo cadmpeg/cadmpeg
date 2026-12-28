@@ -773,11 +773,10 @@ pub(super) fn project(
             }
             if !selected.native.is_empty() {
                 native.insert(feature.id.clone());
-                losses.push(F3dLossCode::FeatureDesignOperandNative.note(format!(
-                    "feature {}: the design operation states all or part of {} in the terms of the source alone.",
-                    feature.id,
-                    Vec::from_iter(selected.native).join(", ")
-                )));
+                losses.push(super::state_picks::native_operand_loss(
+                    &feature.id,
+                    &selected.native,
+                ));
             }
         }
         let Source {
@@ -828,7 +827,9 @@ pub(super) fn project(
                     )));
                 }
             } else if let Some(positions) = &scope.captured_positions {
-                let stated = super::captured_positions::state(ctx, scope, positions);
+                let stated = super::captured_positions::state(ctx, scope, positions, |id| {
+                    read.path(id, feature.component.as_ref())
+                });
                 if stated.options.is_none() || silent {
                     losses.push(
                         F3dLossCode::FeatureNativeValueOmitted

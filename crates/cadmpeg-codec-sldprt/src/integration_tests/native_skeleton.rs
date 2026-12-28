@@ -21,6 +21,7 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::export::{LoweringOutcome, LoweringReport};
 use cadmpeg_ir::units::UnitVector3;
 
+use crate::framed_string::MARKER as STRING_MARKER;
 use crate::SldprtCodec;
 use cadmpeg_test_support::design::{
     self, cube_with_constrained_sketches, cube_with_extrusion, cube_with_sketches,
@@ -801,25 +802,10 @@ fn an_extrusion_against_its_plane_normal_writes_the_reversed_direction_flag() {
 /// tag and the name's `CString`, then the header, whose identifier is at
 /// +8 and whose string marker is at +16.
 fn named_header(stream: &[u8], body: usize) -> Option<(String, u32)> {
-    let string = if stream.get(body..body + 2)? == [0xff, 0xff] {
-        body + 6 + usize::from(u16::from_le_bytes([stream[body + 4], stream[body + 5]]))
-    } else {
-        body + 2
-    };
-    if stream.get(string..string + 3)? != [0xff, 0xfe, 0xff] {
-        return None;
-    }
-    let units = usize::from(*stream.get(string + 3)?);
-    let end = string + 4 + 2 * units;
-    let name = String::from_utf16(
-        &stream
-            .get(string + 4..end)?
-            .chunks_exact(2)
-            .map(|unit| u16::from_le_bytes([unit[0], unit[1]]))
-            .collect::<Vec<_>>(),
-    )
-    .ok()?;
-    if stream.get(end + 16..end + 19)? != [0xff, 0xfe, 0xff] {
+    let string = crate::declaration::declaration_at(stream, body)
+        .map_or(body + 2, |declaration| declaration.body());
+    let (name, end) = crate::framed_string::text_at(stream, string)?;
+    if stream.get(end + 16..end + 19)? != STRING_MARKER {
         return None;
     }
     let id = u32::from_le_bytes(stream.get(end + 8..end + 12)?.try_into().ok()?);
