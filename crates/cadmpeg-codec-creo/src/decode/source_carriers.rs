@@ -1284,9 +1284,7 @@ mod tests {
     #[test]
     fn nonvisible_plane_frame_drains_refusal_loss_into_carriers() {
         let mut novis_geom = b"srf_array\0\xf8\x01".to_vec();
-        novis_geom.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
-        let proto_offset = novis_geom.len();
-        novis_geom.extend_from_slice(&[0x0f, 0xe3]);
+        novis_geom.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0, 0x0f, 0xe3]);
         novis_geom.extend_from_slice(b"crv_array\0\xf3\xf8\0");
         let mut scan = crate::container::scan_bytes_ok(crate::test_support::build_prt(
             "nonvis-loss",
@@ -1305,11 +1303,13 @@ mod tests {
             .data
             .get(section.offset()..section.end())
             .expect("NovisGeom payload");
-        let (local_row, _) = crate::surface::counted_row_bounds(payload)
+        let (local_row, end) = crate::surface::counted_row_bounds(payload)
             .into_iter()
             .next()
             .expect("counted row");
+        assert!(local_row.offset + 1 < end);
         let row_offset = section_offset + local_row.offset;
+        let record_offset = row_offset + 1;
         if !scan
             .surfaces
             .nonvisible_rows
@@ -1329,7 +1329,7 @@ mod tests {
             .nonvisible_prototype_records
             .push(crate::surface::SurfacePrototypeRecord {
                 family: crate::surface::SurfacePrototypeFamily::Plane,
-                offset: section_offset + proto_offset,
+                offset: record_offset,
                 parameters: vec![crate::surface::SurfaceNamedParameter {
                     name: "local_sys".to_owned(),
                     value: crate::surface::SurfaceNamedValue::Opaque(Vec::new()),
@@ -1337,8 +1337,8 @@ mod tests {
                         0xf9, 4, 3, 0x0f, 0x18, 0xe6, 0x0f, 0x18, 0x10, 0x18, 0x2f, 0, 0, 0x2f, 8,
                         0, 0x2f, 0x10, 0, 0x18,
                     ],
-                    value_offset: section_offset + proto_offset,
-                    offset: section_offset + proto_offset,
+                    value_offset: record_offset,
+                    offset: record_offset,
                 }],
             });
         let carriers = SourceUnitCarriers::default();
