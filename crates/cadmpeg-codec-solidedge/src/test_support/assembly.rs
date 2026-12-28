@@ -55,7 +55,8 @@ pub(crate) struct OccurrenceSpec {
     pub(crate) unit: f64,
     /// The pattern role byte at object offset 14.
     pub(crate) role: u8,
-    pub(crate) early_tail: bool,
+    /// The bytes by which the tail precedes the one at offset 113.
+    pub(crate) tail_shift: usize,
     pub(crate) keep: Option<usize>,
 }
 
@@ -69,7 +70,7 @@ impl OccurrenceSpec {
             translation: [0.0; 3],
             unit: 1.0,
             role: 0,
-            early_tail: false,
+            tail_shift: 0,
             keep: None,
         }
     }
@@ -121,11 +122,8 @@ pub(super) fn occurrence_body(spec: &OccurrenceSpec) -> Vec<u8> {
     let mut body = vec![0_u8; OCCURRENCE_LEN - 8];
     body[14 - 8] = spec.role;
     put_words(&mut body, 16, &[spec.state]);
-    let (site, rotation, translation, unit) = if spec.early_tail {
-        (101, 113, 185, 209)
-    } else {
-        (113, 125, 197, 221)
-    };
+    let [site, rotation, translation, unit] =
+        [113, 125, 197, 221].map(|offset| offset - spec.tail_shift);
     put_words(&mut body, site, &[spec.site]);
     put_reals(&mut body, rotation, &spec.rotation);
     put_reals(&mut body, translation, &spec.translation);

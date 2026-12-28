@@ -2806,11 +2806,15 @@ A `CLSID_JAsmReference` or `JAsmReference` object stores:
 | 197 | three `f64`: the translation `t`, in metres |
 | 221 | `f64` `1` |
 
+Two earlier tails hold the same fields. The middle tail starts at offset 109.
+Its site identifier, rotation, translation, and unit value are at offsets
+109, 121, 193, and 217.
 The earlier tail starts at offset 101. Its site identifier, rotation,
 translation, and unit value are at offsets 101, 113, 185, and 209.
 The state word stays at offset 16. Read the tail at offset 113 first.
-If its identifier does not name a site-class object, read the earlier tail.
-Accept the earlier tail only if its identifier names a site-class object,
+If its identifier does not name a site-class object, read the middle tail and
+then the earlier tail.
+Accept one of these two tails only if its identifier names a site-class object,
 its values are finite, its rotation is orthonormal with determinant +1,
 and its unit value is 1. This selection charges
 `assembly.reference-tail-shifted`.
