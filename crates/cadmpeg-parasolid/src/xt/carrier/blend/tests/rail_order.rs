@@ -578,10 +578,22 @@ fn a_reordered_blend_states_its_lanes_completed_under_an_assumed_order_on_their_
     });
 }
 
+fn reorder_solved(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &mut CadIr,
+    surface_start: usize,
+) {
+    let budget = super::super::GeometryWorkBudget::from_context(
+        ctx,
+        super::super::MAX_ADAPTIVE_GEOMETRY_WORK,
+    );
+    super::super::state_solved_blend_supports_in_rail_order(ctx, ir, surface_start, &budget)
+        .unwrap();
+}
+
 fn first_support_after_the_early_reorder(mut ir: CadIr, surface_start: usize) -> SurfaceId {
     crate::test_support::with_decode_context(|ctx| {
-        super::super::state_solved_blend_supports_in_rail_order(ctx, &mut ir, surface_start)
-            .unwrap();
+        reorder_solved(ctx, &mut ir, surface_start);
     });
     blend(&ir).supports()[0].as_ref().unwrap().surface.clone()
 }
@@ -655,41 +667,133 @@ fn blend_with_its_offset() -> CadIr {
     ir
 }
 
-#[test]
-fn the_offset_of_a_reordered_blend_takes_the_same_rail_order() {
-    crate::test_support::with_decode_context(|ctx| {
-        let mut ir = blend_with_its_offset();
-        super::super::state_solved_blend_supports_in_rail_order(ctx, &mut ir, 0).unwrap();
-        let first_supports: Vec<_> = ir
-            .geometry
-            .procedural_surfaces
-            .iter()
-            .map(|procedural| match procedural.definition() {
-                ProceduralSurfaceDefinition::Blend(payload) => {
-                    payload.supports()[0].as_ref().unwrap().surface.clone()
-                }
-                _ => panic!("the fixture's constructions are blends"),
-            })
-            .collect();
-        assert_eq!(
-            first_supports,
-            [
-                id!(SurfaceId, "second-plane"),
-                id!(SurfaceId, "second-farther")
-            ]
-        );
-    });
+/// The first support of the blend and of its offset after the early reorder.
+fn first_supports_after_the_early_reorder(mut ir: CadIr) -> Vec<SurfaceId> {
+    crate::test_support::with_decode_context(|ctx| reorder_solved(ctx, &mut ir, 0));
+    ir.geometry
+        .procedural_surfaces
+        .iter()
+        .map(|procedural| match procedural.definition() {
+            ProceduralSurfaceDefinition::Blend(payload) => {
+                payload.supports()[0].as_ref().unwrap().surface.clone()
+            }
+            _ => panic!("the fixture's constructions are blends"),
+        })
+        .collect()
 }
 
-/// The lane at the section parameter `s` after the derived lanes that raise
-/// the tolerance of their curve took the rail that is nearer to it, and the
-/// supports of the blend their rail order.
-fn lane_moved_from(
-    s: f64,
+#[test]
+fn the_offset_of_a_reordered_blend_takes_the_same_rail_order() {
+    assert_eq!(
+        first_supports_after_the_early_reorder(blend_with_its_offset()),
+        [
+            id!(SurfaceId, "second-plane"),
+            id!(SurfaceId, "second-farther")
+        ]
+    );
+}
+
+#[test]
+fn an_offset_with_a_solved_cache_keeps_its_order() {
+    let mut ir = blend_with_its_offset();
+    let plane = ir
+        .geometry
+        .surfaces
+        .iter()
+        .find_map(|surface| surface.geometry.solved().cloned())
+        .expect("a solved support");
+    let offset = ir.geometry.surfaces.last_mut().unwrap();
+    let SurfaceGeometry::Procedural { cache, .. } = &mut offset.geometry else {
+        panic!("the last surface of the fixture is the offset blend");
+    };
+    *cache = Some(plane);
+    assert_eq!(
+        first_supports_after_the_early_reorder(ir),
+        [
+            id!(SurfaceId, "second-plane"),
+            id!(SurfaceId, "first-farther")
+        ]
+    );
+}
+
+#[test]
+fn an_offset_with_a_native_form_keeps_its_order() {
+    let mut ir = blend_with_its_offset();
+    let offset = ir.geometry.procedural_surfaces.last_mut().unwrap();
+    offset.edit_definition(|definition| {
+        let ProceduralSurfaceDefinition::Blend(payload) = definition else {
+            panic!("the last construction of the fixture is the offset blend");
+        };
+        *payload = BlendSurfacePayload::try_new(
+            payload.supports().clone(),
+            payload.spine().clone(),
+            BlendRadiusLaw::constant(-RADIUS - 1.0).unwrap(),
+            BlendCrossSection::Circular,
+            CacheContract::from_form(Some(Box::new(native_rolling_ball()))),
+        )
+        .unwrap();
+    });
+    assert_eq!(
+        first_supports_after_the_early_reorder(ir),
+        [
+            id!(SurfaceId, "second-plane"),
+            id!(SurfaceId, "first-farther")
+        ]
+    );
+}
+
+fn native_rolling_ball() -> cadmpeg_ir::geometry::blends::RollingBallConstruction {
+    use cadmpeg_ir::geometry::blends::{
+        RollingBallConstruction, RollingBallRadiusSelector, RollingBallSide,
+    };
+    use cadmpeg_ir::geometry::variable_blends::VariableBlendSupportKind;
+    let side = || {
+        RollingBallSide::new(
+            VariableBlendSupportKind::Surface,
+            Point3::new(0.0, 0.0, 0.0),
+        )
+    };
+    RollingBallConstruction {
+        revision: cadmpeg_ir::scalar::PositiveI64::new(1).unwrap(),
+        sides: [side(), side()],
+        slice: id!(CurveId, "spine"),
+        slice_range: [None, None],
+        offsets: [-RADIUS - 1.0; 2],
+        radius_selector: RollingBallRadiusSelector::None {},
+        u_range: [None, None],
+        v_range: [None, None],
+        shape_prefix: 0,
+        parameters: [0.0, 0.0],
+        tail: 0,
+        cache: cadmpeg_ir::geometry::revision_forms::RevisionCacheForm::Parameterization(
+            cadmpeg_ir::geometry::revision_forms::RevisionSurfaceParameterization::default(),
+        ),
+        discontinuities: std::array::from_fn(|_| Vec::new()),
+        tail_flag: false,
+        third: None,
+        tail_extensions: [0; 3],
+    }
+}
+
+/// The lane at the section parameter 0, the contact on the second plane, after
+/// the lanes that raise the tolerance of their curve took their rail. The curve
+/// is the line along the spine through `(x, y)`.
+fn lane_moved_beside(
+    [x, y]: [f64; 2],
     mut stated: std::collections::BTreeSet<(usize, usize)>,
 ) -> cadmpeg_ir::geometry::pcurve::PcurveGeometry {
     crate::test_support::with_decode_context(|ctx| {
-        let mut ir = blend_with_a_completed_lane(s);
+        let mut ir = blend_with_a_completed_lane(0.0);
+        let curve = ir
+            .geometry
+            .curves
+            .iter_mut()
+            .find(|curve| curve.id == id!(CurveId, "first-rail"))
+            .unwrap();
+        curve.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            LineCurve::try_new(Point3::new(x, y, 0.0), Vector3::new(0.0, 0.0, 1.0)).unwrap(),
+        ));
+        reorder_solved(ctx, &mut ir, 0);
         let ledger = crate::xt::carrier::support_uv::CompletionLedger::default();
         ledger.require(
             &ir.geometry.procedural_curves[0].id,
@@ -706,9 +810,6 @@ fn lane_moved_from(
             &budget,
         )
         .unwrap();
-        let assumed = std::collections::BTreeSet::from([id!(SurfaceId, "blend").to_string()]);
-        let read = std::collections::BTreeMap::new();
-        assert_eq!(reorder_completed(ctx, &mut ir, &stated, &assumed, &read), 1);
         lane(&ir).expect("a lane").clone()
     })
 }
@@ -716,13 +817,20 @@ fn lane_moved_from(
 #[test]
 fn a_derived_lane_on_the_wrong_rail_moves_to_the_rail_of_its_curve() {
     let derived = std::collections::BTreeSet::new();
-    assert_eq!(lane_moved_from(0.0, derived), rail_pcurve(1.0));
+    assert_eq!(lane_moved_beside([0.0, RADIUS], derived), rail_pcurve(1.0));
+}
+
+#[test]
+fn a_derived_lane_stays_where_the_other_rail_is_only_a_little_nearer() {
+    let derived = std::collections::BTreeSet::new();
+    let between = [0.45 * RADIUS, 0.55 * RADIUS];
+    assert_eq!(lane_moved_beside(between, derived), rail_pcurve(0.0));
 }
 
 #[test]
 fn a_lane_that_the_source_states_stays_on_its_rail() {
     let stated = std::collections::BTreeSet::from([(0, 1)]);
-    assert_eq!(lane_moved_from(0.0, stated), rail_pcurve(0.0));
+    assert_eq!(lane_moved_beside([0.0, RADIUS], stated), rail_pcurve(0.0));
 }
 
 /// Reorders the blend of [`blend_with_a_completed_lane`]`(0.0)`, whose

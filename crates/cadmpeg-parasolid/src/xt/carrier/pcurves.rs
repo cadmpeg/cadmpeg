@@ -1662,8 +1662,10 @@ fn intersection_curve_ends(
 /// Moves each derived lane that names the wrong rail of its blend to the other
 /// rail. A lane derived before the section order of the blend could be read
 /// takes an assumed order, and the order that is read later can differ. Only a
-/// lane that raises the tolerance of its curve is measured: it moves when the
-/// other rail is nearer to the ends of the curve. A lane in `stated` comes from
+/// lane that raises the tolerance of its curve is measured, on the surface that
+/// the model evaluates. The distance that remains on the right rail is the error
+/// of a coarse spine, and the measured distances of both rails hold it. So a
+/// lane moves only when it gains more than remains. A lane in `stated` comes from
 /// the source and stays. A moved lane joins `stated`: its rail is measured, and
 /// a later change of the support order does not touch it.
 ///
@@ -1720,26 +1722,12 @@ pub(crate) fn move_lanes_to_their_rail(
                     continue;
                 };
                 let miss = |lane: &PcurveGeometry| {
-                    let Some(range) = pcurve_parameter_range(lane) else {
-                        return Ok(None);
-                    };
-                    let mut farthest = 0.0_f64;
-                    for (parameter, end) in range.into_iter().zip([start, end]) {
-                        let Some(uv) = finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
-                            work.ctx, lane, parameter,
-                        ))?
-                        else {
-                            return Ok(None);
-                        };
-                        let Some(point) = blend_surface_point_inner_with_index_and_budget(
-                            &index, surface, uv.u, uv.v, 0, &work,
-                        )?
-                        else {
-                            return Ok(None);
-                        };
-                        farthest = farthest.max(Point3::distance(point, end));
-                    }
-                    Ok::<_, cadmpeg_core::decode::ResourceLimit>(Some(farthest))
+                    let ends = pcurve_surface_endpoints_with_index_and_budget(
+                        &index, surface, lane, None, &work,
+                    )?;
+                    Ok::<_, cadmpeg_core::decode::ResourceLimit>(ends.map(|[first, last]| {
+                        Point3::distance(first, start).max(Point3::distance(last, end))
+                    }))
                 };
                 let Some(here) = miss(&lane.geometry)?.filter(|here| *here > tolerance) else {
                     continue;

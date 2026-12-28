@@ -4367,7 +4367,7 @@ fn blend_surface_offset_with_index(
     }
     let distance = offset_radius - support_radius;
     let magnitude = distance.abs();
-    let mut orders = Vec::new();
+    let mut order = None;
     for (permutation, crossed) in [([0usize, 1usize], false), ([1usize, 0usize], true)] {
         let mut matched = true;
         for (support_index, offset_index) in permutation.into_iter().enumerate() {
@@ -4389,14 +4389,11 @@ fn blend_surface_offset_with_index(
                 break;
             }
         }
-        if matched {
-            orders.push(crossed);
+        if matched && order.replace(crossed).is_some() {
+            return Ok(None);
         }
     }
-    Ok(match orders[..] {
-        [crossed] => Some(BlendOffset { distance, crossed }),
-        _ => None,
-    })
+    Ok(order.map(|crossed| BlendOffset { distance, crossed }))
 }
 
 pub(crate) fn blend_contact_offset_matches(
@@ -5617,11 +5614,13 @@ fn swap_blend_supports(procedural: &mut ProceduralSurface) -> bool {
 /// the first listed support, so that a lane which is measured before the
 /// reorder would be measured on the other rail. A spine row on the offset of a
 /// blend also places the contact on the blend itself, so that a blend and its
-/// offsets change their order together.
+/// offsets change their order together. Each comparison of two blends on one
+/// spine takes a unit of `geometry_budget`.
 pub(crate) fn state_solved_blend_supports_in_rail_order(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut cadmpeg_ir::document::CadIr,
     surface_start: usize,
+    geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<(), cadmpeg_core::decode::ResourceLimit> {
     if !ir
         .geometry
@@ -5663,25 +5662,30 @@ pub(crate) fn state_solved_blend_supports_in_rail_order(
     }
     let offsets = {
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
-        let reordered: Vec<_> = first_supports
-            .iter()
-            .filter_map(|(surface, first)| {
-                let blend = blend_surface_definition_with_index(&index, surface)?;
-                (blend.supports[0] != first).then_some((surface, blend.spine))
-            })
-            .collect();
-        let mut offsets = BTreeSet::new();
-        for other in &new_blends {
-            let Some(blend) = blend_surface_definition_with_index(&index, other) else {
+        let mut reordered = BTreeSet::new();
+        let mut reordered_on = BTreeMap::<_, Vec<_>>::new();
+        for (surface, first) in &first_supports {
+            let Some(blend) = blend_surface_definition_with_index(&index, surface) else {
                 continue;
             };
-            if reordered.iter().any(|(surface, _)| *surface == other) {
-                continue;
+            if blend.supports[0] != first {
+                reordered.insert(surface);
+                reordered_on.entry(blend.spine).or_default().push(surface);
             }
-            for (surface, spine) in &reordered {
-                if *spine == blend.spine
-                    && blend_surface_offset_with_index(&index, surface, other, 0, ctx)?
-                        .is_some_and(|offset| offset.crossed)
+        }
+        let mut offsets = BTreeSet::new();
+        'blends: for other in new_blends.iter().filter(|other| !reordered.contains(other)) {
+            let Some(blends) = blend_surface_definition_with_index(&index, other)
+                .and_then(|blend| reordered_on.get(blend.spine))
+            else {
+                continue;
+            };
+            for surface in blends {
+                if !geometry_budget.charge() {
+                    break 'blends;
+                }
+                if blend_surface_offset_with_index(&index, surface, other, 0, ctx)?
+                    .is_some_and(|offset| offset.crossed)
                 {
                     offsets.extend(
                         index
@@ -5703,6 +5707,31 @@ pub(crate) fn state_solved_blend_supports_in_rail_order(
         }
     }
     Ok(())
+}
+
+/// The blend that `surface` states, where nothing but its construction gives its
+/// points. A solved cache or a native form has its own parameters, so that the
+/// supports of such a blend do not change their order.
+fn blend_without_a_solved_form<'a>(
+    index: &'a cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &cadmpeg_ir::geometry::Surface,
+) -> Option<(&'a ProceduralSurface, CircularBlendDefinition<'a>)> {
+    let SurfaceGeometry::Procedural {
+        construction,
+        cache: None,
+    } = &surface.geometry
+    else {
+        return None;
+    };
+    let procedural = index
+        .procedural_surface_for_surface(surface.id.as_str(), cadmpeg_ir::index::StandardIndex)?;
+    let ProceduralSurfaceDefinition::Blend(payload) = procedural.definition() else {
+        return None;
+    };
+    if procedural.id != *construction || payload.native().is_some() {
+        return None;
+    }
+    blend_surface_definition_from_procedural(procedural).map(|blend| (procedural, blend))
 }
 
 struct RailCandidate<'a> {
@@ -5826,33 +5855,11 @@ pub fn state_blend_supports_in_rail_order_with_solves(
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
         let mut candidates = Vec::new();
         for surface in &ir.geometry.surfaces {
-            let SurfaceGeometry::Procedural {
-                construction,
-                cache: None,
-            } = &surface.geometry
-            else {
-                continue;
-            };
             if completed.serialized.contains(surface.id.as_str()) {
                 continue;
             }
-            let Some(procedural) = index.procedural_surface_for_surface(
-                surface.id.as_str(),
-                cadmpeg_ir::index::StandardIndex,
-            ) else {
-                continue;
-            };
-            if procedural.id.as_str() != construction.as_str() {
-                continue;
-            }
-            let ProceduralSurfaceDefinition::Blend(payload) = procedural.definition() else {
-                continue;
-            };
-            if payload.native().is_some() {
-                continue;
-            }
-            let Some(CircularBlendDefinition { spine, .. }) =
-                blend_surface_definition_from_procedural(procedural)
+            let Some((procedural, CircularBlendDefinition { spine, .. })) =
+                blend_without_a_solved_form(&index, surface)
             else {
                 continue;
             };
