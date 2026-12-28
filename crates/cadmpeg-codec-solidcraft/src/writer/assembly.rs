@@ -49,7 +49,7 @@ pub(super) struct AssemblyPlan {
     pub occurrence_records: Vec<Value>,
     pub has_grounded_occurrence: bool,
     pub hidden_occurrences: Vec<Vec<u64>>,
-    /// Occurrences that hide one inside them for which no record is written.
+    /// The occurrence of each hidden state whose path has a step without a record.
     pub unwritten_hides: Vec<OccurrenceId>,
     /// Suppressed occurrences, and the occurrences inside omitted components.
     pub omitted_occurrences: BTreeSet<OccurrenceId>,
@@ -278,21 +278,21 @@ impl AssemblyPlan {
         let mut hides = BTreeMap::<u64, Vec<Vec<u64>>>::new();
         let mut unwritten_hides = Vec::new();
         for occurrence in written() {
-            let Some(&id) = occurrences.get(&occurrence.id) else {
-                continue;
-            };
+            let mut hide =
+                |below: Option<Vec<u64>>| match occurrences.get(&occurrence.id).copied().zip(below)
+                {
+                    Some((id, below)) => hides.entry(id).or_default().push(below),
+                    None => unwritten_hides.push(occurrence.id.clone()),
+                };
             if occurrence.visible == Some(false) {
-                hides.entry(id).or_default().push(vec![]);
+                hide(Some(Vec::new()));
             }
             for nested in &occurrence.overrides {
                 let steps = nested.path.0.iter().map(|step| match &step.occurrence {
                     StepRef::Occurrence(step) => occurrences.get(step).copied(),
                     StepRef::Native(_) => None,
                 });
-                match steps.collect::<Option<Vec<_>>>() {
-                    Some(below) => hides.entry(id).or_default().push(below),
-                    None => unwritten_hides.push(occurrence.id.clone()),
-                }
+                hide(steps.collect());
             }
         }
         let hidden_occurrences = hidden_occurrence_paths(&edges_by_parent, &hides)?;
@@ -393,7 +393,7 @@ impl AssemblyPlan {
         }
         losses.extend(self.unwritten_hides.iter().map(|id| {
             SolidcraftLossCode::WriterHiddenOccurrenceOmitted.note(format!(
-                "Occurrence {id} hides an occurrence inside it for which the writer has no record. The document does not state that it is hidden."
+                "The document does not state a hidden state that occurrence {id} gives. A step of its path has no record or is not resolved."
             ))
         }));
         for product in &ir.model.product_definitions {

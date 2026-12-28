@@ -403,15 +403,17 @@ written components that a feature makes. The names that an import states are
 certain and cause no report where no other feature changes a body and no
 `new_body` comes before the import; suppressed features do not count there. The
 writer counts no copy that a pattern or a move makes, and gives no such report
-where it writes one before the rollback position.
+where it writes one before the rollback position, unless it also reports
+`solidcraft/writer.feature-bodies-assumed`.
 
 ### 3.9 Presentation and application data
 
 `materials` maps a body name to a material name, and `user_materials` lists
 the user's materials with a `density` in g/cm³ and an `appearance`. `visibility`
 lists the `hidden_bodies` by name and the `hidden_occurrences` by path of
-occurrence ids, with other hidden and shown sets. The writer leaves out a
-hidden occurrence whose path has an occurrence without a record, and reports
+occurrence ids, with other hidden and shown sets. CADIR decision: the
+writer does not state the hidden state of an occurrence where a step of its path
+has no record or is not resolved, and reports
 `solidcraft/writer.hidden-occurrence-omitted`. A named view is an orbit
 camera: its eye is `target` moved back by `distance` along `(-sin yaw cos
 pitch, -cos yaw cos pitch, sin pitch)`, and an `fov` of 0 is orthographic.

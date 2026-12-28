@@ -2,9 +2,7 @@
 //! A part beside an external document that no occurrence places.
 
 use super::split_face_pattern::{attach_sketch, body_pattern};
-use super::stored_base::{
-    append_body, box_geometry, remember_records, retarget, stored as stored_operation,
-};
+use super::stored_base::{append_body, box_geometry, remember_records, stored as stored_operation};
 use super::*;
 use crate::writer::import::test_step_exporter;
 use cadmpeg_ir::brep::Topology;
@@ -101,11 +99,27 @@ fn second_box() -> Topology {
     box_geometry([10.0, 10.0, 10.0], [30.0, 0.0, 0.0])
 }
 
+/// A box whose ids are not those of another box.
+fn box_with_ids(ids: &str, x: f64) -> Topology {
+    let geometry = box_geometry([5.0, 5.0, 5.0], [x, 0.0, 0.0]);
+    let geometry = cadmpeg_core::serde_erase::json::to_string(&geometry).unwrap();
+    let geometry = geometry.replace('#', &format!("#{ids}-"));
+    cadmpeg_core::serde_erase::json::from_slice(geometry.as_bytes()).unwrap()
+}
+
 fn third_box() -> Topology {
-    let mut geometry = box_geometry([5.0, 5.0, 5.0], [60.0, 0.0, 0.0]);
-    let body = "synthetic:test:body#third".try_into().unwrap();
-    retarget(&mut geometry, &body);
-    geometry
+    box_with_ids("third", 60.0)
+}
+
+/// The name of the top face of the extrusion `Boss`.
+fn boss_top() -> TopoName {
+    TopoName::Generated {
+        kind: NameKind::Face,
+        feature: design::feature_id("Boss"),
+        role: Some(cadmpeg_ir::design::names::GenerationRole::End),
+        generator: None,
+        index: None,
+    }
 }
 
 /// States that no feature makes the last body of `ir`.
@@ -241,15 +255,18 @@ fn a_record_names_a_body_behind_several_bodies_beside_an_external_document() {
     assert!(build(&with_source(&ir)).is_ok());
 
     let mut on_face = ir;
-    let top = TopoName::Generated {
-        kind: NameKind::Face,
-        feature: design::feature_id("Boss"),
-        role: Some(cadmpeg_ir::design::names::GenerationRole::End),
-        generator: None,
-        index: None,
-    };
-    attach_sketch(&mut on_face, "Small", top, [31.0, 1.0, 10.0]);
+    attach_sketch(&mut on_face, "Small", boss_top(), [31.0, 1.0, 10.0]);
     assert_part_with_assumed_bodies(&on_face);
+}
+
+/// A record names a body beside the copies of a pattern.
+#[test]
+fn a_record_names_a_body_beside_its_copies_and_an_external_document() {
+    let mut ir = with_later(extrusion_and_box(), None);
+    attach_sketch(&mut ir, "Small", boss_top(), [1.0, 1.0, 10.0]);
+    design::push_feature(&mut ir, "Copies", body_pattern("Boss", false));
+    remember_records(&mut ir, "Boss", design::cube().geometry);
+    assert_part_with_assumed_bodies(&state_current(ir));
 }
 
 /// Asserts that an external document leaves the part `ir` as it is, with the
@@ -309,6 +326,39 @@ fn a_part_keeps_the_features_behind_its_cut_beside_an_external_document() {
         assert_eq!(part(&built), part(&expected));
         assert_eq!(built.losses, expected.losses);
     }
+}
+
+/// The features behind a cut make a body that only a stated state counts.
+#[test]
+fn a_cut_of_a_part_reports_the_bodies_that_a_state_counts_beside_an_external_document() {
+    let mut ir = unsupported_and_a_square();
+    append_body(&mut ir, third_box());
+    let after_pad = ir.geometry.clone();
+    remember_records(&mut ir, "Pad", after_pad);
+    append_body(&mut ir, box_with_ids("fourth", 90.0));
+    let ir = state_current(with_later(ir, Some(Boolean::NewBody)));
+    let expected = build(&ir).unwrap();
+    let mut built = build(&with_source(&ir)).unwrap();
+    assert_eq!(built.document["features"].as_array().unwrap().len(), 5);
+    assert_eq!(part(&built), part(&expected));
+    let code = SolidcraftLossCode::WriterFeatureBodiesAssumed.kind();
+    let count = built.losses.len();
+    built.losses.retain(|loss| loss.code != code);
+    assert_eq!(count - built.losses.len(), 1);
+    assert_eq!(built.losses, expected.losses);
+}
+
+/// A feature behind a cut can make the body that the writer does not count, but
+/// no state shows it. The import of all bodies stays.
+#[test]
+fn a_cut_of_a_part_without_a_counted_body_keeps_the_whole_import_beside_an_external_document() {
+    let mut ir = unsupported_and_a_square();
+    append_body(&mut ir, third_box());
+    let built = build(&with_source(&state_current(ir))).unwrap();
+    let [import] = built.document["features"].as_array().unwrap().as_slice() else {
+        panic!("one import: {}", built.document["features"]);
+    };
+    assert_eq!(import["body_names"].as_array().unwrap().len(), 3);
 }
 
 /// A cut that leaves out a body does not replace the import of all bodies.
@@ -375,14 +425,7 @@ fn no_later_record_changes_the_body_count_of_a_part_beside_an_external_document(
     assert_refused(&with_source(&suppressed(later, "Later")));
 
     let mut on_face = current;
-    let top = TopoName::Generated {
-        kind: NameKind::Face,
-        feature: boss(),
-        role: Some(cadmpeg_ir::design::names::GenerationRole::End),
-        generator: None,
-        index: None,
-    };
-    attach_sketch(&mut on_face, "Small", top, [31.0, 1.0, 10.0]);
+    attach_sketch(&mut on_face, "Small", boss_top(), [31.0, 1.0, 10.0]);
     let plain = build(&on_face).unwrap();
     assert_eq!(plain.document["features"][2]["plane"]["type"], "face");
     assert_part_with_assumed_bodies(&on_face);

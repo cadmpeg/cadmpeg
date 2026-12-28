@@ -7,6 +7,7 @@ use crate::writer::import::test_step_exporter;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::design::container::{OrderedKind, UnorderedKind};
+use cadmpeg_ir::design::names::NativeName;
 use cadmpeg_ir::design::ops::assembly::Place;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{
@@ -302,8 +303,8 @@ fn eval_saved_json(name: &str, document: &Value) -> Option<Value> {
     Some(json!({"saved": reopened, "measured": measured}))
 }
 
-/// An occurrence that hides one inside it which has no record is written, and a
-/// loss names it.
+/// A hidden state is left out where a step of its path has no record or is not
+/// resolved, or where the occurrence itself has none. A loss names the occurrence.
 #[test]
 fn an_occurrence_that_hides_an_unwritten_one_is_written_with_a_loss() {
     let hides = |steps: Vec<StepRef>| cadmpeg_ir::products::NestedOverride {
@@ -335,12 +336,33 @@ fn an_occurrence_that_hides_an_unwritten_one_is_written_with_a_loss() {
 
     let mut suppressed = written;
     suppressed.model.occurrences[2].suppressed = Some(true);
-    let (visibility, losses) = hidden_losses(&suppressed);
-    assert!(visibility.is_null());
-    let [loss] = losses.as_slice() else {
-        panic!("one loss: {losses:?}");
-    };
-    assert!(loss.contains(base.model.occurrences[0].id.as_str()));
+
+    let mut unresolved = base.clone();
+    let name = NativeName::text(
+        cadmpeg_ir::codec_id!("solidcraft"),
+        cadmpeg_core::text::NonBlankString::new("child").unwrap(),
+    );
+    unresolved.model.occurrences[0].overrides = vec![hides(vec![StepRef::Native(name)])];
+
+    let products = &base.model.product_definitions;
+    let root = products.iter().find(|product| product.is_root()).unwrap();
+    let mut placed = Occurrence::new(
+        "synthetic:test:occurrence#root".try_into().unwrap(),
+        root.id.clone(),
+        Some(Transform::default()),
+    );
+    placed.visible = Some(false);
+    let mut hidden_root = base.clone();
+    hidden_root.model.occurrences.push(placed);
+
+    for (ir, at) in [(suppressed, 0), (unresolved, 0), (hidden_root, 3)] {
+        let (visibility, losses) = hidden_losses(&ir);
+        assert!(visibility.is_null());
+        let [loss] = losses.as_slice() else {
+            panic!("one loss: {losses:?}");
+        };
+        assert!(loss.contains(ir.model.occurrences[at].id.as_str()));
+    }
 }
 
 #[test]

@@ -86,7 +86,7 @@ pub(crate) enum SolidcraftLossCode {
     WriterSuppressedOccurrenceOmitted,
     WriterSuppressedComponentOmitted,
     WriterSuppressedOccurrenceFeatureOmitted,
-    /// An occurrence hides one inside it that has no record, so the document does not state it.
+    /// A step of the path of a hidden occurrence has no record, so the document does not state that it is hidden.
     WriterHiddenOccurrenceOmitted,
     WriterJointOptionOmitted,
     WriterLookOmitted,
