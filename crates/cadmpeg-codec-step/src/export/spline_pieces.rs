@@ -14,7 +14,6 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission::Write;
 use cadmpeg_ir::eval::{decode, finite_or_refusal, nurbs_surface_parameter_and_point_near_point};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
-use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
@@ -85,17 +84,18 @@ impl<'a> Broken<'a> {
 pub(crate) fn uses_on_pieces<'ir>(
     ctx: &DecodeContext<'_>,
     ir: Cow<'ir, CadIr>,
+    supports_operator_3d: bool,
 ) -> Result<Cow<'ir, CadIr>, ResourceLimit> {
     let broken = Broken::of(&ir.geometry);
     if broken.curves.is_empty() && broken.pcurves.is_empty() && broken.surfaces.is_empty() {
         return Ok(ir);
     }
-    let edges = edge_pieces(&ir.geometry, &broken);
+    let edges = edge_pieces(&ir.geometry, &broken, supports_operator_3d);
     let uses = pcurve_use_pieces(&ir.geometry, &broken);
     let faces = if broken.surfaces.is_empty() {
         Vec::new()
     } else {
-        Boundaries::new(ctx, &ir, &broken).face_pieces()?
+        Boundaries::new(ctx, &ir, &broken, supports_operator_3d).face_pieces()?
     };
     if edges.is_empty() && uses.is_empty() && faces.is_empty() {
         return Ok(ir);
@@ -232,7 +232,11 @@ fn restricted_to(
         .ok()
 }
 
-fn edge_pieces<'a>(geometry: &'a Topology, broken: &Broken<'a>) -> Vec<(usize, &'a str, usize)> {
+fn edge_pieces<'a>(
+    geometry: &'a Topology,
+    broken: &Broken<'a>,
+    supports_operator_3d: bool,
+) -> Vec<(usize, &'a str, usize)> {
     if broken.curves.is_empty() {
         return Vec::new();
     }
@@ -245,14 +249,11 @@ fn edge_pieces<'a>(geometry: &'a Topology, broken: &Broken<'a>) -> Vec<(usize, &
         construction
             .map(ProceduralCurve::definition)
             .is_some_and(|definition| {
-                let source = match definition {
-                    ProceduralCurveDefinition::Subset(subset) => subset.source(),
-                    ProceduralCurveDefinition::SpatialOffset(offset) => offset.source(),
-                    ProceduralCurveDefinition::Replica { source, .. } => source,
-                    _ => return false,
+                let Some(source) = super::face_emit::emitted_curve_source(definition) else {
+                    return false;
                 };
-                will_emit_procedural_curve(definition)
-                    && !broken.curves.contains_key(source.as_str())
+                will_emit_procedural_curve(definition, supports_operator_3d)
+                    && !broken.curves.contains_key(source)
             })
     };
     let edges = geometry.edges.iter().enumerate();
@@ -289,18 +290,25 @@ struct Boundaries<'a, 'c> {
     ctx: &'c DecodeContext<'c>,
     ir: &'a CadIr,
     broken: &'c Broken<'a>,
+    supports_operator_3d: bool,
     constructions: FastMap<&'a str, &'a ProceduralSurface>,
     records: TopologyRecords<'a>,
 }
 
 impl<'a, 'c> Boundaries<'a, 'c> {
-    fn new(ctx: &'c DecodeContext<'c>, ir: &'a CadIr, broken: &'c Broken<'a>) -> Self {
+    fn new(
+        ctx: &'c DecodeContext<'c>,
+        ir: &'a CadIr,
+        broken: &'c Broken<'a>,
+        supports_operator_3d: bool,
+    ) -> Self {
         let geometry = &ir.geometry;
         let records = TopologyRecords::new(geometry);
         Self {
             ctx,
             ir,
             broken,
+            supports_operator_3d,
             constructions: (geometry.surfaces.iter())
                 .filter_map(|surface| {
                     let SurfaceGeometry::Procedural { construction, .. } = &surface.geometry else {
@@ -351,7 +359,12 @@ impl<'a, 'c> Boundaries<'a, 'c> {
             }
         }
         let is_stated = self.constructions.get(surface).is_some_and(|construction| {
-            states_construction(None, construction.definition(), &self.constructions)
+            states_construction(
+                None,
+                construction.definition(),
+                &self.constructions,
+                self.supports_operator_3d,
+            )
         });
         if is_stated {
             None

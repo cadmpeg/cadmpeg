@@ -2,8 +2,7 @@
 //! Exact direct-face, move and scale operation scopes.
 
 use cadmpeg_core::decode::u64_from_index;
-use cadmpeg_f3d_native::bytes::empty_prologue_end;
-use cadmpeg_f3d_native::bytes::marked_references;
+use cadmpeg_f3d_native::bytes::{empty_prologue_end, marked_references, Utf16Controls};
 
 use super::parameter_scope::parameter_scope_payload_length;
 use super::point_data::exact_point_data_construction;
@@ -207,6 +206,7 @@ fn scope_matrix_transform(
         bytes,
         start + scope_matrix::LEN,
         36..=36,
+        Utf16Controls::Allow,
     )?;
     let closing = bytes.get(guid_end..table_at)?;
     if !guid.eq_str("00000000-0000-0000-0000-000000000000")
@@ -1058,7 +1058,12 @@ fn matrix_scale(
     for value in &mut matrix {
         *value = view.f64_le()?;
     }
-    let (guid, _) = cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(bytes, at + 128, 36..=36)?;
+    let (guid, _) = cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(
+        bytes,
+        at + 128,
+        36..=36,
+        Utf16Controls::Allow,
+    )?;
     if !guid.eq_str("00000000-0000-0000-0000-000000000000")
         || matrix.iter().any(|value| !value.is_finite())
         || matrix[12..] != [0.0, 0.0, 0.0, 1.0]
@@ -1127,7 +1132,12 @@ fn matrix_scale(
 }
 
 fn scale_guid_closes_prefix(bytes: &[u8], guid_at: usize, table_at: u64) -> Option<()> {
-    let (guid, end) = cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(bytes, guid_at, 36..=36)?;
+    let (guid, end) = cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(
+        bytes,
+        guid_at,
+        36..=36,
+        Utf16Controls::Allow,
+    )?;
     (guid.eq_str("00000000-0000-0000-0000-000000000000")
         && end.checked_add(3)? == usize::try_from(table_at).ok()?
         && View::u24_le_at(bytes, end)? == 0)

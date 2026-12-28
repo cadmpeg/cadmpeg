@@ -8609,7 +8609,7 @@ fn pcurve_uv_unsettled(
             let scale = plane_slope.abs().max(1.0);
             let slope = plane_slope / scale;
             let Some([chart_u, chart_v, tangent_v, acceleration_v]) =
-                FiniteReal::array([1.0 / scale, slope * cosine, -slope * sine, -slope * cosine])
+                FiniteReal::admit([1.0 / scale, slope * cosine, -slope * sine, -slope * cosine])
             else {
                 return Some(PcurveEvaluation::left_finite_range(
                     Point2::new(azimuth.get(), f64::NAN),

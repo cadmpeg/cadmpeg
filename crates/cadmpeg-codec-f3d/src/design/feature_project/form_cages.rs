@@ -13,7 +13,7 @@ use crate::layout::{
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_f3d_native::bytes::zeros_in;
+use cadmpeg_f3d_native::bytes::{zeros_in, Utf16Controls};
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::ids::{self, native_stream};
 use cadmpeg_f3d_native::records::feature::form_evidence as native;
@@ -3463,24 +3463,36 @@ fn form_body_references(
         else {
             continue;
         };
-        let Some((_, after_asset)) =
-            cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(frame, at, 36..=36)
-        else {
+        let Some((_, after_asset)) = cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(
+            frame,
+            at,
+            36..=36,
+            Utf16Controls::Allow,
+        ) else {
             continue;
         };
-        let Some((_, after_library)) =
-            cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(frame, after_asset, 0..=36)
-        else {
+        let Some((_, after_library)) = cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(
+            frame,
+            after_asset,
+            0..=36,
+            Utf16Controls::Allow,
+        ) else {
             continue;
         };
-        let Some((_, after_label)) =
-            cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(frame, after_library, 0..=256)
-        else {
+        let Some((_, after_label)) = cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(
+            frame,
+            after_library,
+            0..=256,
+            Utf16Controls::Allow,
+        ) else {
             continue;
         };
-        let Some((token, _)) =
-            cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(frame, after_label, 1..=256)
-        else {
+        let Some((token, _)) = cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(
+            frame,
+            after_label,
+            1..=256,
+            Utf16Controls::Allow,
+        ) else {
             continue;
         };
         if token.to_string().contains("_physmat_aspects") {
