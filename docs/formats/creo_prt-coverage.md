@@ -5,6 +5,25 @@ It records implementation coverage and verification gates. Byte semantics
 belong in [creo_prt.md](creo_prt.md); unresolved byte meanings belong in
 [creo_prt-open-items.md](creo_prt-open-items.md).
 
+## Stored section frames
+
+The section-location reader admits named and nameless compact frames closed
+by the four successor fields, including the hidden-entity successor array.
+It retains competing records for placement refusal. Placement reconciles the
+section frame with complete hidden-plane charts, model-plane equations, and
+the datum definition frames that the current decoder supplies. Refusal removes
+an earlier reconstructed placement and charges `section.frame-unresolved`.
+Synthetic bytes cover both header forms, ND section names, successor bounds,
+wide plane identifiers, datum joins, conflicting origins, incomplete frames,
+and reflected bases. Dimensions and relations retain their existing readers.
+
+Copy transforms, sweep start-cap frames, owner-less internal sections, and
+additional datum-plane productions remain outside this addition. SP-08,
+SP-09, SP-10, and SP-23 retain their unresolved owner and placement rules.
+The enclosing feature record guards copied and header-less sections. The
+datum-plane work adds charts that this rule can reconcile when their stored
+owner joins are available.
+
 ## Complete positional plane rows
 
 The reader admits complete ten-slot envelopes and twelve-slot rotations through
@@ -1380,6 +1399,15 @@ loop, and complete sample paths supply loop chart polygons when start-vertex
 polygons are degenerate. Synthetic coverage checks the curve and both chart
 pcurves, refuses a mismatched sample and an incomplete chart path, and checks
 the NURBS two-edge classification.
+
+Section ownership and frame reconciliation:
+
+- Read datum-table references from bounded `AllFeatur` rows independently of
+  model-feature admission. Reconcile crossed single-section labels with a charged owner
+  assumption. Refuse competing section claims without selecting by generated
+  faces.
+- Keep named placement-array transforms separate from the section-location
+  field. An unrelated transform does not remove a complete section placement.
 
 ## Complete cone, torus, and sphere rows
 
