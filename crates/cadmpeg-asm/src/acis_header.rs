@@ -122,12 +122,18 @@ mod tests {
         // Extended header key string: absent (0x0b = false).
         bytes.push(0x0b);
         let record_start = bytes.len();
-        bytes.extend_from_slice(&[0x0d, 10]);
-        bytes.extend_from_slice(b"point%1024");
+        let mut first = b"point%".to_vec();
+        first.extend_from_slice(&1_u32.to_le_bytes());
+        bytes.push(0x0d);
+        bytes.push(u8::try_from(first.len()).expect("short name"));
+        bytes.extend_from_slice(&first);
         bytes.push(0x11);
         let history_start = bytes.len();
-        bytes.extend_from_slice(&[0x0d, 13]);
-        bytes.extend_from_slice(b"delta_state%2");
+        let mut boundary = b"delta_state%".to_vec();
+        boundary.extend_from_slice(&2_u32.to_le_bytes());
+        bytes.push(0x0d);
+        bytes.push(u8::try_from(boundary.len()).expect("short name"));
+        bytes.extend_from_slice(&boundary);
         bytes.push(0x11);
 
         let header = parse(&bytes).expect("extended ACIS header");

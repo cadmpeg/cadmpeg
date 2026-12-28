@@ -2194,7 +2194,7 @@ impl FrameGate for SessionGate<'_, '_> {
     }
 
     fn tolerate_unread(&self, err: &StreamFailure) -> bool {
-        matches!(err, StreamFailure::Malformed(_))
+        matches!(err, StreamFailure::Parse(_) | StreamFailure::Malformed(_))
     }
 }
 
