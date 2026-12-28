@@ -768,25 +768,20 @@ impl ReplaySolves {
             .fetch_add(1, Ordering::Relaxed)
     }
 
-    pub(crate) fn is_fin_endpoint_running(&self, key: &CompactInputKey) -> bool {
-        read_lock(&self.shared.fin_endpoints)
-            .running
-            .runs_elsewhere(key)
-    }
-
-    pub(crate) fn fin_endpoint(
+    pub(crate) fn store_fin_endpoint(
         &self,
         ctx: &DecodeContext<'_>,
-        key: Option<CompactInputKey>,
-        run: impl FnOnce() -> Result<Option<[Point3; 2]>, cadmpeg_core::decode::ResourceLimit>,
-    ) -> Result<Option<[Point3; 2]>, cadmpeg_core::decode::ResourceLimit> {
-        self.shared.fin_budget.solve_with_wait(
-            (ctx, Some(&self.shared.waiting_flights)),
-            (&[&self.shared.fin_endpoints], &self.shared.fin_endpoints),
-            key,
-            run,
+        key: CompactInputKey,
+        result: Option<[Point3; 2]>,
+        trace: DecodeTrace,
+    ) {
+        self.shared.fin_budget.store(
+            ctx,
+            &[&self.shared.fin_endpoints],
+            &self.shared.fin_endpoints,
+            (key, result, trace),
             |_| Some(u64_from_index(std::mem::size_of::<Option<[Point3; 2]>>())),
-        )
+        );
     }
 
     pub(crate) fn lookup_restate_chart_edge(

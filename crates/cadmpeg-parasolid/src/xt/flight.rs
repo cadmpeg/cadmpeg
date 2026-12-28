@@ -57,12 +57,6 @@ impl<K: Eq + Hash, T> Flights<K, T> {
         self.0.remove(key);
     }
 
-    pub(crate) fn runs_elsewhere(&self, key: &K) -> bool {
-        self.0
-            .get(key)
-            .is_some_and(|flight| flight.runner != std::thread::current().id())
-    }
-
     pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }

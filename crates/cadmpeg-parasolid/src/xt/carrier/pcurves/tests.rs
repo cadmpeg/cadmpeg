@@ -1684,3 +1684,91 @@ fn boundary_curve_speed_bound_respects_reversed_torus_frame() {
     assert!((speed_at(true, 0.0, du) - 8.0 * du).abs() < 1.0e-12);
     assert!((speed_at(false, 0.0, du) - 12.0 * du).abs() < 1.0e-12);
 }
+
+#[test]
+fn fin_endpoints_defer_negative_none_until_commit_and_skip_exhausted_phase() {
+    use cadmpeg_core::decode::{
+        DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ResourceLimits, WorkBudget,
+    };
+    use cadmpeg_ir::ids::SurfaceId;
+
+    use super::boundary_attempts_with_speculation;
+    use crate::xt::carrier::geometry_work::GeometryWorkBudget;
+    use crate::xt::emitted::replay_solves::{CompactInputKey, KeySink, MemoHit, ReplaySolves};
+
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let tight_policy = DecodePolicy {
+        limits: ResourceLimits {
+            max_entities: 0,
+            ..ResourceLimits::default()
+        },
+    };
+    let tight = DecodeContext::new(&arena, &tight_policy, DecodeDepth::Design);
+    let solves = ReplaySolves::default();
+    let surface_0 = SurfaceId::mint("test:fin_spec:s#0").unwrap();
+    let key_of = |word: u64| {
+        let mut key = CompactInputKey::default();
+        key.add([word].into_iter()).unwrap();
+        key
+    };
+    let tasks: Vec<u64> = (0..6).collect();
+    let budget = GeometryWorkBudget::from_context(&ctx, 100);
+    let transfers = WorkBudget::new(0);
+    let mut results = Vec::new();
+    let no_defer = |_: &u64| false;
+    let workers = cadmpeg_core::parallelism().clamp(1, 4);
+
+    // Task 1 exhausts its phase (must not publish Ok(None) even when committed).
+    // Task 2 succeeds with a 1-entity trace and Ok(None) (must publish and enforce trace).
+    boundary_attempts_with_speculation(
+        (&tasks, workers),
+        (&budget, &transfers),
+        &mut results,
+        |_, _| true,
+        (
+            (|_| [Some(&surface_0), None], |_, _| true),
+            (solves.next_fin_dispatch_shift(), &no_defer),
+        ),
+        |&task, work, _, _| {
+            let phase = work.phase(0);
+            let (endpoints, trace) = work.ctx.record_trace(|| {
+                if task == 1 {
+                    phase.exhaust();
+                } else if task == 2 {
+                    work.ctx.charge_entities(1, "fin endpoint").unwrap();
+                }
+                Ok::<_, cadmpeg_core::decode::ResourceLimit>(None)
+            });
+            let endpoints = endpoints?;
+            let pending = (!phase.exhausted()).then_some((key_of(task), endpoints, trace));
+            Ok((task, pending))
+        },
+        |out, &task, (val, pending)| {
+            if !budget.exhausted() {
+                if let Some((key, endpoints, trace)) = pending {
+                    solves.store_fin_endpoint(budget.ctx, key, endpoints, trace);
+                }
+            }
+            out.push((task, val));
+        },
+    )
+    .unwrap();
+
+    solves.next_state();
+    assert!(
+        solves.lookup_fin_endpoint(&ctx, &key_of(1)).is_none(),
+        "phase-exhausted Ok(None) must not be published into fin_endpoints"
+    );
+    assert!(
+        solves.lookup_fin_endpoint(&tight, &key_of(2)).is_none(),
+        "lookup_fin_endpoint must replay the committed trace and reject tight contexts"
+    );
+    assert!(
+        matches!(
+            solves.lookup_fin_endpoint(&ctx, &key_of(2)),
+            Some(MemoHit(None))
+        ),
+        "committed non-exhausted Ok(None) should hit for a generous context"
+    );
+}

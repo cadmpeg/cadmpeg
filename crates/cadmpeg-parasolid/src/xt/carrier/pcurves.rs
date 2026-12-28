@@ -5471,48 +5471,79 @@ pub(crate) fn attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
                                     .has_surface_warm(surface)
                             },
                         ),
-                        (solves.next_fin_dispatch_shift(), &|item| {
-                            item.5
-                                .as_ref()
-                                .is_some_and(|key| solves.is_fin_endpoint_running(key))
-                        }),
+                        (solves.next_fin_dispatch_shift(), &|_| false),
                     ),
                     |&(_, edge, support, carrier, parameter_range, key), work, _, _| {
-                        let endpoints = solves.fin_endpoint(work.ctx, key, || {
-                            pcurve_surface_endpoints_with_index_and_budget(
+                        let (endpoints, pending) = if let Some(key) = key {
+                            if let Some(super::super::emitted::replay_solves::MemoHit(endpoints)) =
+                                solves.lookup_fin_endpoint(work.ctx, &key)
+                            {
+                                (endpoints, None)
+                            } else {
+                                let phase = work.phase(MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK);
+                                let (endpoints, trace) = work.ctx.record_trace(|| {
+                                    pcurve_surface_endpoints_with_index_and_budget(
+                                        &index,
+                                        support,
+                                        &carrier.geometry,
+                                        parameter_range,
+                                        &phase,
+                                    )
+                                });
+                                let endpoints = endpoints?;
+                                let pending =
+                                    (!phase.exhausted()).then_some((key, endpoints, trace));
+                                (endpoints, pending)
+                            }
+                        } else {
+                            let endpoints = pcurve_surface_endpoints_with_index_and_budget(
                                 &index,
                                 support,
                                 &carrier.geometry,
                                 parameter_range,
                                 &work.phase(MAX_FIN_PCURVE_CHECK_GEOMETRY_WORK),
-                            )
-                        })?;
-                        let Some(coincident_surface) = endpoints else {
-                            return Ok(PcurveEndpointCheck::Unevaluated);
+                            )?;
+                            (endpoints, None)
                         };
-                        let allowance = blend_spine_cache_fit_tolerance_with_index(
-                            &index,
-                            support,
-                            carrier
-                                .fit_tolerance()
-                                .map_or(LINEAR_RESOLUTION_MM, |tolerance| {
-                                    tolerance.get().max(LINEAR_RESOLUTION_MM)
-                                }),
-                        );
-                        Ok(
-                            if pcurve_matches_edge_endpoints_with_index(
-                                &index,
-                                edge,
-                                coincident_surface,
-                                Some(allowance),
-                            )? {
-                                PcurveEndpointCheck::Matched(coincident_surface)
-                            } else {
-                                PcurveEndpointCheck::Mismatched(coincident_surface)
-                            },
-                        )
+                        let check = match endpoints {
+                            None => PcurveEndpointCheck::Unevaluated,
+                            Some(coincident_surface) => {
+                                let allowance = blend_spine_cache_fit_tolerance_with_index(
+                                    &index,
+                                    support,
+                                    carrier
+                                        .fit_tolerance()
+                                        .map_or(LINEAR_RESOLUTION_MM, |tolerance| {
+                                            tolerance.get().max(LINEAR_RESOLUTION_MM)
+                                        }),
+                                );
+                                if pcurve_matches_edge_endpoints_with_index(
+                                    &index,
+                                    edge,
+                                    coincident_surface,
+                                    Some(allowance),
+                                )? {
+                                    PcurveEndpointCheck::Matched(coincident_surface)
+                                } else {
+                                    PcurveEndpointCheck::Mismatched(coincident_surface)
+                                }
+                            }
+                        };
+                        Ok((check, pending))
                     },
-                    |miss_checks, &(slot, _, _, _, _, _), check| miss_checks.push((slot, check)),
+                    |miss_checks, &(slot, _, _, _, _, _), (check, pending)| {
+                        if !geometry_budget.exhausted() {
+                            if let Some((key, endpoints, trace)) = pending {
+                                solves.store_fin_endpoint(
+                                    geometry_budget.ctx,
+                                    key,
+                                    endpoints,
+                                    trace,
+                                );
+                            }
+                        }
+                        miss_checks.push((slot, check));
+                    },
                 )?;
                 for (slot, check) in miss_checks {
                     results[slot] = Some(check);
