@@ -113,3 +113,18 @@ fn stored_rings_are_whole_boundaries_of_one_region() {
     let twice = [holed[0].clone(), holed[0].clone()];
     assert!(!rings_are_boundaries(&outer_then_hole, &whole, &twice));
 }
+
+#[test]
+fn circle_pieces_crossing_zero_join_modulo_one_turn() {
+    use std::f64::consts::TAU;
+    let whole = [region(vec![
+        edge("arc", [5.0, 1.0 + TAU], false),
+        edge("chord", [0.0, 1.0], false),
+    ])];
+    let divided = [region(vec![
+        edge("arc", [5.0, 0.3 + TAU], false),
+        edge("arc", [0.3, 1.0], false),
+        edge("chord", [0.0, 1.0], false),
+    ])];
+    assert!(boundaries_agree(&whole, &divided));
+}

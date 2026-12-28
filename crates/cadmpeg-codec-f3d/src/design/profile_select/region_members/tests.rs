@@ -680,6 +680,50 @@ fn a_clockwise_exterior_beside_a_split_plate_line_is_selected() {
 }
 
 #[test]
+fn resolve_atomic_regions_checks_the_selected_regions_own_loops() {
+    let id = rounded_id();
+    let entities = vec![
+        line(&id, 1, (0., 0.), (2., 0.)),
+        line(&id, 2, (2., 0.), (4., 0.)),
+        line(&id, 3, (4., 0.), (4., 4.)),
+        line(&id, 4, (4., 4.), (2., 4.)),
+        line(&id, 5, (2., 4.), (0., 4.)),
+        line(&id, 6, (0., 4.), (0., 0.)),
+        line(&id, 7, (2., 0.), (2., 4.)),
+    ];
+    let curves = (1u32..=7)
+        .map(|primary| stream_sketch_curve(primary, u64::from(primary), 0))
+        .collect::<Vec<_>>();
+    let own: Vec<StoredMember> = (1..=6).map(|primary| (primary, 0, [1, 1])).collect();
+    let left: Vec<StoredMember> = vec![
+        (1, 0, [1, 1]),
+        (7, 0, [1, 1]),
+        (5, 0, [1, 1]),
+        (6, 0, [1, 1]),
+    ];
+    let right: Vec<StoredMember> = vec![
+        (2, 0, [1, 1]),
+        (3, 0, [1, 1]),
+        (4, 0, [1, 1]),
+        (7, 1, [1, 1]),
+    ];
+    let profile = atomic_operand_of_loops(
+        &[(own.as_slice(), false)],
+        &[(left.as_slice(), None), (right.as_slice(), None)],
+    );
+    let sketch = sketch_of(id);
+    with_resolution(&entities, |_, resolution| {
+        let members = Members::of("stream", &profile, &sketch, &curves, &entities).unwrap();
+        let selected = resolve_atomic_regions(&members, resolution, false)?;
+        let Some(PlanarProfileRef::SketchRegions { regions, .. }) = selected else {
+            panic!("resolve_atomic_regions must compare the atomics with the own loop");
+        };
+        assert_eq!(regions.len(), 2);
+        Ok(())
+    });
+}
+
+#[test]
 fn an_exterior_loop_that_no_atomic_region_names_leaves_the_selection_unread() {
     let entities = plate_with_island();
     let (counterclockwise, clockwise) = (island(0, 5..=8), island(1, 5..=8));
