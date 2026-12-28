@@ -13,7 +13,7 @@ use cadmpeg_ir::geometry::analytic::{
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Angle, NonNegativeLength, NonZeroLength, PositiveLength, PositiveReal};
-use cadmpeg_ir::units::{FinitePoint3, OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, OrthonormalFrame3, UnitVector3};
 
 pub(crate) fn direction(value: [f64; 3]) -> Option<UnitVector3> {
     UnitVector3::normalized(Vector3::from(value))

@@ -55,7 +55,17 @@ pub(crate) fn project(
     ir: &mut CadIr,
     spare: &mut Spare,
 ) -> Result<(), CodecError> {
-    container::partial_stream(ctx, snapshot, SHARED_OBJECTS, spare, |stream| {
+    project_for(ctx, snapshot, container::DocumentKind::Scene, ir, spare)
+}
+
+pub(crate) fn project_for(
+    ctx: &DecodeContext<'_>,
+    snapshot: &CompoundSnapshot<'_>,
+    kind: container::DocumentKind,
+    ir: &mut CadIr,
+    spare: &mut Spare,
+) -> Result<(), CodecError> {
+    container::partial_stream_for(ctx, snapshot, SHARED_OBJECTS, kind, spare, |stream| {
         let payload = if frame::is_framed(stream.window()) {
             match container::unframed(ctx, stream)? {
                 Ok(decoded) => decoded.payload,

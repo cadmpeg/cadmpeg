@@ -1316,6 +1316,10 @@ pub(super) fn axis(
     if axis.line.is_none() && axis.inputs.is_empty() {
         return Ok(None);
     }
+    source.assume_frames(
+        axis::frames(source.scope),
+        "the line of the axis or a point of its inputs",
+    );
     for input in &mut axis.inputs {
         name_sketch_point(input, source);
     }
@@ -1421,7 +1425,7 @@ pub(super) fn point(
 
 fn point_reference(
     reference: &DesignWorkPointInput,
-    position: cadmpeg_ir::units::FinitePoint3,
+    position: cadmpeg_ir::scalar::FinitePoint3,
     source: &mut Source<'_>,
 ) -> OrderedSelection {
     let record = reference.record_index();

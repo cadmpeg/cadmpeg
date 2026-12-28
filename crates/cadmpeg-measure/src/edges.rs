@@ -270,7 +270,9 @@ fn pcurve_trace<'a>(
         end,
         closed: closed(edge),
         curve: None,
-        edge_range: edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+        edge_range: edge
+            .param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
     };
     let resolved = frame.resolve(eval, &coedge.pcurves, true)?;
     let scale = start.distance(end).max(ends.alpha);

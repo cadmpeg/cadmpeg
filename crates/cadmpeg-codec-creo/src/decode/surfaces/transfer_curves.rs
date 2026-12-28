@@ -7,13 +7,15 @@ use std::collections::BTreeSet;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::eval::{decode, finite_or_refusal, nurbs_domain_knots, nurbs_surface_isocurve};
+use cadmpeg_ir::eval::{decode, finite_or_refusal, nurbs_surface_isocurve};
+use cadmpeg_ir::geometry::nurbs::nurbs_domain_knots;
+use cadmpeg_ir::geometry::nurbs::{NurbsSurface, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::{
-    nurbs::{NurbsSurface, SurfaceParameterAxis},
-    parallel, Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::AnnotationBuilder;
 
 use crate::container::ContainerScan;
@@ -243,8 +245,8 @@ fn shared_sphere_seam_circle(
 
 fn path_maps_onto_once(
     path: [[f64; 3]; 2],
-    start: cadmpeg_ir::units::FinitePoint3,
-    end: cadmpeg_ir::units::FinitePoint3,
+    start: cadmpeg_ir::scalar::FinitePoint3,
+    end: cadmpeg_ir::scalar::FinitePoint3,
 ) -> bool {
     let [Some(first_point), Some(second_point)] = path.map(finite_model_point) else {
         return false;
@@ -593,7 +595,7 @@ struct Isoline {
 impl Isoline {
     fn point(&self, ctx: &DecodeContext<'_>, at: f64) -> Result<Option<Point3>, CodecError> {
         let point = finite_or_refusal(decode::curve_point(ctx, &self.curve, at))?;
-        Ok(point.map(cadmpeg_ir::units::FinitePoint3::get))
+        Ok(point.map(cadmpeg_ir::scalar::FinitePoint3::get))
     }
 
     /// The one isoline of `surfaces[side]` that `samples` follow in the chart

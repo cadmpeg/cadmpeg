@@ -481,7 +481,7 @@ pub fn synthesize_band_seams(
             };
             seams.steps.push(SeamStep::Point {
                 id: point_id.clone(),
-                position: cadmpeg_ir::units::FinitePoint3::new(position)
+                position: cadmpeg_ir::scalar::FinitePoint3::new(position)
                     .ok_or_else(|| CodecError::Malformed(Point::NON_FINITE_POSITION.into()))?,
             });
         }
@@ -1096,7 +1096,7 @@ pub fn synthesize_sphere_seams(
                 cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(curve_id)),
             )
         }));
-        let Some(travel) = cadmpeg_ir::units::FiniteVector::new([0.0, amount]) else {
+        let Some(travel) = cadmpeg_ir::scalar::FiniteVector::new([0.0, amount]) else {
             continue;
         };
         seams.steps.push(SeamStep::Admit);
@@ -1112,7 +1112,7 @@ pub fn synthesize_sphere_seams(
         ring.insert(after_pole, coedge_id.clone());
         let pcurve_uses = vec![cadmpeg_ir::topology::PcurveUse {
             parameter_range: Some(
-                cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(travel.get())
+                cadmpeg_ir::scalar::DirectedParameterRange::new(travel.get())
                     .map_err(CodecError::malformed)?,
             ),
             ..cadmpeg_ir::topology::PcurveUse::new(pcurve_id)

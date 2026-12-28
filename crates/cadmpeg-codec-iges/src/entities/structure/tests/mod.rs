@@ -612,19 +612,18 @@ fn decode_types_bounded_predefined_associativity_roles() {
         external_index.fields().unwrap()["entries"][0]["entity"],
         "iges:entity:directory#9"
     );
-    let mut codes = result
+    let codes = result
         .report()
         .losses
         .iter()
         .map(|loss| loss.code.clone())
         .collect::<Vec<_>>();
-    codes.sort();
-    let mut expected = vec![
-        IgesLossCode::EntityRetainedUnprojected.kind(),
-        IgesLossCode::ViewScaleUnitAssumed.kind(),
-    ];
-    expected.sort();
-    assert_eq!(codes, expected, "{:#?}", result.report().losses);
+    assert_eq!(
+        codes,
+        [IgesLossCode::ViewScaleUnitAssumed.kind()],
+        "{:#?}",
+        result.report().losses
+    );
 }
 
 #[test]

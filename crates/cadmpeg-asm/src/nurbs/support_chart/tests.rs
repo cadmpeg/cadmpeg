@@ -279,7 +279,7 @@ fn chart_overflow_refuses_conversion_without_changing_the_pcurve() {
 
 #[test]
 fn native_uv_offsets_translate_cartesian_poles_before_chart_conversion() {
-    use cadmpeg_ir::units::FinitePoint2;
+    use cadmpeg_ir::scalar::FinitePoint2;
     const UV_COORDINATE_TOLERANCE: f64 = 1.0e-12;
     let offset = [2.0, -3.0];
     for chart in [

@@ -1440,7 +1440,7 @@ Parsed by:
 | 20 | 1 | `property_block_presence` | `u8` | little | spec | a property-block presence byte at offset `20` |
 | 21 | 4 | `bounding_box_index` | `u32` | little | spec | a bounding-box index at offset `21` |
 | 25 | 24 | `position` | `f64[3]` | little | spec | The position triple is at offset `25` |
-| 49 | 24 | `direction` | `f64[3]` | little | spec | the model-space direction triple at offset `49` |
+| 49 | 24 | `direction` | `f64[3]` | little | spec | the direction triple at offset `49` |
 | 73 | 16 | `point_parameters` | `f64[2]` | little | spec | the two construction parameters at offset `73` |
 | 89 | 4 | `reference_type` | `u32` | little | spec | `refType` at offset `89` |
 | 93 | 4 | `input_count` | `u32` | little | spec | the counted input-reference count at offset `93` |
@@ -1462,7 +1462,7 @@ Parsed by:
 | 20 | 1 | `property_block_presence` | `u8` | little | spec | a property-block presence byte at offset `20` |
 | 21 | 4 | `bounding_box_index` | `u32` | little | spec | a bounding-box index at offset `21` |
 | 25 | 24 | `position` | `f64[3]` | little | spec | The position triple is at offset `25` |
-| 49 | 24 | `direction` | `f64[3]` | little | spec | the model-space direction triple at offset `49` |
+| 49 | 24 | `direction` | `f64[3]` | little | spec | the direction triple at offset `49` |
 | 73 | 16 | `point_parameters` | `f64[2]` | little | spec | the two construction parameters at offset `73` |
 | 89 | 4 | `reference_type` | `u32` | little | spec | `refType` at offset `89` |
 | 93 | 24 | `tangent_point_data` | `f64[3]` | little | spec | Version `2` stores a tangent triple at offset `93` |
@@ -1513,7 +1513,7 @@ Parsed by:
 | 20 | 1 | `property_block_presence` | `u8` | little | spec | a property-block presence byte at offset `20` |
 | 21 | 4 | `bounding_box_index` | `u32` | little | spec | a bounding-box index at offset `21` |
 | 25 | 24 | `position` | `f64[3]` | little | spec | The position triple is at offset `25` |
-| 49 | 24 | `direction` | `f64[3]` | little | spec | the model-space direction triple at offset `49` |
+| 49 | 24 | `direction` | `f64[3]` | little | spec | the direction triple at offset `49` |
 | 73 | 16 | `point_parameters` | `f64[2]` | little | spec | the two construction parameters at offset `73` |
 | 89 | 4 | `reference_type` | `u32` | little | spec | `refType` at offset `89` |
 | 93 | 1 | `tangent_prefix` | `u8` | little | spec | a tangent-data prefix byte at offset `93` |
@@ -1524,7 +1524,7 @@ Parsed by:
 
 Spec §3.1 · layout: byte offsets · size: 22 B
 
-Offsets are relative to the end of the counted input run, when both references are present.
+Offsets are relative to the end of the counted input run, when both references are present. A version-3 point-data record stores the same references after its counted input run.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/point_direction.rs`
@@ -5509,7 +5509,8 @@ Parsed by:
 | 21 | 4 | `operation` | `u32` | little | spec | Offsets 11 through 20 are zero. Offset 21 stores the result operation, offset 25 stores extent kind `2`, and offset 29 |
 | 25 | 4 | `extent_kind` | `u32` | little | spec | Offsets 11 through 20 are zero. Offset 21 stores the result operation, offset 25 stores extent kind `2`, and offset 29 |
 | 29 | 1 | `direction_kind` | `u8` | little | spec | Offsets 11 through 20 are zero. Offset 21 stores the result operation, offset 25 stores extent kind `2`, and offset 29 |
-| 30 | 4 | `u32_one` | `u32` | little | spec | Offset 30 stores u32 one |
+| 30 | 1 | `solid` | `u8` | little | spec | Offset 30 stores the solid flag, and offsets 31 through 33 are zero |
+| 31 | 3 | `zero_flags` | `bytes[3]` | little | spec | Offset 30 stores the solid flag, and offsets 31 through 33 are zero |
 | 34 | 1 | `angle_reference_marker` | `u8` | little | spec | The marked u64 reference at offset 34 has a two-byte zero trailing field |
 | 35 | 8 | `angle_record_index` | `u64` | little | spec | The marked u64 reference at offset 34 has a two-byte zero trailing field |
 | 43 | 2 | `trailing_zero` | `bytes[2]` | little | spec | The marked u64 reference at offset 34 has a two-byte zero trailing field |
@@ -5529,11 +5530,12 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | Offsets 11 through 20 are zero, offset 21 stores the result operation, offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores u32 one |
-| 21 | 4 | `operation` | `u32` | little | spec | Offsets 11 through 20 are zero, offset 21 stores the result operation, offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores u32 one |
-| 25 | 4 | `extent_kind` | `u32` | little | spec | offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores u32 one |
-| 29 | 1 | `direction_kind` | `u8` | little | spec | offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores u32 one |
-| 30 | 4 | `u32_one` | `u32` | little | spec | offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores u32 one |
+| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | Offsets 11 through 20 are zero, offset 21 stores the result operation, offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores the solid flag |
+| 21 | 4 | `operation` | `u32` | little | spec | Offsets 11 through 20 are zero, offset 21 stores the result operation, offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores the solid flag |
+| 25 | 4 | `extent_kind` | `u32` | little | spec | offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores the solid flag |
+| 29 | 1 | `direction_kind` | `u8` | little | spec | offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores the solid flag |
+| 30 | 1 | `solid` | `u8` | little | spec | offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores the solid flag |
+| 31 | 3 | `zero_flags` | `bytes[3]` | little | spec | Offsets 31 through 33 are zero, as in the plain unmarked form |
 | 34 | 51 | `angle_reference` | `bytes[51]` | little | spec | A typed angle-owner reference at offset 34 |
 | 85 | 51 | `axis_group_reference` | `bytes[51]` | little | spec | A typed axis-group reference follows at offset 85 |
 | 136 | 1 | `start_null_slot` | `u8` | little | spec | a null slot at offset 136 |
@@ -5568,8 +5570,8 @@ Parsed by:
 | 21 | 4 | `operation` | `u32` | little | spec | Offset 21 stores the result operation |
 | 25 | 4 | `extent_kind` | `u32` | little | spec | offset 25 stores extent kind `2` |
 | 29 | 1 | `direction_kind` | `u8` | little | spec | offset 29 stores direction kind `0` |
-| 30 | 1 | `envelope_marker` | `u8` | little | spec | offset 30 stores marker `1` |
-| 31 | 3 | `zero_run_3` | `bytes[3]` | little | spec | Offsets 31 through 33 are zero |
+| 30 | 1 | `solid` | `u8` | little | spec | offset 30 stores the solid flag |
+| 31 | 3 | `zero_flags` | `bytes[3]` | little | spec | Offsets 31 through 33 are zero |
 | 34 | 1 | `angle_reference_marker` | `u8` | little | spec | A marked angle-owner reference starts at offset 34 |
 | 35 | 4 | `angle_record_index` | `u32` | little | spec | A marked angle-owner reference starts at offset 34 |
 | 107 | 4 | `guid_code_unit_count` | `u32` | little | spec | A 36-code-unit null GUID starts at offset 107 |
@@ -5603,7 +5605,8 @@ Offsets are relative to the Revolve primary indexed header. Every marker-one fra
 | 25 | 4 | `operation` | `u32` | little | spec | offset 25 stores the result operation |
 | 29 | 4 | `extent_kind` | `u32` | little | spec | offset 29 stores extent kind `2` |
 | 33 | 1 | `direction_kind` | `u8` | little | spec | offset 33 stores direction kind `0` |
-| 34 | 4 | `structural_constant` | `u32` | little | spec | offset 34 stores u32 one |
+| 34 | 1 | `solid` | `u8` | little | spec | offset 34 stores the solid flag, and offsets 35 through 37 are zero |
+| 35 | 3 | `zero_flags` | `bytes[3]` | little | spec | offset 34 stores the solid flag, and offsets 35 through 37 are zero |
 
 Unstated regions:
 
@@ -6225,6 +6228,9 @@ Offsets are relative to the record's indexed header. The record has no paired he
 Spec §Records of a sketch-driven Revolve · layout: byte offsets · size: 104 B
 
 Offsets are relative to the carrier's indexed header. The record has no paired header.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/operands/axis_lines.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -10126,7 +10132,7 @@ Parsed by:
 | 25 | 24 | `origin` | `f64[3]` | little | spec | a three-component origin in centimetres at offset 25 |
 | 49 | 24 | `displacement` | `f64[3]` | little | spec | a three-component displacement in centimetres at offset 49 |
 | 73 | 16 | `zero_run_16` | `bytes[16]` | little | spec | Sixteen zero bytes follow the displacement. |
-| 89 | 4 | `entity_kind` | `u32` | little | spec | Offset 89 stores u32 `8` |
+| 89 | 4 | `entity_kind` | `u32` | little | spec | Offset 89 stores the u32 entity kind |
 | 93 | 24 | `negative_ones` | `f64[3]` | little | spec | offsets 93, 101, and 109 store f64 `-1.0` |
 | 117 | 4 | `selection_count` | `u32` | little | spec | Offset 117 stores u32 `1` |
 | 121 | 11 | `selection_reference` | `bytes[11]` | little | spec | the marked selection-operand reference starts at offset 121, followed by two zero bytes |
@@ -11801,6 +11807,26 @@ Parsed by:
 | 22 | 128 | `transform` | `f64[16]` | little | spec | the row-major 4×4 f64 local-to-model placement at offset 22 |
 | 150 | 1 | `padding` | `u8` | little | spec | then `00` plus either a one-byte null closing reference (152 bytes) · value `0` |
 | 151 | 1 | `closing_reference` | `u8` | little | spec | one-byte null closing reference · value `0` |
+
+Unstated regions:
+
+- `0..11` (11 B): The indexed header precedes the placement fields.
+
+## `sketch_short_explicit_member_head`
+
+Spec §3.1 · layout: byte offsets · size: 161 B
+
+Offsets are relative to the indexed head-placement header.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 11 | 10 | `zero_run` | `bytes[10]` | little | spec | ten zero bytes, the matrix at offset 21 · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 21 | 128 | `transform` | `f64[16]` | little | spec | ten zero bytes, the matrix at offset 21 |
+| 149 | 1 | `padding` | `u8` | little | spec | `00`, and the marked closing reference at offset 150 · value `0` |
+| 150 | 11 | `closing_reference` | `bytes[11]` | little | spec | `00`, and the marked closing reference at offset 150 |
 
 Unstated regions:
 
@@ -18091,8 +18117,8 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 56 | 11 | `operation_table` | `bytes[11]` | little | spec | Its marked reference at offset 56 names the operation table of the occurrence that the locator selects. |
-| 67 | 1 | `identity_flag` | `u8` | little | spec | An operand locator of a constraint is a 97-byte version-5 wide operand-path locator with identity flag 1. |
+| 56 | 11 | `operation_table` | `bytes[11]` | little | spec | Its marked reference at offset 56 names the operation table of the occurrence that the locator selects, and it has this form at every pose of that occurrence. |
+| 67 | 1 | `identity_flag` | `u8` | little | spec | An operand locator that a constraint scope or its relation record names is a 97-byte version-5 wide operand-path locator with identity flag 1. |
 
 Unstated regions:
 

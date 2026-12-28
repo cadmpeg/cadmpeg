@@ -149,7 +149,7 @@ fn tolerant_edge_becomes_a_two_support_procedural_intersection() {
             .expect("vertex point");
         let moved = point.position().get();
         point.set_position(
-            cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+            cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
                 moved.x + 0.5,
                 moved.y,
                 moved.z,
@@ -158,7 +158,7 @@ fn tolerant_edge_becomes_a_two_support_procedural_intersection() {
         );
         let moved = point.position().get();
         point.set_position(
-            cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+            cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
                 moved.x,
                 moved.y + 0.5,
                 moved.z,
@@ -167,7 +167,7 @@ fn tolerant_edge_becomes_a_two_support_procedural_intersection() {
         );
         let moved = point.position().get();
         point.set_position(
-            cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+            cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
                 moved.x,
                 moved.y,
                 moved.z + 0.5,
@@ -1034,13 +1034,13 @@ fn tolerant_nurbs_boundary_establishes_both_intersection_charts() {
         ir.geometry.points.extend([
             Point::new(
                 point_ids[0].clone(),
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                     .expect("a finite position is a point"),
                 None,
             ),
             Point::new(
                 point_ids[1].clone(),
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(10.0, 0.0, 0.0))
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(10.0, 0.0, 0.0))
                     .expect("a finite position is a point"),
                 None,
             ),
@@ -1103,7 +1103,7 @@ fn tolerant_nurbs_boundary_establishes_both_intersection_charts() {
         assert_eq!(
             ir.geometry.edges[0]
                 .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get),
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
             Some([0.0, 1.0])
         );
         for parameter in [0.0, 0.25, 0.5, 0.75, 1.0] {
@@ -1228,7 +1228,7 @@ fn exact_boundary_completion_preserves_existing_cache_fit_tolerance() {
             .extend(points.iter().map(|(id, position)| {
                 Point::new(
                     id.clone(),
-                    cadmpeg_ir::units::FinitePoint3::new(*position)
+                    cadmpeg_ir::scalar::FinitePoint3::new(*position)
                         .expect("a finite position is a point"),
                     None,
                 )

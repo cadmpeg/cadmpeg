@@ -4,8 +4,8 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::PositiveAngle;
-use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3};
 
 use super::operand::{
     allow_multi, face_maker_class, Links, ReadBoolean, ReadMultiFace, ReadProfile, ReadSelection,

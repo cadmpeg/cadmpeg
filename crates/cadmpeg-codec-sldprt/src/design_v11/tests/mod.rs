@@ -1617,6 +1617,50 @@ const NESTED_FOLDERS: &[u8] = br#"<Keywords Name="Bracket">
             </Feature>
         </Keywords>"#;
 
+/// The history of an inserted part brings an Origin feature of its own, whose number another
+/// node of the part has.
+#[test]
+fn a_further_origin_lies_on_the_first_one() {
+    use cadmpeg_ir::design::construction::InputReference;
+    use cadmpeg_ir::design::selection::{PickTarget, Picks};
+
+    let keywords = br#"<Keywords Name="Part">
+        <Sketch Name="Origin" Type="Origin" id="5"/>
+        <Extrusion Name="Boss" Type="BossExtrude" id="7"/>
+        <Sketch Name="Inner Origin" Type="Origin" id="4"/>
+    </Keywords>"#;
+    let origin = "moOriginProfileFeature_c";
+    let ir = part_with_history(
+        keywords,
+        &[(origin, "Origin", 5), (origin, "Inner Origin", 4)],
+    );
+    let target = |name: &str| {
+        let FeatureOperation::Datum(datum) = &design::feature(&ir, name).definition.operation
+        else {
+            panic!("{name} is no datum");
+        };
+        let DatumElement::Points(points) = &datum.element else {
+            panic!("{name} is no point");
+        };
+        let Some(InputReference::Picks(selection)) = &points[0].inputs[0].reference else {
+            panic!("{name} picks nothing");
+        };
+        let Picks::Named(picks) = &selection.picks else {
+            panic!("{name} names nothing");
+        };
+        picks.as_slice()[0].target.clone()
+    };
+    assert!(matches!(target("Origin"), PickTarget::Principal { .. }));
+    let first = design::feature(&ir, "Origin").id.clone();
+    assert_eq!(
+        target("Inner Origin"),
+        PickTarget::Datum {
+            feature: first,
+            part: None
+        }
+    );
+}
+
 #[test]
 fn folder_without_a_member_run_is_reported_and_end_marker_is_not_a_folder() {
     let keywords = br#"<Keywords Name="Part">

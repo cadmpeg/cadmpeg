@@ -286,7 +286,7 @@ fn a_pole_loop_is_dropped_and_its_face_written() {
     ir.geometry.pcurves.push(pcurve);
     ir.geometry.points.push(Point::new(
         point.clone(),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.5, 0.5, 0.0)).expect("finite"),
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.5, 0.5, 0.0)).expect("finite"),
         None,
     ));
     ir.geometry
@@ -360,7 +360,8 @@ fn an_open_edge_with_no_stated_range_is_written_between_its_vertices() {
         .map(|edge| {
             (
                 edge.id.to_string(),
-                edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+                edge.param_range()
+                    .map(cadmpeg_ir::scalar::FiniteVector::get),
             )
         })
         .collect::<Vec<_>>();
@@ -434,8 +435,12 @@ fn an_open_edge_whose_vertex_misses_its_spline_is_written_with_record_invalid() 
     let position = row.position().get();
     *row = cadmpeg_ir::topology::Point::new(
         point,
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(position.x, position.y + 1.0, position.z))
-            .expect("finite"),
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(
+            position.x,
+            position.y + 1.0,
+            position.z,
+        ))
+        .expect("finite"),
         None,
     );
     ir.geometry

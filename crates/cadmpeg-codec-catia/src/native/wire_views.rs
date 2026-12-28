@@ -4,7 +4,7 @@
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 use serde::Serialize;
 
 use super::owner_chart::CatiaOwnerChartRelation;
@@ -118,7 +118,7 @@ struct CatiaConsolidatedCircleWireRef<'a> {
     frame_token: u8,
     center_pair: &'a FiniteVector<2>,
     radius: &'a cadmpeg_ir::scalar::PositiveLength,
-    range: &'a cadmpeg_ir::topology::IncreasingParameterInterval,
+    range: &'a cadmpeg_ir::scalar::IncreasingParameterInterval,
     full_circle: bool,
     chart_shift: &'a FiniteReal,
 }

@@ -790,14 +790,14 @@ fn generated_inline_pcurve_tail_requires_four_adjacent_booleans() {
     assert_eq!(
         complete
             .uv_offset()
-            .map(cadmpeg_ir::units::FiniteVector::get),
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([-1.0, 2.0])
     );
 
     let short = decode(synthetic_geometry_with_short_pcurve_tail_smbh());
     assert_eq!(short.native_tail_flags(), None);
     assert_eq!(
-        short.uv_offset().map(cadmpeg_ir::units::FiniteVector::get),
+        short.uv_offset().map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([-1.0, 2.0])
     );
 }
@@ -871,7 +871,9 @@ fn generated_f3d_rewrites_nurbs_pcurve_control_points() {
     assert_eq!(pcurve.wrapper_reversed(), Some(false));
     assert_eq!(pcurve.native_tail_flags(), Some([true, false, true, false]));
     assert_eq!(
-        pcurve.uv_offset().map(cadmpeg_ir::units::FiniteVector::get),
+        pcurve
+            .uv_offset()
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([-1.0, 2.0])
     );
     assert_eq!(
@@ -907,7 +909,7 @@ fn generated_f3d_rewrites_nurbs_pcurve_control_points() {
             Ok::<_, &str>(cadmpeg_ir::geometry::pcurve::PcurveInlineForm::new(
                 previous.wrapper_reversed,
                 previous.native_tail_flags,
-                cadmpeg_ir::units::FiniteVector::new(replacement).expect("finite fixture range"),
+                cadmpeg_ir::scalar::FiniteVector::new(replacement).expect("finite fixture range"),
                 previous.fit_tolerance(),
             ))
         })
@@ -945,7 +947,7 @@ fn generated_f3d_scopes_inline_pcurve_edits() {
             if pole_index == 0 {
                 point.u = -0.75;
             }
-            cadmpeg_ir::units::FinitePoint2::new(point).ok_or(())
+            cadmpeg_ir::scalar::FinitePoint2::new(point).ok_or(())
         })
         .expect("pole edit admission");
     let cadmpeg_ir::geometry::pcurve::PcurveMetadata::AsmInline { form: inline } =
@@ -986,7 +988,7 @@ fn generated_f3d_rewrites_rational_pcurve_weights() {
             if pole_index == 0 {
                 point.u = -0.25;
             }
-            cadmpeg_ir::units::FinitePoint2::new(point).ok_or(())
+            cadmpeg_ir::scalar::FinitePoint2::new(point).ok_or(())
         })
         .expect("pole edit admission");
     let mut weights = nurbs.pole_rows().weights();
@@ -1032,7 +1034,9 @@ fn generated_f3d_rewrites_ref_form_pcurve_geometry_and_offset() {
     assert_eq!(pcurve.wrapper_reversed(), None);
     assert_eq!(pcurve.fit_tolerance(), None);
     assert_eq!(
-        pcurve.uv_offset().map(cadmpeg_ir::units::FiniteVector::get),
+        pcurve
+            .uv_offset()
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([-2.0, 4.0])
     );
     let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs } = &mut pcurve.geometry else {
@@ -1047,7 +1051,7 @@ fn generated_f3d_rewrites_ref_form_pcurve_geometry_and_offset() {
             if pole_index == 1 {
                 point.v = 3.5;
             }
-            cadmpeg_ir::units::FinitePoint2::new(point).ok_or(())
+            cadmpeg_ir::scalar::FinitePoint2::new(point).ok_or(())
         })
         .expect("pole edit admission");
     edit::replace(nurbs, |previous| {
@@ -1069,7 +1073,7 @@ fn generated_f3d_rewrites_ref_form_pcurve_geometry_and_offset() {
     else {
         panic!("decoded fixture uses general pcurve metadata")
     };
-    metadata.uv_offset = Some(cadmpeg_ir::units::FiniteVector::new([-3.0, 5.0]).unwrap());
+    metadata.uv_offset = Some(cadmpeg_ir::scalar::FiniteVector::new([-3.0, 5.0]).unwrap());
     let expected = pcurve.clone();
 
     let mut regenerated = Vec::new();

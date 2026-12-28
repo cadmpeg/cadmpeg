@@ -38,7 +38,12 @@ fn split_of(feature: &str, side: SplitSide, from: TopoName) -> TopoName {
     }
 }
 
-fn push_datum(ir: &mut CadIr, name: &str, input: ConstructionInput, resolved: PlaneValue) {
+pub(super) fn push_datum(
+    ir: &mut CadIr,
+    name: &str,
+    input: ConstructionInput,
+    resolved: PlaneValue,
+) {
     design::push_feature(
         ir,
         name,

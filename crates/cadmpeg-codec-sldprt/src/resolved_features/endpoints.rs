@@ -293,7 +293,7 @@ pub(super) fn extended_selector44_indexed_line(payload: &[u8], offset: usize) ->
 }
 
 struct LinkedProfileCurveRecord {
-    inline: cadmpeg_ir::units::FiniteVector<2>,
+    inline: cadmpeg_ir::scalar::FiniteVector<2>,
     references: [u32; 2],
     state: u16,
     reference_count: u16,
@@ -911,7 +911,7 @@ fn current_wide_arc_direct_markers<'a>(
     let [Some(start), Some(end)] = direct.map(|marker| {
         marker
             .coordinates_m
-            .map(cadmpeg_ir::units::FiniteVector::get)
+            .map(cadmpeg_ir::scalar::FiniteVector::get)
     }) else {
         return None;
     };
@@ -922,7 +922,7 @@ fn current_wide_arc_direct_markers<'a>(
         }
         let Some([u, v]) = marker
             .coordinates_m
-            .map(cadmpeg_ir::units::FiniteVector::get)
+            .map(cadmpeg_ir::scalar::FiniteVector::get)
         else {
             continue;
         };
@@ -1590,7 +1590,7 @@ pub(super) fn inferred_point_coordinates_by_index(
         }
         let Some(point) = marker
             .coordinates_m
-            .map(cadmpeg_ir::units::FiniteVector::get)
+            .map(cadmpeg_ir::scalar::FiniteVector::get)
         else {
             continue;
         };
@@ -1840,7 +1840,7 @@ pub(super) fn extended_declared_inline_line_endpoints(
     payload: &[u8],
     curve: &SketchInputEntity,
     markers: &[&SketchInputEntity],
-) -> Option<[cadmpeg_ir::units::FiniteVector<2>; 2]> {
+) -> Option<[cadmpeg_ir::scalar::FiniteVector<2>; 2]> {
     let offset = usize::try_from(curve.offset()).ok()?;
     let declaration = payload.get(offset + 96..offset + 106)?;
     let declaration_id = View::u16_le_at(declaration, 0)?;
@@ -1883,7 +1883,7 @@ pub(super) fn extended_linked_inline_line_endpoints(
     payload: &[u8],
     curve: &SketchInputEntity,
     markers: &[&SketchInputEntity],
-) -> Option<[cadmpeg_ir::units::FiniteVector<2>; 2]> {
+) -> Option<[cadmpeg_ir::scalar::FiniteVector<2>; 2]> {
     let offset = usize::try_from(curve.offset()).ok()?;
     if !has_prefix(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER) {
         return None;
@@ -1924,7 +1924,7 @@ pub(super) fn extended_identity_inline_line_endpoints(
     payload: &[u8],
     curve: &SketchInputEntity,
     markers: &[&SketchInputEntity],
-) -> Option<[cadmpeg_ir::units::FiniteVector<2>; 2]> {
+) -> Option<[cadmpeg_ir::scalar::FiniteVector<2>; 2]> {
     let offset = usize::try_from(curve.offset()).ok()?;
     if !extended_identity_inline_line_record(payload, offset) {
         return None;
@@ -2207,7 +2207,7 @@ pub(super) fn coordinate_circle_radius(
             .map(|marker| {
                 marker
                     .coordinates_m
-                    .map(cadmpeg_ir::units::FiniteVector::get)
+                    .map(cadmpeg_ir::scalar::FiniteVector::get)
             })
         else {
             continue;
@@ -2898,7 +2898,7 @@ pub(super) fn coordinate_ellipse_axes(
     let [Some(first), Some(second), Some(third), Some(fourth)] = corners.map(|marker| {
         marker
             .coordinates_m
-            .map(cadmpeg_ir::units::FiniteVector::get)
+            .map(cadmpeg_ir::scalar::FiniteVector::get)
     }) else {
         return None;
     };

@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use super::connectors::{self, Linked, Proxies};
 use super::graph::Graph;

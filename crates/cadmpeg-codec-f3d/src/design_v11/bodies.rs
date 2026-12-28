@@ -17,9 +17,9 @@ use cadmpeg_ir::design::options::{
 use cadmpeg_ir::design::selection::SetSelection;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{FiniteReal, Length, NonZeroReal, PositiveLength};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::Exactness;
 
 use super::body::{Source, MM_PER_CM};
@@ -432,12 +432,19 @@ pub(super) fn offset_faces(
     source: &mut Source<'_>,
 ) -> FeatureOperation {
     const FACES: &str = "the offset faces";
-    let faces = match source.read.bound_move_faces(source.feature) {
+    let group = source.group(DesignOperandRole::ROLE_0X10);
+    let moved = source
+        .read
+        .bound_move_faces(source.feature)
+        .filter(|picks| {
+            group.is_none_or(|group| !source.read.members_state(source.scope, group, picks))
+        });
+    let faces = match moved {
         Some(picks) => {
             source.bound_move_faces = true;
             source.selection(picks, FACES)
         }
-        None => match source.group(DesignOperandRole::ROLE_0X10) {
+        None => match group {
             Some(group) => source.members(Some(group), FACES),
             None => {
                 let records = source

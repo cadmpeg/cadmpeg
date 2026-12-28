@@ -17,8 +17,8 @@ use cadmpeg_ir::design::selection::{Anchor, MemberOrder, Members, PickTarget, Pi
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{InteriorAngle, PositiveLength, SlopeAngle};
-use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 use super::super::names::native;
