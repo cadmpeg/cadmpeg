@@ -415,7 +415,10 @@ token even when it emits more than one channel.
 
 `_principal_sys_units_id` is a complete compact integer that identifies the
 active coordinate unit system. All declarations must agree on the complete
-integer value. A two-byte selector is not identified by its first byte alone.
+integer value. Declarations are scanned from section bodies (excluding section
+headers, thumbnails, and raw compressed bodies); sections with a known role
+decide first, and opaque sections are consulted under the same agreement rule
+only when no known-role section declares a unit. A two-byte selector is not identified by its first byte alone.
 When the length unit is unread, transferred geometry uses millimetres and
 reports `geometry.length-unit-assumed`.
 

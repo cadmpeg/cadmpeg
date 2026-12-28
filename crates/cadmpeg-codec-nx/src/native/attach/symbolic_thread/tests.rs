@@ -175,6 +175,38 @@ fn symbolic_thread_selection_abstains_for_zero_multiple_or_incomplete_ownership(
     assert_eq!(selected(&missing), FaceOperand::Unread);
 }
 
+#[test]
+fn coaxial_split_cylinders_straddling_axis_sign_threshold_cluster_together() {
+    let ir = {
+        let mut ir = fixture(&[("first", "a", 1.), ("second", "a", 1.)]);
+        for (index, axis) in [
+            Vector3::new(1.01e-10, 0., -1.),
+            Vector3::new(-0.99e-10, 0., 1.),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) =
+                &mut ir.geometry.surfaces[index].geometry
+            else {
+                panic!("expected cylinder surface");
+            };
+            *cylinder = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                Point3::new(0., 0., 0.),
+                axis,
+                Vector3::new(0., 1., 0.),
+                1.,
+            )
+            .unwrap();
+        }
+        ir
+    };
+    let FaceOperand::Resolved { faces, .. } = selected(&ir) else {
+        panic!("coaxial split half-cylinders straddling |x|=1e-10 must cluster as one cylinder");
+    };
+    assert_eq!(faces.len(), 2);
+}
+
 fn thread_with(
     id: &str,
     op: &str,
