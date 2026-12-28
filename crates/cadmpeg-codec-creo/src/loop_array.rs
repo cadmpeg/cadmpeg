@@ -87,8 +87,7 @@ fn find_named_field(data: &[u8], start: usize, end: usize, name: &[u8]) -> Optio
 }
 
 fn compact_at(data: &[u8], offset: usize, end: usize) -> Option<(u32, usize)> {
-    crate::psb::complete_compact_int(data, offset)
-        .filter(|&(_, next)| next == offset + 1 || next <= end)
+    crate::psb::compact_int(data, offset).filter(|&(_, next)| next == offset + 1 || next <= end)
 }
 
 fn prototype_close(data: &[u8], start: usize, end: usize, class_id: u32) -> Option<usize> {

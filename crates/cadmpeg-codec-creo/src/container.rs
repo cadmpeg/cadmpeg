@@ -1219,10 +1219,9 @@ fn read_array_count(region: &[u8], label: &[u8]) -> Result<Option<u32>, CodecErr
             for _ in 0..3 {
                 match region.get(p) {
                     Some(&psb::token::ARRAY_OPEN) => {
-                        let (count, _) =
-                            psb::complete_compact_int(region, p + 1).ok_or_else(|| {
-                                CodecError::malformed("incomplete geometry census count")
-                            })?;
+                        let (count, _) = psb::compact_int(region, p + 1).ok_or_else(|| {
+                            CodecError::malformed("incomplete geometry census count")
+                        })?;
                         let Some(sum) = total.checked_add(count) else {
                             return Err(CodecError::malformed(format!(
                                 "creo `{}` namespace array at offset {pos} declares {count} \
@@ -1303,9 +1302,7 @@ fn binary_principal_unit_in_sections(sections: &[ScannedSection<'_>]) -> BinaryU
         };
         let mut from = 0;
         while let Some(found) = find(body, PRINCIPAL_UNIT_ID, from) {
-            let Some((value, end)) =
-                psb::complete_compact_int(body, found + PRINCIPAL_UNIT_ID.len())
-            else {
+            let Some((value, end)) = psb::compact_int(body, found + PRINCIPAL_UNIT_ID.len()) else {
                 state.2 = true;
                 break;
             };
@@ -1950,7 +1947,7 @@ fn structural_feature_ids(
                 from = start;
                 continue;
             };
-            let (count, mut cursor) = psb::complete_compact_int(payload, start + 1)
+            let (count, mut cursor) = psb::compact_int(payload, start + 1)
                 .ok_or_else(|| CodecError::malformed("incomplete parent-feature count"))?;
             for _ in 0..count {
                 let (id, next) = psb::packed_compact_int(payload, cursor)
@@ -2464,8 +2461,7 @@ fn geomlists_value(sections: &[ScannedSection<'_>], label: &[u8]) -> Option<u32>
         .find(|section| section.section.name() == "Geomlists")?;
     let payload = section.region;
     let value_offset = find(payload, label, 0)? + label.len();
-    let (count, after) = psb::compact_int(payload, value_offset);
-    (after > value_offset).then_some(count)
+    psb::compact_int(payload, value_offset).map(|(count, _)| count)
 }
 
 fn legacy_geom_depend_value(persistence: &legacy::Persistence, field_name: &str) -> Option<u32> {

@@ -225,12 +225,12 @@ fn triangle_strip(
     let strip_lengths = || {
         let opener = cadmpeg_core::bytes::find(record, ACCUM)? + ACCUM.len();
         (record.get(opener) == Some(&psb::token::ARRAY_OPEN)).then_some(())?;
-        let (count, start) = psb::complete_compact_int(record, opener + 1)?;
+        let (count, start) = psb::compact_int(record, opener + 1)?;
         let mut cursor = psb::Cursor::at(record, start);
         let mut previous = 0;
         (0..count)
             .map(|_| {
-                let end = cursor.take_with(psb::complete_compact_int)?;
+                let end = cursor.take_with(psb::compact_int)?;
                 let length = end.checked_sub(previous).filter(|length| *length >= 3)?;
                 previous = end;
                 Some(length)
@@ -292,7 +292,7 @@ pub(crate) fn scalar_arrays(data: &[u8]) -> Vec<PrimitiveScalarArray> {
             if data.get(opener) != Some(&psb::token::ARRAY_OPEN) {
                 continue;
             }
-            let Some((count, start)) = psb::complete_compact_int(data, opener + 1) else {
+            let Some((count, start)) = psb::compact_int(data, opener + 1) else {
                 continue;
             };
             let Some(capacity) =

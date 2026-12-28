@@ -92,8 +92,8 @@ pub(crate) struct DimensionedScalarHeader {
 
 pub(crate) fn dimensioned_scalar_header(body: &[u8]) -> Option<DimensionedScalarHeader> {
     (body.first() == Some(&crate::psb::token::SCALAR_BODY)).then_some(())?;
-    let (dimensions, cursor) = crate::psb::complete_compact_int(body, 1)?;
-    let (count, values_start) = crate::psb::complete_compact_int(body, cursor)?;
+    let (dimensions, cursor) = crate::psb::compact_int(body, 1)?;
+    let (count, values_start) = crate::psb::compact_int(body, cursor)?;
     let slot_count = usize::try_from(dimensions)
         .ok()?
         .checked_mul(usize::try_from(count).ok()?)?;
@@ -364,8 +364,8 @@ pub(crate) fn decode_in_lane(
             {
                 return Some((0.0, offset + 1));
             }
-            let (index, end) = compact_int(data, offset + 1);
-            (end > offset + 1).then(|| cache.value(index).map(|value| (value, end)))?
+            let (index, end) = compact_int(data, offset + 1)?;
+            Some((cache.value(index)?, end))
         }
         0x9e | 0xa3 => {
             let tail = data.get(offset + 1..offset + 7)?;
@@ -2827,8 +2827,8 @@ pub(crate) fn decode_stateful_scalar_run(
                 | StatefulScalarKind::RevolutionEndpoint
         ) =>
         {
-            let (count, end) = compact_int(body, cursor + 1);
-            (end > cursor + 1 && count > 0).then_some(())?;
+            let (count, end) = compact_int(body, cursor + 1)?;
+            (count > 0).then_some(())?;
             (previous?, usize::try_from(count).ok()?, end)
         }
         0x18 => (0.0, 1, cursor + 1),

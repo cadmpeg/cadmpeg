@@ -44,7 +44,7 @@ fn attribute_end(record: &[u8], at: usize) -> Option<usize> {
         record.get(at..end)?;
         Some(end)
     } else {
-        psb::complete_compact_int(record, at).map(|(_, end)| end)
+        psb::compact_int(record, at).map(|(_, end)| end)
     }
 }
 
@@ -86,7 +86,7 @@ fn quilt_records(payloads: &[&[u8]], head: u32) -> Option<Vec<Quilt>> {
         _ => return None,
     };
     (region.get(open) == Some(&token::ARRAY_OPEN)).then_some(())?;
-    let (count, _) = psb::complete_compact_int(region, open.checked_add(1)?)?;
+    let (count, _) = psb::compact_int(region, open.checked_add(1)?)?;
     let first = Quilt {
         id: value(region, b"\xe0\x01quilt_id\0")?,
         feature: value(region, b"\xe0\x01feat_id\0")?,

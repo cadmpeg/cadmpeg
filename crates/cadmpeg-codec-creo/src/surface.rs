@@ -603,22 +603,14 @@ fn parse_positional_spline_replay(
     else {
         return Ok(None);
     };
-    let Some(mut cursor) = envelope_close.checked_add(1) else {
+    let tangent_conditions = envelope_close
+        .checked_add(1)
+        .and_then(|start| psb::int_run(body, start, shape.tangent_conditions.len(), compact_int));
+    let Some((_, mut cursor)) =
+        tangent_conditions.filter(|(values, _)| *values == shape.tangent_conditions)
+    else {
         return Ok(None);
     };
-
-    let mut replay_tangent_conditions = [0; 2];
-    for condition in &mut replay_tangent_conditions {
-        let (value, next) = compact_int(body, cursor);
-        if next <= cursor {
-            return Ok(None);
-        }
-        *condition = value;
-        cursor = next;
-    }
-    if replay_tangent_conditions != shape.tangent_conditions {
-        return Ok(None);
-    }
 
     let Some(point_count) = shape.point_count.checked_mul(3) else {
         return Ok(None);
@@ -2926,10 +2918,9 @@ fn surface_array_frames(payload: &[u8]) -> impl Iterator<Item = SurfaceArrayFram
         if payload.get(start) != Some(&psb::token::ARRAY_OPEN) {
             continue;
         }
-        let (count, after_count) = compact_int(payload, start + 1);
-        if after_count == start + 1 {
+        let Some((count, after_count)) = compact_int(payload, start + 1) else {
             continue;
-        }
+        };
         let Ok(count) = usize::try_from(count) else {
             continue;
         };
@@ -3416,30 +3407,21 @@ fn parsed_named_surface_value(
                 .map(SurfaceNamedValue::ScalarSequence),
         );
     }
+    let to_the_end = |start| {
+        let (value, end) = compact_int(body, start)?;
+        (end == body.len()).then_some(Ok(SurfaceNamedValue::CompactInt(value)))
+    };
     if name == "flip" {
-        if body.first() == Some(&0xf1) {
-            let (value, end) = compact_int(body, 1);
-            if end > 1 && end == body.len() {
-                return Some(Ok(SurfaceNamedValue::CompactInt(value)));
-            }
-        }
-        return None;
+        return (body.first() == Some(&0xf1))
+            .then(|| to_the_end(1))
+            .flatten();
     }
     if name == "offset_type" {
-        let (value, separator) = compact_int(body, 0);
-        if let Some(reference_start) = separator.checked_add(2) {
-            if separator > 0
-                && body
-                    .get(separator..)
-                    .is_some_and(|rest| rest.starts_with(&[0xf1, psb::token::ENTITY_REF]))
-            {
-                let (reference, end) = psb::reference_id(body, reference_start).ok()?;
-                if reference != 0 && end == body.len() {
-                    return Some(Ok(SurfaceNamedValue::CompactInt(value)));
-                }
-            }
-        }
-        return None;
+        let (value, separator) = compact_int(body, 0)?;
+        let reference = body.get(separator..)?.strip_prefix(&[0xf1])?;
+        let (id, end) = psb::entity_ref(reference, 0)?;
+        return (id != 0 && end == reference.len())
+            .then_some(Ok(SurfaceNamedValue::CompactInt(value)));
     }
     if body.first() == Some(&psb::token::ARRAY_OPEN) {
         if let Some((count, Some((start_id, _)), next)) = psb::array_count_and_entity_ref(body, 0) {
@@ -3453,9 +3435,7 @@ fn parsed_named_surface_value(
                 }
             }
         }
-        let (count, mut cursor) = compact_int(body, 1);
-        if cursor > 1 {
-            let values_start = cursor;
+        if let Some((count, values_start)) = compact_int(body, 1) {
             if matches!(name, "u_params" | "v_params") {
                 let remaining = body.get(values_start..)?;
                 bounded_len(u64::from(count), 1, remaining.len())?;
@@ -3471,25 +3451,22 @@ fn parsed_named_surface_value(
                 return arrays::CountedScalars::from_tokens(extent, slots)
                     .map(|array| Ok(SurfaceNamedValue::CountedScalarArray(array)));
             }
-            let mut values = Vec::new();
-            for _ in 0..count {
-                let (value, next) = if name == "parent_feats" {
-                    let (value, next) = psb::packed_compact_int(body, cursor)?;
-                    (value, next)
-                } else {
-                    compact_int(body, cursor)
-                };
-                if next == cursor {
-                    break;
+            let length = usize::try_from(count).ok()?;
+            let parents = name == "parent_feats";
+            let integers = if parents {
+                Some(psb::int_run(
+                    body,
+                    values_start,
+                    length,
+                    psb::packed_compact_int,
+                )?)
+            } else {
+                psb::int_run(body, values_start, length, compact_int)
+            };
+            if let Some((values, end)) = integers {
+                if end == body.len() || parents && parent_feature_array_trailer(&body[end..]) {
+                    return Some(Ok(SurfaceNamedValue::CompactIntArray(values)));
                 }
-                values.push(value);
-                cursor = next;
-            }
-            if Some(values.len()) == usize::try_from(count).ok() && cursor == body.len() {
-                return Some(Ok(SurfaceNamedValue::CompactIntArray(values)));
-            }
-            if name == "parent_feats" && parent_feature_array_trailer(&body[cursor..]) {
-                return Some(Ok(SurfaceNamedValue::CompactIntArray(values)));
             }
             if name == "params" {
                 let remaining = admitted_counted_parameter_body(body, values_start, count)?;
@@ -3590,21 +3567,12 @@ fn parsed_named_surface_value(
         return Some(Ok(SurfaceNamedValue::ScalarArray(array)));
     }
     if compact_integer_field {
-        let (value, end) = compact_int(body, 0);
-        if end == body.len() && end != 0 {
-            return Some(Ok(SurfaceNamedValue::CompactInt(value)));
-        }
-        return None;
+        return to_the_end(0);
     }
     if let Some((values, _)) = named_scalar_sequence(name, body, cache) {
         return Some(Ok(SurfaceNamedValue::ScalarSequence(values)));
     }
-    let (value, end) = compact_int(body, 0);
-    if !scalar_field && end == body.len() && end != 0 {
-        Some(Ok(SurfaceNamedValue::CompactInt(value)))
-    } else {
-        None
-    }
+    (!scalar_field).then(|| to_the_end(0)).flatten()
 }
 
 fn named_scalar_sequence(
@@ -4084,8 +4052,8 @@ fn decode_row_scalar(
 fn torus_outline_markers(body: &[u8]) -> impl Iterator<Item = (usize, usize, u32)> + '_ {
     (0..body.len()).filter_map(|offset| {
         (body.get(offset..offset + 3) == Some(&[0x01, 0x12, 0x50])).then_some(())?;
-        let (selector, end) = compact_int(body, offset + 3);
-        (end > offset + 3).then_some((offset, end, selector))
+        let (selector, end) = compact_int(body, offset + 3)?;
+        Some((offset, end, selector))
     })
 }
 
@@ -5915,16 +5883,11 @@ fn parse_surface_contour_chain(
         if cursor.checked_add(2).is_none_or(|next| next > end) {
             return Ok(None);
         }
-        let Some(head) = payload.get(cursor..cursor + 2) else {
+        let Some((curve_header_id, after_head)) =
+            compact_int(payload, cursor).filter(|&(id, after)| after == cursor + 2 && id != 0)
+        else {
             return Ok(None);
         };
-        if !(0x80..=0xbf).contains(&head[0]) {
-            return Ok(None);
-        }
-        let (curve_header_id, after_head) = compact_int(payload, cursor);
-        if after_head != cursor + 2 || curve_header_id == 0 {
-            return Ok(None);
-        }
         let Some(&trv) = payload.get(after_head) else {
             return Ok(None);
         };
@@ -7415,12 +7378,9 @@ fn sequential_named_local_system_prefix(
     let mut cursor = 0;
     while cursor < body.len() && slots.len() < count {
         if body.get(cursor) == Some(&0xe7) {
-            let (inherited_count, next) = compact_int(body, cursor + 1);
-            let Ok(inherited_count) = usize::try_from(inherited_count) else {
-                return None;
-            };
-            if next <= cursor + 1
-                || inherited_count == 0
+            let (inherited_count, next) = compact_int(body, cursor + 1)?;
+            let inherited_count = usize::try_from(inherited_count).ok()?;
+            if inherited_count == 0
                 || slots
                     .len()
                     .checked_add(inherited_count)
@@ -8364,14 +8324,12 @@ impl ApexConeHalfAngle {
 }
 
 fn id_ending_at(payload: &[u8], type_offset: usize) -> Option<(u32, usize)> {
-    if type_offset >= 2 && matches!(payload[type_offset - 2], 0x80..=0xbf) {
-        let (value, end) = compact_int(payload, type_offset - 2);
-        if end == type_offset {
-            return Some((value, type_offset - 2));
-        }
-    }
-    let start = type_offset.checked_sub(1)?;
-    (payload[start] < 0x80).then_some((u32::from(payload[start]), start))
+    let field = payload.get(..type_offset)?;
+    [2, 1].into_iter().find_map(|length| {
+        let start = type_offset.checked_sub(length)?;
+        let (value, end) = compact_int(field, start)?;
+        (end == type_offset).then_some((value, start))
+    })
 }
 
 #[cfg(test)]

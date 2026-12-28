@@ -92,7 +92,7 @@ fn unique_label(data: &[u8], label: &[u8]) -> Option<usize> {
 fn counted_array<'a>(data: &'a [u8], label: &[u8]) -> Option<(usize, u32, View<'a>)> {
     let offset = unique_label(data, label)?;
     let count_offset = offset.checked_add(label.len())?;
-    let (count, begin) = crate::psb::complete_compact_int(data, count_offset)?;
+    let (count, begin) = crate::psb::compact_int(data, count_offset)?;
     let mut view = View::over_retained(data);
     view.seek(begin)?;
     Some((offset, count, view))
@@ -311,7 +311,7 @@ pub(crate) fn unit_length_name(data: &[u8]) -> Option<String> {
     if data.get(count_offset) != Some(&0xf8) {
         return None;
     }
-    let (count, mut cursor) = crate::psb::complete_compact_int(data, count_offset.checked_add(1)?)?;
+    let (count, mut cursor) = crate::psb::compact_int(data, count_offset.checked_add(1)?)?;
     let count = usize::try_from(count).ok()?;
     let mut names = Vec::new();
     for _ in 0..count {

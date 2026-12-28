@@ -130,11 +130,11 @@ fn config_names(payload: &[u8]) -> std::collections::BTreeMap<u32, String> {
         };
         let value = &payload[start..start + length];
         let after = start + length + 1;
-        let Some((id, after_id)) = crate::psb::complete_compact_int(payload, after) else {
+        let Some((id, after_id)) = crate::psb::compact_int(payload, after) else {
             from = at + 1;
             continue;
         };
-        let Some((ref_type, end)) = crate::psb::complete_compact_int(payload, after_id) else {
+        let Some((ref_type, end)) = crate::psb::compact_int(payload, after_id) else {
             from = after_id.max(at + 1);
             continue;
         };

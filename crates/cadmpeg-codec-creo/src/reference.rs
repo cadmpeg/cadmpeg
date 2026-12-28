@@ -490,7 +490,7 @@ fn conic_point_at(
     cache: &ScalarCache,
 ) -> Option<(FinitePoint3, usize)> {
     (data.get(array_open) == Some(&crate::psb::token::ARRAY_OPEN)).then_some(())?;
-    let (count, after_count) = crate::psb::complete_compact_int(data, array_open + 1)?;
+    let (count, after_count) = crate::psb::compact_int(data, array_open + 1)?;
     (count == 3).then_some(())?;
     let mut cursor = crate::psb::Cursor::at(data, after_count);
     let mut values = [0.0; 3];
@@ -621,13 +621,12 @@ fn named_conic(
     offset: usize,
     cache: &ScalarCache,
 ) -> Option<ReferenceConic> {
-    let integer =
-        |field, from| crate::psb::complete_compact_int(block, conic_field(block, from, field)?);
+    let integer = |field, from| crate::psb::compact_int(block, conic_field(block, from, field)?);
     let real = |field, from| {
         let (value, next) = coordinate(block, conic_field(block, from, field)?, cache)?;
         Some((FiniteReal::new(value)?, next))
     };
-    let (entity_id, next) = crate::psb::complete_compact_int(block, id_start)?;
+    let (entity_id, next) = crate::psb::compact_int(block, id_start)?;
     let (type_id, next) = integer(1, next)?;
     let (flip, next) = integer(2, next)?;
     let (start, next) = conic_point_at(block, conic_field(block, next, 3)?, cache)?;
@@ -734,7 +733,7 @@ fn positional_conic(
         return Err(UnreadRow::Fields);
     }
     let type_id = ConicType::from(row.type_id);
-    let flip = crate::psb::complete_compact_int(row.body, POSITIONAL_CONIC_GENERAL_INFO.len());
+    let flip = crate::psb::compact_int(row.body, POSITIONAL_CONIC_GENERAL_INFO.len());
     let Some((flip, fields)) = flip else {
         return Err(match type_id {
             ConicType::Ellipse => UnreadRow::EllipseFlipPrefix,
@@ -935,8 +934,7 @@ fn entity_list_rows<'a>(payload: &'a [u8], list: &[u8]) -> Vec<EntityListRow<'a>
             if !matching_row_id(payload, close, entity_id) {
                 continue;
             }
-            let Some((type_id, after_type)) = crate::psb::complete_compact_int(payload, after_id)
-            else {
+            let Some((type_id, after_type)) = crate::psb::compact_int(payload, after_id) else {
                 continue;
             };
             if payload.get(after_type) != Some(&0xe2) {

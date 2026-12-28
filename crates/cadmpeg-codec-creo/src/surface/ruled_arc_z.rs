@@ -141,8 +141,8 @@ fn decode_height(body: &[u8], offset: usize, cache: &scalar::ScalarCache) -> Opt
             .get(offset + 1)
             .and_then(|_| {
                 let next = offset + 1;
-                let (_, end) = psb::complete_compact_int(body, next)?;
-                (psb::complete_compact_int(body, end).map(|(k, _)| k) == Some(15)).then_some(())
+                let (_, end) = psb::compact_int(body, next)?;
+                (psb::compact_int(body, end).map(|(k, _)| k) == Some(15)).then_some(())
             })
             .is_some())
     {
@@ -189,7 +189,7 @@ fn decode_arc_z_rail(
     cache: &scalar::ScalarCache,
 ) -> Option<(PositionalRuledArcZRail, usize)> {
     let mut cursor = consume_entity_id(body, start)?;
-    let (entity_type, next) = psb::complete_compact_int(body, cursor)?;
+    let (entity_type, next) = psb::compact_int(body, cursor)?;
     (entity_type == 15).then_some(())?;
     cursor = consume_gen_info(body, next)?;
     let (flip, next) = decode_flip(body, cursor)?;
@@ -271,7 +271,7 @@ fn consume_entity_id(body: &[u8], start: usize) -> Option<usize> {
     match *body.get(start)? {
         0xf6 => Some(start + 1),
         psb::token::ENTITY_REF => psb::skip_entity_ref(body, start),
-        _ => psb::complete_compact_int(body, start).map(|(_, next)| next),
+        _ => psb::compact_int(body, start).map(|(_, next)| next),
     }
 }
 
@@ -280,7 +280,7 @@ fn consume_gen_info(body: &[u8], start: usize) -> Option<usize> {
     let mut cursor = start + 1;
     if body.get(cursor) == Some(&psb::token::ENTITY_REF) {
         let (_, after_ref) = psb::reference_id(body, cursor + 1).ok()?;
-        let (_, after_sub) = psb::complete_compact_int(body, after_ref)?;
+        let (_, after_sub) = psb::compact_int(body, after_ref)?;
         cursor = after_sub;
     }
     Some(cursor)

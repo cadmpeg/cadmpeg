@@ -493,6 +493,8 @@ Unit-definition records can include inactive units. `history_scale` is a version
 | `80..bf XX` | Two-byte big-endian integer: `((head - 0x80) << 8) \| XX`. |
 | `c0..ff`    | Control or special-token range on typed paths.             |
 
+In a counted integer array of a surface prototype, and in the bare integers of its positional replay, `e4`, `e5`, and `e6` repeat the integer before them one, two, or three times, and `e7 <count>` repeats it that many times. `tan_cond f8 02 00 e4` states the integers 0 and 0.
+
 Reference identifiers use a narrower grammar in `crv_array` suffixes, DEPDB suffixes, and terminator validation:
 
 | Bytes       | Meaning                                                  |

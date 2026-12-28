@@ -121,7 +121,7 @@ fn arrays(body: &[u8], previous: Option<Extents>) -> Option<RowArrays> {
             (_, false) => 0xf8,
         };
         let extent = if body.get(cursor) == Some(&marker) {
-            let (count, end) = psb::complete_compact_int(body, cursor.checked_add(1)?)?;
+            let (count, end) = psb::compact_int(body, cursor.checked_add(1)?)?;
             cursor = end;
             usize::try_from(count).ok()?
         } else {

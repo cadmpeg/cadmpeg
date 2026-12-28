@@ -300,9 +300,8 @@ fn real(view: &mut View<'_>) -> Option<f64> {
 fn digits(view: &mut View<'_>) -> Option<()> {
     let length = match view.unread().first()? {
         0xf6 => 1,
-        _ => crate::psb::compact_int(view.unread(), 0).1,
+        _ => crate::psb::compact_int(view.unread(), 0)?.1,
     };
-    (length > 0).then_some(())?;
     view.skip(length)
 }
 

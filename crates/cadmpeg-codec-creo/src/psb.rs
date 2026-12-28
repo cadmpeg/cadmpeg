@@ -43,7 +43,7 @@ pub(crate) fn compact(view: &mut View<'_>) -> Option<u32> {
 }
 
 pub(crate) fn complete_compact(view: &mut View<'_>) -> Option<u32> {
-    let (value, end) = complete_compact_int(view.window(), view.position())?;
+    let (value, end) = compact_int(view.window(), view.position())?;
     view.seek(end)?;
     Some(value)
 }
@@ -74,7 +74,7 @@ pub(crate) type ArrayPrefix<'a> = (u32, Option<(u32, &'a [u8])>, usize);
 
 pub(crate) fn array_count_and_entity_ref(payload: &[u8], cursor: usize) -> Option<ArrayPrefix<'_>> {
     (payload.get(cursor) == Some(&token::ARRAY_OPEN)).then_some(())?;
-    let (count, mut cursor) = complete_compact_int(payload, cursor + 1)?;
+    let (count, mut cursor) = compact_int(payload, cursor + 1)?;
     let entity_ref = if payload.get(cursor) == Some(&token::ENTITY_REF) {
         let start = cursor;
         let (value, next) = entity_ref(payload, cursor)?;
@@ -246,16 +246,16 @@ pub(crate) fn token_at(data: &[u8], offset: usize) -> Option<Token> {
             Ok((_, end)) => (end - offset, TokenKind::EntityReference),
             Err(_) => (data.len() - offset, TokenKind::Truncated(head)),
         },
-        token::ARRAY_OPEN => match complete_compact_int(data, offset + 1) {
+        token::ARRAY_OPEN => match compact_int(data, offset + 1) {
             Some((_, end)) => (end - offset, TokenKind::ArrayOpen),
             None => (data.len() - offset, TokenKind::Truncated(head)),
         },
-        token::SCALAR_BODY => match complete_compact_int(data, offset + 1)
-            .and_then(|(_, end)| complete_compact_int(data, end))
-        {
-            Some((_, end)) => (end - offset, TokenKind::ScalarBody),
-            None => (data.len() - offset, TokenKind::Truncated(head)),
-        },
+        token::SCALAR_BODY => {
+            match compact_int(data, offset + 1).and_then(|(_, end)| compact_int(data, end)) {
+                Some((_, end)) => (end - offset, TokenKind::ScalarBody),
+                None => (data.len() - offset, TokenKind::Truncated(head)),
+            }
+        }
         token::ARRAY_CLOSE => (1, TokenKind::ArrayClose),
         0xe2 => (1, TokenKind::CompoundOpen),
         token::COMPOUND_CLOSE => (1, TokenKind::CompoundClose),
@@ -275,7 +275,7 @@ pub(crate) fn token_at(data: &[u8], offset: usize) -> Option<Token> {
         }
         0x46 | 0x2d if offset + 8 <= data.len() => (8, TokenKind::WorldCoordinate),
         0x46 | 0x2d => (data.len() - offset, TokenKind::Truncated(head)),
-        0..=0xbf => match complete_compact_int(data, offset) {
+        0..=0xbf => match compact_int(data, offset) {
             Some((_, end)) => (end - offset, TokenKind::CompactInt),
             None => (data.len() - offset, TokenKind::Truncated(head)),
         },
@@ -291,7 +291,14 @@ pub(crate) fn token_at(data: &[u8], offset: usize) -> Option<Token> {
     })
 }
 
-pub(crate) fn complete_compact_int(data: &[u8], offset: usize) -> Option<(u32, usize)> {
+/// The PSB compact integer at `offset`, and the offset after it
+/// ([spec §2.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#21-compact-integers)).
+///
+/// - `0x00..=0x7f`: one-byte direct value.
+/// - `0x80..=0xbf XX`: two-byte big-endian `((head - 0x80) << 8) | XX`.
+///
+/// `0xc0..=0xff` are control bytes and state no integer.
+pub(crate) fn compact_int(data: &[u8], offset: usize) -> Option<(u32, usize)> {
     let &head = data.get(offset)?;
     match head {
         0..=0x7f => Some((u32::from(head), offset + 1)),
@@ -313,36 +320,48 @@ pub(crate) fn packed_compact_int(payload: &[u8], offset: usize) -> Option<(u32, 
                 offset + 3,
             ))
         }
-        _ => complete_compact_int(payload, offset),
+        _ => compact_int(payload, offset),
     }
 }
 
-/// Decode a generic PSB compact integer at `offset` ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#21-compact-integers)).
-///
-/// - `0x00..=0x7f`: one-byte direct value.
-/// - `0x80..=0xbf XX`: two-byte big-endian `((head - 0x80) << 8) | XX`.
-/// - `0xc0..=0xff`: control/special range; on the generic lane this returns the
-///   raw byte as a one-byte value (callers that need the stricter reference-id
-///   grammar must reject this range themselves).
-///
-/// Returns `(value, new_offset)`. `new_offset == offset` signals end-of-buffer
-/// and is the only route that does not advance: every byte at `offset` inside
-/// `data` consumes one or two bytes, so `new_offset > offset` there and a
-/// scanner that follows `new_offset` always makes progress.
-pub(crate) fn compact_int(data: &[u8], offset: usize) -> (u32, usize) {
-    let Some(&b) = data.get(offset) else {
-        return (0, offset);
-    };
-    if b <= 0x7f {
-        (u32::from(b), offset + 1)
-    } else if (0x80..=0xbf).contains(&b) {
-        match data.get(offset + 1) {
-            Some(&lo) => (((u32::from(b - 0x80)) << 8) | u32::from(lo), offset + 2),
-            None => (u32::from(b), offset + 1),
+/// How many times the run token at `offset` repeats the value before it, and the
+/// offset after the token. `e4..e6` repeat it one to three times, and
+/// `e7 <count>` states the count.
+pub(crate) fn repeat_run(data: &[u8], offset: usize) -> Option<(usize, usize)> {
+    let next = offset.checked_add(1)?;
+    match *data.get(offset)? {
+        head @ 0xe4..=0xe6 => Some((usize::from(head - 0xe3), next)),
+        0xe7 => {
+            let (count, end) = compact_int(data, next)?;
+            Some((usize::try_from(count).ok().filter(|&count| count > 0)?, end))
         }
-    } else {
-        (u32::from(b), offset + 1)
+        _ => None,
     }
+}
+
+/// `count` integers that `read` takes at `offset`, and the offset after them. A
+/// run token repeats the integer before it.
+pub(crate) fn int_run(
+    data: &[u8],
+    mut offset: usize,
+    count: usize,
+    read: impl Fn(&[u8], usize) -> Option<(u32, usize)>,
+) -> Option<(Vec<u32>, usize)> {
+    let mut values = Vec::new();
+    while values.len() < count {
+        if let Some((repeats, end)) = repeat_run(data, offset) {
+            let previous = *values.last()?;
+            let filled = values.len().checked_add(repeats)?;
+            (filled <= count).then_some(())?;
+            values.resize(filled, previous);
+            offset = end;
+        } else {
+            let (value, end) = read(data, offset)?;
+            values.push(value);
+            offset = end;
+        }
+    }
+    Some((values, offset))
 }
 
 /// Whether the bytes are exactly one complete entity reference.
@@ -501,6 +520,28 @@ impl<'a> Cursor<'a> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_control_byte_or_a_cut_integer_is_no_compact_integer() {
+        for head in 0xc0..=0xff {
+            assert_eq!(super::compact_int(&[head, 0x01], 0), None);
+        }
+        assert_eq!(super::compact_int(&[0x81], 0), None);
+        assert_eq!(super::compact_int(&[], 0), None);
+    }
+
+    #[test]
+    fn a_run_token_repeats_the_integer_before_it() {
+        let run = |bytes: &[u8], count| super::int_run(bytes, 0, count, super::compact_int);
+        assert_eq!(run(&[0x03, 0xe4], 2), Some((vec![3, 3], 2)));
+        assert_eq!(
+            run(&[0x81, 0x00, 0xe6, 0x05, 0xe7, 0x02], 7),
+            Some((vec![256, 256, 256, 256, 5, 5, 5], 6))
+        );
+        assert_eq!(run(&[0xe4, 0x03], 2), None);
+        assert_eq!(run(&[0x03, 0xe5], 2), None);
+        assert_eq!(run(&[0x03, 0xe7, 0x00], 2), None);
+    }
+
     #[test]
     fn packed_compact_integer_extends_only_its_identity_lanes() {
         assert_eq!(

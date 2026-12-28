@@ -648,7 +648,7 @@ mod tests {
         real.payload = NumericPayload::Empty {
             dimensions: vec![1],
         };
-        let json = json::to_value(&table(&persistence)).expect("family table serializes");
+        let json = json::to_value(table(&persistence)).expect("family table serializes");
         let cell = &json["instances"][0]["values"][0];
         assert_eq!(cell["ordinal"], 0);
         assert_eq!(cell["type_code"], 50);
