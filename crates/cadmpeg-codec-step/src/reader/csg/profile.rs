@@ -769,8 +769,8 @@ mod tests {
             sweep: 1.25,
         };
         assert_eq!(arc.end(), arc.point_at(1.0));
-        let start = Point3::new(-731271.5117751976, 0.0, 0.0);
-        let end = Point3::new(694867.4738744653, 0.0, 0.0);
+        let start = Point3::new(-731_271.511_775_197_6, 0.0, 0.0);
+        let end = Point3::new(694_867.473_874_465_3, 0.0, 0.0);
         let segment = Segment::Line { start, end };
         assert_eq!(segment.end(), end);
         assert_ne!(segment.point_at(1.0), end);
