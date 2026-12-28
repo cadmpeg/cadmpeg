@@ -3,7 +3,7 @@
 
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-use cadmpeg_ir::math::period::whole_periods;
+use cadmpeg_ir::math::period::{nearest_turn, whole_periods};
 use cadmpeg_ir::math::planar::{
     align_polygons_periodic, holes_nest_once, polygon_boundaries_intersect,
 };
