@@ -85,6 +85,10 @@ struct Earlier {
 
 /// Two constant sets of one scope and the weights in its reference table.
 #[derive(Clone, Copy)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent fixture toggles model orthogonal stream mutations"
+)]
 pub(crate) struct PairedWeights {
     pub(crate) layouts: [u32; 2],
     pub(crate) weights: [Option<f64>; 2],

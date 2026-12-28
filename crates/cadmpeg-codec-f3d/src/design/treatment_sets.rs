@@ -192,7 +192,7 @@ fn table_sets<'a>(records: &impl Records<'a>) -> Vec<TableSet<'a, u32>> {
     let radii = owners(&["Radius", "radius"], Quantity::LENGTH);
     let entries = records.reference_table().into_iter().filter_map(|record| {
         if let Some(group) = groups.get(&record) {
-            return Some(TableEntry::Group(*group));
+            return Some(TableEntry::Group(group));
         }
         records.scalar_record(Scalar::Owner(record))?;
         Some(if weights.contains(&record) {
