@@ -619,19 +619,10 @@ pub(crate) fn scoped_nonvisible_successors(
                         leading.push(entry);
                     }
                 }
-                let chosen = if closing_start.len() == 1 {
-                    Some(closing_start[0])
-                } else if returns_to_path.len() == 1 {
-                    Some(returns_to_path[0])
-                } else if open_ended.len() == 1 {
-                    Some(open_ended[0])
-                } else if leading.len() == 1
-                    && (closing_start.len() + returns_to_path.len() + open_ended.len()) == 0
-                {
-                    Some(leading[0])
-                } else {
-                    None
-                };
+                let chosen = [closing_start, returns_to_path, open_ended, leading]
+                    .into_iter()
+                    .find(|class| !class.is_empty())
+                    .and_then(|class| (class.len() == 1).then_some(class[0]));
                 let Some((next_id, next_side, next_nonvisible)) = chosen else {
                     path_overrides.push(None);
                     break;
@@ -676,8 +667,14 @@ fn parameter_face_endpoints(
 
 fn points_match(left: [f64; 2], right: [f64; 2]) -> bool {
     const ENDPOINT_TOLERANCE: f64 = 1.0e-5;
-    (left[0] - right[0]).abs() <= ENDPOINT_TOLERANCE
-        && (left[1] - right[1]).abs() <= ENDPOINT_TOLERANCE
+    let scale = left[0]
+        .abs()
+        .max(left[1].abs())
+        .max(right[0].abs())
+        .max(right[1].abs())
+        .max(1.0);
+    let tolerance = ENDPOINT_TOLERANCE * scale;
+    (left[0] - right[0]).abs() <= tolerance && (left[1] - right[1]).abs() <= tolerance
 }
 
 pub(crate) fn extend_component_curves(
@@ -774,9 +771,10 @@ pub(crate) fn build(rows: &[CurveTopologyRow]) -> Result<(Vec<HalfEdge>, Vec<Loo
                         consumed[index] = true;
                     }
                     let half_edges = ring.drain(..).map(half_edge_id).collect();
-                    let closed = Loop::new(edge.face_id, half_edges, &edges)
-                        .ok_or_else(|| CodecError::malformed("invalid derived Creo closed ring"))?;
-                    loops.push(closed);
+                    loops.push(Loop {
+                        face_id: edge.face_id,
+                        half_edges,
+                    });
                 } else if let Some(entry) = ring.iter().position(|index| *index == current) {
                     for &index in &ring[..entry] {
                         tail[index] = true;
