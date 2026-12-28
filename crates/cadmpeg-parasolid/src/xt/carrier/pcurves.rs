@@ -1635,7 +1635,7 @@ impl CacheRaises {
 }
 
 /// How the lanes of a curve meet its ends.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum LaneEnds {
     Reach,
     /// They miss them. The tolerance is the measured distance of the lanes from
