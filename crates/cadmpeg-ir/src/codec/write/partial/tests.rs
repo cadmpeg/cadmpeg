@@ -128,7 +128,7 @@ fn design_comment_spelling_a_surface_id_does_not_keep_it() {
     ir.design.configurations.push(DesignConfiguration {
         comment: Some(surface.as_str().to_owned()),
         ..DesignConfiguration::new(
-            ConfigurationId::mint("test:config#comment").unwrap(),
+            ConfigurationId::mint("test:design:configuration#comment").unwrap(),
             scope,
             Overrides::default(),
         )
