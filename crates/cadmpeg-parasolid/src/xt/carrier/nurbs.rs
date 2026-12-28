@@ -217,95 +217,59 @@ fn b_curve_geometry(
     }))
 }
 
-/// A carrier that a `B_CURVE` record states.
-trait BCurveCarrier: Sized {
-    /// Whether the control points lie in a parameter space.
-    const PLANAR: bool;
-    /// The family that a refusal names.
-    const FAMILY: &'static str;
-    /// Whether a descriptor of this dimension and rational flag states this
-    /// carrier.
-    fn admits(dimension: u16, rational: Option<bool>) -> bool;
-    /// The carrier at `pos`; `None` when `curve` lies in the other space.
-    fn build(pos: usize, curve: crate::geometry::nurbs::BCurve) -> Option<Self>;
-}
-
-impl BCurveCarrier for Curve {
-    const PLANAR: bool = false;
-    const FAMILY: &'static str = "B_CURVE";
-
-    fn admits(dimension: u16, rational: Option<bool>) -> bool {
-        matches!((dimension, rational), (3, None | Some(false)) | (4, _))
-    }
-
-    fn build(pos: usize, curve: crate::geometry::nurbs::BCurve) -> Option<Self> {
-        match curve {
-            crate::geometry::nurbs::BCurve::Spatial(curve) => Some(Self {
-                pos,
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-            }),
-            crate::geometry::nurbs::BCurve::Planar(_) => None,
-        }
-    }
-}
-
-impl BCurveCarrier for Pcurve {
-    const PLANAR: bool = true;
-    const FAMILY: &'static str = "B_CURVE pcurve";
-
-    fn admits(dimension: u16, rational: Option<bool>) -> bool {
-        matches!((dimension, rational), (2, _) | (3, Some(true)))
-    }
-
-    fn build(pos: usize, curve: crate::geometry::nurbs::BCurve) -> Option<Self> {
-        match curve {
-            crate::geometry::nurbs::BCurve::Planar(nurbs) => Some(Self {
-                pos,
-                geometry: PcurveGeometry::Nurbs { nurbs },
-            }),
-            crate::geometry::nurbs::BCurve::Spatial(_) => None,
-        }
-    }
-}
-
-fn decode_b_curves<T: BCurveCarrier>(
+fn decode_b_curves(
     graph: &Graph,
     arrays: &Arrays<'_>,
     controls: &BTreeMap<u32, Option<Payload<'_>>>,
     descriptors: &BTreeMap<u32, Option<CurveDescriptor>>,
     refusals: &mut Vec<CarrierRefusal>,
-) -> Vec<T> {
-    let mut records = Vec::new();
+) -> (Vec<Curve>, Vec<Pcurve>) {
+    use crate::geometry::nurbs::BCurve;
+    let (mut curves, mut pcurves, mut pcurve_refusals) = (Vec::new(), Vec::new(), Vec::new());
     for node in graph.of_kind(NodeKind::BCurve) {
-        let candidate = (|| {
-            let refs = node.compact_tail_references::<2>()?;
-            let descriptor = descriptors.get(&refs[0])?.as_ref()?;
-            T::admits(descriptor.basis.dimension, descriptor.basis.rational).then_some(())?;
-            let control_ref = if refs[1] > 1 {
-                refs[1]
-            } else {
-                descriptor.vertices?
-            };
-            match b_curve_geometry(arrays, controls, descriptor, control_ref, T::PLANAR)? {
-                Ok(curve) => T::build(node.pos(), curve),
-                Err(refusal) => {
-                    refusals.push(CarrierRefusal {
-                        pos: node.pos(),
-                        family: T::FAMILY,
-                        source: LaneSource::Records,
-                        degree_reaches_poles: usize::from(descriptor.basis.degree)
-                            >= descriptor.basis.poles,
-                        refusal,
-                    });
-                    None
-                }
+        let Some(refs) = node.compact_tail_references::<2>() else {
+            continue;
+        };
+        let Some(descriptor) = descriptors.get(&refs[0]).and_then(Option::as_ref) else {
+            continue;
+        };
+        let (planar, family) = match (descriptor.basis.dimension, descriptor.basis.rational) {
+            (3, None | Some(false)) | (4, _) => (false, "B_CURVE"),
+            (2, _) | (3, Some(true)) => (true, "B_CURVE pcurve"),
+            _ => continue,
+        };
+        let Some(control_ref) = (refs[1] > 1).then_some(refs[1]).or(descriptor.vertices) else {
+            continue;
+        };
+        match b_curve_geometry(arrays, controls, descriptor, control_ref, planar) {
+            Some(Ok(BCurve::Spatial(curve))) if !planar => curves.push(Curve {
+                pos: node.pos(),
+                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+            }),
+            Some(Ok(BCurve::Planar(nurbs))) if planar => pcurves.push(Pcurve {
+                pos: node.pos(),
+                geometry: PcurveGeometry::Nurbs { nurbs },
+            }),
+            Some(Err(refusal)) => {
+                let target = if planar {
+                    &mut pcurve_refusals
+                } else {
+                    refusals
+                };
+                target.push(CarrierRefusal {
+                    pos: node.pos(),
+                    family,
+                    source: LaneSource::Records,
+                    degree_reaches_poles: usize::from(descriptor.basis.degree)
+                        >= descriptor.basis.poles,
+                    refusal,
+                });
             }
-        })();
-        if let Some(record) = candidate {
-            records.push(record);
+            _ => {}
         }
     }
-    records
+    refusals.extend(pcurve_refusals);
+    (curves, pcurves)
 }
 
 /// All NURBS geometry families decoded from one graph and one byte view.
@@ -429,28 +393,24 @@ pub(crate) fn parse_records(
         |primary| nodes::lanes(stream, primary),
     );
     let mut refusals = Vec::new();
+    let surfaces = decode_surfaces(
+        graph,
+        &lanes.arrays,
+        &lanes.surface_payloads,
+        &lanes.surface_descriptors,
+        &mut refusals,
+    );
+    let (curves, pcurves) = decode_b_curves(
+        graph,
+        &lanes.arrays,
+        &lanes.curve_payloads,
+        &lanes.curve_descriptors,
+        &mut refusals,
+    );
     let mut parsed = Parsed {
-        surfaces: decode_surfaces(
-            graph,
-            &lanes.arrays,
-            &lanes.surface_payloads,
-            &lanes.surface_descriptors,
-            &mut refusals,
-        ),
-        curves: decode_b_curves(
-            graph,
-            &lanes.arrays,
-            &lanes.curve_payloads,
-            &lanes.curve_descriptors,
-            &mut refusals,
-        ),
-        pcurves: decode_b_curves(
-            graph,
-            &lanes.arrays,
-            &lanes.curve_payloads,
-            &lanes.curve_descriptors,
-            &mut refusals,
-        ),
+        surfaces,
+        curves,
+        pcurves,
         refusals,
         unresolved_controls: unresolved_controls(graph, &lanes),
     };
