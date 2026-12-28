@@ -196,7 +196,7 @@ impl<'a> JoinedIncidences<'a> {
     }
 
     pub(in super::super) fn disabled(&self, id: u32) -> bool {
-        self.activity(id) == Some(false)
+        !section_row_is_active(self.activity(id))
     }
 
     fn joined(
@@ -223,6 +223,10 @@ impl<'a> JoinedIncidences<'a> {
                 .collect(),
         )
     }
+}
+
+pub(in super::super) fn section_row_is_active(active: Option<bool>) -> bool {
+    active != Some(false)
 }
 
 pub(in super::super) fn relation_incidences(
@@ -1092,7 +1096,7 @@ pub(in super::super) fn section_equation_unsigned_distance_constraints(
                 let solved = [equation.first, equation.second]
                     .map(|point| coordinates.get(&point)?[equation.coordinate.index()]);
                 if let ([Some(first), Some(second)], true) =
-                    (solved, equation.active != Some(false))
+                    (solved, section_row_is_active(equation.active))
                 {
                     if linear_binding_contradicts(equation.value, [first, 0.0], [second, 0.0], None)
                     {
@@ -1739,7 +1743,7 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                 if coordinate_refusal.is_some() {
                     return None;
                 }
-                let holds = active != Some(false);
+                let holds = section_row_is_active(active);
                 let radius_contradicts = holds
                     && matches!(relation.relation_type, 5 | 6)
                     && matches!(
