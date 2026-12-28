@@ -18,19 +18,20 @@ use cadmpeg_ir::tessellation::{Meshed, Tessellation};
 use cadmpeg_ir::topology::owners::BodyOwners;
 
 use crate::face_family::{FaceFamilies, FaceFamily, FaceGroup};
-use crate::families::standard::fbb::{parse_edge_tables, parse_trim_chain, parse_vertex_table};
+use crate::families::standard::fbb::{parse_edge_tables, parse_trim_chain, read_edge_table_rows};
 use crate::families::standard::point_run;
 use crate::families::standard::point_run::Plane;
 use crate::families::standard::topology::EdgeRow;
 use crate::grouped_mesh::{grouped_mesh, GroupedMesh, MeshPacket};
 use crate::layout::fbb_face_row;
 use crate::loss::CatiaLossCode;
+use crate::math::circle_point;
+use crate::trim_packet::handle_width;
 use crate::trim_packet::TrimRecord;
-use crate::trim_packet::{handle_width, read_handle};
 use crate::visualization_table::{
     coordinate, CoordinateTables, VisualizationTable, VisualizationTables,
 };
-use crate::wire::bytes::parse_count;
+use crate::wire::records::vertex_table;
 
 struct FaceRun {
     face_start: usize,
@@ -349,7 +350,7 @@ fn parse_runs(bytes: &[u8]) -> Vec<ParsedRun> {
 }
 
 fn vertex_coordinates(bytes: &[u8], position: usize) -> Option<Vec<[f64; 3]>> {
-    let points = parse_vertex_table(bytes, position)?;
+    let (points, _) = vertex_table(bytes, position)?;
     Some(points.into_iter().map(|point| point.get().into()).collect())
 }
 
@@ -401,36 +402,14 @@ fn parse_display_tables(
         } else if kind != u8::try_from(table.checked_add(1)?).ok()? {
             return None;
         }
-        position = position.checked_add(2)?;
-        let count = parse_count(bytes, &mut position)?;
-        let remain = bytes.len().checked_sub(position)?;
-        if count > remain {
-            return None;
-        }
-        for _ in 0..count {
-            if bytes.get(position) != Some(&0x02) {
-                return None;
-            }
-            position = position.checked_add(1)?;
-            let arity = parse_count(bytes, &mut position)?;
-            let remain = bytes.len().checked_sub(position)?;
-            if arity < 2 || arity > remain / handle_width {
-                return None;
-            }
-            let mut handles = Vec::new();
-            for _ in 0..arity {
-                handles.push(read_handle(bytes, position, handle_width)?);
-                position = position.checked_add(handle_width)?;
-            }
-            rows.push(handles);
-        }
+        read_edge_table_rows(bytes, &mut position, handle_width, &mut rows)?;
         let delimiter_end = position.checked_add(FAMILY_ONE_DELIMITER.len())?;
         if bytes.get(position..delimiter_end) != Some(&FAMILY_ONE_DELIMITER[..]) {
             return None;
         }
         position = delimiter_end;
     }
-    parse_vertex_table(bytes, position)?;
+    vertex_table(bytes, position)?;
     Some((rows, position, handle_width))
 }
 
@@ -827,23 +806,6 @@ fn expand_aabb(minimum: &mut [f64; 3], maximum: &mut [f64; 3], point: cadmpeg_ir
         minimum[axis] = minimum[axis].min(coordinate);
         maximum[axis] = maximum[axis].max(coordinate);
     }
-}
-
-fn circle_point(
-    circle: &cadmpeg_ir::geometry::analytic::CircleCurve,
-    angle: f64,
-) -> cadmpeg_ir::math::Point3 {
-    let center = circle.center().get();
-    let axis = circle.frame().axis().as_raw();
-    let reference = circle.frame().reference().as_raw();
-    let binormal = axis.cross(*reference);
-    let radius = circle.radius().get();
-    let (sine, cosine) = angle.sin_cos();
-    cadmpeg_ir::math::Point3::new(
-        center.x + radius * (reference.x * cosine + binormal.x * sine),
-        center.y + radius * (reference.y * cosine + binormal.y * sine),
-        center.z + radius * (reference.z * cosine + binormal.z * sine),
-    )
 }
 
 fn expand_circle_aabb(

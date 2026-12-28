@@ -84,7 +84,12 @@ pub(crate) fn bind(
             }
         },
     );
-    finish_placement_faces(placement_batches.into_iter().flatten(), scopes);
+    apply_placement_faces(placement_batches.into_iter().flatten(), scopes, |scope| {
+        scope
+            .hole_construction_mut()
+            .and_then(|construction| construction.face_selection.as_mut())
+            .map(|selection| &mut selection.placement_face)
+    });
     let jobs = prepare_input_state_jobs(scopes, sources, histories, scope_histories);
     for scope in scopes.iter_mut() {
         scope.input_states.clear();
@@ -537,10 +542,11 @@ pub(super) fn visit_placement_plane_job(
             .filter(|sample| {
                 matches!(&sample.surface, HistoricalFaceSurface::Plane(plane) if holds(plane, &job.points))
             })
-            .filter_map(|sample| surface_slot(after, sample.face))
+            .filter_map(|sample| super::topology_rows::surface_of_face(after, sample.face))
             .collect::<Vec<_>>();
         found.retain(|face| {
-            surface_slot(topology, *face).is_some_and(|slot| carriers.contains(&slot))
+            super::topology_rows::surface_of_face(topology, *face)
+                .is_some_and(|slot| carriers.contains(&slot))
         });
     }
     let [slot] = found[..] else {
@@ -570,28 +576,14 @@ pub(super) fn visit_placement_plane_job(
     })
 }
 
-pub(super) fn finish_placement_faces(
+pub(super) fn apply_placement_faces<T>(
     outcomes: impl IntoIterator<Item = (usize, DesignPlacementFace)>,
-    scopes: &mut [DesignParameterScope],
+    targets: &mut [T],
+    mut slot: impl FnMut(&mut T) -> Option<&mut Option<DesignPlacementFace>>,
 ) {
-    for (scope_index, face) in outcomes {
-        if let Some(selection) = scopes
-            .get_mut(scope_index)
-            .and_then(|scope| scope.hole_construction_mut())
-            .and_then(|construction| construction.face_selection.as_mut())
-        {
-            selection.placement_face = Some(face);
-        }
-    }
-}
-
-pub(super) fn finish_direct_hole_start_faces(
-    outcomes: impl IntoIterator<Item = (usize, DesignPlacementFace)>,
-    operands: &mut [DesignFaceOperand],
-) {
-    for (position, face) in outcomes {
-        if let Some(operand) = operands.get_mut(position) {
-            operand.placement_face = Some(face);
+    for (index, face) in outcomes {
+        if let Some(target) = targets.get_mut(index).and_then(&mut slot) {
+            *target = Some(face);
         }
     }
 }
@@ -624,77 +616,11 @@ fn placement_plane(
     scope: &DesignParameterScope,
     histories: &[AsmHistory],
 ) -> Option<DesignPlacementFace> {
-    let construction = scope.hole_construction()?;
-    let points = construction.entry_points()?;
-    let drilling = scope
-        .hole_extent()
-        .and_then(|extent| extent.direction_control.as_ref())
-        .and_then(|control| construction.drilling_direction(control.value));
-    let state_id = effective_scope_previous_history_state_id(scope, histories)?;
-    let (history, state) = unique_history_state(histories, state_id)?;
+    let (history_index, state_index, job) = prepare_placement_job(0, scope, histories, histories)?;
+    let history = histories.get(history_index)?;
+    let state = history.states().get(state_index)?;
     let topology = history.topology(state)?;
-    let (result_history, result) = unique_history_state(histories, scope.history_state_id()?)?;
-    let changed = &result.transition.as_ref()?.topology.faces;
-    let mut found = Vec::new();
-    for sample in &topology.face_samples {
-        let HistoricalFaceSurface::Plane(plane) = &sample.surface else {
-            continue;
-        };
-        if !(changed.updated.contains(&sample.face) || changed.deleted.contains(&sample.face)) {
-            continue;
-        }
-        if !holds(plane, &points) {
-            continue;
-        }
-        if let Some([x, y, z]) = drilling {
-            let normal = *plane.frame().axis().as_raw();
-            let length = (x * x + y * y + z * z).sqrt();
-            let side = if sample.reversed { -1.0 } else { 1.0 };
-            let cosine = side * (normal.x * x + normal.y * y + normal.z * z) / length;
-            if !cosine.is_finite() || cosine > -1.0 + EPS_HOLE_PLACEMENT_AXIS {
-                continue;
-            }
-        }
-        found.push(sample.face);
-    }
-    let updated = found.iter().any(|face| changed.updated.contains(face));
-    if updated {
-        found.retain(|face| changed.updated.contains(face));
-    } else if !found.is_empty() {
-        if !std::ptr::eq(history, result_history) {
-            return None;
-        }
-        let after = result_history.topology(result)?;
-        let carriers = after
-            .face_samples
-            .iter()
-            .filter(|sample| changed.inserted.contains(&sample.face))
-            .filter(|sample| {
-                matches!(&sample.surface, HistoricalFaceSurface::Plane(plane) if holds(plane, &points))
-            })
-            .filter_map(|sample| surface_slot(&after, sample.face))
-            .collect::<Vec<_>>();
-        found.retain(|face| {
-            surface_slot(&topology, *face).is_some_and(|slot| carriers.contains(&slot))
-        });
-    }
-    let [slot] = found[..] else {
-        return None;
-    };
-    Some(DesignPlacementFace {
-        slot,
-        drilled: updated
-            && result_history.topology(result).is_some_and(|topology| {
-                drilled_with_direction(
-                    construction.direction,
-                    &points,
-                    slot,
-                    &changed.inserted,
-                    &topology,
-                )
-            }),
-        replaced: !updated,
-    })
+    visit_placement_plane_job(histories, history_index, &topology, None, &job)
 }
 
 fn holds(plane: &PlaneSurface, points: &[[FiniteReal; 3]]) -> bool {
@@ -706,13 +632,6 @@ fn holds(plane: &PlaneSurface, points: &[[FiniteReal; 3]]) -> bool {
             + (point[2].get() * MM_PER_CM - origin.z) * normal.z;
         distance.abs() <= EPS_HOLE_PLACEMENT_MM
     })
-}
-
-fn surface_slot(topology: &AsmHistoricalTopology, face: i64) -> Option<i64> {
-    let mut bindings = topology.face_surfaces.iter();
-    bindings
-        .find(|binding| binding.entity == face)
-        .map(|binding| binding.carrier)
 }
 
 fn drilled_with_direction(

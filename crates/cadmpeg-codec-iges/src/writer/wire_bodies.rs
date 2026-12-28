@@ -342,6 +342,7 @@ fn collect_constituents<'ir>(
     curve: &Curve,
     free: &mut FreeRecords<'ir>,
 ) -> Result<(), CodecError> {
+    let lookup = super::CurveLookup::new(index.ir);
     let mut found = BTreeSet::new();
     let mut constituents = Vec::new();
     let mut ranges = BTreeMap::new();
@@ -357,7 +358,7 @@ fn collect_constituents<'ir>(
         let further = listed(child);
         if further.is_empty() {
             let geometry = flatten_curve(solved_curve(child)?)?;
-            let range = curve_reference_span(ctx, index.ir, &id, &geometry)?.range;
+            let range = curve_reference_span(ctx, index.ir, &lookup, &id, &geometry)?.range;
             let range =
                 IncreasingParameterInterval::from_finite_endpoints(range).ok_or_else(|| {
                     CodecError::malformed(format_args!(

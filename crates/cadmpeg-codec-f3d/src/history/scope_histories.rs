@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Scope history binding.
 
-use super::brep_source::{active_brep_face_matches_source, is_history_of_blob, sole_history};
+use super::brep_source::{is_history_of_blob, sole_history_for_faces, FaceMatch};
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::states::{insert_scope_history_binding, StateLookup};
 use cadmpeg_f3d_native::history_records::AsmHistory;
@@ -89,7 +89,9 @@ pub(crate) fn read_scope_histories(
         }
         let occurrence = cadmpeg_f3d_native::ids::member_key(&scope.id);
         if let Some(history_id) = stored_result_history(scope, group, candidates)
-            .or_else(|| derived_result_history(scope, group, candidates))
+            .or_else(|| {
+                suffixes_history(derived_base_results(scope).into_iter(), group, candidates)
+            })
             .or_else(|| combine_body_node_history(scope, group, candidates))
         {
             insert_scope_history_binding(&mut resolved, &scope.id, history_id);
@@ -109,14 +111,16 @@ pub(crate) fn read_scope_histories(
         let has_current = candidate_faces
             .clone()
             .any(|face| !past_faces.contains(face.as_str()));
-        let candidate_faces =
-            candidate_faces.filter(|face| !has_current || !past_faces.contains(face.as_str()));
-        if candidate_faces.clone().next().is_some() {
-            if let Some(history) = sole_history(candidates.iter().copied(), |source| {
-                candidate_faces
-                    .clone()
-                    .any(|face| active_brep_face_matches_source(face, source))
-            }) {
+        let candidate_faces: Vec<_> = candidate_faces
+            .filter(|face| !has_current || !past_faces.contains(face.as_str()))
+            .collect();
+        if !candidate_faces.is_empty() {
+            if let Some(history) = sole_history_for_faces(
+                candidates.iter().copied(),
+                &candidate_faces,
+                FaceMatch::Any,
+                edge_recipes.primary_brep,
+            ) {
                 insert_scope_history_binding(&mut resolved, &scope.id, &history.id);
                 continue;
             }
@@ -474,13 +478,26 @@ fn confirms_results(
         return true;
     }
     let [sole] = candidates else {
-        return derived_result_history(scope, body_bindings, candidates).is_some();
+        return suffixes_history(results.into_iter(), body_bindings, candidates).is_some();
     };
     let results = results.into_iter().collect::<FastSet<_>>();
     body_bindings
         .iter()
         .filter(|binding| results.contains(&binding.entity_suffix))
         .all(|binding| is_history_of_blob(&sole.id, binding.blob_name()))
+}
+
+fn stored_result_history<'h>(
+    scope: &DesignParameterScope,
+    body_bindings: &[&DesignBodyBinding],
+    candidates: &[&'h AsmHistory],
+) -> Option<&'h str> {
+    let construction = scope.base_feature_construction()?;
+    suffixes_history(
+        construction.body_entity_suffixes(),
+        body_bindings,
+        candidates,
+    )
 }
 
 fn unique_suffix_history<'h>(
@@ -517,31 +534,6 @@ fn suffixes_history<'h>(
         .iter()
         .all(|&candidate| candidate == history_id)
         .then_some(history_id)
-}
-
-fn stored_result_history<'h>(
-    scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
-    body_bindings: &[&cadmpeg_f3d_native::records::bodies::DesignBodyBinding],
-    candidates: &[&'h AsmHistory],
-) -> Option<&'h str> {
-    let construction = scope.base_feature_construction()?;
-    suffixes_history(
-        construction.body_entity_suffixes(),
-        body_bindings,
-        candidates,
-    )
-}
-
-fn derived_result_history<'h>(
-    scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
-    body_bindings: &[&cadmpeg_f3d_native::records::bodies::DesignBodyBinding],
-    candidates: &[&'h AsmHistory],
-) -> Option<&'h str> {
-    suffixes_history(
-        derived_base_results(scope).into_iter(),
-        body_bindings,
-        candidates,
-    )
 }
 
 fn combine_body_node_history<'h>(

@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 #[serde(deny_unknown_fields)]
 #[serde(bound(deserialize = "R: ::serde::de::DeserializeOwned"))]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub struct CacheFirstCurveForm<R = f64> {
     /// Positive serializer-revision integer selecting the cache-first layout.
     pub revision: PositiveI64,
@@ -52,7 +52,7 @@ pub struct CacheFirstCurveForm<R = f64> {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub enum SpringSupport<R = f64> {
     /// Resolved support surface.
     Surface(SurfaceId),
@@ -76,7 +76,7 @@ pub enum SpringSupport<R = f64> {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub enum SpringPcurve<R = f64> {
     /// Resolved parameter-space curve.
     Pcurve(PcurveGeometry),
@@ -168,7 +168,7 @@ impl<R, I> SpringLayout<R, I> {
 #[serde(deny_unknown_fields)]
 #[serde(bound(deserialize = "R: ::serde::de::DeserializeOwned"))]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub struct CacheFirstCurveParameterization<R = f64> {
     /// Curve interval, an ordered `[lo, hi]` pair of optional bounds. `None` is
     /// a false bound-presence flag.
@@ -248,7 +248,7 @@ impl SurfaceCurveTail {
         let (Some(first), Some(second), Some(solved_range), Some(cache)) = (
             first,
             second,
-            FiniteReal::optional(solved_range),
+            FiniteReal::admit(solved_range),
             cache.admit(),
         ) else {
             return Err(INVALID);
@@ -348,12 +348,16 @@ pub struct SurfaceCurveCacheFirstSchema<F> {
 impl<F: JsonSchema> JsonSchema for SurfaceCurveCacheFirst<F> {
     fn schema_name() -> std::borrow::Cow<'static, str> {
         let flags = F::schema_name();
-        let flags = match flags.as_ref() {
-            "boolean" => "SingleFlag",
-            "ParametricSurfaceCurveFlags" => "ParametricFlags",
-            other => other,
-        };
-        format!("SurfaceCurveCacheFirst_{flags}").into()
+        crate::schema_name_mapped(
+            "SurfaceCurveCacheFirst",
+            &[(
+                flags.as_ref(),
+                &[
+                    ("boolean", "SingleFlag"),
+                    ("ParametricSurfaceCurveFlags", "ParametricFlags"),
+                ],
+            )],
+        )
     }
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
         SurfaceCurveCacheFirstSchema::<F>::json_schema(generator)
@@ -400,7 +404,7 @@ pub struct ParametricSurfaceCurveFlags {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub enum ProjectionTail<R = f64> {
     /// The ASM flag is followed immediately by the subtype close.
     EarlyClose {
@@ -589,6 +593,15 @@ impl SurfaceCurveFamily {
         }
     }
 
+    fn cache_first_mut(&mut self) -> Option<&mut SurfaceCurveTail> {
+        match self {
+            Self::Blend { tail, .. }
+            | Self::SurfaceConstrained { tail, .. }
+            | Self::Skin { tail, .. } => tail.as_mut().map(|tail| &mut tail.form),
+            Self::Parametric { tail, .. } => tail.as_mut().map(|tail| &mut tail.form),
+        }
+    }
+
     pub(super) fn revision_cache(
         &self,
     ) -> Option<&RevisionCacheForm<CacheFirstCurveParameterization<FiniteReal>>> {
@@ -599,13 +612,7 @@ impl SurfaceCurveFamily {
         &mut self,
         write: ToleranceWrite,
     ) -> RevisionCacheWrite {
-        let form = match self {
-            Self::Blend { tail, .. }
-            | Self::SurfaceConstrained { tail, .. }
-            | Self::Skin { tail, .. } => tail.as_mut().map(|first| &mut first.form.cache),
-            Self::Parametric { tail, .. } => tail.as_mut().map(|first| &mut first.form.cache),
-        };
-        write_revision_form_tolerance(form, write)
+        write_revision_form_tolerance(self.cache_first_mut().map(|form| &mut form.cache), write)
     }
 
     /// Return whether two families have the same discriminant and cache-first

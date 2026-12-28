@@ -4,6 +4,7 @@ use crate::design::face_resolve::{
     extrude_start_plane_candidate, extrude_start_plane_geometry_candidates,
     extrude_target_plane_candidate, retain_face_operand_resolution, ExtrudeFaceResolution,
 };
+use crate::design::scope_members::{OperandPlaces, Operands, ScopeGroups};
 use crate::design::sketches::Sketch;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
@@ -24,7 +25,11 @@ const EPS_EXTRUDE_START_ANGULAR: f64 = 1.0e-10;
 fn extrude_start_plane_geometry_fallback_requires_complete_nested_recipe() {
     let (operand, group, faces) = start_geometry_fixture();
     assert_eq!(
-        extrude_start_plane_geometry_candidates(&group, std::slice::from_ref(&operand), &faces),
+        extrude_start_plane_geometry_candidates(
+            &group,
+            &Operands::of(std::slice::from_ref(&operand)),
+            &faces
+        ),
         Some(vec![face(10)])
     );
     let mut bound = operand.clone();
@@ -37,7 +42,10 @@ fn extrude_start_plane_geometry_fallback_requires_complete_nested_recipe() {
 
     let mut incomplete = operand;
     incomplete.recipe_nodes.clear();
-    assert!(extrude_start_plane_geometry_candidates(&group, &[incomplete], &faces).is_none());
+    assert!(
+        extrude_start_plane_geometry_candidates(&group, &Operands::of(&[incomplete]), &faces)
+            .is_none()
+    );
 }
 
 #[test]
@@ -155,6 +163,7 @@ fn extrude_start_binds_the_one_active_face_coincident_with_the_sketch() {
     let run = |faces: &[Face], surfaces: &[Surface]| {
         let mut operands = vec![operand.clone()];
         let resolution = ExtrudeFaceResolution {
+            places: &OperandPlaces::of(&operands),
             faces,
             surfaces,
             groups: std::slice::from_ref(&group),
@@ -318,6 +327,7 @@ fn extrude_target_geometry_requires_one_forward_parallel_plane() {
     let candidate = |candidates: &[i64]| {
         let mut operands = vec![target_plane_operand(candidates)];
         let resolution = ExtrudeFaceResolution {
+            places: &OperandPlaces::of(&operands),
             faces: &faces,
             surfaces: &surfaces,
             groups: &[],
@@ -335,6 +345,7 @@ fn extrude_target_geometry_requires_one_forward_parallel_plane() {
     let mut operands = [target_plane_operand(&[1])];
     operands[0].recipe_references = vec![super::reference(3, "selected", 201)];
     let resolution = ExtrudeFaceResolution {
+        places: &OperandPlaces::of(&operands),
         faces: &faces,
         surfaces: &surfaces,
         groups: &[],
@@ -401,7 +412,7 @@ fn extrude_profile_hierarchy_refuses_depth_limit() {
 
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     assert!(
-        matches!(crate::design::face_resolve::extrude_profile_group_roots(&ctx, &scope, &groups),
+        matches!(crate::design::face_resolve::extrude_profile_group_roots(&ctx, &scope, &ScopeGroups::of(&groups)),
         Err(CodecError::ResourceLimit(failure))
             if failure.dimension == ResourceDimension::RecursionDepth
                 && failure.operation == "f3d Extrude profile hierarchy")
@@ -436,7 +447,7 @@ fn extrude_leaf_hierarchy_refuses_depth_limit() {
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     assert!(
         matches!(crate::design::face_resolve::extrude_profile_group_operand_indices(&ctx, &root,
-        &groups, &operands), Err(CodecError::ResourceLimit(failure))
+        &ScopeGroups::of(&groups), &Operands::of(&operands)), Err(CodecError::ResourceLimit(failure))
             if failure.dimension == ResourceDimension::RecursionDepth
                 && failure.operation == "f3d Extrude leaf hierarchy")
     );

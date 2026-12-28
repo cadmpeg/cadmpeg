@@ -188,7 +188,7 @@ impl<'a> AlibreContainer<'a> {
                 .filter(|entry| !entry.name.is_empty())
                 .count()
         )];
-        Ok(ContainerSummary::classified(
+        Ok(ContainerSummary::new(
             classification.layers()?,
             cadmpeg_ir::ContainerKind::Cfb,
             entries,

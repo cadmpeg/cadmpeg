@@ -11,6 +11,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::drawings::Drawing;
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::{Curve, ProceduralCurve, ProceduralSurface, Surface};
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::native::{NativeConvertError, NativeRecord};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 use cadmpeg_ir::report::check::ValidationReport;
@@ -18,7 +19,6 @@ use cadmpeg_ir::schema::EntitySchema;
 use cadmpeg_ir::subd::SubdSurface;
 use cadmpeg_ir::tessellation::Tessellation;
 use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};
-use cadmpeg_ir::unknown::UnknownRecord;
 use std::collections::BTreeSet;
 
 type Ids = std::collections::HashMap<String, bool, cadmpeg_ir::identity_hash::FastBuildHasher>;

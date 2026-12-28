@@ -453,7 +453,7 @@ fn tool(
         FeatureKernel::AcisText => {
             let decoded =
                 acis::decode_text(ctx, record.bytes, &stream).map_err(|failure| failure.error)?;
-            decoded.unread.is_none().then_some(decoded.brep)
+            (decoded.unread.is_none() && decoded.extensions.is_none()).then_some(decoded.brep)
         }
     };
     let Some(brep) = brep.filter(|brep| brep.withheld.is_empty()) else {

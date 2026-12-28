@@ -372,7 +372,7 @@ pub(super) fn validate_feature_timelines(
                 scope_positions.insert(scope.id.as_str(), *position);
             }
         }
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(error) if error.is_fatal() => return Err(error),
         Err(_) => {
             let entity = native
                 .design_parameter_scopes
@@ -430,7 +430,7 @@ pub(super) fn validate_feature_timelines(
                     );
                 }
             }
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(error) if error.is_fatal() => return Err(error),
             Err(_) => push_constant_finding(
                 findings,
                 Check::NativeLinks,
@@ -655,14 +655,13 @@ pub(super) fn validate_body_bindings(
                         key.source_brep.is_none()
                     }
             });
-            match crate::brep::resolve_map_selector(
+            crate::brep::resolve_map_selector(
                 source_keys,
                 binding.asm_body_key,
                 binding.selector_ordinal,
-            ) {
-                Ok(resolved) => resolved == Some(body),
-                Err(two) => two.first == body,
-            }
+            )
+            .map(|found| found.value)
+                == Some(body)
         } else {
             true
         };
