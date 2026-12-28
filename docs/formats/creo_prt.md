@@ -6495,12 +6495,15 @@ define this pcurve.
 A partial stored cylinder domain selects a circular edge interval when the
 circle has the same axis line and radius, both endpoint heights agree and
 lie inside the axial limits, both endpoint angles have unique lifts inside
-the angular limits, and the angular midpoint maps onto the circle. All
-incident partial domains select the same directed arc. A full-turn domain
-leaves arc selection to the boundary chart. The edge starts at angle zero
-in its oriented circle frame and ends at the selected positive angular span.
-An agreeing native endpoint pair witnesses the complete projected circle
-pcurve with that interval.
+the angular limits, and the angular midpoint maps onto the circle. The edge
+endpoints and the angular midpoint lie on the circle within the same
+position-relative tolerance used to match the cylinder frame and radius
+(`1e-9` times the larger of the circle radius, coordinate magnitudes, and
+`1.0`). All incident partial domains select the same directed arc. A
+full-turn domain leaves arc selection to the boundary chart. The edge starts
+at angle zero in its oriented circle frame and ends at the selected positive
+angular span. An agreeing native endpoint pair witnesses the complete
+projected circle pcurve with that interval.
 
 Two partial cylinder domains define a shared straight generator when their
 axis lines and radii agree, exactly one angular boundary of each domain
