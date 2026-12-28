@@ -458,13 +458,14 @@ fn length(segment: &PlanarSegment) -> f64 {
 }
 
 fn carrier_pieces_contain(pieces: &[PlanarSegment], point: Point2, tolerance: f64) -> bool {
-    let above = |y: f64| y - point.v > tolerance;
+    let ray = point.v + tolerance;
+    let above = |y: f64| y > ray;
     let mut crossings = 0usize;
     for piece in pieces {
         match *piece {
             PlanarSegment::Line { start: a, end: b } => {
                 if above(a.v) != above(b.v) {
-                    let parameter = (point.v - a.v) / (b.v - a.v);
+                    let parameter = (ray - a.v) / (b.v - a.v);
                     if a.u + parameter * (b.u - a.u) > point.u {
                         crossings += 1;
                     }
@@ -505,7 +506,7 @@ fn carrier_pieces_contain(pieces: &[PlanarSegment], point: Point2, tolerance: f6
                     let a = center.v + radius * interval[0].sin();
                     let b = center.v + radius * interval[1].sin();
                     if above(a) != above(b) {
-                        let y = (point.v - center.v) / radius;
+                        let y = (ray - center.v) / radius;
                         let x = radius * (1.0 - y * y).max(0.0).sqrt();
                         let sign = f64::midpoint(interval[0], interval[1]).cos().signum();
                         if center.u + sign * x > point.u {
