@@ -26,7 +26,7 @@ use super::{
     ANALYTIC_CURVE_ENDPOINT_TOLERANCE, CYLINDER_PLANE_CONIC_TOLERANCE, EDGE_TOLERANCE_LIMIT_MM,
     EPS_STANDARD_DECODE_GEOMETRY,
 };
-use crate::families::standard::decode::face_carriers::standard_ordinal;
+use crate::families::standard::decode::face_carriers::StatedBounds;
 use crate::families::standard::decode::sphere_charts;
 use crate::places::Places;
 
@@ -719,7 +719,7 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     places: &Places,
-    face_bounds: &[Option<StandardFaceBounds>],
+    face_bounds: &StatedBounds<'_>,
     sampled: &BTreeSet<EdgeId>,
     annotations: &mut cadmpeg_ir::AnnotationBuilder<
         impl cadmpeg_ir::annotations::AnnotationStorage,
@@ -737,8 +737,7 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
 
     let mut edge_bounds = vec![Vec::new(); ir.geometry.edges.len()];
     for face in &ir.geometry.faces {
-        let bounds = standard_ordinal(face).and_then(|ordinal| *face_bounds.get(ordinal)?);
-        let Some(bounds) = bounds else {
+        let Some(bounds) = face_bounds.of(face) else {
             continue;
         };
         let uses = face.loops.stated().filter_map(|id| places.uses(ir, id));
@@ -2466,7 +2465,11 @@ mod tests {
                       sampled: &BTreeSet<EdgeId>,
                       annotations: &mut AnnotationBuilder<_>,
                       refusal: &mut crate::nurbs::LaneRefusals| {
-            repair_ir_revolution_winding(&ctx, ir, &places, &[], sampled, annotations, refusal)
+            let bounds = StatedBounds {
+                families: &crate::face_family::FaceFamilies::default(),
+                of_rows: &[],
+            };
+            repair_ir_revolution_winding(&ctx, ir, &places, &bounds, sampled, annotations, refusal)
                 .expect("winding repair succeeds")
         };
         let kept = repair(&mut ir, &sampled, &mut annotations, &mut refusal);

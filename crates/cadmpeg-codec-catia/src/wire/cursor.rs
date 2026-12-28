@@ -70,6 +70,10 @@ impl Cursor<'_> {
         FiniteReal::new(self.f64_raw()?)
     }
 
+    pub(crate) fn pair(&mut self) -> Option<[f64; 2]> {
+        Some([self.f64()?.get(), self.f64()?.get()])
+    }
+
     pub(crate) fn point3(&mut self) -> Option<FinitePoint3> {
         FinitePoint3::new(Point3::new(
             self.f64_raw()?,
