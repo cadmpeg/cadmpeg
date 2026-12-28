@@ -454,21 +454,21 @@ fn apply_optional_carrier_delta(
     forward: &mut FastMap<i64, Option<i64>>,
     reverse: &mut FastMap<i64, Parents>,
     delta: &AsmHistoricalRowDelta<AsmHistoricalOptionalCarrierBinding>,
-    mut undo: Option<&mut FastMap<i64, Option<Option<i64>>>>,
+    mut undo: Option<&mut FastMap<i64, Option<i64>>>,
 ) {
     for &removed in &delta.removed {
         let old = forward.remove(&removed);
         if let Some(Some(old_val)) = old {
             detach_parent(reverse, old_val, removed);
         }
-        record_undo(&mut undo, removed, old);
+        record_undo(&mut undo, removed, old.flatten());
     }
     for row in &delta.set {
         let old = forward.insert(row.entity, row.carrier);
         if let Some(Some(old_val)) = old {
             detach_parent(reverse, old_val, row.entity);
         }
-        record_undo(&mut undo, row.entity, old);
+        record_undo(&mut undo, row.entity, old.flatten());
         if let Some(carrier) = row.carrier {
             attach_parent(reverse, carrier, row.entity);
         }
@@ -487,8 +487,8 @@ pub(super) struct ClosureUndo {
     coedges: FastMap<i64, Option<i64>>,
     edges: FastMap<i64, Option<[i64; 2]>>,
     face_surfaces: FastMap<i64, Option<i64>>,
-    edge_curves: FastMap<i64, Option<Option<i64>>>,
-    coedge_pcurves: FastMap<i64, Option<Option<i64>>>,
+    edge_curves: FastMap<i64, Option<i64>>,
+    coedge_pcurves: FastMap<i64, Option<i64>>,
     vertex_points: FastMap<i64, Option<i64>>,
 }
 
@@ -710,6 +710,23 @@ impl TopologyForwardMaps {
     }
 
     #[cfg(test)]
+    fn apply_opt_carrier_undo(
+        map: &mut FastMap<i64, Option<i64>>,
+        undo: &mut FastMap<i64, Option<i64>>,
+        removed: &[i64],
+        set: impl IntoIterator<Item = (i64, Option<i64>)>,
+    ) {
+        for &key in removed {
+            let old = map.remove(&key).flatten();
+            undo.entry(key).or_insert(old);
+        }
+        for (key, value) in set {
+            let old = map.insert(key, value).flatten();
+            undo.entry(key).or_insert(old);
+        }
+    }
+
+    #[cfg(test)]
     pub(super) fn advance_with_undo(
         &mut self,
         transition: &AsmHistoricalTransition,
@@ -768,13 +785,13 @@ impl TopologyForwardMaps {
             &rows.face_surfaces.removed,
             rows.face_surfaces.set.iter().map(|r| (r.entity, r.carrier)),
         );
-        Self::apply_some_map_undo(
+        Self::apply_opt_carrier_undo(
             &mut self.edge_curves,
             &mut undo.edge_curves,
             &rows.edge_curves.removed,
             rows.edge_curves.set.iter().map(|r| (r.entity, r.carrier)),
         );
-        Self::apply_some_map_undo(
+        Self::apply_opt_carrier_undo(
             &mut self.coedge_pcurves,
             &mut undo.coedge_pcurves,
             &rows.coedge_pcurves.removed,
@@ -798,10 +815,6 @@ impl TopologyForwardMaps {
         topology: &AsmHistoricalTopology,
         body: i64,
     ) -> Option<Vec<i64>> {
-        let mut slots = Vec::new();
-        if !topology.bodies.contains(&body) {
-            return Some(slots);
-        }
         fn get_rel<'a>(
             current: &'a FastMap<i64, Vec<i64>>,
             u: Option<&'a FastMap<i64, Option<Vec<i64>>>>,
@@ -809,6 +822,10 @@ impl TopologyForwardMaps {
         ) -> Option<&'a [i64]> {
             u.map_or_else(|| current.get(&key), |u| get_with_undo(current, u, key))
                 .map(Vec::as_slice)
+        }
+        let mut slots = Vec::new();
+        if !topology.bodies.contains(&body) {
+            return Some(slots);
         }
         let get_val = |current: &FastMap<i64, i64>,
                        u: Option<&FastMap<i64, Option<i64>>>,
@@ -818,12 +835,14 @@ impl TopologyForwardMaps {
                 .copied()
         };
         let get_opt = |current: &FastMap<i64, Option<i64>>,
-                       u: Option<&FastMap<i64, Option<Option<i64>>>>,
+                       u: Option<&FastMap<i64, Option<i64>>>,
                        key: i64|
          -> Option<i64> {
-            u.map_or_else(|| current.get(&key), |u| get_with_undo(current, u, key))
-                .copied()
-                .flatten()
+            if let Some(old) = u.and_then(|u| u.get(&key)) {
+                *old
+            } else {
+                current.get(&key).copied().flatten()
+            }
         };
         let edge = |k| {
             undo.map_or_else(

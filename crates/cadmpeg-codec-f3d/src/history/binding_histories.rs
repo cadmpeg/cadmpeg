@@ -43,25 +43,22 @@ fn ensure_stepped<'a>(
     state_index: usize,
 ) -> Option<&'a AsmHistoricalTopology> {
     let prev_id = previous_state_id?;
-    map.entry(state_index)
-        .or_insert_with(|| {
-            history
-                .states()
-                .get(state_index)
-                .and_then(|s| s.transition.as_ref())
-                .filter(|t| t.previous_state_id == Some(prev_id))
-                .and_then(|transition| {
-                    let mut next = topology.clone();
-                    transition
-                        .apply_topology_without_envelopes(&mut next)
-                        .ok()?;
-                    (history.topology_scope
-                        != cadmpeg_f3d_native::history_records::AsmTopologyScope::Retained
-                        || next.has_retained_rows())
-                    .then(|| Box::new(next))
-                })
-        })
-        .as_deref()
+    if !map.contains_key(&state_index) {
+        let transition = history
+            .states()
+            .get(state_index)
+            .and_then(|s| s.transition.as_ref())
+            .filter(|t| t.previous_state_id == Some(prev_id))?;
+        let mut next = topology.clone();
+        let stepped = transition
+            .apply_topology_without_envelopes(&mut next)
+            .is_ok()
+            && (history.topology_scope
+                != cadmpeg_f3d_native::history_records::AsmTopologyScope::Retained
+                || next.has_retained_rows());
+        map.insert(state_index, stepped.then(|| Box::new(next)));
+    }
+    map.get(&state_index)?.as_deref()
 }
 
 pub(super) fn scope_index(
