@@ -1498,7 +1498,8 @@ feature unresolved with `feature.extent-unread`. An end face keeps a native
 pick with the proxy identifier and the surface of its first geometry record.
 When that record does not state a surface, or the proxy holds several records,
 the feature charges `feature.selection-unread`. An end body keeps a native pick
-with its body identifier and resolves to the stored body with that identifier.
+with its body identifier. The pick refers to the state that enters the feature.
+The file does not store that state, so the pick does not state a resolved body.
 The decoder assumes that the extent ends where the profile sweep meets the
 body and charges `feature.limit-body-assumed`. An identifier without a stored
 body charges `feature.selection-unread`. All forms charge
