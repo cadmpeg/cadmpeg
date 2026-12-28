@@ -3548,12 +3548,12 @@ neutral curve, has these changes in the view frame:
 - It is turned about its middle by `Rotate` degrees, counterclockwise.
 - It is moved by `HShift` along X and by `VShift` along Y, before the view's scale.
 - Each end moves outward by `Extend`, a length on the sheet: the view frame has
-  `Extend` over the view's scale.
+  `Extend` over the scale in force.
 - `Flip` swaps the ends of a line through two vertices (`Type` 2), and `Extend` then
   moves each end inward. A line of faces or edges does not depend on `Flip`. FreeCAD
   changes the stored `Flip` of every line when it opens and saves a document.
 
-A line with an `Extend` other than zero in a view that states no scale, and a line that its
+A line with an `Extend` other than zero where no scale is in force, and a line that its
 `Extend` leaves no length, are not transferred. Other forms emit `drawing.center-line-not-transferred`. Cosmetic vertices remain
 native and emit `drawing.cosmetic-vertex-not-transferred` per record. Geometry
 format overrides remain native and emit `drawing.geometry-format-not-transferred`
