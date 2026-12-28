@@ -109,7 +109,7 @@ where
     /// The patches of the group after all passes.
     pub(super) fn run(mut self, refusal: &mut LaneRefusals) -> Result<Vec<Patch>, CodecError> {
         self.retry_on_shared_vertices();
-        self.recover_on_shell_edges();
+        self.recover_on_shell_edges(refusal);
         self.refit_on_disputed_vertices(refusal)?;
         self.recover_rolling_boundaries();
         self.retry_on_witnesses();
@@ -175,7 +175,7 @@ where
     }
 
     /// Gives a pending face the boundary that its neighbors have.
-    fn recover_on_shell_edges(&mut self) {
+    fn recover_on_shell_edges(&mut self, refusal: &mut LaneRefusals) {
         if self.pending.is_empty() {
             return;
         }
@@ -191,7 +191,7 @@ where
             .iter()
             .filter_map(|key| {
                 let face = &self.decoded[key];
-                face.recover_from_shell_edges(edges.get(&face.member.body)?)
+                face.recover_from_shell_edges(edges.get(&face.member.body)?, refusal)
             })
             .collect::<Vec<_>>();
         self.patches.extend(recovered);
@@ -307,7 +307,7 @@ where
             .filter_map(|patch| {
                 let edges = edges_of_apart_neighbors(patch, uses.get(&patch.body)?)?;
                 let face = self.face((patch.body, patch.face), refusal)?;
-                let mut refit = face.recover_from_shell_edges(&edges)?;
+                let mut refit = face.recover_from_shell_edges(&edges, refusal)?;
                 refit.priority = ROLLING_BOUNDARY_RETRY_PRIORITY;
                 Some(refit)
             })

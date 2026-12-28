@@ -124,9 +124,7 @@ impl Brep {
                 .filter_map(|selector| {
                     let keys = self.asm.body_native_keys.iter();
                     super::resolve_map_selector(keys, *selector, ordinals)
-                        .ok()
-                        .flatten()
-                        .cloned()
+                        .map(|found| found.value.clone())
                 })
                 .collect::<Vec<_>>();
             if past.is_empty() || self.persistent_subentity_tags.is_empty() {

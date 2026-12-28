@@ -12,7 +12,7 @@
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::member::rescoped;
+use cadmpeg_ir::codec::member::rescoped_def;
 use cadmpeg_ir::ids::{component, is_valid_identity, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinitionKind, Storage};
@@ -74,7 +74,9 @@ pub(crate) fn scoped_datums(
     let mut out = Datums::new();
     for (signature, mut datum) in datums {
         datum.name = match datum.name {
-            Some(name) => Some(rescoped(ctx, &name, &|id| keyed.rescope(id))?),
+            Some(name) => Some(rescoped_def(ctx, &name, "TopoName", &|id| {
+                keyed.rescope(id)
+            })?),
             None => None,
         };
         out.insert(signature, datum);

@@ -16,6 +16,7 @@ use super::read::{selects_together, Read};
 use super::records::Records;
 use super::unresolved_reason;
 use crate::design::decode::body_reference_tails::TailBodyNodes;
+use crate::design::scope_members::ScopeGroups;
 use crate::history::brep_source::{entity_brep_source, entity_slot, historical_brep_source};
 use crate::loss::F3dLossCode;
 use cadmpeg_core::collections::insert_consistent;
@@ -33,8 +34,7 @@ use cadmpeg_f3d_native::records::feature::input_state::DesignInputEntity;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::topology::body_recipe::DesignComponentBody;
 use cadmpeg_f3d_native::records::topology::construction::{
-    DesignConstructionOperandGroup, DesignGroupEntity, DesignMemberEvidence,
-    DesignUnresolvedMember, DesignUnresolvedMemberReason,
+    DesignGroupEntity, DesignMemberEvidence, DesignUnresolvedMember, DesignUnresolvedMemberReason,
 };
 use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
 use cadmpeg_ir::design::anchored::AnchoredStates;
@@ -154,7 +154,7 @@ pub(crate) fn resolve_scopes(
                 ))
             })
             .collect(),
-        groups_by_scope: groups_by_scope(records),
+        groups_by_scope: ScopeGroups::of(&records.design_construction_operand_groups),
         occurrence_breps: if derivations.names_occurrence() {
             build_occurrence_brep_sources(&ir.model, &records.design_component_occurrences)
         } else {
@@ -403,7 +403,7 @@ struct DocumentTables<'a> {
     base: Option<BaseGeometry<'a>>,
     records: &'a Records,
     scopes_by_id: FastMap<&'a str, (&'a str, u32)>,
-    groups_by_scope: FastMap<(&'a str, u32), Vec<&'a DesignConstructionOperandGroup>>,
+    groups_by_scope: ScopeGroups<'a>,
     derivations: DerivationSources<'a>,
     occurrence_breps: OccurrenceBreps<'a>,
     linear_tolerance: f64,
@@ -568,8 +568,12 @@ fn walk_feature_in_scope(
     };
     walker.operation(&mut feature.definition.operation);
     let losses = &mut walked.losses;
-    for (code, reason) in std::mem::take(&mut walker.unresolved) {
-        losses.push(code.note(format!("feature {}: {reason}.", feature.id)));
+    for (code, role, reason) in std::mem::take(&mut walker.unresolved) {
+        let note = code
+            .note(format!("feature {}: {reason}.", feature.id))
+            .about(&feature.id)
+            .with_fields([role]);
+        losses.push(note);
     }
     for (code, reason) in std::mem::take(&mut walker.loft_losses) {
         losses.push(code.note(format!("feature {}: {reason}.", feature.id)));
@@ -644,8 +648,7 @@ fn walk_feature_in_scope(
         let groups = env
             .document
             .groups_by_scope
-            .get(&(stream, scope_record_index))
-            .map_or(&[][..], Vec::as_slice);
+            .at(Some(stream), scope_record_index);
         if walker.offset_parent == OffsetParentState::Resolved {
             walked.offset_parents.insert(feature.id.clone());
         }
@@ -1154,20 +1157,6 @@ fn assumed_source_losses(
         )));
     }
     losses
-}
-
-fn groups_by_scope(
-    records: &Records,
-) -> FastMap<(&str, u32), Vec<&DesignConstructionOperandGroup>> {
-    let mut map = FastMap::<_, Vec<_>>::default();
-    for group in &records.design_construction_operand_groups {
-        if let Some(stream) = native_stream(&group.id) {
-            map.entry((stream, group.scope_record_index))
-                .or_default()
-                .push(group);
-        }
-    }
-    map
 }
 
 pub(super) fn native_operand_loss(feature: &FeatureId, fields: &BTreeSet<String>) -> LossNote {
@@ -3222,7 +3211,7 @@ struct FeatureWalker<'a, 'b> {
     marks: &'a mut Vec<Mark>,
     proven_roles: &'a mut BTreeSet<FeatureId>,
     given_up: &'a mut Vec<GivenUp>,
-    unresolved: Vec<(F3dLossCode, String)>,
+    unresolved: Vec<(F3dLossCode, String, String)>,
     loft_losses: Vec<(F3dLossCode, String)>,
 }
 
@@ -3238,7 +3227,7 @@ impl FeatureWalker<'_, '_> {
         let mut seen = FastSet::default();
         let record_pick = |pick: &Picked,
                            seen: &mut FastSet<u32>,
-                           out: &mut Vec<(F3dLossCode, String)>| {
+                           out: &mut Vec<(F3dLossCode, String, String)>| {
             if pick.resolved.is_some()
                 || pick.context.is_some()
                 || pick.target != (PickTarget::Native { within: None })
@@ -3274,10 +3263,11 @@ impl FeatureWalker<'_, '_> {
             };
             out.push((
                 code,
+                role.to_owned(),
                 format!("its {role} pick {record} keeps its native identity: {reason}"),
             ));
         };
-        let mut out = Vec::new();
+        let mut out: Vec<(F3dLossCode, String, String)> = Vec::new();
         match &selection.picks {
             Picks::Unread => {}
             Picks::Named(members) => {
@@ -3307,6 +3297,7 @@ impl FeatureWalker<'_, '_> {
                 if terms.is_empty() && unbound > 0 {
                     out.push((
                         code,
+                        role.to_owned(),
                         format!("{unbound} of the picks that its {role} group selects together name no entity of the state before the feature"),
                     ));
                 }
@@ -3361,6 +3352,7 @@ impl FeatureWalker<'_, '_> {
         self.unresolved.extend(charged.into_iter().map(|record| {
             (
                 F3dLossCode::FeatureExtrudeLimitFaceUnresolved,
+                role.to_owned(),
                 format!("its {role} pick {record} states no witness geometry: its face is outside the input state and lacks a name of its recipe"),
             )
         }));

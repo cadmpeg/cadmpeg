@@ -22,6 +22,7 @@ use cadmpeg_ir::design::ops::shared::{
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{NativeOwner, OrderedSelection, PickTarget, Picked};
 use cadmpeg_ir::design::units::ValueKind;
+use cadmpeg_ir::geometry::derive_reference_direction;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
@@ -39,6 +40,7 @@ use crate::classification::FeatureClass;
 use crate::history::project::pattern::{pattern_form, NativePatternClass};
 use crate::records;
 use crate::records::classify;
+use crate::resolved_features::datums::PlaneFrame;
 use crate::resolved_features::hops;
 use crate::resolved_features::patterns::{PatternDirection, PatternOperands};
 use crate::resolved_features::walked_patterns::{walked_circular, EPS_FULL_TURN_RAD};
@@ -662,8 +664,10 @@ impl Reader<'_> {
 
     fn mirror(&mut self, operands: &PatternOperands<'_>) -> PatternLayout {
         let frame = one(&operands.planes);
-        let resolved =
-            frame.and_then(|frame| datum::plane_value(frame, &self.context.read.tolerances));
+        let walked = self.context.read.mirror(self.record);
+        let resolved = frame
+            .or_else(|| stored_plane_frame(walked?.stored_plane?))
+            .and_then(|frame| datum::plane_value(frame, &self.context.read.tolerances));
         let datum = one(&operands.plane_sources)
             .or_else(|| self.walked_mirror_plane())
             .and_then(|record| self.context.features.get(&record.id))
@@ -692,8 +696,7 @@ impl Reader<'_> {
                 plane
             }
             (None, None) => {
-                let walked = self.context.read.mirror_plane(self.record);
-                let walked = walked.and_then(|entity| self.entity(entity));
+                let walked = walked.and_then(|mirror| self.entity(&mirror.plane));
                 match picks::named(std::iter::once(walked)) {
                     Some(walked) => {
                         let mut plane = picks::coincident(self.selection(walked));
@@ -845,6 +848,17 @@ impl Reader<'_> {
             }
         }
     }
+}
+
+/// The frame of the plane that a body mirror's object states by a point and a normal, in metres. The
+/// object states no direction within the plane.
+fn stored_plane_frame((point, normal): ([f64; 3], [f64; 3])) -> Option<PlaneFrame> {
+    let normal = Vector3::from(normal);
+    Some((
+        millimetres(point)?.get(),
+        normal,
+        derive_reference_direction(normal),
+    ))
 }
 
 fn skipped_table_overrides(

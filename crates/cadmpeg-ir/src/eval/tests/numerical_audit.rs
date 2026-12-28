@@ -106,6 +106,7 @@ fn numerical_audit_rational_points_and_derivatives_ignore_common_weight_scale() 
                 &surface,
                 0.5,
                 0.5,
+                None,
             )
             .unwrap();
             assert_eq!(partials.point, Point3::new(3.0, 0.5, 0.0));
@@ -418,7 +419,7 @@ fn numerical_audit_polyline_interpolation_spans_the_finite_range() {
         FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
         FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).unwrap(),
     ];
-    let wide = FiniteReal::array([-1e308, 1e308]).unwrap();
+    let wide = FiniteReal::admit([-1e308, 1e308]).unwrap();
     assert_eq!(
         polyline_point(
             crate::eval::admission::EvaluationAdmission::Standard,
@@ -623,19 +624,21 @@ fn numerical_audit_small_nurbs_span_keeps_finite_curve_derivatives() {
         .unwrap(),
     );
     assert_eq!(
-        super::super::curve_tangent_solved(
+        super::super::curve_derivative(
             crate::eval::admission::EvaluationAdmission::Standard,
             &line,
-            width / 2.0
+            width / 2.0,
+            crate::eval::CurveDerivative::First,
         )
         .map(crate::units::FiniteVector3::get),
         Ok(Vector3::new(1.0, 0.0, 0.0))
     );
     assert_eq!(
-        super::super::curve_second_derivative_solved(
+        super::super::curve_derivative(
             crate::eval::admission::EvaluationAdmission::Standard,
             &line,
-            width / 2.0
+            width / 2.0,
+            crate::eval::CurveDerivative::Second,
         )
         .map(crate::units::FiniteVector3::get),
         Ok(Vector3::new(0.0, 0.0, 0.0))
@@ -657,10 +660,11 @@ fn numerical_audit_small_nurbs_span_keeps_finite_curve_derivatives() {
         )
         .unwrap(),
     );
-    let second = super::super::curve_second_derivative_solved(
+    let second = super::super::curve_derivative(
         crate::eval::admission::EvaluationAdmission::Standard,
         &quadratic,
         width / 2.0,
+        crate::eval::CurveDerivative::Second,
     )
     .unwrap();
     assert!(
@@ -691,16 +695,18 @@ fn numerical_audit_rational_linear_nurbs_keeps_subnormal_pole_derivatives() {
     let base_weight = 1.0 + fraction;
     let expected_first = 2.0 * (pole / width) / (base_weight * base_weight);
     let expected_second = -4.0 * (pole / width) / width / (base_weight * base_weight * base_weight);
-    let first = super::super::curve_tangent_solved(
+    let first = super::super::curve_derivative(
         crate::eval::admission::EvaluationAdmission::Standard,
         &curve,
         parameter,
+        crate::eval::CurveDerivative::First,
     )
     .unwrap();
-    let second = super::super::curve_second_derivative_solved(
+    let second = super::super::curve_derivative(
         crate::eval::admission::EvaluationAdmission::Standard,
         &curve,
         parameter,
+        crate::eval::CurveDerivative::Second,
     )
     .unwrap();
     assert!((first.x / expected_first - 1.0).abs() <= EPS_NURBS_RATIONAL_DERIVATIVE);

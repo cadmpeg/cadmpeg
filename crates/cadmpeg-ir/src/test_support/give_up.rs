@@ -2,9 +2,10 @@
 //! Builders that the tests of `give_up` in
 //! cadmpeg-ir and cadmpeg-check share.
 
+use crate::arenas::{Arena, Seed};
 use crate::design::feature::Feature;
 use crate::document::CadIr;
-use crate::give_up::{give_up, release_lost, take, Arena, References, Released, Seed};
+use crate::give_up::{give_up, release_lost, take, References, Released};
 use crate::report::loss::LossNote;
 use crate::source_fidelity::SourceFidelity;
 use crate::test_support::bare_feature;

@@ -141,15 +141,17 @@ pub(super) fn emit(json_output: bool, table: &Table) -> Result<()> {
             .collect();
         print_json(table.view, &rows)?;
     } else {
-        println!("{}", table.header.join("\t"));
+        let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+        super::write_tsv_row(&mut out, table.header)?;
         for row in &table.rows {
-            let cells: Vec<String> = row
-                .iter()
-                .take(table.header.len())
-                .map(|cell| super::cell(&cell.text))
-                .collect();
-            println!("{}", cells.join("\t"));
+            super::write_tsv_row(
+                &mut out,
+                row.iter()
+                    .take(table.header.len())
+                    .map(|cell| cell.text.as_str()),
+            )?;
         }
+        std::io::Write::flush(&mut out)?;
     }
     if table.rows.is_empty() {
         eprintln!("{}", table.empty_note);

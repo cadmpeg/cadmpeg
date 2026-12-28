@@ -661,6 +661,102 @@ pub(super) fn bind_historical_edge_operand<'a>(
     bind_edge_operand_transition(operand, transition, caches, face_boundaries)
 }
 
+fn prepare_reference_edge_selectors<'a, 'b>(
+    operand: &mut cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand,
+    topology: &'a AsmHistoricalTopology,
+    topology_queries: &'b mut TopologyQueryCache<'a>,
+) -> Result<(Vec<Vec<i64>>, &'b EdgeContextIndex<'a>), cadmpeg_core::CodecError> {
+    let reference_faces = terminal_edge_recipe_reference_faces(
+        &operand.recipe_references,
+        operand.local_topology_references.as_deref(),
+    )?;
+    let reference_edge_sets =
+        collect_reference_edge_sets(&reference_faces, topology, topology_queries);
+    let mut candidate_edges: Vec<i64> = reference_edge_sets.iter().flatten().copied().collect();
+    candidate_edges.sort_unstable();
+    candidate_edges.dedup();
+    let edge_contexts = topology_queries
+        .edge_contexts
+        .get(topology, EdgeContextIndex::new);
+    let contexts = candidate_edges
+        .into_iter()
+        .map(|edge| edge_contexts.context(edge))
+        .collect::<Vec<_>>();
+    operand.recipe_selectors =
+        super::selection::recipe_selector_candidates(operand.recipe_structure.as_ref(), &contexts);
+    Ok((reference_edge_sets, edge_contexts))
+}
+
+struct ReferenceEdgeSelection {
+    all_reference_edge_sets: Vec<Vec<i64>>,
+    reference_edge_sets: Vec<Vec<i64>>,
+    boundary_edges: Vec<i64>,
+    contexts:
+        Vec<cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalEdgeContext>,
+    selectors:
+        Vec<cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeSelectorContext>,
+}
+
+fn collect_reference_edge_selection<'a>(
+    references: &[cadmpeg_f3d_native::records::dimensions::DesignRecipeReference],
+    local_topology_references: Option<&[std::num::NonZeroU32]>,
+    recipe_structure: Option<
+        &cadmpeg_f3d_native::records::topology::edge_recipe::DesignEdgeRecipeStructure,
+    >,
+    candidate_faces: Option<&[cadmpeg_ir::ids::FaceId]>,
+    topology: &'a AsmHistoricalTopology,
+    topology_queries: &mut TopologyQueryCache<'a>,
+) -> Result<(ReferenceEdgeSelection, Option<Vec<cadmpeg_ir::ids::FaceId>>), cadmpeg_core::CodecError>
+{
+    let all_reference_faces = terminal_edge_recipe_reference_faces(references, None)?;
+    let reference_faces =
+        terminal_edge_recipe_reference_faces(references, local_topology_references)?;
+    let (resolved_faces, boundary_edges, reference_edge_sets, all_reference_edge_sets) =
+        if let Some(candidate_faces) = candidate_faces {
+            let terminal_faces = terminal_edge_recipe_faces(candidate_faces, &reference_faces);
+            let faces = super::selection::faces_in_topology(&terminal_faces, topology);
+            let edges = face_boundary_edges(&faces, topology, topology_queries);
+            let ref_sets =
+                collect_reference_edge_sets(&reference_faces, topology, topology_queries);
+            let all_sets =
+                collect_reference_edge_sets(&all_reference_faces, topology, topology_queries);
+            (Some(faces), edges, ref_sets, all_sets)
+        } else {
+            let ref_sets =
+                collect_reference_edge_sets(&reference_faces, topology, topology_queries);
+            let all_sets =
+                collect_reference_edge_sets(&all_reference_faces, topology, topology_queries);
+            let mut edges: Vec<i64> = ref_sets
+                .iter()
+                .chain(all_sets.iter())
+                .flatten()
+                .copied()
+                .collect();
+            edges.sort_unstable();
+            edges.dedup();
+            (None, edges, ref_sets, all_sets)
+        };
+    let edge_contexts = topology_queries
+        .edge_contexts
+        .get(topology, EdgeContextIndex::new);
+    let contexts: Vec<_> = boundary_edges
+        .iter()
+        .copied()
+        .map(|edge| edge_contexts.context(edge))
+        .collect();
+    let selectors = super::selection::recipe_selector_candidates(recipe_structure, &contexts);
+    Ok((
+        ReferenceEdgeSelection {
+            all_reference_edge_sets,
+            reference_edge_sets,
+            boundary_edges,
+            contexts,
+            selectors,
+        },
+        resolved_faces,
+    ))
+}
+
 fn bind_edge_operand_transition<'a>(
     operand: &mut cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand,
     transition: &EdgeOperandTransition<'_, 'a>,
@@ -885,26 +981,8 @@ fn bind_edge_operand_transition<'a>(
     if crate::design::design_feature_family(&scope.kind())
         == Some(crate::design::DesignFeatureFamily::Revolve)
     {
-        let reference_faces = terminal_edge_recipe_reference_faces(
-            &operand.recipe_references,
-            operand.local_topology_references.as_deref(),
-        )?;
-        let reference_edge_sets =
-            collect_reference_edge_sets(&reference_faces, topology, topology_queries);
-        let mut candidate_edges: Vec<i64> = reference_edge_sets.iter().flatten().copied().collect();
-        candidate_edges.sort_unstable();
-        candidate_edges.dedup();
-        let edge_contexts = topology_queries
-            .edge_contexts
-            .get(topology, EdgeContextIndex::new);
-        let contexts = candidate_edges
-            .into_iter()
-            .map(|edge| edge_contexts.context(edge))
-            .collect::<Vec<_>>();
-        operand.recipe_selectors = super::selection::recipe_selector_candidates(
-            operand.recipe_structure.as_ref(),
-            &contexts,
-        );
+        let (reference_edge_sets, _) =
+            prepare_reference_edge_selectors(operand, topology, topology_queries)?;
         operand.resolved_edge_slot =
             crate::design::edge_resolve::resolved_edge_candidate_intersection(
                 &operand.recipe_selectors,
@@ -1562,24 +1640,8 @@ fn resolve_swept_edge_in_topology<'a>(
     topology_queries: &mut TopologyQueryCache<'a>,
 ) -> Result<EdgeReading, cadmpeg_core::CodecError> {
     let bound_by_clauses = path_clause_edge(operand, topology, topology_queries);
-    let reference_faces = terminal_edge_recipe_reference_faces(
-        &operand.recipe_references,
-        operand.local_topology_references.as_deref(),
-    )?;
-    let reference_edge_sets =
-        collect_reference_edge_sets(&reference_faces, topology, topology_queries);
-    let mut candidate_edges: Vec<i64> = reference_edge_sets.iter().flatten().copied().collect();
-    candidate_edges.sort_unstable();
-    candidate_edges.dedup();
-    let edge_contexts = topology_queries
-        .edge_contexts
-        .get(topology, EdgeContextIndex::new);
-    let contexts = candidate_edges
-        .into_iter()
-        .map(|edge| edge_contexts.context(edge))
-        .collect::<Vec<_>>();
-    operand.recipe_selectors =
-        super::selection::recipe_selector_candidates(operand.recipe_structure.as_ref(), &contexts);
+    let (reference_edge_sets, edge_contexts) =
+        prepare_reference_edge_selectors(operand, topology, topology_queries)?;
     let own_edges = super::own_edge::own_edges(operand, topology, edge_contexts);
     let own_edge = super::own_edge::named_edge(
         &own_edges,
@@ -1789,8 +1851,6 @@ pub(super) fn bind_active_edge_operand_candidates<'a>(
 ) -> Result<(), cadmpeg_core::CodecError> {
     let mut unique = None;
     for (state_id, topology) in topologies {
-        let all_reference_faces =
-            terminal_edge_recipe_reference_faces(&operand.recipe_references, None)?;
         let reference_faces = terminal_edge_recipe_reference_faces(
             &operand.recipe_references,
             operand.local_topology_references.as_deref(),
@@ -1800,31 +1860,23 @@ pub(super) fn bind_active_edge_operand_candidates<'a>(
         if topologies.len() != 1 && candidate_faces.is_empty() {
             continue;
         }
-        let boundary_edges = face_boundary_edges(&candidate_faces, topology, topology_queries);
-        let edge_contexts = topology_queries
-            .edge_contexts
-            .get(topology, EdgeContextIndex::new);
-        let contexts = boundary_edges
-            .iter()
-            .copied()
-            .map(|edge| edge_contexts.context(edge))
-            .collect::<Vec<_>>();
-        let selectors = super::selection::recipe_selector_candidates(
+        let (sel, candidate_faces) = collect_reference_edge_selection(
+            &operand.recipe_references,
+            operand.local_topology_references.as_deref(),
             operand.recipe_structure.as_ref(),
-            &contexts,
-        );
-        let reference_edge_sets =
-            collect_reference_edge_sets(&reference_faces, topology, topology_queries);
-        let all_reference_edge_sets =
-            collect_reference_edge_sets(&all_reference_faces, topology, topology_queries);
+            Some(&operand.candidate_faces),
+            topology,
+            topology_queries,
+        )?;
+        let candidate_faces = candidate_faces.unwrap_or_default();
         let mut edge = crate::design::edge_resolve::resolved_edge_candidate_intersection(
-            &selectors,
-            reference_edge_sets.iter().map(Vec::as_slice),
+            &sel.selectors,
+            sel.reference_edge_sets.iter().map(Vec::as_slice),
         );
         let reference_primary = primary_side_shared_edge(
             operand.recipe_structure.as_ref(),
-            |ordinal| all_reference_edge_sets.get(ordinal),
-            &boundary_edges,
+            |ordinal| sel.all_reference_edge_sets.get(ordinal),
+            &sel.boundary_edges,
         );
         if edge.is_none() && reference_primary.is_none() {
             let lanes = cadmpeg_f3d_native::records::dimensions::reference_lanes(
@@ -1837,39 +1889,22 @@ pub(super) fn bind_active_edge_operand_candidates<'a>(
                     let faces = super::selection::faces_in_topology(&faces, topology);
                     Some(face_boundary_edges(&faces, topology, topology_queries))
                 },
-                &boundary_edges,
+                &sel.boundary_edges,
             );
         }
         if unique.is_some() {
             return Ok(());
         }
-        unique = Some((
-            *state_id,
-            edge,
-            candidate_faces,
-            boundary_edges,
-            contexts,
-            all_reference_edge_sets,
-            selectors,
-        ));
+        unique = Some((*state_id, edge, candidate_faces, sel));
     }
-    let Some((
-        state_id,
-        edge,
-        candidate_faces,
-        boundary_edges,
-        contexts,
-        all_reference_edge_sets,
-        selectors,
-    )) = unique
-    else {
+    let Some((state_id, edge, candidate_faces, sel)) = unique else {
         return Ok(());
     };
     operand.terminal_candidate_faces = candidate_faces;
-    operand.terminal_boundary_edge_slots = boundary_edges;
-    operand.terminal_boundary_edge_contexts = contexts;
-    operand.terminal_reference_edge_slots = all_reference_edge_sets;
-    operand.recipe_selectors = selectors;
+    operand.terminal_boundary_edge_slots = sel.boundary_edges;
+    operand.terminal_boundary_edge_contexts = sel.contexts;
+    operand.terminal_reference_edge_slots = sel.all_reference_edge_sets;
+    operand.recipe_selectors = sel.selectors;
     operand.recipe_state_id = Some(state_id);
     operand.resolved_edge_slot = edge;
     Ok(())
@@ -1994,50 +2029,29 @@ fn bind_cross_history_pattern_direction_edges(
                 &mut recipe_topologies,
             )?;
         }
-        let reference_faces = terminal_edge_recipe_reference_faces(
+        let (sel, _) = collect_reference_edge_selection(
             &references,
             operand.local_topology_references.as_deref(),
-        )?;
-        let all_reference_faces = terminal_edge_recipe_reference_faces(&references, None)?;
-        let reference_edge_sets =
-            collect_reference_edge_sets(&reference_faces, topology, &mut topology_queries);
-        let all_reference_edge_sets =
-            collect_reference_edge_sets(&all_reference_faces, topology, &mut topology_queries);
-        let mut boundary_edges: Vec<i64> = reference_edge_sets
-            .iter()
-            .chain(all_reference_edge_sets.iter())
-            .flatten()
-            .copied()
-            .collect();
-        boundary_edges.sort_unstable();
-        boundary_edges.dedup();
-        let edge_contexts = topology_queries
-            .edge_contexts
-            .get(topology, EdgeContextIndex::new);
-        let contexts: Vec<_> = boundary_edges
-            .iter()
-            .copied()
-            .map(|edge| edge_contexts.context(edge))
-            .collect();
-        let selectors = super::selection::recipe_selector_candidates(
             operand.recipe_structure.as_ref(),
-            &contexts,
-        );
+            None,
+            topology,
+            &mut topology_queries,
+        )?;
         let resolved =
             crate::design::edge_resolve::unique_incidence_edge_shared_by_reference_faces(
-                &selectors,
-                reference_edge_sets.iter().map(Vec::as_slice),
+                &sel.selectors,
+                sel.reference_edge_sets.iter().map(Vec::as_slice),
             )
             .or_else(|| {
                 primary_side_shared_edge(
                     operand.recipe_structure.as_ref(),
-                    |ordinal| all_reference_edge_sets.get(ordinal),
-                    &boundary_edges,
+                    |ordinal| sel.all_reference_edge_sets.get(ordinal),
+                    &sel.boundary_edges,
                 )
             });
         if let Some(edge) = resolved {
             operand.recipe_references = references;
-            operand.recipe_selectors = selectors;
+            operand.recipe_selectors = sel.selectors;
             operand.recipe_state_id = Some(state_id);
             operand.resolved_edge_slot = Some(edge);
             operand.resolved_edge_source = Some(source.to_owned());
@@ -2122,7 +2136,10 @@ mod tests {
     /// The edges that the tags of `picks` leave to the operand of a `Chamfer`.
     fn left_by_tags(picks: &[(i64, &[u32])]) -> Option<(Option<i64>, Vec<i64>)> {
         let (operand, changed) = select_by_tags(DesignFeatureKind::Chamfer, None, picks);
-        changed.then_some((operand.resolved_edge_slot, operand.clause_edge_slots))
+        changed.then_some((
+            operand.resolution.resolved_edge_slot,
+            operand.resolution.clause_edge_slots,
+        ))
     }
 
     #[test]

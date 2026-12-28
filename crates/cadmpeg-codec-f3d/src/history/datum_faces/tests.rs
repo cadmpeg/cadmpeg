@@ -277,3 +277,53 @@ fn a_face_of_the_input_state_carries_the_plain_name_of_its_blob() {
         [FaceId::mint("f3d:brep/part%1.smbh/brep:entity#10").expect("identity grammar")]
     );
 }
+
+#[test]
+fn a_datum_face_recipe_resolves_in_an_earlier_history_when_another_body_is_more_recent() {
+    let first = tagged_history(
+        "f3d:BREP.first:asm-history#0",
+        vec![tag(10, "4", i64::from(REFERENCE))],
+    );
+    let second = tagged_history("f3d:BREP.second:asm-history#0", Vec::new());
+    let scopes = [
+        scope(DesignFeatureKind::Extrude, 100, Some(4)),
+        scope(DesignFeatureKind::Extrude, 150, Some(4)),
+        scope(DesignFeatureKind::WorkPlane, 200, None),
+    ];
+    let mut op = operand();
+    op.candidate_faces =
+        vec![FaceId::mint("f3d:brep/first/brep:entity#99").expect("identity grammar")];
+    let recipes = [ConstructionRecipe {
+        id: op.recipe_id.clone(),
+        byte_offset: 0,
+        kind: ConstructionRecipeKind::Face,
+        design: None,
+        recipe_index: 0,
+        record_index: Some(RecordedValue {
+            value: REFERENCE,
+            offset: 0,
+        }),
+    }];
+    let scope_histories = std::collections::HashMap::from([
+        (scopes[0].id.clone(), first.id.clone()),
+        (scopes[1].id.clone(), second.id.clone()),
+    ]);
+    bind_datum_face_history(
+        std::slice::from_mut(&mut op),
+        &scopes,
+        &[crate::design::test_support::timeline_with(
+            STREAM,
+            0,
+            1,
+            0,
+            1,
+            &[100, 150, 200],
+        )],
+        &recipes,
+        &[first, second],
+        &scope_histories,
+        false,
+    )
+    .unwrap();
+    assert_eq!(op.candidate_faces, [face(10)]);
+}

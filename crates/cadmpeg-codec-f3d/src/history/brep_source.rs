@@ -57,6 +57,59 @@ pub(super) fn face_in_brep_source(face: &FaceId, name: &str) -> Result<FaceId, C
     FaceId::mint(id).map_err(CodecError::malformed)
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum FaceMatch {
+    Any,
+    All,
+}
+
+pub(super) fn entity_in_brep_source_or_primary(
+    id: &str,
+    source: &str,
+    primary_brep: Option<&str>,
+) -> bool {
+    if id.starts_with("f3d:brep:entity#") {
+        primary_brep
+            .and_then(brep_identity_namespace)
+            .is_some_and(|name| name == source || percent_decodes_to(source, name))
+    } else {
+        entity_in_brep_source(id, source)
+    }
+}
+
+pub(super) fn faces_match_source(
+    faces: &[&FaceId],
+    source: &str,
+    mode: FaceMatch,
+    primary_brep: Option<&str>,
+) -> bool {
+    if faces.is_empty() {
+        return false;
+    }
+    match mode {
+        FaceMatch::Any => faces
+            .iter()
+            .any(|face| entity_in_brep_source_or_primary(face.as_str(), source, primary_brep)),
+        FaceMatch::All => faces
+            .iter()
+            .all(|face| entity_in_brep_source_or_primary(face.as_str(), source, primary_brep)),
+    }
+}
+
+pub(super) fn sole_history_for_faces<'a>(
+    histories: impl IntoIterator<Item = &'a AsmHistory>,
+    faces: &[&FaceId],
+    mode: FaceMatch,
+    primary_brep: Option<&str>,
+) -> Option<&'a AsmHistory> {
+    if faces.is_empty() {
+        return None;
+    }
+    sole_history(histories, |source| {
+        faces_match_source(faces, source, mode, primary_brep)
+    })
+}
+
 pub(crate) fn active_brep_face_matches_source(face: &FaceId, source: &str) -> bool {
     face.as_str().starts_with("f3d:brep:entity#") || entity_in_brep_source(face.as_str(), source)
 }

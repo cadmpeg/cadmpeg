@@ -288,7 +288,7 @@ fn exact_geometry(
         cadmpeg_ir::stream_name!("pvz:").with_suffix(format_args!("{name}#{stream_id:#010x}")),
     );
     let emitted = ctx.run_part(|| {
-        let payload = crate::gzip::expand(ctx, stored.stored)?;
+        let payload = cadmpeg_container::compression::inflate_gzip_member(ctx, stored.stored)?;
         let stream_model = crate::brep::parse(ctx, stream_id, payload)?;
         crate::brep::emit(
             ctx,
