@@ -21708,7 +21708,7 @@ name = "version"
 offset = 32
 type = "u32"
 source = "spec"
-anchor = "when its version word is a multiple of 100 from 4400"
+anchor = "when its version word is a multiple of 100 from 3000"
 
 [[record.field]]
 name = "tail"
@@ -21839,7 +21839,7 @@ name = "version"
 offset = 32
 type = "u32"
 source = "spec"
-anchor = "its version word can be a multiple of 100 from 4400"
+anchor = "its version word can be a multiple of 100 from 3000"
 
 [[record]]
 name = "up_to_surface_short_tail"
@@ -22036,7 +22036,7 @@ anchor = "is followed by 58 zero bytes in place of its 62-byte tail"
 size = 58
 endianness = "little"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/fillet_tail.rs"
-note = "The bytes after the moCompEdge_c of a fillet's radius entry in a file of swVersion 6000 to 9000."
+note = "The bytes after the moCompEdge_c of a fillet's radius entry in a file of swVersion 6000 to 9000, and in some files of swVersion 5000."
 
 [[record.field]]
 name = "zeros"
@@ -22053,7 +22053,7 @@ anchor = "The end block of files of `swVersion` 7000 to 9000 is 35 bytes"
 size = 35
 endianness = "little"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/fillet_tail.rs"
-note = "A fillet's end block in a file of swVersion 7000 to 9000; a file of swVersion 6000 writes its first 26 bytes."
+note = "A fillet's end block in a file of swVersion 7000 to 9000; a file of swVersion 6000, and some files of swVersion 5000, write its first 26 bytes."
 
 [[record.field]]
 name = "lead"

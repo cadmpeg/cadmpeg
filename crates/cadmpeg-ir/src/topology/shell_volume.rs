@@ -85,6 +85,90 @@ pub fn turn_about(triangle: [Point3; 3], point: Point3) -> f64 {
     half / (2.0 * std::f64::consts::PI)
 }
 
+/// Winding-number containment result for a point relative to a closed shell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShellContainment {
+    /// Winding number magnitude indicates the point is inside the shell.
+    Inside,
+    /// Winding number magnitude indicates the point is outside the shell.
+    Outside,
+    /// Winding number magnitude is near the surface or non-finite.
+    Undetermined,
+}
+
+const INSIDE_TURN: f64 = 0.75;
+const OUTSIDE_TURN: f64 = 0.25;
+const ON_SURFACE_RATIO: f64 = 1e-12;
+
+fn turn_or_on_surface(triangle: [Point3; 3], point: Point3) -> Option<f64> {
+    let [a, b, c] = triangle.map(|corner| corner.vector_from(point));
+    let [la, lb, lc] = [a.norm(), b.norm(), c.norm()];
+    let num = a.dot(b.cross(c));
+    let den = la * lb * lc + a.dot(b) * lc + b.dot(c) * la + c.dot(a) * lb;
+    let scale = la * lb * lc;
+    if scale == 0.0 || (den <= 0.0 && num.abs() <= ON_SURFACE_RATIO * scale) {
+        return None;
+    }
+    Some(num.portable_atan2(den) / (2.0 * std::f64::consts::PI))
+}
+
+/// Whether axis-aligned box `inner` (`[low, high]`) lies inside `outer`
+/// expanded by `slack` on every side.
+#[must_use]
+pub fn bbox_encloses(inner: [[f64; 3]; 2], outer: [[f64; 3]; 2], slack: f64) -> bool {
+    let [inner_low, inner_high] = inner;
+    let [outer_low, outer_high] = outer;
+    (0..3).all(|axis| {
+        inner_low[axis] >= outer_low[axis] - slack && inner_high[axis] <= outer_high[axis] + slack
+    })
+}
+
+/// The centroid of the largest triangle in `triangles`.
+#[must_use]
+pub fn largest_triangle_center(triangles: impl IntoIterator<Item = [Point3; 3]>) -> Option<Point3> {
+    triangles
+        .into_iter()
+        .map(|triangle| {
+            let [a, b, c] = triangle;
+            let area = b.vector_from(a).cross(c.vector_from(a)).norm();
+            (area, triangle)
+        })
+        .max_by(|left, right| left.0.total_cmp(&right.0))
+        .map(|(_, [a, b, c])| {
+            Point3::new(
+                (a.x + b.x + c.x) / 3.0,
+                (a.y + b.y + c.y) / 3.0,
+                (a.z + b.z + c.z) / 3.0,
+            )
+        })
+}
+
+/// Classifies whether `point` lies inside, outside, or ambiguously near the
+/// closed shell formed by `triangles`.
+#[must_use]
+pub fn point_containment(
+    triangles: impl IntoIterator<Item = [Point3; 3]>,
+    point: Point3,
+) -> ShellContainment {
+    let mut turns = 0.0;
+    for triangle in triangles {
+        let Some(turn) = turn_or_on_surface(triangle, point) else {
+            return ShellContainment::Undetermined;
+        };
+        turns += turn;
+    }
+    let mag = turns.abs();
+    if !mag.is_finite() {
+        ShellContainment::Undetermined
+    } else if mag > INSIDE_TURN {
+        ShellContainment::Inside
+    } else if mag < OUTSIDE_TURN {
+        ShellContainment::Outside
+    } else {
+        ShellContainment::Undetermined
+    }
+}
+
 /// The mean of chart points on the sides of a face. The surface point there
 /// is an inside point of the face for [`ShellVolume::add_face`].
 #[must_use]
@@ -205,6 +289,20 @@ mod tests {
             assert!((turns(inside) - 1.0).abs() < 1.0e-12, "{inside:?}");
         }
         assert!(turns([2.0, 0.0, 0.0]).abs() < 1.0e-12);
+        let triangles = sides.map(|side| side.map(|corner| corners[corner]));
+        assert_eq!(
+            super::point_containment(triangles, Point3::new(0.0, 0.0, 0.0)),
+            super::ShellContainment::Inside
+        );
+        assert_eq!(
+            super::point_containment(triangles, Point3::new(2.0, 0.0, 0.0)),
+            super::ShellContainment::Outside
+        );
+        let face_center = super::largest_triangle_center(triangles).unwrap();
+        assert_eq!(
+            super::point_containment(triangles, face_center),
+            super::ShellContainment::Undetermined
+        );
     }
 
     #[test]
@@ -214,5 +312,17 @@ mod tests {
             mean_chart_point(&[Point2::new(0.0, 2.0), Point2::new(4.0, 0.0)]),
             Some(Point2::new(2.0, 1.0))
         );
+    }
+
+    #[test]
+    fn bbox_encloses_checks_containment_with_and_without_slack() {
+        let outer = [[0.0, 0.0, 0.0], [10.0, 10.0, 10.0]];
+        let inner = [[1.0, 1.0, 1.0], [9.0, 9.0, 9.0]];
+        let touching = [[0.0, 0.0, 0.0], [10.0, 10.0, 10.0]];
+        let slightly_over = [[-0.0005, 0.0, 0.0], [10.0005, 10.0, 10.0]];
+        assert!(super::bbox_encloses(inner, outer, 0.0));
+        assert!(super::bbox_encloses(touching, outer, 0.0));
+        assert!(!super::bbox_encloses(slightly_over, outer, 0.0));
+        assert!(super::bbox_encloses(slightly_over, outer, 0.001));
     }
 }

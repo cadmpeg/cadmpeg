@@ -498,7 +498,7 @@ fn compared_of_skips_base_when_now_is_clean_and_preserves_inherited_suppression(
     use super::Compared;
     let ir = document();
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let doc = cadmpeg_ir::native::view::NativeView::new(&ir, None);
+    let doc = cadmpeg_ir::document::native_view::NativeView::new(&ir, None);
     let empty = Topology::default();
     let clean = Compared::of(&ctx, doc, || empty.clone(), empty.clone(), false, None).unwrap();
     assert!(clean.inherited.is_empty());

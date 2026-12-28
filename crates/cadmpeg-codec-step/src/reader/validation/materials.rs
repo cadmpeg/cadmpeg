@@ -3,7 +3,7 @@
 //! `PROPERTY_DEFINITION` named `material property` states for a
 //! `PRODUCT_DEFINITION`.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -129,22 +129,7 @@ pub(super) fn decode(
     if properties.is_empty() {
         return Ok((HashSet::new(), losses));
     }
-    let mut relations = BTreeMap::<u64, Vec<(u64, Option<u64>)>>::new();
-    for (relation_id, record) in exchange.entities("PROPERTY_DEFINITION_REPRESENTATION") {
-        let Some(relation) = record.partial("PROPERTY_DEFINITION_REPRESENTATION") else {
-            continue;
-        };
-        let Some(property) = relation.parameters.first().and_then(ValueExt::reference) else {
-            continue;
-        };
-        if properties.contains_key(&property) {
-            let representation = relation.parameters.get(1).and_then(ValueExt::reference);
-            relations
-                .entry(property)
-                .or_default()
-                .push((relation_id, representation));
-        }
-    }
+    let relations = super::super::representation::of_properties(exchange);
 
     let mut by_target = BTreeMap::<(&ProductDefinitionId, Kind), Vec<Read>>::new();
     let mut unread_of = BTreeMap::<(&ProductDefinitionId, Kind), Vec<u64>>::new();
@@ -154,22 +139,14 @@ pub(super) fn decode(
             unread(property, reason)
         };
         let listed = relations.get(&property).map_or(&[][..], Vec::as_slice);
-        let representations = listed
-            .iter()
-            .map(|(_, representation)| *representation)
-            .collect::<BTreeSet<_>>();
-        let [Some(representation)] = representations.into_iter().collect::<Vec<_>>()[..] else {
-            losses.push(unread(
-                "it has no single property definition representation",
-            ));
-            continue;
-        };
-        let Some((item, record)) =
-            super::super::representation::single_item(exchange, representation)
-        else {
-            losses.push(unread("its representation has no single item"));
-            continue;
-        };
+        let (representation, item, record) =
+            match super::super::representation::single_property_item(exchange, listed) {
+                Ok(found) => found,
+                Err(reason) => {
+                    losses.push(unread(reason));
+                    continue;
+                }
+            };
         let read = match kind {
             Kind::Name => material_name(exchange, item, record, &mut losses)
                 .map(|name| (Value::Name(name), None)),

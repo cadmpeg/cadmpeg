@@ -122,10 +122,13 @@ fn an_absent_limit_face_gives_no_order_of_two_targets() {
     assert_eq!(names(target(limits(&stated).0).0), [121]);
 
     let note = |side: &str| {
-        UNRESOLVED.note(format!(
-            "feature {}: its span {side} pick 121 keeps its native identity.",
-            document.id()
-        ))
+        UNRESOLVED
+            .note(format!(
+                "feature {}: its span {side} pick 121 keeps its native identity.",
+                document.id()
+            ))
+            .about(document.id())
+            .with_fields([format!("span {side}")])
     };
     stated.losses.push(note("start"));
     let stated = resolved(document.id(), stated, true);

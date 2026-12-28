@@ -196,6 +196,11 @@ pub(crate) enum SldprtLossCode {
     /// lane does not run.
     FeatureInputArchiveVersionUnstated,
     FeatureBoundingBoxBodyListNative,
+    /// A bend table that gives a flange its bend radius stays in the native stream: its axes, its
+    /// values and the path of its file.
+    FeatureBendTableNative,
+    /// A variable-pitch range table on a helix stays in the native stream.
+    FeatureHelixRangeTableNative,
     /// A detail cabinet's tail holds a count of display identifiers and two
     /// reals of unread meaning (EV-105).
     FeatureDetailCabinetTailUnresolved,
@@ -331,6 +336,9 @@ pub(crate) enum SldprtLossCode {
     /// The u32 count before the implode member of a configuration body
     /// stream differs from the length the member explodes to (spec §1).
     ContainerBodyCountMismatch,
+    /// A UTF-16LE XML section had an odd trailing byte or unpaired surrogate;
+    /// damaged units were replaced with U+FFFD and any trailing byte ignored.
+    ContainerXmlUtf16Damaged,
     SourcePreservedImageUnavailable,
     SourceDialectUnverified,
     KernelDialectUnverified,
@@ -359,6 +367,7 @@ pub(crate) enum SldprtLossCode {
     WriterBodiesOmitted,
     WriterFacesOmitted,
     WriterEdgeCurvesOmitted,
+    WriterEdgeCurvesFitted,
     WriterFaceNamesOmitted,
     WriterBodyNamesOmitted,
     WriterAppearanceFieldsOmitted,
@@ -567,6 +576,8 @@ pub(crate) enum SldprtLossCode {
     DesignSketchRelationSinglePoint,
     /// A relation-table row of row flag `1`, which the design leaves out.
     DesignSketchRelationNotApplied,
+    /// A relation to an entity outside its sketch that the design does not name.
+    DesignSketchReferenceUnnamed,
     DesignSketchHelperLeftOut,
     DesignSketchHelperPointStated,
     DesignSketchHelperCurveStated,
@@ -751,6 +762,8 @@ impl SldprtLossCode {
             Self::FeatureInputSolidBodyRetained => "feature.input-solid-body-retained",
             Self::FeatureInputSupportFaceRetained => "feature.input-support-face-retained",
             Self::FeatureBoundingBoxBodyListNative => "feature.bounding-box-body-list-native",
+            Self::FeatureBendTableNative => "feature.bend-table-native",
+            Self::FeatureHelixRangeTableNative => "feature.helix-range-table-native",
             Self::FeatureArchiveLayoutAssumed => "feature.archive-layout-assumed",
             Self::FeatureScaleBodiesUnread => "feature.scale-bodies-unread",
             Self::FeatureScaleBodiesAssumed => "feature.scale-bodies-assumed",
@@ -869,6 +882,7 @@ impl SldprtLossCode {
             Self::ContainerParasolidProbeCapped => "container.parasolid-probe-capped",
             Self::ContainerNoncanonical => "container.noncanonical",
             Self::ContainerBodyCountMismatch => "container.body-count-mismatch",
+            Self::ContainerXmlUtf16Damaged => "container.xml-encoding-damaged",
             Self::SourcePreservedImageUnavailable => "source.preserved-image-unavailable",
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::KernelDialectUnverified => "source.kernel-dialect-unverified",
@@ -899,6 +913,7 @@ impl SldprtLossCode {
             Self::WriterBodiesOmitted => "writer.bodies-omitted",
             Self::WriterFacesOmitted => "writer.faces-omitted",
             Self::WriterEdgeCurvesOmitted => "writer.edge-curves-omitted",
+            Self::WriterEdgeCurvesFitted => "writer.edge-curves-fitted",
             Self::WriterFaceNamesOmitted => "writer.face-names-omitted",
             Self::WriterBodyNamesOmitted => "writer.body-names-omitted",
             Self::WriterAppearanceFieldsOmitted => "writer.appearance-fields-omitted",
@@ -1089,6 +1104,7 @@ impl SldprtLossCode {
             Self::DesignSketchLocusAmbiguous => "design.sketch-locus-ambiguous",
             Self::DesignSketchRelationSinglePoint => "design.sketch-relation-single-point",
             Self::DesignSketchRelationNotApplied => "design.sketch-relation-not-applied",
+            Self::DesignSketchReferenceUnnamed => "design.sketch-reference-unnamed",
             Self::DesignSketchHelperLeftOut => "design.sketch-helper-left-out",
             Self::DesignSketchHelperPointStated => "design.sketch-helper-point-stated",
             Self::DesignSketchHelperCurveStated => "design.sketch-helper-curve-stated",
@@ -1137,7 +1153,7 @@ impl SldprtLossCode {
             Self::WriterConfigurationIdentityAssigned => Severity::Warning,
             Self::WriterBodiesOmitted => Severity::Warning,
             Self::WriterFacesOmitted => Severity::Warning,
-            Self::WriterEdgeCurvesOmitted => Severity::Warning,
+            Self::WriterEdgeCurvesOmitted | Self::WriterEdgeCurvesFitted => Severity::Warning,
             Self::WriterFaceNamesOmitted => Severity::Warning,
             Self::WriterBodyNamesOmitted => Severity::Warning,
             Self::WriterAppearanceFieldsOmitted => Severity::Warning,
@@ -1272,6 +1288,8 @@ impl SldprtLossCode {
             | Self::FeatureInputSupportFaceRetained
             | Self::FeatureInputObjectUnbound
             | Self::FeatureBoundingBoxBodyListNative
+            | Self::FeatureBendTableNative
+            | Self::FeatureHelixRangeTableNative
             | Self::FeatureArchiveLayoutAssumed
             | Self::FeatureScaleBodiesUnread
             | Self::FeatureScaleBodiesAssumed
@@ -1373,6 +1391,7 @@ impl SldprtLossCode {
             | Self::MaterialMetadataNotTransferred
             | Self::ContainerNoncanonical
             | Self::ContainerBodyCountMismatch
+            | Self::ContainerXmlUtf16Damaged
             | Self::ContainerParasolidProbeCapped
             | Self::SourceDialectUnverified
             | Self::KernelDialectUnverified
@@ -1492,6 +1511,7 @@ impl SldprtLossCode {
             | Self::DesignSketchLocusAmbiguous
             | Self::DesignSketchRelationSinglePoint
             | Self::DesignSketchRelationNotApplied
+            | Self::DesignSketchReferenceUnnamed
             | Self::DesignSketchHelperLeftOut
             | Self::DesignSketchHelperPointStated
             | Self::DesignSketchHelperCurveStated
@@ -1588,7 +1608,9 @@ impl SldprtLossCode {
             Self::WriterConfigurationIdentityAssigned => LossTaxonomy::MetadataNotTransferred,
             Self::WriterBodiesOmitted => LossTaxonomy::GeometryNotTransferred,
             Self::WriterFacesOmitted => LossTaxonomy::GeometryNotTransferred,
-            Self::WriterEdgeCurvesOmitted => LossTaxonomy::GeometryNotTransferred,
+            Self::WriterEdgeCurvesOmitted | Self::WriterEdgeCurvesFitted => {
+                LossTaxonomy::GeometryNotTransferred
+            }
             Self::WriterFaceNamesOmitted => LossTaxonomy::AttributesNotTransferred,
             Self::WriterBodyNamesOmitted => LossTaxonomy::AttributesNotTransferred,
             Self::WriterAppearanceFieldsOmitted => LossTaxonomy::AppearanceReduced,
@@ -1762,6 +1784,7 @@ impl SldprtLossCode {
             | Self::DesignSketchLocusAmbiguous
             | Self::DesignSketchRelationSinglePoint
             | Self::DesignSketchRelationNotApplied
+            | Self::DesignSketchReferenceUnnamed
             | Self::DesignSketchHelperLeftOut
             | Self::DesignSketchHelperPointStated
             | Self::DesignSketchHelperCurveStated
@@ -1858,6 +1881,7 @@ impl SldprtLossCode {
             | Self::PmiSwiftFaceDocumentTailAssumed
             | Self::ContainerNoncanonical
             | Self::ContainerBodyCountMismatch
+            | Self::ContainerXmlUtf16Damaged
             | Self::HistoryRollbackMarkClassInferred => LossTaxonomy::DecodeDiagnostic,
             Self::HistoryApplicationNotTransferred
             | Self::HistoryApplicationNestingCut
@@ -1956,6 +1980,8 @@ impl SldprtLossCode {
             | Self::FeatureInputSupportFaceRetained
             | Self::FeatureInputObjectUnbound
             | Self::FeatureBoundingBoxBodyListNative
+            | Self::FeatureBendTableNative
+            | Self::FeatureHelixRangeTableNative
             | Self::FeatureArchiveLayoutAssumed
             | Self::FeatureScaleBodiesUnread
             | Self::FeatureScaleBodiesAssumed
@@ -2193,6 +2219,8 @@ mod tests {
                 "feature.input-map-count-unstated",
                 "feature.input-archive-version-unstated",
                 "feature.bounding-box-body-list-native",
+                "feature.bend-table-native",
+                "feature.helix-range-table-native",
                 "feature.detail-cabinet-tail-unresolved",
                 "feature.scale-bodies-unread",
                 "feature.scale-bodies-assumed",
@@ -2298,6 +2326,7 @@ mod tests {
                 "container.parasolid-probe-capped",
                 "container.noncanonical",
                 "container.body-count-mismatch",
+                "container.xml-encoding-damaged",
                 "source.preserved-image-unavailable",
                 "source.dialect-unverified",
                 "source.kernel-dialect-unverified",
@@ -2324,6 +2353,7 @@ mod tests {
                 "writer.bodies-omitted",
                 "writer.faces-omitted",
                 "writer.edge-curves-omitted",
+                "writer.edge-curves-fitted",
                 "writer.face-names-omitted",
                 "writer.body-names-omitted",
                 "writer.appearance-fields-omitted",
@@ -2472,6 +2502,7 @@ mod tests {
                 "design.sketch-locus-ambiguous",
                 "design.sketch-relation-single-point",
                 "design.sketch-relation-not-applied",
+                "design.sketch-reference-unnamed",
                 "design.sketch-helper-left-out",
                 "design.sketch-helper-point-stated",
                 "design.sketch-helper-curve-stated",

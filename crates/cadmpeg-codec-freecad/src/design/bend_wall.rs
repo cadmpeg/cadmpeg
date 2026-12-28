@@ -24,8 +24,8 @@ use super::operand::{Links, ReadSelection};
 use super::operation::ReadOperation;
 use super::v11::sketches::StoredSketch;
 use super::{ObjectRecord, PropertyRecord};
-use crate::brep::topology_transfer::TopologyOccurrence;
 use crate::native::property;
+use cadmpeg_brep::topology_transfer::TopologyOccurrence;
 
 use self::flat::FlatState;
 

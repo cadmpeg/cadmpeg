@@ -6,36 +6,31 @@ use std::collections::BTreeMap;
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::assets::{Asset, AssetId};
+use cadmpeg_ir::assets::Asset;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::SourceMeta;
-use cadmpeg_ir::ids::ProductDefinitionId;
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition};
+use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::{CadIr, SourceFidelity};
 
 use crate::classic::{self, ClassicThumbnail};
-use crate::container::{self, format_hex_16, insert_attribute, OpenedKind};
+use crate::container::{self, insert_attribute, OpenedKind};
 use crate::dialect;
+use crate::geometry;
+use crate::ids::preview_asset_id;
+use crate::looks;
 use crate::loss::SkpLossCode;
+use crate::model::{self, SkpModel};
+use crate::notes;
+use crate::structure;
 use crate::vff;
 
-fn preview_asset_id() -> AssetId {
-    AssetId::compose(
-        &cadmpeg_ir::identity_namespace!("skp", "model", "asset"),
-        cadmpeg_ir::identity_key!("preview-thumbnail"),
-    )
-}
-
-fn root_definition_id() -> ProductDefinitionId {
-    ProductDefinitionId::compose(
-        &cadmpeg_ir::identity_namespace!("skp", "model", "product-definition"),
-        cadmpeg_ir::identity_key!("root"),
-    )
-}
-
-pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
+pub(crate) fn decode(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    root: View<'_>,
+) -> Result<Decoded, CodecError> {
     let opened = container::open(ctx, root)?;
     let skp_dialect = opened.dialect();
     let mut losses = opened.losses;
@@ -57,7 +52,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     );
 
     let mut ir = CadIr::empty();
-    let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), false));
+    let mut has_geometry = false;
     let retain_model = !ctx.container_only() && ctx.depth().scope().holds(ArenaClass::Model);
 
     match opened.kind {
@@ -65,7 +60,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             insert_attribute(
                 &mut attributes,
                 cadmpeg_core::nonblank_const!("skp.guid"),
-                format_hex_16(header.model_guid),
+                model::format_guid_uuid(header.model_guid),
             );
             insert_attribute(
                 &mut attributes,
@@ -105,14 +100,16 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             if retain_model {
                 match scan.thumbnail {
                     ClassicThumbnail::Absent => {}
-                    ClassicThumbnail::Png(png_view) => {
-                        embed_preview_png(
-                            ctx,
-                            "CDib.png",
-                            png_view.window(),
-                            &mut ir,
-                            &mut losses,
-                        )?;
+                    ClassicThumbnail::Image { view, mime } => {
+                        let name = match mime {
+                            "image/jpeg" => "CDib.jpg",
+                            "image/tiff" => "CDib.tiff",
+                            "image/bmp" => "CDib.bmp",
+                            "image/webp" => "CDib.webp",
+                            "image/gif" => "CDib.gif",
+                            _ => "CDib.png",
+                        };
+                        embed_preview_image(ctx, name, view.window(), mime, &mut ir, &mut losses)?;
                     }
                     ClassicThumbnail::Unreadable(reason) => {
                         losses.push(SkpLossCode::ThumbnailUnreadable.note(reason));
@@ -121,14 +118,16 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             }
 
             if !ctx.container_only() {
-                losses.push(
-                    SkpLossCode::GeometryPending
-                        .note("SketchUp classic model geometry decoding is pending"),
-                );
-                losses.push(
-                    SkpLossCode::AppearancePending
-                        .note("SketchUp classic materials and styles decoding is pending"),
-                );
+                let mut skp_model =
+                    classic::read_model(ctx, root, &header, &opened.preamble.version, &mut losses)?;
+                if let Some(units) = structure::length_unit_name(&skp_model) {
+                    insert_attribute(
+                        &mut attributes,
+                        cadmpeg_core::nonblank_const!("skp.units"),
+                        units.to_owned(),
+                    );
+                }
+                has_geometry = convert_model(ctx, token, &mut skp_model, &mut ir, &mut losses)?;
             }
         }
         OpenedKind::Vff { header, snapshot } => {
@@ -190,44 +189,60 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 }
 
                 if retain_model {
-                    if let Some((name, png_view)) =
-                        vff::read_preview_thumbnail(ctx, &snapshot, meta.as_ref(), &mut losses)?
+                    if let Some(preview) =
+                        vff::read_preview_thumbnail(ctx, &snapshot, meta.as_ref(), &mut losses)
                     {
-                        embed_preview_png(ctx, &name, png_view.window(), &mut ir, &mut losses)?;
+                        embed_preview_image(
+                            ctx,
+                            &preview.name,
+                            preview.bytes.as_slice(),
+                            preview.mime,
+                            &mut ir,
+                            &mut losses,
+                        )?;
                     }
                 }
 
-                if let Some(model) = vff::inspect_model_dat(ctx, &snapshot, &mut losses)? {
+                if let Some((mut skp_model, summary)) = vff::read_vff_model(
+                    ctx,
+                    &snapshot,
+                    &opened.preamble.version,
+                    &header,
+                    meta.as_ref(),
+                    &mut losses,
+                )? {
                     insert_attribute(
                         &mut attributes,
                         cadmpeg_core::nonblank_const!("skp.model_sections"),
-                        model.section_count.to_string(),
+                        summary.section_count.to_string(),
                     );
-                    if model.scan_capped {
+                    if !attributes.contains_key(&cadmpeg_core::nonblank_const!("skp.units")) {
+                        if let Some(units) = structure::length_unit_name(&skp_model) {
+                            insert_attribute(
+                                &mut attributes,
+                                cadmpeg_core::nonblank_const!("skp.units"),
+                                units.to_owned(),
+                            );
+                        }
+                    }
+                    if summary.scan_capped {
                         losses.push(SkpLossCode::ModelScanCapped.note(
                             "`model.dat` top-level TLV section scan reached its local work cap",
                         ));
                     }
-                    losses.push(
-                        SkpLossCode::GeometryPending
-                            .note("SketchUp VFF `model.dat` geometry decoding is pending"),
-                    );
-                }
-
-                if material_members > 0 || style_members > 0 {
-                    losses.push(
-                        SkpLossCode::AppearancePending
-                            .note("SketchUp VFF materials and styles decoding is pending"),
-                    );
+                    has_geometry = convert_model(ctx, token, &mut skp_model, &mut ir, &mut losses)?;
                 }
             }
         }
     }
 
+    sort_ir_arenas(&mut ir);
+
     ir.source = Some(SourceMeta::classified(
         dialect::layers(skp_dialect, declared),
         attributes,
     ));
+    let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), has_geometry));
     body.losses = losses;
     Ok(Decoded {
         ir,
@@ -236,12 +251,124 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     })
 }
 
+/// Shared neutral IR conversion sequence used identically by both `skp:classic`
+/// and `skp:vff`: normalise entity IDs, then run geometry, structure, looks,
+/// notes, and late entity attributes.
+fn convert_model(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    model: &mut SkpModel,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) -> Result<bool, CodecError> {
+    let retain_model = !ctx.container_only() && ctx.depth().scope().holds(ArenaClass::Model);
+    let retain_design = !ctx.container_only() && ctx.depth().scope().holds(ArenaClass::Design);
+    if !retain_model && !retain_design {
+        return Ok(false);
+    }
+
+    model::normalise::normalise_entity_ids(ctx, model, losses)?;
+
+    let geom = geometry::emit(ctx, model, ir, losses)?;
+    if retain_model {
+        structure::apply_structure(ctx, model, ir, losses)?;
+        looks::apply(ctx, token, model, ir, losses)?;
+    } else if retain_design {
+        ensure_design_root_definition(ctx, model, ir)?;
+    }
+    notes::emit_notes(ctx, model, ir, losses)?;
+    if retain_model {
+        structure::emit_late_entity_attributes(ctx, model, ir, losses)?;
+    }
+    Ok(geom.faces > 0 || geom.edges > 0 || !ir.geometry.bodies.is_empty())
+}
+
+fn ensure_design_root_definition(
+    ctx: &DecodeContext<'_>,
+    model: &SkpModel,
+    ir: &mut CadIr,
+) -> Result<(), CodecError> {
+    let has_datums = model.axes.is_some()
+        || model.definitions.iter().any(|def| {
+            !def.guide_lines.is_empty()
+                || !def.guide_points.is_empty()
+                || !def.section_planes.is_empty()
+        });
+    if has_datums {
+        structure::ensure_root_definition(ctx, ir)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn sort_ir_arenas(ir: &mut CadIr) {
+    ir.geometry
+        .bodies
+        .sort_unstable_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+    ir.geometry
+        .regions
+        .sort_unstable_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+    ir.geometry
+        .shells
+        .sort_unstable_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+    ir.geometry
+        .faces
+        .sort_unstable_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+    ir.geometry
+        .loops
+        .sort_unstable_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+    ir.geometry
+        .coedges
+        .sort_unstable_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+    ir.geometry
+        .edges
+        .sort_unstable_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+    ir.geometry
+        .vertices
+        .sort_unstable_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+    ir.geometry
+        .points
+        .sort_unstable_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+    ir.geometry
+        .surfaces
+        .sort_unstable_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+    ir.geometry
+        .curves
+        .sort_unstable_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+    ir.model
+        .product_definitions
+        .sort_unstable_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+    ir.model
+        .occurrences
+        .sort_unstable_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+    ir.model
+        .presentation_layers
+        .sort_unstable_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+    ir.model
+        .appearances
+        .sort_unstable_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+    ir.model
+        .appearance_bindings
+        .sort_unstable_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+    ir.model
+        .attributes
+        .sort_unstable_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+    ir.model
+        .assets
+        .sort_unstable_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+    ir.model
+        .pmi
+        .sort_unstable_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+    ir.model
+        .drawings
+        .sort_unstable_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+}
+
 fn record_vff_meta(meta: &vff::VffMetaSummary, attributes: &mut BTreeMap<NonBlankString, String>) {
     if let Some(guid) = meta.model_guid {
         insert_attribute(
             attributes,
             cadmpeg_core::nonblank_const!("skp.guid"),
-            format_hex_16(guid),
+            model::format_guid_uuid(guid),
         );
     }
     if let Some(app_version) = &meta.app_version {
@@ -259,10 +386,11 @@ fn record_vff_meta(meta: &vff::VffMetaSummary, attributes: &mut BTreeMap<NonBlan
         );
     }
     if let Some(units) = &meta.units_name {
+        let canonical = structure::canonical_unit_name(units).unwrap_or(units.as_str());
         insert_attribute(
             attributes,
             cadmpeg_core::nonblank_const!("skp.units"),
-            units.clone(),
+            canonical.to_owned(),
         );
     }
     if let Some(path) = &meta.saved_path {
@@ -288,15 +416,16 @@ fn record_vff_meta(meta: &vff::VffMetaSummary, attributes: &mut BTreeMap<NonBlan
     }
 }
 
-fn embed_preview_png(
+fn embed_preview_image(
     ctx: &DecodeContext<'_>,
     name: &str,
-    png_bytes: &[u8],
+    image_bytes: &[u8],
+    mime: &str,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    if u64_from_index(png_bytes.len()) > ctx.retained_bytes_available() {
-        losses.push(SkpLossCode::ThumbnailUnreadable.note(format!(
+    if u64_from_index(image_bytes.len()) > ctx.retained_bytes_available() {
+        losses.push(SkpLossCode::ThumbnailOverBudget.note(format!(
             "`{name}` exceeds remaining retained-byte allowance"
         )));
         return Ok(());
@@ -307,17 +436,11 @@ fn embed_preview_png(
         "retain SketchUp preview thumbnail",
         preview_asset_id(),
         Some(name),
-        Some("image/png"),
-        png_bytes,
+        Some(mime),
+        image_bytes,
     )? {
         ir.model.assets.push(asset);
-        if ir.model.product_definitions.is_empty() {
-            ctx.charge_entities(1, "skp root product definition")?;
-            ir.model.product_definitions.push(ProductDefinition::root(
-                root_definition_id(),
-                ExternalDocument::default(),
-            ));
-        }
+        structure::ensure_root_definition(ctx, ir)?;
     }
     Ok(())
 }

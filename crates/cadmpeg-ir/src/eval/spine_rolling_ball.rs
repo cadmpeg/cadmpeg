@@ -18,8 +18,6 @@ use super::minor_circular_arc_point;
 use super::model_curve_differential_by_id_inner;
 use super::normal_pair::NormalPair;
 use super::offset;
-use super::surface_first_order;
-use super::surface_jet;
 use super::swept::{SweepMotion, SweptSurface};
 use super::EvaluationFailure;
 use super::SurfaceFirstOrder;
@@ -511,10 +509,11 @@ impl<'surface, 'ctx, 'arena> Support<'surface, 'ctx, 'arena> {
             return Ok(None);
         };
         if let Some((curve, direction, _)) = self.sweep {
-            let tangent = super::curve_tangent_solved(
+            let tangent = super::curve_derivative(
                 self.admission,
                 curve,
                 self.parameters.ok_or(EvaluationFailure::NoValue)?[0],
+                crate::eval::CurveDerivative::First,
             )
             .map_err(|failure| failure.map(|()| UNREACHED_POINT))?
             .get();
@@ -523,10 +522,14 @@ impl<'surface, 'ctx, 'arena> Support<'surface, 'ctx, 'arena> {
         let geometry = self.geometry.ok_or(EvaluationFailure::NoValue)?;
         let normal = match (geometry.solved(), self.parameters) {
             (Some(SolvedSurfaceGeometry::Nurbs(_)), Some([u, v])) => {
-                let [du, dv] = surface_first_order(self.admission, geometry, u, v)?
-                    .first
-                    .map_err(|failure| failure.map(|()| UNREACHED_POINT))?
-                    .map(FiniteVector3::get);
+                let [du, dv] = super::decode::Scratch::evaluate_solved(
+                    self.admission,
+                    geometry.solved(),
+                    |scratch, geometry| super::surface_first_order_solved(scratch, geometry, u, v),
+                )?
+                .first
+                .map_err(|failure| failure.map(|()| UNREACHED_POINT))?
+                .map(FiniteVector3::get);
                 unit(du.cross(dv))
             }
             (Some(solved), _) => solved.normal_at(foot).map(|normal| *normal.as_raw()),
@@ -551,10 +554,7 @@ impl<'surface, 'ctx, 'arena> Support<'surface, 'ctx, 'arena> {
                 }
             }));
         }
-        let Some((geometry, solved)) = self
-            .geometry
-            .and_then(|geometry| Some((geometry, geometry.solved()?)))
-        else {
+        let Some(solved) = self.geometry.and_then(|geometry| geometry.solved()) else {
             return Ok(None);
         };
         let parameters = self.parameters.or_else(|| {
@@ -563,7 +563,9 @@ impl<'surface, 'ctx, 'arena> Support<'surface, 'ctx, 'arena> {
         let Some([u, v]) = parameters else {
             return Ok(None);
         };
-        let jet = surface_jet(self.admission, geometry, u, v)?;
+        let jet = super::decode::Scratch::evaluate(self.admission, |scratch| {
+            super::surface_jet_solved(scratch, solved, u, v)
+        })?;
         let (Some(first), Some(second)) = (present(jet.first)?, present(jet.second)?) else {
             return Ok(None);
         };
@@ -641,10 +643,11 @@ fn swept_rail(
     parameter: f64,
 ) -> Result<SweptRail, EvaluationFailure<Point3>> {
     let unreached = |failure: EvaluationFailure<()>| failure.map(|()| UNREACHED_POINT);
-    let tangent = super::curve_tangent_solved(admission, curve, parameter)
-        .map_err(unreached)?
-        .get();
-    let bend = super::curve_second_derivative_solved(admission, curve, parameter)
+    let tangent =
+        super::curve_derivative(admission, curve, parameter, super::CurveDerivative::First)
+            .map_err(unreached)?
+            .get();
+    let bend = super::curve_derivative(admission, curve, parameter, super::CurveDerivative::Second)
         .map_err(unreached)?
         .get();
     Ok(SweptRail {
@@ -1728,7 +1731,7 @@ fn sweep_foot(
                 for i in 0..=SPINE_SEARCH_STEPS {
                     let step = f64_from_index(i).ok_or(EvaluationFailure::NoValue)?;
                     let u = domain[0] + (domain[1] - domain[0]) * step / steps;
-                    let p = super::decode::curve_point_solved(admission, curve, u)?.get();
+                    let p = super::decode::curve_point(admission, curve, u)?.get();
                     let d = project(difference(p, point)).norm();
                     if d < best {
                         best = d;
@@ -1745,10 +1748,15 @@ fn sweep_foot(
         }
         _ => return Ok(None),
     };
-    let p = super::decode::curve_point_solved(admission, curve, parameter)?.get();
-    let tangent = super::curve_tangent_solved(admission, curve, parameter)
-        .map_err(|failure| failure.map(|()| UNREACHED_POINT))?
-        .get();
+    let p = super::decode::curve_point(admission, curve, parameter)?.get();
+    let tangent = super::curve_derivative(
+        admission,
+        curve,
+        parameter,
+        crate::eval::CurveDerivative::First,
+    )
+    .map_err(|failure| failure.map(|()| UNREACHED_POINT))?
+    .get();
     Ok(unit(tangent.cross(direction)).map(|normal| {
         (
             offset(p, &[(difference(point, p).dot(direction), direction)]),
@@ -1767,12 +1775,17 @@ fn descend_to_sweep_foot(
     start: f64,
 ) -> Result<Option<f64>, EvaluationFailure<Point3>> {
     let arm = |parameter: f64| -> Result<Vector3, EvaluationFailure<Point3>> {
-        let place = super::decode::curve_point_solved(admission, curve, parameter)?;
+        let place = super::decode::curve_point(admission, curve, parameter)?;
         Ok(difference(point, place.get()))
     };
     let bend = |parameter: f64| {
-        super::curve_second_derivative_solved(admission, curve, parameter)
-            .map_err(|failure| failure.map(|()| UNREACHED_POINT))
+        super::curve_derivative(
+            admission,
+            curve,
+            parameter,
+            crate::eval::CurveDerivative::Second,
+        )
+        .map_err(|failure| failure.map(|()| UNREACHED_POINT))
     };
     let (Some(direction), Some(start), Some(moved)) = (
         FiniteVector3::new(direction),
@@ -1788,9 +1801,14 @@ fn descend_to_sweep_foot(
         reach: 0.0,
     };
     let foot = surface_foot(&search, point, [start, moved], |[along, moved], _| {
-        let place = super::decode::curve_point_solved(admission, curve, along.get())?.get();
-        let tangent = super::curve_tangent_solved(admission, curve, along.get())
-            .map_err(|failure| failure.map(|()| UNREACHED_POINT))?;
+        let place = super::decode::curve_point(admission, curve, along.get())?.get();
+        let tangent = super::curve_derivative(
+            admission,
+            curve,
+            along.get(),
+            crate::eval::CurveDerivative::First,
+        )
+        .map_err(|failure| failure.map(|()| UNREACHED_POINT))?;
         let bend = bend(along.get())?;
         let place = place.translated(direction.get(), moved.get());
         Ok::<_, EvaluationFailure<Point3>>(FinitePoint3::new(place).map(|point| SecondOrderJet {
@@ -1899,7 +1917,11 @@ fn closest_nurbs_point(
         reach: 0.0,
     };
     let foot = surface_foot(&search, point, [u, v], |[u, v], _| {
-        let jet = match surface_jet(admission, geometry, u.get(), v.get()) {
+        let jet = match super::decode::Scratch::evaluate_solved(
+            admission,
+            geometry.solved(),
+            |scratch, geometry| super::surface_jet_solved(scratch, geometry, u.get(), v.get()),
+        ) {
             Ok(jet) => jet,
             Err(EvaluationFailure::NoValue | EvaluationFailure::NonFinite(_)) => return Ok(None),
             Err(failure) => return Err(failure),
@@ -2277,23 +2299,19 @@ mod tests {
                     .unwrap(),
                 )
             };
-            ir.geometry.curves.push(Curve {
-                id: curve.clone(),
-                source_object: None,
-                parameter_range: None,
-                geometry: CurveGeometry::Solved(geometry),
-            });
+            ir.geometry
+                .curves
+                .push(Curve::new(curve.clone(), CurveGeometry::Solved(geometry)));
             let base = crate::ids::SurfaceId::mint(format!("test:sweep:base#{side}")).unwrap();
             let construction =
                 ProceduralSurfaceId::mint(format!("test:sweep:construction#{side}")).unwrap();
-            ir.geometry.surfaces.push(Surface {
-                id: base.clone(),
-                source_object: None,
-                geometry: SurfaceGeometry::Procedural {
+            ir.geometry.surfaces.push(Surface::new(
+                base.clone(),
+                SurfaceGeometry::Procedural {
                     construction: construction.clone(),
                     cache: None,
                 },
-            });
+            ));
             ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
                 construction,
                 Definition::LinearSweep(
@@ -2308,14 +2326,13 @@ mod tests {
             }
             let construction =
                 ProceduralSurfaceId::mint(format!("test:sweep:offset#{side}")).unwrap();
-            ir.geometry.surfaces.push(Surface {
-                id: ids[side].clone(),
-                source_object: None,
-                geometry: SurfaceGeometry::Procedural {
+            ir.geometry.surfaces.push(Surface::new(
+                ids[side].clone(),
+                SurfaceGeometry::Procedural {
                     construction: construction.clone(),
                     cache: None,
                 },
-            });
+            ));
             ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
                 construction,
                 Definition::Offset(OffsetSurfaceConstruction::neutral(
@@ -2346,12 +2363,10 @@ mod tests {
             false,
         )
         .unwrap();
-        ir.geometry.curves.push(Curve {
-            id: spine.clone(),
-            source_object: None,
-            parameter_range: None,
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(chart)),
-        });
+        ir.geometry.curves.push(Curve::new(
+            spine.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(chart)),
+        ));
         let payload = BlendSurfacePayload::try_new(
             ids.clone().map(|surface| {
                 Some(BlendSupport {
@@ -2626,14 +2641,12 @@ mod tests {
             false,
         )
         .unwrap();
-        ir.geometry.curves.push(crate::geometry::Curve {
-            id: spine.clone(),
-            geometry: crate::geometry::CurveGeometry::Solved(
-                crate::geometry::SolvedCurveGeometry::Nurbs(chart),
-            ),
-            parameter_range: None,
-            source_object: None,
-        });
+        ir.geometry.curves.push(crate::geometry::Curve::new(
+            spine.clone(),
+            crate::geometry::CurveGeometry::Solved(crate::geometry::SolvedCurveGeometry::Nurbs(
+                chart,
+            )),
+        ));
         let index = crate::index::ModelIndex::new_model_only(&ir);
         let seeds = SpineSeeds::from_spine(EvaluationAdmission::Standard, &index, &spine).unwrap();
         let parameter = |x: f64| {
@@ -2809,12 +2822,9 @@ mod tests {
 
         fn add_curve(ir: &mut crate::CadIr, name: &str, geometry: SolvedCurveGeometry) -> CurveId {
             let id = CurveId::mint(format!("test:blend:{name}#0")).unwrap();
-            ir.geometry.curves.push(Curve {
-                id: id.clone(),
-                source_object: None,
-                parameter_range: None,
-                geometry: CurveGeometry::Solved(geometry),
-            });
+            ir.geometry
+                .curves
+                .push(Curve::new(id.clone(), CurveGeometry::Solved(geometry)));
             id
         }
         fn add_surface(
@@ -2823,11 +2833,9 @@ mod tests {
             solved: SolvedSurfaceGeometry,
         ) -> SurfaceId {
             let id = SurfaceId::mint(format!("test:blend:{name}#0")).unwrap();
-            ir.geometry.surfaces.push(Surface {
-                id: id.clone(),
-                source_object: None,
-                geometry: SurfaceGeometry::Solved(solved),
-            });
+            ir.geometry
+                .surfaces
+                .push(Surface::new(id.clone(), SurfaceGeometry::Solved(solved)));
             id
         }
         fn add_blend(
@@ -2840,14 +2848,13 @@ mod tests {
             let id = SurfaceId::mint(format!("test:blend:{name}#0")).unwrap();
             let construction =
                 ProceduralSurfaceId::mint(format!("test:blend:{name}-construction#0")).unwrap();
-            ir.geometry.surfaces.push(Surface {
-                id: id.clone(),
-                source_object: None,
-                geometry: SurfaceGeometry::Procedural {
+            ir.geometry.surfaces.push(Surface::new(
+                id.clone(),
+                SurfaceGeometry::Procedural {
                     construction: construction.clone(),
                     cache: None,
                 },
-            });
+            ));
             let payload = BlendSurfacePayload::try_new(
                 supports.map(|support| {
                     support.map(|surface| BlendSupport {
@@ -3857,25 +3864,22 @@ mod tests {
 
         let mut ir = CadIr::empty();
         let directrix = CurveId::mint("test:ir:curve#directrix").unwrap();
-        ir.geometry.curves.push(Curve {
-            id: directrix.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        ir.geometry.curves.push(Curve::new(
+            directrix.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0))
                     .unwrap(),
             )),
-            parameter_range: None,
-            source_object: None,
-        });
+        ));
         let sweep_id = SurfaceId::mint("test:ir:surface#sweep").unwrap();
         let sweep_proc = ProceduralSurfaceId::mint("test:ir:proc#sweep").unwrap();
-        ir.geometry.surfaces.push(Surface {
-            id: sweep_id.clone(),
-            geometry: SurfaceGeometry::Procedural {
+        ir.geometry.surfaces.push(Surface::new(
+            sweep_id.clone(),
+            SurfaceGeometry::Procedural {
                 construction: sweep_proc.clone(),
                 cache: None,
             },
-            source_object: None,
-        });
+        ));
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
             sweep_proc,
             ProceduralSurfaceDefinition::LinearSweep(
@@ -3886,14 +3890,13 @@ mod tests {
         ));
         let inner_id = SurfaceId::mint("test:ir:surface#offset-1").unwrap();
         let inner_proc = ProceduralSurfaceId::mint("test:ir:proc#offset-1").unwrap();
-        ir.geometry.surfaces.push(Surface {
-            id: inner_id.clone(),
-            geometry: SurfaceGeometry::Procedural {
+        ir.geometry.surfaces.push(Surface::new(
+            inner_id.clone(),
+            SurfaceGeometry::Procedural {
                 construction: inner_proc.clone(),
                 cache: None,
             },
-            source_object: None,
-        });
+        ));
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
             inner_proc,
             ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
@@ -3904,14 +3907,13 @@ mod tests {
         ));
         let outer_id = SurfaceId::mint("test:ir:surface#offset-2").unwrap();
         let outer_proc = ProceduralSurfaceId::mint("test:ir:proc#offset-2").unwrap();
-        ir.geometry.surfaces.push(Surface {
-            id: outer_id.clone(),
-            geometry: SurfaceGeometry::Procedural {
+        ir.geometry.surfaces.push(Surface::new(
+            outer_id.clone(),
+            SurfaceGeometry::Procedural {
                 construction: outer_proc.clone(),
                 cache: None,
             },
-            source_object: None,
-        });
+        ));
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
             outer_proc,
             ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(

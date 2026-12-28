@@ -26,7 +26,7 @@ use model::{
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::{record_invalid, value_unwritable};
+use cadmpeg_ir::codec::write::{record_invalid, ListedExportLoss};
 use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
@@ -474,8 +474,13 @@ fn range_edges<'ir>(
     };
 
     let directed = edges_with_directed_uses(&ir.geometry);
-    let Some(mut plan) =
-        unstated_edge_ranges(ctx, model, &ir.geometry, |edge| directed.contains(&edge.id))?
+    let Some(mut plan) = unstated_edge_ranges(
+        ctx,
+        model,
+        &ir.geometry,
+        |_| true,
+        |edge| directed.contains(&edge.id),
+    )?
     else {
         return Ok((Cow::Borrowed(source), EdgeRangePlan::default()));
     };
@@ -856,6 +861,14 @@ fn brep_record(
         None => &scope.ir,
     };
     let mut model = WritableModel::try_new(ctx, ir, trims, archive_version.uses_face_array_v2())?;
+    if !model.trim_misses.is_empty() {
+        return Ok((
+            Vec::new(),
+            model.losses,
+            model.trim_misses,
+            product::BBox::empty(),
+        ));
+    }
     model.losses.extend(dropped_tolerances);
     let bbox = product::BBox::from_points(model.vertices.iter().map(|vertex| vertex.point));
     let payload = brep_payload(ctx, &model, archive_version, face_styles)?;
@@ -1014,7 +1027,7 @@ fn placed_brep(
         }
         reverse_loops(geometry);
     }
-    let loss = value_unwritable(
+    let loss = ListedExportLoss::ValueUnwritable.note(
         "Rhino",
         "writes these records without their tolerance, which the body placement scales past \
          the finite range",

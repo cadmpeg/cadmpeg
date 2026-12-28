@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact restatements that let the writer encode a document in IGES entities.
 
-use super::rational_support::{face_sides, v_periodic, LoopSpan};
-use super::{
-    edge_span, effective_topology_tolerance, flatten_curve, reverse_nurbs, solved_curve,
-    topology_edge_explicit_tolerance, TopologyIndex,
-};
-use crate::entities::curve_conversion::{ANGULAR_TOLERANCE, TURN_ARCS};
+use super::rational_support::{face_sides, v_periodic, winding, LoopSpan};
+use super::records::use_allowance;
+use super::{coedge_nurbs, edge_carrier, edge_span, reverse_nurbs, TopologyIndex};
+use crate::entities::curve_conversion::ANGULAR_TOLERANCE;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::finite_or_refusal;
@@ -117,12 +115,9 @@ pub(super) fn state_pcurves<'ir>(
         return Ok(Cow::Borrowed(ir));
     }
     let mut stated = ir.clone();
-    let mut coedges = BTreeMap::new();
+    let mut computed = computed.into_iter().collect::<BTreeMap<_, _>>();
     for coedge in &mut stated.geometry.coedges {
-        coedges.entry(coedge.id.clone()).or_insert(coedge);
-    }
-    for (coedge_id, pcurves) in computed {
-        if let Some(coedge) = coedges.get_mut(&coedge_id) {
+        if let Some(pcurves) = computed.remove(&coedge.id) {
             coedge.pcurves = pcurves
                 .iter()
                 .map(|pcurve| PcurveUse::new(pcurve.id.clone()))
@@ -140,20 +135,11 @@ fn plane_pcurve(
     coedge: &Coedge,
 ) -> Option<Pcurve> {
     let id = computed_pcurve_id(index, coedge)?;
-    let edge = index.records.edges(coedge.edge.as_str())?;
-    let curve = index.records.curves(edge.curve()?.as_str())?;
-    let geometry = flatten_curve(solved_curve(curve).ok()?).ok()?;
-    let span = edge_span(ctx, index, edge, &geometry).ok()?;
-    let nurbs = geometry
-        .solved()?
-        .to_nurbs(span.range.get(), TURN_ARCS)
-        .ok()?;
-    let (nurbs, range) = if coedge.sense == Sense::Reversed {
-        reverse_nurbs(&nurbs, span.range).ok()?
-    } else {
-        (nurbs, span.range)
-    };
-    let tolerance = effective_topology_tolerance(topology_edge_explicit_tolerance(index, edge));
+    let (edge, mut nurbs, mut range) = coedge_nurbs(ctx, index, coedge)?;
+    if coedge.sense == Sense::Reversed {
+        (nurbs, range) = reverse_nurbs(&nurbs, range).ok()?;
+    }
+    let tolerance = use_allowance(index, coedge, edge);
     let image = plane.image(&SolvedCurveGeometry::Nurbs(nurbs)).ok()??;
     if image.departure.offset > tolerance {
         return None;
@@ -170,12 +156,8 @@ fn computed_pcurve_id(index: &TopologyIndex<'_>, coedge: &Coedge) -> Option<Pcur
 }
 
 fn named_pcurve_id(index: &TopologyIndex<'_>, kind: &str, coedge: &Coedge) -> Option<PcurveId> {
-    let id = PcurveId::try_from(format!(
-        "iges:writer:{kind}#{}",
-        coedge.id.as_str().replace('#', "/")
-    ))
-    .ok()?;
-    (index.records.pcurves(id.as_str()).is_none()).then_some(id)
+    let id = PcurveId::try_from(crate::ids::writer_id(kind, coedge.id.as_str(), "")).ok()?;
+    index.records.pcurves(id.as_str()).is_none().then_some(id)
 }
 
 struct Segment<'ir> {
@@ -197,8 +179,7 @@ fn segment_candidate<'ir>(
     coedge: &'ir Coedge,
 ) -> Option<(Segment<'ir>, CurveGeometry)> {
     let edge = index.records.edges(coedge.edge.as_str())?;
-    let curve = index.records.curves(edge.curve()?.as_str())?;
-    let geometry = flatten_curve(solved_curve(curve).ok()?).ok()?;
+    let (.., geometry) = edge_carrier(index, edge).ok()?;
     let span = edge_span(ctx, index, edge, &geometry).ok()?;
     let range = span.range.finite_components().map(FiniteReal::get);
     let mid = 0.5 * (range[0] + range[1]);
@@ -213,7 +194,7 @@ fn segment_candidate<'ir>(
     let segment = Segment {
         coedge,
         line: ParameterLine::of(&line, range, mid),
-        tolerance: effective_topology_tolerance(topology_edge_explicit_tolerance(index, edge)),
+        tolerance: use_allowance(index, coedge, edge),
     };
     Some((segment, geometry))
 }
@@ -376,16 +357,7 @@ fn closed_chain<'ir>(
         Join::Pole => Some([end, target]),
         Join::Open => return Ok(None),
     };
-    let winding = turns.map(|turn| {
-        let whole = (turn / TAU).round();
-        if whole >= 1.0 {
-            1
-        } else if whole <= -1.0 {
-            -1
-        } else {
-            0
-        }
-    });
+    let winding = turns.map(winding);
     if let Some(last) = pieces.last_mut() {
         last.pole = pole;
     }
@@ -581,7 +553,9 @@ pub(super) fn forward_supports(ir: &CadIr) -> Cow<'_, CadIr> {
         }
         let exchanged = face.sense == Sense::Reversed;
         let admitted = !exchanged
-            || face_pcurves(&index, face).all(|pcurve| exchanged_pcurve(pcurve).is_some());
+            || index
+                .face_pcurves(face)
+                .all(|pcurve| exchanged_pcurve(pcurve).is_some());
         changed
             .entry(surface.id.as_str())
             .or_insert_with(|| (surface, Vec::new()))
@@ -597,10 +571,7 @@ pub(super) fn forward_supports(ir: &CadIr) -> Cow<'_, CadIr> {
         return Cow::Borrowed(ir);
     }
     let mut restated = ir.clone();
-    let mut positions = BTreeMap::new();
-    for (position, surface) in geometry.surfaces.iter().enumerate() {
-        positions.entry(surface.id.as_str()).or_insert(position);
-    }
+    let mut supports = BTreeMap::new();
     let mut moved = BTreeMap::new();
     let mut senses = BTreeMap::new();
     for (id, (surface, faces)) in &changed {
@@ -612,11 +583,10 @@ pub(super) fn forward_supports(ir: &CadIr) -> Cow<'_, CadIr> {
         ) else {
             continue;
         };
-        let record = &mut restated.geometry.surfaces[positions[id]];
         if all {
-            record.geometry = exchanged;
+            supports.insert(*id, exchanged);
         } else {
-            record.geometry = kept;
+            supports.insert(*id, kept);
             if any {
                 let Ok(clone_id) = SurfaceId::try_from(format!("{id}:transposed")) else {
                     continue;
@@ -639,6 +609,11 @@ pub(super) fn forward_supports(ir: &CadIr) -> Cow<'_, CadIr> {
             senses.insert(face.face, (sense, face.exchanged && face.admitted));
         }
     }
+    for surface in &mut restated.geometry.surfaces {
+        if let Some(geometry) = supports.remove(surface.id.as_str()) {
+            surface.geometry = geometry;
+        }
+    }
     let exchanged_pcurves = geometry
         .faces
         .iter()
@@ -647,7 +622,7 @@ pub(super) fn forward_supports(ir: &CadIr) -> Cow<'_, CadIr> {
                 .get(face.id.as_str())
                 .is_some_and(|(_, exchanged)| *exchanged)
         })
-        .flat_map(|face| face_pcurves(&index, face))
+        .flat_map(|face| index.face_pcurves(face))
         .map(|pcurve| pcurve.id.as_str())
         .collect::<BTreeSet<_>>();
     for face in &mut restated.geometry.faces {
@@ -672,32 +647,6 @@ struct Exchange<'ir> {
     face: &'ir str,
     exchanged: bool,
     admitted: bool,
-}
-
-fn face_pcurves<'ir>(
-    index: &'ir TopologyIndex<'ir>,
-    face: &'ir cadmpeg_ir::topology::Face,
-) -> impl Iterator<Item = &'ir Pcurve> + 'ir {
-    face.loops
-        .stated()
-        .filter_map(|id| index.records.loops(id.as_str()))
-        .flat_map(|loop_| {
-            let vertex_uses = match &loop_.boundary {
-                cadmpeg_ir::topology::LoopBoundary::Vertex { pcurves, .. } => pcurves.clone(),
-                cadmpeg_ir::topology::LoopBoundary::Ring(ring) => ring
-                    .vertex_uses()
-                    .iter()
-                    .flat_map(|use_| use_.pcurves.clone())
-                    .collect(),
-            };
-            loop_
-                .coedges()
-                .iter()
-                .filter_map(|id| index.records.coedges(id.as_str()))
-                .flat_map(|coedge| coedge.pcurves.clone())
-                .chain(vertex_uses)
-        })
-        .filter_map(|use_| index.records.pcurves(use_.pcurve.as_str()))
 }
 
 fn support_with(geometry: &SurfaceGeometry, exchanged: bool) -> Option<SurfaceGeometry> {

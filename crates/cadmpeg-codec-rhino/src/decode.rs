@@ -25,6 +25,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{IdentityKey, UnknownId};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::{loss::LossNote, Severity};
 use cadmpeg_ir::tessellation::{Meshed, Tessellation};
@@ -38,7 +39,6 @@ use cadmpeg_ir::transform::{Transform, Transform2};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
-use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::SourceProvenance;
 use cadmpeg_ir::{Exactness, SourceObjectAssociation};
@@ -934,6 +934,14 @@ impl<'a> DecodeContext<'a> {
                 format_args!("hatch object at offset {}", object.range.start),
                 "last valid serialized record wins",
             ));
+        self.report
+            .typed_losses
+            .extend(crate::class_wrapper::repeated_userdata(
+                &object.userdata,
+                crate::hatch::GRADIENT_COLOR_DATA,
+                format_args!("hatch object at offset {}", object.range.start),
+                "first serialized record wins",
+            ));
         if let Err(errors) = crate::hatch::apply_userdata(
             self.scan.data,
             &object.userdata,
@@ -941,9 +949,6 @@ impl<'a> DecodeContext<'a> {
             self.archive(),
             &mut hatch,
         ) {
-            let class = self.scan.objects[source_order]
-                .class_uuid()
-                .unwrap_or_else(crate::wire::Uuid::nil);
             for error in errors {
                 if let crate::geometry_error::GeometryError::Codec(
                     error @ CodecError::ResourceLimit(_),
@@ -951,9 +956,10 @@ impl<'a> DecodeContext<'a> {
                 {
                     return Err(error);
                 }
-                self.report.phase_warnings.push_coded(
-                    RhinoLossCode::ObjectDecodeDiagnostic,
-                    format_args!("{class}: hatch userdata extension failed: {error}"),
+                self.scan_coded_warning(
+                    source_order,
+                    Some(RhinoLossCode::ObjectDecodeDiagnostic),
+                    format_args!("hatch userdata extension failed: {error}"),
                 );
             }
         }
@@ -1053,9 +1059,6 @@ impl<'a> DecodeContext<'a> {
             Err(crate::geometry_error::GeometryError::Codec(
                 error @ CodecError::ResourceLimit(_),
             )) => return Err(error),
-            Err(error @ crate::geometry_error::GeometryError::UnsupportedVersion { .. }) => {
-                self.scan_warning(source_order, format_args!("{label} retained: {error}"));
-            }
             Err(error) => {
                 self.mark_failed(
                     source_order,
@@ -1073,9 +1076,17 @@ impl<'a> DecodeContext<'a> {
         object: &ObjectDescriptor,
     ) -> Result<(), cadmpeg_core::CodecError> {
         let identity = &object.identity;
-        let decoded =
-            crate::polyedge::decode(self.expand, object.class_data_range.clone(), self.archive())
-                .map_err(crate::geometry_error::GeometryError::from);
+        let mut warnings = crate::loss::Diagnostics::new();
+        let decoded = crate::polyedge::decode(
+            self.expand,
+            object.class_data_range.clone(),
+            self.archive(),
+            &mut warnings,
+        )
+        .map_err(crate::geometry_error::GeometryError::from);
+        for warning in &warnings {
+            self.scan_diagnostic(source_order, warning);
+        }
         let Some(polyedge) = self.decoded_payload(source_order, "polyedge", decoded)? else {
             return Ok(());
         };
@@ -1910,13 +1921,10 @@ impl<'a> DecodeContext<'a> {
                 .procedural_surfaces
                 .truncate(procedural_surface_start);
             let mut admission =
-                cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
+                cadmpeg_ir::document::procedural::ProceduralIndex::new(&ir.geometry);
             for (owner, moved) in kept {
                 let id = moved.id.as_str().to_owned();
-                if admission
-                    .add_surface(&mut ir.geometry, &owner, moved)?
-                    .is_err()
-                {
+                if admission.add(&mut ir.geometry, &owner, moved)?.is_err() {
                     annotations.remove_entity(&id);
                     omitted.insert(id);
                 }
@@ -1984,7 +1992,11 @@ impl<'a> DecodeContext<'a> {
                 return Err(cadmpeg_core::CodecError::ResourceLimit(limit));
             }
             Err(error @ crate::subd::SubdError::UnsupportedVersion { .. }) => {
-                self.scan_warning(source_order, format_args!("SubD retained: {error}"));
+                self.mark_failed(
+                    source_order,
+                    Cause::Undecoded,
+                    format_args!("SubD failed: {error}"),
+                );
             }
             Err(error @ crate::subd::SubdError::Undecoded { .. }) => {
                 self.mark_failed(
@@ -2167,8 +2179,12 @@ impl<'a> DecodeContext<'a> {
         for source in document_data.opaque_records {
             self.retain_opaque_record(&source)?;
         }
-        let presentation =
-            crate::presentation::install(ctx, self.token, self.scan, self.session.document_mut()?)?;
+        let presentation = crate::presentation::install(
+            self.expand,
+            self.token,
+            self.scan,
+            self.session.document_mut()?,
+        )?;
         self.charge_unstored_dimension_styles()?;
         self.report.typed_losses.extend(presentation.losses);
         given_up.extend(presentation.given_up);
@@ -2521,13 +2537,22 @@ impl<'a> DecodeContext<'a> {
         )
     }
 
-    fn scan_warning(&mut self, source_order: usize, message: std::fmt::Arguments<'_>) {
+    fn scan_coded_warning(
+        &mut self,
+        source_order: usize,
+        code: Option<RhinoLossCode>,
+        message: std::fmt::Arguments<'_>,
+    ) {
         let class = self.scan.objects[source_order]
             .class_uuid()
             .unwrap_or_else(crate::wire::Uuid::nil);
         self.report
             .phase_warnings
-            .push(format_args!("{class}: {message}"));
+            .push_coded(code, format_args!("{class}: {message}"));
+    }
+
+    fn scan_warning(&mut self, source_order: usize, message: std::fmt::Arguments<'_>) {
+        self.scan_coded_warning(source_order, None, message);
     }
 
     fn scan_unbound_unit_warning(&mut self, source_order: usize, kind: &str) {
@@ -2542,12 +2567,10 @@ impl<'a> DecodeContext<'a> {
     }
 
     fn scan_diagnostic(&mut self, source_order: usize, diagnostic: &crate::loss::RhinoDiagnostic) {
-        let class = self.scan.objects[source_order]
-            .class_uuid()
-            .unwrap_or_else(crate::wire::Uuid::nil);
-        self.report.phase_warnings.push_coded(
+        self.scan_coded_warning(
+            source_order,
             diagnostic.code,
-            format_args!("{class}: {}", diagnostic.message),
+            format_args!("{}", diagnostic.message),
         );
     }
 
@@ -2714,11 +2737,10 @@ impl<'a> DecodeContext<'a> {
                 self.append_link(source_order, body_id.as_str())?;
             }
             crate::curves::DecodedGeometry::Curve { curve } => {
-                append_curve_warnings(
+                curve.append_warnings(
                     self.expand.ctx(),
                     &mut self.report.phase_warnings,
-                    &curve,
-                    &identity.record_id(),
+                    Some(&identity.record_id()),
                 )?;
                 let session = self.expand.ctx();
                 let form = self
@@ -2806,11 +2828,10 @@ impl<'a> DecodeContext<'a> {
                         definition,
                     } => {
                         for child in definition.children() {
-                            append_curve_warnings(
+                            child.append_warnings(
                                 self.expand.ctx(),
                                 &mut self.report.phase_warnings,
-                                child,
-                                &identity.record_id(),
+                                Some(&identity.record_id()),
                             )?;
                         }
                         return self.commit_procedural_surface(
@@ -3256,12 +3277,6 @@ impl<'a> DecodeContext<'a> {
             Err(crate::geometry_error::GeometryError::Codec(
                 error @ CodecError::ResourceLimit(_),
             )) => return Err(error),
-            Err(error @ crate::geometry_error::GeometryError::UnsupportedVersion { .. }) => {
-                self.scan_warning(
-                    source_order,
-                    format_args!("Brep geometry/topology degraded: {error}"),
-                );
-            }
             Err(error) => {
                 self.mark_failed(
                     source_order,
@@ -4034,7 +4049,7 @@ fn stage_brep_carriers(
     } = input;
     let mut staged = BrepDraft::default();
     let mut procedural_admission =
-        cadmpeg_ir::document::procedural::ProceduralAdmission::new(staged.draft.geometry_mut());
+        cadmpeg_ir::document::procedural::ProceduralIndex::new(staged.draft.geometry_mut());
     let mut c3 = HashMap::new();
     let mut surfaces = HashMap::new();
     let mut child_cause = None;
@@ -4096,11 +4111,10 @@ fn stage_brep_carriers(
         let decoded = child.decode(expand.ctx(), data, scale, archive);
         match decoded {
             Ok(crate::curves::DecodedGeometry::Curve { curve }) => {
-                append_curve_warnings(
+                curve.append_warnings(
                     expand.ctx(),
                     &mut staged.warnings,
-                    &curve,
-                    format_args!("C3 slot {index}"),
+                    Some(format_args!("C3 slot {index}")),
                 )?;
                 let arcs = curve.arcs();
                 let id = match stage_curve_tree(
@@ -4201,11 +4215,10 @@ fn stage_brep_carriers(
                     );
                 }
                 for child in definition.children() {
-                    append_curve_warnings(
+                    child.append_warnings(
                         expand.ctx(),
                         &mut staged.warnings,
-                        child,
-                        format_args!("surface slot {index}"),
+                        Some(format_args!("surface slot {index}")),
                     )?;
                 }
                 let chart = definition.chart();
@@ -4422,9 +4435,12 @@ pub(crate) fn stage_brep(
         )?);
     }
     if grouping.fallback {
-        staged.warnings.push(format_args!(
-            "Brep 3.3 region topology was not representable; incidence-derived shells used"
-        ));
+        staged.warnings.push_coded(
+            RhinoLossCode::TopologyBrepFallback,
+            format_args!(
+                "Brep 3.3 region topology was not representable; incidence-derived shells used"
+            ),
+        );
     }
     let mut face_ids = Vec::new();
     let mut pending_faces = Vec::new();
@@ -4447,14 +4463,7 @@ pub(crate) fn stage_brep(
         }?;
         pending_faces.push((
             id.clone(),
-            {
-                Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::ShellId::compose(
-                    &cadmpeg_ir::identity_namespace!("rhino", "object", "shell"),
-                    key.clone()
-                        .then(cadmpeg_ir::identity_key!(".component-"))
-                        .then(component),
-                ))
-            }?,
+            brep_shell_id(&key, component, grouping.fallback),
             surface,
             face_sense(face.reversed_surface),
             face.color.map(color),
@@ -4590,22 +4599,8 @@ pub(crate) fn stage_brep(
 
     for (component, shell) in grouping.shells.iter().enumerate() {
         let region_label = shell.region;
-        let region_id = {
-            Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::RegionId::compose(
-                &cadmpeg_ir::identity_namespace!("rhino", "object", "region"),
-                key.clone()
-                    .then(cadmpeg_ir::identity_key!(".slot-"))
-                    .then(region_label),
-            ))
-        }?;
-        let shell_id = {
-            Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::ShellId::compose(
-                &cadmpeg_ir::identity_namespace!("rhino", "object", "shell"),
-                key.clone()
-                    .then(cadmpeg_ir::identity_key!(".component-"))
-                    .then(component),
-            ))
-        }?;
+        let region_id = brep_region_id(&key, region_label, grouping.fallback);
+        let shell_id = brep_shell_id(&key, component, grouping.fallback);
         let mut shell_faces = Vec::new();
         for index in &shell.faces {
             shell_faces.push(face_ids[*index].clone());
@@ -4663,33 +4658,66 @@ pub(crate) fn stage_brep(
         staged.links.push(format!("{}", surface.id));
     }
     staged.links.push(format!("{body_id}"));
-    let derived_ids = {
+    let (derived_ids, inferred_ids) = {
         let geometry = staged.draft.geometry();
-        let mut ids = Vec::new();
+        let mut derived = Vec::new();
+        let mut inferred = Vec::new();
         macro_rules! append_ids {
-            ($field:ident) => {
+            ($target:expr, $field:ident) => {
                 for value in &geometry.$field {
-                    ids.push(cadmpeg_ir::annotations::AnnotationKey::from(&value.id));
+                    $target.push(cadmpeg_ir::annotations::AnnotationKey::from(&value.id));
                 }
             };
         }
-        append_ids!(bodies);
-        append_ids!(regions);
-        append_ids!(shells);
-        append_ids!(faces);
-        append_ids!(loops);
-        append_ids!(coedges);
-        append_ids!(edges);
-        append_ids!(vertices);
-        append_ids!(points);
-        append_ids!(pcurves);
-        ids
+        append_ids!(derived, bodies);
+        if grouping.fallback {
+            append_ids!(inferred, regions);
+            append_ids!(inferred, shells);
+        } else {
+            append_ids!(derived, regions);
+            append_ids!(derived, shells);
+        }
+        append_ids!(derived, faces);
+        append_ids!(derived, loops);
+        append_ids!(derived, coedges);
+        append_ids!(derived, edges);
+        append_ids!(derived, vertices);
+        append_ids!(derived, points);
+        append_ids!(derived, pcurves);
+        (derived, inferred)
     };
     for id in derived_ids {
         staged.draft.exactness(id, Exactness::Derived);
     }
+    for id in inferred_ids {
+        staged.draft.exactness(id, Exactness::Inferred);
+    }
     scale_plane_pcurves(&mut staged, scale)?;
     Ok(staged)
+}
+
+fn brep_shell_id(key: &IdentityKey, component: usize, fallback: bool) -> cadmpeg_ir::ids::ShellId {
+    let prefix = if fallback {
+        cadmpeg_ir::identity_key!(".incidence-component-")
+    } else {
+        cadmpeg_ir::identity_key!(".component-")
+    };
+    cadmpeg_ir::ids::ShellId::compose(
+        &cadmpeg_ir::identity_namespace!("rhino", "object", "shell"),
+        key.clone().then(prefix).then(component),
+    )
+}
+
+fn brep_region_id(key: &IdentityKey, region: usize, fallback: bool) -> cadmpeg_ir::ids::RegionId {
+    let prefix = if fallback {
+        cadmpeg_ir::identity_key!(".incidence-")
+    } else {
+        cadmpeg_ir::identity_key!(".slot-")
+    };
+    cadmpeg_ir::ids::RegionId::compose(
+        &cadmpeg_ir::identity_namespace!("rhino", "object", "region"),
+        key.clone().then(prefix).then(region),
+    )
 }
 
 fn face_loops(
@@ -4838,7 +4866,7 @@ fn coedge_sense(reversed_3d: bool, edge_proxy_reversed: bool, face_reversed: boo
 }
 
 fn stage_brep_procedural_surface(
-    procedural_admission: &mut cadmpeg_ir::document::procedural::ProceduralAdmission,
+    procedural_admission: &mut cadmpeg_ir::document::procedural::ProceduralIndex,
     staged: &mut BrepDraft,
     index: usize,
     geometry: cadmpeg_ir::geometry::nurbs::NurbsSurface,
@@ -4874,7 +4902,7 @@ fn stage_brep_procedural_surface(
     staged.links.push(procedure.id.to_string());
     staged.draft.geometry_mut().surfaces.push(surface);
     procedural_admission
-        .add_surface(staged.draft.geometry_mut(), &surface_id, procedure)?
+        .add(staged.draft.geometry_mut(), &surface_id, procedure)?
         .map_err(|error| crate::geometry_error::GeometryError::unpositioned(error.to_string()))?;
     Ok(surface_id)
 }
@@ -4961,7 +4989,11 @@ fn decode_pcurves(
                             "C2 child is not a curve",
                         ));
                     };
-                    append_curve_warnings(ctx, &mut warnings, curve, format_args!("trim {index}"))?;
+                    curve.append_warnings(
+                        ctx,
+                        &mut warnings,
+                        Some(format_args!("trim {index}")),
+                    )?;
                     let joined = crate::nurbs_join::exact_nurbs(curve, trim.source_range.start)?;
                     Ok((joined, curve.arcs()))
                 })();
@@ -5223,24 +5255,6 @@ fn component_shells(
         shells,
         fallback,
     })
-}
-
-fn append_curve_warnings<P: std::fmt::Display + Copy>(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    destination: &mut Diagnostics,
-    curve: &crate::decoded_curve::DecodedCurve,
-    prefix: P,
-) -> Result<(), cadmpeg_core::CodecError> {
-    let _nested = ctx.enter_nested("Rhino curve warning tree")?;
-    for warning in curve.warnings() {
-        destination.push_coded(warning.code, format_args!("{prefix}: {}", warning.message));
-    }
-    if let crate::decoded_curve::DecodedCurve::Compound { children, .. } = curve {
-        for (_, child) in children {
-            append_curve_warnings(ctx, destination, child, prefix)?;
-        }
-    }
-    Ok(())
 }
 
 #[derive(Clone, Copy)]
@@ -5700,14 +5714,24 @@ pub(crate) fn decode(
         context.session.document_mut()?,
     );
     match dependencies {
-        Ok(dropped) => {
+        Ok(projection) => {
             context.history = &scan.history;
-            if dropped != 0 {
+            if projection.dropped_dependencies != 0 {
                 context
                     .report
                     .typed_losses
                     .push(RhinoLossCode::HistoryDependencyDropped.note(format_args!(
-                    "{dropped} history dependency edge(s) name an object several records produce"
+                        "{} history dependency edge(s) name an object several records produce",
+                        projection.dropped_dependencies
+                    )));
+            }
+            if projection.duplicate_ids != 0 {
+                context
+                    .report
+                    .typed_losses
+                    .push(RhinoLossCode::DuplicateRecordResolved.note(format_args!(
+                    "{} history record UUID(s) were duplicated and disambiguated by source offset",
+                    projection.duplicate_ids
                 )));
             }
         }
@@ -5760,7 +5784,8 @@ pub(crate) fn seal_for_test(
     decoded: Decoded,
     container_only: bool,
 ) -> cadmpeg_ir::codec::DecodeResult {
-    use cadmpeg_ir::codec::{Codec, CodecBackend, Confidence, DecodeOptions, FormatId};
+    use cadmpeg_ir::codec::{Codec, CodecBackend, Confidence, DecodeOptions};
+    use cadmpeg_ir::ids::FormatId;
 
     #[derive(Clone)]
     struct TestBackend(Decoded);
@@ -5833,7 +5858,9 @@ fn build_ir(scan: &Scan<'_>) -> CadIr {
         if let Some(linear) = source_units.absolute_tolerance_millimeters() {
             ir.tolerances.linear = linear;
         }
-        ir.tolerances.angular = source_units.angular_tolerance;
+        if let Some(angular) = source_units.angular_tolerance {
+            ir.tolerances.angular = angular;
+        }
     }
     ir
 }
@@ -5909,14 +5936,20 @@ fn full_source_attributes(
         if let Some(scale) = units.millimeters_per_unit() {
             attribute!("millimeters_per_unit", scale);
         }
-        attribute!("absolute_tolerance_native", units.absolute_tolerance.get());
+        if let Some(absolute) = units.absolute_tolerance {
+            attribute!("absolute_tolerance_native", absolute.get());
+        }
         if let Some(value) = units.absolute_tolerance_millimeters() {
             attribute!("absolute_tolerance_millimeters", value.get());
         } else {
             attribute!("absolute_tolerance_millimeters", "unresolved");
         }
-        attribute!("angular_tolerance", units.angular_tolerance.get());
-        attribute!("relative_tolerance", units.relative_tolerance.get());
+        if let Some(angular) = units.angular_tolerance {
+            attribute!("angular_tolerance", angular.get());
+        }
+        if let Some(relative) = units.relative_tolerance {
+            attribute!("relative_tolerance", relative.get());
+        }
         if let Some(display) = units.distance_display {
             attribute!("distance_display_mode", display.mode);
             attribute!("distance_display_precision", display.precision);
@@ -5955,6 +5988,18 @@ fn full_source_attributes(
     }
     if let Some(url) = &settings.model_url {
         text_attribute!("model_url", url);
+    }
+    if let Some([x, y, z]) = settings.model_basepoint {
+        attribute!("model_basepoint_file_units", format_args!("{x},{y},{z}"));
+    }
+    if let Some(anchor) = &settings.earth_anchor {
+        attribute!(
+            "earth_anchor_position",
+            format_args!(
+                "{},{},{}",
+                anchor.latitude, anchor.longitude, anchor.elevation
+            )
+        );
     }
     let unique_layer_indices =
         cadmpeg_core::decode::unique_keys(scan.metadata.layers.iter().map(|layer| layer.index));

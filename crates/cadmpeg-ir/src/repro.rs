@@ -4,7 +4,7 @@
 use crate::attributes::AttributeJson;
 use crate::design::names::CodecId;
 use crate::hash::finite_json::{
-    admission::CanonicalAdmission, write_serde_json, CanonicalJsonError,
+    admission::CanonicalAdmission, write_json, CanonicalJsonError, JsonFloats,
 };
 use crate::scalar::FiniteReal;
 use crate::{report::check::Finding, CadIr};
@@ -254,19 +254,39 @@ pub fn edges(value: &Value, rows: &[Row]) -> Vec<Vec<usize>> {
             ids.entry(id).or_default().push(index);
         }
     }
+    let schema = crate::give_up::restate::Schema::cadir();
     rows.iter()
         .map(|row| {
             let mut targets = Vec::new();
-            crate::reference_walk::visit_edges(
-                record(value, row),
-                "",
-                true,
-                &|id| ids.get(id).cloned().unwrap_or_default(),
-                &mut |_, target| {
-                    targets.push(target);
-                    true
-                },
-            );
+            let entity = record(value, row);
+            if let (Some(schema), Some((home, field))) = (
+                schema,
+                row.arena
+                    .strip_prefix('/')
+                    .and_then(|rest| rest.split_once('/'))
+                    .filter(|(home, _)| *home != "native"),
+            ) {
+                for (_, target) in schema.references(home, field, entity, &|id| {
+                    ids.get_key_value(id)
+                        .filter(|(_, found)| !found.is_empty())
+                        .map(|(&key, _)| key)
+                }) {
+                    if let Some(found) = ids.get(target.as_str()) {
+                        targets.extend_from_slice(found);
+                    }
+                }
+            } else {
+                crate::reference_walk::visit_edges(
+                    entity,
+                    "",
+                    true,
+                    &|id| ids.get(id).cloned().unwrap_or_default(),
+                    &mut |_, target| {
+                        targets.push(target);
+                        true
+                    },
+                );
+            }
             targets
         })
         .collect()
@@ -321,8 +341,9 @@ fn compact_json<T: Serialize + ?Sized>(value: &T, limit: usize) -> Result<Vec<u8
         limit,
         tokens: crate::hash::finite_json::JsonTokens::default(),
     };
-    write_serde_json(
+    write_json(
         CanonicalAdmission::unlimited(),
+        JsonFloats::SerdeJson,
         None,
         &mut projection,
         value,
@@ -399,12 +420,8 @@ pub fn cut_with_native(
         document.finalize();
     }
     let mut bundle = Bundle {
-        document,
-        signature,
         roots,
-        context: options.context.clone(),
-        manifest: Vec::new(),
-        incomplete_reason: None,
+        ..Bundle::new(document, signature, options.context.clone())
     };
     bundle.refresh_manifest()?;
     Ok(bundle)

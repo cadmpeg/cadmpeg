@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::design::extrude_travel::TravelSides;
+use crate::design::scope_members::Operands;
 use crate::design::sketches::{
     SpatialSketch, SpatialSketchEntity, SpatialSketchEntityUse, SpatialSketchGeometry,
     SpatialSketchProfile,
@@ -15,7 +16,7 @@ use super::{
     certified_profiles, distinct_profiles, stored_region_profiles, SpatialFrame,
     SpatialFrameProfiles,
 };
-use cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id;
+use cadmpeg_f3d_native::ids::neutral_sketch_curve_id;
 use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
 use cadmpeg_f3d_native::records::sketch_relations::SketchRelationOperand;
 use cadmpeg_f3d_native::records::topology::extrude_selection::{
@@ -81,7 +82,7 @@ fn fixture_of(
     let mut identities = Vec::new();
     for ((primary, secondary), geometry) in curves {
         entities.push(SpatialSketchEntity::new(
-            neutral_spatial_sketch_curve_id(id, primary, secondary),
+            neutral_sketch_curve_id(id, primary, secondary),
             id.clone(),
             geometry,
         ));
@@ -111,7 +112,7 @@ fn fixture_of(
             primaries
                 .iter()
                 .map(|primary| SpatialSketchEntityUse {
-                    entity: neutral_spatial_sketch_curve_id(id, *primary, 0),
+                    entity: neutral_sketch_curve_id(id, *primary, 0),
                     reversed: false,
                 })
                 .collect(),
@@ -230,7 +231,7 @@ fn a_member_names_a_curve_by_its_primary_and_secondary_identity() {
     let operand = operand(&[vec![vec![(7, 71), (8, 80), (9, 0)]]]);
     let members = &operand.region_selection.as_ref().unwrap().regions[0].members;
     let named = |index: usize| {
-        super::super::spatial_profile_member_entity(
+        super::super::sole_member_curve(
             STREAM,
             OWNER,
             &members[index],
@@ -241,14 +242,8 @@ fn a_member_names_a_curve_by_its_primary_and_secondary_identity() {
         .map(|entity| entity.id().clone())
     };
     assert_eq!(named(0), None);
-    assert_eq!(
-        named(1),
-        Some(neutral_spatial_sketch_curve_id(&sketch.id, 8, 80))
-    );
-    assert_eq!(
-        named(2),
-        Some(neutral_spatial_sketch_curve_id(&sketch.id, 9, 90))
-    );
+    assert_eq!(named(1), Some(neutral_sketch_curve_id(&sketch.id, 8, 80)));
+    assert_eq!(named(2), Some(neutral_sketch_curve_id(&sketch.id, 9, 90)));
 }
 
 #[test]
@@ -258,6 +253,36 @@ fn a_ring_of_coincident_circles_names_the_profile_of_its_first_member() {
     let frame = frame(&operand, &sketch, &entities, &identities);
     assert_eq!(stored_region_profiles(&frame), Some(vec![2, 1]));
     assert_eq!(distinct_profiles(&frame, &[2, 1]), Some(vec![2]));
+}
+
+#[test]
+fn profiles_are_one_only_when_their_curves_follow_each_other_alike() {
+    let (mut sketch, entities, identities) = fixture();
+    let boundary = |primaries: &[u64]| {
+        SpatialSketchProfile::new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            primaries
+                .iter()
+                .map(|primary| SpatialSketchEntityUse {
+                    entity: neutral_sketch_curve_id(&sketch.id, *primary, 0),
+                    reversed: false,
+                })
+                .collect(),
+        )
+        .unwrap()
+    };
+    let profiles = [
+        boundary(&[1, 2, 3, 4]),
+        boundary(&[3, 4, 1, 2]),
+        boundary(&[2, 1, 4, 3]),
+        boundary(&[1, 3, 2, 4]),
+    ];
+    sketch.profiles = profiles.to_vec();
+    let operand = operand(&[]);
+    let frame = frame(&operand, &sketch, &entities, &identities);
+    assert_eq!(distinct_profiles(&frame, &[0, 1, 2, 3]), Some(vec![0, 3]));
 }
 
 #[test]
@@ -345,8 +370,8 @@ fn bound_in(
     Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
     use crate::design::profile_select::{
-        bind_extrude_profile_selections, ExtrudeBindInputs, ExtrudeProfileResolution,
-        ProfileGeometryWork, SketchCurveSelectionResolution,
+        bind_extrude_profile_selections, EntitySelectionPathResolution, ExtrudeBindInputs,
+        ExtrudeProfileResolution, ProfileGeometryWork, SketchCurveSelectionResolution,
     };
     use crate::design::profiles::{PlanarProfileRef, ProfileRef};
     use cadmpeg_f3d_native::records::feature::scope::{
@@ -383,14 +408,16 @@ fn bound_in(
                 sketches: &[],
                 curve_resolution: &SketchCurveSelectionResolution {
                     groups: &[],
-                    operands: &[],
-                    profile_curves: &[],
-                    placements: &placements,
-                    curve_identities: &identities,
-                    sketches: &[],
-                    sketch_entities: &[],
-                    spatial_sketches: &spatial_sketches,
-                    spatial_sketch_entities: &entities,
+                    paths: EntitySelectionPathResolution {
+                        operands: Operands::held(&[]),
+                        profile_curves: &[],
+                        placements: &placements,
+                        curve_identities: &identities,
+                        sketches: &[],
+                        sketch_entities: &[],
+                        spatial_sketches: &spatial_sketches,
+                        spatial_sketch_entities: &entities,
+                    },
                 },
                 resolution: ExtrudeProfileResolution {
                     entities: &[],
@@ -458,7 +485,7 @@ fn a_profile_inside_another_selected_profile_leaves_the_pick_native() {
     let mut inner = sketch.profiles[0].clone();
     inner.boundary = [(7, 70), (8, 80), (9, 90), (10, 100)]
         .map(|(primary, secondary)| SpatialSketchEntityUse {
-            entity: neutral_spatial_sketch_curve_id(&sketch.id, primary, secondary),
+            entity: neutral_sketch_curve_id(&sketch.id, primary, secondary),
             reversed: false,
         })
         .to_vec();

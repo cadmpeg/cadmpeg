@@ -145,7 +145,7 @@ pub(super) fn emit_model_features(
             Exactness::Derived,
         )?;
         ctx.charge_entities(1, "admit Creo model features")?;
-        source_carriers.admit_feature(FeatureRecord::new(id, datum_operation(scan, datum)))?;
+        source_carriers.admit_feature(FeatureRecord::new(id, datum_operation(scan, datum)));
     }
     let mut geometry_generator_feature_count = 0;
     let mut pending_outputs = false;
@@ -185,7 +185,7 @@ pub(super) fn emit_model_features(
         } else {
             Operation::StoredGeometry
         };
-        source_carriers.admit_feature(FeatureRecord::new(id, operation))?;
+        source_carriers.admit_feature(FeatureRecord::new(id, operation));
         pending_outputs = true;
         geometry_generator_feature_count += 1;
     }
@@ -233,7 +233,7 @@ pub(super) fn emit_model_features(
 
 fn datum_operation(scan: &ContainerScan, datum: &crate::datum::DatumPlaneRecord) -> Operation {
     if unique_feature_datum_plane(&scan.planes.datums, datum.feature_id).is_some() {
-        datum_plane_operation(&datum.plane())
+        datum_plane_operation(datum)
     } else {
         Operation::DatumPlane(None)
     }
@@ -307,7 +307,8 @@ fn emit_operation_feature(
         parameters: feature_parameters(scan, feature_id),
         native_ref: owning_feature_definition_ref(scan, feature_id),
         ..FeatureRecord::new(id, read)
-    })
+    });
+    Ok(())
 }
 
 fn emit_row_feature(
@@ -363,7 +364,8 @@ fn emit_row_feature(
         parameters: feature_parameters(scan, feature_id),
         native_ref: owning_feature_definition_ref(scan, feature_id),
         ..FeatureRecord::new(id, read)
-    })
+    });
+    Ok(())
 }
 
 fn stated_operation(

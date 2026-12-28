@@ -302,8 +302,12 @@ impl PlanarSegment {
         };
         let radius = radius.get();
         let on_arc = |point: Point2| {
+            let sweep = end_angle - start_angle;
+            if sweep == 0.0 {
+                return false;
+            }
             let angle = (point.v - center.v).portable_atan2(point.u - center.u);
-            passes_angle(angle, *start_angle, *end_angle)
+            angle_in_sweep(angle, *start_angle, *end_angle, EPS_CROSSING)
         };
         if start == end {
             let meets = gap(start, *center) == radius && on_arc(start);
@@ -450,7 +454,8 @@ fn gap(a: Point2, b: Point2) -> f64 {
     (a.u - b.u).portable_hypot(a.v - b.v)
 }
 
-pub(crate) fn on_circle(center: Point2, radius: f64, angle: f64) -> Point2 {
+/// The point of the circle at `angle`.
+pub fn on_circle(center: Point2, radius: f64, angle: f64) -> Point2 {
     let (sin, cos) = angle.portable_sin_cos();
     Point2::new(center.u + radius * cos, center.v + radius * sin)
 }

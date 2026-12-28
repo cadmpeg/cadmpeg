@@ -47,8 +47,8 @@ fn curve() -> CurveId {
 fn profile(fields: &Fields) -> Vec<LoftProfileMember> {
     vec![LoftProfileMember {
         profile: LoftPathCurve {
-            id: curve(),
             endpoints: fields.profile_endpoints,
+            ..LoftPathCurve::new(curve())
         },
         form: LoftMemberForm::Support {
             type_code: 1,
@@ -60,9 +60,8 @@ fn profile(fields: &Fields) -> Vec<LoftProfileMember> {
             subdata: LoftSubdata::table(
                 3,
                 vec![LoftSubdataRow {
-                    parameters: [0.0, 1.0],
-                    columns: Vec::new(),
                     extra: fields.extra,
+                    ..LoftSubdataRow::new([0.0, 1.0])
                 }],
             )
             .expect("one row shares its own column width"),
@@ -74,11 +73,10 @@ fn profile(fields: &Fields) -> Vec<LoftProfileMember> {
 fn path(fields: &Fields) -> LoftPath {
     LoftPath {
         path: Some(LoftPathCurve {
-            id: curve(),
             endpoints: fields.path_endpoints,
+            ..LoftPathCurve::new(curve())
         }),
-        auxiliaries: Vec::new(),
-        flag: 0,
+        ..LoftPath::new(0)
     }
 }
 
@@ -105,9 +103,8 @@ fn stored(fields: &Fields) -> RevisionCompoundLoftConstructionWire {
         base_profile: profile(fields),
         base_path: path(fields),
         entries: vec![LoftSectionEntry {
-            parameter: fields.entry_parameter,
             profile: profile(fields),
-            path: path(fields),
+            ..LoftSectionEntry::new(fields.entry_parameter, path(fields))
         }],
         flags: [false; 2],
         kind_flags: [false; 2],

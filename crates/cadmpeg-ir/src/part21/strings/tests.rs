@@ -59,3 +59,10 @@ fn wide_escape_streams_surrogate_pairs_and_rejects_isolated_surrogates() {
         decode(b"\\X2\\DE42\\X0\\", DirectText::Latin1).expect_err("isolated low surrogate");
     assert_eq!(error.message, "wide escape contains an isolated surrogate");
 }
+
+#[test]
+fn control_bytes_are_dropped_inside_direct_text_runs_too() {
+    assert_eq!(decode(b"\nab", DirectText::Utf8).unwrap(), "ab");
+    assert_eq!(decode(b"a\nb", DirectText::Utf8).unwrap(), "ab");
+    assert_eq!(decode(b"a\r\nb", DirectText::Latin1).unwrap(), "ab");
+}

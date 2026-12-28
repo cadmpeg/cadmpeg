@@ -40,7 +40,7 @@ pub struct NumberBand {
 impl NumberBand {
     fn around(value: FiniteReal) -> Self {
         let center = value.get();
-        let radius = center.abs() * NUMBER_BAND_FRACTION;
+        let radius = (center.abs() * NUMBER_BAND_FRACTION).max(NUMBER_BAND_MIN_RADIUS);
         let bound = |bound: f64| FiniteReal::new(bound.clamp(-f64::MAX, f64::MAX)).unwrap_or(value);
         Self {
             value,
@@ -77,6 +77,7 @@ pub struct Signature {
 }
 
 const NUMBER_BAND_FRACTION: f64 = 0.1;
+const NUMBER_BAND_MIN_RADIUS: f64 = 1e-12;
 const HEX: &[u8; 16] = b"0123456789abcdef";
 
 impl Signature {

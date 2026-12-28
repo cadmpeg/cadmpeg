@@ -68,6 +68,45 @@ pub(crate) fn read_terminal(payload: &[u8], at: usize) -> Option<(PayloadIndexTo
     Some((terminal, payload.len() - unread.len()))
 }
 
+pub(crate) fn read_state_lane(payload: &[u8], at: usize) -> Option<(Option<u8>, &[u8], usize)> {
+    let (witnessed, start) = match payload.get(at) {
+        Some(&0x01) => (
+            Some(payload.get(at + 1).copied().filter(|&c| c >= 2)?),
+            at + 2,
+        ),
+        Some(_) => (None, at),
+        None => return None,
+    };
+    let end = start.checked_add(witnessed.map_or(5, |count| usize::from(count) + 3))?;
+    Some((witnessed, payload.get(start..end)?, end))
+}
+
+pub(crate) struct BranchFrame<L> {
+    pub(crate) mode: u8,
+    pub(crate) members: BranchItems<PayloadIndexToken>,
+    pub(crate) lane: L,
+    pub(crate) terminal: PayloadIndexToken,
+    pub(crate) end: usize,
+}
+
+pub(crate) fn read_branch_frame<'a, L>(
+    payload: &'a [u8],
+    at: usize,
+    read_lane: impl FnOnce(&'a [u8], usize, u8) -> Option<(L, usize)>,
+) -> Option<BranchFrame<L>> {
+    let mode = *payload.get(at)?;
+    let (members, cursor) = BranchItems::read(payload, at + 1)?;
+    let (lane, cursor) = read_lane(payload, cursor, members.declared_count())?;
+    let (terminal, end) = read_terminal(payload, cursor)?;
+    Some(BranchFrame {
+        mode,
+        members,
+        lane,
+        terminal,
+        end,
+    })
+}
+
 impl<T> AsRef<[T]> for BranchItems<T> {
     fn as_ref(&self) -> &[T] {
         self.as_slice()

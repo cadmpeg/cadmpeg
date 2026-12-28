@@ -5,8 +5,9 @@
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::math::period::nearest_turn;
-use cadmpeg_ir::math::planar::{bounds, encloses};
+use cadmpeg_ir::math::planar::{bounds, encloses, polygon_area_twice};
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::scalar::FiniteReal;
 
 use super::lift::lifted;
 use super::nurbs::Nurbs;
@@ -86,8 +87,8 @@ fn segment(a: Uv, b: Uv) -> Nurbs<2> {
 }
 
 /// The sides of `range`, counterclockwise from `(u0, v0)`.
-fn natural_loop([u, v]: [Uv; 2]) -> Vec<Nurbs<2>> {
-    let corners = [[u[0], v[0]], [u[1], v[0]], [u[1], v[1]], [u[0], v[1]]];
+fn natural_loop(range: [Uv; 2]) -> Vec<Nurbs<2>> {
+    let corners = super::convert::natural_corners(range);
     (0..4)
         .map(|side| segment(corners[side], corners[(side + 1) % 4]))
         .collect()
@@ -221,12 +222,7 @@ fn trim_loops(patch: &PatchData, range: [Uv; 2]) -> Result<Vec<Vec<Nurbs<2>>>, S
 }
 
 fn area(polygon: &[Uv]) -> f64 {
-    (0..polygon.len())
-        .map(|index| {
-            let [a, b] = [polygon[index], polygon[(index + 1) % polygon.len()]];
-            a[0] * b[1] - b[0] * a[1]
-        })
-        .sum()
+    polygon_area_twice(polygon).map_or(f64::NAN, FiniteReal::get)
 }
 
 fn outside([low, high]: [Uv; 2], point: Uv) -> bool {
@@ -547,8 +543,12 @@ fn parameter_range(
 pub(crate) fn bounded(patch: &PatchData) -> Result<Bounded, String> {
     let surface = surface(patch)?;
     let (range, range_ignored) = parameter_range(patch, &surface)?;
+    let full_domain = super::convert::surface_domain(&surface) == Some(range);
     let same_sense = !patch.left_handed;
     let natural = || -> Result<Brep, String> {
+        if full_domain {
+            return super::convert::natural_boundary_brep(&surface, same_sense);
+        }
         let (faces, _) = faces(vec![natural_loop(range)], same_sense)?;
         topology(&surface, &faces, same_sense)
     };

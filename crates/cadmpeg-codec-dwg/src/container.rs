@@ -379,7 +379,7 @@ pub(crate) fn summary(
         ));
     }
 
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         dialect::layers(opened.header.version, declared),
         ContainerKind::Binary,
         entries,
@@ -1256,7 +1256,7 @@ fn load_r2007_directory(
         let name = if name_bytes.is_empty() {
             String::new()
         } else {
-            ctx.utf16le_lossy_text(name_bytes, name_bytes.len() / 2, true, "dwg section name")?
+            cadmpeg_core::decode::utf16le_lossy_text(name_bytes, name_bytes.len() / 2, true)?
         };
 
         let Some(num_pages_usize) = index_from_u64(num_pages) else {

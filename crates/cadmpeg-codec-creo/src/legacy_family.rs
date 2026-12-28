@@ -245,19 +245,6 @@ fn add_typed_field_names<'a, K: legacy::LegacyCode + 'a>(
     }
 }
 
-fn array_elements<'a>(
-    index: &Index<'a>,
-    parent: usize,
-    name: &str,
-) -> Option<Vec<&'a ObjectRecord>> {
-    let array = index.objects.child(Some(parent), name)?;
-    let ObjectPayload::Array { dimensions, .. } = &array.payload else {
-        return None;
-    };
-    (dimensions.len() == 1).then_some(())?;
-    index.objects.elements(array)
-}
-
 fn optional_integer(index: &Index<'_>, parent: usize, name: &str) -> Result<Option<i32>, ()> {
     let Some(records) = index.integers_by_parent_name.get(&(parent, name)) else {
         return Ok(None);
@@ -390,8 +377,12 @@ fn parse_indexed(persistence: &Persistence, index: &Index<'_>) -> Option<FamilyT
         return None;
     };
     let generic_name = generic_name.map(copy_string_value);
-    let item_rows = array_elements(index, root.offset, ITEMS_ARRAY)?;
-    let instance_rows = array_elements(index, root.offset, INSTANCES_ARRAY)?;
+    let item_rows = index
+        .objects
+        .array_elements(Some(root.offset), ITEMS_ARRAY)?;
+    let instance_rows = index
+        .objects
+        .array_elements(Some(root.offset), INSTANCES_ARRAY)?;
     if item_rows.is_empty() || instance_rows.is_empty() {
         return None;
     }
@@ -440,7 +431,9 @@ fn parse_indexed(persistence: &Persistence, index: &Index<'_>) -> Option<FamilyT
         if !matches!(model.payload, ObjectPayload::Arrow) {
             return None;
         }
-        let value_rows = array_elements(index, instance.offset, VALUES_ARRAY)?;
+        let value_rows = index
+            .objects
+            .array_elements(Some(instance.offset), VALUES_ARRAY)?;
         if value_rows.len() != items.len() {
             return None;
         }

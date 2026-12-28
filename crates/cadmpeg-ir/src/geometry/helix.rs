@@ -172,20 +172,22 @@ impl HelixPathConstruction {
     }
 }
 
+macro_rules! wire_frame {
+    ($wire:expr) => {
+        HelixFrame {
+            center: $wire.center,
+            major: $wire.major,
+            minor: $wire.minor,
+            pitch: $wire.pitch,
+            axis: $wire.axis,
+        }
+    };
+}
+
 impl TryFrom<HelixPathConstructionWire> for HelixPathConstruction {
     type Error = &'static str;
     fn try_from(wire: HelixPathConstructionWire) -> Result<Self, Self::Error> {
-        Self::try_new(
-            wire.angle_range,
-            HelixFrame {
-                center: wire.center,
-                major: wire.major,
-                minor: wire.minor,
-                pitch: wire.pitch,
-                axis: wire.axis,
-            },
-            wire.apex_factor,
-        )
+        Self::try_new(wire.angle_range, wire_frame!(wire), wire.apex_factor)
     }
 }
 
@@ -197,13 +199,8 @@ impl TryFrom<HelixPathConstructionWire> for HelixPathConstruction {
 #[identities(none)]
 #[derive(cadmpeg_derive::OneZero)]
 pub struct HelixCurveConstruction {
-    pub(super) angle_range: FiniteVector<2>,
-    pub(super) center: FinitePoint3,
-    pub(super) major: FiniteVector3,
-    pub(super) minor: FiniteVector3,
-    pub(super) pitch: FiniteVector3,
-    pub(super) apex_factor: FiniteReal,
-    pub(super) axis: FiniteVector3,
+    #[serde(flatten)]
+    pub(super) path: HelixPathConstruction,
     /// Solved-cache fit contract this construction states itself.
     #[serde(
         default,
@@ -211,6 +208,14 @@ pub struct HelixCurveConstruction {
         deserialize_with = "deserialize_cache"
     )]
     pub(super) cache: Option<LegacyCache>,
+}
+
+impl std::ops::Deref for HelixCurveConstruction {
+    type Target = HelixPathConstruction;
+
+    fn deref(&self) -> &Self::Target {
+        &self.path
+    }
 }
 
 #[derive(Deserialize)]
@@ -250,66 +255,8 @@ impl HelixCurveConstruction {
         if frame.axis.norm() <= f64::EPSILON {
             return Err("helix curve axis must be non-degenerate");
         }
-        let HelixPathConstruction {
-            angle_range,
-            center,
-            major,
-            minor,
-            pitch,
-            apex_factor,
-            axis,
-        } = HelixPathConstruction::try_new(angle_range, frame, apex_factor)?;
-        Ok(Self {
-            angle_range,
-            center,
-            major,
-            minor,
-            pitch,
-            apex_factor,
-            axis,
-            cache,
-        })
-    }
-    /// Return the angle range.
-    #[must_use]
-    pub const fn angle_range(&self) -> &FiniteVector<2> {
-        &self.angle_range
-    }
-
-    /// Borrow the admitted center.
-    #[must_use]
-    pub const fn center(&self) -> &FinitePoint3 {
-        &self.center
-    }
-
-    /// Return the major.
-    #[must_use]
-    pub const fn major(&self) -> &FiniteVector3 {
-        &self.major
-    }
-
-    /// Return the minor.
-    #[must_use]
-    pub const fn minor(&self) -> &FiniteVector3 {
-        &self.minor
-    }
-
-    /// Return the pitch.
-    #[must_use]
-    pub const fn pitch(&self) -> &FiniteVector3 {
-        &self.pitch
-    }
-
-    /// Return the apex factor.
-    #[must_use]
-    pub const fn apex_factor(&self) -> FiniteReal {
-        self.apex_factor
-    }
-
-    /// Return the axis.
-    #[must_use]
-    pub const fn axis(&self) -> &FiniteVector3 {
-        &self.axis
+        let path = HelixPathConstruction::try_new(angle_range, frame, apex_factor)?;
+        Ok(Self { path, cache })
     }
 }
 
@@ -318,13 +265,7 @@ impl TryFrom<HelixCurveConstructionWire> for HelixCurveConstruction {
     fn try_from(wire: HelixCurveConstructionWire) -> Result<Self, Self::Error> {
         Self::try_new(
             wire.angle_range,
-            HelixFrame {
-                center: wire.center,
-                major: wire.major,
-                minor: wire.minor,
-                pitch: wire.pitch,
-                axis: wire.axis,
-            },
+            wire_frame!(wire),
             wire.apex_factor,
             wire.cache,
         )
@@ -335,15 +276,15 @@ impl HelixCurveConstruction {
     /// Reverse the parameter while preserving points and derivatives.
     pub fn try_reverse_parameterization(&mut self) -> Result<(), &'static str> {
         *self = Self::try_new(
-            self.angle_range.reversed_negated().get(),
+            self.path.angle_range.reversed_negated().get(),
             HelixFrame {
-                center: self.center.get(),
-                major: self.major.get(),
-                minor: self.minor.negated().get(),
-                pitch: self.pitch.negated().get(),
-                axis: self.axis.get(),
+                center: self.path.center.get(),
+                major: self.path.major.get(),
+                minor: self.path.minor.negated().get(),
+                pitch: self.path.pitch.negated().get(),
+                axis: self.path.axis.get(),
             },
-            -self.apex_factor.get(),
+            -self.path.apex_factor.get(),
             self.cache,
         )?;
         Ok(())
@@ -351,17 +292,17 @@ impl HelixCurveConstruction {
 
     /// Scale lengths atomically and retain the old path when admission fails.
     pub fn try_scale_lengths(&mut self, scale: f64) -> Result<(), &'static str> {
-        let center = self.center.get();
+        let center = self.path.center.get();
         *self = Self::try_new(
-            self.angle_range.get(),
+            self.path.angle_range.get(),
             HelixFrame {
                 center: Point3::new(center.x * scale, center.y * scale, center.z * scale),
-                major: self.major.get().scale(scale),
-                minor: self.minor.get().scale(scale),
-                pitch: self.pitch.get().scale(scale),
-                axis: self.axis.get(),
+                major: self.path.major.get().scale(scale),
+                minor: self.path.minor.get().scale(scale),
+                pitch: self.path.pitch.get().scale(scale),
+                axis: self.path.axis.get(),
             },
-            self.apex_factor.get(),
+            self.path.apex_factor.get(),
             self.cache,
         )?;
         Ok(())

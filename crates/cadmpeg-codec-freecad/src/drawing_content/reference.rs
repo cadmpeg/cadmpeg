@@ -10,7 +10,7 @@ use cadmpeg_ir::topology::{Edge, Face, Point, Vertex};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::NonzeroVector;
 
-use crate::brep::TextCurve;
+use cadmpeg_brep::TextCurve;
 
 pub(super) struct Sources<'a> {
     edges: BTreeMap<&'a str, Vec<(usize, &'a Edge, &'a Curve)>>,

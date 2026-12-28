@@ -104,7 +104,7 @@ fn read_after_marker(
         CodecError::malformed("SLDPRT framed string length overflows its byte window")
     })?;
     let raw = view.req_take(byte_len)?;
-    let value = ctx.utf16le_text(raw, units, false, "decode SLDPRT framed string")?;
+    let value = cadmpeg_core::decode::utf16le_text(raw, units, false)?;
     ctx.retain_bytes(u64_from_index(value.len()), "retain SLDPRT framed string")?;
     Ok(FramedString {
         value,

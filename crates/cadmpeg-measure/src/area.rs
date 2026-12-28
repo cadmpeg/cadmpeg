@@ -10,22 +10,20 @@
 //! quadrature, so the listed order of a ring changes no value once its
 //! traversal is known.
 
-use crate::flux::LoopCut;
+use crate::flux::{crease_shift, settled, Bridge, LoopCut};
 use crate::geom::Aabb;
 use crate::tolerance::NESTING_SAMPLE_RELATIVE_DEVIATION;
-use cadmpeg_ir::math::period::nearest_lift;
 use cadmpeg_ir::math::planar::bounds;
 
 use crate::ahead::integrate_piece;
-use crate::boundary::piece::{Piece, Sample};
+use crate::boundary::piece::Sample;
 use crate::boundary::ResolvedLoop;
 use crate::canonical::column::{Column, SpanBasis};
 use crate::canonical::surface::{Chart, FaceSpanBases};
 use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure};
 use crate::quadrature::{
-    gauss_kronrod_nodes, integrate, integrate_gk7, integrate_gk7_panels, integrate_panels,
-    nodes_gk7, Target, NODES, NODES_GK7,
+    gauss_kronrod_nodes, integrate_panels, integrate_point, nodes_gk7, RuleSpec, Target, GK15, GK7,
 };
 use crate::reason::UnavailableReason;
 use crate::region::{ClosedRegion, LoopIntegral, LoopShape, Region};
@@ -80,7 +78,22 @@ pub(crate) fn loop_integral_with_bases(
     face_bases: Option<&FaceSpanBases>,
 ) -> Measure<LoopIntegral> {
     if needs_generic_quadrature(chart) {
-        return generic_loop_integral(eval, chart, resolved, base, scale, face_bases);
+        return generic_loop_integral(
+            eval,
+            chart,
+            resolved,
+            base,
+            scale,
+            face_bases,
+            AreaMode::Full,
+        )?
+        .ok_or_else(|| {
+            MeasureFailure::unavailable(
+                UnavailableReason::QuadratureNotConverged,
+                None,
+                "the outer area quadrature did not converge",
+            )
+        });
     }
     cut_loop_integral(eval, chart, resolved, base, None, scale)
 }
@@ -105,13 +118,34 @@ pub(crate) fn loop_integral_for_classification_with_bases(
     face_bases: Option<&FaceSpanBases>,
 ) -> Measure<(LoopIntegral, bool)> {
     if needs_generic_quadrature(chart) {
-        if let Some(coarse) =
-            generic_loop_integral_coarse(eval, chart, resolved, base, scale, face_bases)?
-        {
+        if let Some(coarse) = generic_loop_integral(
+            eval,
+            chart,
+            resolved,
+            base,
+            scale,
+            face_bases,
+            AreaMode::Coarse,
+        )? {
             return Ok((coarse, false));
         }
         return Ok((
-            generic_loop_integral(eval, chart, resolved, base, scale, face_bases)?,
+            generic_loop_integral(
+                eval,
+                chart,
+                resolved,
+                base,
+                scale,
+                face_bases,
+                AreaMode::Full,
+            )?
+            .ok_or_else(|| {
+                MeasureFailure::unavailable(
+                    UnavailableReason::QuadratureNotConverged,
+                    None,
+                    "the outer area quadrature did not converge",
+                )
+            })?,
             true,
         ));
     }
@@ -159,21 +193,22 @@ fn cut_loop_integral(
                 bridge.swept(eval, chart, t, sample.uv, sample.swept)?,
             ])
         };
-        let integral = integrate(
+        let integral = integrate_point(
             &mut charge,
             &mut integrand,
-            piece.t0,
-            piece.t1,
+            None,
+            [piece.t0, piece.t1],
             &LoopCut::breaks(cut.as_ref(), position, piece.breaks()),
-            target,
+            &GK15,
+            RuleSpec::gk15(target),
         )?;
         value += integral.value[0];
         error += integral.error[0];
         swept += integral.value[1].abs()
             + bridge.ends(0, |[_, v]| {
                 let v = cut.map_or(v, |cut| cut.wrap(base, v));
-                antiderivative(chart, v).map(|g| g - g0)
-            })?;
+                antiderivative(chart, v).map(|g| [g - g0])
+            })?[0];
     }
     accept(error, scale)?;
     Ok(LoopIntegral {
@@ -181,145 +216,6 @@ fn cut_loop_integral(
         error: error + settled(swept)?,
         base,
     })
-}
-
-struct Bridge {
-    ends: Option<[([f64; 2], [f64; 2]); 2]>,
-}
-
-impl Bridge {
-    fn of(
-        eval: &Eval<'_, '_>,
-        chart: &Chart<'_>,
-        pieces: &[Piece<'_>],
-        position: usize,
-    ) -> Measure<Self> {
-        let piece = &pieces[position];
-        if !piece.synthesized() || pieces.len() < 2 {
-            return Ok(Self { ends: None });
-        }
-        let before = &pieces[(position + pieces.len() - 1) % pieces.len()];
-        let after = &pieces[(position + 1) % pieces.len()];
-        let steps = [
-            before.inversion_step(eval, chart, before.t1)?,
-            after.inversion_step(eval, chart, after.t0)?,
-        ];
-        if steps.iter().flatten().all(|step| *step == 0.0) {
-            return Ok(Self { ends: None });
-        }
-        let ends = [
-            (piece.sample(eval, chart, piece.t0)?.uv, steps[0]),
-            (piece.sample(eval, chart, piece.t1)?.uv, steps[1]),
-        ];
-        Ok(Self { ends: Some(ends) })
-    }
-
-    fn swept(
-        &self,
-        eval: &Eval<'_, '_>,
-        chart: &Chart<'_>,
-        t: f64,
-        uv: [f64; 2],
-        swept: f64,
-    ) -> Measure<f64> {
-        let Some([(from, start), (to, end)]) = self.ends else {
-            return Ok(swept);
-        };
-        let partials = chart.partials(eval, uv[0], uv[1])?;
-        let across =
-            |step: [f64; 2]| step[0] * (to[1] - from[1]).abs() + step[1] * (to[0] - from[0]).abs();
-        Ok(swept
-            + partials.du.cross(partials.dv).norm() * ((1.0 - t) * across(start) + t * across(end)))
-    }
-
-    fn ends(&self, axis: usize, inner: impl Fn([f64; 2]) -> Measure<f64>) -> Measure<f64> {
-        let Some(ends) = self.ends else {
-            return Ok(0.0);
-        };
-        let mut moved = 0.0;
-        for (uv, step) in ends {
-            if step[axis] != 0.0 {
-                moved += inner(uv)?.abs() * step[axis];
-            }
-        }
-        Ok(moved)
-    }
-}
-
-/// The area by which the breaks at a piece's crease crossings may stand off
-/// the exact crossings. Across a knot line where a NURBS surface is only C0
-/// the integrand jumps, and the break found there is off the line by its
-/// own distance to it plus the remaining inversion step: over the piece
-/// parameter that covers, the quadrature integrates the wrong side's
-/// values, so the jump times that parameter span.
-fn crease_shift(
-    eval: &Eval<'_, '_>,
-    chart: &Chart<'_>,
-    piece: &Piece<'_>,
-    density: impl Fn(f64) -> Measure<f64>,
-) -> Measure<f64> {
-    let Chart::Nurbs(nurbs) = chart else {
-        return Ok(0.0);
-    };
-    let (low, high) = (piece.t0.min(piece.t1), piece.t0.max(piece.t1));
-    let mut shift = 0.0;
-    for axis in 0..2 {
-        let creases = nurbs.creases(axis);
-        if creases.is_empty() {
-            continue;
-        }
-        let knots = if axis == 0 {
-            nurbs.u_breaks()
-        } else {
-            nurbs.v_breaks()
-        };
-        let period = nurbs.periods[axis];
-        let distance = |values: &[f64], x: f64| {
-            let values = if period.is_none() {
-                let mid = values.partition_point(|&v| v < x);
-                &values[mid.max(1) - 1..(mid + 1).min(values.len())]
-            } else {
-                values
-            };
-            values
-                .iter()
-                .map(|value| {
-                    let offset = x - value;
-                    nearest_lift(offset, 0.0, period).abs()
-                })
-                .fold(f64::INFINITY, f64::min)
-        };
-        for t in piece.knot_crossings(eval, chart, axis)? {
-            let sample = piece.sample(eval, chart, t)?;
-            let off = distance(&creases, sample.uv[axis]);
-            if off > distance(knots, sample.uv[axis]) {
-                continue;
-            }
-            let offset = off + sample.uncertainty[axis];
-            if !offset.is_finite() {
-                return Ok(f64::INFINITY);
-            }
-            if offset == 0.0 {
-                continue;
-            }
-            let span = (offset / sample.duv[axis].abs()).min(high - low);
-            let jump = density((t + span).min(high))? - density((t - span).max(low))?;
-            shift += jump.abs() * span;
-        }
-    }
-    Ok(shift)
-}
-
-fn settled(swept: f64) -> Measure<f64> {
-    if swept.is_finite() {
-        Ok(swept)
-    } else {
-        Err(MeasureFailure::unavailable(
-            UnavailableReason::EvaluationNoValue,
-            None,
-            "a boundary point's remaining inversion step is not determined",
-        ))
-    }
 }
 
 fn accept(error: f64, scale: f64) -> Measure<()> {
@@ -349,24 +245,15 @@ fn eval_normals<const K: usize>(
     Ok(out)
 }
 
-fn eval_gk15_normals(
-    eval: &Eval<'_, '_>,
-    column: &Column<'_, '_>,
-    a: f64,
-    b: f64,
-) -> Measure<[[f64; 1]; NODES]> {
-    const FALLBACK_ORDER: [usize; NODES] = [7, 0, 14, 1, 13, 2, 12, 3, 11, 4, 10, 5, 9, 6, 8];
-    eval_normals(eval, column, gauss_kronrod_nodes(a, b), FALLBACK_ORDER)
-}
+const COARSE_OUTER_PANELS: usize = 32;
+const COARSE_INNER_PANELS: usize = 32;
+const COARSE_OUTER_RELATIVE: f64 = 1.0e-2;
+const COARSE_INNER_RELATIVE: f64 = 1.0e-3;
 
-fn eval_gk7_normals(
-    eval: &Eval<'_, '_>,
-    column: &Column<'_, '_>,
-    a: f64,
-    b: f64,
-) -> Measure<[[f64; 1]; NODES_GK7]> {
-    const FALLBACK_ORDER: [usize; NODES_GK7] = [3, 0, 6, 1, 5, 2, 4];
-    eval_normals(eval, column, nodes_gk7(a, b), FALLBACK_ORDER)
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AreaMode {
+    Full,
+    Coarse,
 }
 
 fn isoline_area(
@@ -375,52 +262,82 @@ fn isoline_area(
     [from, to]: [f64; 2],
     (breaks, width): (&[f64], f64),
     scale: f64,
-) -> Measure<(f64, f64)> {
+    mode: AreaMode,
+) -> Measure<Option<(f64, f64)>> {
     if let Some((value, error)) = column.affine(eval)?.and_then(|a| a.area(from, to)) {
-        return Ok((value, error));
+        return Ok(Some((value, error)));
     }
     let mut charge = |units| eval.charge(units);
-    let mut eval_panel = |a: f64, b: f64| eval_gk15_normals(eval, column, a, b);
-    let integral = integrate_panels(
-        &mut charge,
-        &mut eval_panel,
-        from,
-        to,
-        breaks,
-        Target::inner([scale * scale / width]),
-    )?;
-    if !integral.converged {
-        return Err(MeasureFailure::unavailable(
-            UnavailableReason::QuadratureNotConverged,
-            None,
-            "the inner area quadrature did not converge",
-        ));
-    }
-    Ok((integral.value[0], integral.error[0]))
+    let target = Target::inner([scale * scale / width]);
+    let converged = match mode {
+        AreaMode::Full => {
+            let mut eval_panel = |a: f64, b: f64| {
+                eval_normals(
+                    eval,
+                    column,
+                    gauss_kronrod_nodes(a, b),
+                    [7, 0, 14, 1, 13, 2, 12, 3, 11, 4, 10, 5, 9, 6, 8],
+                )
+            };
+            let integral = integrate_panels(
+                &mut charge,
+                &mut eval_panel,
+                from,
+                to,
+                breaks,
+                &GK15,
+                RuleSpec::gk15(target),
+            )?;
+            if !integral.converged {
+                return Err(MeasureFailure::unavailable(
+                    UnavailableReason::QuadratureNotConverged,
+                    None,
+                    "the inner area quadrature did not converge",
+                ));
+            }
+            Some((integral.value[0], integral.error[0]))
+        }
+        AreaMode::Coarse => {
+            let mut eval_panel =
+                |a: f64, b: f64| eval_normals(eval, column, nodes_gk7(a, b), [3, 0, 6, 1, 5, 2, 4]);
+            let integral = integrate_panels(
+                &mut charge,
+                &mut eval_panel,
+                from,
+                to,
+                breaks,
+                &GK7,
+                RuleSpec::gk7(
+                    target.with_relative(COARSE_INNER_RELATIVE),
+                    COARSE_INNER_PANELS,
+                ),
+            )?;
+            integral
+                .converged
+                .then_some((integral.value[0], integral.error[0]))
+        }
+    };
+    Ok(converged)
 }
 
-fn inner(
+fn inner_isoline(
     eval: &Eval<'_, '_>,
     chart: &Chart<'_>,
-    u: f64,
-    [from, to]: [f64; 2],
+    (along_u, coord): (bool, f64),
+    interval: [f64; 2],
     scale: f64,
     span_bases: Option<&[Option<SpanBasis>]>,
-) -> Measure<(f64, f64)> {
-    let column = Column::new_with_bases_in_range(eval, chart, u, span_bases, Some([from, to]))?;
-    isoline_area(eval, &column, [from, to], chart.isoline_breaks(0), scale)
-}
-
-fn inner_across(
-    eval: &Eval<'_, '_>,
-    chart: &Chart<'_>,
-    v: f64,
-    [from, to]: [f64; 2],
-    scale: f64,
-    span_bases: Option<&[Option<SpanBasis>]>,
-) -> Measure<(f64, f64)> {
-    let row = Column::across_with_bases_in_range(eval, chart, v, span_bases, Some([from, to]))?;
-    isoline_area(eval, &row, [from, to], chart.isoline_breaks(1), scale)
+    mode: AreaMode,
+) -> Measure<Option<(f64, f64)>> {
+    let column = Column::with_axis(eval, chart, along_u, coord, span_bases, Some(interval))?;
+    isoline_area(
+        eval,
+        &column,
+        interval,
+        chart.isoline_breaks(usize::from(along_u)),
+        scale,
+        mode,
+    )
 }
 
 fn generic_loop_integral(
@@ -430,155 +347,12 @@ fn generic_loop_integral(
     base: f64,
     scale: f64,
     face_bases: Option<&FaceSpanBases>,
-) -> Measure<LoopIntegral> {
-    let target = Target::outer([scale * scale; 3]).with_active([true, true, false]);
-    let along_u = match chart {
-        Chart::Nurbs(nurbs) if chart.inner_along_u() => Some(nurbs.domain[0][0]),
-        _ => None,
-    };
-    let owned_bases;
-    let bases = match face_bases {
-        Some(fb) => fb.get(chart, along_u.is_some()),
-        None => {
-            owned_bases = chart.span_bases(along_u.is_some());
-            owned_bases.as_deref()
-        }
-    };
-    let mut value = 0.0_f64;
-    let mut error = 0.0_f64;
-    let mut swept = 0.0_f64;
-    for (position, piece) in resolved.pieces.iter().enumerate() {
-        let bridge = Bridge::of(eval, chart, &resolved.pieces, position)?;
-        let node = |eval: &Eval<'_, '_>, t: f64, sample: Sample| -> Measure<[f64; 3]> {
-            let swept = bridge.swept(eval, chart, t, sample.uv, sample.swept)?;
-            if let Some(u0) = along_u {
-                if sample.duv[1] == 0.0 {
-                    return Ok([0.0, 0.0, swept]);
-                }
-                let (row, row_error) =
-                    inner_across(eval, chart, sample.uv[1], [u0, sample.uv[0]], scale, bases)?;
-                return Ok([row * sample.duv[1], row_error * sample.duv[1].abs(), swept]);
-            }
-            if sample.duv[0] == 0.0 {
-                return Ok([0.0, 0.0, swept]);
-            }
-            let (column, column_error) = inner(
-                eval,
-                chart,
-                sample.uv[0],
-                [base, sample.uv[1]],
-                scale,
-                bases,
-            )?;
-            Ok([
-                -column * sample.duv[0],
-                column_error * sample.duv[0].abs(),
-                swept,
-            ])
-        };
-        let density = |t: f64| node(eval, t, piece.sample(eval, chart, t)?);
-        let integral = integrate_piece(
-            eval,
-            chart,
-            piece,
-            &crate::flux::outer_breaks(eval, chart, piece)?,
-            target,
-            &node,
-        )?;
-        if !integral.converged {
-            return Err(MeasureFailure::unavailable(
-                UnavailableReason::QuadratureNotConverged,
-                None,
-                "the outer area quadrature did not converge",
-            ));
-        }
-        value += integral.value[0];
-        error += integral.error[0] + integral.value[1].abs();
-        swept += integral.value[2].abs()
-            + crease_shift(eval, chart, piece, |t| density(t).map(|[value, ..]| value))?
-            + match along_u {
-                Some(u0) => bridge.ends(1, |[u, v]| {
-                    inner_across(eval, chart, v, [u0, u], scale, bases).map(|(row, _)| row)
-                })?,
-                None => bridge.ends(0, |[u, v]| {
-                    inner(eval, chart, u, [base, v], scale, bases).map(|(column, _)| column)
-                })?,
-            };
-    }
-    accept(error, scale)?;
-    Ok(LoopIntegral {
-        value,
-        error: error + settled(swept)?,
-        base,
-    })
-}
-
-const COARSE_OUTER_PANELS: usize = 32;
-const COARSE_INNER_PANELS: usize = 32;
-const COARSE_OUTER_RELATIVE: f64 = 1.0e-2;
-const COARSE_INNER_RELATIVE: f64 = 1.0e-3;
-
-fn isoline_area_coarse(
-    eval: &Eval<'_, '_>,
-    column: &Column<'_, '_>,
-    [from, to]: [f64; 2],
-    (breaks, width): (&[f64], f64),
-    scale: f64,
-) -> Measure<Option<(f64, f64)>> {
-    if let Some((value, error)) = column.affine(eval)?.and_then(|a| a.area(from, to)) {
-        return Ok(Some((value, error)));
-    }
-    let mut charge = |units| eval.charge(units);
-    let mut eval_panel = |a: f64, b: f64| eval_gk7_normals(eval, column, a, b);
-    let integral = integrate_gk7_panels(
-        &mut charge,
-        &mut eval_panel,
-        from,
-        to,
-        breaks,
-        Target::inner([scale * scale / width]).with_relative(COARSE_INNER_RELATIVE),
-        COARSE_INNER_PANELS,
-    )?;
-    Ok(integral
-        .converged
-        .then_some((integral.value[0], integral.error[0])))
-}
-
-fn inner_coarse(
-    eval: &Eval<'_, '_>,
-    chart: &Chart<'_>,
-    u: f64,
-    [from, to]: [f64; 2],
-    scale: f64,
-    span_bases: Option<&[Option<SpanBasis>]>,
-) -> Measure<Option<(f64, f64)>> {
-    let column = Column::new_with_bases_in_range(eval, chart, u, span_bases, Some([from, to]))?;
-    isoline_area_coarse(eval, &column, [from, to], chart.isoline_breaks(0), scale)
-}
-
-fn inner_across_coarse(
-    eval: &Eval<'_, '_>,
-    chart: &Chart<'_>,
-    v: f64,
-    [from, to]: [f64; 2],
-    scale: f64,
-    span_bases: Option<&[Option<SpanBasis>]>,
-) -> Measure<Option<(f64, f64)>> {
-    let row = Column::across_with_bases_in_range(eval, chart, v, span_bases, Some([from, to]))?;
-    isoline_area_coarse(eval, &row, [from, to], chart.isoline_breaks(1), scale)
-}
-
-fn generic_loop_integral_coarse(
-    eval: &Eval<'_, '_>,
-    chart: &Chart<'_>,
-    resolved: &ResolvedLoop<'_>,
-    base: f64,
-    scale: f64,
-    face_bases: Option<&FaceSpanBases>,
+    mode: AreaMode,
 ) -> Measure<Option<LoopIntegral>> {
-    let target = Target::outer([scale * scale; 3])
-        .with_relative(COARSE_OUTER_RELATIVE)
-        .with_active([true, true, false]);
+    let mut target = Target::outer([scale * scale; 3]).with_active([true, true, false]);
+    if mode == AreaMode::Coarse {
+        target = target.with_relative(COARSE_OUTER_RELATIVE);
+    }
     let along_u = match chart {
         Chart::Nurbs(nurbs) if chart.inner_along_u() => Some(nurbs.domain[0][0]),
         _ => None,
@@ -596,110 +370,128 @@ fn generic_loop_integral_coarse(
     let mut swept = 0.0_f64;
     for (position, piece) in resolved.pieces.iter().enumerate() {
         let bridge = Bridge::of(eval, chart, &resolved.pieces, position)?;
-        let uncertain = std::cell::Cell::new(false);
-        let node = |t: f64, sample: Sample| -> Measure<[f64; 3]> {
-            if uncertain.get() {
+        let uncertain = std::sync::atomic::AtomicBool::new(false);
+        let node = |eval: &Eval<'_, '_>, t: f64, sample: Sample| -> Measure<[f64; 3]> {
+            if uncertain.load(std::sync::atomic::Ordering::Relaxed) {
                 return Ok([0.0; 3]);
             }
             let swept = bridge.swept(eval, chart, t, sample.uv, sample.swept)?;
-            if let Some(u0) = along_u {
-                if sample.duv[1] == 0.0 {
-                    return Ok([0.0, 0.0, swept]);
-                }
-                let Some((row, row_error)) = inner_across_coarse(
-                    eval,
-                    chart,
-                    sample.uv[1],
-                    [u0, sample.uv[0]],
-                    scale,
-                    bases,
-                )?
-                else {
-                    uncertain.set(true);
-                    return Ok([0.0; 3]);
-                };
-                return Ok([row * sample.duv[1], row_error * sample.duv[1].abs(), swept]);
-            }
-            if sample.duv[0] == 0.0 {
+            let (is_u, coord, interval, deriv, sign) = match along_u {
+                Some(u0) => (true, sample.uv[1], [u0, sample.uv[0]], sample.duv[1], 1.0),
+                None => (
+                    false,
+                    sample.uv[0],
+                    [base, sample.uv[1]],
+                    sample.duv[0],
+                    -1.0,
+                ),
+            };
+            if deriv == 0.0 {
                 return Ok([0.0, 0.0, swept]);
             }
-            let Some((column, column_error)) = inner_coarse(
-                eval,
-                chart,
-                sample.uv[0],
-                [base, sample.uv[1]],
-                scale,
-                bases,
-            )?
+            let Some((area, area_error)) =
+                inner_isoline(eval, chart, (is_u, coord), interval, scale, bases, mode)?
             else {
-                uncertain.set(true);
+                uncertain.store(true, std::sync::atomic::Ordering::Relaxed);
                 return Ok([0.0; 3]);
             };
-            Ok([
-                -column * sample.duv[0],
-                column_error * sample.duv[0].abs(),
-                swept,
-            ])
+            Ok([sign * area * deriv, area_error * deriv.abs(), swept])
         };
         let breaks = crate::flux::outer_breaks(eval, chart, piece)?;
-        if breaks.len() >= COARSE_OUTER_PANELS {
+        if mode == AreaMode::Coarse && breaks.len() >= COARSE_OUTER_PANELS {
             return Ok(None);
         }
-        let mut charge = |units| eval.charge(units);
-        let mut integrand = |t: f64| node(t, piece.sample(eval, chart, t)?);
-        let integral = integrate_gk7(
-            &mut charge,
-            &mut integrand,
-            piece.t0,
-            piece.t1,
-            &breaks,
-            target,
-            COARSE_OUTER_PANELS,
-        )?;
-        if uncertain.get() || !integral.converged {
-            return Ok(None);
-        }
+        let integral = match mode {
+            AreaMode::Full => {
+                let integral = integrate_piece(eval, chart, piece, &breaks, target, &node)?;
+                if !integral.converged {
+                    return Err(MeasureFailure::unavailable(
+                        UnavailableReason::QuadratureNotConverged,
+                        None,
+                        "the outer area quadrature did not converge",
+                    ));
+                }
+                integral
+            }
+            AreaMode::Coarse => {
+                let mut charge = |units| eval.charge(units);
+                let mut integrand = |t: f64| node(eval, t, piece.sample(eval, chart, t)?);
+                let integral = integrate_point(
+                    &mut charge,
+                    &mut integrand,
+                    None,
+                    [piece.t0, piece.t1],
+                    &breaks,
+                    &GK7,
+                    RuleSpec::gk7(target, COARSE_OUTER_PANELS),
+                )?;
+                if uncertain.load(std::sync::atomic::Ordering::Relaxed) || !integral.converged {
+                    return Ok(None);
+                }
+                integral
+            }
+        };
         let shift = crease_shift(eval, chart, piece, |t| {
-            node(t, piece.sample(eval, chart, t)?).map(|[v, ..]| v)
-        })?;
-        if uncertain.get() {
+            node(eval, t, piece.sample(eval, chart, t)?).map(|[v, ..]| [v])
+        })?[0];
+        if uncertain.load(std::sync::atomic::Ordering::Relaxed) {
             return Ok(None);
         }
         let ends = match along_u {
             Some(u0) => bridge.ends(1, |[u, v]| {
                 let Some((row, row_err)) =
-                    inner_across_coarse(eval, chart, v, [u0, u], scale, bases)?
+                    inner_isoline(eval, chart, (true, v), [u0, u], scale, bases, mode)?
                 else {
-                    uncertain.set(true);
-                    return Ok(0.0);
+                    uncertain.store(true, std::sync::atomic::Ordering::Relaxed);
+                    return Ok([0.0]);
                 };
-                Ok(row.abs() + row_err)
-            })?,
+                Ok([match mode {
+                    AreaMode::Full => row,
+                    AreaMode::Coarse => row.abs() + row_err,
+                }])
+            })?[0],
             None => bridge.ends(0, |[u, v]| {
-                let Some((col, col_err)) = inner_coarse(eval, chart, u, [base, v], scale, bases)?
+                let Some((col, col_err)) =
+                    inner_isoline(eval, chart, (false, u), [base, v], scale, bases, mode)?
                 else {
-                    uncertain.set(true);
-                    return Ok(0.0);
+                    uncertain.store(true, std::sync::atomic::Ordering::Relaxed);
+                    return Ok([0.0]);
                 };
-                Ok(col.abs() + col_err)
-            })?,
+                Ok([match mode {
+                    AreaMode::Full => col,
+                    AreaMode::Coarse => col.abs() + col_err,
+                }])
+            })?[0],
         };
-        if uncertain.get() {
+        if uncertain.load(std::sync::atomic::Ordering::Relaxed) {
             return Ok(None);
         }
         value += integral.value[0];
         error += integral.error[0] + integral.value[1].abs();
         swept += integral.value[2].abs() + shift + ends;
     }
-    let total_error = error + swept;
-    let threshold = LOOP_DEGENERATE_RELATIVE_AREA * scale * scale;
-    let certified =
-        value.is_finite() && total_error.is_finite() && value.abs() > 4.0 * total_error + threshold;
-    Ok(certified.then_some(LoopIntegral {
-        value,
-        error: total_error,
-        base,
-    }))
+    match mode {
+        AreaMode::Full => {
+            accept(error, scale)?;
+            Ok(Some(LoopIntegral {
+                value,
+                error: error + settled(swept)?,
+                base,
+            }))
+        }
+        AreaMode::Coarse => {
+            let total_error = error + swept;
+            let threshold = LOOP_DEGENERATE_RELATIVE_AREA * scale * scale;
+            let certified = value.is_finite()
+                && total_error.is_finite()
+                && value.abs() > 4.0 * total_error + threshold;
+            Ok(certified.then_some(LoopIntegral {
+                value,
+                error: total_error,
+                base,
+            }))
+        }
+    }
 }
 
 /// The area of a chart's whole domain, `∫∫ |N| du dv`: closed forms on a
@@ -734,16 +526,26 @@ pub(crate) fn domain_area_with_bases(
     };
     let mut charge = |units| eval.charge(units);
     let mut integrand = |u: f64| -> Measure<[f64; 2]> {
-        let (column, column_error) = inner(eval, chart, u, v, scale, bases)?;
+        let (column, column_error) =
+            inner_isoline(eval, chart, (false, u), v, scale, bases, AreaMode::Full)?.ok_or_else(
+                || {
+                    MeasureFailure::unavailable(
+                        UnavailableReason::QuadratureNotConverged,
+                        None,
+                        "the inner area quadrature did not converge",
+                    )
+                },
+            )?;
         Ok([column, column_error])
     };
-    let integral = integrate(
+    let integral = integrate_point(
         &mut charge,
         &mut integrand,
-        u0,
-        u1,
+        None,
+        [u0, u1],
         nurbs.u_breaks(),
-        Target::outer([scale * scale, scale * scale]),
+        &GK15,
+        RuleSpec::gk15(Target::outer([scale * scale, scale * scale])),
     )?;
     let numeric_error = integral.error[0] + integral.value[1].abs();
     accept(numeric_error, scale)?;

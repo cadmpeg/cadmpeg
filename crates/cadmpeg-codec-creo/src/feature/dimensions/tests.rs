@@ -22,6 +22,19 @@ fn positive(value: f64) -> PositiveReal {
 }
 
 #[test]
+fn basfulldata_depth_uses_the_owned_type_62_value() {
+    let (bytes, _) = dim_array(b"", &[DimSlot::Prototype(PROTOTYPE), DimSlot::Later(LATER)]);
+    let mut payload = b"#BasFullData\n".to_vec();
+    payload.extend(bytes);
+    let read = dimensions(&payload);
+    assert_eq!(super::sweep_depth(&read, 0x64), Some(positive(15.0)));
+    assert_eq!(super::sweep_depth(&read, 0x59), None);
+    let mut duplicate = read.clone();
+    duplicate.extend(read);
+    assert_eq!(super::sweep_depth(&duplicate, 0x64), None);
+}
+
+#[test]
 fn prototype_and_positional_rows_share_field_order() {
     let (bytes, starts) = dim_array(
         b"",
@@ -133,4 +146,23 @@ fn shell_wall_dimension_requires_unique_positive_kind_209() {
     let unread = b"\xe3\xe2\xe2\xe1\x08\x80\xd1\x64\x20\xe4\x02\xe3\xe1";
     let rows = make(&[DimSlot::Prototype(PROTOTYPE), DimSlot::Later(unread)]);
     assert_eq!(super::shell_thickness(&rows, 100), None);
+}
+
+#[test]
+fn shell_wall_dimension_ignores_unrelated_dimension_kind() {
+    let rows = [
+        ModelDimension {
+            offset: 0,
+            dim_type: 209,
+            feature_id: Some(100),
+            value: Some(2.5),
+        },
+        ModelDimension {
+            offset: 10,
+            dim_type: 21,
+            feature_id: Some(100),
+            value: Some(45.0),
+        },
+    ];
+    assert_eq!(super::shell_thickness(&rows, 100), Some(positive(2.5)));
 }

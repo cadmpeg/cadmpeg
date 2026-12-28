@@ -68,7 +68,7 @@ fn cone_native_and_neutral_charts_preserve_reference_radius_and_signed_slant() {
             .expect("bounded lift")
             .expect("finite endpoints")[0];
             let uv = cadmpeg_ir::math::Point2::new(handedness * u / 3.0, (v + 2.0) * angle.sin());
-            let neutral = cadmpeg_ir::eval::decode::surface_point_solved(
+            let neutral = cadmpeg_ir::eval::decode::surface_point(
                 ctx,
                 &cadmpeg_ir::geometry::SolvedSurfaceGeometry::Cone(*neutral),
                 uv.u,

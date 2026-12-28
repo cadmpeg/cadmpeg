@@ -10,11 +10,7 @@ impl DesignParameterScope {
     /// Whether `owner` names this scope and the reference table names `owner`.
     /// The streams are not compared.
     pub fn names_owner(&self, owner: &DesignParameterOwner) -> bool {
-        self.record_index == owner.scope_record_index()
-            && self
-                .reference_members()
-                .values()
-                .any(|member| *member == owner.record_index())
+        self.record_index == owner.scope_record_index() && self.names_record(owner.record_index())
     }
 
     /// The owners in the stream of this scope that name it as their scope.
