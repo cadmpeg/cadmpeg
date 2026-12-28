@@ -157,12 +157,7 @@ fn region_with_cylinder_loops_takes_only_direct_children_as_holes() {
 #[test]
 fn self_intersecting_loop_leaves_the_regions_undivided() {
     let sketch_id = SketchId::mint("synthetic:test:id#figure-eight").unwrap();
-    let corners = [
-        (0.0, 0.0),
-        (10.0, 10.0),
-        (10.0, 0.0),
-        (0.0, 10.0),
-    ];
+    let corners = [(0.0, 0.0), (10.0, 10.0), (10.0, 0.0), (0.0, 10.0)];
     let mut entities = Vec::new();
     let mut profile = Vec::new();
     for (index, (start, end)) in corners

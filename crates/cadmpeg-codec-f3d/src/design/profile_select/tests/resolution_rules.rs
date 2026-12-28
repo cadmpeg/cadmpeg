@@ -2144,7 +2144,10 @@ fn resolve_historical_faces_to_sketch_rejects_five_degree_tilt() {
             None,
         )
     });
-    assert!(got.is_none(), "expected 5-degree tilt to be rejected: {got:?}");
+    assert!(
+        got.is_none(),
+        "expected 5-degree tilt to be rejected: {got:?}"
+    );
 }
 
 #[test]
@@ -2158,7 +2161,11 @@ fn transition_profile_selection_follows_more_than_eight_empty_steps() {
     );
     let cap = vec![(0.0, 0.0), (2.0, 0.0), (0.0, 2.0)];
     let mut topologies = vec![AsmHistoricalTopology::default(); 10];
-    topologies.push(crate::test_support::history::plane_faces(&[(1, 5.0, vec![cap])]));
+    topologies.push(crate::test_support::history::plane_faces(&[(
+        1,
+        5.0,
+        vec![cap],
+    )]));
     let history = history_with_topologies(&topologies);
     let got = crate::test_support::with_decode_context(|ctx| {
         let profile_work = ProfileGeometryWork::new();
@@ -2177,5 +2184,8 @@ fn transition_profile_selection_follows_more_than_eight_empty_steps() {
         .scoped(std::slice::from_ref(&history));
         transition_profile_selection(&sketch, scoped, 10, 0).unwrap()
     });
-    assert!(got.is_some(), "expected 9 empty intermediate steps to resolve");
+    assert!(
+        got.is_some(),
+        "expected 9 empty intermediate steps to resolve"
+    );
 }

@@ -971,7 +971,9 @@ fn breaking_a_parameter_dependency_cycle_emits_a_loss_note() {
         &mut losses,
     );
     assert!(
-        stated.iter().any(|parameter| parameter.dependencies.is_empty()),
+        stated
+            .iter()
+            .any(|parameter| parameter.dependencies.is_empty()),
         "expected cycle-closing edge to be dropped: {stated:?}"
     );
     assert!(
