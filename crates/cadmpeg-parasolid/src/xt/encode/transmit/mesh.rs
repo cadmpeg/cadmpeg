@@ -258,6 +258,7 @@ pub(super) fn write(
     Ok(())
 }
 
+#[derive(Clone, Copy)]
 struct CombSpec {
     comb_kind: u16,
     tooth_kind: u16,

@@ -566,6 +566,12 @@ fn an_offset_support_stays_while_its_offset_is_written() {
     };
     let (kept_support, kept) = offset_over(&mut ir, 0);
     let (omitted_support, omitted) = offset_over(&mut ir, 1);
+    ir.geometry
+        .surfaces
+        .iter_mut()
+        .find(|surface| surface.id == omitted_support)
+        .expect("the omitted support")
+        .geometry = elliptical_cone();
     ir.geometry.faces[0].surface = kept.clone();
     let writable = writable_model(&ir).expect("the model is writable");
     let written: Vec<&SurfaceId> = writable
@@ -685,17 +691,15 @@ fn an_unreferenced_unit_sweep_of_a_written_curve_stays() {
 }
 
 #[test]
-fn an_unreferenced_sweep_vector_of_another_length_is_omitted_and_named() {
-    use super::CarrierFamily;
-
+fn an_unreferenced_sweep_vector_of_another_length_stays_writable() {
     let (ir, surface) = cube_with_unreferenced(|ir| linear_sweep(ir, [0.0, 0.0, 2.0]));
     let writable = writable_model(&ir).expect("the model is writable");
-    let [omitted] = &writable.omitted[..] else {
-        panic!("one omitted carrier: {:?}", writable.omitted);
-    };
-    assert_eq!(omitted.carrier, CarrierFamily::Surface);
-    assert_eq!(omitted.id, surface.to_string());
-    assert!(!writable
+    assert!(
+        writable.omitted.is_empty(),
+        "non-unit linear sweep omitted: {:?}",
+        writable.omitted
+    );
+    assert!(writable
         .ir
         .geometry
         .surfaces
@@ -1109,19 +1113,6 @@ fn unreferenced_polyline_and_polygonal_carriers_stay_writable() {
     assert!(
         writable.omitted.is_empty(),
         "writable carriers omitted: {:?}",
-        writable.omitted
-    );
-}
-
-#[test]
-fn unreferenced_non_unit_linear_sweep_stays_writable() {
-    use crate::test_support::derived::{derived_model, linear_sweep};
-
-    let ir = derived_model(cube(), |ir| linear_sweep(ir, [0.0, 0.0, 10.0]));
-    let writable = writable_model(&ir).expect("the model is writable");
-    assert!(
-        writable.omitted.is_empty(),
-        "non-unit linear sweep omitted: {:?}",
         writable.omitted
     );
 }

@@ -1558,21 +1558,22 @@ fn bounded_edge_on_polyline_states_a_trimmed_curve() {
         id.clone(),
         CurveGeometry::Solved(SolvedCurveGeometry::Polyline(polyline)),
     ));
-    let before = write_transmit_stream(&ir, &profile()).expect("baseline stream");
-    let trims_before = framed(&before)
-        .nodes()
-        .filter(|node| node.kind() == crate::records::node_type::TRIMMED_CURVE)
-        .count();
     ir.geometry.edges[0].carrier = EdgeCarrier::new(Some(id), Some([0.0, 1.0])).expect("bounded");
     let stream = write_transmit_stream(&ir, &profile()).expect("trimmed polyline stream");
-    let trims_after = framed(&stream)
+    let records = framed(&stream);
+    let [polyline_index] = indices_of(&records, crate::records::node_type::POLYLINE)[..] else {
+        panic!("one POLYLINE node");
+    };
+    let trim = records
         .nodes()
-        .filter(|node| node.kind() == crate::records::node_type::TRIMMED_CURVE)
-        .count();
+        .find(|node| {
+            node.kind() == crate::records::node_type::TRIMMED_CURVE
+                && node.pointer("basis_curve") == Some(polyline_index)
+        })
+        .expect("bounded edge on a polyline must emit a TRIMMED_CURVE over it");
     assert_eq!(
-        trims_after,
-        trims_before + 1,
-        "bounded edge on a polyline must emit a TRIMMED_CURVE"
+        [trim.real("parm_1"), trim.real("parm_2")],
+        [Some(0.0), Some(1.0)]
     );
 }
 
@@ -1598,15 +1599,19 @@ fn bounded_edge_on_surface_curve_states_a_trimmed_curve() {
 
 #[test]
 fn two_region_body_links_sibling_regions() {
-    use cadmpeg_ir::ids::RegionId;
-    use cadmpeg_ir::topology::Region;
+    use cadmpeg_ir::ids::{RegionId, ShellId};
+    use cadmpeg_ir::topology::{Region, Shell};
 
     let mut ir = example_cube();
     let body = ir.geometry.bodies[0].id.clone();
     let second = RegionId::mint("test:model:region#second").expect("identity grammar");
+    let shell = ShellId::mint("test:model:shell#second").expect("identity grammar");
+    ir.geometry
+        .shells
+        .push(Shell::new(shell.clone(), second.clone()));
     ir.geometry
         .regions
-        .push(Region::new(second, body, Vec::new()));
+        .push(Region::new(second, body, vec![shell]));
     let stream = write_transmit_stream(&ir, &profile()).expect("two-region stream");
     let records = framed(&stream);
     let regions: Vec<_> = records
@@ -1614,7 +1619,10 @@ fn two_region_body_links_sibling_regions() {
         .filter(|node| node.kind() == crate::records::node_type::REGION)
         .collect();
     assert!(regions.len() >= 2);
-    let ids: std::collections::BTreeSet<_> = regions.iter().map(|node| node.index()).collect();
+    let ids: std::collections::BTreeSet<_> = regions
+        .iter()
+        .map(crate::records::primary::node::Node::index)
+        .collect();
     let linked = regions.iter().any(|node| {
         let next = node.pointer("next");
         let prev = node.pointer("previous");

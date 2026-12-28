@@ -880,9 +880,7 @@ impl ReplaySolves {
             ctx,
             &group,
             &self.shared.support_endpoint_checks,
-            key,
-            mask,
-            trace,
+            (key, mask, trace),
             |_| Some(0),
         );
     }
@@ -1375,9 +1373,7 @@ impl ReplaySolves {
             ctx,
             &[&self.shared.intersection_support_uvs],
             &self.shared.intersection_support_uvs,
-            key,
-            result,
-            trace,
+            (key, result, trace),
             |result| {
                 let count: usize = result
                     .0
@@ -1413,9 +1409,7 @@ impl ReplaySolves {
             ctx,
             &[&self.shared.point_charts],
             &self.shared.point_charts,
-            key,
-            result,
-            trace,
+            (key, result, trace),
             |parameters| {
                 parameters.as_ref().map_or(Some(0), |parameters| {
                     u64_from_index(parameters.len()).checked_mul(8)
@@ -1444,10 +1438,12 @@ impl ReplaySolves {
         solves: Option<&Self>,
         ctx: &DecodeContext<'_>,
         memo: fn(&SharedSolves) -> &RwLock<Memo<T, CompactInputKey>>,
-        cache: &BlendCache,
-        spine: &ProjectedSpine<'_>,
-        points: &[Point3],
-        extra_numbers: &[f64],
+        (cache, spine, points, extra_numbers): (
+            &BlendCache,
+            &ProjectedSpine<'_>,
+            &[Point3],
+            &[f64],
+        ),
         run: impl FnOnce() -> Result<T, CodecError>,
     ) -> Result<T, CodecError> {
         let Some(solves) = solves else {
@@ -1478,10 +1474,7 @@ impl ReplaySolves {
             solves,
             ctx,
             |shared| &shared.covers,
-            cache,
-            spine,
-            points,
-            &[cache.fit_tolerance, allowed],
+            (cache, spine, points, &[cache.fit_tolerance, allowed]),
             || blend_surface::covers(ctx, cache, spine, points, allowed),
         )
     }
@@ -1497,10 +1490,7 @@ impl ReplaySolves {
             solves,
             ctx,
             |shared| &shared.vertex_misses,
-            cache,
-            spine,
-            vertices,
-            &[],
+            (cache, spine, vertices, &[]),
             || blend_surface::vertex_miss(ctx, cache, spine, vertices),
         )
     }
@@ -1620,9 +1610,7 @@ impl Budget {
         state: u64,
         group: &[&dyn Generations],
         memo: &RwLock<Memo<T, K>>,
-        mut key: K,
-        result: T,
-        trace: Arc<DecodeTrace>,
+        (mut key, result, trace): (K, T, Arc<DecodeTrace>),
         heap_bytes: impl FnOnce(&T) -> Option<u64>,
     ) {
         key.shrink_storage();
@@ -1657,16 +1645,20 @@ impl Budget {
         ctx: &DecodeContext<'_>,
         group: &[&dyn Generations],
         memo: &RwLock<Memo<T, K>>,
-        key: K,
-        result: T,
-        trace: DecodeTrace,
+        (key, result, trace): (K, T, DecodeTrace),
         heap_bytes: impl FnOnce(&T) -> Option<u64>,
     ) {
         if ctx.resource_refusal().is_some() {
             return;
         }
         let state = self.state.load(Ordering::Relaxed);
-        self.insert_entry(state, group, memo, key, result, Arc::new(trace), heap_bytes);
+        self.insert_entry(
+            state,
+            group,
+            memo,
+            (key, result, Arc::new(trace)),
+            heap_bytes,
+        );
     }
 
     fn solve<T: Clone, K: MemoKey, E>(
@@ -1740,7 +1732,7 @@ impl Budget {
         if ctx.resource_refusal().is_none() {
             let trace = Arc::new(trace);
             landing.share((result.clone(), Arc::clone(&trace)));
-            self.insert_entry(state, group, memo, key, result.clone(), trace, heap_bytes);
+            self.insert_entry(state, group, memo, (key, result.clone(), trace), heap_bytes);
         }
         Ok(result)
     }
@@ -1779,6 +1771,7 @@ impl Budget {
     }
 }
 
+#[derive(Clone, Copy)]
 enum BudgetGroup {
     Fits,
     Edges,

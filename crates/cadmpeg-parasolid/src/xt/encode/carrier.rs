@@ -105,10 +105,10 @@ pub fn surface_values(
             // In-place patching overwrites trailing reals only and cannot flip the sense byte.
             return refused("compact sphere carriers require a positive radius");
         }
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus)) => {
-            if !(torus.major_radius().get() > 0.0 && torus.minor_radius().get() > 0.0) {
-                return refused("compact torus carriers require positive major and minor radii");
-            }
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus))
+            if !(torus.major_radius().get() > 0.0 && torus.minor_radius().get() > 0.0) =>
+        {
+            return refused("compact torus carriers require positive major and minor radii");
         }
         _ => {}
     }
