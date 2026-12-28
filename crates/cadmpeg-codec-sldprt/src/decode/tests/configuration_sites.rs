@@ -16,7 +16,7 @@ use crate::test_support::container::outer_header;
 use crate::test_support::container::sldprt_with_body;
 use crate::test_support::container::sldprt_with_colliding_sites;
 use crate::test_support::container::sldprt_with_partition_and_deltas;
-use crate::test_support::history::with_history;
+use crate::test_support::history::{resolved_feature_classes_with_ids, with_history};
 use crate::test_support::parasolid::owned_triangle;
 use crate::test_support::parasolid::parasolid_with_body;
 use crate::test_support::parasolid::triangle_body;
@@ -790,6 +790,73 @@ fn an_imported_feature_states_the_untouched_bodies_that_its_entries_name() {
     assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
         .expect("validate the neutral model")
         .is_ok());
+}
+
+#[test]
+fn an_imported_feature_states_its_bodies_in_the_active_configuration_alone() {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+
+    let mut source = outer_header();
+    for configuration in 0..2 {
+        source.extend(make_block(
+            0x21,
+            &format!("Contents/Config-{configuration}-Partition"),
+            &parasolid_with_body("partition body", "SCH_SW_33103_11000", &triangle_body()),
+        ));
+        source.extend(make_block(
+            0x44,
+            &format!("Contents/Config-{configuration}-ResolvedFeatures"),
+            &resolved_feature_classes_with_ids(&[("moBaseBody_c", "Imported1", 11)]),
+        ));
+    }
+    source.extend(chained_local_bodies_block(
+        1,
+        &[("Imported1", 0, plain_imported_stream(&triangle_body()))],
+    ));
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        br#"<Keywords Name="Part"><Configuration Name="First" SourceIndex="0"/><Configuration Name="Second" SourceIndex="1"/><Feature Name="Imported1" id="11"/></Keywords>"#,
+    ));
+    source.extend(make_block(
+        0x43,
+        "Contents/SolidWorks",
+        br#"<swSolidWorks><swModel swConfigurationName="Second"/></swSolidWorks>"#,
+    ));
+
+    let decoded = decode(source);
+
+    let design = &decoded.ir().design;
+    assert_eq!(owned_body_counts(decoded.ir()), [("Imported1", Some(1))]);
+    let [feature] = design.features.as_slice() else {
+        panic!("one feature: {:#?}", design.features);
+    };
+    let stated = |name: &str| {
+        let mut records = design.configurations.iter();
+        let record = records.find(|own| own.name.as_ref().is_some_and(|own| *own == name));
+        let state = record.unwrap().overrides.features.get(&feature.id)?;
+        Some(state.definition.as_ref()?.operation.clone())
+    };
+    assert_eq!(stated("Second"), None);
+    assert!(
+        matches!(
+            stated("First"),
+            Some(FeatureOperation::Stored { bodies: None, .. })
+        ),
+        "{:#?}",
+        design.configurations
+    );
+    assert!(
+        design
+            .evaluations
+            .iter()
+            .any(|evaluation| evaluation.configuration.is_some()),
+        "{:#?}",
+        design.evaluations
+    );
+    let validation = cadmpeg_check::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model");
+    assert!(validation.is_ok(), "{validation:#?}");
 }
 
 #[test]

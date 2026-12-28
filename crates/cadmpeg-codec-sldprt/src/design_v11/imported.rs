@@ -4,6 +4,7 @@ use cadmpeg_ir::design::feature::{Feature, FeatureOperation, StoredOrigin};
 use cadmpeg_ir::ids::{BodyId, Identity};
 use cadmpeg_ir::report::loss::LossNote;
 
+use super::configurations::Configurations;
 use crate::loss::SldprtLossCode;
 use crate::records::FeatureHistory;
 
@@ -84,6 +85,45 @@ fn bind(features: &mut [Feature], record: &str, owned: Vec<BodyId>) {
     }
 }
 
+/// Keeps the bodies that an import names to the active configuration: each
+/// other configuration states the import without bodies. A configuration takes
+/// the definition of its parent, so only one without a parent, or whose parent
+/// is active, states its own, and an active one with a parent states the
+/// bodies again.
+pub(super) fn unbind_inactive(features: &[Feature], configurations: &mut Configurations) {
+    let active = configurations.active.as_ref();
+    for feature in features {
+        if !matches!(
+            &feature.definition.operation,
+            FeatureOperation::Stored {
+                bodies: Some(_),
+                origin: StoredOrigin::Imported {},
+                ..
+            }
+        ) {
+            continue;
+        }
+        let mut unbound = feature.definition.clone();
+        if let FeatureOperation::Stored { bodies, .. } = &mut unbound.operation {
+            *bodies = None;
+        }
+        for record in &mut configurations.records {
+            let is_active = active == Some(&record.id);
+            let definition = match &record.parent {
+                None if is_active => continue,
+                Some(_) if is_active => &feature.definition,
+                Some(parent) if active != Some(parent) => continue,
+                _ => &unbound,
+            };
+            let state = record.overrides.features.entry(feature.id.clone());
+            state
+                .or_default()
+                .definition
+                .get_or_insert_with(|| definition.clone());
+        }
+    }
+}
+
 fn is_import_feature(class: Option<&str>) -> bool {
     matches!(
         class,
@@ -112,3 +152,6 @@ fn stated_import(features: &mut [Feature], record: &str, losses: &mut Vec<LossNo
 fn state(operation: &mut FeatureOperation) -> bool {
     super::keep_stored(operation, || StoredOrigin::Imported {})
 }
+
+#[cfg(test)]
+mod tests;

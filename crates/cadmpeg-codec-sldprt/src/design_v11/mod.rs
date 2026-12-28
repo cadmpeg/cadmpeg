@@ -1120,6 +1120,7 @@ pub(crate) fn project(
         },
         losses,
     );
+    imported::unbind_inactive(&features, &mut configurations);
     let roots = containers
         .iter()
         .map(|container| container.id().clone())
