@@ -916,16 +916,11 @@ pub(super) fn sibling_chain_dense(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn owned_id_chain_dense<Id: From<cadmpeg_ir::ids::Identity>>(
-    parent_pos: usize,
-    parent: &Record,
-    head_at: usize,
-    kind: RecordKind,
-    owner_at: usize,
+    (parent_pos, parent): (usize, &Record),
+    (head_at, kind, owner_at): (usize, RecordKind, usize),
     reach: Option<(&ReachableBits, u32)>,
-    records: &[impl AsRef<Record>],
-    view: &RecordTableView,
+    (records, view): (&[impl AsRef<Record>], &RecordTableView),
     visited: &mut VisitedMarks,
     id_cache: &mut IdCache,
 ) -> Vec<Id> {
@@ -959,14 +954,10 @@ pub(super) fn loop_chain_dense(
     id_cache: &mut IdCache,
 ) -> Vec<LoopId> {
     owned_id_chain_dense(
-        face_pos,
-        face_rec,
-        4,
-        RecordKind::Loop,
-        5,
+        (face_pos, face_rec),
+        (4, RecordKind::Loop, 5),
         Some((reach, R_LOOP)),
-        records,
-        view,
+        (records, view),
         visited,
         id_cache,
     )
@@ -1132,14 +1123,10 @@ pub(super) fn shell_chain_dense(
     id_cache: &mut IdCache,
 ) -> Vec<ShellId> {
     owned_id_chain_dense(
-        region_pos,
-        region_rec,
-        4,
-        RecordKind::Shell,
-        7,
+        (region_pos, region_rec),
+        (4, RecordKind::Shell, 7),
         Some((reach, R_EMITTED_SHELL)),
-        records,
-        view,
+        (records, view),
         visited,
         id_cache,
     )
@@ -1154,14 +1141,10 @@ pub(super) fn region_chain_dense(
     id_cache: &mut IdCache,
 ) -> Vec<RegionId> {
     owned_id_chain_dense(
-        body_pos,
-        body_rec,
-        3,
-        RecordKind::RegionOrLump,
-        5,
+        (body_pos, body_rec),
+        (3, RecordKind::RegionOrLump, 5),
         None,
-        records,
-        view,
+        (records, view),
         visited,
         id_cache,
     )
