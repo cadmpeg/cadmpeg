@@ -1413,3 +1413,29 @@ fn rigid_placement_turns_an_extrusion_direction() {
         Some(Point3::new(10.0, 1.0, 5.0))
     );
 }
+
+#[test]
+fn invalid_pcurve_key_charges_trim_pcurve_dropped() {
+    let raw = crate::brep::RawBrep::default();
+    let resolved = crate::brep::ResolvedBrep::default();
+    let surfaces = std::collections::HashMap::new();
+    let decoded = with_expand_bytes(&[], |expand| {
+        super::decode_pcurves(
+            expand.ctx(),
+            &[],
+            ArchiveVersion::V5,
+            &raw,
+            &resolved,
+            "bad key",
+            &surfaces,
+        )
+    })
+    .expect("an invalid key omits the pcurves and keeps the read");
+    assert!(decoded.values.is_empty());
+    let warning = decoded
+        .warnings
+        .iter()
+        .find(|warning| warning.contains("identity key"))
+        .expect("the invalid key is reported");
+    assert_eq!(warning.code, Some(RhinoLossCode::TrimPcurveDropped));
+}

@@ -494,6 +494,27 @@ fn failed_trim_pcurve_does_not_discard_brep_topology() {
 }
 
 #[test]
+fn non_finite_mapped_pole_charges_trim_pcurve_dropped() {
+    let (mut data, raw) = source_shaped_plane_brep();
+    let surface = super::object_at(&raw.surfaces, 0);
+    // Version byte, the plane record, then the end of the U domain.
+    let domain_end = surface.class_data_range.start + 1 + 16 * 8 + 8;
+    data[domain_end..domain_end + 8].copy_from_slice(&1e-320_f64.to_le_bytes());
+    let staged = stage_shaped_plane(&data, raw, "plane").expect("stage the plane");
+    let dropped: Vec<_> = staged
+        .warnings
+        .iter()
+        .filter(|warning| {
+            warning.contains("invalid NURBS shape: control_points contains a non-finite point")
+        })
+        .collect();
+    assert!(!dropped.is_empty(), "{:?}", staged.warnings);
+    assert!(dropped
+        .iter()
+        .all(|warning| warning.code == Some(crate::loss::RhinoLossCode::TrimPcurveDropped)));
+}
+
+#[test]
 fn a_trim_on_a_revolution_keeps_its_source_angle() {
     let (mut data, mut raw) = source_shaped_plane_brep();
     let start = data.len();
