@@ -57,3 +57,17 @@ fn a_typed_placement_gives_its_key_only_in_a_complete_frame_that_names_one_targe
             .is_none());
     }
 }
+
+#[test]
+fn an_identity_insertion_carrier_gives_its_key_only_in_a_complete_frame() {
+    let mut body =
+        crate::test_support::component_insert_fixture::identity_insert_carrier(FIRST, 10);
+    let key = super::super::placement_occurrence_key(&body)
+        .unwrap()
+        .unwrap();
+    assert_eq!(key.value.as_str(), KEY);
+    body.push(0);
+    assert!(super::super::placement_occurrence_key(&body)
+        .unwrap()
+        .is_none());
+}
