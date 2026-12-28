@@ -730,6 +730,9 @@ pub(crate) fn bind(
         if uniform {
             whole_bodies.insert(body.clone());
         }
+        if uniform {
+            stated_records.extend(shown.iter().map(|(_, record, _)| *record));
+        }
         let stated = if uniform { 1 } else { shown.len() };
         for (path, record, appearance) in shown.into_iter().take(stated) {
             let set = &appearances.set[record];

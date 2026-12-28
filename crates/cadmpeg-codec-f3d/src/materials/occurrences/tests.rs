@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_ir::appearance::Appearance;
 use cadmpeg_ir::design::selection::StepRef;
-use cadmpeg_ir::ids::{AppearanceId, OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::ids::{AppearanceId, BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::topology::Color;
 
@@ -332,4 +332,69 @@ fn an_undecoded_appearance_of_one_instance_hides_no_colour_of_the_body() {
         assert_eq!(ir.model.appearance_bindings.len(), bindings, "{color:?}");
         assert_eq!(ir.geometry.bodies[0].color, color);
     }
+}
+
+/// Two records give both instances of a body the same appearance. The second
+/// record also names an instance of a coloured body, which does not take it.
+#[test]
+fn each_record_of_one_binding_keeps_its_assumption() {
+    let undecoded = Appearance {
+        base_color: None,
+        ..appearance(RED, 1.0)
+    };
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("synthetic cube");
+    let mut colored = ir.geometry.bodies[0].clone();
+    colored.id = BodyId::mint("test:brep:body#colored").expect("identity");
+    colored.color = Color::new(0.0, 0.0, 1.0, 1.0);
+    ir.geometry.bodies[0].color = None;
+    ir.geometry.bodies.push(colored);
+    ir.model.appearances = vec![undecoded.clone()];
+    ir.model.appearance_bindings = Vec::new();
+    let parts = ir.geometry.bodies.iter().zip(["plain", "colored"]);
+    let parts = parts.map(|(body, key)| {
+        let id = ProductDefinitionId::mint(format!("test:model:product-definition#{key}"));
+        let mut part = ProductDefinition::new(id.expect("identity"), Storage::Embedded);
+        part.bodies.push(body.id.clone());
+        part
+    });
+    let parts = parts.collect::<Vec<_>>();
+    let natives =
+        [1, 2, 3, 4].map(|record| format!("{STREAM}:design-component-occurrence#{record}"));
+    ir.model.occurrences = natives
+        .iter()
+        .zip([0, 0, 1, 1])
+        .map(|(native, part): (&String, usize)| {
+            let key = native.rsplit('#').next().expect("record");
+            let id = OccurrenceId::mint(format!("test:model:occurrence#{key}"));
+            let mut placed = Occurrence::new(id.expect("identity"), parts[part].id.clone(), None);
+            let native = cadmpeg_ir::ids::Identity::new(native.clone());
+            placed.native_ref = Some(native.expect("identity"));
+            placed
+        })
+        .collect();
+    ir.model.product_definitions = parts;
+    let [_, second, inside, _] = ir.model.occurrences.as_slice() else {
+        panic!("four occurrences")
+    };
+    let parents = BTreeMap::from([(inside.id.clone(), second.id.clone())]);
+    let carriers = natives.iter().zip(1..);
+    let carriers = carriers.map(|(native, record)| (native.as_str(), (STREAM, record)));
+    let mut appearances = root_appearance();
+    appearances.set[0].occurrences = NamedOccurrences::Path(vec![1]);
+    let mut further = appearances.set[0].clone();
+    further.entity = 601;
+    further.occurrences = NamedOccurrences::Path(vec![2]);
+    further.version_assumed = true;
+    appearances.set.push(further);
+    let unstated = bind(
+        &mut ir,
+        &parents,
+        &carriers.collect(),
+        &appearances,
+        &BTreeSet::from([undecoded.id.clone()]),
+        MAX_BOUND_INSTANCES,
+    );
+    assert_eq!(ir.model.appearance_bindings.len(), 1);
+    let further = "f3d:Design/BulkStream.dat record 601";
+    assert_eq!(unstated.versions, [further].into_iter().collect());
 }
