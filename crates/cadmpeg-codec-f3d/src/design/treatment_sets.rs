@@ -73,6 +73,9 @@ pub(crate) struct Round<'a> {
     pub(crate) group: Option<&'a Group>,
     pub(crate) law: Law<Scalar<'a>>,
     pub(crate) weight: Option<Scalar<'a>>,
+    /// Whether the reference table pairs the set with a weight that another set
+    /// has.
+    pub(crate) is_weight_taken: bool,
     pub(crate) stored: Option<&'a DesignFilletSet>,
 }
 
@@ -92,6 +95,7 @@ pub(crate) fn rounds<'a>(
                 .find(|group| group.record_index == set.group_record_index),
             law: set_law(set),
             weight: set.tangency_weight_owner_record_index.map(Scalar::Owner),
+            is_weight_taken: false,
             stored: Some(set),
         })
         .collect::<Vec<_>>();
@@ -109,8 +113,10 @@ pub(crate) fn rounds<'a>(
             .filter_map(|round| round.stored?.tangency_weight_owner_record_index)
             .collect::<HashSet<_>>();
         for round in &mut rounds {
-            if let Some(set) = round.stored.filter(|set| set.is_unweighted_constant()) {
-                round.weight = paired_weight(set, &table, &mut taken).map(Scalar::Owner);
+            let set = round.stored.filter(|set| set.is_unweighted_constant());
+            if let Some(weight) = set.and_then(|set| paired_weight(set, &table)) {
+                round.is_weight_taken = !taken.insert(weight);
+                round.weight = (!round.is_weight_taken).then_some(Scalar::Owner(weight));
             }
         }
     }
@@ -166,6 +172,7 @@ pub(crate) fn rounds<'a>(
                 group: Some(group),
                 law: Law::Unread,
                 weight: None,
+                is_weight_taken: false,
                 stored: None,
             });
         }
@@ -207,20 +214,16 @@ fn table_sets<'a>(records: &impl Records<'a>) -> Vec<TableSet<'a, u32>> {
 }
 
 /// The weight that `table` pairs with the edge group and the radius of a set
-/// that names none, unless another set has it.
-fn paired_weight(
-    set: &DesignFilletSet,
-    table: &HashMap<(u32, u32), u32>,
-    taken: &mut HashSet<u32>,
-) -> Option<u32> {
+/// that names none.
+fn paired_weight(set: &DesignFilletSet, table: &HashMap<(u32, u32), u32>) -> Option<u32> {
     let DesignFilletSetLaw::Constant {
         radius_owner_record_index,
     } = &set.law
     else {
         return None;
     };
-    let weight = *table.get(&(set.group_record_index, *radius_owner_record_index))?;
-    taken.insert(weight).then_some(weight)
+    let key = (set.group_record_index, *radius_owner_record_index);
+    table.get(&key).copied()
 }
 
 fn held(rounds: &[Round<'_>], group: Option<&Group>) -> bool {
@@ -326,6 +329,7 @@ fn assigned<'a>(
         weight: assignment
             .tangency_weight_parameter_record_index
             .and_then(owner),
+        is_weight_taken: false,
         stored: None,
     })
 }
@@ -387,6 +391,7 @@ fn lane_rounds<'a>(
                 },
             },
             weight: stored.tangency_weight().map(lane),
+            is_weight_taken: false,
             stored: None,
         })
         .collect()
@@ -401,6 +406,7 @@ fn by_role<'a>(group: Option<&'a Group>, records: &impl Records<'a>) -> Round<'a
             [weight] => Some(*weight),
             _ => None,
         },
+        is_weight_taken: false,
         stored: None,
     }
 }

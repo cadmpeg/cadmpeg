@@ -268,7 +268,7 @@ fn assume_weights(rounds: &[Round<'_>], source: &mut Source<'_>) {
     if by_order {
         source.assume(
             F3dLossCode::FeatureFilletSetInputUnresolved,
-            "the tangency weights go to the short sets in the order of their owners and groups",
+            "the tangency weights go to the sets that name none in the order of their owners and groups",
         );
     }
     let mut records = BTreeSet::new();
@@ -280,7 +280,10 @@ fn assume_weights(rounds: &[Round<'_>], source: &mut Source<'_>) {
             record.is_none_or(|record| records.insert(record))
         })
         .count();
-    if source.ordered(&["TangencyWeight"], Quantity::REAL).len() > stated {
+    let is_dropped = rounds
+        .iter()
+        .any(|round| round.is_weight_taken && round.weight.is_none());
+    if is_dropped || source.ordered(&["TangencyWeight"], Quantity::REAL).len() > stated {
         source.unstated("a tangency weight");
     }
 }
