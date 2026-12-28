@@ -47,6 +47,15 @@ fn owned(parts: &[Part]) -> Kind {
     Kind::Owned {
         parts: parts.to_vec(),
         open: None,
+        assumed: false,
+    }
+}
+
+fn assumed(parts: &[Part]) -> Kind {
+    Kind::Owned {
+        parts: parts.to_vec(),
+        open: None,
+        assumed: true,
     }
 }
 
@@ -390,6 +399,7 @@ fn a_reading_after_a_contradiction_leaves_the_owned_state_out() {
     let Kind::Owned {
         parts,
         open: Some(reason),
+        ..
     } = second
     else {
         panic!("an open component: {second:#?}");
@@ -420,7 +430,6 @@ fn mirrored(tail: Tail<'static>) -> Owned<'static> {
         tail,
         created: false,
         unread: false,
-        assumed: false,
     }
 }
 
@@ -429,7 +438,6 @@ fn created(tail: Tail<'static>) -> Owned<'static> {
         tail,
         created: true,
         unread: false,
-        assumed: false,
     }
 }
 
@@ -465,7 +473,7 @@ fn an_owned_state_lies_in_the_history_that_its_scope_binds() {
         assert_eq!(kind(&[unplaced]), Kind::Tailless);
         let reason = items.unplaced(&[unplaced], &histories(&STORED), &BTreeSet::new());
         assert!(reason.is_some());
-        let Kind::Owned { parts, open } = kind(&[unplaced, mirrored(tail(3, 2, Y))]) else {
+        let Kind::Owned { parts, open, .. } = kind(&[unplaced, mirrored(tail(3, 2, Y))]) else {
             panic!("the other component is placed");
         };
         assert_eq!(parts, [part(1, 3, 2)]);
@@ -635,117 +643,242 @@ fn a_mirror_item_owns_the_state_of_a_scope_whose_body_run_names_it() {
     assert!(states(&items, 51).is_empty());
 }
 
-#[test]
-fn a_scope_that_a_derive_is_assumed_to_own_takes_no_state_from_its_item() {
-    let items = Items::default();
-    let stored = histories(&STORED);
-    let read = |kind: Kind, owned: &[Owned<'_>]| {
-        let open = items.unplaced(owned, &stored, &BTreeSet::new());
-        (items.kind(kind, owned, &stored, &BTreeSet::new()), open)
-    };
-    let assumed = |tail| Owned {
-        assumed: true,
-        ..mirrored(tail)
-    };
-    let unheld = Tail {
-        state: None,
-        ..tail(3, 2, X)
-    };
-    for alone in [
-        vec![assumed(tail(3, 2, Y)), assumed(tail(4, 3, Y))],
-        vec![assumed(unheld)],
-        vec![assumed(tail(3, 2, None))],
-    ] {
-        assert_eq!(read(Kind::Tailless, &alone), (Kind::Tailless, None));
-    }
-    assert_eq!(
-        read(
-            Kind::Tailless,
-            &[mirrored(tail(3, 2, Y)), assumed(tail(4, 3, Y))]
-        )
-        .0,
-        owned(&[part(1, 3, 2)]),
-        "the scope that names the item by its source pair keeps its state"
-    );
-    let own = bound(1, 3, Some(2));
-    assert_eq!(read(own.clone(), &[assumed(tail(4, 3, Y))]).0, own);
-    let gained = [assumed(tail(3, 2, X)), assumed(tail(3, 2, None))];
-    let Kind::Owned {
-        parts,
-        open: Some(_),
-    } = read(Kind::Tailless, &gained).0
-    else {
-        panic!("a scope without a state beside one that gives its state");
-    };
-    assert_eq!(parts, [part(0, 3, 2)]);
-}
-
-fn run_of(record: u32, states: (i64, i64), owner_assumed: bool) -> DesignParameterScope {
+fn run_of(record: u32, states: (i64, i64), owner: u32) -> DesignParameterScope {
     let mut run = mirror(record, states, 0, false);
     run.derived_base_source = None;
     let located = |value| Located { value, offset: 0 };
     run.derived_base_run = Some(DesignDerivedBaseRun {
-        owner: located(50),
+        owner: located(owner),
         results: vec![located(8)],
-        owner_assumed,
+        owner_assumed: true,
     });
     run
 }
 
-#[test]
-fn an_item_reads_the_scopes_that_it_is_assumed_to_own_as_such() {
-    let bindings = HashMap::new();
-    for assumed in [true, false] {
-        let mut other = mirror(75, (2, 4), 0, false);
-        other.derived_base_source = None;
-        other.component_unread = true;
-        let scopes = vec![
-            run_of(72, (2, 3), assumed),
-            mirror(73, (2, 4), 50, false),
-            other,
-        ];
-        let mut records = document(scopes, &[50]);
-        let items = Items::new(&records, &bindings);
-        let read = items
-            .get(STREAM, 50)
-            .expect("the item owns states")
+type Bound = ((i64, i64), Option<&'static str>);
+
+/// The kinds of the items `names` before and after the item 11 is given the states
+/// of the scopes that it is assumed to own.
+fn supplemented(names: [&str; 3], kinds: Vec<Kind>, scopes: &[Bound]) -> [Vec<Kind>; 2] {
+    let mut design = design(&names, names[2], Vec::new());
+    for (name, record) in names.iter().zip(10..) {
+        let item = (STREAM.to_owned(), record);
+        design.scope.items.insert(feature_id(name), item);
+    }
+    let records = document(
+        (72..)
+            .zip(scopes)
+            .map(|(record, (states, _))| run_of(record, *states, 11))
+            .collect(),
+        &[10, 11, 12],
+    );
+    let bindings = records
+        .design_parameter_scopes
+        .iter()
+        .zip(scopes)
+        .filter_map(|(scope, (_, history))| Some((scope.id.clone(), (*history)?.to_owned())))
+        .collect::<HashMap<_, _>>();
+    let (mut entries, _) = walk(&design, kinds, &STORED);
+    let kinds = |entries: &[Entry<'_>]| {
+        entries
             .iter()
-            .map(|owned| (owned.assumed, owned.unread))
-            .collect::<Vec<_>>();
-        assert_eq!(read, [(assumed, false), (false, false), (false, true)]);
-        records.design_parameter_scopes.remove(1);
-        let items = Items::new(&records, &bindings);
-        let owned = items.get(STREAM, 50).expect("the item owns a state");
-        assert_eq!(owned.iter().any(|owned| owned.unread), !assumed);
+            .map(|entry| entry.kind.clone())
+            .collect::<Vec<_>>()
+    };
+    let before = kinds(&entries);
+    Items::new(&records, &bindings).supplement(&mut entries, &histories(&STORED), &BTreeSet::new());
+    [before, kinds(&entries)]
+}
+
+const DERIVES: [[&str; 3]; 2] = [["a", "derive", "c"], ["a", "b", "c"]];
+
+#[test]
+fn an_item_without_a_state_takes_that_of_a_scope_it_is_assumed_to_own() {
+    for names in DERIVES {
+        let kinds = vec![bound(0, 3, Some(2)), Kind::Tailless, bound(1, 4, Some(3))];
+        let [before, after] = supplemented(names, kinds.clone(), &[((2, 3), Y)]);
+        assert_eq!(after[1], assumed(&[part(1, 3, 2)]));
+        assert_eq!([&after[0], &after[2]], [&before[0], &before[2]]);
+        for (why, other) in [
+            ("its history is not known", ((2, 3), None)),
+            ("it does not follow the earlier item", ((2, 3), X)),
+        ] {
+            let [_, after] = supplemented(names, kinds.clone(), &[((2, 3), Y), other]);
+            let Kind::Owned {
+                parts,
+                open: Some(_),
+                assumed: true,
+            } = &after[1]
+            else {
+                panic!("a scope without a state, {why}: {after:#?}");
+            };
+            assert_eq!(*parts, [part(1, 3, 2)]);
+        }
     }
 }
 
 #[test]
-fn the_owned_states_are_read_again_without_the_scopes_of_an_assumed_owner() {
+fn a_scope_that_an_item_is_assumed_to_own_changes_no_other_state() {
+    let tailless = || Kind::Tailless;
+    let free = || bound(0, 3, Some(2));
+    for names in DERIVES {
+        for (why, kinds, scopes) in [
+            (
+                "the next item does not follow the state",
+                vec![free(), tailless(), bound(1, 4, Some(2))],
+                &[((2, 3), Y)][..],
+            ),
+            (
+                "the next item stores no preceding state",
+                vec![free(), tailless(), bound(1, 4, None)],
+                &[((2, 3), Y)],
+            ),
+            (
+                "the scope does not follow the earlier item",
+                vec![bound(1, 3, Some(2)), tailless(), free()],
+                &[((2, 4), Y)],
+            ),
+            (
+                "two scopes store states of one history",
+                vec![free(), tailless(), free()],
+                &[((2, 3), Y), ((3, 4), Y)],
+            ),
+            (
+                "the history of the scope is not known",
+                vec![free(), tailless(), free()],
+                &[((2, 3), None)],
+            ),
+            (
+                "the item takes the state after the last item of a history",
+                vec![bound(2, 8, Some(7)), tailless(), Kind::NoState],
+                &[((2, 3), Y)],
+            ),
+            (
+                "the item stores a state",
+                vec![free(), bound(2, 9, Some(8)), Kind::NoState],
+                &[((2, 3), Y)],
+            ),
+            (
+                "the item owns another scope by name",
+                vec![free(), owned(&[part(2, 9, 8)]), Kind::NoState],
+                &[((2, 3), Y)],
+            ),
+        ] {
+            let [before, after] = supplemented(names, kinds, scopes);
+            assert_eq!(before, after, "{names:?}: {why}");
+        }
+    }
+}
+
+#[test]
+fn an_item_with_an_assumed_state_still_leaves_the_end_of_another_history_open() {
+    let marked = |names: [&str; 2], kind: Kind| {
+        let design = design(&names, "a", Vec::new());
+        let (entries, _) = walk(&design, vec![bound(2, 8, Some(7)), kind], &STORED);
+        let heads = heads(&histories(&STORED));
+        (assumed_tails(&entries, &heads)[2], entries[0].current)
+    };
+    let parts = [part(1, 4, 3)];
+    assert_eq!(marked(["a", "c"], owned(&parts)), (Some(0), true));
+    assert_eq!(marked(["a", "c"], assumed(&parts)), (None, false));
+    assert_eq!(marked(["a", "derive"], assumed(&parts)), (None, true));
+}
+
+#[test]
+fn an_assumed_state_does_not_decide_whether_a_later_removal_meets_its_history() {
+    let met = |name: &str, kind: Kind| {
+        let design = design(&["a", name, "unplace"], "unplace", Vec::new());
+        let kinds = vec![bound(0, 3, Some(2)), kind, Kind::NoState];
+        let (entries, _) = walk(&design, kinds, &STORED);
+        super::super::meet_at(&entries, 2, 1, Some(4), &[], &mut |_, _| Ok(false))
+            .expect("no history is read")
+    };
+    let parts = [part(1, 3, 2)];
+    assert!(met("derive", Kind::NoState));
+    assert!(met("derive", assumed(&parts)));
+    assert!(!met("derive", owned(&parts)));
+    assert!(!met("b", Kind::Tailless));
+    assert!(!met("b", assumed(&parts)));
+}
+
+#[test]
+fn a_history_that_does_not_read_costs_the_assumed_scopes_their_states_first() {
+    let mut design = design(&["a", "derive", "c"], "c", Vec::new());
+    for (name, record) in [("a", 10), ("derive", 11), ("c", 12)] {
+        let item = (STREAM.to_owned(), record);
+        design.scope.items.insert(feature_id(name), item);
+    }
+    let records = document(vec![run_of(72, (2, 3), 11)], &[10, 11, 12]);
+    let bindings = HashMap::from([(
+        records.design_parameter_scopes[0].id.clone(),
+        "f3d:Breps/BREP.y:asm-history".to_owned(),
+    )]);
+    let readings = |failed: &[usize]| {
+        let mut failed = failed.iter();
+        let mut readings = Vec::new();
+        let settled = Items::new(&records, &bindings)
+            .settle(|items| {
+                let kinds = vec![bound(0, 3, Some(2)), Kind::Tailless, Kind::NoState];
+                let (mut entries, _) = walk(&design, kinds, &STORED);
+                items.supplement(&mut entries, &histories(&STORED), &BTreeSet::new());
+                let unread = items.unread.keys().copied().collect::<Vec<_>>();
+                readings.push((entries[1].kind.parts().count(), unread));
+                let failed = failed.next().map(|at| (*at, "no head".to_owned()));
+                Ok((failed.into_iter().collect(), ()))
+            })
+            .expect("no reading fails");
+        assert!(settled.is_some());
+        readings
+    };
+    assert_eq!(readings(&[]), [(1, vec![])]);
+    assert_eq!(
+        readings(&[1, 1]),
+        [(1, vec![]), (0, vec![]), (0, vec![1])],
+        "the history fails also without the assumed scope"
+    );
+    assert_eq!(
+        readings(&[0, 2]),
+        [(1, vec![]), (1, vec![]), (0, vec![])],
+        "a second failure leaves every assumed scope out"
+    );
+}
+
+#[test]
+fn the_states_have_a_second_reading_without_the_assumed_scopes() {
     let bindings = HashMap::new();
-    let members = |items: &[u64]| {
-        items
+    let read = |scopes: Vec<DesignParameterScope>, members: &[u64]| {
+        let records = document(scopes, &[50, 51]);
+        let members = members
             .iter()
             .map(|item| (feature_id(&format!("i{item}")), (STREAM.to_owned(), *item)))
-            .collect::<BTreeMap<_, _>>()
-    };
-    let read = |scopes: Vec<DesignParameterScope>| {
-        let records = document(scopes, &[50, 51]);
-        Items::readings(&records, &bindings, &members(&[50, 51]))
-            .iter()
-            .map(|items| [50, 51].map(|item| states(items, item).len()))
+            .collect::<BTreeMap<_, _>>();
+        Items::new(&records, &bindings)
+            .within(&members)
+            .readings()
+            .map(|items| [50, 51].map(|item| states(&items, item).len()))
             .collect::<Vec<_>>()
     };
     let created = || component(80, (2, 3), 51, 40);
-    let assumed = || run_of(72, (2, 4), true);
-    assert_eq!(read(vec![assumed(), created()]), [[1, 1], [0, 1]]);
-    assert_eq!(read(vec![assumed()]), [[1, 0]]);
-    assert_eq!(
-        read(vec![run_of(72, (2, 4), false), created()]),
-        [[1, 1]],
-        "a stated owner has one reading"
-    );
-    assert!(read(Vec::new()).is_empty());
+    let assumed = || run_of(72, (2, 4), 50);
+    assert_eq!(read(vec![assumed(), created()], &[50, 51]), [[0, 1]; 2]);
+    assert_eq!(read(vec![assumed()], &[50, 51]), [[0, 0]]);
+    assert_eq!(read(vec![created()], &[50, 51]), [[0, 1]]);
+    assert_eq!(read(vec![assumed(), created()], &[51]), [[0, 1]]);
+    assert!(read(vec![assumed(), created()], &[]).is_empty());
+}
+
+#[test]
+fn a_history_with_an_assumed_state_is_checked_also_where_another_item_lies_in_it() {
+    let design = design(&["a", "b", "c"], "c", Vec::new());
+    let checked = |kind: Kind| {
+        let kinds = vec![bound(0, 3, Some(2)), kind, bound(1, 4, Some(3))];
+        super::super::owned_histories(&walk(&design, kinds, &STORED).0)
+            .into_iter()
+            .collect::<Vec<_>>()
+    };
+    let parts = [part(1, 3, 2), part(2, 9, 7)];
+    assert_eq!(checked(owned(&parts)), [2]);
+    assert_eq!(checked(assumed(&parts)), [1, 2]);
 }
 
 #[test]
@@ -1038,6 +1171,13 @@ fn a_suppressed_item_takes_no_state_of_the_components_it_creates() {
 
 #[test]
 fn an_unlinked_derive_item_takes_the_state_of_the_scope_that_names_it() {
+    for scope in [mirror(72, (2, 3), 11, false), run_of(72, (2, 3), 11)] {
+        takes_the_state(vec![scope]);
+    }
+    takes_the_state(vec![mirror(72, (2, 3), 11, false), run_of(73, (1, 2), 12)]);
+}
+
+fn takes_the_state(scopes: Vec<DesignParameterScope>) {
     let smbh = crate::test_support::history_stream::DesignScale {
         states: 2,
         bodies: 2,
@@ -1048,12 +1188,12 @@ fn an_unlinked_derive_item_takes_the_state_of_the_scope_that_names_it() {
     let decoded = crate::test_support::round_trip::decode_smbh(&smbh, "two bodies");
     let geometry = decoded.ir().geometry.clone();
     let mut design = design(
-        &["a", "source", "unplace"],
-        "unplace",
+        &["a", "source", "derive"],
+        "derive",
         geometry.bodies.clone(),
     );
     design.ir.geometry = geometry;
-    for (name, record) in [("a", 10), ("source", 11), ("unplace", 12)] {
+    for (name, record) in [("a", 10), ("source", 11), ("derive", 12)] {
         let item = (STREAM.to_owned(), record);
         design.scope.items.insert(feature_id(name), item);
     }
@@ -1089,9 +1229,10 @@ fn an_unlinked_derive_item_takes_the_state_of_the_scope_that_names_it() {
     let tails = Tails::from([
         ((STREAM, 10), tail(2, 1, None)),
         ((STREAM, 11), own),
+        ((STREAM, 12), own),
         ((STREAM, 72), tail(3, 2, None)),
     ]);
-    let records = document(vec![mirror(72, (2, 3), 11, false)], &[10, 11, 12]);
+    let records = document(scopes, &[10, 11, 12]);
     let (losses, _) = super::starts::project_records(
         &mut design,
         &tails,

@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 
-use super::{before, scope_history, History, Kind, Part, Tail};
+use super::{before, meets, scope_history, Entry, History, Kind, Moves, Part, Role, Tail};
 use crate::design_v11::records::Records;
 use cadmpeg_f3d_native::ids::{native_stream, DEFAULT_STREAM};
 use cadmpeg_f3d_native::records::feature::component_item::can_change_bodies;
@@ -25,8 +25,6 @@ pub(super) struct Owned<'a> {
     pub(super) tail: Tail<'a>,
     pub(super) created: bool,
     pub(super) unread: bool,
-    /// The scope is only assumed to belong to the item (DR-122).
-    pub(super) assumed: bool,
 }
 
 impl Owned<'_> {
@@ -40,7 +38,6 @@ impl Owned<'_> {
         },
         created: false,
         unread: true,
-        assumed: false,
     };
 }
 
@@ -49,6 +46,10 @@ pub(super) struct Items<'a> {
     owned: HashMap<(&'a str, u64), Vec<Owned<'a>>>,
     creating: HashSet<(&'a str, u64)>,
     left: HashSet<(&'a str, u64)>,
+    /// The scopes that each item is only assumed to own (DR-122).
+    assumed: HashMap<(&'a str, u64), Vec<Owned<'a>>>,
+    /// The histories in which no assumed scope gives a state.
+    refused: BTreeSet<usize>,
     pub(super) unread: BTreeMap<usize, String>,
 }
 
@@ -74,30 +75,6 @@ impl<'a> Items<'a> {
     }
 
     pub(super) fn new(records: &'a Records, histories: &'a HashMap<String, String>) -> Self {
-        Self::read(records, histories, true)
-    }
-
-    /// The readings of the owned scopes of `items`, the first that holds first:
-    /// with the scopes that a derive is only assumed to own, then without them.
-    pub(super) fn readings(
-        records: &'a Records,
-        histories: &'a HashMap<String, String>,
-        items: &BTreeMap<FeatureId, (String, u64)>,
-    ) -> Vec<Self> {
-        let all = Self::new(records, histories).within(items);
-        let assumes = all.owned.values().flatten().any(|owned| owned.assumed);
-        let stated = assumes.then(|| Self::read(records, histories, false).within(items));
-        std::iter::once(all)
-            .chain(stated)
-            .filter(|read| !read.is_empty())
-            .collect()
-    }
-
-    fn read(
-        records: &'a Records,
-        histories: &'a HashMap<String, String>,
-        with_assumed: bool,
-    ) -> Self {
         let scopes = &records.design_parameter_scopes;
         let items = timeline_items(&records.design_feature_timelines);
         let stream_of =
@@ -111,6 +88,7 @@ impl<'a> Items<'a> {
             BTreeMap::<(&str, u64), BTreeMap<Component, Vec<&DesignParameterScope>>>::new();
         let mut unread = HashSet::<(&'a str, bool)>::new();
         let mut left = HashSet::new();
+        let mut assumed = HashMap::<_, Vec<_>>::new();
         for scope in scopes {
             let stream = stream_of(scope);
             let own = (stream, u64::from(scope.record_index));
@@ -120,7 +98,6 @@ impl<'a> Items<'a> {
             let is_linked = linked.contains(&own);
             let derived = is_derived_base(scope);
             let named = named_owner(scope)
-                .filter(|_| with_assumed || !owner_is_assumed(scope))
                 .filter(|owner| derived && items.contains(&(stream, u64::from(*owner))));
             if scope.component_unread && named.is_none() && !is_linked {
                 unread.insert((stream, false));
@@ -140,6 +117,11 @@ impl<'a> Items<'a> {
             };
             let key = (stream, u64::from(item));
             if can_change_bodies(scope) && items.contains(&key) && !recorded.contains(&key) {
+                if owner_is_assumed(scope) {
+                    let owned = state(component, &[scope], histories);
+                    assumed.entry(key).or_default().push(owned);
+                    continue;
+                }
                 if is_linked {
                     left.insert(own);
                     continue;
@@ -154,10 +136,9 @@ impl<'a> Items<'a> {
         }
         let is_open =
             |stream: &'a str, parts: &BTreeMap<Component, Vec<&'a DesignParameterScope>>| {
-                parts.iter().any(|(part, scopes)| {
-                    unread.contains(&(stream, matches!(part, Component::Derived(_))))
-                        && !scopes.iter().any(|scope| owner_is_assumed(scope))
-                })
+                parts
+                    .keys()
+                    .any(|part| unread.contains(&(stream, matches!(part, Component::Derived(_)))))
             };
         let mut owned = HashMap::new();
         if !components.is_empty() {
@@ -175,10 +156,7 @@ impl<'a> Items<'a> {
                             .iter()
                             .any(|scope| **component == Component::Derived(scope.record_index))
                     })
-                    .map(|(component, scopes)| {
-                        let assumed = scopes.iter().any(|scope| owner_is_assumed(scope));
-                        state((*component, assumed), scopes, histories)
-                    })
+                    .map(|(component, scopes)| state(*component, scopes, histories))
                     .collect::<Vec<_>>();
                 if is_open(stream, parts) {
                     others.push(Owned::UNREAD);
@@ -192,10 +170,7 @@ impl<'a> Items<'a> {
             let open = is_open(key.0, &parts);
             let mut parts = parts
                 .into_iter()
-                .map(|(component, scopes)| {
-                    let assumed = scopes.iter().any(|scope| owner_is_assumed(scope));
-                    state((component, assumed), &scopes, histories)
-                })
+                .map(|(component, scopes)| state(component, &scopes, histories))
                 .collect::<Vec<_>>();
             if open {
                 parts.push(Owned::UNREAD);
@@ -205,6 +180,7 @@ impl<'a> Items<'a> {
         Self {
             owned,
             left,
+            assumed,
             ..Self::stateless(records)
         }
     }
@@ -215,20 +191,49 @@ impl<'a> Items<'a> {
             .map(|(stream, record)| (stream.as_str(), *record))
             .collect::<HashSet<_>>();
         self.owned.retain(|key, _| members.contains(key));
+        self.assumed.retain(|key, _| members.contains(key));
         self
+    }
+
+    /// The readings of the owned scopes, the first that holds first: with the
+    /// scopes that an item is only assumed to own, then without them.
+    pub(super) fn readings(self) -> impl Iterator<Item = Self> {
+        let stated = (!self.assumed.is_empty()).then(|| Self {
+            owned: self.owned.clone(),
+            creating: self.creating.clone(),
+            left: self.left.clone(),
+            ..Self::default()
+        });
+        [Some(self), stated]
+            .into_iter()
+            .flatten()
+            .filter(|items| !items.is_empty())
     }
 
     pub(super) fn settle<T>(
         mut self,
         mut read: impl FnMut(&Self) -> Result<(BTreeMap<usize, String>, T), CodecError>,
     ) -> Result<Option<T>, CodecError> {
-        for _ in 0..MAX_OWNED_READINGS {
+        let mut readings = 0;
+        while readings < MAX_OWNED_READINGS {
             let (unread, found) = read(&self)?;
-            let known = self.unread.len();
-            self.unread.extend(unread);
-            if self.unread.len() == known {
+            let known = |history: &usize| self.unread.contains_key(history);
+            if unread.keys().all(known) {
                 return Ok(Some(found));
             }
+            if !self.assumed.is_empty() {
+                let refused = |history: &usize| known(history) || self.refused.contains(history);
+                if !unread.keys().all(refused) {
+                    if self.refused.is_empty() {
+                        self.refused.extend(unread.into_keys());
+                    } else {
+                        self.assumed.clear();
+                    }
+                    continue;
+                }
+            }
+            self.unread.extend(unread);
+            readings += 1;
         }
         Ok(None)
     }
@@ -242,7 +247,7 @@ impl<'a> Items<'a> {
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.owned.is_empty()
+        self.owned.is_empty() && self.assumed.is_empty()
     }
 
     pub(super) fn get<'b>(&'b self, stream: &'b str, record: u64) -> Option<&'b [Owned<'a>]> {
@@ -266,6 +271,48 @@ impl<'a> Items<'a> {
         Kind::Owned {
             parts,
             open: (!open.is_empty()).then(|| joined(open)),
+            assumed: false,
+        }
+    }
+
+    /// Gives each item without a state those of the scopes that it is only assumed
+    /// to own, in each history where they meet the states of the other items.
+    pub(super) fn supplement(
+        &self,
+        entries: &mut [Entry<'_>],
+        histories: &[History<'_>],
+        body_states: &BTreeSet<String>,
+    ) {
+        for index in 0..entries.len() {
+            let entry = &entries[index];
+            let without_state = entry.kind == Kind::Tailless
+                || entry.kind == Kind::NoState && entry.role == Role::Outside;
+            if entry.stateless || !without_state || entry.open.is_some() {
+                continue;
+            }
+            let Some(owned) = self.assumed.get(&(entry.stream, entry.record)) else {
+                continue;
+            };
+            let (parts, mut open) = self.parts(&entry.kind, owned, histories, body_states);
+            let (parts, apart) = parts.into_iter().partition::<Vec<_>, _>(|part| {
+                !self.refused.contains(&part.history) && joins(entries, index, *part)
+            });
+            if parts.is_empty() {
+                continue;
+            }
+            open.extend(apart.iter().map(|part| {
+                format!(
+                    "the other states of {} do not hold with state {}",
+                    histories[part.history].blob.stream, part.state
+                )
+            }));
+            let entry = &mut entries[index];
+            entry.kind = Kind::Owned {
+                parts,
+                open: (!open.is_empty()).then(|| joined(open)),
+                assumed: true,
+            };
+            entry.moves = Moves::of(entry.role, &entry.kind, !histories.is_empty());
         }
     }
 
@@ -279,9 +326,6 @@ impl<'a> Items<'a> {
         (parts.is_empty() && !open.is_empty()).then(|| joined(open))
     }
 
-    /// The states that the owned scopes give the item. A scope that is only assumed
-    /// to belong to the item gives way to every other scope of its history, and an
-    /// item for which no such scope gives a state keeps what it has without them.
     fn parts(
         &self,
         kind: &Kind,
@@ -289,63 +333,53 @@ impl<'a> Items<'a> {
         histories: &[History<'_>],
         body_states: &BTreeSet<String>,
     ) -> (Vec<Part>, BTreeSet<String>) {
-        let mut found = BTreeMap::<usize, Vec<(Part, bool)>>::new();
+        let mut found = BTreeMap::<usize, Vec<Part>>::new();
         for part in kind.parts() {
-            found.entry(part.history).or_default().push((part, false));
+            found.entry(part.history).or_default().push(part);
         }
-        let (mut open, mut left) = (BTreeSet::new(), BTreeSet::new());
+        let mut open = BTreeSet::new();
         for owned in owned {
-            let reasons = if owned.assumed { &mut left } else { &mut open };
             match place(owned, histories, body_states) {
                 Ok(part) => match self.unread.get(&part.history) {
                     Some(reason) => {
-                        reasons.insert(format!(
+                        open.insert(format!(
                             "the states of {} are not read ({reason})",
                             histories[part.history].blob.stream
                         ));
                     }
-                    None => found
-                        .entry(part.history)
-                        .or_default()
-                        .push((part, owned.assumed)),
+                    None => found.entry(part.history).or_default().push(part),
                 },
                 Err(reason) => {
-                    reasons.insert(reason);
+                    open.insert(reason);
                 }
             }
         }
         let mut parts = Vec::new();
-        let mut gained = false;
         for (history, found) in found {
-            let mut stated = found.iter().filter(|(_, assumed)| !assumed);
-            let several = || {
-                format!(
-                    "several components store states of {}",
-                    histories[history].blob.stream
-                )
-            };
-            match (stated.next(), stated.next(), found.as_slice()) {
-                (_, None, [(one, assumed)]) => {
-                    parts.push(*one);
-                    gained |= assumed;
-                }
-                (Some((one, _)), None, _) => {
-                    parts.push(*one);
-                    left.insert(several());
-                }
-                (None, ..) => {
-                    left.insert(several());
-                }
-                (Some(_), Some(_), _) => {
-                    open.insert(several());
+            match found.as_slice() {
+                [one] => parts.push(*one),
+                _ => {
+                    open.insert(format!(
+                        "several components store states of {}",
+                        histories[history].blob.stream
+                    ));
                 }
             }
         }
-        if gained {
-            open.extend(left);
-        }
         (parts, open)
     }
+}
+
+/// Whether the items before and after `index` that lie in the history of `part`
+/// store no state that contradicts it.
+fn joins(entries: &[Entry<'_>], index: usize, part: Part) -> bool {
+    let next = entries[index + 1..]
+        .iter()
+        .flat_map(|entry| entry.kind.parts())
+        .find(|next| next.history == part.history);
+    part.previous.is_some()
+        && meets(&entries[..index], part.history, part.previous)
+        && next.is_none_or(|next| next.previous >= Some(part.state))
 }
 
 fn joined(reasons: BTreeSet<String>) -> String {
@@ -353,7 +387,7 @@ fn joined(reasons: BTreeSet<String>) -> String {
 }
 
 fn state<'a>(
-    (component, assumed): (Component, bool),
+    component: Component,
     scopes: &[&'a DesignParameterScope],
     histories: &'a HashMap<String, String>,
 ) -> Owned<'a> {
@@ -387,7 +421,6 @@ fn state<'a>(
         },
         created: matches!(component, Component::Created(_)),
         unread: false,
-        assumed,
     }
 }
 

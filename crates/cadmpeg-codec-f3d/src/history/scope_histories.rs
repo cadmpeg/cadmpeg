@@ -73,6 +73,7 @@ pub(crate) fn read_scope_histories(
     let mut resolved = HashMap::<String, String>::new();
     let mut inferred_scopes = HashSet::<String>::new();
     let mut unconfirmed = Vec::new();
+    let mut assumed = Vec::new();
     for (scope, candidates) in &candidates {
         let group = bodies.group(scope);
         let selected = super::scope_identities::history(scope, candidates.iter().copied())
@@ -81,7 +82,9 @@ pub(crate) fn read_scope_histories(
             insert_scope_history_binding(&mut resolved, &scope.id, &history.id);
             continue;
         }
-        if !confirms_results(scope, group, candidates) {
+        if owner_is_assumed(scope) {
+            assumed.push((scope, candidates));
+        } else if !confirms_results(scope, group, candidates) {
             unconfirmed.push(scope.id.as_str());
         }
         if candidates.len() == 1 {
@@ -151,11 +154,24 @@ pub(crate) fn read_scope_histories(
             break;
         }
     }
-    for (scope, candidates) in &candidates {
-        if !owner_is_assumed(scope) || resolved.contains_key(&scope.id) {
+    for (scope, candidates) in assumed {
+        let group = bodies.group(scope);
+        let named = derived_result_history(scope, group, candidates);
+        let confirmed = match resolved.get(&scope.id) {
+            Some(history) if candidates.len() > 1 => named == Some(history),
+            _ => confirms_results(scope, group, candidates),
+        };
+        if !confirmed {
+            unconfirmed.push(scope.id.as_str());
+        }
+        if resolved.contains_key(&scope.id) {
             continue;
         }
-        if let Some(history) = derived_result_history(scope, bodies.group(scope), candidates) {
+        if let Some(history) = named.filter(|named| {
+            candidates
+                .iter()
+                .any(|history| history.id == *named && commits_faces(scope, history))
+        }) {
             insert_scope_history_binding(&mut resolved, &scope.id, history);
             inferred_scopes.insert(scope.id.clone());
         }
@@ -477,13 +493,26 @@ fn bind_producers_of_consumed_states(
     bound
 }
 
+/// Whether the state that `scope` commits to `history` holds a face.
+fn commits_faces(scope: &DesignParameterScope, history: &AsmHistory) -> bool {
+    history
+        .states()
+        .iter()
+        .filter(|state| Some(state.state_id) == scope.history_state_id())
+        .any(|state| {
+            history
+                .topology(state)
+                .is_some_and(|topology| !topology.faces.is_empty())
+        })
+}
+
 fn confirms_results(
     scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
     body_bindings: &[&cadmpeg_f3d_native::records::bodies::DesignBodyBinding],
     candidates: &[&AsmHistory],
 ) -> bool {
     let results = derived_base_results(scope);
-    if results.is_empty() || owner_is_assumed(scope) {
+    if results.is_empty() {
         return true;
     }
     let [sole] = candidates else {

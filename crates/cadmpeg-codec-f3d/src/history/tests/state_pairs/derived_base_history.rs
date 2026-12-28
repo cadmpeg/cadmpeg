@@ -15,6 +15,10 @@ use cadmpeg_f3d_native::records::identity::Located;
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 
 fn history(source: &str) -> AsmHistory {
+    history_with(source, vec![1])
+}
+
+fn history_with(source: &str, faces: Vec<i64>) -> AsmHistory {
     let id = format!("f3d:asset/Breps.BlobParts/BREP.{source}.smbh:asm-history#1");
     let state = |state_id: i64, previous: Option<i64>| {
         (
@@ -34,7 +38,10 @@ fn history(source: &str) -> AsmHistory {
                 records: Vec::new(),
                 transition: None,
             },
-            Some(AsmHistoricalTopology::default()),
+            Some(AsmHistoricalTopology {
+                faces: faces.clone().into(),
+                ..AsmHistoricalTopology::default()
+            }),
             Vec::new(),
         )
     };
@@ -177,11 +184,9 @@ fn assumed_result_bodies_select_a_history_only_where_nothing_else_does() {
         })
     };
     let bindings = [binding(89, "b"), binding(92, "a")];
-    let read = |sources: &[char], scopes: &[DesignParameterScope]| {
-        let histories = sources
-            .iter()
-            .map(|source| history(&source.to_string()))
-            .collect::<Vec<_>>();
+    let read = |faces: &[i64], scopes: &[DesignParameterScope]| {
+        let sources = ['a', 'b'];
+        let histories = sources.map(|source| history_with(&source.to_string(), faces.to_vec()));
         let mut losses = Vec::new();
         let read = read_scope_histories(
             scopes,
@@ -198,25 +203,33 @@ fn assumed_result_bodies_select_a_history_only_where_nothing_else_does() {
         let at = histories
             .iter()
             .position(|history| read.bound.get(id) == Some(&history.id));
-        (at.map(|at| sources[at]), read.inferred.contains(id))
+        let named = losses.iter().any(|loss| loss.message.contains(id.as_str()));
+        (at.map(|at| sources[at]), read.inferred.contains(id), named)
     };
-    assert_eq!(read(&['a', 'b'], &[run(false)]), (Some('b'), false));
-    assert_eq!(read(&['a', 'b'], &[run(true)]), (Some('b'), true));
+    assert_eq!(read(&[1], &[run(false)]), (Some('b'), false, false));
+    assert_eq!(read(&[1], &[run(true)]), (Some('b'), true, false));
+    assert_eq!(
+        read(&[], &[run(true)]),
+        (None, false, false),
+        "the state holds no result body"
+    );
     let taken = [run(true), mirrored(80, 89)];
     assert_eq!(
-        read(&['a', 'b'], &taken),
-        (Some('a'), false),
-        "the one history that no other scope takes"
+        read(&[1], &taken),
+        (Some('a'), true, true),
+        "the one history that no other scope takes is not the one of the body map"
     );
-    assert_eq!(
-        bound_among(&['a'], &[run(false)], &bindings),
-        (vec![Some('a')], 1)
-    );
-    assert_eq!(
-        bound_among(&['a'], &[run(true)], &bindings),
-        (vec![Some('a')], 0),
-        "the body map names another blob for a body that is only assumed"
-    );
+    for assumed in [false, true] {
+        assert_eq!(
+            bound_among(&['a'], &[run(assumed)], &bindings),
+            (vec![Some('a')], 1),
+            "the body map names another blob"
+        );
+        assert_eq!(
+            bound_among(&['b'], &[run(assumed)], &bindings),
+            (vec![Some('b')], 0)
+        );
+    }
 }
 
 #[test]

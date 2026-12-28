@@ -188,8 +188,8 @@ pub(crate) fn mark_derived_base_runs(
 }
 
 /// Accepts the assumed owner of a run only for a scope that is no timeline item,
-/// that no timeline item links, and that no component record can give to another
-/// item. Each other scope stays as it is without its run.
+/// that no timeline item links, and that no component record gives to a PCB item or
+/// can give to an item. Each other scope stays as it is without its run.
 pub(crate) fn settle_assumed_runs(
     scopes: &mut [DesignParameterScope],
     timelines: &[DesignFeatureTimeline],

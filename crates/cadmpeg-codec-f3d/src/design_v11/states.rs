@@ -717,7 +717,8 @@ pub(crate) fn add_owned_states_pending(
     run: (usize, &SharedDocumentIds),
     (owed, mut pending): (Option<u64>, PendingScope),
 ) -> Result<PendingScope, CodecError> {
-    for owned in owned::Items::readings(records, walk.scope_histories, &scope.items) {
+    let owned = owned::Items::new(records, walk.scope_histories).within(&scope.items);
+    for owned in owned.readings() {
         let (left, read) = read_owned_states(
             ctx,
             (ir, records, walk),
@@ -1480,6 +1481,8 @@ enum Kind {
     Owned {
         parts: Vec<Part>,
         open: Option<String>,
+        /// The item is only assumed to own the scopes of the parts (DR-122).
+        assumed: bool,
     },
     Tailless,
     Unresolved(String),
@@ -1520,6 +1523,10 @@ impl Kind {
                 | Kind::Ambiguous { .. }
                 | Kind::Owned { open: Some(_), .. }
         )
+    }
+
+    fn is_assumed(&self) -> bool {
+        matches!(self, Kind::Owned { assumed: true, .. })
     }
 }
 
@@ -1727,6 +1734,11 @@ impl Moves {
 }
 
 impl Entry<'_> {
+    /// Whether the item has only assumed states and no scope tail that is read.
+    fn is_open_beside_assumed(&self) -> bool {
+        self.kind.is_assumed() && self.role != Role::Outside
+    }
+
     fn deletes(&self) -> bool {
         self.role == Role::Delete && self.kind == Kind::NoState
     }
@@ -2497,7 +2509,7 @@ fn meet_at(
         entry
             .kind
             .parts()
-            .find(|part| part.history == history)
+            .find(|part| part.history == history && !entry.kind.is_assumed())
             .map(|part| (part.state, part.previous))
     };
     let next = (at + 1..entries.len()).find(|&index| bound(&entries[index]).is_some());
@@ -2513,6 +2525,7 @@ fn meet_at(
             || !entry.stateless
                 && match &entry.kind {
                     Kind::Ambiguous { stored, .. } => stored.contains(&history),
+                    kind if kind.is_assumed() => entry.is_open_beside_assumed(),
                     kind => kind.unplaced(),
                 }
     });
@@ -2538,18 +2551,26 @@ fn mark_current(entries: &mut [Entry<'_>], heads: &[Option<i64>], others: &[usiz
         .filter_map(|(last, head)| last.filter(|(state, _)| Some(*state) != *head))
         .map(|(_, position)| position)
         .collect::<Vec<_>>();
-    let unplaced =
-        |entry: &Entry<'_>| !entry.stateless && (entry.kind.unplaced() || entry.open.is_some());
+    let unplaced = |entry: &Entry<'_>| {
+        !entry.stateless
+            && !entry.kind.is_assumed()
+            && (entry.kind.unplaced() || entry.open.is_some())
+    };
     let holders = entries
         .iter()
         .filter(|entry| unplaced(entry))
         .map(|entry| entry.position)
         .chain(others.iter().copied())
         .max();
-    let at = if open
+    let assumed = entries
         .iter()
-        .any(|position| holders.is_none_or(|holder| holder < *position))
-    {
+        .filter(|entry| entry.is_open_beside_assumed())
+        .map(|entry| entry.position)
+        .max();
+    let at = if open.iter().any(|position| {
+        holders.is_none_or(|holder| holder < *position)
+            && assumed.is_none_or(|holder| holder <= *position)
+    }) {
         Some(end)
     } else {
         entries
@@ -3047,6 +3068,7 @@ fn poses_assumed(
 fn open_after(entries: &[Entry<'_>], last: usize) -> bool {
     entries[last + 1..].iter().any(|entry| {
         entry.open.is_some()
+            || entry.kind.is_assumed()
             || !entry.stateless && (entry.kind == Kind::NoState || entry.kind.unplaced())
     })
 }
@@ -3787,23 +3809,31 @@ fn contradicted_owned(
         .collect()
 }
 
+/// The histories whose states only owned scopes store, and those in which an
+/// assumed scope gives a state.
+fn owned_histories(entries: &[Entry<'_>]) -> BTreeSet<usize> {
+    let of = |wanted: fn(&Kind) -> bool| {
+        entries
+            .iter()
+            .filter(move |entry| wanted(&entry.kind))
+            .flat_map(|entry| entry.kind.parts())
+            .map(|part| part.history)
+            .collect::<BTreeSet<_>>()
+    };
+    let alone = &of(|kind| matches!(kind, Kind::Owned { .. }))
+        - &of(|kind| !matches!(kind, Kind::Owned { .. }));
+    &alone | &of(Kind::is_assumed)
+}
+
 fn unread_owned(
     entries: &[Entry<'_>],
     reads: &[Result<Walk, String>],
     heads: &[Option<i64>],
     wants: &[Vec<Option<RankedWant>>],
 ) -> BTreeMap<usize, String> {
-    let bound = |owned: bool| {
-        entries
-            .iter()
-            .filter(move |entry| matches!(entry.kind, Kind::Owned { .. }) == owned)
-            .flat_map(|entry| entry.kind.parts())
-            .map(|part| part.history)
-            .collect::<BTreeSet<_>>()
-    };
-    bound(true)
-        .difference(&bound(false))
-        .filter_map(|&at| {
+    owned_histories(entries)
+        .into_iter()
+        .filter_map(|at| {
             let reason = match &reads[at] {
                 Err(_)
                     if last_items(entries, heads)[at].map(|(state, _)| state) == heads[at]
@@ -3834,17 +3864,9 @@ fn unread_owned_arena(
     heads: &[Option<i64>],
     wants: &[Vec<Option<RankedWant>>],
 ) -> BTreeMap<usize, String> {
-    let bound = |owned: bool| {
-        entries
-            .iter()
-            .filter(move |entry| matches!(entry.kind, Kind::Owned { .. }) == owned)
-            .flat_map(|entry| entry.kind.parts())
-            .map(|part| part.history)
-            .collect::<BTreeSet<_>>()
-    };
-    bound(true)
-        .difference(&bound(false))
-        .filter_map(|&at| {
+    owned_histories(entries)
+        .into_iter()
+        .filter_map(|at| {
             let outcome = &arena.get(walk_ids[at])?.outcome;
             let reason = match outcome {
                 Err(_)
@@ -3993,6 +4015,8 @@ impl<'r> Reader<'r, '_> {
             .collect::<Vec<_>>();
         contest(&mut entries, &histories);
         let inferred = resolve(&mut entries, &heads, &histories);
+        self.owned
+            .supplement(&mut entries, &histories, self.body_states);
         mark_current(&mut entries, &heads, &others, end);
         let owners = history_owners(&held, current.owners());
         let part_items = part_items(self.tails, &items, &linking, &histories);
@@ -4368,6 +4392,8 @@ impl<'r> Reader<'r, '_> {
             .collect::<Vec<_>>();
         contest(&mut entries, &histories);
         let inferred = resolve(&mut entries, &heads, &histories);
+        self.owned
+            .supplement(&mut entries, &histories, self.body_states);
         mark_current(&mut entries, &heads, &others, end);
         let owners = history_owners(&held, current.owners());
         let part_items = part_items(self.tails, &items, &linking, &histories);
