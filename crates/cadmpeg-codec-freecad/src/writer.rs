@@ -22,7 +22,7 @@ use std::io::{Seek, Write};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext};
 use cadmpeg_core::xml::{push_xml, XmlPlace};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::{edit_dropped, evaluation_stale, NativeDispositions};
+use cadmpeg_ir::codec::write::{ListedExportLoss, NativeDispositions};
 use cadmpeg_ir::native::NativeNamespace;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::EntityKind;
@@ -167,16 +167,16 @@ fn write_seekable(
     dropped.extend(unreadable_properties);
 
     write_archive(ctx, output, &written.xml, entries, &physical_ledger)?;
-    let mut losses = edit_dropped(
-        EntityKind::DesignFeature,
-        "FCStd",
-        "holds these records of the retained Document.xml as the source stores them, without \
+    let mut losses = ListedExportLoss::EditDropped(EntityKind::DesignFeature)
+        .note(
+            "FCStd",
+            "holds these records of the retained Document.xml as the source stores them, without \
          their edits",
-        dropped.iter().cloned(),
-    )
-    .into_iter()
-    .collect::<Vec<_>>();
-    losses.extend(evaluation_stale(
+            dropped.iter().cloned(),
+        )
+        .into_iter()
+        .collect::<Vec<_>>();
+    losses.extend(ListedExportLoss::EvaluationStale.note(
         "FCStd",
         "writes input edits of these objects, or removes payload entry names from them, beside \
          their stored shapes, and their schema-2 declarations hold no recompute mark",

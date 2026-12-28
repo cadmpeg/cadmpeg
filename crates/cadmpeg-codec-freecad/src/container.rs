@@ -483,14 +483,14 @@ pub(crate) fn summarize(
     let kind = cadmpeg_ir::ContainerKind::Zip;
     let notes = summary_notes(scan);
     Ok(match matched {
-        Some(matched) => ContainerSummary::classified(
+        Some(matched) => ContainerSummary::new(
             cadmpeg_core::dialect::DialectLayers::of(matched),
             kind,
             entries,
             losses,
             notes,
         ),
-        None => ContainerSummary::unclassified(
+        None => ContainerSummary::new(
             cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT),
             kind,
             entries,

@@ -936,7 +936,13 @@ fn ahead_strict_curve_exhaustion_matches_serial() {
     for workers in [1_usize, 8_usize, 16_usize] {
         let mut ahead = Approximator::new(&ir, &context);
         ahead.evaluation.strict_curve_work = WorkBudget::new(strict_cap);
-        ahead.fit_curves_ahead_with_workers(&curve_strs, &[], workers);
+        ahead.fit_requests_ahead_with_workers(
+            curve_strs
+                .iter()
+                .copied()
+                .map(super::AheadRequest::ExactIntersection),
+            workers,
+        );
 
         if workers > 1 {
             let post_crossing = (13 + workers).min(total_curves);
@@ -1121,7 +1127,7 @@ fn ahead_prefix_sums_stop_early_without_wave_barriers() {
                 ahead.evaluation.strict_curve_work = WorkBudget::new(0);
                 ahead.evaluation.strict_curve_work.exhaust();
             }
-            ahead.fit_requests_ahead_with_workers(&requests, workers);
+            ahead.fit_requests_ahead_with_workers(requests.iter().copied(), workers);
 
             let actual: Vec<_> = curve_strs
                 .iter()
@@ -1173,7 +1179,7 @@ fn commit_ahead_batch_with_chunk_is_atomic_on_mismatch_and_refusal() {
     let arena = DecodeArena::new();
     let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
     let mut ahead = Approximator::new(&ir, &context);
-    ahead.fit_requests_ahead_with_workers(&requests, 4);
+    ahead.fit_requests_ahead_with_workers(requests, 4);
     assert!(ahead.exact_ahead.contains_key(curve0.as_str()));
     assert!(ahead.exact_ahead.contains_key(curve1.as_str()));
 
@@ -1206,7 +1212,7 @@ fn commit_ahead_batch_with_chunk_is_atomic_on_mismatch_and_refusal() {
     let tight_arena = DecodeArena::new();
     let tight_ctx = DecodeContext::new(&tight_arena, &tight_policy, DecodeDepth::Design);
     let mut tight_ahead = Approximator::new(&ir, &tight_ctx);
-    tight_ahead.fit_requests_ahead_with_workers(&requests, 4);
+    tight_ahead.fit_requests_ahead_with_workers(requests, 4);
     let heavy_fork = tight_ctx
         .fork_each(2, &[0_u8, 1_u8], |fork_ctx, _| {
             fork_ctx.charge_entities(2, "test entity refusal").ok()?;
@@ -1247,12 +1253,14 @@ fn certified_projection_sets_samples_ran_out_when_budget_refuses() {
     use crate::geometry::analytic::{CylinderSurface, LineCurve};
     use crate::geometry::curve_payloads::ProjectionCurvePayload;
     use crate::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+    use crate::geometry::procedural_curves::ProceduralCurveDefinition;
     use crate::geometry::surface_curves::ProjectionTail;
     use crate::geometry::{
-        Curve, CurveGeometry, ProceduralCurve, ProceduralCurveDefinition, SolvedSurfaceGeometry,
-        Surface, SurfaceGeometry,
+        Curve, CurveGeometry, ProceduralCurve, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
     };
     use crate::ids::{ProceduralCurveId, SurfaceId};
+    use crate::math::Vector3;
+    use crate::CadIr;
 
     let mut ir = CadIr::empty();
     let source = CurveId::mint("test:certified:curve#source").unwrap();

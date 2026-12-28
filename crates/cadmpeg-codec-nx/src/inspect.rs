@@ -192,7 +192,7 @@ pub(super) fn summarize(scan: &Scan) -> Result<ContainerSummary, CodecError> {
     let container_kind = classification.container_kind();
     let (dialects, mut losses) = classification.into_report_parts();
     losses.extend(scan.container.deviation_losses());
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         dialects,
         container_kind,
         entries,

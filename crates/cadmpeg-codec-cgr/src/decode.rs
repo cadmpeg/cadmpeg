@@ -116,7 +116,7 @@ pub(crate) fn summary(
         ));
     }
 
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         DialectLayers::of(dialect.dialect_match()),
         ContainerKind::V5Cfv2,
         entries,

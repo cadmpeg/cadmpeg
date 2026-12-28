@@ -17,7 +17,9 @@
 
 use std::borrow::Cow;
 use std::cell::Cell;
+use std::collections::HashMap;
 
+use super::configured::occurrence_overrides;
 use super::EditError;
 use crate::appearance::{AppearancePrecedence, AppearanceTarget};
 use crate::design::configuration::{Arrangement, ArrangementRef, OccurrenceOverride, Overrides};
@@ -32,7 +34,7 @@ use crate::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId, VertexId};
 use crate::presentation::{hidden_layers, PresentationItem};
 use crate::products::{InstanceState, Occurrence, ProductDefinition};
 use crate::references::InstanceTarget;
-use crate::topology::owners::EntityOwners;
+use crate::topology::owners::{BodyOwners, EntityOwners};
 use crate::topology::Color;
 use crate::transform::Transform;
 use crate::CadIr;
@@ -529,7 +531,14 @@ impl CadIr {
                         && (item.path.is_none() || item.path == target.path)
                 }
             };
-        let hidden = hidden_layers(&self.model.presentation_layers);
+        let hidden = if self.model.presentation_layers.is_empty() {
+            std::collections::HashSet::default()
+        } else {
+            hidden_layers(&self.model.presentation_layers)
+        };
+        if hidden.is_empty() {
+            return Ok(true);
+        }
         Ok(!self
             .model
             .presentation_layers
@@ -621,13 +630,13 @@ impl CadIr {
             }
         };
         let owner = self.target_definition(&resolved_target)?;
-        let color_of = |id: &crate::ids::AppearanceId| {
-            self.model
-                .appearances
-                .iter()
-                .find(|appearance| &appearance.id == id)
-                .and_then(|appearance| appearance.base_color)
-        };
+        let appearances: HashMap<_, _> = self
+            .model
+            .appearances
+            .iter()
+            .map(|appearance| (&appearance.id, appearance.base_color))
+            .collect();
+        let color_of = |id: &crate::ids::AppearanceId| appearances.get(id).copied().flatten();
         let mut held: Option<ColorStatement> = None;
         for at in (0..=steps.len()).rev() {
             let mut statements: Vec<ColorStatement> = Vec::new();
@@ -835,7 +844,8 @@ impl CadIr {
                 .unwrap_or_else(|| target.entity.clone()),
             _ => target.entity.clone(),
         };
-        let current_body = holding_body(&self.geometry, &entity);
+        let current_owners = self.geometry.body_owners();
+        let current_body = holding_body_with_owners(&self.geometry, Some(&current_owners), &entity);
         for current in &scope.current {
             let of = crate::design::refs::Evaluated::State(current.at.clone());
             let Some(evaluation) = self.design.evaluations.iter().find(|evaluation| {
@@ -847,12 +857,12 @@ impl CadIr {
                 continue;
             };
             let records = self.resolved(&evaluation.id)?.records;
-            let held = holding_body(&records, &entity)
-                .is_some_and(|body| records.bodies.iter().any(|record| record.id == body));
-            if held
-                || current_body
-                    .as_ref()
-                    .is_some_and(|body| current.bodies.contains(body))
+            let in_current = current_body
+                .as_ref()
+                .is_some_and(|body| current.bodies.contains(body));
+            if in_current
+                || holding_body(&records, &entity)
+                    .is_some_and(|body| records.bodies.iter().any(|record| record.id == body))
             {
                 return Ok(Some(StateRef {
                     configuration: configuration.clone(),
@@ -1142,18 +1152,14 @@ impl PathResolver<'_> {
         at: usize,
     ) -> Result<InstanceState, EditError> {
         let level = &levels[at];
-        let mut configured = InstanceState::default();
-        if let Some(configuration) = &level.configuration {
-            for state in self.design.configuration_chain(configuration)? {
-                if let Some(entry) = state.overrides.occurrences.get(level.occurrence) {
-                    configured = configured.or(entry.into());
-                }
-            }
-        }
-        let mut arranged = InstanceState::default();
-        for arrangement in &level.arrangements {
-            if let Some(entry) = arrangement.overrides.occurrences.get(level.occurrence) {
-                arranged = arranged.or(entry.into());
+        let chain = match &level.configuration {
+            Some(configuration) => self.design.configuration_chain(configuration)?,
+            None => Vec::new(),
+        };
+        let mut from_levels = InstanceState::default();
+        for overrides in occurrence_overrides(&level.arrangements, &chain) {
+            if let Some(entry) = overrides.occurrences.get(level.occurrence) {
+                from_levels = from_levels.or(entry.into());
             }
         }
         let posed = InstanceState {
@@ -1162,8 +1168,7 @@ impl PathResolver<'_> {
         };
         Ok(posed
             .or(self.nested_for(levels, ids, at)?)
-            .or(arranged)
-            .or(configured)
+            .or(from_levels)
             .or(level.record.into()))
     }
 
@@ -1181,26 +1186,17 @@ impl PathResolver<'_> {
         for above in 0..at {
             let below = &ids[above + 1..=at];
             let outer = &levels[above];
-            for arrangement in &outer.arrangements {
-                if let Some(entry) = arrangement.overrides.occurrences.get(outer.occurrence) {
+            let chain = match &outer.configuration {
+                Some(configuration) => self.design.configuration_chain(configuration)?,
+                None => Vec::new(),
+            };
+            for overrides in occurrence_overrides(&outer.arrangements, &chain) {
+                if let Some(entry) = overrides.occurrences.get(outer.occurrence) {
                     for entry in entry
                         .nested
                         .iter()
                         .filter(|entry| names(&entry.path, below))
                     {
-                        nested = nested.or(entry.into());
-                    }
-                }
-            }
-            if let Some(configuration) = &outer.configuration {
-                for state in self.design.configuration_chain(configuration)? {
-                    let entries = state
-                        .overrides
-                        .occurrences
-                        .get(outer.occurrence)
-                        .map(|entry| entry.nested.as_slice())
-                        .unwrap_or_default();
-                    for entry in entries.iter().filter(|entry| names(&entry.path, below)) {
                         nested = nested.or(entry.into());
                     }
                 }
@@ -1334,11 +1330,22 @@ impl PathResolver<'_> {
 /// The body that holds `entity` in `topology`: of an edge or a vertex that
 /// several bodies hold, the first of its [`EntityOwners`].
 fn holding_body(topology: &Topology, entity: &AppearanceTarget) -> Option<BodyId> {
+    holding_body_with_owners(topology, None, entity)
+}
+
+fn holding_body_with_owners(
+    topology: &Topology,
+    owners: Option<&BodyOwners<'_>>,
+    entity: &AppearanceTarget,
+) -> Option<BodyId> {
     let (edge, vertex) = match entity {
         AppearanceTarget::Body(body) => return Some(body.clone()),
         AppearanceTarget::Face(id) => {
             let face = topology.faces.iter().rfind(|face| &face.id == id)?;
-            return topology.body_owners().of_face(face).cloned();
+            return match owners {
+                Some(owners) => owners.of_face(face).cloned(),
+                None => topology.body_owners().of_face(face).cloned(),
+            };
         }
         AppearanceTarget::Edge(edge) => (Some(edge), None),
         AppearanceTarget::Vertex(vertex) => (None, Some(vertex)),

@@ -126,17 +126,12 @@ fn design_comment_spelling_a_surface_id_does_not_keep_it() {
     let surface = ir.geometry.faces[0].surface.clone();
     let scope = ir.model.product_definitions[0].id.clone();
     ir.design.configurations.push(DesignConfiguration {
-        id: ConfigurationId::mint("test:config#comment").unwrap(),
-        scope,
-        name: None,
-        position: None,
-        parent: None,
         comment: Some(surface.as_str().to_owned()),
-        overrides: Overrides::default(),
-        active_arrangements: BTreeSet::new(),
-        materials: Vec::new(),
-        unstated: None,
-        native_ref: None,
+        ..DesignConfiguration::new(
+            ConfigurationId::mint("test:config#comment").unwrap(),
+            scope,
+            Overrides::default(),
+        )
     });
     let written = without_faces_and_bodies(
         &context(),
@@ -154,5 +149,40 @@ fn design_comment_spelling_a_surface_id_does_not_keep_it() {
             .all(|row| row.id != surface),
         "design configuration comment kept unreferenced surface {}",
         surface.as_str()
+    );
+}
+
+#[test]
+fn design_names_entry_keeps_edge_of_dropped_face() {
+    use crate::design::names::{NameEntry, NativeName};
+    use crate::design::refs::EntityRef;
+    use cadmpeg_core::text::{CodecId, NonBlankString};
+
+    let mut ir = crate::examples::unit_cube().unwrap();
+    crate::examples::add_document_root(&mut ir);
+    let dropped_face = ir.geometry.faces[0].id.clone();
+    let kept_edge = ir.geometry.edges[0].id.clone();
+    ir.design.names.entries_mut().insert(
+        EntityRef::Edge(kept_edge.clone()),
+        NameEntry {
+            native: Some(NativeName::text(
+                CodecId::new("test").unwrap(),
+                NonBlankString::try_from("named-edge".to_owned()).unwrap(),
+            )),
+            ..NameEntry::new()
+        },
+    );
+    let all_faces: BTreeSet<&str> = ir
+        .geometry
+        .faces
+        .iter()
+        .map(|face| face.id.as_str())
+        .collect();
+    let written =
+        without_faces_and_bodies(&context(), &ir, &all_faces, &BTreeSet::new(), &mut None).unwrap();
+    assert!(written.geometry.faces.iter().all(|f| f.id != dropped_face));
+    assert!(
+        written.geometry.edges.iter().any(|e| e.id == kept_edge),
+        "edge referenced by design.names was dropped"
     );
 }

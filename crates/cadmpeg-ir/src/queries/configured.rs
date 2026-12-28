@@ -95,10 +95,19 @@ struct Held<'a> {
     occurrences: BTreeSet<&'a OccurrenceId>,
 }
 
+pub(super) fn occurrence_overrides<'a>(
+    arrangements: &'a [&'a Arrangement],
+    chain: &'a [&'a DesignConfiguration],
+) -> impl Iterator<Item = &'a Overrides> {
+    arrangements
+        .iter()
+        .map(|level| &level.overrides)
+        .chain(chain.iter().map(|level| &level.overrides))
+}
+
 impl<'a> Levels<'a> {
     pub(super) fn overrides(&self) -> impl Iterator<Item = &'a Overrides> + '_ {
-        let arranged = self.arrangements.iter().map(|level| &level.overrides);
-        arranged.chain(self.chain.iter().map(|level| &level.overrides))
+        occurrence_overrides(&self.arrangements, &self.chain)
     }
 
     pub(super) fn stated(&self) -> Stated {

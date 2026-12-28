@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::{evaluation_stale, value_unwritable};
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::expr::Expression;
@@ -234,7 +234,7 @@ impl Parameters {
             .iter()
             .map(|parameter| (&parameter.id, parameter))
             .collect::<BTreeMap<_, _>>();
-        value_unwritable(
+        ListedExportLoss::ValueUnwritable.note(
             "F3D",
             "reads these edited Design parameters with a missing or different expression or value",
             self.changes
@@ -247,7 +247,7 @@ impl Parameters {
     }
 
     pub(super) fn unread(&self, error: &CodecError) -> Option<LossNote> {
-        value_unwritable(
+        ListedExportLoss::ValueUnwritable.note(
             "F3D",
             &format!("cannot read these edited Design parameters back ({error})"),
             self.changes.keys().map(ToString::to_string),
@@ -255,7 +255,7 @@ impl Parameters {
     }
 
     pub(super) fn stale_losses(&self, target: &CadIr, losses: &mut Vec<LossNote>) {
-        losses.extend(evaluation_stale(
+        losses.extend(ListedExportLoss::EvaluationStale.note(
             "F3D",
             "writes these parameter edits without regenerating stored geometry or history states, which may still reflect the previous values",
             self.written.keys().map(ToString::to_string),
@@ -277,7 +277,7 @@ impl Parameters {
                 })
             })
         });
-        losses.extend(evaluation_stale(
+        losses.extend(ListedExportLoss::EvaluationStale.note(
             "F3D",
             "writes these states without a stale or failure mark",
             evaluations.chain(current),

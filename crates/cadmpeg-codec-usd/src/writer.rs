@@ -3374,24 +3374,30 @@ impl<'ir> Writer<'ir, '_> {
                 unwritten.rounded_points
             )));
         }
-        losses.extend(cadmpeg_ir::codec::write::value_unwritable(
-            "USD",
-            "leaves out the prims whose geometry holds a point past the binary32 range of its \
+        losses.extend(
+            cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+                "USD",
+                "leaves out the prims whose geometry holds a point past the binary32 range of its \
              `point3f` coordinates",
-            unwritten.past_range_prims.iter().cloned(),
-        ));
-        losses.extend(cadmpeg_ir::codec::write::value_unwritable(
-            "USD",
-            "leaves out the attribute values past the binary32 range of their `float` type; \
+                unwritten.past_range_prims.iter().cloned(),
+            ),
+        );
+        losses.extend(
+            cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+                "USD",
+                "leaves out the attribute values past the binary32 range of their `float` type; \
              each attribute takes its fallback value",
-            unwritten.past_range_values.iter().cloned(),
-        ));
-        losses.extend(cadmpeg_ir::codec::write::value_unwritable(
-            "USD",
-            "leaves out the relationship targets and connections that name a prim left out, \
+                unwritten.past_range_values.iter().cloned(),
+            ),
+        );
+        losses.extend(
+            cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+                "USD",
+                "leaves out the relationship targets and connections that name a prim left out, \
              the joints that name one, and the prims whose references or inherits reach one",
-            unwritten.cut_links.iter().cloned(),
-        ));
+                unwritten.cut_links.iter().cloned(),
+            ),
+        );
         losses
     }
 }
