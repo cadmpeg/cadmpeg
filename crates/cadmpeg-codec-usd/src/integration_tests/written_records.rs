@@ -347,3 +347,142 @@ fn the_outer_loop_of_an_unclassified_face_is_written_first() {
         assert_eq!(sizes(decode(&text).ir()), [4, 3], "{text}");
     }
 }
+
+#[test]
+fn an_external_occurrence_with_physics_keeps_a_prim() {
+    let source = "#usda 1.0\ndef Xform \"Root\"\n{\n    def Xform \"Child\" (\n        prepend references = @./part.usda@\n    )\n    {\n    }\n}\n";
+    let base = decode(source).ir().clone();
+    let child = base
+        .model
+        .occurrences
+        .iter()
+        .find(|occurrence| occurrence.name.as_deref() == Some("./part.usda"))
+        .expect("external occurrence");
+    let occurrence_target = PhysicsTarget::Occurrence {
+        occurrence: child.id.clone(),
+    };
+    let definition_target = PhysicsTarget::Definition {
+        definition: child.prototype.clone(),
+    };
+    for (label, target) in [
+        ("occurrence", occurrence_target),
+        ("definition", definition_target),
+    ] {
+        let mut ir = base.clone();
+        ir.model.mass_properties.push(MassProperties {
+            mass: PositiveReal::new(3.0),
+            ..MassProperties::new(
+                "test:model:mass-properties#child"
+                    .to_owned()
+                    .try_into()
+                    .unwrap(),
+                target.into(),
+            )
+        });
+        let (text, _) = encode(&ir);
+        assert!(
+            text.contains("PhysicsMassAPI") && text.contains("float physics:mass = 3"),
+            "{label}: {text}"
+        );
+        assert!(
+            !has(&losses(&ir), "export.physics-not-written"),
+            "{label}: {text}"
+        );
+    }
+}
+
+#[test]
+fn an_unshared_definition_name_is_written_or_reported() {
+    let source = format!("#usda 1.0\ndef Xform \"Part\"\n{{\n    def Mesh \"M\"\n    {{\n        {MESH}\n    }}\n}}\n");
+    let base = decode(&source).ir().clone();
+    let part = base
+        .model
+        .occurrences
+        .iter()
+        .find(|occurrence| occurrence.name.as_deref() == Some("Part"))
+        .expect("Part occurrence");
+    let mut unnamed = base.clone();
+    unnamed
+        .model
+        .product_definitions
+        .iter_mut()
+        .find(|definition| definition.id == part.prototype)
+        .unwrap()
+        .source_name = Some("Bolt (M6)".to_owned());
+    unnamed
+        .model
+        .occurrences
+        .iter_mut()
+        .find(|occurrence| occurrence.id == part.id)
+        .unwrap()
+        .name = None;
+    let (text, _) = encode(&unnamed);
+    assert!(
+        text.contains("displayName = \"Bolt (M6)\""),
+        "unnamed occurrence should carry definition displayName:\n{text}"
+    );
+
+    let mut named = unnamed;
+    named
+        .model
+        .occurrences
+        .iter_mut()
+        .find(|occurrence| occurrence.id == part.id)
+        .unwrap()
+        .name = Some("Bolt:1".to_owned());
+    let (text, report) = encode(&named);
+    let kept = text.contains("Bolt (M6)");
+    let reported = report.losses.iter().any(|loss| {
+        loss.message.contains("Bolt (M6)") || loss.message.contains(part.prototype.as_str())
+    });
+    assert!(
+        kept || reported,
+        "named occurrence dropped definition name without report:\n{text}\n{:?}",
+        report.losses
+    );
+}
+
+#[test]
+fn a_collider_approximation_on_an_occurrence_is_written_on_a_mesh_or_reported() {
+    let source = format!(
+        "#usda 1.0\ndef Xform \"Group\"\n{{\n    def Mesh \"A\"\n    {{\n        {MESH}\n    }}\n    def Mesh \"B\"\n    {{\n        {MESH}\n    }}\n}}\n"
+    );
+    let base = decode(&source).ir().clone();
+    let group = base
+        .model
+        .occurrences
+        .iter()
+        .find(|occurrence| occurrence.name.as_deref() == Some("Group"))
+        .expect("Group occurrence");
+    for (label, target) in [
+        (
+            "occurrence",
+            PhysicsTarget::Occurrence {
+                occurrence: group.id.clone(),
+            },
+        ),
+        (
+            "definition",
+            PhysicsTarget::Definition {
+                definition: group.prototype.clone(),
+            },
+        ),
+    ] {
+        let mut ir = base.clone();
+        ir.model.colliders.push(Collider::new(
+            crate::ids::collider("group_hull"),
+            target.into(),
+            ColliderShape::ConvexHull,
+            true,
+        ));
+        let (text, _) = encode(&ir);
+        assert!(
+            !text.contains("PhysicsMeshCollisionAPI"),
+            "{label}: put PhysicsMeshCollisionAPI on an Xform:\n{text}"
+        );
+        assert!(
+            has(&losses(&ir), "export.physics-not-written"),
+            "{label}: expected export.physics-not-written:\n{text}"
+        );
+    }
+}

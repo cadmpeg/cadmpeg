@@ -620,11 +620,32 @@ impl Builder<'_, '_, '_, '_> {
             }
         }
         let definition = self.definition_key(prim);
-        let visibility = crate::schema::token(prim, "visibility", &mut self.issues);
-        let purpose = crate::schema::token(prim, "purpose", &mut self.issues);
-        let visible = (visibility.as_deref() == Some("invisible")
-            || matches!(purpose.as_deref(), Some("guide" | "proxy")))
-        .then_some(false);
+        let mut unread = Vec::new();
+        let shown = crate::schema::choice(
+            prim,
+            "visibility",
+            &[("inherited", true), ("invisible", false)],
+            &mut self.issues,
+            &mut unread,
+        )
+        .unwrap_or(true);
+        let rendered = crate::schema::choice(
+            prim,
+            "purpose",
+            &[
+                ("default", true),
+                ("render", true),
+                ("proxy", false),
+                ("guide", false),
+            ],
+            &mut self.issues,
+            &mut unread,
+        )
+        .unwrap_or(true);
+        for name in unread {
+            *self.tallies.unread_properties.entry(name).or_default() += 1;
+        }
+        let visible = (!shown || !rendered).then_some(false);
         let first = self.definitions.insert(definition.clone());
         if first {
             self.definition(prim, role, &definition)?;
@@ -956,6 +977,13 @@ impl Builder<'_, '_, '_, '_> {
         key: &str,
         mesh: &MeshData,
     ) -> Result<Option<(Tessellation, Option<Color>)>, CodecError> {
+        for name in &mesh.unread_tokens {
+            *self
+                .tallies
+                .unread_properties
+                .entry(name.clone())
+                .or_default() += 1;
+        }
         let coordinate_values: usize = mesh
             .texture_coordinates
             .iter()
@@ -1379,6 +1407,7 @@ impl Builder<'_, '_, '_, '_> {
                 paths: vec![texture.file.clone()],
                 bump: (slot.kind == SlotKind::Normal).then_some(BumpMap {
                     normal_map: Some(true),
+                    normal_scale: texture.normal_scale.and_then(FiniteReal::new),
                     ..BumpMap::new()
                 }),
                 ..TextureRef::new(
@@ -1565,6 +1594,13 @@ impl Builder<'_, '_, '_, '_> {
                 return Ok(None);
             }
         };
+        for name in &patch.unread_tokens {
+            *self
+                .tallies
+                .unread_properties
+                .entry(name.clone())
+                .or_default() += 1;
+        }
         let Some(surface) = self.patch_surface(&patch) else {
             let decreasing = |knots: &[f64]| knots.windows(2).any(|pair| pair[1] < pair[0]);
             let cause = if decreasing(&patch.u_knots) || decreasing(&patch.v_knots) {

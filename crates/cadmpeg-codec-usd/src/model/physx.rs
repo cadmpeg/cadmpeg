@@ -180,13 +180,17 @@ impl super::Builder<'_, '_, '_, '_> {
                                 dimension: dim.dimension(),
                             })
                     }
-                    Read::Targets(paths) => paths
-                        .iter()
-                        .map(|path| self.physx_target(path, &occurrences))
-                        .collect::<Option<Vec<_>>>()
-                        .map(|targets| SolverValue::Targets {
-                            targets: targets.into_iter().map(Into::into).collect(),
-                        }),
+                    Read::Targets(paths) => (!paths.is_empty())
+                        .then(|| {
+                            paths
+                                .iter()
+                                .map(|path| self.physx_target(path, &occurrences))
+                                .collect::<Option<Vec<_>>>()
+                                .map(|targets| SolverValue::Targets {
+                                    targets: targets.into_iter().map(Into::into).collect(),
+                                })
+                        })
+                        .flatten(),
                 };
                 match value {
                     Some(value) => {

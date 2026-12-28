@@ -1740,3 +1740,63 @@ fn spherical_options_survive_a_write() {
         }
     }
 }
+
+#[test]
+fn a_finite_joint_limit_that_overflows_in_millimetres_is_reported() {
+    let prismatic = r#"#usda 1.0
+(
+    metersPerUnit = 1
+)
+def Xform "A"
+{
+}
+def Xform "B"
+{
+}
+def PhysicsPrismaticJoint "Slide"
+{
+    rel physics:body0 = </A>
+    rel physics:body1 = </B>
+    double physics:upperLimit = 1e306
+}
+"#;
+    let decoded = decode(prismatic);
+    let losses = &decoded.report().losses;
+    assert!(
+        losses.iter().any(|loss| {
+            loss.code == crate::loss::UsdLossCode::JointPropertyNotTransferred.kind()
+                && loss.message.contains("physics:upperLimit")
+        }),
+        "{losses:#?}"
+    );
+
+    let generic = r#"#usda 1.0
+(
+    metersPerUnit = 1
+)
+def Xform "A"
+{
+}
+def Xform "B"
+{
+}
+def PhysicsJoint "Gen" (
+    prepend apiSchemas = ["PhysicsLimitAPI:transX"]
+)
+{
+    rel physics:body0 = </A>
+    rel physics:body1 = </B>
+    double limit:transX:physics:low = 0
+    double limit:transX:physics:high = 1e306
+}
+"#;
+    let decoded = decode(generic);
+    let losses = &decoded.report().losses;
+    assert!(
+        losses.iter().any(|loss| {
+            loss.code == crate::loss::UsdLossCode::JointPropertyNotTransferred.kind()
+                && loss.message.contains("limit:transX:physics:high")
+        }),
+        "{losses:#?}"
+    );
+}
