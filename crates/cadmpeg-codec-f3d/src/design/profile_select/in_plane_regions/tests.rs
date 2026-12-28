@@ -14,7 +14,7 @@ use crate::loss::F3dLossCode;
 use crate::test_support::region_selection::sketch_placement;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_f3d_native::ids::{native_stream, neutral_spatial_sketch_curve_id};
+use cadmpeg_f3d_native::ids::{native_stream, neutral_sketch_curve_id};
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
 };
@@ -202,7 +202,7 @@ fn with_extrude<T>(
         .iter()
         .map(|(primary, geometry)| {
             SpatialSketchEntity::new(
-                neutral_spatial_sketch_curve_id(&id, u64::from(*primary), 0),
+                neutral_sketch_curve_id(&id, u64::from(*primary), 0),
                 id.clone(),
                 placed(geometry),
             )
@@ -305,7 +305,7 @@ fn assert_pieces(profile: &ProfileRef, expected: &[(u32, Option<[f64; 2]>)]) {
     };
     assert_eq!(pieces.len(), expected.len(), "{pieces:?}");
     for (primary, interval) in expected {
-        let entity = neutral_spatial_sketch_curve_id(sketch, u64::from(*primary), 0);
+        let entity = neutral_sketch_curve_id(sketch, u64::from(*primary), 0);
         let piece = pieces
             .iter()
             .find(|piece| piece.entity == entity)

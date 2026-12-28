@@ -20,7 +20,7 @@ use crate::test_support::multiple_profiles::{
     fixture_with_member_ring, fixture_with_nested_records,
 };
 use crate::test_support::zip_fixture::with_scan;
-use cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id;
+use cadmpeg_f3d_native::ids::neutral_sketch_curve_id;
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use cadmpeg_f3d_native::records::sketch_geometry::SketchText;
@@ -146,7 +146,7 @@ fn spatial_section(shapes: &[SpatialSketchGeometry], linear_tolerance: f64) -> (
     let entities: Vec<SpatialSketchEntity> = (1..)
         .zip(shapes)
         .map(|(primary, shape)| {
-            let curve = neutral_spatial_sketch_curve_id(&id, primary, 0);
+            let curve = neutral_sketch_curve_id(&id, primary, 0);
             SpatialSketchEntity::new(curve, id.clone(), shape.clone())
         })
         .collect();

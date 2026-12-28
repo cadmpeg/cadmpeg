@@ -259,7 +259,7 @@ fn bounded_plane_chart_omits_loss_when_closed_outer_loop_is_enclosed() {
     assert_eq!(patch.recovery.untransferred_plane_bounds, None);
     let edges = patch.sides.iter().map(|side| (side.edge, side)).collect();
     let reused = face
-        .recover_from_shell_edges(&edges)
+        .recover_from_shell_edges(&edges, &mut crate::nurbs::LaneRefusals::new())
         .expect("established planar edges");
     assert_eq!(reused.recovery.untransferred_plane_bounds, None);
     for candidate in [patch, reused] {
