@@ -4301,14 +4301,17 @@ mod tests {
             member_nurbs_seeds: [None; 2],
             side_blends: Vec::new(),
         });
-        let _ = sentinel_spines.budget.solve_guarded(
-            (&ctx, None),
-            (&[&sentinel_spines.memo], &sentinel_spines.memo),
-            Some(key),
-            |_, _| false,
-            || Ok::<_, ()>(sentinel),
-            |solved| solved.bytes(),
-        );
+        assert!(sentinel_spines
+            .budget
+            .solve_guarded(
+                (&ctx, None),
+                (&[&sentinel_spines.memo], &sentinel_spines.memo),
+                Some(key),
+                |_, _| false,
+                || Ok::<_, ()>(sentinel),
+                |solved| solved.bytes(),
+            )
+            .is_ok());
         preseeded.nurbs_seeds.borrow_mut().push((
             std::ptr::from_ref(nurbs_hit),
             other_uv,

@@ -139,6 +139,7 @@ fn zero_height_band_seam_emits_no_point_moves() {
     };
     use cadmpeg_ir::units::FinitePoint3;
 
+    const PROFILE: ParasolidIdentityProfile<'static> = ParasolidIdentityProfile::new("test");
     let mut brep = ProjectedBrep::default();
     let surface_id = SurfaceId::mint("test:seam:surface#0").unwrap();
     brep.surfaces.push(Surface::new(
@@ -201,7 +202,6 @@ fn zero_height_band_seam_emits_no_point_moves() {
     }
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-    const PROFILE: ParasolidIdentityProfile<'static> = ParasolidIdentityProfile::new("test");
     let host =
         ParasolidProjectionPolicy::new(XtProfiles::new(&PROFILE, &ParasolidAnnotationProfile));
     let seams = super::synthesize_band_seams(

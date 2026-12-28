@@ -26,8 +26,10 @@ fn solve_restate_batch<C: Sync, V: Send, R: Send>(
     ctx: &DecodeContext<'_>,
     solves: Option<&ReplaySolves>,
     candidates: &[C],
-    build_key: impl Fn(&C, &mut CompactInputKey) -> Option<()>,
-    lookup: impl Fn(&ReplaySolves, &DecodeContext<'_>, &CompactInputKey) -> Option<V>,
+    (build_key, lookup): (
+        impl Fn(&C, &mut CompactInputKey) -> Option<()>,
+        impl Fn(&ReplaySolves, &DecodeContext<'_>, &CompactInputKey) -> Option<V>,
+    ),
     solve_cached: impl Fn(
             &ReplaySolves,
             &DecodeContext<'_>,
@@ -908,31 +910,33 @@ pub(crate) fn restate_refined_chart_edges(
         ctx,
         solves,
         &edge_tasks,
-        |&(_, _, geometry, domain, stated_range, endpoint_positions, _), key| {
-            if endpoint_positions.iter().all(Option::is_none) {
-                return None;
-            }
-            key.solved_curve(geometry.solved()?)?;
-            key.numbers(&domain)?;
-            match stated_range {
-                Some(r) => {
-                    key.add([1].into_iter())?;
-                    key.numbers(&r)?;
+        (
+            |&(_, _, geometry, domain, stated_range, endpoint_positions, _), key| {
+                if endpoint_positions.iter().all(Option::is_none) {
+                    return None;
                 }
-                None => key.add([0].into_iter())?,
-            }
-            for pos in endpoint_positions {
-                match pos {
-                    Some(p) => {
+                key.solved_curve(geometry.solved()?)?;
+                key.numbers(&domain)?;
+                match stated_range {
+                    Some(r) => {
                         key.add([1].into_iter())?;
-                        key.points(&[p])?;
+                        key.numbers(&r)?;
                     }
                     None => key.add([0].into_iter())?,
                 }
-            }
-            Some(())
-        },
-        ReplaySolves::lookup_restate_chart_edge,
+                for pos in endpoint_positions {
+                    match pos {
+                        Some(p) => {
+                            key.add([1].into_iter())?;
+                            key.points(&[p])?;
+                        }
+                        None => key.add([0].into_iter())?,
+                    }
+                }
+                Some(())
+            },
+            ReplaySolves::lookup_restate_chart_edge,
+        ),
         |solves, ctx, key, run| solves.restate_chart_edge(ctx, key, run),
         |ctx, &(_, _, geometry, domain, stated_range, endpoint_positions, _)| {
             compute_edge(ctx, geometry, domain, stated_range, endpoint_positions)
@@ -1070,16 +1074,18 @@ fn restate_refined_chart_pcurves(
         ctx,
         solves,
         &candidates,
-        |&(index, pcurve_range, surface, geometry, domain), key| {
-            let pcurve = &brep.pcurves[index];
-            key.pcurve(&pcurve.geometry)?;
-            key.numbers(&pcurve_range)?;
-            key.surface(surface)?;
-            key.solved_curve(geometry.solved()?)?;
-            key.numbers(&domain)?;
-            key.add([u64::from(once_used.contains(&index))].into_iter())
-        },
-        ReplaySolves::lookup_restate_chart_pcurve,
+        (
+            |&(index, pcurve_range, surface, geometry, domain), key| {
+                let pcurve = &brep.pcurves[index];
+                key.pcurve(&pcurve.geometry)?;
+                key.numbers(&pcurve_range)?;
+                key.surface(surface)?;
+                key.solved_curve(geometry.solved()?)?;
+                key.numbers(&domain)?;
+                key.add([u64::from(once_used.contains(&index))].into_iter())
+            },
+            ReplaySolves::lookup_restate_chart_pcurve,
+        ),
         |solves, ctx, key, run| solves.restate_chart_pcurve(ctx, key, run),
         |ctx, &(index, pcurve_range, surface, geometry, domain)| {
             restated_chart_pcurve(
@@ -4223,7 +4229,10 @@ fn stage_nurbs_derived(
     let items = derived
         .into_iter()
         .map(|record| {
-            let range = record.pcurve.parameter_range().map(|range| range.get());
+            let range = record
+                .pcurve
+                .parameter_range()
+                .map(cadmpeg_ir::units::FiniteVector::get);
             (record.coedge, record.pcurve, range)
         })
         .collect();
@@ -4960,14 +4969,14 @@ mod tests {
         };
         use cadmpeg_ir::units::FinitePoint3;
 
-        let floor_id = SurfaceId::mint("test:tol:floor").unwrap();
-        let wall_id = SurfaceId::mint("test:tol:wall").unwrap();
-        let blend_id = SurfaceId::mint("test:tol:blend").unwrap();
-        let spine_id = CurveId::mint("test:tol:spine").unwrap();
-        let construction_id = ProceduralSurfaceId::mint("test:tol:blend-c").unwrap();
-        let face_id = FaceId::mint("test:tol:face").unwrap();
-        let shell_id = ShellId::mint("test:tol:shell").unwrap();
-        let loop_id = LoopId::mint("test:tol:loop").unwrap();
+        let floor_id = SurfaceId::mint("test:tol:surface#floor").unwrap();
+        let wall_id = SurfaceId::mint("test:tol:surface#wall").unwrap();
+        let blend_id = SurfaceId::mint("test:tol:surface#blend").unwrap();
+        let spine_id = CurveId::mint("test:tol:curve#spine").unwrap();
+        let construction_id = ProceduralSurfaceId::mint("test:tol:psurf#blend-c").unwrap();
+        let face_id = FaceId::mint("test:tol:face#0").unwrap();
+        let shell_id = ShellId::mint("test:tol:shell#0").unwrap();
+        let loop_id = LoopId::mint("test:tol:loop#0").unwrap();
         let mut brep = ProjectedBrep::default();
         brep.surfaces.push(Surface::new(
             floor_id.clone(),
@@ -5116,12 +5125,12 @@ mod tests {
         use cadmpeg_ir::math::{Point3, Vector3};
 
         let make_key = |offset_distance: f64| {
-            let base_id = SurfaceId::mint("test:off:base").unwrap();
-            let offset_id = SurfaceId::mint("test:off:offset").unwrap();
-            let offset_proc = ProceduralSurfaceId::mint("test:off:offset-c").unwrap();
-            let floor_id = SurfaceId::mint("test:off:floor").unwrap();
-            let outer_id = SurfaceId::mint("test:off:outer").unwrap();
-            let outer_proc = ProceduralSurfaceId::mint("test:off:outer-c").unwrap();
+            let base_id = SurfaceId::mint("test:off:surface#base").unwrap();
+            let offset_id = SurfaceId::mint("test:off:surface#offset").unwrap();
+            let offset_proc = ProceduralSurfaceId::mint("test:off:psurf#offset-c").unwrap();
+            let floor_id = SurfaceId::mint("test:off:surface#floor").unwrap();
+            let outer_id = SurfaceId::mint("test:off:surface#outer").unwrap();
+            let outer_proc = ProceduralSurfaceId::mint("test:off:psurf#outer-c").unwrap();
             let surfaces = vec![
                 Surface::new(
                     base_id.clone(),
