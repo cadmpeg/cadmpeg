@@ -25,6 +25,7 @@ pub(crate) const SC_VERSION_V14_B: u32 = 0x9d;
 
 const PART_BREP_ITEM: u16 = 0x0c;
 const PLACEMENT_ITEM: u16 = 0x04;
+const SMARTPAINT_ITEM: u16 = 0x07;
 const ITEM_LEN: usize = 24;
 const ITEM_FLAGS: [u16; 3] = [0x0000, 0x0014, 0x8003];
 
@@ -101,6 +102,7 @@ pub(crate) struct LegacyPartObject {
     pub(crate) name: String,
     pub(crate) brep_span: Range<usize>,
     pub(crate) placement_span: Option<Range<usize>>,
+    pub(crate) smartpaint_span: Option<Range<usize>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,6 +116,7 @@ pub(crate) struct LegacyPartRecord<'a> {
     pub(crate) node: AccessNode,
     pub(crate) name: String,
     pub(crate) transform: Option<Transform>,
+    pub(crate) smartpaint: Option<crate::appearance::SmartPaint>,
     pub(crate) sats: Vec<View<'a>>,
     pub(crate) brep_offset: Option<usize>,
     pub(crate) brep_end: Option<usize>,
@@ -314,6 +317,10 @@ fn parse_part_object_at(bytes: &[u8], start: usize) -> Option<(LegacyPartObject,
     if brep_span.end < brep_span.start {
         return None;
     }
+    let smartpaint_span = items
+        .iter()
+        .find(|item| item.kind == SMARTPAINT_ITEM)
+        .map(|item| item.span.clone());
     let (id, name, mut s2) = object_head(bytes, head)?;
     let mut placement_span = None;
     let mut s2_items = 0usize;
@@ -342,6 +349,7 @@ fn parse_part_object_at(bytes: &[u8], start: usize) -> Option<(LegacyPartObject,
             name,
             brep_span,
             placement_span,
+            smartpaint_span,
         },
         s2,
     ))
@@ -575,6 +583,10 @@ pub(crate) fn resolve_parts<'a>(
             .placement_span
             .clone()
             .and_then(|span| parse_placement_transform(shape_data, span, contents.version));
+        let smartpaint = part
+            .smartpaint_span
+            .clone()
+            .and_then(|span| crate::appearance::parse_legacy_smartpaint(shape_data.window(), span));
         match (contents.version, brep) {
             (LegacyVersion::V14, Some(brep)) => {
                 let offset = part_brep_offset(shape_data, &part.brep_span).ok_or_else(|| {
@@ -588,6 +600,7 @@ pub(crate) fn resolve_parts<'a>(
                     node: node.clone(),
                     name: part.name.clone(),
                     transform,
+                    smartpaint,
                     sats,
                     brep_offset: Some(offset),
                     brep_end: Some(end),
@@ -599,6 +612,7 @@ pub(crate) fn resolve_parts<'a>(
                     node: node.clone(),
                     name: part.name.clone(),
                     transform,
+                    smartpaint,
                     sats,
                     brep_offset: None,
                     brep_end: None,

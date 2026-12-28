@@ -1734,6 +1734,20 @@ pub(crate) mod sketch_null_explicit_member_head {
     pub(crate) const TRANSFORM: usize = 22;
 }
 
+/// Byte offsets for the `sketch_short_explicit_member_head` record.
+///
+/// Spec §3.1. Record length 161 B.
+///
+/// ```text
+/// Offsets are relative to the indexed head-placement header.
+/// ```
+pub(crate) mod sketch_short_explicit_member_head {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 161;
+    /// Offset of `transform` (`f64[16]`, little-endian). Spec §3.1.
+    pub(crate) const TRANSFORM: usize = 21;
+}
+
 /// Byte offsets for the `sketch_explicit_member_head` record.
 ///
 /// Spec §3.1. Record length 162 B.
