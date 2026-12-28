@@ -821,8 +821,10 @@ current levels require those matrices and representative fixtures.
   missing and multiply matching records leave the standard carrier unchanged.
   The comparison takes both signs of zero as one value and rebuilds the third
   axis component as the standard record does.
-- An edge that takes its curve from a consolidated pcurve on a cylinder, cone,
-  sphere, or torus record keeps that pcurve on each face that has the frame of
+- An edge whose edge block resolves on one carrier only, and whose faces take no
+  pcurve from the block, still takes its curve from its consolidated pcurves.
+- An edge that takes its curve from a consolidated pcurve on a plane, cylinder,
+  cone, sphere, or torus record keeps that pcurve on each face that has the frame of
   the record. A face with another frame gets no pcurve from the record.
   When the edge names no face for its pcurves, the one face with that frame
   takes the pcurve.

@@ -1843,7 +1843,9 @@ mod tests {
     use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
     use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
     use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry};
-    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::geometry::procedural_curves::{
+        DirectedParameterRange, ProceduralCurveDefinition,
+    };
     use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
     use cadmpeg_ir::geometry::{
         Curve, CurveGeometry, ProceduralCurve, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
@@ -2054,7 +2056,7 @@ mod tests {
         assert_eq!(context.parameter_range(), range);
         let kept = context.sides()[0].pcurve.as_ref().expect("stored pcurve");
         assert_eq!(
-            kept.parameter_range.map(|range| range.endpoints()),
+            kept.parameter_range.map(DirectedParameterRange::endpoints),
             Some([2.0, 3.0])
         );
 
