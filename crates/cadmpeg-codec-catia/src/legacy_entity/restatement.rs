@@ -152,8 +152,9 @@ fn designs<'r, 'a>(
             .filter(|run| container_of(run) == Some(class))
             .collect::<Vec<_>>()
     };
-    let has_entity_table =
-        || -> Result<bool, CodecError> { Ok(!entity_table::parse_runs(ctx, data)?.is_empty()) };
+    let has_entity_table = || -> Result<bool, CodecError> {
+        Ok(!entity_table::parse_runs(ctx, data)?.runs.is_empty())
+    };
     let mut selected = held(PART_CONTAINER);
     if selected.is_empty() {
         selected = runs

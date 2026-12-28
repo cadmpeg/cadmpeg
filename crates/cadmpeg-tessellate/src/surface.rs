@@ -11,7 +11,7 @@ use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::compare::floats_agree;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::edge_range::model_curve_interval;
-use cadmpeg_ir::eval::foot::{surface_foot, FootAxis, FootJet, FootSearch};
+use cadmpeg_ir::eval::foot::{other_end, surface_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::swept::{SweepMotion, SweptSurface};
 use cadmpeg_ir::eval::{
     analytic_surface_parameters_solved, nurbs_domain_knots, nurbs_surface_isocurve,
@@ -33,7 +33,6 @@ use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use crate::plane::{angle, cross, distance, length, Uv};
 use crate::refusal::Refusal;
 
-const SEAM_RATIO: f64 = 1e-9;
 const MISS_RATIO: f64 = 1e-6;
 const SEEDED_MISS_RATIO: f64 = 1e-3;
 const DENSE_GRID: u8 = 64;
@@ -521,17 +520,7 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
             if self.periods[axis].is_none() {
                 continue;
             }
-            let [low, high] = domain[axis];
-            let scale = (high - low).abs().max(1.0);
-            let at_end = |value: f64, end: f64| (value - end).abs() <= SEAM_RATIO * scale;
-            let opposite = if at_end(found[axis], high) {
-                Some(low)
-            } else if at_end(found[axis], low) {
-                Some(high)
-            } else {
-                None
-            };
-            let Some(opposite) = opposite else {
+            let Some(opposite) = other_end(domain[axis], found[axis]) else {
                 continue;
             };
             let mut restart = found;

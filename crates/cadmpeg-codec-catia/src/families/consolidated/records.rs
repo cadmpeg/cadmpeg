@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
+use crate::analytic::charts::{ConeChart, SphereChart, TorusChart};
 use crate::families::a5a8::records::{a5_surfaces_from_records, FreeformSurface};
 use crate::families::b2::records::{
     b2_adjacent_face_counted_owners_from_records, b2_circles_from_records,
@@ -30,8 +31,8 @@ use crate::families::b2::records::{
     b2_owner_identity_targets_from_records, b2_owner_packets_from_records,
     b2_plane_carriers_from_records, b2_plane_geometry, b2_sphere_geometry, b2_spheres_from_records,
     b2_tori_from_records, b2_torus_geometry, b2_use_metadata_from_records, ends_allocation_group,
-    B2Circle, B2Class25Descriptor, B2Cone, B2Cylinder, B2EdgeNode, B2EdgeParameters, B2FaceNode5f,
-    B2PlaneCarrier, B2Sphere, B2Torus, B2UseMetadata, B2UseSense,
+    B2Circle, B2Class25Descriptor, B2Cylinder, B2EdgeNode, B2EdgeParameters, B2FaceNode5f,
+    B2PlaneCarrier, B2UseMetadata, B2UseSense,
 };
 use crate::families::parameter_map::AffineMap;
 use crate::wire::bytes::{
@@ -389,9 +390,9 @@ pub(crate) struct ResolvedConsolidatedEdgeBlock {
 struct ConsolidatedCarriers<'a> {
     cylinders: &'a [B2Cylinder],
     circles: &'a [B2Circle],
-    cones: &'a [B2Cone],
-    spheres: &'a [B2Sphere],
-    tori: &'a [B2Torus],
+    cones: &'a [ConeChart],
+    spheres: &'a [SphereChart],
+    tori: &'a [TorusChart],
     planes: &'a [B2PlaneCarrier],
     nurbs_surfaces: &'a [FreeformSurface],
     cylinder_by_pos: HashMap<usize, usize>,
@@ -411,9 +412,9 @@ impl<'a> ConsolidatedCarriers<'a> {
     fn new(
         cylinders: &'a [B2Cylinder],
         circles: &'a [B2Circle],
-        cones: &'a [B2Cone],
-        spheres: &'a [B2Sphere],
-        tori: &'a [B2Torus],
+        cones: &'a [ConeChart],
+        spheres: &'a [SphereChart],
+        tori: &'a [TorusChart],
         planes: &'a [B2PlaneCarrier],
         nurbs_surfaces: &'a [FreeformSurface],
     ) -> Self {
