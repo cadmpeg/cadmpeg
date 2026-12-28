@@ -642,12 +642,66 @@ impl CarrierDecodes<'_> {
     ) -> Option<Result<(PcurveNurbs, bool), CodecError>> {
         self.decode_spec::<PcurveSpec>(ctx, CarrierSource::Tokens(tokens), selector)
     }
+
+    pub(super) fn pcurve_with_construction(
+        self,
+        ctx: &DecodeContext<'_>,
+        tokens: &TokenSlice,
+        selector: i64,
+        construction: &dyn Fn() -> Option<Result<DecodedProceduralCurve, CodecError>>,
+    ) -> Option<Result<(PcurveNurbs, bool), CodecError>> {
+        crate::nurbs::proc_curve::pcurve_for_selector_with_construction(
+            ctx,
+            tokens,
+            selector,
+            self.table,
+            construction,
+        )
+    }
+}
+
+/// A carrier decode outcome paired with the [`DecodeTrace`] needed to replay
+/// it against another [`DecodeContext`].
+pub(super) struct Traced<T> {
+    pub(super) value: Option<T>,
+    trace: DecodeTrace,
+}
+
+impl<T: Clone> Traced<T> {
+    /// Run `decode` and keep its [`DecodeTrace`]. When a resource refusal
+    /// occurs, the trace is dropped and the value is returned separately so
+    /// the caller does not cache a refused outcome.
+    pub(super) fn record(
+        ctx: &DecodeContext<'_>,
+        decode: impl FnOnce() -> Option<Result<T, CodecError>>,
+    ) -> Result<(Option<Self>, Option<T>), CodecError> {
+        let (value, trace) = ctx.record_trace(decode);
+        let value = value.transpose()?;
+        if ctx.resource_refusal().is_some() {
+            return Ok((None, value));
+        }
+        Ok((Some(Self { value, trace }), None))
+    }
+
+    pub(super) fn replay(&self, ctx: &DecodeContext<'_>) -> Option<Option<T>> {
+        ctx.accept_trace(&self.trace).then(|| self.value.clone())
+    }
+
+    pub(super) fn or_decode(
+        recorded: Option<&Self>,
+        ctx: &DecodeContext<'_>,
+        decode: impl FnOnce() -> Option<Result<T, CodecError>>,
+    ) -> Option<Result<T, CodecError>> {
+        match recorded.and_then(|entry| entry.replay(ctx)) {
+            Some(value) => value.map(Ok),
+            None => decode(),
+        }
+    }
 }
 
 struct Kept<T> {
     keep_alive: Option<TokenSlice>,
-    value: Option<T>,
-    trace: DecodeTrace,
+    traced: Traced<T>,
     table: u64,
 }
 
@@ -690,36 +744,37 @@ fn decode_keyed<T: Clone>(
         {
             return run();
         }
-        if ctx.accept_trace(&kept.trace) {
-            return kept.value.clone().map(Ok);
+        if let Some(value) = kept.traced.replay(ctx) {
+            return value.map(Ok);
         }
         return run();
     }
     let reused = decoded.0.borrow_mut().get_mut(&key).map(|kept| {
         kept.table = table;
-        ctx.accept_trace(&kept.trace).then(|| kept.value.clone())
+        kept.traced.replay(ctx)
     });
     match reused {
         Some(Some(value)) => return value.map(Ok),
         Some(None) => return run(),
         None => {}
     }
-    let (value, trace) = ctx.record_trace(run);
-    let value = match value {
-        Some(Err(error)) => return Some(Err(error)),
-        Some(Ok(value)) => Some(value),
-        None => None,
+    let (kept, value) = match Traced::record(ctx, run) {
+        Ok(recorded) => recorded,
+        Err(error) => return Some(Err(error)),
     };
-    if ctx.resource_refusal().is_none() {
-        decoded.0.borrow_mut().insert(
-            key,
-            Kept {
-                keep_alive: pin_tokens.cloned(),
-                value: value.clone(),
-                trace,
-                table,
-            },
-        );
+    match kept {
+        Some(traced) => {
+            let value = traced.value.clone();
+            decoded.0.borrow_mut().insert(
+                key,
+                Kept {
+                    keep_alive: pin_tokens.cloned(),
+                    traced,
+                    table,
+                },
+            );
+            value.map(Ok)
+        }
+        None => value.map(Ok),
     }
-    value.map(Ok)
 }
