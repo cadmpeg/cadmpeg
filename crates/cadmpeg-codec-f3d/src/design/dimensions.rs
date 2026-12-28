@@ -774,6 +774,19 @@ fn add_frames_outside_payloads(
         .flat_map(|constraint| constraint_parameters(&constraint.definition))
         .cloned()
         .collect::<HashSet<_>>();
+    let differs = |stated: &SketchConstraintDefinition| {
+        let mut settled = constraints
+            .iter()
+            .map(|constraint| &constraint.definition)
+            .filter(|definition| !matches!(definition, SketchConstraintDefinition::Native { .. }))
+            .filter(|definition| {
+                constraint_parameters(definition)
+                    .any(|of| constraint_parameters(stated).any(|parameter| parameter == of))
+            })
+            .peekable();
+        settled.peek().is_some() && settled.all(|definition| !same_statement(definition, stated))
+    };
+    let mut kept = Vec::new();
     read.retain_mut(|constraint| {
         let is_spatial = spatial.contains(&constraint.sketch)
             || constraint_parameters(&constraint.definition)
@@ -782,10 +795,16 @@ fn add_frames_outside_payloads(
         if is_spatial && !typed.ids.contains(frame) {
             constraint.driving = None;
         }
-        !is_spatial || !typed.outside.contains(frame)
+        let is_left = is_spatial && typed.outside.contains(frame);
+        if is_left && differs(&constraint.definition) {
+            kept.push(frame.to_owned());
+        }
+        !is_left
     });
     let (constraints, mut conflicts) =
         merge_typed_frame_constraints(constraints, read, typed, spatial);
+    conflicts.kept.extend(kept);
+    conflicts.kept.sort();
     conflicts.replaced.extend(replaced);
     conflicts.replaced.sort_by(|a, b| a.frame.cmp(&b.frame));
     (constraints, conflicts)

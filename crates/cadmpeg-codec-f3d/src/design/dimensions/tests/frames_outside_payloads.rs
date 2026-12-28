@@ -273,25 +273,22 @@ fn a_frame_outside_the_payloads_leaves_a_dimension_of_a_spatial_sketch() {
     let frame = format!("{STREAM}:design-dimension-annotation-frame#20");
     let parameter = ParameterId::mint("synthetic:test:parameter#d20").unwrap();
     let constraint = |sketch: &str, native_ref: &str, definition, driving| SketchConstraint {
-        id: SketchConstraintId::mint(format!("synthetic:test:constraint#{native_ref}")).unwrap(),
+        id: SketchConstraintId::mint(format!("synthetic:test:constraint#{sketch}")).unwrap(),
         sketch: SketchId::mint(format!("synthetic:test:sketch#{sketch}")).unwrap(),
         definition,
         driving,
         native_ref: Some(native_ref.to_owned()),
     };
-    let native = |sketch: &str, driving| {
-        let definition = SketchConstraintDefinition::Native {
-            native_kind: cadmpeg_core::nonblank_literal!("Diameter Dimension"),
-            native_state: None,
-            native_properties: std::collections::BTreeMap::new(),
-            entities: Vec::new(),
-            parameter: Some(parameter.clone()),
-            operands: Vec::new(),
-        };
-        constraint(sketch, "companion", definition, driving)
+    let native = SketchConstraintDefinition::Native {
+        native_kind: cadmpeg_core::nonblank_literal!("Diameter Dimension"),
+        native_state: None,
+        native_properties: std::collections::BTreeMap::new(),
+        entities: Vec::new(),
+        parameter: Some(parameter.clone()),
+        operands: Vec::new(),
     };
-    let diameter = SketchConstraintDefinition::Diameter {
-        entity: circle(101),
+    let diameter = |record| SketchConstraintDefinition::Diameter {
+        entity: circle(record),
         parameter: parameter.clone(),
     };
     let spatial = HashSet::from([SketchId::mint("synthetic:test:sketch#spatial").unwrap()]);
@@ -300,26 +297,35 @@ fn a_frame_outside_the_payloads_leaves_a_dimension_of_a_spatial_sketch() {
         outside: HashSet::from([frame.as_str()]),
         ..TypedFrames::default()
     };
-    for (constrained, named, stays) in [
-        ("spatial", "spatial", true),
-        ("spatial", "planar", true),
-        ("planar", "spatial", true),
-        ("planar", "planar", false),
-    ] {
-        let settled = native(constrained, None);
-        let stated = constraint(named, &frame, diameter.clone(), Some(false));
-        let (constraints, _) = add_frames_outside_payloads(
+    let add = |settled: &SketchConstraint, stated: &SketchConstraint| {
+        let driven = SketchConstraint {
+            driving: Some(false),
+            ..settled.clone()
+        };
+        add_frames_outside_payloads(
             (vec![settled.clone()], TypedFrameConflicts::default()),
-            vec![native(constrained, Some(false)), stated.clone()],
+            vec![driven, stated.clone()],
             &typed,
             &spatial,
-        );
-        if constrained == "spatial" {
-            assert_eq!(constraints, [settled], "{constrained} {named}");
-        } else if stays {
-            assert_eq!(constraints[0].definition, settled.definition);
-        } else {
-            assert_eq!(constraints, [stated], "{constrained} {named}");
+        )
+    };
+    let stated_in = |sketch| constraint(sketch, &frame, diameter(101), Some(false));
+
+    for named in ["spatial", "planar"] {
+        for (definition, reported) in [
+            (native.clone(), false),
+            (diameter(101), false),
+            (diameter(102), true),
+        ] {
+            let settled = constraint("spatial", "companion", definition, None);
+            let (constraints, conflicts) = add(&settled, &stated_in(named));
+            assert_eq!(constraints, [settled], "{named}");
+            assert_eq!(!conflicts.kept.is_empty(), reported, "{named}");
         }
     }
+    let settled = constraint("planar", "companion", native.clone(), None);
+    let (constraints, _) = add(&settled, &stated_in("spatial"));
+    assert_eq!(constraints[0].definition, native);
+    let stated = stated_in("planar");
+    assert_eq!(add(&settled, &stated).0, [stated]);
 }
