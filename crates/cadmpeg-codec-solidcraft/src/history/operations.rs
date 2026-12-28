@@ -433,11 +433,14 @@ impl Inputs<'_> {
 
     fn draft(&self, record: &Value) -> Option<FeatureOperation> {
         let faces = self.faces(record)?;
-        let name = record.get("neutral")?.as_str()?.to_ascii_uppercase();
-        if !matches!(name.as_str(), "XY" | "XZ" | "YZ") {
-            return None;
-        }
-        let frame = sketch::origin_plane(&name)?;
+        let neutral = record.get("neutral")?;
+        let frame = match neutral.as_str() {
+            Some(name) if matches!(name.to_ascii_uppercase().as_str(), "XY" | "XZ" | "YZ") => {
+                sketch::origin_plane(name)?
+            }
+            Some(_) => return None,
+            None => sketch::plane(neutral, self.scope, self.planes, 0)?,
+        };
         let normal = unit(frame.normal())?;
         let pull = match record.get("pull") {
             None | Some(Value::Null) => None,
@@ -513,26 +516,53 @@ impl Inputs<'_> {
     }
 
     fn fillet(&self, record: &Value) -> Option<FeatureOperation> {
-        let radius = self.positive(record.get("radius"))?;
-        let size = match record.get("style").and_then(|style| {
-            style
-                .as_str()
-                .or_else(|| style.get("type").and_then(Value::as_str))
-        }) {
-            None | Some("constant") => FilletSize::Radius(radius),
-            Some("chord") => FilletSize::Chord(radius),
+        let chord = match record
+            .get("style")
+            .and_then(|s| s.as_str().or_else(|| s.get("type").and_then(Value::as_str)))
+        {
+            None | Some("constant") => false,
+            Some("chord") => true,
             Some(_) => return None,
         };
+        let make_set = |edges, radius| FilletSet::Edges {
+            edges,
+            section: FilletSection {
+                size: Some(if chord {
+                    FilletSize::Chord(radius)
+                } else {
+                    FilletSize::Radius(radius)
+                }),
+                ..FilletSection::new()
+            },
+            spine: None,
+            hold: [None, None],
+        };
+        let edges = self.edges(record)?;
+        let sets = match record.get("edge_radii").filter(|v| !v.is_null()) {
+            None => vec![make_set(edges, self.positive(record.get("radius"))?)],
+            Some(radii) => {
+                let radii = radii.as_array()?;
+                let Picks::Named(members) = edges.picks else {
+                    return None;
+                };
+                let picks = members.as_slice();
+                if radii.is_empty() || radii.len() != picks.len() {
+                    return None;
+                }
+                picks
+                    .iter()
+                    .zip(radii)
+                    .map(|(p, r)| {
+                        Some(make_set(
+                            make::selection(vec![p.clone()])?,
+                            self.positive(Some(r))?,
+                        ))
+                    })
+                    .collect::<Option<Vec<_>>>()?
+            }
+        };
         Some(FeatureOperation::Fillet(Box::new(Fillet {
-            sets: vec![FilletSet::Edges {
-                edges: self.edges(record)?,
-                section: FilletSection {
-                    size: Some(size),
-                    ..FilletSection::new()
-                },
-                spine: None,
-                hold: [None, None],
-            }],
+            sets,
             ..Fillet::new(BlendControls::default())
         })))
     }
@@ -880,7 +910,16 @@ impl Inputs<'_> {
     fn section(&self, record: &Value) -> Option<Selection<Ordered>> {
         let sketch = record.get("sketch")?.as_u64()?;
         self.sketches.contains_key(&sketch).then_some(())?;
-        profile(record, sketch)
+        let selection = profile(record, sketch)?;
+        if let Picks::Named(picks) = &selection.picks {
+            let count = picks
+                .as_slice()
+                .iter()
+                .filter(|pick| matches!(pick.target, PickTarget::Native { .. }))
+                .count();
+            self.unread.set(self.unread.get() + count);
+        }
+        Some(selection)
     }
 
     fn sweep(&self, record: &Value) -> Option<FeatureOperation> {

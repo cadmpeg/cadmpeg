@@ -10,18 +10,23 @@ impl Serialize for StreamName {
     }
 }
 
+#[derive(Serialize)]
+struct Wire<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    format: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stream: Option<&'a StreamName>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    offset: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tag: Option<&'a str>,
+}
+
 impl Serialize for Provenance<AnnotationLocation, Option<u64>> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct Wire<'a> {
-            stream: &'a StreamName,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            offset: Option<u64>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            tag: Option<&'a str>,
-        }
         Wire {
-            stream: &self.location.stream,
+            format: None,
+            stream: Some(&self.location.stream),
             offset: self.offset,
             tag: self.tag.as_deref(),
         }
@@ -31,19 +36,10 @@ impl Serialize for Provenance<AnnotationLocation, Option<u64>> {
 
 impl Serialize for Provenance<SourceLocation> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct Wire<'a> {
-            format: &'a str,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            stream: Option<&'a StreamName>,
-            offset: u64,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            tag: Option<&'a str>,
-        }
         Wire {
-            format: &self.location.format,
+            format: Some(&self.location.format),
             stream: self.location.stream.as_ref(),
-            offset: self.offset,
+            offset: Some(self.offset),
             tag: self.tag.as_deref(),
         }
         .serialize(serializer)

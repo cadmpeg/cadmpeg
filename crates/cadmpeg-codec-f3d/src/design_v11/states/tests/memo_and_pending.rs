@@ -16,7 +16,7 @@
 //! plus deterministic later-fork eviction and wave resumption, and `DigestCache`
 //! hooked into `MemoryLedger`.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use cadmpeg_asm::history::{ExecutionAuthority, MemoryLedger};
@@ -287,12 +287,12 @@ fn t19_memo_hit_parity_with_consumed_unnamed_key_lost_working_and_unread_project
     };
     let make_first = || Target {
         bodies: vec![body_consumed.clone(), body_key_lost.clone()],
-        named: HashSet::new(),
+        named: Arc::default(),
         source: None,
     };
     let make_step_target = || Target {
         bodies: vec![body_consumed.clone()],
-        named: HashSet::new(),
+        named: Arc::default(),
         source: Some(super::super::steps::Source {
             projected_ends: 2,
             unknowns: Vec::new(),

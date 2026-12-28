@@ -230,3 +230,21 @@ fn boundaries_meet_where_an_edge_pair_intersects() {
     }
     assert!(answers.iter().all(|count| *count > 0));
 }
+
+#[test]
+fn triangulate_polygon_tracks_prev_edge_blocker_and_clips_cleanly() {
+    let polygon = [
+        Point2::new(-1.0, -1.0),
+        Point2::new(4.0, -3.0),
+        Point2::new(-1.0, 5.0),
+        Point2::new(-1.0, 2.0),
+        Point2::new(-6.0, 7.0),
+        Point2::new(-7.0, -7.0),
+        Point2::new(-6.0, -3.0),
+    ];
+    let trim = TrimPolygon::new(polygon.to_vec());
+    assert!(trim.is_simple(EPS_DISTANCE));
+    let triangles = triangulate_polygon(&trim, EPS_DISTANCE, &WorkBudget::new(10_000))
+        .expect("simple polygon triangulates");
+    assert_eq!(triangles.len(), polygon.len() - 2);
+}

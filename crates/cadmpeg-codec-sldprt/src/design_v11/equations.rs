@@ -30,6 +30,7 @@ use std::collections::{HashMap, HashSet};
 use crate::framed_string::text_at;
 use crate::sole::sole;
 use crate::stored::NATIVE_TO_IR;
+use crate::word::CLASS_TAG_BIT;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::{NamedCount, NonBlankString};
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
@@ -61,7 +62,6 @@ const RELATION: &[u8] = b"\xff\xff\x01\x00\x0c\x00moRelation_c";
 const SIDE: &[u8] = b"\xff\xff\x01\x00\x13\x00moRelEquationSide_c";
 const STRING: &[u8] = &crate::framed_string::MARKER;
 const AFTER_TEXT: usize = 6;
-const REPEAT: u16 = 0x8000;
 const SIDE_AFTER_RELATION: u16 = 2;
 
 const STORED_RELATIVE: f64 = 1e-9;
@@ -183,7 +183,7 @@ fn later_relation(payload: &[u8], from: usize, token: &mut Option<u16>) -> Optio
         let candidate = at
             .checked_sub(2)
             .and_then(|tag| View::u16_le_at(payload, tag))
-            .filter(|tag| tag & REPEAT != 0 && token.is_none_or(|known| known == *tag));
+            .filter(|tag| tag & CLASS_TAG_BIT != 0 && token.is_none_or(|known| known == *tag));
         if let Some(tag) = candidate {
             if let Some((text, end)) = text_at(payload, at) {
                 if let Some((side, form)) = after_text(payload, end) {
