@@ -112,6 +112,17 @@ fn turn_or_on_surface(triangle: [Point3; 3], point: Point3) -> Option<f64> {
     Some(num.portable_atan2(den) / (2.0 * std::f64::consts::PI))
 }
 
+/// Whether axis-aligned box `inner` (`[low, high]`) lies inside `outer`
+/// expanded by `slack` on every side.
+#[must_use]
+pub fn bbox_encloses(inner: [[f64; 3]; 2], outer: [[f64; 3]; 2], slack: f64) -> bool {
+    let [inner_low, inner_high] = inner;
+    let [outer_low, outer_high] = outer;
+    (0..3).all(|axis| {
+        inner_low[axis] >= outer_low[axis] - slack && inner_high[axis] <= outer_high[axis] + slack
+    })
+}
+
 /// The centroid of the largest triangle in `triangles`.
 #[must_use]
 pub fn largest_triangle_center(triangles: impl IntoIterator<Item = [Point3; 3]>) -> Option<Point3> {

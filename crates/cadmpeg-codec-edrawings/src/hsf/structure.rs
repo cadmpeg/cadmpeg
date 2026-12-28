@@ -9,7 +9,6 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use cadmpeg_core::convert::f32_from_f64;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
@@ -189,7 +188,7 @@ pub(super) struct Node {
     pub(super) includes_parent: Option<usize>,
     pub(super) parent: Option<usize>,
     pub(super) is_instance: bool,
-    pub(super) matrix: Option<[f32; 12]>,
+    pub(super) matrix: Option<Transform>,
     pub(super) body_path_ids: Vec<u32>,
     pub(super) refname_slot: Option<u32>,
     pub(super) name_slot: Option<u32>,
@@ -340,21 +339,6 @@ pub(super) fn column_transform(matrix: &[f32; 12], unit_scale: f64) -> Option<Tr
         [r1, r4, r7, ty * unit_scale],
         [r2, r5, r8, tz * unit_scale],
     ])
-}
-
-pub(super) fn compose_row(inner: &[f32; 12], outer: &[f32; 12]) -> Option<[f32; 12]> {
-    let composed = column_transform(outer, 1.0)?
-        .compose(column_transform(inner, 1.0)?)
-        .ok()?;
-    let [r0, r1, r2] = composed.affine_rows();
-    let raw = [
-        r0[0], r1[0], r2[0], r0[1], r1[1], r2[1], r0[2], r1[2], r2[2], r0[3], r1[3], r2[3],
-    ];
-    let mut out = [0.0_f32; 12];
-    for (slot, value) in out.iter_mut().zip(raw) {
-        *slot = f32_from_f64(value)?;
-    }
-    Some(out)
 }
 
 pub(super) fn is_numbered(name: &str, prefix: &str) -> bool {
@@ -1129,10 +1113,12 @@ impl Extractor<'_, '_, '_> {
                                 if std::mem::replace(&mut seen_matrix, true) {
                                     return true;
                                 }
-                                let placed = match &target.matrix {
-                                    Some(outer) => compose_row(&matrix, outer),
-                                    None => Some(matrix),
-                                };
+                                let placed = column_transform(&matrix, 1.0).and_then(|inner| {
+                                    match target.matrix {
+                                        Some(outer) => outer.compose(inner).ok(),
+                                        None => Some(inner),
+                                    }
+                                });
                                 let overflows = placed.is_none();
                                 target.matrix = placed.or(target.matrix);
                                 overflows

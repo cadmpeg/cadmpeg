@@ -3910,19 +3910,8 @@ fn preview_bytes<'a>(value: &PropertyValue<'a>) -> Option<(&'a [u8], &'static st
         }
         _ => return None,
     };
-    let media_type = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        "image/png"
-    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
-        "image/jpeg"
-    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        "image/gif"
-    } else if bytes.starts_with(b"BM") {
-        "image/bmp"
-    } else if bytes.starts_with(b"II*\0") || bytes.starts_with(b"MM\0*") {
-        "image/tiff"
-    } else {
-        return None;
-    };
+    let media_type = cadmpeg_ir::assets::image_media_type_from_bytes(bytes)
+        .filter(|mime| *mime != "image/webp")?;
     Some((bytes, media_type))
 }
 

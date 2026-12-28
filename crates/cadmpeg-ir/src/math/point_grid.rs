@@ -19,6 +19,7 @@ const MIN_CELL: f64 = 1.0e-6;
 #[derive(Debug, Clone)]
 pub struct PointGrid<P, const N: usize> {
     tolerance: f64,
+    cell_width: f64,
     points: Vec<P>,
     cells: HashMap<[i64; N], usize, FastBuildHasher>,
     before: Vec<Option<usize>>,
@@ -29,6 +30,18 @@ impl<P: Copy + Into<[f64; N]>, const N: usize> PointGrid<P, N> {
     pub fn new(tolerance: f64) -> Self {
         Self {
             tolerance,
+            cell_width: (4.0 * tolerance).max(MIN_CELL),
+            points: Vec::new(),
+            cells: HashMap::default(),
+            before: Vec::new(),
+        }
+    }
+
+    /// A grid without points whose cells have the stated edge `cell_width`.
+    pub fn with_cell_width(cell_width: f64) -> Self {
+        Self {
+            tolerance: 0.0,
+            cell_width,
             points: Vec::new(),
             cells: HashMap::default(),
             before: Vec::new(),
@@ -61,6 +74,17 @@ impl<P: Copy + Into<[f64; N]>, const N: usize> PointGrid<P, N> {
         let cell = self.cell(point.into(), 0.0);
         self.before.push(self.cells.insert(cell, number));
         number
+    }
+
+    /// The cell coordinates of `point` in this grid.
+    pub fn cell_of(&self, point: P) -> [i64; N] {
+        self.cell(point.into(), 0.0)
+    }
+
+    /// The numbers of the points stored in `cell`, in no order.
+    pub fn in_cell(&self, cell: [i64; N]) -> impl Iterator<Item = usize> + '_ {
+        let last = self.cells.get(&cell).copied();
+        std::iter::successors(last, |number| self.before[*number])
     }
 
     /// The lowest number of a point near `point`.
@@ -112,25 +136,11 @@ impl<P: Copy + Into<[f64; N]>, const N: usize> PointGrid<P, N> {
         let reach = 1.5 * self.tolerance;
         let low = self.cell(point.into(), -reach);
         let high = self.cell(point.into(), reach);
-        let mut next = Some(low);
-        let cells = std::iter::from_fn(move || {
-            let cell = next?;
-            next = (0..N).find(|axis| cell[*axis] < high[*axis]).map(|axis| {
-                let mut after = cell;
-                after[..axis].copy_from_slice(&low[..axis]);
-                after[axis] += 1;
-                after
-            });
-            Some(cell)
-        });
-        cells.flat_map(|cell| {
-            let last = self.cells.get(&cell).copied();
-            std::iter::successors(last, |number| self.before[*number])
-        })
+        range_cells(low, high).flat_map(|cell| self.in_cell(cell))
     }
 
     fn cell(&self, point: [f64; N], offset: f64) -> [i64; N] {
-        let width = (4.0 * self.tolerance).max(MIN_CELL);
+        let width = self.cell_width;
         if !width.is_finite() {
             return [0; N];
         }
@@ -156,6 +166,32 @@ impl<P: Copy + Into<[f64; N]>, const N: usize> PointGrid<P, N> {
             }
         })
     }
+}
+
+/// Yields every cell in the inclusive box `[low, high]`.
+pub fn range_cells<const N: usize>(
+    low: [i64; N],
+    high: [i64; N],
+) -> impl Iterator<Item = [i64; N]> {
+    let mut next = (0..N).all(|axis| low[axis] <= high[axis]).then_some(low);
+    std::iter::from_fn(move || {
+        let cell = next?;
+        next = (0..N).find(|axis| cell[*axis] < high[*axis]).map(|axis| {
+            let mut after = cell;
+            after[..axis].copy_from_slice(&low[..axis]);
+            after[axis] += 1;
+            after
+        });
+        Some(cell)
+    })
+}
+
+/// Yields `cell` and its immediate neighbors along each axis (up to `3^N`
+/// cells, skipping coordinates outside `i64`).
+pub fn neighbor_cells<const N: usize>(cell: [i64; N]) -> impl Iterator<Item = [i64; N]> {
+    let low = cell.map(|c| c.checked_sub(1).unwrap_or(c));
+    let high = cell.map(|c| c.checked_add(1).unwrap_or(c));
+    range_cells(low, high)
 }
 
 fn distance<const N: usize>(left: [f64; N], right: [f64; N]) -> f64 {
