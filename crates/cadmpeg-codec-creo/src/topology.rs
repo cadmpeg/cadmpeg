@@ -73,6 +73,7 @@ pub(crate) struct Loop {
 }
 
 impl Loop {
+    #[cfg(test)]
     pub(crate) fn new(
         face_id: Option<NonZeroU32>,
         half_edges: Vec<HalfEdgeId>,

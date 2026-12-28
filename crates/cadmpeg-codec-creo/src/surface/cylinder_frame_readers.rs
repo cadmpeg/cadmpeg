@@ -707,6 +707,7 @@ pub(super) fn decode_complete_directrix_interval_cylinder_frame(
     )
 }
 
+#[cfg(test)]
 pub(super) fn unique_positional_cylinder_frame(
     candidates: impl IntoIterator<Item = PositionalCylinderFrame>,
 ) -> Option<PositionalCylinderFrame> {
