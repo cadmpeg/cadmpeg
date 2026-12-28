@@ -1205,9 +1205,8 @@ impl<'a> StateTailsIndex<'a> {
     }
 
     /// The loss that names holes whose state is that of their thread by an
-    /// assumption: no result body of the two is current, and the hole does not
-    /// link the thread. A hole that is rolled back or has no result has no such
-    /// state.
+    /// assumption: no result body of the two is current, and no scope links the
+    /// thread. A hole without a result has no such state.
     fn assumed_results<'h>(
         &self,
         ctx: &DecodeContext<'_>,
@@ -1216,15 +1215,17 @@ impl<'a> StateTailsIndex<'a> {
         if !ctx.wants(Product::StoredStates) {
             return None;
         }
+        let linked = self.entries.iter().flat_map(|(stream, _, scope)| {
+            let records = scope.linked_scopes.iter();
+            records.map(move |record| (*stream, *record))
+        });
+        let linked = linked.collect::<HashSet<_>>();
         let assumed = self.entries.iter().filter_map(|&(stream, record, scope)| {
             let thread = self.thread_results.get(&(stream, record))?;
             let history = history_of(&scope.id)?;
-            let has_state = scope
-                .tail_flags
-                .is_none_or(|flags| !flags.no_result && !flags.rolled_back);
-            let is_assumed = has_state
-                && scope.output_bodies.is_empty()
-                && !scope.linked_scopes.contains(&thread.record_index)
+            let is_assumed = scope.output_bodies.is_empty()
+                && scope.tail_flags.is_none_or(|flags| !flags.no_result)
+                && !linked.contains(&(stream, thread.record_index))
                 && history_of(&thread.id) == Some(history);
             is_assumed.then_some(scope.id.as_str())
         });
@@ -1232,7 +1233,7 @@ impl<'a> StateTailsIndex<'a> {
         (!holes.is_empty()).then(|| {
             F3dLossCode::HistoryHoleThreadStateAssumed.note_records(
                 &holes,
-                "Hole scope(s) have no current result body and do not link their Thread. The state after such a Hole is assumed to be the state after its Thread.",
+                "Hole scope(s) have no current result body, and no scope links their Thread. The state after such a Hole is assumed to be the state after its Thread.",
             )
         })
     }
