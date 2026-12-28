@@ -4959,7 +4959,10 @@ fn decode_pcurves(
     let key = match IdentityKey::try_new(key.to_owned()) {
         Ok(key) => key,
         Err(error) => {
-            warnings.push(format_args!("Brep pcurve identity key is invalid: {error}"));
+            warnings.push_coded(
+                RhinoLossCode::TrimPcurveDropped,
+                format_args!("Brep pcurve identity key is invalid: {error}"),
+            );
             return Ok(DecodedPcurves {
                 ids,
                 values,
@@ -5062,7 +5065,12 @@ fn decode_pcurves(
             }
         };
         if invalid_point {
-            warnings.push(format_args!("trim {index} C2 has an invalid NURBS shape: control_points contains a non-finite point"));
+            warnings.push_coded(
+                RhinoLossCode::TrimPcurveDropped,
+                format_args!(
+                    "trim {index} C2 has an invalid NURBS shape: control_points contains a non-finite point"
+                ),
+            );
             continue;
         }
         let id = {
@@ -5077,9 +5085,10 @@ fn decode_pcurves(
         let nurbs = match PcurveNurbs::new(nurbs.degree(), knots, poles, nurbs.periodic()) {
             Ok(nurbs) => nurbs,
             Err(error) => {
-                warnings.push(format_args!(
-                    "trim {index} C2 has an invalid NURBS shape: {error}"
-                ));
+                warnings.push_coded(
+                    RhinoLossCode::TrimPcurveDropped,
+                    format_args!("trim {index} C2 has an invalid NURBS shape: {error}"),
+                );
                 continue;
             }
         };
@@ -5094,9 +5103,10 @@ fn decode_pcurves(
             None => Some(nurbs),
         };
         let Some(nurbs) = nurbs else {
-            warnings.push(format_args!(
-                "trim {index} C2 has no finite image on its surface"
-            ));
+            warnings.push_coded(
+                RhinoLossCode::TrimPcurveDropped,
+                format_args!("trim {index} C2 has no finite image on its surface"),
+            );
             continue;
         };
 
