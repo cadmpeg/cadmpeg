@@ -188,14 +188,15 @@ fn same(left: &DesignRelaxedGuidText, right: &DesignRelaxedGuidText) -> bool {
     left.as_str().eq_ignore_ascii_case(right.as_str())
 }
 
-struct Reader<'a> {
+/// The components that the locator pairs of one Design stream name.
+pub(crate) struct Reader<'a> {
     bytes: &'a [u8],
     offsets: IndexedRecordOffsets,
     types: Vec<(String, u32)>,
 }
 
 impl<'a> Reader<'a> {
-    fn open(scan: &'a ContainerScan<'_>, stream: &str) -> Result<Option<Self>, CodecError> {
+    pub(crate) fn open(scan: &'a ContainerScan<'_>, stream: &str) -> Result<Option<Self>, CodecError> {
         let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
         else {
             return Ok(None);
@@ -223,16 +224,7 @@ impl<'a> Reader<'a> {
         operand: bool,
         places: &mut GroupPlaces,
     ) {
-        let [own, target] = group.frame.auxiliary_records.as_slice() else {
-            return;
-        };
-        let scope = group.scope_record_index;
-        let named = self
-            .place(scope, own.value)
-            .zip(self.place(scope, target.value))
-            .map(|(own, target)| LimitPlaces { own, target })
-            .filter(LimitPlaces::apart);
-        let Some(found) = named else {
+        let Some(found) = self.places(group).filter(LimitPlaces::apart) else {
             return;
         };
         if operand || selects_profile(group) {
@@ -258,6 +250,18 @@ impl<'a> Reader<'a> {
         if matches!(group.members(), [_]) && self.selects_in(group, &found.target) {
             places.limits.insert(group.id.clone(), found);
         }
+    }
+
+    /// The two components that the locators of `group` name.
+    pub(crate) fn places(&self, group: &DesignConstructionOperandGroup) -> Option<LimitPlaces> {
+        let [own, target] = group.frame.auxiliary_records.as_slice() else {
+            return None;
+        };
+        let scope = group.scope_record_index;
+        Some(LimitPlaces {
+            own: self.place(scope, own.value)?,
+            target: self.place(scope, target.value)?,
+        })
     }
 
     /// Whether each member of `group` is a recipe selection in the component of

@@ -173,6 +173,7 @@ fn sketch_derivation(projected: bool, kind: u32, results: &[Option<u32>]) -> Ske
         sibling_candidates: Vec::new(),
         sibling_occurrence_records: Vec::new(),
         assumed_source: None,
+        source_places: None,
     }
 }
 
@@ -207,6 +208,7 @@ fn solved(
         sketch_placements: placements,
         foot_origins: foot_origin,
         linear_tolerance: 1.0e-6,
+        naming_spaces: &[],
     });
     records.points.insert(
         (STREAM, 40),
@@ -216,7 +218,9 @@ fn solved(
         (STREAM, 41),
         Some((Some(43), cadmpeg_ir::math::Point2::new(0.0, 0.0))),
     );
-    records.of(STREAM, derivation).unwrap()
+    records
+        .of(STREAM, derivation, Transform::identity())
+        .unwrap()
 }
 
 #[test]

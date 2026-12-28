@@ -3430,6 +3430,7 @@ fn extend_related_design_records(
             sketch_placements: &design.design_sketch_placements,
             foot_origins: &foot_origins,
             linear_tolerance: geometry.tolerances.linear.get(),
+            naming_spaces: &prereqs.design_component_naming_spaces,
             timelines,
             headers: &design.design_record_headers,
             recipes: &prereqs.construction_recipes,

@@ -728,6 +728,7 @@ pub(crate) struct PostRelatedHistoryInputs<'a> {
     pub(crate) sketch_placements: &'a [cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement],
     pub(crate) foot_origins: &'a std::collections::BTreeSet<String>,
     pub(crate) linear_tolerance: f64,
+    pub(crate) naming_spaces: &'a [cadmpeg_f3d_native::records::recipes::DesignComponentNamingSpace],
     pub(crate) timelines: &'a [cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline],
     pub(crate) headers: &'a [cadmpeg_f3d_native::records::decal::DesignRecordHeader],
     pub(crate) recipes: &'a [cadmpeg_f3d_native::records::recipes::ConstructionRecipe],
@@ -788,6 +789,7 @@ fn bind_post_related_history_sweep_workers(
         sketch_placements,
         foot_origins,
         linear_tolerance,
+        naming_spaces,
         timelines,
         headers,
         recipes,
@@ -839,6 +841,7 @@ fn bind_post_related_history_sweep_workers(
         sketch_placements,
         foot_origins,
         linear_tolerance,
+        naming_spaces,
     };
     let derivation_prep = super::sketch_derivations::prepare_sketch_derivation_sources(
         scan,
@@ -1406,6 +1409,7 @@ mod tests {
                             sketch_placements: &[],
                             foot_origins: &empty_roots,
                             linear_tolerance: 1.0e-6,
+                            naming_spaces: &[],
                             timelines: &[],
                             headers: &[],
                             recipes: &[],

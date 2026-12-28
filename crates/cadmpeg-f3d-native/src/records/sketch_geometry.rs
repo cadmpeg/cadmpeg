@@ -3,6 +3,7 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
+use super::feature::extrude::limit_face::DesignOccurrencePlace;
 use super::references::DesignClassTag;
 use super::serde_column::SliceColumn;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
@@ -1578,6 +1579,12 @@ cadmpeg_core::named_optional_field!(
     "datum_source"
 );
 
+cadmpeg_core::named_optional_field!(
+    deserialize_source_places,
+    SketchDerivationPlaces,
+    "source_places"
+);
+
 /// The construction or origin entity that a direct persistent selection of a
 /// sketch derivation names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1660,7 +1667,17 @@ pub struct SketchDerivationAssumedSource {
 
 /// One sketch derivation record: a projection, inclusion or intersection of
 /// model geometry into a sketch, and the sketch records it made.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// The components of a sketch derivation at the pick.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SketchDerivationPlaces {
+    /// The component of the Sketch.
+    pub own: DesignOccurrencePlace,
+    /// The component that holds the source.
+    pub source: DesignOccurrencePlace,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SketchDerivation {
     pub id: String,
     pub record_index: u32,
@@ -1724,6 +1741,14 @@ pub struct SketchDerivation {
         deserialize_with = "deserialize_assumed_source"
     )]
     pub assumed_source: Option<SketchDerivationAssumedSource>,
+    /// The two components that the source selection group names, where the
+    /// source is an entity of the second one.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_source_places"
+    )]
+    pub source_places: Option<SketchDerivationPlaces>,
 }
 
 impl SketchDerivation {

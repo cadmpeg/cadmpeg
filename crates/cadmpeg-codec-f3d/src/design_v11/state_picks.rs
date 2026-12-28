@@ -880,10 +880,7 @@ fn resolve_sketch_derivation_picks(
         let mut changed = false;
         let mut assumed = false;
         for (index, pick) in picks.iter_mut().enumerate() {
-            if pick.resolved.is_some()
-                || pick.context.is_some()
-                || pick.target != (PickTarget::Native { within: None })
-            {
+            if pick.resolved.is_some() || pick.target != (PickTarget::Native { within: None }) {
                 continue;
             }
             let Some(NativeNameValue::Integers(values)) =
@@ -934,6 +931,7 @@ fn resolve_sketch_derivation_picks(
                     slot,
                     ..
                 } = assumed.slot;
+                let placed = assumed.elsewhere == pick.context.is_some();
                 let in_place = assumed.occurrences.iter().all(|occurrence| {
                     occurrence_breps
                         .get(&(stream, *occurrence))
@@ -942,6 +940,7 @@ fn resolve_sketch_derivation_picks(
                 });
                 if stored.is_empty()
                     || !in_place
+                    || !placed
                     || states.slot_entities(&stored, prefix, brep_source, entity_kind, slot) != 1
                 {
                     continue;
@@ -1308,6 +1307,8 @@ struct AssumedDerivationSlot<'a> {
     derivation: &'a str,
     slot: DerivationSlot<'a>,
     occurrences: &'a [u32],
+    /// Whether another occurrence than that of the Sketch holds the source.
+    elsewhere: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -1392,6 +1393,10 @@ impl<'a> DerivationSources<'a> {
                         derivation: &derivation.id,
                         slot: DerivationSlot::new(&derivation.id, &source.source),
                         occurrences: &source.occurrence_records,
+                        elsewhere: derivation
+                            .source_places
+                            .as_ref()
+                            .is_some_and(|places| !places.own.is_same_occurrence(&places.source)),
                     },
                 );
             }

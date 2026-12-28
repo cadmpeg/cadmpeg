@@ -64,7 +64,7 @@ use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::sketch_geometry::{SketchDerivation, SketchPointClosure};
 use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
 
-pub(super) mod datum_sources;
+pub(super) mod source_picks;
 mod points;
 mod relations;
 mod spatial;

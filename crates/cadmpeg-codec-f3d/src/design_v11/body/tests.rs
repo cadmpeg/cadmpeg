@@ -332,6 +332,15 @@ impl Document {
         &self,
         transfers: &HashMap<FeatureId, OccurrenceId>,
     ) -> Stated {
+        self.with_read(|read, places, spanned| {
+            self.stated_from(read, (places, spanned), transfers)
+        })
+    }
+
+    pub(in crate::design_v11) fn with_read<T>(
+        &self,
+        visit: impl FnOnce(&Read<'_>, &Places<'_>, &BTreeSet<ProductDefinitionId>) -> T,
+    ) -> T {
         let ids = self
             .records
             .design_parameter_scopes
@@ -375,6 +384,15 @@ impl Document {
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
+        visit(&read, &places, &spanned)
+    }
+
+    fn stated_from(
+        &self,
+        read: &Read<'_>,
+        (places, spanned): (&Places<'_>, &BTreeSet<ProductDefinitionId>),
+        transfers: &HashMap<FeatureId, OccurrenceId>,
+    ) -> Stated {
         let mut features = [Feature {
             component: self.component.clone(),
             native_ref: cadmpeg_ir::native::native_record_id(
@@ -390,8 +408,8 @@ impl Document {
             &[],
             &BTreeMap::new(),
             &self.records,
-            &places,
-            &spanned,
+            places,
+            spanned,
         );
         joined.extend(
             transfers
@@ -404,7 +422,7 @@ impl Document {
             project(
                 ctx,
                 &mut features,
-                &read,
+                read,
                 Inputs {
                     parameters: &self.parameters.iter().collect::<Vec<_>>(),
                     scopes: &self.records.design_parameter_scopes,
