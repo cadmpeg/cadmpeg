@@ -450,7 +450,15 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
             .as_ref()
             .and_then(|sketch| reader.travel(sketch, sheet, claim, &span));
         let stated = stored.is_some() || spec.is_some_and(|spec| spec.reversed.is_some());
-        reader.direction(claim, stored.is_some(), stated, cut, swept.as_ref())
+        reader.direction(
+            DirectionClaim {
+                reversed: claim,
+                stored: stored.is_some(),
+                stated,
+                cut,
+            },
+            swept.as_ref(),
+        )
     };
     let direction = spec
         .filter(|_| !record.properties.contains_key("Direction"))
@@ -572,6 +580,13 @@ const STARTS_AT: &str = "where an extrude starts";
 const ENDS_AT: &str = "the face an extrude ends at";
 
 const DEPTHS: [[&str; 2]; 2] = [["Depth", "D1"], ["Depth2", "D2"]];
+
+struct DirectionClaim {
+    reversed: bool,
+    stored: bool,
+    stated: bool,
+    cut: bool,
+}
 
 impl Reader<'_> {
     /// The direction of the start offset of a symmetric extrude whose profile plane is not placed.
@@ -938,12 +953,15 @@ impl Reader<'_> {
 
     fn direction(
         &mut self,
-        reversed: bool,
-        stored: bool,
-        stated: bool,
-        cut: bool,
+        claim: DirectionClaim,
         swept: Option<&Swept>,
     ) -> Option<ExtrudeDirection> {
+        let DirectionClaim {
+            reversed,
+            stored,
+            stated,
+            cut,
+        } = claim;
         let solid = &self.context.solid;
         let verdict = swept.and_then(|swept| solid.verdict(swept));
         let contradicted = verdict == Some(false);

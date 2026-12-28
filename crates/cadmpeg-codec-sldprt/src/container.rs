@@ -1831,11 +1831,11 @@ pub(crate) fn utf16_damage_note(section: &str) -> cadmpeg_ir::report::loss::Loss
     ))
 }
 
-pub(crate) fn decode_xml_text<'a>(
-    bytes: &'a [u8],
+pub(crate) fn decode_xml_text(
+    bytes: &[u8],
     strip_lead: bool,
     admit_utf16: impl FnOnce(usize) -> Result<(), CodecError>,
-) -> Result<DecodedXml<'a>, CodecError> {
+) -> Result<DecodedXml<'_>, CodecError> {
     let bytes = if strip_lead {
         match bytes.split_first() {
             Some((lead, rest)) if XML_LEAD_MARKERS.contains(lead) => rest,
