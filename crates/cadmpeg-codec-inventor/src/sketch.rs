@@ -2163,22 +2163,7 @@ pub(crate) fn project(
         previous_entity_count,
         read_entities.len(),
     )?;
-    let read_by_native = read_entities
-        .iter()
-        .filter_map(|entity| entity.native_ref.as_deref().map(|native| (native, entity)))
-        .collect::<HashMap<_, _>>();
-    let mut read_by_key = HashMap::new();
-    for raw in &inventory.entities {
-        if let Some(read) = read_by_native.get(raw.id().as_str()) {
-            read_by_key.insert(
-                (
-                    raw.identity.segment_token.as_str(),
-                    raw.identity.record_ordinal,
-                ),
-                *read,
-            );
-        }
-    }
+    let mut read_by_key = read_entities_by_key(inventory, &read_entities);
     let links = block::linked_curves(inventory, &raw_entities, &block_curves);
     read_by_key.extend(links.iter().map(|(key, curve)| (*key, *curve)));
     let axis_lines = inventory
@@ -2432,22 +2417,7 @@ pub(crate) fn project(
         stated_records.extend(instance.links.iter().cloned());
     }
     let stated_patterns = {
-        let read_by_native = read_entities
-            .iter()
-            .filter_map(|entity| Some((entity.native_ref.as_deref()?, entity)))
-            .collect::<HashMap<_, _>>();
-        let read_by_key = inventory
-            .entities
-            .iter()
-            .filter_map(|raw| {
-                let read = *read_by_native.get(raw.id().as_str())?;
-                let identity = &raw.identity;
-                Some((
-                    (identity.segment_token.as_str(), identity.record_ordinal),
-                    read,
-                ))
-            })
-            .collect::<HashMap<_, _>>();
+        let read_by_key = read_entities_by_key(inventory, &read_entities);
         pattern::transfer(
             inventory,
             &raw_entities,
@@ -2615,6 +2585,28 @@ pub(crate) fn project(
         stated_records,
         sketch_losses,
     })
+}
+
+fn read_entities_by_key<'a>(
+    inventory: &'a SketchInventory,
+    read_entities: &'a [read::ReadEntity],
+) -> HashMap<(&'a str, u32), &'a read::ReadEntity> {
+    let by_native = read_entities
+        .iter()
+        .filter_map(|entity| Some((entity.native_ref.as_deref()?, entity)))
+        .collect::<HashMap<_, _>>();
+    inventory
+        .entities
+        .iter()
+        .filter_map(|raw| {
+            let read = *by_native.get(raw.id().as_str())?;
+            let identity = &raw.identity;
+            Some((
+                (identity.segment_token.as_str(), identity.record_ordinal),
+                read,
+            ))
+        })
+        .collect()
 }
 
 pub(crate) fn exclude_face_placed(
