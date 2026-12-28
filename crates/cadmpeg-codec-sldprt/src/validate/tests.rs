@@ -299,3 +299,54 @@ fn native_validation_rejects_a_bare_parent_identifier_that_names_two_tags() {
     .iter()
     .any(|finding| finding.message.contains("names more than one feature")));
 }
+
+#[test]
+fn native_validation_rejects_mismatched_sketch_input_marker_count() {
+    let decoded = SldprtCodec
+        .decode(
+            &mut Cursor::new(sldprt_with_body_and_resolved_features(
+                &triangle_body(),
+                &[0, 1],
+            )),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
+    update_sldprt_native(&mut decoded.ir_mut(), |native| {
+        let lane = &mut native.feature_input_lanes[0];
+        let mut extra = lane.sketch_entities[0].clone();
+        extra.id = format!("{}:extra", lane.id);
+        extra.ordinal = u32::try_from(lane.sketch_entities.len()).expect("marker ordinal fits u32");
+        extra.links = None;
+        lane.sketch_entities.push(extra);
+    });
+    assert!(matches!(
+        crate::test_support::native::load_under(
+            decoded
+                .ir()
+                .native
+                .namespace_any("sldprt")
+                .expect("SLDPRT native namespace"),
+            cadmpeg_core::decode::ResourceLimits::default(),
+            decoded.ir().tolerances.linear,
+        ),
+        Err(cadmpeg_ir::NativeConvertError::InvalidOwner(_))
+    ));
+    let findings = crate::validate::validate_native(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
+        decoded.ir(),
+    )
+    .unwrap();
+    assert_eq!(findings.len(), 1);
+    assert_eq!(
+        findings[0].check,
+        cadmpeg_ir::report::check::Check::NativeLinks
+    );
+    assert_eq!(
+        findings[0].rule,
+        cadmpeg_ir::rule_name!("sldprt/validate.invalid-solidworks-native-namespace")
+    );
+    assert_eq!(findings[0].severity, cadmpeg_ir::report::Severity::Error);
+    assert_eq!(findings[0].entity, None);
+}
