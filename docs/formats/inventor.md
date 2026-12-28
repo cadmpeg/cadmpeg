@@ -1,4 +1,4 @@
-# Autodesk Inventor IPT/IAM/IDW
+# Autodesk Inventor IPT/IAM/IDW/IPN
 
 This specification defines the byte semantics of the supported Autodesk Inventor document envelope. Multi-byte integers are little-endian unless a section states otherwise.
 
@@ -6,7 +6,7 @@ Record offsets, field widths, and endianness are also maintained as a machine-ch
 
 ## 1. Compound container
 
-An IPT, IAM, or IDW document is a Compound File Binary container. The container follows the CFB sector, FAT, DIFAT, mini-FAT, directory, and sibling-tree rules. The directory contains the `RSeStorage` storage. A positive format identification also requires a structurally reached `RSeStorage/RSeSegInfo` stream or a stream at `RSeStorage/V<n>/RSeDb`, where `<n>` is one or more decimal digits.
+An IPT, IAM, IDW, or IPN document is a Compound File Binary container. The container follows the CFB sector, FAT, DIFAT, mini-FAT, directory, and sibling-tree rules. Standard Inventor documents contain the `RSeStorage` storage. A positive format identification requires `RSeStorage` corroborated by a structurally reached `RSeStorage/RSeSegInfo`, `RSeStorage/RSeDbRevisionInfo`, or `RSeStorage/V<n>/RSeDb` stream (where `<n>` is one or more decimal digits), an Autodesk Inventor root CLSID (`{4D29B490-49B2-11D0-93C3-7E0706000000}` part, `{E60F81E1-49B3-11D0-93C3-7E0706000000}` assembly, `{BBF9FDF1-52DC-11D0-8C04-0800090BE8EC}` drawing, or `{76283A80-50DD-11D3-A7E3-00C04F79D7BC}` presentation), or Inventor-specific property-set or companion drawing/presentation stream markers (`UFRxDoc`, `Design Tracking Properties`, `Inventor Document Summary Information`, `DLDoc`/`Drawing`/`Presentation`/`IPN` streams). Minimal companion `.idw` or `.ipn` containers without `RSeStorage` are also recognized when the root CLSID is the drawing or presentation CLSID and at least one corroborating Inventor property-set or companion stream is present.
 
 The last DIFAT sector's next-sector link is ENDOFCHAIN (`0xfffffffe`). Some Inventor documents store FREESECT (`0xffffffff`) in that link instead. That link is a chain terminator only when the header DIFAT count equals `ceil((fat_count - 109) / (sector_size / 4 - 1))`, the walk visits exactly that many DIFAT sectors, and the walk collects exactly `fat_count` FAT sector identifiers. Such a document decodes and reports `inventor/container.noncanonical` ("CFB DIFAT chain ended with FREESECT instead of ENDOFCHAIN"). A FREESECT link under any other count, an empty DIFAT whose start is not ENDOFCHAIN, and a FREESECT terminator on any FAT chain are malformed.
 
@@ -2469,7 +2469,7 @@ A record with another value in a listed slot is stated as an unresolved draft op
 
 ## 14. Document kind
 
-`Pm*` segment families identify a part document. `Am*` segment families identify an assembly document. A document that contains both families has the distinct `mixed_part_assembly` kind. Property metadata can identify a part, assembly, drawing, or presentation only when segment-family evidence does not already identify the kind.
+`Pm*` segment families identify a part document. `Am*` segment families identify an assembly document. A document that contains both families has the distinct `mixed_part_assembly` kind. When neither `Pm*` nor `Am*` segments are present, `Dl*` drawing segments (excluding standalone `AppSegmentType`) identify a `drawing` document (`.idw`, dialect `inventor:idw`), and presentation segments (`Dx*`, `Ipn*`, `Presentation*`) identify a `presentation` document (`.ipn`, dialect `inventor:ipn`). When segment-family evidence does not identify the kind, the decoder checks the CFB root CLSID (`{BBF9FDF1-52DC-11D0-8C04-0800090BE8EC}` drawing, `{76283A80-50DD-11D3-A7E3-00C04F79D7BC}` presentation), then `Design Tracking Properties` property 31 (`Document Subtype`) and property 32 (`Document Type`), and finally companion stream/storage path markers (`DLDoc`/`Drawing` versus `Presentation`/`IPN`).
 
 ## 15. Drawing documents
 
@@ -2537,6 +2537,8 @@ A typed drawing record that does not parse is an `rse-record` part over its payl
 
 `RSeEmbeddings/ThirdPartyStorages/_DWFSnapshot` contains opaque file bytes.
 
+For a classified `.idw` drawing document (`inventor:idw`), the decoder extracts the CFB container summary, OLE2 summary/design-tracking metadata (`title`, `author`, `revision`, `description`, `part_number`, `project`, `creating_application`, `last_updated_with`, `build_version`), RSe creation/save version tuples, and deduplicated external model references (from `UFRxDoc`, `RSeDb` extension references, `DlBRxSegmentType` browser records, and `RSeStorage/RefdFiles/*` streams) as external `ProductDefinition` records. Because 2D views, sheets, dimensions, annotations, and title blocks are not yet projected into neutral CADIR geometry, the decoder emits `inventor/drawing.views-not-transferred` (and `inventor/drawing.models-external` when external models are referenced) instead of a blocking part-carrier error.
+
 ## 16. Given-up parts and strict floors
 
 The decoder gives up a part or a record (CADIR §3.3) in these cases:
@@ -2592,3 +2594,9 @@ A stream with a broken chain or a short physical extent is `record.unreadable`. 
 An OLE section is addressed in its compound stream. Each separately framed section remains available when a peer fails. A Protein member uses offsets from the start of the embedded ZIP and links to its native entry declaration. ZIP member and page framing precede schema-dependent instance interpretation.
 
 `inventor/container.noncanonical` carries strict floor Warning (CADIR §3.2). It reports a compound-file deviation such as a DIFAT chain that ends with FREESECT (§1) or a stream chain without an ENDOFCHAIN terminator. A stream give-up charges its broken chain. Stream inventory includes the physical extent check. Other Inventor diagnostics use their default severity without a strict floor.
+
+## 17. Presentation documents
+
+An IPN presentation document (`inventor:ipn`) uses the CFB and RSe envelope of sections 1 through 4. It is classified from presentation RSe segment registry types (`DxDocDcSegmentType`, `DxDcSegmentType`, `DxBRxSegmentType`, `DxGRxSegmentType`, `DxAppSegmentType`, `DxViewSegmentType`, `IpnDocSegmentType`, `IpnStoryboardSegmentType`, `PresentationDocSegmentType`), the presentation root CLSID `{76283A80-50DD-11D3-A7E3-00C04F79D7BC}`, `Design Tracking Properties` subtype/type metadata, or `Presentation`/`IPN` container stream markers.
+
+The decoder extracts the CFB container summary, RSe segment inventory, OLE2 summary/design-tracking metadata, RSe creation/save version tuples, and deduplicated external model references (from `UFRxDoc`, `RSeDb` extension references, and `RSeStorage/RefdFiles/*` streams) as external `ProductDefinition` records. Because exploded-view tweaks, tweak trails, camera paths, and storyboard timelines are not yet decoded into CADIR (open item EN-02), the decoder emits `inventor/presentation.tweaks-not-transferred` (and `inventor/presentation.models-external` when external models are referenced) instead of a blocking part-carrier error.

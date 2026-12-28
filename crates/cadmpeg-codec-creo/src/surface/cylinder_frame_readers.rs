@@ -77,10 +77,7 @@ pub(crate) fn bounded_rotation_envelope(
             scalar::StatefulScalarKind::CylinderRotation,
         )
     })?;
-    if body.get(cursor) == Some(&psb::token::ENTITY_REF) {
-        let (_, next) = psb::reference_id(body, cursor + 1).ok()?;
-        cursor = next;
-    }
+    cursor = psb::skip_entity_ref(body, cursor)?;
     let bounds = [values[0], values[1], values[2], values[3]];
     let corners = [
         values[4], values[5], values[6], values[7], values[8], values[9],
@@ -602,10 +599,7 @@ pub(super) fn decode_type24_axial_interval_corner_candidates(
             cursor = next;
         }
     }
-    if body.get(cursor) == Some(&psb::token::ENTITY_REF) {
-        let (_, next) = psb::reference_id(body, cursor + 1).ok()?;
-        cursor = next;
-    }
+    cursor = psb::skip_entity_ref(body, cursor)?;
     if body.get(cursor) == Some(&psb::token::COMPOUND_CLOSE) {
         cursor += 1;
     }
