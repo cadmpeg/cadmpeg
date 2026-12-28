@@ -239,10 +239,15 @@ pub(super) fn body_targets(record: &Value, bodies: &super::bind::BodyNames) -> T
 pub(super) fn option(value: &Value) -> Option<NativeOption> {
     Some(match value {
         Value::Bool(value) => NativeOption::Bool(Dimension::Literal(*value)),
-        Value::Number(number) => match number.as_i64() {
-            Some(integer) => NativeOption::Integer(Dimension::Literal(integer)),
-            None => NativeOption::Real(Dimension::Literal(FiniteReal::new(number.as_f64()?)?)),
-        },
+        Value::Number(number) => {
+            if let Some(integer) = number.as_i64() {
+                NativeOption::Integer(Dimension::Literal(integer))
+            } else if let Some(unsigned) = number.as_u64() {
+                NativeOption::unsigned(unsigned)
+            } else {
+                NativeOption::Real(Dimension::Literal(FiniteReal::new(number.as_f64()?)?))
+            }
+        }
         Value::String(value) => NativeOption::text(value.as_str()),
         Value::Null | Value::Array(_) | Value::Object(_) => return None,
     })
