@@ -665,22 +665,25 @@ folded and flattened states.
 
 ### DR-4522. Older variable-table layout, remaining dimension encodings, and feature parameter bindings
 
-**Question.** What layout does an older `Name Manager object` use? What do the
+**Question.** What do the eight words after the owner ids of owner tag `5` in a
+`Name Manager object` state? What do the
 remaining `CLSID_JDim` kind bytes, non-zero tail words, driving/driven flags,
 and diameter-vs-radius indicators encode? What does a `1E`-prefixed relation
 formula mean?
 
 **Known.** Section 17 of [solidedge.md](solidedge.md) describes the
-`Name Manager object` (owner tags `0` to `3`), `Double Value Object` units
+`Name Manager object` (owner tags `0` to `3` and `5`, and the older entries
+without owners), `Double Value Object` units
 and flags, `CLSID_JDim` tail layout, and `Assoc subsystem Standard Relation
 implementation` (`0E` expressions and `0M` links from `CLSID_JMembassy`
 objects). The payload layout and target resolution of `CLSID_JMembassy` objects
 referenced by `0M` relations remain unread; named variables driven by `0M`
 relations keep their cached literal value and emit
-`parameters.expression-unread`. An older `Name Manager
-object` form uses a different header/entry framing without the owner-tag
-word and emits `parameters.unread`. Further `CLSID_JDim` forms hold kind byte `9`, a non-zero `f64` inside the
-52-byte tail word-`2` block, a 28-byte zero tail, or an older body without
+`parameters.expression-unread`. The owner tag `5` belongs to the distances and
+curve fractions of profile planes, and its eight words are not read. An older
+table does not state which of its dimensionless values are option codes, so the
+decoder transfers them all. Further `CLSID_JDim` forms hold kind byte `9`, a
+non-zero `f64` inside the 52-byte tail word-`2` block, a 28-byte zero tail, or an older body without
 the `0x01 0x00` tail marker. A `1E`-prefixed relation text with no input
 ports (`%>i`) carries no neutral translation and emits
 `parameters.expression-unread`. Section 17.1 lists the feature input slots
@@ -694,8 +697,8 @@ deduction, allowance, and start/end angles remain unlinked. Formulas on
 emitted sketch dimensions whose inputs are unnamed `CLSID_JDim` objects keep
 their literal values and emit a grouped `parameters.expression-unread` loss.
 
-**Need.** Save a part in an early release with one named variable and one
-driven formula. Save a part with a radial/diameter dimension and change only
+**Need.** Change the profile plane distance of one extrusion and compare the
+tag `5` words. Save a part with a radial/diameter dimension and change only
 driving vs driven state and diameter vs radius display. Save a part with a
 constant `1E`-prefixed relation, a revolve angle, a scale-body factor, and a
 two-sided asymmetric finite cutout bound to named variables, and compare the
