@@ -29,7 +29,7 @@ fn exact_curve() -> CadIr {
         )),
     ));
     ir.geometry
-        .add_procedural_curves(vec![(
+        .add_procedural_batch(vec![(
             curve,
             ProceduralCurve::new(
                 ProceduralCurveId::mint("test:brep:construction#0").unwrap(),

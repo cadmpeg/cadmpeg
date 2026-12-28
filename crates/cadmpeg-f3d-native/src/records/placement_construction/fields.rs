@@ -33,11 +33,7 @@ fn optional<T>(
 }
 
 fn reference(position: &mut u64, value: &PlacementReference) -> Result<(), String> {
-    if value.offset != *position {
-        return Err("placement reference offset is not contiguous".into());
-    }
-    *position = value.end().ok_or("placement reference extent overflows")?;
-    Ok(())
+    advance(position, value.offset, value.byte_len())
 }
 
 fn optional_reference(

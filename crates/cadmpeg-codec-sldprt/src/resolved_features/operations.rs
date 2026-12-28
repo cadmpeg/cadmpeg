@@ -3,6 +3,7 @@
 use super::is_class_token;
 use super::scalars::{FeatureObjectNames, FeatureObjects};
 use crate::classification::FeatureClass;
+use crate::framed_string::MARKER as STRING_MARKER;
 use crate::history::classify::{extrude_feature_op, joins_by_default};
 use crate::layout::extrusion_boundary_operation_trailer as boundary_tr;
 use crate::layout::extrusion_compact_operation_trailer as compact_tr;
@@ -220,7 +221,7 @@ fn boundary_operation_trailer(payload: &[u8], name_offset: usize, trailer: usize
     let next_object_at = |start: usize| {
         View::u16_le_at(payload, start).is_some_and(is_class_token)
             && payload.get(start + 2..start + 4) == Some(name_token)
-            && payload.get(start + 4..start + 7) == Some(&[0xff, 0xfe, 0xff])
+            && payload.get(start + 4..start + 7) == Some(&STRING_MARKER)
     };
     let wide = |frame: &[u8]| {
         frame[boundary_tr::ZERO_PREFIX..boundary_tr::MARKER] == [0; 6]
@@ -238,12 +239,6 @@ fn boundary_operation_trailer(payload: &[u8], name_offset: usize, trailer: usize
             .is_some_and(|frame| narrow(frame) && next_object_at(trailer + narrow_boundary_tr::LEN))
 }
 
-fn operation_trailer_start(name: &FeatureInputName) -> Option<usize> {
-    let name_offset = usize::try_from(name.offset).ok()?;
-    let name_bytes = name.value.encode_utf16().count().checked_mul(2)?;
-    name_offset.checked_add(6)?.checked_add(name_bytes)
-}
-
 pub(super) fn feature_inline_operation_fields(
     lane: &FeatureInputLane,
     name: &FeatureInputName,
@@ -257,9 +252,9 @@ fn inline_operation_fields(
     include_compact: bool,
 ) -> Option<(u16, u8)> {
     let name_offset = usize::try_from(name.offset).ok()?;
-    let trailer = operation_trailer_start(name)?;
+    let trailer = name.end()?;
     let bytes = lane.native_payload.get(trailer..trailer + 19)?;
-    let terminated = bytes[sparse_tr::SPARSE_ZERO_PREFIX..19] == [0xff, 0xfe, 0xff]
+    let terminated = bytes[sparse_tr::SPARSE_ZERO_PREFIX..19] == STRING_MARKER
         || lane
             .native_payload
             .get(trailer + sparse_tr::SPARSE_ZERO_PREFIX..trailer + sparse_tr::LEN)
@@ -346,7 +341,7 @@ fn inline_join_has_class_scope(
     }) {
         return true;
     }
-    let Some(trailer) = operation_trailer_start(name) else {
+    let Some(trailer) = name.end() else {
         return false;
     };
     !complete_compact_operation_trailer(&lane.native_payload, trailer)

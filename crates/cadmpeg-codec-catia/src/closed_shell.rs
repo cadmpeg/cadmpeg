@@ -5,7 +5,7 @@ use std::borrow::Cow;
 
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::shell_volume::{
-    largest_triangle_center, point_containment, ShellContainment, ShellVolume,
+    bbox_encloses, largest_triangle_center, point_containment, ShellContainment, ShellVolume,
 };
 
 use crate::mesh_index::corner_reach;
@@ -52,11 +52,7 @@ impl<'a> ClosedShell<'a> {
     fn can_enclose(&self, inner: &ClosedShell<'_>) -> bool {
         let [low, high] = inner.bounds.map(Point3::from);
         let reach = corner_reach(low).max(corner_reach(high));
-        self.volume.abs() > inner.volume.abs()
-            && (0..3).all(|axis| {
-                self.bounds[0][axis] <= inner.bounds[0][axis] + reach
-                    && self.bounds[1][axis] >= inner.bounds[1][axis] - reach
-            })
+        self.volume.abs() > inner.volume.abs() && bbox_encloses(inner.bounds, self.bounds, reach)
     }
 
     fn holds(&self, point: Point3) -> bool {

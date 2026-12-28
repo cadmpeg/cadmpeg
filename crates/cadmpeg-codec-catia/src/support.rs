@@ -208,7 +208,7 @@ impl<'index, 'ir> Support<'index, 'ir> {
         }
         match &self.carrier {
             Carrier::Solved(solved) => {
-                let found = cadmpeg_ir::eval::surface_partials_solved(ctx, solved, uv.u, uv.v);
+                let found = cadmpeg_ir::eval::surface_partials(ctx, solved, uv.u, uv.v);
                 Ok(finite_or_refusal(found)?.map(SurfacePartials::into_raw))
             }
             Carrier::Construction { jet: Some(jet), .. } => jet_partials(jet, self.bounds(), uv),
@@ -228,7 +228,7 @@ impl<'index, 'ir> Support<'index, 'ir> {
         }
         let found = match &self.carrier {
             Carrier::Solved(solved) => {
-                cadmpeg_ir::eval::decode::surface_point_solved(ctx, solved, uv.u, uv.v)
+                cadmpeg_ir::eval::decode::surface_point(ctx, solved, uv.u, uv.v)
             }
             Carrier::Construction { evaluator, .. } => {
                 match finite_or_refusal(evaluator.point(ctx.into(), uv.u, uv.v))? {
@@ -275,8 +275,11 @@ impl<'index, 'ir> Support<'index, 'ir> {
         let near = near.map(|foot| foot.uv);
         let start = match &self.carrier {
             Carrier::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) if near.is_none() => {
-                cadmpeg_ir::eval::nurbs_surface_parameter_near_point(ctx, nurbs, point, None)?
-                    .map(cadmpeg_ir::units::FinitePoint2::get)
+                cadmpeg_ir::eval::nurbs_surface_parameter_and_point_near_point(
+                    ctx, nurbs, point, None,
+                )
+                .map(|found| found.map(|(uv, _)| uv))?
+                .map(cadmpeg_ir::units::FinitePoint2::get)
             }
             Carrier::Solved(SolvedSurfaceGeometry::Nurbs(_)) | Carrier::Construction { .. } => near,
             Carrier::Solved(solved) => {

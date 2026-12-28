@@ -4,7 +4,7 @@
 use std::f64::consts::{FRAC_PI_2, PI};
 
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::decode::{pcurve_uv, surface_point_solved};
+use cadmpeg_ir::eval::decode::{pcurve_uv, surface_point};
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::ids::{PcurveId, VertexId};
 use cadmpeg_ir::math::Point2;
@@ -95,7 +95,7 @@ fn assert_pcurves_reach_their_vertices(source: &CadIr) {
             let uv = pcurve_uv(EvaluationAdmission::Standard, &pcurve.geometry, parameter)
                 .unwrap()
                 .get();
-            let lifted = surface_point_solved(EvaluationAdmission::Standard, surface, uv.u, uv.v)
+            let lifted = surface_point(EvaluationAdmission::Standard, surface, uv.u, uv.v)
                 .unwrap()
                 .get();
             let miss = lifted.distance(position(vertex));

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::scope_members::ScopeGroups;
 use cadmpeg_core::decode::u64_from_index;
 
 use crate::design::decode::parameters::parse_design_parameter_record;
@@ -220,7 +221,7 @@ fn fillet_with_owners_and_no_radius_assignment_keeps_its_set_list_native() {
     assert!(assignments.is_empty());
     assert!(fillet_set_list_is_unadmitted(
         &scope,
-        &groups,
+        &ScopeGroups::of(&groups),
         &assignments,
         &owners
     ));
@@ -234,7 +235,7 @@ fn fillet_with_owners_and_no_radius_assignment_keeps_its_set_list_native() {
     assert!(losses[0].message.contains(&scope.id), "{losses:?}");
     assert!(!fillet_set_list_is_unadmitted(
         &scope,
-        &groups,
+        &ScopeGroups::of(&groups),
         &assignments,
         &[]
     ));

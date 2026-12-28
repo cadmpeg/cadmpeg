@@ -60,9 +60,9 @@ impl<'a> OffsetNurbs<'a> {
     ) -> Result<Option<SurfacePartials<FinitePoint3, FiniteVector3>>, ResourceLimit> {
         let uv = self.beside_still(uv);
         if self.distance == 0.0 {
-            return finite_or_refusal(nurbs_surface_partials(ctx, self.base, uv.u, uv.v));
+            return finite_or_refusal(nurbs_surface_partials(ctx, self.base, uv.u, uv.v, None));
         }
-        let second = nurbs_surface_second_partials(ctx, self.base, uv.u, uv.v);
+        let second = nurbs_surface_second_partials(ctx, self.base, uv.u, uv.v, None);
         match finite_or_refusal(second)? {
             Some(second) => finite_or_refusal(offset_surface_partials(second, self.distance)),
             None => Ok(None),
@@ -79,7 +79,7 @@ impl<'a> OffsetNurbs<'a> {
             return Ok(finite_or_refusal(found)?.map(FinitePoint3::get));
         }
         let uv = self.beside_still(uv);
-        let found = finite_or_refusal(nurbs_surface_partials(ctx, self.base, uv.u, uv.v))?;
+        let found = finite_or_refusal(nurbs_surface_partials(ctx, self.base, uv.u, uv.v, None))?;
         Ok(found.and_then(|at| {
             let at = at.into_raw();
             let normal = at.du.cross(at.dv).unit()?;

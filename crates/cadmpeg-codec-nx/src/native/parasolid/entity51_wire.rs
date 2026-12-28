@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 use std::num::NonZeroU32;
 
 #[derive(Clone, Deserialize)]
-#[cfg_attr(test, derive(Serialize))]
 pub(super) struct Entity51Wire {
     id: String,
     stream_ordinal: u32,
@@ -53,23 +52,6 @@ impl Serialize for ParasolidEntity51Record {
     }
 }
 
-#[cfg(test)]
-impl From<ParasolidEntity51Record> for Entity51Wire {
-    fn from(value: ParasolidEntity51Record) -> Self {
-        Self {
-            id: value.id,
-            stream_ordinal: value.stream_ordinal,
-            xmt: value.xmt.into(),
-            flags: value.trailing_references.count(),
-            sequence: value.sequence.get(),
-            definition_xmt: value.definition_xmt,
-            leading_references: value.leading_references,
-            trailing_references: value.trailing_references.into_values(),
-            byte_len: value.byte_len,
-            inflated_offset: value.inflated_offset,
-        }
-    }
-}
 impl TryFrom<Entity51Wire> for ParasolidEntity51Record {
     type Error = &'static str;
     fn try_from(wire: Entity51Wire) -> Result<Self, Self::Error> {

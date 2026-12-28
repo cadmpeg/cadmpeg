@@ -6,9 +6,9 @@
 //! are within the target distance.
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
-use cadmpeg_ir::eval::decode::{curve_point_solved, pcurve_uv};
+use cadmpeg_ir::eval::decode::{curve_point, curve_tangent, pcurve_uv};
+use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::eval::normal_pair::NormalPair;
-use cadmpeg_ir::eval::{curve_tangent_solved, finite_or_refusal};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::trace::{
     parameter_rate, spline, trace, TraceLimits, TraceNode, TraceSpan,
@@ -393,7 +393,7 @@ pub(super) fn parameter_curve(
     let ctx = sides.ctx;
     let support = sides.supports[side];
     let periods = support.periods();
-    let at = |t: f64| finite_or_refusal(curve_point_solved(ctx, curve, t));
+    let at = |t: f64| finite_or_refusal(curve_point(ctx, curve, t));
     let station = |t: f64, near: Option<Foot>, beside: Option<Point2>| {
         let Some(point) = at(t)? else {
             return Ok(None);
@@ -404,7 +404,7 @@ pub(super) fn parameter_curve(
         let uv = beside.map_or(foot.uv, |beside| lifted(foot.uv, beside, periods));
         let (uv, _) = support.held(uv);
         let node = TraceNode {
-            tangent: finite_or_refusal(curve_tangent_solved(ctx, curve, t))?
+            tangent: finite_or_refusal(curve_tangent(ctx, curve, t))?
                 .and_then(|along| parameter_rate(foot.partials, along.get())),
             ..TraceNode::new(t, uv)
         };

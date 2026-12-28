@@ -493,3 +493,49 @@ fn a_legacy_sketch_header_does_not_depend_on_the_name_of_the_asset_folder() {
         });
     }
 }
+
+#[test]
+fn a_header_has_a_module_only_when_its_type_rows_agree() {
+    const ENTRY: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
+    let mut stream = 3_u32.to_le_bytes().to_vec();
+    stream.extend_from_slice(b"256");
+    stream.extend_from_slice(&50_u64.to_le_bytes());
+    stream.extend_from_slice(&[0; 6]);
+    stream.extend_from_slice(&4_u32.to_le_bytes());
+    stream.extend("0_50".encode_utf16().flat_map(u16::to_le_bytes));
+    stream.extend_from_slice(&[0; 16]);
+    for (modules, expected) in [
+        (["MSketch", "MSketch"], Some("MSketch")),
+        (["MSketch", "Fusion"], None),
+        (["Fusion", "MSketch"], None),
+    ] {
+        let metadata = crate::test_support::streams_fixture::design_metastream_with_records(
+            &[
+                (
+                    "11111111-2222-3333-4444-555555555555",
+                    "",
+                    0,
+                    modules[0],
+                    &[50],
+                ),
+                (
+                    "22222222-2222-3333-4444-555555555555",
+                    "",
+                    0,
+                    modules[1],
+                    &[50],
+                ),
+            ],
+            &[(50, 0)],
+        );
+        let archive =
+            crate::test_support::zip_fixture::design_stream_archive(ENTRY, &stream, &metadata);
+        crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+            let headers = crate::design::decode::sketch::decode_entity_headers(scan).unwrap();
+            let [header] = headers.as_slice() else {
+                panic!("one header: {headers:#?}")
+            };
+            assert_eq!(header.module(), expected, "{modules:?}");
+        });
+    }
+}

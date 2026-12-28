@@ -16,8 +16,14 @@ pub(super) fn corner_relief(
     stating: &Stating<'_>,
     losses: &mut Vec<LossNote>,
 ) -> (FeatureOperation, bool) {
-    if stating.is_driven("Size") {
-        stating.note(&["expression of the relief size"], losses);
+    for (name, what) in [
+        ("Size", "expression of the relief size"),
+        ("XOffset", "expression of the relief offset"),
+        ("YOffset", "expression of the relief offset"),
+    ] {
+        if stating.is_driven(name) {
+            stating.note(&[what], losses);
+        }
     }
     let measure = Some(Dimension::Literal(read.measure));
     let operation = FeatureOperation::SheetMetal(Box::new(SheetMetal {

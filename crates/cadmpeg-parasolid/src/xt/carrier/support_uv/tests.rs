@@ -734,9 +734,12 @@ impl<'a> LooseStoredRail<'a> {
     /// Moves the chart so far that no lane reproduces it within its chordal
     /// error.
     fn move_chart_off_the_blend(&mut self) {
+        self.move_chart_by(0.02);
+    }
+
+    fn move_chart_by(&mut self, off: f64) {
         let mut points = self.pending.1.points();
         let parameters = self.pending.1.parameters();
-        let off = 0.02;
         for point in &mut points {
             point.x += off;
             point.y += off;
@@ -832,6 +835,99 @@ fn a_stored_lane_stays_when_the_solved_lane_misses_the_chart_too() {
         assert!(stated < crate::test_support::intersection::OFFSET_SPINE_FIT_TOLERANCE);
         let lane = rail.completed_lane(1 << 16);
         assert_eq!(lane, rail.stored);
+    });
+}
+
+/// The chart lies off the blend and states a chordal error that the solved
+/// lane meets and the stored lane just misses.
+#[test]
+fn a_stored_lane_stays_when_the_solved_lane_is_only_a_little_nearer() {
+    crate::test_support::with_decode_context(|ctx| {
+        for serialized in [true, false] {
+            let mut rail = LooseStoredRail::new(ctx);
+            rail.move_chart_by(0.1);
+            let stored = rail.departure(&rail.stored);
+            rail.pending.2 = 0.95 * stored;
+            if !serialized {
+                rail.pending.3 = super::SerializedSupportUv::from_values([None, None]);
+            }
+            let solved = {
+                let mut open = LooseStoredRail::new(ctx);
+                open.move_chart_by(0.1);
+                open.pending.2 = rail.pending.2;
+                open.pending.3 = super::SerializedSupportUv::from_values([None, None]);
+                open.ir
+                    .geometry
+                    .procedural_curves
+                    .iter_mut()
+                    .find(|procedural| procedural.id == open.construction)
+                    .and_then(|procedural| procedural.intersection_context_mut())
+                    .expect("the rail context")
+                    .set_unmapped_pcurve(1, None);
+                let lane = open.completed_lane(1 << 16);
+                open.departure(&lane)
+            };
+            assert!(
+                solved < rail.pending.2 && 2.0 * solved > stored,
+                "{solved} {stored}"
+            );
+            let lane = rail.completed_lane(1 << 16);
+            assert_eq!(lane, rail.stored, "{serialized}: {solved} {stored}");
+        }
+    });
+}
+
+/// Both solved rows are on the chart. Between them the lane goes once round the
+/// cylinder, or leaves the chord of the chart by more than half of what the
+/// stored lane misses.
+#[test]
+fn a_solved_lane_that_leaves_the_chart_between_its_rows_is_not_nearer() {
+    use cadmpeg_ir::geometry::analytic::CylinderSurface;
+    use cadmpeg_ir::math::Vector3;
+    let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+        CylinderSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        )
+        .expect("a cylinder"),
+    ));
+    let mut ir = CadIr::empty();
+    let id = SurfaceId::mint("test:model:surf#cylinder").expect("identity grammar");
+    ir.geometry
+        .surfaces
+        .push(cadmpeg_ir::geometry::Surface::new(
+            id.clone(),
+            cylinder.clone(),
+        ));
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+    crate::test_support::with_decode_context(|ctx| {
+        let budget = GeometryWorkBudget::from_context(ctx, 1 << 20);
+        let turn = std::f64::consts::TAU;
+        for (end, lane_end, nearer) in [
+            (0.0, 0.0, true),
+            (0.0, turn, false),
+            (0.1, 0.1, true),
+            (0.22, 0.22, false),
+        ] {
+            let chart = [
+                Point3::new(1.0, 0.0, 0.0),
+                Point3::new(f64::cos(end), f64::sin(end), 1.0),
+            ];
+            let stored = [Point2::new(0.01, 0.0), Point2::new(end + 0.01, 1.0)];
+            let solved = [Point2::new(0.0, 0.0), Point2::new(lane_end, 1.0)];
+            let answer = super::solved_lane_is_nearer(
+                &index,
+                (&id, &cylinder),
+                &chart,
+                (&solved, &stored),
+                1.0e-3,
+                &budget,
+            )
+            .expect("the lanes stay within session limits");
+            assert_eq!(answer, nearer, "{end} {lane_end}");
+        }
     });
 }
 

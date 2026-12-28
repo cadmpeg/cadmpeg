@@ -85,7 +85,7 @@ fn read_entry(
             losses.append(&mut part_losses);
             Ok(())
         }
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+        Err(error) if error.is_fatal() => Err(error),
         Err(error) => {
             losses.push(
                 F3dLossCode::CamDocumentUnreadable

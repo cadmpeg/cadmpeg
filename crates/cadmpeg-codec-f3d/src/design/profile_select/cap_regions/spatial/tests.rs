@@ -9,7 +9,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::{profiles_agree, profiles_lie_apart};
 use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory};
-use cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id;
+use cadmpeg_f3d_native::ids::neutral_sketch_curve_id;
 
 use crate::test_support::history::{history_of_topologies, plane_faces, PlaneFace};
 
@@ -32,7 +32,7 @@ fn square_and(low: [f64; 3], size: f64) -> (SpatialSketch, Vec<SpatialSketchEnti
             let primary = square * 10 + k + 1;
             let start = corners[usize::try_from(k).unwrap()];
             let end = corners[usize::try_from((k + 1) % 4).unwrap()];
-            let entity = neutral_spatial_sketch_curve_id(&id, primary, 0);
+            let entity = neutral_sketch_curve_id(&id, primary, 0);
             let (stored_start, stored_end, reversed) = if k == 3 {
                 (end, start, true)
             } else {

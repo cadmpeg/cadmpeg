@@ -38,12 +38,12 @@ use crate::layout::{
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
 use crate::sketches::{constraint_id, sketch_profile_ids};
+use crate::slots::DOUBLE_CLASSES;
 use crate::units::MM_PER_M;
 use crate::{counted_rows, counted_span, counted_words};
 
 const NAME_MANAGER_CLASSES: [&str; 2] = ["Name Manager object", "CLSID_JNameMgr"];
 const ASSOC_RELATION_CLASS: &str = "Assoc subsystem Standard Relation implementation";
-const DOUBLE_CLASSES: [&str; 2] = ["Double Value Object", "CLSID_JDoubleValue"];
 const DIMENSION_CLASSES: [&str; 2] = ["CLSID_JDim", "JDim Object"];
 
 const NM_TAG_NONE: u32 = 0;
@@ -490,7 +490,7 @@ fn read_dimension_value(
     Some((read, by_form))
 }
 
-fn parse_name_manager(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Vec<NameEntry>, String> {
+fn parse_name_manager(_ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Vec<NameEntry>, String> {
     if bytes.len() < name_manager_header::LEN {
         return Err("the object is shorter than its 12-byte header".to_owned());
     }
@@ -512,13 +512,7 @@ fn parse_name_manager(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Vec<NameE
             .ok_or_else(|| {
                 format!("entry {ordinal} has no name of at most {MAX_NM_NAME_UNITS} units")
             })?;
-        let name = ctx
-            .utf16le_text(
-                raw_name,
-                raw_name.len() / 2,
-                false,
-                "Solid Edge variable name",
-            )
+        let name = cadmpeg_core::decode::utf16le_text(raw_name, raw_name.len() / 2, false)
             .map_err(|_| format!("entry {ordinal} name is not valid UTF-16LE"))?;
         at = name_end;
         let tag = View::u32_le_at(bytes, at)
@@ -647,7 +641,7 @@ fn collect_formulas(
     (out, external_links)
 }
 
-fn parse_assoc_relation(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<RelationFormula, ()> {
+fn parse_assoc_relation(_ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<RelationFormula, ()> {
     let (sig, sig_end) = counted_rows(
         bytes,
         assoc_relation_header::SIG_LEN,
@@ -699,9 +693,7 @@ fn parse_assoc_relation(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Relatio
         text_units
     };
     let text_bytes = raw.get(..units.checked_mul(2).ok_or(())?).ok_or(())?;
-    let text = ctx
-        .utf16le_text(text_bytes, units, false, "Solid Edge relation formula")
-        .map_err(|_| ())?;
+    let text = cadmpeg_core::decode::utf16le_text(text_bytes, units, false).map_err(|_| ())?;
     if !text.starts_with("0E") && !text.starts_with("1E") && !text.starts_with("0M") {
         return Err(());
     }

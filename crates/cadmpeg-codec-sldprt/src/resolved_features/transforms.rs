@@ -505,23 +505,7 @@ fn unique_marker_transform(
                     },
                     translation: (0, 0),
                 };
-                let transformed = marker_points
-                    .iter()
-                    .filter_map(|point| transform.apply_axes(*point))
-                    .collect::<HashSet<_>>();
-                let mut translations = HashMap::<(i64, i64), usize>::new();
-                for marker in &transformed {
-                    for locus in locus_points {
-                        let Some(translation) = locus
-                            .0
-                            .checked_sub(marker.0)
-                            .zip(locus.1.checked_sub(marker.1))
-                        else {
-                            continue;
-                        };
-                        *translations.entry(translation).or_default() += 1;
-                    }
-                }
+                let translations = translation_counts(transform, marker_points, locus_points);
                 scored.extend(translations.into_iter().map(|(translation, count)| {
                     (
                         MarkerTransform {
@@ -590,26 +574,11 @@ where
             }
         }
     };
-    let identity = MarkerTransform {
-        axes: Axes::Aligned {
-            swap: false,
-            u: Sign::Positive,
-            v: Sign::Positive,
-        },
-        translation: (0, 0),
-    };
-    score(identity, &mut translations);
-    if let Some(transform) = unique_scored_transform(identity, &translations) {
-        return vec![transform];
-    }
     let mut candidates = Vec::new();
     let mut maximum = 2;
     for swap in [false, true] {
         for u_sign in [Sign::Negative, Sign::Positive] {
             for v_sign in [Sign::Negative, Sign::Positive] {
-                if !swap && u_sign == Sign::Positive && v_sign == Sign::Positive {
-                    continue;
-                }
                 let axes = MarkerTransform {
                     axes: Axes::Aligned {
                         swap,
@@ -640,7 +609,12 @@ where
             }
         }
     }
-    if candidates.len() > 1
+    let distinct_axes = candidates
+        .iter()
+        .enumerate()
+        .all(|(i, a)| candidates[..i].iter().all(|b| b.axes != a.axes));
+    if distinct_axes
+        && candidates.len() > 1
         && candidates
             .iter()
             .any(|transform| transform.translation == (0, 0))
@@ -650,6 +624,33 @@ where
     candidates
 }
 
+#[cfg(test)]
+fn translation_counts(
+    transform: MarkerTransform,
+    marker_points: &HashSet<(i64, i64)>,
+    locus_points: &HashSet<(i64, i64)>,
+) -> HashMap<(i64, i64), usize, FastBuildHasher> {
+    let transformed = marker_points
+        .iter()
+        .filter_map(|point| transform.apply_axes(*point))
+        .collect::<HashSet<_>>();
+    let mut translations = HashMap::<(i64, i64), usize, FastBuildHasher>::default();
+    for marker in &transformed {
+        for locus in locus_points {
+            let Some(translation) = locus
+                .0
+                .checked_sub(marker.0)
+                .zip(locus.1.checked_sub(marker.1))
+            else {
+                continue;
+            };
+            *translations.entry(translation).or_default() += 1;
+        }
+    }
+    translations
+}
+
+#[cfg(test)]
 fn unique_scored_transform(
     axes: MarkerTransform,
     translations: &HashMap<(i64, i64), usize, FastBuildHasher>,
@@ -676,23 +677,7 @@ fn unique_transform_translation(
     marker_points: &HashSet<(i64, i64)>,
     locus_points: &HashSet<(i64, i64)>,
 ) -> Option<MarkerTransform> {
-    let transformed = marker_points
-        .iter()
-        .filter_map(|point| transform.apply_axes(*point))
-        .collect::<HashSet<_>>();
-    let mut translations = HashMap::<(i64, i64), usize, FastBuildHasher>::default();
-    for marker in &transformed {
-        for locus in locus_points {
-            let Some(translation) = locus
-                .0
-                .checked_sub(marker.0)
-                .zip(locus.1.checked_sub(marker.1))
-            else {
-                continue;
-            };
-            *translations.entry(translation).or_default() += 1;
-        }
-    }
+    let translations = translation_counts(transform, marker_points, locus_points);
     unique_scored_transform(transform, &translations)
 }
 

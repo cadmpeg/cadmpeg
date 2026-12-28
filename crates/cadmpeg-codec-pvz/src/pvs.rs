@@ -400,7 +400,7 @@ fn expand<'a>(ctx: &DecodeContext<'a>, stream: &Stream<'_>) -> Result<View<'a>, 
             stream.name, stream.kind, stream.codec
         )));
     }
-    crate::gzip::expand(ctx, stream.payload)
+    cadmpeg_container::compression::inflate_gzip_member(ctx, stream.payload)
 }
 
 /// Reads the header and the stream directory, and partitions the member into

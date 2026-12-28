@@ -3,8 +3,6 @@
 //! reads it: an `=` content is a formula, a number, a number with a unit, or
 //! a fraction of those is a value, and every other content is text.
 
-use std::f64::consts::PI;
-
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::units::{Quantity, Unit as IrUnit, UnitFactor, UnitSymbol};
 
@@ -341,11 +339,7 @@ impl Cursor<'_> {
         let end = text
             .find(|ch: char| !ch.is_alphanumeric() && ch != '_')
             .unwrap_or(text.len());
-        let number = match &text[..end] {
-            "pi" => PI,
-            "e" => std::f64::consts::E,
-            _ => return None,
-        };
+        let number = formula::math_constant(&text[..end])?;
         self.at += end;
         Some(number)
     }

@@ -730,3 +730,117 @@ fn a_composite_whose_child_runs_backward_states_the_reversed_child() {
     crate::test_support::assert_single_loss(&apart, IgesLossCode::CompositeCarrierDegraded);
     assert!(segments(&apart).iter().all(|(same_sense, _)| *same_sense));
 }
+
+#[test]
+fn placed_degraded_composite_keeps_and_places_its_segments() {
+    let build = |transform: bool| {
+        let mut entities = vec![
+            OwnedTestEntity::new(110, 0, "A", "00010000", "110,0,0,0,1,0,0;"),
+            OwnedTestEntity::new(110, 0, "B", "00010000", "110,1,0.5,0,2,0.5,0;"),
+        ];
+        if transform {
+            entities.push(OwnedTestEntity::new(
+                124,
+                0,
+                "XFORM",
+                "00010000",
+                "124,1,0,0,5,0,1,0,0,0,0,1,0;",
+            ));
+            entities.push(OwnedTestEntity::new(
+                102,
+                0,
+                "LOOP",
+                "00000000",
+                "102,2,1,3;",
+            ));
+            crate::test_support::test_owned::owned_test_file_with_fields(
+                &entities,
+                crate::test_support::GLOBAL_V5_0,
+                crate::test_support::test_owned::DirectoryFields {
+                    transforms: &[(7, 5)],
+                    ..crate::test_support::test_owned::DirectoryFields::default()
+                },
+            )
+        } else {
+            entities.push(OwnedTestEntity::new(
+                102,
+                0,
+                "LOOP",
+                "00000000",
+                "102,2,1,3;",
+            ));
+            owned_test_file(&entities)
+        }
+    };
+
+    let unplaced = decode(build(false));
+    assert!(
+        unplaced
+            .ir()
+            .geometry
+            .edges
+            .iter()
+            .any(|edge| edge.id.as_str() == "iges:model:edge#D5"),
+        "losses={:#?}",
+        unplaced.report().losses
+    );
+
+    let placed = decode(build(true));
+    let edge = placed
+        .ir()
+        .geometry
+        .edges
+        .iter()
+        .find(|edge| edge.id.as_str() == "iges:model:edge#D7")
+        .unwrap_or_else(|| panic!("losses={:#?}", placed.report().losses));
+    let curve_id = edge.curve().expect("placed composite edge curve");
+    let curve = placed
+        .ir()
+        .geometry
+        .curves
+        .iter()
+        .find(|curve| curve.id == *curve_id)
+        .expect("placed composite curve");
+    let Some(cadmpeg_ir::geometry::SolvedCurveGeometry::Transformed(placed_curve)) =
+        curve.geometry.solved()
+    else {
+        panic!(
+            "expected Transformed composite curve, got {:?}",
+            curve.geometry
+        );
+    };
+    let placed_transform = placed_curve.transform();
+    let ends = edge.ends.as_ref().expect("placed composite ends");
+    let point_pos = |vertex_id: &cadmpeg_ir::ids::VertexId| {
+        let vertex = placed
+            .ir()
+            .geometry
+            .vertices
+            .iter()
+            .find(|v| v.id == *vertex_id)
+            .unwrap();
+        placed
+            .ir()
+            .geometry
+            .points
+            .iter()
+            .find(|p| p.id == vertex.point)
+            .unwrap()
+            .position()
+            .get()
+    };
+    assert_eq!(
+        placed_transform
+            .apply_point(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
+            .map(cadmpeg_ir::units::FinitePoint3::get),
+        Some(cadmpeg_ir::math::Point3::new(5.0, 0.0, 0.0))
+    );
+    assert_eq!(
+        point_pos(&ends.start),
+        cadmpeg_ir::math::Point3::new(5.0, 0.0, 0.0)
+    );
+    assert_eq!(
+        point_pos(&ends.end),
+        cadmpeg_ir::math::Point3::new(7.0, 0.5, 0.0)
+    );
+}

@@ -88,6 +88,11 @@ impl StreamFailure {
         }
     }
 
+    /// Whether the decode session refused, and not the stream.
+    pub(crate) const fn is_refusal(&self) -> bool {
+        matches!(self, Self::Resource(_) | Self::Operation(_))
+    }
+
     /// Keep a caller's existing framing classification for syntax errors.
     pub fn into_codec_error(
         self,
@@ -98,20 +103,12 @@ impl StreamFailure {
             Self::Parse(error) => parse(error),
             Self::Malformed(error) => cadmpeg_core::CodecError::malformed(error),
             Self::NotImplemented(error) => {
-                cadmpeg_core::CodecError::NotImplemented(unsupported_message(&error))
+                cadmpeg_core::CodecError::NotImplemented(error.to_string())
             }
             Self::Resource(error) => error.into(),
             Self::Operation(error) => error.into_codec_error(),
         }
     }
-}
-
-fn unsupported_message(error: &StreamError) -> String {
-    let prefix = match error.format {
-        StreamFormat::Text => "SAT parse",
-        StreamFormat::Binary => "SAB framing",
-    };
-    format!("{prefix} failed at byte {}: {}", error.offset, error.reason)
 }
 
 impl From<StreamError> for StreamFailure {

@@ -936,6 +936,7 @@ fn embassy_limiting_vertex_reads_key_point_and_refuses_other_class() {
         });
         let mut vtx = vec![0_u8; 80];
         if with_guid {
+            vtx[7..11].copy_from_slice(&1_u32.to_le_bytes());
             vtx[16..32].copy_from_slice(&[
                 0x72, 0xc7, 0xd4, 0x1d, 0x15, 0x3a, 0xce, 0x11, 0x9a, 0x5e, 0x08, 0x00, 0x36, 0x9b,
                 0x41, 0x02,
