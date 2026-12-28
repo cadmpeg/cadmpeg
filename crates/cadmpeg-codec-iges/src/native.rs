@@ -393,17 +393,7 @@ struct NativeDefinitionLevels {
     levels: Vec<Option<i64>>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum PrimitiveSolidKind {
-    Block,
-    RightAngularWedge,
-    RightCircularCylinder,
-    RightCircularConeFrustum,
-    Sphere,
-    Torus,
-    Ellipsoid,
-}
+use crate::entities::csg::{primitive_layout, PrimitiveLayout, PrimitiveSolidKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -2728,57 +2718,16 @@ pub(crate) fn store(
     {
         let record = by_directory.get(&entry.sequence).copied();
         let number = |index| record.and_then(|record| record.number(index));
-        let (kind, dimension_names, origin_start, x_axis_start, z_axis_start): (
-            PrimitiveSolidKind,
-            &[&str],
-            usize,
-            Option<usize>,
-            Option<usize>,
-        ) = match entry.entity_type {
-            150 => (
-                PrimitiveSolidKind::Block,
-                &["x_length", "y_length", "z_length"],
-                4,
-                Some(7),
-                Some(10),
-            ),
-            152 => (
-                PrimitiveSolidKind::RightAngularWedge,
-                &["x_length", "y_length", "z_length", "top_x_length"],
-                5,
-                Some(8),
-                Some(11),
-            ),
-            154 => (
-                PrimitiveSolidKind::RightCircularCylinder,
-                &["height", "radius"],
-                3,
-                None,
-                Some(6),
-            ),
-            156 => (
-                PrimitiveSolidKind::RightCircularConeFrustum,
-                &["height", "large_radius", "small_radius"],
-                4,
-                None,
-                Some(7),
-            ),
-            158 => (PrimitiveSolidKind::Sphere, &["radius"], 2, None, None),
-            160 => (
-                PrimitiveSolidKind::Torus,
-                &["major_radius", "minor_radius"],
-                3,
-                None,
-                Some(6),
-            ),
-            168 => (
-                PrimitiveSolidKind::Ellipsoid,
-                &["x_radius", "y_radius", "z_radius"],
-                4,
-                Some(7),
-                Some(10),
-            ),
-            _ => continue,
+        let Some(PrimitiveLayout {
+            kind,
+            dimension_names,
+            origin_start,
+            x_axis_start,
+            z_axis_start,
+            ..
+        }) = primitive_layout(entry.entity_type)
+        else {
+            continue;
         };
 
         let mut dimensions = BTreeMap::new();
@@ -5041,7 +4990,12 @@ pub(crate) fn store(
         &mut overdeclared_counts,
         global.global_table(),
     )?;
-    let fem_entities = fem::build(directory, &by_directory, &parameter_resolver)?;
+    let fem_entities = fem::build(
+        directory,
+        &by_directory,
+        &parameter_resolver,
+        &mut overdeclared_counts,
+    )?;
     let occurrence_matrices = global
         .length_context()
         .map(|context| context.matrix_context());

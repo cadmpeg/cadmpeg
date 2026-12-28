@@ -7,9 +7,7 @@ use std::collections::HashMap;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::names::InstanceIndex;
-use cadmpeg_ir::design::ops::body::{
-    InstanceChange, InstanceOverride, PatternMethod, PatternSeeds,
-};
+use cadmpeg_ir::design::ops::body::{PatternMethod, PatternSeeds};
 use cadmpeg_ir::design::ops::shared::{
     LinearLayout, LinearRun, PatternLayout, PatternRun, RunSides, Spacing,
 };
@@ -23,7 +21,7 @@ use cadmpeg_ir::units::UnitVector3;
 
 use super::body::{input, Source, MM_PER_CM};
 use super::parameters::OwnerPlace;
-use super::pattern_layouts::{pattern, seeds};
+use super::pattern_layouts::{apply_suppressed, check_suppressed_in_run, PatternOptions};
 use crate::design::feature_project::pattern_seeds::{
     payload_conflicts, BODY_SEED, FACE_SEED, FEATURE_SEED,
 };
@@ -147,8 +145,9 @@ pub(super) fn has_role(parameter: &DesignParameter, role: &str) -> bool {
 fn type_count(parameter: &mut DesignParameter, places: &HashMap<String, OwnerPlace>) -> bool {
     if !matches!(
         parameter.kind,
-        Some(ValueKind::Quantity(_) | ValueKind::Native(_))
-    ) {
+        Some(ValueKind::Quantity(Quantity::REAL) | ValueKind::Native(_))
+    ) || parameter.unit.is_some()
+    {
         return false;
     }
     let value = match &parameter.value {
@@ -242,34 +241,29 @@ pub(super) fn rectangular(
         second: Some(second?),
         ..LinearLayout::new(first?)
     });
-    let mut native_options = NativeOptions::new();
     let run = source.scope.component_pattern.as_ref();
-    if run.is_some()
+    let is_component_pattern = run.is_some()
         || matches!(
             stored.instances(),
             Some(DesignRectangularPatternInstances::Components { .. })
-        )
-    {
-        if let Some(distribution) = stored.distribution() {
-            insert_compute_option(&mut native_options, distribution.compute_option.value);
+        );
+    let distribution = stored.distribution();
+    let compute_option = distribution.map(|d| d.compute_option.value);
+    let suppressed = distribution.map(|d| d.suppressed.value.as_slice());
+    if is_component_pattern {
+        let mut native_options = NativeOptions::new();
+        if let Some(option) = compute_option {
+            insert_compute_option(&mut native_options, option);
         } else {
             source.unstated("the sides of the runs");
         }
+        check_suppressed_in_run(run, suppressed, source);
         let index = |position| match (run, active) {
             (Some(run), _) => keyed_instance(stored, run.key(position)?),
             (None, [true, false]) => instance(stored, [position, 0]),
             (None, [false, true]) => instance(stored, [0, position]),
             (None, _) => None,
         };
-        let held = |key: &u32| {
-            run.is_some_and(|run| run.instances.iter().any(|instance| instance.key == *key))
-        };
-        if stored
-            .distribution()
-            .is_some_and(|distribution| distribution.suppressed.value.iter().any(held))
-        {
-            source.unstated("a suppressed instance");
-        }
         let instances = super::place::instances(index, source);
         return Some(super::place::pattern(
             layout,
@@ -278,43 +272,29 @@ pub(super) fn rectangular(
             source,
         ));
     }
-    let mut seeds = seeds(source);
-    let mut instances = Vec::new();
-    let mut source_settings = NativeOptions::new();
-    match stored.distribution() {
-        Some(distribution) => {
-            if let Some(conflicts) = payload_conflicts(distribution, Some(seed_kind(&seeds))) {
-                source.assume(
-                    F3dLossCode::FeaturePatternPayloadSeedUnconfirmed,
-                    format_args!(
-                        "the seeds are those of the operand groups, and pattern payload record {} {conflicts}",
-                        distribution.record_index
-                    ),
-                );
-            }
-            state_compute_option(
-                distribution.compute_option.value,
-                &mut seeds,
-                [&mut native_options, &mut source_settings],
-                source,
-            );
-            for key in &distribution.suppressed.value {
-                match keyed_instance(stored, *key) {
-                    Some(index) => instances.push(InstanceOverride {
-                        index,
-                        change: InstanceChange::Skipped,
-                    }),
-                    None => source.unstated("a suppressed instance"),
-                }
-            }
-        }
-        None => source.unstated("the sides of the runs"),
+    let mut seeds = super::pattern_layouts::seeds(source);
+    if let Some(conflicts) = distribution
+        .and_then(|distribution| payload_conflicts(distribution, Some(seed_kind(&seeds))))
+    {
+        source.assume(
+            F3dLossCode::FeaturePatternPayloadSeedUnconfirmed,
+            format_args!(
+                "the seeds are those of the operand groups, and pattern payload record {} {conflicts}",
+                distribution.map_or(0, |d| d.record_index)
+            ),
+        );
     }
-    let mut operation = pattern(seeds, layout, instances, native_options);
-    if let FeatureOperation::Pattern(pattern) = &mut operation {
-        pattern.source_settings = source_settings;
+    let instances = apply_suppressed(suppressed, |key| keyed_instance(stored, key), None, source);
+    let mut options = PatternOptions::default();
+    if let Some(option) = compute_option {
+        state_compute_option(option, &mut seeds, &mut options, source);
     }
-    Some(operation)
+    if distribution.is_none() {
+        source.unstated("the sides of the runs");
+    }
+    Some(super::pattern_layouts::pattern(
+        seeds, layout, instances, options,
+    ))
 }
 
 pub(super) fn seed_kind(seeds: &PatternSeeds) -> u32 {
@@ -328,7 +308,7 @@ pub(super) fn seed_kind(seeds: &PatternSeeds) -> u32 {
 pub(super) fn state_compute_option(
     option: u32,
     seeds: &mut PatternSeeds,
-    [native_options, source_settings]: [&mut NativeOptions; 2],
+    [native_options, source_settings]: &mut PatternOptions,
     source: &mut Source<'_>,
 ) {
     let options = match (seeds, option) {
@@ -375,7 +355,10 @@ fn instance(
         let position = i32::try_from(position[axis])
             .ok()
             .filter(|_| position[axis] < counts[axis])?;
-        let symmetric = symmetric(stored, axis).unwrap_or(false);
+        if position == 0 {
+            return Some(0);
+        }
+        let symmetric = symmetric(stored, axis)?;
         Some(match (symmetric, position % 2) {
             (false, _) => position,
             (true, 0) => -(position / 2),

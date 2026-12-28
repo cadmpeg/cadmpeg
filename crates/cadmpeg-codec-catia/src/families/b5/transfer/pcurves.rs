@@ -493,7 +493,13 @@ pub(super) fn parameterized_lift(
             )?;
             Ok(point.map(|point| point.get().into()))
         };
-        let Some((curve, max_err_mm)) = fit_profile(range, eval_3d, PROFILE_FIT_TOLERANCE_MM)?
+        let seeds: Vec<f64> = pcurve
+            .distinct_knots
+            .iter()
+            .map(|knot| knot.get())
+            .collect();
+        let Some((curve, max_err_mm)) =
+            fit_profile(range, &seeds, eval_3d, PROFILE_FIT_TOLERANCE_MM)?
         else {
             return Ok(None);
         };

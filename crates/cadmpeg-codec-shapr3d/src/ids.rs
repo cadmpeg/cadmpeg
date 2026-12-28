@@ -13,14 +13,6 @@ use cadmpeg_ir::{identity_component, identity_key};
 const FORMAT: FormatId = cadmpeg_ir::format_id!(crate::dialect::registry_ids::FORMAT);
 const SCOPE_DESIGN: IdentityComponent = identity_component!("design");
 
-pub(crate) fn safe_identity_key(raw: &str) -> IdentityKey {
-    if let Ok(key) = IdentityKey::try_new(raw) {
-        return key;
-    }
-    let encoded = format!("x{}", lower_hex(raw.as_bytes()));
-    IdentityKey::try_new(encoded).unwrap_or_else(|_| identity_key!("item"))
-}
-
 pub(crate) fn design_namespace(kind: &IdentityComponent) -> IdentityNamespace {
     IdentityNamespace::from_components(FORMAT, &SCOPE_DESIGN, kind)
 }
@@ -32,13 +24,13 @@ pub(crate) fn container_id(key: IdentityKey) -> ContainerId {
 
 pub(crate) fn sketch_id(controller_key: &str) -> SketchId {
     let ns = design_namespace(&identity_component!("sketch"));
-    SketchId::compose(&ns, safe_identity_key(controller_key))
+    SketchId::compose(&ns, IdentityKey::encode_key_text(controller_key))
 }
 
 /// The feature of the row `key` whose table is named by `kind`.
 pub(crate) fn feature_id(kind: &str, key: &str) -> FeatureId {
     let ns = design_namespace(&identity_component!("feature"));
-    FeatureId::compose(&ns, safe_identity_key(&format!("{kind}-{key}")))
+    FeatureId::compose(&ns, IdentityKey::encode_key_text(&format!("{kind}-{key}")))
 }
 
 pub(crate) fn root_definition_id() -> ProductDefinitionId {

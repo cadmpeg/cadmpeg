@@ -136,9 +136,9 @@ impl<'a> SketchCurveIndex<'a> {
         curve: &SketchCurveIdentity,
     ) -> SpatialSketchEntityId {
         if self.shares_name(curve) {
-            cadmpeg_f3d_native::ids::neutral_spatial_sketch_record_id(sketch, curve.record_index)
+            cadmpeg_f3d_native::ids::neutral_sketch_record_id(sketch, curve.record_index)
         } else {
-            cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id(
+            cadmpeg_f3d_native::ids::neutral_sketch_curve_id(
                 sketch,
                 curve.primary_id.get(),
                 curve.secondary_id,

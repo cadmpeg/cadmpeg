@@ -5,7 +5,7 @@
 use std::sync::{Arc, OnceLock};
 
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::geometry::{CurveGeometry, InlineCurve, InlineSurface, SurfaceGeometry};
+use cadmpeg_ir::geometry::{Curve, InlineCurve, InlineSurface, SurfaceGeometry};
 use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, FaceId, VertexId};
 use cadmpeg_ir::topology::body_reach::{BodyIndex, UsedRecord};
 use cadmpeg_ir::topology::{
@@ -52,7 +52,7 @@ impl<'a, G, I: Clone> CarrierRow<'a, G, I> {
 pub(super) struct TopoLayer<'a> {
     points: FastMap<&'a str, &'a Point>,
     vertices: FastMap<&'a str, &'a Vertex>,
-    curves: FastMap<&'a str, CarrierRow<'a, CurveGeometry, InlineCurve>>,
+    curves: FastMap<&'a str, CarrierRow<'a, Curve, InlineCurve>>,
     surfaces: FastMap<&'a str, CarrierRow<'a, SurfaceGeometry, InlineSurface>>,
     edges: FastMap<&'a str, &'a Edge>,
     coedges: FastMap<&'a str, &'a Coedge>,
@@ -70,7 +70,7 @@ impl<'a> TopoLayer<'a> {
             topology
                 .curves
                 .iter()
-                .map(|row| (row.id.as_str(), CarrierRow::new(&row.geometry))),
+                .map(|row| (row.id.as_str(), CarrierRow::new(row))),
         );
         self.surfaces.extend(
             topology
@@ -143,7 +143,7 @@ impl<'a> TopoIndex<'a> {
 
     fn inline_curve(&self, curve: &CurveId) -> Option<InlineCurve> {
         self.row(|layer| &layer.curves, curve.as_str())?
-            .inline(|geometry| geometry.solved().and_then(InlineCurve::from_solved))
+            .inline(|curve| curve.geometry.solved().and_then(InlineCurve::from_solved))
     }
 
     pub(super) fn edge_inline_curve(&self, edge: &EdgeId, forward: bool) -> Option<InlineCurve> {
@@ -161,19 +161,24 @@ impl<'a> TopoIndex<'a> {
         Some(if forward { [start, end] } else { [end, start] })
     }
 
-    pub(super) fn edge_direction(&self, edge: &EdgeId, forward: bool) -> Option<UnitVector3> {
-        let [start, end] = self.edge_endpoints(edge, forward)?;
-        let (start, end) = (start.get(), end.get());
-        let direction = UnitVector3::normalized(cadmpeg_ir::math::Vector3::new(
-            end.x - start.x,
-            end.y - start.y,
-            end.z - start.z,
-        ))?;
-        matches!(
-            self.edge_inline_curve(edge, forward),
-            Some(InlineCurve::Line(_))
-        )
-        .then_some(direction)
+    pub(super) fn edge_witness(
+        &self,
+        edge: &EdgeId,
+        forward: bool,
+    ) -> Option<cadmpeg_ir::design::selection::Witness> {
+        let edge_row = self.edge(edge)?;
+        let curve = edge_row
+            .carrier
+            .curve()
+            .and_then(|id| self.row(|layer| &layer.curves, id.as_str()))
+            .map(|row| row.geometry);
+        let endpoints = self.edge_endpoints(edge, forward);
+        let mut witness =
+            cadmpeg_ir::design::selection::Witness::of_edge(edge_row, curve, endpoints).ok()?;
+        if !forward {
+            witness.direction = witness.direction.map(UnitVector3::reversed);
+        }
+        Some(witness)
     }
 
     pub(super) fn single_loop_face_boundary(
