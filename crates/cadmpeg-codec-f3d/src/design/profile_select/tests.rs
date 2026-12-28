@@ -41,6 +41,7 @@ use std::collections::{HashMap, HashSet};
 
 use selection_fixtures::{bind_sketch_profiles, circle_region_scope, loop_selection};
 
+mod beside_splines;
 mod coincident_losses;
 mod counted_regions;
 mod crossing_loops;

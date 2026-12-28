@@ -677,7 +677,7 @@ fn decode_with_limits(
             &cadmpeg_ir::identity_namespace!("iges", "model", "product-definition"),
             cadmpeg_ir::identity_key!("root"),
         ),
-        cadmpeg_ir::products::ExternalDocument::default(),
+        cadmpeg_ir::ExternalDocument::default(),
     )?;
     let (mut given_up, unplaced) = entities::give_up_entities(
         &mut projection.losses,

@@ -203,6 +203,15 @@ Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud 
 | `extrude_cut_taper_one_sided.f3d` | Top face, `z = 10` | One-sided, `−Z`, `5°` | `4.875 mm` | `4 mm` | `11379.388` |
 | `extrude_cut_taper_two_sided.f3d` | `XY` offset by `5 mm` | Two-sided: side one `+Z` `5°`, side two `−Z` `−5°` | `3.563 mm` | `4.437 mm` | `11495.341` |
 
+### Cuts through all with a distance on side two
+
+Built through the Fusion API in Fusion `2706.1.17` and exported without a cloud save. `Extrude1` creates a `40 × 30 × 10 mm` block from `z = 0..10 mm`. Sketch `T` on a plane at `z = 5 mm` with normal `+Z` contains a square over `x = 15..25`, `y = 10..20 mm`. `Extrude2` is a two-sided Cut of that square: side one goes through all, and side two has a distance.
+
+| File | Side one | Distance of side two | Removed | Volume (mm³) |
+| --- | --- | ---: | --- | ---: |
+| `extrude_cut_all_then_distance_neg.f3d` | `+Z` | `−2 mm` | `z = 7..10 mm` | `11700` |
+| `extrude_cut_all_then_distance_reversed.f3d` | `−Z` | `2 mm` | `z = 0..3 mm` | `11700` |
+
 ### Extrudes From Object and To Object
 
 Built through the Fusion API in Fusion `2706.1.17`. The bodies were read at the end of the timeline.

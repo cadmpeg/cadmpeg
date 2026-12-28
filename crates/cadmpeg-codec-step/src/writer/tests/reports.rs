@@ -323,10 +323,8 @@ fn ap242_writer_reports_unrepresented_tessellation_triangle_metadata() {
     );
     ir.model.tessellations.push(
         cadmpeg_ir::tessellation::Tessellation::new(
-            cadmpeg_ir::tessellation::TessellationId::mint(
-                "synthetic:test:tessellation#triangle-metadata",
-            )
-            .expect("valid identity"),
+            cadmpeg_ir::ids::TessellationId::mint("synthetic:test:tessellation#triangle-metadata")
+                .expect("valid identity"),
             cadmpeg_ir::tessellation::TessellationMesh::List {
                 vertices: vec![
                     Point3::new(0.0, 0.0, 0.0),
@@ -395,7 +393,8 @@ fn ap242_writer_reports_unrepresented_tessellation_triangle_metadata() {
 
 #[test]
 fn writer_reports_occurrence_whose_owner_has_no_local_product() {
-    use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+    use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+    use cadmpeg_ir::ExternalDocument;
 
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let product =
@@ -729,7 +728,7 @@ fn writer_reports_tessellations_without_body_links() {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     ir.model.tessellations.push(
         Tessellation::new(
-            cadmpeg_ir::tessellation::TessellationId::mint("test:step:tessellation#metadata")
+            cadmpeg_ir::ids::TessellationId::mint("test:step:tessellation#metadata")
                 .expect("valid identity"),
             cadmpeg_ir::tessellation::TessellationMesh::List {
                 vertices: vec![
@@ -1041,7 +1040,7 @@ fn subds_tessellations_and_source_associations_are_reported_as_losses() {
     );
     ir.model.tessellations.push(
         Tessellation::new(
-            cadmpeg_ir::tessellation::TessellationId::mint("test:step:tessellation#0")
+            cadmpeg_ir::ids::TessellationId::mint("test:step:tessellation#0")
                 .expect("valid identity"),
             cadmpeg_ir::tessellation::TessellationMesh::List {
                 vertices: Vec::new(),
