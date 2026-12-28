@@ -672,8 +672,8 @@ fn edge_witness_on_circular_arc_populates_midpoint_and_tangent() {
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::ids::{CurveId, PointId};
     use cadmpeg_ir::math::Vector3;
+    use cadmpeg_ir::scalar::ParameterInterval;
     use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
-use cadmpeg_ir::scalar::ParameterInterval;
 
     let pid = |name: &str| PointId::mint(format!("f3d:brep:point#{name}")).unwrap();
     let vid = |name: &str| VertexId::mint(format!("f3d:brep:vertex#{name}")).unwrap();

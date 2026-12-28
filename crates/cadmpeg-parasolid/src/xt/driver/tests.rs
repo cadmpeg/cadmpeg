@@ -753,8 +753,8 @@ fn torus_parameter_frame_reversed_separates_support_uv_validation_memo_key() {
     use cadmpeg_ir::ids::SurfaceId;
     use cadmpeg_ir::index::ModelIndex;
     use cadmpeg_ir::math::Vector3;
-    use cadmpeg_ir::scalar::{NonZeroLength, PositiveLength};
     use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector, OrthonormalFrame3};
+    use cadmpeg_ir::scalar::{NonZeroLength, PositiveLength};
 
     use super::super::carrier::geometry_work::GeometryWorkBudget;
     use super::super::carrier::intersection::{IntersectionCurve, SupportUvLane};

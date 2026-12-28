@@ -534,8 +534,8 @@ fn lift_pcurve_on_cylinder_constant_v_is_exact_circle() {
     use cadmpeg_ir::geometry::analytic::CylinderSurface;
     use cadmpeg_ir::geometry::pcurve::LinePcurve;
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::scalar::PositiveLength;
     use cadmpeg_ir::scalar::FinitePoint3;
+    use cadmpeg_ir::scalar::PositiveLength;
     let cylinder = CylinderSurface::new(
         FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("origin"),
         OrthonormalFrame3::completing(

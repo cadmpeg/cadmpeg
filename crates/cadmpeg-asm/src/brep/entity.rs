@@ -8,13 +8,13 @@ use cadmpeg_ir::eval::edge_range::{canonical_conic_range, seam_allowance, snap_t
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::analytic::DegenerateCurve;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
-use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{CurveId, PcurveId, VertexId};
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::{CoedgeUseCurve, Edge, EdgeCarrier, PcurveUse, Point, Sense};
-use cadmpeg_ir::scalar::{IncreasingParameterInterval, ParameterInterval};
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector};
+use cadmpeg_ir::scalar::{IncreasingParameterInterval, ParameterInterval};
+use cadmpeg_ir::topology::{CoedgeUseCurve, Edge, EdgeCarrier, PcurveUse, Point, Sense};
 
 use super::dense::{ReachableBits, RecordKind, RecordTableView};
 use super::emit::{clamp_to_knot_domain, CoedgeDecodeInputs};

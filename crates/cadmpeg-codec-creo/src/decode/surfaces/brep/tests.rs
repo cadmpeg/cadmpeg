@@ -1876,11 +1876,10 @@ fn cap_pair_cylinder_reconciles_origin_against_resolved_tangent_plane() {
             curve_id,
             center_row_frame: [0.0, 0.0],
             radius_mm: 1.0,
-            sample_direction_row_frame: cadmpeg_ir::scalar::HypotDirection2::normalized_with_length(
-                [1.0, 0.0],
-            )
-            .expect("unit sample direction")
-            .0,
+            sample_direction_row_frame:
+                cadmpeg_ir::scalar::HypotDirection2::normalized_with_length([1.0, 0.0])
+                    .expect("unit sample direction")
+                    .0,
             angle_parameter: crate::curve::Fc05AngleParameterRelation::Inconsistent,
             cap_ordinate_row_frame: Some(height),
             point_count: 8,
@@ -1898,7 +1897,8 @@ fn cap_pair_cylinder_reconciles_origin_against_resolved_tangent_plane() {
             cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("positive radius"),
             cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
             [
-                cadmpeg_ir::scalar::FinitePoint3::new([3.0, 0.0, 0.0].into()).expect("finite start"),
+                cadmpeg_ir::scalar::FinitePoint3::new([3.0, 0.0, 0.0].into())
+                    .expect("finite start"),
                 cadmpeg_ir::scalar::FinitePoint3::new([2.0, 0.0, 1.0].into()).expect("finite end"),
             ],
             8,
