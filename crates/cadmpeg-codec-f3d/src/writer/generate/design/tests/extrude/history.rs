@@ -594,7 +594,7 @@ fn history_boards(archive: &[u8]) -> Vec<(Header, Vec<Board>)> {
         .expect("the history stream")
         .read_to_end(&mut stream)
         .expect("the history stream reads");
-    delta_state_offsets(&stream)
+    delta_state_offsets(&stream, RefWidth::Eight)
         .into_iter()
         .map(|offset| {
             let mut boards = Vec::<Board>::new();

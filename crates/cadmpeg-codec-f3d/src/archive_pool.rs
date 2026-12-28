@@ -812,7 +812,7 @@ impl HistoryArchivePool {
                 (None, parsed)
             }
             None => {
-                let scan = HistoryFraming::scan(bytes, 0);
+                let scan = HistoryFraming::scan(bytes, width, 0);
                 let sliced = scan.slice_for_boundary(bytes, boundary);
                 let parsed = HistoryHeaderIndex::read_from_framing(bytes, width, &sliced);
                 (Some(scan), parsed)
@@ -1261,13 +1261,14 @@ mod tests {
         let (ctx, _) =
             DecodeContext::from_root_bytes(&stream_a, &arena, &DecodePolicy::service()).unwrap();
 
-        // Stream A: boundary 0 header fails; boundary `boundary` header AND archive succeed!
-        assert!(pool
+        // Stream A: both boundaries skip the marker inside the string token and find the one state.
+        let found_zero = pool
             .header_index("", "a.smbh", width, 0, &stream_a)
-            .is_none());
+            .expect("boundary 0 header scan skips string payload");
         let found_a = pool
             .header_index("", "a.smbh", width, boundary, &stream_a)
             .expect("boundary header scan succeeds");
+        assert_eq!(found_zero.state_count(), 1);
         assert_eq!(found_a.state_count(), 1);
         let built_a = pool
             .get_or_build(

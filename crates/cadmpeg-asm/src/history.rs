@@ -1218,8 +1218,82 @@ pub const DELTA_STATE_MARKER: &[u8] = b"\x11\x0d\x0bdelta_state";
 const HEADER_TAGS: [u8; 8] = [0x04, 0x04, 0x04, 0x0c, 0x0c, 0x0c, 0x0c, 0x0c];
 
 /// Byte offsets of every `delta_state` marker of a history stream, in stream order.
-pub fn delta_state_offsets(bytes: &[u8]) -> Vec<usize> {
-    cadmpeg_core::bytes::find_iter(bytes, DELTA_STATE_MARKER).collect()
+///
+/// Walks SAB tokens from a token boundary so marker bytes inside a string or
+/// numeric payload cannot forge a state offset.
+pub fn delta_state_offsets(bytes: &[u8], width: RefWidth) -> Vec<usize> {
+    let mut pos = match crate::kernel_header::BinaryHeader::parse(bytes) {
+        Some(header) if header.width == width => {
+            let Some(start) = header.record_stream_start(bytes) else {
+                return Vec::new();
+            };
+            start
+        }
+        _ => 0,
+    };
+    let mut offsets = Vec::new();
+    let mut prev_terminator: Option<usize> = None;
+    while pos < bytes.len() {
+        let mut depth = 0usize;
+        let mut word_count = 0usize;
+        let mut name_done = false;
+        loop {
+            let Ok((lexed, next)) = crate::sab::lex(bytes, pos, width) else {
+                return offsets;
+            };
+            match lexed {
+                crate::sab::Lexed::Terminator if depth == 0 => {
+                    prev_terminator = Some(next - 1);
+                    pos = next;
+                    break;
+                }
+                crate::sab::Lexed::Terminator => return offsets,
+                crate::sab::Lexed::SubIdent(_) => {
+                    word_count += 1;
+                    pos = next;
+                }
+                crate::sab::Lexed::Ident(word) => {
+                    if !name_done && word_count == 0 && word.bytes == b"delta_state" {
+                        if let Some(term_pos) = prev_terminator {
+                            if bytes
+                                .get(term_pos..)
+                                .is_some_and(|tail| tail.starts_with(DELTA_STATE_MARKER))
+                            {
+                                offsets.push(term_pos);
+                            }
+                        }
+                    }
+                    name_done = true;
+                    word_count += 1;
+                    pos = next;
+                }
+                crate::sab::Lexed::Value(Token::SubtypeOpen) => {
+                    name_done = true;
+                    let Some(deeper) = depth.checked_add(1) else {
+                        return offsets;
+                    };
+                    depth = deeper;
+                    pos = next;
+                }
+                crate::sab::Lexed::Value(Token::SubtypeClose) => {
+                    name_done = true;
+                    let Some(shallower) = depth.checked_sub(1) else {
+                        return offsets;
+                    };
+                    depth = shallower;
+                    pos = next;
+                }
+                _ => {
+                    name_done = true;
+                    pos = next;
+                }
+            }
+            if pos >= bytes.len() {
+                return offsets;
+            }
+        }
+    }
+    offsets
 }
 
 /// Fixed integer header of one `delta_state` record.
@@ -1504,7 +1578,7 @@ fn frame_history_chain_inner(
     width: RefWidth,
     mut preframed: Option<&mut PreframedRecords>,
 ) -> Result<ChainFraming, CodecError> {
-    let offsets = delta_state_offsets(bytes);
+    let offsets = delta_state_offsets(bytes, width);
     let Some(&start) = offsets.first() else {
         return Ok(ChainFraming::Absent);
     };
