@@ -1272,6 +1272,28 @@ impl ReplaySolves {
         })
     }
 
+    pub(crate) fn try_warm_chart_arc_shared(
+        &self,
+        ctx: &DecodeContext<'_>,
+        key: &CompactInputKey,
+        run: impl FnOnce() -> Result<Option<Arc<RefinedChart>>, CodecError>,
+    ) -> Result<bool, CodecError> {
+        let mut key = key.clone();
+        if key.add([1].into_iter()).is_none() {
+            return Ok(false);
+        }
+        let members: [&dyn Generations; 3] = [
+            &self.shared.sections,
+            &self.shared.rolling,
+            &self.shared.charts,
+        ];
+        self.shared
+            .fits
+            .try_warm(ctx, (&members, &self.shared.charts), key, run, |chart| {
+                chart_bytes(chart.as_deref())
+            })
+    }
+
     pub(crate) fn pcurve_on_cache(
         &self,
         ctx: &DecodeContext<'_>,
@@ -1766,6 +1788,43 @@ impl Budget {
             self.insert_entry(state, group, memo, (key, result.clone(), trace), heap_bytes);
         }
         Ok(result)
+    }
+
+    pub(super) fn try_warm<T: Clone, K: MemoKey, E>(
+        &self,
+        ctx: &DecodeContext<'_>,
+        (group, memo): (&[&dyn Generations], &RwLock<Memo<T, K>>),
+        key: K,
+        run: impl FnOnce() -> Result<T, E>,
+        heap_bytes: impl FnOnce(&T) -> Option<u64>,
+    ) -> Result<bool, E> {
+        let state = self.state.load(Ordering::Relaxed);
+        {
+            let memo = read_lock(memo);
+            if memo.entries.contains_key(&key) || memo.running.runs_elsewhere(&key) {
+                return Ok(false);
+            }
+        }
+        let flight = {
+            let mut memo = write_lock(memo);
+            if memo.entries.contains_key(&key) {
+                return Ok(false);
+            }
+            match memo.running.claim(key.clone()) {
+                Claim::Run(flight) => flight,
+                Claim::Wait(_) | Claim::Direct => return Ok(false),
+            }
+        };
+        let release = key.clone();
+        let mut landing = Landing::new(flight, || write_lock(memo).running.release(&release));
+        let (result, trace) = ctx.record_trace(run);
+        let result = result?;
+        if ctx.resource_refusal().is_none() {
+            let trace = Arc::new(trace);
+            landing.share((result.clone(), Arc::clone(&trace)));
+            self.insert_entry(state, group, memo, (key, result, trace), heap_bytes);
+        }
+        Ok(true)
     }
 
     fn make_room(&self, held: &mut Held, group: &[&dyn Generations], bytes: u64) -> bool {
