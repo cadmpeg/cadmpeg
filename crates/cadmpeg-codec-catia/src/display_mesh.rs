@@ -978,9 +978,17 @@ fn feature_edges(edges: &[EdgeRow], index_of: &BTreeMap<u32, u32>) -> Vec<[u32; 
     feature.into_iter().collect()
 }
 
+/// `-0.0` and `0.0` are one coordinate. A mode-0 table repeats the origin as `+0.0`.
+fn coordinate_key(point: [f64; 3]) -> [u64; 3] {
+    point.map(|coordinate| {
+        let canonical = if coordinate == 0.0 { 0.0 } else { coordinate };
+        canonical.to_bits()
+    })
+}
+
 fn row_bits(rows: &[[f32; 3]]) -> BTreeSet<[u64; 3]> {
     rows.iter()
-        .map(|point| point.map(|coordinate| f64::from(coordinate).to_bits()))
+        .map(|point| coordinate_key(point.map(f64::from)))
         .collect()
 }
 
@@ -988,17 +996,13 @@ fn holds_most_vertices(rows: &BTreeSet<[u64; 3]>, run: &ParsedRun) -> bool {
     let held = run
         .vertices
         .iter()
-        .filter(|point| rows.contains(&point.map(f64::to_bits)))
+        .filter(|point| rows.contains(&coordinate_key(**point)))
         .count();
     2 * held > run.vertices.len()
 }
 
 fn select_table(run: &ParsedRun, tables: &[VisualizationTable]) -> Option<usize> {
-    let want: BTreeSet<[u64; 3]> = run
-        .vertices
-        .iter()
-        .map(|point| point.map(f64::to_bits))
-        .collect();
+    let want: BTreeSet<[u64; 3]> = run.vertices.iter().copied().map(coordinate_key).collect();
     if want.is_empty() {
         return None;
     }
