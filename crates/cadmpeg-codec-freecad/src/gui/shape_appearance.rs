@@ -171,13 +171,7 @@ fn array_copy_occurrences<'a>(
     ir: &'a CadIr,
     sources: &GuiSources<'_, '_>,
 ) -> HashMap<&'a str, &'a [OccurrenceId]> {
-    let mut by_owner = HashMap::<&str, Vec<&crate::native::PropertyRecord>>::new();
-    for property in sources.properties {
-        by_owner
-            .entry(property.owner.as_str())
-            .or_default()
-            .push(property);
-    }
+    let by_owner = crate::native::properties_by_owner(sources.properties);
     let arrays = sources
         .objects
         .iter()

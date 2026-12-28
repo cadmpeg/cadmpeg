@@ -111,12 +111,9 @@ pub(crate) fn surface_feature_payload_references(
         }
         *token = r.payload()?;
     }
-    let trailing_start = super::unique_candidate(
-        payload
-            .windows(TRAILING_PREFIX.len())
-            .enumerate()
-            .filter_map(|(start, bytes)| (bytes == TRAILING_PREFIX).then_some(start)),
-    )? + TRAILING_PREFIX.len();
+    let trailing_start =
+        super::unique_candidate(super::scan::prefix_matches(payload, &TRAILING_PREFIX))?
+            + TRAILING_PREFIX.len();
     r.at = trailing_start;
     for token in &mut tokens[11..] {
         *token = r.payload()?;
