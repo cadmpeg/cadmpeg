@@ -2490,3 +2490,47 @@ dialect = "idf:unknown"
 read = "unclassified-recovered"
 write = "none"
 reason = "`idf:unknown` admits .HEADER-framed IDF files whose version token is outside 2.0, 3.0, and 4.0 (or panel files outside 3.0) using the standard section grammar and reports `idf/header.unknown-version`."
+
+# --------------------------------------------------------------------------
+# idx
+# --------------------------------------------------------------------------
+
+[format.idx]
+level = 0
+scored = [
+  "idx:v2",
+  "idx:v3",
+  "idx:v4",
+  "idx:v4.5",
+]
+
+[[support]]
+dialect = "idx:v2"
+read = "detected"
+write = "none"
+reason = "Content detection, flat container inspection, bounded header/unit/transaction parsing, 2D profile/extrusion/placement lowering into CADIR, and explicit losses for IDX v2.x. No committed real-file fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "idx:v3"
+read = "detected"
+write = "none"
+reason = "Content detection, flat container inspection, bounded header/unit/transaction parsing, 2D profile/extrusion/placement lowering into CADIR, and explicit losses for IDX v3.x. No committed real-file fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "idx:v4"
+read = "detected"
+write = "none"
+reason = "Content detection, flat container inspection, bounded header/unit/transaction parsing, 2D profile/extrusion/placement lowering into CADIR, and explicit losses for IDX v4.0. No committed real-file fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "idx:v4.5"
+read = "detected"
+write = "none"
+reason = "Content detection, flat container inspection, bounded header/unit/transaction parsing, 2D profile/extrusion/placement lowering into CADIR, and explicit losses for IDX v4.5. No committed real-file fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "idx:unknown"
+read = "unclassified-recovered"
+write = "none"
+reason = "An `<EDMDDataSet>` XML document whose `<Header>/<Version>` is absent or outside 2.x..4.5 is recovered under `idx:unknown` using the v4.5 grammar with an explicit `idx:header.unknown-version` loss."
+

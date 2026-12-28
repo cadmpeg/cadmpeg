@@ -391,6 +391,8 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
     write_seed("seeds/dwf_codec", "minimal", &synthetic_dwf_seed()?)?;
     write_seed("seeds/ifc_codec", "minimal", &synthetic_ifc_seed())?;
     write_seed("seeds/idf_codec", "minimal", &synthetic_idf_seed())?;
+
+    write_seed("seeds/idx_codec", "minimal", &synthetic_idx_seed())?;
     write_seed("seeds/onshape_codec", "minimal", &synthetic_onshape_seed()?)?;
     write_seed("seeds/xt_codec", "minimal", SYNTHETIC_XT_SEED)?;
     write_seed("seeds/xt_codec", "cube", &synthetic_xt_cube()?)?;
@@ -1866,6 +1868,38 @@ fn synthetic_idf_seed() -> Vec<u8> {
         "\"R0603\" \"RES10K\" \"R1\"\n",
         "10.0 5.0 0.0 0.0 TOP PLACED\n",
         ".END_PLACEMENT\n",
+    )
+    .as_bytes()
+    .to_vec()
+}
+
+fn synthetic_idx_seed() -> Vec<u8> {
+    concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+        "<foundation:EDMDDataSet xmlns:foundation=\"http://www.prostep.org/EDMD/Foundation\" ",
+        "xmlns:pdm=\"http://www.prostep.org/EDMD/PDM\" ",
+        "xmlns:d2=\"http://www.prostep.org/EDMD/D2\" ",
+        "xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">\n",
+        "  <foundation:Header>\n",
+        "    <foundation:Version>4.5</foundation:Version>\n",
+        "    <foundation:GlobalUnitLength>UNIT_MM</foundation:GlobalUnitLength>\n",
+        "  </foundation:Header>\n",
+        "  <foundation:Body>\n",
+        "    <d2:CurveSet2d id=\"CS1\" xsi:type=\"d2:EDMDCurveSet2d\">\n",
+        "      <d2:LowerBound>0.0</d2:LowerBound>\n",
+        "      <d2:UpperBound>1.6</d2:UpperBound>\n",
+        "      <d2:DetailedGeometricModelElement xsi:type=\"d2:EDMDPolyLine\" Closed=\"true\">\n",
+        "        <d2:Point><d2:X>0</d2:X><d2:Y>0</d2:Y></d2:Point>\n",
+        "        <d2:Point><d2:X>20</d2:X><d2:Y>0</d2:Y></d2:Point>\n",
+        "        <d2:Point><d2:X>20</d2:X><d2:Y>10</d2:Y></d2:Point>\n",
+        "        <d2:Point><d2:X>0</d2:X><d2:Y>10</d2:Y></d2:Point>\n",
+        "      </d2:DetailedGeometricModelElement>\n",
+        "    </d2:CurveSet2d>\n",
+        "    <pdm:ShapeElement id=\"SE1\"><pdm:DefiningShape>CS1</pdm:DefiningShape></pdm:ShapeElement>\n",
+        "    <pdm:Item id=\"BOARD\" ItemType=\"single\" geometryType=\"BOARD_OUTLINE\"><pdm:Shape>SE1</pdm:Shape></pdm:Item>\n",
+        "  </foundation:Body>\n",
+        "  <foundation:ProcessInstruction xsi:type=\"foundation:SendInformation\"/>\n",
+        "</foundation:EDMDDataSet>\n",
     )
     .as_bytes()
     .to_vec()

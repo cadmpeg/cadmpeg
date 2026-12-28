@@ -885,6 +885,22 @@ synthetic",
         assert_detected_as(&catalog, &rvt_cfb, "rvt");
     }
 
+    #[cfg(feature = "idx")]
+    #[test]
+    fn an_idx_document_resolves_to_the_read_only_idx_codec() {
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "idx", &["idx"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("idx")
+            .expect("registry loads")
+            .is_none());
+        assert_detected_as(
+            &catalog,
+            b"<?xml version=\"1.0\"?><foundation:EDMDDataSet xmlns:foundation=\"http://www.prostep.org/EDMD/Foundation\"><foundation:Header><foundation:Version>4.5</foundation:Version></foundation:Header></foundation:EDMDDataSet>",
+            "idx",
+        );
+    }
+
     #[cfg(feature = "usd")]
     #[test]
     fn a_usda_layer_resolves_to_the_usd_codec() {

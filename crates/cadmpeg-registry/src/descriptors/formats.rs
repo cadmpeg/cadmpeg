@@ -89,6 +89,11 @@ writable!(
 reader!(IDF, cadmpeg_ir::format_id!("idf"), &["emn", "emp"], || {
     Box::new(cadmpeg_codec_idf::IdfCodec)
 });
+
+#[cfg(feature = "idx")]
+reader!(IDX, cadmpeg_ir::format_id!("idx"), &["idx"], || Box::new(
+    cadmpeg_codec_idx::IdxCodec
+));
 #[cfg(feature = "ifc")]
 reader!(
     IFC,
@@ -272,6 +277,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &FCSTD,
     #[cfg(feature = "idf")]
     &IDF,
+    #[cfg(feature = "idx")]
+    &IDX,
     #[cfg(feature = "ifc")]
     &IFC,
     #[cfg(feature = "iges")]

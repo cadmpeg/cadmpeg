@@ -2850,3 +2850,45 @@ unknown_kind = "recovered-residual"
 title = "IDF file with an unrecognized version or panel-version combination"
 discriminants = { header = ".HEADER", version = "unrecognized" }
 witness = "code:crates/cadmpeg-codec-idf/src/dialect.rs"
+
+# --------------------------------------------------------------------------
+# ProSTEP iViP EDMD / IDX (.idx)
+# --------------------------------------------------------------------------
+# XML documents rooted at `<EDMDDataSet>` (with optional XML namespace prefix
+# such as `foundation:EDMDDataSet` or default `http://www.prostep.org/EDMD`).
+# Schema revisions are identified by `<Header>/<Version>` across PSI 5 v2, v3,
+# v4.0, and v4.5.
+[format.idx]
+complete = false
+
+[[dialect]]
+id = "idx:v2"
+title = "ProSTEP iViP EDMD / IDX v2.x XML exchange"
+discriminants = { root_element = "EDMDDataSet", version = "2 or 2.*" }
+witness = "spec:docs/formats/idx.md"
+
+[[dialect]]
+id = "idx:v3"
+title = "ProSTEP iViP EDMD / IDX v3.x XML exchange"
+discriminants = { root_element = "EDMDDataSet", version = "3 or 3.*" }
+witness = "spec:docs/formats/idx.md"
+
+[[dialect]]
+id = "idx:v4"
+title = "ProSTEP iViP EDMD / IDX v4.0 XML exchange"
+discriminants = { root_element = "EDMDDataSet", version = "4 or 4.0..4.4" }
+witness = "spec:docs/formats/idx.md"
+
+[[dialect]]
+id = "idx:v4.5"
+title = "ProSTEP iViP EDMD / IDX v4.5 XML exchange"
+discriminants = { root_element = "EDMDDataSet", version = "4.5 or 4.5.*" }
+witness = "spec:docs/formats/idx.md"
+
+[[dialect]]
+id = "idx:unknown"
+unknown_kind = "recovered-residual"
+title = "ProSTEP iViP EDMD / IDX XML document with missing or unrecognized version"
+discriminants = { root_element = "EDMDDataSet", version = "absent or outside 2.x..4.5" }
+witness = "code:crates/cadmpeg-codec-idx/src/dialect.rs"
+
