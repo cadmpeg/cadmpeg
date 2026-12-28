@@ -8,7 +8,7 @@ use super::endpoints::{
     feature_roster, marker_is_selected_construction_line, roster_curve_endpoint_markers,
     wide_indexed_curve_endpoint_indices,
 };
-use super::grid::{native_cell, QUANTUM};
+use super::grid::QUANTUM;
 use super::scalars::{FeatureObjectNames, FeatureObjects};
 use super::transforms::{frame_marker_transform, MarkerTransform};
 use super::turn_sense::{turn_sense, TurnSense};
@@ -1043,7 +1043,7 @@ fn profile_roster_construction_axis(
         return profile_generated_surface_axis(lane, profile, &markers, &transform, surfaces)
             .map(|axis| (axis, AxisSource::Derived));
     };
-    let project = |point: [f64; 2]| transform.place(native_cell(point));
+    let project = |point: [f64; 2]| transform.place_native(point);
     let (Some(start), Some(end)) = (project(native_start), project(native_end)) else {
         return None;
     };
@@ -1135,7 +1135,7 @@ fn profile_generated_surface_axis(
             }
             endpoint_ids.insert(endpoint.id());
             let coordinates = endpoint.coordinates_m?;
-            let height = form.at(transform.place(native_cell(coordinates.get()))?);
+            let height = form.at(transform.place_native(coordinates.get())?);
             observed_two |= observed_one;
             observed_one = true;
             points = points.and(Side::of([height; 2], LINE_TOLERANCE));

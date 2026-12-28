@@ -679,7 +679,7 @@ fn transformed_dimensioned_arc(
     arc: &DimensionedArcNative,
 ) -> Option<DimensionedArcGeometry> {
     let geometry = (|| {
-        let transform_point = |stored: [f64; 2]| transform.place(native_cell(stored));
+        let transform_point = |stored: [f64; 2]| transform.place_native(stored);
         let center = transform_point(arc.center)?;
         let start = transform_point(arc.start)?;
         let end = transform_point(arc.end)?;
@@ -810,7 +810,7 @@ pub(crate) fn project_dimensioned_sketch_geometry(
         let Some(construction) = carrier.construction else {
             continue;
         };
-        let Some(center) = transform.place(native_cell(carrier.center())) else {
+        let Some(center) = transform.place_native(carrier.center()) else {
             continue;
         };
         if entities.iter().any(|entity| {

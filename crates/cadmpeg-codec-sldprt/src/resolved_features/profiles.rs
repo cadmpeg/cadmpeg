@@ -34,7 +34,7 @@ use super::endpoints::{
     relation_reference_curve_record, terminal_relation_class_offset, unique_arc_center_marker,
     wide_coordinate_roster_full_circle,
 };
-use super::grid::{located, native_cell, quantize, QUANTUM};
+use super::grid::{located, native_cell, native_millimetres, quantize, QUANTUM};
 use super::holes::SupportFrame;
 use super::markers::{
     compact_legacy_142_profile_curve_endpoints, inline_arc_coordinates,
@@ -1523,7 +1523,7 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
             let frame = (origin, normal, u_axis);
             let inward = plane_index.inward_normal([context_start, start, end], frame);
             let sketch = empty_sketch(sketch_id.clone(), native_feature, lane, Some(frame), inward);
-            let project_point = |position: [f64; 2]| located(native_cell(position).cells()?);
+            let project_point = |position: [f64; 2]| native_millimetres(position);
             let project = |marker: &SketchInputEntity| project_point(marker.coordinates_m?.get());
             let line_id = |index: usize| {
                 SketchEntityId::mint(format!(
@@ -2187,7 +2187,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<PlaneBindings, CodecError> {
     // The markers and records of a sketch object state coordinates of the sketch itself.
-    let project_coordinates = |position: [f64; 2]| located(native_cell(position).cells()?);
+    let project_coordinates = |position: [f64; 2]| native_millimetres(position);
     let snapped = |point: Point2| located(quantize(point, QUANTUM).cells()?);
     let cache = cached_context.cache;
     let shared_plane_frames = cached_context.plane_frames;
@@ -2636,7 +2636,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                             lane,
                             start..end,
                             &sketch_id,
-                            &|position: [f64; 2]| transform?.place(native_cell(position)),
+                            &|position: [f64; 2]| transform?.place_native(position),
                             texts,
                         );
                         sketches.push(sketch);
@@ -3836,7 +3836,7 @@ fn draw_rectangle(
             continue;
         };
         let Some(endpoint) = legacy_extended_rectangle_diagonal_endpoint(payload, marker)
-            .and_then(|end| located(native_cell(end.get()).cells()?))
+            .and_then(|end| native_millimetres(end.get()))
         else {
             continue;
         };
@@ -4591,7 +4591,7 @@ fn project_detached_legacy_config_sketches_with_cache(
                     break 'feature_edit;
                 };
                 let sketch = empty_sketch(sketch_id, native_feature, lane, Some(frame), false);
-                let project = |position: [f64; 2]| located(native_cell(position).cells()?);
+                let project = |position: [f64; 2]| native_millimetres(position);
 
                 let mut curves = markers
                     .iter()
