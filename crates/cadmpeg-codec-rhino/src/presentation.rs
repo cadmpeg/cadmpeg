@@ -1532,8 +1532,8 @@ fn find_rdk_material_userdata<'a, U, T>(
 ) -> Result<Option<T>, CodecError> {
     for value in records {
         let result = parse(value.payload_range.clone());
-        if let Err(error) = &result {
-            error.unless_limit()?;
+        if let Err(FramingError::Resource(limit)) = &result {
+            return Err(CodecError::ResourceLimit(*limit));
         }
         if let Some(found) = accept(result) {
             return Ok(Some(found));
@@ -2543,7 +2543,8 @@ fn parse_light(
         }
     }
     let factor = scale.value();
-    for (power, coeff) in [(1, &mut attenuation[1]), (2, &mut attenuation[2])] {
+    for (power, index) in [(1, 1), (2, 2)] {
+        let coeff = &mut attenuation[index];
         let divisor = factor.powi(power);
         *coeff = FiniteReal::new(coeff.get() / divisor).ok_or_else(|| {
             FramingError::structural(range.start, "scaled light attenuation is invalid")
@@ -3955,9 +3956,10 @@ fn bitmap_buffer(
         crate::geometry_error::GeometryError::UnsupportedVersion { offset, message } => {
             FramingError::unsupported(offset, message)
         }
-        crate::geometry_error::GeometryError::Codec(CodecError::ResourceLimit(limit)) => {
-            FramingError::Resource(limit)
-        }
+        crate::geometry_error::GeometryError::Codec(error) => match error {
+            CodecError::ResourceLimit(limit) => FramingError::Resource(limit),
+            other => FramingError::structural(start, other.to_string()),
+        },
         crate::geometry_error::GeometryError::Malformed(error) => error,
     })? {
         Some((_, len)) => len,

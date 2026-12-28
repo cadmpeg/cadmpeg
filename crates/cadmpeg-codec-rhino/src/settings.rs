@@ -1418,9 +1418,9 @@ fn skip_fields(
     Ok(())
 }
 
-fn skip_versioned_anonymous(
-    data: &[u8],
-    reader: &mut BoundedReader<'_>,
+fn skip_versioned_anonymous<'a>(
+    data: &'a [u8],
+    reader: &mut BoundedReader<'a>,
     archive: ArchiveVersion,
     label: &str,
     fields: &[(i32, SkipField, usize)],
