@@ -455,7 +455,11 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
                 reversed: claim,
                 stored: stored.is_some(),
                 stated,
-                cut,
+                kind: if cut {
+                    ExtrudeKind::Cut
+                } else {
+                    ExtrudeKind::Boss
+                },
             },
             swept.as_ref(),
         )
@@ -581,11 +585,18 @@ const ENDS_AT: &str = "the face an extrude ends at";
 
 const DEPTHS: [[&str; 2]; 2] = [["Depth", "D1"], ["Depth2", "D2"]];
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExtrudeKind {
+    Boss,
+    Cut,
+}
+
+#[derive(Clone, Copy)]
 struct DirectionClaim {
     reversed: bool,
     stored: bool,
     stated: bool,
-    cut: bool,
+    kind: ExtrudeKind,
 }
 
 impl Reader<'_> {
@@ -960,14 +971,14 @@ impl Reader<'_> {
             reversed,
             stored,
             stated,
-            cut,
+            kind,
         } = claim;
         let solid = &self.context.solid;
         let verdict = swept.and_then(|swept| solid.verdict(swept));
         let contradicted = verdict == Some(false);
         let two_sided = swept.is_some_and(|swept| matches!(swept.reach, Reach::TwoSided { .. }));
         if contradicted && !reversed {
-            if cut && !stored && !two_sided {
+            if kind == ExtrudeKind::Cut && !stored && !two_sided {
                 self.unread("the direction of an extrude that its solid contradicts");
                 return None;
             }
