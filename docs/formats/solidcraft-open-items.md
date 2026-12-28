@@ -137,3 +137,29 @@ This document uses ASD-STE100 Simplified Technical English.
 **Known.** With `distance2`, the start cap is `bottom` or `top`. With one side, it is `start`. The reader and the writer name the caps of an extrude through all in both directions as those of one side.
 
 **Need.** A document that picks a cap of an extrude through all in both directions.
+
+## 7. Expression and pattern count conventions
+
+### SC-11. Non-integer pattern count expressions
+
+**Question.** When a pattern count expression evaluates to a non-integer value such as `2.4`, `2.6`, or `0.6`, does the evaluator round, truncate, clamp, or refuse it?
+
+**Known.** The decoder rounds non-integer pattern count values to the nearest integer in `[1, u32::MAX]` and charges `solidcraft/history.pattern-count-rounded` when the evaluated value differs from the rounded integer by more than `1e-9`.
+
+**Need.** A design containing rectangular, circular, and path patterns with count expressions `2.4`, `2.6`, and `0.6`, saved after evaluation, to compare the resulting instance counts or error.
+
+### SC-12. Precedence of unit-named parameters after a number
+
+**Question.** When a design defines a parameter whose name matches a unit name (for example `m` with expression `5`), does `2 m` evaluate as juxtaposed multiplication (`10`) or as a unit suffix (`2000 mm`)?
+
+**Known.** Both unit suffixes and juxtaposed multiplication (`2 width`) are valid syntax. The decoder resolves a name that matches a defined parameter as the parameter both when it stands alone and when it follows a unitless number, and charges `solidcraft/history.unit-param-assumed` when a referenced expression contains such a name.
+
+**Need.** A design defining a unitless parameter named `m` with value `5` and expressions `m`, `2 * m`, and `2 m`, evaluated to compare their resulting values.
+
+### SC-13. Precedence of unary minus before exponentiation
+
+**Question.** Does `-2^2` evaluate as `(-2)^2` (`+4`) or as `-(2^2)` (`-4`)?
+
+**Known.** The decoder groups unary minus inside the power base (`(-2)^2 = +4`) and charges `solidcraft/history.power-sign-assumed` when an unparenthesized minus precedes `^`.
+
+**Need.** A design defining a parameter with expression `-2^2`, evaluated to compare its stored value against `+4` and `-4`.

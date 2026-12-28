@@ -39,7 +39,8 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
-    BodyId, EdgeId, Identity, IdentityKeyTail, LoopId, PcurveId, PointId, ShellId, VertexId,
+    BodyId, CurveId, EdgeId, Identity, IdentityKeyTail, LoopId, PcurveId, PointId, ShellId,
+    VertexId,
 };
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::native::NativeToken;
@@ -54,6 +55,7 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::units::binding_allowance;
 use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_lower::curve_fits::{with_fitted_curves, FittedCurves};
 use cadmpeg_lower::edge_ranges::{unstated_edge_ranges, vertex_positions};
 use cadmpeg_lower::solved_form_pcurves::{redrawn_pcurves, undrawn_message};
 use cadmpeg_lower::subset_lowering::{lower_subset_curves, SubsetLowering};
@@ -63,7 +65,9 @@ use crate::design_v11::configurations::rebase::rebased_features;
 use crate::loss::F3dLossCode;
 
 use super::design::{Culprit, RecordFailure};
-use super::native_geometry::{native_procedural_curve, native_procedural_surface, Carriers};
+use super::native_geometry::{
+    cacheless_curve_form, native_procedural_curve, native_procedural_surface, Carriers,
+};
 use super::presentation::deterministic_guid;
 
 const BREP_ARENAS: &[&str] = &[
@@ -519,6 +523,7 @@ impl<'a> Reduction<'a> {
             self.lower_trims();
         }
         self.write_attributes_in_their_native_form();
+        self.fit_edge_curves()?;
         self.reduce_procedural_carriers()?;
         self.open_shells_over_unwritable_carriers()?;
         self.drop_unwritable_pcurves();
@@ -539,7 +544,7 @@ impl<'a> Reduction<'a> {
             culprit,
             native,
         } = failure;
-        if matches!(error, CodecError::ResourceLimit(_)) {
+        if error.is_fatal() {
             return Err(error);
         }
         if native.is_some_and(|unwritable| self.drop_unwritable(&unwritable)) {
@@ -896,6 +901,7 @@ impl<'a> Reduction<'a> {
             self.ctx,
             &ModelIndex::new_model_only(&self.ir),
             &self.ir.geometry,
+            |_| true,
             |edge| named.contains(&edge.id.to_string()),
         )?
         else {
@@ -1198,6 +1204,37 @@ impl<'a> Reduction<'a> {
                 subset.construction, subset.curve, subset.error
             )));
         }
+    }
+
+    fn fit_edge_curves(&mut self) -> Result<(), CodecError> {
+        let named = std::cell::LazyCell::new(|| self.named_edge_uses());
+        let FittedCurves {
+            ir,
+            curves,
+            assumptions,
+        } = with_fitted_curves(
+            self.ctx,
+            Cow::Borrowed(&self.ir),
+            |definition| cacheless_curve_form(definition).is_none(),
+            |edge| named.contains(&edge.id.to_string()),
+        )?;
+        if let Cow::Owned(ir) = ir {
+            self.ir = Cow::Owned(ir);
+        }
+        self.losses.extend(
+            assumptions
+                .into_iter()
+                .map(|text| F3dLossCode::WriterEdgeRangeAssumed.note(text)),
+        );
+        if !curves.is_empty() {
+            let fitted: Vec<_> = curves.iter().map(CurveId::as_str).collect();
+            self.losses.push(F3dLossCode::WriterEdgeCurvesFitted.note(format!(
+                "{} edge curve(s) state only a construction that F3D has no form for, and are written as curves fitted to it within the model tolerance: {}",
+                fitted.len(),
+                fitted.join(", ")
+            )));
+        }
+        Ok(())
     }
 
     fn reduce_procedural_carriers(&mut self) -> Result<(), CodecError> {

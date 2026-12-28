@@ -9,7 +9,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use crate::CodecError;
@@ -20,7 +20,16 @@ use super::policy::{
     RETAINED_PER_INPUT_BYTE,
 };
 use super::tree::XmlNote;
+use super::view::u64_from_index;
 use crate::error::resource::{LimitScope, ResourceDimension, ResourceFailure, ResourceLimit};
+
+#[derive(Clone, Copy)]
+pub(super) enum Charge {
+    Input,
+    Decompressed,
+    Expanded,
+    Entities,
+}
 
 #[derive(Debug)]
 pub(super) struct DecodeBudget {
@@ -101,12 +110,14 @@ impl DecodeBudget {
         operation: &'static str,
     ) -> Result<(), CodecError> {
         match dimension {
-            ResourceDimension::InputBytes => self.charge_input(amount, operation),
-            ResourceDimension::DecompressedBytes => self.charge_decompressed(amount, operation),
+            ResourceDimension::InputBytes => self.charge_for(Charge::Input, amount, operation),
+            ResourceDimension::DecompressedBytes => {
+                self.charge_for(Charge::Decompressed, amount, operation)
+            }
             ResourceDimension::RetainedBytes => {
                 self.retain_bytes(amount, operation).map_err(Into::into)
             }
-            ResourceDimension::Entities => self.charge_entities(amount, operation),
+            ResourceDimension::Entities => self.charge_for(Charge::Entities, amount, operation),
             ResourceDimension::RecursionDepth => self
                 .charge(
                     dimension,
@@ -246,50 +257,39 @@ impl DecodeBudget {
         self.input_bytes.get()
     }
 
-    pub(super) fn charge_input(
+    pub(super) fn charge_for(
         &self,
+        kind: Charge,
         amount: u64,
         operation: &'static str,
     ) -> Result<(), CodecError> {
-        let charged = self.charge(
-            ResourceDimension::InputBytes,
-            &self.input_bytes,
-            self.policy.limits.max_input_bytes,
-            amount,
-            operation,
-        );
-        self.set_input_bytes(self.input_bytes.get());
+        let (dimension, used, limit) = match kind {
+            Charge::Input => (
+                ResourceDimension::InputBytes,
+                &self.input_bytes,
+                self.policy.limits.max_input_bytes,
+            ),
+            Charge::Decompressed => (
+                ResourceDimension::DecompressedBytes,
+                &self.decompressed,
+                self.decompression_allowance(),
+            ),
+            Charge::Expanded => (
+                ResourceDimension::DecompressedBytes,
+                &self.decompressed,
+                self.policy.limits.max_decompressed_bytes_total,
+            ),
+            Charge::Entities => (
+                ResourceDimension::Entities,
+                &self.entities,
+                self.policy.limits.max_entities,
+            ),
+        };
+        let charged = self.charge(dimension, used, limit, amount, operation);
+        if matches!(kind, Charge::Input) {
+            self.set_input_bytes(self.input_bytes.get());
+        }
         charged.map_err(Into::into)
-    }
-
-    pub(super) fn charge_decompressed(
-        &self,
-        amount: u64,
-        operation: &'static str,
-    ) -> Result<(), CodecError> {
-        self.charge(
-            ResourceDimension::DecompressedBytes,
-            &self.decompressed,
-            self.decompression_allowance(),
-            amount,
-            operation,
-        )
-        .map_err(Into::into)
-    }
-
-    pub(super) fn charge_expanded(
-        &self,
-        amount: u64,
-        operation: &'static str,
-    ) -> Result<(), CodecError> {
-        self.charge(
-            ResourceDimension::DecompressedBytes,
-            &self.decompressed,
-            self.policy.limits.max_decompressed_bytes_total,
-            amount,
-            operation,
-        )
-        .map_err(Into::into)
     }
 
     pub(super) fn decompressed_used(&self) -> u64 {
@@ -430,21 +430,6 @@ impl DecodeBudget {
         .into()
     }
 
-    pub(super) fn charge_entities(
-        &self,
-        count: u64,
-        operation: &'static str,
-    ) -> Result<(), CodecError> {
-        self.charge(
-            ResourceDimension::Entities,
-            &self.entities,
-            self.policy.limits.max_entities,
-            count,
-            operation,
-        )
-        .map_err(Into::into)
-    }
-
     pub(super) fn admit_optional(
         &self,
         bytes: u64,
@@ -566,83 +551,123 @@ struct WorkAccount {
     pool: Option<PoolDraw>,
 }
 
-/// Work units that counters on several threads share, so that their work
-/// together stays within one limit. Each thread charges a counter of its
-/// own drawn from the pool ([`WorkBudget::drawing_from`]).
 #[derive(Debug)]
-pub struct AtomicWorkPool {
-    remaining: AtomicUsize,
-    workers: usize,
+pub(super) struct SharedPool {
+    remaining: AtomicU64,
 }
 
-const WORK_CHUNK: usize = 1 << 12;
-
-impl AtomicWorkPool {
-    /// A pool of `limit` units for counters on up to `workers` threads.
-    #[must_use]
-    pub fn new(limit: usize, workers: usize) -> Self {
+impl SharedPool {
+    pub(super) fn new(limit: u64) -> Self {
         Self {
-            remaining: AtomicUsize::new(limit),
-            workers: workers.max(1),
+            remaining: AtomicU64::new(limit),
         }
     }
 
-    /// The units that no counter has drawn.
-    pub fn remaining(&self) -> usize {
+    pub(super) fn remaining(&self) -> u64 {
         self.remaining.load(Ordering::Relaxed)
     }
 
-    fn take(&self, need: usize) -> Option<usize> {
+    pub(super) fn draw(&self, reserved: &Cell<u64>, amount: u64, workers: u64, chunk: u64) -> bool {
+        let held = reserved.get();
+        if let Some(left) = held.checked_sub(amount) {
+            reserved.set(left);
+            return true;
+        }
+        let need = amount - held;
         let mut current = self.remaining.load(Ordering::Relaxed);
         loop {
-            let spare = current.checked_sub(need)?;
-            let reserve = (spare / (2 * self.workers)).min(WORK_CHUNK);
+            let Some(spare) = current.checked_sub(need) else {
+                return false;
+            };
+            let reserve = (spare / (2 * workers)).min(chunk);
             match self.remaining.compare_exchange_weak(
                 current,
                 spare - reserve,
                 Ordering::Relaxed,
                 Ordering::Relaxed,
             ) {
-                Ok(_) => return Some(reserve),
+                Ok(_) => {
+                    reserved.set(reserve);
+                    return true;
+                }
                 Err(actual) => current = actual,
             }
         }
+    }
+
+    pub(super) fn refund(&self, amount: u64) {
+        if amount > 0 {
+            self.remaining.fetch_add(amount, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Work units that counters on several threads share, so that their work
+/// together stays within one limit. Each thread charges a counter of its
+/// own drawn from the pool ([`WorkBudget::drawing_from`]).
+#[derive(Debug)]
+pub struct AtomicWorkPool {
+    pool: SharedPool,
+    workers: u64,
+    limit: usize,
+}
+
+const WORK_CHUNK: u64 = 1 << 12;
+
+impl AtomicWorkPool {
+    /// A pool of `limit` units for counters on up to `workers` threads.
+    #[must_use]
+    pub fn new(limit: usize, workers: usize) -> Self {
+        Self {
+            pool: SharedPool::new(u64_from_index(limit)),
+            workers: u64_from_index(workers.max(1)),
+            limit,
+        }
+    }
+
+    fn as_usize(&self, raw: u64) -> usize {
+        let Ok(value) = usize::try_from(raw) else {
+            debug_assert!(false, "AtomicWorkPool exceeded its usize limit");
+            return self.limit;
+        };
+        value
+    }
+
+    /// The units that no counter has drawn.
+    pub fn remaining(&self) -> usize {
+        self.as_usize(self.pool.remaining())
     }
 }
 
 #[derive(Debug)]
 struct PoolDraw {
     pool: Arc<AtomicWorkPool>,
-    reserved: Cell<usize>,
+    reserved: Cell<u64>,
 }
 
 impl PoolDraw {
     fn draw(&self, work: usize) -> bool {
-        let held = self.reserved.get();
-        if let Some(left) = held.checked_sub(work) {
-            self.reserved.set(left);
-            return true;
-        }
-        match self.pool.take(work - held) {
-            Some(reserve) => {
-                self.reserved.set(reserve);
-                true
-            }
-            None => false,
-        }
+        self.pool.pool.draw(
+            &self.reserved,
+            u64_from_index(work),
+            self.pool.workers,
+            WORK_CHUNK,
+        )
     }
 
     fn available(&self) -> usize {
-        self.reserved.get() + self.pool.remaining()
+        let total = self
+            .reserved
+            .get()
+            .checked_add(self.pool.pool.remaining())
+            .unwrap_or(u64_from_index(self.pool.limit));
+        self.pool.as_usize(total)
     }
 }
 
 impl Drop for PoolDraw {
     fn drop(&mut self) {
-        let held = self.reserved.take();
-        if held > 0 {
-            self.pool.remaining.fetch_add(held, Ordering::Relaxed);
-        }
+        self.pool.pool.refund(self.reserved.take());
     }
 }
 
@@ -912,7 +937,7 @@ pub const fn work_units(items: usize) -> usize {
 mod tests {
     use std::sync::Arc;
 
-    use super::{work_units, AtomicWorkPool, DecodeBudget, WorkBudget, RETAINED_BASE};
+    use super::{work_units, AtomicWorkPool, Charge, DecodeBudget, WorkBudget, RETAINED_BASE};
     use crate::decode::{DecodePolicy, ResourceDimension, ResourceFailure};
 
     fn descend(budget: &WorkBudget, depth: usize) -> usize {
@@ -1111,7 +1136,11 @@ mod tests {
 
         let entity_session = DecodeBudget::new(policy, 3);
         assert!(entity_session
-            .charge_entities(policy.limits.max_entities + 1, "entities over limit")
+            .charge_for(
+                Charge::Entities,
+                policy.limits.max_entities + 1,
+                "entities over limit"
+            )
             .is_err());
         assert!(entity_session.fused().is_some());
         assert_eq!(entity_session.retained_bytes_available(), 0);
@@ -1123,7 +1152,7 @@ mod tests {
         policy.limits.max_entities = 1;
         let session = DecodeBudget::new(policy, 1);
         session.entities.set(2);
-        let error = session.charge_entities(0, "entities");
+        let error = session.charge_for(Charge::Entities, 0, "entities");
         assert!(matches!(
             error,
             Err(crate::CodecError::ResourceLimit(limit))

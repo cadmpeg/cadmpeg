@@ -39,6 +39,13 @@ const ATTRIBUTE_PARAMS: &str = "parameter_records";
 
 pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Decoded, CodecError> {
     let source = Source::open(ctx, root)?;
+    decode_source(ctx, &source)
+}
+
+pub(crate) fn decode_source<'a>(
+    ctx: &DecodeContext<'a>,
+    source: &Source<'a>,
+) -> Result<Decoded, CodecError> {
     let (matched, dialect_loss) = source.classify();
     let audit = source.audit_blobs(ctx)?;
     let mut losses = source.opening_losses();
@@ -78,8 +85,12 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
         );
         losses.extend(document_losses(header, decodes_model, decodes_history));
     }
+    let mut payload_at = losses.len();
     match &source.package {
-        Some(package) => losses.extend(package_losses(package, source.header().is_some())),
+        Some(package) => {
+            losses.extend(package_losses(package, source.header().is_some()));
+            payload_at = losses.len();
+        }
         None => losses.push(SolidcraftLossCode::ModelCacheAbsent.note(
             "a plain JSON design carries no model cache: its geometry exists only as the \
              evaluation of its feature history",
@@ -227,14 +238,38 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
     if let Some(cached) = cached_history.take() {
         cached.flush_without_design(&mut losses, &mut unread.cache);
     }
+    if let Some(package) = &source.package {
+        let mut payloads: BTreeMap<BlobKind, usize> = BTreeMap::new();
+        for (name, role) in package.roles() {
+            if let MemberRole::Blob(blob) = role {
+                if !unread.read_blobs.contains(name) {
+                    *payloads.entry(blob.kind).or_default() += 1;
+                }
+            }
+        }
+        if !payloads.is_empty() {
+            losses.insert(
+                payload_at,
+                SolidcraftLossCode::PayloadUndecoded.note(format!(
+                    "blob payloads retained without decoding: {}",
+                    payloads
+                        .iter()
+                        .map(|(kind, count)| format!("{count} {}", kind.extension()))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )),
+            );
+        }
+    }
     ir.finalize();
     let mut source_fidelity =
-        SourceFidelity::with_annotations(annotations, Sha256Digest::digest(root.window()));
+        SourceFidelity::with_annotations(annotations, Sha256Digest::digest(source.root.window()));
     if !ctx.container_only() {
-        let records = retained_records(ctx, &source, decodes_model.then_some(&unread))?;
+        let records = retained_records(ctx, source, decodes_model.then_some(&unread))?;
         source_fidelity.attach_native_unknown_records(&mut ir, FORMAT, records, ctx)?;
         if ctx.depth() == DecodeDepth::Design {
-            let bytes = ctx.retained_copy(root.window(), "retain SolidCraft source image")?;
+            let bytes =
+                ctx.retained_copy(source.root.window(), "retain SolidCraft source image")?;
             source_fidelity.retain_unknown_records(
                 FORMAT,
                 [UnknownRecord::retained(
@@ -368,12 +403,11 @@ fn has_cache(package: &Package<'_>) -> bool {
 
 fn package_losses(package: &Package<'_>, has_document: bool) -> Vec<LossNote> {
     let mut losses = Vec::new();
-    let mut payloads: BTreeMap<BlobKind, usize> = BTreeMap::new();
     let mut cache = false;
     let mut retained = Vec::new();
     for (name, role) in package.roles() {
         match role {
-            MemberRole::Blob(blob) => *payloads.entry(blob.kind).or_default() += 1,
+            MemberRole::Blob(_) => {}
             MemberRole::ModelManifest | MemberRole::ModelBodies => cache = true,
             MemberRole::Preview
             | MemberRole::Thumbnail
@@ -395,16 +429,6 @@ fn package_losses(package: &Package<'_>, has_document: bool) -> Vec<LossNote> {
             "the container carries no model cache: its geometry exists only as the \
              evaluation of its feature history",
         ));
-    }
-    if !payloads.is_empty() {
-        losses.push(SolidcraftLossCode::PayloadUndecoded.note(format!(
-            "blob payloads retained without decoding: {}",
-            payloads
-                .iter()
-                .map(|(kind, count)| format!("{count} {}", kind.extension()))
-                .collect::<Vec<_>>()
-                .join(", ")
-        )));
     }
     if !retained.is_empty() {
         losses.push(SolidcraftLossCode::EntryRetained.note(format!(

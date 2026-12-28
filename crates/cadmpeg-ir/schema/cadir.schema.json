@@ -49106,6 +49106,7 @@
               "$ref": "#/$defs/RevisionCompoundLoftConstruction"
             }
           },
+          "additionalProperties": false,
           "required": [
             "kind",
             "construction"
@@ -49172,6 +49173,7 @@
               "$ref": "#/$defs/RevisionSkinConstruction"
             }
           },
+          "additionalProperties": false,
           "required": [
             "kind",
             "construction"
@@ -49257,6 +49259,7 @@
               "$ref": "#/$defs/RevisionG2BlendConstruction"
             }
           },
+          "additionalProperties": false,
           "required": [
             "kind",
             "construction"
@@ -49538,6 +49541,7 @@
               "$ref": "#/$defs/TSplineSurfaceConstruction"
             }
           },
+          "additionalProperties": false,
           "required": [
             "kind",
             "construction"
@@ -49556,6 +49560,7 @@
               "$ref": "#/$defs/HelixSurfaceConstruction"
             }
           },
+          "additionalProperties": false,
           "required": [
             "kind",
             "construction"
@@ -49682,6 +49687,7 @@
               "$ref": "#/$defs/Transform"
             }
           },
+          "additionalProperties": false,
           "required": [
             "kind",
             "source",
@@ -49731,6 +49737,7 @@
               "type": "boolean"
             }
           },
+          "additionalProperties": false,
           "required": [
             "kind",
             "select_outer"
@@ -49767,6 +49774,7 @@
               "type": "boolean"
             }
           },
+          "additionalProperties": false,
           "required": [
             "kind",
             "support",
@@ -49796,6 +49804,7 @@
               "$ref": "#/$defs/LegacyCache"
             }
           },
+          "additionalProperties": false,
           "required": [
             "kind",
             "first",
@@ -49897,6 +49906,7 @@
               "$ref": "#/$defs/LegacyCache"
             }
           },
+          "additionalProperties": false,
           "required": [
             "kind"
           ]
@@ -66765,10 +66775,13 @@
       "type": "object",
       "properties": {
         "parameter_ranges": {
-          "description": "Ordered U and V native parameter intervals.",
+          "description": "U and V native parameter intervals, `None` in a direction where the\nsource records none.",
           "type": "array",
           "items": {
-            "type": "array",
+            "type": [
+              "array",
+              "null"
+            ],
             "items": {
               "type": "number",
               "format": "double"

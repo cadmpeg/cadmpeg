@@ -504,15 +504,11 @@ enum Next<N> {
     Read(Rule),
 }
 
-/// Parses canonical text against its side lists. `$i` is `refs[i]` and `@i`
-/// is `measures[i]`.
-///
-/// # Errors
-///
-/// Returns [`ExprError::Malformed`] for text outside the grammar of
-/// canonical text, and for text whose tree is deeper than the 64 levels of
-/// an expression (§2.5).
-pub fn parse<R: Clone>(text: &str, refs: &[R], measures: &[Measure]) -> Result<Node<R>, ExprError> {
+pub(super) fn parse_any_depth<R: Clone>(
+    text: &str,
+    refs: &[R],
+    measures: &[Measure],
+) -> Result<Node<R>, ExprError> {
     let mut parser = Parser {
         toks: tokens(text)?,
         i: 0,
@@ -523,6 +519,19 @@ pub fn parse<R: Clone>(text: &str, refs: &[R], measures: &[Measure]) -> Result<N
     if parser.i != parser.toks.len() {
         return malformed(format!("trailing tokens {:?}", parser.toks.get(parser.i..)));
     }
+    Ok(node)
+}
+
+/// Parses canonical text against its side lists. `$i` is `refs[i]` and `@i`
+/// is `measures[i]`.
+///
+/// # Errors
+///
+/// Returns [`ExprError::Malformed`] for text outside the grammar of
+/// canonical text, and for text whose tree is deeper than the 64 levels of
+/// an expression (§2.5).
+pub fn parse<R: Clone>(text: &str, refs: &[R], measures: &[Measure]) -> Result<Node<R>, ExprError> {
+    let node = parse_any_depth(text, refs, measures)?;
     let depth = node.depth();
     if depth > MAX_EXPRESSION_DEPTH {
         crate::bounds::note_expression_refused();

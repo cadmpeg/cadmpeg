@@ -12,18 +12,20 @@ use cadmpeg_ir::codec::write::{
 use cadmpeg_ir::codec::{CodecBackend, FormatId};
 use cadmpeg_ir::native::NativeToken;
 
-use crate::dialect::StepSchema;
+use crate::dialect::{StepSchema, StepWriteTarget};
 use crate::export::spline_pieces::uses_on_pieces;
 use crate::export::{
-    write_step_outcome_overlay, write_step_outcome_overlay_sink, EdgeRecoveryOverlay,
+    write_step_member_with_refs, write_step_outcome_overlay, write_step_outcome_overlay_sink,
+    EdgeRecoveryOverlay,
 };
 use crate::loss::StepLossCode;
+use crate::stpx::{write_stpx_package, StpxWriteProfile, WrittenPartMember};
 use crate::StepCodec;
 
 use crate::writer::placement::placed_bodies;
 
 /// Resolve the request against the source and synthesize the selected
-/// schema in the encode's session `context`.
+/// target in the encode's session `context`.
 ///
 /// STEP has no retained-image path, so a source schema outside the catalog
 /// is written as the catalog default (§3.4, Refusals, `Inherit`).
@@ -34,17 +36,25 @@ pub(crate) fn plan(
     input: EncodeInput<'_>,
     resolved: &ResolvedWrite<'_>,
 ) -> Result<ExportBody, CodecError> {
-    let schema = resolved
+    let target = resolved
         .synthesized_row()
-        .and_then(|(index, _)| StepSchema::from_target_index(index));
+        .and_then(|(index, _)| StepWriteTarget::from_target_index(index));
     debug_assert!(
-        schema.is_some(),
-        "the STEP catalog declares a default and is projected from StepSchema::ALL"
+        target.is_some(),
+        "the STEP catalog declares a default and is projected from StepWriteTarget::ALL"
     );
-    let schema = schema.unwrap_or(StepSchema::DEFAULT);
+    let schema = match target.unwrap_or(StepWriteTarget::DEFAULT) {
+        StepWriteTarget::Part21(schema) => schema,
+        StepWriteTarget::Ap242BoModelXml => {
+            return plan_stpx(codec, context, input, StpxWriteProfile::BoModel);
+        }
+        StepWriteTarget::Ap242DomainModelXml => {
+            return plan_stpx(codec, context, input, StpxWriteProfile::DomainModel);
+        }
+    };
     let mut bytes = Vec::new();
     let (placed, placement_losses) = placed_bodies(context, input.ir, schema)?;
-    let placed = uses_on_pieces(context, placed)?;
+    let placed = uses_on_pieces(context, placed, schema.supports_operator_3d())?;
     let recovered = recover_tolerant_edges_overlay(&placed, context)?;
     let sampled = recovered.sampled;
     let (outcome, spooled_digest) = if let Some(spool) = input.spool {
@@ -296,7 +306,7 @@ fn check_replaced_agreements_on(
         };
         for fraction in [0.0, 0.25, 0.5, 0.75, 1.0] {
             let Some(old) =
-                cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::curve_point_solved(
+                cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
                     cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx),
                     old_solved,
                     old_range[0] * (1.0 - fraction) + old_range[1] * fraction,
@@ -619,8 +629,10 @@ impl EncoderBackend for StepCodec {
     const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
     const APPLIES_DEACTIVATION: bool = true;
     type Target = Catalog;
-    const TARGET: Catalog =
-        cadmpeg_ir::write_catalog!(StepSchema::TARGETS, Some(StepSchema::DEFAULT_INDEX));
+    const TARGET: Catalog = cadmpeg_ir::write_catalog!(
+        StepWriteTarget::TARGETS,
+        Some(StepWriteTarget::DEFAULT_INDEX)
+    );
 
     fn plan_resolved(
         &self,
@@ -668,6 +680,75 @@ pub(crate) fn recover_tolerant_edges<'a>(
         recovered_edges,
         sampled,
     })
+}
+
+fn plan_stpx(
+    codec: &StepCodec,
+    context: &DecodeContext<'_>,
+    input: EncodeInput<'_>,
+    profile: StpxWriteProfile,
+) -> Result<ExportBody, CodecError> {
+    let outcome = write_stpx_package(
+        input.ir,
+        profile,
+        &codec.options,
+        context,
+        |part_ir, part21_schema, part_opts, ctx| {
+            let recovered = recover_tolerant_edges_overlay(part_ir, ctx)?;
+            let mut bytes = Vec::new();
+            let member = write_step_member_with_refs(
+                part_ir,
+                &mut bytes,
+                part21_schema,
+                part_opts,
+                recovered.overlay,
+                ctx,
+            )?;
+            let mut losses = member.outcome.losses;
+            losses.extend(recovered.sampled.losses(
+                |text| StepLossCode::EdgePcurveAgreementSampled.note(text),
+                |text| StepLossCode::EdgePcurveSampledToBspline.note(text),
+            ));
+            Ok(WrittenPartMember {
+                bytes,
+                losses,
+                refs: member.refs,
+            })
+        },
+    )?;
+    let part21_schema = codec
+        .options
+        .xml
+        .part21_schema
+        .unwrap_or(StepSchema::Ap242Edition3);
+    let mut body = ExportBody::new(
+        outcome.bytes,
+        outcome.census,
+        WritePath::Synthesized {
+            consumption: Consumption::NotConsumed,
+        },
+        ArenaCoverage::Declared(coverage_stpx(profile, part21_schema)),
+        NativeDispositions::dropped("which the AP242 XML package writer does not write"),
+    );
+    body.losses = outcome.losses;
+    body.notes = outcome.notes;
+    Ok(body)
+}
+
+fn coverage_stpx(profile: StpxWriteProfile, part21_schema: StepSchema) -> ArenaDispositions {
+    use ArenaDisposition::{Reported, Written};
+    ArenaDispositions {
+        tessellations: if part21_schema.supports_tessellation() {
+            Written
+        } else {
+            Reported
+        },
+        pmi: match profile {
+            StpxWriteProfile::DomainModel => Written,
+            StpxWriteProfile::BoModel => Reported,
+        },
+        ..coverage(part21_schema)
+    }
 }
 
 fn coverage(schema: StepSchema) -> ArenaDispositions {

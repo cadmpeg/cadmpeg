@@ -157,9 +157,13 @@ pub(super) fn count_dimension(
     value: &Value,
     integers: &BTreeSet<String>,
 ) -> Option<Dimension<u32>> {
-    let number = scope.eval_json(value, Kind::Unitless)?.round();
-    if !(1.0..=f64::from(u32::MAX)).contains(&number) {
+    let raw = scope.eval_json(value, Kind::Unitless)?;
+    let number = raw.round();
+    if !raw.is_finite() || !(1.0..=f64::from(u32::MAX)).contains(&number) {
         return None;
+    }
+    if (raw - number).abs() > BIND_TOLERANCE {
+        scope.note_rounded_count();
     }
     let count = format!("{number:.0}").parse::<u32>().ok()?;
     let link = link(scope, value, Kind::Unitless)

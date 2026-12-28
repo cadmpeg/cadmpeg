@@ -705,6 +705,9 @@ pub(crate) fn decode_named_local_system_coordinate(
     if slot == 6 && data.get(offset) == Some(&0x41) {
         return ieee8(data, offset, 0xbf);
     }
+    if data.get(offset) == Some(&0x52) {
+        return ieee7_dict(data, offset, positive_dict_head(0x52)?);
+    }
     if data.get(offset) == Some(&0x5d) {
         return ieee7_dict(data, offset, 0xbfd2);
     }
@@ -787,7 +790,7 @@ pub(crate) fn decode_named_positive_dict_scalar(
 pub(crate) fn is_named_local_system_coordinate_opener(byte: u8) -> bool {
     matches!(
         byte,
-        0x0e | 0x28 | 0x2c | 0x41 | 0x45 | 0x4c..=0x4d | 0x50 | 0x54 | 0x5c..=0xdf
+        0x0e | 0x28 | 0x2c | 0x41 | 0x45 | 0x4c..=0x4d | 0x50 | 0x52 | 0x54 | 0x5c..=0xdf
     )
 }
 
@@ -2579,49 +2582,14 @@ fn rotation_pcurve_literal(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
 }
 
 fn grouped_lattice_literal(data: &[u8], offset: usize) -> Option<(f64, usize)> {
-    let head = *data.get(offset)?;
-    if !(0x19..=0x4a).contains(&head) {
-        return None;
-    }
-    let (base, first_lead) = if head < 0x32 {
-        (0x19_u8, 0x3c_u8)
-    } else {
-        (0x32_u8, 0xbc_u8)
-    };
-    let rank = head - base;
-    let lead = first_lead.checked_add(rank / 5)?;
+    let mut view = View::over_retained(data).child(offset, data.len())?;
+    let head = view.u8()?;
     let mut raw = [0_u8; 8];
-    raw[0] = lead;
-    let (end, fill) = match rank % 5 {
-        0 => {
-            raw[1..].copy_from_slice(data.get(offset + 1..offset + 8)?);
-            (offset + 8, None)
-        }
-        1 => {
-            let tail = data.get(offset + 1..offset + 3)?;
-            raw[1] = tail[0];
-            (offset + 3, Some(tail[1]))
-        }
-        2 => {
-            let tail = data.get(offset + 1..offset + 3)?;
-            raw[1..3].copy_from_slice(tail);
-            (offset + 3, None)
-        }
-        3 => {
-            raw[1..4].copy_from_slice(data.get(offset + 1..offset + 4)?);
-            (offset + 4, None)
-        }
-        4 => {
-            raw[1..7].copy_from_slice(data.get(offset + 1..offset + 7)?);
-            (offset + 7, None)
-        }
-        _ => return None,
-    };
-    if let Some(fill) = fill {
-        raw[2..].fill(fill);
-    }
+    decode_grouped_ieee(head, &mut view, &mut raw)?;
     let value = be_f64(raw);
-    value.is_finite().then_some((value, end))
+    value
+        .is_finite()
+        .then_some((value, offset.checked_add(view.read_len())?))
 }
 
 pub(crate) fn two_chart_constant_literal(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
@@ -3125,7 +3093,7 @@ pub(crate) fn frame_scalar(head: u8, view: &mut View<'_>) -> Option<f64> {
         }
         0x04 | 0x0f | 0x10 => raw = constant_bits(head)?.to_be_bytes(),
         0x18 => {}
-        0x19..=0x4a => grouped(head, view, &mut raw)?,
+        0x19..=0x4a => decode_grouped_ieee(head, view, &mut raw)?,
         0xa4 => {
             raw[..2].copy_from_slice(&0xbfc0_u16.to_be_bytes());
             raw[2..].copy_from_slice(view.take(6)?);
@@ -3153,15 +3121,23 @@ pub(crate) fn frame_scalar(head: u8, view: &mut View<'_>) -> Option<f64> {
 
 /// The lattice `19..4a`: five forms for each leading IEEE byte `3c..40`
 /// (`19..31`) and `bc..c0` (`32..4a`).
-fn grouped(head: u8, view: &mut View<'_>, raw: &mut [u8; 8]) -> Option<()> {
+pub(crate) fn grouped_ieee_variant(head: u8) -> Option<(u8, u8)> {
+    if !(0x19..=0x4a).contains(&head) {
+        return None;
+    }
     let (base, first_lead) = if head < 0x32 {
-        (0x19, 0x3c)
+        (0x19_u8, 0x3c_u8)
     } else {
-        (0x32, 0xbc)
+        (0x32_u8, 0xbc_u8)
     };
-    let rank = head - base;
-    raw[0] = first_lead + rank / 5;
-    match rank % 5 {
+    let rank = head.checked_sub(base)?;
+    Some((first_lead.checked_add(rank / 5)?, rank % 5))
+}
+
+pub(crate) fn decode_grouped_ieee(head: u8, view: &mut View<'_>, raw: &mut [u8; 8]) -> Option<()> {
+    let (lead, variant) = grouped_ieee_variant(head)?;
+    raw[0] = lead;
+    match variant {
         0 => raw[1..].copy_from_slice(view.take(7)?),
         1 => {
             let [second, fill] = view.array::<2>()?;

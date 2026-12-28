@@ -15,7 +15,7 @@ use cadmpeg_core::CodecError;
 use super::sketch::SKETCH_CONTAINER_TYPE_GUID;
 use crate::container::ContainerScan;
 use crate::layout::indexed_design_record_header as header;
-use crate::metastream::MetaStream;
+use crate::metastream::{MetaStream, RegisteredTypes};
 use cadmpeg_f3d_native::bytes::{lp_utf16_bounded, take_reference};
 use cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
@@ -64,29 +64,6 @@ pub(super) fn member_byte_of_version(version: u32) -> Option<bool> {
         0 | 1 => Some(false),
         2 => Some(true),
         _ => None,
-    }
-}
-
-pub(super) struct RegisteredTypes<'a>(HashMap<u64, Vec<&'a str>>);
-
-impl<'a> RegisteredTypes<'a> {
-    pub(super) fn new(meta: &'a MetaStream) -> Self {
-        let mut types = HashMap::<u64, Vec<&str>>::new();
-        for row in &meta.types {
-            for &entity in row.entities.values() {
-                types
-                    .entry(entity)
-                    .or_default()
-                    .push(row.type_guid.as_str());
-            }
-        }
-        Self(types)
-    }
-
-    pub(super) fn has(&self, record: u64, guid: &str) -> bool {
-        self.0
-            .get(&record)
-            .is_some_and(|types| types.iter().any(|found| found.eq_ignore_ascii_case(guid)))
     }
 }
 
@@ -328,7 +305,7 @@ fn segment_tables(meta: &MetaStream, bytes: &[u8]) -> Result<SegmentTables, Code
     let Some(index) = readable(crate::metastream::RecordIndex::new(bytes, meta))? else {
         return Ok(out);
     };
-    let types = RegisteredTypes::new(meta);
+    let types = meta.registered_types();
     let member_byte = stores_member_byte(meta);
     let mut identities = Vec::new();
     let mut linked = Vec::new();

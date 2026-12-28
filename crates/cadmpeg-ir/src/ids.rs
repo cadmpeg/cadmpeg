@@ -250,15 +250,22 @@ impl Identity {
         Self::admit_text(value.into()).map_err(|value| IdentityError::InvalidId { value })
     }
 
-    /// Admit borrowed identity text, allocating shared storage once when valid.
-    pub fn try_from_str(value: &str) -> Result<Self, IdentityError> {
-        if is_valid_identity(value) {
-            Ok(Self(Arc::from(value)))
+    fn admit_borrowed<T: AsRef<str>>(
+        text: T,
+        into_arc: impl FnOnce(T) -> Arc<str>,
+    ) -> Result<Self, IdentityError> {
+        if is_valid_identity(text.as_ref()) {
+            Ok(Self(into_arc(text)))
         } else {
             Err(IdentityError::InvalidId {
-                value: value.to_owned(),
+                value: text.as_ref().to_owned(),
             })
         }
+    }
+
+    /// Admit borrowed identity text, allocating shared storage once when valid.
+    pub fn try_from_str(value: &str) -> Result<Self, IdentityError> {
+        Self::admit_borrowed(value, Arc::from)
     }
 
     /// Replace `<scheme_prefix><old_scope>@` at the start of this already
@@ -342,13 +349,7 @@ impl Identity {
     /// Admit shared text without copying it, so the identity and every other
     /// holder of `text` keep one allocation.
     pub fn from_shared(text: Arc<str>) -> Result<Self, IdentityError> {
-        if is_valid_identity(&text) {
-            Ok(Self(text))
-        } else {
-            Err(IdentityError::InvalidId {
-                value: text.as_ref().to_owned(),
-            })
-        }
+        Self::admit_borrowed(text, |text| text)
     }
 
     /// Borrow the identity string.
@@ -455,13 +456,7 @@ impl TryFrom<String> for Identity {
 impl TryFrom<&str> for Identity {
     type Error = IdentityError;
     fn try_from(value: &str) -> Result<Self, Self::Error> {
-        if is_valid_identity(value) {
-            Ok(Self(Arc::from(value)))
-        } else {
-            Err(IdentityError::InvalidId {
-                value: value.to_owned(),
-            })
-        }
+        Self::try_from_str(value)
     }
 }
 
@@ -545,14 +540,14 @@ const fn contains_unicode_whitespace(value: &str) -> bool {
     false
 }
 
-const fn valid_component_text(value: &str) -> bool {
+const fn valid_text(value: &str, forbid_colon: bool) -> bool {
     let bytes = value.as_bytes();
     if bytes.is_empty() || contains_unicode_whitespace(value) {
         return false;
     }
     let mut index = 0;
     while index < bytes.len() {
-        if matches!(bytes[index], b':' | b'#') {
+        if bytes[index] == b'#' || (forbid_colon && bytes[index] == b':') {
             return false;
         }
         index += 1;
@@ -560,19 +555,20 @@ const fn valid_component_text(value: &str) -> bool {
     true
 }
 
+const fn valid_component_text(value: &str) -> bool {
+    valid_text(value, true)
+}
+
 const fn valid_key_text(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    if bytes.is_empty() || contains_unicode_whitespace(value) {
-        return false;
+    valid_text(value, false)
+}
+
+fn admit_key_text(value: String, allow_empty: bool) -> Result<String, IdentityError> {
+    if (allow_empty && value.is_empty()) || valid_key_text(&value) {
+        Ok(value)
+    } else {
+        Err(IdentityError::InvalidKey { value })
     }
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'#' {
-            return false;
-        }
-        index += 1;
-    }
-    true
 }
 
 /// A static component whose grammar was admitted during const evaluation.
@@ -987,12 +983,7 @@ impl IdentityKey {
 
     /// Admit key text and retain the rejected value for the source route.
     pub fn try_new(value: impl Into<String>) -> Result<Self, IdentityError> {
-        let value = value.into();
-        if valid_key_text(&value) {
-            Ok(Self(IdentityKeyRepr::from_string(value)))
-        } else {
-            Err(IdentityError::InvalidKey { value })
-        }
+        admit_key_text(value.into(), false).map(|value| Self(IdentityKeyRepr::from_string(value)))
     }
 
     /// Construct a key from a static proof.
@@ -1199,12 +1190,7 @@ pub struct IdentityKeyTail(String);
 impl IdentityKeyTail {
     /// Admit text with no key separator or Unicode whitespace; empty text is valid.
     pub fn try_new(value: impl Into<String>) -> Result<Self, IdentityError> {
-        let value = value.into();
-        if value.is_empty() || valid_key_text(&value) {
-            Ok(Self(value))
-        } else {
-            Err(IdentityError::InvalidKey { value })
-        }
+        admit_key_text(value.into(), true).map(Self)
     }
 
     /// Escape identity separators, the decode-set qualifier `@`, the escape
@@ -1367,53 +1353,38 @@ macro_rules! identity_key_from_signed {
 identity_key_from_unsigned!(u8, u16, u32, u64);
 identity_key_from_signed!(i8, i16, i32, i64);
 
-impl From<usize> for IdentityKey {
-    #[inline]
-    fn from(value: usize) -> Self {
-        match u64::try_from(value) {
-            Ok(narrow) => Self::from_u64_inline(narrow),
-            Err(_) => Self(IdentityKeyRepr::from_string(value.to_string())),
+macro_rules! identity_key_from_narrowing {
+    ($($number:ty => $target:ty, $inline:ident);* $(;)?) => {$(
+        impl From<$number> for IdentityKey {
+            #[inline]
+            fn from(value: $number) -> Self {
+                match <$target>::try_from(value) {
+                    Ok(narrow) => Self::$inline(narrow),
+                    Err(_) => Self(IdentityKeyRepr::from_string(value.to_string())),
+                }
+            }
         }
-    }
-}
 
-impl From<&usize> for IdentityKey {
-    #[inline]
-    fn from(value: &usize) -> Self {
-        Self::from(*value)
-    }
-}
-
-impl From<&&usize> for IdentityKey {
-    #[inline]
-    fn from(value: &&usize) -> Self {
-        Self::from(**value)
-    }
-}
-
-impl From<isize> for IdentityKey {
-    #[inline]
-    fn from(value: isize) -> Self {
-        match i64::try_from(value) {
-            Ok(narrow) => Self::from_i64_inline(narrow),
-            Err(_) => Self(IdentityKeyRepr::from_string(value.to_string())),
+        impl From<&$number> for IdentityKey {
+            #[inline]
+            fn from(value: &$number) -> Self {
+                Self::from(*value)
+            }
         }
-    }
+
+        impl From<&&$number> for IdentityKey {
+            #[inline]
+            fn from(value: &&$number) -> Self {
+                Self::from(**value)
+            }
+        }
+    )*};
 }
 
-impl From<&isize> for IdentityKey {
-    #[inline]
-    fn from(value: &isize) -> Self {
-        Self::from(*value)
-    }
-}
-
-impl From<&&isize> for IdentityKey {
-    #[inline]
-    fn from(value: &&isize) -> Self {
-        Self::from(**value)
-    }
-}
+identity_key_from_narrowing!(
+    usize => u64, from_u64_inline;
+    isize => i64, from_i64_inline;
+);
 
 macro_rules! identity_key_from_wide_number {
     ($($number:ty),* $(,)?) => {$(
@@ -1604,6 +1575,36 @@ impl From<IdentityError> for cadmpeg_core::CodecError {
     }
 }
 
+macro_rules! id_wrapper_common {
+    ($name:ident) => {
+        impl $crate::one_zero::OneZero for $name {
+            fn one_zero(&mut self) {}
+        }
+
+        impl $name {
+            /// Borrow the underlying id string.
+            #[must_use]
+            pub fn as_str(&self) -> &str {
+                self.0.as_str()
+            }
+        }
+
+        impl std::fmt::Display for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str(self.0.as_str())
+            }
+        }
+
+        impl TryFrom<String> for $name {
+            type Error = $crate::ids::IdentityError;
+
+            fn try_from(value: String) -> Result<Self, Self::Error> {
+                Self::mint(value)
+            }
+        }
+    };
+}
+
 macro_rules! id_type {
     ($(#[$meta:meta])* $name:ident $(, $helper:ident)*) => {
         $(#[$meta])*
@@ -1612,9 +1613,7 @@ macro_rules! id_type {
         #[serde(transparent)]
         pub struct $name($crate::ids::Identity);
 
-        impl $crate::one_zero::OneZero for $name {
-            fn one_zero(&mut self) {}
-        }
+        $crate::ids::id_wrapper_common!($name);
 
         impl $crate::schema::rewrite::typed::RewriteIdentities for $name {
             fn visit_identity_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
@@ -1641,18 +1640,6 @@ macro_rules! id_type {
             }
 
             $($crate::ids::id_type!(@helper $helper);)*
-
-            /// Borrow the underlying id string.
-            #[must_use]
-            pub fn as_str(&self) -> &str {
-                self.0.as_str()
-            }
-        }
-
-        impl std::fmt::Display for $name {
-            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str(self.0.as_str())
-            }
         }
 
         impl AsRef<$crate::ids::Identity> for $name {
@@ -1677,14 +1664,6 @@ macro_rules! id_type {
 
         impl From<$crate::ids::Identity> for $name {
             fn from(value: $crate::ids::Identity) -> Self { Self(value) }
-        }
-
-        impl TryFrom<String> for $name {
-            type Error = $crate::ids::IdentityError;
-
-            fn try_from(value: String) -> Result<Self, Self::Error> {
-                Self::mint(value)
-            }
         }
 
         impl TryFrom<&str> for $name {
@@ -1715,6 +1694,7 @@ macro_rules! id_type {
 }
 
 pub(crate) use id_type;
+pub(crate) use id_wrapper_common;
 
 macro_rules! local_id_type {
     ($(#[$meta:meta])* $name:ident) => {
@@ -1726,9 +1706,7 @@ macro_rules! local_id_type {
         #[serde(transparent)]
         pub struct $name(#[serde(deserialize_with = "crate::ids::deserialize_local_id")] String);
 
-        impl $crate::one_zero::OneZero for $name {
-            fn one_zero(&mut self) {}
-        }
+        $crate::ids::id_wrapper_common!($name);
 
         impl $crate::schema::rewrite::typed::RewriteIdentities for $name {
             fn visit_identity_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
@@ -1775,26 +1753,6 @@ macro_rules! local_id_type {
                 key: impl Into<$crate::ids::IdentityKey>,
             ) -> Self {
                 Self($crate::ids::composed_text(namespace, &key.into()))
-            }
-
-            /// Borrow the underlying id string.
-            #[must_use]
-            pub fn as_str(&self) -> &str {
-                &self.0
-            }
-        }
-
-        impl std::fmt::Display for $name {
-            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str(&self.0)
-            }
-        }
-
-        impl TryFrom<String> for $name {
-            type Error = $crate::ids::IdentityError;
-
-            fn try_from(value: String) -> Result<Self, Self::Error> {
-                Self::mint(value)
             }
         }
 

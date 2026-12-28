@@ -8,12 +8,13 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::eval::decode;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3};
 
 use crate::xt::emitted::carrier::Support;
-use crate::xt::emitted::evaluate;
+use crate::xt::emitted::evaluate::finite;
 
 pub(crate) fn support_point(
     ctx: &DecodeContext<'_>,
@@ -27,16 +28,14 @@ pub(crate) fn support_point(
             directrix,
             direction,
         } => {
-            let Some(uv) = evaluate::pcurve_uv(ctx, pcurve, t)? else {
+            let Some(uv) = finite(decode::pcurve_uv(ctx, pcurve, t))? else {
                 return Ok(None);
             };
             let uv = uv.get();
             let Some(u) = on_directrix(directrix, uv.u) else {
                 return Ok(None);
             };
-            let foot = cadmpeg_ir::eval::finite_or_refusal(
-                cadmpeg_ir::eval::decode::curve_point_solved(ctx, directrix, u),
-            )?;
+            let foot = finite(decode::curve_point(ctx, directrix, u))?;
             Ok(foot
                 .map(|foot| foot.get().translated(direction, uv.v))
                 .filter(Point3::is_finite))
@@ -110,15 +109,15 @@ pub(crate) fn point_at(
     pcurve: &PcurveGeometry,
     t: f64,
 ) -> Result<Option<Point3>, CodecError> {
-    let Some(uv) = evaluate::pcurve_uv(ctx, pcurve, t)? else {
+    let Some(uv) = finite(decode::pcurve_uv(ctx, pcurve, t))? else {
         return Ok(None);
     };
     let uv = uv.get();
     let point = match surface {
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
-            evaluate::nurbs_surface_point(ctx, nurbs, uv.u, uv.v)?
+            finite(decode::nurbs_surface_point(ctx, nurbs, uv.u, uv.v))?
         }
-        _ => evaluate::surface_point(ctx, surface, uv.u, uv.v)?,
+        _ => finite(decode::surface_point(ctx, surface, uv.u, uv.v))?,
     };
     Ok(point.map(cadmpeg_ir::units::FinitePoint3::get))
 }
@@ -151,7 +150,7 @@ fn uv_at_ends_and_middle(
 ) -> Result<Option<[Point2; 3]>, CodecError> {
     let mut at = [Point2::new(0.0, 0.0); 3];
     for (slot, t) in at.iter_mut().zip([low, 0.5 * (low + high), high]) {
-        let Some(uv) = evaluate::pcurve_uv(ctx, pcurve, t)? else {
+        let Some(uv) = finite(decode::pcurve_uv(ctx, pcurve, t))? else {
             return Ok(None);
         };
         *slot = uv.get();

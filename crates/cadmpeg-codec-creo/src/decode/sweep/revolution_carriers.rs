@@ -27,12 +27,7 @@ pub(in crate::decode) fn transfer_active_boundary_planes(
             plane.row.id, plane.row.offset, plane.row.next_surface,
         ))
         };
-        if !plane.admitted(
-            &scan.planes.datum_boundary_planes,
-            &scan.surfaces.rows,
-            &scan.surfaces.nonvisible_rows,
-            &scan.planes.datum_cylinders,
-        ) {
+        if !plane.admitted {
             losses.push(refusal());
             continue;
         }
@@ -153,138 +148,23 @@ pub(in crate::decode) fn circle_parameter_range(
     }) {
         return CircleInterval::Unrelated;
     }
-    let Some(range) = circle_interval(geometry, points, frames.into_iter().flatten())
-        .and_then(cadmpeg_ir::topology::IncreasingParameterInterval::new)
-    else {
+    let Some(range) = crate::decode::analytic::edges::circle_interval_in_cylinder_frames(
+        geometry,
+        points,
+        frames
+            .into_iter()
+            .flatten()
+            .filter_map(|frame| Some((frame, frame.parameter_bounds()?))),
+        crate::decode::analytic::edges::CylinderIntervalTolerances {
+            position_scale: EPS_INTERVAL_POSITION,
+            angle_eps: EPS_INTERVAL_ANGLE,
+        },
+    )
+    .and_then(cadmpeg_ir::topology::IncreasingParameterInterval::new) else {
         losses.push(crate::loss::CreoLossCode::RevolutionBoundaryIntervalUnresolved.note(format!("Curve {curve_id} on source faces {} and {} has no unique circle interval inside their stored revolution domains", faces[0],faces[1])));
         return CircleInterval::Unresolved;
     };
     CircleInterval::Admitted(range)
-}
-
-fn lifted_angle(theta: f64, bounds: [f64; 2], angular_tolerance: f64) -> Option<f64> {
-    let base = bounds[0] + (theta - bounds[0]).rem_euclid(std::f64::consts::TAU);
-    let mut selected: Option<f64> = None;
-    for angle in [
-        base - std::f64::consts::TAU,
-        base,
-        base + std::f64::consts::TAU,
-    ] {
-        if angle < bounds[0] - angular_tolerance || angle > bounds[1] + angular_tolerance {
-            continue;
-        }
-        let angle = angle.clamp(bounds[0], bounds[1]);
-        if selected.is_some_and(|previous| (previous - angle).abs() > EPS_INTERVAL_ANGLE) {
-            return None;
-        }
-        selected = Some(angle);
-    }
-    selected
-}
-
-fn circle_interval(
-    geometry: &mut cadmpeg_ir::geometry::CurveGeometry,
-    points: [[f64; 3]; 2],
-    frames: impl Iterator<Item = crate::surface::PositionalCylinderFrame>,
-) -> Option<[f64; 2]> {
-    use crate::decode::surfaces::intersection_resolve::curve_contains_points;
-    use crate::vecmath::{dot, normalize};
-    use cadmpeg_ir::eval::edge_range::{arc_runs_forward, conic_angle};
-    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
-    let SolvedCurveGeometry::Circle(circle) = geometry.solved()? else {
-        return None;
-    };
-    curve_contains_points(geometry, points).then_some(())?;
-    let center = <[f64; 3]>::from(circle.center().get());
-    let axis = <[f64; 3]>::from(*circle.frame().axis().as_raw());
-    let parameter =
-        |point: [f64; 3]| conic_angle(&SolvedCurveGeometry::Circle(*circle), point.into());
-    let [Some(first_angle), Some(last_angle)] = points.map(parameter) else {
-        return None;
-    };
-    let positive_span = (last_angle - first_angle).rem_euclid(std::f64::consts::TAU);
-    (positive_span > EPS_INTERVAL_ANGLE
-        && positive_span < std::f64::consts::TAU - EPS_INTERVAL_ANGLE)
-        .then_some(())?;
-    let mut selected: Option<f64> = None;
-    for frame in frames {
-        let [angular, axial] = frame.parameter_bounds()?;
-        let origin = frame.frame().origin();
-        let n = frame.frame().axis();
-        let u = frame.frame().ref_direction();
-        let v = <[f64; 3]>::from(
-            cadmpeg_ir::math::Vector3::from(n).cross(cadmpeg_ir::math::Vector3::from(u)),
-        );
-        ((dot(n, axis).abs() - 1.0).abs() <= EPS_INTERVAL_ANGLE).then_some(())?;
-        let radius = frame.radius().get();
-        let scale = points
-            .into_iter()
-            .flatten()
-            .chain(origin)
-            .map(f64::abs)
-            .fold(radius.max(1.0), f64::max);
-        let tolerance = EPS_INTERVAL_POSITION * scale;
-        ((radius - circle.radius().get()).abs() <= tolerance).then_some(())?;
-        let center_delta = std::array::from_fn(|i| center[i] - origin[i]);
-        let center_height = dot(center_delta, n);
-        (0..3)
-            .all(|i| (center_delta[i] - n[i] * center_height).abs() <= tolerance)
-            .then_some(())?;
-        let full_turn = angular[1] - angular[0] >= std::f64::consts::TAU - EPS_INTERVAL_ANGLE;
-        let angular_tolerance = (tolerance / radius).max(EPS_INTERVAL_ANGLE);
-        let coordinate = |point: [f64; 3]| -> Option<[f64; 2]> {
-            let relative = std::array::from_fn(|i| point[i] - origin[i]);
-            let theta = dot(relative, v).atan2(dot(relative, u));
-            let theta = if full_turn {
-                theta
-            } else {
-                lifted_angle(theta, angular, angular_tolerance)?
-            };
-            let height = dot(relative, n);
-            (height >= axial[0].min(axial[1]) - tolerance
-                && height <= axial[0].max(axial[1]) + tolerance)
-                .then_some([theta, height])
-        };
-        let [Some(first), Some(last)] = points.map(coordinate) else {
-            return None;
-        };
-        ((first[1] - last[1]).abs() <= tolerance).then_some(())?;
-        if full_turn {
-            continue;
-        }
-        let theta = first[0].midpoint(last[0]);
-        let height = first[1].midpoint(last[1]);
-        let interior = std::array::from_fn(|i| {
-            origin[i] + radius * (u[i] * theta.cos() + v[i] * theta.sin()) + n[i] * height
-        });
-        curve_contains_points(geometry, [interior; 2]).then_some(())?;
-        let interior_angle = parameter(interior)?;
-        let span = if arc_runs_forward(first_angle, last_angle, interior_angle, EPS_INTERVAL_ANGLE)?
-        {
-            positive_span
-        } else {
-            positive_span - std::f64::consts::TAU
-        };
-        if selected.is_some_and(|previous| (previous - span).abs() > EPS_INTERVAL_ANGLE) {
-            return None;
-        }
-        selected = Some(span);
-    }
-    let span = selected?;
-    let raw_reference: [f64; 3] = std::array::from_fn(|i| points[0][i] - center[i]);
-    let axial_reference = dot(raw_reference, axis);
-    let reference = normalize(std::array::from_fn(|i| {
-        raw_reference[i] - axis[i] * axial_reference
-    }))?;
-    let oriented = cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-        circle.center().get(),
-        Vector3::from(axis.map(|component| component * span.signum())),
-        Vector3::from(reference),
-        circle.radius().get(),
-    )
-    .ok()?;
-    *geometry = CurveGeometry::Solved(SolvedCurveGeometry::Circle(oriented));
-    Some([0.0, span.abs()])
 }
 
 pub(in crate::decode) fn generator_carrier(

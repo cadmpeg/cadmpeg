@@ -113,15 +113,10 @@ pub(in super::super) fn feature_entity_dependencies(
     if producers.is_empty() {
         return Vec::new();
     }
-    for table in tables {
-        for entry in &table.entries {
-            if entry.class_id() != 200 {
-                continue;
-            }
-            if let Some(owner) = producers.get_mut(&entry.entity_id) {
-                if *owner.get_or_insert(table.feature_id) != table.feature_id {
-                    producers.remove(&entry.entity_id);
-                }
+    for (entity_id, producer, _) in produced_entities(tables) {
+        if let Some(owner) = producers.get_mut(&entity_id) {
+            if *owner.get_or_insert(producer) != producer {
+                producers.remove(&entity_id);
             }
         }
     }
@@ -134,25 +129,44 @@ pub(in super::super) fn feature_entity_dependencies(
 
 pub(super) type EntryPosition = (usize, usize, usize, usize);
 
+pub(super) fn produced_entities(
+    tables: &[crate::feature::entity::FeatureEntityTable],
+) -> impl Iterator<Item = (u32, u32, EntryPosition)> + '_ {
+    tables.iter().enumerate().flat_map(|(table_index, table)| {
+        table
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| entry.class_id() == 200)
+            .map(move |(entry_index, entry)| {
+                (
+                    entry.entity_id,
+                    table.feature_id,
+                    (table.offset, entry.offset, table_index, entry_index),
+                )
+            })
+    })
+}
+
 pub(super) fn preceding_producers<'a>(
     tables: &'a [crate::feature::entity::FeatureEntityTable],
     entity_id: u32,
     precedes: impl Fn(EntryPosition) -> bool + 'a,
 ) -> impl Iterator<Item = u32> + 'a {
-    let entries = tables.iter().enumerate().flat_map(|(table_index, table)| {
-        table
-            .entries
-            .iter()
-            .enumerate()
-            .map(move |(entry_index, entry)| (table_index, table, entry_index, entry))
-    });
-    entries
-        .filter(move |(table_index, table, entry_index, entry)| {
-            entry.class_id() == 200
-                && entry.entity_id == entity_id
-                && precedes((table.offset, entry.offset, *table_index, *entry_index))
-        })
-        .map(|(_, table, _, _)| table.feature_id)
+    produced_entities(tables)
+        .filter(move |(id, _, position)| *id == entity_id && precedes(*position))
+        .map(|(_, feature_id, _)| feature_id)
+}
+
+pub(super) fn preceding_other_producer(
+    tables: &[crate::feature::entity::FeatureEntityTable],
+    feature_id: u32,
+    entity_id: u32,
+    precedes: impl Fn(EntryPosition) -> bool,
+) -> Option<u32> {
+    crate::uniqueness::exactly_one(
+        preceding_producers(tables, entity_id, precedes).filter(|producer| *producer != feature_id),
+    )
 }
 
 fn agreed_surface_merge_replay_quilt_ids(

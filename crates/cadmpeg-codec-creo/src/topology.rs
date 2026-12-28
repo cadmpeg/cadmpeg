@@ -73,10 +73,10 @@ pub(crate) struct Loop {
 }
 
 impl Loop {
-    pub(crate) fn new(
+    #[cfg(test)]
+    pub(crate) fn from_test_ring(
         face_id: Option<NonZeroU32>,
         half_edges: Vec<HalfEdgeId>,
-        graph: &[HalfEdge],
     ) -> Option<Self> {
         if half_edges.is_empty() {
             return None;
@@ -85,19 +85,6 @@ impl Loop {
         sorted.sort_unstable();
         if sorted.windows(2).any(|pair| pair[0] == pair[1]) {
             return None;
-        }
-        for (id, next) in half_edges.iter().zip(half_edges.iter().cycle().skip(1)) {
-            let index = graph.binary_search_by_key(id, |edge| edge.id).ok()?;
-            let repeated = index
-                .checked_sub(1)
-                .and_then(|before| graph.get(before))
-                .into_iter()
-                .chain(graph.get(index + 1))
-                .any(|neighbour| neighbour.id == *id);
-            let edge = &graph[index];
-            if repeated || edge.face_id != face_id || edge.next != Some(*next) {
-                return None;
-            }
         }
         Some(Self {
             face_id,
@@ -495,13 +482,10 @@ pub(crate) fn scoped_nonvisible_successors(
         .chain(nonvisible_by_id.values().map(|row| (*row).clone()))
         .collect();
     let faces_with_stored_loop: BTreeSet<u32> = build(&stored_rows)
-        .map(|(_, loops)| {
-            loops
-                .iter()
-                .filter_map(|lp| lp.face_id().map(NonZeroU32::get))
-                .collect()
-        })
-        .unwrap_or_default();
+        .1
+        .iter()
+        .filter_map(|lp| lp.face_id().map(NonZeroU32::get))
+        .collect();
     let mut selected = BTreeSet::new();
     let mut overrides = BTreeMap::<(u32, usize), u32>::new();
     for start in visible_by_id.values() {
@@ -619,19 +603,10 @@ pub(crate) fn scoped_nonvisible_successors(
                         leading.push(entry);
                     }
                 }
-                let chosen = if closing_start.len() == 1 {
-                    Some(closing_start[0])
-                } else if returns_to_path.len() == 1 {
-                    Some(returns_to_path[0])
-                } else if open_ended.len() == 1 {
-                    Some(open_ended[0])
-                } else if leading.len() == 1
-                    && (closing_start.len() + returns_to_path.len() + open_ended.len()) == 0
-                {
-                    Some(leading[0])
-                } else {
-                    None
-                };
+                let chosen = [closing_start, returns_to_path, open_ended, leading]
+                    .into_iter()
+                    .find(|class| !class.is_empty())
+                    .and_then(|class| (class.len() == 1).then_some(class[0]));
                 let Some((next_id, next_side, next_nonvisible)) = chosen else {
                     path_overrides.push(None);
                     break;
@@ -675,9 +650,13 @@ fn parameter_face_endpoints(
 }
 
 fn points_match(left: [f64; 2], right: [f64; 2]) -> bool {
-    const ENDPOINT_TOLERANCE: f64 = 1.0e-5;
-    (left[0] - right[0]).abs() <= ENDPOINT_TOLERANCE
-        && (left[1] - right[1]).abs() <= ENDPOINT_TOLERANCE
+    const ENDPOINT_ABS_TOLERANCE: f64 = 1.0e-5;
+    const ENDPOINT_REL_TOLERANCE: f64 = 1.0e-8;
+    (0..2).all(|axis| {
+        let scale = left[axis].abs().max(right[axis].abs());
+        let tolerance = ENDPOINT_ABS_TOLERANCE.max(ENDPOINT_REL_TOLERANCE * scale);
+        (left[axis] - right[axis]).abs() <= tolerance
+    })
 }
 
 pub(crate) fn extend_component_curves(
@@ -702,7 +681,7 @@ pub(crate) fn extend_component_curves(
     }
 }
 
-pub(crate) fn build(rows: &[CurveTopologyRow]) -> Result<(Vec<HalfEdge>, Vec<Loop>), CodecError> {
+pub(crate) fn build(rows: &[CurveTopologyRow]) -> (Vec<HalfEdge>, Vec<Loop>) {
     let mut rows = crate::identity::uniquely_identified_rows(rows, |row| row.id);
     rows.sort_unstable_by_key(|row| row.id);
     let half_edge_id = |index: usize| HalfEdgeId {
@@ -774,9 +753,10 @@ pub(crate) fn build(rows: &[CurveTopologyRow]) -> Result<(Vec<HalfEdge>, Vec<Loo
                         consumed[index] = true;
                     }
                     let half_edges = ring.drain(..).map(half_edge_id).collect();
-                    let closed = Loop::new(edge.face_id, half_edges, &edges)
-                        .ok_or_else(|| CodecError::malformed("invalid derived Creo closed ring"))?;
-                    loops.push(closed);
+                    loops.push(Loop {
+                        face_id: edge.face_id,
+                        half_edges,
+                    });
                 } else if let Some(entry) = ring.iter().position(|index| *index == current) {
                     for &index in &ring[..entry] {
                         tail[index] = true;
@@ -805,7 +785,7 @@ pub(crate) fn build(rows: &[CurveTopologyRow]) -> Result<(Vec<HalfEdge>, Vec<Loo
             }
         }
     }
-    Ok((edges, loops))
+    (edges, loops)
 }
 
 #[cfg(test)]

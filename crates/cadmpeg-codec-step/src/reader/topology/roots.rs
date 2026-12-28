@@ -33,6 +33,7 @@ pub(super) struct SharedSources<'a, 'm> {
     pub(super) vdefs: &'a BTreeMap<u64, VertexDef>,
     pub(super) edefs: &'a BTreeMap<u64, Arc<EdgeDef>>,
     pub(super) shell_definitions: &'a BTreeMap<u64, ShellDef>,
+    pub(super) lost_entry_records: &'a BTreeSet<u64>,
     pub(super) decoded_pcurves: &'a BTreeSet<u64>,
     pub(super) point_positions: &'a CarrierIndex,
 }
@@ -52,6 +53,7 @@ impl<'a, 'm> SharedSources<'a, 'm> {
             vdefs: self.vdefs,
             edefs: self.edefs,
             shell_definitions: self.shell_definitions,
+            lost_entry_records: self.lost_entry_records,
             decoded_pcurves: self.decoded_pcurves,
             point_positions: self.point_positions,
             seed_cache,

@@ -17,7 +17,7 @@ use crate::schema::ArenaRecord;
 
 mod record;
 
-pub(crate) use record::of_record;
+pub(crate) use record::{of_record, walk_all};
 
 /// The ids of the native records that `model`, `design`, and `process` name
 /// in `native_ref`. A document that omits its other native records keeps

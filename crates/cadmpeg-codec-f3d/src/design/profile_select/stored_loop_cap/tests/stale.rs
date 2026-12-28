@@ -7,6 +7,7 @@ use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, Trave
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::tests::placement;
 use crate::design::profiles::PlanarProfileRef;
+use crate::design::scope_members::Operands;
 use crate::loss::F3dLossCode;
 use crate::test_support::stream_sketch_curve;
 use cadmpeg_f3d_native::history_records::{
@@ -257,7 +258,7 @@ fn select_through(
     crate::test_support::with_decode_context(|ctx| {
         let work = ProfileGeometryWork::new();
         let resolution = EntitySelectionPathResolution {
-            operands: &[],
+            operands: Operands::held(&[]),
             profile_curves: &selections,
             placements: &placements,
             curve_identities: &curves,

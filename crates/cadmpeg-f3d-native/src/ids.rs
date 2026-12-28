@@ -27,7 +27,13 @@ fn rsplit_once_ascii(s: &str, needle: u8) -> Option<(&str, &str)> {
 
 #[inline]
 pub fn native_stream(id: &str) -> Option<&str> {
-    rsplit_once_ascii(id, b':').map(|(stream, _)| stream)
+    let prefix_len = if id.starts_with(SCHEME_PREFIX) {
+        SCHEME_PREFIX.len()
+    } else {
+        0
+    };
+    let (scope, _) = id[prefix_len..].split_once(':')?;
+    id.get(..prefix_len + scope.len())
 }
 
 /// Parse a signed ASCII decimal integer with exact `str::parse::<i64>` semantics.
@@ -69,11 +75,6 @@ pub fn member_key(id: &str) -> Option<&str> {
 /// Whether `id` is an identity of the root file.
 pub fn is_root_identity(id: &str) -> bool {
     id.starts_with(SCHEME_PREFIX) && member_key(id).is_none()
-}
-
-pub fn record_stream(id: &str) -> Option<&str> {
-    let (scope, _) = id.strip_prefix(SCHEME_PREFIX)?.split_once(':')?;
-    id.get(..SCHEME_PREFIX.len() + scope.len())
 }
 
 pub fn qualify(id: &str, key: &str) -> Option<String> {
@@ -198,18 +199,34 @@ pub fn body_appearance_binding_id(
     )
 }
 
+fn appearance_binding_id(
+    namespace: &cadmpeg_ir::ids::IdentityNamespace,
+    prefix: &str,
+    visual_guid: cadmpeg_ir::ids::IdentityKey,
+    face: Option<&cadmpeg_ir::ids::FaceId>,
+) -> Result<cadmpeg_ir::ids::AppearanceBindingId, cadmpeg_ir::ids::IdentityError> {
+    let prefix = cadmpeg_ir::ids::IdentityKeyTail::try_new(prefix)?;
+    let mut key = cadmpeg_ir::identity_key!(":")
+        .with_prefix(&prefix)
+        .then(visual_guid);
+    if let Some(face) = face {
+        key = key.colon(length_prefixed(face.as_str()));
+    }
+    Ok(cadmpeg_ir::ids::AppearanceBindingId::compose(
+        namespace, key,
+    ))
+}
+
 pub fn assignment_appearance_binding_id(
     entity_id: &str,
     visual_guid: cadmpeg_ir::ids::IdentityKey,
 ) -> Result<cadmpeg_ir::ids::AppearanceBindingId, cadmpeg_ir::ids::IdentityError> {
-    let entity = cadmpeg_ir::ids::IdentityKeyTail::try_new(entity_id)?;
-    let key = cadmpeg_ir::identity_key!(":")
-        .with_prefix(&entity)
-        .then(visual_guid);
-    Ok(cadmpeg_ir::ids::AppearanceBindingId::compose(
+    appearance_binding_id(
         &cadmpeg_ir::identity_namespace!("f3d", "appearance", "binding"),
-        key,
-    ))
+        entity_id,
+        visual_guid,
+        None,
+    )
 }
 
 pub fn occurrence_appearance_binding_id(
@@ -237,15 +254,12 @@ pub fn face_appearance_binding_id(
     visual_guid: cadmpeg_ir::ids::IdentityKey,
     face: &cadmpeg_ir::ids::FaceId,
 ) -> Result<cadmpeg_ir::ids::AppearanceBindingId, cadmpeg_ir::ids::IdentityError> {
-    let face_guid = cadmpeg_ir::ids::IdentityKeyTail::try_new(face_guid)?;
-    let key = cadmpeg_ir::identity_key!(":")
-        .with_prefix(&face_guid)
-        .then(visual_guid)
-        .colon(length_prefixed(face.as_str()));
-    Ok(cadmpeg_ir::ids::AppearanceBindingId::compose(
+    appearance_binding_id(
         &cadmpeg_ir::identity_namespace!("f3d", "appearance", "face"),
-        key,
-    ))
+        face_guid,
+        visual_guid,
+        Some(face),
+    )
 }
 
 pub fn document_prefix(stream: &str) -> &str {
@@ -305,15 +319,31 @@ pub fn length_prefixed(value: &str) -> cadmpeg_ir::ids::IdentityKey {
         .with_tail(&value)
 }
 
+fn xref_occurrence_key(
+    reference_ordinal: u32,
+    occurrence_ordinal: u32,
+) -> cadmpeg_ir::ids::IdentityKey {
+    cadmpeg_ir::identity_key!("xref")
+        .dash(reference_ordinal)
+        .dash(occurrence_ordinal)
+}
+
+fn nested_occurrence_key(
+    parent: &cadmpeg_ir::ids::OccurrenceId,
+    child: cadmpeg_ir::ids::IdentityKey,
+) -> cadmpeg_ir::ids::OccurrenceId {
+    occurrence_id(
+        cadmpeg_ir::ids::Identity::from(parent.clone())
+            .key()
+            .colon(child),
+    )
+}
+
 pub fn neutral_xref_occurrence_id(
     reference_ordinal: u32,
     occurrence_ordinal: u32,
 ) -> cadmpeg_ir::ids::OccurrenceId {
-    occurrence_id(
-        cadmpeg_ir::identity_key!("xref")
-            .dash(reference_ordinal)
-            .dash(occurrence_ordinal),
-    )
+    occurrence_id(xref_occurrence_key(reference_ordinal, occurrence_ordinal))
 }
 
 pub fn nested_xref_occurrence_id(
@@ -321,12 +351,9 @@ pub fn nested_xref_occurrence_id(
     reference_ordinal: u32,
     occurrence_ordinal: u32,
 ) -> cadmpeg_ir::ids::OccurrenceId {
-    occurrence_id(
-        cadmpeg_ir::ids::Identity::from(parent.clone()).key().colon(
-            cadmpeg_ir::identity_key!("xref")
-                .dash(reference_ordinal)
-                .dash(occurrence_ordinal),
-        ),
+    nested_occurrence_key(
+        parent,
+        xref_occurrence_key(reference_ordinal, occurrence_ordinal),
     )
 }
 
@@ -352,11 +379,7 @@ pub fn nested_occurrence_id(
     parent: &cadmpeg_ir::ids::OccurrenceId,
     own: &cadmpeg_ir::ids::OccurrenceId,
 ) -> cadmpeg_ir::ids::OccurrenceId {
-    occurrence_id(
-        cadmpeg_ir::ids::Identity::from(parent.clone())
-            .key()
-            .colon(cadmpeg_ir::ids::Identity::from(own.clone()).key()),
-    )
+    nested_occurrence_key(parent, cadmpeg_ir::ids::Identity::from(own.clone()).key())
 }
 
 pub fn assembly_group_member(
@@ -469,43 +492,80 @@ pub fn neutral_parameter_id_parts(
     cadmpeg_ir::design::ids::ParameterId::compose(&namespace, key)
 }
 
-fn planar_entity_id(
-    sketch: &cadmpeg_ir::design::ids::SketchId,
+pub trait SketchIdSpace {
+    type EntityId;
+    fn as_str(&self) -> &str;
+    fn entity_namespace() -> cadmpeg_ir::ids::IdentityNamespace;
+    fn compose_entity(
+        namespace: &cadmpeg_ir::ids::IdentityNamespace,
+        key: cadmpeg_ir::ids::IdentityKey,
+    ) -> Self::EntityId;
+}
+
+impl SketchIdSpace for cadmpeg_ir::design::ids::SketchId {
+    type EntityId = cadmpeg_ir::design::ids::SketchEntityId;
+
+    fn as_str(&self) -> &str {
+        Self::as_str(self)
+    }
+
+    fn entity_namespace() -> cadmpeg_ir::ids::IdentityNamespace {
+        cadmpeg_ir::identity_namespace!("f3d", "model", "sketch-entity")
+    }
+
+    fn compose_entity(
+        namespace: &cadmpeg_ir::ids::IdentityNamespace,
+        key: cadmpeg_ir::ids::IdentityKey,
+    ) -> Self::EntityId {
+        cadmpeg_ir::design::ids::SketchEntityId::compose(namespace, key)
+    }
+}
+
+impl SketchIdSpace for cadmpeg_ir::design::ids::SpatialSketchId {
+    type EntityId = cadmpeg_ir::design::ids::SpatialSketchEntityId;
+
+    fn as_str(&self) -> &str {
+        Self::as_str(self)
+    }
+
+    fn entity_namespace() -> cadmpeg_ir::ids::IdentityNamespace {
+        cadmpeg_ir::identity_namespace!("f3d", "model", "spatial-sketch-entity")
+    }
+
+    fn compose_entity(
+        namespace: &cadmpeg_ir::ids::IdentityNamespace,
+        key: cadmpeg_ir::ids::IdentityKey,
+    ) -> Self::EntityId {
+        cadmpeg_ir::design::ids::SpatialSketchEntityId::compose(namespace, key)
+    }
+}
+
+fn sketch_entity_id<S: SketchIdSpace>(
+    sketch: &S,
     key: impl FnOnce(&str) -> cadmpeg_ir::ids::IdentityKey,
-) -> cadmpeg_ir::design::ids::SketchEntityId {
-    let (namespace, sketch) = derived(
-        sketch.as_str(),
-        cadmpeg_ir::identity_namespace!("f3d", "model", "sketch-entity"),
-    );
-    cadmpeg_ir::design::ids::SketchEntityId::compose(&namespace, key(&sketch))
+) -> S::EntityId {
+    let (namespace, sketch) = derived(sketch.as_str(), S::entity_namespace());
+    S::compose_entity(&namespace, key(&sketch))
 }
 
-fn spatial_entity_id(
-    sketch: &cadmpeg_ir::design::ids::SpatialSketchId,
-    key: impl FnOnce(&str) -> cadmpeg_ir::ids::IdentityKey,
-) -> cadmpeg_ir::design::ids::SpatialSketchEntityId {
-    let (namespace, sketch) = derived(
-        sketch.as_str(),
-        cadmpeg_ir::identity_namespace!("f3d", "model", "spatial-sketch-entity"),
-    );
-    cadmpeg_ir::design::ids::SpatialSketchEntityId::compose(&namespace, key(&sketch))
+fn sketch_tagged_id<S: SketchIdSpace>(
+    sketch: &S,
+    tag: cadmpeg_ir::ids::IdentityKey,
+    id: u64,
+) -> S::EntityId {
+    sketch_entity_id(sketch, |sketch| sketch_entity_tagged(sketch, tag, id))
 }
 
-pub fn neutral_sketch_point_id(
-    sketch: &cadmpeg_ir::design::ids::SketchId,
-    persistent_id: u64,
-) -> cadmpeg_ir::design::ids::SketchEntityId {
-    planar_entity_id(sketch, |sketch| {
-        sketch_entity_tagged(sketch, cadmpeg_ir::identity_key!("p"), persistent_id)
-    })
+pub fn neutral_sketch_point_id<S: SketchIdSpace>(sketch: &S, persistent_id: u64) -> S::EntityId {
+    sketch_tagged_id(sketch, cadmpeg_ir::identity_key!("p"), persistent_id)
 }
 
-pub fn neutral_sketch_curve_id(
-    sketch: &cadmpeg_ir::design::ids::SketchId,
+pub fn neutral_sketch_curve_id<S: SketchIdSpace>(
+    sketch: &S,
     primary_id: u64,
     secondary_id: u64,
-) -> cadmpeg_ir::design::ids::SketchEntityId {
-    planar_entity_id(sketch, |sketch| {
+) -> S::EntityId {
+    sketch_entity_id(sketch, |sketch| {
         sketch_entity_curve(sketch, primary_id, secondary_id)
     })
 }
@@ -514,63 +574,22 @@ pub fn neutral_sketch_text_id(
     sketch: &cadmpeg_ir::design::ids::SketchId,
     persistent_id: u64,
 ) -> cadmpeg_ir::design::ids::SketchEntityId {
-    planar_entity_id(sketch, |sketch| {
-        sketch_entity_tagged(sketch, cadmpeg_ir::identity_key!("t"), persistent_id)
-    })
+    sketch_tagged_id(sketch, cadmpeg_ir::identity_key!("t"), persistent_id)
 }
 
-pub fn neutral_sketch_record_id(
-    sketch: &cadmpeg_ir::design::ids::SketchId,
-    record_index: u32,
-) -> cadmpeg_ir::design::ids::SketchEntityId {
-    planar_entity_id(sketch, |sketch| {
-        sketch_entity_tagged(
-            sketch,
-            cadmpeg_ir::identity_key!("x"),
-            u64::from(record_index),
-        )
-    })
-}
-
-pub fn neutral_spatial_sketch_curve_id(
-    sketch: &cadmpeg_ir::design::ids::SpatialSketchId,
-    primary_id: u64,
-    secondary_id: u64,
-) -> cadmpeg_ir::design::ids::SpatialSketchEntityId {
-    spatial_entity_id(sketch, |sketch| {
-        sketch_entity_curve(sketch, primary_id, secondary_id)
-    })
-}
-
-pub fn neutral_spatial_sketch_point_id(
-    sketch: &cadmpeg_ir::design::ids::SpatialSketchId,
-    persistent_id: u64,
-) -> cadmpeg_ir::design::ids::SpatialSketchEntityId {
-    spatial_entity_id(sketch, |sketch| {
-        sketch_entity_tagged(sketch, cadmpeg_ir::identity_key!("p"), persistent_id)
-    })
-}
-
-pub fn neutral_spatial_sketch_record_id(
-    sketch: &cadmpeg_ir::design::ids::SpatialSketchId,
-    record_index: u32,
-) -> cadmpeg_ir::design::ids::SpatialSketchEntityId {
-    spatial_entity_id(sketch, |sketch| {
-        sketch_entity_tagged(
-            sketch,
-            cadmpeg_ir::identity_key!("x"),
-            u64::from(record_index),
-        )
-    })
+pub fn neutral_sketch_record_id<S: SketchIdSpace>(sketch: &S, record_index: u32) -> S::EntityId {
+    sketch_tagged_id(
+        sketch,
+        cadmpeg_ir::identity_key!("x"),
+        u64::from(record_index),
+    )
 }
 
 pub fn neutral_spatial_sketch_surface_id(
     sketch: &cadmpeg_ir::design::ids::SpatialSketchId,
     persistent_id: u64,
 ) -> cadmpeg_ir::design::ids::SpatialSketchEntityId {
-    spatial_entity_id(sketch, |sketch| {
-        sketch_entity_tagged(sketch, cadmpeg_ir::identity_key!("s"), persistent_id)
-    })
+    sketch_tagged_id(sketch, cadmpeg_ir::identity_key!("s"), persistent_id)
 }
 
 fn sketch_entity_tagged(
@@ -859,5 +878,22 @@ mod tests {
             "f3d:member@dir@1/BulkStream.dat",
             "dir@2/BulkStream.dat",
         ));
+    }
+
+    #[test]
+    fn native_stream_stops_at_first_colon_after_scheme() {
+        assert_eq!(
+            super::native_stream("f3d:design:feature#1:2"),
+            Some("f3d:design"),
+        );
+        assert_eq!(
+            super::native_stream(
+                "f3d:appearance:face#face-guid:visual-guid:27:f3d%3Abrep/path%3Aface%2312"
+            ),
+            Some("f3d:appearance"),
+        );
+        assert_eq!(super::native_stream("stream:act-entity#7"), Some("stream"),);
+        assert_eq!(super::native_stream("f3d:design"), None);
+        assert_eq!(super::native_stream("no_colon"), None);
     }
 }

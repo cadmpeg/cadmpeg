@@ -156,5 +156,17 @@ pub(super) fn selected_owner(edge: &historical::SelectedEdge) -> Option<i64> {
 }
 
 fn candidate(first_output: Option<u32>, ordinal: u32) -> bool {
-    first_output.is_none_or(|after| after.checked_sub(1) == Some(ordinal))
+    open_history::before_state(first_output) == Some(ordinal)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_first_output_skips_state_instead_of_scanning_all() {
+        assert!(!candidate(None, 0));
+        assert!(candidate(Some(2), 1));
+        assert!(!candidate(Some(2), 0));
+    }
 }
