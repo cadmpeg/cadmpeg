@@ -241,6 +241,32 @@ impl ExactProfiles {
         in_span(lists, span, |list, at| list.at < at)
     }
 
+    /// The closing words of the one surface feature in `span` of the lane
+    /// `lane`.
+    pub(crate) fn surface_words(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<crate::carchive::surface_words::SurfaceWords> {
+        let words = self.walks.get(lane)?.surfaces.words.iter();
+        let mut words = words.filter(|(end, _)| span.start < *end && *end <= span.end);
+        let (_, first) = words.next()?;
+        words.next().is_none().then_some(*first)
+    }
+
+    /// The boxes of pieces in `span` of the lane `lane`, in stream order.
+    pub(crate) fn piece_boxes(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> &[crate::carchive::surface_words::PieceBox] {
+        let surfaces = self.walks.get(lane).map(|walk| &walk.surfaces);
+        let boxes = surfaces.map_or(&[][..], |surfaces| surfaces.boxes.as_slice());
+        let first = boxes.partition_point(|piece| piece.at < span.start);
+        let last = boxes.partition_point(|piece| piece.at < span.end);
+        boxes.get(first..last).unwrap_or_default()
+    }
+
     pub(crate) fn thin_wall(&self, lane: &str, span: &std::ops::Range<usize>) -> Option<u32> {
         self.word(lane, span, |walk| &walk.thin_walls)
     }

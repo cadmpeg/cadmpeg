@@ -187,6 +187,22 @@ impl ParsedCartesian {
     }
 }
 
+/// Defect encountered while parsing or constructing an `AxisPlacement` frame.
+#[derive(Debug, Clone)]
+pub(super) struct AxisPlacementError {
+    pub(super) field: &'static str,
+    pub(super) reason: String,
+}
+
+impl AxisPlacementError {
+    fn new(field: &'static str, reason: impl Into<String>) -> Self {
+        Self {
+            field,
+            reason: reason.into(),
+        }
+    }
+}
+
 /// Parsed `AxisPlacement` item (position, optional axis, optional ref direction).
 #[derive(Debug, Clone, Copy)]
 pub(super) struct ParsedAxisPlacement {
@@ -195,22 +211,73 @@ pub(super) struct ParsedAxisPlacement {
     pub(super) ref_direction: Option<[f64; 3]>,
 }
 
-pub(super) fn parse_axis_placement(node: Node<'_, '_>) -> Option<ParsedAxisPlacement> {
-    let pos_text = child(node, "Position").and_then(non_empty_text)?;
-    let pos = parse_floats(pos_text, 3)?;
-    let axis = match child(node, "Axis").and_then(non_empty_text) {
-        Some(text) => {
-            let vals = parse_floats(text, 3)?;
-            [vals[0], vals[1], vals[2]]
+pub(super) fn parse_axis_placement(
+    node: Node<'_, '_>,
+) -> Result<ParsedAxisPlacement, AxisPlacementError> {
+    let pos_el = child(node, "Position")
+        .ok_or_else(|| AxisPlacementError::new("Position", "missing element"))?;
+    let pos_text = non_empty_text(pos_el)
+        .ok_or_else(|| AxisPlacementError::new("Position", "empty element"))?;
+    let pos = parse_floats(pos_text, 3).ok_or_else(|| {
+        AxisPlacementError::new(
+            "Position",
+            format!("malformed or non-finite vector '{pos_text}'"),
+        )
+    })?;
+    let axis = match child(node, "Axis") {
+        Some(axis_el) => {
+            let text = non_empty_text(axis_el)
+                .ok_or_else(|| AxisPlacementError::new("Axis", "empty element"))?;
+            let vals = parse_floats(text, 3).ok_or_else(|| {
+                AxisPlacementError::new("Axis", format!("malformed or non-finite vector '{text}'"))
+            })?;
+            let vec = [vals[0], vals[1], vals[2]];
+            if vec_normalize(vec).is_none() {
+                return Err(AxisPlacementError::new(
+                    "Axis",
+                    format!("zero or degenerate vector '{text}'"),
+                ));
+            }
+            vec
         }
         None => [0.0, 0.0, 1.0],
     };
-    let ref_direction = child(node, "RefDirection")
-        .and_then(non_empty_text)
-        .and_then(|text| parse_floats(text, 3))
-        .map(|vals| [vals[0], vals[1], vals[2]])
-        .filter(|vec| vec_norm(*vec) > MIN_DIRECTION_NORM);
-    Some(ParsedAxisPlacement {
+    let ref_direction = match child(node, "RefDirection") {
+        Some(ref_el) => {
+            let text = non_empty_text(ref_el)
+                .ok_or_else(|| AxisPlacementError::new("RefDirection", "empty element"))?;
+            let vals = parse_floats(text, 3).ok_or_else(|| {
+                AxisPlacementError::new(
+                    "RefDirection",
+                    format!("malformed or non-finite vector '{text}'"),
+                )
+            })?;
+            let vec = [vals[0], vals[1], vals[2]];
+            let Some(unit_ref) = vec_normalize(vec) else {
+                return Err(AxisPlacementError::new(
+                    "RefDirection",
+                    format!("zero or degenerate vector '{text}'"),
+                ));
+            };
+            let z = vec_normalize(axis)
+                .ok_or_else(|| AxisPlacementError::new("Axis", "zero or degenerate vector"))?;
+            let proj = vec_dot(unit_ref, z);
+            let ortho_x = [
+                unit_ref[0] - proj * z[0],
+                unit_ref[1] - proj * z[1],
+                unit_ref[2] - proj * z[2],
+            ];
+            if vec_normalize(ortho_x).is_none() {
+                return Err(AxisPlacementError::new(
+                    "RefDirection",
+                    format!("vector '{text}' is parallel to Axis"),
+                ));
+            }
+            Some(vec)
+        }
+        None => None,
+    };
+    Ok(ParsedAxisPlacement {
         position: [pos[0], pos[1], pos[2]],
         axis,
         ref_direction,
@@ -245,43 +312,50 @@ fn vec_cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 fn axis_placement_frame(
     placement: ParsedAxisPlacement,
     length_scale_to_mm: f64,
-) -> Option<([[f64; 3]; 3], [f64; 3])> {
-    let z = vec_normalize(placement.axis)?;
-    let raw_x = placement.ref_direction.unwrap_or_else(|| {
-        if z[0].abs() < 0.9 {
-            [1.0, 0.0, 0.0]
-        } else {
-            [0.0, 1.0, 0.0]
+) -> Result<([[f64; 3]; 3], [f64; 3]), AxisPlacementError> {
+    let z = vec_normalize(placement.axis)
+        .ok_or_else(|| AxisPlacementError::new("Axis", "zero or degenerate vector"))?;
+    let raw_x = match placement.ref_direction {
+        Some(dir) => vec_normalize(dir)
+            .ok_or_else(|| AxisPlacementError::new("RefDirection", "zero or degenerate vector"))?,
+        None => {
+            if z[0].abs() < 0.9 {
+                [1.0, 0.0, 0.0]
+            } else {
+                [0.0, 1.0, 0.0]
+            }
         }
-    });
+    };
     let proj = vec_dot(raw_x, z);
     let ortho_x = [
         raw_x[0] - proj * z[0],
         raw_x[1] - proj * z[1],
         raw_x[2] - proj * z[2],
     ];
-    let x = vec_normalize(ortho_x).or_else(|| {
-        let fallback = if z[0].abs() < 0.9 {
-            [1.0, 0.0, 0.0]
+    let x = vec_normalize(ortho_x).ok_or_else(|| {
+        let field = if placement.ref_direction.is_some() {
+            "RefDirection"
         } else {
-            [0.0, 1.0, 0.0]
+            "Axis"
         };
-        let p = vec_dot(fallback, z);
-        vec_normalize([
-            fallback[0] - p * z[0],
-            fallback[1] - p * z[1],
-            fallback[2] - p * z[2],
-        ])
+        AxisPlacementError::new(field, "vector is parallel to Axis")
     })?;
-    let y = vec_normalize(vec_cross(z, x))?;
+    let y = vec_normalize(vec_cross(z, x))
+        .ok_or_else(|| AxisPlacementError::new("Axis", "failed to construct orthonormal frame"))?;
     let t = [
         placement.position[0] * length_scale_to_mm,
         placement.position[1] * length_scale_to_mm,
         placement.position[2] * length_scale_to_mm,
     ];
+    if !t[0].is_finite() || !t[1].is_finite() || !t[2].is_finite() {
+        return Err(AxisPlacementError::new(
+            "Position",
+            "scaled position is non-finite",
+        ));
+    }
     // Columns of the rotation matrix are (x, y, z), stored row-major.
     let rot = [[x[0], y[0], z[0]], [x[1], y[1], z[1]], [x[2], y[2], z[2]]];
-    Some((rot, t))
+    Ok((rot, t))
 }
 
 /// Computes `target * inverse(origin)` for two rigid `AxisPlacement` frames.
@@ -289,9 +363,9 @@ pub(super) fn placement_pair_transform(
     origin: ParsedAxisPlacement,
     target: ParsedAxisPlacement,
     length_scale_to_mm: f64,
-) -> Option<Transform> {
-    let (r_o, t_o) = axis_placement_frame(origin, length_scale_to_mm)?;
-    let (r_t, t_t) = axis_placement_frame(target, length_scale_to_mm)?;
+) -> Result<Transform, (&'static str, AxisPlacementError)> {
+    let (r_o, t_o) = axis_placement_frame(origin, length_scale_to_mm).map_err(|e| ("origin", e))?;
+    let (r_t, t_t) = axis_placement_frame(target, length_scale_to_mm).map_err(|e| ("target", e))?;
     // inverse(origin) = (R_o^T, -R_o^T * t_o)
     let mut r_o_inv_t = [0.0; 3];
     for (col, out) in r_o_inv_t.iter_mut().enumerate() {
@@ -301,13 +375,30 @@ pub(super) fn placement_pair_transform(
         [r_t[0][0], r_t[0][1], r_t[0][2], t_t[0]],
         [r_t[1][0], r_t[1][1], r_t[1][2], t_t[1]],
         [r_t[2][0], r_t[2][1], r_t[2][2], t_t[2]],
-    ])?;
+    ])
+    .ok_or_else(|| {
+        (
+            "target",
+            AxisPlacementError::new("Position", "non-finite target placement matrix"),
+        )
+    })?;
     let m_origin_inv = Transform::affine([
         [r_o[0][0], r_o[1][0], r_o[2][0], r_o_inv_t[0]],
         [r_o[0][1], r_o[1][1], r_o[2][1], r_o_inv_t[1]],
         [r_o[0][2], r_o[1][2], r_o[2][2], r_o_inv_t[2]],
-    ])?;
-    m_target.compose(m_origin_inv).ok()
+    ])
+    .ok_or_else(|| {
+        (
+            "origin",
+            AxisPlacementError::new("Position", "non-finite origin placement matrix"),
+        )
+    })?;
+    m_target.compose(m_origin_inv).map_err(|_| {
+        (
+            "placement",
+            AxisPlacementError::new("AxisPlacement", "failed to compose rigid placement frames"),
+        )
+    })
 }
 
 /// Parsed length or angle unit from a `Unit` element.

@@ -432,12 +432,19 @@ pub(super) fn offset_faces(
     source: &mut Source<'_>,
 ) -> FeatureOperation {
     const FACES: &str = "the offset faces";
-    let faces = match source.read.bound_move_faces(source.feature) {
+    let group = source.group(DesignOperandRole::ROLE_0X10);
+    let moved = source
+        .read
+        .bound_move_faces(source.feature)
+        .filter(|picks| {
+            group.is_none_or(|group| !source.read.members_state(source.scope, group, picks))
+        });
+    let faces = match moved {
         Some(picks) => {
             source.bound_move_faces = true;
             source.selection(picks, FACES)
         }
-        None => match source.group(DesignOperandRole::ROLE_0X10) {
+        None => match group {
             Some(group) => source.members(Some(group), FACES),
             None => {
                 let records = source
