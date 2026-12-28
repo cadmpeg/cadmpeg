@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::NumericRun;
+use super::{NumericRun, RowFault};
 use cadmpeg_core::decode::index_from_u32;
 use serde::Serialize;
 
@@ -14,16 +14,26 @@ pub(crate) struct NumericArray<T> {
 }
 
 impl<T> NumericArray<T> {
-    pub(super) fn try_new(dimensions: Vec<u32>, runs: Vec<NumericRun<T>>) -> Option<Self> {
-        let expected = dimensions.iter().try_fold(1usize, |count, dimension| {
-            count.checked_mul(index_from_u32(*dimension))
-        });
-        let expected = expected?;
-        let actual = runs.iter().try_fold(0usize, |count, run| {
-            count.checked_add(index_from_u32(run.count))
-        });
-        let actual = actual?;
-        (expected == actual).then_some(Self {
+    pub(super) fn try_new(
+        dimensions: Vec<u32>,
+        runs: Vec<NumericRun<T>>,
+    ) -> Result<Self, RowFault> {
+        let expected = dimensions
+            .iter()
+            .try_fold(1usize, |count, dimension| {
+                count.checked_mul(index_from_u32(*dimension))
+            })
+            .ok_or(RowFault::Unread)?;
+        let actual = runs
+            .iter()
+            .try_fold(0usize, |count, run| {
+                count.checked_add(index_from_u32(run.count))
+            })
+            .ok_or(RowFault::Unread)?;
+        if expected != actual {
+            return Err(RowFault::Miscounted);
+        }
+        Ok(Self {
             dimensions,
             runs,
             element_count: actual,

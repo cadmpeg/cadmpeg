@@ -1103,6 +1103,18 @@
           "kind": "namespaced",
           "value": {
             "namespace": "f3d",
+            "code": "sketch.container-undecoded",
+            "kind": "reference_graph_not_closed"
+          }
+        },
+        "severity": "warning",
+        "message": "1 sketch container record(s) in FusionAssetName[Active]/Design1/BulkStream.dat have type version 4, whose visibility and name the decoder does not read: 277"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "namespace": "f3d",
             "code": "sketch.curve-tail-construction-assumed",
             "kind": "metadata_not_transferred"
           }

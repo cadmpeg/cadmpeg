@@ -363,11 +363,9 @@ impl DesignCopyPasteBodiesOperation {
                 .checked_add(15)
                 .ok_or("body copied offsets overflow")?;
             for suffix in [body.source.value, body.copied.value] {
-                if suffixes.contains(&suffix) {
+                if !suffixes.insert(suffix) {
                     return Err("source and copied body suffixes must be pairwise distinct".into());
                 }
-                {}
-                suffixes.insert(suffix);
             }
             if body.operand.offset != operand_offset
                 || body.source.offset != source_offset

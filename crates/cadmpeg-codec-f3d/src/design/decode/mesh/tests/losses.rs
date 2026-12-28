@@ -22,6 +22,7 @@ pub(super) fn replace_frame(
 ) {
     let frame = typed_primary_frames(&graph.bytes, &graph.meta, type_guid, "test")
         .unwrap()
+        .frames
         .into_iter()
         .find(|frame| frame.entity_id == entity_id)
         .unwrap();

@@ -99,9 +99,12 @@ pub fn nurbs_surface_parameter_near_point(
     super::inverse_cache::surface(
         || surface_inverse_key(surface, point, seed),
         || {
-            Ok(cadmpeg_ir::eval::nurbs_surface_parameter_near_point(
-                ctx, surface, point, seed,
-            )?)
+            Ok(
+                cadmpeg_ir::eval::nurbs_surface_parameter_and_point_near_point(
+                    ctx, surface, point, seed,
+                )
+                .map(|found| found.map(|(uv, _)| uv))?,
+            )
         },
     )
 }
@@ -139,7 +142,7 @@ pub fn nurbs_surface_partials(
     CodecError,
 > {
     Ok(cadmpeg_ir::eval::finite_or_refusal(
-        cadmpeg_ir::eval::nurbs_surface_partials(ctx, surface, u, v),
+        cadmpeg_ir::eval::nurbs_surface_partials(ctx, surface, u, v, None),
     )?)
 }
 
@@ -417,7 +420,7 @@ fn local_foot_jet(
         return Ok(Some(jet));
     }
     let exact = cadmpeg_ir::eval::finite_or_refusal(
-        cadmpeg_ir::eval::nurbs_surface_second_partials_with_hint(ctx, nurbs, u, v, span_hint),
+        cadmpeg_ir::eval::nurbs_surface_second_partials(ctx, nurbs, u, v, Some(span_hint)),
     )?;
     Ok(Some(exact.map_or(jet, |exact| SecondOrderJet {
         point: exact.point,
@@ -502,15 +505,22 @@ pub(crate) fn nurbs_surface_foot_seeded_hinted_mode(
         )? {
             return Ok(Some(found));
         }
-        if let Some(uv) =
-            cadmpeg_ir::eval::nurbs_surface_parameter_near_point(ctx, nurbs, point, Some(seed))?
+        if let Some(uv) = cadmpeg_ir::eval::nurbs_surface_parameter_and_point_near_point(
+            ctx,
+            nurbs,
+            point,
+            Some(seed),
+        )
+        .map(|found| found.map(|(uv, _)| uv))?
         {
             if let Some(found) = foot_at(uv.get())? {
                 return Ok(Some(found));
             }
         }
     }
-    let Some(uv) = cadmpeg_ir::eval::nurbs_surface_parameter_near_point(ctx, nurbs, point, None)?
+    let Some(uv) =
+        cadmpeg_ir::eval::nurbs_surface_parameter_and_point_near_point(ctx, nurbs, point, None)
+            .map(|found| found.map(|(uv, _)| uv))?
     else {
         return Ok(None);
     };
@@ -564,7 +574,7 @@ pub(crate) fn solved_surface_partials(
     cadmpeg_core::decode::ResourceLimit,
 > {
     let (u, v) = wrap_periodic_surface_uv(surface, u, v);
-    cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::surface_partials_solved(
+    cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::surface_partials(
         cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
         surface,
         u,
@@ -1511,7 +1521,7 @@ pub(crate) fn solved_surface_point(
 ) -> Result<Option<FinitePoint3>, CodecError> {
     let (u, v) = wrap_periodic_surface_uv(surface, u, v);
     Ok(cadmpeg_ir::eval::finite_or_refusal(
-        cadmpeg_ir::eval::decode::surface_point_solved(ctx, surface, u, v),
+        cadmpeg_ir::eval::decode::surface_point(ctx, surface, u, v),
     )?)
 }
 
