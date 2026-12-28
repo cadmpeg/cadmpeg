@@ -58,7 +58,11 @@ fn constant(selector: u8) -> Option<f64> {
 fn token(view: &mut View<'_>, previous: Option<f64>) -> Option<(f64, usize)> {
     let head = view.u8()?;
     let value = match head {
-        0xe4..=0xe6 => return Some((previous?, usize::from(head - 0xe3))),
+        0xe4..=0xe6 => {
+            let at = view.read_len().checked_sub(1)?;
+            let (count, _) = psb::repeat_run(view.window(), at, |_, _| None)?;
+            return Some((previous?, count));
+        }
         0x00..=0x02 => {
             let mut raw = constant(view.u8()?)?.to_be_bytes();
             let low = usize::from(head) + 1;
@@ -94,16 +98,6 @@ fn run<const N: usize>(body: &[u8], offset: usize) -> Option<([f64; N], usize)> 
     Some((values, view.read_len()))
 }
 
-fn skip_optional_ref(body: &[u8], offset: usize) -> Option<usize> {
-    if body.get(offset) == Some(&psb::token::ENTITY_REF) {
-        psb::reference_id(body, offset.checked_add(1)?)
-            .ok()
-            .map(|(_, end)| end)
-    } else {
-        Some(offset)
-    }
-}
-
 fn read_envelope(body: &[u8]) -> Option<(Envelope, usize)> {
     let ([u0, v0, u1, v1, x0, y0, z0, x1, y1, z1], end) = run::<10>(body, 0)?;
     let envelope = Envelope {
@@ -111,7 +105,7 @@ fn read_envelope(body: &[u8]) -> Option<(Envelope, usize)> {
         upper: [u1, v1],
         corners: [[x0, y0, z0], [x1, y1, z1]],
     };
-    Some((envelope, skip_optional_ref(body, end)?))
+    Some((envelope, psb::skip_entity_ref(body, end)?))
 }
 
 /// The length of an envelope that a prototype record of its own family follows.
