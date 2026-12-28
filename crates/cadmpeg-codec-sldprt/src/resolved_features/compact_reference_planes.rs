@@ -16,8 +16,8 @@ use crate::word::CLASS_TAG_BIT;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::{write_separated, NamedCount};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FiniteVector3;
 use std::collections::HashMap;
 
 const COMPACT_REFERENCE_PLANE_CLASS: &[u8] = b"moCompRefPlane_c";

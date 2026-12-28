@@ -22,10 +22,10 @@ use cadmpeg_f3d_native::history_records::{AsmHistoricalPlane, AsmHistoricalTopol
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
-use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::parallel;
 
 type Plane = (Point3, UnitVector3);
 

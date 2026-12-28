@@ -24,8 +24,8 @@ use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::topology::BodyKind;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::extrude::profile::{ProfileLoop, ProfileRegion};
 use super::extrude::{self, add, distance_to_axis, dot, point, scale, sub, unique, vector};

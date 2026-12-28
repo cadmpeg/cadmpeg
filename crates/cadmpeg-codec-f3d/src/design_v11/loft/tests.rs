@@ -335,7 +335,7 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
     use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, Picks, SketchRegion};
     use cadmpeg_ir::math::{Point2, Point3};
     use cadmpeg_ir::scalar::FiniteReal;
-    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
     use cadmpeg_f3d_native::records::feature::swept_selection::{
         DesignGroupProfile, DesignSelectedProfile, DesignSelectedRegions,
@@ -374,8 +374,8 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
             corner_ids[idx].clone(),
             sketch_id.clone(),
             EntityDefinition::Free(PlanarCurve::Line {
-                start: cadmpeg_ir::units::FinitePoint2::new(Point2::new(u0, v0)).unwrap(),
-                end: cadmpeg_ir::units::FinitePoint2::new(Point2::new(u1, v1)).unwrap(),
+                start: cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(u0, v0)).unwrap(),
+                end: cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(u1, v1)).unwrap(),
             }),
         )
     })
@@ -386,7 +386,7 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
             tip_2d_id,
             sketch_id.clone(),
             EntityDefinition::Free(PlanarCurve::Point(
-                cadmpeg_ir::units::FinitePoint2::new(Point2::new(5.0, 5.0)).unwrap(),
+                cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(5.0, 5.0)).unwrap(),
             )),
         )
     };
@@ -693,8 +693,8 @@ fn one_selected_region_of_a_two_region_sketch_selects_only_that_region() {
             id.clone(),
             sketch_id.clone(),
             EntityDefinition::Free(PlanarCurve::Line {
-                start: cadmpeg_ir::units::FinitePoint2::new(Point2::new(p0.0, p0.1)).unwrap(),
-                end: cadmpeg_ir::units::FinitePoint2::new(Point2::new(p1.0, p1.1)).unwrap(),
+                start: cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(p0.0, p0.1)).unwrap(),
+                end: cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(p1.0, p1.1)).unwrap(),
             }),
         );
         (id, rec)

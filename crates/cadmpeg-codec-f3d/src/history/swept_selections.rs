@@ -88,7 +88,7 @@ pub(crate) fn read<'a>(
         staged.push((
             extrusion.scope,
             stage(&extrusion.profile),
-            (None, None),
+            (None, None, false),
             extrusion.inferred,
             face_pick(extrusion.profile.planar()),
         ));
@@ -98,7 +98,11 @@ pub(crate) fn read<'a>(
         staged.push((
             revolution.scope,
             profile.and_then(&mut stage),
-            (revolution.axis.clone(), revolution.axis_sense),
+            (
+                revolution.axis.clone(),
+                revolution.axis_sense,
+                revolution.axis_stored,
+            ),
             revolution.inferred,
             face_pick(profile.and_then(ProfileRef::planar)),
         ));
@@ -114,7 +118,7 @@ pub(crate) fn read<'a>(
         .when(trimmed.count() >= PARALLEL_TRIMMED_REGIONS)
         .map(pending.len(), resolve);
     let mut resolved = resolved.into_iter();
-    for (scope, prof, (axis, axis_sense), inferred, face_pick) in staged {
+    for (scope, prof, (axis, axis_sense, axis_stored), inferred, face_pick) in staged {
         let prof = prof.and_then(|staged| match staged {
             StagedProfile::Ready(prof) => Some(prof),
             StagedProfile::Regions { sketch, count } => {
@@ -129,6 +133,7 @@ pub(crate) fn read<'a>(
             profile: prof,
             axis,
             axis_sense,
+            axis_stored,
             inferred,
         };
         selected.scope(scope, selection);

@@ -31,20 +31,20 @@ use cadmpeg_ir::design::options::SolidOutput;
 use cadmpeg_ir::design::parameter::{
     Deviations, ParameterDefinition, ParameterOwner, ParameterValue, Tolerance,
 };
+use cadmpeg_ir::design::parameter::{FitZone, LimitsAndFits};
 use cadmpeg_ir::design::program::{ParameterProgram, ProgramBody, Statement};
 use cadmpeg_ir::design::selection::{Anchor, OccurrencePath, Picks, Selection};
 use cadmpeg_ir::design::spreadsheet::Spreadsheet;
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
-use cadmpeg_ir::pmi::{FitZone, LimitsAndFits};
 use cadmpeg_ir::products::{
-    AngularGeneral, ExternalDocument, GeneralTolerance, LinearGeneral, LinearGeneralClass,
-    ProductDefinition, Storage,
+    AngularGeneral, GeneralTolerance, LinearGeneral, LinearGeneralClass, ProductDefinition, Storage,
 };
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveReal};
 use cadmpeg_ir::test_support::design::{document, feature, id, parameter, unresolved};
+use cadmpeg_ir::ExternalDocument;
 
 const LENGTH: ValueKind = ValueKind::Quantity(Quantity::LENGTH);
 

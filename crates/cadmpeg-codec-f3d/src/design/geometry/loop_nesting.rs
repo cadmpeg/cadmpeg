@@ -7,7 +7,7 @@ use super::{
     ProfileGeometryWork,
 };
 use crate::design::profiles::SketchProfileRegion;
-use cadmpeg_ir::math::planar::segment::PlanarSegment;
+use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 
 pub(in crate::design) fn atomic_loop_regions(
     sketch: &crate::design::sketches::Sketch,

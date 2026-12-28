@@ -3,12 +3,11 @@
 use crate::validate::design::fixture::{assert_finding, assert_no_design_finding};
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{
-    ExternalDocument, InstanceBodies, Occurrence, ProductDefinition, Storage,
-};
+use cadmpeg_ir::products::{InstanceBodies, Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::test_support::design::{body, document, id};
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 
 fn unproduced() -> CadIr {
     let mut ir = document();

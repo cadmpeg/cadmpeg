@@ -22,9 +22,9 @@ use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::regions::EPS_CUT_MM;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::math::planar::same_circle;
-use cadmpeg_ir::math::planar::segment::{angle_in_sweep, counterclockwise_sweep};
 use cadmpeg_ir::math::{point_grid::PointGrid, Point2, Vector3};
+use cadmpeg_ir::numeric::planar::same_circle;
+use cadmpeg_ir::numeric::planar::segment::{angle_in_sweep, counterclockwise_sweep};
 use cadmpeg_ir::string_values::string_values;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,7 +36,7 @@ fn refuse(message: &str) -> CodecError {
     CodecError::NotImplemented(format!("SolidCraft sketch {message}"))
 }
 
-fn position(point: cadmpeg_ir::units::FinitePoint2) -> [f64; 2] {
+fn position(point: cadmpeg_ir::scalar::FinitePoint2) -> [f64; 2] {
     let p = point.get();
     [p.u, p.v]
 }
@@ -2417,7 +2417,7 @@ mod tests {
 
     #[test]
     fn a_turned_frame_on_an_origin_plane_costs_the_link_and_a_loss() {
-        use cadmpeg_ir::units::UnitVector3;
+        use cadmpeg_ir::scalar::UnitVector3;
         use cadmpeg_test_support::design;
         let mut ir = line_sketch(vec![design::line([0.0, 0.0], [1.0, 0.0])]);
         let SketchPlane::Placed(plane) = &mut ir.design.sketches[0].plane else {
@@ -2477,7 +2477,7 @@ mod tests {
     fn a_solved_frame_keeps_a_named_plane_live_where_the_axes_agree() {
         use cadmpeg_ir::design::construction::{ConstructionInput, FrameValue};
         use cadmpeg_ir::design::selection::PrincipalEntity;
-        use cadmpeg_ir::units::UnitVector3;
+        use cadmpeg_ir::scalar::UnitVector3;
         use cadmpeg_test_support::design;
 
         let place = |target: PickTarget, frame: FrameValue| {
@@ -2528,7 +2528,7 @@ mod tests {
 
     #[test]
     fn an_input_that_only_turns_a_sketch_keeps_its_link_to_the_plane_it_lies_on() {
-        use cadmpeg_ir::units::UnitVector3;
+        use cadmpeg_ir::scalar::UnitVector3;
         use cadmpeg_test_support::design;
 
         let datum = |name: &str| {
@@ -2770,7 +2770,7 @@ mod tests {
 
     fn arc_with_start(drift: f64) -> CadIr {
         use cadmpeg_ir::design::ops::sketch::EntityRole;
-        use cadmpeg_ir::units::UnitVector3;
+        use cadmpeg_ir::scalar::UnitVector3;
         use cadmpeg_test_support::design;
 
         let mut ir = design::cube();
@@ -2991,7 +2991,7 @@ mod tests {
     }
 
     fn line_sketch(curves: Vec<PlanarCurve>) -> CadIr {
-        use cadmpeg_ir::units::UnitVector3;
+        use cadmpeg_ir::scalar::UnitVector3;
         use cadmpeg_test_support::design;
 
         let mut ir = design::cube();
@@ -3385,7 +3385,7 @@ mod tests {
         let wrong = vec![a, b, line([1.0, 1.0], [9.0, 1.0]), y];
         let ellipse = |a, b| PlanarCurve::Ellipse {
             center: cadmpeg_test_support::design::point(0.0, 0.0),
-            major: cadmpeg_ir::units::UnitVector2::new([1.0, 0.0]).unwrap(),
+            major: cadmpeg_ir::scalar::UnitVector2::new([1.0, 0.0]).unwrap(),
             radii: [a, b].map(|r| cadmpeg_ir::scalar::PositiveLength::new(r).unwrap()),
             range: None,
         };

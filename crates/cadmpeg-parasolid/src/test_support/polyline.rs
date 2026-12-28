@@ -7,9 +7,9 @@ use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::sampled::{PolylineCurve, PolylineSamples, PolylineVertex};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::EdgeCarrier;
-use cadmpeg_ir::units::FinitePoint3;
 
 /// The example cube with the curve of its first edge replaced by a polyline
 /// from the edge start to the edge end through one offset midpoint.

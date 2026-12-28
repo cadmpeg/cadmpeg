@@ -3,11 +3,11 @@
 use super::admission::EvaluationRefusal;
 use super::decode;
 use crate::geometry::nurbs::{NurbsPoleGrid, WeightedPole3};
-use crate::math::sum::{
+use crate::scalar::sum::{
     scaled_finite, separable_product_sum, ExactSignedSum, LaneProductSums, LaneSum, ScaledValue,
 };
+use crate::scalar::FinitePoint3;
 use crate::scalar::FiniteReal;
-use crate::units::FinitePoint3;
 
 #[derive(Clone)]
 struct SumTerms<'scratch, 'ctx, 'arena, I> {

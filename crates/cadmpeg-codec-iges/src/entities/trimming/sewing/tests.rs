@@ -49,8 +49,8 @@ fn same_face_seam_edges_match_each_other() {
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::ids::{CurveId, FaceId, PointId, VertexId};
     use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Point, Vertex};
-    use cadmpeg_ir::units::FinitePoint3;
     use cadmpeg_ir::CadIr;
 
     crate::test_support::with_desktop_context(|ctx| {

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_ir::design::nested_override::NestedOverride;
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{
-    ExternalDocument, InstanceBodies, NestedOverride, Occurrence, ProductDefinition, Storage,
-};
+use cadmpeg_ir::products::{InstanceBodies, Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_test_support::assembly::push_placing_timeline;
 
 use super::enumerate_instances;

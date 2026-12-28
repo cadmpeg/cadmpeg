@@ -10,7 +10,7 @@ use cadmpeg_ir::eval::swept::SweptSurface;
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
 use super::{Chart, Partials};
 use crate::cached_values::Placement;

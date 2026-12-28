@@ -2,7 +2,8 @@
 //! What a document states for one placed instance: an occurrence reached
 //! through the occurrences above it (CADIR v11 §8.1).
 
-use super::{NestedOverride, Occurrence, ProductDefinition};
+use super::{Occurrence, ProductDefinition};
+use crate::design::nested_override::NestedOverride;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::transform::Transform;
 

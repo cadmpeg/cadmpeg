@@ -7,15 +7,15 @@ use super::{
     keep_refusal, parameter, sample, Axis, Evaluate, FitBudget, FitEvaluation, Grid, SEED_PATCHES,
 };
 use crate::eval::decode::nurbs_curve_point_at;
-use crate::eval::nurbs_curve_parameter_domain;
+use crate::geometry::nurbs::nurbs_curve_parameter_domain;
 use crate::geometry::nurbs::{knots_nondecreasing, NurbsCurve, NurbsPoles3, NurbsSurface};
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::{CurveGeometry, ProceduralSurface, SolvedCurveGeometry};
 use crate::ids::CurveId;
 use crate::index::{ModelIndex, StandardIndex};
 use crate::math::Vector3;
+use crate::scalar::FinitePoint3;
 use crate::scalar::FiniteReal;
-use crate::units::FinitePoint3;
 
 const EPS_PARALLEL: f64 = 1e-12;
 
@@ -117,7 +117,7 @@ impl<'ir> LinearSweep<'ir> {
             ProceduralSurfaceDefinition::Extrusion(extrusion) => {
                 let directrix_interval = extrusion
                     .parameter_interval()
-                    .map(crate::topology::IncreasingParameterInterval::endpoints);
+                    .map(crate::scalar::IncreasingParameterInterval::endpoints);
                 let surface_interval = procedural
                     .directrix_carrier_interval()
                     .map(|interval| interval.map(FiniteReal::get));

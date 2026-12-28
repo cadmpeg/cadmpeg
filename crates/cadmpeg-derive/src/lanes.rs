@@ -226,8 +226,8 @@ fn parse_generics(owner: &str, tokens: &[TokenTree]) -> Result<Vec<GenericParam>
             default_tokens.map(|toks| toks.iter().cloned().collect::<TokenStream>().to_string());
         let admitted = match default_text.as_deref().map(str::trim) {
             Some("f64") => Some("crate::scalar::FiniteReal"),
-            Some("Vector3" | "crate::math::Vector3") => Some("crate::units::FiniteVector3"),
-            Some("Point3" | "crate::math::Point3") => Some("crate::units::FinitePoint3"),
+            Some("Vector3" | "crate::math::Vector3") => Some("crate::scalar::FiniteVector3"),
+            Some("Point3" | "crate::math::Point3") => Some("crate::scalar::FinitePoint3"),
             _ => None,
         };
         let decl = head.iter().cloned().collect::<TokenStream>().to_string();

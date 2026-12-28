@@ -8,8 +8,8 @@ use super::{boundary_use_samples, clearance, ScanRing, CURVE_SAMPLES};
 use crate::design::geometry::{sketch_geometry_point, ProfileGeometryWork};
 use crate::design::profiles::SketchProfileRegion;
 use cadmpeg_core::{decode::DecodeContext, CodecError};
-use cadmpeg_ir::math::planar::encloses;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::encloses;
 
 fn sampled_rings(
     regions: &[SketchProfileRegion],

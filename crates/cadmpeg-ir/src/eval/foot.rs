@@ -20,11 +20,11 @@ use super::{decode, finite_or_refusal, pcurve_point_and_tangent, SurfacePartials
 use crate::geometry::nurbs::{KnotVector, NurbsSurface};
 use crate::geometry::pcurve::PcurveGeometry;
 use crate::geometry::CurveGeometry;
-use crate::math::solve::{fast_gauss_newton_step, projection_step};
 use crate::math::{Point3, Vector3};
+use crate::numeric::solve::{fast_gauss_newton_step, projection_step};
+use crate::scalar::ParameterInterval;
 use crate::scalar::{ExtendedReal, FiniteReal};
-use crate::topology::ParameterInterval;
-use crate::units::{FinitePoint2, FinitePoint3, FiniteVector3};
+use crate::scalar::{FinitePoint2, FinitePoint3, FiniteVector3};
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 
 /// The least share of the gain that the slope at a place promises for a step

@@ -53,9 +53,8 @@ fn annotation(
 #[test]
 pub(crate) fn decode_transfers_ap242_semantic_pmi() {
     use cadmpeg_ir::design::parameter::{FitDeviations, Tolerance};
-    use cadmpeg_ir::pmi::{
-        FitStandard, FitZone, GeometricToleranceKind, PmiDefinition, PmiQuantity,
-    };
+    use cadmpeg_ir::design::parameter::{FitStandard, FitZone};
+    use cadmpeg_ir::pmi::{GeometricToleranceKind, PmiDefinition, PmiQuantity};
 
     let bytes = include_bytes!("../../../tests/fixtures/ap242_semantic_pmi.p21");
     let result = decode_source(bytes);

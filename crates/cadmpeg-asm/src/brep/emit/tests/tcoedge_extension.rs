@@ -191,7 +191,7 @@ fn tolerant_coedge_extension_retains_the_release_band() {
                 curve_reversed: false,
                 payload_token_count: 13,
                 parameter_range: Some(
-                    cadmpeg_ir::units::FiniteVector::new([2.0, 9.0]).expect("finite interval"),
+                    cadmpeg_ir::scalar::FiniteVector::new([2.0, 9.0]).expect("finite interval"),
                 ),
                 trailing_field: None,
             }),

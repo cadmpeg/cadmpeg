@@ -15,13 +15,13 @@ use cadmpeg_ir::design::sketch_measure::{Shape, Straight};
 use cadmpeg_ir::design::stated_relation::{SketchLocus, StoredOperand};
 use cadmpeg_ir::geometry::analytic::OrderedMajorRadius;
 use cadmpeg_ir::geometry::nurbs::{BsplineSurface, NurbsCurve};
-use cadmpeg_ir::math::planar::segment::PlanarSegment;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 use cadmpeg_ir::scalar::{Angle, Length, NonZeroAngle, PositiveLength};
+use cadmpeg_ir::scalar::{FinitePoint2, UnitVector2, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint2, UnitVector2, UnitVector3};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 
@@ -1150,8 +1150,8 @@ mod tests {
     use super::{SketchFrame, SketchGeometry};
     use cadmpeg_ir::design::ops::sketch::PlanarCurve;
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
+    use cadmpeg_ir::scalar::FinitePoint2;
     use cadmpeg_ir::scalar::{Angle, PositiveLength};
-    use cadmpeg_ir::units::FinitePoint2;
     use std::f64::consts::PI;
 
     #[test]

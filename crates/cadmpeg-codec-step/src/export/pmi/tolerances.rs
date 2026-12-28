@@ -47,11 +47,18 @@ impl<'a> Writer<'_, 'a> {
         }
         let system = match datum_system {
             Some(system) => {
-                let Some(system) = self.records.get(system.as_str()).copied() else {
-                    let why = "a tolerance names a datum system that was not written";
-                    return self.charges.not_written(annotation, why);
+                let Some(record) = self.records.get(system.as_str()).copied() else {
+                    self.b.loss(
+                        StepLossCode::PmiAnnotationNotWritten,
+                        format!(
+                            "PMI annotation '{}' was not written to STEP; a tolerance names a datum system that was not written: '{system}'",
+                            annotation.id
+                        ),
+                    );
+                    return;
                 };
-                Some(system)
+                let system_shape = self.shapes.get(system.as_str()).copied();
+                Some((system, record, system_shape))
             }
             None => None,
         };
@@ -61,7 +68,30 @@ impl<'a> Writer<'_, 'a> {
         }
         let (target, shape) = match self.tolerance_target(annotation, modifiers) {
             Ok(target) => target,
-            Err(why) => return self.charges.not_written(annotation, why),
+            Err(Some(why)) => return self.charges.not_written(annotation, why),
+            Err(None) => return,
+        };
+        let system = match system {
+            Some((system_id, _, Some(system_shape))) if system_shape != shape => {
+                let target_desc = annotation
+                    .targets
+                    .iter()
+                    .map(super::aspects::describe_target)
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                let tol_scope = self.definition_label(shape).unwrap_or("unstated");
+                let ds_scope = self.definition_label(system_shape).unwrap_or("unstated");
+                self.b.loss(
+                    StepLossCode::PmiAnnotationNotWritten,
+                    format!(
+                        "PMI annotation '{}' was not written to STEP; its datum system '{system_id}' belongs to definition '{ds_scope}' while its target(s) [{target_desc}] belong to definition '{tol_scope}'",
+                        annotation.id
+                    ),
+                );
+                return;
+            }
+            Some((_, record, _)) => Some(record),
+            None => None,
         };
         let measure = match magnitude {
             Some(magnitude) => self.b.emit_pmi_measure(magnitude.get()).to_string(),
@@ -147,7 +177,7 @@ impl<'a> Writer<'_, 'a> {
         &mut self,
         annotation: &'a PmiAnnotation,
         modifiers: &[ToleranceModifier],
-    ) -> Result<(Ref, Ref), &'static str> {
+    ) -> Result<(Ref, Ref), Option<&'static str>> {
         let around = modifiers.contains(&ToleranceModifier::AllAround);
         if let ([target], false) = (&annotation.targets[..], around) {
             match &target.entity {
@@ -156,18 +186,18 @@ impl<'a> Writer<'_, 'a> {
                     let whole = self.records.get(id).copied();
                     return whole
                         .zip(self.shapes.get(id).copied())
-                        .ok_or("a tolerance is of a dimension that was not written");
+                        .ok_or(Some("a tolerance is of a dimension that was not written"));
                 }
                 PmiTarget::Product { product } if target.current().is_some() => {
                     let whole = self.b.definition_shapes.get(product.as_str()).copied();
                     return whole
                         .map(|shape| (shape, shape))
-                        .ok_or("a tolerance is of a product that was not written");
+                        .ok_or(Some("a tolerance is of a product that was not written"));
                 }
                 _ => {}
             }
         }
-        let side = self.target_side(annotation)?;
+        let side = self.target_side_or_report(annotation).ok_or(None)?;
         if !around {
             return Ok((self.target_aspect(annotation, &side), side.shape));
         }
@@ -180,7 +210,7 @@ impl<'a> Writer<'_, 'a> {
                     annotation.id
                 ),
             );
-            return Err("an all-around tolerance needs two items");
+            return Err(Some("an all-around tolerance needs two items"));
         }
         self.charge_side(annotation, &side);
         Ok((self.all_around(&side), side.shape))

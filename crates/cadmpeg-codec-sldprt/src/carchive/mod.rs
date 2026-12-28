@@ -31,6 +31,7 @@ pub(crate) mod reader;
 pub(crate) mod references;
 pub(crate) mod rules;
 pub(crate) mod start_blocks;
+pub(crate) mod surface_words;
 
 use layered_map::LayeredMap;
 
@@ -107,6 +108,8 @@ pub(crate) struct Walk {
     pub(crate) surface_turns: Vec<(usize, u32)>,
     pub(crate) flexes: Vec<flex::WalkedFlex>,
     pub(crate) reference_lists: Vec<references::ReferenceList>,
+    /// What the walk read of the surface features.
+    pub(crate) surfaces: surface_words::WalkedSurfaces,
     pub(crate) chamfers: Vec<reader::WalkedChamfer>,
     pub(crate) combine_words: Vec<(usize, u32)>,
     pub(crate) mesh_sources: Vec<(u32, reader::MeshSource)>,
@@ -148,7 +151,7 @@ pub(crate) struct Walk {
     /// Where the suppression flag of each feature stands, by the number of the feature.
     pub(crate) block_flags: WalkedFields,
     pub(crate) scale_tails: Vec<reader::ScaleTail>,
-    pub(crate) macro_meshes: Vec<(u32, u32)>,
+    pub(crate) macro_meshes: Vec<reader::MacroMesh>,
     pub(crate) layout_assumptions: Vec<String>,
     pub(crate) chamfer_identity_tails: Vec<(u32, u16)>,
     pub(crate) bend_tables: Vec<String>,
@@ -442,6 +445,7 @@ fn finish(
     let made_bodies = made_bodies
         .filter_map(|(at, ids)| Some((r.names.get(at)?.clone(), ids.clone())))
         .collect();
+    let surfaces = surface_words::surfaces(&r);
     let known_tags = r
         .known
         .iter()
@@ -493,6 +497,7 @@ fn finish(
         lines: r.lines,
         thread_values: r.thread_values,
         reference_lists,
+        surfaces,
         thin_walls: r.thin_walls,
         body_moves: r.body_moves,
         turn_ends: r.turn_ends,

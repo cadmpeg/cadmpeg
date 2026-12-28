@@ -15,7 +15,7 @@
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_ir::geometry::nurbs::bezier::{split, HomogeneousBezierSpan};
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::solve::solve_dense;
+use cadmpeg_ir::numeric::solve::solve_dense;
 
 use super::convert::{surface_homogeneous, surface_point};
 use super::nurbs::Nurbs;
