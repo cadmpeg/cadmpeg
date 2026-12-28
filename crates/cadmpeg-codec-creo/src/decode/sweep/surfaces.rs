@@ -72,8 +72,10 @@ fn push_saved_spline_loss(
     spline: &crate::feature::definitions::FeatureSavedSpline,
     reason: impl std::fmt::Display,
 ) {
-    let message = format!("Saved section spline at offset {} {reason}", spline.offset);
-    losses.push(crate::loss::CreoLossCode::SectionSplineUnresolved.note(message));
+    crate::loss::CreoLossCode::SectionSplineUnresolved.push(
+        losses,
+        format_args!("Saved section spline at offset {} {reason}", spline.offset),
+    );
 }
 
 /// The curve of a saved spline. A spline that forms none is a loss.
