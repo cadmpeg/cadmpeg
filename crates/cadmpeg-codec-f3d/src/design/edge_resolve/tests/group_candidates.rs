@@ -4,6 +4,7 @@
 use super::treatment_edges;
 use super::{group, identity, recipe_edge_operand};
 use crate::design::edge_resolve::group_edges::GroupEdges;
+use crate::design::scope_members::Operands;
 use cadmpeg_core::serde_erase::json;
 
 fn fallback(
@@ -18,7 +19,12 @@ fn fallback(
     notes: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
     crate::history::fragment_fallback::apply_group(
-        selection, group, operands, identities, boundaries, notes,
+        selection,
+        group,
+        &Operands::of(operands),
+        &Operands::of(identities),
+        boundaries,
+        notes,
     );
 }
 
@@ -85,8 +91,8 @@ fn hem_group_selects_the_changed_edge_outside_the_support_boundaries() {
         crate::design::edge_resolve::hem_edges(
             &selection_group,
             std::slice::from_ref(&selection_group),
-            std::slice::from_ref(&operand),
-            &[],
+            &Operands::of(std::slice::from_ref(&operand)),
+            &Operands::of(&[]),
             previous_state_id,
         )
     };
@@ -291,9 +297,9 @@ fn resolve_two_face_treatment(
         &group,
         crate::design::edge_resolve::EdgeTreatmentInputs {
             groups: std::slice::from_ref(&group),
-            operands,
-            identity_operands: &[],
-            vertex_operands: &[],
+            operands: &Operands::of(operands),
+            identity_operands: &Operands::of(&[]),
+            vertex_operands: &Operands::of(&[]),
             histories: &[],
             previous_state_id: Some(7),
             treatment_radius: None,

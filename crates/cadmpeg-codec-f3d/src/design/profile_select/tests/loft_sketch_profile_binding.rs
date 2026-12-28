@@ -6,6 +6,7 @@ use super::super::{
 use super::group;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::revolutions::Revolution;
+use crate::design::scope_members::Operands;
 use crate::design::sketches::Sketch;
 use crate::design::sketches::SketchGeometry;
 use crate::record_ids::neutral_sketch_id;
@@ -132,7 +133,7 @@ fn binding_with_regions(
         angular_tolerance: 1.0e-9,
         paths: EntitySelectionPathResolution {
             profile_curves: &profile_curves,
-            operands: &[],
+            operands: Operands::held(&[]),
             placements: &placements,
             curve_identities: &curves,
             sketches: &sketches,

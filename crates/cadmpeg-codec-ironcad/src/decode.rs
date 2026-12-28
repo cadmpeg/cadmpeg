@@ -738,13 +738,20 @@ fn acis_body<'a>(
     let mut cause = Cause::Undecoded;
     let decoded = ctx.run_part(|| {
         acis::decode(ctx, record.bytes, header, &stream)
-            .map(|decoded| (decoded.brep, decoded.extensions, decoded.unread))
+            .map(|decoded| {
+                (
+                    decoded.brep,
+                    decoded.extensions,
+                    decoded.unread,
+                    decoded.unread_tail,
+                )
+            })
             .map_err(|failure| {
                 cause = failure.cause;
                 failure.error
             })
     })?;
-    let (brep, extensions, unread) = match decoded {
+    let (brep, extensions, unread, unread_tail) = match decoded {
         Ok(decoded) => decoded,
         Err(error) => {
             bodies.no_body(record, ordinal);
@@ -768,7 +775,12 @@ fn acis_body<'a>(
             "{carrier}: ACIS header {field} is unreadable; independent records retained"
         )));
     }
-    if let Some(offset) = unread {
+    if let Some(text) = unread_tail {
+        losses.push(
+            IronCadLossCode::BodyPartitionUnread
+                .note(format!("{carrier}: {text}; the kernel record is retained")),
+        );
+    } else if let Some(offset) = unread {
         losses.push(IronCadLossCode::BodyPartitionUnread.note(format!(
             "{carrier}: the ACIS stream holds bytes after its solved records from offset \
              {offset} of the kernel bytes; the kernel record is retained"
@@ -1052,14 +1064,45 @@ fn decode_legacy<'a>(
                     IronCadLossCode::DialectLayerCollision.note(duplicate.omission("the scene")),
                 );
             }
+            if let Some(text) = decoded.extensions {
+                losses.push(
+                    IronCadLossCode::BodyExtensionsRetained
+                        .note(format!("{carrier}: {text}; the kernel record is retained")),
+                );
+                if !retained_any {
+                    let record = retained_record(ctx, sat_view, ordinal, ArenaClass::Model)?;
+                    bodies.retained.push(record);
+                    retained_any = true;
+                }
+            }
             if let Some(offset) = decoded.unread {
                 losses.push(IronCadLossCode::BodyPartitionUnread.note(format!(
                     "{carrier}: the ACIS stream holds bytes after its solved records from offset \
                      {offset} of the kernel bytes; the kernel record is retained"
                 )));
-                let record = retained_record(ctx, sat_view, ordinal, ArenaClass::Model)?;
-                bodies.retained.push(record);
-                retained_any = true;
+                if !retained_any {
+                    let record = retained_record(ctx, sat_view, ordinal, ArenaClass::Model)?;
+                    bodies.retained.push(record);
+                    retained_any = true;
+                }
+            }
+            for diagnostic in decoded.framing {
+                use cadmpeg_asm::sat::StreamDiagnosticKind;
+                let code = match diagnostic.kind {
+                    StreamDiagnosticKind::SharedPcurveUnit => {
+                        IronCadLossCode::GeometrySharedPcurveUnitConflict
+                    }
+                    StreamDiagnosticKind::Metadata | StreamDiagnosticKind::Terminator => {
+                        IronCadLossCode::HeaderMetadataUnresolved
+                    }
+                    StreamDiagnosticKind::Tolerance => IronCadLossCode::HeaderToleranceUnresolved,
+                    StreamDiagnosticKind::Units => IronCadLossCode::UnitsUnrecognized,
+                    StreamDiagnosticKind::Unread => IronCadLossCode::BodyPartitionUnread,
+                };
+                losses.push(code.note(format!(
+                    "{carrier}: byte {}: {}",
+                    diagnostic.error.offset, diagnostic.error.reason
+                )));
             }
             let brep = if multi_sat {
                 let scope = format!("sat-{sat_idx}");

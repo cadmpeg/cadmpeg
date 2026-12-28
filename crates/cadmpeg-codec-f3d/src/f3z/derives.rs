@@ -495,7 +495,7 @@ pub(super) fn apply(
             let from_name = message_name(from, known.clone());
             let to_name = message_name(to, known);
             notes.push(format!(
-                "derive record {} ({}) of {from_name} follows member {to_name} ({}): {} result entit(ies), {} source element(s), {} stored feature(s) linked, source {}",
+                "derive record {} ({:?}) of {from_name} follows member {to_name} ({:?}): {} result entit(ies), {} source element(s), {} stored feature(s) linked, source {}",
                 derive.record_index,
                 derive.derived_name,
                 derive.source_name,

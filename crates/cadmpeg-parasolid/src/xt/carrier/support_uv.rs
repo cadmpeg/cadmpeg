@@ -242,22 +242,7 @@ impl CompletionLedger {
     #[must_use]
     pub(crate) fn off_edge_boundary_lanes(&self, ir: &CadIr) -> usize {
         let lanes = self.off_edge_boundaries.borrow();
-        ir.geometry
-            .procedural_curves
-            .iter()
-            .filter_map(|procedural| match procedural.definition() {
-                ProceduralCurveDefinition::Intersection { context, .. } => {
-                    Some((&procedural.id, context))
-                }
-                _ => None,
-            })
-            .flat_map(|(id, context)| {
-                context
-                    .sides()
-                    .iter()
-                    .enumerate()
-                    .map(move |(side, support)| (id, side, support))
-            })
+        crate::xt::issue::intersection_lanes(ir)
             .filter(|(id, side, support)| {
                 lanes.contains(&((*id).clone(), *side)) && support.pcurve.is_some()
             })

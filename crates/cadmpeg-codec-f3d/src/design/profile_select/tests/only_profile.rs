@@ -12,7 +12,7 @@ use crate::design::sketches::{
     SpatialSketch, SpatialSketchEntity, SpatialSketchEntityUse, SpatialSketchGeometry,
     SpatialSketchProfile,
 };
-use cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id;
+use cadmpeg_f3d_native::ids::neutral_sketch_curve_id;
 use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
 use cadmpeg_f3d_native::records::sketch_relations::SketchRelationOperand;
 use cadmpeg_f3d_native::records::topology::extrude_selection::{
@@ -136,7 +136,7 @@ fn spatial_extrude_member_outside_the_only_profile_selects_nothing() {
             let curves = [curve(20, 100, 0), curve(21, 101, 0), curve(22, 200, 100)];
             let entity = |ordinal: usize, geometry: Option<SpatialSketchGeometry>| {
                 SpatialSketchEntity::new(
-                    neutral_spatial_sketch_curve_id(
+                    neutral_sketch_curve_id(
                         &sketch_id,
                         curves[ordinal].primary_id.get(),
                         curves[ordinal].secondary_id,

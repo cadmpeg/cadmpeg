@@ -7,7 +7,7 @@ use cadmpeg_ir::pmi::{
     GeometricToleranceKind, PmiAnnotation, PmiDefinition, PmiQuantity, PmiTarget, PmiValue,
 };
 
-use super::{measures, Writer};
+use super::{measures, Writer, DATUM_FEATURE, SHAPE_ASPECT};
 use crate::loss::StepLossCode;
 use crate::pmi_words;
 use crate::writer::{refs, string, Ref};
@@ -241,9 +241,9 @@ impl<'a> Writer<'_, 'a> {
         }
         let boundaries = boundaries
             .iter()
-            .map(|side| self.semantic_aspect(side))
+            .map(|side| self.aspect(side, &[DATUM_FEATURE, SHAPE_ASPECT]))
             .collect::<Vec<_>>();
-        let end = self.semantic_aspect(&end);
+        let end = self.aspect(&end, &[DATUM_FEATURE, SHAPE_ASPECT]);
         let length = self.b.emit_pmi_measure(PmiValue::from_parts(
             projection.length.magnitude(),
             PmiQuantity::Length,

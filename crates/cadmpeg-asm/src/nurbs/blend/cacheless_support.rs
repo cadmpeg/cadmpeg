@@ -84,7 +84,7 @@ pub(super) fn agrees(
                         };
                         let uv = uv.get();
                         let Some(point) =
-                            evaluated(decode::surface_point_solved(ctx, surface, uv.u, uv.v))?
+                            evaluated(decode::surface_point(ctx, surface, uv.u, uv.v))?
                         else {
                             return Ok(false);
                         };

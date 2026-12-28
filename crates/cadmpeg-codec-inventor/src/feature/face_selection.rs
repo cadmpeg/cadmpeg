@@ -130,9 +130,7 @@ pub(in crate::feature) enum Surface {
     },
 }
 
-const EPS_CYLINDER_SINE: f64 = 1e-9;
-const EPS_THREAD_DIAMETER_MM: f64 = 1e-6;
-const EPS_CONE_RATIO: f64 = 1e-9;
+use crate::units::{EPS_COARSE, EPS_EXACT};
 
 pub(super) fn parse(
     ctx: &DecodeContext<'_>,
@@ -326,7 +324,7 @@ fn classify_surface(face: &Record, by_index: &HashMap<i64, Option<&Record>>) -> 
     else {
         return Surface::Other;
     };
-    if ratio.is_finite() && (ratio - 1.0).abs() > EPS_CONE_RATIO {
+    if ratio.is_finite() && (ratio - 1.0).abs() > EPS_EXACT {
         return Surface::Other;
     }
     let radius = major.iter().map(|axis| axis * axis).sum::<f64>().sqrt();
@@ -344,7 +342,7 @@ fn classify_surface(face: &Record, by_index: &HashMap<i64, Option<&Record>>) -> 
 fn sample(face: &Record, by_index: &HashMap<i64, Option<&Record>>) -> Option<InlineSurface> {
     match classify_surface(face, by_index) {
         Surface::Plane => (),
-        Surface::Cone { sine, .. } if sine.abs() <= EPS_CYLINDER_SINE => (),
+        Surface::Cone { sine, .. } if sine.abs() <= EPS_EXACT => (),
         _ => return None,
     }
     let mut surface = surface_record(face, by_index)?.clone();
@@ -663,12 +661,9 @@ fn thread_diameter(operation: &Operation) -> Option<f64> {
 
 fn thread_surface_admitted(surface: Surface, diameter: Option<f64>) -> bool {
     match surface {
-        Surface::Cone { sine, radius, .. } if sine.abs() > EPS_CYLINDER_SINE && radius > 0.0 => {
-            true
-        }
-        Surface::Cone { radius, .. } => diameter.is_none_or(|diameter| {
-            (2.0 * radius * MM_PER_CM - diameter).abs() <= EPS_THREAD_DIAMETER_MM
-        }),
+        Surface::Cone { sine, radius, .. } if sine.abs() > EPS_EXACT && radius > 0.0 => true,
+        Surface::Cone { radius, .. } => diameter
+            .is_none_or(|diameter| (2.0 * radius * MM_PER_CM - diameter).abs() <= EPS_COARSE),
         Surface::Plane | Surface::Other => false,
     }
 }
@@ -682,7 +677,7 @@ fn thread_tolerance_used(surface: Surface, diameter: Option<f64>) -> bool {
     else {
         return false;
     };
-    let cylinder = sine.abs() <= EPS_CYLINDER_SINE;
+    let cylinder = sine.abs() <= EPS_EXACT;
     (ratio.is_finite() && ratio != 1.0)
         || (cylinder && sine != 0.0)
         || (cylinder && diameter.is_some_and(|diameter| 2.0 * radius * MM_PER_CM != diameter))

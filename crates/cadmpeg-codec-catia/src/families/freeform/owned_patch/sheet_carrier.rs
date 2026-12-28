@@ -343,18 +343,16 @@ impl Carrier<'_> {
             Self::RollingBall(..) | Self::OwnedRollingBall { .. } => {
                 let (definition, _) = self.rolling_definition()?;
                 let end = self.extended_rolling_span().unwrap_or(1.0);
-                let point = if matches!(
+                let variable_radius = matches!(
                     self,
                     Self::OwnedRollingBall {
                         variable_radius: true,
                         ..
                     }
-                ) {
-                    eval::variable_rolling_ball_jet_point_on_span(definition, u, v, end)
-                } else {
-                    eval::rolling_ball_jet_point_on_span(definition, u, v, end)
-                };
-                point.ok().map(FinitePoint3::get)
+                );
+                eval::rolling_ball_jet_point_on_span(definition, u, v, end, variable_radius)
+                    .ok()
+                    .map(FinitePoint3::get)
             }
             Self::Ruled(ruled) => ruled.point(u, v),
             Self::OffsetTensor(surface, _, distance) => {
@@ -374,7 +372,7 @@ impl Carrier<'_> {
             }
             _ => {
                 let geometry = self.solved([[u, u], [v, v]])?;
-                eval::decode::surface_point_solved(admission, &geometry, u, v)
+                eval::decode::surface_point(admission, &geometry, u, v)
                     .ok()
                     .map(FinitePoint3::get)
             }
