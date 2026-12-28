@@ -796,6 +796,19 @@ mod tests {
         assert!(section_arc_carrier(&radii, &points, &arc_carrier_segment()).is_none());
     }
 
+    #[test]
+    fn section_arc_carrier_keeps_only_a_stored_zero_orientation() {
+        let points = std::collections::BTreeMap::from([(3, [0.0, 0.0])]);
+        let radii = std::collections::BTreeMap::from([(4, 2.0)]);
+        assert!(section_arc_carrier(&radii, &points, &arc_carrier_segment()).is_some());
+        let mut turned = arc_carrier_segment();
+        turned.arc_orientation = Some(1);
+        assert!(section_arc_carrier(&radii, &points, &turned).is_none());
+        let mut missing = arc_carrier_segment();
+        missing.arc_orientation = None;
+        assert!(section_arc_carrier(&radii, &points, &missing).is_none());
+    }
+
     fn first_trim_segment_id(
         definition: &crate::feature::definitions::FeatureDefinition,
     ) -> Option<u32> {

@@ -540,6 +540,16 @@ mod tests {
     }
 
     #[test]
+    fn a_line_refuses_ends_that_are_not_separated_at_its_scale() {
+        let end = Point2::new(1.0, 2.0);
+        assert!(SectionGeometry::line(end, end).is_err());
+        let far = 1.0e6;
+        assert!(
+            SectionGeometry::line(Point2::new(far, 0.0), Point2::new(far + 1.0e-7, 0.0)).is_err()
+        );
+    }
+
+    #[test]
     fn a_length_outside_the_millimetre_range_refuses_the_curve() {
         let line = SectionGeometry::line(Point2::new(f64::MAX, 0.0), Point2::new(2.0, 0.0))
             .expect("finite line");

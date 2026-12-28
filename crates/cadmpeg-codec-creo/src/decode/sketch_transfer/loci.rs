@@ -1180,6 +1180,14 @@ mod tests {
     }
 
     #[test]
+    fn a_small_arc_whose_ends_disagree_is_not_a_midpoint() {
+        let radius = 1.0e-4;
+        let first = [radius, 0.0];
+        let second = [0.0, radius + 5.0e-10];
+        assert!(oriented_arc_midpoint([0.0, 0.0], first, second, Some(radius)).is_none());
+    }
+
+    #[test]
     fn standalone_point_rows_supply_point_loci() {
         let definition = crate::feature::definitions::FeatureDefinition {
             segments: Some(crate::feature::definitions::FeatureSegmentTable {
