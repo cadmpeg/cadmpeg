@@ -815,12 +815,11 @@ fn end_specs(
                 None,
                 None,
             ));
-            let chosen = if candidates.len() == 1 {
-                candidates.pop()
-            } else {
-                None
-            }
-            .or(grouped);
+            let chosen = match candidates.len() {
+                1 => candidates.pop(),
+                0 => grouped,
+                _ => None,
+            };
             let (vote, anchor, travel) = match chosen {
                 Some((vote, anchor, travel)) => (Some(vote), anchor, travel),
                 None => (None, None, None),
@@ -1347,16 +1346,25 @@ pub(crate) fn enrich_history_sweep_profiles(
                 let producer = section
                     .source
                     .and_then(|source| sweep_source_feature(source.feature, feature, histories));
-                Some(producer.map_or_else(
+                let text = producer.map_or_else(
                     || {
                         let lane_key = lane.key();
                         let offset = section.offset;
                         format!("sldprt:feature-input:general-curve-ref:{lane_key}:{offset}")
                     },
                     |producer| producer.id.clone(),
-                ))
+                );
+                Some((text, producer.is_some(), section.source.map(|s| s.feature)))
             });
-        if let Some(profile) = unanimous(votes).flatten() {
+        let agree =
+            |other: &Option<(String, bool, Option<u32>)>,
+             first: &Option<(String, bool, Option<u32>)>| match (other, first) {
+                (Some((ot, true, _)), Some((ft, true, _))) => ot == ft,
+                (Some((_, false, Some(os))), Some((_, false, Some(fs)))) => os == fs,
+                (Some((ot, false, None)), Some((ft, false, None))) => ot == ft,
+                _ => false,
+            };
+        if let Some(Some((profile, _, _))) = unanimous_by(votes, agree) {
             profiles.push((key, profile, identified, preferred));
         }
     }
@@ -2566,7 +2574,7 @@ pub(super) fn compact_termination_reference_path_at(
             None => break,
         }
     }
-    (!entries.is_empty()).then_some(entries)
+    (entries.len() == count).then_some(entries)
 }
 
 fn compact_termination_reference_frame_at(payload: &[u8], marker: usize) -> Option<usize> {
