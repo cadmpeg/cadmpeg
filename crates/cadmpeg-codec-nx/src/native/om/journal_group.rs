@@ -19,13 +19,13 @@ impl Serialize for JournalRows<'_> {
 }
 
 #[derive(Serialize)]
-pub(super) struct JournalGroupFieldsRef<'a> {
+pub(crate) struct JournalGroupFieldsRef<'a> {
     selector: NativeBytes<[u8; 2]>,
     rows: JournalRows<'a>,
 }
 
 #[derive(Serialize, Deserialize)]
-pub(super) struct JournalGroupFieldsWire {
+pub(crate) struct JournalGroupFieldsWire {
     selector: NativeBytes<[u8; 2]>,
     rows: Vec<JournalRow>,
 }

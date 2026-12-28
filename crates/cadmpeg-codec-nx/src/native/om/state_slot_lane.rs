@@ -10,12 +10,12 @@ use serde::{Deserialize, Serialize};
 pub(in crate::native) type OmOperationStateSlotLane = OmOperationStateRecord<StateSlotLane<u64>>;
 
 #[derive(Serialize)]
-pub(super) struct SlotLaneFieldsRef<'a> {
+pub(crate) struct SlotLaneFieldsRef<'a> {
     slots: &'a StateSlots<Option<StateIndexToken>>,
 }
 
 #[derive(Serialize, Deserialize)]
-pub(super) struct SlotLaneFieldsWire {
+pub(crate) struct SlotLaneFieldsWire {
     slots: StateSlots<Option<StateIndexToken>>,
 }
 

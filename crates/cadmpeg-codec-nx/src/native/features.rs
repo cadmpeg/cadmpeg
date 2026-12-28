@@ -1358,7 +1358,7 @@ pub(super) struct FeatureDatumCsysPayloadFixedPair {
     /// Zero-based frame order within the payload.
     ordinal: u32,
     /// Ordered dimensionless Q1.55 values.
-    #[serde(flatten, with = "crate::om::fixed::pair_wire")]
+    #[serde(flatten, deserialize_with = "crate::om::fixed::pair_wire::deserialize")]
     values: [Q155; 2],
     /// Closed pair framing and checked payload position.
     #[serde(flatten)]
@@ -2043,7 +2043,10 @@ pub(super) struct FeatureSketchPayloadFixedPair {
     /// Zero-based frame order within the payload.
     pub(super) ordinal: u32,
     /// Ordered values reconstructed from the `30` shifted-binary64 atoms and scaled by `1/4`.
-    #[serde(flatten, with = "crate::om::sketch_scalar::pair_wire")]
+    #[serde(
+        flatten,
+        deserialize_with = "crate::om::sketch_scalar::pair_wire::deserialize"
+    )]
     values: [SketchScaledAtom; 2],
     /// Closed pair framing and checked payload position.
     #[serde(flatten)]
