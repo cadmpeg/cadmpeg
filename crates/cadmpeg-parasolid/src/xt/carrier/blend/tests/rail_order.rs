@@ -951,6 +951,18 @@ fn a_cache_tolerance_follows_the_lanes_that_a_reordered_blend_moves() {
     assert_eq!(cache_tolerances(0.0, &stated), ([Some(0.1), Some(1.0)], 1));
 }
 
+#[test]
+fn a_cache_tolerance_measures_a_lane_that_goes_past_the_section() {
+    let past = 0.05;
+    let distance = 2.0 * RADIUS * (past * std::f64::consts::FRAC_PI_4).sin();
+    let (stated, missed) = cache_tolerances(-past, &std::collections::BTreeSet::new());
+    assert_eq!(missed, 1);
+    for tolerance in stated {
+        let tolerance = tolerance.expect("a cache tolerance");
+        assert!((tolerance - distance).abs() < 1.0e-9, "{tolerance}");
+    }
+}
+
 /// Reorders the blend of [`blend_with_a_completed_lane`]`(0.0)`, whose
 /// completed pcurve states `fit` and whose lanes completion derived under an
 /// order that it took from `assumed`.

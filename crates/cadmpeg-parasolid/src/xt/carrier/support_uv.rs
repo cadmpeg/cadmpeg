@@ -5722,7 +5722,7 @@ fn measure_departures(
     Ok(())
 }
 
-fn pcurve_surface_point(
+pub(super) fn pcurve_surface_point(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
     pcurve: &PcurveGeometry,

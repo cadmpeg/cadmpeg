@@ -1801,8 +1801,7 @@ fn check_cache_raise_lane(
 }
 
 /// The farthest distance of the lanes of `context` from the curve `owner`, at
-/// their knots and between them, on the surfaces as the model states them.
-/// `None` where a point does not evaluate.
+/// their knots and between them. `None` where a point does not evaluate.
 fn lane_distance(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     owner: &CurveId,
@@ -1835,21 +1834,21 @@ fn lane_distance(
             let point = finite_or_refusal(admission.within_work_slice(budget, |admission| {
                 model_curve_point_by_id(admission, index, owner, on_curve)
             }))?;
-            let uv = finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
-                budget.ctx,
+            let lane = super::support_uv::pcurve_surface_point(
+                index,
+                surface,
                 &pcurve.geometry,
                 at,
-            ))?;
-            let (Some(point), Some(uv)) = (point, uv) else {
+                budget,
+            )?;
+            let (Some(point), Some(lane)) = (point, lane) else {
                 return Ok(None);
             };
-            let lane = finite_or_refusal(admission.within_work_slice(budget, |admission| {
-                cadmpeg_ir::eval::model_surface_point_by_id(admission, index, surface, uv.u, uv.v)
-            }))?;
-            let Some(lane) = lane else {
+            let distance = Point3::distance(lane, point.get());
+            if !distance.is_finite() {
                 return Ok(None);
-            };
-            farthest = farthest.max(Point3::distance(lane.get(), point.get()));
+            }
+            farthest = farthest.max(distance);
         }
     }
     Ok(Some(farthest))
