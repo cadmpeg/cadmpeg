@@ -1009,11 +1009,20 @@ pub(super) fn project(
                     | AnnotationKind::PointDimension
                     | AnnotationKind::RadiusDimension
             ) {
-                // Leave valid dimensions out of `decoded` so the reader reports
-                // EntityRetainedUnprojected until neutral dimensions are emitted.
-            } else {
-                decoded.insert(entry.sequence);
+                // Keep valid dimensions in `decoded` so attached notes still find
+                // their owner, while charging EntityRetainedUnprojected because
+                // no neutral dimension record is emitted.
+                super::push_attributed_loss(
+                    &mut losses,
+                    entry,
+                    crate::loss::IgesLossCode::EntityRetainedUnprojected,
+                    format_args!(
+                        "IGES entity type {} form {} retained without neutral projection",
+                        entry.entity_type, entry.form
+                    ),
+                );
             }
+            decoded.insert(entry.sequence);
         } else {
             let message = match kind {
                 AnnotationKind::AngularDimension

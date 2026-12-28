@@ -309,7 +309,20 @@ ASSOC@00010100 212,1,1,1,1,1,1.5707963267948966,0,0,0,0,0,0,1HA;",
     assert_eq!(fields["declared_geometry_count"], 1);
     assert_eq!(fields["dimension"], "iges:entity:directory#7");
     assert_eq!(fields["geometry"][0], "iges:entity:directory#9");
-    assert_lossless(&result);
+    assert_eq!(
+        result.report().losses.len(),
+        1,
+        "{:#?}",
+        result.report().losses
+    );
+    assert_eq!(
+        result.report().losses[0].code,
+        IgesLossCode::EntityRetainedUnprojected.kind()
+    );
+    assert_eq!(
+        crate::test_support::source_tag(&result.report().losses[0]),
+        Some("directory_entry:D7")
+    );
 }
 
 #[test]

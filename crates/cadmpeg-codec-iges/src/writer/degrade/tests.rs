@@ -575,6 +575,9 @@ fn dropping_one_face_from_a_two_face_body_keeps_the_other_face() {
     let kept_face = ir.geometry.faces[0].id.clone();
     let bad_face = ir.geometry.faces[1].id.clone();
     ir.geometry.faces.retain(|face| keep_two.contains(&face.id));
+    for coedge in &mut ir.geometry.coedges {
+        coedge.radial_next = coedge.id.clone();
+    }
     ir.geometry.bodies[0].kind = cadmpeg_ir::topology::BodyKind::Sheet;
     let bad_surface = ir.geometry.faces[1].surface.clone();
     ir.geometry

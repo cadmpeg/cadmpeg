@@ -102,7 +102,20 @@ fn decode_preserves_recalculable_dimension_geometry_points() {
         associativity.fields().unwrap()["geometry"][1]["point"][0],
         4.0
     );
-    assert_lossless(&result);
+    assert_eq!(
+        result.report().losses.len(),
+        1,
+        "{:#?}",
+        result.report().losses
+    );
+    assert_eq!(
+        result.report().losses[0].code,
+        IgesLossCode::EntityRetainedUnprojected.kind()
+    );
+    assert_eq!(
+        source_tag(&result.report().losses[0]),
+        Some("directory_entry:D11")
+    );
 }
 
 #[test]

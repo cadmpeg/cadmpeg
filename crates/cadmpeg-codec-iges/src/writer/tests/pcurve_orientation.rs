@@ -244,7 +244,7 @@ fn closed_edge_two_pcurve_chain_resolves_reversed_direction() {
 
     ir.geometry.points.push(Point::new(
         pt_id.clone(),
-        FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).unwrap(),
+        FinitePoint3::new(Point3::new(-1.0, 0.0, 0.0)).unwrap(),
         None,
     ));
     ir.geometry.vertices.push(Vertex::new(v_id.clone(), pt_id));
@@ -335,7 +335,7 @@ fn undecided_closed_pcurve_chain_charges_direction_assumed_loss() {
 
     ir.geometry.points.push(Point::new(
         pt_id.clone(),
-        FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).unwrap(),
+        FinitePoint3::new(Point3::new(-1.0, 0.0, 0.0)).unwrap(),
         None,
     ));
     ir.geometry.vertices.push(Vertex::new(v_id.clone(), pt_id));
@@ -355,7 +355,11 @@ fn undecided_closed_pcurve_chain_charges_direction_assumed_loss() {
         ends: Some(EdgeEnds::new(v_id.clone(), v_id)),
         ..Edge::new(
             e_id.clone(),
-            EdgeCarrier::new(Some(c_id), Some([0.0, std::f64::consts::TAU])).unwrap(),
+            EdgeCarrier::new(
+                Some(c_id),
+                Some([-std::f64::consts::PI, std::f64::consts::PI]),
+            )
+            .unwrap(),
         )
     });
     ir.geometry.coedges.push(Coedge::new(
@@ -365,11 +369,11 @@ fn undecided_closed_pcurve_chain_charges_direction_assumed_loss() {
         co_id,
         Sense::Forward,
     ));
-    // Constant pcurve at (1,0) lies equidistant from forward and backward edge probes.
+    // Constant pcurve at (-1,0) lies bit-for-bit equidistant from (-PI+s) and (PI-s).
     ir.geometry.pcurves.push(Pcurve {
         id: p_id.clone(),
         geometry: PcurveGeometry::Line(
-            LinePcurve::try_new(Point2::new(1.0, 0.0), Point2::new(1.0, 0.0)).unwrap(),
+            LinePcurve::try_new(Point2::new(-1.0, 0.0), Point2::new(1.0, 0.0)).unwrap(),
         ),
         metadata: PcurveMetadata::general(
             None,
@@ -382,8 +386,8 @@ fn undecided_closed_pcurve_chain_charges_direction_assumed_loss() {
         ctx: &ctx,
         index: &index,
         surface: &surface,
-        natural_start: Point3::new(1.0, 0.0, 0.0),
-        natural_end: Point3::new(1.0, 0.0, 0.0),
+        natural_start: Point3::new(-1.0, 0.0, 0.0),
+        natural_end: Point3::new(-1.0, 0.0, 0.0),
         direction: UseDirection::traversed(Sense::Forward),
         tolerance: 1.0e-6,
         owner: "coedge test:iges:coedge#c",

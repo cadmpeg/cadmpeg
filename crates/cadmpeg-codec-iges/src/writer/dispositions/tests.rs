@@ -1065,7 +1065,7 @@ fn binding_drop_reports_both_precedence_and_different_colour() {
             .unwrap();
     blue_binding.appearance = blue_id;
     blue_binding.target = target;
-    ir.model.appearance_bindings = vec![red_binding, blue_binding];
+    ir.model.appearance_bindings = vec![blue_binding, red_binding];
     let (synthesis, _) =
         crate::writer::tests::synthesis_and_dispositions(&ir, crate::IgesVersion::V5_3)
             .ok()
