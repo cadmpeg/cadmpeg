@@ -316,3 +316,63 @@ fn a_cut_and_paste_links_the_moved_body_to_its_source() {
         assert!((value - expected).abs() < 1e-9, "{value} {expected}");
     }
 }
+
+/// The body keeps its place in the root: its map is the inverse of the placement
+/// of the target occurrence after the placement of the source occurrence.
+#[test]
+fn a_cut_and_paste_between_turned_components_keeps_the_place_in_the_root() {
+    let quarter_about_z = [
+        [0.0, -1.0, 0.0, 30.0],
+        [1.0, 0.0, 0.0, 10.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let quarter_about_x = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, -1.0, 50.0],
+        [0.0, 1.0, 0.0, 20.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    for (archive, source, target) in [
+        (
+            &include_bytes!("../../../../corpus/f3d/cut_paste_between_turned_components.f3d")[..],
+            quarter_about_z,
+            quarter_about_x,
+        ),
+        (
+            &include_bytes!(
+                "../../../../corpus/f3d/cut_paste_between_turned_components_exchanged.f3d"
+            )[..],
+            quarter_about_x,
+            quarter_about_z,
+        ),
+    ] {
+        let result = decoded(archive);
+        let link = result
+            .ir()
+            .design
+            .features
+            .iter()
+            .find_map(|feature| match &feature.definition.operation {
+                cadmpeg_ir::design::feature::FeatureOperation::Stored {
+                    origin: cadmpeg_ir::design::feature::StoredOrigin::Linked(link),
+                    ..
+                } => Some(link),
+                _ => None,
+            })
+            .expect("a link");
+        let map = link.transform.expect("a transform").rows();
+        for (row, placed) in target.iter().zip(source).take(3) {
+            for (column, placed) in placed.iter().enumerate() {
+                let moved = row
+                    .iter()
+                    .zip(map)
+                    .map(|(value, line)| value * line[column]);
+                assert!(
+                    (moved.sum::<f64>() - placed).abs() < 1.0e-9,
+                    "{map:?} {target:?} {source:?}"
+                );
+            }
+        }
+    }
+}
