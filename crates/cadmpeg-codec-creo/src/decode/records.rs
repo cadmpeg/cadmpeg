@@ -2379,12 +2379,16 @@ pub(super) fn tabulated_cylinder_curve_replay_records<'a>(
 pub(super) fn surface_parameter_records<'a>(
     scan: &'a ContainerScan,
     rows: &'a [crate::surface::SurfaceRow],
-    parameters: impl IntoIterator<Item = &'a crate::surface::SurfaceParameterRecord> + Copy,
+    parameters: impl IntoIterator<Item = &'a crate::surface::SurfaceParameterRecord> + Clone,
     namespace: &str,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Vec<CreoSurfaceParameterRecord<'a>> {
-    let unique =
-        cadmpeg_core::decode::unique_keys(parameters.into_iter().map(|record| record.surface_id));
+    let unique = cadmpeg_core::decode::unique_keys(
+        parameters
+            .clone()
+            .into_iter()
+            .map(|record| record.surface_id),
+    );
     let prefix = format!("creo:{namespace}:surface_parameter#");
     let mut records = Vec::new();
     for record in parameters {
