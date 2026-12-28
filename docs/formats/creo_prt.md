@@ -8825,6 +8825,70 @@ definition names that feature and its operation names no section. A section
 that none of these places is the sketch of a feature without a name, in the
 unordered group `creo:model:sections#root`.
 
+A class-`1242` row whose identifier owns a positional `MdlRefInfo` list has
+model-feature identity even without materialized geometry or a stored name.
+Its leading identity can use the packed three-byte form. The row marks a
+designated area. Every curve of that feature
+bounds only surfaces owned by the feature. One class-`214` generated-entity
+entry with state `00` relates its new surface to a surface of another feature.
+A missing or ambiguous relation leaves the face unread. The operation is
+native `creo:designated_area`. Its options retain the face and new surface ids.
+
+A positional `MdlRefInfo` list starts with `<feature> f6`, an optional `f7`
+class reference, and `f8 <count> f7 <array-class> fb e3 f7 <array-class + 1>`.
+Only a complete counted list supplies operands. Each name entry stores
+`<entity> <reference-type> <source-feature> <name> 00`
+and repeats the entity id twice before its attribute. Identity lanes accept
+packed three-byte integers. Type `180`, attribute `00`, names a sketch loop;
+type `62`, attribute `08`, names a curve of the loops. Distinct entries from
+one sketch state `creo:sketch_loop_feature`, `creo:sketch_loop_ids` and
+`creo:sketch_loop_curve_ids` in stored order. An unlisted sketch feature is
+retained as its integer id. A missing face or loop operand charges
+`creo/feature.class-operands-unresolved`. A curve that bounds another
+feature's surface leaves the whole row on the previous native path.
+
+Class-only rules run after all existing name, recipe and datum rules. They
+use the existing timeline listings and sketch joins. A class-`932` row with
+owned surfaces states imported stored geometry. A retained body belongs to
+that import only when every face of the body has one surface owner and that
+owner is the import. A missing wholly owned body remains unread.
+
+A class-`962` row with exactly one state-`00` class-`214` entry states a face split.
+The source of that entry must resolve to one surface of another feature
+and its new surface belongs to this feature. Type-`5`, attribute-`00` references,
+when present, must name only the source surface. A curve of the split bounding
+both surfaces establishes that both face pieces remain. Assumption: the only
+type-`3`, attribute-`00` reference supplies the dividing sketch, through the
+existing unique feature-section join. This path charges
+`creo/feature.divide-tool-inferred`. An absent sketch, unread target selection
+or unread kept pieces charge `creo/feature.class-operands-unresolved`.
+
+A class-`1266` row with the same surface relation states an unresolved split.
+Its face and new surface ids remain in native options. The region boundary
+remains unread. A class-`920` row with owned surfaces states a rib. Its profile
+uses the existing unique section join; thickness, material side and growth
+remain unread. These incomplete operands charge
+`creo/feature.class-operands-unresolved`. A class-`1234` row can use its
+reference-list owner for model identity. A class-`1234` feature that owns no
+visible or nonvisible surface, curve or generated surface table states an
+annotation tree node. A failed class condition keeps the previous native operation.
+
+A class-`1070` row with exactly one owned cylinder of boundary type `01`
+states a cosmetic thread with `modeled = false`. Assumption: the two external
+type-`5`, attribute-`00` surface references supply the threaded cylinder and
+start plane by their surface kinds. This path alone charges
+`creo/feature.thread-faces-inferred`. Other reference sets leave the faces
+unread. The feature-owned `LargeText` symbol set starts with
+`<feature> 03 e1 00`, an optional class reference and a counted symbol array.
+A symbol row stores `<name> 00 27 <flags> e3 <value-class>`. Classes `32` and
+`35` store real and logical values, with optional named or positional class
+references before the value. Token `0e` in this real-value lane stores one
+half. One complete set with distinct names supplies `MAJOR_DIAMETER`,
+`MINOR_DIAMETER` and `PITCH` only when `METRIC` is true and the model unit is
+millimetres. Only positive finite lengths transfer. Other units or incomplete
+sets leave these lengths unread. Hand, length and standard remain unread and
+charge `creo/feature.class-operands-unresolved`.
+
 A native operation has the kind `creo:<schema class>`. Without an established
 class the kind is the family of the stored display name, else `creo:feature`.
 The kinds `creo:annotations`, `creo:cross_sections`, `creo:solid_bodies`,

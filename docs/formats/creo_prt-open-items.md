@@ -2500,3 +2500,27 @@ of a scalar extent, but unresolved or competing links do not select a row.
 filled scalar, and raw-type-05 body. Change one parameter at a time and retain
 complete row bounds. Establish chart agreement and independent edge placement
 for each production before unifying scalar lanes or classifying divided bodies.
+
+### DE-4497. Designated-area reference entries outside the sketch-loop grammar
+
+**Question.** Which operands do other reference types in a class-`1242` list state?
+
+**Known.** A positional feature list has a counted name array. Type `180` with attribute `00` names a loop and type `62` with attribute `08` names a curve. Both repeat the source feature and entity identifier. Other entries can occur between the loop and curve entries. Their operand roles remain unread.
+
+**Need.** Save a designated area with one loop, then change only its support face, then only the loop count. Compare the reference entries.
+
+### DE-4498. Operands of class-only surface splits and ribs
+
+**Question.** Which fields state the region boundary, the dividing-tool role, and the rib wall and growth?
+
+**Known.** Class `962` relates a new surface to an earlier surface with a state-`00` class-`214` entry. A type-`3` reference names a sketch but stores no tool-role tag. Class `1266` has the same surface relation. Class `920` owns rib surfaces and a section; no read field states its thickness, side or growth.
+
+**Need.** Save a face division, a separate surface region, and a rib. Change only the tool, then only the kept side for the splits; change only thickness, side, and growth for the rib. Compare rows and reference lists.
+
+### DE-4499. Cosmetic-thread extent and nonmetric symbol units
+
+**Question.** Which fields state a cosmetic thread's length, hand, standard, and symbol units outside a metric millimetre model?
+
+**Known.** Class `1070` owns one boundary-type-`01` cylinder. Its feature symbol set has real `MAJOR_DIAMETER`, `MINOR_DIAMETER` and `PITCH` values and logical `METRIC`. Surface references can include datum planes with nonzero attributes. Their start and limit roles have no read tag.
+
+**Need.** Save a cosmetic thread, then change only its length, hand, standard, start plane and model units in separate saves. Compare symbol sets and references.

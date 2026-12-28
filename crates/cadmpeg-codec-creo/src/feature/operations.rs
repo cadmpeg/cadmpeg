@@ -3,6 +3,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(crate) mod lists;
+pub(crate) mod symbols;
+
 use super::schema::SchemaClass;
 use crate::psb;
 

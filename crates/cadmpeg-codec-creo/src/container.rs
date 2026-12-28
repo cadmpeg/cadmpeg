@@ -1924,6 +1924,24 @@ fn structural_feature_ids(
     {
         ids.insert(id);
     }
+    let list_owners = sections
+        .iter()
+        .filter(|section| section.section.name() == "MdlRefInfo")
+        .flat_map(|section| feature::operations::lists::owners(section.region))
+        .collect::<BTreeSet<_>>();
+    for section in sections
+        .iter()
+        .filter(|section| section.section.name() == "AllFeatur")
+    {
+        for row in feature::rows::rows(section.region, &list_owners, section.section.offset()) {
+            if row
+                .root_schema_class
+                .is_some_and(|class| matches!(class.code(), 1234 | 1242))
+            {
+                ids.insert(row.feature_id);
+            }
+        }
+    }
     for section in sections
         .iter()
         .filter(|section| section.section.role() == SectionRole::PsbGeometry)
