@@ -698,6 +698,36 @@ mod tests {
         assert_detected_as(&catalog, &dwfx, "dwf");
     }
 
+    #[cfg(feature = "qif")]
+    #[test]
+    fn a_qif_source_resolves_to_the_read_only_qif_codec() {
+        let catalog = InputCatalog::with_builtins();
+        registered_descriptor(&catalog, "qif", &["qif"]);
+        assert!(crate::Format::from_name("qif")
+            .expect("registry loads")
+            .is_none());
+
+        assert_detected_as(
+            &catalog,
+            b"<?xml version=\"1.0\" encoding=\"UTF-8\"?><QIFDocument xmlns=\"http://qifstandards.org/xsd/qif3\" versionQIF=\"3.0.0\"/>",
+            "qif",
+        );
+        assert_detected_as(
+            &catalog,
+            b"\xef\xbb\xbf<!-- qif --><qif:QIFDocument xmlns:qif=\"http://qifstandards.org/xsd/qif3\" versionQIF=\"3.0.0\"/>",
+            "qif",
+        );
+        assert!(matches!(
+            resolve(
+                &catalog,
+                b"<?xml version=\"1.0\"?><widget xmlns=\"http://example.com/ns\"/>",
+                None
+            )
+            .expect("non-qif xml"),
+            ResolvedSource::Unrecognized
+        ));
+    }
+
     #[cfg(feature = "skp")]
     #[test]
     fn skp_is_registered_as_a_read_only_codec() {

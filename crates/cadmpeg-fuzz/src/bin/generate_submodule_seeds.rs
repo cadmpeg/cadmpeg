@@ -396,6 +396,8 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
     write_seed("seeds/idf_codec", "minimal", &synthetic_idf_seed())?;
 
     write_seed("seeds/idx_codec", "minimal", &synthetic_idx_seed())?;
+
+    write_seed("seeds/qif_codec", "minimal", &synthetic_qif_seed())?;
     write_seed("seeds/onshape_codec", "minimal", &synthetic_onshape_seed()?)?;
     write_seed("seeds/xt_codec", "minimal", SYNTHETIC_XT_SEED)?;
     write_seed("seeds/xt_codec", "cube", &synthetic_xt_cube()?)?;
@@ -1972,4 +1974,20 @@ fn synthetic_idx_seed() -> Vec<u8> {
 
 fn synthetic_openscad_seed() -> Vec<u8> {
     b"$fn = 24;\nw = 10;\ndifference() {\n  cube([w, 8, 4], center = true);\n  translate([0, 0, -3]) cylinder(h = 6, r = 2);\n}\npolyhedron(points = [[0,0,0],[2,0,0],[0,2,0],[0,0,2]], faces = [[0,2,1],[0,1,3],[1,2,3],[2,0,3]]);\n".to_vec()
+}
+
+fn synthetic_qif_seed() -> Vec<u8> {
+    br#"<?xml version="1.0" encoding="UTF-8"?>
+<QIFDocument xmlns="http://qifstandards.org/xsd/qif3" versionQIF="3.0.0" idMax="6">
+  <QPId>a1b2c3d4-e5f6-4789-80ab-cdef01234567</QPId>
+  <Header><Application><Name>Seed</Name></Application></Header>
+  <FileUnits><PrimaryUnits><LinearUnit><SIUnitName>meter</SIUnitName><UnitName>mm</UnitName><UnitConversion><Factor>0.001</Factor></UnitConversion></LinearUnit></PrimaryUnits></FileUnits>
+  <Product>
+    <PartSet n="1"><Part id="1"><Name>P1</Name><DefinitionInternal id="2"><BodyIds n="1"><Id>3</Id></BodyIds></DefinitionInternal></Part></PartSet>
+    <TopologySet><FaceSet n="1"><FaceMesh id="4"><Surface><Id>5</Id></Surface><Triangles>0 1 2</Triangles></FaceMesh></FaceSet><BodySet n="1"><Body id="3"><FaceIds n="1"><Id>4</Id></FaceIds></Body></BodySet></TopologySet>
+    <GeometrySet><SurfaceSet n="1"><SurfaceMesh id="5"><Vertices>0 0 0 1 0 0 0 1 0</Vertices></SurfaceMesh></SurfaceSet></GeometrySet>
+  </Product>
+</QIFDocument>
+"#
+    .to_vec()
 }

@@ -66,6 +66,8 @@ use cadmpeg_codec_pln::PlnCodec;
 use cadmpeg_codec_prc::PrcCodec;
 #[cfg(feature = "pvz")]
 use cadmpeg_codec_pvz::PvzCodec;
+#[cfg(feature = "qif")]
+use cadmpeg_codec_qif::QifCodec;
 #[cfg(feature = "rhino")]
 use cadmpeg_codec_rhino::RhinoCodec;
 #[cfg(feature = "rvt")]
@@ -226,6 +228,8 @@ fuzz_target!(|data: &[u8]| {
         Box::new(BrepCodec),
         #[cfg(feature = "u3d")]
         Box::new(U3dCodec),
+        #[cfg(feature = "qif")]
+        Box::new(QifCodec),
         #[cfg(feature = "xt")]
         Box::new(XtCodec),
         #[cfg(feature = "jt")]

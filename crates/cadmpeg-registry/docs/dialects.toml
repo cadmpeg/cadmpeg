@@ -2961,3 +2961,38 @@ unknown_kind = "detect-unreachable"
 title = "Input outside the U3D stream and 3D PDF U3D identities"
 discriminants = { container = "any other input, including 2D PDFs and non-U3D 3D PDFs" }
 witness = "code:crates/cadmpeg-codec-u3d/src/container.rs"
+
+
+# --------------------------------------------------------------------------
+# ISO 23952 Quality Information Framework (.qif)
+# --------------------------------------------------------------------------
+# A QIF XML document is rooted at `<QIFDocument>` (unprefixed or namespace-
+# prefixed), declaring `versionQIF` and/or a QIF XML namespace
+# (`http://qifstandards.org/xsd/qif3` or `http://qifstandards.org/xsd/qif2`).
+[format.qif]
+complete = false
+
+[[dialect]]
+id = "qif:3.0"
+title = "ISO 23952 / QIF 3.0 XML document"
+discriminants = { root_element = "QIFDocument", version_qif = "3.0 or 3.0.x, or namespace http://qifstandards.org/xsd/qif3 without versionQIF" }
+witness = "spec:docs/formats/qif.md"
+
+[[dialect]]
+id = "qif:2.1"
+title = "ANSI/DMSC QIF 2.1 XML document"
+discriminants = { root_element = "QIFDocument", version_qif = "2.1 or 2.1.x" }
+witness = "spec:docs/formats/qif.md"
+
+[[dialect]]
+id = "qif:2.0"
+title = "ANSI/DMSC QIF 2.0 XML document"
+discriminants = { root_element = "QIFDocument", version_qif = "2.0 or 2.0.x, or namespace http://qifstandards.org/xsd/qif2 without versionQIF" }
+witness = "spec:docs/formats/qif.md"
+
+[[dialect]]
+id = "qif:unknown"
+unknown_kind = "recovered-residual"
+title = "QIF XML document with an unrecognized or absent versionQIF"
+discriminants = { root_element = "QIFDocument", version_qif = "any other or absent without recognized QIF namespace" }
+witness = "code:crates/cadmpeg-codec-qif/src/dialect.rs"

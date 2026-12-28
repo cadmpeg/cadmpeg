@@ -157,6 +157,10 @@ reader!(PRC, cadmpeg_ir::format_id!("prc"), &["prc", "pdf"], || {
 reader!(PVZ, cadmpeg_ir::format_id!("pvz"), &["pvz"], || Box::new(
     cadmpeg_codec_pvz::PvzCodec
 ));
+#[cfg(feature = "qif")]
+reader!(QIF, cadmpeg_ir::format_id!("qif"), &["qif"], || Box::new(
+    cadmpeg_codec_qif::QifCodec
+));
 #[cfg(feature = "rhino")]
 writable!(
     RHINO,
@@ -314,6 +318,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &PRC,
     #[cfg(feature = "pvz")]
     &PVZ,
+    #[cfg(feature = "qif")]
+    &QIF,
     #[cfg(feature = "rhino")]
     &RHINO,
     #[cfg(feature = "rvt")]
