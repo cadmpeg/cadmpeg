@@ -2739,6 +2739,11 @@ one archive index, component registration keeps the original index on the
 first record and assigns a distinct unused index to each later record.
 References to the original index therefore resolve to the first record.
 
+CADIR decision: duplicate archive layer indexes preserve their raw indexes and
+withhold object bindings for the colliding index, matching duplicate group
+indexes in §20.2. Duplicate non-nil layer UUIDs are ambiguous: neither record
+owns the UUID and both fall back to index/offset keys.
+
 ### 8.4 Rendering attributes
 
 Layer records and object attributes use different rendering-attributes classes.
@@ -6099,7 +6104,12 @@ minor >= 1: u32 texture space, bool capped
 
 The primitive class wrapper ends before the texture-space and capped fields.
 The mapping reader requires major 1, reads those fields at minor 1 and later,
-and leaves later bytes at the mapping-child boundary.
+and leaves later bytes at the mapping-child boundary. `m_Pxyz` maps model-space
+coordinates (in document length units) to dimensionless primitive coordinates;
+when a document millimetre scale is bound, the reader divides input columns
+`0..3` of all four rows by `millimeters_per_unit` and sets
+`primitive_transform_units` to `"millimeter"`. Without a physical scale binding,
+it keeps the raw matrix and sets `primitive_transform_units` to `"file_units"`.
 
 ### 20.3 Drafting resources and annotations
 
@@ -6441,10 +6451,12 @@ point, 9 world spot, 10 ambient, 11 world linear, and 12 world rectangular.
 Location is ignored for directional and ambient lights. Direction is ignored
 for point and ambient lights. Length is used only by linear and rectangular
 lights; width is used only by rectangular lights. Location, length, and width
-use document length units. Direction and attenuation are dimensionless. The
+use document length units. Direction is dimensionless. The
 attenuation factor at distance `d` is
 `1 / (attenuation[0] + d * attenuation[1] + d² * attenuation[2])` for styles
-that use attenuation. Intensity 0 is off, 1 is 100 percent, values above 1
+that use attenuation; when converting lengths to millimetres, `attenuation[1]`
+is divided by `millimeters_per_unit` and `attenuation[2]` by
+`millimeters_per_unit²`. Intensity 0 is off, 1 is 100 percent, values above 1
 are permitted for high-dynamic-range renderers, and watts 0 means that fixture
 power is unused. Shadow intensity 0 disables shadow casting and 1 produces a
 full black shadow.

@@ -1205,68 +1205,87 @@ fn resolve_identity(
     })
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TrailerState {
-    Start,
-    AfterAttributes,
-    AfterUserdata,
-    Closed,
+pub(crate) struct TrailerSpec {
+    pub(crate) attributes: u32,
+    pub(crate) attributes_userdata: u32,
+    pub(crate) history: Option<u32>,
+    pub(crate) end: u32,
+    pub(crate) allow_unknown: bool,
+    pub(crate) label: &'static str,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TrailerKind {
-    Attributes,
-    Userdata,
-    History,
-    LongOther,
-    ShortOther,
+pub(crate) struct RecordTrailer {
+    pub(crate) attributes_chunk: Option<Chunk>,
+    pub(crate) attributes_userdata_body_range: Option<Range<usize>>,
+    pub(crate) history_chunk: Option<Chunk>,
+    pub(crate) unknown_trailer: Vec<Range<usize>>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TrailerAction {
-    KeepAttributes,
-    KeepUserdata,
-    ParseHistory,
-    KeepOpaque,
-}
-
-fn trailer_kind(typecode: u32, short: bool) -> TrailerKind {
-    match typecode {
-        OBJECT_RECORD_ATTRIBUTES => TrailerKind::Attributes,
-        OBJECT_RECORD_ATTRIBUTES_USERDATA => TrailerKind::Userdata,
-        OBJECT_RECORD_HISTORY => TrailerKind::History,
-        _ if short => TrailerKind::ShortOther,
-        _ => TrailerKind::LongOther,
+pub(crate) fn walk_record_trailer(
+    bytes: &[u8],
+    mut offset: usize,
+    end: usize,
+    archive: ArchiveVersion,
+    spec: &TrailerSpec,
+) -> Result<RecordTrailer, FramingError> {
+    let out_of_order = |chunk: &Chunk| {
+        FramingError::structural(
+            chunk.header_start,
+            format!("{} trailer child is out of order or malformed", spec.label),
+        )
+    };
+    let mut attributes_chunk = None;
+    let mut attributes_userdata_body_range = None;
+    let mut history_chunk = None;
+    let mut unknown_trailer = Vec::new();
+    let mut phase = 0_u8;
+    let mut end_seen = false;
+    while offset < end {
+        let item = chunk_at(bytes, offset, end, archive, false)?;
+        if item.typecode == spec.end {
+            require_short_zero(&item, spec.end)?;
+            if item.next_offset() != end {
+                return Err(FramingError::structural(
+                    item.header_start,
+                    format!("{} end is not final", spec.label),
+                ));
+            }
+            offset = item.next_offset();
+            end_seen = true;
+            break;
+        }
+        if item.typecode == spec.attributes && phase == 0 {
+            require_long(&item, spec.attributes)?;
+            attributes_chunk = Some(item.clone());
+            phase = 1;
+        } else if item.typecode == spec.attributes_userdata && phase <= 1 {
+            require_long(&item, spec.attributes_userdata)?;
+            attributes_userdata_body_range = Some(item.body().clone());
+            phase = 2;
+        } else if spec.history == Some(item.typecode) && phase <= 2 {
+            require_long(&item, item.typecode)?;
+            history_chunk = Some(item.clone());
+            phase = 3;
+        } else if spec.allow_unknown && !item.short() {
+            unknown_trailer.push(item.range());
+            phase = 3;
+        } else {
+            return Err(out_of_order(&item));
+        }
+        offset = item.next_offset();
     }
-}
-
-fn trailer_route(state: TrailerState, kind: TrailerKind) -> Option<(TrailerAction, TrailerState)> {
-    use TrailerAction::{KeepAttributes, KeepOpaque, KeepUserdata, ParseHistory};
-    use TrailerKind::{Attributes, History, LongOther, ShortOther, Userdata};
-    use TrailerState::{AfterAttributes, AfterUserdata, Closed, Start};
-    match (state, kind) {
-        (Start, Attributes) => Some((KeepAttributes, AfterAttributes)),
-        (AfterAttributes, Attributes) => Some((KeepOpaque, Closed)),
-        (AfterUserdata, Attributes) => Some((KeepOpaque, Closed)),
-        (Closed, Attributes) => Some((KeepOpaque, Closed)),
-        (Start, Userdata) => Some((KeepUserdata, AfterUserdata)),
-        (AfterAttributes, Userdata) => Some((KeepUserdata, AfterUserdata)),
-        (AfterUserdata, Userdata) => Some((KeepOpaque, Closed)),
-        (Closed, Userdata) => Some((KeepOpaque, Closed)),
-        (Start, History) => Some((ParseHistory, Closed)),
-        (AfterAttributes, History) => Some((ParseHistory, Closed)),
-        (AfterUserdata, History) => Some((ParseHistory, Closed)),
-        (Closed, History) => Some((KeepOpaque, Closed)),
-        (_, LongOther) => Some((KeepOpaque, Closed)),
-        (_, ShortOther) => None,
+    if !end_seen || offset != end {
+        return Err(FramingError::structural(
+            end,
+            format!("{} record is missing record end", spec.label),
+        ));
     }
-}
-
-fn trailer_out_of_order(chunk: &Chunk) -> FramingError {
-    FramingError::structural(
-        chunk.header_start,
-        "object trailer child is out of order or malformed",
-    )
+    Ok(RecordTrailer {
+        attributes_chunk,
+        attributes_userdata_body_range,
+        history_chunk,
+        unknown_trailer,
+    })
 }
 
 pub(crate) fn parse_object_record(
@@ -1306,75 +1325,47 @@ pub(crate) fn parse_object_record(
         class_uuid,
         class_data_range,
     } = descriptor;
-    offset = class.next_offset();
-    let mut attributes_chunk = None;
-    let mut attributes_userdata_body_range = None;
-    let mut history = None;
-    let mut unknown_trailer = Vec::new();
-    let mut state = TrailerState::Start;
-    let mut object_end_seen = false;
-    while offset < record.body().end {
-        let item = chunk_at(bytes, offset, record.body().end, archive, false)?;
-        if item.typecode == OBJECT_RECORD_END {
-            require_short_zero(&item, OBJECT_RECORD_END)?;
-            if item.next_offset() != record.body().end {
-                return Err(FramingError::structural(
-                    item.header_start,
-                    "object end is not final",
-                ));
+    let RecordTrailer {
+        attributes_chunk,
+        attributes_userdata_body_range,
+        history_chunk,
+        unknown_trailer,
+    } = walk_record_trailer(
+        bytes,
+        class.next_offset(),
+        record.body().end,
+        archive,
+        &TrailerSpec {
+            attributes: OBJECT_RECORD_ATTRIBUTES,
+            attributes_userdata: OBJECT_RECORD_ATTRIBUTES_USERDATA,
+            history: Some(OBJECT_RECORD_HISTORY),
+            end: OBJECT_RECORD_END,
+            allow_unknown: true,
+            label: "object",
+        },
+    )?;
+    let history = if let Some(item) = history_chunk.as_ref() {
+        let descriptor = parse_history(bytes, item, archive)?;
+        let checksum = match (&descriptor.header_range, &descriptor.data_range) {
+            (Some(header), Some(data)) => {
+                direct_checksum_note(bytes, item, &[header.clone(), data.clone()])?
             }
-            offset = item.next_offset();
-            object_end_seen = true;
-            break;
+            (Some(header), None) => {
+                direct_checksum_note(bytes, item, std::slice::from_ref(header))?
+            }
+            (None, Some(data)) => direct_checksum_note(bytes, item, std::slice::from_ref(data))?,
+            (None, None) => direct_checksum_note(bytes, item, &[])?,
+        };
+        if let Some(note) = checksum {
+            warnings.push_coded(
+                crate::loss::RhinoLossCode::IntegrityFailure,
+                format_args!("{note}"),
+            );
         }
-        let (action, next) = trailer_route(state, trailer_kind(item.typecode, item.short()))
-            .ok_or_else(|| trailer_out_of_order(&item))?;
-        match action {
-            TrailerAction::KeepAttributes => {
-                require_long(&item, OBJECT_RECORD_ATTRIBUTES)?;
-                attributes_chunk = Some(item.clone());
-            }
-            TrailerAction::KeepUserdata => {
-                require_long(&item, OBJECT_RECORD_ATTRIBUTES_USERDATA)?;
-                attributes_userdata_body_range = Some(item.body().clone());
-            }
-            TrailerAction::ParseHistory => {
-                require_long(&item, OBJECT_RECORD_HISTORY)?;
-                let descriptor = parse_history(bytes, &item, archive)?;
-                let checksum = match (&descriptor.header_range, &descriptor.data_range) {
-                    (Some(header), Some(data)) => {
-                        direct_checksum_note(bytes, &item, &[header.clone(), data.clone()])?
-                    }
-                    (Some(header), None) => {
-                        direct_checksum_note(bytes, &item, std::slice::from_ref(header))?
-                    }
-                    (None, Some(data)) => {
-                        direct_checksum_note(bytes, &item, std::slice::from_ref(data))?
-                    }
-                    (None, None) => direct_checksum_note(bytes, &item, &[])?,
-                };
-                if let Some(note) = checksum {
-                    warnings.push_coded(
-                        crate::loss::RhinoLossCode::IntegrityFailure,
-                        format_args!("{note}"),
-                    );
-                }
-                history = Some(descriptor);
-            }
-            TrailerAction::KeepOpaque if item.short() => {
-                return Err(trailer_out_of_order(&item));
-            }
-            TrailerAction::KeepOpaque => unknown_trailer.push(item.range()),
-        }
-        state = next;
-        offset = item.next_offset();
-    }
-    if !object_end_seen || offset != record.body().end {
-        return Err(FramingError::structural(
-            record.body().end,
-            "object record is missing object end",
-        ));
-    }
+        Some(descriptor)
+    } else {
+        None
+    };
     let mut attributes = if let Some(chunk) = attributes_chunk.as_ref() {
         let parsed = parse_attributes(
             ctx,

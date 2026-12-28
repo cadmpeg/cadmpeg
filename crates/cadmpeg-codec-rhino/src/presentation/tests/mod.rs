@@ -1398,6 +1398,7 @@ fn texture_mapping_checks_outer_crc_excluding_short_object_chunk() {
         &valid,
         0..valid.len(),
         ArchiveVersion::V8,
+        None,
         12,
         &mut warnings,
     )
@@ -1414,6 +1415,7 @@ fn texture_mapping_checks_outer_crc_excluding_short_object_chunk() {
         &corrupted,
         0..corrupted.len(),
         ArchiveVersion::V8,
+        None,
         12,
         &mut bad_warnings,
     )
@@ -1584,7 +1586,7 @@ fn undefined_group_index_member_emits_loss() {
         ],
     );
     let result = crate::RhinoCodec
-        .decode(&bytes, DecodeOptions::default())
+        .decode(&bytes, &DecodeOptions::default())
         .expect("decode");
     assert!(
         result
@@ -1699,7 +1701,7 @@ fn windows_bitmap_corrupted_crc_emits_integrity_failure() {
     );
     let bytes = support::minimal_document("80", &[support::table(archive, 0x1000_0024, &[rec])]);
     let result = crate::RhinoCodec
-        .decode(&bytes, DecodeOptions::default())
+        .decode(&bytes, &DecodeOptions::default())
         .expect("decode");
     assert!(
         result
@@ -1757,7 +1759,7 @@ fn inch_texture_mapping_scales_primitive_transform_to_millimeters() {
         ],
     );
     let result = crate::RhinoCodec
-        .decode(&bytes, DecodeOptions::default())
+        .decode(&bytes, &DecodeOptions::default())
         .expect("decode");
     let ns = result.ir().native.namespace_any("rhino").unwrap();
     let fields = ns.arenas()["texture_mappings"][0].fields().unwrap();
@@ -1769,38 +1771,59 @@ fn inch_texture_mapping_scales_primitive_transform_to_millimeters() {
 
 #[test]
 fn dimstyle_controls_decode_scale_font_and_mask_children() {
-    let attr = model_attributes_status_chunk([1, 1, 1, 1, 1], "dim80", &[]);
-    let attr_len = attr.len();
-    let full = dimension_style_with_attributes(attr, 3, &[]);
-    // Replace empty child_b (font) / child_c (text_mask) with real anonymous chunks via parse_dimension_style.
     let mut mask_body = vec![1_u8]; // draw_mask = true
     mask_body.extend(1_i32.to_le_bytes()); // mask_type = solid
     mask_body.extend([10, 20, 30, 0]); // mask_color
     mask_body.extend(2.5_f64.to_le_bytes()); // mask_border
     mask_body.extend(1_i32.to_le_bytes()); // mask_frame
     let mask_chunk = anonymous(1, &mask_body);
-    let _ = (attr_len, full, mask_chunk);
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let attr2 = model_attributes_status_chunk([1, 1, 1, 1, 1], "dim80", &[]);
-    let bytes = dimension_style_with_attributes(attr2, 3, &[]);
-    let parsed = crate::presentation::parse_dimension_style(
-        &ctx,
-        &bytes,
-        0..bytes.len(),
-        crate::presentation::DimensionStyleStamp {
-            archive: ArchiveVersion::V8,
-            writer_version: Some(202_401_010),
-        },
-        crate::settings::MillimeterScale::IDENTITY,
-        0,
-        &mut crate::loss::Diagnostics::new(),
+    let mask_json = crate::presentation::parse_dimstyle_text_mask(
+        &mask_chunk,
+        0..mask_chunk.len(),
+        ArchiveVersion::V8,
     )
-    .expect("dimstyle");
-    let json = cadmpeg_core::serde_erase::json::to_value(&parsed).expect("json");
-    assert!(
-        json["controls"]["text_mask"].get("offset").is_none()
-            || json["controls"]["text_mask"].get("decoded").is_some(),
-        "text_mask only exposes offset/byte_len/sha256: {}",
-        json["controls"]["text_mask"]
+    .expect("parse text_mask")
+    .expect("decoded text_mask");
+    assert_eq!(mask_json["draw_mask"], cadmpeg_core::json!(true));
+    assert_eq!(mask_json["mask_type"], cadmpeg_core::json!(1));
+    assert_eq!(
+        mask_json["mask_color"],
+        cadmpeg_core::json!([10, 20, 30, 0])
+    );
+    assert_eq!(mask_json["mask_border"], cadmpeg_core::json!(2.5));
+    assert_eq!(mask_json["mask_frame"], cadmpeg_core::json!(1));
+
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let unit_chunk = anonymous(0, &[]);
+    let mut left_body = 1.0_f64.to_le_bytes().to_vec();
+    left_body.extend(&unit_chunk);
+    left_body.extend(1_i32.to_le_bytes()); // angle unit
+    left_body.extend(1033_i32.to_le_bytes()); // locale
+    left_body.extend(utf16_bytes("1"));
+    left_body.extend(0_i32.to_le_bytes()); // string format
+    let length_chunk = anonymous(1, &left_body);
+    let mut scale_body = 2.0_f64.to_le_bytes().to_vec();
+    scale_body.extend(0.5_f64.to_le_bytes());
+    scale_body.extend(1033_i32.to_le_bytes());
+    scale_body.extend(2_i32.to_le_bytes());
+    scale_body.extend(1_i32.to_le_bytes());
+    scale_body.extend(utf16_bytes("2:1"));
+    scale_body.extend(&length_chunk);
+    scale_body.extend(&length_chunk);
+    scale_body.extend(1_i32.to_le_bytes());
+    let scale_chunk = anonymous(1, &scale_body);
+    let scale_json = crate::presentation::parse_dimstyle_scale_value(
+        &ctx,
+        &scale_chunk,
+        0..scale_chunk.len(),
+        ArchiveVersion::V8,
+    )
+    .expect("parse scale_value")
+    .expect("decoded scale_value");
+    assert_eq!(scale_json["left_to_right_scale"], cadmpeg_core::json!(2.0));
+    assert_eq!(scale_json["text"], cadmpeg_core::json!("2:1"));
+    assert_eq!(
+        scale_json["left_length"]["length"],
+        cadmpeg_core::json!(1.0)
     );
 }

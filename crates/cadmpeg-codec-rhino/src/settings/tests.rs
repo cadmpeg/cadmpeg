@@ -70,10 +70,10 @@ fn retained_utf16_preserves_surrogates() {
 fn unit_binding_scales_every_unit_but_an_unset_or_missing_one() {
     let physical = settings::UnitsAndTolerances {
         unit: settings::UnitSystem::Standard(settings::StandardUnit::Inches),
-        absolute_tolerance: crate::test_support::positive(0.01),
+        absolute_tolerance: Some(crate::test_support::positive(0.01)),
         absolute_tolerance_millimeters: cadmpeg_ir::scalar::PositiveLength::new(0.01 * 25.4),
-        angular_tolerance: crate::test_support::positive_angle(0.1),
-        relative_tolerance: crate::test_support::positive(0.01),
+        angular_tolerance: Some(crate::test_support::positive_angle(0.1)),
+        relative_tolerance: Some(crate::test_support::positive(0.01)),
         distance_display: None,
     };
     let none = settings::UnitsAndTolerances {
@@ -123,10 +123,14 @@ pub(crate) fn parses_units_with_single_scale_transfer_and_legacy_order() {
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &data,
         &record,
+        &mut Diagnostics::new(),
     )
     .expect("required invariant");
     assert_eq!(units.millimeters_per_unit(), Some(25.4));
-    assert_eq!(units.absolute_tolerance, crate::test_support::positive(0.5));
+    assert_eq!(
+        units.absolute_tolerance,
+        Some(crate::test_support::positive(0.5))
+    );
     assert_eq!(
         units
             .absolute_tolerance_millimeters()
@@ -135,11 +139,11 @@ pub(crate) fn parses_units_with_single_scale_transfer_and_legacy_order() {
     );
     assert_eq!(
         units.angular_tolerance,
-        crate::test_support::positive_angle(0.01)
+        Some(crate::test_support::positive_angle(0.01))
     );
     assert_eq!(
         units.relative_tolerance,
-        crate::test_support::positive(0.001)
+        Some(crate::test_support::positive(0.001))
     );
 
     let mut legacy = Vec::new();
@@ -153,15 +157,16 @@ pub(crate) fn parses_units_with_single_scale_transfer_and_legacy_order() {
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &data,
         &record,
+        &mut Diagnostics::new(),
     )
     .expect("required invariant");
     assert_eq!(
         units.relative_tolerance,
-        crate::test_support::positive(0.002)
+        Some(crate::test_support::positive(0.002))
     );
     assert_eq!(
         units.angular_tolerance,
-        crate::test_support::positive_angle(0.01)
+        Some(crate::test_support::positive_angle(0.01))
     );
 }
 
@@ -183,8 +188,8 @@ fn discarded_page_units_keep_the_standard_scale() {
     let data = custom_units_body();
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut reader = BoundedReader::new(&data, 0, data.len()).expect("unit bounds");
-    let units =
-        settings::parse_units_reader(&ctx, &mut reader, false).expect("discarded custom name");
+    let units = settings::parse_units_reader(&ctx, &mut reader, false, None)
+        .expect("discarded custom name");
     assert_eq!(units.millimeters_per_unit(), Some(1.0));
 }
 
@@ -206,6 +211,7 @@ fn rejects_custom_scale_and_tolerance_products_that_overflow() {
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &data,
         &record,
+        &mut Diagnostics::new(),
     )
     .expect_err("overflowing custom unit scale");
     assert!(
@@ -233,6 +239,7 @@ fn rejects_custom_scale_and_tolerance_products_that_overflow() {
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &data,
         &record,
+        &mut Diagnostics::new(),
     )
     .expect_err("overflowing scaled absolute tolerance");
     assert!(
@@ -245,7 +252,7 @@ fn rejects_custom_scale_and_tolerance_products_that_overflow() {
     );
 }
 
-const LAYER_PARENT_DIALECT: &str = "layer parent link and expanded state were not read";
+const LAYER_PARENT_DIALECT: &str = "layer parent link and expanded state were read without";
 
 fn layer_metadata_with_extension(extension: &[u8]) -> settings::DocumentMetadata {
     let (metadata, warnings) = layer_metadata(extension, None);
@@ -311,10 +318,8 @@ fn layer_fixture(
     payload.extend(0.0_f64.to_le_bytes());
     payload.push(0);
     payload.extend(id);
-    if writer_version.is_some() {
-        payload.extend([0x44; 16]);
-        payload.push(1);
-    }
+    payload.extend([0x44; 16]);
+    payload.push(1);
     payload.extend(crc_chunk(
         archive,
         0x4000_8000,
@@ -352,13 +357,13 @@ fn unstamped_layer_charges_the_parent_link_stamp_loss() {
         unstamped_metadata.layers[0]
             .hierarchy
             .map(|hierarchy| hierarchy.parent_id),
-        None
+        Some(Uuid::from_canonical([0x44; 16]))
     );
     assert_eq!(
         unstamped_metadata.layers[0]
             .hierarchy
             .map(|hierarchy| hierarchy.expanded),
-        None
+        Some(true)
     );
     assert!(
         unstamped_metadata
@@ -675,14 +680,21 @@ fn units_with_zero_tolerance_preserves_valid_unit_scale() {
     bytes.extend(0.001_f64.to_le_bytes());
     bytes.extend(utf16_bytes(""));
     let (data, record) = metadata_record(0x2000_8031, bytes);
+    let mut warnings = Diagnostics::new();
     let parsed = settings::parse_units(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &data,
         &record,
+        &mut warnings,
     );
+    let units = parsed.expect("valid unit millimeters must survive zero tolerance");
+    assert_eq!(units.millimeters_per_unit(), Some(1.0));
+    assert_eq!(units.absolute_tolerance, None);
     assert!(
-        parsed.is_ok(),
-        "valid unit millimeters must survive zero tolerance: {parsed:?}"
+        warnings
+            .iter()
+            .any(|w| w.code == Some(crate::loss::RhinoLossCode::RedundantFieldRepaired)),
+        "zero tolerance repair must warn: {warnings:?}"
     );
 }
 
@@ -744,7 +756,7 @@ fn settings_mesh_plugin_attributes_and_earth_anchor_are_not_silently_dropped() {
     let settings_table = support::table(archive, 0x1000_0002, &[mesh_rec, plugin_rec, attrs_rec]);
     let bytes = support::minimal_document("80", &[settings_table]);
     let result = crate::RhinoCodec
-        .decode(&bytes, DecodeOptions::default())
+        .decode(&bytes, &DecodeOptions::default())
         .expect("decode settings document");
     let losses = &result.report().losses;
     assert!(

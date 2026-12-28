@@ -57,7 +57,12 @@ pub(crate) fn polyedge_payload() -> Vec<u8> {
 fn decodes_persistent_polyedge_segment_construction() {
     let payload = polyedge_payload();
     let decoded = crate::decode::with_expand_bytes(&payload, |expand| {
-        decode(expand, 0..payload.len(), ArchiveVersion::V8)
+        decode(
+            expand,
+            0..payload.len(),
+            ArchiveVersion::V8,
+            &mut crate::loss::Diagnostics::new(),
+        )
     })
     .expect("required invariant");
     assert_eq!(

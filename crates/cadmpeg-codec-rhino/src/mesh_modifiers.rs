@@ -62,19 +62,35 @@ pub(crate) const MESH_MODIFIER_PLUGIN: Uuid = Uuid::from_canonical([
     0xf2, 0x93, 0xde, 0x5c, 0xd1, 0xff, 0x46, 0x7a, 0x9b, 0xd1, 0xca, 0xc8, 0xec, 0x4b, 0x2e, 0x6b,
 ]);
 
-#[derive(Debug, Clone, PartialEq)]
+fn serialize_option_uuid<S: serde::Serializer>(
+    value: &Option<Uuid>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    match value {
+        Some(uuid) => serializer.collect_str(uuid),
+        None => serializer.serialize_none(),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub(crate) struct MeshModifiers {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) displacement: Option<DisplacementModifier>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) edge_softening: Option<EdgeSofteningModifier>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) thickening: Option<ThickeningModifier>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) curve_piping: Option<CurvePipingModifier>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) shut_lining: Option<ShutLiningModifier>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub(crate) struct DisplacementModifier {
     pub(crate) xml_version: i32,
     pub(crate) on: bool,
+    #[serde(serialize_with = "serialize_option_uuid")]
     pub(crate) texture: Option<Uuid>,
     pub(crate) channel: i32,
     pub(crate) black_point: FiniteReal,
@@ -93,21 +109,23 @@ pub(crate) struct DisplacementModifier {
     pub(crate) sub_items: Vec<DisplacementSubItem>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub(crate) struct DisplacementSubItem {
     pub(crate) face_index: i32,
     pub(crate) on: bool,
+    #[serde(serialize_with = "serialize_option_uuid")]
     pub(crate) texture: Option<Uuid>,
     pub(crate) channel: i32,
     pub(crate) black_point: FiniteReal,
     pub(crate) white_point: FiniteReal,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub(crate) struct EdgeSofteningModifier {
     pub(crate) xml_version: i32,
     pub(crate) on: bool,
     pub(crate) softening: FiniteReal,
+    #[serde(flatten)]
     pub(crate) options: EdgeSofteningOptions,
     pub(crate) edge_angle_threshold: FiniteReal,
 }
@@ -120,10 +138,11 @@ pub(crate) struct EdgeSofteningOptions {
     pub(crate) force_softening: bool,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub(crate) struct ThickeningModifier {
     pub(crate) xml_version: i32,
     pub(crate) on: bool,
+    #[serde(flatten)]
     pub(crate) options: ThickeningOptions,
     pub(crate) distance: FiniteReal,
 }
@@ -136,7 +155,7 @@ pub(crate) struct ThickeningOptions {
     pub(crate) offset_only: bool,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub(crate) struct CurvePipingModifier {
     pub(crate) xml_version: i32,
     pub(crate) on: bool,
@@ -172,8 +191,9 @@ impl CapType {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub(crate) struct ShutLiningCurve {
+    #[serde(serialize_with = "serialize_option_uuid")]
     pub(crate) uuid: Option<Uuid>,
     pub(crate) radius: FiniteReal,
     pub(crate) profile: i32,
@@ -182,10 +202,11 @@ pub(crate) struct ShutLiningCurve {
     pub(crate) is_bump: bool,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub(crate) struct ShutLiningModifier {
     pub(crate) xml_version: i32,
     pub(crate) on: bool,
+    #[serde(flatten)]
     pub(crate) options: ShutLiningOptions,
     pub(crate) curves: Vec<ShutLiningCurve>,
 }
