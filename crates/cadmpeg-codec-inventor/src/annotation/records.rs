@@ -1299,43 +1299,16 @@ pub(super) fn face_selector(
     })
 }
 
-pub(super) fn edge_selector(
+pub(super) fn item_selector(
     segment: &Segment<'_>,
     payload: View<'_>,
-) -> Result<Selector, CodecError> {
-    let mut cursor = Cursor::new(payload);
-    let selector = item_selector(
-        segment,
-        &mut cursor,
-        Selected::Edge,
-        &[EDGE_ITEM, WORK_AXIS],
-    )?;
-    if cursor.u8("selector flag")? > 1 {
-        return Err(CodecError::malformed(
-            "Inventor edge selector flag exceeds 1",
-        ));
-    }
-    cursor.finish("edge selector")?;
-    Ok(selector)
-}
-
-pub(super) fn axis_selector(
-    segment: &Segment<'_>,
-    payload: View<'_>,
-) -> Result<Selector, CodecError> {
-    let mut cursor = Cursor::new(payload);
-    let selector = item_selector(segment, &mut cursor, Selected::AxisFace, &[WORK_AXIS])?;
-    cursor.finish("axis selector")?;
-    Ok(selector)
-}
-
-fn item_selector(
-    segment: &Segment<'_>,
-    cursor: &mut Cursor<'_>,
     selected: Selected,
     item_types: &[[u8; 16]],
+    has_flag: bool,
+    label: &'static str,
 ) -> Result<Selector, CodecError> {
-    let header = state_content_header(cursor, segment.version)?;
+    let mut cursor = Cursor::new(payload);
+    let header = state_content_header(&mut cursor, segment.version)?;
     let body = if cursor.i32("selector state")? == ITEM_SELECTOR_STATE
         && cursor.u8("selector enabled")? == SELECTOR_ENABLED
         && cursor.u8("selector form")? == SELECTOR_FORM
@@ -1356,8 +1329,8 @@ fn item_selector(
             "Inventor item selector naming words differ",
         ));
     }
-    u32_list(cursor, 8, "selector generators")?;
-    u32_list(cursor, 8, "selector secondary names")?;
+    u32_list(&mut cursor, 8, "selector generators")?;
+    u32_list(&mut cursor, 8, "selector secondary names")?;
     if cursor.u8("selector separator")? != 0 {
         return Err(CodecError::malformed(
             "Inventor selector separator is not 0",
@@ -1366,6 +1339,12 @@ fn item_selector(
     let item = cursor.reference("selector item")?;
     let table = cursor.reference("selector context")?;
     let key = cursor.u32("selector key")?;
+    if has_flag && cursor.u8("selector flag")? > 1 {
+        return Err(CodecError::malformed(
+            "Inventor edge selector flag exceeds 1",
+        ));
+    }
+    cursor.finish(label)?;
     Ok(Selector {
         selected,
         source: header.source_index,
