@@ -1016,8 +1016,11 @@ fn patch_object_touches(
             let Some(object) = node.attribute("name").and_then(|name| by_name.get(name)) else {
                 continue;
             };
-            if object.attributes.get("Touched").map(String::as_str) != Some("1")
-                || node.attribute("Touched") == Some("1")
+            if !object.is_touched()
+                || node
+                    .attribute("Touched")
+                    .and_then(|value| value.parse::<i64>().ok())
+                    .is_some_and(|value| value != 0)
             {
                 continue;
             }

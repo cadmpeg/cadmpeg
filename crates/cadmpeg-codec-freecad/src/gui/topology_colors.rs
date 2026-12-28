@@ -6,14 +6,15 @@ use std::collections::HashSet;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceTarget};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{AppearanceId, IdentityKey};
+use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::SourceProvenance;
 
 use super::color::decode_color;
 use super::lists::parse_color_list;
 use super::plan::{
-    binding_id, edge_appearance_id, vertex_appearance_id, AppearancePlan, PlanStart,
+    binding_id, edge_appearance_id, topology_appearance_id, vertex_appearance_id, AppearancePlan,
+    PlanStart,
 };
 use super::shape_index::GuiLookups;
 use super::subelements::{Spread, Subelement, Subelements};
@@ -126,9 +127,7 @@ pub(super) fn transfer_topology_colors(
     let (word, schema) = identity(kind);
     for (index, packed) in colors.into_iter().enumerate() {
         let number = index + 1;
-        let appearance_id =
-            AppearanceId::mint(format!("fcstd:appearance:{word}#{provider_key}:{number}"))
-                .map_err(CodecError::malformed)?;
+        let appearance_id = topology_appearance_id(kind, provider_key, index)?;
         let bound = subelements.bind(
             ir,
             plan,
