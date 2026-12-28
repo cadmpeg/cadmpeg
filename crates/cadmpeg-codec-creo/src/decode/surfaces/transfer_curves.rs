@@ -19,7 +19,7 @@ use cadmpeg_ir::AnnotationBuilder;
 use crate::container::ContainerScan;
 
 use crate::curve::{ChartPaths, TwoChartPcurveSamples};
-use crate::decode::analytic::carriers::placed_carriers;
+use crate::decode::analytic::carriers::PlacedCarrierState;
 use crate::decode::analytic::edges::nonperiodic_nurbs_endpoint_points;
 use crate::decode::analytic::equations::{CarrierEquation, CylinderEquation, SphereEquation};
 use crate::decode::analytic::pcurves::{
@@ -225,8 +225,11 @@ fn shared_sphere_seam_circle(
     let target = pair(row.faces);
     all_equal(rows.iter().filter_map(|sibling| {
         (sibling.id != row.id && pair(sibling.faces) == target).then_some(())?;
-        let (namespace, _) = scan.curves.curve_namespace(sibling.id);
-        let id = crate::identity::compose_checked::<CurveId>(namespace, sibling.id).ok()?;
+        let id = crate::identity::compose_checked::<CurveId>(
+            scan.curves.visibility(sibling.id).curve,
+            sibling.id,
+        )
+        .ok()?;
         let curve = curves.iter().find(|curve| curve.id == id)?;
         let geometry = source_carriers.curve_geometry(curve);
         (matches!(
@@ -389,10 +392,11 @@ pub(in super::super) fn transfer_carrier_intersection_curves(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
     nurbs_endpoint_witnesses: &BTreeSet<CurveId>,
+    carrier_state: &PlacedCarrierState<'_>,
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<BTreeSet<CurveId>, cadmpeg_core::CodecError> {
     let mut transferred = BTreeSet::new();
-    let carriers = placed_carriers(ctx, scan, ir, source_carriers)?;
+    let carriers = carrier_state.carriers(ctx, scan, ir, source_carriers)?;
     let SolvedTopologicalVertices {
         points: solved_vertices,
         spreads,
@@ -498,8 +502,9 @@ pub(in super::super) fn transfer_carrier_intersection_curves(
                 .filter_map(|vertex| spreads.get(&vertex.get()).copied())
                 .reduce(f64::max)
         });
-        let (curve_namespace, section_name) = scan.curves.curve_namespace(row.id);
-        let curve_id = crate::identity::compose_checked::<CurveId>(curve_namespace, row.id)?;
+        let vis = scan.curves.visibility(row.id);
+        let section_name = vis.section;
+        let curve_id = crate::identity::compose_checked::<CurveId>(vis.curve, row.id)?;
         let allow_unresolved_endpoint_witness = endpoint_evidence
             .get(&row.id)
             .is_some_and(|evidence| !evidence.complete)
@@ -1003,8 +1008,9 @@ pub(in super::super) fn transfer_nurbs_boundary_curves(
         let Some((geometry, kind)) = resolved else {
             continue;
         };
-        let (curve_namespace, section_name) = scan.curves.curve_namespace(row.id);
-        let id = crate::identity::compose_checked::<CurveId>(curve_namespace, row.id)?;
+        let vis = scan.curves.visibility(row.id);
+        let section_name = vis.section;
+        let id = crate::identity::compose_checked::<CurveId>(vis.curve, row.id)?;
         if !source_carriers.admit_row_curve(
             ctx,
             ir,
@@ -1530,6 +1536,7 @@ mod tests {
             ),
         ]);
 
+        let carrier_state = super::PlacedCarrierState::new(&scan).expect("carrier state");
         let transferred = crate::decode::with_service_context(|ctx| {
             transfer_carrier_intersection_curves(
                 ctx,
@@ -1537,6 +1544,7 @@ mod tests {
                 &mut ir,
                 &mut AnnotationBuilder::new(),
                 &BTreeSet::new(),
+                &carrier_state,
                 &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
             )
         })

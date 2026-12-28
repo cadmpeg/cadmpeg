@@ -194,3 +194,118 @@ fn extrusion_delimiters_end_every_successor_through_all() {
     }
     assert!(ctx.resource_refusal().is_none());
 }
+
+#[test]
+fn compact_termination_reference_path_rejects_short_parse() {
+    let marker = 20;
+    let mut payload = vec![0xaa; 100];
+    payload[marker - 12..marker - 8].copy_from_slice(&3u32.to_le_bytes());
+    payload[marker - 8..marker - 4].copy_from_slice(&[0, 2, 0, 0]);
+    payload[marker..marker + 16].copy_from_slice(&MARKER_VALUE);
+    payload[marker + 16..marker + 18].copy_from_slice(&[0, 0]);
+    let entry = marker + 18;
+    payload[entry..entry + 4].copy_from_slice(&[0x32, 0x80, 0, 0]);
+    payload[entry + 4..entry + 16].fill(1);
+    payload[entry + 16..entry + 20].copy_from_slice(&7u32.to_le_bytes());
+    assert!(
+        super::super::compact_termination_reference_path_at(&payload, marker).is_none(),
+        "truncated component path (1 of 3) must be rejected"
+    );
+}
+
+#[test]
+fn ambiguous_exact_terminations_do_not_fall_back_to_grouped_blind() {
+    let mut payload = vec![0; 300];
+    for anchor in [20, 140] {
+        payload[anchor..anchor + 2].copy_from_slice(&[0x20, 0x86]);
+        payload[anchor + 4..anchor + 8].copy_from_slice(&1u32.to_le_bytes());
+        payload[anchor + 18..anchor + 22].copy_from_slice(&1u32.to_le_bytes());
+        payload[anchor + 30..anchor + 34].copy_from_slice(&[1, 0, 0, 1]);
+        payload[anchor + 92] = 1;
+    }
+    let mut parameters = BTreeMap::new();
+    parameters.insert(cadmpeg_core::nonblank_literal!("D1"), "10mm".into());
+    let mut histories = [FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features: vec![Feature {
+            id: "extrusion".into(),
+            parent: "history".into(),
+            xml_tag: "Feature".into(),
+            tree_parent: None,
+            source_id: Some(FeatureSource::try_from("1").unwrap()),
+            ordinal: 1,
+            name: "E0".into(),
+            kind: "Feature".into(),
+            input_class: Some("moICE_c".into()),
+            suppressed: false,
+            parameters,
+            dimension_properties: BTreeMap::new(),
+            properties: BTreeMap::new(),
+            text: None,
+            content: Vec::new(),
+        }],
+    }];
+    let lane = FeatureInputLane {
+        id: "lane".into(),
+        configuration: None,
+        native_payload: payload.into(),
+        classes: Vec::new(),
+        names: vec![
+            FeatureInputName {
+                id: "name#0".into(),
+                parent: "lane".into(),
+                ordinal: 0,
+                offset: 10,
+                object_id: ObjectId::from_value(1),
+                value: "E0".into(),
+            },
+            FeatureInputName {
+                id: "scalar-name".into(),
+                parent: "lane".into(),
+                ordinal: 1,
+                offset: 280,
+                object_id: None,
+                value: "D1".into(),
+            },
+        ],
+        scalars: vec![crate::records::FeatureInputScalar {
+            id: "scalar#0".into(),
+            parent: "lane".into(),
+            feature_ref: None,
+            ordinal: 0,
+            offset: 280,
+            object_id: None,
+            name: "scalar-name".into(),
+            value: cadmpeg_ir::scalar::FiniteReal::new(0.01),
+            role: crate::records::FeatureInputScalarRole::Native,
+            operands: Vec::new(),
+            archive_class: None,
+            archive_object_id: None,
+        }],
+        relation_bindings: Vec::new(),
+        relation_instances: Vec::new(),
+        body_selections: Vec::new(),
+        edge_selections: Vec::new(),
+        surface_selections: Vec::new(),
+        generated_surface_identities: Vec::new(),
+        references: Vec::new(),
+        sketch_entities: Vec::new(),
+    };
+    enrich_history_extrusion_terminations(
+        &mut histories,
+        &[lane],
+        &crate::design_read::WalkedStartTags::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        histories[0].features[0]
+            .properties
+            .get("EndCondition")
+            .map(String::as_str),
+        None
+    );
+}
