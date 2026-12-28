@@ -773,9 +773,17 @@ interval remain native (`geometry.hole-circle-interval-unresolved`), and hole
 generators without a complete carrier record remain unresolved
 (`geometry.hole-generator-unresolved`).
 
+A complete ordered conic path can state its arc through linear stored-sample
+agreement even when its rounded interior point fails an implicit conic
+equation tolerance. With one admitted chart, selection from that chart alone
+is an assumption (`geometry.conic-interval-single-chart`). An unselected open
+conic interval is named once; its incident faces retain their admission.
+
 **Need.** Controlled drilled-hole saves varying the entry plane, hole depth,
 and circle start angle separately, comparing the hole curve rows and their
-owned plane references.
+owned plane references. Include an unchanged complete chart while the other
+face carrier changes between admitted and unread forms to test the
+single-chart arc assumption.
 
 ### GS-4065D. Positional `MdlRefInfo` ellipse flip prefix
 
