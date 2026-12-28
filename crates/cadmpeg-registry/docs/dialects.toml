@@ -1152,7 +1152,7 @@ witness = "code:crates/cadmpeg-codec-f3d/src/manifest.rs"
 # goldens are code-built. Both rows rest on code.
 [format.inventor]
 complete = false
-aliases = ["iam", "ipt"]
+aliases = ["iam", "idw", "ipn", "ipt"]
 
 [[dialect]]
 id = "inventor:cfb3-rse31-meta8"
@@ -1160,6 +1160,20 @@ title = "Inventor CFB document, RSe database schema 31, Meta Stream version 8"
 discriminants = { cfb_storage = "RSeStorage", corroboration = "RSeStorage/RSeSegInfo or RSeStorage/V<digits>/RSeDb", rse_db_schema = "31", meta_stream_marker = "RSe Meta Stream Version 8", meta_stream_version = "8" }
 seam = "schema 31 selects the supported registry grammar; the Meta Stream marker and version select the segment metadata layout"
 witness = "code:crates/cadmpeg-codec-inventor/src/dialect.rs:230"
+
+[[dialect]]
+id = "inventor:idw"
+title = "Inventor drawing document (.idw)"
+discriminants = { cfb_storage = "RSeStorage or drawing root CLSID", document_kind = "drawing", markers = "DlDocDcSegmentType / DlSheet* segments, drawing root CLSID {BBF9FDF1-52DC-11D0-8C04-0800090BE8EC}, Design Tracking Document Subtype/Type, or DLDoc/Drawing streams" }
+seam = "2D drawing document envelope; container, RSe segment inventory, OLE properties, and external model references are extracted while 2D views, sheets, dimensions, and annotations stay native or unmodeled"
+witness = "code:crates/cadmpeg-codec-inventor/src/dialect.rs"
+
+[[dialect]]
+id = "inventor:ipn"
+title = "Inventor presentation document (.ipn)"
+discriminants = { cfb_storage = "RSeStorage or presentation root CLSID", document_kind = "presentation", markers = "presentation RSe segments (Dx*/Ipn*/Presentation*), presentation root CLSID {76283A80-50DD-11D3-A7E3-00C04F79D7BC}, Design Tracking Document Subtype/Type, or Presentation/IPN streams" }
+seam = "exploded-view presentation envelope; container, RSe segment inventory, OLE properties, and external model references are extracted while exploded-view tweaks, trails, camera paths, and storyboard timelines remain unmodeled"
+witness = "code:crates/cadmpeg-codec-inventor/src/dialect.rs"
 
 [[dialect]]
 # Mandatory `unknown` row (B4). Disposition: admitted and degraded, never

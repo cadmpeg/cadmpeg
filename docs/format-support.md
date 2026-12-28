@@ -126,6 +126,8 @@ Programmatic callers read the same headline via `cadmpeg_registry::headline_leve
 | Dialect                     | Read                   | Write |
 | --------------------------- | ---------------------- | ----- |
 | `inventor:cfb3-rse31-meta8` | detected               | none  |
+| `inventor:idw`              | detected               | none  |
+| `inventor:ipn`              | detected               | none  |
 | `inventor:unknown`          | unclassified-recovered | none  |
 
 <!-- /generated: dialects inventor -->
@@ -139,6 +141,7 @@ Connected B-rep transfer from part carriers establishes L3. Assemblies, Protein 
 - **Assemblies (Partial extra):** `UFRxDoc` occurrences transfer when the external file reference, `AmDc` identity, and active finite `AmGraphics` placement join cleanly (centimeters to millimeters). Suppressed occurrences receive hidden visibility and fall back to identity placement when graphics are absent. External prototypes remain unresolved without filesystem access; local prototypes and nested parent links remain open.
 - **Materials (Partial extra):** Shared Protein decoding binds document default styles (`PmApp`) to part bodies and face overrides (`PmGraphics`) to faces where joins are exact.
 - **Design intent (Partial extra):** Transfers closed scalar parameter graphs, planar sketch graphs, work planes, stored-body Base features, derived-part features (segment majors 19 and 23), body/face splits, and resolved extrude, hole, constant-radius fillet, and chamfer operations.
+- **Drawings (`.idw`, `inventor:idw`) and presentations (`.ipn`, `inventor:ipn`):** Detected and classified from CFB root CLSIDs, RSe segment families (`Dl*` / `Dx*` / `Ipn*`), `Design Tracking Properties` subtype/type metadata, and companion stream markers. Extracts CFB container summary, RSe segment inventory, OLE2 summary/design-tracking metadata, creation/save version tuples, and referenced model filenames as external `ProductDefinition` records, reporting explicit losses (`drawing.views-not-transferred`, `drawing.models-external`, `presentation.tweaks-not-transferred`, `presentation.models-external`) for unmodeled 2D drawing views/sheets/annotations and exploded-view tweaks/trails/storyboards.
 - **Write:** None.
 
 See [`formats/inventor.md`](formats/inventor.md), [`formats/inventor-open-items.md`](formats/inventor-open-items.md), and [`formats/protein.md`](formats/protein.md).

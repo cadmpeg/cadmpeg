@@ -126,7 +126,7 @@ writable!(
 reader!(
     INVENTOR,
     cadmpeg_ir::format_id!("inventor"),
-    &["ipt", "iam"],
+    &["ipt", "iam", "idw", "ipn"],
     || Box::new(cadmpeg_codec_inventor::InventorCodec)
 );
 #[cfg(feature = "ironcad")]
