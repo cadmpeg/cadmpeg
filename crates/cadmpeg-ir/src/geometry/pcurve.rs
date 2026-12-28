@@ -2156,6 +2156,18 @@ impl Pcurve {
             .or_else(|| self.parameter_range().map(FiniteVector::get))
     }
 
+    /// [`Self::stated_range_of`] in the direction of a coedge in `sense`.
+    pub fn directed_range_of(
+        &self,
+        use_: &crate::topology::PcurveUse,
+        sense: crate::topology::Sense,
+    ) -> Option<super::procedural_curves::DirectedParameterRange> {
+        use_.parameter_range.or_else(|| {
+            let range = self.parameter_range()?.get();
+            super::procedural_curves::DirectedParameterRange::new(sense.along(range)).ok()
+        })
+    }
+
     /// [`Self::stated_range_of`], else the domain of a spline.
     pub fn range_of(&self, use_: &crate::topology::PcurveUse) -> Option<[f64; 2]> {
         self.stated_range_of(use_).or_else(|| match &self.geometry {

@@ -1487,10 +1487,7 @@ fn compute_pcurve_restate_inner(
         let Some(ends) = &edge.ends else {
             continue;
         };
-        let [start_v, end_v] = match raw_coedge.sense {
-            Sense::Forward => [&ends.start, &ends.end],
-            Sense::Reversed => [&ends.end, &ends.start],
-        };
+        let (start_v, end_v) = ends.along(raw_coedge.sense);
         let (Some(start_v), Some(end_v)) =
             (lookups.vertex_by_id(start_v), lookups.vertex_by_id(end_v))
         else {

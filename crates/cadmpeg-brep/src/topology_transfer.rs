@@ -363,10 +363,7 @@ struct PlacedEdge {
 
 impl PlacedEdge {
     fn oriented_ends(&self, sense: Sense) -> (&VertexId, &VertexId) {
-        match sense {
-            Sense::Forward => (&self.start, &self.end),
-            Sense::Reversed => (&self.end, &self.start),
-        }
+        sense.along([&self.start, &self.end]).into()
     }
 }
 

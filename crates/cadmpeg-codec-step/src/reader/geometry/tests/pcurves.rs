@@ -7,7 +7,6 @@ use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::geometry::{pcurve::PcurveGeometry, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::topology::Sense;
 
 use crate::loss::StepLossCode;
 use crate::test_support::exchange::{
@@ -234,10 +233,7 @@ fn assert_intervals_run_with_their_uses(decoded: &DecodeResult, id: &str, uses: 
             .find(|edge| edge.id == coedge.edge)
             .and_then(|edge| edge.ends.as_ref())
             .expect("edge with vertices");
-        let traversed = match coedge.sense {
-            Sense::Forward => [&ends.start, &ends.end],
-            Sense::Reversed => [&ends.end, &ends.start],
-        };
+        let traversed = <[_; 2]>::from(ends.along(coedge.sense));
         for (parameter, vertex) in range.endpoints().into_iter().zip(traversed) {
             let uv = cadmpeg_ir::eval::decode::pcurve_uv(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
