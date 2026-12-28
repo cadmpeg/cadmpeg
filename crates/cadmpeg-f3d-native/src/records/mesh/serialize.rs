@@ -183,7 +183,7 @@ impl Serialize for TextureRef<'_> {
     }
 }
 
-pub(super) struct TextureRows<'a>(Option<&'a DesignMeshTextureTable>);
+pub(super) struct TextureRows<'a>(pub(super) Option<&'a DesignMeshTextureTable>);
 
 impl Serialize for TextureRows<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {

@@ -429,37 +429,20 @@ pub struct DesignExtrudeSelectionMember {
 
 impl Serialize for DesignExtrudeSelectionMember {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct WireRef<'a> {
-            #[serde(flatten)]
-            common: super::LocalIdentityWireRef<'a>,
-            tail_slot_present: bool,
-            tail_slot_offset: u64,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            scope_tail: Option<&'a DesignExtrudeSelectionScopeTail>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            resolved_geometry: Option<&'a SketchRelationOperand>,
-            #[serde(skip_serializing_if = "<[String]>::is_empty")]
-            operand_identity_ids: &'a [String],
-            next_record_index: u32,
-            next_byte_offset: u64,
-        }
-        WireRef {
-            common: super::LocalIdentityWireRef {
-                id: &self.id,
-                group_record_index: self.group_record_index,
-                group_member_ordinal: self.group_member_ordinal,
-                record_index: self.record_index(),
-                byte_offset: self.byte_offset(),
-                class_tag: self.class_tag.as_str(),
-                local_id: self.local_id,
-                local_id_offset: self.local_id_offset(),
-                asset_id: self.asset_id.as_str(),
-                asset_id_offset: self.asset_id_offset(),
-                context_id: self.context_id.as_str(),
-                context_id_offset: self.context_id_offset,
-                historical: self.historical.as_ref(),
-            },
+        DesignExtrudeSelectionMemberRef {
+            id: &self.id,
+            group_record_index: self.group_record_index,
+            group_member_ordinal: self.group_member_ordinal,
+            record_index: self.record_index(),
+            byte_offset: self.byte_offset(),
+            class_tag: self.class_tag.as_str(),
+            local_id: self.local_id,
+            local_id_offset: self.local_id_offset(),
+            asset_id: self.asset_id.as_str(),
+            asset_id_offset: self.asset_id_offset(),
+            context_id: self.context_id.as_str(),
+            context_id_offset: self.context_id_offset,
+            historical: self.historical.as_ref(),
             tail_slot_present: self.tail_slot_present,
             tail_slot_offset: self.tail_slot_offset,
             scope_tail: self.scope_tail.as_ref(),
@@ -587,65 +570,70 @@ pub struct DesignExtrudeSelectionScopeTail {
     pub scope_record_index: u32,
 }
 
-/// Unadmitted `DesignExtrudeSelectionMember` fields.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct DesignExtrudeSelectionMemberDraft {
-    /// Globally unique deterministic identifier for this native member.
-    pub id: String,
-    /// Owning selection-group record.
-    pub group_record_index: u32,
-    /// Zero-based position in the group's ordered member run.
-    pub group_member_ordinal: u32,
-    /// Indexed-record identity named by the selection group.
-    pub record_index: u32,
-    /// Byte offset of the indexed-record header.
-    pub byte_offset: u64,
-    /// Source per-file dynamic three-digit ASCII class tag.
-    pub class_tag: DesignClassTag,
-    /// Local persistent selection identity preceding the two UUID fields.
-    pub local_id: u64,
-    /// Byte offset of `local_id`.
-    pub local_id_offset: u64,
-    /// Asset UUID qualifying the local selection identity.
-    pub asset_id: DesignRelaxedGuidText,
-    /// Byte offset of the asset UUID's UTF-16LE code units.
-    pub asset_id_offset: u64,
-    /// UUID of the local selection-identity context.
-    pub context_id: DesignRelaxedGuidText,
-    /// Byte offset of the context UUID's UTF-16LE code units.
-    pub context_id_offset: u64,
-    /// Whether the fixed tail's optional slot is present.
-    #[serde(default)]
-    pub tail_slot_present: bool,
-    /// Byte offset of the optional-slot marker.
-    #[serde(default)]
-    pub tail_slot_offset: u64,
-    /// Fifty-byte scope tail that follows the 190-byte frame, when present.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_scope_tail"
-    )]
-    pub scope_tail: Option<DesignExtrudeSelectionScopeTail>,
-    /// Sketch geometry carrying `local_id`, when it resolves uniquely in
-    /// the selected Sketch.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_resolved_geometry"
-    )]
-    pub resolved_geometry: Option<SketchRelationOperand>,
-    /// Construction-operand identity chains that terminate at this member.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub operand_identity_ids: Vec<String>,
-    /// Stable ASM history family, entity slot, and states carrying `local_id`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[serde(flatten, deserialize_with = "deserialize_historical_binding")]
-    pub historical: Option<HistoricalBinding>,
-    /// Identity of the indexed record immediately following this member.
-    pub next_record_index: u32,
-    /// Byte offset of the indexed record immediately following this member.
-    pub next_byte_offset: u64,
+crate::wire_forms::wire_forms! {
+    /// Unadmitted `DesignExtrudeSelectionMember` fields.
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    pub struct DesignExtrudeSelectionMemberDraft;
+    #[derive(Serialize)]
+    struct DesignExtrudeSelectionMemberRef<'a>;
+    {
+        /// Globally unique deterministic identifier for this native member.
+        pub id: String => &'a str,
+        /// Owning selection-group record.
+        pub group_record_index: u32,
+        /// Zero-based position in the group's ordered member run.
+        pub group_member_ordinal: u32,
+        /// Indexed-record identity named by the selection group.
+        pub record_index: u32,
+        /// Byte offset of the indexed-record header.
+        pub byte_offset: u64,
+        /// Source per-file dynamic three-digit ASCII class tag.
+        pub class_tag: DesignClassTag => &'a str,
+        /// Local persistent selection identity preceding the two UUID fields.
+        pub local_id: u64,
+        /// Byte offset of `local_id`.
+        pub local_id_offset: u64,
+        /// Asset UUID qualifying the local selection identity.
+        pub asset_id: DesignRelaxedGuidText => &'a str,
+        /// Byte offset of the asset UUID's UTF-16LE code units.
+        pub asset_id_offset: u64,
+        /// UUID of the local selection-identity context.
+        pub context_id: DesignRelaxedGuidText => &'a str,
+        /// Byte offset of the context UUID's UTF-16LE code units.
+        pub context_id_offset: u64,
+        /// Stable ASM history family, entity slot, and states carrying `local_id`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(flatten, deserialize_with = "deserialize_historical_binding")]
+        pub historical: Option<HistoricalBinding> => Option<&'a HistoricalBinding>,
+        /// Whether the fixed tail's optional slot is present.
+        #[serde(default)]
+        pub tail_slot_present: bool,
+        /// Byte offset of the optional-slot marker.
+        #[serde(default)]
+        pub tail_slot_offset: u64,
+        /// Fifty-byte scope tail that follows the 190-byte frame, when present.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_scope_tail"
+        )]
+        pub scope_tail: Option<DesignExtrudeSelectionScopeTail> => Option<&'a DesignExtrudeSelectionScopeTail>,
+        /// Sketch geometry carrying `local_id`, when it resolves uniquely in
+        /// the selected Sketch.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_resolved_geometry"
+        )]
+        pub resolved_geometry: Option<SketchRelationOperand> => Option<&'a SketchRelationOperand>,
+        /// Construction-operand identity chains that terminate at this member.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub operand_identity_ids: Vec<String> => &'a Vec<String>,
+        /// Identity of the indexed record immediately following this member.
+        pub next_record_index: u32,
+        /// Byte offset of the indexed record immediately following this member.
+        pub next_byte_offset: u64,
+    }
 }
 
 impl TryFrom<DesignExtrudeSelectionMemberDraft> for DesignExtrudeSelectionMember {

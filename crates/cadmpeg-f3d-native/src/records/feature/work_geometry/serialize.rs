@@ -149,7 +149,6 @@ impl Serialize for DesignWorkPlaneConstruction {
 #[cfg(test)]
 mod tests {
     use super::{DesignVertexRecipe, DesignWorkPlaneConstruction, DesignWorkPointInput};
-    use cadmpeg_core::serde_erase::json;
     use serde::{Deserialize, Serialize};
 
     #[derive(Serialize, Deserialize)]
@@ -158,7 +157,7 @@ mod tests {
         value: T,
     }
 
-    fn vertex_recipe() -> cadmpeg_core::serde_erase::json::Value {
+    fn vertex_recipe() -> serde_json::Value {
         cadmpeg_core::json!({
             "record_index": 2,
             "byte_offset": 10,
@@ -181,7 +180,7 @@ mod tests {
     #[track_caller]
     fn assert_stored_form<T: Serialize + serde::de::DeserializeOwned>(
         id: &str,
-        value: &cadmpeg_core::serde_erase::json::Value,
+        value: &serde_json::Value,
     ) {
         cadmpeg_test_support::native_serialization::assert_native_limit_of::<Record<T>>(
             cadmpeg_core::json!({"id": id, "value": value}),

@@ -99,39 +99,20 @@ pub struct DesignEdgeIdentityOperand {
 
 impl Serialize for DesignEdgeIdentityOperand {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct WireRef<'a> {
-            #[serde(flatten)]
-            common: super::LocalIdentityWireRef<'a>,
-            scope_record_index: u32,
-            compact_layout: bool,
-            #[serde(skip_serializing_if = "<[DesignEdgeTreatmentRadiusCandidate]>::is_empty")]
-            treatment_radius_candidates: &'a [DesignEdgeTreatmentRadiusCandidate],
-            #[serde(skip_serializing_if = "<[i64]>::is_empty")]
-            transition_edge_candidates: &'a [i64],
-            #[serde(skip_serializing_if = "<[i64]>::is_empty")]
-            resolved_edge_slots: &'a [i64],
-            #[serde(skip_serializing_if = "Option::is_none")]
-            resolved_edge_slot: Option<i64>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            resolution_identity_id: Option<&'a str>,
-        }
-        WireRef {
-            common: super::LocalIdentityWireRef {
-                id: &self.id,
-                group_record_index: self.group_record_index,
-                group_member_ordinal: self.group_member_ordinal,
-                record_index: self.record_index(),
-                byte_offset: self.byte_offset(),
-                class_tag: self.class_tag.as_str(),
-                local_id: self.local_id,
-                local_id_offset: self.local_id_offset(),
-                asset_id: self.asset_id.as_str(),
-                asset_id_offset: self.asset_id_offset(),
-                context_id: self.context_id.as_str(),
-                context_id_offset: self.context_id_offset(),
-                historical: self.historical.as_ref(),
-            },
+        DesignEdgeIdentityOperandRef {
+            id: &self.id,
+            group_record_index: self.group_record_index,
+            group_member_ordinal: self.group_member_ordinal,
+            record_index: self.record_index(),
+            byte_offset: self.byte_offset(),
+            class_tag: self.class_tag.as_str(),
+            local_id: self.local_id,
+            local_id_offset: self.local_id_offset(),
+            asset_id: self.asset_id.as_str(),
+            asset_id_offset: self.asset_id_offset(),
+            context_id: self.context_id.as_str(),
+            context_id_offset: self.context_id_offset(),
+            historical: self.historical.as_ref(),
             scope_record_index: self.scope_record_index,
             compact_layout: self.layout.is_compact(),
             treatment_radius_candidates: &self.treatment_radius_candidates,
@@ -254,44 +235,49 @@ impl DesignEdgeIdentityOperand {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct DesignEdgeIdentityOperandWire {
-    id: String,
-    scope_record_index: u32,
-    group_record_index: u32,
-    group_member_ordinal: u32,
-    record_index: u32,
-    byte_offset: u64,
-    class_tag: String,
-    #[serde(default)]
-    compact_layout: bool,
-    local_id: u64,
-    local_id_offset: u64,
-    asset_id: String,
-    asset_id_offset: u64,
-    context_id: String,
-    context_id_offset: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[serde(flatten, deserialize_with = "deserialize_historical_binding")]
-    historical: Option<HistoricalBinding>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    treatment_radius_candidates: Vec<DesignEdgeTreatmentRadiusCandidate>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    transition_edge_candidates: Vec<i64>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    resolved_edge_slots: Vec<i64>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_resolved_edge_slot"
-    )]
-    resolved_edge_slot: Option<i64>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_resolution_identity_id"
-    )]
-    resolution_identity_id: Option<String>,
+crate::wire_forms::wire_forms! {
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct DesignEdgeIdentityOperandWire;
+    #[derive(Serialize)]
+    struct DesignEdgeIdentityOperandRef<'a>;
+    {
+        id: String => &'a str,
+        group_record_index: u32,
+        group_member_ordinal: u32,
+        record_index: u32,
+        byte_offset: u64,
+        class_tag: String => &'a str,
+        local_id: u64,
+        local_id_offset: u64,
+        asset_id: String => &'a str,
+        asset_id_offset: u64,
+        context_id: String => &'a str,
+        context_id_offset: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(flatten, deserialize_with = "deserialize_historical_binding")]
+        historical: Option<HistoricalBinding> => Option<&'a HistoricalBinding>,
+        scope_record_index: u32,
+        #[serde(default)]
+        compact_layout: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        treatment_radius_candidates: Vec<DesignEdgeTreatmentRadiusCandidate> => &'a Vec<DesignEdgeTreatmentRadiusCandidate>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        transition_edge_candidates: Vec<i64> => &'a Vec<i64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        resolved_edge_slots: Vec<i64> => &'a Vec<i64>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_resolved_edge_slot"
+        )]
+        resolved_edge_slot: Option<i64>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_resolution_identity_id"
+        )]
+        resolution_identity_id: Option<String> => Option<&'a str>,
+    }
 }
 
 impl TryFrom<DesignEdgeIdentityOperandWire> for DesignEdgeIdentityOperand {

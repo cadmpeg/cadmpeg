@@ -466,48 +466,6 @@ impl DesignMeshTextureTable {
         }
         Ok(table)
     }
-    #[cfg(test)]
-    fn into_wire(
-        self,
-    ) -> (
-        DesignMeshRecordIdentity,
-        u64,
-        u64,
-        Vec<DesignMeshTextureResourceWire>,
-    ) {
-        let flags_count_offset = self.flags_count_offset();
-        let filename_count_offset = self.filename_count_offset();
-        let flags_start = self.record.byte_offset()
-            + u64_from_index(crate::layout::paramesh_texture_table_prefix::LEN);
-        let filenames_start = filename_count_offset + 4;
-        let rows = self
-            .resources
-            .into_iter()
-            .map(|value| {
-                let flags_guid_offset =
-                    flags_start + MESH_TEXTURE_FLAGS_ENTRY_BYTES * u64::from(value.ordinal) + 4;
-                let filename_guid_offset = filenames_start
-                    + MESH_TEXTURE_FILENAME_ENTRY_BYTES * u64::from(value.filename_ordinal)
-                    + 4;
-                DesignMeshTextureResourceWire {
-                    ordinal: value.ordinal,
-                    resource_guid: value.resource_guid,
-                    flags_guid_offset,
-                    flags: value.flags,
-                    flags_offset: flags_guid_offset + 36,
-                    filename_ordinal: value.filename_ordinal,
-                    filename_guid_offset,
-                    filename_record_reference_offset: filename_guid_offset + 36,
-                    filename: value.file.filename().to_owned(),
-                    filename_offset: value.file.filename_offset(),
-                    filename_record: value.file.record,
-                    archive_entry_name: value.file.archive_entry_name,
-                    asset: value.asset,
-                }
-            })
-            .collect();
-        (self.record, flags_count_offset, filename_count_offset, rows)
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

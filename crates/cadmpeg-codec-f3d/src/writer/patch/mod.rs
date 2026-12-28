@@ -476,16 +476,13 @@ pub(crate) fn write_semantic<'c: 'a, 'a>(
         }
     }
     let mut stated = target.clone();
-    if target_was_compacted {
-        if let Some(namespace) = stated.native.own_get_mut(token) {
-            namespace.arenas_mut().retain(|name, records| {
-                !cadmpeg_f3d_native::native::F3dNative::is_source_backed_arena(name.as_str())
-                    || !records.is_empty()
-            });
-        }
-    }
     for document in [&mut supported_target, &mut stated] {
         document.design = cadmpeg_ir::document::Design::default();
+        if let Some(namespace) = document.native.own_get_mut(token) {
+            namespace
+                .arenas_mut()
+                .retain(|_, records| !records.is_empty());
+        }
     }
     if decode::document_local_sha256(ctx, &supported_target)?
         != decode::document_local_sha256(ctx, &stated)?
