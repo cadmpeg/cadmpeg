@@ -461,3 +461,46 @@ fn good_container_survives_a_neighbour_with_an_unrecognised_header() {
     assert_eq!(unrecognised.len(), 1);
     assert!(unrecognised[0].message.contains("202"));
 }
+
+#[test]
+fn a_container_that_the_decoder_does_not_read_is_reported() {
+    let (bytes, metadata) = visibility_stream();
+    let mut version = metadata.clone();
+    version.types[0].version = CURRENT_SKETCH_CONTAINER_VERSION + 1;
+    let mut repeated = metadata.clone();
+    repeated.types.push(metadata.types[0].clone());
+    let mut missing = metadata;
+    missing.types[0].entities =
+        cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![ENTITY_SUFFIX, 777]);
+    for (metadata, subject, read) in [
+        (version, "201", 0),
+        (repeated, "201", 0),
+        (missing, "777", 1),
+    ] {
+        let (visibilities, losses) = decode_with_losses(&bytes, &metadata);
+        assert_eq!(visibilities.len(), read);
+        assert_eq!(
+            losses
+                .iter()
+                .filter(|loss| {
+                    loss.code == crate::loss::F3dLossCode::SketchContainerUndecoded.kind()
+                        && loss.message.contains(subject)
+                })
+                .count(),
+            1,
+            "{losses:?}"
+        );
+    }
+}
+
+#[test]
+fn a_collection_that_two_type_rows_register_costs_only_the_binding() {
+    let (bytes, mut metadata) = collection_stream(300, &[(300, &[ENTITY_SUFFIX])]);
+    metadata.types.push(metadata.types[2].clone());
+    let (visibilities, losses, given_up) = decode_with_given_up(&bytes, &metadata);
+    assert_eq!(visibilities.len(), 1);
+    assert_eq!(visibilities[0].1.ordinal_collection, None);
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert!(losses[0].message.contains("300"), "{losses:?}");
+    assert!(given_up.is_empty());
+}

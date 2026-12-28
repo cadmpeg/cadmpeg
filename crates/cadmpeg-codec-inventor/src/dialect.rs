@@ -306,6 +306,28 @@ impl DialectRecovery {
     }
 }
 
+pub(crate) struct ClassifiedDialects {
+    pub(crate) layers: DialectLayers,
+    pub(crate) losses: Vec<LossNote>,
+}
+
+pub(crate) fn classify_container(
+    container: &InventorContainer<'_>,
+) -> Result<ClassifiedDialects, CodecError> {
+    let recovery = DialectRecovery::of(container);
+    let matched = recovery.classify();
+    let layers = layers(&matched, &container.rse.active_carrier)?;
+    let mut losses = Vec::new();
+    losses.extend(dialect_loss(&matched, &recovery));
+    if let Some(kernel) = layers
+        .iter()
+        .find(|matched| matched.format() == cadmpeg_asm::dialect::registry_ids::FORMAT)
+    {
+        losses.extend(kernel_dialect_loss(kernel));
+    }
+    Ok(ClassifiedDialects { layers, losses })
+}
+
 pub(crate) fn dialect_loss(matched: &DialectMatch, recovery: &DialectRecovery) -> Option<LossNote> {
     if matches!(
         matched.admission(),

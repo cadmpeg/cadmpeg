@@ -78,6 +78,8 @@ pub(crate) enum F3dLossCode {
     UnfoldAllBendsFlagAssumed,
     FilletCachedParameterAssumed,
     FilletParameterUnitAssumed,
+    FeatureCachedParameterAssumed,
+    FeatureParameterUnitAssumed,
     EdgeCachedParameterAssumed,
     EdgeParameterUnitAssumed,
     EdgeStoredRadiusInsideAssumed,
@@ -344,6 +346,7 @@ pub(crate) enum F3dLossCode {
     FeatureMeshImportStateAssumed,
     FeatureDerivedInstanceComponentInsertAssumed,
     FeatureComponentInsertMembershipAssumed,
+    FeatureComponentInsertAmbiguous,
     FeatureComponentInsertFrameFormAssumed,
     FeatureDerivedInstanceSourcesUnresolved,
     FeatureDerivedInstanceCarrierPlacementAssumed,
@@ -499,6 +502,8 @@ pub(crate) enum F3dLossCode {
     MaterialDistanceUnitUntyped,
     MaterialTextureUnresolved,
     MaterialTextureAmbiguous,
+    MaterialGuidAmbiguous,
+    MaterialTransparencyInvalid,
     FaceAppearanceAmbiguous,
     FaceAppearanceUnresolved,
     FaceAppearanceUnread,
@@ -909,7 +914,6 @@ pub(crate) enum F3dLossCode {
     XrefPlacementLeadingTargetDiffersAssumed,
     XrefPlacementOrdinalPrefixOneAssumed,
     XrefPlacementPoseUnstated,
-    XrefOccurrenceUnplaced,
     XrefPlacementIdentityAssumed,
     XrefPlacementMetadataNative,
     XrefPlacementRoleUnbound,
@@ -981,6 +985,7 @@ pub(crate) enum F3dLossCode {
     SourceDialectUnverified,
     WriterAppearancePropertiesOmitted,
     WriterProceduralReduced,
+    WriterEdgeCurvesFitted,
     WriterPcurveOmitted,
     WriterSubdOmitted,
     WriterAssetOmitted,
@@ -1002,6 +1007,8 @@ pub(crate) enum F3dLossCode {
     WriterAppearanceGuidAllocated,
     KernelDialectUnverified,
     KernelCarrierUnparseable,
+    KernelRecordsUnread,
+    GeometrySharedPcurveUnitConflict,
     DialectLayerCollision,
     TextHeaderNoncanonical,
     KernelHeaderToleranceUnresolved,
@@ -1095,6 +1102,8 @@ impl F3dLossCode {
             Self::ConvertRuleAssumed => "feature.convert-rule-assumed",
             Self::FilletCachedParameterAssumed => "feature.fillet-cached-parameter-assumed",
             Self::FilletParameterUnitAssumed => "feature.fillet-parameter-unit-assumed",
+            Self::FeatureCachedParameterAssumed => "feature.cached-parameter-assumed",
+            Self::FeatureParameterUnitAssumed => "feature.parameter-unit-assumed",
             Self::EdgeCachedParameterAssumed => "feature.edge-flange-cached-parameter-assumed",
             Self::EdgeParameterUnitAssumed => "feature.edge-flange-parameter-unit-assumed",
             Self::EdgeStoredRadiusInsideAssumed => {
@@ -1373,6 +1382,7 @@ impl F3dLossCode {
             Self::FeatureComponentInsertMembershipAssumed => {
                 "feature.component-insert-membership-assumed"
             }
+            Self::FeatureComponentInsertAmbiguous => "feature.component-insert-ambiguous",
             Self::FeatureComponentInsertFrameFormAssumed => {
                 "feature.component-insert-frame-form-assumed"
             }
@@ -1580,6 +1590,8 @@ impl F3dLossCode {
             Self::MaterialDistanceUnitUntyped => "material.distance-unit-untyped",
             Self::MaterialTextureUnresolved => "material.texture-unresolved",
             Self::MaterialTextureAmbiguous => "material.texture-ambiguous",
+            Self::MaterialGuidAmbiguous => "material.guid-ambiguous",
+            Self::MaterialTransparencyInvalid => "material.transparency-invalid",
             Self::FaceAppearanceAmbiguous => "material.face-appearance-ambiguous",
             Self::FaceAppearanceUnresolved => "material.face-appearance-unresolved",
             Self::FaceAppearanceUnread => "material.face-appearance-unread",
@@ -2109,7 +2121,6 @@ impl F3dLossCode {
             }
             Self::XrefPlacementUndecoded => "xref.placement-undecoded",
             Self::XrefPlacementPoseUnstated => "xref.placement-pose-unstated",
-            Self::XrefOccurrenceUnplaced => "xref.occurrence-unplaced",
             Self::XrefPlacementIdentityAssumed => "xref.placement-identity-assumed",
             Self::XrefPlacementMetadataNative => "xref.placement-metadata-native",
             Self::XrefPlacementRoleUnbound => "xref.placement-role-unbound",
@@ -2203,6 +2214,7 @@ impl F3dLossCode {
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::WriterAppearancePropertiesOmitted => "writer.appearance-properties-omitted",
             Self::WriterProceduralReduced => "writer.procedural-reduced",
+            Self::WriterEdgeCurvesFitted => "writer.edge-curves-fitted",
             Self::WriterPcurveOmitted => "writer.pcurve-omitted",
             Self::WriterSubdOmitted => "writer.subd-omitted",
             Self::WriterAssetOmitted => "writer.asset-omitted",
@@ -2226,6 +2238,8 @@ impl F3dLossCode {
             Self::WriterAppearanceGuidAllocated => "writer.appearance-guid-allocated",
             Self::KernelDialectUnverified => "source.kernel-dialect-unverified",
             Self::KernelCarrierUnparseable => "source.kernel-carrier-unparseable",
+            Self::KernelRecordsUnread => "source.kernel-records-unread",
+            Self::GeometrySharedPcurveUnitConflict => "geometry.shared-pcurve-unit-conflict",
             Self::DialectLayerCollision => "source.dialect-layer-collision",
             Self::TextHeaderNoncanonical => "brep.text-header-noncanonical",
             Self::KernelHeaderToleranceUnresolved => "brep.header-tolerance-unresolved",
@@ -2287,6 +2301,8 @@ impl F3dLossCode {
             | Self::MeshInlineCurrentAssumed
             | Self::FilletCachedParameterAssumed
             | Self::FilletParameterUnitAssumed
+            | Self::FeatureCachedParameterAssumed
+            | Self::FeatureParameterUnitAssumed
             | Self::EdgeCachedParameterAssumed
             | Self::EdgeParameterUnitAssumed
             | Self::EdgeStoredRadiusInsideAssumed
@@ -2342,6 +2358,7 @@ impl F3dLossCode {
             Self::ScopeOutputOwnerMismatch | Self::ScopeSketchOwnerMismatch => Severity::Warning,
             Self::WriterAppearancePropertiesOmitted => Severity::Warning,
             Self::WriterProceduralReduced => Severity::Warning,
+            Self::WriterEdgeCurvesFitted => Severity::Warning,
             Self::WriterPcurveOmitted => Severity::Info,
             Self::WriterSubdOmitted => Severity::Warning,
             Self::WriterAssetOmitted => Severity::Warning,
@@ -2589,6 +2606,7 @@ impl F3dLossCode {
             | Self::FeatureOutputStateChainUnbound
             | Self::FeatureDerivedInstanceComponentInsertAssumed
             | Self::FeatureComponentInsertMembershipAssumed
+            | Self::FeatureComponentInsertAmbiguous
             | Self::FeatureComponentInsertFrameFormAssumed
             | Self::FeatureDerivedInstanceSourcesUnresolved
             | Self::FeatureDerivedInstanceCarrierPlacementAssumed
@@ -2717,6 +2735,8 @@ impl F3dLossCode {
             | Self::MaterialDistanceUnitUntyped
             | Self::MaterialTextureUnresolved
             | Self::MaterialTextureAmbiguous
+            | Self::MaterialGuidAmbiguous
+            | Self::MaterialTransparencyInvalid
             | Self::FaceAppearanceAmbiguous
             | Self::BodyOpacityNative
             | Self::BodyDisplayAssumed
@@ -3056,7 +3076,6 @@ impl F3dLossCode {
             | Self::XrefPlacementOrdinalPrefixOneAssumed
             | Self::XrefPlacementUndecoded
             | Self::XrefPlacementPoseUnstated
-            | Self::XrefOccurrenceUnplaced
             | Self::XrefPlacementIdentityAssumed
             | Self::XrefPlacementRoleUnbound
             | Self::XrefCurrentPoseAmbiguous
@@ -3101,6 +3120,8 @@ impl F3dLossCode {
             | Self::SourceDialectUnverified
             | Self::KernelDialectUnverified
             | Self::KernelCarrierUnparseable
+            | Self::KernelRecordsUnread
+            | Self::GeometrySharedPcurveUnitConflict
             | Self::DialectLayerCollision
             | Self::TextHeaderNoncanonical
             | Self::KernelHeaderToleranceUnresolved
@@ -3174,6 +3195,8 @@ impl F3dLossCode {
             | Self::MeshInlineCurrentAssumed
             | Self::FilletCachedParameterAssumed
             | Self::FilletParameterUnitAssumed
+            | Self::FeatureCachedParameterAssumed
+            | Self::FeatureParameterUnitAssumed
             | Self::EdgeCachedParameterAssumed
             | Self::EdgeParameterUnitAssumed
             | Self::EdgeStoredRadiusInsideAssumed
@@ -3213,6 +3236,7 @@ impl F3dLossCode {
             | Self::ScopeSketchOwnerMismatch => LossTaxonomy::FeatureHistoryRetained,
             Self::WriterAppearancePropertiesOmitted => LossTaxonomy::AppearanceReduced,
             Self::WriterProceduralReduced => LossTaxonomy::ProceduralReduced,
+            Self::WriterEdgeCurvesFitted => LossTaxonomy::GeometryNotTransferred,
             Self::WriterPcurveOmitted => LossTaxonomy::PcurveOmitted,
             Self::WriterSubdOmitted => LossTaxonomy::SubdOmitted,
             Self::WriterAssetOmitted => LossTaxonomy::AssetNotTransferred,
@@ -3243,6 +3267,9 @@ impl F3dLossCode {
             | Self::SolvedRecordUntyped
             | Self::KernelCarrierUnparseable
             | Self::TsplineRecordUntyped => LossTaxonomy::RecordNotTyped,
+            Self::KernelRecordsUnread | Self::GeometrySharedPcurveUnitConflict => {
+                LossTaxonomy::GeometryNotTransferred
+            }
             Self::ScopeOwnerUnresolved
             | Self::ScopeOwnerPositionAssumed
             | Self::ConstructionClosingFlagAssumed
@@ -3333,7 +3360,6 @@ impl F3dLossCode {
             | Self::XrefPlacementOrdinalPrefixOneAssumed
             | Self::XrefPlacementUndecoded
             | Self::XrefPlacementPoseUnstated
-            | Self::XrefOccurrenceUnplaced
             | Self::XrefPlacementIdentityAssumed
             | Self::XrefPlacementRoleUnbound
             | Self::XrefPlacementMetadataMissing
@@ -3370,6 +3396,7 @@ impl F3dLossCode {
             | Self::FeatureOutputStateChainUnbound
             | Self::FeatureDerivedInstanceComponentInsertAssumed
             | Self::FeatureComponentInsertMembershipAssumed
+            | Self::FeatureComponentInsertAmbiguous
             | Self::FeatureComponentInsertFrameFormAssumed
             | Self::FeatureDerivedInstanceSourcesUnresolved
             | Self::FeatureDerivedInstanceCarrierPlacementAssumed
@@ -3870,7 +3897,9 @@ impl F3dLossCode {
             | Self::ConsumedBodyEndAssumed => LossTaxonomy::FeatureHistoryRetained,
             Self::MaterialDistanceUnitUntyped
             | Self::MaterialTextureUnresolved
-            | Self::MaterialTextureAmbiguous => LossTaxonomy::MaterialNotTransferred,
+            | Self::MaterialTextureAmbiguous
+            | Self::MaterialGuidAmbiguous
+            | Self::MaterialTransparencyInvalid => LossTaxonomy::MaterialNotTransferred,
             Self::FaceAppearanceAmbiguous
             | Self::BodyOpacityNative
             | Self::BodyDisplayAssumed
@@ -4154,6 +4183,8 @@ mod tests {
                 "feature.unfold-all-bends-flag-assumed",
                 "feature.fillet-cached-parameter-assumed",
                 "feature.fillet-parameter-unit-assumed",
+                "feature.cached-parameter-assumed",
+                "feature.parameter-unit-assumed",
                 "feature.edge-flange-cached-parameter-assumed",
                 "feature.edge-flange-parameter-unit-assumed",
                 "feature.edge-flange-stored-radius-inside-assumed",
@@ -4394,6 +4425,7 @@ mod tests {
                 "feature.mesh-import-state-assumed",
                 "feature.derived-instance-component-insert-assumed",
                 "feature.component-insert-membership-assumed",
+                "feature.component-insert-ambiguous",
                 "feature.component-insert-frame-form-assumed",
                 "feature.derived-instance-sources-unresolved",
                 "feature.derived-instance-carrier-placement-assumed",
@@ -4524,6 +4556,8 @@ mod tests {
                 "material.distance-unit-untyped",
                 "material.texture-unresolved",
                 "material.texture-ambiguous",
+                "material.guid-ambiguous",
+                "material.transparency-invalid",
                 "material.face-appearance-ambiguous",
                 "material.face-appearance-unresolved",
                 "material.face-appearance-unread",
@@ -4880,7 +4914,6 @@ mod tests {
                 "xref.placement-leading-target-differs-assumed",
                 "xref.placement-ordinal-prefix-one-assumed",
                 "xref.placement-pose-unstated",
-                "xref.occurrence-unplaced",
                 "xref.placement-identity-assumed",
                 "xref.placement-metadata-native",
                 "xref.placement-role-unbound",
@@ -4952,6 +4985,7 @@ mod tests {
                 "source.dialect-unverified",
                 "writer.appearance-properties-omitted",
                 "writer.procedural-reduced",
+                "writer.edge-curves-fitted",
                 "writer.pcurve-omitted",
                 "writer.subd-omitted",
                 "writer.asset-omitted",
@@ -4973,6 +5007,8 @@ mod tests {
                 "writer.appearance-guid-allocated",
                 "source.kernel-dialect-unverified",
                 "source.kernel-carrier-unparseable",
+                "source.kernel-records-unread",
+                "geometry.shared-pcurve-unit-conflict",
                 "source.dialect-layer-collision",
                 "brep.text-header-noncanonical",
                 "brep.header-tolerance-unresolved",

@@ -7,9 +7,9 @@ use super::{
     AsmHistoricalCarrierBinding, AsmHistoricalCone, AsmHistoricalCylinder, AsmHistoricalPlane,
     AsmHistoricalTopology,
 };
-use cadmpeg_ir::geometry::parallel;
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::topology::Sense;
-use cadmpeg_ir::units::UnitVector3;
 
 #[derive(Clone, Copy)]
 pub enum Carrier<'a> {

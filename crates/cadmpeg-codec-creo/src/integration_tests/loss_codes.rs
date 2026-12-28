@@ -143,6 +143,16 @@ fn a_composite_tolerance_states_each_assumption_it_makes() {
 }
 
 #[test]
+fn a_tolerance_without_modifiers_reports_no_unread_modifier() {
+    let result = tolerance_part(&[
+        tolerance_type_row("FLATNESS"),
+        PRIMARY_TOLERANCE_ROW.to_vec(),
+    ]);
+    assert_eq!(tolerances(&result).len(), 1);
+    assert_eq!(charged(&result, CreoLossCode::PmiModifiersUnresolved), 0);
+}
+
+#[test]
 fn a_conflicting_attribute_keeps_the_first_value_and_says_so() {
     let mut rows = composite_rows();
     rows.push(tolerance_type_row("FLATNESS"));

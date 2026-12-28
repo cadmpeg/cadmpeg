@@ -60,6 +60,7 @@ struct Alias {
 pub(super) struct Table {
     values: Vec<SavedValue>,
     aliases: Vec<Alias>,
+    pub(super) utf16_damaged: bool,
 }
 
 pub(super) struct Property<'a> {

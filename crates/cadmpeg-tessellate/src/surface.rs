@@ -11,12 +11,14 @@ use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::compare::floats_agree;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::edge_range::model_curve_interval;
-use cadmpeg_ir::eval::foot::{surface_foot, FootAxis, FootJet, FootSearch};
+use cadmpeg_ir::eval::foot::{other_end, surface_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::swept::{SweepMotion, SweptSurface};
 use cadmpeg_ir::eval::{
-    analytic_surface_parameters_solved, nurbs_domain_knots, nurbs_surface_isocurve,
-    nurbs_surface_parameter_near_point, EvaluationFailure, ModelSurfaceEvaluator, SurfacePartials,
+    analytic_surface_parameters_solved, nurbs_surface_isocurve,
+    nurbs_surface_parameter_and_point_near_point, EvaluationFailure, ModelSurfaceEvaluator,
+    SurfacePartials,
 };
+use cadmpeg_ir::geometry::nurbs::nurbs_domain_knots;
 use cadmpeg_ir::geometry::nurbs::sides::side_gap;
 use cadmpeg_ir::geometry::nurbs::{NurbsSurface, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -27,12 +29,11 @@ use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::period::nearest_lift;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
 use crate::plane::{angle, cross, distance, length, Uv};
 use crate::refusal::Refusal;
 
-const SEAM_RATIO: f64 = 1e-9;
 const MISS_RATIO: f64 = 1e-6;
 const SEEDED_MISS_RATIO: f64 = 1e-3;
 const DENSE_GRID: u8 = 64;
@@ -306,6 +307,24 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
         moved
     }
 
+    pub(crate) fn is_torus(&self) -> bool {
+        matches!(self.analytic, Some(SolvedSurfaceGeometry::Torus(_)))
+    }
+
+    pub(crate) fn torus_latitude_cos(&self, v: f64) -> Option<f64> {
+        match self.analytic {
+            Some(SolvedSurfaceGeometry::Torus(t)) => {
+                let latitude = if t.parameter_frame_reversed() {
+                    std::f64::consts::PI - v
+                } else {
+                    v
+                };
+                Some(latitude.portable_cos())
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn axially_symmetric(&self) -> bool {
         match self.analytic {
             Some(SolvedSurfaceGeometry::Cone(c)) => floats_agree(c.ratio().get(), 1.0),
@@ -341,7 +360,7 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
             let [u, v] = self.in_domain(uv);
             self.evaluator.point(admission, u, v)
         })
-        .map(|point| point.map(cadmpeg_ir::units::FinitePoint3::get))
+        .map(|point| point.map(cadmpeg_ir::scalar::FinitePoint3::get))
     }
 
     pub(crate) fn partials(&self, uv: Uv) -> Result<Option<SurfacePartials>, Refusal> {
@@ -452,12 +471,13 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
         seed: Option<Uv>,
     ) -> Result<Option<Uv>, Refusal> {
         let project = |seed: Option<Uv>| -> Result<Option<Uv>, Refusal> {
-            Ok(nurbs_surface_parameter_near_point(
+            Ok(nurbs_surface_parameter_and_point_near_point(
                 self.admission,
                 nurbs,
                 point,
                 seed.map(|[u, v]| Point2::new(u, v)),
             )
+            .map(|found| found.map(|(uv, _)| uv))
             .map_err(Refusal::resource)?
             .map(|uv| [uv.get().u, uv.get().v]))
         };
@@ -501,17 +521,7 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
             if self.periods[axis].is_none() {
                 continue;
             }
-            let [low, high] = domain[axis];
-            let scale = (high - low).abs().max(1.0);
-            let at_end = |value: f64, end: f64| (value - end).abs() <= SEAM_RATIO * scale;
-            let opposite = if at_end(found[axis], high) {
-                Some(low)
-            } else if at_end(found[axis], low) {
-                Some(high)
-            } else {
-                None
-            };
-            let Some(opposite) = opposite else {
+            let Some(opposite) = other_end(domain[axis], found[axis]) else {
                 continue;
             };
             let mut restart = found;
@@ -659,12 +669,7 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
                 if axis == 1 {
                     return (minor != 0.0).then(|| 1.0 / minor.abs());
                 }
-                let latitude = if t.parameter_frame_reversed() {
-                    std::f64::consts::PI - uv[1]
-                } else {
-                    uv[1]
-                };
-                let cosine = latitude.portable_cos();
+                let cosine = self.torus_latitude_cos(uv[1])?;
                 let r = t.major_radius().get() + minor * cosine;
                 (r != 0.0).then(|| cosine.abs() / r.abs())
             }

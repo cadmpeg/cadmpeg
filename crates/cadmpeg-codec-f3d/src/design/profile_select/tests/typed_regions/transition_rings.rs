@@ -10,6 +10,7 @@ use crate::design::profile_select::{
     SketchCurveSelectionResolution,
 };
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::design::scope_members::Operands;
 use crate::loss::F3dLossCode;
 use crate::test_support::history::plane_faces;
 use cadmpeg_core::json;
@@ -26,7 +27,7 @@ use cadmpeg_f3d_native::records::topology::extrude_selection::{
 };
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
+use cadmpeg_ir::scalar::{FinitePoint2, UnitVector2};
 
 const BOTTOM: u64 = 103;
 const RIGHT: u64 = 106;
@@ -349,7 +350,7 @@ fn bind_with_work(
                 curve_resolution: &SketchCurveSelectionResolution {
                     groups: &groups,
                     paths: EntitySelectionPathResolution {
-                        operands: &[],
+                        operands: Operands::held(&[]),
                         profile_curves: &selections,
                         placements: &placements,
                         curve_identities: &curves,

@@ -3,7 +3,6 @@
 //! ([spec §1.4](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#14-external-references)).
 
 use super::identity::DesignAffineTransform;
-use cadmpeg_ir::transform::Transform;
 use serde::{Deserialize, Serialize};
 
 cadmpeg_core::named_optional_field!(
@@ -29,10 +28,17 @@ impl ComponentPathTransform {
 impl TryFrom<[[f64; 4]; 4]> for ComponentPathTransform {
     type Error = String;
     fn try_from(rows: [[f64; 4]; 4]) -> Result<Self, Self::Error> {
-        Transform::from_matrix(rows)
-            .filter(|transform| transform.rigid_deviation() <= EPS_PATH_ORTHONORMAL)
-            .ok_or("transform must be a finite orthonormal affine matrix")?;
-        Ok(Self(DesignAffineTransform::try_from(rows)?.chained()?))
+        Ok(Self(
+            DesignAffineTransform::try_from_checked(
+                rows,
+                |transform| {
+                    transform.orientation().is_some()
+                        && transform.rigid_deviation() <= EPS_PATH_ORTHONORMAL
+                },
+                "transform must be a finite orthonormal affine matrix",
+            )?
+            .chained()?,
+        ))
     }
 }
 

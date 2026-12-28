@@ -8,7 +8,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Angle;
-use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3, UnitVector3};
 
 use super::operation::{Operation, PatternLaw};
 use super::result::FeatureResult;

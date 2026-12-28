@@ -7,8 +7,8 @@ use super::{
     PatchConsumption, WritePath,
 };
 use crate::codec::write::test_support::CATALOG_WRITE_TARGETS;
-use crate::codec::FormatId;
 use crate::examples::unit_cube;
+use crate::ids::FormatId;
 use crate::report::check::{Check, Finding, ValidationReport};
 use crate::report::export::FidelityResolution;
 use crate::report::strictness::{code_name, Strictness};
@@ -174,7 +174,7 @@ fn cadir_encoder_drops_the_records_its_scope_excludes() {
     value["scope"] = cadmpeg_core::json!({"model": true, "design": false, "process": false});
     let (read, _, _) = CadIr::read(
         value.to_string().as_bytes(),
-        &crate::document::read::ReadOptions::default(),
+        &crate::read::ReadOptions::default(),
     )
     .expect("the read keeps the scope as written")
     .without_sidecar();
@@ -713,20 +713,18 @@ fn the_wrapper_charges_one_loss_per_omitted_nonempty_arena() {
 
 #[test]
 fn a_dropped_edit_is_an_error_named_by_its_record_kind() {
-    assert!(super::edit_dropped(
-        EntityKind::SourceAttribute,
-        "TEST",
-        "keeps",
-        Vec::<String>::new()
-    )
-    .is_none());
-    let loss = super::edit_dropped(
-        EntityKind::SourceAttribute,
-        "TEST",
-        "keeps these records as stored",
-        ["test:attribute#b", "test:attribute#a", "test:attribute#b"],
-    )
-    .unwrap();
+    assert!(
+        super::ListedExportLoss::EditDropped(EntityKind::SourceAttribute)
+            .note("TEST", "keeps", Vec::<String>::new())
+            .is_none()
+    );
+    let loss = super::ListedExportLoss::EditDropped(EntityKind::SourceAttribute)
+        .note(
+            "TEST",
+            "keeps these records as stored",
+            ["test:attribute#b", "test:attribute#a", "test:attribute#b"],
+        )
+        .unwrap();
     assert_eq!(loss.code.namespace(), "export");
     assert_eq!(loss.code.local_code(), "edit.dropped");
     assert_eq!(loss.severity, Severity::Error);
@@ -745,8 +743,9 @@ fn a_writer_reports_the_members_its_target_does_not_hold() {
     use cadmpeg_core::text::NonBlankString;
 
     use crate::design::feature::Driver;
+    use crate::design::nested_override::RepresentationRef;
     use crate::design::refs::ConfigurationRef;
-    use crate::products::{GeneratedFrom, Occurrence, Representation, RepresentationRef};
+    use crate::products::{GeneratedFrom, Occurrence, Representation};
     use crate::test_support::design as fixture;
 
     let mut ir = fixture::document();

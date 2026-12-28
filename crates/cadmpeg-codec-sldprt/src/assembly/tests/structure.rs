@@ -5,8 +5,9 @@ use super::{
     prototype, reference, synthetic_scan, tree, tree_with, unresolved, IDENTITY,
 };
 use crate::loss::SldprtLossCode;
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinitionKind, Storage};
+use cadmpeg_ir::products::{ProductDefinitionKind, Storage};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_test_support::ids::mint;
 
 #[test]

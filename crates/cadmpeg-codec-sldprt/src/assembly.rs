@@ -27,17 +27,18 @@ use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::ids::{IdentityKey, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 
 use cadmpeg_core::bytes::contains;
 
 use crate::container::{
     active_configuration_index, is_embedded_document, section_payload, unwrapped_name,
-    virtual_component_key, xml_text, ContainerScan,
+    virtual_component_key, xml_text_checked, ContainerScan,
 };
 use crate::dialect::walk_version;
 use crate::loss::{named, SldprtLossCode};
@@ -281,11 +282,18 @@ fn state_mirrors(
 fn listed_mirrors(
     ctx: &DecodeContext<'_>,
     keywords: Option<&[u8]>,
+    losses: &mut Vec<LossNote>,
 ) -> Result<Vec<mirror::ListedMirror>, CodecError> {
-    let Some(text) = keywords.and_then(xml_text) else {
+    let Some(decoded) = keywords.and_then(xml_text_checked) else {
         return Ok(Vec::new());
     };
-    let Some(document) = readable(ctx.parse_xml(&text, "parse SolidWorks mirror feature list"))?
+    if decoded.utf16_damaged {
+        losses.push(crate::container::utf16_damage_note(KEYWORDS_SECTION));
+    }
+    let Some(document) = readable(ctx.parse_xml(
+        decoded.text.as_ref(),
+        "parse SolidWorks mirror feature list",
+    ))?
     else {
         return Ok(Vec::new());
     };
@@ -425,7 +433,7 @@ pub(crate) fn read(
         "The assembly document has no readable `{TREE_SECTION}` section. No occurrence, \
          placement, or component reference is transferred."
     );
-    let mut native = match tree.map(xml_text) {
+    let mut native = match tree.map(xml_text_checked) {
         Some(Some(_)) if trees_differ => NativeAssembly::structure_given_up(
             ctx,
             &trees,
@@ -435,7 +443,19 @@ pub(crate) fn read(
                  transferred."
             ),
         )?,
-        Some(Some(text)) => native_project(ctx, &text, &trees, &virtual_sections, display)?,
+        Some(Some(decoded)) => {
+            let mut native = native_project(
+                ctx,
+                decoded.text.as_ref(),
+                &trees,
+                &virtual_sections,
+                display,
+            )?;
+            if decoded.utf16_damaged {
+                native.push_loss(crate::container::utf16_damage_note(TREE_SECTION));
+            }
+            native
+        }
         Some(None) => {
             NativeAssembly::structure_given_up(ctx, &trees, Cause::Unreadable, &unreadable)?
         }
@@ -527,8 +547,9 @@ pub(crate) fn read(
     projection.mates = mates.records;
     projection.carries_parasolid = carries_parasolid;
     if ctx.wants(Product::ModelingHistory) {
+        let listed = listed_mirrors(ctx, keywords, &mut projection.losses)?;
         projection.state_listed_mirrors(
-            &listed_mirrors(ctx, keywords)?,
+            &listed,
             mirror_streams(&configuration_payloads, active_configuration_index(scan)),
         );
     }
@@ -1116,7 +1137,7 @@ impl<'a> Walk<'_, 'a> {
                 continue;
             };
             let configuration = self.models.get(model).and_then(|data| data.configuration);
-            let document = cadmpeg_ir::products::ExternalDocument::path(path)
+            let document = cadmpeg_ir::ExternalDocument::path(path)
                 .with_object(configuration.unwrap_or_default());
             self.tally.linked.push(definition.to_string());
             self.native.push_link(native::AssemblyLink {

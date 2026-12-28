@@ -139,7 +139,7 @@ fn input_body_presence<'a>(
 }
 
 fn chain_body_presence<'a>(
-    layers: &[(&'a cadmpeg_ir::document::Topology, &FastSet<&'a str>)],
+    layers: &[(&'a cadmpeg_ir::brep::Topology, &FastSet<&'a str>)],
     bottom: Option<&Extent<'a>>,
     arena: &FastMap<&'a str, &'a Body>,
 ) -> (bool, bool) {

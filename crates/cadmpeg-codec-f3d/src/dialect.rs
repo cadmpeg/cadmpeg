@@ -139,7 +139,7 @@ pub(crate) fn dialect_losses(layers: &DialectLayers) -> Vec<LossNote> {
 
 fn archive_loss_text(matched: &DialectMatch, body: impl fmt::Display) -> String {
     match matched.declared().get(DECLARED_ARCHIVE_MEMBER) {
-        Some(member) => format!("archive member {member}: {body}"),
+        Some(member) => format!("archive member {member:?}: {body}"),
         None => format!("{body}"),
     }
 }

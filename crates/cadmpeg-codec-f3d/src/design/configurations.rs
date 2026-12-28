@@ -53,7 +53,7 @@ pub(crate) fn decode_configurations(
         let bytes = scan.entry_bytes(&entry.name)?;
         match decode_configuration_document(ctx, &entry.name, bytes) {
             Ok(document) => documents.push(document),
-            Err(error) if super::decode::record::is_fatal(&error) => return Err(error),
+            Err(error) if error.is_fatal() => return Err(error),
             Err(error) => {
                 let cause = cadmpeg_ir::unknown::part::Cause::Unreadable.of(&error);
                 given_up.extend(scan.give_up_entry(ctx, &entry.name, cause, error)?);

@@ -98,7 +98,7 @@ fn an_arc_record_of_a_spatial_sketch_names_a_point_on_its_axis() {
         let [arc] = arcs[..] else {
             panic!("one arc: {arcs:?}");
         };
-        let point = |point: cadmpeg_ir::units::FinitePoint3| {
+        let point = |point: cadmpeg_ir::scalar::FinitePoint3| {
             let point = point.get();
             [point.x, point.y, point.z]
         };

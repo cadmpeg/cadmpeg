@@ -25,8 +25,8 @@ use cadmpeg_f3d_native::records::{
     sketch_placement::DesignSketchPlacement,
     sketch_relations::{SketchConstraintKind, SketchRelation},
 };
-use cadmpeg_ir::geometry::nurbs::sameness::ParameterRelation;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::topology::sameness::ParameterRelation;
 use cadmpeg_ir::topology::Sense;
 use std::collections::{HashMap, HashSet};
 
@@ -473,7 +473,7 @@ fn rectangular_pattern_directions(
             });
         let count_parameter = source.count_parameter.clone();
         let (Some(direction), Some(spacing)) = (
-            cadmpeg_ir::units::UnitVector2::new(source.direction),
+            cadmpeg_ir::scalar::UnitVector2::new(source.direction),
             cadmpeg_ir::scalar::Length::new(spacing),
         ) else {
             return Ok(None);

@@ -86,7 +86,9 @@ pub(crate) enum Word {
     ImplicitOuter,
     LegacySingleParent,
     PlacedDirectrix,
+    PlacedFirstRail,
     PlacedGeneratrix,
+    PlacedSecondRail,
     PlacedSource,
     ReversedRail,
     Start,
@@ -103,7 +105,9 @@ impl Word {
             Self::ImplicitOuter => "implicit-outer",
             Self::LegacySingleParent => "legacy-single-parent",
             Self::PlacedDirectrix => "placed-directrix",
+            Self::PlacedFirstRail => "placed-first-rail",
             Self::PlacedGeneratrix => "placed-generatrix",
+            Self::PlacedSecondRail => "placed-second-rail",
             Self::PlacedSource => "placed-source",
             Self::ReversedRail => "reversed-rail",
             Self::Start => "start",
@@ -337,7 +341,7 @@ minter!(
 minter!(
     /// The drawing record named by this key.
     drawing,
-    cadmpeg_ir::drawings::DrawingId,
+    cadmpeg_ir::ids::DrawingId,
     "model",
     "drawing"
 );

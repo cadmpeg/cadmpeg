@@ -16,36 +16,33 @@ pub(super) const HELIX_RECORD_HEAD: [u8; 12] = [8, 0, 0, 0, 16, 0, 0, 0, 1, 0, 0
 
 pub(super) const HELIX_ZERO_RUN: usize = 200;
 
-pub(super) fn skip_helix_zeros(reader: &mut Reader<'_>) -> Res<()> {
-    let mut zeros = 0;
-    while reader.byte(reader.p + zeros)? == 0 && zeros < HELIX_ZERO_RUN {
-        zeros += 1;
-    }
+pub(super) fn skip_helix_zeros(reader: &mut Reader<'_>) {
+    let zeros = reader.zero_run(reader.p, HELIX_ZERO_RUN);
     reader.skip(zeros);
-    Ok(())
 }
 
 /// The table of range records in front of a helix's display objects: [`HELIX_TABLE_MARK`] and records. A record is
-/// [`HELIX_RECORD_HEAD`], a u32 count of `1` or `2` and that many f64. Returns the number of records, `0` where the
-/// table is absent.
-pub(super) fn helix_table(reader: &mut Reader<'_>) -> Res<usize> {
+/// [`HELIX_RECORD_HEAD`], a u32 count of `1` or `2` and that many f64. Returns the values of each record, empty where
+/// the table is absent.
+pub(super) fn helix_table(reader: &mut Reader<'_>) -> Res<Vec<Vec<f64>>> {
     if !reader.eq(reader.p, &HELIX_TABLE_MARK)
         || !reader.eq(reader.p + HELIX_TABLE_MARK.len(), &HELIX_RECORD_HEAD)
     {
-        return Ok(0);
+        return Ok(Vec::new());
     }
     reader.skip(HELIX_TABLE_MARK.len());
-    let mut records = 0;
+    let mut records = Vec::new();
     while reader.eq(reader.p, &HELIX_RECORD_HEAD) {
         reader.skip(HELIX_RECORD_HEAD.len());
         let count = reader.u32()?;
         if !matches!(count, 1 | 2) {
             return Err(bad("helix table record"));
         }
+        let mut values = Vec::with_capacity(usize::try_from(count).unwrap_or(2));
         for _ in 0..count {
-            reader.f64()?;
+            values.push(reader.f64()?);
         }
-        records += 1;
+        records.push(values);
     }
     Ok(records)
 }
@@ -96,10 +93,12 @@ pub(crate) fn helix(reader: &mut Reader<'_>) -> Res<V> {
             pitch_m,
         });
     }
-    skip_helix_zeros(reader)?;
-    let records = helix_table(reader)?;
-    if records != 0 {
-        skip_helix_zeros(reader)?;
+    skip_helix_zeros(reader);
+    let ranges = helix_table(reader)?;
+    let records = ranges.len();
+    if !ranges.is_empty() {
+        reader.helix_ranges.push((number, ranges));
+        skip_helix_zeros(reader);
     }
     let mut dims = Vec::new();
     displays(reader, &mut dims)?;
@@ -111,4 +110,24 @@ pub(crate) fn helix(reader: &mut Reader<'_>) -> Res<V> {
         ("table", len_v(records)?),
         ("dims", len_v(dims.len())?),
     ]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{helix_table, HELIX_RECORD_HEAD, HELIX_TABLE_MARK};
+    use crate::test_support::carchive::read_with;
+
+    #[test]
+    fn helix_table_keeps_range_record_values() {
+        let mut bytes = HELIX_TABLE_MARK.to_vec();
+        bytes.extend_from_slice(&HELIX_RECORD_HEAD);
+        bytes.extend_from_slice(&1_u32.to_le_bytes());
+        bytes.extend_from_slice(&0.002_f64.to_le_bytes());
+        bytes.extend_from_slice(&HELIX_RECORD_HEAD);
+        bytes.extend_from_slice(&2_u32.to_le_bytes());
+        bytes.extend_from_slice(&0.004_f64.to_le_bytes());
+        bytes.extend_from_slice(&1.5_f64.to_le_bytes());
+        let ranges = read_with(&bytes, None, |reader| helix_table(reader).unwrap());
+        assert_eq!(ranges, vec![vec![0.002], vec![0.004, 1.5]]);
+    }
 }

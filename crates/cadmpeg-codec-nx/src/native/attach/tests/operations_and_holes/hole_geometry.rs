@@ -16,7 +16,8 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
     use crate::native::features::holes::SimpleHoleFamily;
     use crate::native::features::holes::SimpleHoleForm;
     use crate::native::operation::{ChamferSize, HolePosition};
-    use cadmpeg_ir::document::{CadIr, Topology};
+    use cadmpeg_ir::brep::Topology;
+    use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, Surface};
     use cadmpeg_ir::ids::{
         BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, RegionId, ShellId, SurfaceId, VertexId,
@@ -231,9 +232,9 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 std::collections::BTreeMap::from([(
                     operations[1].clone(),
                     HolePosition::Axis {
-                        origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
+                        origin: cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
                             .unwrap(),
-                        axis: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 1.0, 0.0))
+                        axis: cadmpeg_ir::scalar::NonzeroVector3::new(Vector3::new(0.0, 1.0, 0.0))
                             .unwrap(),
                     },
                 )])
@@ -266,9 +267,9 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 std::collections::BTreeMap::from([(
                     operations[1].clone(),
                     HolePosition::Axis {
-                        origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
+                        origin: cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
                             .unwrap(),
-                        axis: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 1.0, 0.0))
+                        axis: cadmpeg_ir::scalar::NonzeroVector3::new(Vector3::new(0.0, 1.0, 0.0))
                             .unwrap(),
                     },
                 )])
@@ -325,9 +326,9 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 std::collections::BTreeMap::from([(
                     operations[1].clone(),
                     HolePosition::Axis {
-                        origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
+                        origin: cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
                             .unwrap(),
-                        axis: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 1.0, 0.0))
+                        axis: cadmpeg_ir::scalar::NonzeroVector3::new(Vector3::new(0.0, 1.0, 0.0))
                             .unwrap(),
                     },
                 )])
@@ -779,6 +780,43 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                     )
                     .unwrap()
                 );
+                // B:D07/nx-cylindrical-face-extraction#2: chamfer cone inner circle
+                // differing from bore radius by roundoff within linear_tolerance still matches.
+                let mut inner_roundoff = chamfered.clone();
+                for curve in &mut inner_roundoff.geometry.curves {
+                    if !curve.id.as_str().contains("#cone-curve-") {
+                        continue;
+                    }
+                    let CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)) =
+                        &mut curve.geometry
+                    else {
+                        continue;
+                    };
+                    if (circle.radius().get() - 2.55).abs() < 1.0e-6 {
+                        let center = circle.center().get();
+                        let axis = circle.frame().axis().as_raw();
+                        let ref_dir = circle.frame().reference().as_raw();
+                        *circle = cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                            center,
+                            *axis,
+                            *ref_dir,
+                            circle.radius().get() + 1.0e-15,
+                        )
+                        .unwrap();
+                    }
+                }
+                assert_eq!(
+                    simple_hole_chamfers(
+                        default_ctx,
+                        &HoleGeometry::new(&inner_roundoff),
+                        &templates,
+                        &outputs
+                    )
+                    .unwrap()
+                    .len(),
+                    2,
+                    "chamfer cone inner circle differing by 1e-15 must match bore radius"
+                );
                 let mut sheet = chamfered.clone();
                 sheet.geometry.bodies[0].kind = BodyKind::Sheet;
                 assert!(simple_hole_chamfers(
@@ -863,7 +901,7 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 .unwrap()
                 .is_empty());
 
-                let mut mismatched = ir;
+                let mut mismatched = ir.clone();
                 let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) =
                     &mut mismatched.geometry.surfaces[1].geometry
                 else {
@@ -881,10 +919,133 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                     radius,
                 )
                 .unwrap();
+                let groups = [group];
                 assert!(
-                    simple_hole_diameters(&mismatched, &templates, &[group], &outputs,).is_empty()
+                    simple_hole_diameters(&mismatched, &templates, &groups, &outputs,).is_empty()
+                );
+
+                // B:D07/nx-cylindrical-face-extraction#2: radii differing by
+                // roundoff within linear_tolerance must still agree.
+                let mut roundoff = ir;
+                let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) =
+                    &mut roundoff.geometry.surfaces[1].geometry
+                else {
+                    panic!("unexpected branch")
+                };
+                let origin = cylinder_surface.origin();
+                let axis = cylinder_surface.frame().axis().as_raw();
+                let ref_direction = cylinder_surface.frame().reference().as_raw();
+                let radius = cylinder_surface.radius().get() + 1.0e-15_f64;
+                *cylinder_surface = cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                    *origin,
+                    *axis,
+                    *ref_direction,
+                    radius,
+                )
+                .unwrap();
+                for curve_index in [2, 3] {
+                    let CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)) =
+                        &mut roundoff.geometry.curves[curve_index].geometry
+                    else {
+                        panic!("unexpected branch")
+                    };
+                    let center = circle_curve.center().get();
+                    let axis = circle_curve.frame().axis().as_raw();
+                    let ref_direction = circle_curve.frame().reference().as_raw();
+                    let radius = circle_curve.radius().get() + 1.0e-15_f64;
+                    *circle_curve = cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                        center,
+                        *axis,
+                        *ref_direction,
+                        radius,
+                    )
+                    .unwrap();
+                }
+                assert!(
+                    !simple_hole_diameters(&roundoff, &templates, &groups, &outputs).is_empty(),
+                    "bore radii differing by 1e-15 must agree within linear tolerance"
                 );
             }
         });
     });
+}
+
+#[test]
+fn circular_loop_geometry_rejects_misalignment_above_angular_tolerance() {
+    use crate::native::attach::feature_projection::{circular_loop_geometry, CarrierIndex};
+    use cadmpeg_ir::document::CadIr;
+    use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, LoopId};
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, Sense};
+
+    let mut ir = CadIr::empty();
+    let loop_id = mint::<LoopId>("test:model:entity#loop");
+    let tilt = 1.0e-3_f64;
+    let unit = tilt.hypot(1.0);
+    let axes = [
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(tilt / unit, 0.0, 1.0 / unit),
+    ];
+    for (ordinal, axis) in axes.into_iter().enumerate() {
+        let curve = CurveId::mint(format!("test:model:entity#c-{ordinal}")).unwrap();
+        let edge = EdgeId::mint(format!("test:model:entity#e-{ordinal}")).unwrap();
+        let coedge = CoedgeId::mint(format!("test:model:entity#ce-{ordinal}")).unwrap();
+        ir.geometry.curves.push(Curve::new(
+            curve.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+                cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    axis,
+                    Vector3::new(0.0, 1.0, 0.0),
+                    5.0,
+                )
+                .unwrap(),
+            )),
+        ));
+        ir.geometry
+            .edges
+            .push(Edge::new(edge.clone(), EdgeCarrier::Curve(curve)));
+        ir.geometry.coedges.push(Coedge::new(
+            coedge.clone(),
+            loop_id.clone(),
+            edge,
+            coedge,
+            Sense::Forward,
+        ));
+    }
+    let carriers = CarrierIndex::new(&ir);
+    assert!(
+        circular_loop_geometry(&carriers, &loop_id, 1.0e-6, 1.0e-6).is_none(),
+        "1e-3 rad misalignment must be rejected under 1e-6 rad angular tolerance"
+    );
+}
+
+#[test]
+fn connected_solid_body_faces_rejects_transformed_body() {
+    use crate::native::attach::feature_projection::SolidBodyIndex;
+    use cadmpeg_ir::document::CadIr;
+    use cadmpeg_ir::ids::{BodyId, RegionId, ShellId};
+    use cadmpeg_ir::topology::{Body, BodyKind, Region, Shell};
+
+    let mut ir = CadIr::empty();
+    let body_id = mint::<BodyId>("test:model:entity#body");
+    let region_id = mint::<RegionId>("test:model:entity#region");
+    let shell_id = mint::<ShellId>("test:model:entity#shell");
+    let body = Body {
+        transform: Some(cadmpeg_ir::transform::Transform::identity()),
+        ..Body::new(body_id.clone(), BodyKind::Solid)
+    };
+    ir.geometry.bodies.push(body);
+    ir.geometry.regions.push(Region::new(
+        region_id.clone(),
+        body_id.clone(),
+        vec![shell_id.clone()],
+    ));
+    ir.geometry.shells.push(Shell::new(shell_id, region_id));
+    let index = SolidBodyIndex::new(&ir);
+    assert!(
+        index.connected_solid_body_faces(&body_id).is_none(),
+        "connected_solid_body_faces must reject bodies with body.transform.is_some()"
+    );
 }

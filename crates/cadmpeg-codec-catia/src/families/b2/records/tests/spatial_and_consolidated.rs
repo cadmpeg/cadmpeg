@@ -93,7 +93,7 @@ fn offset_support_binding_scales_each_nurbs_parameter_domain() {
     })
     .unwrap();
     let interval = |range: [f64; 2]| {
-        cadmpeg_ir::topology::IncreasingParameterInterval::new(range)
+        cadmpeg_ir::scalar::IncreasingParameterInterval::new(range)
             .expect("fixture interval is finite and increasing")
     };
     let exact = crate::families::b2::records::B2OffsetSupport {

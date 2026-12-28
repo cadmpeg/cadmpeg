@@ -94,9 +94,16 @@ struct FrameFacts {
     checksum: bool,
 }
 
+#[derive(Clone, Copy)]
+struct BlockHeader {
+    kind: u32,
+    declared: u64,
+}
+
 enum FrameFault {
     Truncated,
     ReservedBlock,
+    BlockTooLarge,
 }
 
 impl From<FrameFault> for CodecError {
@@ -104,6 +111,7 @@ impl From<FrameFault> for CodecError {
         Self::malformed(match fault {
             FrameFault::Truncated => "truncated Zstandard frame",
             FrameFault::ReservedBlock => "reserved Zstandard block type",
+            FrameFault::BlockTooLarge => "Zstandard block size exceeds its frame's maximum",
         })
     }
 }
@@ -180,21 +188,10 @@ impl ZstdDecoder<'_, '_> {
                 continue;
             };
             if frame.decoder.can_collect() == 0 && !frame.decoder.is_finished() {
-                frame.decode_block()?;
+                let header = frame.peek_block()?;
+                frame.decode_block(header)?;
             }
-            let produced = frame
-                .decoder
-                .read(&mut bytes[..capacity])
-                .map_err(|error| malformed(&error))?;
-            frame.produced += u64_from_index(produced);
-            if frame
-                .content_size
-                .is_some_and(|declared| frame.produced > declared)
-            {
-                return Err(CodecError::Malformed(
-                    "Zstandard frame regenerates more than its declared content size".into(),
-                ));
-            }
+            let produced = frame.read_output(&mut bytes[..capacity])?;
             if frame.decoder.is_finished() && frame.decoder.can_collect() == 0 {
                 self.close_frame()?;
                 if self.input.is_empty() {
@@ -216,9 +213,23 @@ impl ZstdDecoder<'_, '_> {
         let Some(facts) = inspected.data else {
             return Ok(());
         };
+        self.frame = Some(ActiveFrame::open(source, facts)?);
+        Ok(())
+    }
+
+    fn close_frame(&mut self) -> Result<(), CodecError> {
+        let Some(frame) = self.frame.take() else {
+            return Ok(());
+        };
+        frame.close()
+    }
+}
+
+impl<'input> ActiveFrame<'input> {
+    fn open(source: &'input [u8], facts: FrameFacts) -> Result<Self, CodecError> {
         let mut decoder = FrameDecoder::new();
         decoder.set_max_window_size(facts.window);
-        let mut frame = ActiveFrame {
+        let mut frame = Self {
             decoder,
             source,
             window: facts.window,
@@ -231,57 +242,22 @@ impl ZstdDecoder<'_, '_> {
             .decoder
             .init(&mut frame.source)
             .map_err(|error| zstd_error(&error, facts.window))?;
-        self.frame = Some(frame);
-        Ok(())
+        Ok(frame)
     }
 
-    /// The checks libzstd makes at the end of a frame and `ruzstd` leaves to its caller.
-    fn close_frame(&mut self) -> Result<(), CodecError> {
-        let Some(frame) = self.frame.take() else {
-            return Ok(());
-        };
-        // `ruzstd` reads the frame's content checksum and never compares it. `None` on the
-        // declared side is a frame without one, which is legal and is what most encoders write.
-        if let (Some(declared), Some(computed)) = (
-            frame.decoder.get_checksum_from_data(),
-            frame.decoder.get_calculated_checksum(),
-        ) {
-            if declared != computed {
-                return Err(CodecError::Malformed(
-                    "Zstandard content checksum mismatch".into(),
-                ));
-            }
-        }
-        if frame
-            .content_size
-            .is_some_and(|declared| declared != frame.produced)
-        {
-            return Err(CodecError::Malformed(
-                "Zstandard frame does not regenerate its declared content size".into(),
-            ));
-        }
-        if !frame.source.is_empty() {
-            return Err(CodecError::Malformed(
-                "Zstandard decoder stopped before the end of its frame".into(),
-            ));
-        }
-        Ok(())
-    }
-}
-
-impl ActiveFrame<'_> {
-    fn decode_block(&mut self) -> Result<(), CodecError> {
-        let header = View::u24_le_at(self.source, 0)
-            .ok_or_else(|| CodecError::Malformed("truncated Zstandard stream".into()))?;
+    fn peek_block(&self) -> Result<BlockHeader, FrameFault> {
+        let header = View::u24_le_at(self.source, 0).ok_or(FrameFault::Truncated)?;
         let kind = (header >> 1) & 3;
         let declared = u64::from(header >> 3);
         // libzstd holds the header's size field to min(window, 128 KiB) for every block
         // type; `ruzstd` holds it to 128 KiB alone.
         if declared > self.block_maximum {
-            return Err(CodecError::Malformed(
-                "Zstandard block size exceeds its frame's maximum".into(),
-            ));
+            return Err(FrameFault::BlockTooLarge);
         }
+        Ok(BlockHeader { kind, declared })
+    }
+
+    fn decode_block(&mut self, header: BlockHeader) -> Result<(), CodecError> {
         self.decoder
             .decode_blocks(&mut self.source, BlockDecodingStrategy::UptoBlocks(1))
             .map_err(|error| zstd_error(&error, self.window))?;
@@ -294,11 +270,11 @@ impl ActiveFrame<'_> {
             Some(collectable)
         } else if collectable != 0 {
             self.window.checked_add(collectable)
-        } else if kind == 2 {
+        } else if header.kind == 2 {
             None
         } else {
             self.buffered
-                .and_then(|buffered| buffered.checked_add(declared))
+                .and_then(|buffered| buffered.checked_add(header.declared))
         };
         if let Some(length) = length {
             let before = self.buffered.unwrap_or(self.window);
@@ -312,6 +288,53 @@ impl ActiveFrame<'_> {
             }
         }
         self.buffered = length.map(|length| length.min(self.window));
+        Ok(())
+    }
+
+    fn read_output(&mut self, dst: &mut [u8]) -> Result<usize, CodecError> {
+        let produced = self.decoder.read(dst).map_err(|error| malformed(&error))?;
+        self.produced = self
+            .produced
+            .checked_add(u64_from_index(produced))
+            .ok_or_else(|| CodecError::Malformed("Zstandard output size overflow".into()))?;
+        if self
+            .content_size
+            .is_some_and(|declared| self.produced > declared)
+        {
+            return Err(CodecError::Malformed(
+                "Zstandard frame regenerates more than its declared content size".into(),
+            ));
+        }
+        Ok(produced)
+    }
+
+    /// The checks libzstd makes at the end of a frame and `ruzstd` leaves to its caller.
+    fn close(self) -> Result<(), CodecError> {
+        // `ruzstd` reads the frame's content checksum and never compares it. `None` on the
+        // declared side is a frame without one, which is legal and is what most encoders write.
+        if let (Some(declared), Some(computed)) = (
+            self.decoder.get_checksum_from_data(),
+            self.decoder.get_calculated_checksum(),
+        ) {
+            if declared != computed {
+                return Err(CodecError::Malformed(
+                    "Zstandard content checksum mismatch".into(),
+                ));
+            }
+        }
+        if self
+            .content_size
+            .is_some_and(|declared| declared != self.produced)
+        {
+            return Err(CodecError::Malformed(
+                "Zstandard frame does not regenerate its declared content size".into(),
+            ));
+        }
+        if !self.source.is_empty() {
+            return Err(CodecError::Malformed(
+                "Zstandard decoder stopped before the end of its frame".into(),
+            ));
+        }
         Ok(())
     }
 }

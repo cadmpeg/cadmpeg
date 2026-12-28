@@ -392,7 +392,7 @@ fn fixture(
         node: Node::feature(&source.identity, source.id(), 0, None).expect("node"),
         operation: Operation::MoveFaces {
             faces: FaceRead::Native(properties[0].id()),
-            direction: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            direction: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             distance: cadmpeg_ir::scalar::Length::new(2.0).expect("length"),
         },
     };
@@ -532,6 +532,7 @@ fn thread(native: String, diameter: Option<f64>) -> Operation {
         designation: None,
         diameter: diameter.and_then(cadmpeg_ir::scalar::PositiveLength::new),
         pitch: None,
+        decimal_comma_assumed: false,
     }
 }
 
