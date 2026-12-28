@@ -635,17 +635,6 @@ pub(crate) fn decode_two_chart_second_coordinate(
     ieee7_dict(data, offset, head)
 }
 
-pub(crate) fn decode_datum_outline_coordinate(
-    data: &[u8],
-    offset: usize,
-    cache: &ScalarCache,
-) -> Option<(f64, usize)> {
-    if matches!(data.get(offset), Some(0x45 | 0x5c)) {
-        return None;
-    }
-    decode_second_coordinate_lane(data, offset, cache)
-}
-
 fn decode_second_coordinate_lane(
     data: &[u8],
     offset: usize,
@@ -715,6 +704,9 @@ pub(crate) fn decode_named_local_system_coordinate(
     }
     if slot == 6 && data.get(offset) == Some(&0x41) {
         return ieee8(data, offset, 0xbf);
+    }
+    if data.get(offset) == Some(&0x52) {
+        return ieee7_dict(data, offset, positive_dict_head(0x52)?);
     }
     if data.get(offset) == Some(&0x5d) {
         return ieee7_dict(data, offset, 0xbfd2);
@@ -798,7 +790,7 @@ pub(crate) fn decode_named_positive_dict_scalar(
 pub(crate) fn is_named_local_system_coordinate_opener(byte: u8) -> bool {
     matches!(
         byte,
-        0x0e | 0x28 | 0x2c | 0x41 | 0x45 | 0x4c..=0x4d | 0x50 | 0x54 | 0x5c..=0xdf
+        0x0e | 0x28 | 0x2c | 0x41 | 0x45 | 0x4c..=0x4d | 0x50 | 0x52 | 0x54 | 0x5c..=0xdf
     )
 }
 
@@ -2534,7 +2526,8 @@ fn rotation_pcurve_literal(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
     let mut view = View::over_retained(body);
     view.seek(cursor)?;
     let old_constant = |tag| match tag {
-        0x0e => Some(0.5_f64),
+        0x0d => Some(0.25_f64),
+        0x0e => Some(0.5),
         0x0f => Some(1.0),
         0x10 => Some(-1.0),
         0x11 => Some(std::f64::consts::PI),
@@ -2544,6 +2537,7 @@ fn rotation_pcurve_literal(body: &[u8], cursor: usize) -> Option<(f64, usize)> {
     };
     let expanded_constant = |tag| match tag {
         0x04 => Some(f64::from_bits(0x3fef_ffff_ffff_ffff)),
+        0x0d => Some(0.25),
         0x0e => Some(0.5_f64),
         0x0f => Some(1.0),
         0x10 => Some(-1.0),
@@ -2607,6 +2601,7 @@ pub(crate) fn two_chart_constant_literal(body: &[u8], cursor: usize) -> Option<(
     }
     let base = match view.u8()? {
         0x04 => f64::from_bits(0x3fef_ffff_ffff_ffff),
+        0x0d => 0.25,
         0x0e => 0.5,
         0x0f => 1.0,
         0x10 => -1.0,

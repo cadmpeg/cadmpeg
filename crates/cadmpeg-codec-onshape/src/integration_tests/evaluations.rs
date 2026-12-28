@@ -314,3 +314,36 @@ fn rollback_leftover_vertex_is_kept_as_a_free_vertex() {
         .any(|loss| { loss.code.to_string() == "onshape/history.evaluation-vertex-unowned" }));
     crate::test_support::review::validate(result);
 }
+
+#[test]
+fn rollback_evaluation_resolves_fillet_edge_picks() {
+    let result = decode(&fixture("plate-fillet"));
+    let op = crate::test_support::review::design_operation(result.ir(), "Corner round");
+    assert_eq!(
+        op["value"]["sets"][0]["edges"]["picks"]["value"][0]["resolved"],
+        json!([{"kind": "edge", "value": "onshape:model:edge#upright"}]),
+        "{op}"
+    );
+}
+
+#[test]
+fn rollback_evaluation_resolves_fillet_edge_picks_with_tangent_propagation() {
+    let bytes = crate::test_support::review::edit(&fixture("plate-fillet"), |path, value| {
+        if path.ends_with("/features.json") {
+            value["features"][2]["parameters"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"parameterId": "tangentPropagation", "value": true}));
+        }
+    });
+    let result = decode(&bytes);
+    let op = crate::test_support::review::design_operation(result.ir(), "Corner round");
+    let picks = &op["value"]["sets"][0]["edges"]["picks"];
+    assert_eq!(picks["kind"], "rule", "{op}");
+    assert_eq!(
+        picks["value"]["terms"][0]["seeds"][0]["resolved"],
+        json!([{"kind": "edge", "value": "onshape:model:edge#upright"}]),
+        "{op}"
+    );
+    crate::test_support::review::validate(result);
+}

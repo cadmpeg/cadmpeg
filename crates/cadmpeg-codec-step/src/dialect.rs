@@ -499,7 +499,20 @@ impl StepSchema {
         !matches!(self, Self::Ap203Edition1)
     }
 
+    pub(crate) const fn operator_2d_entity(self) -> &'static str {
+        match self {
+            Self::Ap203Edition1 => "CARTESIAN_TRANSFORMATION_OPERATOR",
+            _ => "CARTESIAN_TRANSFORMATION_OPERATOR_2D",
+        }
+    }
+
     pub(crate) const fn supports_visibility(self) -> bool {
+        !matches!(self, Self::Ap203Edition1)
+    }
+
+    /// Whether the schema defines `context_dependent_over_riding_styled_item`
+    /// for occurrence-scoped style overrides.
+    pub(crate) const fn supports_occurrence_style_overrides(self) -> bool {
         !matches!(self, Self::Ap203Edition1)
     }
 

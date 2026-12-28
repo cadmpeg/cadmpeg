@@ -416,10 +416,7 @@ fn consumed_body<'a>(native: &'a F3dNative, scope: &DesignParameterScope) -> Opt
             .separated_bodies
             .iter()
             .all(|body| body.value != record)
-        && scope
-            .reference_members()
-            .values()
-            .all(|member| *member != record);
+        && !scope.names_record(record);
     if !grouped || !distinct {
         return None;
     }

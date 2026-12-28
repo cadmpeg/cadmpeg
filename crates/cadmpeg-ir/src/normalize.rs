@@ -21,11 +21,6 @@
 //! reads only facts gathered before the walk, and keeps the value's
 //! meaning, so a record given up part way means what it meant. The wrapper
 //! reports the records given up (§3.1).
-//!
-//! D48, a dimension bound to a minted parameter whose expression negates one
-//! reference, is not rewritten: no record states that a parameter was
-//! minted rather than read, so a source parameter `-d3` and a minted one are
-//! one value here (interim; inventory gap 20261119-N1-1).
 
 mod constructions;
 mod process;

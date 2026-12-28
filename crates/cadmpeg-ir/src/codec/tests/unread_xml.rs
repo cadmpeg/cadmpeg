@@ -30,6 +30,7 @@ fn unread_doctype_parts_are_charged_once_as_decode_losses() {
             decoded(unit_cube().expect("valid unit cube fixture")),
             crate::format_id!("test"),
             &Strictness::default(),
+            crate::codec::ContentDigest::Record,
         )
         .expect("decode result")
     };

@@ -96,7 +96,7 @@ fn constant_bits(selector: u8) -> Option<u64> {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum ScalarLane {
+pub(crate) enum ScalarLane {
     Fillet,
     SurfaceRow,
 }
@@ -144,7 +144,7 @@ fn decode_scalar_run(
             scalar::be_f64(raw)
         }
         0x03..=0x18 => f64::from_bits(lane.constant(head)?),
-        0xeb => return None,
+        0xeb if matches!(lane, ScalarLane::Fillet) => return None,
         _ => scalar::frame_scalar(head, &mut view)?,
     };
     value
@@ -156,7 +156,7 @@ fn read_scalars(body: &[u8], offset: usize, count: usize) -> Option<(Vec<f64>, u
     read_scalars_with(body, offset, count, ScalarLane::Fillet)
 }
 
-pub(super) fn read_scalars_with(
+pub(crate) fn read_scalars_with(
     body: &[u8],
     offset: usize,
     count: usize,

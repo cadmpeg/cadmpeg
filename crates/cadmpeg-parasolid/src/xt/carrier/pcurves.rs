@@ -4518,7 +4518,7 @@ pub(crate) fn attach_tolerant_edge_intersections_with_budget(
     profiles: XtProfiles<'_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let mut procedural_admission =
-        cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
+        cadmpeg_ir::document::procedural::ProceduralIndex::new(&ir.geometry);
 
     let candidates = {
         struct Probe<'a> {
@@ -4984,8 +4984,14 @@ pub(super) fn pcurve_matches_edge_endpoint_contract(
         .into_iter()
         .flatten()
         .fold(0.0_f64, f64::max);
+    let coord_scale = coincident_surface
+        .into_iter()
+        .chain(edge_endpoints)
+        .flat_map(|point| [point.x.abs(), point.y.abs(), point.z.abs()])
+        .fold(0.0_f64, f64::max);
+    let rounding = (64.0 * f64::EPSILON * coord_scale.max(allowance)).min(LINEAR_RESOLUTION_MM);
     EndMisses::new(coincident_surface, edge_endpoints)
-        .within(allowance)
+        .within(allowance + rounding)
         .is_some()
 }
 

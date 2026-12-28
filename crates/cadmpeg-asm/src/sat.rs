@@ -699,11 +699,6 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
         invalid_utf8: None,
     };
     let mut records = Vec::new();
-    if let Some(avail) = bytes.len().checked_sub(pos) {
-        if let Ok(count) = usize::try_from(header.entity_count) {
-            records.reserve(count.min(avail / 4));
-        }
-    }
     let mut terminator = None;
     let mut framing = Vec::new();
     let mut incomplete = None;
@@ -713,12 +708,6 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
     let mut admitted_entities = 0_u64;
     let mut prims: Vec<Prim> = Vec::with_capacity(32);
     let mut tokens: Vec<Token> = Vec::with_capacity(32);
-    ctx.admit_entities(
-        header.entity_count,
-        &mut admitted_entities,
-        "preflight SAT header entities",
-    )
-    .map_err(StreamFailure::from_operation)?;
     'stream: loop {
         let table_complete = terminator.is_some()
             || record_count.is_some_and(|count| {
@@ -733,9 +722,7 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
             let mut end = next;
             let mut next_header = match parse_header(bytes, &mut end) {
                 Ok(header) => header,
-                Err(error @ (StreamFailure::Resource(_) | StreamFailure::Operation(_))) => {
-                    return Err(error)
-                }
+                Err(error) if error.is_refusal() => return Err(error),
                 Err(error) => {
                     let layout = bytes[next..]
                         .split(|byte| is_ws(*byte))
@@ -763,21 +750,6 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
             record_segments.push(segment_start..records.len());
             push_diagnostic(&mut framing, StreamDiagnosticKind::Metadata, reader.pos, format_args!("a new SAT header at byte {next} starts an independent reference table; tables are rebased separately"));
             framing.append(&mut next_header.diagnostics);
-            let population = cadmpeg_core::decode::u64_from_index(records.len())
-                .checked_add(next_header.entity_count)
-                .ok_or_else(|| {
-                    StreamFailure::Malformed(StreamError {
-                        format: StreamFormat::Text,
-                        offset: next,
-                        reason: "segment entity count overflows the stream population".to_owned(),
-                    })
-                })?;
-            ctx.admit_entities(
-                population,
-                &mut admitted_entities,
-                "preflight SAT segment entities",
-            )
-            .map_err(StreamFailure::from_operation)?;
             scale = next_header.scale().get();
             segment_scales.push((records.len(), scale));
             record_count = next_header.record_count;
@@ -873,15 +845,12 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
                     })
                 })?;
         }
-        let population = cadmpeg_core::decode::u64_from_index(records.len() + 1);
-        if population > admitted_entities {
-            ctx.admit_entities(
-                population,
-                &mut admitted_entities,
-                "admit SAT native records",
-            )
-            .map_err(StreamFailure::from_operation)?;
-        }
+        ctx.admit_entities(
+            cadmpeg_core::decode::u64_from_index(records.len() + 1),
+            &mut admitted_entities,
+            "admit SAT native records",
+        )
+        .map_err(StreamFailure::from_operation)?;
 
         let record_tokens: std::sync::Arc<[Token]> = tokens.drain(..).collect();
         if prims.capacity() > 4096 {
@@ -2333,7 +2302,7 @@ mod tests {
 
     #[test]
     fn sat_framing_refuses_entities_before_record_materialization() {
-        let source = asm_stream("point $-1 -1 $-1 10 0 0 #\n");
+        let source = asm_stream("point $-1 -1 $-1 10 0 0 #\npoint $-1 -1 $-1 20 0 0 #\n");
         let arena = DecodeArena::new();
         let mut policy = DecodePolicy::service();
         policy.limits.max_entities = 1;
@@ -2349,7 +2318,7 @@ mod tests {
                 .expect("parse the point stream")
                 .records
                 .len(),
-            1
+            2
         );
     }
 
