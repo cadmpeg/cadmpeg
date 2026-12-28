@@ -1002,6 +1002,43 @@ synthetic",
         ));
     }
 
+    #[cfg(feature = "xt")]
+    #[test]
+    fn parasolid_xmt_bin_and_xmt_txt_resolve_to_the_xt_codec() {
+        let catalog = InputCatalog::with_builtins();
+        registered_descriptor(&catalog, "xt", &["x_b", "x_t", "xmt_bin", "xmt_txt"]);
+        assert_eq!(
+            crate::Format::from_name("xt").expect("embedded registry loads"),
+            Some(crate::Format::Xt)
+        );
+        assert_eq!(
+            crate::Format::from_extension("xmt_bin"),
+            Some(crate::Format::Xt)
+        );
+        assert_eq!(crate::Format::from_extension("xmt_txt"), None);
+        assert_eq!(
+            crate::Format::read_only_extension("xmt_txt"),
+            Some(crate::Format::Xt)
+        );
+
+        let banner = concat!(
+            "**ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz**************************\n",
+            "**PARASOLID !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~0123456789**************************\n",
+        );
+        let xmt_bin = format!(
+            "{banner}**PART1;\nFORMAT=binary;GUISE=transmit;FILE=part.xmt_bin;\n\
+             **PART2;\nSCH=SCH_999_13006;USFLD_SIZE=0;\n\
+             **END_OF_HEADER*****************************************************************\nPS"
+        );
+        let xmt_txt = format!(
+            "{banner}**PART1;\nFORMAT=text;GUISE=transmit;FILE=part.xmt_txt;\n\
+             **PART2;\nSCH=SCH_999_13006;USFLD_SIZE=0;\n\
+             **END_OF_HEADER*****************************************************************\nT"
+        );
+        assert_detected_as(&catalog, xmt_bin.as_bytes(), "xt");
+        assert_detected_as(&catalog, xmt_txt.as_bytes(), "xt");
+    }
+
     #[test]
     fn resolve_source_shares_forced_and_detected_paths() {
         let catalog = InputCatalog::with_builtins();
