@@ -448,19 +448,6 @@ fn section_segment_radius_constraint(
     Ok(SectionRelation::new(id, definition, None).map(|constraint| (constraint, binding.offset)))
 }
 
-pub(in super::super) fn section_segment_radius_constraints(
-    definition: &crate::feature::definitions::FeatureDefinition,
-    sketch: &SketchId,
-) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
-    let mut constraints = Vec::new();
-    for binding in section_segment_radius_bindings(definition, sketch)? {
-        if let Some(constraint) = section_segment_radius_constraint(&binding, sketch)? {
-            constraints.push(constraint);
-        }
-    }
-    Ok(constraints)
-}
-
 pub(in super::super) fn section_segment_radius_constraints_for_emitted(
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
@@ -2093,24 +2080,18 @@ mod tests {
             ..blank_definition(5, None)
         };
         let sketch = mint::<SketchId>("creo:model:sketch#5");
-        let rows =
-            super::section_segment_radius_constraints(&definition, &sketch).expect("radius row");
+        let emitted = BTreeSet::from([mint::<SketchEntityId>("creo:featdefs:sketch_entity#5:42")]);
+        let rows = super::section_segment_radius_constraints_for_emitted(
+            &definition,
+            &sketch,
+            &emitted,
+            &BTreeSet::new(),
+        )
+        .expect("emitted radius row");
         assert_eq!(rows.len(), 1);
         assert_eq!(
             rows[0].0.id.as_str(),
             "creo:featdefs:sketch_constraint#5:segtab-radius:42"
-        );
-        let emitted = BTreeSet::from([mint::<SketchEntityId>("creo:featdefs:sketch_entity#5:42")]);
-        assert_eq!(
-            super::section_segment_radius_constraints_for_emitted(
-                &definition,
-                &sketch,
-                &emitted,
-                &BTreeSet::new(),
-            )
-            .expect("emitted radius row")
-            .len(),
-            1
         );
     }
 
