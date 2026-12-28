@@ -723,6 +723,7 @@ pub(crate) struct Decoded {
     pub(crate) breps: Vec<Brep>,
     pub(crate) places: Vec<Places>,
     pub(crate) untransferred: usize,
+    pub(crate) underived_pcurves: usize,
     /// Exact carriers that are unread or do not agree with their NURBS form.
     pub(crate) carriers: usize,
 }
@@ -814,7 +815,12 @@ pub(crate) fn decode(packed: &Packed) -> Result<Decoded, Fault> {
     let trims = match &packed.trim_curves {
         Some(trims) => {
             let unpacked = trims.unpack_stated("BrepCurveUvNurbAPI")?;
-            (unpacked.len() == packed.edgeuse_edge.len()).then_some(unpacked)
+            if unpacked.len() != packed.edgeuse_edge.len() {
+                return Err(Fault::broken(
+                    "BrepCurveUvNurbAPI does not have one curve for each edgeuse",
+                ));
+            }
+            Some(unpacked)
         }
         None => None,
     };
@@ -1033,7 +1039,7 @@ pub(crate) fn decode(packed: &Packed) -> Result<Decoded, Fault> {
             .iter()
             .any(|record| record.pcurve.is_none())
         {
-            super::convert::derive_pcurves(&mut brep);
+            out.underived_pcurves += super::convert::derive_pcurves(&mut brep);
         }
         let places = |map: BTreeMap<usize, usize>| {
             let mut places: Vec<(usize, usize)> = map

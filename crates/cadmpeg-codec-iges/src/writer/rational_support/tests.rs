@@ -109,7 +109,7 @@ fn the_image_of_a_parameter_line_meets_the_line_parameter_at_its_knots_and_piece
 
 #[test]
 fn a_reversed_torus_form_reads_the_stated_parameters_of_its_points() {
-    use cadmpeg_ir::eval::decode::surface_point_solved;
+    use cadmpeg_ir::eval::decode::surface_point;
     use cadmpeg_ir::geometry::analytic::{CircleCurve, TorusSurface};
     use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 
@@ -133,7 +133,7 @@ fn a_reversed_torus_form_reads_the_stated_parameters_of_its_points() {
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default())
         .expect("an evaluation context");
     for (u, v) in [(0.0, 0.0), (0.7, 1.9), (-2.5, 2.8), (3.0, -0.4)] {
-        let point = surface_point_solved(&ctx, &reversed, u, v)
+        let point = surface_point(&ctx, &reversed, u, v)
             .expect("a point on the torus")
             .get();
         let height = point.vector_from(form.origin).dot(form.z);

@@ -153,7 +153,7 @@ fn unfold(
     let stationary_group = local(&mut view, types, Some(SELECTION_GUID))?;
     if [bend_group.value, settings.value, stationary_group.value]
         .iter()
-        .any(|id| !scope.reference_members().values().any(|value| value == id))
+        .any(|id| !scope.names_record(*id))
     {
         return None;
     }

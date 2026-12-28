@@ -33,6 +33,17 @@ pub enum ForcedInput {
     Cadir,
 }
 
+impl ForcedInput {
+    /// Registered name of this input selection (`cadir` or a codec id).
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Codec(codec) => codec.id().as_str(),
+            Self::Cadir => "cadir",
+        }
+    }
+}
+
 impl PartialEq for ForcedInput {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
@@ -55,7 +66,9 @@ pub struct NativeDescriptor {
 }
 
 impl NativeDescriptor {
-    pub(crate) const fn id(&self) -> FormatId {
+    /// Format identifier of this codec descriptor.
+    #[must_use]
+    pub const fn id(&self) -> FormatId {
         self.id
     }
 
@@ -220,6 +233,19 @@ reader!(
         cadmpeg_ir::codec::CodecBackend::decode_impl(&step, ctx, token, view)
     }))
 );
+#[cfg(feature = "brep")]
+writable!(
+    BREP,
+    BREP_OUTPUT,
+    cadmpeg_ir::format_id!("brep"),
+    &["brep", "brp"],
+    || Box::new(cadmpeg_codec_brep::BrepCodec),
+    &["brep", "brp"],
+    OutputPhysics::Text,
+    || Box::new(cadmpeg_codec_brep::BrepEncoder::new(
+        cadmpeg_codec_freecad::plan_brep_file
+    ))
+);
 #[cfg(feature = "usd")]
 writable!(
     USD,
@@ -344,6 +370,8 @@ impl Format {
             Self::Solidcraft => (&SOLIDCRAFT, &SOLIDCRAFT_OUTPUT),
             #[cfg(feature = "xt")]
             Self::Xt => (&formats::XT, &formats::XT_OUTPUT),
+            #[cfg(feature = "brep")]
+            Self::Brep => (&BREP, &BREP_OUTPUT),
         }
     }
 }

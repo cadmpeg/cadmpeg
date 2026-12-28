@@ -23,7 +23,6 @@ use super::compact_reference_planes::CompactReferencePlaneIndex;
 use super::curve_cells::identity;
 use super::curves::lane_sketch_plane_frames;
 use super::datums::PlaneFrame;
-use super::is_class_token;
 use super::reference_geometry::explicit_reference_plane_frame;
 use super::scalars::FeatureObjects;
 use super::selections::generated_surface_identities;
@@ -37,14 +36,11 @@ use crate::records::classify;
 use crate::records::{
     Feature, FeatureHistory, FeatureInputGeneratedSurfaceIdentity, FeatureInputLane,
 };
+use crate::word::class_tag_at;
 
 const EPS_PATTERN_PARALLEL: f64 = 1e-12;
 
 const EPS_MIRROR_PLANE_NORMAL: f64 = 1e-9;
-
-/// The u16 before the u32 class index of an instance token in a class map
-/// whose indices reach `0x7fff` (sldprt.md §2.2).
-const LONG_TOKEN: u16 = 0x7fff;
 
 /// End-of-header sentinel in an embedded `moCompRefPlane_c` mirror-plane block.
 const MIRROR_PLANE_SENTINEL: [u8; 8] = [0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
@@ -596,12 +592,7 @@ fn flag_word(payload: &[u8], word: usize) -> Option<[bool; 2]> {
 
 fn reference_head(payload: &[u8], word: usize, block: usize) -> Option<[bool; 2]> {
     let flags = flag_word(payload, word)?;
-    let token = |offset: usize| match View::u16_le_at(payload, offset)? {
-        LONG_TOKEN => View::u32_le_at(payload, offset + 2)
-            .is_some_and(|index| index & 0x8000_0000 != 0)
-            .then_some(offset + 6),
-        token => is_class_token(token).then_some(offset + 2),
-    };
+    let token = |offset: usize| class_tag_at(payload, offset).map(|(_, end)| end);
     let class = |offset: usize| {
         declaration_at(payload, offset)
             .filter(|declaration| declaration.schema == 1 && declaration.name.starts_with("mo"))

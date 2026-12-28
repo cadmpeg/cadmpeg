@@ -86,6 +86,8 @@ pub(crate) struct Walk {
     pub(crate) guides: Vec<reader::WalkedGuides>,
     pub(crate) face_refs: Vec<reader::WalkedFaceReference>,
     pub(crate) entities: Vec<(usize, Option<reader::WalkedEntity>)>,
+    /// What each sketch record projected from outside its sketch names, in stream order.
+    pub(crate) projections: Vec<reader::WalkedProjection>,
     pub(crate) fillet_lists: Vec<reader::WalkedList>,
     pub(crate) edge_radii: Vec<reader::WalkedRadius>,
     pub(crate) edge_refs: std::collections::HashMap<usize, Vec<Vec<u32>>>,
@@ -149,6 +151,8 @@ pub(crate) struct Walk {
     pub(crate) macro_meshes: Vec<(u32, u32)>,
     pub(crate) layout_assumptions: Vec<String>,
     pub(crate) chamfer_identity_tails: Vec<(u32, u16)>,
+    pub(crate) bend_tables: Vec<String>,
+    pub(crate) helix_ranges: Vec<(Option<u32>, Vec<Vec<f64>>)>,
     pub(crate) fillet_zero_blocks: Vec<(usize, u32)>,
     pub(crate) profile_inputs: Vec<(String, String)>,
     pub(crate) pattern_seeds: Vec<PatternSeeds>,
@@ -480,6 +484,7 @@ fn finish(
         end_specs: r.end_specs,
         edge_refs: r.edge_refs.into_iter().collect(),
         entities: r.entity_reads,
+        projections: r.projections,
         contexts: r.contexts,
         fillet_lists: r.fillet_lists,
         edge_radii: r.edge_radii,
@@ -535,6 +540,8 @@ fn finish(
         macro_meshes: r.macro_meshes,
         layout_assumptions: r.layout_assumptions,
         chamfer_identity_tails: r.chamfer_identity_tails,
+        bend_tables: r.bend_tables,
+        helix_ranges: r.helix_ranges,
         fillet_zero_blocks: r.fillet_zero_blocks,
         #[cfg(test)]
         trace: r.trace,
@@ -1055,20 +1062,7 @@ fn read_base_body(
 }
 
 fn expected_field_class(r: &mut reader::Reader<'_>, expected: &str) -> reader::Res<()> {
-    let saved = r.p;
-    let index = (|| {
-        let token = r.u16()?;
-        Ok::<_, reader::Stop>(if token == 0x7fff {
-            let long = r.u32()?;
-            (long & 0x8000_0000 != 0).then_some(long & 0x7fff_ffff)
-        } else if token != 0xffff && token & 0x8000 != 0 {
-            Some(u32::from(token & 0x7fff))
-        } else {
-            None
-        })
-    })();
-    r.p = saved;
-    if let Some(index) = index? {
+    if let Some(index) = r.class_tag_at(r.p) {
         if let Some(class) = r.known.get(&index) {
             if &**class != expected {
                 return Err(reader::bad("inconsistent imported field class"));

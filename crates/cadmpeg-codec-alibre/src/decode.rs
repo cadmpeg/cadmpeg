@@ -78,7 +78,7 @@ pub(crate) fn decode_part<'a>(
             message: message.into(),
         });
     };
-    let (mut brep, removed) = decode_kernel_stream(ctx, bytes, &kernel)?;
+    let (mut brep, removed, unread_tail) = decode_kernel_stream(ctx, bytes, &kernel)?;
     let stream = cadmpeg_ir::stream_name!("alibre:").with_suffix(SAB_STREAM);
     let withheld = std::mem::take(&mut brep.withheld)
         .iter()
@@ -92,6 +92,7 @@ pub(crate) fn decode_part<'a>(
             .loss_text()
             .map(|text| AlibreLossCode::SourceRecordExtensionsUnprojected.note(text)),
     );
+    losses.extend(unread_tail.map(|text| AlibreLossCode::SourceRecordsUnread.note(text)));
     let undecoded_at = losses.len();
     let step = container.stream(ctx, STEP_STREAM)?;
     let parsed_part = match crate::part21::parse(ctx, step.window()) {
@@ -232,7 +233,7 @@ pub(crate) fn decode_kernel_stream(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
     kernel: &KernelStream,
-) -> Result<(AsmBrep, sab::ExtendedBaseRemoval), CodecError> {
+) -> Result<(AsmBrep, sab::ExtendedBaseRemoval, Option<String>), CodecError> {
     let header = &kernel.header;
     let solved = sab::frame_solved(ctx, bytes, kernel.records_at, header)
         .and_then(|solved| Ok(solved.refuse_trailing(bytes, header.width)?))
@@ -241,6 +242,7 @@ pub(crate) fn decode_kernel_stream(
                 CodecError::malformed(format_args!("ACIS SAB framing failed: {error}"))
             })
         })?;
+    let unread_tail = solved.unread_tail_loss();
     let brep = decode_with_header(
         ctx,
         &solved.records,
@@ -250,7 +252,7 @@ pub(crate) fn decode_kernel_stream(
         cadmpeg_asm::asm_format!("alibre"),
         DecodePurpose::Model,
     )?;
-    Ok((brep, solved.removed))
+    Ok((brep, solved.removed, unread_tail))
 }
 
 fn header_attributes(header: &KernelHeader) -> BTreeMap<String, String> {
@@ -374,6 +376,7 @@ fn from_kernel(
         &mut source_fidelity,
         FORMAT,
         remainder.unknowns,
+        &remainder.retained_kinds,
     )?;
     let root = cadmpeg_ir::ids::ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("alibre", "model", "product-definition"),
@@ -434,7 +437,11 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> LossNote {
         | AsmLoss::TolerantCoedgeExtensionTailUnread { .. } => {
             AlibreLossCode::SourceRecordExtensionsUnprojected
         }
-        AsmLoss::RecordsUnread(_) => AlibreLossCode::SourceStreamsUndecoded,
+        AsmLoss::RecordsUnread(_) | AsmLoss::DuplicateRecordIndices { .. } => {
+            AlibreLossCode::SourceStreamsUndecoded
+        }
+        AsmLoss::PcurveTailFlagsDropped { .. } => AlibreLossCode::SourceRecordExtensionsUnprojected,
+        AsmLoss::PcurveIntervalFallback { .. } => AlibreLossCode::GeometryPcurveUndecoded,
         AsmLoss::UnmappedSupportChart { .. } | AsmLoss::SupportPcurveDropped { .. } => {
             AlibreLossCode::GeometrySupportChartUnresolved
         }

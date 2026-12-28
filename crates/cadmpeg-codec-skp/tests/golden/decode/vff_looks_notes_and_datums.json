@@ -1,0 +1,955 @@
+{
+  "ir": {
+    "design": {
+      "arrangements": [],
+      "cable_routes": [],
+      "configuration_rules": [],
+      "configurations": [],
+      "contact_sets": [],
+      "containers": [
+        {
+          "kind": "unordered",
+          "value": {
+            "id": "skp:note:container#notes-datums-d0",
+            "kind": "group",
+            "members": [
+              {
+                "kind": "feature",
+                "value": "skp:note:feature#cpoint-d0-e8"
+              }
+            ]
+          }
+        }
+      ],
+      "evaluations": [],
+      "features": [
+        {
+          "definition": {
+            "operation": {
+              "kind": "datum",
+              "value": {
+                "element": {
+                  "kind": "points",
+                  "value": [
+                    {
+                      "after": [],
+                      "inputs": [],
+                      "resolved": {
+                        "x": 25.4,
+                        "y": 50.8,
+                        "z": 76.19999999999999
+                      },
+                      "resolved_in": {}
+                    }
+                  ]
+                },
+                "native_options": {},
+                "source_settings": {
+                  "skp:display_as_line": {
+                    "kind": "bool",
+                    "value": {
+                      "kind": "literal",
+                      "value": true
+                    }
+                  },
+                  "skp:from_point_mm": {
+                    "kind": "point",
+                    "value": {
+                      "x": 0.0,
+                      "y": 0.0,
+                      "z": 0.0
+                    }
+                  },
+                  "skp:hidden": {
+                    "kind": "bool",
+                    "value": {
+                      "kind": "literal",
+                      "value": false
+                    }
+                  },
+                  "skp:kind": {
+                    "kind": "text",
+                    "value": {
+                      "kind": "literal",
+                      "value": "construction_point"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "id": "skp:note:feature#cpoint-d0-e8"
+        }
+      ],
+      "motion_studies": [],
+      "motion_traces": [],
+      "names": [],
+      "parameters": [],
+      "programs": [],
+      "publications": [],
+      "scopes": [
+        {
+          "active_arrangements": [],
+          "current": [],
+          "definition": "skp:model:product-definition#root",
+          "occurrences": {},
+          "roots": [
+            "skp:note:container#notes-datums-d0"
+          ],
+          "unproduced": [
+            "skp:geom:body#d0-p7"
+          ]
+        }
+      ],
+      "sheet_metal_rules": [],
+      "sketch_constraints": [],
+      "sketch_entities": [],
+      "sketches": [],
+      "spatial_sketch_constraints": [],
+      "spatial_sketch_entities": [],
+      "spatial_sketches": [],
+      "spreadsheets": [],
+      "welds": []
+    },
+    "fragment": false,
+    "geometry": {
+      "bodies": [
+        {
+          "id": "skp:geom:body#d0-p7",
+          "kind": "sheet"
+        }
+      ],
+      "coedges": [
+        {
+          "edge": "skp:geom:edge#d0-e4",
+          "id": "skp:geom:coedge#d0-f7-l0-c0",
+          "owner_loop": "skp:geom:loop#d0-f7-l0",
+          "pcurves": [],
+          "radial_next": "skp:geom:coedge#d0-f7-l0-c0",
+          "sense": "forward"
+        },
+        {
+          "edge": "skp:geom:edge#d0-e5",
+          "id": "skp:geom:coedge#d0-f7-l0-c1",
+          "owner_loop": "skp:geom:loop#d0-f7-l0",
+          "pcurves": [],
+          "radial_next": "skp:geom:coedge#d0-f7-l0-c1",
+          "sense": "forward"
+        },
+        {
+          "edge": "skp:geom:edge#d0-e6",
+          "id": "skp:geom:coedge#d0-f7-l0-c2",
+          "owner_loop": "skp:geom:loop#d0-f7-l0",
+          "pcurves": [],
+          "radial_next": "skp:geom:coedge#d0-f7-l0-c2",
+          "sense": "forward"
+        }
+      ],
+      "curves": [
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": -0.7071067811865476,
+                "y": 0.7071067811865476,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 127.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "skp:geom:curve#d0-k4"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": -1.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 0.0,
+                "y": 127.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "skp:geom:curve#d0-k5"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "skp:geom:curve#d0-k6"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "center": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "circle",
+              "radius": 127.0,
+              "ref_direction": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "skp:geom:curve#d0-k9",
+          "parameter_range": [
+            0.0,
+            1.5707963267948966
+          ],
+          "source_object": {
+            "format": "skp",
+            "geometry_role": "support",
+            "instance_path": [],
+            "object_id": "d0-c9"
+          }
+        }
+      ],
+      "edges": [
+        {
+          "carrier": {
+            "curve": "skp:geom:curve#d0-k4",
+            "param_range": [
+              0.0,
+              179.60512242138307
+            ]
+          },
+          "ends": {
+            "end": "skp:geom:vertex#d0-v2",
+            "start": "skp:geom:vertex#d0-v1"
+          },
+          "id": "skp:geom:edge#d0-e4"
+        },
+        {
+          "carrier": {
+            "curve": "skp:geom:curve#d0-k5",
+            "param_range": [
+              0.0,
+              127.0
+            ]
+          },
+          "ends": {
+            "end": "skp:geom:vertex#d0-v3",
+            "start": "skp:geom:vertex#d0-v2"
+          },
+          "id": "skp:geom:edge#d0-e5"
+        },
+        {
+          "carrier": {
+            "curve": "skp:geom:curve#d0-k6",
+            "param_range": [
+              0.0,
+              127.0
+            ]
+          },
+          "ends": {
+            "end": "skp:geom:vertex#d0-v1",
+            "start": "skp:geom:vertex#d0-v3"
+          },
+          "id": "skp:geom:edge#d0-e6"
+        }
+      ],
+      "faces": [
+        {
+          "id": "skp:geom:face#d0-f7",
+          "loops": {
+            "inner": [],
+            "kind": "classified",
+            "outer": "skp:geom:loop#d0-f7-l0"
+          },
+          "sense": "forward",
+          "shell": "skp:geom:shell#d0-p7",
+          "surface": "skp:geom:surface#d0-f7"
+        }
+      ],
+      "loops": [
+        {
+          "boundary": {
+            "coedges": [
+              "skp:geom:coedge#d0-f7-l0-c0",
+              "skp:geom:coedge#d0-f7-l0-c1",
+              "skp:geom:coedge#d0-f7-l0-c2"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "skp:geom:face#d0-f7",
+          "id": "skp:geom:loop#d0-f7-l0"
+        }
+      ],
+      "pcurves": [],
+      "points": [
+        {
+          "id": "skp:geom:point#d0-pt1",
+          "position": {
+            "x": 127.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        },
+        {
+          "id": "skp:geom:point#d0-pt2",
+          "position": {
+            "x": 0.0,
+            "y": 127.0,
+            "z": 0.0
+          }
+        },
+        {
+          "id": "skp:geom:point#d0-pt3",
+          "position": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      ],
+      "procedural_curves": [],
+      "procedural_surfaces": [],
+      "regions": [
+        {
+          "body": "skp:geom:body#d0-p7",
+          "id": "skp:geom:region#d0-p7",
+          "shells": [
+            "skp:geom:shell#d0-p7"
+          ]
+        }
+      ],
+      "shells": [
+        {
+          "id": "skp:geom:shell#d0-p7",
+          "members": [],
+          "region": "skp:geom:region#d0-p7"
+        }
+      ],
+      "subds": [],
+      "surfaces": [
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "origin": {
+                "x": 42.33333333333333,
+                "y": 42.33333333333333,
+                "z": 0.0
+              },
+              "u_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "skp:geom:surface#d0-f7"
+        }
+      ],
+      "vertices": [
+        {
+          "id": "skp:geom:vertex#d0-v1",
+          "point": "skp:geom:point#d0-pt1"
+        },
+        {
+          "id": "skp:geom:vertex#d0-v2",
+          "point": "skp:geom:point#d0-pt2"
+        },
+        {
+          "id": "skp:geom:vertex#d0-v3",
+          "point": "skp:geom:point#d0-pt3"
+        }
+      ]
+    },
+    "ir_version": "11",
+    "model": {
+      "appearance_bindings": [
+        {
+          "appearance": "skp:color:appearance#ffffffff",
+          "channels": {},
+          "id": "skp:mat:appearance-binding#def-d0-e0-default-front",
+          "target": {
+            "entity": {
+              "kind": "definition",
+              "value": "skp:model:product-definition#root"
+            }
+          }
+        },
+        {
+          "appearance": "skp:mat:appearance#10",
+          "channels": {},
+          "id": "skp:mat:appearance-binding#face-d0-e7-front",
+          "source_entity_id": "7",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "skp:geom:face#d0-f7"
+            }
+          }
+        },
+        {
+          "appearance": "skp:color:appearance#788ca0ff",
+          "channels": {},
+          "id": "skp:tag:appearance-binding#layer-t30",
+          "target": {
+            "entity": {
+              "kind": "record",
+              "value": {
+                "arena": "presentation_layers",
+                "id": "skp:tag:layer#t30"
+              }
+            }
+          },
+          "visible": true
+        }
+      ],
+      "appearances": [
+        {
+          "base_color": {
+            "a": 1.0,
+            "b": 0.6274509803921569,
+            "g": 0.5490196078431373,
+            "r": 0.47058823529411764
+          },
+          "id": "skp:color:appearance#788ca0ff",
+          "properties": {},
+          "schema": "skp_layer_color",
+          "textures": []
+        },
+        {
+          "base_color": {
+            "a": 1.0,
+            "b": 1.0,
+            "g": 1.0,
+            "r": 1.0
+          },
+          "id": "skp:color:appearance#ffffffff",
+          "properties": {},
+          "schema": "skp_default_face_color",
+          "textures": []
+        },
+        {
+          "base_color": {
+            "a": 0.5,
+            "b": 0.1568627450980392,
+            "g": 0.3137254901960784,
+            "r": 0.7843137254901961
+          },
+          "id": "skp:mat:appearance#10",
+          "name": "Paint",
+          "properties": {
+            "opacity": 0.5,
+            "roughness": 0.4
+          },
+          "schema": "SketchUpMaterial",
+          "textures": [
+            {
+              "asset_guid": {
+                "kind": "asset",
+                "value": "skp:material:asset#10-diffuse"
+              },
+              "mapping": {
+                "real_world_scale_x": 254.0,
+                "real_world_scale_y": 254.0,
+                "repeat_u": true,
+                "repeat_v": true
+              },
+              "paths": [
+                "tile.png"
+              ],
+              "schema": "UnifiedBitmapSchema",
+              "slot": "diffuseColor"
+            }
+          ]
+        }
+      ],
+      "articulations": [],
+      "assets": [
+        {
+          "content": {
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1Pe",
+            "kind": "embedded"
+          },
+          "id": "skp:material:asset#10-diffuse",
+          "media_type": "image/png",
+          "name": "tile.png"
+        }
+      ],
+      "attributes": [
+        {
+          "id": "skp:attr:attribute#doc-0-skp.guid",
+          "name": "skp.guid",
+          "target": {
+            "entity": {
+              "kind": "document"
+            }
+          },
+          "values": [
+            {
+              "kind": "string",
+              "value": "ddccbbaa-2211-4433-5566-77889900abcd"
+            }
+          ]
+        },
+        {
+          "id": "skp:attr:attribute#tag-30-skp.entity_id",
+          "name": "skp.entity_id",
+          "target": {
+            "entity": {
+              "kind": "record",
+              "value": {
+                "arena": "presentation_layers",
+                "id": "skp:tag:layer#t30"
+              }
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 30
+            }
+          ]
+        },
+        {
+          "id": "skp:attr:attribute#tag-30-skp.layer.is_untagged",
+          "name": "skp.layer.is_untagged",
+          "target": {
+            "entity": {
+              "kind": "record",
+              "value": {
+                "arena": "presentation_layers",
+                "id": "skp:tag:layer#t30"
+              }
+            }
+          },
+          "values": [
+            {
+              "kind": "boolean",
+              "value": true
+            }
+          ]
+        },
+        {
+          "id": "skp:attr:attribute#tag-30-skp.layer.kind",
+          "name": "skp.layer.kind",
+          "target": {
+            "entity": {
+              "kind": "record",
+              "value": {
+                "arena": "presentation_layers",
+                "id": "skp:tag:layer#t30"
+              }
+            }
+          },
+          "values": [
+            {
+              "kind": "string",
+              "value": "tag"
+            }
+          ]
+        },
+        {
+          "id": "skp:attr:attribute#tag-30-skp.persistent_id",
+          "name": "skp.persistent_id",
+          "target": {
+            "entity": {
+              "kind": "record",
+              "value": {
+                "arena": "presentation_layers",
+                "id": "skp:tag:layer#t30"
+              }
+            }
+          },
+          "values": [
+            {
+              "kind": "integer",
+              "value": 30
+            }
+          ]
+        }
+      ],
+      "colliders": [],
+      "declared_measures": [],
+      "drawings": [
+        {
+          "assets": [],
+          "definition": {
+            "curves": [],
+            "direction": [
+              1.0,
+              0.0,
+              0.0
+            ],
+            "edge_classes": {},
+            "kind": "view",
+            "origin": {
+              "x": 0.0,
+              "y": 0.0,
+              "z": 0.0
+            },
+            "perspective": 254.0,
+            "shows": [],
+            "x_direction": [
+              0.0,
+              1.0,
+              0.0
+            ]
+          },
+          "id": "skp:model:drawing#camera",
+          "native_options": {},
+          "source_settings": {
+            "skp:fov_deg": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 35.0
+              }
+            },
+            "skp:kind": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "model_camera"
+              }
+            },
+            "skp:perspective": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": true
+              }
+            }
+          }
+        }
+      ],
+      "mass_properties": [],
+      "occurrences": [],
+      "physical_materials": [],
+      "physics_scenes": [],
+      "pmi": [
+        {
+          "definition": {
+            "assets": [],
+            "curves": [],
+            "form": {
+              "kind": "note"
+            },
+            "kind": "presentation",
+            "semantics": [
+              "skp:note:pmi#dim-sem-d0-e50"
+            ]
+          },
+          "id": "skp:note:pmi#dim-pres-d0-e50",
+          "native_options": {},
+          "source_settings": {
+            "skp:leader_angle_rad": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 0.5
+              }
+            },
+            "skp:offset_mm": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 31.75
+              }
+            }
+          },
+          "targets": [],
+          "visible": true
+        },
+        {
+          "definition": {
+            "dimension": {
+              "kind": "radius"
+            },
+            "kind": "dimension",
+            "measured": {
+              "kind": "model"
+            },
+            "modifiers": [],
+            "nominal": {
+              "kind": "literal",
+              "value": {
+                "quantity": "length",
+                "value": 127.0
+              }
+            }
+          },
+          "id": "skp:note:pmi#dim-sem-d0-e50",
+          "native_options": {},
+          "source_settings": {},
+          "targets": [
+            {
+              "entity": {
+                "curve": "skp:geom:curve#d0-k9",
+                "kind": "curve"
+              }
+            }
+          ],
+          "visible": true
+        }
+      ],
+      "point_clouds": [],
+      "presentation_layers": [
+        {
+          "id": "skp:tag:layer#t30",
+          "items": [
+            {
+              "entity": {
+                "face": "skp:geom:face#d0-f7",
+                "kind": "face"
+              }
+            },
+            {
+              "entity": {
+                "edge": "skp:geom:edge#d0-e4",
+                "kind": "edge"
+              }
+            },
+            {
+              "entity": {
+                "edge": "skp:geom:edge#d0-e5",
+                "kind": "edge"
+              }
+            },
+            {
+              "entity": {
+                "edge": "skp:geom:edge#d0-e6",
+                "kind": "edge"
+              }
+            }
+          ],
+          "name": "Layer0",
+          "visible": true
+        }
+      ],
+      "product_definitions": [
+        {
+          "bodies": [
+            "skp:geom:body#d0-p7"
+          ],
+          "bom_properties": {},
+          "id": "skp:model:product-definition#root",
+          "instance_bodies": [],
+          "kind": "part",
+          "occurrences": [],
+          "storage": {
+            "document": {},
+            "kind": "file"
+          },
+          "units": {
+            "angle": "deg",
+            "length": "in"
+          }
+        }
+      ],
+      "rigid_bodies": [],
+      "saved_views": [],
+      "solver_settings": [],
+      "tessellations": []
+    },
+    "native": {
+      "skp": {
+        "styles": [
+          {
+            "active": true,
+            "entity_id": 20,
+            "face_colors": {
+              "front": [
+                255,
+                255,
+                255,
+                255
+              ]
+            },
+            "id": "skp:native:record#style-s0-e20",
+            "name": "Default"
+          }
+        ]
+      }
+    },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
+    "scope": {
+      "design": true,
+      "model": true,
+      "process": false
+    },
+    "source": {
+      "attributes": {
+        "skp.format": "vff",
+        "skp.guid": "ddccbbaa-2211-4433-5566-77889900abcd",
+        "skp.material_members": "2",
+        "skp.meta_version": "26.0.0",
+        "skp.model_sections": "5",
+        "skp.saved_path": "synthetic/model.skp",
+        "skp.schema_version": "26.0",
+        "skp.style_members": "1",
+        "skp.units": "Inches",
+        "skp.version": "26.0.0",
+        "skp.vff_version": "1.20"
+      },
+      "identity": {
+        "dialects": {
+          "extra": [],
+          "primary": {
+            "admission": {
+              "kind": "admitted"
+            },
+            "declared": {
+              "skp_version": "26.0.0",
+              "vff_major": "1",
+              "vff_minor": "20",
+              "zip_offset": "65"
+            },
+            "dialect": "skp:vff"
+          }
+        },
+        "kind": "classified"
+      }
+    },
+    "tolerances": {
+      "angular": 1e-10,
+      "linear": 1e-6
+    },
+    "units": {
+      "angle": "radian",
+      "length": "millimeter",
+      "mass": "kilogram",
+      "time": "second"
+    },
+    "up_axis": "z"
+  },
+  "report": {
+    "coverage": {},
+    "identity": {
+      "dialects": {
+        "extra": [],
+        "primary": {
+          "admission": {
+            "kind": "admitted"
+          },
+          "declared": {
+            "skp_version": "26.0.0",
+            "vff_major": "1",
+            "vff_minor": "20",
+            "zip_offset": "65"
+          },
+          "dialect": "skp:vff"
+        }
+      },
+      "kind": "classified"
+    },
+    "losses": [
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "scene.properties-native",
+            "kind": "metadata_not_transferred",
+            "namespace": "skp"
+          }
+        },
+        "count": 1,
+        "message": "1 model camera(s) and 0 scene(s) store native projection, visibility, style, timing, or flag properties in source_settings",
+        "severity": "info"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "dimension.placement-unresolved",
+            "kind": "metadata_not_transferred",
+            "namespace": "skp"
+          }
+        },
+        "message": "radial dimension 50 leader placement scalars are stored in source_settings without a drawing frame",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "guide.properties-native",
+            "kind": "metadata_not_transferred",
+            "namespace": "skp"
+          }
+        },
+        "count": 1,
+        "message": "1 guide or section plane datum(s) store extra properties (bounds, stipple, origin line, active cut, or symbol) in source_settings",
+        "severity": "info"
+      }
+    ],
+    "notes": [],
+    "transfer": {
+      "geometry_transferred": true,
+      "kind": "design"
+    },
+    "transfer_ledger": {
+      "entries": []
+    }
+  },
+  "source_fidelity": {
+    "annotations": {
+      "exactness": {},
+      "provenance": {}
+    },
+    "codec_digests": {},
+    "content_digest": "<elided: digest over tolerantly compared geometry>",
+    "decode_digest": "f25a5c49c64e954958853f5137ca3392716c84b2143d34ac5e5d1a4c5f8d4199",
+    "file_digests": {},
+    "retained_records": {},
+    "unrepresented": []
+  }
+}

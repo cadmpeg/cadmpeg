@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::PrimaryRecords;
+use crate::records::node_type;
 use crate::xmt::NonNullXmt;
 use std::ops::Range;
 
@@ -17,7 +18,7 @@ impl PrimaryRecords<'_> {
         let edges = self
             .records
             .iter()
-            .filter(|record| record.definition.kind == 16);
+            .filter(|record| record.definition.kind == node_type::EDGE);
         let unique = cadmpeg_core::decode::unique_keys(edges.clone().map(|record| record.xmt));
         edges
             .map(|record| EdgeFrame {

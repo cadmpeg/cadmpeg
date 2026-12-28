@@ -18,7 +18,7 @@ pub(in crate::validate) mod configurations;
 mod constructions;
 mod containers;
 mod dimensions;
-pub(super) mod evaluations;
+pub(in crate::validate) mod evaluations;
 pub(super) mod expressions;
 mod fit;
 #[cfg(test)]
@@ -57,12 +57,15 @@ mod welds;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashSet;
+
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::check::Ruled;
 
 use cadmpeg_ir::design::configuration::Overrides;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
+use cadmpeg_ir::design::refs::Position;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::index::ModelIndex;
@@ -178,6 +181,34 @@ pub(super) fn check_design<'a>(
     materials::check(&index, matchers, findings);
     references::report(dangling, findings);
     Ok(index)
+}
+
+/// The features that each state of a design depends on (§5.3), by the order
+/// that the rule on the features a name mentions reads (§5.7, Order).
+pub struct StateDependencies<'a>(DesignIndex<'a>);
+
+impl<'a> StateDependencies<'a> {
+    /// Indexes the design of `ir`. A decoder calls it when the containers and
+    /// the operations are final, before it states a name table.
+    ///
+    /// # Errors
+    ///
+    /// Returns the refusal of the session where the walk of the design passes
+    /// one of its limits.
+    pub fn new(ctx: &DecodeContext<'_>, ir: &'a CadIr) -> Result<Self, CodecError> {
+        let mut index = DesignIndex::with_records(std::sync::Arc::new(DesignRecords::new(ir)));
+        let _depth = ctx.enter_nested("IR design dependency order")?;
+        let (held, _) = collect(ctx, ir, &index)?;
+        index.add_dependencies(&held);
+        Ok(Self(index))
+    }
+
+    /// The features that the state at `at` depends on. `None` where the design
+    /// does not state them, and the rule then checks no name of the state.
+    #[must_use]
+    pub fn features(&self, at: &'a Position) -> Option<std::rc::Rc<HashSet<&'a str>>> {
+        self.0.state_features(index::StateAt::Position(at))
+    }
 }
 
 type Walked<'a> = (Vec<Held<'a>>, Vec<(&'a str, Reference<'a>)>);

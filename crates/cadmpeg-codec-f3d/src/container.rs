@@ -314,6 +314,12 @@ fn cached_entry<T>(
     Ok(built)
 }
 
+struct ParsedMetaStream {
+    meta: std::sync::Arc<crate::metastream::MetaStream>,
+    /// Why its record index is not read.
+    unread_index: Option<String>,
+}
+
 pub(crate) struct ContainerScan<'a> {
     pub(crate) source_image: &'a [u8],
     pub(crate) source_image_arc: Option<Arc<[u8]>>,
@@ -340,9 +346,8 @@ pub(crate) struct ContainerScan<'a> {
     deferred_members: BTreeMap<String, DecodeCheckpoint>,
     deferred_breps: BTreeMap<String, DecodeCheckpoint>,
     scope_entry_indices: std::collections::HashMap<String, Vec<usize>>,
-    metastream_cache: std::sync::Mutex<
-        std::collections::HashMap<String, std::sync::Arc<crate::metastream::MetaStream>>,
-    >,
+    metastream_cache:
+        std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<ParsedMetaStream>>>,
     record_offsets_cache: std::sync::Mutex<
         std::collections::HashMap<String, std::sync::Arc<crate::metastream::IndexedRecordOffsets>>,
     >,
@@ -757,8 +762,42 @@ impl<'a> ContainerScan<'a> {
         &self,
         name: &str,
     ) -> Result<std::sync::Arc<crate::metastream::MetaStream>, CodecError> {
+        Ok(std::sync::Arc::clone(
+            &self.metastream_and_index(name)?.meta,
+        ))
+    }
+
+    /// Why the record index of the metadata stream `name` is not read.
+    pub(crate) fn unread_record_index(&self, name: &str) -> Result<Option<CodecError>, CodecError> {
+        let reason = self.metastream_and_index(name)?.unread_index.clone();
+        Ok(reason.map(CodecError::Malformed))
+    }
+
+    /// The metadata stream `name`. An index that does not fit its `BulkStream`
+    /// gives no records, so that the types and the other streams stay readable.
+    fn metastream_and_index(
+        &self,
+        name: &str,
+    ) -> Result<std::sync::Arc<ParsedMetaStream>, CodecError> {
         cached_entry(&self.metastream_cache, name, || {
-            crate::metastream::parse(self.entry_bytes(name)?, name)
+            let mut meta = crate::metastream::parse(self.entry_bytes(name)?, name)?;
+            let index = self
+                .paired_bulk(name)
+                .and_then(|bulk| self.entry_view(&bulk.name))
+                .map(|bulk| crate::metastream::primary_record_frames(&meta, bulk.window().len()));
+            let unread_index = match index {
+                Some(Err(CodecError::Malformed(reason))) => Some(reason),
+                Some(Err(error)) => return Err(error),
+                Some(Ok(_)) | None => None,
+            };
+            if unread_index.is_some() {
+                meta.records.clear();
+                meta.secondary_records.clear();
+            }
+            Ok(ParsedMetaStream {
+                meta: std::sync::Arc::new(meta),
+                unread_index,
+            })
         })
     }
 
@@ -1262,30 +1301,22 @@ fn try_open_metadata_brep_prefix(
                 .begin_expand(cadmpeg_core::decode::ExpandSpec::Exact(u64_from_index(
                     METADATA_BREP_PREFIX_BYTES,
                 )))
-                .map_err(|err| match err {
-                    limit @ CodecError::ResourceLimit(_) => Some(limit),
-                    _ => None,
-                })?;
+                .map_err(|err| err.is_fatal().then_some(err))?;
             let Some(prefix) = tx
                 .inflate_probe(stored, METADATA_BREP_PREFIX_BYTES, false)
-                .map_err(|err| match err {
-                    limit @ CodecError::ResourceLimit(_) => Some(limit),
-                    _ => None,
-                })?
+                .map_err(|err| err.is_fatal().then_some(err))?
             else {
                 return Err(None);
             };
             if prefix.len() < METADATA_BREP_PREFIX_BYTES {
                 return Err(None);
             }
-            writer.write(&prefix).map_err(|err| match err {
-                limit @ CodecError::ResourceLimit(_) => Some(limit),
-                _ => None,
-            })?;
-            let prefix = writer.finalize_owned().map_err(|err| match err {
-                limit @ CodecError::ResourceLimit(_) => Some(limit),
-                _ => None,
-            })?;
+            writer
+                .write(&prefix)
+                .map_err(|err| err.is_fatal().then_some(err))?;
+            let prefix = writer
+                .finalize_owned()
+                .map_err(|err| err.is_fatal().then_some(err))?;
             Ok(inspect_brep_metadata(&prefix))
         },
     ) {
@@ -2424,6 +2455,25 @@ pub(crate) fn history_breps<'s>(
             .and_then(KernelFraming::asm_header)
             .is_some_and(|header| header.metadata.has_history_partition())
     })
+}
+
+/// The BREP entries of the Design asset that can hold a history: all but those
+/// whose parsed header states no history partition, or whose partition is
+/// empty.
+pub(crate) fn possible_history_entries<'s>(
+    scan: &'s ContainerScan<'_>,
+) -> impl Iterator<Item = &'s str> + 's {
+    let without = design_breps(scan)
+        .filter(|brep| {
+            let header = brep.kernel.as_ref().and_then(KernelFraming::asm_header);
+            brep.empty_history
+                || header.is_some_and(|header| !header.metadata.has_history_partition())
+        })
+        .map(|brep| brep.name.as_str())
+        .collect::<std::collections::HashSet<_>>();
+    brep_entries(scan)
+        .map(|entry| entry.name.as_str())
+        .filter(move |name| !without.contains(name))
 }
 
 pub(crate) fn select_history_brep<'s>(scan: &'s ContainerScan<'_>) -> Option<&'s BrepFacts> {

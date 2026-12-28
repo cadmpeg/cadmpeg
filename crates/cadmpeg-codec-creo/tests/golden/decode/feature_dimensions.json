@@ -1037,6 +1037,18 @@
         },
         "message": "Extrusion start relative to the profile is unread; source feature records remain native: creo:model:feature#40",
         "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "feature.extrude-extent-unresolved",
+            "kind": "feature_history_retained",
+            "namespace": "creo"
+          }
+        },
+        "message": "Extrusion termination is unread; source choices and dimensions remain native: creo:model:feature#40",
+        "severity": "warning"
       }
     ],
     "notes": [

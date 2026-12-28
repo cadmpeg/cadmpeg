@@ -10674,3 +10674,79 @@ offset = 408
 type = "u32"
 source = "spec"
 anchor = "point count `n`\n(`u32`) at offset 408"
+
+[[record]]
+name = "older_body_box_long"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/extents/open_join.rs"
+section = "6.7"
+anchor = "The long form has 84 bytes"
+size = 84
+
+[[record.field]]
+name = "prefix"
+offset = 0
+type = "bytes[12]"
+value = [0x00, 0x00, 0x00, 0x00, 0x88, 0x00, 0x00, 0x0b, 0x00, 0x00, 0x00, 0x00]
+source = "spec"
+anchor = "12 bytes `00 00 00 00 88 00 00 0b 00 00 00 00`"
+
+[[record.field]]
+name = "low"
+offset = 12
+type = "f64[3]"
+source = "spec"
+anchor = "three `f64`: least x, y and z"
+
+[[record.field]]
+name = "high"
+offset = 36
+type = "f64[3]"
+source = "spec"
+anchor = "three `f64`: greatest x, y and z"
+
+[[record.field]]
+name = "suffix"
+offset = 60
+type = "bytes[24]"
+value = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
+source = "spec"
+anchor = "24 zero bytes follow the box"
+
+[[record]]
+name = "older_body_box_short"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/extents/open_join.rs"
+section = "6.7"
+anchor = "The short form has 64 bytes"
+size = 64
+
+[[record.field]]
+name = "prefix"
+offset = 0
+type = "bytes[12]"
+value = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
+source = "spec"
+anchor = "12 zero bytes come before the box"
+
+[[record.field]]
+name = "low"
+offset = 12
+type = "f64[3]"
+source = "spec"
+anchor = "three `f64`: least x, y and z"
+
+[[record.field]]
+name = "high"
+offset = 36
+type = "f64[3]"
+source = "spec"
+anchor = "three `f64`: greatest x, y and z"
+
+[[record.field]]
+name = "suffix"
+offset = 60
+type = "bytes[4]"
+value = [0x00, 0x00, 0x00, 0x00]
+source = "spec"
+anchor = "four zero bytes follow it"

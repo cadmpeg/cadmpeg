@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
-use crate::give_up::{Arena, Seed};
+use crate::arenas::{Arena, Seed};
 use crate::CadIr;
 
 /// The records that a release changed.

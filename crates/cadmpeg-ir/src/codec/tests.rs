@@ -680,12 +680,9 @@ fn a_reloaded_document_reports_the_transfer_that_wrote_it() {
         .ir()
         .to_canonical_json()
         .expect("the document writes");
-    let (document, report, _) = CadIr::read(
-        text.as_bytes(),
-        &crate::document::read::ReadOptions::default(),
-    )
-    .expect("the written document reads")
-    .without_sidecar();
+    let (document, report, _) = CadIr::read(text.as_bytes(), &crate::read::ReadOptions::default())
+        .expect("the written document reads")
+        .without_sidecar();
     let reloaded =
         crate::report::decode::DecodeReport::of_cadir_read(report, document.scope().depth());
     assert_eq!(document.scope(), written.ir().scope());
@@ -837,7 +834,7 @@ fn the_sealed_wrapper_records_the_digest_of_the_document_it_returns() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     assert_eq!(
         result.source_fidelity().content_digest,
-        Some(crate::hash::content_digest(&ctx, result.ir()).unwrap())
+        Some(crate::document_digest::content_digest(&ctx, result.ir()).unwrap())
     );
     assert!(!result.source_fidelity().edited(&ctx, result.ir()).unwrap());
 
@@ -970,7 +967,7 @@ fn the_sealed_wrapper_gives_up_a_record_past_the_document_bound() {
             DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).unwrap();
         assert_eq!(
             result.source_fidelity().content_digest,
-            Some(crate::hash::content_digest(&ctx, result.ir()).unwrap())
+            Some(crate::document_digest::content_digest(&ctx, result.ir()).unwrap())
         );
         let text = json::to_string(result.ir()).unwrap();
         assert!(CadIr::from_json(&text).is_ok());

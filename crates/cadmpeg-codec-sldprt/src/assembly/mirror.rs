@@ -26,6 +26,7 @@ use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::UnitVector3;
 
+use crate::framed_string::{text_range, MARKER as STRING_MARKER};
 use crate::layout::component_mirror_plane as stored_plane;
 use crate::sole::sole;
 use crate::stored::millimetres;
@@ -41,7 +42,6 @@ const PATTERN_ITEM_CLASS: &str = "moLPatternItemId_c";
 /// The tag that opens a class declaration. A u16 class schema, the u16 name
 /// length, and the name follow it.
 const DECLARATION: [u8; 2] = [0xff, 0xff];
-const STRING_MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
 const EPS_PLANE_FRAME: f64 = 1e-9;
 const EPS_PLANE_OFFSET_METRES: f64 = 1e-9;
 const EPS_RESULT_ROTATION: f64 = 1e-9;
@@ -113,16 +113,9 @@ fn encoded_string(units: &[u16]) -> Option<Vec<u8>> {
 /// declaration ends at `at`: a name tag, the name, a zero u32, a flag u32,
 /// and the identifier. The third value is the end of the identifier.
 fn named_object(bytes: &[u8], at: usize) -> Option<(Vec<u16>, u32, usize)> {
-    let marker = at.checked_add(2)?;
-    if bytes.get(marker..marker.checked_add(3)?)? != STRING_MARKER {
-        return None;
-    }
-    let count = usize::from(*bytes.get(marker + 3)?);
-    if count == usize::from(u8::MAX) {
-        return None;
-    }
-    let after = marker + 4 + 2 * count;
-    let units = utf16le_units(bytes.get(marker + 4..after)?).collect();
+    let text = text_range(bytes, at.checked_add(2)?)?;
+    let after = text.end;
+    let units = utf16le_units(bytes.get(text)?).collect();
     if View::u32_le_at(bytes, after)? != 0 {
         return None;
     }

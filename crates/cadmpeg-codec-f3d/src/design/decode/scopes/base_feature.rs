@@ -7,7 +7,7 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::property_block::{Property, PropertyBlock, PropertyValue};
-use cadmpeg_f3d_native::bytes::zeros_in;
+use cadmpeg_f3d_native::bytes::{zeros_in, Utf16Controls};
 use cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureConstruction;
 use cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureEntry;
 use cadmpeg_f3d_native::records::feature::base_feature::DesignLegacyBaseFeatureBody;
@@ -773,6 +773,10 @@ impl TimelineBodyOwner {
         self.keeps_sources
     }
 
+    pub(super) fn pastes(&self) -> bool {
+        self.pastes
+    }
+
     pub(super) fn is_copy_paste(&self, record: u32) -> bool {
         self.keeps_sources && self.record == record
     }
@@ -805,6 +809,7 @@ fn owner_timeline_name(
             bytes,
             key_at,
             GUID_CODE_UNITS..=GUID_CODE_UNITS,
+            Utf16Controls::Allow,
         )?;
         name_after_key(bytes, after_key)
     }))
@@ -868,25 +873,21 @@ pub(super) fn timeline_body_owners<'a>(
     types: impl Iterator<Item = &'a cadmpeg_f3d_native::records::entity_header::SegmentType>,
 ) -> HashMap<u32, Vec<TimelineBodyOwner>> {
     let mut owners = HashMap::<u32, Vec<TimelineBodyOwner>>::new();
-    for design_type in types.filter(|design_type| {
-        [PASTE_BODIES_TYPE_GUID, BODY_TO_COMPONENT_TYPE_GUID]
-            .iter()
-            .any(|guid| guid.eq_ignore_ascii_case(design_type.type_guid.as_str()))
-    }) {
-        let pastes = PASTE_BODIES_TYPE_GUID.eq_ignore_ascii_case(design_type.type_guid.as_str());
-        for &entity in design_type.entities.values() {
-            let Some((scope, owner)) = u32::try_from(entity)
-                .ok()
-                .and_then(|record| parse_timeline_body_owner(bytes, records, record, pastes))
-            else {
-                continue;
-            };
-            owners.entry(scope).or_default().push(owner);
+    for (entity, row) in crate::metastream::sole_types(types.map(|row| &**row)) {
+        let pastes = row.is_type(PASTE_BODIES_TYPE_GUID);
+        if !pastes && !row.is_type(BODY_TO_COMPONENT_TYPE_GUID) {
+            continue;
         }
+        let Some((scope, owner)) = u32::try_from(entity)
+            .ok()
+            .and_then(|record| parse_timeline_body_owner(bytes, records, record, pastes))
+        else {
+            continue;
+        };
+        owners.entry(scope).or_default().push(owner);
     }
     for named in owners.values_mut() {
         named.sort_by_key(|owner| owner.record);
-        named.dedup_by_key(|owner| owner.record);
     }
     owners
 }
@@ -976,6 +977,7 @@ pub(super) struct PasteNodes {
     pub(super) sources: HashMap<String, Option<u64>>,
     pub(super) copies: HashMap<u64, String>,
     pub(super) groups: HashMap<u64, DesignPasteSource>,
+    pub(super) moves: paste_groups::MoveGroups,
 }
 
 fn paste_sources(
@@ -1107,13 +1109,36 @@ pub(super) fn exact_timeline_owned_base_feature(
     } else {
         Vec::new()
     };
-    let moved = match owner
-        .tail
-        .filter(|_| owner.pastes && !owner.keeps_sources)
-    {
+    let moved = match owner.tail.filter(|_| owner.pastes && !owner.keeps_sources) {
         None => Vec::new(),
         Some(span) => {
-            moved_bodies::read(stream.window(), owner, span).unwrap_or_else(|| {
+            let bytes = stream.window();
+            let entries = moved_bodies::read(bytes, owner, span);
+            let grouped = entries
+                .is_none()
+                .then(|| moved_bodies::read_groups(bytes, owner, span, &nodes.moves))
+                .flatten();
+            let grouped = grouped.map(|moves| {
+                if moves.bodies.len() > 1 {
+                    source_losses.push(F3dLossCode::FeatureOwnedBodyPairingAssumed.note(format!(
+                        "{} pairs its moved bodies and the sources that its body groups select by position.",
+                        scope.id
+                    )));
+                }
+                for (listed, name) in [
+                    (moves.joint_origins, "the joint origins"),
+                    (moves.joints, "the joints"),
+                ] {
+                    if listed != 0 {
+                        source_losses.push(F3dLossCode::FeatureDesignOperandOmitted.note(format!(
+                            "{}: the design operation does not state {name} that move with the bodies ({listed} in timeline object {}, DR-5490).",
+                            scope.id, owner.record
+                        )));
+                    }
+                }
+                moves.bodies
+            });
+            entries.or(grouped).unwrap_or_else(|| {
                 source_losses.push(F3dLossCode::FeaturePasteSourcesUnresolved.note(format!(
                     "{} belongs to a paste object that keeps no source bodies; the moved bodies and their placement in timeline object {} are unreadable.",
                     scope.id, owner.record

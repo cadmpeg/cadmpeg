@@ -7,7 +7,7 @@ pub(crate) mod lift;
 pub(crate) mod nurbs;
 pub(crate) mod patch;
 pub(crate) mod primitive;
-mod scale;
+pub(crate) mod scale;
 pub(crate) mod solid;
 
 use cadmpeg_ir::geometry::nurbs::sides::{side_extent, side_gap};

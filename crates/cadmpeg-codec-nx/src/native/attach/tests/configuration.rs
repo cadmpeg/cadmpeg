@@ -3,14 +3,14 @@
 use super::labeled;
 use crate::native::attach::attach_sketch_graph;
 use crate::native::attach::extrude_makes_new_body;
-use crate::native::attach::feature_projection::blind_hole_operations;
-use crate::native::attach::feature_projection::expressions_by_id;
 use crate::native::attach::feature_projection::hole_package_projection;
 use crate::native::attach::feature_projection::native_feature_parameters;
 use crate::native::attach::feature_projection::simple_hole_operations;
 use crate::native::attach::feature_projection::HoleGeometry;
 use crate::native::attach::feature_projection::HolePackageSources;
 use crate::native::attach::feature_projection::{label_definition, LabelSources};
+use crate::native::attach::feature_projection::{selected_hole_operations, HoleOperationKind};
+use crate::native::attach::index_last_by_id;
 use crate::native::attach::sketch_id;
 use crate::native::attach::AnnotationBuilder;
 use crate::native::attach::SketchSources;
@@ -86,7 +86,11 @@ fn ungrouped_simple_holes_follow_authoritative_history_order() {
         Some(vec!["operation#older".into(), "operation#newer".into()])
     );
     assert_eq!(
-        blind_hole_operations(&mixed_templates, &mixed_positions),
+        selected_hole_operations(
+            &mixed_templates,
+            &mixed_positions,
+            HoleOperationKind::SimpleBlind,
+        ),
         Some(vec!["operation#blind".into()])
     );
     let duplicate_members =
@@ -273,6 +277,7 @@ fn native_sketch_groups_require_unique_exact_ownership_atomically() {
         value: "SKETCH".to_string(),
         objects: crate::om::header_references::HeaderReferences([None; 4]),
         stable_identity: None,
+        chain_place: None,
         source_offset: 40,
     };
     let group = crate::native::features::FeatureSketchPointGroup {
@@ -298,11 +303,11 @@ fn native_sketch_groups_require_unique_exact_ownership_atomically() {
     let stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
 
     crate::test_support::with_decode_context(|_ctx| {
+        let mut losses = Vec::new();
         let sketch = attach_sketch_graph(
             &sketch_id(&label).unwrap(),
             &label,
-            None,
-            None,
+            (None, None),
             &SketchSources {
                 point_uses: &[&point_use],
                 point_groups: std::slice::from_ref(&group),
@@ -313,20 +318,22 @@ fn native_sketch_groups_require_unique_exact_ownership_atomically() {
             },
             &mut annotations,
             &stream,
+            &mut losses,
         )
         .unwrap();
         assert_eq!(
             sketch.entities[0].content,
             crate::native::operation::SketchEntityContent::Native(SketchEntityKind::PointGroup)
         );
+        assert!(losses.is_empty());
 
         let mut rejected_annotations = AnnotationBuilder::new();
         let rejected_stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
+        let mut rejected_losses = Vec::new();
         assert!(attach_sketch_graph(
             &sketch_id(&label).unwrap(),
             &label,
-            None,
-            None,
+            (None, None),
             &SketchSources {
                 point_uses: &[&point_use, &point_use],
                 point_groups: &[group],
@@ -337,9 +344,95 @@ fn native_sketch_groups_require_unique_exact_ownership_atomically() {
             },
             &mut rejected_annotations,
             &rejected_stream,
+            &mut rejected_losses,
         )
         .is_none());
+        assert_eq!(rejected_losses.len(), 1);
+        assert_eq!(
+            rejected_losses[0].code,
+            crate::loss::NxLossCode::SketchDesignUnprojected.kind()
+        );
     });
+}
+
+#[test]
+fn attach_sketch_graph_duplicate_point_use_preserves_other_group() {
+    let label = crate::native::features::FeatureOperationLabel {
+        id: "nx:feature-history:operation-label#section-8".to_string(),
+        section_link: "section".to_string(),
+        ordinal: 8,
+        value: "SKETCH".to_string(),
+        objects: crate::om::header_references::HeaderReferences([None; 4]),
+        stable_identity: None,
+        chain_place: None,
+        source_offset: 40,
+    };
+    let group_a = crate::native::features::FeatureSketchPointGroup {
+        id: "nx:feature-history:sketch-point-group#a".to_string(),
+        operation_label: label.id.clone(),
+        name: "PointA".to_string(),
+        points: vec!["payload-point-a".to_string()],
+        coordinates: cadmpeg_ir::units::FiniteVector::new([1.0, 2.0]).unwrap(),
+    };
+    let group_b = crate::native::features::FeatureSketchPointGroup {
+        id: "nx:feature-history:sketch-point-group#b".to_string(),
+        operation_label: label.id.clone(),
+        name: "PointB".to_string(),
+        points: vec!["payload-point-b".to_string()],
+        coordinates: cadmpeg_ir::units::FiniteVector::new([3.0, 4.0]).unwrap(),
+    };
+    let use_a = crate::native::features::FeatureSketchPointUse {
+        id: "nx:feature-history:sketch-point-use#section-8-0".to_string(),
+        operation_label: label.id.clone(),
+        references: vec![crate::native::features::FeatureSketchPointUseReference {
+            sketch_reference: "ref-a".to_string(),
+            block_use: "block-a".to_string(),
+            source_offset: 52,
+        }],
+        sketch_point_group: group_a.id.clone(),
+        named_point: "named-a".to_string(),
+    };
+    let use_b = crate::native::features::FeatureSketchPointUse {
+        id: "nx:feature-history:sketch-point-use#section-8-1".to_string(),
+        operation_label: label.id.clone(),
+        references: vec![crate::native::features::FeatureSketchPointUseReference {
+            sketch_reference: "ref-b".to_string(),
+            block_use: "block-b".to_string(),
+            source_offset: 60,
+        }],
+        sketch_point_group: group_b.id.clone(),
+        named_point: "named-b".to_string(),
+    };
+    let mut annotations = AnnotationBuilder::new();
+    let stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
+    let mut losses = Vec::new();
+    let sketch = attach_sketch_graph(
+        &sketch_id(&label).unwrap(),
+        &label,
+        (None, None),
+        &SketchSources {
+            point_uses: &[&use_a, &use_a, &use_b],
+            point_groups: &[group_a, group_b],
+            points: &[],
+            payload_scalars: &[],
+            fixed_points: &[],
+            coordinate_pairs: &[],
+        },
+        &mut annotations,
+        &stream,
+        &mut losses,
+    )
+    .expect("duplicate point_use for group A must not discard unambiguous group B");
+    assert_eq!(sketch.entities.len(), 1);
+    assert_eq!(
+        sketch.entities[0].native_ref.as_deref(),
+        Some(use_b.id.as_str())
+    );
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        crate::loss::NxLossCode::SketchDesignUnprojected.kind()
+    );
 }
 
 #[test]
@@ -376,7 +469,10 @@ fn nx_native_feature_parameters_require_unique_resolved_names() {
         parameter_use("use-b", "expression-b"),
     ];
     let use_refs = uses.iter().collect::<Vec<_>>();
-    let parameters = native_feature_parameters(&use_refs, &expressions_by_id(&expressions));
+    let parameters = native_feature_parameters(
+        &use_refs,
+        &index_last_by_id(&expressions, |e| e.id.as_str()),
+    );
     assert_eq!(
         parameters,
         std::collections::BTreeMap::from([
@@ -407,13 +503,15 @@ fn nx_native_feature_parameters_require_unique_resolved_names() {
         expression("expression-a", "p1_length", "1"),
         expression("expression-b", "p1_length", "2"),
     ];
-    assert!(
-        native_feature_parameters(&use_refs, &expressions_by_id(&duplicate_expressions)).is_empty()
-    );
+    assert!(native_feature_parameters(
+        &use_refs,
+        &index_last_by_id(&duplicate_expressions, |e| e.id.as_str()),
+    )
+    .is_empty());
     let unresolved = [parameter_use("use-c", "missing")];
     assert!(native_feature_parameters(
         &unresolved.iter().collect::<Vec<_>>(),
-        &expressions_by_id(&expressions)
+        &index_last_by_id(&expressions, |e| e.id.as_str()),
     )
     .is_empty());
 }
@@ -422,45 +520,56 @@ fn nx_native_feature_parameters_require_unique_resolved_names() {
 fn extrusion_is_new_body_only_for_one_first_written_surface_or_solid_output() {
     use cadmpeg_ir::topology::BodyKind;
 
+    let body = mint::<cadmpeg_ir::ids::BodyId>("nx:s0:body#1");
+    let other_body = mint::<cadmpeg_ir::ids::BodyId>("nx:s0:body#2");
+    let one = std::slice::from_ref(&body);
+    let two = [body.clone(), other_body];
+
     ({
         let history = BodyWriterHistory::default();
         assert!(extrude_makes_new_body(
             &history,
             Some(7),
             None,
+            one,
             &[BodyKind::Solid]
         ));
         assert!(!extrude_makes_new_body(
             &BodyWriterHistory::default(),
             None,
             None,
+            one,
             &[BodyKind::Solid],
         ));
         assert!(extrude_makes_new_body(
             &history,
             Some(7),
             None,
+            one,
             &[BodyKind::Sheet]
         ));
         assert!(!extrude_makes_new_body(
             &history,
             Some(7),
             None,
+            one,
             &[BodyKind::Wire]
         ));
         assert!(!extrude_makes_new_body(
             &history,
             Some(7),
             None,
+            one,
             &[BodyKind::General]
         ));
         assert!(!extrude_makes_new_body(
             &history,
             Some(7),
             None,
+            &two,
             &[BodyKind::Solid, BodyKind::Solid],
         ));
-        assert!(!extrude_makes_new_body(&history, Some(7), None, &[]));
+        assert!(!extrude_makes_new_body(&history, Some(7), None, &[], &[]));
 
         let prior = mint::<cadmpeg_ir::design::ids::FeatureId>("nx:test:feature#prior");
         let offset_body = "store:block#7";
@@ -470,12 +579,24 @@ fn extrusion_is_new_body_only_for_one_first_written_surface_or_solid_output() {
             &offset_history,
             None,
             Some(offset_body),
+            one,
             &[BodyKind::Solid]
         ));
         assert!(extrude_makes_new_body(
             &offset_history,
             None,
             Some("store:block#8"),
+            one,
+            &[BodyKind::Solid],
+        ));
+
+        let mut output_history = BodyWriterHistory::default();
+        output_history.record_writer(None, None, one, &prior);
+        assert!(!extrude_makes_new_body(
+            &output_history,
+            Some(9),
+            None,
+            one,
             &[BodyKind::Solid],
         ));
     });
