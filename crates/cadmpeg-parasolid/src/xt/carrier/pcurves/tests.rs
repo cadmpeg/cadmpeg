@@ -387,7 +387,7 @@ fn deferred_ring_pcurve(vertexless_ring: bool, aside: f64) -> super::DeferredFin
     model.curves.push(Curve {
         id: curve,
         geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
-            CircleCurve::try_new(center, axis, reference, RADIUS).expect("a circle"),
+            CircleCurve::try_new(center, *axis, *reference, RADIUS).expect("a circle"),
         )),
         source_object: None,
         parameter_range: None,

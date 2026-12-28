@@ -5519,7 +5519,7 @@ pub(crate) fn attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
                 PcurveEndpointCheck::Mismatched(ends) => {
                     let fit_tolerance = index
                         .pcurves(candidate.pcurve.as_str(), cadmpeg_ir::index::StandardIndex)
-                        .and_then(|carrier| carrier.fit_tolerance())
+                        .and_then(cadmpeg_ir::geometry::pcurve::Pcurve::fit_tolerance)
                         .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get);
                     if candidate.vertexless_ring
                         && pcurve_closes_on_ring(
