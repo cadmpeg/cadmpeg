@@ -120,10 +120,37 @@ fn cell_range_does_not_overflow_to_infinity_bits() {
     let tolerance = 1.0e307;
     let reach = 1.5 * tolerance;
     let grid = PointGrid::<[f64; 1], 1>::new(tolerance);
-    let low = grid.cell([1.75e308], -reach);
-    let high = grid.cell([1.75e308], reach);
+    let low = grid.grid.cell_at([1.75e308], -reach);
+    let high = grid.grid.cell_at([1.75e308], reach);
     assert!(
         high[0].saturating_sub(low[0]) <= 16,
         "low={low:?}, high={high:?}"
     );
+}
+
+#[test]
+fn cell_grid_indexes_cells_and_neighbors_respect_i64_bounds() {
+    let mut grid = CellGrid::<[f64; 2], 2>::new(2.0);
+    assert_eq!(grid.push([0.5, 1.5]), 0);
+    assert_eq!(grid.push([1.9, 0.1]), 1);
+    assert_eq!(grid.push([2.5, 0.5]), 2);
+    let home = grid.cell_of([0.0, 0.0]);
+    assert_eq!(home, [0, 0]);
+    let mut members: Vec<_> = grid.in_cell(home).collect();
+    members.sort_unstable();
+    assert_eq!(members, [0, 1]);
+    assert_eq!(grid.in_cell([1, 0]).collect::<Vec<_>>(), [2]);
+    assert_eq!(neighbor_cells([0, 0]).count(), 9);
+    let mut at_corner: Vec<_> = neighbor_cells([i64::MIN, i64::MAX]).collect();
+    at_corner.sort_unstable();
+    assert_eq!(
+        at_corner,
+        [
+            [i64::MIN, i64::MAX - 1],
+            [i64::MIN, i64::MAX],
+            [i64::MIN + 1, i64::MAX - 1],
+            [i64::MIN + 1, i64::MAX],
+        ]
+    );
+    assert_eq!(range_cells([2, 0], [1, 3]).count(), 0);
 }

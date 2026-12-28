@@ -8,7 +8,9 @@ use crate::test_support::history::history_scope;
 use crate::test_support::sketch_container::{sketch_container, ContainerVersion, HALF_TURN};
 use cadmpeg_f3d_native::history_records::{AsmHistoricalFaceSense, AsmHistoricalTopology};
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeStart;
-use cadmpeg_f3d_native::records::feature::scope::{DesignExtrudeScope, DesignFeatureKind};
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignExtrudeScope, DesignFeatureKind, DesignScopePayloadMut,
+};
 use cadmpeg_f3d_native::records::sketch_placement::{DesignSketchFrame, DesignSketchFrameForm};
 use cadmpeg_f3d_native::records::topology::sketch_profile::{
     DesignSketchProfileOperand, DesignSketchProfileOperandDraft,

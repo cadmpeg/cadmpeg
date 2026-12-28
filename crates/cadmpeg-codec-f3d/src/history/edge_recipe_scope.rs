@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::brep_source::{entity_in_brep_source, sole_history};
+use super::brep_source::{sole_history_for_faces, FaceMatch};
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::history_records::AsmHistory;
 use cadmpeg_f3d_native::records::{
@@ -15,6 +15,7 @@ pub(crate) struct Sources<'a> {
     pub(crate) operands: &'a [DesignEdgeOperand],
     pub(crate) recipes: &'a [ConstructionRecipe],
     pub(crate) tags: &'a [PersistentSubentityTag],
+    pub(crate) primary_brep: Option<&'a str>,
 }
 
 type TaggedFace<'a> = (&'a PersistentSubentityTag, &'a FaceId);
@@ -26,6 +27,7 @@ pub(super) struct Index<'a> {
     tags: FastMap<(Option<&'a str>, i64), Vec<TaggedFace<'a>>>,
     discriminated: HashSet<&'a str>,
     past: HashSet<&'a str>,
+    primary_brep: Option<&'a str>,
 }
 
 impl<'a> Index<'a> {
@@ -35,6 +37,7 @@ impl<'a> Index<'a> {
                 sources.tags,
             ),
             past: cadmpeg_f3d_native::records::sketch_links::past_faces(sources.tags),
+            primary_brep: sources.primary_brep,
             ..Self::default()
         };
         for operand in sources.operands {
@@ -98,7 +101,9 @@ impl<'a> Index<'a> {
         let mut faces = Vec::new();
         let mut discriminated = Vec::new();
         let mut add = |member, reference, face: &'a FaceId| {
-            if !face.as_str().starts_with("f3d:brep/") {
+            if !face.as_str().starts_with("f3d:brep/")
+                && (self.primary_brep.is_none() || !face.as_str().starts_with("f3d:brep:entity#"))
+            {
                 return;
             }
             if self.is_discriminated(member, reference, face) {
@@ -157,10 +162,11 @@ impl<'a> Index<'a> {
             faces.retain(|face| !self.past.contains(face.as_str()));
         }
         faces.first()?;
-        sole_history(histories.iter().copied(), |source| {
-            faces
-                .iter()
-                .all(|face| entity_in_brep_source(face.as_str(), source))
-        })
+        sole_history_for_faces(
+            histories.iter().copied(),
+            &faces,
+            FaceMatch::All,
+            self.primary_brep,
+        )
     }
 }

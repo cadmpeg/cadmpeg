@@ -81,8 +81,7 @@ impl DecodeContext<'_> {
     }
 
     fn deserialize_json<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, CodecError> {
-        let mut deserializer = serde_json::Deserializer::from_str(text);
-        deserializer.disable_recursion_limit();
+        let mut deserializer = crate::serde_erase::str_deserializer(text);
         T::deserialize(&mut deserializer)
             .and_then(|value| deserializer.end().map(|()| value))
             .map_err(Self::tree_malformed)

@@ -3,8 +3,12 @@
 
 use std::collections::BTreeSet;
 
-use cadmpeg_core::decode::{bounded_len, index_from_u32, ResourceDimension, ResourceLimit, View};
+use cadmpeg_core::decode::{
+    bounded_len, index_from_u32, u64_from_index, DecodeContext, ResourceDimension, ResourceLimit,
+    View,
+};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 
 use crate::layout::zip_central_header as central;
 use crate::layout::zip_eocd_header as eocd;
@@ -12,8 +16,28 @@ use crate::layout::{footer_padding_body as footer, named_padding_header as named
 
 use super::{
     block_hdr, cache_hdr, nibble_swap_name, outer_hdr, read_block_frame, Block, CacheCell,
-    DirectoryEntry, MARKER,
+    DirectoryEntry, MARKER, NATIVE_DIRECTORY_PART, SECTION_HOLDS,
 };
+
+pub(super) struct LayoutState<'a> {
+    pub(super) blocks: &'a mut Vec<Block>,
+    pub(super) unreadable: &'a mut Vec<UnreadableFrame>,
+    pub(super) oversized: &'a [OversizedFrame],
+    pub(super) cells: &'a mut Vec<CacheCell>,
+    pub(super) directory: &'a mut Vec<DirectoryEntry>,
+    pub(super) given_up: &'a mut Vec<GivenUpPart>,
+}
+
+fn directory_part(bytes: &[u8], offset: usize) -> Part<'_> {
+    Part::at(
+        "sldprt",
+        NATIVE_DIRECTORY_PART,
+        u64_from_index(offset),
+        bytes.get(offset..).unwrap_or_default(),
+        SECTION_HOLDS,
+    )
+    .digest_only()
+}
 
 fn malformed() -> CodecError {
     CodecError::malformed("native ZIP directory or anchored cache-cell geometry is inconsistent")
@@ -507,15 +531,28 @@ fn valid_stride(
 }
 
 pub(super) fn validate(
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
-    blocks: &mut Vec<Block>,
-    unreadable: &mut Vec<UnreadableFrame>,
-    oversized: &[OversizedFrame],
     per_expand: u64,
-    cells: &mut Vec<CacheCell>,
-    directory: &mut Vec<DirectoryEntry>,
+    state: &mut LayoutState<'_>,
 ) -> Result<usize, CodecError> {
-    let tail = source_envelope_with_oversized(bytes, blocks, unreadable, oversized)?;
+    let LayoutState {
+        blocks,
+        unreadable,
+        oversized,
+        cells,
+        directory,
+        given_up,
+    } = state;
+    let tail = match source_envelope_with_oversized(bytes, blocks, unreadable, oversized) {
+        Ok(tail) => tail,
+        Err(error) => {
+            directory.clear();
+            cells.clear();
+            given_up.push(ctx.give_up_part(directory_part(bytes, 0), Cause::Unreadable, error)?);
+            return Ok(bytes.len());
+        }
+    };
     if let Some(declared) = tail.as_ref().and_then(|tail| tail.oversized_declared) {
         return Err(CodecError::ResourceLimit(ResourceLimit::budget_exceeded(
             ResourceDimension::DecompressedBytes,
@@ -531,7 +568,7 @@ pub(super) fn validate(
         Some(tail) => {
             blocks.retain(|block| tail.members.contains(&block.offset));
             unreadable.retain(|(offset, _)| tail.members.contains(offset));
-            *directory = tail.entries;
+            **directory = tail.entries;
             unreadable.as_slice()
         }
         None => &[],
@@ -539,6 +576,7 @@ pub(super) fn validate(
     let Some(first) = cells.first() else {
         return Ok(limit);
     };
+    let first_offset = first.offset;
     let mut candidates = BTreeSet::new();
     for displacement in 5..=14 {
         let logical = index_from_u32(first.logical_len);
@@ -556,17 +594,22 @@ pub(super) fn validate(
     }
     let extents = member_extents(bytes, blocks, anchored_frames);
     candidates.retain(|stride| valid_stride(&extents, cells, limit, *stride));
-    if candidates.len() != 1 {
-        return Err(malformed());
-    }
-    let Some(stride) = candidates.first().copied() else {
-        return Err(malformed());
+    let stride = if candidates.len() == 1 {
+        candidates.first().copied()
+    } else {
+        None
     };
-    if !valid_stride(&extents, cells, limit, stride) {
-        return Err(malformed());
-    }
+    let Some(stride) = stride.filter(|stride| valid_stride(&extents, cells, limit, *stride)) else {
+        cells.clear();
+        given_up.push(ctx.give_up_part(
+            directory_part(bytes, first_offset),
+            Cause::Unreadable,
+            malformed(),
+        )?);
+        return Ok(limit);
+    };
     let mut previous_end = outer_hdr::LEN;
-    for cell in cells {
+    for cell in cells.iter_mut() {
         let anchor = extents
             .iter()
             .map(|&(_, end)| end)
@@ -574,7 +617,9 @@ pub(super) fn validate(
             .max()
             .unwrap_or(outer_hdr::LEN);
         let base = anchor.max(previous_end);
-        let end = base.checked_add(stride).ok_or_else(malformed)?;
+        let Some(end) = base.checked_add(stride) else {
+            return Err(malformed());
+        };
         cell.physical_range = Some(base..end);
         previous_end = end;
     }
@@ -695,7 +740,10 @@ mod tests {
         source[218..254].copy_from_slice(&record);
         source[217] = 0xaa;
         assert!(super::super::try_cache_cell(&source, 218).is_some());
-        assert!(scan(&source).is_err());
+        let parsed = scan(&source).expect("grid failure gives up only the grid");
+        assert!(parsed.cache_cells.is_empty());
+        assert_eq!(parsed.given_up.len(), 1);
+        assert_eq!(parsed.given_up[0].kind(), NATIVE_DIRECTORY_PART);
     }
 
     #[test]
@@ -754,7 +802,12 @@ mod tests {
                     let value = View::u16_le_at(&changed, at).unwrap();
                     changed[at..at + 2].copy_from_slice(&(value + 1).to_le_bytes());
                 }
-                assert!(scan(&changed).is_err());
+                let parsed = scan(&changed).expect("verified local blocks are kept");
+                assert_eq!(parsed.blocks.len(), 2);
+                assert!(parsed.directory.is_empty());
+                assert_eq!(parsed.given_up.len(), 1);
+                assert_eq!(parsed.given_up[0].kind(), NATIVE_DIRECTORY_PART);
+                assert!(source_envelope(&changed, &parsed.blocks, &[]).is_err());
             }
         }
     }
@@ -796,7 +849,12 @@ mod tests {
             .copy_from_slice(&1u16.to_le_bytes());
         source[root + eocd::ENTRIES_TOTAL..root + eocd::ENTRIES_TOTAL + 2]
             .copy_from_slice(&1u16.to_le_bytes());
-        assert!(scan(&source).is_err());
+        let parsed = scan(&source).expect("verified local blocks are kept");
+        assert_eq!(parsed.blocks.len(), 2);
+        assert!(parsed.directory.is_empty());
+        assert_eq!(parsed.given_up.len(), 1);
+        assert_eq!(parsed.given_up[0].kind(), NATIVE_DIRECTORY_PART);
+        assert!(source_envelope(&source, &parsed.blocks, &[]).is_err());
     }
 
     #[test]
@@ -854,10 +912,20 @@ mod tests {
         ] {
             let mut changed = source.clone();
             changed[at] ^= 1;
-            assert!(scan(&changed).is_err());
+            let parsed = scan(&changed).expect("verified local blocks are kept");
+            assert_eq!(parsed.blocks.len(), 2);
+            assert!(parsed.directory.is_empty());
+            assert_eq!(parsed.given_up.len(), 1);
+            assert_eq!(parsed.given_up[0].kind(), NATIVE_DIRECTORY_PART);
+            assert!(source_envelope(&changed, &parsed.blocks, &[]).is_err());
         }
         let mut changed = source;
         changed.push(0);
-        assert!(scan(&changed).is_err());
+        let parsed = scan(&changed).expect("verified local blocks are kept");
+        assert_eq!(parsed.blocks.len(), 2);
+        assert!(parsed.directory.is_empty());
+        assert_eq!(parsed.given_up.len(), 1);
+        assert_eq!(parsed.given_up[0].kind(), NATIVE_DIRECTORY_PART);
+        assert!(source_envelope(&changed, &parsed.blocks, &[]).is_err());
     }
 }
