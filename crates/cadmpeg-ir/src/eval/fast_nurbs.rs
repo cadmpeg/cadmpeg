@@ -4545,14 +4545,13 @@ mod h15c_tests {
         for j in 1..=5 {
             for _ in 0..24 {
                 let mut values_c = [0.0; 8];
-                let mut values_r = [0.0; 8];
                 let mut right = [0.0; 8];
                 let mut left = [0.0; 8];
                 values_c[0] = 1.0;
                 for r in 1..j {
                     values_c[r] = sample();
                 }
-                values_r = values_c;
+                let mut values_r = values_c;
                 for r in 0..j {
                     right[r] = sample().abs() + 0.05;
                     left[r] = sample().abs() + 0.05;
