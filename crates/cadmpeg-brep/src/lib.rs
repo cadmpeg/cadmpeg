@@ -5,6 +5,8 @@ mod geometry_records;
 /// Canonical OCCT location-chain identity normalization and bounded composition.
 pub mod location_identity;
 mod record_source;
+/// Restriction of a parsed shape to numbered subelements.
+pub mod selection;
 mod topology_records;
 /// Occurrence-aware transfer of parsed OCCT B-rep topology into neutral CADIR.
 pub mod topology_transfer;

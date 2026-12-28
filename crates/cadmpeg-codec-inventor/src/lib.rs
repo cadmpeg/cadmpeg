@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Read-only decoder for Autodesk Inventor part (`.ipt`) and assembly (`.iam`)
-//! documents into [`cadmpeg_ir::CadIr`].
+//! Read-only decoder for Autodesk Inventor part (`.ipt`), assembly (`.iam`),
+//! drawing (`.idw`), and presentation (`.ipn`) documents into
+//! [`cadmpeg_ir::CadIr`].
 //!
 //! [`InventorCodec`] detects Inventor Compound File Binary containers from
-//! directory evidence and decodes `RSe` databases, OLE properties, Protein
-//! assets, external references, assembly occurrences, supported design
-//! records, and embedded ASM/ACIS B-rep carriers.
+//! directory and root-CLSID evidence and decodes `RSe` databases, OLE
+//! properties, Protein assets, external references, assembly occurrences,
+//! supported design records, embedded ASM/ACIS B-rep carriers, and
+//! drawing/presentation container metadata.
 //!
 //! <!-- generated: capability inventor -->
 //! Support: L3 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#autodesk-inventor-ipt-and-iam)).
@@ -66,7 +68,7 @@ fn issue_detail(error: CodecError) -> Result<String, CodecError> {
     }
 }
 
-/// Read-only Autodesk Inventor IPT and IAM codec.
+/// Read-only Autodesk Inventor IPT, IAM, IDW, and IPN codec.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct InventorCodec;
 
@@ -89,10 +91,10 @@ impl CodecBackend for InventorCodec {
     ) -> Result<Confidence, cadmpeg_core::CodecError> {
         let prefix = prefix.window();
         let probe = CompoundPrefixProbe::inspect(ctx, View::over_retained(prefix))?;
-        let CompoundPrefixProbe::DirectoryEvidence { paths, .. } = probe else {
+        let CompoundPrefixProbe::DirectoryEvidence { paths, root_class } = probe else {
             return Ok(Confidence::No);
         };
-        if container::has_inventor_evidence(&paths) {
+        if container::has_inventor_evidence(&paths, root_class) {
             Ok(Confidence::High)
         } else {
             Ok(Confidence::No)

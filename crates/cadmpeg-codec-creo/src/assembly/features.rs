@@ -3,9 +3,7 @@
 //! ([spec §9.2](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#92-legacy-component-features)).
 
 use super::{Member, MemberKind};
-use crate::legacy::{
-    self, value_index, ObjectRecord, ObjectTree, Persistence, StringPayload, ValueIndex,
-};
+use crate::legacy::{self, value_index, ObjectRecord, ObjectTree, Persistence, ValueIndex};
 
 const COMPONENT_FEATURE: i32 = 1000;
 const COMPONENT_DATA: &str = "dat_ptr(comp_data)";
@@ -83,10 +81,7 @@ impl<'a> Index<'a> {
             .get(&(parent.offset, name))
             .copied()
             .flatten()?;
-        match &record.payload {
-            StringPayload::Scalar { value } => value.text(),
-            StringPayload::Array { .. } => None,
-        }
+        record.payload.scalar()?.text()
     }
 
     fn feature_type(&self, feature: &ObjectRecord) -> Option<i32> {
