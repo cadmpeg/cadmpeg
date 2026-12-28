@@ -244,7 +244,7 @@ fn closed_edge_two_pcurve_chain_resolves_reversed_direction() {
 
     ir.geometry.points.push(Point::new(
         pt_id.clone(),
-        FinitePoint3::new(Point3::new(-1.0, 0.0, 0.0)).unwrap(),
+        FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).unwrap(),
         None,
     ));
     ir.geometry.vertices.push(Vertex::new(v_id.clone(), pt_id));
