@@ -1569,10 +1569,13 @@ impl<'a> LayerLookup<'a> {
     }
 
     fn insert(&mut self, layer: &'a crate::settings::LayerRecord) {
-        if self.entries.contains_key(&layer.index) {
-            self.repeated.insert(layer.index);
-        } else {
-            self.entries.insert(layer.index, layer);
+        match self.entries.entry(layer.index) {
+            std::collections::hash_map::Entry::Occupied(_) => {
+                self.repeated.insert(layer.index);
+            }
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(layer);
+            }
         }
     }
 

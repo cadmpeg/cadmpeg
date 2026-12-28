@@ -539,6 +539,7 @@ fn embedded_subd_end(
     }
 }
 
+#[derive(Clone, Copy)]
 enum ChunkFinish {
     Direct,
     ChecksumOnly,

@@ -1878,7 +1878,7 @@ fn dimstyle_controls_decode_scale_font_and_mask_children() {
         cursor = end;
     }
     let mut body = old_body[..positions[0].start].to_vec();
-    let mut excluded = vec![0..attr_len];
+    let mut excluded = std::iter::once(0..attr_len).collect::<Vec<_>>();
     for (index, replacement) in [scale_chunk, font_chunk, mask_chunk]
         .into_iter()
         .enumerate()
@@ -1914,43 +1914,52 @@ fn dimstyle_controls_decode_scale_font_and_mask_children() {
     let json = cadmpeg_core::serde_erase::json::to_value(&parsed).expect("serialize dimstyle");
     let controls = &json["details"]["controls"];
     assert_eq!(
-        controls["scale_value"]["left_to_right_scale"],
+        controls["scale_value"]["decoded"]["left_to_right_scale"],
         cadmpeg_core::json!(2.0)
     );
-    assert_eq!(controls["scale_value"]["text"], cadmpeg_core::json!("2:1"));
     assert_eq!(
-        controls["scale_value"]["left_length"]["length"],
+        controls["scale_value"]["decoded"]["text"],
+        cadmpeg_core::json!("2:1")
+    );
+    assert_eq!(
+        controls["scale_value"]["decoded"]["left_length"]["length"],
         cadmpeg_core::json!(1.0)
     );
     assert_eq!(
-        controls["scale_value"]["left_length"]["unit_system"],
+        controls["scale_value"]["decoded"]["left_length"]["unit_system"],
         cadmpeg_core::json!(11)
     );
     assert_eq!(
-        controls["scale_value"]["left_length"]["meters_per_unit"],
+        controls["scale_value"]["decoded"]["left_length"]["meters_per_unit"],
         cadmpeg_core::json!(0.5)
     );
     assert_eq!(
-        controls["scale_value"]["left_length"]["custom_unit_name"],
+        controls["scale_value"]["decoded"]["left_length"]["custom_unit_name"],
         cadmpeg_core::json!("cubit")
     );
     assert_eq!(
-        controls["font_characteristics"]["windows_logfont_name"],
+        controls["font_characteristics"]["decoded"]["windows_logfont_name"],
         cadmpeg_core::json!("Arial")
     );
     assert_eq!(
-        controls["text_mask"]["draw_mask"],
+        controls["text_mask"]["decoded"]["draw_mask"],
         cadmpeg_core::json!(true)
     );
-    assert_eq!(controls["text_mask"]["mask_type"], cadmpeg_core::json!(1));
     assert_eq!(
-        controls["text_mask"]["mask_color"],
+        controls["text_mask"]["decoded"]["mask_type"],
+        cadmpeg_core::json!(1)
+    );
+    assert_eq!(
+        controls["text_mask"]["decoded"]["mask_color"],
         cadmpeg_core::json!([10, 20, 30, 0])
     );
     assert_eq!(
-        controls["text_mask"]["mask_border"],
+        controls["text_mask"]["decoded"]["mask_border"],
         cadmpeg_core::json!(2.5)
     );
-    assert_eq!(controls["text_mask"]["mask_frame"], cadmpeg_core::json!(1));
+    assert_eq!(
+        controls["text_mask"]["decoded"]["mask_frame"],
+        cadmpeg_core::json!(1)
+    );
     assert!(warnings.is_empty(), "{warnings:?}");
 }
