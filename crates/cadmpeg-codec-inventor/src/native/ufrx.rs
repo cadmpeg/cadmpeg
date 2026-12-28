@@ -609,6 +609,13 @@ impl ExternalReferenceRecord {
         self.ordinal
     }
 
+    /// State bit `0x2000`, whose role is unknown. The document can list an
+    /// occurrence of a reference that sets it without an `AmDc` record and
+    /// without a placement, and can declare more occurrences than it lists.
+    pub(crate) fn sets_state_2000(&self) -> bool {
+        self.state[0] & 0x2000 != 0
+    }
+
     fn document_id(&self) -> Option<&str> {
         match &self.identity {
             ExternalReferenceIdentity::Path { document_id, .. } => {
