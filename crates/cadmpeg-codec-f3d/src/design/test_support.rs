@@ -526,7 +526,7 @@ pub(crate) fn typed_annotation_of(
     cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrame::try_new_typed(
         cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrameDraft {
             id: format!("{stream}:design-dimension-annotation-frame#50"),
-            companion_record_index: None,
+            companion_record_index: Some(22),
             governing_companion_record_index: 22,
             byte_offset: 0,
             class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(

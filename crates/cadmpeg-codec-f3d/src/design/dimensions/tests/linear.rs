@@ -419,7 +419,7 @@ pub(super) struct ExactPair {
     owner: cadmpeg_f3d_native::records::parameters::DesignParameterOwner,
     companion: DesignParameterCompanion,
     pub(super) pair: DesignDimensionLocusPair,
-    group: DesignDimensionLocusGroup,
+    pub(super) group: DesignDimensionLocusGroup,
     points: [SketchPoint; 2],
     sketch: SketchId,
     entities: Vec<SketchEntity>,

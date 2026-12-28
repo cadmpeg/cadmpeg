@@ -435,3 +435,80 @@ fn a_typed_frame_of_one_line_keeps_the_repeated_length() {
     );
     assert!(loss.message.contains(&format!("frame {} ", frame.id)));
 }
+
+/// The relations of a document stay when it stores a frame outside the payloads;
+/// a native constraint and a repeated measure can yield.
+#[test]
+fn a_frame_outside_the_payloads_keeps_each_linear_relation_of_the_document() {
+    let other = |record_index, v| SketchCurveIdentity {
+        owner_reference: Some(OTHER_SKETCH_ENTITY),
+        ..horizontal(record_index, v, 4.0)
+    };
+    let documents = [
+        vec![horizontal(40, 0.0, 2.0), horizontal(41, 2.0, 2.0)],
+        vec![horizontal(40, 0.0, 4.0), horizontal(41, 2.0, 4.0)],
+        vec![horizontal(40, 0.0, 2.0), horizontal(41, 7.0, 2.0)],
+        vec![horizontal(40, 0.0, 4.0), horizontal(42, 2.0, 4.0)],
+        vec![other(40, 0.0), other(41, 2.0), horizontal(42, 0.0, 2.0)],
+        vec![
+            horizontal(40, 0.0, 4.0),
+            other(41, 2.0),
+            horizontal(42, 2.0, 4.0),
+        ],
+        vec![
+            horizontal(40, 0.0, 4.0),
+            horizontal(41, 2.0, 4.0),
+            horizontal(42, 20.0, 5.0),
+            horizontal(43, 22.0, 5.0),
+        ],
+    ];
+    let outside = [typed_annotation_of(STREAM, vec![0; 148]), one_line_frame()].map(|mut frame| {
+        frame.companion_record_index = None;
+        frame
+    });
+    let mut read = 0;
+    for curves in &documents {
+        for recipes in [vec![], vec![recipe()]] {
+            let (settled, _) = dimensions(curves, &[], &recipes);
+            for frame in &outside {
+                let (found, _) = dimensions(curves, std::slice::from_ref(frame), &recipes);
+                for constraint in &settled {
+                    let yields = matches!(
+                        constraint.definition,
+                        Definition::Native { .. }
+                            | Definition::RepeatedLength { .. }
+                            | Definition::RepeatedDistance { .. }
+                            | Definition::ParallelLineSetDistance { .. }
+                    );
+                    assert!(
+                        yields || found.contains(constraint),
+                        "{constraint:#?} {found:#?}"
+                    );
+                }
+                read += found
+                    .iter()
+                    .filter(|constraint| constraint.native_ref.as_ref() == Some(&frame.id))
+                    .count();
+            }
+        }
+    }
+    assert!(read > 0);
+}
+
+#[test]
+fn a_searched_offset_of_a_frame_outside_the_payloads_keeps_the_repeated_length() {
+    let mut curves = [horizontal(40, 0.0, 2.0), horizontal(41, 2.0, 2.0)];
+    curves[1].secondary_id = 7;
+    let mut frame = one_line_frame();
+    frame.companion_record_index = None;
+    let (unread, _) = dimensions(&curves, &[], &[]);
+    let (constraints, losses) = dimensions(&curves, std::slice::from_ref(&frame), &[]);
+    assert_eq!(constraints, unread);
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:?}");
+    };
+    assert_eq!(
+        loss.code,
+        F3dLossCode::DimensionCompanionRelationAssumed.kind()
+    );
+}

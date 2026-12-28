@@ -227,7 +227,7 @@ mod merge {
     fn kept(frames: &[&str]) -> TypedFrameConflicts {
         TypedFrameConflicts {
             kept: frames.iter().map(ToString::to_string).collect(),
-            replaced: Vec::new(),
+            ..TypedFrameConflicts::default()
         }
     }
 
@@ -237,7 +237,6 @@ mod merge {
 
     fn replaced_each(frames: &[&str], measures: &[(&str, MeasuredMembers)]) -> TypedFrameConflicts {
         TypedFrameConflicts {
-            kept: Vec::new(),
             replaced: frames
                 .iter()
                 .map(|frame| ReplacedMeasures {
@@ -251,6 +250,7 @@ mod merge {
                         .collect(),
                 })
                 .collect(),
+            ..TypedFrameConflicts::default()
         }
     }
 
