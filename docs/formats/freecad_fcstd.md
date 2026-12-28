@@ -3519,9 +3519,12 @@ number has no neutral sheet size. `viewBox` does not supply physical dimensions.
 A `drawing.sheet-not-transferred` loss identifies an SVG carrier without an
 admitted size. `EditableTexts`, an `App::PropertyMap`, contains a counted `Map`
 of `Item` elements. Each `key` names a title-block field and each `value` gives
-its text. Neutral sheet fields retain this order and empty values; names must be
-nonblank and unique. A blank or repeated field name has a `drawing.title-block-not-transferred`
-loss, and the first field of a name stays. A sheet obtains its size through its template. A template with no admitted SVG size has
+its text. Neutral sheet fields retain this order and `value=""` as empty text; names must be
+nonblank and unique. An `Item` with no `value` attribute is omitted with a
+`drawing.title-block-not-transferred` loss that names the property and the text's name.
+A later `Item` of that name with a `value` attribute can supply the field.
+A blank or repeated field name has the same loss, and the first admitted field of a name stays.
+A sheet obtains its size through its template. A template with no admitted SVG size has
 the size its `Width` and `Height` state; where both state one and they differ, the properties are
 source settings.
 
