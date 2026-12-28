@@ -53,7 +53,7 @@ fn the_rings_of_the_parts_stand_for_the_first_region() {
         };
         rings_of_parts(&[region]).cloned().collect::<Vec<_>>()
     };
-    assert_eq!(rings(Vec::new()), [own.clone()]);
+    assert_eq!(rings(Vec::new()), std::slice::from_ref(&own));
     let further = vec![vec![part.clone(), hole.clone()], vec![part.clone()]];
     assert_eq!(rings(further), [part.clone(), hole, part]);
 }
