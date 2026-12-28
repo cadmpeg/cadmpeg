@@ -270,3 +270,67 @@ fn mirrored_boundaries_match_independent_of_start_and_orientation() {
     near[0].v += PROFILE_PROGRAM_TOLERANCE * 2.0;
     assert!(!axis.mirrors(&left, &near));
 }
+
+#[test]
+fn a_possible_island_in_a_later_curve_face_keeps_the_face_with_an_assumption() {
+    use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+
+    let (sketch, _) = divided_circle(false);
+    let mut entities = lines(
+        &sketch,
+        &[
+            ("bottom", (0.0, 0.0), (10.0, 0.0)),
+            ("right", (10.0, 0.0), (10.0, 5.0)),
+            ("top", (10.0, 10.0), (0.0, 10.0)),
+            ("left", (0.0, 10.0), (0.0, 0.0)),
+            ("later", (10.0, 5.0), (10.0, 10.0)),
+        ],
+    );
+    let corner = |u: f64, v: f64| Point2::new(10.0 + u * 3.0, 5.0 + v * 2.0);
+    let curve = PcurveNurbs::from_lanes(
+        2,
+        vec![-2.0, -1.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+        vec![
+            corner(-1.0, -1.0),
+            corner(1.0, -1.0),
+            corner(1.0, 1.0),
+            corner(-1.0, 1.0),
+            corner(-1.0, -1.0),
+            corner(1.0, -1.0),
+        ],
+        None,
+        true,
+    )
+    .unwrap();
+    entities.push(SketchEntity::new(
+        SketchEntityId::mint("synthetic:test:id#straddling").unwrap(),
+        sketch.id.clone(),
+        SketchGeometry::Curve(PlanarCurve::Nurbs(curve)),
+    ));
+    let ids = |indices: &[usize]| -> HashSet<SketchEntityId> {
+        indices
+            .iter()
+            .map(|index| entities[*index].id().clone())
+            .collect()
+    };
+    let unnamed = super::super::super::UnnamedBoundaryCurves {
+        later: ids(&[4]),
+        ignored: HashSet::new(),
+        mirror_axis: None,
+    };
+    let work = ProfileGeometryWork::new();
+    let regions = crate::test_support::with_decode_context(|ctx| {
+        super::super::super::arrangement_regions_holding_named_curves(
+            &sketch,
+            &entities,
+            &[ids(&[0, 1, 2, 3])],
+            &unnamed,
+            PROFILE_PROGRAM_TOLERANCE,
+            &work,
+            ctx,
+        )
+    })
+    .unwrap();
+    assert_eq!(regions.as_ref().map(Vec::len), Some(1));
+    assert!(work.assumed().holds(ProfileNotes::ISLAND_ABSENCE));
+}
