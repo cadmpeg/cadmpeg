@@ -196,9 +196,8 @@ pub(crate) fn decode_assembly<'a>(
     }
     facts.configurations = configurations::stated(&part);
     let own = own_reference(ctx, container)?;
-    let prop_meta = readable(container.stream(ctx, PROPERTIES_STREAM))?.and_then(|stream| {
-        crate::properties::read_and_verify(stream, &part, DocumentKind::Assembly)
-    });
+    let prop_meta = readable(container.stream(ctx, PROPERTIES_STREAM))?
+        .and_then(|stream| crate::properties::read_and_verify(stream, &part, false));
     let light_config_carried = readable(container.stream(ctx, LIGHT_CONFIGURATION_STREAM))?
         .is_some_and(|stream| {
             crate::light_config::is_carried(stream, &part, DocumentKind::Assembly)
@@ -961,6 +960,12 @@ fn decode_file<'a>(
             expansion,
             &mut facts,
         )?,
+        DocumentKind::Drawing => {
+            return Err(CodecError::WrongFormat(
+                "assembly component file is an Alibre drawing (.AD_DRW), not a part or subassembly"
+                    .into(),
+            ));
+        }
     };
     Ok(FileDecode::Decoded(Box::new(decoded), Box::new(facts)))
 }

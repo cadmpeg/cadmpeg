@@ -62,11 +62,17 @@ impl<'a> Writer<'_, 'a> {
             PmiDimensionKind::CurveLength { path } => path.as_slice(),
             _ => &[],
         };
-        let shape = self.owner(annotation, annotation.targets.iter().chain(follows));
-        let ends = shape.and_then(|shape| {
+        let Some(shape) =
+            self.owner_or_report(annotation, annotation.targets.iter().chain(follows))
+        else {
+            return;
+        };
+        let ends = (|| {
             let path = (!follows.is_empty()).then(|| self.side_of_shape(follows, shape));
             if path.as_ref().is_some_and(|path| path.parts.is_empty()) {
-                return Err("the path that a length follows has no item in the file");
+                return Err(Some(
+                    "the path that a length follows has no item in the file",
+                ));
             }
             let ends = self.ends(annotation, dimension, shape, path.is_some())?;
             let path = path.map(|path| {
@@ -78,10 +84,11 @@ impl<'a> Writer<'_, 'a> {
                 self.aspect(&path, &[DATUM_FEATURE, SHAPE_ASPECT])
             });
             Ok((shape, path, ends))
-        });
+        })();
         let (shape, path, ends) = match ends {
             Ok(ends) => ends,
-            Err(why) => return self.charges.not_written(annotation, why),
+            Err(Some(why)) => return self.charges.not_written(annotation, why),
+            Err(None) => return,
         };
         let characteristic = self.characteristic(annotation, dimension, &ends, path);
         self.record(annotation, characteristic, shape);
@@ -208,7 +215,7 @@ impl<'a> Writer<'_, 'a> {
         dimension: &PmiDimension,
         shape: Ref,
         follows: bool,
-    ) -> Result<Ends, &'static str> {
+    ) -> Result<Ends, Option<&'static str>> {
         let targets = &annotation.targets;
         let locates = matches!(
             dimension.dimension,
@@ -226,15 +233,19 @@ impl<'a> Writer<'_, 'a> {
             .first_side
             .and_then(|side| usize::try_from(side.get()).ok())
             .and_then(|side| targets.split_at_checked(side));
-        if let Some((first, second)) = divided.filter(|_| located) {
-            let first = self.side_of_shape(first, shape);
-            let second = self.side_of_shape(second, shape);
-            if first.parts.is_empty() || second.parts.is_empty() {
-                return Err("a side of a dimension has no item in the file");
+        if let Some((first_targets, second_targets)) = divided.filter(|_| located) {
+            let first = self.side_of_shape(first_targets, shape);
+            let second = self.side_of_shape(second_targets, shape);
+            if first.parts.is_empty() {
+                self.report_missing_side(annotation, "first", first_targets, shape);
+                return Err(None);
             }
-            for side in [&first, &second] {
-                self.charge_side(annotation, side);
+            if second.parts.is_empty() {
+                self.report_missing_side(annotation, "second", second_targets, shape);
+                return Err(None);
             }
+            self.charge_side_targets(annotation, first_targets, &first);
+            self.charge_side_targets(annotation, second_targets, &second);
             let first = self.aspect(&first, &[DATUM_FEATURE, SHAPE_ASPECT]);
             let mut other = self.aspect(&second, &[DATUM_FEATURE, SHAPE_ASPECT]);
             if other == first {
@@ -243,11 +254,12 @@ impl<'a> Writer<'_, 'a> {
             return Ok(Ends::Location(first, other));
         }
         if locates {
-            return Err("a location does not state its sides");
+            return Err(Some("a location does not state its sides"));
         }
         let side = self.side_of_shape(targets, shape);
         if side.parts.is_empty() && !targets.is_empty() {
-            return Err("none of the targets of an annotation has an item in the file");
+            self.report_missing_targets(annotation, targets, shape);
+            return Err(None);
         }
         if divided.is_some() {
             self.charges

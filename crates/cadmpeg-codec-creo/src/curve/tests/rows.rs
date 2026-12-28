@@ -49,7 +49,7 @@ fn parameter_record(curve_id: u32) -> CurveParameterRecord {
         scalar_tokens: Vec::new(),
         references: Vec::new(),
         opaque_spans: Vec::new(),
-        reference_geometry: [0, 0],
+        reference_geometry: [Some(0); 2],
         offset: usize::try_from(curve_id).expect("fixture index fits usize"),
         body_offset: usize::try_from(curve_id).expect("fixture index fits usize"),
         suffix_offset: usize::try_from(curve_id).expect("fixture index fits usize"),
@@ -246,6 +246,23 @@ fn a_parameter_row_reads_a_packed_curve_id_as_its_topology_row_does() {
             .collect::<Vec<_>>(),
         [(21, 0, &[0xff][..]), (16_384, 0, &[0xff][..])]
     );
+}
+
+#[test]
+fn a_row_can_state_a_null_reference_geometry() {
+    let mut payload = b"topol_ref_data\0".to_vec();
+    payload.extend_from_slice(&[
+        21, 5, 4, 0xf6, 1, 0xff, 1, 2, 0, 0, 0, 0xf6, 0xe3, 0xe1, 0xe3,
+    ]);
+    let face_ids = BTreeSet::from([1, 2]);
+    let rows = topology_rows_with_face_ids(&payload, Some(&face_ids));
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].faces, [1, 2].map(NonZeroU32::new));
+    let records = crate::decode::with_service_context(|ctx| {
+        parameter_records_with_face_ids(ctx, &payload, Some(&face_ids))
+    })
+    .expect("parameter records");
+    assert_eq!(records[0].reference_geometry, [Some(0), None]);
 }
 
 #[test]

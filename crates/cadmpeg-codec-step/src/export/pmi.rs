@@ -97,9 +97,19 @@ impl<'a> Builder<'a> {
                 return Vec::new();
             }
             let schema = self.schema.file_schema();
-            let (notes, others) = ir.model.pmi.iter().partition::<Vec<_>, _>(|annotation| {
-                matches!(annotation.definition, PmiDefinition::Note { .. })
-            });
+            let contexts = PmiContexts::new(ir);
+            let mut notes = Vec::new();
+            let mut cross = Vec::new();
+            let mut others = Vec::new();
+            for annotation in &ir.model.pmi {
+                if matches!(annotation.definition, PmiDefinition::Note { .. }) {
+                    notes.push(annotation);
+                } else if is_cross_component_annotation(ir, &contexts, annotation) {
+                    cross.push(annotation);
+                } else {
+                    others.push(annotation);
+                }
+            }
             self.losses.extend(told(
                 StepLossCode::PmiAnnotationNotWritten,
                 "PMI annotation(s)",
@@ -109,6 +119,16 @@ impl<'a> Builder<'a> {
                 ),
                 others.iter().map(|annotation| &annotation.id),
             ));
+            for annotation in cross {
+                let endpoints = annotation_endpoints(ir, annotation).join("; ");
+                self.loss(
+                    StepLossCode::PmiAnnotationNotWritten,
+                    format!(
+                        "PMI annotation '{}' was not written to STEP; {schema} does not carry semantic PMI, which requires an AP242 edition target; lost endpoints: {endpoints}",
+                        annotation.id
+                    ),
+                );
+            }
             for note in notes {
                 self.loss(
                     StepLossCode::PmiAnnotationNotWritten,
@@ -312,10 +332,50 @@ impl<'a> Writer<'_, 'a> {
         self.charge_lost(annotation, side);
     }
 
+    fn charge_side_targets(
+        &mut self,
+        annotation: &'a PmiAnnotation,
+        targets: &[cadmpeg_ir::references::InstanceTarget<cadmpeg_ir::pmi::PmiTarget>],
+        side: &Side,
+    ) {
+        if annotation.targets.is_empty() {
+            self.charges.reduced(
+                annotation,
+                "a target; a shape aspect with no item stands for it",
+            );
+        }
+        self.charge_lost_targets(annotation, targets, side);
+    }
+
     fn charge_lost(&mut self, annotation: &'a PmiAnnotation, side: &Side) {
         if !side.complete {
             self.charges
                 .reduced(annotation, "a target that has no item in the file");
+        }
+        self.charge_named(annotation, side);
+    }
+
+    fn charge_lost_targets(
+        &mut self,
+        annotation: &'a PmiAnnotation,
+        targets: &[cadmpeg_ir::references::InstanceTarget<cadmpeg_ir::pmi::PmiTarget>],
+        side: &Side,
+    ) {
+        if !side.complete {
+            let missing = self.missing_target_details(targets, side.shape);
+            if missing.is_empty() {
+                self.charges
+                    .reduced(annotation, "a target that has no item in the file");
+            } else {
+                self.b.loss(
+                    StepLossCode::PmiAnnotationReduced,
+                    format!(
+                        "PMI annotation '{}' was written to STEP without a target that has no item in the file: {}",
+                        annotation.id,
+                        missing.join("; ")
+                    ),
+                );
+            }
         }
         self.charge_named(annotation, side);
     }
@@ -339,13 +399,12 @@ impl<'a> Writer<'_, 'a> {
             .iter()
             .any(|target| self.definition(target).is_some())
         {
-            self.owner(annotation, targets)
+            self.owner_or_report(annotation, targets)
         } else {
-            self.owner(annotation, established)
+            self.owner_or_report(annotation, established)
         };
-        let shape = match shape {
-            Ok(shape) => shape,
-            Err(why) => return self.charges.not_written(annotation, why),
+        let Some(shape) = shape else {
+            return;
         };
         let side = self.side_of_shape(targets, shape);
         let datum = self.b.emitter.emit(
@@ -357,7 +416,7 @@ impl<'a> Writer<'_, 'a> {
             ),
         );
         self.record(annotation, datum, shape);
-        self.charge_lost(annotation, &side);
+        self.charge_lost_targets(annotation, targets, &side);
         if !side.parts.is_empty() {
             let feature = self.new_aspect(DATUM_FEATURE, &side);
             self.relate(feature, datum);
@@ -387,12 +446,11 @@ impl<'a> Writer<'_, 'a> {
             .as_ref()
             .and_then(|datum| self.shapes.get(datum.as_str()).copied());
         let shape = match (self.named_owner(&annotation.targets), of_datum) {
-            (Ok(None), Some(shape)) => Ok(shape),
-            _ => self.owner(annotation, &annotation.targets),
+            (Ok(None), Some(shape)) => Some(shape),
+            _ => self.owner_or_report(annotation, &annotation.targets),
         };
-        let shape = match shape {
-            Ok(shape) => shape,
-            Err(why) => return self.charges.not_written(annotation, why),
+        let Some(shape) = shape else {
+            return;
         };
         let side = self.side_of_shape(&annotation.targets, shape);
         let placement = placement.as_ref().and_then(|placement| {
@@ -443,7 +501,7 @@ impl<'a> Writer<'_, 'a> {
             ),
         );
         self.record(annotation, target, shape);
-        self.charge_lost(annotation, &side);
+        self.charge_lost_targets(annotation, &annotation.targets, &side);
         if !side.parts.is_empty() {
             let feature = self.aspect(&side, &[DATUM_FEATURE, SHAPE_ASPECT]);
             self.b.emitter.emit(
@@ -527,8 +585,15 @@ impl<'a> Writer<'_, 'a> {
         for reference in references {
             let datum = self.records.get(reference.datum.as_str()).copied();
             let Some(datum) = datum else {
-                let why = "a datum system names a datum that was not written";
-                return self.charges.not_written(annotation, why);
+                self.b.loss(
+                    StepLossCode::PmiAnnotationNotWritten,
+                    format!(
+                        "PMI annotation '{}' was not written to STEP; a datum system names a datum that was not written: '{}'",
+                        annotation.id,
+                        reference.datum
+                    ),
+                );
+                return;
             };
             if !reference
                 .modifiers
@@ -651,4 +716,110 @@ fn form_text(form: &DatumTargetForm) -> Option<&str> {
         DatumTargetForm::Native(name) => pmi_words::free_text(name, pmi_words::is_target_form),
         form => pmi_words::target_form_name(form),
     }
+}
+
+fn is_cross_component_annotation(
+    ir: &CadIr,
+    contexts: &PmiContexts<'_>,
+    annotation: &PmiAnnotation,
+) -> bool {
+    let mut targets = annotation.targets.iter().collect::<Vec<_>>();
+    if let PmiDefinition::Dimension(dimension) = &annotation.definition {
+        if let cadmpeg_ir::pmi::PmiDimensionKind::CurveLength { path } = &dimension.dimension {
+            targets.extend(path.iter());
+        }
+    }
+    let mut entity_defs = HashSet::new();
+    let mut context_defs = HashSet::new();
+    let mut paths = HashSet::new();
+    let mut has_path = false;
+    for target in &targets {
+        if let Some(def) = contexts.of_target(target) {
+            context_defs.insert(def);
+        }
+        let bare = cadmpeg_ir::references::InstanceTarget::new(target.entity.clone());
+        if let Some(def) = contexts.of_target(&bare) {
+            entity_defs.insert(def);
+        }
+        if let Some(path) = &target.path {
+            has_path = true;
+            paths.insert(path);
+        }
+    }
+    if entity_defs.len() > 1 || context_defs.len() > 1 || (has_path && paths.len() > 1) {
+        return true;
+    }
+    if let PmiDefinition::GeometricTolerance {
+        datum_system: Some(system_id),
+        ..
+    } = &annotation.definition
+    {
+        for datum_target in datum_system_targets(ir, system_id.as_str()) {
+            let bare = cadmpeg_ir::references::InstanceTarget::new(datum_target.entity.clone());
+            if let Some(def) = contexts.of_target(&bare) {
+                entity_defs.insert(def);
+            }
+            if let Some(path) = &datum_target.path {
+                has_path = true;
+                paths.insert(path);
+            }
+        }
+        if entity_defs.len() > 1 || (has_path && paths.len() > 1) {
+            return true;
+        }
+    }
+    false
+}
+
+fn datum_system_targets<'a>(
+    ir: &'a CadIr,
+    system_id: &str,
+) -> Vec<&'a cadmpeg_ir::references::InstanceTarget<cadmpeg_ir::pmi::PmiTarget>> {
+    let Some(system) = ir.model.pmi.iter().find(|row| row.id.as_str() == system_id) else {
+        return Vec::new();
+    };
+    let PmiDefinition::DatumSystem { references } = &system.definition else {
+        return Vec::new();
+    };
+    references
+        .iter()
+        .filter_map(|reference| {
+            ir.model
+                .pmi
+                .iter()
+                .find(|row| row.id == reference.datum)
+                .map(|datum| &datum.targets)
+        })
+        .flatten()
+        .collect()
+}
+
+fn annotation_endpoints(ir: &CadIr, annotation: &PmiAnnotation) -> Vec<String> {
+    let mut endpoints = annotation
+        .targets
+        .iter()
+        .map(aspects::describe_target)
+        .collect::<Vec<_>>();
+    if let PmiDefinition::Dimension(dimension) = &annotation.definition {
+        if let cadmpeg_ir::pmi::PmiDimensionKind::CurveLength { path } = &dimension.dimension {
+            endpoints.extend(
+                path.iter()
+                    .map(|target| format!("path {}", aspects::describe_target(target))),
+            );
+        }
+    }
+    if let PmiDefinition::GeometricTolerance {
+        datum_system: Some(system_id),
+        ..
+    } = &annotation.definition
+    {
+        for target in datum_system_targets(ir, system_id.as_str()) {
+            endpoints.push(format!(
+                "datum system '{}' endpoint {}",
+                system_id,
+                aspects::describe_target(target)
+            ));
+        }
+    }
+    endpoints
 }
