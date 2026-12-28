@@ -589,20 +589,22 @@ returns UnsupportedDialect with that classified row"""
 [[support]]
 dialect = "step:ap242-bo-model-xml"
 read = "detected"
-write = "none"
+write = "emitted"
 reason = """
-`step:ap242-bo-model-xml` decodes header metadata, product definitions,
-assembly occurrences, placements, and external part references (no golden
-snapshot yet)"""
+`step:ap242-bo-model-xml` decodes and emits header metadata, product
+definitions, assembly occurrences, placements, and external part references
+(no golden snapshot yet). Domain Model semantic PMI is omitted on write and
+reported as `step/pmi.annotation-not-written`"""
 
 [[support]]
 dialect = "step:ap242-domain-model-xml"
 read = "detected"
-write = "none"
+write = "emitted"
 reason = """
-`step:ap242-domain-model-xml` decodes header metadata, product definitions,
-assembly occurrences, placements, and external part references (no golden
-snapshot yet)"""
+`step:ap242-domain-model-xml` decodes and emits header metadata, product
+definitions, assembly occurrences, placements, external part references, and
+selected semantic PMI (`DiameterSize`, `PositionTolerance`, `Datum`,
+`DatumSystem`) anchored to linked Part 21 members (no golden snapshot yet)"""
 
 [[support]]
 dialect = "step:part26-hdf5"
@@ -1641,20 +1643,20 @@ forced codec path returns WrongFormat"""
 # --------------------------------------------------------------------------
 
 [format.skp]
-level = 0
+level = 3
 scored = ["skp:classic", "skp:vff"]
 
 [[support]]
 dialect = "skp:classic"
 read = "detected"
 write = "none"
-reason = "Content detection, flat container inspection, preamble, GUID, saved path, timestamp, CVersionMap, and CDib PNG preview extraction, and pending losses for model geometry and appearances."
+reason = "Content detection, flat container inspection, preamble/GUID/metadata/CDib preview extraction (PNG, JPEG, TIFF, BMP, WebP, GIF), and full classic object-stream decode of connected planar geometry, structure, appearances, and annotations into CADIR."
 
 [[support]]
 dialect = "skp:vff"
 read = "detected"
 write = "none"
-reason = "Content detection, VFF header and embedded ZIP container inspection, meta/meta.dat TLV metadata, model.dat section counting, PNG preview extraction, and pending losses for model geometry and appearances."
+reason = "Content detection, VFF header and embedded ZIP inspection, meta/meta.dat, model.dat TLV, material/style XML, and preview extraction into connected planar CADIR geometry, structure, appearances, and annotations."
 
 [[support]]
 dialect = "skp:unknown"

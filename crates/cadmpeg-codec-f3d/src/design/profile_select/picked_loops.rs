@@ -67,6 +67,11 @@ pub(super) fn only_loop(using: &[u32]) -> Option<u32> {
     }
 }
 
+pub(super) fn sole_loop(mut using: impl Iterator<Item = u32>) -> Option<u32> {
+    let only = using.next()?;
+    using.next().is_none().then_some(only)
+}
+
 pub(super) fn member_run<'a>(
     group: &DesignExtrudeSelectionGroup,
     members: &'a [DesignExtrudeSelectionMember],

@@ -57,7 +57,7 @@ fn canvas_geometry_payload_decodes_opacity_and_plane_frame() {
 fn canvas_placement_preserves_ordered_corners_in_model_space() {
     use crate::records::canvas::DesignCanvasBounds;
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
-    use cadmpeg_ir::units::PerpendicularUnitPlaneFrame;
+    use cadmpeg_ir::scalar::PerpendicularUnitPlaneFrame;
     const EPS_CORNER: f64 = 1.0e-10;
     let plane = PerpendicularUnitPlaneFrame::new(
         Point3::new(10.0, 20.0, 30.0),
@@ -83,7 +83,7 @@ fn canvas_placement_preserves_ordered_corners_in_model_space() {
         let native = DesignCanvasBounds::try_from(segments).unwrap();
         assert_eq!(native.segments(), segments);
         let (frame, bounds) = native.image_placement(plane).unwrap();
-        let [minimum, maximum] = bounds.corners().map(cadmpeg_ir::units::FinitePoint2::get);
+        let [minimum, maximum] = bounds.corners().map(cadmpeg_ir::scalar::FinitePoint2::get);
         assert_eq!(minimum, Point2::new(0.0, 0.0));
         for (uv, expected) in [
             ((0.0, 0.0), a),

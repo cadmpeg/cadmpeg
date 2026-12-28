@@ -11,8 +11,8 @@ use cadmpeg_f3d_native::history_records::{
 };
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::DirectionAboveEpsilon;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::units::DirectionAboveEpsilon;
 use std::collections::BTreeSet;
 const NORMAL_Z: Vector3 = Vector3 {
     x: 0.0,
@@ -536,8 +536,8 @@ fn a_rotated_side_face_is_the_selection() {
     };
     let angle = 10.0_f64.to_radians();
     let rotation = FaceMotion::Rotate {
-        axis_origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-        axis_dir: DirectionAboveEpsilon::from(cadmpeg_ir::units::UnitVector3::Z_AXIS),
+        axis_origin: cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+        axis_dir: DirectionAboveEpsilon::from(cadmpeg_ir::scalar::UnitVector3::Z_AXIS),
         angle: cadmpeg_ir::scalar::Angle::new(angle).unwrap(),
     };
     let updated: BTreeSet<i64> = [10].into_iter().collect();
@@ -617,3 +617,28 @@ fn offset_selection_reads_held_topologies_without_materialized_history() {
 }
 
 mod merged_pieces;
+
+#[test]
+fn a_translated_or_transformed_plane_with_tangential_origin_shift_still_follows() {
+    let translated = with_plane_10(Point3::new(11.0, 2.0, 2.0), NORMAL_Z);
+    assert_eq!(
+        select(&[1], &translate(0.0, 0.0, 2.0), &[10, 20], &translated),
+        Some(vec![10])
+    );
+    let screw = complete_motion([[0., -1., 0., 2.], [1., 0., 0., -3.], [0., 0., 1., 0.25]]);
+    let transformed = with_plane_10(Point3::new(10.0, -4.0, 0.25), NORMAL_Z);
+    assert_eq!(
+        select(&[1], &screw, &[10, 20], &transformed),
+        Some(vec![10])
+    );
+    let pure_tangential = with_plane_10(Point3::new(10.0, 2.0, 0.0), NORMAL_Z);
+    assert_eq!(
+        select(
+            &[1],
+            &translate(0.0, 0.0, 0.0001),
+            &[10, 20],
+            &pure_tangential
+        ),
+        None
+    );
+}

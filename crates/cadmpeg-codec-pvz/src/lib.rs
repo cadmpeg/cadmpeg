@@ -35,7 +35,6 @@ mod brep;
 mod decode;
 mod detect;
 mod dialect;
-mod gzip;
 mod ids;
 mod inspect;
 /// Byte-offset constants generated from `docs/layouts/creo_view_pvz.toml`.
@@ -54,7 +53,8 @@ pub mod fuzz;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
+use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded};
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::ContainerSummary;
 
 /// Codec for PTC Creo View `.pvz` packages.

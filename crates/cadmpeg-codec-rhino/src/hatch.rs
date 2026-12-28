@@ -283,10 +283,13 @@ pub(crate) fn apply_userdata(
             Err(error) => errors.push(error),
         }
     }
-    if let Some(extra) = userdata
-        .iter()
-        .filter_map(UserdataDescriptor::known)
-        .find(|value| value.class_uuid == GRADIENT_COLOR_DATA)
+    if let Some(extra) = userdata_records(
+        userdata,
+        GRADIENT_COLOR_DATA,
+        GRADIENT_COLOR_DATA,
+        UserdataSource::Any,
+    )
+    .next()
     {
         match parse_gradient_userdata(data, extra, scale, archive) {
             Ok(gradient) => {
@@ -330,11 +333,11 @@ fn parse_gradient_userdata(
     let mut reader = crate::chunks::BoundedReader::new(data, outer.body().start, outer.body().end)?;
     let version_offset = reader.position();
     let major = reader.i32()?;
-    let _minor = reader.i32()?;
-    if major != 1 {
+    let minor = reader.i32()?;
+    if major != 1 || minor < 0 {
         return Err(GeometryError::UnsupportedVersion {
             offset: version_offset,
-            message: format!("unsupported gradient userdata version {major}"),
+            message: format!("unsupported gradient userdata version {major}.{minor}"),
         });
     }
     let gradient_type_offset = reader.position();
@@ -371,11 +374,13 @@ fn parse_gradient_userdata(
             crate::chunks::BoundedReader::new(data, stop.body().start, stop.body().end)?;
         let stop_version_offset = stop_reader.position();
         let stop_major = stop_reader.i32()?;
-        let _stop_minor = stop_reader.i32()?;
-        if stop_major != 1 {
+        let stop_minor = stop_reader.i32()?;
+        if stop_major != 1 || stop_minor < 0 {
             return Err(GeometryError::UnsupportedVersion {
                 offset: stop_version_offset,
-                message: format!("unsupported gradient color stop version {stop_major}"),
+                message: format!(
+                    "unsupported gradient color stop version {stop_major}.{stop_minor}"
+                ),
             });
         }
         let color = stop_reader.array::<4>()?;
@@ -443,10 +448,10 @@ fn parse_userdata(
     let major = reader.i32()?;
     let minor = reader.i32()?;
     if major != 1 || minor < 0 {
-        return Err(GeometryError::undecoded(
-            payload.body().start,
-            "unsupported V5 hatch-extra version",
-        ));
+        return Err(GeometryError::UnsupportedVersion {
+            offset: payload.body().start,
+            message: format!("unsupported V5 hatch-extra version {major}.{minor}"),
+        });
     }
     reader.take(16)?;
     let basepoint = [
@@ -596,7 +601,7 @@ pub(crate) mod tests {
             range: 0..payload.len(),
             version: (2, 2),
             class_uuid: GRADIENT_COLOR_DATA,
-            item_uuid: Uuid::nil(),
+            item_uuid: GRADIENT_COLOR_DATA,
             copy_count: 1,
             transform_range: 0..0,
             application_uuid: None,
@@ -943,5 +948,211 @@ pub(crate) mod tests {
                 Some(GradientKind::Linear)
             );
         });
+    }
+
+    #[test]
+    fn hatch_extra_rejects_unsupported_version_variant() {
+        let mut body = Vec::new();
+        body.extend([0; 16]);
+        body.extend(1.0_f64.to_le_bytes());
+        body.extend(2.0_f64.to_le_bytes());
+        let extra = crate::test_support::test_dump::versioned_anonymous_chunk(
+            ArchiveVersion::V5,
+            2,
+            0,
+            &body,
+        );
+        let desc = UserdataDescriptor::Known(ClassUserdata {
+            range: 0..extra.len(),
+            version: (2, 2),
+            class_uuid: V5_HATCH_EXTRA,
+            item_uuid: V5_HATCH_EXTRA,
+            copy_count: 1,
+            transform_range: 0..0,
+            application_uuid: None,
+            save_context: None,
+            payload_range: 0..extra.len(),
+        });
+        let hatch_payload = version_two_hatch_payload();
+        crate::decode::with_expand_bytes(&hatch_payload, |expand| {
+            let mut hatch = decode(
+                expand,
+                0..hatch_payload.len(),
+                MillimeterScale::IDENTITY,
+                ArchiveVersion::V5,
+            )
+            .expect("hatch");
+            let errors = apply_userdata(
+                &extra,
+                &[desc],
+                MillimeterScale::IDENTITY,
+                ArchiveVersion::V5,
+                &mut hatch,
+            )
+            .expect_err("major 2 rejected");
+            assert!(
+                matches!(
+                    errors.as_slice(),
+                    [crate::geometry_error::GeometryError::UnsupportedVersion { .. }]
+                ),
+                "{errors:?}"
+            );
+        });
+    }
+
+    #[test]
+    fn gradient_userdata_rejects_negative_minor_version() {
+        let mut body = Vec::new();
+        body.extend(1_i32.to_le_bytes());
+        for value in [1.0_f64, 2.0, 3.0, 4.0, 5.0, 6.0, 1.5] {
+            body.extend(value.to_le_bytes());
+        }
+        body.extend(0_i32.to_le_bytes());
+        let payload = crate::test_support::test_dump::versioned_anonymous_chunk(
+            ArchiveVersion::V8,
+            1,
+            -1,
+            &body,
+        );
+        let hatch_payload = version_two_hatch_payload();
+        crate::decode::with_expand_bytes(&hatch_payload, |expand| {
+            let mut hatch = decode(
+                expand,
+                0..hatch_payload.len(),
+                MillimeterScale::IDENTITY,
+                ArchiveVersion::V8,
+            )
+            .expect("hatch");
+            let errors = apply_userdata(
+                &payload,
+                &[gradient_descriptor(&payload)],
+                MillimeterScale::IDENTITY,
+                ArchiveVersion::V8,
+                &mut hatch,
+            )
+            .expect_err("negative minor rejected");
+            assert!(
+                matches!(
+                    errors.as_slice(),
+                    [crate::geometry_error::GeometryError::UnsupportedVersion { .. }]
+                ),
+                "{errors:?}"
+            );
+        });
+    }
+
+    #[test]
+    fn duplicate_gradient_userdata_charges_duplicate_record_resolved() {
+        let archive = ArchiveVersion::V8;
+        let first = crate::test_support::test_dump::class_userdata_v2_with_direct_payload(
+            archive,
+            GRADIENT_COLOR_DATA.to_wire(),
+            GRADIENT_COLOR_DATA.to_wire(),
+            80,
+            0,
+            &gradient_userdata_payload(1, &[]),
+        );
+        let second = crate::test_support::test_dump::class_userdata_v2_with_direct_payload(
+            archive,
+            GRADIENT_COLOR_DATA.to_wire(),
+            GRADIENT_COLOR_DATA.to_wire(),
+            80,
+            0,
+            &gradient_userdata_payload(2, &[]),
+        );
+        let mut userdata = first;
+        userdata.extend(second);
+        let record = crate::test_support::test_dump::object_record_with_class_userdata(
+            archive,
+            1,
+            super::CLASS.to_wire(),
+            &version_two_hatch_payload(),
+            &userdata,
+        );
+        let mut scan = crate::test_support::test_dump::scan_with_objects(&[record]);
+        crate::test_support::test_dump::set_test_units(&mut scan, 1.0);
+        let result = crate::decode::decode_for_test(&scan);
+        assert!(
+            result.report().losses.iter().any(|loss| {
+                loss.code == crate::loss::RhinoLossCode::DuplicateRecordResolved.kind()
+            }),
+            "{:?}",
+            result.report().losses
+        );
+    }
+
+    #[test]
+    fn gradient_userdata_requires_matching_item_uuid() {
+        let archive = ArchiveVersion::V8;
+        let payload = gradient_userdata_payload(1, &[]);
+        let wrong_item =
+            crate::test_support::test_dump::class_userdata_v2_with_class_and_item_direct_payload(
+                archive,
+                GRADIENT_COLOR_DATA.to_wire(),
+                [0x55; 16],
+                GRADIENT_COLOR_DATA.to_wire(),
+                80,
+                0,
+                &payload,
+            );
+        let matching = crate::test_support::test_dump::class_userdata_v2_with_direct_payload(
+            archive,
+            GRADIENT_COLOR_DATA.to_wire(),
+            GRADIENT_COLOR_DATA.to_wire(),
+            80,
+            0,
+            &payload,
+        );
+
+        let hatch_payload = version_two_hatch_payload();
+        let wrong_desc = UserdataDescriptor::Known(ClassUserdata {
+            range: 0..payload.len(),
+            version: (2, 2),
+            class_uuid: GRADIENT_COLOR_DATA,
+            item_uuid: Uuid::from_wire([0x55; 16]),
+            copy_count: 1,
+            transform_range: 0..0,
+            application_uuid: None,
+            save_context: None,
+            payload_range: 0..payload.len(),
+        });
+        crate::decode::with_expand_bytes(&hatch_payload, |expand| {
+            let mut hatch = decode(
+                expand,
+                0..hatch_payload.len(),
+                MillimeterScale::IDENTITY,
+                archive,
+            )
+            .expect("hatch");
+            apply_userdata(
+                &payload,
+                &[wrong_desc],
+                MillimeterScale::IDENTITY,
+                archive,
+                &mut hatch,
+            )
+            .expect("mismatched item UUID ignored");
+            assert!(hatch.gradient.is_none());
+        });
+
+        let mut userdata = wrong_item;
+        userdata.extend(matching);
+        let record = crate::test_support::test_dump::object_record_with_class_userdata(
+            archive,
+            1,
+            super::CLASS.to_wire(),
+            &hatch_payload,
+            &userdata,
+        );
+        let mut scan = crate::test_support::test_dump::scan_with_objects(&[record]);
+        crate::test_support::test_dump::set_test_units(&mut scan, 1.0);
+        let result = crate::decode::decode_for_test(&scan);
+        assert!(
+            !result.report().losses.iter().any(|loss| {
+                loss.code == crate::loss::RhinoLossCode::DuplicateRecordResolved.kind()
+            }),
+            "{:?}",
+            result.report().losses
+        );
     }
 }

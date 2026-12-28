@@ -309,7 +309,7 @@ pub(crate) fn bind(
         instance_scopes,
     ) {
         Ok(expanded) => expanded,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(error) if error.is_fatal() => return Err(error),
         Err(_) => crate::tree::Expanded {
             definitions: ir.model.product_definitions.clone(),
             parents: crate::tree::parent_ids(&ir.model.product_definitions, &ir.model.occurrences),

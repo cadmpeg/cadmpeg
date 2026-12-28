@@ -1,10 +1,14 @@
 //! Where a framed feature block ends at the next named feature.
 
 use super::super::super::reader::{Reader, Res};
-use super::{isclass, next_named_object, next_object_within, DISPLAY};
+use super::{isclass, next_named_object, DISPLAY};
 
-pub(super) fn named_end(r: &Reader<'_>, reach: usize, frame: Option<usize>) -> Res<Option<usize>> {
-    let Some(next) = next_object_within(r, r.p, reach)? else {
+pub(super) fn named_end(
+    r: &Reader<'_>,
+    first_next: Option<usize>,
+    frame: Option<usize>,
+) -> Res<Option<usize>> {
+    let Some(next) = first_next else {
         return Ok(None);
     };
     Ok((frame.is_none_or(|frame| next < frame)

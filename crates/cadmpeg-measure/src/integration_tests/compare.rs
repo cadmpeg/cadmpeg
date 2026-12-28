@@ -3,9 +3,9 @@
 //! copies, coincident bodies, signature bodies and occurrence placement.
 
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::topology::{BodyKind, Sense};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::CadIr;
 
 use crate::compare::{compare, CompareOptions, Comparison, Operand, Pairing, Rule, Verdict};

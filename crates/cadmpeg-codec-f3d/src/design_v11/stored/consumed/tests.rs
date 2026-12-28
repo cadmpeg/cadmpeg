@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::refs::Evaluated;
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::topology::{Body, BodyKind};
 
@@ -16,9 +16,10 @@ use crate::test_support::stored_states::{base, body, document, id, STREAM};
 fn losses() -> Vec<LossNote> {
     let feature = id("base");
     vec![
-        F3dLossCode::FeatureDesignOperandNative.note(format!(
-            "feature {feature}: the design operation states all or part of f3d:body_entity_suffixes in the terms of the source alone."
-        )),
+        crate::design_v11::state_picks::native_operand_loss(
+            &feature,
+            &BTreeSet::from(["f3d:body_entity_suffixes".to_owned()]),
+        ),
         F3dLossCode::FeatureDesignOperandOmitted.note(format!(
             "feature {feature}: the design operation does not state {UNREAD_BODIES}."
         )),

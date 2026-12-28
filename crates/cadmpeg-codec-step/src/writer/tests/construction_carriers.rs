@@ -21,7 +21,8 @@ use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::{loss::LossNote, Severity};
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::{CoedgeUseCurve, IncreasingParameterInterval, ParameterInterval};
+use cadmpeg_ir::scalar::{IncreasingParameterInterval, ParameterInterval};
+use cadmpeg_ir::topology::CoedgeUseCurve;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{CadIr, SourceObjectAssociation};
 
@@ -37,8 +38,8 @@ fn push_line(ir: &mut CadIr, id: &str) -> CurveId {
         id.clone(),
         CurveGeometry::Solved(SolvedCurveGeometry::Line(
             cadmpeg_ir::geometry::analytic::LineCurve::new(
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-                cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+                cadmpeg_ir::scalar::UnitVector3::normalized(Vector3::new(1.0, 0.0, 0.0)).unwrap(),
             ),
         )),
     ));

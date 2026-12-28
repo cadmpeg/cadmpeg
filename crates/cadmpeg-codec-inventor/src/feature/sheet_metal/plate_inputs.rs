@@ -73,18 +73,21 @@ fn wanted(inventory: &FeatureInventory) -> Vec<Wanted<'_>> {
 type Key = (String, EdgeKey);
 
 fn keep(
-    resolved: &mut HashMap<Key, SelectedEdge>,
+    resolved: &mut HashMap<Key, (i64, SelectedEdge)>,
     ambiguous: &mut HashSet<Key>,
     key: Key,
+    revision: i64,
     edge: SelectedEdge,
 ) {
     match resolved.get(&key) {
-        Some(previous) if previous.geometry != edge.geometry => {
+        Some((prev_rev, previous))
+            if *prev_rev != revision || previous.geometry != edge.geometry =>
+        {
             ambiguous.insert(key);
         }
         Some(_) => {}
         None => {
-            resolved.insert(key, edge);
+            resolved.insert(key, (revision, edge));
         }
     }
 }
@@ -109,8 +112,12 @@ pub(in crate::feature) fn read(
     };
     let mut before = BTreeMap::<u32, Vec<&Wanted<'_>>>::new();
     for wanted in &plates {
-        let after = chain.index.first.get(&wanted.plate.header.source_index);
-        if let Some(ordinal) = after.and_then(|after| after.checked_sub(1)) {
+        let after = chain
+            .index
+            .first
+            .get(&wanted.plate.header.source_index)
+            .copied();
+        if let Some(ordinal) = open_history::before_state(after) {
             before.entry(ordinal).or_default().push(wanted);
         }
     }
@@ -121,7 +128,7 @@ pub(in crate::feature) fn read(
         return Ok(());
     };
     let work = WorkBudget::new(MAX_PLATE_INPUT_WORK);
-    let mut resolved = HashMap::<Key, SelectedEdge>::new();
+    let mut resolved = HashMap::<Key, (i64, SelectedEdge)>::new();
     let mut ambiguous = HashSet::<Key>::new();
     let walked = chain.walk_back_to(oldest, |state| {
         let Some(before) = before.get(&state.ordinal) else {
@@ -151,7 +158,10 @@ pub(in crate::feature) fn read(
                 let Some(edge) = selected.remove(source).filter(|edge| edge.owners == 1) else {
                     continue;
                 };
-                keep(&mut resolved, &mut ambiguous, key, edge);
+                let Some(&revision) = state.versions.get(&edge.owner) else {
+                    continue;
+                };
+                keep(&mut resolved, &mut ambiguous, key, revision, edge);
             }
         }
         Ok(())
@@ -160,7 +170,7 @@ pub(in crate::feature) fn read(
         chain.note_cut(StateReader::PlateEdges, plates.len());
         return Ok(());
     }
-    for (key, edge) in resolved {
+    for (key, (_, edge)) in resolved {
         if ambiguous.contains(&key) {
             continue;
         }

@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::{ResourceLimit, ResourceLimits};
 
 use super::EditError;
+use crate::brep::Topology;
 use crate::design::container::Container;
 use crate::design::evaluation::{CurrentState, Evaluation, EvaluationStatus};
 use crate::design::ids::{ConfigurationId, ContainerId, EvaluationId};
@@ -15,7 +16,6 @@ use crate::design::refs::{EntityRef, Evaluated, Member, Position};
 use crate::design::scope::DesignScope;
 use crate::design::selection::OccurrencePath;
 use crate::design::state_chain;
-use crate::document::Topology;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::queries::entities::{ExtentLocalToGlobal, State};
 pub use crate::queries::entities::{GlobalRowHandle, TopologyArena};

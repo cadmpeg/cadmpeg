@@ -75,7 +75,7 @@ pub(crate) fn summarize(
         losses.push(loss);
     }
 
-    ContainerSummary::classified(
+    ContainerSummary::new(
         cadmpeg_core::dialect::DialectLayers::of(classification.into_matched()),
         cadmpeg_ir::ContainerKind::Psb,
         entries,

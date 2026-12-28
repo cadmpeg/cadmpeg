@@ -9,9 +9,9 @@
 
 use std::f64::consts::TAU;
 
-use cadmpeg_ir::math::planar::segment::PlanarSegment;
 use cadmpeg_ir::math::{Point2, Vector3};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use super::{middle_of, part_within, Aabb2, Meets, Span, PARALLEL_CAP, PERPENDICULAR_WALL};
 

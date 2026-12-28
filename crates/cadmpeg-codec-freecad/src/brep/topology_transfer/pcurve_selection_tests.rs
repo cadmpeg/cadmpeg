@@ -411,7 +411,7 @@ Fa 0 0.001 1 0 1001000 +2 0 *
             .find(|used| used.pcurve.as_str().contains(pcurve))
             .unwrap_or_else(|| panic!("no coedge uses {pcurve}"))
             .parameter_range
-            .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints)
+            .map(cadmpeg_ir::scalar::DirectedParameterRange::endpoints)
     };
     assert_eq!(range_on("3%3A2%3A1"), None);
     assert_eq!(range_on("4%3A2%3A1"), Some([0.0, 1.0]));

@@ -10,9 +10,9 @@ use cadmpeg_ir::geometry::section::{
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::math::point_plane::PointPlane;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::numeric::point_plane::PointPlane;
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_parasolid::records::primary::Node;
 
 use crate::carrier::{self, Nodes};
@@ -40,7 +40,7 @@ pub(crate) fn reaches_vertices(
     else {
         return Ok(true);
     };
-    let mut seed = cadmpeg_ir::eval::nurbs_curve_parameter_domain(curve)
+    let mut seed = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(curve)
         .map_or(0.0, |domain| domain.endpoints()[0]);
     for point in ends {
         let Some(parameter) =
@@ -151,12 +151,12 @@ fn chart_direction(nodes: &Nodes<'_>, node: Node<'_>) -> Result<[Point3; 2], &'s
     let points: Option<Vec<_>> = chart_points
         .iter()
         .map(|p| {
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(
                 p[0] * MM_PER_M,
                 p[1] * MM_PER_M,
                 p[2] * MM_PER_M,
             ))
-            .map(cadmpeg_ir::units::FinitePoint3::get)
+            .map(cadmpeg_ir::scalar::FinitePoint3::get)
         })
         .collect();
     let points = points.ok_or("chart points are nonfinite")?;

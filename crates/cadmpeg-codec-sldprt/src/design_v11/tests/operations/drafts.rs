@@ -107,7 +107,7 @@ fn a_draft_with_scanned_operands_keeps_the_assumption_of_their_roles() {
         let stored = DraftOperands {
             anchor: None,
             faces: Vec::new(),
-            pull_direction: cadmpeg_ir::units::UnitVector3::Z_AXIS,
+            pull_direction: cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
             roles_assumed,
         };
         let (draft, codes) = drafted_with(vec![edge], Some(stored));

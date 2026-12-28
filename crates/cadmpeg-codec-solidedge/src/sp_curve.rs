@@ -8,10 +8,10 @@ use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::index::ModelIndex;
-use cadmpeg_ir::math::minimum::{sampled, Minimum};
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::units::FinitePoint2;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::numeric::minimum::{sampled, Minimum};
+use cadmpeg_ir::scalar::FinitePoint2;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_parasolid::geometry::nurbs::{self, BCurve};
 use cadmpeg_parasolid::records::node_type as kind;
 use cadmpeg_parasolid::records::primary::Node;
@@ -312,9 +312,9 @@ fn polyline(
     target: f64,
 ) -> Result<Option<Sampled>, CodecError> {
     sample_polyline(ctx, pcurve, range, target, false, |uv| {
-        let point = cadmpeg_ir::eval::finite_or_refusal(
-            cadmpeg_ir::eval::decode::surface_point_solved(ctx, support, uv.u, uv.v),
-        )?;
+        let point = cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::surface_point(
+            ctx, support, uv.u, uv.v,
+        ))?;
         Ok(point.map(FinitePoint3::get))
     })
 }
@@ -420,7 +420,7 @@ mod tests {
     use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
     use cadmpeg_ir::math::{Point2, Point3};
-    use cadmpeg_ir::units::FinitePoint2;
+    use cadmpeg_ir::scalar::FinitePoint2;
 
     const EPS_POINT: f64 = 1.0e-9;
 
