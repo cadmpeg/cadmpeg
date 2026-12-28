@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Material and visual-appearance assets plus topology bindings.
 
+use crate::design::configuration::AppearancePrecedence;
 use std::collections::BTreeMap;
 
 #[cfg(feature = "schema")]

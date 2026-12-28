@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The state of an instance below occurrences that state nested overrides.
 
+use crate::design::nested_override::NestedOverride;
 use crate::design::selection::{OccurrencePath, PathStep, StepRef};
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use crate::products::{instance_bodies, InstanceBodies, InstanceState, Occurrence, ProductDefinition, Storage};
+use crate::products::{
+    instance_bodies, InstanceBodies, InstanceState, Occurrence, ProductDefinition, Storage,
+};
 use crate::provenance::ExternalDocument;
-use crate::design::nested_override::NestedOverride;
 use crate::transform::Transform;
 
 fn definition_id(name: &str) -> ProductDefinitionId {

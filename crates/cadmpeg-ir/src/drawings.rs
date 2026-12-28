@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use crate::assets::AssetId;
 use crate::design::options::NativeOptions;
 use crate::geometry::pcurve::PcurveNurbs;
-use crate::ids::Identity;
+use crate::ids::{DrawingId, Identity};
 use crate::math::Vector3;
 use crate::pmi::PmiTarget;
 use crate::references::InstanceTarget;
@@ -1158,7 +1158,7 @@ cadmpeg_core::named_optional_field!(deserialize_template_text_field, NonBlankStr
 #[cfg(test)]
 mod tests {
     use super::{Drawing, DrawingDefinition};
-use crate::ids::DrawingId;
+    use crate::ids::DrawingId;
     use cadmpeg_core::serde_erase::json;
 
     fn record(definition: &serde_json::Value) -> serde_json::Value {

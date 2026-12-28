@@ -3,10 +3,10 @@
 
 use cadmpeg_check::validate::validate_neutral;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::appearance::{AppearanceTarget, TextureAssetId};
 use cadmpeg_ir::assets::AssetContent;
 use cadmpeg_ir::codec::Codec;
+use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::CadIr;
 
 use super::materials::invert_3x3;

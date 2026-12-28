@@ -5,10 +5,10 @@ use std::collections::BTreeMap;
 use cadmpeg_f3d_native::records::feature::scope_joint::{Operand, OperandContainer, ScopeJoint};
 use cadmpeg_ir::design::selection::StepRef;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 
 fn occurrence_id(id: &str) -> OccurrenceId {
     OccurrenceId::mint(id).unwrap()

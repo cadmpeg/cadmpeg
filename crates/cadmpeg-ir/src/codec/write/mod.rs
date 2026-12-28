@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use std::io::Write;
 
 use crate::design::container::Container;
+use crate::design::nested_override::RepresentationRef;
 use crate::document::CadIr;
 use crate::document_digest::Rendering;
 use crate::hash::digest::Sha256Digest;
@@ -19,7 +20,6 @@ use crate::ids::FormatId;
 use crate::ids::ProductDefinitionId;
 use crate::native::NativeToken;
 use crate::products::{ProductDefinition, Storage};
-use crate::design::nested_override::RepresentationRef;
 use crate::report::{
     check::{Finding, ValidationReport},
     export::{

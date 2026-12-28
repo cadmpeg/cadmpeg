@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The model entities that the reader made from one record.
 
-use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, FaceId, PointId, SurfaceId, VertexId};
 use cadmpeg_ir::ids::TessellationId;
+use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, FaceId, PointId, SurfaceId, VertexId};
 
 use super::topology::TopologyData;
 use crate::ids::{self, kind};

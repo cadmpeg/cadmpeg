@@ -1303,7 +1303,9 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         let path = self.material_path(binding)?;
         self.written_bindings.insert(&binding.id);
         let strength = match binding.precedence {
-            Some(cadmpeg_ir::design::configuration::AppearancePrecedence::Outer) => "strongerThanDescendants",
+            Some(cadmpeg_ir::design::configuration::AppearancePrecedence::Outer) => {
+                "strongerThanDescendants"
+            }
             _ => "weakerThanDescendants",
         };
         Some(format!(

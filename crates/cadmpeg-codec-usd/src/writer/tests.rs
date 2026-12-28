@@ -15,7 +15,9 @@ fn has_loss(report: &cadmpeg_ir::report::export::ExportReport, code: UsdLossCode
     report.losses.iter().any(|loss| loss.code == code.kind())
 }
 
-fn nested_override(id: cadmpeg_ir::ids::OccurrenceId) -> cadmpeg_ir::design::nested_override::NestedOverride {
+fn nested_override(
+    id: cadmpeg_ir::ids::OccurrenceId,
+) -> cadmpeg_ir::design::nested_override::NestedOverride {
     use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
     let path = OccurrencePath(vec![PathStep::new(StepRef::Occurrence(id))]);
     cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({"path": path})).unwrap()
@@ -355,10 +357,8 @@ fn a_definition_no_occurrence_places_is_a_prototype_with_no_reference() {
     );
     spare.source_name = Some("Spare".into());
     let mut mesh = ir.model.tessellations[0].clone();
-    mesh.id = cadmpeg_ir::ids::TessellationId::try_from(
-        "test:model:tessellation#spare".to_owned(),
-    )
-    .unwrap();
+    mesh.id = cadmpeg_ir::ids::TessellationId::try_from("test:model:tessellation#spare".to_owned())
+        .unwrap();
     mesh.of = cadmpeg_ir::tessellation::Meshed::definition(spare.id.clone());
     ir.model.tessellations.push(mesh);
     ir.model.product_definitions.push(spare);
@@ -1002,8 +1002,8 @@ fn alternate_shader_context_writes_encoded_input_as_linear() {
 
 #[test]
 fn an_external_definition_with_no_path_charges_its_unwritten_reference() {
+    use cadmpeg_ir::products::{ProductDefinition, Storage};
     use cadmpeg_ir::ExternalDocument;
-use cadmpeg_ir::products::{ProductDefinition, Storage};
     let source = decode(&format!(
         "#usda 1.0\ndef Mesh \"A\"\n{{\n        {MESH}\n}}\ndef Xform \"B\"\n{{\n}}\n"
     ));

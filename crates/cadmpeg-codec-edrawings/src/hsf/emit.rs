@@ -31,7 +31,6 @@ use cadmpeg_ir::design::units::UnitSystem;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, IdentityKey, OccurrenceId, ProductDefinitionId, UnknownId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveReal;
@@ -43,6 +42,7 @@ use cadmpeg_ir::tessellation::{
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::{dropped_with, Cause, GivenUpPart, GivenUpRecord};
+use cadmpeg_ir::ExternalDocument;
 
 use super::appearance::{
     parse_shell_uvs, AppearanceContext, EmittedOccurrence, FinishInputs, PreparedBody,

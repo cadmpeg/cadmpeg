@@ -2,8 +2,8 @@
 //! Decode Rhino metadata and retain object records for later geometry phases.
 
 use crate::loss::Diagnostics;
-use cadmpeg_check::draft::{DraftAccounting, ModelDraft};
 use cadmpeg_check::checkpoint::ModelCheckpoint;
+use cadmpeg_check::draft::{DraftAccounting, ModelDraft};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::text::write_separated;
 use cadmpeg_core::CodecError;

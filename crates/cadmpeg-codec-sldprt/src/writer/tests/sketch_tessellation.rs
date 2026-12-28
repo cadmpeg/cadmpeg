@@ -692,9 +692,7 @@ fn semantic_writer_writes_default_channels_for_more_auxiliary_channels_than_the_
     let mut channels = original.channels().to_vec();
     channels.push(channels[5].clone());
     let mut extended = Tessellation::new(
-        mint::<cadmpeg_ir::ids::TessellationId>(
-            "synthetic:test:tessellation#extra-channel",
-        ),
+        mint::<cadmpeg_ir::ids::TessellationId>("synthetic:test:tessellation#extra-channel"),
         original.mesh().clone().into_raw(),
         channels,
     )

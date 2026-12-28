@@ -2,6 +2,9 @@
 //! Product definitions, the occurrences they own, and the documents they
 //! come from (CADIR v11 §8.1).
 
+use crate::design::nested_override::NestedOverride;
+use crate::design::nested_override::RepresentationRef;
+use crate::provenance::ExternalDocument;
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -556,5 +559,5 @@ pub use instance::{decisive_path, instance_bodies, InstanceState};
 mod representation;
 pub use representation::{
     ListedContent, MemberAction, MemberRule, Representation, RepresentationContent,
-    RepresentationDetail, RepresentationMember, RepresentationRef,
+    RepresentationDetail, RepresentationMember,
 };

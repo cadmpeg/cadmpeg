@@ -157,8 +157,8 @@ fn a_carrier_from_another_format_is_written_without_its_source_identity() {
 
 #[test]
 fn display_and_unresolved_meshes_keep_their_role_on_write() {
+    use cadmpeg_ir::ids::TessellationId;
     use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh};
-use cadmpeg_ir::ids::TessellationId;
     let mut ir = super::planar_tetrahedron();
     let mesh = Tessellation::new(
         TessellationId::mint("cadir:model:tessellation#role").expect("id"),

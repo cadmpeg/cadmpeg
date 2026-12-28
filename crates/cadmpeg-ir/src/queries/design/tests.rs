@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use super::DesignRecords;
 use crate::document::CadIr;
 use crate::ids::BodyId;
-use crate::provenance::ExternalDocument;
 use crate::products::{Occurrence, ProductDefinition, Storage};
+use crate::provenance::ExternalDocument;
 use crate::test_support::design::{document, id};
 
 #[test]

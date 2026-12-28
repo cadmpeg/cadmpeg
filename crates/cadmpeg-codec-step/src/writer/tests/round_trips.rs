@@ -871,10 +871,8 @@ fn the_mesh_of_a_hidden_body_is_written_hidden() {
         let body = ir.geometry.bodies[0].id.clone();
         ir.model.tessellations.push(
             Tessellation::new(
-                cadmpeg_ir::ids::TessellationId::mint(
-                    "synthetic:test:tessellation#hidden",
-                )
-                .expect("valid identity"),
+                cadmpeg_ir::ids::TessellationId::mint("synthetic:test:tessellation#hidden")
+                    .expect("valid identity"),
                 cadmpeg_ir::tessellation::TessellationMesh::from_list_lanes(
                     vec![
                         Point3::new(0.0, 0.0, 0.0),

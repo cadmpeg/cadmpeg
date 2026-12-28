@@ -4,10 +4,10 @@
 //! the occurrence chain from the root.
 
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 
 use crate::reason::{Category, UnavailableReason};
 use crate::report::{MeasureReport, RowPlacement};

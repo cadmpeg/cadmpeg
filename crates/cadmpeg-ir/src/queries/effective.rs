@@ -19,9 +19,9 @@ use std::borrow::Cow;
 use std::cell::Cell;
 
 use super::EditError;
-use crate::design::configuration::AppearancePrecedence;
 use crate::appearance::AppearanceTarget;
 use crate::brep::Topology;
+use crate::design::configuration::AppearancePrecedence;
 use crate::design::configuration::{Arrangement, ArrangementRef, OccurrenceOverride, Overrides};
 use crate::design::ids::{ConfigurationId, ParameterId};
 use crate::design::parameter::ParameterValue;

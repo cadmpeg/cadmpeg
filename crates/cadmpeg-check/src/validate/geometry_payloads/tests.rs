@@ -345,8 +345,8 @@ fn meshed(id: &str, of: Meshed) -> Tessellation {
 
 #[test]
 fn a_definition_mesh_names_a_stored_definition() {
+    use cadmpeg_ir::products::{ProductDefinition, Storage};
     use cadmpeg_ir::ExternalDocument;
-use cadmpeg_ir::products::{ProductDefinition, Storage};
     let part: cadmpeg_ir::ids::ProductDefinitionId = "test:model:product#part".try_into().unwrap();
     let mut ir = unit_cube().expect("valid unit cube fixture");
     ir.model.tessellations.push(meshed(

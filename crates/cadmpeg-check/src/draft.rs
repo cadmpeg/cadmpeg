@@ -25,6 +25,8 @@ use cadmpeg_ir::tessellation::Tessellation;
 use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};
 use cadmpeg_ir::Exactness;
 
+use crate::checkpoint::{ArenaEntity, ModelCheckpoint};
+
 #[derive(Debug, Clone, Copy)]
 struct IdentitySlot {
     kind: EntityKind,
@@ -1258,7 +1260,7 @@ mod tests {
     mod scaling;
 
     use super::{CommitSession, DraftError, ModelDraft};
-use crate::checkpoint::ModelCheckpoint;
+    use crate::checkpoint::ModelCheckpoint;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::ids::PointId;

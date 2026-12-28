@@ -162,13 +162,13 @@ impl MeshId {
     fn into_tessellation_id(self) -> Result<cadmpeg_ir::ids::TessellationId, CodecError> {
         match self {
             Self::Ready(id) => Ok(id),
-            Self::ExtrusionCache(index) => cadmpeg_ir::ids::TessellationId::mint(format!(
-                "rhino:extrusion:mesh-cache#{index}"
+            Self::ExtrusionCache(index) => {
+                cadmpeg_ir::ids::TessellationId::mint(format!("rhino:extrusion:mesh-cache#{index}"))
+                    .map_err(|error| CodecError::Malformed(error.to_string()))
+            }
+            Self::V5ExtrusionCache(index) => cadmpeg_ir::ids::TessellationId::mint(format!(
+                "rhino:extrusion:v5-mesh-cache#{index}"
             ))
-            .map_err(|error| CodecError::Malformed(error.to_string())),
-            Self::V5ExtrusionCache(index) => cadmpeg_ir::ids::TessellationId::mint(
-                format!("rhino:extrusion:v5-mesh-cache#{index}"),
-            )
             .map_err(|error| CodecError::Malformed(error.to_string())),
         }
     }

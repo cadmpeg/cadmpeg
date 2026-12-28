@@ -416,8 +416,7 @@ fn the_root_definition_states_the_bundle_document() {
         cadmpeg_ir::products::Storage::File {
             document: cadmpeg_ir::ExternalDocument {
                 version: cadmpeg_core::text::NonBlankString::new("microversion"),
-                ..cadmpeg_ir::ExternalDocument::document_id("document")
-                    .with_object("assembly")
+                ..cadmpeg_ir::ExternalDocument::document_id("document").with_object("assembly")
             },
             source: None,
         }

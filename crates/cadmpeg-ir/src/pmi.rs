@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Product-manufacturing information independent of design history.
 
+use crate::design::options::NativeOption;
 use std::collections::BTreeSet;
 use std::num::NonZeroU32;
 
@@ -16,7 +17,9 @@ use crate::design::ids::FeatureId;
 use crate::design::names::NativeName;
 use crate::design::options::NativeOptions;
 use crate::design::parameter::Tolerance;
+use crate::design::units::Area;
 use crate::ids::DrawingId;
+use crate::ids::TessellationId;
 use crate::ids::{
     BodyId, CurveId, EdgeId, FaceId, Identity, OccurrenceId, PmiId, PointId, ProductDefinitionId,
     SubdId, SurfaceId, VertexId,
@@ -25,7 +28,6 @@ use crate::references::InstanceTarget;
 use crate::scalar::FinitePoint3;
 use crate::scalar::{Angle, Length, NonNegativeLength, PositiveLength};
 use crate::scalar::{FiniteVector, NonzeroVector};
-use crate::ids::TessellationId;
 use crate::transform::Transform;
 
 pub mod display;

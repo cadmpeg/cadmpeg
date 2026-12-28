@@ -5,6 +5,7 @@
 //! other parameters, and measurements of the geometry. Its value is the cache
 //! of that definition, in canonical units.
 
+use crate::design::names::NativeName;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
@@ -17,7 +18,6 @@ use super::options::NativeOptions;
 use super::units::{Quantity, Unit, ValueKind};
 use crate::design::ids::{FeatureId, ParameterId};
 use crate::ids::{AttributeId, Identity, ProductDefinitionId};
-use crate::design::parameter::LimitsAndFits;
 use crate::scalar::FiniteReal;
 
 /// A named value of a scope.

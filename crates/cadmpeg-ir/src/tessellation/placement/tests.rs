@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::ids::TessellationId;
 use crate::math::{Point3, Vector3};
 use crate::scalar::{FinitePoint2, FiniteVector3};
-use crate::tessellation::{ChannelAddressing, ColorAddressing, MeshColors, MeshPlacementError, ShadedTriangle, ShadedVertex, Strip, Strips, Tessellation, TessellationChannel, TessellationMesh, TextureCoordinateAddressing, TextureCoordinates};
-use crate::ids::TessellationId;
+use crate::tessellation::{
+    ChannelAddressing, ColorAddressing, MeshColors, MeshPlacementError, ShadedTriangle,
+    ShadedVertex, Strip, Strips, Tessellation, TessellationChannel, TessellationMesh,
+    TextureCoordinateAddressing, TextureCoordinates,
+};
 use crate::topology::Color;
 use crate::transform::Transform;
 

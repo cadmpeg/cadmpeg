@@ -10,18 +10,18 @@ use cadmpeg_ir::design::configuration::{
     ParameterOverride, PartNumber,
 };
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::parameter::LimitsAndFits;
 use cadmpeg_ir::design::parameter::{Deviations, Tolerance};
 use cadmpeg_ir::design::scope::OccurrenceDesign;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
-use cadmpeg_ir::design::parameter::LimitsAndFits;
-use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::queries::design::DesignRecords;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::test_support::design::{document, feature, id, parameter};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::ExternalDocument;
 
 #[test]
 fn a_scope_names_an_active_configuration_of_its_own() {

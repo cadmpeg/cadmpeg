@@ -128,21 +128,9 @@ impl AnnotationKey {
     }
 }
 
-impl From<Identity> for AnnotationKey {
-    fn from(id: Identity) -> Self {
-        Self(Arc::clone(id.shared_text()))
-    }
-}
-
-impl From<&Identity> for AnnotationKey {
-    fn from(id: &Identity) -> Self {
-        Self(Arc::clone(id.shared_text()))
-    }
-}
-
 impl<T: AsRef<Identity>> From<T> for AnnotationKey {
     fn from(id: T) -> Self {
-        Self::from(id.as_ref())
+        Self(Arc::clone(id.as_ref().shared_text()))
     }
 }
 

@@ -109,8 +109,8 @@ pub(crate) fn design_node(key: &str, ordinal: u64) -> crate::feature::node::Node
 
 pub(crate) fn root_part_ir() -> cadmpeg_ir::CadIr {
     use cadmpeg_ir::ids::ProductDefinitionId;
+    use cadmpeg_ir::products::{ProductDefinition, ProductDefinitionKind};
     use cadmpeg_ir::ExternalDocument;
-use cadmpeg_ir::products::{ProductDefinition, ProductDefinitionKind};
 
     let id = mint::<ProductDefinitionId>("inventor:document:product#root");
     let mut definition = ProductDefinition::root(id, ExternalDocument::default());

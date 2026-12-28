@@ -72,8 +72,8 @@ fn recovered_wire_keeps_its_body_placement() {
 
 #[test]
 fn a_mesh_only_export_is_not_reported_as_empty() {
+    use cadmpeg_ir::ids::TessellationId;
     use cadmpeg_ir::tessellation::{Tessellation, TessellationMesh};
-use cadmpeg_ir::ids::TessellationId;
 
     let mut ir = cadmpeg_ir::CadIr::empty();
     ir.model.tessellations.push(
@@ -319,8 +319,8 @@ fn a_document_that_states_nothing_is_written_empty() {
 
 #[test]
 fn stated_structure_without_geometry_is_not_empty() {
+    use cadmpeg_ir::products::ProductDefinition;
     use cadmpeg_ir::ExternalDocument;
-use cadmpeg_ir::products::ProductDefinition;
 
     let mut ir = cadmpeg_ir::CadIr::empty();
     let mut root = ProductDefinition::root(

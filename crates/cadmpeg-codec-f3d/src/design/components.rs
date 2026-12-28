@@ -4396,9 +4396,7 @@ mod tests {
         assert_eq!(occurrences[0].prototype, definitions[0].id);
         assert_eq!(
             definitions[0].storage,
-            cadmpeg_ir::products::Storage::External(
-                cadmpeg_ir::ExternalDocument::default()
-            )
+            cadmpeg_ir::products::Storage::External(cadmpeg_ir::ExternalDocument::default())
         );
         assert_eq!(inserts.occurrence(&unresolved.id), Some(&occurrences[0].id));
         assert_eq!(

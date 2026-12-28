@@ -317,10 +317,7 @@ impl<'a> F3zSession<'a> {
         })
     }
 
-    pub(super) fn document_identity(
-        &self,
-        path: &str,
-    ) -> Option<&cadmpeg_ir::ExternalDocument> {
+    pub(super) fn document_identity(&self, path: &str) -> Option<&cadmpeg_ir::ExternalDocument> {
         self.identities.get(path)
     }
 

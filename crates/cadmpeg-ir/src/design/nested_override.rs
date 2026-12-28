@@ -6,9 +6,9 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use cadmpeg_core::text::NonBlankString;
 use crate::design::selection::OccurrencePath;
 use crate::transform::Transform;
+use cadmpeg_core::text::NonBlankString;
 
 /// An override of one occurrence below an occurrence, by its path from the
 /// occurrence. For one path, a field that a configuration's entry states wins

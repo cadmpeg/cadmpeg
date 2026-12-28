@@ -1826,8 +1826,8 @@ fn define_member(
     label: &str,
     document: &str,
 ) -> Result<cadmpeg_ir::ids::ProductDefinitionId, CodecError> {
+    use cadmpeg_ir::products::{ProductDefinition, Storage};
     use cadmpeg_ir::ExternalDocument;
-use cadmpeg_ir::products::{ProductDefinition, Storage};
 
     if ir.model.occurrences.is_empty() {
         ir.model.product_definitions.retain(|definition| {

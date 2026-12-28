@@ -2,8 +2,17 @@
 //! Arena lengths captured at a transaction boundary of a model.
 
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::appearance::{Appearance, AppearanceBinding};
+use cadmpeg_ir::attributes::SourceAttribute;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::drawings::Drawing;
+use cadmpeg_ir::geometry::pcurve::Pcurve;
+use cadmpeg_ir::geometry::{Curve, ProceduralCurve, ProceduralSurface, Surface};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 use cadmpeg_ir::schema::EntitySchema;
+use cadmpeg_ir::subd::SubdSurface;
+use cadmpeg_ir::tessellation::Tessellation;
+use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};
 
 mod private {
     pub trait Sealed {}
@@ -21,7 +30,7 @@ pub trait ArenaEntity: private::Sealed + EntitySchema + Sized {
 /// Registry-complete arena lengths captured at a model transaction boundary.
 #[derive(Debug)]
 pub struct ModelCheckpoint {
-    lengths: [usize; cadmpeg_ir::document::MODEL_ARENA_COUNT],
+    pub(crate) lengths: [usize; cadmpeg_ir::document::MODEL_ARENA_COUNT],
 }
 
 impl ModelCheckpoint {

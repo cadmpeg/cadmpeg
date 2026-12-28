@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::assets::AssetId;
 use crate::design::refs::StateRef;
-use crate::ids::{BodyId, FaceId, PmiId, ProductDefinitionId};
+use crate::ids::{BodyId, FaceId, PmiId, ProductDefinitionId, TessellationId};
 use crate::math::{Point3, Vector3};
 use crate::provenance::SourceObjectAssociation;
 use crate::scalar::FinitePoint2;

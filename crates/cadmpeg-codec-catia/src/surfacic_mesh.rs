@@ -10,10 +10,10 @@ use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::ids::TessellationId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh, TessellationTriangleGroup};
-use cadmpeg_ir::ids::TessellationId;
 use cadmpeg_ir::topology::Face;
 
 use crate::display_mesh::TopologyIndex;

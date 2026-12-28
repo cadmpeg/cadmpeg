@@ -323,10 +323,8 @@ fn ap242_writer_reports_unrepresented_tessellation_triangle_metadata() {
     );
     ir.model.tessellations.push(
         cadmpeg_ir::tessellation::Tessellation::new(
-            cadmpeg_ir::ids::TessellationId::mint(
-                "synthetic:test:tessellation#triangle-metadata",
-            )
-            .expect("valid identity"),
+            cadmpeg_ir::ids::TessellationId::mint("synthetic:test:tessellation#triangle-metadata")
+                .expect("valid identity"),
             cadmpeg_ir::tessellation::TessellationMesh::List {
                 vertices: vec![
                     Point3::new(0.0, 0.0, 0.0),
@@ -395,8 +393,8 @@ fn ap242_writer_reports_unrepresented_tessellation_triangle_metadata() {
 
 #[test]
 fn writer_reports_occurrence_whose_owner_has_no_local_product() {
+    use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
     use cadmpeg_ir::ExternalDocument;
-use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let product =

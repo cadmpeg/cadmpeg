@@ -726,7 +726,6 @@ cadmpeg_core::named_optional_field!(deserialize_inside<T>, T, "inside");
 
 #[cfg(test)]
 mod tests {
-    use super::*;
 
     #[cfg(feature = "schema")]
     #[test]

@@ -24,8 +24,8 @@ use super::program::{ParameterProgram, ProgramBody, Statement};
 use super::refs::ConfigurationRef;
 use super::selection::{OccurrencePath, Picked, SetSelection};
 use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
-use crate::ids::{AppearanceId, Identity, OccurrenceId, PhysicalMaterialId, ProductDefinitionId};
 use crate::design::nested_override::{NestedOverride, RepresentationRef};
+use crate::ids::{AppearanceId, Identity, OccurrenceId, PhysicalMaterialId, ProductDefinitionId};
 use crate::scalar::Fraction;
 use crate::transform::Transform;
 

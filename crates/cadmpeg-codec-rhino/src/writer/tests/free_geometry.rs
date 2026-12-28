@@ -568,10 +568,8 @@ fn mesh_channel_bytes_cannot_impersonate_nested_chunk_framing() {
     uv_data[4..12].copy_from_slice(&160_i64.to_le_bytes());
     ir.model.tessellations.push(
         Tessellation::new(
-            cadmpeg_ir::ids::TessellationId::mint(
-                "cadir:model:tessellation#chunk-like-channel",
-            )
-            .expect("valid identity"),
+            cadmpeg_ir::ids::TessellationId::mint("cadir:model:tessellation#chunk-like-channel")
+                .expect("valid identity"),
             cadmpeg_ir::tessellation::TessellationMesh::List {
                 vertices: vec![
                     Point3::new(0.0, 0.0, 0.0),

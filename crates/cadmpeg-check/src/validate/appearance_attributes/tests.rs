@@ -6,8 +6,8 @@ use cadmpeg_core::decode::ContentScope;
 
 use crate::validate::validate_neutral;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
-use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
+use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::ids::{AppearanceId, AttributeId};

@@ -471,9 +471,9 @@ fn merged_joint_descent_selects_unique_member_children_and_retains_ambiguous_pat
         DesignComponentOccurrencePlacement,
     };
     use cadmpeg_ir::ids::OccurrenceId;
-    use cadmpeg_ir::ExternalDocument;
-use cadmpeg_ir::products::Occurrence;
+    use cadmpeg_ir::products::Occurrence;
     use cadmpeg_ir::report::decode::DecodeTransfer;
+    use cadmpeg_ir::ExternalDocument;
 
     const FIRST: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
     const SECOND: &str = "ffffffff-bbbb-4ccc-8ddd-eeeeeeeeeeee";

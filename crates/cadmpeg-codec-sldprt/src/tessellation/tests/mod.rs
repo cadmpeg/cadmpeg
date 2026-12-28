@@ -1188,9 +1188,7 @@ fn non_exact_nurbs_support_does_not_use_an_unbounded_cache_fit() {
     let deflection = 0.02;
     ir.model.tessellations.push(
         Tessellation::new(
-            mint::<cadmpeg_ir::ids::TessellationId>(
-                "synthetic:test:tessellation#nurbs-cache-mesh",
-            ),
+            mint::<cadmpeg_ir::ids::TessellationId>("synthetic:test:tessellation#nurbs-cache-mesh"),
             cadmpeg_ir::tessellation::TessellationMesh::from_list_lanes(
                 samples
                     .iter()

@@ -106,8 +106,8 @@ fn bare_body(key: &str) -> crate::topology::Body {
 }
 
 fn two_file_document() -> CadIr {
+    use crate::products::{Occurrence, ProductDefinition, Storage};
     use crate::provenance::ExternalDocument;
-use crate::products::{Occurrence, ProductDefinition, Storage};
     let mut ir = unit_cube().unwrap();
     let cube = ir.geometry.bodies[0].id.clone();
     let part_body = bare_body("part");
@@ -1001,8 +1001,8 @@ fn step_source() -> crate::provenance::SourceMeta {
 }
 
 fn file_document(files: &[(&str, Option<crate::provenance::SourceMeta>, &[&str])]) -> CadIr {
+    use crate::products::{Occurrence, ProductDefinition, Storage};
     use crate::provenance::ExternalDocument;
-use crate::products::{Occurrence, ProductDefinition, Storage};
     let mut ir = CadIr::empty();
     for (key, source, places) in files {
         let mut definition = ProductDefinition::new(
@@ -1191,8 +1191,8 @@ fn a_file_definition_with_a_source_that_no_occurrence_places_is_the_root() {
 
 #[test]
 fn a_member_whose_factory_is_in_no_output_is_held_whole() {
+    use crate::products::{GeneratedFrom, ProductDefinition, Storage};
     use crate::provenance::ExternalDocument;
-use crate::products::{GeneratedFrom, ProductDefinition, Storage};
 
     let mut ir = two_file_document();
     ir.model.product_definitions.push(ProductDefinition::new(

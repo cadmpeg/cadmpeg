@@ -8,8 +8,8 @@ use cadmpeg_core::json;
 use super::DesignScope;
 use crate::design::read;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use crate::provenance::ExternalDocument;
 use crate::products::{Occurrence, ProductDefinition, Storage};
+use crate::provenance::ExternalDocument;
 use cadmpeg_core::decode::ResourceLimits;
 
 fn scope() -> DesignScope {

@@ -224,8 +224,12 @@ pub(super) fn check_drawings(ir: &CadIr, findings: &mut Vec<Finding>) {
 mod tests {
     use super::check_drawings;
     use cadmpeg_ir::document::CadIr;
-    use cadmpeg_ir::drawings::{Clip, Drawing, DrawingCurve, DrawingCurveGeometry, DrawingDefinition, DrawingSet, Placed, ProjectionGroup, SetSheet, Sheet, SheetSize, Template, TemplateGeometry, View, ViewDerivation};
-use cadmpeg_ir::ids::DrawingId;
+    use cadmpeg_ir::drawings::{
+        Clip, Drawing, DrawingCurve, DrawingCurveGeometry, DrawingDefinition, DrawingSet, Placed,
+        ProjectionGroup, SetSheet, Sheet, SheetSize, Template, TemplateGeometry, View,
+        ViewDerivation,
+    };
+    use cadmpeg_ir::ids::DrawingId;
     use cadmpeg_ir::scalar::PositiveLength;
     use cadmpeg_ir::scalar::{FiniteVector, NonzeroVector, UnitVector2};
 
