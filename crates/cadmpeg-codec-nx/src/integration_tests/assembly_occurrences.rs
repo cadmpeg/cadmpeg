@@ -228,6 +228,63 @@ fn part_without_length_expressions_emits_millimeter_placements_by_assumption() {
     ));
 }
 
+#[test]
+fn inch_part_emits_placements_scaled_to_millimeters() {
+    let mut part =
+        crate::test_support::test_om::global_variable_expressions(&[b"(Number [in]) p1: 1.0; "]);
+    part.extend(referenced_placement(2, [2.0, 0.0, 0.0], &[1]));
+    let file = prt_with_named_payloads(&[
+        ("/Root/UG_PART/UG_PART", part),
+        (
+            "/Root/UG_PART/ExternalReferences",
+            external_children(&["a.prt"], &[]),
+        ),
+    ]);
+    let result = decode(file);
+
+    let occurrences = component_occurrences(&result);
+    assert_eq!(occurrences.len(), 1);
+    let x = occurrences[0].transform.unwrap().affine_rows()[0][3];
+    assert!((x - 50.8).abs() < 1e-9, "expected 50.8 mm, got {x}");
+    assert!(has_loss(
+        &result,
+        NxLossCode::AssemblyPlacementUnitFromExpressions
+    ));
+}
+
+#[test]
+fn mirrored_placement_frame_without_roster_records_a_loss() {
+    let mut part = crate::layout::assembly_placement_prefix::MAGIC_VALUE.to_vec();
+    // Row 0 has -1.0 (0x81) on the X axis -> determinant -1 (reflection).
+    part.extend([0x81, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    part.extend([0x3f, 0xf0, 2, 0x41, 0xff]);
+    append_fastload_string(&mut part, 3, " inherited");
+    append_fastload_string(&mut part, 3, "host.GenuineInt.1.0.2.3");
+    let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
+    let result = decode(file);
+
+    assert!(component_occurrences(&result).is_empty());
+    assert!(
+        has_loss(&result, NxLossCode::AssemblyPlacementFrameUnresolved),
+        "expected AssemblyPlacementFrameUnresolved, got {:?}",
+        result.report().losses
+    );
+}
+
+#[test]
+fn non_positive_weight_placement_frame_records_a_loss() {
+    let part = referenced_placement(2, [2.0, 0.0, 0.0], &[0]);
+    let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
+    let result = decode(file);
+
+    assert!(component_occurrences(&result).is_empty());
+    assert!(
+        has_loss(&result, NxLossCode::AssemblyPlacementFrameUnresolved),
+        "expected AssemblyPlacementFrameUnresolved, got {:?}",
+        result.report().losses
+    );
+}
+
 fn referenced_placement(reference: u8, translation: [f64; 3], weight: &[u8]) -> Vec<u8> {
     identified_placement(reference, translation, weight, "host.GenuineInt.1.0.2.3")
 }

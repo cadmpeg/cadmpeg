@@ -60,6 +60,7 @@ pub(crate) struct CurveExpressionRecord {
     pub(crate) unresolved_solve_control: bool,
     pub(crate) prohibited_constructs: Vec<String>,
     pub(crate) text_work_caps: BTreeMap<&'static str, usize>,
+    external_values: BTreeMap<String, CurveExpressionValue>,
     pub(crate) offset: usize,
     pub(crate) expression_offset: usize,
 }
@@ -171,30 +172,23 @@ pub(crate) enum CurveExpressionSystemSymbolFamily {
 }
 
 impl CurveExpressionAssignment {
-    pub(crate) fn parameter_target(&self) -> Option<(&str, Option<&str>)> {
+    fn named_target(&self, include_symbols: bool) -> Option<(&str, Option<&str>)> {
         match &self.target {
             CurveExpressionTarget::Parameter {
                 name,
                 declared_unit,
             } => Some((name, declared_unit.as_deref())),
-            CurveExpressionTarget::ScopedSymbol { .. }
-            | CurveExpressionTarget::SystemSymbol { .. }
-            | CurveExpressionTarget::FunctionWrite { .. }
+            CurveExpressionTarget::ScopedSymbol { name }
+            | CurveExpressionTarget::SystemSymbol { name, .. } => {
+                include_symbols.then_some((name, None))
+            }
+            CurveExpressionTarget::FunctionWrite { .. }
             | CurveExpressionTarget::TableCell { .. } => None,
         }
     }
 
-    fn scalar_target(&self) -> Option<(&str, Option<&str>)> {
-        match &self.target {
-            CurveExpressionTarget::Parameter {
-                name,
-                declared_unit,
-            } => Some((name, declared_unit.as_deref())),
-            CurveExpressionTarget::ScopedSymbol { name } => Some((name, None)),
-            CurveExpressionTarget::SystemSymbol { name, .. } => Some((name, None)),
-            CurveExpressionTarget::FunctionWrite { .. } => None,
-            CurveExpressionTarget::TableCell { .. } => None,
-        }
+    pub(crate) fn parameter_target(&self) -> Option<(&str, Option<&str>)> {
+        self.named_target(false)
     }
 }
 
@@ -890,6 +884,7 @@ pub(crate) fn expression_records_with_model_name(
                 ctx,
                 &lines,
                 model_name,
+                None,
                 &ExternalRelationSymbols::default(),
             )?;
             if !prohibited_constructs.is_empty() || solve_program.unresolved_control {
@@ -916,6 +911,7 @@ pub(crate) fn expression_records_with_model_name(
                 unresolved_solve_control: solve_program.unresolved_control,
                 prohibited_constructs,
                 text_work_caps: evaluation.text_work_caps,
+                external_values: BTreeMap::new(),
                 offset,
                 expression_offset,
             });
@@ -928,11 +924,17 @@ pub(crate) fn reevaluate_expression_records(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     records: &mut [CurveExpressionRecord],
     model_name: Option<&str>,
+    model_type: Option<&str>,
     external_symbols: &ExternalRelationSymbols,
 ) -> Result<(), cadmpeg_core::CodecError> {
     for record in records {
-        let mut evaluation =
-            evaluate_expression_program_details(ctx, &record.lines, model_name, external_symbols)?;
+        let mut evaluation = evaluate_expression_program_details(
+            ctx,
+            &record.lines,
+            model_name,
+            model_type,
+            external_symbols,
+        )?;
         if !record.prohibited_constructs.is_empty() || record.unresolved_solve_control {
             for assignment in &mut evaluation.assignments {
                 assignment.value = None;
@@ -947,8 +949,21 @@ pub(crate) fn reevaluate_expression_records(
             &evaluation.solve_solutions,
             &evaluation.solve_work_caps,
         );
+        let mut external_values = BTreeMap::new();
+        for dependency in evaluation
+            .assignments
+            .iter()
+            .flat_map(|assignment| assignment.dependencies.iter())
+        {
+            let mut key = dependency.to_owned();
+            key.make_ascii_lowercase();
+            if let Some(Some(value)) = external_symbols.values.get(&key) {
+                external_values.insert(key, copy_expression_value(value));
+            }
+        }
         record.assignments = evaluation.assignments;
         record.text_work_caps = evaluation.text_work_caps;
+        record.external_values = external_values;
     }
     Ok(())
 }
@@ -1123,37 +1138,45 @@ fn extend_expression_dependencies(dependencies: &mut Vec<String>, expression: &s
     }
 }
 
-fn split_expression_assignment(source: &str) -> Option<(&str, &str)> {
+fn scan_top_level(source: &str, mut on_byte: impl FnMut(&[u8], usize) -> bool) -> Option<bool> {
     let bytes = source.as_bytes();
     let mut nesting = 0usize;
     let mut delimiter = None;
-    let mut cursor = 0;
-    while cursor < bytes.len() {
+    for (cursor, &byte) in bytes.iter().enumerate() {
         if let Some(quote) = delimiter {
-            if bytes[cursor] == quote {
+            if byte == quote {
                 delimiter = None;
             }
-            cursor += 1;
             continue;
         }
-        match bytes[cursor] {
-            byte @ (b'\'' | b'"') => delimiter = Some(byte),
+        match byte {
+            b'\'' | b'"' => delimiter = Some(byte),
             b'(' => nesting = nesting.checked_add(1)?,
             b')' => nesting = nesting.checked_sub(1)?,
-            b'=' if nesting == 0
-                && !bytes
-                    .get(..cursor)
-                    .and_then(|prefix| prefix.last())
-                    .is_some_and(|byte| matches!(byte, b'=' | b'!' | b'~' | b'<' | b'>'))
-                && bytes.get(cursor + 1) != Some(&b'=') =>
-            {
-                return Some((source.get(..cursor)?, source.get(cursor + 1..)?));
-            }
+            _ if nesting == 0 && on_byte(bytes, cursor) => return Some(false),
             _ => {}
         }
-        cursor += 1;
     }
-    None
+    Some(delimiter.is_none() && nesting == 0)
+}
+
+fn split_expression_assignment(source: &str) -> Option<(&str, &str)> {
+    let mut found = None;
+    scan_top_level(source, |bytes, cursor| {
+        if bytes[cursor] == b'='
+            && !bytes
+                .get(..cursor)
+                .and_then(|prefix| prefix.last())
+                .is_some_and(|byte| matches!(byte, b'=' | b'!' | b'~' | b'<' | b'>'))
+            && bytes.get(cursor + 1) != Some(&b'=')
+        {
+            found = Some(cursor);
+            return true;
+        }
+        false
+    })?;
+    let cursor = found?;
+    Some((source.get(..cursor)?, source.get(cursor + 1..)?))
 }
 
 #[derive(Default)]
@@ -1435,48 +1458,25 @@ fn expression_system_symbol_family(name: &str) -> Option<CurveExpressionSystemSy
 }
 
 fn split_assignment_target_arguments(source: &str) -> Option<Vec<&str>> {
+    let mut commas = Vec::new();
+    if !scan_top_level(source, |bytes, cursor| {
+        if bytes[cursor] == b',' {
+            commas.push(cursor);
+        }
+        false
+    })? {
+        return None;
+    }
     let mut arguments = Vec::new();
     let mut start = 0;
-    let mut nesting = 0usize;
-    let mut delimiter = None;
-    for (offset, byte) in source.bytes().enumerate() {
-        if let Some(quote) = delimiter {
-            if byte == quote {
-                delimiter = None;
-            }
-            continue;
+    for offset in commas.into_iter().chain(std::iter::once(source.len())) {
+        let argument = source.get(start..offset)?.trim();
+        if argument.is_empty() {
+            return None;
         }
-        match byte {
-            b'\'' | b'"' => delimiter = Some(byte),
-            b'(' => {
-                let next = nesting.checked_add(1)?;
-                nesting = next;
-            }
-            b')' => {
-                let next = nesting.checked_sub(1)?;
-                nesting = next;
-            }
-            b',' if nesting == 0 => {
-                let argument = source.get(start..offset)?;
-                let argument = argument.trim();
-                if argument.is_empty() {
-                    return None;
-                }
-                arguments.push(argument);
-                start = offset + 1;
-            }
-            _ => {}
-        }
+        arguments.push(argument);
+        start = offset + 1;
     }
-    if delimiter.is_some() || nesting != 0 {
-        return None;
-    }
-    let argument = source.get(start..)?;
-    let argument = argument.trim();
-    if argument.is_empty() {
-        return None;
-    }
-    arguments.push(argument);
     Some(arguments)
 }
 
@@ -1665,6 +1665,7 @@ fn evaluate_expression_program_details(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     lines: &[CurveExpressionLine],
     model_name: Option<&str>,
+    model_type: Option<&str>,
     external_symbols: &ExternalRelationSymbols,
 ) -> Result<CurveExpressionEvaluation, cadmpeg_core::CodecError> {
     let solve_program = curve_expression_solve_program(lines);
@@ -1702,7 +1703,7 @@ fn evaluate_expression_program_details(
         existing_symbols.insert(name.to_owned());
     }
     for assignment in parsed_assignments.iter().flatten() {
-        if let Some((name, _)) = assignment.scalar_target() {
+        if let Some((name, _)) = assignment.named_target(true) {
             let mut key = name.to_owned();
             key.make_ascii_lowercase();
             existing_symbols.insert(key);
@@ -1719,6 +1720,7 @@ fn evaluate_expression_program_details(
     }
     let context = RelationEvaluationContext {
         model_name,
+        model_type,
         existing_symbols: Some(&existing_symbols),
     };
     let mut values = BTreeMap::new();
@@ -1767,7 +1769,7 @@ fn evaluate_expression_program_details(
                 }
                 for assignment in &mut assignments {
                     if assignment
-                        .scalar_target()
+                        .named_target(true)
                         .is_some_and(|(name, _)| name.eq_ignore_ascii_case(&key))
                     {
                         assignment.value = None;
@@ -1828,7 +1830,7 @@ fn evaluate_expression_program_details(
                     key.make_ascii_lowercase();
                     for assignment in &mut assignments {
                         if assignment
-                            .scalar_target()
+                            .named_target(true)
                             .is_some_and(|(name, _)| name.eq_ignore_ascii_case(&key))
                         {
                             assignment.value = Some(copy_expression_value(value));
@@ -1879,7 +1881,7 @@ fn evaluate_expression_program_details(
             continue;
         };
         assignment.activation = activity;
-        let Some((name, declared_unit)) = assignment.scalar_target() else {
+        let Some((name, declared_unit)) = assignment.named_target(true) else {
             assignments.push(assignment);
             continue;
         };
@@ -1954,6 +1956,7 @@ fn evaluate_expression_program_details(
 #[derive(Clone, Copy, Default)]
 struct RelationEvaluationContext<'a> {
     model_name: Option<&'a str>,
+    model_type: Option<&'a str>,
     existing_symbols: Option<&'a BTreeSet<String>>,
 }
 
@@ -3178,20 +3181,13 @@ impl DimensionProbeValue {
         self.with_constraint(current, dimension)
     }
 
-    fn merge_constraints(left: &Self, right: &Self) -> Vec<DimensionEquality> {
-        let mut constraints = Vec::new();
-        for constraint in left.constraints.iter().chain(&right.constraints) {
-            constraints.push(constraint.clone());
-        }
-        constraints
-    }
-
-    fn argument_constraints(arguments: &[Self]) -> Vec<DimensionEquality> {
-        let mut constraints = Vec::new();
-        for constraint in arguments.iter().flat_map(|argument| &argument.constraints) {
-            constraints.push(constraint.clone());
-        }
-        constraints
+    fn collect_constraints<'a>(
+        values: impl IntoIterator<Item = &'a Self>,
+    ) -> Vec<DimensionEquality> {
+        values
+            .into_iter()
+            .flat_map(|value| value.constraints.iter().cloned())
+            .collect()
     }
 
     fn push_constraint(
@@ -3271,7 +3267,7 @@ impl DimensionProbeValue {
 
     fn additive_checked(self, right: &Self, operator: impl Fn(f64, f64) -> f64) -> Option<Self> {
         let (left, right_value) = self.numeric_operands(right)?;
-        let mut constraints = Self::merge_constraints(&self, right);
+        let mut constraints = Self::collect_constraints([&self, right]);
         Self::push_constraint(&mut constraints, &self.dimension, &right.dimension);
         Some(Self::numeric_result(
             self.dimension.clone(),
@@ -3288,7 +3284,7 @@ impl DimensionProbeValue {
         operator: impl Fn(f64, f64) -> f64,
     ) -> Option<Self> {
         let (left, right_value) = self.numeric_operands(&right)?;
-        let constraints = Self::merge_constraints(&self, &right);
+        let constraints = Self::collect_constraints([&self, &right]);
         let value = left
             .zip(right_value)
             .map(|(left, right)| operator(left, right));
@@ -3298,7 +3294,7 @@ impl DimensionProbeValue {
 
     fn truth_checked(self, right: &Self, operator: impl Fn(bool, bool) -> bool) -> Option<Self> {
         let (left, right_value) = self.numeric_operands(right)?;
-        let mut constraints = Self::merge_constraints(&self, right);
+        let mut constraints = Self::collect_constraints([&self, right]);
         for dimension in [&self.dimension, &right.dimension] {
             Self::push_constraint(
                 &mut constraints,
@@ -3319,80 +3315,51 @@ impl DimensionProbeValue {
         arguments: &[Self],
         mut constraints: Vec<DimensionEquality>,
     ) -> Result<Option<Self>, cadmpeg_core::CodecError> {
+        let Some(rule) = numeric_function_rule(name) else {
+            return Ok(None);
+        };
         let numeric =
             |name| Self::optional_math(name, arguments).map(DimensionProbeNumber::into_option);
-        match (name, arguments) {
-            (
-                name @ (CreoMathFunction::Sin | CreoMathFunction::Cos | CreoMathFunction::Tan),
-                [argument],
-            ) => {
-                Self::push_constraint(
-                    &mut constraints,
-                    &argument.dimension,
-                    &SymbolicRelationDimension::from_relation_dimension(RelationDimension::ANGLE),
-                );
+        let dimensionless = SymbolicRelationDimension::default();
+        let angle = SymbolicRelationDimension::from_relation_dimension(RelationDimension::ANGLE);
+        match (rule, arguments) {
+            (RelationNumericRule::Trig, [argument]) => {
+                Self::push_constraint(&mut constraints, &argument.dimension, &angle);
                 let Some(value) = numeric(name) else {
                     return Ok(None);
                 };
                 Ok(Some(Self::numeric_result(
-                    SymbolicRelationDimension::default(),
+                    dimensionless,
                     value,
                     constraints,
                 )))
             }
-            (
-                name @ (CreoMathFunction::Asin | CreoMathFunction::Acos | CreoMathFunction::Atan),
-                [argument],
-            ) => {
-                Self::push_constraint(
-                    &mut constraints,
-                    &argument.dimension,
-                    &SymbolicRelationDimension::default(),
-                );
+            (RelationNumericRule::InverseTrig, [argument]) => {
+                Self::push_constraint(&mut constraints, &argument.dimension, &dimensionless);
+                let Some(value) = numeric(name) else {
+                    return Ok(None);
+                };
+                Ok(Some(Self::numeric_result(angle, value, constraints)))
+            }
+            (RelationNumericRule::Dimensionless, [argument]) => {
+                Self::push_constraint(&mut constraints, &argument.dimension, &dimensionless);
                 let Some(value) = numeric(name) else {
                     return Ok(None);
                 };
                 Ok(Some(Self::numeric_result(
-                    SymbolicRelationDimension::from_relation_dimension(RelationDimension::ANGLE),
+                    dimensionless,
                     value,
                     constraints,
                 )))
             }
-            (CreoMathFunction::Atan2, [left, right]) => {
+            (RelationNumericRule::Atan2, [left, right]) => {
                 Self::push_constraint(&mut constraints, &left.dimension, &right.dimension);
-                let Some(value) = numeric(CreoMathFunction::Atan2) else {
-                    return Ok(None);
-                };
-                Ok(Some(Self::numeric_result(
-                    SymbolicRelationDimension::from_relation_dimension(RelationDimension::ANGLE),
-                    value,
-                    constraints,
-                )))
-            }
-            (
-                name @ (CreoMathFunction::Sinh
-                | CreoMathFunction::Cosh
-                | CreoMathFunction::Tanh
-                | CreoMathFunction::Log
-                | CreoMathFunction::Ln
-                | CreoMathFunction::Exp),
-                [argument],
-            ) => {
-                Self::push_constraint(
-                    &mut constraints,
-                    &argument.dimension,
-                    &SymbolicRelationDimension::default(),
-                );
                 let Some(value) = numeric(name) else {
                     return Ok(None);
                 };
-                Ok(Some(Self::numeric_result(
-                    SymbolicRelationDimension::default(),
-                    value,
-                    constraints,
-                )))
+                Ok(Some(Self::numeric_result(angle, value, constraints)))
             }
-            (CreoMathFunction::Sign, [value, sign]) => {
+            (RelationNumericRule::Sign, [value, sign]) => {
                 let numeric_value =
                     value
                         .numeric_value()
@@ -3410,39 +3377,44 @@ impl DimensionProbeValue {
                     constraints,
                 )))
             }
-            (CreoMathFunction::Mod, [left, right]) => {
+            (RelationNumericRule::Same2, [left, right]) => {
                 Self::push_constraint(&mut constraints, &left.dimension, &right.dimension);
-                if right.numeric_value().is_some_and(|value| value == 0.0) {
-                    return Ok(None);
-                }
-                let value = left
-                    .numeric_value()
-                    .zip(right.numeric_value())
-                    .map(|(left, right)| left % right);
+                let value = match name {
+                    CreoMathFunction::Mod => {
+                        if right.numeric_value().is_some_and(|value| value == 0.0) {
+                            return Ok(None);
+                        }
+                        left.numeric_value()
+                            .zip(right.numeric_value())
+                            .map(|(left, right)| left % right)
+                    }
+                    _ => left
+                        .numeric_value()
+                        .zip(right.numeric_value())
+                        .map(|(left, right)| {
+                            if extremum_selects_left(name, left, right) == Some(true) {
+                                left
+                            } else {
+                                right
+                            }
+                        }),
+                };
                 Ok(Some(Self::numeric_result(
                     left.dimension.clone(),
                     value,
                     constraints,
                 )))
             }
-            (CreoMathFunction::If, [condition, when_true, when_false]) => {
-                Self::push_constraint(
-                    &mut constraints,
-                    &condition.dimension,
-                    &SymbolicRelationDimension::default(),
-                );
+            (RelationNumericRule::If, [condition, when_true, when_false]) => {
+                Self::push_constraint(&mut constraints, &condition.dimension, &dimensionless);
                 match (&when_true.kind, &when_false.kind) {
                     (DimensionProbeKind::Text(left), DimensionProbeKind::Text(right)) => {
-                        let value = match condition
+                        let value = condition
                             .numeric_value()
                             .zip(left.as_ref().zip(right.as_ref()))
-                        {
-                            Some((condition, (left, right))) => {
-                                let selected = if condition == 0.0 { right } else { left };
-                                Some(selected.to_owned())
-                            }
-                            None => None,
-                        };
+                            .map(|(condition, (left, right))| {
+                                if condition == 0.0 { right } else { left }.to_owned()
+                            });
                         Ok(Some(Self::text_result(value, constraints)))
                     }
                     (DimensionProbeKind::Numeric(left), DimensionProbeKind::Numeric(right)) => {
@@ -3469,7 +3441,7 @@ impl DimensionProbeValue {
                     _ => Ok(None),
                 }
             }
-            (CreoMathFunction::Bound | CreoMathFunction::Dead, [value, lower, upper]) => {
+            (RelationNumericRule::Same3, [value, lower, upper]) => {
                 Self::push_constraint(&mut constraints, &value.dimension, &lower.dimension);
                 Self::push_constraint(&mut constraints, &value.dimension, &upper.dimension);
                 let numeric = value
@@ -3478,10 +3450,7 @@ impl DimensionProbeValue {
                     .zip(upper.numeric_value())
                     .and_then(|((value, lower), upper)| {
                         if name == CreoMathFunction::Bound {
-                            if lower >= upper {
-                                return None;
-                            }
-                            Some(if value < lower {
+                            (lower < upper).then_some(if value < lower {
                                 lower
                             } else if value > upper {
                                 upper
@@ -3489,10 +3458,7 @@ impl DimensionProbeValue {
                                 value
                             })
                         } else {
-                            if lower > upper {
-                                return None;
-                            }
-                            Some(if value < lower {
+                            (lower <= upper).then_some(if value < lower {
                                 value - lower
                             } else if value > upper {
                                 value - upper
@@ -3507,7 +3473,7 @@ impl DimensionProbeValue {
                     constraints,
                 )))
             }
-            (CreoMathFunction::Near | CreoMathFunction::DblInTol, [left, right, tolerance]) => {
+            (RelationNumericRule::CompareTol3, [left, right, tolerance]) => {
                 Self::push_constraint(&mut constraints, &left.dimension, &right.dimension);
                 Self::push_constraint(&mut constraints, &left.dimension, &tolerance.dimension);
                 let numeric = left
@@ -3518,33 +3484,15 @@ impl DimensionProbeValue {
                         (tolerance >= 0.0).then_some(f64::from((left - right).abs() <= tolerance))
                     });
                 Ok(Some(Self::numeric_result(
-                    SymbolicRelationDimension::default(),
+                    dimensionless,
                     numeric,
                     constraints,
                 )))
             }
-            (name @ (CreoMathFunction::Min | CreoMathFunction::Max), [left, right]) => {
-                Self::push_constraint(&mut constraints, &left.dimension, &right.dimension);
-                let numeric =
-                    left.numeric_value()
-                        .zip(right.numeric_value())
-                        .map(|(left, right)| {
-                            if extremum_selects_left(name, left, right) == Some(true) {
-                                left
-                            } else {
-                                right
-                            }
-                        });
-                Ok(Some(Self::numeric_result(
-                    left.dimension.clone(),
-                    numeric,
-                    constraints,
-                )))
-            }
-            (CreoMathFunction::Pow, [base, exponent]) => {
+            (RelationNumericRule::Pow, [base, exponent]) => {
                 base.clone().power_checked(exponent.clone())
             }
-            (CreoMathFunction::Sqrt, [argument]) => {
+            (RelationNumericRule::Sqrt, [argument]) => {
                 let Some(dimension) = argument.dimension.clone().root(2) else {
                     return Ok(None);
                 };
@@ -3554,12 +3502,12 @@ impl DimensionProbeValue {
                     constraints,
                 )))
             }
-            (CreoMathFunction::Abs, [argument]) => Ok(Some(Self::numeric_result(
+            (RelationNumericRule::Preserve, [argument]) => Ok(Some(Self::numeric_result(
                 argument.dimension.clone(),
                 argument.numeric_value().map(f64::abs),
                 constraints,
             ))),
-            (CreoMathFunction::Ceil | CreoMathFunction::Floor, [argument]) => {
+            (RelationNumericRule::Round, [argument]) => {
                 let Some(value) =
                     Self::optional_round(argument, None, name == CreoMathFunction::Ceil)
                 else {
@@ -3571,13 +3519,9 @@ impl DimensionProbeValue {
                     constraints,
                 )))
             }
-            (CreoMathFunction::Ceil | CreoMathFunction::Floor, [argument, decimal_places]) => {
-                let decimal_places = decimal_places
-                    .clone()
-                    .constrain_to(SymbolicRelationDimension::default());
-                for constraint in &decimal_places.constraints {
-                    constraints.push(constraint.clone());
-                }
+            (RelationNumericRule::Round, [argument, decimal_places]) => {
+                let decimal_places = decimal_places.clone().constrain_to(dimensionless);
+                constraints.extend(decimal_places.constraints.iter().cloned());
                 let Some(value) = Self::optional_round(
                     argument,
                     Some(&decimal_places),
@@ -3638,7 +3582,7 @@ impl ExpressionValue for DimensionProbeValue {
     fn add_checked(self, right: Self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
         match (&self.kind, &right.kind) {
             (DimensionProbeKind::Text(left), DimensionProbeKind::Text(right_value)) => {
-                let constraints = Self::merge_constraints(&self, &right);
+                let constraints = Self::collect_constraints([&self, &right]);
                 let value = match left.as_ref().zip(right_value.as_ref()) {
                     Some((left, right)) => {
                         let mut value = left.to_owned();
@@ -3672,7 +3616,7 @@ impl ExpressionValue for DimensionProbeValue {
         let DimensionProbeKind::Numeric(exponent) = &right.kind else {
             return Ok(None);
         };
-        let mut constraints = Self::merge_constraints(&self, &right);
+        let mut constraints = Self::collect_constraints([&self, &right]);
         Self::push_constraint(
             &mut constraints,
             &right.dimension,
@@ -3735,11 +3679,11 @@ impl ExpressionValue for DimensionProbeValue {
                 Ok(Some(Self::numeric_result(
                     SymbolicRelationDimension::default(),
                     value,
-                    Self::merge_constraints(&self, &right),
+                    Self::collect_constraints([&self, &right]),
                 )))
             }
             (DimensionProbeKind::Numeric(left), DimensionProbeKind::Numeric(right_value)) => {
-                let mut constraints = Self::merge_constraints(&self, &right);
+                let mut constraints = Self::collect_constraints([&self, &right]);
                 Self::push_constraint(&mut constraints, &self.dimension, &right.dimension);
                 Ok(Some(Self::numeric_result(
                     SymbolicRelationDimension::default(),
@@ -3786,7 +3730,7 @@ impl ExpressionValue for DimensionProbeValue {
         if scope.is_some() {
             return Ok(None);
         }
-        let mut constraints = Self::argument_constraints(arguments);
+        let mut constraints = Self::collect_constraints(arguments);
         match (name, arguments) {
             (CreoMathFunction::Itos, [argument]) => {
                 let value = match argument.numeric_value().map(f64::round) {
@@ -3840,7 +3784,7 @@ impl ExpressionValue for DimensionProbeValue {
                 constraints,
             ))),
             (CreoMathFunction::RelModelType, []) => Ok(Some(Self::text_result(
-                Some("part".to_owned()),
+                context.model_type.map(std::borrow::ToOwned::to_owned),
                 constraints,
             ))),
             (CreoMathFunction::Exists, [argument]) => {
@@ -4045,6 +3989,15 @@ impl ExpressionValue for DimensionProbeValue {
     }
 }
 
+impl CurveExpressionValue {
+    fn number_value(&self) -> Option<f64> {
+        match self {
+            Self::Number(value) => Some(value.get()),
+            _ => None,
+        }
+    }
+}
+
 impl ExpressionValue for CurveExpressionValue {
     fn number(value: f64) -> Option<Self> {
         cadmpeg_ir::scalar::FiniteReal::new(value).map(Self::Number)
@@ -4070,13 +4023,9 @@ impl ExpressionValue for CurveExpressionValue {
         self,
         unit: RelationUnit,
     ) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        let arithmetic = || {
-            let Self::Number(value) = self else {
-                return None;
-            };
-            quantity_value(value.get() * unit.scale + unit.offset, unit.dimension)
-        };
-        Ok(arithmetic())
+        Ok(self
+            .number_value()
+            .and_then(|value| quantity_value(value * unit.scale + unit.offset, unit.dimension)))
     }
 
     fn add_checked(self, right: Self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
@@ -4094,24 +4043,21 @@ impl ExpressionValue for CurveExpressionValue {
     }
 
     fn multiply_checked(self, right: Self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        let arithmetic = || {
-            let (left, left_dimension) = quantity_parts_ref(&self)?;
-            let (right, right_dimension) = quantity_parts_ref(&right)?;
-            quantity_value(
-                left * right,
-                left_dimension.combine(right_dimension, false)?,
-            )
-        };
-        Ok(arithmetic())
+        Ok(quantity_multiplicative(
+            &self,
+            &right,
+            false,
+            |left, right| left * right,
+        ))
     }
 
     fn divide_checked(self, right: Self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        let arithmetic = || {
-            let (left, left_dimension) = quantity_parts_ref(&self)?;
-            let (right, right_dimension) = quantity_parts_ref(&right)?;
-            quantity_value(left / right, left_dimension.combine(right_dimension, true)?)
-        };
-        Ok(arithmetic())
+        Ok(quantity_multiplicative(
+            &self,
+            &right,
+            true,
+            |left, right| left / right,
+        ))
     }
 
     fn power_checked(self, right: Self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
@@ -4158,13 +4104,9 @@ impl ExpressionValue for CurveExpressionValue {
     }
 
     fn logical_not_checked(self) -> Result<Option<Self>, cadmpeg_core::CodecError> {
-        let arithmetic = || {
-            let Self::Number(value) = self else {
-                return None;
-            };
-            Self::number(f64::from(value.get() == 0.0))
-        };
-        Ok(arithmetic())
+        Ok(self
+            .number_value()
+            .and_then(|value| Self::number(f64::from(value == 0.0))))
     }
 
     fn function_checked(
@@ -4214,7 +4156,9 @@ impl ExpressionValue for CurveExpressionValue {
                 Some(name) => Ok(Some(String(name.to_owned()))),
                 None => Ok(None),
             },
-            (CreoMathFunction::RelModelType, []) => Ok(Some(String("part".to_owned()))),
+            (CreoMathFunction::RelModelType, []) => {
+                Ok(context.model_type.map(|kind| String(kind.to_owned())))
+            }
             (CreoMathFunction::Exists, [String(name)]) => {
                 let Some(symbols) = context.existing_symbols else {
                     return Ok(None);
@@ -4478,32 +4422,31 @@ impl<V: ExpressionValue> ExpressionParser<'_, V> {
         }
     }
 
-    fn logical_or(&mut self) -> Option<V> {
-        let mut value = self.logical_and()?;
+    fn left_assoc_binary(
+        &mut self,
+        op_byte: u8,
+        operand: fn(&mut Self) -> Option<V>,
+        combine: fn(V, V) -> Result<Option<V>, cadmpeg_core::CodecError>,
+    ) -> Option<V> {
+        let mut value = operand(self)?;
         loop {
             self.whitespace();
-            if self.source.get(self.cursor) != Some(&b'|') {
+            if self.source.get(self.cursor) != Some(&op_byte) {
                 return Some(value);
             }
             self.cursor += 1;
-            let right = self.logical_and()?;
-            let result = value.logical_or_checked(right);
+            let right = operand(self)?;
+            let result = combine(value, right);
             value = Self::finite_value(self.admit(result)??)?;
         }
     }
 
+    fn logical_or(&mut self) -> Option<V> {
+        self.left_assoc_binary(b'|', Self::logical_and, V::logical_or_checked)
+    }
+
     fn logical_and(&mut self) -> Option<V> {
-        let mut value = self.comparison()?;
-        loop {
-            self.whitespace();
-            if self.source.get(self.cursor) != Some(&b'&') {
-                return Some(value);
-            }
-            self.cursor += 1;
-            let right = self.comparison()?;
-            let result = value.logical_and_checked(right);
-            value = Self::finite_value(self.admit(result)??)?;
-        }
+        self.left_assoc_binary(b'&', Self::comparison, V::logical_and_checked)
     }
 
     fn comparison(&mut self) -> Option<V> {
@@ -4970,6 +4913,67 @@ fn extremum_selects_left(name: CreoMathFunction, left: f64, right: f64) -> Optio
     }
 }
 
+fn quantity_multiplicative(
+    left: &CurveExpressionValue,
+    right: &CurveExpressionValue,
+    invert_right: bool,
+    op: impl FnOnce(f64, f64) -> f64,
+) -> Option<CurveExpressionValue> {
+    let (left, left_dimension) = quantity_parts_ref(left)?;
+    let (right, right_dimension) = quantity_parts_ref(right)?;
+    quantity_value(
+        op(left, right),
+        left_dimension.combine(right_dimension, invert_right)?,
+    )
+}
+
+#[derive(Clone, Copy)]
+enum RelationNumericRule {
+    Trig,
+    InverseTrig,
+    Dimensionless,
+    Atan2,
+    Same2,
+    Sign,
+    Same3,
+    CompareTol3,
+    Sqrt,
+    Preserve,
+    Round,
+    Pow,
+    If,
+}
+
+const fn numeric_function_rule(name: CreoMathFunction) -> Option<RelationNumericRule> {
+    Some(match name {
+        CreoMathFunction::Sin | CreoMathFunction::Cos | CreoMathFunction::Tan => {
+            RelationNumericRule::Trig
+        }
+        CreoMathFunction::Asin | CreoMathFunction::Acos | CreoMathFunction::Atan => {
+            RelationNumericRule::InverseTrig
+        }
+        CreoMathFunction::Sinh
+        | CreoMathFunction::Cosh
+        | CreoMathFunction::Tanh
+        | CreoMathFunction::Log
+        | CreoMathFunction::Ln
+        | CreoMathFunction::Exp => RelationNumericRule::Dimensionless,
+        CreoMathFunction::Atan2 => RelationNumericRule::Atan2,
+        CreoMathFunction::Mod | CreoMathFunction::Min | CreoMathFunction::Max => {
+            RelationNumericRule::Same2
+        }
+        CreoMathFunction::Sign => RelationNumericRule::Sign,
+        CreoMathFunction::Bound | CreoMathFunction::Dead => RelationNumericRule::Same3,
+        CreoMathFunction::Near | CreoMathFunction::DblInTol => RelationNumericRule::CompareTol3,
+        CreoMathFunction::Sqrt => RelationNumericRule::Sqrt,
+        CreoMathFunction::Abs => RelationNumericRule::Preserve,
+        CreoMathFunction::Ceil | CreoMathFunction::Floor => RelationNumericRule::Round,
+        CreoMathFunction::Pow => RelationNumericRule::Pow,
+        CreoMathFunction::If => RelationNumericRule::If,
+        _ => return None,
+    })
+}
+
 fn quantity_power(
     value: &CurveExpressionValue,
     right: &CurveExpressionValue,
@@ -4995,29 +4999,26 @@ fn evaluate_creo_numeric_relation_function(
     arguments: &[CurveExpressionValue],
 ) -> Option<CurveExpressionValue> {
     use CurveExpressionValue::{Angle, Number, String};
-    let value = match (name, arguments) {
-        (
-            name @ (CreoMathFunction::Sin | CreoMathFunction::Cos | CreoMathFunction::Tan),
-            [Angle(value)],
-        ) => CurveExpressionValue::number(evaluate_creo_math_function(name, &[value.get()])?)?,
-        (
-            name @ (CreoMathFunction::Asin | CreoMathFunction::Acos | CreoMathFunction::Atan),
-            [Number(value)],
-        ) => {
+    let rule = numeric_function_rule(name)?;
+    let value = match (rule, arguments) {
+        (RelationNumericRule::Trig, [Angle(value)]) => {
+            CurveExpressionValue::number(evaluate_creo_math_function(name, &[value.get()])?)?
+        }
+        (RelationNumericRule::InverseTrig, [Number(value)]) => {
             cadmpeg_ir::scalar::FiniteReal::new(evaluate_creo_math_function(name, &[value.get()])?)
                 .map(Angle)?
         }
-        (CreoMathFunction::Atan2, [left, right]) => {
+        (RelationNumericRule::Dimensionless, [Number(value)]) => {
+            CurveExpressionValue::number(evaluate_creo_math_function(name, &[value.get()])?)?
+        }
+        (RelationNumericRule::Atan2, [left, right]) => {
             let (left, left_dimension) = quantity_parts_ref(left)?;
             let (right, right_dimension) = quantity_parts_ref(right)?;
             (left_dimension == right_dimension).then_some(())?;
-            cadmpeg_ir::scalar::FiniteReal::new(evaluate_creo_math_function(
-                CreoMathFunction::Atan2,
-                &[left, right],
-            )?)
-            .map(Angle)?
+            cadmpeg_ir::scalar::FiniteReal::new(evaluate_creo_math_function(name, &[left, right])?)
+                .map(Angle)?
         }
-        (CreoMathFunction::If, [Number(condition), when_true, when_false]) => {
+        (RelationNumericRule::If, [Number(condition), when_true, when_false]) => {
             match (when_true, when_false) {
                 (String(_), String(_)) => {}
                 (when_true, when_false) => {
@@ -5034,7 +5035,7 @@ fn evaluate_creo_numeric_relation_function(
             let (value, dimension) = quantity_parts_ref(selected)?;
             quantity_value(value, dimension)?
         }
-        (CreoMathFunction::Sign, [value, sign]) => {
+        (RelationNumericRule::Sign, [value, sign]) => {
             let (value, dimension) = quantity_parts_ref(value)?;
             let (sign, _) = quantity_parts_ref(sign)?;
             quantity_value(
@@ -5046,71 +5047,79 @@ fn evaluate_creo_numeric_relation_function(
                 dimension,
             )?
         }
-        (CreoMathFunction::Mod, [left, right]) => {
-            let (left, left_dimension) = quantity_parts_ref(left)?;
-            let (right, right_dimension) = quantity_parts_ref(right)?;
-            (left_dimension == right_dimension && right != 0.0).then_some(())?;
-            quantity_value(left % right, left_dimension)?
+        (RelationNumericRule::Same2, [left, right]) => {
+            let (left_value, left_dimension) = quantity_parts_ref(left)?;
+            let (right_value, right_dimension) = quantity_parts_ref(right)?;
+            (left_dimension == right_dimension).then_some(())?;
+            match name {
+                CreoMathFunction::Mod => {
+                    (right_value != 0.0).then_some(())?;
+                    quantity_value(left_value % right_value, left_dimension)?
+                }
+                _ => {
+                    if extremum_selects_left(name, left_value, right_value)? {
+                        left.clone()
+                    } else {
+                        right.clone()
+                    }
+                }
+            }
         }
-        (CreoMathFunction::Bound, [value, lower, upper]) => {
+        (RelationNumericRule::Same3, [value, lower, upper]) => {
             let (value, value_dimension) = quantity_parts_ref(value)?;
             let (lower, lower_dimension) = quantity_parts_ref(lower)?;
             let (upper, upper_dimension) = quantity_parts_ref(upper)?;
-            (value_dimension == lower_dimension
-                && value_dimension == upper_dimension
-                && lower < upper)
+            (value_dimension == lower_dimension && value_dimension == upper_dimension)
                 .then_some(())?;
-            quantity_value(
-                if value < lower {
+            let result = if name == CreoMathFunction::Bound {
+                (lower < upper).then_some(if value < lower {
                     lower
                 } else if value > upper {
                     upper
                 } else {
                     value
-                },
-                value_dimension,
-            )?
-        }
-        (CreoMathFunction::Dead, [value, lower, upper]) => {
-            let (value, value_dimension) = quantity_parts_ref(value)?;
-            let (lower, lower_dimension) = quantity_parts_ref(lower)?;
-            let (upper, upper_dimension) = quantity_parts_ref(upper)?;
-            (value_dimension == lower_dimension
-                && value_dimension == upper_dimension
-                && lower <= upper)
-                .then_some(())?;
-            let value = if value < lower {
-                value - lower
-            } else if value > upper {
-                value - upper
+                })?
             } else {
-                0.0
+                (lower <= upper).then_some(if value < lower {
+                    value - lower
+                } else if value > upper {
+                    value - upper
+                } else {
+                    0.0
+                })?
             };
-            quantity_value(value, value_dimension)?
+            quantity_value(result, value_dimension)?
         }
-        (CreoMathFunction::Pow, [base, Number(exponent)]) => {
+        (RelationNumericRule::CompareTol3, [left, right, tolerance]) => {
+            let (left, left_dimension) = quantity_parts_ref(left)?;
+            let (right, right_dimension) = quantity_parts_ref(right)?;
+            let (tolerance, tolerance_dimension) = quantity_parts_ref(tolerance)?;
+            (left_dimension == right_dimension
+                && left_dimension == tolerance_dimension
+                && tolerance >= 0.0)
+                .then_some(())?;
+            CurveExpressionValue::number(f64::from((left - right).abs() <= tolerance))?
+        }
+        (RelationNumericRule::Pow, [base, Number(exponent)]) => {
             quantity_power(base, &Number(*exponent))?
         }
-        (CreoMathFunction::Sqrt, [argument]) => {
+        (RelationNumericRule::Sqrt, [argument]) => {
             let (value, dimension) = quantity_parts_ref(argument)?;
             (value >= 0.0).then_some(())?;
             quantity_value(value.sqrt(), dimension.root(2)?)?
         }
-        (CreoMathFunction::Abs, [argument]) => {
+        (RelationNumericRule::Preserve, [argument]) => {
             let (value, dimension) = quantity_parts_ref(argument)?;
             quantity_value(value.abs(), dimension)?
         }
-        (name @ (CreoMathFunction::Ceil | CreoMathFunction::Floor), [argument]) => {
+        (RelationNumericRule::Round, [argument]) => {
             let (value, dimension) = quantity_parts_ref(argument)?;
             quantity_value(
                 relation_round(value, 0.0, matches!(name, CreoMathFunction::Ceil))?,
                 dimension,
             )?
         }
-        (
-            name @ (CreoMathFunction::Ceil | CreoMathFunction::Floor),
-            [argument, Number(decimal_places)],
-        ) => {
+        (RelationNumericRule::Round, [argument, Number(decimal_places)]) => {
             let (value, dimension) = quantity_parts_ref(argument)?;
             quantity_value(
                 relation_round(
@@ -5120,26 +5129,6 @@ fn evaluate_creo_numeric_relation_function(
                 )?,
                 dimension,
             )?
-        }
-        (name @ (CreoMathFunction::Min | CreoMathFunction::Max), [left, right]) => {
-            let (left_value, left_dimension) = quantity_parts_ref(left)?;
-            let (right_value, right_dimension) = quantity_parts_ref(right)?;
-            (left_dimension == right_dimension).then_some(())?;
-            if extremum_selects_left(name, left_value, right_value)? {
-                left.clone()
-            } else {
-                right.clone()
-            }
-        }
-        (CreoMathFunction::Near | CreoMathFunction::DblInTol, [left, right, tolerance]) => {
-            let (left, left_dimension) = quantity_parts_ref(left)?;
-            let (right, right_dimension) = quantity_parts_ref(right)?;
-            let (tolerance, tolerance_dimension) = quantity_parts_ref(tolerance)?;
-            (left_dimension == right_dimension
-                && left_dimension == tolerance_dimension
-                && tolerance >= 0.0)
-                .then_some(())?;
-            CurveExpressionValue::number(f64::from((left - right).abs() <= tolerance))?
         }
         _ => {
             let mut numbers = [0.0; 3];
@@ -6003,8 +5992,14 @@ fn evaluate_affine_program(
     );
     let mut defined_symbols = BTreeSet::new();
     defined_symbols.insert("t".to_owned());
+    for (name, value) in &record.external_values {
+        if let Some((number, dimension)) = quantity_parts_ref(value) {
+            defined_symbols.insert(name.clone());
+            values.insert(name.clone(), AffineValue::constant(number, dimension));
+        }
+    }
     for assignment in &record.assignments {
-        let Some((name, declared_unit)) = assignment.scalar_target() else {
+        let Some((name, declared_unit)) = assignment.named_target(true) else {
             continue;
         };
         let mut key = name.to_owned();
@@ -6119,6 +6114,7 @@ pub(crate) fn topology_rows_from_section(section: &CurveSection<'_>) -> Vec<Curv
 pub(crate) fn depdb_cross_section_rows(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     payload: &[u8],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<DepdbCurveRow>, cadmpeg_core::CodecError> {
     let Some(array) = find(payload, b"crv_array\0", 0) else {
         return Ok(Vec::new());
@@ -6176,16 +6172,17 @@ pub(crate) fn depdb_cross_section_rows(
             }
         }
         let Some((row, terminator, length)) = selected else {
-            return Ok(Vec::new());
+            losses.push(crate::loss::CreoLossCode::CrossSectionCurveBodyOpaque.note(format!(
+                "Cross-section curve row {} at byte {cursor} could not be parsed; {} preceding rows retained",
+                rows.len(),
+                rows.len()
+            )));
+            return Ok(rows);
         };
         rows.push(row);
         cursor = terminator + length;
     }
-    if rows.len() == positional_count {
-        Ok(rows)
-    } else {
-        Ok(Vec::new())
-    }
+    Ok(rows)
 }
 
 fn cross_section_suffix_fields(segment: &[u8], start: usize) -> Option<[u32; 6]> {
@@ -6376,7 +6373,11 @@ fn curve_namespace_end(payload: &[u8], start: usize) -> usize {
         .unwrap_or(payload.len())
 }
 
-fn framed_rows_with_face_ids(payload: &[u8], face_ids: Option<&BTreeSet<u32>>) -> Vec<FramedRow> {
+fn framed_rows_with_losses(
+    payload: &[u8],
+    face_ids: Option<&BTreeSet<u32>>,
+    losses: &mut Vec<(usize, Option<u32>)>,
+) -> Vec<FramedRow> {
     let mut result = Vec::new();
     let mut arrays = Vec::new();
     let mut search = 0;
@@ -6596,6 +6597,14 @@ fn framed_rows_with_face_ids(payload: &[u8], face_ids: Option<&BTreeSet<u32>>) -
             }
             first_new = result.len();
             result.extend(added);
+        }
+        for &(start, end, anchored) in &segments {
+            if !anchored || starts.contains(&start) {
+                continue;
+            }
+            if let Some(prefix) = topology_prefix_fields(&payload[start..end], 0) {
+                losses.push((start, Some(prefix.id)));
+            }
         }
     }
     result.as_mut_slice().sort_by_key(|left| left.start);
@@ -7415,6 +7424,7 @@ pub(crate) struct CurveSection<'a> {
     payload: &'a [u8],
     scalars: &'a scalar::ScalarCache,
     framed: Vec<FramedRow>,
+    framing_losses: Vec<(usize, Option<u32>)>,
     two_chart_frames: Vec<TwoChartScalarFrame<'a>>,
     two_chart_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
 }
@@ -7425,7 +7435,8 @@ impl<'a> CurveSection<'a> {
         scalars: &'a scalar::ScalarCache,
         face_ids: Option<&BTreeSet<u32>>,
     ) -> Self {
-        let framed = framed_rows_with_face_ids(payload, face_ids);
+        let mut framing_losses = Vec::new();
+        let framed = framed_rows_with_losses(payload, face_ids, &mut framing_losses);
         let mut two_chart_losses = Vec::new();
         let two_chart_frames =
             two_chart_scalar_frames(payload, &framed, scalars, &mut two_chart_losses);
@@ -7433,9 +7444,32 @@ impl<'a> CurveSection<'a> {
             payload,
             scalars,
             framed,
+            framing_losses,
             two_chart_frames,
             two_chart_losses,
         }
+    }
+
+    pub(crate) fn take_framing_losses(
+        &mut self,
+        base: usize,
+        loss_code: crate::loss::CreoLossCode,
+    ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+        std::mem::take(&mut self.framing_losses)
+            .into_iter()
+            .map(|(offset, curve_id)| {
+                let at = base + offset;
+                let note = match curve_id {
+                    Some(id) => format!(
+                        "Curve {id} boundary-anchored segment at byte {at} failed to frame and was skipped"
+                    ),
+                    None => format!(
+                        "Curve boundary-anchored segment at byte {at} failed to frame and was skipped"
+                    ),
+                };
+                loss_code.note(note)
+            })
+            .collect()
     }
 }
 
@@ -7624,6 +7658,38 @@ fn two_chart_scalar_lane(
     }))
 }
 
+fn expand_two_chart_runs(
+    body: &[u8],
+    start: usize,
+    end: usize,
+    cache: &scalar::ScalarCache,
+    mode: TwoChartScalarMode,
+    mut emit: impl FnMut(f64) -> bool,
+) -> bool {
+    let mut cursor = start;
+    let mut slot = 0usize;
+    let mut previous = None;
+    while cursor < end {
+        let Some((value, repeat, next)) =
+            two_chart_scalar_run(body, cursor, slot, previous, cache, mode)
+        else {
+            return false;
+        };
+        if next > end {
+            return false;
+        }
+        for _ in 0..repeat {
+            if !emit(value) {
+                return false;
+            }
+            slot += 1;
+        }
+        previous = Some(value);
+        cursor = next;
+    }
+    cursor == end
+}
+
 fn two_chart_legacy_matches_samples(
     candidate: &[u8],
     start: usize,
@@ -7638,37 +7704,21 @@ fn two_chart_legacy_matches_samples(
     {
         return false;
     }
-    let mut cursor = start;
-    let mut slot = 0usize;
-    let mut previous = None;
     let mut flat = samples
         .iter()
         .flat_map(|sample| sample.iter())
         .flat_map(|pair| pair.iter());
-    while cursor < candidate.len() {
-        let Some((value, repeat, next)) = two_chart_scalar_run(
-            candidate,
-            cursor,
-            slot,
-            previous,
-            cache,
-            TwoChartScalarMode::Legacy,
-        ) else {
-            return false;
-        };
-        for _ in 0..repeat {
-            let Some(expected) = flat.next() else {
-                return false;
-            };
-            if expected.to_bits() != value.to_bits() {
-                return false;
-            }
-            slot += 1;
-        }
-        previous = Some(value);
-        cursor = next;
-    }
-    cursor == candidate.len() && flat.next().is_none()
+    expand_two_chart_runs(
+        candidate,
+        start,
+        candidate.len(),
+        cache,
+        TwoChartScalarMode::Legacy,
+        |value| {
+            flat.next()
+                .is_some_and(|expected| expected.to_bits() == value.to_bits())
+        },
+    ) && flat.next().is_none()
 }
 
 #[cfg(test)]
@@ -7719,32 +7769,24 @@ pub(crate) fn two_chart_pcurve_samples_from_section(
     for frame in &section.two_chart_frames {
         let mut samples =
             ctx.alloc_filled(frame.sample_count, [[0.0; 2]; 2], "creo two-chart samples")?;
-        let mut cursor = frame.start;
-        let mut previous = None;
-        let mut repeated = 0usize;
-        let mut value = 0.0;
-        let mut complete = true;
-        for (slot, target) in samples
+        let mut flat = samples
             .iter_mut()
-            .flat_map(|sample| sample.iter_mut().flatten())
-            .enumerate()
-        {
-            if repeated == 0 {
-                let Some((decoded, repeat, end)) =
-                    two_chart_scalar_run(frame.body, cursor, slot, previous, cache, frame.mode)
-                else {
-                    complete = false;
-                    break;
+            .flat_map(|sample| sample.iter_mut().flatten());
+        let complete = expand_two_chart_runs(
+            frame.body,
+            frame.start,
+            frame.end,
+            cache,
+            frame.mode,
+            |value| {
+                let Some(target) = flat.next() else {
+                    return false;
                 };
-                value = decoded;
-                repeated = repeat;
-                cursor = end;
-                previous = Some(value);
-            }
-            *target = value;
-            repeated -= 1;
-        }
-        if !complete || cursor != frame.end || repeated != 0 {
+                *target = value;
+                true
+            },
+        );
+        if !complete || flat.next().is_some() {
             continue;
         }
         if matches!(frame.mode, TwoChartScalarMode::Angular) {
@@ -7843,33 +7885,18 @@ pub(crate) fn two_chart_pcurve_samples_from_section(
             [[0.0; 2]; 2],
             "creo named angular pcurve samples",
         )?;
-        let mut cursor = 0;
-        let mut slot = 0;
-        let mut previous = None;
-        let mut remaining = 0;
-        let mut value = 0.0;
-        let mut complete = true;
-        for target in samples
+        let mut flat = samples
             .iter_mut()
-            .flat_map(|sample| sample.iter_mut().flatten())
-        {
-            if remaining == 0 {
-                let Some((decoded, repeat, end)) =
-                    two_chart_scalar_run(frame.body, cursor, slot, previous, cache, frame.mode)
-                else {
-                    complete = false;
-                    break;
+            .flat_map(|sample| sample.iter_mut().flatten());
+        let complete =
+            expand_two_chart_runs(frame.body, 0, body.len(), cache, frame.mode, |value| {
+                let Some(target) = flat.next() else {
+                    return false;
                 };
-                value = decoded;
-                remaining = repeat;
-                slot += repeat;
-                cursor = end;
-                previous = Some(value);
-            }
-            *target = value;
-            remaining -= 1;
-        }
-        if complete && cursor == body.len() && remaining == 0 {
+                *target = value;
+                true
+            });
+        if complete && flat.next().is_none() {
             angular_ids.insert(topology.curve_id);
             result.push(TwoChartPcurveSamples {
                 curve_id: topology.curve_id,
@@ -7881,10 +7908,6 @@ pub(crate) fn two_chart_pcurve_samples_from_section(
         }
     }
     result.as_mut_slice().sort_by_key(|left| left.offset);
-    let unique = cadmpeg_core::decode::unique_keys(result.iter().map(|record| record.curve_id));
-    result.retain(|record| unique.contains(&record.curve_id));
-    angular_ids.retain(|id| unique.contains(id));
-    legacy_compatible_ids.retain(|id| unique.contains(id));
     Ok((result, angular_ids, legacy_compatible_ids))
 }
 
@@ -8286,28 +8309,54 @@ pub(crate) fn fc05_cylinder_cap_pairs(
     result
 }
 
+struct CrvArrayPrototype {
+    namespace: usize,
+    curve_id: u32,
+    id_start: usize,
+    after_id: usize,
+    prototype_end: usize,
+}
+
+fn crv_array_prototypes(payload: &[u8]) -> impl Iterator<Item = CrvArrayPrototype> + '_ {
+    let mut search = 0;
+    std::iter::from_fn(move || {
+        while let Some(namespace) = find(payload, b"crv_array\0", search) {
+            let start = namespace + b"crv_array\0".len();
+            let end = find(payload, b"crv_array\0", start).unwrap_or(payload.len());
+            search = start;
+            let Some(id_label) = find_in(payload, b"crv_id\0", start, end) else {
+                continue;
+            };
+            let id_start = id_label + b"crv_id\0".len();
+            let Ok((curve_id, after_id)) = reference_id(payload, id_start) else {
+                continue;
+            };
+            let prototype_end = find_in(payload, b"topol_ref_data\0", after_id, end).unwrap_or(end);
+            return Some(CrvArrayPrototype {
+                namespace,
+                curve_id,
+                id_start,
+                after_id,
+                prototype_end,
+            });
+        }
+        None
+    })
+}
+
 pub(crate) fn prototype_pcurve_endpoints(
     payload: &[u8],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Vec<PrototypePcurveEndpoints> {
     let cache = scalar::ScalarCache::from_section(payload);
     let mut result = Vec::new();
-    let mut search = 0;
-    while let Some(namespace) = find(payload, b"crv_array\0", search) {
-        let start = namespace + b"crv_array\0".len();
-        let end = find(payload, b"crv_array\0", start).unwrap_or(payload.len());
-        search = start;
-        let Some(id_label) = find_in(payload, b"crv_id\0", start, end) else {
-            continue;
-        };
-        let id_start = id_label + b"crv_id\0".len();
-        let (curve_id, after_id) = compact_int(payload, id_start);
-        if after_id == id_start {
-            continue;
-        }
-        let prototype_end = find_in(payload, b"topol_ref_data\0", after_id, end).unwrap_or(end);
-        let Some(points_label) = unique_find_in(payload, b"crv_pnt_arr\0", after_id, prototype_end)
-        else {
+    for proto in crv_array_prototypes(payload) {
+        let Some(points_label) = unique_find_in(
+            payload,
+            b"crv_pnt_arr\0",
+            proto.after_id,
+            proto.prototype_end,
+        ) else {
             continue;
         };
         let header = points_label + b"crv_pnt_arr\0".len();
@@ -8315,20 +8364,21 @@ pub(crate) fn prototype_pcurve_endpoints(
             continue;
         }
         let array_start = header + 3;
-        let frame = body::endpoint_prefix(&payload[array_start..prototype_end], &cache).filter(
-            |(_, end)| {
-                array_start + end == prototype_end || payload.get(array_start + end) == Some(&0xe0)
-            },
-        );
+        let frame = body::endpoint_prefix(&payload[array_start..proto.prototype_end], &cache)
+            .filter(|(_, end)| {
+                array_start + end == proto.prototype_end
+                    || payload.get(array_start + end) == Some(&0xe0)
+            });
         let Some((frame, _)) = frame else {
             losses.push(crate::loss::CreoLossCode::PcurveScalarFrameUnresolved.note(format!(
-                "Curve {curve_id} named pcurve at byte {points_label} has no complete bounded scalar frame; its bytes remain native"
+                "Curve {} named pcurve at byte {points_label} has no complete bounded scalar frame; its bytes remain native",
+                proto.curve_id
             )));
             continue;
         };
         let values = frame.values;
         result.push(PrototypePcurveEndpoints {
-            curve_id,
+            curve_id: proto.curve_id,
             face_0_endpoints: [[values[0], values[1]], [values[4], values[5]]],
             face_1_endpoints: [[values[2], values[3]], [values[6], values[7]]],
             offset: points_label,
@@ -8340,21 +8390,10 @@ pub(crate) fn prototype_pcurve_endpoints(
 
 pub(crate) fn prototype_topology(payload: &[u8]) -> Vec<CurvePrototypeTopology> {
     let mut result = Vec::new();
-    let mut search = 0;
-    while let Some(namespace) = find(payload, b"crv_array\0", search) {
-        let start = namespace + b"crv_array\0".len();
-        let end = find(payload, b"crv_array\0", start).unwrap_or(payload.len());
-        search = start;
-        let Some(id_label) = find_in(payload, b"crv_id\0", start, end) else {
-            continue;
-        };
-        let id_start = id_label + b"crv_id\0".len();
-        let Ok((curve_id, _)) = reference_id(payload, id_start) else {
-            continue;
-        };
-        let prototype_end = find_in(payload, b"topol_ref_data\0", id_start, end).unwrap_or(end);
+    for proto in crv_array_prototypes(payload) {
         let reference = |label: &[u8]| {
-            let at = unique_find_in(payload, label, id_start, prototype_end)? + label.len();
+            let at =
+                unique_find_in(payload, label, proto.id_start, proto.prototype_end)? + label.len();
             reference_id(payload, at).ok().map(|(value, _)| value)
         };
         let Some(face_0) = reference(b"crv_hdr_geom_ptr[0]\0") else {
@@ -8370,10 +8409,10 @@ pub(crate) fn prototype_topology(payload: &[u8]) -> Vec<CurvePrototypeTopology> 
             continue;
         };
         result.push(CurvePrototypeTopology {
-            curve_id,
+            curve_id: proto.curve_id,
             faces: [face_0, face_1].map(NonZeroU32::new),
             next_edges: [next_0, next_1],
-            offset: namespace,
+            offset: proto.namespace,
         });
     }
     result.as_mut_slice().sort_by_key(|left| left.offset);
@@ -8439,21 +8478,29 @@ fn topology_prefix(row: &[u8], start: usize, suffix_start: usize) -> Option<Topo
     (fields.end <= suffix_start).then_some(fields)
 }
 
-fn curve_row_packed_compact_int(row: &[u8], offset: usize) -> Option<(u32, usize)> {
+fn curve_row_int(
+    row: &[u8],
+    offset: usize,
+    fallback: impl FnOnce(&[u8], usize) -> Option<(u32, usize)>,
+) -> Option<(u32, usize)> {
     if matches!(row.get(offset), Some(0xc0..=0xdf)) {
         let (value, end) = psb::packed_compact_int(row, offset)?;
         return (value >= 0x4000).then_some((value, end));
     }
-    let (value, end) = psb::compact_int(row, offset);
-    (end > offset).then_some((value, end))
+    fallback(row, offset)
+}
+
+fn curve_row_packed_compact_int(row: &[u8], offset: usize) -> Option<(u32, usize)> {
+    curve_row_int(row, offset, |row, offset| {
+        let (value, end) = psb::compact_int(row, offset);
+        (end > offset).then_some((value, end))
+    })
 }
 
 fn curve_row_reference_id(row: &[u8], offset: usize) -> Option<(u32, usize)> {
-    if matches!(row.get(offset), Some(0xc0..=0xdf)) {
-        let (value, end) = psb::packed_compact_int(row, offset)?;
-        return (value >= 0x4000).then_some((value, end));
-    }
-    psb::reference_id(row, offset).ok()
+    curve_row_int(row, offset, |row, offset| {
+        psb::reference_id(row, offset).ok()
+    })
 }
 
 fn topology_prefix_fields(row: &[u8], start: usize) -> Option<TopologyPrefix> {

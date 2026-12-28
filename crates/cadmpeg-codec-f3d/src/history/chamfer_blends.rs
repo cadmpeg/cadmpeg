@@ -3,10 +3,10 @@
 
 use super::blend_spine::{edge_points, plane_rows, EdgeRows};
 use super::fillet_blends::{
-    agrees, edges_by_sole_spec, replaceable, treatment_faces, GroupBinding, TreatmentFaces,
+    apply_group_edges, edges_by_sole_spec, treatment_faces, GroupBinding, TreatmentFaces,
 };
 use super::treatment_candidates::shared_support_edges;
-use crate::design::edge_resolve::group_edges::{GroupEdges, TreatmentSet, TreatmentSize};
+use crate::design::edge_resolve::group_edges::{TreatmentSet, TreatmentSize};
 use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistoricalTransition};
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::HashSet;
@@ -136,22 +136,13 @@ pub(super) fn bind_chamfer_groups(
     let Some(edges) = group_edges(&specs, &bevels) else {
         return GroupBinding::Unbound;
     };
-    if !sets
-        .iter()
-        .zip(&edges)
-        .all(|(set, slots)| agrees(&set.edges, previous_state_id, slots))
-    {
-        return GroupBinding::Unbound;
-    }
-    let mut rebound = false;
-    for (set, slots) in sets.iter_mut().zip(edges) {
-        let bound = GroupEdges::state(previous_state_id, slots);
-        if replaceable(set).is_some() && bound != GroupEdges::Unread {
-            set.edges = bound;
-            rebound = true;
-        }
-    }
-    if rebound {
+    if apply_group_edges(
+        sets,
+        previous_state_id,
+        edges,
+        &mut Vec::new(),
+        |_, _, _| Some(Vec::new()),
+    ) {
         GroupBinding::Bound
     } else {
         GroupBinding::Unbound

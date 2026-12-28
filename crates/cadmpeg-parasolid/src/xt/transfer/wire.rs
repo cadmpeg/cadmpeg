@@ -16,16 +16,15 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::units::FinitePoint3;
 
 use super::extras::{PrimaryExtras, PrimaryWireShell};
-use crate::xt::driver::MISSING_TOLERANCE;
 use crate::xt::graph::ParsedStreams;
 use crate::xt::identity::{XtAnnotationSite, XtIdScope, XtIdentityKind, XtProfiles, XtScopeRole};
 use crate::xt::issue::XtLoss;
 use crate::xt::node_kind::NodeKind;
 use crate::xt::policy::EmittedProjectionHost;
 use crate::xt::project::{
-    bound_trim_range, closed_edge_curve_point, curve_sense, ends_along_curve,
-    ordered_curve_candidates, ordered_point_candidates, ring_bcurve_domain,
-    synthesize_closed_edge_vertex, traverses_closed_curve_once, ClosedEdge, CurvePointCache,
+    bound_trim_range, closed_edge_curve_point, curve_sense, decoded_tolerance, ends_along_curve,
+    ring_bcurve_domain, synthesize_closed_edge_vertex, traverses_closed_curve_once, ClosedEdge,
+    CurvePointCache,
 };
 use crate::xt::record::FixedLayout;
 use crate::xt::topology::{Graph, Node};
@@ -34,7 +33,7 @@ pub(crate) struct WireVertexFact {
     pub(crate) vertex: VertexId,
     pub(crate) point: PointId,
     pub(crate) position: FinitePoint3,
-    pub(crate) tolerance: Option<f64>,
+    pub(crate) tolerance: Option<PositiveLength>,
     pub(crate) offset: usize,
 }
 
@@ -48,7 +47,7 @@ pub(crate) struct WireEdgeFact {
     pub(crate) edge_xmt: u32,
     pub(crate) carrier: EdgeCarrier,
     pub(crate) ends: WireEnds,
-    pub(crate) tolerance: Option<f64>,
+    pub(crate) tolerance: Option<PositiveLength>,
     pub(crate) offset: usize,
 }
 
@@ -113,14 +112,10 @@ pub(crate) fn stream_wire(
     let stream = parsed.stream(index);
     let graph = &stream.graph;
     let scope = profiles.identity.scope(XtScopeRole::Stream(ordinal))?;
-    let mut points = BTreeMap::new();
-    for (pi, (position, node)) in ordered_point_candidates(graph).into_iter().enumerate() {
-        let id: PointId = scope.id_from_display_kind(
-            profiles.identity.kind(XtIdentityKind::PointCarrier),
-            profiles.identity.carrier_key(pi, Some(node.xmt())),
-        )?;
-        points.insert(node.xmt(), (id, position));
-    }
+    let points =
+        super::insert_point_carriers(graph, &scope, profiles.identity, |id, _, position, _| {
+            Ok((id, position))
+        })?;
     let mut curves = WireCurves {
         trims: stream
             .trimmed_curves
@@ -129,13 +124,7 @@ pub(crate) fn stream_wire(
             .collect(),
         ..WireCurves::default()
     };
-    for (ci, (geometry, node)) in ordered_curve_candidates(graph).into_iter().enumerate() {
-        let id: CurveId = scope.id_from_display_kind(
-            profiles.identity.kind(XtIdentityKind::Curve),
-            profiles.identity.carrier_key(ci, Some(node.xmt())),
-        )?;
-        curves.carriers.insert(node.xmt(), (id, geometry));
-    }
+    super::insert_analytic_curve_carriers(graph, &scope, profiles.identity, &mut curves.carriers)?;
     let needs_nurbs = extras
         .wire_shells
         .iter()
@@ -149,16 +138,13 @@ pub(crate) fn stream_wire(
         });
     if needs_nurbs {
         let nurbs = parsed.parse_nurbs(index, layout);
-        for (ci, curve) in nurbs.curves.into_iter().enumerate() {
-            let Some(node) = graph.at_pos(curve.pos) else {
-                continue;
-            };
-            let id: CurveId = scope.id_from_display_kind(
-                profiles.identity.kind(XtIdentityKind::NurbsCurve),
-                profiles.identity.carrier_key(ci, Some(node.xmt())),
-            )?;
-            curves.carriers.insert(node.xmt(), (id, curve.geometry));
-        }
+        super::insert_nurbs_curve_carriers(
+            graph,
+            &scope,
+            profiles.identity,
+            &nurbs.curves,
+            &mut curves.carriers,
+        )?;
         for polyline in parsed
             .primary(index)
             .into_iter()
@@ -307,7 +293,7 @@ fn resolve_wire_edge(
         edge_xmt,
         carrier,
         ends,
-        tolerance: tolerance_millimetres(fields.tolerance()),
+        tolerance: decoded_tolerance(fields.tolerance()),
         offset: node.pos(),
     }))
 }
@@ -360,10 +346,7 @@ fn stored_wire_ends(
     sense: Option<cadmpeg_ir::topology::Sense>,
 ) -> Option<[WireVertexFact; 2]> {
     let fin = graph.get(NodeKind::Fin, fin_xmt)?.fin_fields()?;
-    let partner = graph
-        .get_target(NodeKind::Fin, fin.opening_fin())
-        .or_else(|| graph.get_target(NodeKind::Fin, fin.backward))?
-        .fin_fields()?;
+    let partner = graph.opening_fin_fields(&fin)?;
     let [start, end] =
         ends_along_curve(fin.sense, sense, fin.vertex?, partner.vertex?).map(u32::from);
     Some([
@@ -390,7 +373,7 @@ fn resolve_wire_vertex(
         vertex,
         point,
         position,
-        tolerance: tolerance_millimetres(fields.tolerance()),
+        tolerance: decoded_tolerance(fields.tolerance()),
         offset: node.pos(),
     })
 }
@@ -410,7 +393,7 @@ fn attach_wire_vertex(
     }
     if vertices.insert(fact.vertex.clone()) {
         ir.geometry.vertices.push(Vertex {
-            tolerance: fact.tolerance.and_then(PositiveLength::new),
+            tolerance: fact.tolerance,
             ..Vertex::new(fact.vertex.clone(), fact.point.clone())
         });
         annotations.note(
@@ -420,11 +403,6 @@ fn attach_wire_vertex(
             Some(profiles.annotation.label(XtAnnotationSite::Vertex)),
         );
     }
-}
-
-fn tolerance_millimetres(tolerance: f64) -> Option<f64> {
-    (tolerance.is_finite() && tolerance > 0.0 && tolerance != MISSING_TOLERANCE)
-        .then_some(tolerance * 1000.0)
 }
 
 pub(crate) fn attach_wire_topology(
@@ -489,7 +467,7 @@ pub(crate) fn attach_wire_topology(
                     if !edges.insert(edge.edge.clone()) {
                         continue;
                     }
-                    let tolerance = edge.tolerance.and_then(PositiveLength::new);
+                    let tolerance = edge.tolerance;
                     let ends = match &edge.ends {
                         WireEnds::Stored(ends) => {
                             for end in ends {

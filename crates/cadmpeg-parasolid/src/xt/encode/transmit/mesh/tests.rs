@@ -4,7 +4,8 @@
 use cadmpeg_ir::math::Point3;
 
 use super::super::write_transmit_stream;
-use super::{tooth_len, MESH};
+use super::tooth_len;
+use crate::records::node_type::MESH;
 use crate::records::PrimaryRecords;
 use crate::test_support::mesh::{mesh_body, profile, tetrahedron};
 use crate::xt::carrier::mesh;
@@ -90,7 +91,7 @@ fn a_shading_tessellation_writes_per_vertex_normals_that_read_back_exactly() {
     assert_eq!(surface.normals.as_deref(), Some(written.as_slice()));
     let psm = records
         .nodes()
-        .find(|node| node.kind() == super::PSM_MESH)
+        .find(|node| node.kind() == super::kind::PSM_MESH)
         .expect("one PSM mesh");
     assert_eq!(psm.byte("normal_type"), Some(super::VERTEX_NORMALS));
 }
