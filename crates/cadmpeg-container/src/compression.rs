@@ -76,15 +76,12 @@ pub fn inflate_zlib_member_probe(
     let mut writer = ctx.begin_expand(spec)?;
     let (result, consumed) =
         inflate_stream_counted(source.window(), true, |chunk| writer.write(chunk));
-    match result {
-        Ok(length) => Ok(ZlibMemberProbe::Ok {
+    match cadmpeg_core::error::readable(result)? {
+        Some(length) => Ok(ZlibMemberProbe::Ok {
             inflated: writer.finalize_owned()?,
             consumed: length,
         }),
-        Err(error) => match cadmpeg_core::error::readable(Err(error))? {
-            None => Ok(ZlibMemberProbe::Invalid { consumed }),
-            Some(()) => unreachable!(),
-        },
+        None => Ok(ZlibMemberProbe::Invalid { consumed }),
     }
 }
 
@@ -110,15 +107,13 @@ fn inflate_stream_counted(
     loop {
         let before_in = decoder.total_in();
         let before_out = decoder.total_out();
-        let source_end = match source_offset.checked_add(INFLATE_CHUNK) {
-            Some(end) => end.min(input.len()),
-            None => {
-                return (
-                    Err(CodecError::Malformed("zlib input overflow".into())),
-                    source_offset,
-                );
-            }
+        let Some(end) = source_offset.checked_add(INFLATE_CHUNK) else {
+            return (
+                Err(CodecError::Malformed("zlib input overflow".into())),
+                source_offset,
+            );
         };
+        let source_end = end.min(input.len());
         let status = match decoder.decompress(
             &input[source_offset..source_end],
             &mut chunk,
@@ -135,32 +130,24 @@ fn inflate_stream_counted(
                 );
             }
         };
-        let consumed = match usize::try_from(decoder.total_in() - before_in) {
-            Ok(value) => value,
-            Err(_) => {
-                return (
-                    Err(CodecError::Malformed("zlib input overflow".into())),
-                    source_offset,
-                );
-            }
+        let Ok(consumed) = usize::try_from(decoder.total_in() - before_in) else {
+            return (
+                Err(CodecError::Malformed("zlib input overflow".into())),
+                source_offset,
+            );
         };
-        source_offset = match source_offset.checked_add(consumed) {
-            Some(value) => value,
-            None => {
-                return (
-                    Err(CodecError::Malformed("zlib input overflow".into())),
-                    source_offset,
-                );
-            }
+        let Some(next_offset) = source_offset.checked_add(consumed) else {
+            return (
+                Err(CodecError::Malformed("zlib input overflow".into())),
+                source_offset,
+            );
         };
-        let produced = match usize::try_from(decoder.total_out() - before_out) {
-            Ok(value) => value,
-            Err(_) => {
-                return (
-                    Err(CodecError::Malformed("zlib output overflow".into())),
-                    source_offset,
-                );
-            }
+        source_offset = next_offset;
+        let Ok(produced) = usize::try_from(decoder.total_out() - before_out) else {
+            return (
+                Err(CodecError::Malformed("zlib output overflow".into())),
+                source_offset,
+            );
         };
         if let Err(error) = write(&chunk[..produced]) {
             return (Err(error), source_offset);
