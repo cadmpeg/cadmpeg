@@ -51,6 +51,33 @@ pub(crate) enum DigestReaders {
     Writer(FormatId),
 }
 
+pub(crate) struct ResolvedFile<'a> {
+    pub(crate) file: File,
+    pub(crate) prefix: Vec<u8>,
+    pub(crate) source: ResolvedSource<'a>,
+}
+
+pub(crate) fn load_resolved_artifact(
+    catalog: &InputCatalog,
+    path: &Path,
+    options: &DecodeOptions,
+    mut resolved: ResolvedFile<'_>,
+) -> Result<LoadedDocument, ApplicationError> {
+    use std::io::Seek as _;
+    resolved
+        .file
+        .seek(std::io::SeekFrom::Start(0))
+        .with_context(|| format!("rewinding {}", path.display()))?;
+    resolved.prefix.clear();
+    let companions = companions::Directory::beside(path);
+    let arena = DecodeArena::new();
+    let ctx =
+        DecodeContext::new(&arena, &options.policy, options.demand).with_companions(&companions);
+    let document = load_with_resolved(catalog, path, options, ctx, resolved, DigestReaders::Any)?;
+    print_load_notice(path, &document);
+    Ok(document)
+}
+
 pub(crate) fn load_artifact_spooled(
     catalog: &InputCatalog,
     path: &Path,
@@ -131,7 +158,7 @@ fn load(
         None => ctx,
     };
     let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
-    let mut prefix =
+    let prefix =
         cadmpeg_container::compound::read_detection_prefix(&ctx, &mut file, DETECTION_PREFIX_LEN)
             .map_err(|error| artifact_store::read_error(path, error))?;
     let resolved = catalog
@@ -142,6 +169,33 @@ fn load(
             }
             error => ApplicationError::from(detection_failure(&error)),
         })?;
+    load_with_resolved(
+        catalog,
+        path,
+        options,
+        ctx,
+        ResolvedFile {
+            file,
+            prefix,
+            source: resolved,
+        },
+        readers,
+    )
+}
+
+fn load_with_resolved(
+    catalog: &InputCatalog,
+    path: &Path,
+    options: &DecodeOptions,
+    ctx: DecodeContext<'_>,
+    resolved: ResolvedFile<'_>,
+    readers: DigestReaders,
+) -> Result<LoadedDocument, ApplicationError> {
+    let ResolvedFile {
+        mut file,
+        mut prefix,
+        source: resolved,
+    } = resolved;
     match resolved {
         ResolvedSource::Native { codec, selection } => {
             let format_id = codec.id();

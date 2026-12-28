@@ -642,6 +642,39 @@ fn a_stored_feature_names_definition_meshes_of_its_scope() {
     );
 }
 
+#[test]
+fn ir_is_stateless_agrees_with_validation_on_uncached_suppression() {
+    let mut ir = document();
+    let mut flag = parameter("flag", ValueKind::Boolean);
+    flag.definition = ParameterDefinition::Expression(literal(true));
+    flag.value = None;
+    ir.design.parameters.push(flag);
+    ir.design.features[0].suppressed = Some(Dimension::Parameter(id("parameter", "flag")));
+    let ir_says = ir
+        .is_stateless(&feature("extrude"), None)
+        .expect("is_stateless");
+    let validator_says = reports_stateless(&ir);
+    assert_eq!(ir_says, validator_says);
+}
+
+#[test]
+fn ir_is_stateless_agrees_with_validation_on_non_boolean_cached_suppression() {
+    let mut ir = document();
+    let mut flag = parameter("flag", ValueKind::Boolean);
+    flag.definition = ParameterDefinition::Expression(literal(true));
+    flag.value = Some(ParameterValue::Number(
+        cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap(),
+    ));
+    ir.design.parameters.push(flag);
+    ir.design.features[0].suppressed = Some(Dimension::Parameter(id("parameter", "flag")));
+    let ir_says = ir
+        .is_stateless(&feature("extrude"), None)
+        .expect("is_stateless");
+    let validator_says = reports_stateless(&ir);
+    assert!(!ir_says);
+    assert_eq!(ir_says, validator_says);
+}
+
 mod own_results;
 mod tool_bodies;
 mod unproduced;

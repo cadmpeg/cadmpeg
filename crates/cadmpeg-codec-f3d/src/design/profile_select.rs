@@ -5,6 +5,7 @@ use crate::design::extrusions::Extrusion;
 use crate::design::feature_project::sweep_loft::spatial_sketch_entity_endpoints;
 use crate::design::profiles::PathCurves;
 use crate::design::revolutions::Revolution;
+use crate::design::scope_members::Operands;
 use crate::design::sketch_curves::{CurveName, SketchCurveIndex};
 use crate::design::sketches::{SketchEntity, SketchGeometry, SpatialSketchGeometry};
 use cadmpeg_core::container::ContainerRole;
@@ -288,7 +289,7 @@ pub(crate) struct SketchCurveSelectionResolution<'a> {
 
 #[derive(Clone, Copy)]
 pub(crate) struct EntitySelectionPathResolution<'a> {
-    pub(crate) operands: &'a [DesignEntitySelectionOperand],
+    pub(crate) operands: &'a Operands<'a, DesignEntitySelectionOperand>,
     pub(crate) profile_curves: &'a [cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection],
     pub(crate) placements: &'a [DesignSketchPlacement],
     pub(crate) curve_identities: &'a [SketchCurveIdentity],
@@ -6443,17 +6444,9 @@ fn resolve_entity_selection_path(
         if !member_records.insert(record_index) {
             return None;
         }
-        let mut matches = resolution.operands.iter().filter(|operand| {
-            native_stream(&operand.id) == Some(stream)
-                && operand.scope_record_index == group.scope_record_index
-                && operand.group_record_index == group.record_index
-                && operand.group_member_ordinal == ordinal
-                && operand.record_index() == record_index
-        });
-        let operand = available!(matches.next());
-        if matches.next().is_some() {
-            return None;
-        }
+        let operand = resolution
+            .operands
+            .sole_member(group, ordinal, record_index)?;
         let name = CurveName::of_selection(stream, operand)?;
         if let Some(expected) = primary_identity {
             if expected != operand.primary_identity {
@@ -7644,19 +7637,14 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
         let Some(stream) = native_stream(&group.id) else {
             continue;
         };
-        let mut operands = resolution.paths.operands.iter().filter(|operand| {
-            native_stream(&operand.id) == Some(stream)
-                && operand.scope_record_index == group.scope_record_index
-                && operand.group_record_index == group.record_index
-                && operand.group_member_ordinal == 0
-                && operand.record_index() == group.members()[0].value
-        });
-        let Some(operand) = operands.next() else {
+        let Some(operand) =
+            resolution
+                .paths
+                .operands
+                .sole_member(group, 0, group.members()[0].value)
+        else {
             continue;
         };
-        if operands.next().is_some() {
-            continue;
-        }
         let Some(placement) = DesignSketchPlacement::sole_of_suffix(
             resolution.paths.placements,
             stream,
@@ -8551,7 +8539,7 @@ mod prh16b_tests {
             angular_tolerance: 1.0e-6,
             paths: EntitySelectionPathResolution {
                 profile_curves: &profile_curves,
-                operands: &entity_selection_operands,
+                operands: &Operands::of(&entity_selection_operands),
                 placements: &placements,
                 curve_identities: &curve_identities,
                 sketches: &sketches,

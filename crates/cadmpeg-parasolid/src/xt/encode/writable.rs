@@ -295,13 +295,18 @@ pub fn writable_model(ir: &CadIr) -> Result<WritableModel<'_>, CodecError> {
     {
         let records = TopologyRecords::new(&ir.geometry);
         for edge in &ir.geometry.edges {
-            if let EdgeCarrier::Bounded(curve, _) = &edge.carrier {
-                if matches!(
-                    records.curves(curve.as_str()).map(|curve| &curve.geometry),
-                    Some(CurveGeometry::Solved(SolvedCurveGeometry::Polyline(_)))
-                ) {
-                    dropped_edge_intervals.push(edge.id.to_string());
-                }
+            let EdgeCarrier::Bounded(curve, interval) = &edge.carrier else {
+                continue;
+            };
+            let Some(CurveGeometry::Solved(SolvedCurveGeometry::Polyline(polyline))) =
+                records.curves(curve.as_str()).map(|curve| &curve.geometry)
+            else {
+                continue;
+            };
+            let end = |index: usize| polyline.parameter_at(index).map(|at| at.get());
+            let whole = [end(0), end(polyline.point_count() - 1)];
+            if interval.endpoints().map(Some) != whole {
+                dropped_edge_intervals.push(edge.id.to_string());
             }
         }
     }

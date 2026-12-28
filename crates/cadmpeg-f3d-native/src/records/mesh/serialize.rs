@@ -40,24 +40,34 @@ impl<'a> RecordRef<'a> {
         }
     }
 
-    fn scope_base(scope: &'a DesignMeshScope) -> Self {
-        let frame_length = u64_from_index(crate::layout::paramesh_feature_scope_base::LEN);
+    fn tail_of(
+        record: &'a DesignMeshRecordIdentity,
+        class_tag: &'a crate::records::references::DesignClassTag,
+        prefix: u64,
+    ) -> Self {
         Self {
-            class_tag: scope.base_class_tag.as_str(),
-            record_index: scope.record.record_index.get(),
-            byte_offset: scope.record.byte_offset + scope.record.frame_length - frame_length,
-            frame_length,
+            class_tag: class_tag.as_str(),
+            record_index: record.record_index.get(),
+            byte_offset: record.byte_offset + prefix,
+            frame_length: record.frame_length - prefix,
         }
     }
 
+    fn scope_base(scope: &'a DesignMeshScope) -> Self {
+        let frame_length = u64_from_index(crate::layout::paramesh_feature_scope_base::LEN);
+        Self::tail_of(
+            &scope.record,
+            &scope.base_class_tag,
+            scope.record.frame_length - frame_length,
+        )
+    }
+
     fn collection_base(collection: &'a DesignMeshCollection) -> Self {
-        let prefix = collection.prefix_len();
-        Self {
-            class_tag: collection.base_class_tag.as_str(),
-            record_index: collection.record.record_index.get(),
-            byte_offset: collection.record.byte_offset + prefix,
-            frame_length: collection.record.frame_length - prefix,
-        }
+        Self::tail_of(
+            &collection.record,
+            &collection.base_class_tag,
+            collection.prefix_len(),
+        )
     }
 }
 

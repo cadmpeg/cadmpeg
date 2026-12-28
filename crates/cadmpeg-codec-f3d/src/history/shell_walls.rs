@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Removed faces of a `Shell` feature, from the faces that its transition walls.
 
+use crate::design::scope_members::Operands;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::history_records::surface_rows::{Carrier, StateRows};
 use cadmpeg_f3d_native::history_records::{
@@ -245,10 +246,11 @@ pub(super) fn finish_shell_wall_selections(
             *slot = Some(selection);
         }
     }
+    let operands = Operands::of(operands);
     let mut selections = Vec::new();
     for selection in slots.into_iter().flatten() {
         let group = &mut groups[selection.group_index];
-        if group.selected.is_none() && !all_members_have_unique_resolved_face(group, operands) {
+        if group.selected.is_none() && !all_members_have_unique_resolved_face(group, &operands) {
             let filled = match selection.faces.as_slice() {
                 [slot] => Some(*slot),
                 _ => None,
@@ -294,26 +296,18 @@ fn find_shell_wall_selection(
 
 fn all_members_have_unique_resolved_face(
     group: &DesignConstructionOperandGroup,
-    operands: &[DesignFaceOperand],
+    operands: &Operands<'_, DesignFaceOperand>,
 ) -> bool {
-    let Some(stream) = native_stream(&group.id) else {
+    if native_stream(&group.id).is_none() {
         return false;
-    };
+    }
     group.members().iter().enumerate().all(|(ordinal, member)| {
         let Ok(ordinal) = u32::try_from(ordinal) else {
             return false;
         };
-        let mut matching = operands.iter().filter(|operand| {
-            native_stream(&operand.id) == Some(stream)
-                && operand.scope_record_index == group.scope_record_index
-                && operand.group_record_index() == Some(group.record_index)
-                && operand.group_member_ordinal() == Some(ordinal)
-                && operand.record_index() == member.value
-        });
-        let (Some(operand), None) = (matching.next(), matching.next()) else {
-            return false;
-        };
-        operand.resolved_face_slots.len() == 1
+        operands
+            .sole_member(group, ordinal, member.value)
+            .is_some_and(|operand| operand.resolved_face_slots.len() == 1)
     })
 }
 
@@ -354,13 +348,14 @@ pub(crate) fn losses_from_selections(
     groups: &[DesignConstructionOperandGroup],
     operands: &[DesignFaceOperand],
 ) -> Vec<LossNote> {
+    let operands = Operands::of(operands);
     selections
         .iter()
         .filter_map(|selection| {
             let group = groups.get(selection.group_index)?;
             let recipes = crate::design::face_resolve::historical_face_group_slots(
                 group,
-                operands,
+                &operands,
                 crate::design::face_resolve::FaceGroupMembers::Resolved,
             )?
             .into_iter()

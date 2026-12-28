@@ -1154,6 +1154,12 @@ fn bounded_edge_on_polyline_reports_dropped_interval() {
     ));
     let edge_id = ir.geometry.edges[0].id.clone();
     ir.geometry.edges[0].carrier =
+        EdgeCarrier::new(Some(polyline_id.clone()), Some([0.0, 2.0])).expect("bounded");
+    assert!(writable_model(&ir)
+        .expect("the model is writable")
+        .dropped_edge_intervals
+        .is_empty());
+    ir.geometry.edges[0].carrier =
         EdgeCarrier::new(Some(polyline_id), Some([0.0, 1.0])).expect("bounded");
     let writable = writable_model(&ir).expect("the model is writable");
     assert!(
