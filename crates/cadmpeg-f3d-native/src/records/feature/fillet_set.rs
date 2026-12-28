@@ -4,6 +4,8 @@
 use super::fixed_parameters::DesignFixedFilletParameters;
 use super::full_round::DesignFullRoundList;
 use crate::layout::fillet_set_compact_constant as compact;
+use crate::layout::fillet_set_constant_version_3 as version_3;
+use crate::layout::fillet_set_constant_version_7 as version_7;
 use crate::layout::fillet_set_short_constant as short;
 use crate::records::topology::fillet::{DesignFilletMidpoint, DesignFilletRadiusLaw};
 use serde::{Deserialize, Serialize};
@@ -189,8 +191,13 @@ pub struct EarlierConstantLayout {
 impl EarlierConstantLayout {
     pub const FORM_MARKER: usize = compact::FORM_MARKER;
 
-    const ALL: [Self; 5] = [
-        Self::new(3, short::FLAG, 25, 53),
+    pub const ALL: [Self; 5] = [
+        Self::new(
+            3,
+            version_3::FLAG,
+            version_3::EDGE_GROUP_REFERENCE,
+            version_3::RADIUS_OWNER_REFERENCE,
+        ),
         Self::new(
             4,
             short::FLAG,
@@ -203,7 +210,12 @@ impl EarlierConstantLayout {
             short::EDGE_GROUP_REFERENCE,
             short::RADIUS_OWNER_REFERENCE,
         ),
-        Self::new(7, short::FLAG, short::EDGE_GROUP_REFERENCE, 58),
+        Self::new(
+            7,
+            version_7::FLAG,
+            version_7::EDGE_GROUP_REFERENCE,
+            version_7::RADIUS_OWNER_REFERENCE,
+        ),
         Self::new(
             9,
             compact::FLAG,
@@ -270,6 +282,9 @@ impl DesignFilletSet {
                             .any(|typed| length == Some(layout.frame_length(typed)))
                     });
             }
+            _ if self.curvature_continuity.is_none() && !self.has_implicit_ordinal() => {
+                return false
+            }
             DesignFilletSetLaw::Constant { .. } | DesignFilletSetLaw::Chordal { .. } => ONE_OWNER,
             DesignFilletSetLaw::Asymmetric { .. } if self.has_implicit_ordinal() => {
                 crate::layout::fillet_set_asymmetric::LEN
@@ -287,10 +302,7 @@ impl DesignFilletSet {
         if self.has_implicit_ordinal() {
             return self.tangent_chain.is_none() && self.curvature_continuity.is_none();
         }
-        self.tangency_weight_owner_record_index.is_some()
-            && self.tangent_chain.is_some()
-            && (self.curvature_continuity.is_some()
-                || matches!(self.law, DesignFilletSetLaw::Constant { .. }))
+        self.tangency_weight_owner_record_index.is_some() && self.tangent_chain.is_some()
     }
 
     pub fn has_implicit_ordinal(&self) -> bool {

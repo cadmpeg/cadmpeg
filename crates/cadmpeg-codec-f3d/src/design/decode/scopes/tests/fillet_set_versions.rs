@@ -181,20 +181,21 @@ fn parameters() -> (Vec<DesignParameter>, Vec<DesignParameterOwner>) {
 }
 
 fn read(
-    version: u32,
+    version: impl Into<Option<u32>>,
     flag_run: &[u8],
     sets: [Vec<u8>; 2],
 ) -> Option<(DesignFilletSetList, FilletSetNotes)> {
+    let version = version.into();
     let (mut bytes, scope) = scope(flag_run);
     bytes.extend(sets.concat());
     indexed_header(&mut bytes, *b"257", 500);
-    let types = [
-        (u64::from(SCOPE), (SCOPE_TYPE, 2)),
-        (u64::from(SETS[0]), (SET_TYPE, version)),
-        (u64::from(SETS[1]), (SET_TYPE, version)),
-    ]
-    .into_iter()
-    .collect::<StreamTypes<'_>>();
+    let types = std::iter::once((u64::from(SCOPE), (SCOPE_TYPE, 2)))
+        .chain(
+            version
+                .into_iter()
+                .flat_map(|version| SETS.map(|set| (u64::from(set), (SET_TYPE, version)))),
+        )
+        .collect::<StreamTypes<'_>>();
     let records = indexed_record_offsets_for_test(&bytes);
     let (parameters, owners) = parameters();
     fillet_set_list(&bytes, &records, &scope, &parameters, &owners, &types)
@@ -293,4 +294,80 @@ fn both_bytes_of_a_compact_flag_run_are_read_and_reported() {
     let mut run = RUN;
     run[0] = 2;
     assert!(read(9, &run, [version.set(0, 0), version.set(1, 0)]).is_none());
+}
+
+#[test]
+fn a_set_without_a_known_version_takes_the_one_layout_that_fits() {
+    for stored in &VERSIONS {
+        for version in [None, Some(5), Some(8)] {
+            let sets = [stored.set(0, 0), stored.set(1, 0)];
+            let (list, notes) = read(version, &RUN, sets)
+                .unwrap_or_else(|| panic!("stored {}, version {version:?}", stored.number));
+            assert!(notes.earlier_form_assumed);
+            for (place, set) in list.sets.iter().enumerate() {
+                assert_eq!(set.group_record_index, GROUPS[place]);
+                assert_eq!(set.frame_length, u64::try_from(stored.length).unwrap());
+            }
+        }
+    }
+}
+
+#[test]
+fn unweighted_sets_that_store_only_zero_ordinals_keep_the_list_order() {
+    for version in &VERSIONS {
+        let sets = [0, 1].map(|place| {
+            let mut frame = version.set(place, 0);
+            put(&mut frame, version.ordinal, &[0; 4]);
+            frame
+        });
+        let list = read(version.number, &RUN, sets);
+        assert_eq!(
+            list.is_some(),
+            version.weight.is_none(),
+            "{}",
+            version.number
+        );
+        if let Some((list, notes)) = list {
+            assert!(notes.earlier_form_assumed);
+            assert_eq!(
+                list.sets
+                    .iter()
+                    .map(|set| set.group_record_index)
+                    .collect::<Vec<_>>(),
+                GROUPS
+            );
+        }
+    }
+}
+
+/// A constant set in the current form.
+fn current_set(place: usize) -> Vec<u8> {
+    let mut frame = Vec::new();
+    indexed_header(&mut frame, *b"350", SETS[place]);
+    frame.extend([0; 10]);
+    frame.extend([0, 0, 1, 0, 0, 1, 0, 0]);
+    frame.extend(reference(GROUPS[place]));
+    frame.extend([0; 3 + 5 * 4]);
+    frame.extend(reference(RADII[place]));
+    frame.extend(UNSET);
+    frame.extend(u32::try_from(place).unwrap().to_le_bytes());
+    frame.extend(reference(WEIGHTS[place]));
+    frame.extend(UNSET);
+    assert_eq!(frame.len(), 97);
+    frame
+}
+
+#[test]
+fn the_current_forms_are_read_under_an_earlier_version() {
+    let current_run = [1, 0, 1, 0, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a];
+    for version in [3, 4, 6, 7, 9, 10] {
+        let (list, notes) = read(version, &current_run, [current_set(0), current_set(1)])
+            .unwrap_or_else(|| panic!("version {version}"));
+        assert_eq!(list.form, DesignFilletSetListForm::Current);
+        assert!(!notes.earlier_form_assumed && !notes.run_flag_clear);
+        for set in &list.sets {
+            assert_eq!(set.curvature_continuity, Some(false));
+            assert_eq!(set.tangent_chain, Some(true));
+        }
+    }
 }

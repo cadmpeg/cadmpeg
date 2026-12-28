@@ -2757,8 +2757,9 @@ value = 1
 name = "flag"
 offset = 23
 type = "u8"
-source = "spec"
-anchor = "`+23: u8 flag`"
+source = "derived"
+anchor = "For the short constant form and for the other set type versions below 9 the decoder assumes a layout"
+note = "Assumed for a set type version below 9 (DR-390)."
 
 [[record.field]]
 name = "zero_run_at_24"
@@ -2792,22 +2793,211 @@ anchor = "`+57: Radius owner reference`"
 name = "radius_owner_padding"
 offset = 68
 type = "bytes[4]"
-source = "spec"
-anchor = "`+68: four bytes`"
+source = "derived"
+anchor = "For the short constant form and for the other set type versions below 9 the decoder assumes a layout"
+note = "Assumed for a set type version below 9 (DR-390)."
 
 [[record.field]]
 name = "set_ordinal"
 offset = 72
 type = "u32"
-source = "spec"
-anchor = "`+72: u32 set ordinal`"
+source = "derived"
+anchor = "For the short constant form and for the other set type versions below 9 the decoder assumes a layout"
+note = "Assumed for a set type version below 9 (DR-390)."
 
 [[record.field]]
 name = "end_padding"
 offset = 76
 type = "bytes[4]"
-source = "spec"
-anchor = "`+76: four bytes`"
+source = "derived"
+anchor = "For the short constant form and for the other set type versions below 9 the decoder assumes a layout"
+note = "Assumed for a set type version below 9 (DR-390)."
+
+[[record]]
+name = "fillet_set_constant_version_3"
+parsed_by = "crates/cadmpeg-f3d-native/src/records/feature/fillet_set.rs"
+kind = "byte"
+section = "3.1"
+anchor = "For the short constant form and for the other set type versions below 9 the decoder assumes a layout"
+size = 68
+note = "Assumed for a set type version below 9 (DR-390)."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "derived"
+anchor = "For the short constant form and for the other set type versions below 9 the decoder assumes a layout"
+note = "Assumed for a set type version below 9 (DR-390)."
+
+[[record.field]]
+name = "zero_run_at_11"
+offset = 11
+type = "bytes[11]"
+source = "derived"
+anchor = "For the short constant form and for the other set type versions below 9 the decoder assumes a layout"
+note = "Assumed for a set type version below 9 (DR-390)."
+
+[[record.field]]
+name = "form_marker"
+offset = 22
+type = "u8"
+source = "derived"
+anchor = "For the short constant form and for the other set type versions below 9 the decoder assumes a layout"
+note = "Assumed for a set type version below 9 (DR-390)."
+
+[[record.field]]
+name = "flag"
+offset = 23
+type = "u8"
+source = "derived"
+anchor = "For the short constant form and for the other set type versions below 9 the decoder assumes a layout"
+note = "Assumed for a set type version below 9 (DR-390)."
+
+[[record.field]]
+name = "zero_run_at_24"
+offset = 24
+type = "bytes[1]"
+source = "derived"
+anchor = "For the short constant form and for the other set type versions below 9 the decoder assumes a layout"
+note = "Assumed for a set type version below 9 (DR-390)."
+
+[[record.field]]
+name = "edge_group_reference"
+offset = 25
+type = "bytes[11]"
+source = "derived"
+anchor = "For the short constant form and for the other set type versions below 9 the decoder assumes a layout"
+note = "Assumed for a set type version below 9 (DR-390)."
+
+[[record.field]]
+name = "zero_run_at_36"
+offset = 36
+type = "bytes[17]"
+source = "derived"
+anchor = "For the short constant form and for the other set type versions below 9 the decoder assumes a layout"
+note = "Assumed for a set type version below 9 (DR-390)."
+
+[[record.field]]
+name = "radius_owner_reference"
+offset = 53
+type = "bytes[11]"
+source = "derived"
+anchor = "For the short constant form and for the other set type versions below 9 the decoder assumes a layout"
+note = "Assumed for a set type version below 9 (DR-390)."
+
+[[record.field]]
+name = "set_ordinal"
+offset = 64
+type = "u32"
+source = "derived"
+anchor = "For the short constant form and for the other set type versions below 9 the decoder assumes a layout"
+note = "Assumed for a set type version below 9 (DR-390)."
+
+[[record]]
+name = "fillet_set_constant_version_7"
+parsed_by = "crates/cadmpeg-f3d-native/src/records/feature/fillet_set.rs"
+kind = "byte"
+section = "3.1"
+anchor = "For the short constant form and for the other set type versions below 9 the decoder assumes a layout"
+size = 92
+note = "Assumed for a set type version below 9 (DR-390)."
+
+[[record.field]]
+name = "indexed_header"
+offset = 0
+type = "bytes[11]"
+source = "derived"
+anchor = "For the short constant form and for the other set type versions below 9 the decoder assumes a layout"
+note = "Assumed for a set type version below 9 (DR-390)."
+
+[[record.field]]
+name = "zero_run_at_11"
+offset = 11
+type = "bytes[11]"
+source = "derived"
+anchor = "For the short constant form and for the other set type versions below 9 the decoder assumes a layout"
+note = "Assumed for a set type version below 9 (DR-390)."
+
+[[record.field]]
+name = "form_marker"
+offset = 22
+type = "u8"
+source = "derived"
+anchor = "For the short constant form and for the other set type versions below 9 the decoder assumes a layout"
+note = "Assumed for a set type version below 9 (DR-390)."
+
+[[record.field]]
+name = "flag"
+offset = 23
+type = "u8"
+source = "derived"
+anchor = "For the short constant form and for the other set type versions below 9 the decoder assumes a layout"
+note = "Assumed for a set type version below 9 (DR-390)."
+
+[[record.field]]
+name = "zero_run_at_24"
+offset = 24
+type = "bytes[2]"
+source = "derived"
+anchor = "For the short constant form and for the other set type versions below 9 the decoder assumes a layout"
+note = "Assumed for a set type version below 9 (DR-390)."
+
+[[record.field]]
+name = "edge_group_reference"
+offset = 26
+type = "bytes[11]"
+source = "derived"
+anchor = "For the short constant form and for the other set type versions below 9 the decoder assumes a layout"
+note = "Assumed for a set type version below 9 (DR-390)."
+
+[[record.field]]
+name = "zero_run_at_37"
+offset = 37
+type = "bytes[21]"
+source = "derived"
+anchor = "For the short constant form and for the other set type versions below 9 the decoder assumes a layout"
+note = "Assumed for a set type version below 9 (DR-390)."
+
+[[record.field]]
+name = "radius_owner_reference"
+offset = 58
+type = "bytes[11]"
+source = "derived"
+anchor = "For the short constant form and for the other set type versions below 9 the decoder assumes a layout"
+note = "Assumed for a set type version below 9 (DR-390)."
+
+[[record.field]]
+name = "radius_owner_padding"
+offset = 69
+type = "bytes[4]"
+source = "derived"
+anchor = "For the short constant form and for the other set type versions below 9 the decoder assumes a layout"
+note = "Assumed for a set type version below 9 (DR-390)."
+
+[[record.field]]
+name = "set_ordinal"
+offset = 73
+type = "u32"
+source = "derived"
+anchor = "For the short constant form and for the other set type versions below 9 the decoder assumes a layout"
+note = "Assumed for a set type version below 9 (DR-390)."
+
+[[record.field]]
+name = "tangency_weight_owner_reference"
+offset = 77
+type = "bytes[11]"
+source = "derived"
+anchor = "For the short constant form and for the other set type versions below 9 the decoder assumes a layout"
+note = "Assumed for a set type version below 9 (DR-390)."
+
+[[record.field]]
+name = "tangency_weight_owner_padding"
+offset = 88
+type = "bytes[4]"
+source = "derived"
+anchor = "For the short constant form and for the other set type versions below 9 the decoder assumes a layout"
+note = "Assumed for a set type version below 9 (DR-390)."
 
 [[record]]
 name = "fillet_set_full_round"

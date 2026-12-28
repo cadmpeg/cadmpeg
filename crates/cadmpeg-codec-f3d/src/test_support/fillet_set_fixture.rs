@@ -10,6 +10,7 @@ use super::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_me
 use super::{indexed_header, lp_utf16, push_reference_u64};
 
 const SCOPE: u32 = 1400;
+const SCOPE_ENTITY: u64 = 1400;
 const EDGE_ROLE: u64 = 0x0000_0008_0000_0000;
 const BASE_TYPE: &str = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
 const TYPES: [&str; 5] = [
@@ -71,6 +72,13 @@ impl Set {
             padding: 0,
         }
     }
+}
+
+/// Constant sets of one type version in a scope with a compact flag run.
+#[derive(Clone, Copy)]
+struct Earlier {
+    version: u32,
+    corner: u8,
 }
 
 struct Stream {
@@ -172,6 +180,39 @@ impl Stream {
             self.bytes.extend_from_slice(&value.to_le_bytes());
         }
         indexed_header(&mut self.bytes, edge_class, edge + 80);
+    }
+
+    /// A constant set of version 7 or 9 at `ordinal`, its edge group and its
+    /// owners, in the layouts of DR-390 and `docs/formats/f3d.md` §3.1.
+    fn earlier_constant(&mut self, ordinal: u32, radius: f64, version: u32) {
+        let [set_record, group, edge] = set_records(ordinal);
+        self.references.extend([u64::from(group), u64::from(edge)]);
+        self.owner(group + 10, "Radius", radius);
+        self.owner(group + 13, "TangencyWeight", 1.0);
+        let (flag, group_at, radius_at, ordinal_at, weight_at, length) = match version {
+            7 => (23, 26, 58, 73, 77, 92),
+            9 => (24, 27, 59, 74, 78, 93),
+            _ => panic!("no fixture for version {version}"),
+        };
+        let mut body = vec![0; length - 11];
+        let mut put = |at: usize, bytes: &[u8]| {
+            body[at - 11..at - 11 + bytes.len()].copy_from_slice(bytes);
+        };
+        put(22, &[1]);
+        put(flag, &[1]);
+        put(ordinal_at, &ordinal.to_le_bytes());
+        for (at, record) in [
+            (group_at, group),
+            (radius_at, group + 10),
+            (weight_at, group + 13),
+        ] {
+            let mut reference = Vec::new();
+            push_reference_u64(&mut reference, u64::from(record));
+            put(at, &reference);
+        }
+        self.append(Kind::Set, set_record, &body);
+        self.append(Kind::Group, group, &edge_group(group, edge));
+        indexed_header(&mut self.bytes, *b"259", group);
     }
 
     /// The set at `ordinal`, its edge group and its owners. The set frame is
@@ -280,18 +321,18 @@ fn edge_group(group: u32, edge: u32) -> Vec<u8> {
     out
 }
 
-fn scope(count: u32, references: &[u64], run_flag: bool) -> Vec<u8> {
+fn scope(count: u32, references: &[u64], class: [u8; 3], flag_run: &[u8]) -> Vec<u8> {
     let column = |place: usize| {
         (0..count)
             .map(|ordinal| u64::from(set_records(ordinal)[place]))
             .collect::<Vec<_>>()
     };
     let mut out = Vec::new();
-    indexed_header(&mut out, *b"268", SCOPE);
+    indexed_header(&mut out, class, SCOPE);
     out.extend_from_slice(&[0; 10]);
     run(&mut out, &column(0));
     out.extend_from_slice(&0_u32.to_le_bytes());
-    out.extend_from_slice(&[1, 0, u8::from(run_flag)]);
+    out.extend_from_slice(flag_run);
     out.extend_from_slice(&[0; 9]);
     run(&mut out, &column(1));
     lp_utf16(&mut out, "00000000-0000-0000-0000-000000000000");
@@ -306,18 +347,30 @@ fn scope(count: u32, references: &[u64], run_flag: bool) -> Vec<u8> {
 }
 
 pub(crate) fn f3d_with_fillet(smbh: &[u8], sets: &[Set]) -> Vec<u8> {
-    archive(smbh, sets, true, false)
+    archive(smbh, sets, true, false, None)
 }
 
 pub(crate) fn f3d_with_clear_run_flag(smbh: &[u8], sets: &[Set]) -> Vec<u8> {
-    archive(smbh, sets, false, false)
+    archive(smbh, sets, false, false, None)
 }
 
 pub(crate) fn f3d_with_fillet_edge_past_a_position(smbh: &[u8], sets: &[Set]) -> Vec<u8> {
-    archive(smbh, sets, true, true)
+    archive(smbh, sets, true, true, None)
 }
 
-fn archive(smbh: &[u8], sets: &[Set], run_flag: bool, edge_past_a_position: bool) -> Vec<u8> {
+/// One constant set of `version` under the compact flag run `corner 01`.
+pub(crate) fn f3d_with_earlier_fillet(smbh: &[u8], version: u32, corner: u8) -> Vec<u8> {
+    let sets = [Set::new(Law::Radius(0.1))];
+    archive(smbh, &sets, true, false, Some(Earlier { version, corner }))
+}
+
+fn archive(
+    smbh: &[u8],
+    sets: &[Set],
+    run_flag: bool,
+    edge_past_a_position: bool,
+    earlier: Option<Earlier>,
+) -> Vec<u8> {
     let (bytes, records) = generated_design_bulkstream();
     let mut types: Vec<(&str, &str, u32, &str, &[u64])> =
         generated_design_types(GeneratedDesignMetastreamVariant::BaseFeature);
@@ -330,7 +383,12 @@ fn archive(smbh: &[u8], sets: &[Set], run_flag: bool, edge_past_a_position: bool
         local_ordinal: 0,
     };
     for (ordinal, set) in (0..).zip(sets) {
-        stream.set(ordinal, set);
+        match (earlier, &set.law) {
+            (Some(earlier), Law::Radius(radius)) => {
+                stream.earlier_constant(ordinal, *radius, earlier.version);
+            }
+            _ => stream.set(ordinal, set),
+        }
     }
     if edge_past_a_position {
         stream.edge_past_a_position();
@@ -338,10 +396,33 @@ fn archive(smbh: &[u8], sets: &[Set], run_flag: bool, edge_past_a_position: bool
     let count = u32::try_from(sets.len()).expect("set count");
     let offset = u64::try_from(stream.bytes.len()).expect("scope offset");
     stream.records.push((u64::from(SCOPE), offset));
-    let scope = scope(count, &stream.references, run_flag);
+    let compact_run;
+    let current_run = [1, 0, u8::from(run_flag)];
+    let flag_run: &[u8] = match earlier {
+        Some(earlier) => {
+            compact_run = [earlier.corner, 1];
+            &compact_run
+        }
+        None => &current_run,
+    };
+    let class = if earlier.is_some() {
+        // The type rows of the records and of the timeline precede the scope.
+        let class = stream.first_class + TYPES.len() + 1;
+        class.to_string().as_bytes().try_into().expect("class tag")
+    } else {
+        *b"268"
+    };
+    let scope = scope(count, &stream.references, class, flag_run);
     stream.bytes.extend_from_slice(&scope);
-    for (guid, entities) in TYPES.into_iter().zip(&stream.entities) {
-        types.push((guid, BASE_TYPE, 1, "Fusion", entities));
+    for (place, (guid, entities)) in TYPES.into_iter().zip(&stream.entities).enumerate() {
+        let (guid, version) = match earlier {
+            Some(earlier) if place == Kind::Set.place() => (
+                crate::design::decode::scopes::fillet_set::SET_TYPE_GUID,
+                earlier.version,
+            ),
+            _ => (guid, 1),
+        };
+        types.push((guid, BASE_TYPE, version, "Fusion", entities));
     }
     append_timeline(
         &mut stream.bytes,
@@ -350,6 +431,15 @@ fn archive(smbh: &[u8], sets: &[Set], run_flag: bool, edge_past_a_position: bool
         u64::from(SCOPE),
     );
     types.push(TIMELINE_TYPE);
+    if earlier.is_some() {
+        types.push((
+            crate::design::decode::scopes::fillet_set::SCOPE_TYPE_GUID,
+            BASE_TYPE,
+            2,
+            "Fusion",
+            &[SCOPE_ENTITY],
+        ));
+    }
     if edge_past_a_position {
         types.push((
             "00000000-0000-0000-0000-000000001505",

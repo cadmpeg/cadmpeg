@@ -33,7 +33,10 @@ const COMPACT_FLAG_RUN_FLAG: usize = 1;
 const COMPACT_FLAG_RUN_RESERVED: usize = 2;
 const COMPACT_FLAG_RUN_LEN: usize = 11;
 
-const SET_TYPE_GUID: &str = "4A557CE2-375C-4F69-AA76-2403109F1491";
+/// Registered type of a `Fillet` scope.
+pub(crate) const SCOPE_TYPE_GUID: &str = "A07D5F17-68CB-464D-9935-BF68E98A865F";
+/// Registered type of the set records of a treatment scope.
+pub(crate) const SET_TYPE_GUID: &str = "4A557CE2-375C-4F69-AA76-2403109F1491";
 /// Scope type version that stores the compact flag run.
 const COMPACT_SCOPE_VERSION: u32 = 2;
 /// Set type version with a compact constant layout that the specification gives.
@@ -73,39 +76,30 @@ pub(super) fn fillet_scope_prefix(
     let compatibility = View::u32_le_at(frame, cursor)?;
     cursor += 4;
     let rolling_ball = *frame.get(cursor)?;
-    let flag = |at: usize| match frame.get(cursor + at)? {
-        0 => Some(false),
-        1 => Some(true),
-        _ => None,
-    };
-    flag(0)?;
-    let compact = types
-        .get(u64::from(scope.record_index))
-        .is_some_and(|(_, version)| version == COMPACT_SCOPE_VERSION)
-        || frame.get(cursor..cursor + 2) == Some(&[1, 1]);
-    let (form, run_flag, reserved, run_len) = if compact {
-        (
+    let forms: &[DesignFilletSetListForm] = if type_version(
+        types,
+        scope.record_index,
+        SCOPE_TYPE_GUID,
+    ) == Some(COMPACT_SCOPE_VERSION)
+    {
+        &[
             DesignFilletSetListForm::Compact,
-            flag(COMPACT_FLAG_RUN_FLAG)?,
-            COMPACT_FLAG_RUN_RESERVED,
-            COMPACT_FLAG_RUN_LEN,
-        )
-    } else {
-        if frame.get(cursor + CURRENT_FLAG_RUN_ZERO) != Some(&0) {
-            return None;
-        }
-        (
             DesignFilletSetListForm::Current,
-            flag(CURRENT_FLAG_RUN_ZERO + 1)?,
-            CURRENT_FLAG_RUN_RESERVED,
-            CURRENT_FLAG_RUN_LEN,
-        )
+        ]
+    } else if frame.get(cursor..cursor + 2) == Some(&[1, 1]) {
+        &[DesignFilletSetListForm::Compact]
+    } else {
+        &[DesignFilletSetListForm::Current]
     };
-    let padding_assumed = *frame.get(cursor + reserved)? != 0;
-    cursor += run_len;
-    view.seek(cursor)?;
-    let group_references = distinct_references(&mut view, types)?;
-    if group_references.len() != set_references.len() || view.u32_le()? != ENTITY_GUID_CODE_UNITS {
+    let (form, run) = forms
+        .iter()
+        .find_map(|form| Some((*form, flag_run(frame, cursor, *form, types)?)))?;
+    let FlagRun {
+        flag,
+        padding_assumed,
+        group_references,
+    } = run;
+    if group_references.len() != set_references.len() {
         return None;
     }
     group_references
@@ -118,11 +112,59 @@ pub(super) fn fillet_scope_prefix(
             form,
             notes: FilletSetNotes {
                 padding_assumed,
-                run_flag_clear: !run_flag,
-                earlier_form_assumed: compact && rolling_ball == 0,
+                run_flag_clear: !flag,
+                earlier_form_assumed: form == DesignFilletSetListForm::Compact && rolling_ball == 0,
             },
             group_references,
         })
+}
+
+struct FlagRun {
+    flag: bool,
+    padding_assumed: bool,
+    group_references: Vec<u32>,
+}
+
+/// The flag run at `at` in `form`, when the group list and the entity GUID
+/// follow it.
+fn flag_run(
+    frame: &[u8],
+    at: usize,
+    form: DesignFilletSetListForm,
+    types: &StreamTypes<'_>,
+) -> Option<FlagRun> {
+    let flag = |place: usize| match frame.get(at + place)? {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    };
+    flag(0)?;
+    let (flag, reserved, len) = match form {
+        DesignFilletSetListForm::Compact => (
+            flag(COMPACT_FLAG_RUN_FLAG)?,
+            COMPACT_FLAG_RUN_RESERVED,
+            COMPACT_FLAG_RUN_LEN,
+        ),
+        DesignFilletSetListForm::Current => {
+            if frame.get(at + CURRENT_FLAG_RUN_ZERO) != Some(&0) {
+                return None;
+            }
+            (
+                flag(CURRENT_FLAG_RUN_ZERO + 1)?,
+                CURRENT_FLAG_RUN_RESERVED,
+                CURRENT_FLAG_RUN_LEN,
+            )
+        }
+    };
+    let padding_assumed = *frame.get(at + reserved)? != 0;
+    let mut view = View::over_retained(frame);
+    view.seek(at + len)?;
+    let group_references = distinct_references(&mut view, types)?;
+    (view.u32_le()? == ENTITY_GUID_CODE_UNITS).then_some(FlagRun {
+        flag,
+        padding_assumed,
+        group_references,
+    })
 }
 
 /// The records that a counted run of references names, when it names none twice.
@@ -163,9 +205,7 @@ pub(super) fn fillet_set_list(
     let mut sets = Vec::new();
     let mut ordinals = Vec::new();
     for (set_record_index, group_record_index) in set_references.into_iter().zip(group_references) {
-        notes.earlier_form_assumed |= set_version(types, set_record_index)
-            .is_some_and(|version| version < COMPACT_SET_VERSION);
-        let (set, ordinal) = fillet_set(
+        let (set, ordinal, assumed) = fillet_set(
             bytes,
             records,
             (set_record_index, count),
@@ -179,10 +219,13 @@ pub(super) fn fillet_set_list(
         {
             return None;
         }
+        notes.earlier_form_assumed |= assumed;
         sets.push(set);
         ordinals.push(ordinal);
     }
-    if !ordinals_are_a_permutation(&ordinals) {
+    let in_list_order = sets.iter().all(DesignFilletSet::is_unweighted_constant)
+        && ordinals.iter().all(|ordinal| *ordinal == 0);
+    if !in_list_order && !ordinals_are_a_permutation(&ordinals) {
         return None;
     }
     Some((
@@ -313,12 +356,36 @@ fn owners_hold(
         })
 }
 
-/// The type version of a fillet-set record.
-fn set_version(types: &StreamTypes<'_>, record_index: u32) -> Option<u32> {
+/// The type version of a record whose registered type is `guid`.
+fn type_version(types: &StreamTypes<'_>, record_index: u32, guid: &str) -> Option<u32> {
     types
         .get(u64::from(record_index))
-        .filter(|(guid, _)| guid.eq_ignore_ascii_case(SET_TYPE_GUID))
+        .filter(|(registered, _)| registered.eq_ignore_ascii_case(guid))
         .map(|(_, version)| version)
+}
+
+/// The set at `start`, and whether its layout is assumed. The type version
+/// selects the layout; a set without a version of the table has the current
+/// form or the one layout that fits.
+fn stored_set(
+    bytes: &[u8],
+    start: usize,
+    version: Option<u32>,
+    types: &StreamTypes<'_>,
+) -> Option<(StoredSet, bool)> {
+    let current = || current_set(bytes, start).map(|set| (set, false));
+    if let Some(layout) = version.and_then(EarlierConstantLayout::of_version) {
+        return earlier_constant_set(&layout, bytes, start, types)
+            .map(|set| (set, layout.version < COMPACT_SET_VERSION))
+            .or_else(current);
+    }
+    current().or_else(|| {
+        let mut fits = EarlierConstantLayout::ALL
+            .iter()
+            .filter_map(|layout| earlier_constant_set(layout, bytes, start, types));
+        let set = fits.next()?;
+        fits.next().is_none().then_some((set, true))
+    })
 }
 
 fn earlier_constant_set(
@@ -388,17 +455,18 @@ fn fillet_set(
     parameters: &[DesignParameter],
     parameter_owners: &[DesignParameterOwner],
     types: &StreamTypes<'_>,
-) -> Option<(DesignFilletSet, u32)> {
+) -> Option<(DesignFilletSet, u32, bool)> {
     let [start] = records.offsets(record_index) else {
         return None;
     };
     let start = *start;
-    let stored = match set_version(types, record_index).and_then(EarlierConstantLayout::of_version)
-    {
-        Some(layout) => earlier_constant_set(&layout, bytes, start, types),
-        None => current_set(bytes, start),
-    }
-    .filter(|set| {
+    let stored = stored_set(
+        bytes,
+        start,
+        type_version(types, record_index, SET_TYPE_GUID),
+        types,
+    )
+    .filter(|(set, _)| {
         set.ordinal < count
             && owners_hold(
                 &set.law,
@@ -408,7 +476,7 @@ fn fillet_set(
                 parameter_owners,
             )
     })
-    .and_then(|set| {
+    .and_then(|(set, assumed)| {
         Some((
             DesignFilletSet {
                 record_index,
@@ -421,6 +489,7 @@ fn fillet_set(
                 curvature_continuity: set.curvature_continuity,
             },
             set.ordinal,
+            assumed,
         ))
     });
     let unweighted = (count == 1)
@@ -435,7 +504,7 @@ fn fillet_set(
             )
         })
         .flatten()
-        .map(|set| (set, 0));
+        .map(|set| (set, 0, false));
     stored.or(unweighted)
 }
 

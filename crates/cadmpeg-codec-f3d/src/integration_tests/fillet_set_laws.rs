@@ -10,7 +10,8 @@ use serde_json::Value;
 use crate::loss::F3dLossCode;
 use crate::test_support::design_facts::{rows, scalar, wire};
 use crate::test_support::fillet_set_fixture::{
-    f3d_with_clear_run_flag, f3d_with_fillet, f3d_with_fillet_edge_past_a_position, Law, Set,
+    f3d_with_clear_run_flag, f3d_with_earlier_fillet, f3d_with_fillet,
+    f3d_with_fillet_edge_past_a_position, Law, Set,
 };
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::F3dCodec;
@@ -196,4 +197,24 @@ fn a_clear_run_flag_is_a_loss_and_the_sets_are_still_read() {
 
     let (_, _, losses) = read(&f3d_with_fillet(&synthetic_geometry_smbh(), &sets));
     assert!(unread(&losses).is_empty(), "{losses:#?}");
+}
+
+#[test]
+fn an_earlier_set_version_and_a_zero_corner_byte_are_charged_as_assumed() {
+    let smbh = synthetic_geometry_smbh();
+    for (version, corner, charged) in [(9, 1, 0), (9, 0, 1), (7, 1, 1), (7, 0, 1)] {
+        let (ir, sets, losses) = read(&f3d_with_earlier_fillet(&smbh, version, corner));
+        assert_eq!(sets.len(), 1);
+        assert_set(&ir, &sets[0], "radius", &[1.0], None);
+        let count = |code: F3dLossCode| {
+            let code = code.kind();
+            losses.iter().filter(|loss| loss.code == code).count()
+        };
+        assert_eq!(
+            count(F3dLossCode::FeatureFilletSetVersionAssumed),
+            charged,
+            "version {version}, corner {corner}"
+        );
+        assert_eq!(count(F3dLossCode::FeatureFilletSetListNative), 0);
+    }
 }

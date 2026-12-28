@@ -1182,7 +1182,7 @@ fn decode_header_chunk(
                     }
                     if notes.earlier_form_assumed {
                         losses.push(crate::loss::F3dLossCode::FeatureFilletSetVersionAssumed.note(format!(
-                            "Fillet {} stores a fillet set of a type version below 9, or a compact flag run whose first byte is zero; the decoder assumes the layout of the version and the meaning of the byte (DR-390).",
+                            "Fillet {} stores a fillet set of a type version below 9 or of an unknown type version, or a compact flag run whose first byte is zero; the decoder assumes the layout of the set and the meaning of the byte (DR-390).",
                             scope.id
                         )));
                     }
