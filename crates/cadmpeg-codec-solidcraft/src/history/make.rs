@@ -192,14 +192,17 @@ pub(super) fn output(record: &Value, bodies: &super::bind::BodyNames) -> SolidOu
             Some("all" | "curves" | "sided_curves")
         )
         && record["thin"].is_null();
+    let boolean = match record.get("operation") {
+        None | Some(Value::Null) => Some(Boolean::NewBody),
+        Some(Value::String(name)) if name == "new_body" => Some(Boolean::NewBody),
+        Some(_) => boolean_op(record).map(|op| Boolean::Apply {
+            op,
+            targets: Some(body_targets(record, bodies)),
+        }),
+    };
     SolidOutput {
         body: solid_extrude.then_some(BodyForm::Solid),
-        boolean: Some(
-            boolean_op(record).map_or(Boolean::NewBody, |op| Boolean::Apply {
-                op,
-                targets: Some(body_targets(record, bodies)),
-            }),
-        ),
+        boolean,
         ..SolidOutput::new()
     }
 }

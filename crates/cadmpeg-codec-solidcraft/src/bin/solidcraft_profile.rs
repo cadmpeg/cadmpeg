@@ -155,11 +155,7 @@ fn native_kinds(ir: &cadmpeg_ir::CadIr) -> BTreeSet<String> {
 }
 
 fn body_count(ir: &cadmpeg_ir::CadIr) -> usize {
-    ir.census()
-        .iter()
-        .filter(|(key, _)| format!("{key:?}").to_lowercase().contains("bod"))
-        .map(|(_, count)| *count)
-        .sum()
+    ir.census().get("bodies").copied().unwrap_or(0)
 }
 
 struct Profiled {
@@ -264,7 +260,7 @@ fn source_less(ir: &cadmpeg_ir::CadIr) -> Result<Vec<u8>, Failure> {
     let out = plan_bytes(
         &bare,
         None,
-        TargetRequest::Explicit("solidcraft:container-1-v57"),
+        TargetRequest::Explicit("solidcraft:container-1-v87"),
     )?;
     let back = decode(&out)?;
     if back.ir().design.features.len() != ir.design.features.len() {
@@ -382,7 +378,11 @@ fn gates(fixtures: &[Fixture], write: &WriteAssertions) -> Vec<Gate> {
         gate(
             "L5",
             "no fixture keeps a feature of an untyped family native",
-            Vec::new(),
+            each(
+                fixtures,
+                |f| f.native_features.is_empty(),
+                "keeps a feature native",
+            ),
         ),
         gate("L6", "constraints, expressions and every operation family are typed", gaps(L6_GAPS)),
         gate("L7", "components, joints and persistent names validate", gaps(L7_GAPS)),
@@ -540,7 +540,11 @@ mod tests {
             .into_iter()
             .find(|gate| gate.level == "L5")
             .unwrap();
-        assert!(!l5.passed, "L5 passed with native_features: {l5:?}");
+        assert!(
+            !l5.passed,
+            "L5 passed with native_features: {:?}",
+            l5.blockers
+        );
         assert!(!l5.blockers.is_empty());
     }
 

@@ -194,11 +194,19 @@ fn malformed(what: &str) -> CodecError {
     CodecError::malformed(format_args!("model cache: {what}"))
 }
 
-fn count(value: Option<&Value>, what: &str) -> Result<usize, CodecError> {
+pub(super) fn count_in(
+    value: Option<&Value>,
+    domain: &str,
+    what: &str,
+) -> Result<usize, CodecError> {
     value
         .and_then(Value::as_u64)
         .and_then(|number| usize::try_from(number).ok())
-        .ok_or_else(|| malformed(what))
+        .ok_or_else(|| CodecError::malformed(format_args!("{domain}: {what}")))
+}
+
+fn count(value: Option<&Value>, what: &str) -> Result<usize, CodecError> {
+    count_in(value, "model cache", what)
 }
 
 fn list<'v>(value: &'v Value, key: &str) -> Result<&'v Vec<Value>, CodecError> {
@@ -260,6 +268,7 @@ pub(crate) fn decode<'a>(
     };
     let mut tally = emit::Tally::default();
     let mut undecoded = Vec::new();
+    let mut mismatched_names = Vec::new();
     let mut final_bodies = BTreeMap::new();
     for body in selected {
         let mut geometry = Topology::default();
@@ -323,7 +332,9 @@ pub(crate) fn decode<'a>(
                     .entry(body.component)
                     .or_default()
                     .push(id.clone());
-                name_faces(&mut geometry, &body);
+                if let Some(mismatch) = name_faces(&mut geometry, &body) {
+                    mismatched_names.push(mismatch);
+                }
                 let faces: Vec<String> = geometry
                     .faces
                     .iter()
@@ -347,7 +358,10 @@ pub(crate) fn decode<'a>(
                 tally.merge(body_tally);
                 outcome.bodies += 1;
             }
-            Ok(None) => {}
+            Ok(None) => undecoded.push(format!(
+                "{} (no shells)",
+                body.name.as_deref().unwrap_or("unnamed")
+            )),
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
             Err(error) => undecoded.push(format!(
                 "{} ({error})",
@@ -358,6 +372,17 @@ pub(crate) fn decode<'a>(
     let mut look_annotations = AnnotationBuilder::new();
     outcome.looks = Some(looks.finish(ctx, ir, &mut look_annotations)?);
     annotations.append(look_annotations.build())?;
+    if !mismatched_names.is_empty() {
+        outcome.unread.insert(ArenaClass::Model);
+        outcome
+            .losses
+            .push(SolidcraftLossCode::ModelCacheMalformed.note(format!(
+                "{} cached bodies have face-name lists whose length disagrees with their face \
+                 count: {}",
+                mismatched_names.len(),
+                mismatched_names.join(", ")
+            )));
+    }
     if !undecoded.is_empty() {
         outcome.unread.insert(ArenaClass::Model);
         outcome
@@ -449,6 +474,7 @@ pub(crate) fn decode_evaluations(
     let mut tally = history.tally;
     let mut undecoded_states = 0_usize;
     let mut undecoded_bodies = Vec::new();
+    let mut mismatched_names = Vec::new();
 
     for step in history.steps.iter().rev() {
         let Some((feature_id, stateless, step_ordinal)) = feature_lookup(step.feature_id) else {
@@ -526,7 +552,9 @@ pub(crate) fn decode_evaluations(
             });
             match emitted {
                 Ok(Some(emitted_id)) => {
-                    name_faces(&mut geometry, body);
+                    if let Some(mismatch) = name_faces(&mut geometry, body) {
+                        mismatched_names.push(mismatch);
+                    }
                     let refs = topology_refs(&geometry);
                     if prev_bodies.contains_key(&emitted_id) {
                         replaced_refs.extend(refs.iter().cloned());
@@ -542,7 +570,14 @@ pub(crate) fn decode_evaluations(
                     step_annotations.append(body_builder.build())?;
                     step_tally.merge(body_tally);
                 }
-                Ok(None) => {}
+                Ok(None) => {
+                    undecoded_bodies.push(format!(
+                        "{} (no shells)",
+                        body.name.as_deref().unwrap_or("unnamed")
+                    ));
+                    step_failed = true;
+                    break;
+                }
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(error) => {
                     undecoded_bodies.push(format!(
@@ -648,6 +683,15 @@ pub(crate) fn decode_evaluations(
             history.total_states
         )));
     }
+    if !mismatched_names.is_empty() {
+        unread.insert(ArenaClass::Model);
+        losses.push(SolidcraftLossCode::ModelCacheMalformed.note(format!(
+            "{} cached bodies of earlier states have face-name lists whose length disagrees with \
+             their face count: {}",
+            mismatched_names.len(),
+            mismatched_names.join(", ")
+        )));
+    }
     if !undecoded_bodies.is_empty() {
         losses.push(SolidcraftLossCode::BodyUndecoded.note(format!(
             "{} cached bodies of earlier states did not decode into neutral topology and are \
@@ -681,12 +725,20 @@ pub(crate) fn probe_body(ctx: &DecodeContext<'_>, slice: View<'_>) -> Result<(),
     .map(|_| ())
 }
 
-fn name_faces(geometry: &mut Topology, body: &ModelBody<'_>) {
+fn name_faces(geometry: &mut Topology, body: &ModelBody<'_>) -> Option<String> {
     for (face, name) in geometry.faces.iter_mut().zip(&body.face_names) {
         if !name.is_empty() {
             face.name = Some(name.clone());
         }
     }
+    (!body.face_names.is_empty() && body.face_names.len() != geometry.faces.len()).then(|| {
+        format!(
+            "{} ({} names for {} faces)",
+            body.name.as_deref().unwrap_or("unnamed"),
+            body.face_names.len(),
+            geometry.faces.len()
+        )
+    })
 }
 
 fn mesh_body(

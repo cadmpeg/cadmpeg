@@ -61,7 +61,7 @@ pub(super) fn symbol(name: &str) -> Option<UnitSymbol> {
     })
 }
 
-fn unit(name: &str) -> Option<(Kind, f64)> {
+pub(super) fn unit(name: &str) -> Option<(Kind, f64)> {
     if name == "mil" {
         return Some((Kind::Length, 0.0254));
     }

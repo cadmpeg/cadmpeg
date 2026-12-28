@@ -186,10 +186,10 @@ fn relation(record: &Value) -> Option<Relation> {
             .and_then(Value::as_f64)
     };
     let number = |key: &str| record.get(key).and_then(Value::as_f64).unwrap_or(0.0);
-    let limits_unread = Cell::new(false);
+    let limits_value = record.get("limits").filter(|limits| !limits.is_null());
+    let limits_unread = Cell::new(limits_value.is_some_and(|limits| !limits.is_array()));
     let limit = |index: usize| {
-        record
-            .get("limits")
+        limits_value
             .and_then(|limits| limits.as_array()?.get(index))
             .filter(|range| !range.is_null())
     };
@@ -318,10 +318,8 @@ impl Assembly<'_, '_> {
         let occurrences = list(document, "occurrences");
         let mut known = BTreeSet::from([0_u64]);
         known.extend(components.iter().filter_map(|c| c.get("id")?.as_u64()));
-        self.ctx.charge_entities(
-            u64_from_index(components.len() + occurrences.len()),
-            "solidcraft components",
-        )?;
+        self.ctx
+            .charge_entities(u64_from_index(components.len()), "solidcraft components")?;
         self.definitions(document, components, &known, bodies);
         self.occurrences(document, occurrences, &known, &mut outcome)?;
         Ok(outcome)
@@ -415,22 +413,30 @@ impl Assembly<'_, '_> {
         known: &BTreeSet<u64>,
         outcome: &mut StructureOutcome,
     ) -> Result<(), CodecError> {
-        let hidden: Vec<Vec<u64>> = document
+        let mut lost_paths = 0_usize;
+        let hidden: Vec<Vec<u64>> = match document
             .get("visibility")
             .and_then(|visibility| visibility.get("hidden_occurrences"))
-            .and_then(Value::as_array)
-            .map(|paths| {
-                paths
-                    .iter()
-                    .filter_map(|path| {
-                        path.as_array()?
-                            .iter()
-                            .map(Value::as_u64)
-                            .collect::<Option<Vec<u64>>>()
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+            .filter(|paths| !paths.is_null())
+        {
+            None => Vec::new(),
+            Some(Value::Array(paths)) => paths
+                .iter()
+                .filter_map(|path| {
+                    let parsed = path
+                        .as_array()
+                        .and_then(|steps| steps.iter().map(Value::as_u64).collect());
+                    if parsed.is_none() {
+                        lost_paths += 1;
+                    }
+                    parsed
+                })
+                .collect(),
+            Some(_) => {
+                lost_paths += 1;
+                Vec::new()
+            }
+        };
         self.ctx
             .charge_entities(u64_from_index(occurrences.len()), "solidcraft occurrences")?;
         // The place of each occurrence in the model, and the component in which
@@ -488,7 +494,6 @@ impl Assembly<'_, '_> {
             places.entry(parent).or_default().insert(target);
             owner.entry(parent).or_default().push(id);
         }
-        let mut lost_paths = 0_usize;
         for path in &hidden {
             let steps: Option<Vec<_>> = path.iter().map(|step| placed.get(step)).collect();
             let Some((&&(root, ..), inner)) = steps

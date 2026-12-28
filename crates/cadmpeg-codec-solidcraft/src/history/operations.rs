@@ -838,8 +838,29 @@ impl Inputs<'_> {
             axis = axis.map(|component| -component);
         }
         let span = super::linked_angle(self.scope, angle, total.abs())?;
+        let mut axis_construction = make::axis(origin, axis)?;
+        let extra: serde_json::Map<String, Value> = pattern
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(key, value)| {
+                !value.is_null()
+                    && !matches!(
+                        key.as_str(),
+                        "type" | "origin" | "axis" | "count" | "angle" | "alignment" | "reversed"
+                    )
+            })
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        if !extra.is_empty() {
+            if let Some(selection) = self.unread(&Value::Object(extra)) {
+                axis_construction
+                    .inputs
+                    .push(ConstructionInput::coincident(selection));
+            }
+        }
         Some(PatternLayout::Circular(CircularLayout::new(
-            make::axis(origin, axis)?,
+            axis_construction,
             PatternRun::new(
                 Spacing::Span {
                     count: Some(count),

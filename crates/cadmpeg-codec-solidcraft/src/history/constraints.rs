@@ -136,6 +136,7 @@ pub(super) struct Relations {
     pub(super) driven: Vec<String>,
     pub(super) native: usize,
     pub(super) dropped: usize,
+    pub(super) unlinked_params: usize,
     pub(super) omitted: Vec<(String, Vec<String>)>,
 }
 
@@ -147,6 +148,21 @@ pub(super) struct SketchScope<'s> {
 }
 
 const ANGULAR: &[&str] = &["angle", "line_angle", "arc_sweep"];
+const LINEAR: &[&str] = &[
+    "distance",
+    "distance_x",
+    "distance_y",
+    "point_line_distance",
+    "linear_diameter",
+    "point_circle_distance",
+    "line_circle_distance",
+    "circle_circle_distance",
+    "length",
+    "radius",
+    "diameter",
+    "arc_length",
+    "offset_distance",
+];
 
 impl SketchScope<'_> {
     pub(super) fn relations(
@@ -203,6 +219,65 @@ impl SketchScope<'_> {
         }
         for record in records {
             self.constraint(record, &mut relations);
+        }
+        let known_entities: BTreeSet<_> = known_curves
+            .iter()
+            .chain(self.loci.points.values())
+            .cloned()
+            .collect();
+        for (section, kind, name_prefix) in [
+            ("offsets", "solidcraft:offset", "offset"),
+            ("patterns", "solidcraft:pattern", "pattern"),
+        ] {
+            let Some(value) = body.get(section).filter(|value| !value.is_null()) else {
+                continue;
+            };
+            let Some(items) = value.as_array() else {
+                relations.dropped += 1;
+                continue;
+            };
+            let Some(native_kind) = make::text(kind) else {
+                relations.dropped += items.len();
+                continue;
+            };
+            for (index, item) in items.iter().enumerate() {
+                let name = format!("{name_prefix}:{index}");
+                let operands = ["sources", "outputs", "entities"]
+                    .into_iter()
+                    .flat_map(|field| {
+                        item.get(field)
+                            .and_then(Value::as_array)
+                            .into_iter()
+                            .flatten()
+                    })
+                    .filter_map(|entry| {
+                        entry
+                            .as_str()
+                            .or_else(|| entry.get(0).and_then(Value::as_str))
+                    })
+                    .filter_map(|entity_name| {
+                        let entity = make::entity_id(&format!("{}:{entity_name}", self.key));
+                        known_entities
+                            .contains(&entity)
+                            .then_some(Operand::Entity(entity))
+                    })
+                    .collect();
+                let make::Stated { options, omitted } = make::options(item, &[]);
+                if !omitted.is_empty() {
+                    relations.omitted.push((name.clone(), omitted));
+                }
+                self.push(
+                    relations,
+                    &name,
+                    SketchRelation::Native {
+                        kind: native_kind.clone(),
+                        operands,
+                        values: Vec::new(),
+                    },
+                    options,
+                );
+                relations.native += 1;
+            }
         }
         for (curve, index) in placing {
             let line = self.loci.curves.get(curve);
@@ -272,8 +347,21 @@ impl SketchScope<'_> {
         value: f64,
         relations: &mut Relations,
     ) -> Option<ScalarDimension> {
-        let angular = ANGULAR.contains(&kind);
-        let wanted = if angular { Kind::Angle } else { Kind::Length };
+        let wanted = if ANGULAR.contains(&kind) {
+            Kind::Angle
+        } else if LINEAR.contains(&kind) {
+            Kind::Length
+        } else {
+            if record
+                .get("param")
+                .and_then(Value::as_str)
+                .is_some_and(|p| !p.is_empty())
+            {
+                relations.unlinked_params += 1;
+            }
+            return None;
+        };
+        let angular = wanted == Kind::Angle;
         let parameter = match record.get("param").and_then(Value::as_str) {
             Some(param)
                 if self
@@ -284,7 +372,10 @@ impl SketchScope<'_> {
                 relations.driven.push(param.to_owned());
                 make::parameter_id(param)
             }
-            _ => {
+            other => {
+                if other.is_some_and(|param| !param.is_empty()) {
+                    relations.unlinked_params += 1;
+                }
                 let id = make::parameter_id(&format!("{}:{name}", self.key));
                 relations.parameters.push(DimensionParameter {
                     id: id.clone(),
@@ -312,7 +403,10 @@ impl SketchScope<'_> {
     ) -> (SketchRelation<Planar>, make::Stated) {
         let mut operands = Vec::new();
         let mut fields = Vec::new();
-        let mut skip = vec!["id", "type", "param", "value"];
+        let mut skip = vec!["id", "type"];
+        if bound.is_some() {
+            skip.extend(["param", "value"]);
+        }
         for field in ["l", "c", "a", "b", "p", "q", "center"] {
             let Some(index) = record.get(field).and_then(Value::as_u64) else {
                 continue;

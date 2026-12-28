@@ -98,6 +98,8 @@ struct Tally {
     planes: usize,
     native_constraints: usize,
     dropped_constraints: usize,
+    parameters_undecoded: usize,
+    unlinked_parameters: usize,
     omitted: Vec<Omitted>,
 }
 
@@ -272,7 +274,13 @@ impl Tally {
     /// Whether the document holds history content that no record of the design
     /// states.
     fn unread(&self) -> bool {
-        self.nameless + self.omitted.len() + self.curves + self.dropped_constraints + self.planes
+        self.nameless
+            + self.omitted.len()
+            + self.curves
+            + self.dropped_constraints
+            + self.planes
+            + self.parameters_undecoded
+            + self.unlinked_parameters
             > 0
     }
 
@@ -343,6 +351,19 @@ impl Tally {
                 "{} sketches lie on a plane that depends on the model (a datum or a midplane); \
                  their placement is unresolved",
                 self.planes
+            )));
+        }
+        if self.parameters_undecoded > 0 {
+            losses.push(SolidcraftLossCode::ParametersUndecoded.note(format!(
+                "{} parameter expressions did not evaluate and keep no cached value",
+                self.parameters_undecoded
+            )));
+        }
+        if self.unlinked_parameters > 0 {
+            losses.push(SolidcraftLossCode::ParametersUndecoded.note(format!(
+                "{} sketch dimensions name a parameter that could not be linked because its \
+                 quantity does not match or it did not evaluate",
+                self.unlinked_parameters
             )));
         }
         losses
@@ -814,6 +835,7 @@ impl Walk<'_, '_> {
         }
         self.tally.native_constraints += relations.native;
         self.tally.dropped_constraints += relations.dropped;
+        self.tally.unlinked_parameters += relations.unlinked_params;
         self.tally
             .omitted
             .extend(relations.omitted.into_iter().map(|(name, fields)| Omitted {
@@ -988,9 +1010,15 @@ impl Walk<'_, '_> {
                 .collect();
             let (value, node) = match self.scope.definition(name) {
                 Some((value, kind, node)) => (Some((value, kind)), node),
-                None => (None, None),
+                None => {
+                    self.tally.parameters_undecoded += 1;
+                    (None, None)
+                }
             };
             let declared = param.get("unit").and_then(Value::as_str);
+            let declared_kind = value
+                .map(|(_, kind)| kind)
+                .or_else(|| declared.and_then(expr::unit).map(|(kind, _)| kind));
             let integer = self
                 .integers
                 .contains(name)
@@ -1021,12 +1049,12 @@ impl Walk<'_, '_> {
                 kind: if integer.is_some() {
                     Some(ValueKind::Integer)
                 } else {
-                    value.map(|(_, kind)| value_kind(kind))
+                    declared_kind.map(value_kind)
                 },
                 unit: if integer.is_some() {
                     None
                 } else {
-                    value.and_then(|(_, kind)| unit_of(kind, declared))
+                    declared_kind.and_then(|kind| unit_of(kind, declared))
                 },
                 value: if let Some(integer) = integer {
                     Some(ParameterValue::Integer(integer))
