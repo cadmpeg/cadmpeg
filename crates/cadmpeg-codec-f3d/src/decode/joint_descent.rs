@@ -380,10 +380,8 @@ pub(crate) fn retain_complete_joint(
         *joint = descended;
         return true;
     }
-    let retained = mode == JointRebind::CompleteScopes
-        || stops_inside_insert(joint, inserted)
-        || has_external_operand(joint);
-    if retained {
+    let nested_in_insert = stops_inside_insert(joint, inserted);
+    if mode == JointRebind::CompleteScopes || nested_in_insert {
         let mut nested = joint.clone();
         if nest_residual_descent(&mut nested, children, instances) {
             losses.push(F3dLossCode::AssemblyOperandNestedPathRetained.note(format!(
@@ -394,7 +392,10 @@ pub(crate) fn retain_complete_joint(
             return true;
         }
     }
-    if mode == JointRebind::CompleteScopes || retained && has_qualified_operands(joint, instances) {
+    if mode == JointRebind::CompleteScopes
+        || (nested_in_insert || has_external_operand(joint))
+            && has_qualified_operands(joint, instances)
+    {
         losses.push(F3dLossCode::AssemblyJointSourceBindingAssumed.note(format!(
             "joint {}: the timeline feature uses the decoded joint with unresolved source operand identities; their document and occurrence bindings are assumed",
             joint.id
