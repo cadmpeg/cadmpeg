@@ -8,7 +8,7 @@
 //! (see [`super::exact`]). A face whose carriers have no such form is left
 //! out with the reason; its records go with it.
 
-use cadmpeg_ir::eval::nurbs_domain_knots;
+use cadmpeg_ir::geometry::nurbs::nurbs_domain_knots;
 use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::f64::consts::TAU;
@@ -21,7 +21,6 @@ use cadmpeg_ir::geometry::nurbs::homogeneous::{HomogeneousSpline, RANGE_ROUNDING
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::periods::{joint, pole_travel, LoopWalk};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::procedural_curves::{
     CompoundCurveConstruction, ProceduralCurveDefinition,
 };
@@ -32,6 +31,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, EdgeId, SurfaceId};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{Coedge, Edge, PcurveUse, Sense};
 use cadmpeg_lower::point_uses::span_samples;
@@ -462,11 +462,11 @@ fn meeting_gap(before: &NurbsCurve, after: &NurbsCurve) -> Result<MeetingGap, St
     let end = before
         .pole_rows()
         .point_at(before.pole_count() - 1)
-        .map(cadmpeg_ir::units::FinitePoint3::get);
+        .map(cadmpeg_ir::scalar::FinitePoint3::get);
     let start = after
         .pole_rows()
         .point_at(0)
-        .map(cadmpeg_ir::units::FinitePoint3::get);
+        .map(cadmpeg_ir::scalar::FinitePoint3::get);
     let (Some(end), Some(start)) = (end, start) else {
         return Err("a component has no control point".into());
     };
@@ -671,7 +671,7 @@ fn range_pole_uses(ir: &mut CadIr) {
             let range = records
                 .edges(coedge.edge.as_str())
                 .and_then(Edge::param_range)
-                .map(cadmpeg_ir::units::FiniteVector::get);
+                .map(cadmpeg_ir::scalar::FiniteVector::get);
             let surface = face.surface.as_str();
             match coedge_pcurve(coedge, surface, range, &records, PcurveRule::Rebuilt).ok()?? {
                 CoedgePcurve {
@@ -753,7 +753,7 @@ fn written_as_is(use_: &PcurveUse, pcurve: &Pcurve, edge_range: Option<[f64; 2]>
     }
     let stated = pcurve
         .parameter_range()
-        .map(cadmpeg_ir::units::FiniteVector::get);
+        .map(cadmpeg_ir::scalar::FiniteVector::get);
     let Ok(interval) = use_interval(use_, pcurve, edge_range).map(increasing) else {
         return false;
     };
@@ -1587,7 +1587,7 @@ fn plan_split(ir: &CadIr, edge: &str, cuts: &EdgeCuts, trims: &TrimCuts) -> Opti
         let reach = PositiveLength::new(gap.reach.next_up())?;
         points.push(Point::new(
             point.clone(),
-            cadmpeg_ir::units::FinitePoint3::new(gap.midpoint)?,
+            cadmpeg_ir::scalar::FinitePoint3::new(gap.midpoint)?,
             None,
         ));
         vertices.push(Vertex {
@@ -1660,7 +1660,7 @@ fn plan_split(ir: &CadIr, edge: &str, cuts: &EdgeCuts, trims: &TrimCuts) -> Opti
                 if let PcurveMetadata::General { form } = &pcurve.metadata {
                     let mut metadata = PcurveMetadata::general(
                         form.wrapper_reversed,
-                        cadmpeg_ir::units::FiniteVector::new(increasing(directed)),
+                        cadmpeg_ir::scalar::FiniteVector::new(increasing(directed)),
                         form.fit_tolerance(),
                     );
                     if let PcurveMetadata::General { form: written } = &mut metadata {
@@ -1927,7 +1927,7 @@ pub(super) fn convert_scope(
                 let edge = records.edges(coedge.edge.as_str());
                 let edge_range = edge
                     .and_then(cadmpeg_ir::topology::Edge::param_range)
-                    .map(cadmpeg_ir::units::FiniteVector::get);
+                    .map(cadmpeg_ir::scalar::FiniteVector::get);
                 let singular = edge.is_some_and(super::is_singular_edge);
                 let rule = if singular && rule == PcurveRule::Plane {
                     PcurveRule::AsIs
@@ -2189,7 +2189,7 @@ pub(super) fn convert_scope(
             let range = pcurve_knot_domain(&geometry);
             let mut metadata = PcurveMetadata::general(
                 None,
-                range.and_then(cadmpeg_ir::units::FiniteVector::new),
+                range.and_then(cadmpeg_ir::scalar::FiniteVector::new),
                 fit_tolerance,
             );
             if let (PcurveMetadata::General { form }, PcurveMetadata::General { form: source }) =
@@ -2229,7 +2229,7 @@ pub(super) fn convert_scope(
             geometry,
             metadata: PcurveMetadata::general(
                 None,
-                range.and_then(cadmpeg_ir::units::FiniteVector::new),
+                range.and_then(cadmpeg_ir::scalar::FiniteVector::new),
                 None,
             ),
         });

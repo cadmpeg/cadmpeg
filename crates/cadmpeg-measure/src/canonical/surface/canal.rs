@@ -26,7 +26,7 @@ use cadmpeg_ir::eval::normal_pair::NormalPair;
 use cadmpeg_ir::geometry::Curve;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
 use super::procedural::{refine, skipped, RefineCache};
 use super::{Chart, Partials, SecondPartials};
@@ -1549,7 +1549,7 @@ mod tests {
                 .into_iter()
                 .map(
                     |(x, y, weight)| cadmpeg_ir::geometry::nurbs::WeightedPole3 {
-                        point: cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, y, 2.0))
+                        point: cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(x, y, 2.0))
                             .unwrap(),
                         weight: cadmpeg_ir::scalar::NonZeroReal::new(weight).unwrap(),
                     },

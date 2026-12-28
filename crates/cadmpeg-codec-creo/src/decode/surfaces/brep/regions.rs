@@ -4,13 +4,13 @@
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::math::planar::segment::{loop_winding, PlanarSegment};
-use cadmpeg_ir::math::planar::{
+use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::numeric::planar::segment::{loop_winding, PlanarSegment};
+use cadmpeg_ir::numeric::planar::{
     circle_intersections, circle_touch, line_circle_intersections, line_circle_touch,
 };
-use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
-use cadmpeg_ir::units::FinitePoint2;
 
 use crate::decode::analytic::pcurves::unique_oriented_native_pcurve;
 use crate::uniqueness::exactly_one;
@@ -240,7 +240,7 @@ pub(super) fn simple_polygon(polygon: &[[f64; 2]]) -> bool {
                 polygon[(j + 1) % polygon.len()][0],
                 polygon[(j + 1) % polygon.len()][1],
             );
-            if cadmpeg_ir::math::planar::segments_intersect(a, b, c, d, tolerance) {
+            if cadmpeg_ir::numeric::planar::segments_intersect(a, b, c, d, tolerance) {
                 return false;
             }
         }
@@ -264,7 +264,7 @@ fn outer_region(
     } else {
         simple_polygon(polygon).then_some(())?;
     }
-    let mut bounds = cadmpeg_ir::math::planar::bounds(polygon);
+    let mut bounds = cadmpeg_ir::numeric::planar::bounds(polygon);
     let edge_curves: Vec<_> = lp
         .half_edges()
         .iter()
@@ -419,7 +419,7 @@ fn region_strictly_contains_circle(region: &OuterRegion, circle: Circle) -> bool
 fn chord_arc_outer_region(polygon: &[[f64; 2]], conservative: &[[f64; 2]]) -> Option<OuterRegion> {
     crate::decode::sweep::revolution_cap::convex_polygon_contains_circles(polygon, &[])
         .then_some(())?;
-    let bounds = cadmpeg_ir::math::planar::bounds(conservative);
+    let bounds = cadmpeg_ir::numeric::planar::bounds(conservative);
     let edges = polygon
         .iter()
         .enumerate()
@@ -619,7 +619,7 @@ pub(super) fn group_polygons(
     let areas = polygons
         .iter()
         .map(|polygon| {
-            cadmpeg_ir::math::planar::polygon_area_twice(polygon.as_slice())
+            cadmpeg_ir::numeric::planar::polygon_area_twice(polygon.as_slice())
                 .map(|area| area.get() * 0.5)
         })
         .collect::<Option<Vec<_>>>()?;
@@ -689,7 +689,7 @@ pub(super) fn group_polygons(
                         continue;
                     }
                     let [a, b, c, d] = [a, b, c, d].map(|point| Point2::new(point[0], point[1]));
-                    if cadmpeg_ir::math::planar::segments_intersect(a, b, c, d, tolerance) {
+                    if cadmpeg_ir::numeric::planar::segments_intersect(a, b, c, d, tolerance) {
                         return None;
                     }
                 }

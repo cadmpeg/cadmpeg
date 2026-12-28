@@ -7,9 +7,10 @@ use cadmpeg_core::decode::{DecodeContext, ResourceDimension, ResourceLimit};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::{native_record_id, NativeToken};
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::ExternalDocument;
 
 use crate::design::components::{neutral_transform, LocalComponentSources};
 use crate::loss::named_records::NamedRecords;

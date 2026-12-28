@@ -14,9 +14,10 @@ use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{Members, PickTarget, Picks};
-use cadmpeg_ir::geometry::{parallel, InlineSurface};
+use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::Exactness;
 
 use super::{integer_native_record, EntityKind, FeatureWalker, LiveState, Mark, MarkOwner};

@@ -66,7 +66,7 @@ fn face_on(
     for (key, position) in vertices {
         ir.geometry.points.push(Point::new(
             id(PointId::mint, key),
-            cadmpeg_ir::units::FinitePoint3::new(*position).unwrap(),
+            cadmpeg_ir::scalar::FinitePoint3::new(*position).unwrap(),
             None,
         ));
         ir.geometry

@@ -80,7 +80,7 @@ pub(in crate::families) fn interpolated_image(
         .clone()
         .zip(pairs.skip(1))
         .find(|([from, _], [to, _])| (*from..=*to).contains(&parameter))?;
-    let fraction = cadmpeg_ir::math::parameter_fraction(parameter, from, to)?.get();
+    let fraction = cadmpeg_ir::scalar::parameter_fraction(parameter, from, to)?.get();
     let image = (end - start).mul_add(fraction, start);
     image.is_finite().then_some(image)
 }

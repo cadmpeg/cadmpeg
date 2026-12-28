@@ -20,8 +20,8 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FinitePoint2;
 
 const OWNER: u32 = 408;
 const SELECTION: u32 = 410;
@@ -285,7 +285,7 @@ fn add_sketch(
         EntityDefinition, Sketch, SketchEntity, SketchPlane, SketchSolve,
     };
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
     let unit = |axis: [f64; 3]| UnitVector3::normalized(Vector3::from(axis)).unwrap();
     let placement = DesignSketchPlacement {

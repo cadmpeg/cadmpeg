@@ -75,8 +75,8 @@ fn recipe_sketch_bspline_knots_and_points() {
                 frame.origin.get(),
                 cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0)
             );
-            assert_eq!(frame.z_axis, cadmpeg_ir::units::UnitVector3::Z_AXIS);
-            assert_eq!(frame.x_axis, cadmpeg_ir::units::UnitVector3::X_AXIS);
+            assert_eq!(frame.z_axis, cadmpeg_ir::scalar::UnitVector3::Z_AXIS);
+            assert_eq!(frame.x_axis, cadmpeg_ir::scalar::UnitVector3::X_AXIS);
 
             let source_properties = decoded
                 .ir()

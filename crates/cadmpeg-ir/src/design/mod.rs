@@ -25,6 +25,7 @@ pub mod feature;
 mod identity_rewrite;
 pub mod ids;
 pub mod names;
+pub mod nested_override;
 pub mod ops;
 pub mod options;
 pub mod parameter;

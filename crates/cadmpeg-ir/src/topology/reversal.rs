@@ -4,8 +4,8 @@
 use std::collections::HashMap;
 
 use super::{AnchoredVertexUse, CoedgeId, LoopBoundary, LoopRing, PcurveUse, Sense};
-use crate::geometry::procedural_curves::DirectedParameterRange;
 use crate::identity_hash::FastBuildHasher;
+use crate::scalar::DirectedParameterRange;
 
 impl Sense {
     /// The other sense.

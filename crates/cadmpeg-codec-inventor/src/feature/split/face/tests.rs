@@ -230,7 +230,7 @@ fn sketch_face_fixture() -> (
     use cadmpeg_ir::design::ids::{FeatureId, SketchId};
     use cadmpeg_ir::design::ops::sketch::PlanarCurve;
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
-    use cadmpeg_ir::units::FinitePoint2;
+    use cadmpeg_ir::scalar::FinitePoint2;
 
     let (mut source, mut properties) = fixture(false);
     set_kind(

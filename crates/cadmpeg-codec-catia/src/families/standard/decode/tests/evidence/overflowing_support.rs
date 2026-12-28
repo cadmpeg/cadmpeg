@@ -42,7 +42,7 @@ fn native_support_helpers_preserve_session_depth_refusal() {
     });
     let points = [Point::new(
         PointId::mint("catia:test:point#depth-trigger").expect("identity grammar"),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
             .expect("finite depth-trigger point"),
         None,
     )];

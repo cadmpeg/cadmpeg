@@ -11,10 +11,11 @@ use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::{Planar, SketchOffset};
+use cadmpeg_ir::math;
 use cadmpeg_ir::math::point_grid::PointGrid;
-use cadmpeg_ir::math::{self, planar};
+use cadmpeg_ir::numeric::planar;
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::units::FinitePoint2;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -38,9 +38,9 @@ use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::{FinitePoint2, FiniteVector3, UnitVector3};
 use cadmpeg_ir::topology::owners::loops_from_faces;
 use cadmpeg_ir::transform::Turn;
-use cadmpeg_ir::units::{FinitePoint2, FiniteVector3, UnitVector3};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::{BuildHasher, Hash};
 use std::sync::Arc;
@@ -223,7 +223,7 @@ pub(super) fn direct_or_model_surface_point(
     direct: impl for<'slice> FnOnce(
         cadmpeg_ir::eval::admission::EvaluationAdmission<'slice, 'slice>,
     ) -> Result<
-        cadmpeg_ir::units::FinitePoint3,
+        cadmpeg_ir::scalar::FinitePoint3,
         EvaluationFailure<Point3>,
     >,
 ) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
@@ -650,7 +650,8 @@ pub(crate) fn blend_surface_parameter_grid_with_index_and_budget(
     }
     let mut grid = Vec::new();
     for u_index in 0..=8 {
-        let Some(u) = cadmpeg_ir::math::interpolate(domain[0], domain[1], f64::from(u_index) / 8.0)
+        let Some(u) =
+            cadmpeg_ir::scalar::interpolate(domain[0], domain[1], f64::from(u_index) / 8.0)
         else {
             return Ok(None);
         };
@@ -732,9 +733,10 @@ fn spine_axis(index: &cadmpeg_ir::index::ModelIndex<'_>, spine: &CurveId) -> Foo
     let curve = index.curves(spine.as_str(), cadmpeg_ir::index::StandardIndex);
     match curve.and_then(|curve| curve.geometry.solved()) {
         Some(SolvedCurveGeometry::Nurbs(nurbs)) => {
-            cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs).map_or(FootAxis::Free, |domain| {
-                FootAxis::over(domain.into(), nurbs.periodic())
-            })
+            cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
+                .map_or(FootAxis::Free, |domain| {
+                    FootAxis::over(domain.into(), nurbs.periodic())
+                })
         }
         _ => FootAxis::Free,
     }
@@ -889,7 +891,7 @@ fn search_blend_surface_foot(
         let (u, v) = (u.get(), v.get());
         let Some(position) = point_at(u, v)?
             .filter(|position| !definitely_farther(*position, point, limit))
-            .and_then(cadmpeg_ir::units::FinitePoint3::new)
+            .and_then(cadmpeg_ir::scalar::FinitePoint3::new)
         else {
             return Ok(None);
         };
@@ -3114,7 +3116,7 @@ fn closest_contact_pcurve_parameter_with_geometry_and_budget(
     let Some((domain, periodic)) = pcurve_domain(contact_pcurve) else {
         return Ok(None);
     };
-    let Ok(interval) = cadmpeg_ir::topology::ParameterInterval::new(domain) else {
+    let Ok(interval) = cadmpeg_ir::scalar::ParameterInterval::new(domain) else {
         return Ok(None);
     };
     let normalize = |parameter: f64| {
@@ -3148,7 +3150,7 @@ fn closest_contact_pcurve_parameter_with_geometry_and_budget(
         };
     let mut best = None;
     for index in 0..=COARSE_CONTACT_PCURVE_SEARCH_INTERVALS {
-        let Some(parameter) = cadmpeg_ir::math::interpolate(
+        let Some(parameter) = cadmpeg_ir::scalar::interpolate(
             domain[0],
             domain[1],
             {
@@ -3212,7 +3214,7 @@ fn closest_contact_pcurve_parameter_with_geometry_and_budget(
             else {
                 return Ok(None);
             };
-            Ok(cadmpeg_ir::units::FinitePoint3::new(point))
+            Ok(cadmpeg_ir::scalar::FinitePoint3::new(point))
         },
         |uv| {
             cadmpeg_ir::eval::finite_or_refusal(
@@ -3252,7 +3254,7 @@ fn closest_pcurve_parameter_from_coarse_grid(
     };
     let mut closest = None;
     for index in 0..=COARSE_PCURVE_SEARCH_INTERVALS {
-        let Some(parameter) = cadmpeg_ir::math::interpolate(
+        let Some(parameter) = cadmpeg_ir::scalar::interpolate(
             domain[0],
             domain[1],
             {
@@ -3304,7 +3306,7 @@ fn closest_pcurve_parameter_from_seed(
     let Some((domain, periodic)) = pcurve_domain(pcurve) else {
         return Ok(None);
     };
-    let Ok(interval) = cadmpeg_ir::topology::ParameterInterval::new(domain) else {
+    let Ok(interval) = cadmpeg_ir::scalar::ParameterInterval::new(domain) else {
         return Ok(None);
     };
     let Some(seed) = cadmpeg_ir::scalar::FiniteReal::new(seed) else {
@@ -3323,7 +3325,8 @@ fn closest_pcurve_parameter_from_seed(
             return Ok(None);
         };
         let tangent = cadmpeg_ir::eval::finite_or_refusal(lifted.tangent)?;
-        let Some(point) = cadmpeg_ir::units::FinitePoint3::new(Point3::new(uv.u, uv.v, 0.0)) else {
+        let Some(point) = cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(uv.u, uv.v, 0.0))
+        else {
             return Ok(None);
         };
         let partials = tangent
@@ -3542,13 +3545,13 @@ fn rational_squared_distance_derivative<const DIMENSION: usize>(
         .try_fold(0.0_f64, |scale, value| {
             value.is_finite().then_some(scale.max(value.abs()))
         })?;
-    let exponent = cadmpeg_ir::math::power_of_two_bound(scale)?;
+    let exponent = cadmpeg_ir::scalar::power_of_two_bound(scale)?;
     let mut normalized_controls = Vec::new();
     normalized_controls.try_reserve_exact(controls.len()).ok()?;
     for control in controls {
         let mut normalized = *control;
         for value in &mut normalized {
-            let scaled = cadmpeg_ir::math::scale_power_of_two(*value, -exponent)?;
+            let scaled = cadmpeg_ir::scalar::scale_power_of_two(*value, -exponent)?;
             *value = scaled.get();
         }
         normalized_controls.push(normalized);
@@ -3710,7 +3713,7 @@ pub fn scalar_bezier_roots_with_budget(
         if scalar_bernstein_sign_variations(&span.controls) == 0 {
             continue;
         }
-        let middle = cadmpeg_ir::math::interpolate(span.domain[0], span.domain[1], 0.5)?;
+        let middle = cadmpeg_ir::scalar::interpolate(span.domain[0], span.domain[1], 0.5)?;
         let middle = middle.get();
         if middle == span.domain[0] || middle == span.domain[1] {
             let first_value =
@@ -3736,8 +3739,8 @@ pub fn scalar_bezier_roots_with_budget(
     }
     parameters.sort_by(f64::total_cmp);
     parameters.dedup_by(|first, second| {
-        let first = cadmpeg_ir::math::parameter_fraction(*first, domain[0], domain[1]);
-        let second = cadmpeg_ir::math::parameter_fraction(*second, domain[0], domain[1]);
+        let first = cadmpeg_ir::scalar::parameter_fraction(*first, domain[0], domain[1]);
+        let second = cadmpeg_ir::scalar::parameter_fraction(*second, domain[0], domain[1]);
         first.zip(second).is_some_and(|(first, second)| {
             (first.get() - second.get()).abs() <= 64.0 * f64::EPSILON
         })
@@ -3809,7 +3812,7 @@ fn bezier_control<const DIMENSION: usize>(
     parameter: f64,
     domain: [f64; 2],
 ) -> [f64; DIMENSION] {
-    let fraction = cadmpeg_ir::math::parameter_fraction(parameter, domain[0], domain[1])
+    let fraction = cadmpeg_ir::scalar::parameter_fraction(parameter, domain[0], domain[1])
         .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get);
     cadmpeg_ir::geometry::nurbs::bezier::value(controls, fraction)
 }
@@ -3853,7 +3856,7 @@ fn canonical_periodic_parameter(domain: [f64; 2], periodic: bool, parameter: f64
     if !periodic {
         return parameter;
     }
-    cadmpeg_ir::math::wrap_parameter(parameter, domain[0], domain[1])
+    cadmpeg_ir::scalar::wrap_parameter(parameter, domain[0], domain[1])
         .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get)
 }
 
@@ -4573,7 +4576,7 @@ fn projected_contact_parameters_with_index_and_budget(
             radius + tolerance,
             geometry_budget,
         )?
-        .map(cadmpeg_ir::units::FinitePoint2::get),
+        .map(cadmpeg_ir::scalar::FinitePoint2::get),
         None => {
             let offset = offset_surface_parameters_with_tolerance_with_index_and_budget(
                 index,
@@ -4734,7 +4737,7 @@ pub(super) fn model_curve_point_with_index_and_budget(
                 cadmpeg_ir::eval::decode::curve_point(admission, &carrier.geometry, parameter)
             }),
     )
-    .map(|point| point.map(cadmpeg_ir::units::FinitePoint3::get))
+    .map(|point| point.map(cadmpeg_ir::scalar::FinitePoint3::get))
 }
 
 fn model_curve_tangent_with_index_and_budget(
@@ -4752,7 +4755,7 @@ fn model_curve_tangent_with_index_and_budget(
                 cadmpeg_ir::eval::decode::curve_tangent(admission, &carrier.geometry, parameter)
             }),
     )
-    .map(|tangent| tangent.and_then(cadmpeg_ir::units::FiniteVector3::unit_nonzero))
+    .map(|tangent| tangent.and_then(cadmpeg_ir::scalar::FiniteVector3::unit_nonzero))
 }
 
 #[cfg(test)]
@@ -5738,7 +5741,7 @@ pub(super) fn section_parameter_flipped(geometry: &PcurveGeometry) -> Option<Pcu
     nurbs
         .try_map_control_points(|_, point| {
             let Point2 { u, v } = point.get();
-            cadmpeg_ir::units::FinitePoint2::new(Point2::new(u, 1.0 - v)).ok_or(())
+            cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(u, 1.0 - v)).ok_or(())
         })
         .ok()?;
     Some(PcurveGeometry::Nurbs { nurbs })

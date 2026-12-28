@@ -128,11 +128,7 @@ fn shared_sheet_centers_incident_endpoints_within_the_surface_tolerance() {
     let mut records = BTreeMap::new();
     reconcile_admitted_vertices(&mut patches, &BTreeSet::from([0, 1]), &mut records);
     for side in patches.iter().flat_map(|patch| &patch.sides) {
-        for (&(vertex, point), t) in side
-            .vertices
-            .iter()
-            .zip(side.curve.full_knot_endpoints().endpoints())
-        {
+        for (&(vertex, point), t) in side.vertices.iter().zip(side.curve.full_knot_endpoints()) {
             if vertex == 1 {
                 assert!((point.x - 1.00075).abs() < 1.0e-12);
                 assert!(

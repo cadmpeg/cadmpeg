@@ -10,7 +10,7 @@ use cadmpeg_ir::eval::{
 };
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
 use crate::nurbs::nurbs_surface_parameter_domain;
 
@@ -91,7 +91,7 @@ impl<'a> OffsetNurbs<'a> {
 fn still_intervals(nurbs: &NurbsSurface) -> [Vec<Still>; 2] {
     let (u_count, v_count) = (nurbs.u_count(), nurbs.v_count());
     let moves = |from: [usize; 2], to: [usize; 2]| {
-        let pole = |[u, v]: [usize; 2]| nurbs.pole(u, v).map(cadmpeg_ir::units::FinitePoint3::get);
+        let pole = |[u, v]: [usize; 2]| nurbs.pole(u, v).map(cadmpeg_ir::scalar::FinitePoint3::get);
         let weight = |[u, v]: [usize; 2]| {
             nurbs
                 .weight(u, v)

@@ -499,9 +499,9 @@ fn a_named_or_pcurve_bearing_curve_bounded_face_keeps_the_sheet_a_shell() {
     use cadmpeg_ir::geometry::pcurve::{
         Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs, PcurveNurbsPoles,
     };
-    use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
     use cadmpeg_ir::ids::PcurveId;
     use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::scalar::DirectedParameterRange;
     use cadmpeg_ir::topology::PcurveUse;
     let source = decode_source(include_bytes!(
         "../../../tests/fixtures/ap242_geometric_set.p21"
@@ -555,8 +555,8 @@ fn a_named_or_pcurve_bearing_curve_bounded_face_keeps_the_sheet_a_shell() {
 fn disc_split_into_two_edges() -> CadIr {
     use cadmpeg_ir::ids::{CoedgeId, EdgeId, PointId, VertexId};
     use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::topology::{EdgeCarrier, EdgeEnds, Point, Vertex};
-    use cadmpeg_ir::units::FinitePoint3;
     let source = decode_source(include_bytes!(
         "../../../tests/fixtures/ap242_geometric_set.p21"
     ));

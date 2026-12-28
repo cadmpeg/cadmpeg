@@ -3,8 +3,8 @@
 
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{FiniteReal, Magnification, NonNegativeReal, NonZeroReal, PositiveReal};
-use cadmpeg_ir::units::FinitePoint3;
 
 /// At least two finite, spatially distinct chart points with native parameters.
 #[derive(Debug, Clone, PartialEq)]
@@ -614,7 +614,7 @@ mod tests {
 mod admission_tests {
     use super::{ChartPreamble, ChartSamples};
     use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::units::FinitePoint3;
+    use cadmpeg_ir::scalar::FinitePoint3;
 
     fn points() -> Vec<FinitePoint3> {
         [0.0, 1000.0, 2000.0]

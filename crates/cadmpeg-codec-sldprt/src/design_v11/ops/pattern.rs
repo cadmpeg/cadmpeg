@@ -22,10 +22,10 @@ use cadmpeg_ir::design::ops::shared::{
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{NativeOwner, OrderedSelection, PickTarget, Picked};
 use cadmpeg_ir::design::units::ValueKind;
-use cadmpeg_ir::geometry::derive_reference_direction;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::reference::derive_reference_direction;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
 use super::super::names::Copies;
 use super::sizes::{ANGLE, LENGTH};

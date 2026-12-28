@@ -26,8 +26,8 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{Body, BodyKind, Point};
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::SourceFidelity;
 
 use crate::geometry_admission::Note;
