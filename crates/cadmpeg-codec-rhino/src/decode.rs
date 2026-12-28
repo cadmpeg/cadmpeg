@@ -1916,10 +1916,7 @@ impl<'a> DecodeContext<'a> {
                 cadmpeg_ir::document::procedural::ProceduralIndex::new(&ir.geometry);
             for (owner, moved) in kept {
                 let id = moved.id.as_str().to_owned();
-                if admission
-                    .add_surface(&mut ir.geometry, &owner, moved)?
-                    .is_err()
-                {
+                if admission.add(&mut ir.geometry, &owner, moved)?.is_err() {
                     annotations.remove_entity(&id);
                     omitted.insert(id);
                 }
@@ -4893,7 +4890,7 @@ fn stage_brep_procedural_surface(
     staged.links.push(procedure.id.to_string());
     staged.draft.geometry_mut().surfaces.push(surface);
     procedural_admission
-        .add_surface(staged.draft.geometry_mut(), &surface_id, procedure)?
+        .add(staged.draft.geometry_mut(), &surface_id, procedure)?
         .map_err(|error| crate::geometry_error::GeometryError::unpositioned(error.to_string()))?;
     Ok(surface_id)
 }

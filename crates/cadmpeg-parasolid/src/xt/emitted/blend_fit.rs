@@ -2852,7 +2852,7 @@ mod tests {
                     } else {
                         1.0 - v
                     };
-                    let point = cadmpeg_ir::eval::surface_partials_solved(&ctx, &surface, u, v)
+                    let point = cadmpeg_ir::eval::surface_partials(&ctx, &surface, u, v)
                         .unwrap()
                         .into_raw()
                         .point;
@@ -2862,7 +2862,7 @@ mod tests {
             for u in [0.0, 2.0] {
                 for sample in 0..=16 {
                     let v = f64::from(sample) / 16.0;
-                    let point = cadmpeg_ir::eval::surface_partials_solved(&ctx, &surface, u, v)
+                    let point = cadmpeg_ir::eval::surface_partials(&ctx, &surface, u, v)
                         .unwrap()
                         .into_raw()
                         .point;
@@ -2945,7 +2945,7 @@ mod tests {
                 (0.0, Point3::new(1.0, u, 0.0)),
                 (1.0, Point3::new(0.0, u, 1.0)),
             ] {
-                let point = cadmpeg_ir::eval::surface_partials_solved(&ctx, &surface, u, v)
+                let point = cadmpeg_ir::eval::surface_partials(&ctx, &surface, u, v)
                     .unwrap()
                     .into_raw()
                     .point;
@@ -3025,15 +3025,11 @@ mod tests {
                             continue;
                         }
                         let v = f64::from(across) / 16.0;
-                        let point = cadmpeg_ir::eval::surface_partials_solved(
-                            &ctx,
-                            &surface,
-                            direction * y,
-                            v,
-                        )
-                        .unwrap()
-                        .into_raw()
-                        .point;
+                        let point =
+                            cadmpeg_ir::eval::surface_partials(&ctx, &surface, direction * y, v)
+                                .unwrap()
+                                .into_raw()
+                                .point;
                         assert!((point.y - y).abs() <= super::BLEND_FIT_TOLERANCE_MM);
                         assert!(
                             ((point.x - 1.0).hypot(point.z - 1.0) - 1.0).abs()
@@ -3156,7 +3152,7 @@ mod tests {
         assert_eq!(fitted.surface.u_knots(), prior.surface.u_knots());
         let surface = SolvedSurfaceGeometry::Nurbs(fitted.surface);
         for expected in boundary {
-            let point = cadmpeg_ir::eval::surface_partials_solved(&ctx, &surface, expected.y, 0.0)
+            let point = cadmpeg_ir::eval::surface_partials(&ctx, &surface, expected.y, 0.0)
                 .unwrap()
                 .into_raw()
                 .point;
@@ -3198,10 +3194,9 @@ mod tests {
                 let u = fitted.u_knots().as_slice();
                 let middle = u[0].midpoint(u[u.len() - 1]);
                 let geometry = SolvedSurfaceGeometry::Nurbs(fitted.clone());
-                let partials =
-                    cadmpeg_ir::eval::surface_partials_solved(&ctx, &geometry, middle, 0.5)
-                        .unwrap()
-                        .into_raw();
+                let partials = cadmpeg_ir::eval::surface_partials(&ctx, &geometry, middle, 0.5)
+                    .unwrap()
+                    .into_raw();
                 let mut normal = partials.du.cross(partials.dv);
                 if fitted.normal_reversed() {
                     normal = Vector3::new(-normal.x, -normal.y, -normal.z);
@@ -3383,7 +3378,7 @@ mod tests {
                 (0.0, Point3::new(1.0, y, 0.0)),
                 (1.0, Point3::new(0.0, y, 1.0)),
             ] {
-                let point = cadmpeg_ir::eval::surface_partials_solved(&ctx, &geometry, t, v)
+                let point = cadmpeg_ir::eval::surface_partials(&ctx, &geometry, t, v)
                     .unwrap()
                     .into_raw()
                     .point;
@@ -3612,7 +3607,7 @@ mod tests {
         for station in 0..=12 {
             let u = std::f64::consts::FRAC_PI_2 * 1.0e-3 * f64::from(station) / 12.0;
             for (v, radius, height) in [(0.0, ring, 0.0), (1.0, pipe_radius, pipe_height)] {
-                let point = cadmpeg_ir::eval::surface_partials_solved(&ctx, &surface, u, v)
+                let point = cadmpeg_ir::eval::surface_partials(&ctx, &surface, u, v)
                     .unwrap()
                     .into_raw()
                     .point;
@@ -3723,7 +3718,7 @@ mod tests {
                 (0.0, Point3::new(1.0, u, 0.0)),
                 (1.0, Point3::new(0.0, u, 1.0)),
             ] {
-                let point = cadmpeg_ir::eval::surface_partials_solved(&ctx, &surface, u, v)
+                let point = cadmpeg_ir::eval::surface_partials(&ctx, &surface, u, v)
                     .unwrap()
                     .into_raw()
                     .point;
@@ -3834,7 +3829,7 @@ mod tests {
                 let policy = DecodePolicy::service();
                 let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
                 for v in [0.0, 0.5, 1.0] {
-                    let point = cadmpeg_ir::eval::surface_partials_solved(&ctx, &surface, tip, v)
+                    let point = cadmpeg_ir::eval::surface_partials(&ctx, &surface, tip, v)
                         .unwrap()
                         .into_raw()
                         .point;
@@ -3994,7 +3989,7 @@ mod tests {
                 for step in 0..=20 {
                     let u = low + (high - low) * f64::from(step) / 20.0;
                     for v in [0.0, 0.4, 1.0] {
-                        let on = cadmpeg_ir::eval::surface_partials_solved(&ctx, &surface, u, v)
+                        let on = cadmpeg_ir::eval::surface_partials(&ctx, &surface, u, v)
                             .unwrap()
                             .into_raw()
                             .point;
@@ -4009,6 +4004,7 @@ mod tests {
                     middle,
                     None,
                     2.0 * fitted.fit_tolerance,
+                    None,
                 )
                 .unwrap();
                 assert!(nearest.is_some(), "{sweep}");

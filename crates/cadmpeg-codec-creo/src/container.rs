@@ -3271,7 +3271,7 @@ pub(crate) fn scan_bytes<'a>(
         .chain(&scoped_nonvisible_topology_rows)
         .cloned()
         .collect();
-    let (half_edges, loops) = topology::build(&joined_topology_rows)?;
+    let (half_edges, loops) = topology::build(&joined_topology_rows);
     let vertex_orbits = topology::vertex_orbits(&half_edges)?;
     let mut face_components = topology::face_components(&curve_topology_rows)?;
     topology::extend_component_curves(&mut face_components, &joined_topology_rows);
@@ -3343,8 +3343,11 @@ pub(crate) fn scan_bytes<'a>(
         |_| true,
     )?;
     let (feature_definitions, raw_replay_definitions) = feature_definitions_and_replays(sections)?;
-    let feature_definitions =
-        feature::definitions::bind_definition_owners(feature_definitions, &feature_geometry_tables);
+    let feature_definitions = feature::definitions::bind_definition_owners(
+        feature_definitions,
+        &feature_geometry_tables,
+        &BTreeSet::new(),
+    );
     let mut feature_definitions = feature::definitions::bind_trimmed_definition_owners(
         feature_definitions,
         &feature_entity_tables,
@@ -3362,8 +3365,11 @@ pub(crate) fn scan_bytes<'a>(
         &feature_entity_tables,
         &claimed_definition_owners,
     );
-    let replay_definitions =
-        feature::definitions::bind_definition_owners(replay_definitions, &feature_geometry_tables);
+    let replay_definitions = feature::definitions::bind_definition_owners(
+        replay_definitions,
+        &feature_geometry_tables,
+        &claimed_definition_owners,
+    );
     append_feature_definitions(&mut feature_definitions, replay_definitions);
     feature_definitions
         .as_mut_slice()

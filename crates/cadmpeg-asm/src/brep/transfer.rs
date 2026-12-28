@@ -368,10 +368,10 @@ fn attach_constructions(
     )>,
 ) -> Result<(), CodecError> {
     geometry
-        .add_procedural_surfaces(surfaces)?
+        .add_procedural_batch(surfaces)?
         .map_err(CodecError::malformed)?;
     geometry
-        .add_procedural_curves(curves)?
+        .add_procedural_batch(curves)?
         .map_err(CodecError::malformed)
 }
 

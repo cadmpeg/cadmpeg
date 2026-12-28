@@ -3376,7 +3376,7 @@ fn e5_offset_point(
     let partials = match &base.procedure {
         None => match base.geometry.solved() {
             Some(solved) => cadmpeg_ir::eval::finite_or_refusal(
-                cadmpeg_ir::eval::surface_partials_solved(ctx, solved, u, v),
+                cadmpeg_ir::eval::surface_partials(ctx, solved, u, v),
             )?
             .map(|at| {
                 let raw = at.into_raw();

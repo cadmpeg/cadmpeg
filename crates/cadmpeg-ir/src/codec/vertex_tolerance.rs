@@ -58,7 +58,7 @@ use crate::eval::carrier_ends::{
     compared_chunks, pcurve_image_comparisons, ComparedCarrier, CurveEndComparisons,
     VertexComparison,
 };
-use crate::eval::decode::{curve_point, surface_point_solved};
+use crate::eval::decode::{curve_point, surface_point};
 use crate::eval::finite_or_refusal;
 use crate::geometry::{Curve, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::identity_hash::FastBuildHasher;
@@ -1036,14 +1036,11 @@ fn surface_distance(
         return Ok(None);
     };
     let parameters = parameters.get();
-    Ok(finite_or_refusal(surface_point_solved(
-        ctx,
-        solved,
-        parameters.u,
-        parameters.v,
-    ))?
-    .map(|at| Point3::distance(at.get(), point))
-    .filter(|distance| distance.is_finite()))
+    Ok(
+        finite_or_refusal(surface_point(ctx, solved, parameters.u, parameters.v))?
+            .map(|at| Point3::distance(at.get(), point))
+            .filter(|distance| distance.is_finite()),
+    )
 }
 
 fn clears(carrier: ComparedCarrier<'_>, point: Point3, radius: f64) -> bool {

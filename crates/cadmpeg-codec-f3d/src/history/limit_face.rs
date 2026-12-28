@@ -12,6 +12,7 @@ use super::face_operand_history::{FaceNames, OwnNameFace};
 use super::face_recipe::{own_name::named_faces, FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
 use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
+use crate::design::scope_members::OperandPlaces;
 use crate::design::sketches::Sketch;
 use crate::loss::F3dLossCode;
 use cadmpeg_core::decode::WorkBudget;
@@ -164,6 +165,7 @@ pub(crate) fn bind(
     sketches: &[Sketch],
     input: &mut Inputs<'_>,
 ) -> Result<Vec<BoundFace>, CodecError> {
+    let mut places = None;
     let mut kept = Vec::new();
     for extrusion in extrusions {
         let travel = &extrusion.travel;
@@ -186,16 +188,20 @@ pub(crate) fn bind(
             .filter_map(|(id, start, offset, is_sole)| {
                 let group = sole(input.groups.iter().filter(|group| group.id == id))?;
                 let stream = cadmpeg_f3d_native::ids::native_stream(&group.id);
-                input
-                    .operands
-                    .iter()
-                    .any(|operand| is_member(operand, group, stream))
-                    .then_some((group, start, offset, is_sole))
+                let operands = places
+                    .get_or_insert_with(|| OperandPlaces::of(input.operands))
+                    .list(input.operands);
+                let held = group.members().iter().any(|member| {
+                    operands
+                        .at(group, member.value)
+                        .any(|operand| is_member(operand, group, stream))
+                });
+                held.then_some((group, start, offset, is_sole))
             })
             .collect();
-        if qualifying.is_empty() {
+        let Some(places) = places.as_ref().filter(|_| !qualifying.is_empty()) else {
             continue;
-        }
+        };
         let Some(state) = super::face_selections::scope_selection_state(
             extrusion.scope,
             input.scope_histories,
@@ -229,7 +235,7 @@ pub(crate) fn bind(
                 travel,
                 extrusion.scope,
                 input.groups,
-                input.operands,
+                &places.list(input.operands),
                 current,
             )?;
             let sweep = frame.and_then(|frame| {

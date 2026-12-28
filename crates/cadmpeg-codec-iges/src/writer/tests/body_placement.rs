@@ -8,7 +8,7 @@ use cadmpeg_core::decode::test_support::service_decode_context;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::eval::decode::{pcurve_uv, surface_point_solved};
+use cadmpeg_ir::eval::decode::{pcurve_uv, surface_point};
 use cadmpeg_ir::examples::{add_document_root, unit_cube};
 use cadmpeg_ir::geometry::pcurve::PcurveMetadata;
 use cadmpeg_ir::geometry::SurfaceGeometry;
@@ -360,7 +360,7 @@ fn body_pcurve_ends(read: &CadIr) -> Vec<Vec<[f64; 3]>> {
                             let uv = pcurve_uv(&ctx, &pcurve.geometry, parameter)
                                 .expect("a parameter point")
                                 .get();
-                            let point = surface_point_solved(&ctx, support, uv.u, uv.v)
+                            let point = surface_point(&ctx, support, uv.u, uv.v)
                                 .expect("a point on the support")
                                 .get();
                             positions.push([point.x, point.y, point.z]);
