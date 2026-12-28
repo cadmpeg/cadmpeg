@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{Curve, Point, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface};
+use cadmpeg_ir::geometry::{Curve, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface};
 use cadmpeg_ir::ids::{CurveId, PointId, ProductDefinitionId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::pmi::{DatumTargetForm, PmiDefinition, PmiQuantity, PmiTarget};
@@ -14,7 +14,7 @@ use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::scalar::{NonzeroVector, UnitVector3};
-use cadmpeg_ir::topology::{Edge, Face, Vertex};
+use cadmpeg_ir::topology::{Edge, Face, Point, Vertex};
 use cadmpeg_ir::transform::Transform;
 
 use super::super::geometry::{placement_transform, GeometryData};
