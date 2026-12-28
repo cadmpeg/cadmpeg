@@ -54,12 +54,13 @@ fn block_appended_after_completed_native_directory_remains_malformed() {
         .expect("verified local blocks are kept");
     assert!(
         decoded
+            .report()
             .losses
             .iter()
             .any(|loss| loss.code.local_code() == "record.unreadable"
                 && loss.message.contains("native-directory")),
         "{:?}",
-        decoded.losses
+        decoded.report().losses
     );
 }
 fn is_property(row: &&mut SourceAttribute) -> bool {

@@ -524,12 +524,13 @@ fn frozen_invalid_cache_fixture(name: &str, bytes: &[u8]) -> bool {
         .expect("CRC-verified local block is kept when the cache grid is invalid");
     assert!(
         decoded
+            .report()
             .losses
             .iter()
             .any(|loss| loss.code.local_code() == "record.unreadable"
                 && loss.message.contains("native-directory")),
         "{:?}",
-        decoded.losses
+        decoded.report().losses
     );
     true
 }
