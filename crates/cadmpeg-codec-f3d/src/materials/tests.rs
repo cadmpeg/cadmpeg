@@ -1629,11 +1629,11 @@ fn odd_guid_and_conflicting_appearances_keep_first_reading_and_charge_loss() {
 
 #[test]
 fn conflicting_physical_materials_keep_first_and_description_names_material() {
-    let phys_record = |guid: &str, base: &str, label: &str| {
+    fn phys_record<'a>(guid: &'a str, base: &'a str, label: &str) -> (&'a str, &'a str, Vec<u8>) {
         let mut values = Vec::new();
         super::push_lp_text(&mut values, label).unwrap();
         (guid, base, values)
-    };
+    }
     let make_protein = |records: &[(&str, &str, Vec<u8>)], description: &str| {
         let mut instance = Vec::new();
         for (guid, base, values) in records {

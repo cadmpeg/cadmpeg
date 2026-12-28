@@ -944,7 +944,7 @@ pub(crate) fn decode_assets<'a>(
         out.append(&mut entry.appearances);
     }
     out.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
-    let mut kept = Vec::with_capacity(out.len());
+    let mut kept = Vec::<Appearance>::with_capacity(out.len());
     for appearance in out {
         match kept.last() {
             Some(previous) if previous.id == appearance.id => {
