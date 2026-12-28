@@ -37,7 +37,7 @@ use super::planes::{
     placed_planes, topology_bound_plane, BoundaryLine,
 };
 use super::stored_samples::EPS_STORED_SAMPLE;
-use super::vertices::{solved_topological_vertices, VisibleModelCurves};
+use super::vertices::{solve_topological_vertices, VisibleModelCurves};
 use crate::curve::ChartPaths;
 use crate::plane::PlaneEquation;
 use crate::uniqueness::{exactly_one, UniqueById};
@@ -80,23 +80,28 @@ pub(super) fn stored_plane_contradicts_boundary(
         })
 }
 
+pub(in crate::decode) type CachedTopologicalVertices = BTreeMap<u32, [f64; 3]>;
+
 pub(in crate::decode) fn transfer_topology_bound_planes(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
     nurbs_endpoint_witnesses: &BTreeSet<CurveId>,
+    carrier_state: &PlacedCarrierState<'_>,
     source_carriers: &mut SourceUnitCarriers,
-) -> Result<usize, cadmpeg_core::CodecError> {
-    let carriers = placed_carriers(ctx, scan, ir, source_carriers)?;
-    let solved_vertices = solved_topological_vertices(
+) -> Result<(usize, Option<CachedTopologicalVertices>), cadmpeg_core::CodecError> {
+    let carriers = carrier_state.carriers(ctx, scan, ir, source_carriers)?;
+    let solved_vertices = solve_topological_vertices(
         ctx,
         scan,
         ir,
         &carriers,
         nurbs_endpoint_witnesses,
         source_carriers,
-    )?;
+    )?
+    .points;
+    let mut changed = false;
     let vertex_faces =
         crate::topology::vertex_incident_faces(&scan.topology.vertices, &scan.topology.half_edges);
     let unique_rows = crate::identity::uniquely_identified_rows(&scan.surfaces.rows, |row| row.id);
@@ -175,6 +180,12 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
             if !conflict {
                 continue;
             }
+            changed = true;
+            let tag = if existing_count == 1 {
+                "conflicting_topology_plane_carrier"
+            } else {
+                "duplicate_topology_plane_carrier"
+            };
             for &index in existing {
                 source_carriers.replace_surface_geometry(
                     ctx,
@@ -182,6 +193,7 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
                     SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
                         record: geometry_section_record(scan, row.offset)?,
                     }),
+                    tag,
                 )?;
             }
             annotate(
@@ -189,11 +201,7 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
                 &id,
                 "VisibGeom",
                 cadmpeg_core::decode::u64_from_index(row.offset),
-                if existing_count == 1 {
-                    "conflicting_topology_plane_carrier"
-                } else {
-                    "duplicate_topology_plane_carrier"
-                },
+                tag,
                 Exactness::Unknown,
             )?;
             continue;
@@ -207,6 +215,7 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
             continue;
         };
         source_carriers.mark_topology_bound_plane(id.clone());
+        changed = true;
         source_carriers.admit_row_surface(
             ctx,
             ir,
@@ -222,7 +231,15 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
         )?;
         transferred += 1;
     }
-    Ok(transferred)
+    Ok((transferred, (!changed).then_some(solved_vertices)))
+}
+
+pub(in crate::decode) enum TopologicalVertexSource<'a, 's> {
+    Solve {
+        carrier_state: &'a PlacedCarrierState<'s>,
+        nurbs_endpoint_witnesses: &'a BTreeSet<CurveId>,
+    },
+    Cached(CachedTopologicalVertices),
 }
 
 pub(in crate::decode) fn transfer_topology_bound_cylinders(
@@ -230,18 +247,27 @@ pub(in crate::decode) fn transfer_topology_bound_cylinders(
     scan: &ContainerScan,
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
-    nurbs_endpoint_witnesses: &BTreeSet<CurveId>,
+    vertices: TopologicalVertexSource<'_, '_>,
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<usize, cadmpeg_core::CodecError> {
-    let carriers = placed_carriers(ctx, scan, ir, source_carriers)?;
-    let solved_vertices = solved_topological_vertices(
-        ctx,
-        scan,
-        ir,
-        &carriers,
-        nurbs_endpoint_witnesses,
-        source_carriers,
-    )?;
+    let solved_vertices = match vertices {
+        TopologicalVertexSource::Cached(cached) => cached,
+        TopologicalVertexSource::Solve {
+            carrier_state,
+            nurbs_endpoint_witnesses,
+        } => {
+            let carriers = carrier_state.carriers(ctx, scan, ir, source_carriers)?;
+            solve_topological_vertices(
+                ctx,
+                scan,
+                ir,
+                &carriers,
+                nurbs_endpoint_witnesses,
+                source_carriers,
+            )?
+            .points
+        }
+    };
     let model_curves = VisibleModelCurves::new(&ir.geometry.curves);
     let mut face_loops = BTreeMap::<u32, Vec<_>>::new();
     for lp in &scan.topology.loops {
@@ -345,6 +371,7 @@ pub(in crate::decode) fn transfer_topology_bound_cylinders(
                 ctx,
                 &mut ir.geometry.surfaces[existing_indices[0]],
                 geometry,
+                "topology_bound_cylinder",
             )?;
             row.reversed
         } else {
@@ -560,14 +587,9 @@ fn topology_bound_cylinder_frame(
 }
 
 fn uv_agrees(first: [f64; 2], second: [f64; 2]) -> bool {
-    let scale = first[0]
-        .abs()
-        .max(second[0].abs())
-        .max(first[1].abs())
-        .max(second[1].abs())
-        .max(1.0);
+    let axial_scale = first[1].abs().max(second[1].abs()).max(1.0);
     let delta = nearest_turn(first[0] - second[0], 0.0, std::f64::consts::TAU);
-    delta.abs() <= 1.0e-5 * scale && (first[1] - second[1]).abs() <= 1.0e-5 * scale
+    delta.abs() <= 1.0e-5 && (first[1] - second[1]).abs() <= 1.0e-5 * axial_scale
 }
 
 fn surface_uv(geometry: &SurfaceGeometry, point: [f64; 3]) -> Option<[f64; 2]> {
@@ -760,8 +782,9 @@ pub(in crate::decode) fn retain_unresolved_surface_carriers(
     }
     let joined_topology_rows: Vec<_> = scan.curves.joined_topology_rows().cloned().collect();
     for row in crate::identity::uniquely_identified_rows(&joined_topology_rows, |row| row.id) {
-        let (curve_namespace, section_name) = scan.curves.curve_namespace(row.id);
-        let id = crate::identity::compose_checked::<CurveId>(curve_namespace, row.id)?;
+        let vis = scan.curves.visibility(row.id);
+        let section_name = vis.section;
+        let id = crate::identity::compose_checked::<CurveId>(vis.curve, row.id)?;
         if source_carriers.holds_curve(&id) {
             continue;
         }
@@ -789,133 +812,160 @@ pub(in crate::decode) fn retain_unresolved_surface_carriers(
     Ok(())
 }
 
+pub(in crate::decode) struct PlacedCarrierState<'a> {
+    namespaces: NativeSurfaceNamespaces<'a>,
+    placed_planes: BTreeMap<u32, PlaneEquation>,
+    row_ids: BTreeMap<u32, Option<()>>,
+    schema_classes: FeatureSchemaClasses<'a>,
+    visible_parameters: UniqueById<'a, crate::surface::SurfaceParameterRecord>,
+    nonvisible_parameters: UniqueById<'a, crate::surface::SurfaceParameterRecord>,
+}
+
+impl<'a> PlacedCarrierState<'a> {
+    pub(in crate::decode) fn new(
+        scan: &'a ContainerScan,
+    ) -> Result<Self, cadmpeg_core::CodecError> {
+        let rows = scan
+            .surfaces
+            .rows
+            .iter()
+            .chain(&scan.surfaces.nonvisible_rows);
+        Ok(Self {
+            namespaces: NativeSurfaceNamespaces::new(scan),
+            placed_planes: placed_planes(scan)?,
+            row_ids: cadmpeg_core::decode::unique_btree_index(rows.map(|row| (row.id, ()))),
+            schema_classes: FeatureSchemaClasses::new(scan),
+            visible_parameters: UniqueById::new(&scan.surfaces.parameters, |r| r.surface_id),
+            nonvisible_parameters: UniqueById::new(&scan.surfaces.nonvisible_parameters, |r| {
+                r.surface_id
+            }),
+        })
+    }
+
+    pub(in crate::decode) fn carriers(
+        &self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        scan: &ContainerScan,
+        ir: &CadIr,
+        source_carriers: &SourceUnitCarriers,
+    ) -> Result<BTreeMap<u32, CarrierEquation>, cadmpeg_core::CodecError> {
+        let mut carriers = BTreeMap::new();
+        let namespaces = &self.namespaces;
+        let model_surfaces = ModelSurfaceIndex::new(&ir.geometry.surfaces);
+        for (&id, &plane) in &self.placed_planes {
+            carriers.insert(id, CarrierEquation::Plane(plane));
+        }
+        let row_ids = &self.row_ids;
+        let schema_classes = &self.schema_classes;
+        for (namespace_rows, parameters) in [
+            (&scan.surfaces.rows, &self.visible_parameters),
+            (&scan.surfaces.nonvisible_rows, &self.nonvisible_parameters),
+        ] {
+            for row in namespace_rows
+                .iter()
+                .filter(|row| row_ids.get(&row.id) == Some(&Some(())))
+            {
+                let model_surface = model_surfaces.named(namespaces.prefix(row.id), row.id);
+                if let Some(carrier) = positional_cylinder_carrier(
+                    ctx,
+                    schema_classes,
+                    row,
+                    parameters,
+                    model_surface.and_then(NamedSurfaces::unique),
+                    source_carriers,
+                )? {
+                    carriers.insert(row.id, carrier);
+                    continue;
+                }
+                let surface = match model_surface {
+                    None => continue,
+                    Some(NamedSurfaces::Unique(surface)) => surface,
+                    Some(NamedSurfaces::Duplicate) => {
+                        carriers.remove(&row.id);
+                        continue;
+                    }
+                };
+                if let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) =
+                    source_carriers.surface_geometry(surface)
+                {
+                    let plane = PlaneEquation::of(plane_surface);
+                    let agreed = match carriers.get(&row.id) {
+                        Some(CarrierEquation::Plane(existing)) => agreed_plane(&[*existing, plane]),
+                        Some(_) => None,
+                        None => Some(plane),
+                    };
+                    if let Some(plane) = agreed {
+                        carriers.insert(row.id, CarrierEquation::Plane(plane));
+                    } else {
+                        carriers.remove(&row.id);
+                    }
+                } else if let Some(carrier) =
+                    surface_carrier(source_carriers.surface_geometry(surface))
+                {
+                    carriers.insert(row.id, carrier);
+                }
+            }
+        }
+        for plane in &scan.planes.datum_boundary_planes {
+            if namespaces.active_plane(plane.row.id).is_none() {
+                continue;
+            }
+            if let Some(carrier) = model_surfaces
+                .named(namespaces.prefix(plane.row.id), plane.row.id)
+                .and_then(NamedSurfaces::unique)
+                .and_then(|surface| surface_carrier(source_carriers.surface_geometry(surface)))
+            {
+                carriers.insert(plane.row.id, carrier);
+            }
+        }
+        for datum in &scan.planes.datum_cylinders {
+            let Some(surface) = model_surfaces
+                .named(namespaces.prefix(datum.id), datum.id)
+                .and_then(NamedSurfaces::unique)
+            else {
+                carriers.remove(&datum.id);
+                continue;
+            };
+            if let Some(carrier) = surface_carrier(source_carriers.surface_geometry(surface)) {
+                carriers.insert(datum.id, carrier);
+            } else {
+                carriers.remove(&datum.id);
+            }
+        }
+        let model_surfaces_by_id = cadmpeg_core::decode::unique_btree_index(
+            ir.geometry.surfaces.iter().filter_map(|surface| {
+                let id = surface
+                    .id
+                    .as_str()
+                    .strip_prefix("creo:visibgeom:surface#")
+                    .or_else(|| surface.id.as_str().strip_prefix("creo:novisgeom:surface#"))
+                    .and_then(|id| id.parse().ok())?;
+                Some((id, surface))
+            }),
+        );
+        for (id, surface) in model_surfaces_by_id {
+            if row_ids.contains_key(&id) {
+                continue;
+            }
+            let Some(surface) = surface else {
+                carriers.remove(&id);
+                continue;
+            };
+            if let Some(carrier) = surface_carrier(source_carriers.surface_geometry(surface)) {
+                carriers.insert(id, carrier);
+            }
+        }
+        Ok(carriers)
+    }
+}
+
 pub(in crate::decode) fn placed_carriers(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
     ir: &CadIr,
     source_carriers: &SourceUnitCarriers,
 ) -> Result<BTreeMap<u32, CarrierEquation>, cadmpeg_core::CodecError> {
-    let mut carriers = BTreeMap::new();
-    let namespaces = NativeSurfaceNamespaces::new(scan);
-    let model_surfaces = ModelSurfaceIndex::new(&ir.geometry.surfaces);
-    for (id, plane) in placed_planes(scan)? {
-        carriers.insert(id, CarrierEquation::Plane(plane));
-    }
-    let rows = scan
-        .surfaces
-        .rows
-        .iter()
-        .chain(&scan.surfaces.nonvisible_rows);
-    let row_ids = cadmpeg_core::decode::unique_btree_index(rows.map(|row| (row.id, ())));
-    let schema_classes = FeatureSchemaClasses::new(scan);
-    for (namespace_rows, parameters) in [
-        (&scan.surfaces.rows, &scan.surfaces.parameters),
-        (
-            &scan.surfaces.nonvisible_rows,
-            &scan.surfaces.nonvisible_parameters,
-        ),
-    ] {
-        let parameters = UniqueById::new(parameters, |record| record.surface_id);
-        for row in namespace_rows
-            .iter()
-            .filter(|row| row_ids.get(&row.id) == Some(&Some(())))
-        {
-            let model_surface = model_surfaces.named(namespaces.prefix(row.id), row.id);
-            if let Some(carrier) = positional_cylinder_carrier(
-                ctx,
-                &schema_classes,
-                row,
-                &parameters,
-                model_surface.and_then(NamedSurfaces::unique),
-                source_carriers,
-            )? {
-                carriers.insert(row.id, carrier);
-                continue;
-            }
-            let surface = match model_surface {
-                None => continue,
-                Some(NamedSurfaces::Unique(surface)) => surface,
-                Some(NamedSurfaces::Duplicate) => {
-                    carriers.remove(&row.id);
-                    continue;
-                }
-            };
-            if let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) =
-                source_carriers.surface_geometry(surface)
-            {
-                let plane = PlaneEquation::of(plane_surface);
-                let agreed = match carriers.get(&row.id) {
-                    Some(CarrierEquation::Plane(existing)) => agreed_plane(&[*existing, plane]),
-                    Some(_) => None,
-                    None => Some(plane),
-                };
-                if let Some(plane) = agreed {
-                    carriers.insert(row.id, CarrierEquation::Plane(plane));
-                } else {
-                    carriers.remove(&row.id);
-                }
-            } else if let Some(carrier) = surface_carrier(source_carriers.surface_geometry(surface))
-            {
-                carriers.insert(row.id, carrier);
-            }
-        }
-    }
-    for plane in &scan.planes.datum_boundary_planes {
-        if namespaces.active_plane(plane.row.id).is_none() {
-            continue;
-        }
-        if let Some(carrier) = model_surfaces
-            .named(namespaces.prefix(plane.row.id), plane.row.id)
-            .and_then(NamedSurfaces::unique)
-            .and_then(|surface| surface_carrier(source_carriers.surface_geometry(surface)))
-        {
-            carriers.insert(plane.row.id, carrier);
-        }
-    }
-    for datum in &scan.planes.datum_cylinders {
-        let Some(surface) = model_surfaces
-            .named(namespaces.prefix(datum.id), datum.id)
-            .and_then(NamedSurfaces::unique)
-        else {
-            carriers.remove(&datum.id);
-            continue;
-        };
-        if let Some(carrier) = surface_carrier(source_carriers.surface_geometry(surface)) {
-            carriers.insert(datum.id, carrier);
-        } else {
-            carriers.remove(&datum.id);
-        }
-    }
-    let mut model_surfaces_by_id = BTreeMap::<u32, Vec<&Surface>>::new();
-    for surface in &ir.geometry.surfaces {
-        let Some(id) = surface
-            .id
-            .as_str()
-            .strip_prefix("creo:visibgeom:surface#")
-            .or_else(|| surface.id.as_str().strip_prefix("creo:novisgeom:surface#"))
-            .and_then(|id| id.parse().ok())
-        else {
-            continue;
-        };
-        let surfaces = match model_surfaces_by_id.entry(id) {
-            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::btree_map::Entry::Vacant(entry) => entry.insert(Vec::new()),
-        };
-        surfaces.push(surface);
-    }
-    for (id, model_surfaces) in model_surfaces_by_id {
-        if row_ids.contains_key(&id) {
-            continue;
-        }
-        let Some(surface) = exactly_one(model_surfaces.into_iter()) else {
-            carriers.remove(&id);
-            continue;
-        };
-        if let Some(carrier) = surface_carrier(source_carriers.surface_geometry(surface)) {
-            carriers.insert(id, carrier);
-        }
-    }
-    Ok(carriers)
+    PlacedCarrierState::new(scan)?.carriers(ctx, scan, ir, source_carriers)
 }
 
 fn positional_cylinder_carrier(
@@ -1326,12 +1376,7 @@ pub(in crate::decode) fn native_face_orientations(scan: &ContainerScan) -> BTree
         }
     }
     for plane in &scan.planes.datum_boundary_planes {
-        if plane.admitted(
-            &scan.planes.datum_boundary_planes,
-            &scan.surfaces.rows,
-            &scan.surfaces.nonvisible_rows,
-            &scan.planes.datum_cylinders,
-        ) {
+        if plane.admitted {
             orientations.insert(plane.row.id, plane.row.reversed);
         }
     }

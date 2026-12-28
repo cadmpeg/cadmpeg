@@ -745,18 +745,11 @@ fn run_stopping(
         head_consumed: &mut head_consumed,
         inferred: &mut BTreeSet::new(),
     };
-    stops.extend(
-        reader
-            .emit(
-                &chain,
-                &mut walks,
-                None,
-                &mut marks,
-                &mut evaluations,
-                &mut carried,
-            )
-            .expect("the states emit"),
-    );
+    let mut backend = super::EagerEmit::new(&mut walks, &chain, &mut evaluations);
+    let (stop, _) = reader
+        .emit_with(&chain, None, &mut marks, &mut carried, &mut backend)
+        .expect("the states emit");
+    stops.extend(stop);
     losses.extend(
         stops
             .into_iter()

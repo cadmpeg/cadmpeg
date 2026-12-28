@@ -154,7 +154,7 @@ pub(crate) fn read(
         let view = scan
             .entry_view(&entry.name)
             .ok_or_else(|| CodecError::malformed("missing Design stream"))?;
-        let frames = super::meta::scan_typed_primary_frames(
+        let typed = super::meta::scan_typed_primary_frames(
             scan,
             &entry.name,
             &meta,
@@ -164,7 +164,12 @@ pub(crate) fn read(
         let mut entities = BTreeMap::new();
         let mut collection_owners = BTreeMap::new();
         let mut root_members = Vec::new();
-        for frame in frames {
+        for (_, error) in typed.refused {
+            losses.push(F3dLossCode::SketchOwnerUnresolved.note(format!(
+                "A sketch collection has no usable record; its sketches remain at the design root: {error}"
+            )));
+        }
+        for frame in typed.frames {
             if ![3, 4].contains(&frame.design_type.version)
                 || frame.design_type.module != "Geometry"
                 || !frame

@@ -62,9 +62,10 @@ pub(crate) fn attach_container_layer(
     scan: &Scan,
     annotations: &mut AnnotationBuilder,
     unknowns: &mut Vec<UnknownRecord>,
+    losses: &mut Vec<LossNote>,
     typed_native: TypedNative,
 ) -> Result<(), CodecError> {
-    attach::attach_container_layer(ctx, ir, scan, annotations, unknowns, typed_native)
+    attach::attach_container_layer(ctx, ir, scan, annotations, unknowns, losses, typed_native)
 }
 
 pub(crate) fn admit_construction_records(

@@ -2,6 +2,7 @@
 //! Bound concatenated text streams and keep their reference tables disjoint.
 
 use super::{is_ws, Record, Token};
+use crate::kernel_header::KernelFamily;
 use cadmpeg_core::CodecError;
 use std::ops::Range;
 
@@ -29,7 +30,11 @@ pub(super) fn next_header(bytes: &[u8], start: usize, table_complete: bool) -> O
             .split(|byte| is_ws(*byte))
             .filter(|word| !word.is_empty());
         let fields: [Option<&[u8]>; 4] = std::array::from_fn(|_| words.next());
-        if fields[0].is_some_and(|word| matches!(word, b"End-of-ASM-data" | b"End-of-ACIS-data")) {
+        if fields[0].is_some_and(|word| {
+            KernelFamily::BOTH
+                .iter()
+                .any(|family| word == family.end_record().as_bytes())
+        }) {
             return None;
         }
         if fields[0].is_some_and(|word| word.len() >= 3)

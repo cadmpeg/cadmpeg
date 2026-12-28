@@ -2,7 +2,6 @@
 //! The loops that a selected sketch region stores, in a sketch-profile operand
 //! or in the curve selections of a profile group.
 
-use super::native_stream;
 use crate::design::sketches::SketchEntityUse;
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::entity_selection::{
@@ -178,16 +177,13 @@ pub(super) fn member_selections<'a>(
     group: &'a DesignConstructionOperandGroup,
     selections: &'a [DesignProfileCurveSelection],
 ) -> impl Iterator<Item = Option<&'a DesignProfileCurveSelection>> {
-    let stream = native_stream(&group.id);
     group
         .members()
         .iter()
         .enumerate()
         .map(move |(ordinal, member)| {
             selections.iter().find(|selection| {
-                native_stream(&selection.id) == stream
-                    && selection.scope_record_index == group.scope_record_index
-                    && selection.group_record_index == group.record_index
+                super::selection_in_group(selection, group)
                     && usize::try_from(selection.group_member_ordinal).ok() == Some(ordinal)
                     && selection.record_index == member.value
             })

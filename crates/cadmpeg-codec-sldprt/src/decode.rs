@@ -277,6 +277,7 @@ fn decode_scan_with_workers(
             parasolid_owner_unread,
             site_given_up,
         )?;
+        crate::swift::append_unsupported_annotation_losses(ctx, &scan, &mut report.losses)?;
         report.losses.append(&mut source_losses);
         report.transfer = cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {};
         let decoded = decode_result(
@@ -4421,7 +4422,6 @@ fn build_geometry_report(
 ) -> Result<DecodeBody, CodecError> {
     let mut losses = brep_losses(decoded);
     append_parasolid_container_losses(scan, &mut losses);
-    append_swift_pmi_losses(ctx, scan, &mut losses)?;
     classification.append_losses(&mut losses);
     Ok({
         let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
@@ -5250,7 +5250,6 @@ fn build_container_report(
         );
     }
     append_parasolid_container_losses(scan, &mut losses);
-    append_swift_pmi_losses(ctx, scan, &mut losses)?;
     classification.append_losses(&mut losses);
 
     Ok({
@@ -5297,27 +5296,6 @@ fn append_parasolid_container_losses(
         capped.count(),
         crate::parasolid::PROBE_WORK_PER_PAYLOAD_BYTE,
     )));
-}
-
-fn append_swift_pmi_losses(
-    ctx: &DecodeContext<'_>,
-    scan: &ContainerScan<'_>,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<(), CodecError> {
-    let unsupported = crate::swift::unsupported_annotation_classes(ctx, scan)?;
-    if unsupported.is_empty() {
-        return Ok(());
-    }
-    let count = unsupported.values().sum::<usize>();
-    let classes = unsupported
-        .iter()
-        .map(|(class, class_count)| format!("{class} ({class_count})"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let message =
-        format!("{count} SWIFT semantic annotation(s) have no neutral PMI definition: {classes}.");
-    losses.push(SldprtLossCode::PmiSwiftAnnotationUnsupported.note(message));
-    Ok(())
 }
 
 #[cfg(test)]

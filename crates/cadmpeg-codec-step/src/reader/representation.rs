@@ -88,6 +88,17 @@ pub(super) fn is_representation_name(name: &str) -> bool {
         || name == "TESSELLATED_SHAPE_REPRESENTATION_WITH_ACCURACY_PARAMETERS"
 }
 
+pub(super) fn relationship_endpoints(record: &RawRecord) -> Option<(u64, u64)> {
+    let relationship = record.partial("SHAPE_REPRESENTATION_RELATIONSHIP")?;
+    let base = record.partial("REPRESENTATION_RELATIONSHIP");
+    let mut ends = relationship
+        .parameters
+        .iter()
+        .chain(base.into_iter().flat_map(|base| base.parameters.iter()))
+        .filter_map(ValueExt::reference);
+    Some((ends.next()?, ends.next()?))
+}
+
 pub(super) fn related(exchange: &Exchange) -> BTreeMap<u64, BTreeSet<u64>> {
     let mut related = BTreeMap::<u64, BTreeSet<u64>>::new();
     for record in exchange.records().values() {
@@ -97,18 +108,7 @@ pub(super) fn related(exchange: &Exchange) -> BTreeMap<u64, BTreeSet<u64>> {
         {
             continue;
         }
-        let Some(relationship) = record.partial("SHAPE_REPRESENTATION_RELATIONSHIP") else {
-            continue;
-        };
-        let base = record
-            .partial("REPRESENTATION_RELATIONSHIP")
-            .unwrap_or(relationship);
-        let mut ends = relationship
-            .parameters
-            .iter()
-            .chain(&base.parameters)
-            .filter_map(ValueExt::reference);
-        if let (Some(left), Some(right)) = (ends.next(), ends.next()) {
+        if let Some((left, right)) = relationship_endpoints(record) {
             related.entry(left).or_default().insert(right);
             related.entry(right).or_default().insert(left);
         }

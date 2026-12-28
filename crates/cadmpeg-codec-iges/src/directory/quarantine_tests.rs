@@ -7,9 +7,6 @@ use crate::test_support::{
 };
 use cadmpeg_test_support::wire;
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::report::decode::TransferDisposition;
 
 use crate::loss::IgesLossCode;
@@ -17,7 +14,6 @@ use crate::test_support::test_cards::card;
 use crate::test_support::test_owned::{
     owned_test_file, owned_test_file_with_global, OwnedTestEntity,
 };
-use crate::IgesCodec;
 use cadmpeg_ir::unknown::part::record_unreadable_kind;
 
 const PARAMETER_FIELD: usize = 1;
@@ -114,12 +110,7 @@ fn a_non_integer_directory_field_quarantines_the_two_card_pair() {
         TransferDisposition::Retained
     );
 
-    let summary = IgesCodec
-        .inspect(
-            &mut Cursor::new(bytes),
-            &cadmpeg_core::decode::InspectOptions::default(),
-        )
-        .unwrap();
+    let summary = crate::test_support::inspect_default(&bytes);
     assert!(summary.notes.contains(&"entities=1".into()));
 }
 

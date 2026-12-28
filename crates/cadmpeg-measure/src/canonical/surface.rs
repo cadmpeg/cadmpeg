@@ -462,7 +462,7 @@ impl<'ir> NurbsChart<'ir> {
             Some(surface) => {
                 cadmpeg_ir::eval::model_surface_partials_by_id(admission, eval.index, surface, u, v)
             }
-            None => cadmpeg_ir::eval::nurbs_surface_partials(admission, self.surface, u, v),
+            None => cadmpeg_ir::eval::nurbs_surface_partials(admission, self.surface, u, v, None),
         })
     }
 
@@ -511,7 +511,7 @@ impl<'ir> NurbsChart<'ir> {
             return Ok(Some(fast));
         }
         let local = eval.work.evaluate(eval.ctx, |admission| {
-            cadmpeg_ir::eval::nurbs_surface_second_partials(admission, self.surface, u, v)
+            cadmpeg_ir::eval::nurbs_surface_second_partials(admission, self.surface, u, v, None)
         })?;
         let placement = &self.placement;
         Ok(Some(SecondPartials {
@@ -594,13 +594,13 @@ impl<'ir> NurbsChart<'ir> {
         let Some(local) = self.placement.inverse_point(point) else {
             return Ok(None);
         };
-        let found = cadmpeg_ir::eval::nurbs_surface_parameter_within_tolerance_with_budget(
+        let found = cadmpeg_ir::eval::nurbs_surface_parameter_within_tolerance(
             eval.ctx,
             self.surface,
             local,
             seed.map(|[u, v]| Point2::new(u, v)),
             (tolerance + self.offset_reach) / self.placement.scale,
-            eval.work.slice(),
+            Some(eval.work.slice()),
         )?;
         let Some(found) = found else {
             if eval.work.exhausted() {

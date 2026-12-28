@@ -518,10 +518,14 @@ fn decode_exchange_mode(
         session.charge_pending_ir_entities("step_validation_decode")?;
         let mut counts = pmi::counts::decode(exchange, &product.value, &session.ir, session.ctx)?;
         let mut validation = validation::decode(
-            exchange,
-            &geometry.value,
-            &topology.value,
-            &product.value.product_definition_ids_by_shape,
+            validation::ValidationSources {
+                input,
+                exchange,
+                geometry: &geometry.value,
+                topology: &topology.value,
+                definitions_by_shape: &product.value.product_definition_ids_by_shape,
+            },
+            &mut aspects,
             &mut session.ir,
             session.ctx,
             &counts.claims,

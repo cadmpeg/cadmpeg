@@ -179,6 +179,7 @@ fn canonical_literal(node: &Node<ParameterRef>) -> Result<String, String> {
 // Degrees. SolidCraft rejects zero angular spans up to this limit.
 const MIN_SPAN_DEG: f64 = 1.0e-9;
 // Degrees. SolidCraft divides a full turn by the count instead of count minus one.
+// Tighter than history::FULL_TURN_ROUNDING (1e-9 rad) so bound angles near TAU stay parameterized; literal and bound spans match in sketch and body patterns.
 const FULL_TURN_BAND_DEG: f64 = 1.0e-9;
 // SolidCraft rejects a pattern step from this length on.
 const STEP_BOUND_MM: f64 = 1.0e9;
