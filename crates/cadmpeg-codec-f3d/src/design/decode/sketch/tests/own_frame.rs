@@ -120,3 +120,31 @@ fn a_sketch_whose_own_frame_has_another_plane_or_other_axes_keeps_the_frame_of_i
         assert_eq!(losses[0].code, F3dLossCode::SketchOriginAssumed.kind());
     }
 }
+
+/// The record of the Sketch has the length of a frame without a matrix.
+#[test]
+fn the_record_of_a_sketch_is_no_placement_frame_of_its_scope() {
+    let mut bytes = Vec::new();
+    indexed_header(&mut bytes, *b"303", SKETCH);
+    bytes.resize(201, 0);
+    indexed_header(&mut bytes, *b"304", SKETCH);
+    bytes.resize(240, 0);
+    indexed_header(&mut bytes, *b"301", FRAME);
+    bytes.resize(240 + 55, 0);
+    push_rows(&mut bytes, on_face());
+    bytes.resize(240 + 329, 0);
+    indexed_header(&mut bytes, *b"302", FRAME);
+    let records = indexed_record_offsets_for_test(&bytes);
+    let read = |sketch: u32, references: &[u32]| {
+        let mut scope = Vec::new();
+        for reference in references {
+            push_marked_reference(&mut scope, *reference);
+        }
+        let name = format!("0_{sketch}").try_into().unwrap();
+        parse_scope_sketch_placement(&bytes, &scope, SCOPE, &name, &records)
+            .map(|placement| placement.record_index)
+    };
+    assert_eq!(read(SKETCH, &[SKETCH, FRAME]), Some(FRAME));
+    assert_eq!(read(SKETCH, &[SKETCH]), None);
+    assert_eq!(read(OWN, &[SKETCH]), Some(SKETCH));
+}
