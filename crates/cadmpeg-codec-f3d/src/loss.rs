@@ -4529,6 +4529,8 @@ mod tests {
                 "material.distance-unit-untyped",
                 "material.texture-unresolved",
                 "material.texture-ambiguous",
+                "material.guid-ambiguous",
+                "material.transparency-invalid",
                 "material.face-appearance-ambiguous",
                 "material.face-appearance-unresolved",
                 "material.face-appearance-unread",

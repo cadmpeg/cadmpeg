@@ -2604,8 +2604,9 @@ fn resolve_body_physical_materials(
                 )));
                 continue;
             };
-            let material_id =
-                cadmpeg_f3d_native::ids::physical_material_id(guid_identity_key(&phys_def.guid));
+            let material_id = cadmpeg_f3d_native::ids::physical_material_id(guid_identity_key(
+                &phys_def.guid.to_ascii_lowercase(),
+            ));
             materials_by_id
                 .entry(material_id.clone())
                 .or_insert_with(|| PhysicalMaterial {

@@ -402,18 +402,17 @@ pub fn is_schema_entry(name: &str) -> bool {
     (name.starts_with("Schemas/") || name.contains("/Schemas/")) && name.ends_with("Schema.xml")
 }
 
-/// Builds a valid identity key from a Protein asset GUID using lowercase ASCII
+/// Builds a valid identity key from a Protein asset GUID, preserving ASCII
 /// casing and percent-encoding any reserved separator or whitespace so odd
 /// GUIDs never abort document decoding.
 #[must_use]
 pub fn guid_identity_key(guid: &str) -> cadmpeg_ir::ids::IdentityKey {
-    let lower = guid.to_ascii_lowercase();
-    if lower.is_empty() {
+    if guid.is_empty() {
         return cadmpeg_ir::identity_key!("empty");
     }
-    cadmpeg_ir::ids::IdentityKey::try_new(lower.as_str()).unwrap_or_else(|_| {
+    cadmpeg_ir::ids::IdentityKey::try_new(guid).unwrap_or_else(|_| {
         cadmpeg_ir::identity_key!("g")
-            .with_tail(&cadmpeg_ir::ids::IdentityKeyTail::percent_encode(&lower))
+            .with_tail(&cadmpeg_ir::ids::IdentityKeyTail::percent_encode(guid))
     })
 }
 
