@@ -4645,7 +4645,7 @@ pub(in super::super) fn transfer_native_brep(
         annotations.exactness(&vertex, Exactness::Derived);
         ctx.charge_entities(1, "admit Creo model vertices")?;
         let vertex_position = ir.geometry.vertices.len();
-        source_carriers.admit_vertex(ir, Vertex::new(vertex, point_id))?;
+        source_carriers.admit_vertex(ir, Vertex::new(vertex, point_id));
         vertex_ids.admit(
             ir.geometry.vertices[vertex_position].id.as_str(),
             vertex_position,
@@ -4866,7 +4866,7 @@ pub(in super::super) fn transfer_native_brep(
 
     for (vertex, gap) in &vertex_gaps {
         if let Some(position) = vertex_ids.unique(*vertex) {
-            source_carriers.widen_vertex(&mut ir.geometry.vertices[position], *gap)?;
+            source_carriers.widen_vertex(&mut ir.geometry.vertices[position], *gap);
         }
     }
     emitted_half_edges.clear();
@@ -5072,7 +5072,7 @@ pub(in super::super) fn transfer_native_brep(
                     face_sense,
                     face_loops,
                 ),
-            )?;
+            );
             losses.extend(inferred_owner_loss(scan, *face_id));
             for (native_loop, loop_id) in native_loops.iter().zip(loop_ids) {
                 let ring = native_loop_ring(native_loop, *face_id)?;
@@ -5455,3 +5455,4 @@ pub(in super::super) fn transfer_native_brep(
         diagnostics,
     })
 }
+

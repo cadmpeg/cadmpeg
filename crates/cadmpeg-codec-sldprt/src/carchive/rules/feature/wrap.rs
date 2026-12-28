@@ -5,9 +5,6 @@ use super::framedfeature;
 use crate::carchive::reader::{Reader, Res, WalkedEntity, WalkedWrap, V};
 use crate::layout::wrap_values;
 
-/// The tag of a pointer that writes its index as a u32.
-const LONG_POINTER: u16 = 0x7fff;
-
 /// `moEmboss_c`: a framed feature. After its mark record come a pointer to its sketch, u32 `1`,
 /// the depth as an f64 in metres and a byte for the kind of the wrap.
 pub(crate) fn wrap(r: &mut Reader<'_>) -> Res<V> {
@@ -52,11 +49,8 @@ fn last_face(read: Vec<Option<WalkedEntity>>) -> Option<WalkedEntity> {
 /// `children`.
 fn values(r: &Reader<'_>, children: &[u32], span: std::ops::Range<usize>) -> Option<(f64, u8)> {
     span.clone().find_map(|at| {
-        let (pointer, values) = match r.pu16(at).ok()? {
-            LONG_POINTER => (r.pu32(at + 2).ok()?, at + 6),
-            short => (u32::from(short), at + 2),
-        };
-        let object = r.positions.get(&pointer);
+        let object = r.positions.get(&r.back_ref_at(at)?);
+        let values = r.tag_end(at);
         let number = object.and_then(|at| r.feature_numbers.get(at))?;
         if !children.contains(number) || values + wrap_values::LEN > span.end {
             return None;

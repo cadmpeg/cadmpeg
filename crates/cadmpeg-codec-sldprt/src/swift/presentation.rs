@@ -18,6 +18,7 @@ use crate::brep::PersistentFaceIdentity;
 use crate::declaration::{declarations, Declaration};
 use crate::loss::SldprtLossCode;
 use crate::sole::sole;
+use crate::word::is_class_token;
 
 use super::{short_class, suppressed, tolerance_kind, Entity};
 use crate::framed_string::text_at;
@@ -29,7 +30,6 @@ const HEAD_CLASSES: [&str; 3] = ["moSwiftSchema_c", "moNodeName_c", "moDetailFol
 const GTOL_CLASS: &str = "moDisplayGtol_c";
 const DATUM_TAG_CLASS: &str = "moDisplayDatumTag_c";
 const FEATURE_REFERENCE_CLASS: &str = "moSwiftFR_c";
-const OBJECT_TAG: u16 = 0x8000;
 const NAME_TAG: u16 = 0x8003;
 const NO_OBJECT_ID: u32 = u32::MAX;
 // resource-cap: MAX_PATH_FEATURES = 1
@@ -394,7 +394,7 @@ fn feature_paths(archive: &[u8], names: &HashMap<u32, Option<String>>) -> Vec<Pa
         let Some(tag) = offset
             .checked_add(2)
             .and_then(|at| View::u16_le_at(archive, at))
-            .filter(|tag| tag & OBJECT_TAG != 0 && *tag != u16::MAX)
+            .filter(|&tag| is_class_token(tag))
         else {
             continue;
         };
