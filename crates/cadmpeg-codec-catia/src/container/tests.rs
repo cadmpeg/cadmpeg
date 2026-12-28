@@ -817,8 +817,20 @@ fn outer_catpreview_extracts_exact_jpeg_and_ignores_finjpl_or_invalid_streams() 
     let tail_preview = tail_scan.preview.as_ref().expect("preview with tail");
     assert_eq!(tail_preview.data, jpeg);
 
-    // Empty 4-byte zero stream, truncated JPEG, zero height, and bad component count
-    // emit no preview and charge no preview loss.
+    // Empty 4-byte zero stream emits no preview and charges no preview loss.
+    let empty =
+        crate::test_support::decode_catpart(outer_package_catpart(&[("CATPreview", &[0u8; 4])]));
+    assert!(empty.ir().model.assets.is_empty());
+    assert!(crate::test_support::load_native(&empty)
+        .preview_images
+        .is_empty());
+    assert!(!empty
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code().contains("preview")));
+
+    // Truncated JPEG, zero height, and bad component count emit no preview and charge a loss.
     let mut truncated = preview.clone();
     truncated.truncate(preview.len() - 1);
     let sof = preview
@@ -829,23 +841,22 @@ fn outer_catpreview_extracts_exact_jpeg_and_ignores_finjpl_or_invalid_streams() 
     zero_height[sof + 5..sof + 7].copy_from_slice(&0u16.to_be_bytes());
     let mut bad_components = preview;
     bad_components[sof + 9] = 2;
-    for invalid in [
-        [0u8; 4].as_slice(),
-        &truncated,
-        &zero_height,
-        &bad_components,
-    ] {
+    for invalid in [&truncated, &zero_height, &bad_components] {
         let decoded =
             crate::test_support::decode_catpart(outer_package_catpart(&[("CATPreview", invalid)]));
         assert!(decoded.ir().model.assets.is_empty());
         assert!(crate::test_support::load_native(&decoded)
             .preview_images
             .is_empty());
-        assert!(!decoded
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.code.local_code().contains("preview")));
+        assert!(
+            decoded
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code.local_code().contains("preview")),
+            "expected a preview loss, got {:?}",
+            decoded.report().losses
+        );
     }
 
     // Legacy FINJPL 0x01010003 segment without outer streams is ignored.
@@ -901,9 +912,47 @@ fn outer_catpropertysets_prefers_summary_over_larger_container_set_and_rejects_c
         ("CATPropertySets", &summary_bytes),
         ("CATPropertySets", &other_bytes),
     ]);
-    assert!(crate::test_support::scan_service(conflicting)
+    assert!(crate::test_support::scan_service(conflicting.clone())
         .summary
         .is_none());
+    let decoded_conflict = crate::test_support::decode_catpart(conflicting);
+    assert!(
+        decoded_conflict.report().losses.iter().any(|loss| loss
+            .code
+            .local_code()
+            .contains("ambiguous")
+            || loss.code.local_code().contains("summary")),
+        "expected a summary ambiguity loss, got {:?}",
+        decoded_conflict.report().losses
+    );
+}
+
+#[test]
+fn outer_directory_duplicate_stream_reports_loss() {
+    let small = preview_stream(&sample_jpeg());
+    let mut large = small.clone();
+    large.extend_from_slice(&[0x00, 0x00]);
+    for streams in [
+        [
+            ("CATPreview", small.as_slice()),
+            ("CATPreview", large.as_slice()),
+        ],
+        [
+            ("CATPreview", small.as_slice()),
+            ("CATPreview", small.as_slice()),
+        ],
+    ] {
+        let decoded = crate::test_support::decode_catpart(outer_package_catpart(&streams));
+        assert!(
+            decoded
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code.local_code().contains("ambiguous")),
+            "expected an outer-stream ambiguity loss, got {:?}",
+            decoded.report().losses
+        );
+    }
 }
 
 #[test]

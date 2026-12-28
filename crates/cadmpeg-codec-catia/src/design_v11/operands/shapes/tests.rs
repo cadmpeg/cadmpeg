@@ -738,3 +738,118 @@ fn a_translation_along_world_components_has_no_assumed_sense() {
     assert_eq!(losses(&translate(1, true, false)), [false, false, true]);
     assert_eq!(losses(&translate(0, false, true)), [false, false, true]);
 }
+
+#[test]
+fn a_loft_with_a_missing_section_record_keeps_no_shape() {
+    let result = after_surfaces(
+        feature("GSMLoft").list("Sections", &[SURFACE, 99, OTHER]),
+        Vec::new(),
+    );
+    let op = operation(result.ir(), USER);
+    assert_eq!(op["family"], "loft", "{op}");
+}
+
+#[test]
+fn a_line_sweep_with_a_missing_first_length_keeps_the_second_in_place() {
+    let result = after_surfaces(
+        feature("GSMSweep").one("TypeObject", 30),
+        vec![
+            NamedEntity::new(30, "GSMSweepSegment")
+                .list("GuideCrv", &[SURFACE, OTHER])
+                .list("Length", &[99, 31])
+                .property("Mode", Property::Integer(1)),
+            length(31, "Length", 12.0),
+        ],
+    );
+    let op = operation(result.ir(), USER);
+    let lengths = op["section"]["value"]["lengths"]
+        .as_array()
+        .expect("line sweep lengths");
+    assert_eq!(lengths.len(), 2, "{op}");
+    assert!(lengths[0].is_null(), "{op}");
+    assert!(!lengths[1].is_null(), "{op}");
+}
+
+#[test]
+fn a_loft_with_an_unknown_section_coupling_keeps_it_as_an_option() {
+    let result = after_surfaces(
+        feature("GSMLoft")
+            .list("Sections", &[SURFACE, OTHER])
+            .property("SectionCoupling", Property::Integer(5)),
+        Vec::new(),
+    );
+    let op = operation(result.ir(), USER);
+    assert_eq!(
+        op["native_options"]["catia:SectionCoupling"]["value"]["value"], 5,
+        "{op}"
+    );
+}
+
+#[test]
+fn a_fill_boundary_with_an_unknown_continuity_states_no_point_contact() {
+    let result = after_surfaces(
+        feature("GSMFill").list("Boundary", &[23]),
+        vec![NamedEntity::new(23, "GSMFillBoundary")
+            .one("BoundaryWire", SURFACE)
+            .one("Support", OTHER)
+            .property("BoundaryContinuity", Property::Integer(3))],
+    );
+    let op = operation(result.ir(), USER);
+    assert!(
+        op["bounds"]["value"]["outer"][0]["condition"].is_null(),
+        "{op}"
+    );
+    assert_eq!(
+        op["native_options"]["catia:BoundaryContinuity"]["value"]["value"], 3,
+        "{op}"
+    );
+}
+
+#[test]
+fn a_blend_limit_with_an_unknown_continuity_states_no_point_contact() {
+    let result = after_surfaces(
+        feature("GSMBlend")
+            .one("StartLimit", 23)
+            .one("EndLimit", 24),
+        vec![
+            NamedEntity::new(23, "GSMBlendLimit")
+                .one("Curve", SURFACE)
+                .one("Support", OTHER)
+                .property("Continuity", Property::Integer(3)),
+            NamedEntity::new(24, "GSMBlendLimit").one("Curve", OTHER),
+        ],
+    );
+    let op = operation(result.ir(), USER);
+    assert!(op["sections"][0]["condition"].is_null(), "{op}");
+}
+
+#[test]
+fn an_extrapolation_with_an_unknown_continuity_type_keeps_it_as_an_option() {
+    let result = after_surfaces(
+        feature("GSMExtrapol")
+            .list("ToExtrapol", &[SURFACE])
+            .property("ContinuityType", Property::Integer(2)),
+        Vec::new(),
+    );
+    let op = operation(result.ir(), USER);
+    assert!(op["method"].is_null(), "{op}");
+    assert_eq!(
+        op["native_options"]["catia:ContinuityType"]["value"]["value"], 2,
+        "{op}"
+    );
+}
+
+#[test]
+fn a_circle_sweep_with_an_unknown_mode_keeps_it_as_an_option() {
+    let result = after_surfaces(
+        feature("GSMSweep").one("TypeObject", 30),
+        vec![NamedEntity::new(30, "GSMSweepCircle")
+            .one("Guide", SURFACE)
+            .property("Mode", Property::Integer(9))],
+    );
+    let op = operation(result.ir(), USER);
+    assert_eq!(
+        op["native_options"]["catia:Mode"]["value"]["value"], 9,
+        "{op}"
+    );
+}
