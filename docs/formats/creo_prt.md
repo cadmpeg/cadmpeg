@@ -5631,6 +5631,12 @@ and root schema class pair identifies one row; a later candidate with the
 same pair does not create a separate boundary. A feature identifier and
 row-shaped bytes inside an existing row do not create a boundary.
 
+A feature that the model-feature namespaces do not list, such as the internal
+sketch of another feature, also has a row in the stream. Its head ends the row
+before it, so its tables and identifiers do not belong to that row. The row has
+the head described for datum-table discovery, and its feature identifier can have
+the packed form `c0..df XX YY`. The row can hold a saved section. It states no model feature.
+
 The root schema class dispatches the row to its operation-definition grammar.
 Class 916 is a subtractive section-sweep definition and class 917 is an
 additive section-sweep definition; their feature form and recipes discriminate linear
