@@ -220,33 +220,21 @@ impl TermUseForm {
         }
     }
 
-    fn from_discriminator(count: u32, bytes: &[u8], term_use: bool) -> Option<Self> {
-        let form = if term_use {
-            match bytes.get(..2)? {
-                b"L?" => Self::LQuestion,
-                b"H?" => Self::HQuestion,
-                b"B?" => Self::BQuestion,
-                b"TF" => Self::Tf,
-                b"TS" => Self::Ts,
-                _ => return None,
-            }
-        } else {
-            match bytes.first()? {
-                b'L' => Self::L,
-                b'H' => Self::H,
-                b'B' => Self::B,
-                b'T' => Self::T,
-                _ => return None,
-            }
+    fn from_discriminator(count: u32, bytes: &[u8], term_use: bool) -> Option<(Self, usize)> {
+        let len = if term_use { 2 } else { 1 };
+        let form = match bytes.get(..len)? {
+            b"L?" => Self::LQuestion,
+            b"H?" => Self::HQuestion,
+            b"B?" => Self::BQuestion,
+            b"TF" => Self::Tf,
+            b"TS" => Self::Ts,
+            b"L" => Self::L,
+            b"H" => Self::H,
+            b"B" => Self::B,
+            b"T" => Self::T,
+            _ => return None,
         };
-        (form.count() == count).then_some(form)
-    }
-
-    fn discriminator_len(self) -> usize {
-        match self {
-            Self::LQuestion | Self::HQuestion | Self::BQuestion | Self::Tf | Self::Ts => 2,
-            Self::L | Self::H | Self::B | Self::T => 1,
-        }
+        (form.count() == count).then_some((form, len))
     }
 }
 
@@ -1340,13 +1328,9 @@ fn term_at(
     let (xmt, xmt_len) = read_xmt(stream, base + 4)?;
     let xmt = NonNullXmt::try_from(xmt).ok()?;
     let payload = base + 4 + xmt_len;
-    let form = TermUseForm::from_discriminator(count, stream.get(payload..)?, term_use)?;
-    let (data, end) = limit_state::LimitState::read(
-        stream,
-        payload.checked_add(form.discriminator_len())?,
-        form,
-        layout,
-    )?;
+    let (form, len) = TermUseForm::from_discriminator(count, stream.get(payload..)?, term_use)?;
+    let (data, end) =
+        limit_state::LimitState::read(stream, payload.checked_add(len)?, form, layout)?;
     Some((
         TermUse {
             xmt,

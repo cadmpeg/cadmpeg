@@ -501,7 +501,7 @@ struct Lanes<'a> {
 fn scanned_lanes<'a>(nurbs: &NurbsLayout, bytes: &'a [u8], graph: &Graph) -> Lanes<'a> {
     let (surface_descriptors, inline_surface_payloads) = surface_descriptors(nurbs, bytes);
     let curve_descriptors = curve_descriptors(nurbs, bytes);
-    let mut surface_payloads = surface_payloads(bytes);
+    let mut surface_payloads = scan_payloads(bytes, 96, surface_payload_at);
     merge_payloads(&mut surface_payloads, inline_surface_payloads);
     Lanes {
         arrays: arrays(bytes),
@@ -514,7 +514,7 @@ fn scanned_lanes<'a>(nurbs: &NurbsLayout, bytes: &'a [u8], graph: &Graph) -> Lan
         curve_payloads: referenced_payloads(
             graph,
             NodeKind::BCurve,
-            &curve_payloads(bytes),
+            &scan_payloads(bytes, 14, curve_payload_at),
             |nurbs| curve_descriptors.get(&nurbs)?.as_ref()?.vertices,
         ),
         surface_descriptors,
@@ -637,23 +637,17 @@ pub(crate) fn record_extents(
         .collect()
 }
 
-fn surface_payloads(bytes: &[u8]) -> RecordIndex<Payload<'_>> {
+fn scan_payloads<'a>(
+    bytes: &'a [u8],
+    min_len: usize,
+    parse: impl Fn(&'a [u8], usize) -> Option<(u32, Payload<'a>, std::ops::Range<usize>)>,
+) -> RecordIndex<Payload<'a>> {
     let records = bytes
         .len()
-        .checked_sub(96)
+        .checked_sub(min_len)
         .into_iter()
         .flat_map(|last| 0..last)
-        .map(|pos| surface_payload_at(bytes, pos).map(|(xmt, payload, _)| (xmt, payload)));
-    unique_records(records)
-}
-
-fn curve_payloads(bytes: &[u8]) -> RecordIndex<Payload<'_>> {
-    let records = bytes
-        .len()
-        .checked_sub(14)
-        .into_iter()
-        .flat_map(|last| 0..last)
-        .map(|pos| curve_payload_at(bytes, pos).map(|(xmt, payload, _)| (xmt, payload)));
+        .map(|pos| parse(bytes, pos).map(|(xmt, payload, _)| (xmt, payload)));
     unique_records(records)
 }
 
