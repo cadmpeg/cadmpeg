@@ -291,7 +291,13 @@ fn untyped_constraint_value_is_not_typed_as_length() {
         .design
         .parameters
         .iter()
-        .filter(|param| param.name.as_ref().map(|n| n.as_str()) == Some("c1"))
+        .filter(|param| {
+            param
+                .name
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str)
+                == Some("c1")
+        })
         .collect();
     assert!(minted.is_empty(), "{minted:?}");
     let constraint = &ir.design.sketch_constraints[0];

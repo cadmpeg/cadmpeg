@@ -552,7 +552,7 @@ mod tests {
     fn body_count_ignores_rigid_bodies() {
         let mut ir = cadmpeg_ir::CadIr::empty();
         let rigid: cadmpeg_ir::physics::RigidBody =
-            cadmpeg_core::serde_erase::json::from_value(serde_json::json!({
+            cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
                 "id": "test:model:rigid-body#1",
                 "target": {"entity": {"kind": "body", "body": "test:model:body#1"}},
                 "kinematic": false,
