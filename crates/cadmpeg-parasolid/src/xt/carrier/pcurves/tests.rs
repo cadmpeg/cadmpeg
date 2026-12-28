@@ -1345,7 +1345,7 @@ mod fin_endpoint_key_tests {
         blend_surf: &SurfaceId,
     ) -> CompactInputKey {
         let index = ModelIndex::new_model_only(ir);
-        let settled = rail_inputs::Samples::with_hasher(Default::default());
+        let settled = rail_inputs::Samples::with_hasher(std::hash::BuildHasherDefault::default());
         let mut key = rail_inputs::support_compact_key(&index, &settled, blend_surf).unwrap();
         let pcurve = index
             .pcurves(

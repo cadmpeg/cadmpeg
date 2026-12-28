@@ -5111,7 +5111,7 @@ mod tests {
 
     #[test]
     fn rolling_side_cache_key_distinguishes_uncached_offset_distances() {
-        use cadmpeg_ir::geometry::analytic::PlaneSurface;
+        use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
         use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSupport};
         use cadmpeg_ir::geometry::legacy_cache::CacheContract;
         use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -5119,9 +5119,10 @@ mod tests {
             BlendSurfacePayload, OffsetSurfaceConstruction,
         };
         use cadmpeg_ir::geometry::{
-            ProceduralSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+            CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
+            SurfaceGeometry,
         };
-        use cadmpeg_ir::ids::{ProceduralSurfaceId, SurfaceId};
+        use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
         use cadmpeg_ir::math::{Point3, Vector3};
 
         let make_key = |offset_distance: f64| {
@@ -5131,6 +5132,11 @@ mod tests {
             let floor_id = SurfaceId::mint("test:off:surface#floor").unwrap();
             let outer_id = SurfaceId::mint("test:off:surface#outer").unwrap();
             let outer_proc = ProceduralSurfaceId::mint("test:off:psurf#outer-c").unwrap();
+            let spine_id = CurveId::mint("test:off:curve#spine").unwrap();
+            let spine_geometry = CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                LineCurve::try_new(Point3::new(0.0, 2.0, 2.0), Vector3::new(1.0, 0.0, 0.0))
+                    .unwrap(),
+            ));
             let surfaces = vec![
                 Surface::new(
                     base_id.clone(),
@@ -5188,7 +5194,7 @@ mod tests {
                                     reversed: false,
                                 })
                             }),
-                            None,
+                            Some(spine_id.clone()),
                             BlendRadiusLaw::Constant {
                                 signed_radius: cadmpeg_ir::scalar::Length::new(2.0).unwrap(),
                             },
@@ -5200,7 +5206,8 @@ mod tests {
                     None,
                 ),
             ];
-            let curves = HashMap::default();
+            let mut curves = HashMap::default();
+            curves.insert(&spine_id, &spine_geometry);
             let index = super::RollingIndex::from_parts(&surfaces, &procedural_surfaces, &curves);
             let mut key = CompactInputKey::default();
             let surface_edges = HashMap::default();
