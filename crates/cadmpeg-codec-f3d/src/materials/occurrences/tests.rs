@@ -280,3 +280,56 @@ fn an_undecoded_occurrence_appearance_is_native_and_replaces_no_appearance() {
         assert_eq!(binding.appearance, bound.id, "{origin:?}");
     }
 }
+
+/// One of two instances of a body takes the identifiers of a token without an
+/// asset. They would hide a colour that the body states itself.
+#[test]
+fn an_undecoded_appearance_of_one_instance_hides_no_colour_of_the_body() {
+    const SECOND: &str = "f3d:Design/BulkStream.dat:design-component-occurrence#2";
+    let undecoded = Appearance {
+        base_color: None,
+        ..appearance(RED, 1.0)
+    };
+    for (color, of_every_instance, bindings) in [
+        (None, false, 1),
+        (Color::new(0.0, 0.0, 1.0, 1.0), false, 0),
+        (Color::new(0.0, 0.0, 1.0, 1.0), true, 1),
+    ] {
+        let mut ir = cadmpeg_ir::examples::unit_cube().expect("synthetic cube");
+        ir.geometry.bodies[0].color = color;
+        ir.model.appearances = vec![undecoded.clone()];
+        ir.model.appearance_bindings = Vec::new();
+        let part = ProductDefinitionId::mint("test:model:product-definition#part");
+        let mut part = ProductDefinition::new(part.expect("identity"), Storage::Embedded);
+        part.bodies.push(ir.geometry.bodies[0].id.clone());
+        ir.model.occurrences = [("1", CARRIER), ("2", SECOND)]
+            .map(|(key, native)| {
+                let id = OccurrenceId::mint(format!("test:model:occurrence#{key}"));
+                let mut placed = Occurrence::new(id.expect("identity"), part.id.clone(), None);
+                let native = cadmpeg_ir::ids::Identity::new(native.to_owned());
+                placed.native_ref = Some(native.expect("identity"));
+                placed
+            })
+            .to_vec();
+        ir.model.product_definitions = vec![part];
+        let mut appearances = root_appearance();
+        appearances.set[0].path_assumed = true;
+        appearances.set[0].version_assumed = true;
+        if !of_every_instance {
+            appearances.set[0].occurrences = NamedOccurrences::Path(vec![1]);
+        }
+        let unstated = bind(
+            &mut ir,
+            &BTreeMap::new(),
+            &HashMap::from([(CARRIER, (STREAM, 1)), (SECOND, (STREAM, 2))]),
+            &appearances,
+            &BTreeSet::from([undecoded.id.clone()]),
+            MAX_BOUND_INSTANCES,
+        );
+        assert_eq!(unstated.native, [RECORD].into_iter().collect());
+        assert_eq!(unstated.paths.count(), bindings, "{color:?}");
+        assert_eq!(unstated.versions.count(), bindings, "{color:?}");
+        assert_eq!(ir.model.appearance_bindings.len(), bindings, "{color:?}");
+        assert_eq!(ir.geometry.bodies[0].color, color);
+    }
+}

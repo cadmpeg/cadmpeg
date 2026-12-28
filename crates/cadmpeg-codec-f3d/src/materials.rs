@@ -683,6 +683,12 @@ pub(crate) struct DecodedMaterials {
     pub(crate) losses: Vec<LossNote>,
 }
 
+impl DecodedMaterials {
+    pub(crate) fn decoded_appearances(&self) -> usize {
+        self.appearances.len() - self.placeholders.len()
+    }
+}
+
 struct ScannedDesignBulkStream {
     stream: String,
     body_map: Vec<BodyBinding>,
@@ -1272,9 +1278,13 @@ pub(crate) fn bind_with_body_bindings(
             )
         }))
     };
-    let assigned = bindings
+    let assigned_looks = bindings
         .iter()
-        .map(|binding| binding.target.entity.clone())
+        .map(|binding| (binding.target.entity.clone(), binding.appearance.clone()))
+        .collect::<BTreeSet<_>>();
+    let assigned = assigned_looks
+        .iter()
+        .map(|(entity, _)| entity)
         .collect::<BTreeSet<_>>();
     for material in &material_appearances {
         if !assigned.contains(&AppearanceTarget::Body(material.body.clone())) {
@@ -1285,23 +1295,13 @@ pub(crate) fn bind_with_body_bindings(
     for over in &body_overrides {
         overrides.extend(record_binding(over)?);
     }
-    // An override without a look replaces no decoded appearance of its body.
-    let is_decoded = |binding: &&AppearanceBinding| !placeholders.contains(&binding.appearance);
-    let decoded = bindings
-        .iter()
-        .filter(is_decoded)
-        .map(|binding| binding.target.entity.clone())
-        .collect::<BTreeSet<_>>();
-    let mut undecoded_overrides = BTreeSet::new();
-    overrides.retain(|binding| {
-        let entity = &binding.target.entity;
-        let keeps = is_decoded(&binding) || !decoded.contains(entity);
-        if !keeps {
-            undecoded_overrides.insert(entity.clone());
-        }
-        keeps
-    });
-    bind_body_overrides(&mut bindings, &mut BTreeSet::new(), &mut losses, overrides);
+    let undecoded_overrides = bind_body_overrides(
+        &mut bindings,
+        &mut BTreeSet::new(),
+        &mut losses,
+        overrides,
+        &placeholders,
+    );
     let mut versions = NamedRecords::default();
     let mut owners = NamedRecords::default();
     let mut assumed_tokens = NamedRecords::default();
@@ -1327,7 +1327,8 @@ pub(crate) fn bind_with_body_bindings(
                 }
             } else if undecoded.contains(&binding.appearance)
                 && snapshot_bodies.contains(body)
-                && !selections.absent.contains(body)
+                && assigned_looks
+                    .contains(&(binding.target.entity.clone(), binding.appearance.clone()))
             {
                 unread_assignments.push(body.as_str());
             }
@@ -1359,7 +1360,7 @@ pub(crate) fn bind_with_body_bindings(
     if !selections.absent.is_empty() {
         losses.push(F3dLossCode::BodyAppearanceUnread.note_records(
             &selections.absent.iter().map(BodyId::as_str).collect(),
-            "body or bodies do not take an appearance that a record names, because no decoded appearance has its visual token; each keeps the appearance that another record gives it, or states none.",
+            "body or bodies do not take an appearance that a record names, because no decoded appearance has its visual token; each keeps the appearance that another record gives it, or states no look.",
         ));
     }
     if !versions.is_empty() {
@@ -2782,12 +2783,16 @@ fn generic_connection_delta(record: &[u8], value_block: usize) -> Option<usize> 
     }
 }
 
+/// Binds the first override of each body in place of the appearance that it has,
+/// unless that one is decoded and the override is one of `placeholders`. Returns
+/// the bodies of these overrides.
 fn bind_body_overrides(
     bindings: &mut Vec<AppearanceBinding>,
     overridden: &mut BTreeSet<AppearanceTarget>,
     losses: &mut Vec<LossNote>,
     overrides: impl IntoIterator<Item = AppearanceBinding>,
-) {
+    placeholders: &BTreeSet<AppearanceId>,
+) -> BTreeSet<AppearanceTarget> {
     let mut bound = BTreeMap::<AppearanceTarget, Vec<AppearanceId>>::new();
     for existing in bindings.iter() {
         bound
@@ -2796,6 +2801,7 @@ fn bind_body_overrides(
             .push(existing.appearance.clone());
     }
     let mut replaced = BTreeSet::new();
+    let mut undecoded = BTreeSet::new();
     let mut added = Vec::new();
     for binding in overrides {
         let entity = &binding.target.entity;
@@ -2805,9 +2811,18 @@ fn bind_body_overrides(
         }
         if !overridden.insert(entity.clone()) {
             losses.push(F3dLossCode::BodyOverrideSuperseded.note(format!(
-                "A body-override appearance {} was not bound because an earlier body-override appearance already binds the body; the first override is assumed to bind.",
+                "A body-override appearance {} was not bound because the body has an earlier body-override appearance; the first override is assumed to count.",
                 binding.appearance
             )));
+            continue;
+        }
+        let is_decoded = |appearance: &AppearanceId| !placeholders.contains(appearance);
+        if !is_decoded(&binding.appearance) && current.iter().any(is_decoded) {
+            undecoded.insert(entity.clone());
+            bound
+                .entry(entity.clone())
+                .or_default()
+                .push(binding.appearance);
             continue;
         }
         if !current.is_empty() {
@@ -2822,6 +2837,7 @@ fn bind_body_overrides(
     }
     bindings.retain(|existing| !replaced.contains(&existing.target.entity));
     bindings.append(&mut added);
+    undecoded
 }
 
 #[cfg(test)]

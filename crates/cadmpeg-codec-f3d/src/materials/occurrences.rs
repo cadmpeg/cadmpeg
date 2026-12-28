@@ -710,6 +710,15 @@ pub(crate) fn bind(
         .iter()
         .map(|appearance| (appearance.id.clone(), appearance.base_color))
         .collect::<HashMap<_, _>>();
+    let colored = ir
+        .geometry
+        .bodies
+        .iter()
+        .filter(|body| body.color.is_some())
+        .map(|body| body.id.clone())
+        .collect::<HashSet<_>>();
+    let mut hidden = BTreeSet::new();
+    let mut stated_records = BTreeSet::new();
     let mut whole_bodies = HashSet::new();
     let mut bindings = Vec::new();
     for (body, shown) in by_body {
@@ -725,6 +734,12 @@ pub(crate) fn bind(
         for (path, record, appearance) in shown.into_iter().take(stated) {
             let set = &appearances.set[record];
             let path = if uniform { Vec::new() } else { path };
+            // On an instance, the binding would hide the colour of the body.
+            if !path.is_empty() && placeholders.contains(&appearance) && colored.contains(body) {
+                hidden.insert(record);
+                continue;
+            }
+            stated_records.insert(record);
             let id = cadmpeg_f3d_native::ids::occurrence_appearance_binding_id(
                 &set.stream,
                 set.entity,
@@ -744,6 +759,10 @@ pub(crate) fn bind(
                 )
             });
         }
+    }
+
+    for records in [&mut paths, &mut versions] {
+        records.retain(|record| !hidden.contains(record) || stated_records.contains(record));
     }
 
     let mut replaced = HashMap::<BodyId, AppearanceBinding>::new();

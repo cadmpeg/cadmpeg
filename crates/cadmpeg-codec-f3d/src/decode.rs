@@ -2430,6 +2430,7 @@ impl<'a> F3dDecodeSession<'a> {
                     &prereqs.design_material_assignments,
                     &prereqs.design_body_bindings,
                 )?;
+                let decoded_appearances = materials.decoded_appearances();
                 if materials.untyped_distance_properties != 0 {
                     self.untyped.insert(cadmpeg_core::decode::ArenaClass::Model);
                 }
@@ -2463,7 +2464,7 @@ impl<'a> F3dDecodeSession<'a> {
                     &mut self.report,
                     &self.ir,
                     materials.has_topology_assignments,
-                    self.ir.model.appearances.len() - placeholders.len(),
+                    decoded_appearances,
                 );
                 self.report.losses.extend(materials.losses);
                 self.report.losses.extend(face_losses);
@@ -2495,6 +2496,7 @@ impl<'a> F3dDecodeSession<'a> {
                     &prereqs.design_material_assignments,
                     &[],
                 )?;
+                let decoded_appearances = decoded_materials.decoded_appearances();
                 if decoded_materials.untyped_distance_properties != 0 {
                     self.untyped.insert(cadmpeg_core::decode::ArenaClass::Model);
                 }
@@ -2520,7 +2522,7 @@ impl<'a> F3dDecodeSession<'a> {
                     model_body_maps_empty,
                     model_body_maps_explicitly_empty,
                     has_appearance: decoded_materials.has_topology_assignments,
-                    decoded_appearances: self.ir.model.appearances.len() - placeholders.len(),
+                    decoded_appearances,
                     mesh_projection,
                 })
             }

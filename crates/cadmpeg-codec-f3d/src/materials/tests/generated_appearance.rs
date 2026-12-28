@@ -546,8 +546,8 @@ fn a_physical_material_that_no_library_states_charges_a_loss() {
     assert!(charges[0].message.contains("PrismMaterial-018"));
 }
 
-/// A second body has a material assignment with the token of the override, which
-/// gives an appearance with the identifiers of the token and no look.
+/// A second body can have a material assignment with the token of the override,
+/// which gives an appearance with the identifiers of the token and no look.
 #[test]
 fn an_override_with_an_undecoded_token_replaces_no_decoded_appearance() {
     use crate::test_support::appearance_fixture::{
@@ -557,12 +557,14 @@ fn an_override_with_an_undecoded_token_replaces_no_decoded_appearance() {
 
     const UNDECODED: &str = "00000000-2222-3333-4444-555555555555";
     const OWN_UNDECODED: &str = "22222222-2222-3333-4444-555555555555";
-    for (own_token, shown, snapshot) in [
-        (Some(BODY_VISUAL), BODY_VISUAL, false),
-        (Some(BODY_VISUAL), BODY_VISUAL, true),
-        (Some(OWN_UNDECODED), UNDECODED, false),
-        (None, UNDECODED, false),
-        (None, UNDECODED, true),
+    for (own_token, other_body, shown, snapshot, losses) in [
+        (Some(BODY_VISUAL), true, BODY_VISUAL, false, 1),
+        (Some(BODY_VISUAL), true, BODY_VISUAL, true, 1),
+        (Some(OWN_UNDECODED), true, UNDECODED, false, 1),
+        // The record of the body itself is left out here.
+        (Some(OWN_UNDECODED), false, OWN_UNDECODED, true, 2),
+        (None, true, UNDECODED, false, 1),
+        (None, true, UNDECODED, true, 1),
     ] {
         let assets = [(BODY_VISUAL, GENERATED_COLOR)];
         let f3d = f3d_with_appearance_record_and_assets(
@@ -581,7 +583,11 @@ fn an_override_with_an_undecoded_token_replaces_no_decoded_appearance() {
         }
         crate::test_support::zip_fixture::with_scan(&f3d, |scan| {
             let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-            let assets = crate::materials::decode_assets(&ctx, scan).unwrap();
+            let mut assets = crate::materials::decode_assets(&ctx, scan).unwrap();
+            for stream in &mut assets.bulkstreams {
+                let set = &mut stream.body_appearances.set;
+                set.retain(|(_, token)| other_body || &**token != BODY_VISUAL);
+            }
             let own = assets.design_assignments();
             let mut other = own[0].clone();
             other.id.push_str("-other");
@@ -595,7 +601,7 @@ fn an_override_with_an_undecoded_token_replaces_no_decoded_appearance() {
                     own.visual_preset = None;
                     Some(own)
                 })
-                .chain([other])
+                .chain(other_body.then_some(other))
                 .collect::<Vec<_>>();
             let materials = crate::materials::bind_with_body_bindings(
                 &ctx,
@@ -625,7 +631,12 @@ fn an_override_with_an_undecoded_token_replaces_no_decoded_appearance() {
             );
             let unread = F3dLossCode::BodyAppearanceUnread.kind();
             let unread = materials.losses.iter().filter(|loss| loss.code == unread);
-            assert_eq!(unread.count(), 1, "{own_token:?} {:#?}", materials.losses);
+            assert_eq!(
+                unread.count(),
+                losses,
+                "{own_token:?} {:#?}",
+                materials.losses
+            );
         });
     }
 }
