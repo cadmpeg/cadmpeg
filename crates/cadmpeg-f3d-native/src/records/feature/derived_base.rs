@@ -78,9 +78,9 @@ pub fn named_owner(scope: &super::scope::DesignParameterScope) -> Option<u32> {
 }
 
 /// The scopes that a scope in the timeline `items` links.
-pub fn linked_scopes<'a>(
+pub fn linked_scopes<'a, S: std::hash::BuildHasher>(
     scopes: &'a [super::scope::DesignParameterScope],
-    items: &std::collections::HashSet<(&str, u64)>,
+    items: &std::collections::HashSet<(&str, u64), S>,
 ) -> std::collections::HashSet<(&'a str, u64)> {
     let stream_of = |scope: &'a super::scope::DesignParameterScope| {
         crate::ids::native_stream(&scope.id).unwrap_or(crate::ids::DEFAULT_STREAM)
