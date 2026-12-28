@@ -46,7 +46,7 @@ fn places(group: u32, source: DesignOccurrencePlace) -> DesignProfilePlaces {
     }
 }
 
-fn of_root_sketch(z: f64) -> Document {
+pub(super) fn of_root_sketch(z: f64) -> Document {
     let mut document = Document::new([revolution(&turn())])
         .groups(groups())
         .entities([axis_selection()])

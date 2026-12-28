@@ -27,6 +27,7 @@ fn revolution(stored: &serde_json::Value) -> DesignParameterScope {
         profile: None,
         axis: Some(axis()),
         axis_sense: None,
+        axis_stored: false,
         inferred: false,
     });
     scope
@@ -258,6 +259,7 @@ fn two_targets_are_unread_limits_and_native_options() {
 }
 
 mod operand_places;
+mod stored_line;
 
 #[test]
 fn an_angle_that_its_parameter_does_not_hold_is_charged() {

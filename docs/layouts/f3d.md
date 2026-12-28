@@ -6226,6 +6226,9 @@ Spec §Records of a sketch-driven Revolve · layout: byte offsets · size: 104 B
 
 Offsets are relative to the carrier's indexed header. The record has no paired header.
 
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/operands/axis_lines.rs`
+
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | After ten zero bytes it stores the xyz f64 start point `P` of the axis line at offset 21 |

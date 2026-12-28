@@ -1785,6 +1785,21 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
             spatial_sketch_entities: &sketches.spatial_entities,
         },
     };
+    let axis_lines = crate::design::decode::operands::axis_lines::read(
+        scan,
+        &design.design_parameter_scopes,
+        &design.design_construction_operand_groups,
+    )?;
+    crate::design::revolutions::state_stored_lines(
+        &mut revolutions,
+        &design.design_parameter_scopes,
+        &design.design_construction_operand_groups,
+        (
+            &design.design_entity_selection_operands,
+            &prereqs.design_types,
+        ),
+        &axis_lines,
+    );
     let bound = crate::design::profile_select::bind_sketch_selections_parallel(
         ctx,
         &profile_work,
