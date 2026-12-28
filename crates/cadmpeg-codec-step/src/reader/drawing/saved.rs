@@ -25,7 +25,6 @@ use super::super::product::{mapped_item_definition, mapped_item_transform};
 use super::{
     area, drawing_id, named_parameter, representation, Projection, Reader, RecordExt, ValueExt,
 };
-use crate::drawing_words::UNNAMED_VIEW;
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
 
@@ -331,7 +330,7 @@ impl<'a> Reader<'a> {
             return of_camera;
         }
         let (id, name) = model?;
-        self.name(id, name).filter(|name| !is_made_up(name))
+        self.name(id, name)
     }
 
     fn shown(
@@ -592,13 +591,4 @@ fn styled(record: &RawRecord) -> Option<u64> {
         None => named_parameter(record, "STYLED_ITEM", 1),
     }?
     .reference()
-}
-
-/// Whether a writer supplied the name of a draughting model for an unnamed view.
-fn is_made_up(name: &str) -> bool {
-    name.trim()
-        .strip_prefix(UNNAMED_VIEW)
-        .is_some_and(|number| {
-            !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
-        })
 }

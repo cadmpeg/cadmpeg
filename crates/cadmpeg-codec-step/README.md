@@ -116,7 +116,8 @@ and perspective cameras, one section plane, hidden-line removal, view visibility
 a default view, and supported links to shapes and dimension presentations.
 `presentation.drawing-camera-assumed` reports computed windows, clipping planes,
 and absent origins. `presentation.drawing-reduced` names omitted targets,
-settings, scales, and curves. `presentation.drawing-records-omitted` names views
+settings, scales, and curves, and unnamed views, whose draughting models have
+made-up names. `presentation.drawing-records-omitted` names views
 without usable axes or extents, views whose computed camera lengths do not define a
 finite valid volume, and views omitted by AP203 or AP214.
 

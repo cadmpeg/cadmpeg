@@ -23,7 +23,6 @@ mod archive;
 mod codec;
 mod coverage;
 mod dialect;
-mod drawing_words;
 mod encodings;
 mod export;
 mod geometry;

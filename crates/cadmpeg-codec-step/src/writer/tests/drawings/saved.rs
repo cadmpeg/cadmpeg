@@ -124,7 +124,8 @@ fn views_with_one_name_have_draughting_models_with_different_names() {
     }
     ir.model.drawings[0].name = Some("Front".to_owned());
     ir.model.drawings[2].name = None;
-    let (text, _) = write(&ir, StepSchema::Ap242Edition2);
+    let unnamed = ir.model.drawings[2].id.as_str().to_owned();
+    let (text, report) = write(&ir, StepSchema::Ap242Edition2);
     let (exchange, _) =
         crate::test_support::with_service_context(text.as_bytes(), crate::parse::parse_inner)
             .expect("exchange");
@@ -139,8 +140,12 @@ fn views_with_one_name_have_draughting_models_with_different_names() {
     let named = back.model.drawings.iter();
     let named = named.filter(|drawing| drawing.name.as_deref().map(str::trim) == Some("Front"));
     assert_eq!(named.count(), 2);
-    let unnamed = back.model.drawings.iter();
-    assert_eq!(unnamed.filter(|drawing| drawing.name.is_none()).count(), 1);
+    let made_up = back.model.drawings.iter();
+    let made_up = made_up.filter(|drawing| drawing.name.as_deref() == Some("unnamed view 1"));
+    assert_eq!(made_up.count(), 1);
+    let reduced = charged(&report, StepLossCode::DrawingReduced);
+    assert_eq!(reduced.len(), 1, "{reduced:#?}");
+    assert!(reduced[0].contains(&unnamed), "{reduced:#?}");
 }
 
 #[test]

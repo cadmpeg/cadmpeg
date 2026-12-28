@@ -10,12 +10,11 @@ use cadmpeg_ir::ids::{BodyId, PmiId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::pmi::{PmiDefinition, PmiTarget};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition};
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::UnitVector3;
 
 use super::camera::{section_plane, window, ORIGIN_ASSUMED};
 use super::{Placement, PlannedView, Writer};
-use crate::drawing_words::UNNAMED_VIEW;
 use crate::geometry;
 use crate::writer::{refs, string, Ref};
 
@@ -119,6 +118,10 @@ impl<'a> Writer<'_, 'a> {
         let camera = self.camera_model([x, z], &window, plane, volume, removes_hidden, name);
         let mut items = vec![camera];
         items.extend(self.items(planned, saved, definition, presentations));
+        if own.trim().is_empty() {
+            let what = "the absence of a name; a made-up name is written";
+            self.charges.reduced(drawing, what);
+        }
         let title = string(&unique_name(own, names));
         let model = self.b.emitter.emit(
             "DRAUGHTING_MODEL",
@@ -339,16 +342,14 @@ fn is_default(drawing: &Drawing) -> bool {
 /// `cameras N` are the names of the other draughting models of the writer.
 fn unique_name(own: &str, names: &mut BTreeSet<String>) -> String {
     let own = own.trim();
-    let taken = own.bytes().all(|byte| byte.is_ascii_digit())
-        || own.starts_with("cameras ")
-        || own.starts_with(UNNAMED_VIEW);
+    let taken = own.bytes().all(|byte| byte.is_ascii_digit()) || own.starts_with("cameras ");
     if !taken && names.insert(own.to_owned()) {
         return own.to_owned();
     }
     let mut number = if own.is_empty() { 1_usize } else { 2 };
     loop {
         let name = if own.is_empty() {
-            format!("{UNNAMED_VIEW}{number}")
+            format!("unnamed view {number}")
         } else {
             format!("{own} ({number})")
         };
