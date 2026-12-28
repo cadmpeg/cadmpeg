@@ -88,6 +88,8 @@ use cadmpeg_codec_solidcraft::SolidcraftCodec;
 use cadmpeg_codec_solidedge::SolidEdgeCodec;
 #[cfg(feature = "step")]
 use cadmpeg_codec_step::StepCodec;
+#[cfg(feature = "u3d")]
+use cadmpeg_codec_u3d::U3dCodec;
 #[cfg(feature = "usd")]
 use cadmpeg_codec_usd::UsdCodec;
 #[cfg(feature = "vwx")]
@@ -222,6 +224,8 @@ fuzz_target!(|data: &[u8]| {
         Box::new(CgrCodec),
         #[cfg(feature = "brep")]
         Box::new(BrepCodec),
+        #[cfg(feature = "u3d")]
+        Box::new(U3dCodec),
         #[cfg(feature = "xt")]
         Box::new(XtCodec),
         #[cfg(feature = "jt")]

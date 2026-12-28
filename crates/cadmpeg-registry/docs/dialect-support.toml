@@ -2563,3 +2563,45 @@ refusal = "no-framing-grammar"
 reason = """
 `openscad:unknown` means no OpenSCAD .csg or .scad source syntax matched.
 Detection returns Confidence::No and the forced codec path returns WrongFormat"""
+
+
+# --------------------------------------------------------------------------
+# u3d
+# --------------------------------------------------------------------------
+
+[format.u3d]
+level = 0
+scored = ["u3d:stream", "u3d:pdf-3d"]
+
+[[support]]
+dialect = "u3d:stream"
+read = "detected"
+write = "none"
+reason = """
+Standalone ECMA-363 U3D stream detection, File Header and 4-byte-aligned block
+framing, modifier-chain expansion, key-value metadata extraction, scene-node
+hierarchy and uncompressed CLOD base mesh decoding, and typed losses for
+arithmetic-coded continuations, progressive refinement, point/line sets,
+shading resources, and unsupported modifiers or blocks. No committed binary
+fixture backs a higher dialect row score."""
+
+[[support]]
+dialect = "u3d:pdf-3d"
+read = "detected"
+write = "none"
+reason = """
+3D PDF detection (excluding ordinary 2D PDFs and PRC-only 3D PDFs), bounded
+extraction of raw and FlateDecode embedded U3D streams (both /Subtype /U3D 3D
+streams and embedded-file U3D payloads), ECMA-363 block/metadata/scene/mesh
+decoding, and typed losses. No committed binary fixture backs a higher dialect
+row score."""
+
+[[support]]
+dialect = "u3d:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`u3d:unknown` means neither a standalone U3D stream nor a 3D PDF with embedded
+U3D matched. Detection returns Confidence::No and the forced codec path returns
+WrongFormat."""
