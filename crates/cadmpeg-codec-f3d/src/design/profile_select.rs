@@ -1165,7 +1165,7 @@ fn bind_one_extrude_profile_selection_indexed(
                     }
                     let sketch_selected = typed_group.is_some_and(|group| {
                         selects_sketch_curves(group, curve_resolution.paths.profile_curves)
-                    });
+                    }) || names_absent_sketch(scope);
                     let faces = if sketch_selected {
                         None
                     } else {
@@ -2748,6 +2748,14 @@ fn selects_sketch_curves(
             && selection.group_record_index == group.record_index
             && native_stream(&selection.id) == stream
     })
+}
+
+/// Whether a profile operand of `scope` selects curves of a Sketch that the
+/// design does not hold.
+fn names_absent_sketch(scope: &DesignParameterScope) -> bool {
+    scope
+        .extrude_native_profiles()
+        .is_some_and(|profiles| profiles.iter().any(|profile| profile.sketch_absent))
 }
 
 fn historical_face_profile_selection(
