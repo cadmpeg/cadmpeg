@@ -8,7 +8,7 @@
 #![deny(clippy::disallowed_methods)]
 
 use cadmpeg_core::bytes::assemble_f64_be;
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{BoundedCount, View};
 
 /// Structural token bytes ([spec §3.2](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#22-structural-tokens)).
 pub(crate) mod token {
@@ -22,15 +22,17 @@ pub(crate) mod token {
     pub(crate) const COMPOUND_CLOSE: u8 = 0xe3;
 }
 
-pub(crate) fn optional(view: &mut View<'_>, byte: u8) -> Option<()> {
-    if view.unread().first() == Some(&byte) {
+/// Pass over `byte` when it is next. Return whether it was.
+pub(crate) fn consume_if(view: &mut View<'_>, byte: u8) -> Option<bool> {
+    let present = view.unread().first() == Some(&byte);
+    if present {
         view.skip(1)?;
     }
-    Some(())
+    Some(present)
 }
 
 pub(crate) fn framing(view: &mut View<'_>) -> Option<()> {
-    optional(view, 0xf1)
+    consume_if(view, 0xf1).map(|_| ())
 }
 
 pub(crate) fn compact(view: &mut View<'_>) -> Option<u32> {
@@ -41,9 +43,27 @@ pub(crate) fn compact(view: &mut View<'_>) -> Option<u32> {
 }
 
 pub(crate) fn complete_compact(view: &mut View<'_>) -> Option<u32> {
-    let (value, end) = complete_compact_int(view.window(), view.position())?;
+    let (value, end) = compact_int(view.window(), view.position())?;
     view.seek(end)?;
     Some(value)
+}
+
+/// Read the identity of an entity reference, after its `f7`.
+pub(crate) fn reference(view: &mut View<'_>) -> Option<u32> {
+    let (value, end) = reference_id(view.window(), view.read_len()).ok()?;
+    view.seek(view.start().checked_add(end)?)?;
+    Some(value)
+}
+
+/// Pass over an optional class reference `f7 <class>`.
+pub(crate) fn skip_class_ref(
+    view: &mut View<'_>,
+    integer: fn(&mut View<'_>) -> Option<u32>,
+) -> Option<()> {
+    if consume_if(view, token::ENTITY_REF)? {
+        integer(view)?;
+    }
+    Some(())
 }
 
 pub(crate) fn expect(view: &mut View<'_>, bytes: &[u8]) -> Option<()> {
@@ -54,10 +74,10 @@ pub(crate) type ArrayPrefix<'a> = (u32, Option<(u32, &'a [u8])>, usize);
 
 pub(crate) fn array_count_and_entity_ref(payload: &[u8], cursor: usize) -> Option<ArrayPrefix<'_>> {
     (payload.get(cursor) == Some(&token::ARRAY_OPEN)).then_some(())?;
-    let (count, mut cursor) = complete_compact_int(payload, cursor + 1)?;
+    let (count, mut cursor) = compact_int(payload, cursor + 1)?;
     let entity_ref = if payload.get(cursor) == Some(&token::ENTITY_REF) {
         let start = cursor;
-        let (value, next) = reference_id(payload, cursor + 1).ok()?;
+        let (value, next) = entity_ref(payload, cursor)?;
         cursor = next;
         Some((value, payload.get(start..next)?))
     } else {
@@ -77,21 +97,65 @@ pub(crate) fn expand_compact_slot_code(byte: u8) -> Option<&'static [Option<u32>
 }
 
 pub(crate) struct ArrayHeader {
-    pub(crate) count: usize,
+    pub(crate) count: BoundedCount,
     pub(crate) class: u32,
+}
+
+/// The header `f8 <count> f7 <class> fb` as stored. The caller compares the
+/// count with the bytes that hold the elements.
+pub(crate) struct RawArrayHeader<'a> {
+    pub(crate) count: u32,
+    pub(crate) class: u32,
+    /// The stored bytes `f7 <class>`.
+    pub(crate) class_bytes: &'a [u8],
+}
+
+pub(crate) fn raw_array_header<'a>(
+    view: &mut View<'a>,
+    count: fn(&mut View<'_>) -> Option<u32>,
+    class: fn(&mut View<'_>) -> Option<u32>,
+) -> Option<RawArrayHeader<'a>> {
+    let count = array_count(view, count)?;
+    let stored = view.unread();
+    let class = array_class(view, class)?;
+    let class_bytes = stored.get(..stored.len().checked_sub(view.unread().len() + 1)?)?;
+    Some(RawArrayHeader {
+        count,
+        class,
+        class_bytes,
+    })
+}
+
+fn array_count(view: &mut View<'_>, integer: fn(&mut View<'_>) -> Option<u32>) -> Option<u32> {
+    expect(view, &[token::ARRAY_OPEN])?;
+    integer(view)
+}
+
+fn array_class(view: &mut View<'_>, integer: fn(&mut View<'_>) -> Option<u32>) -> Option<u32> {
+    expect(view, &[token::ENTITY_REF])?;
+    let class = integer(view)?;
+    expect(view, &[token::ARRAY_CLOSE])?;
+    Some(class)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ArrayHeaderError {
+    /// The bytes are not an object-array header.
+    Framing,
+    /// The header declares more elements than bytes follow it.
+    CountExceedsBytes,
 }
 
 pub(crate) fn array_header(
     view: &mut View<'_>,
     integer: fn(&mut View<'_>) -> Option<u32>,
-) -> Option<ArrayHeader> {
-    expect(view, &[token::ARRAY_OPEN])?;
-    let count = integer(view)?;
-    let count = view.counted(u64::from(count), 1)?.get();
-    expect(view, &[token::ENTITY_REF])?;
-    let class = integer(view)?;
-    expect(view, &[token::ARRAY_CLOSE])?;
-    Some(ArrayHeader { count, class })
+) -> Result<ArrayHeader, ArrayHeaderError> {
+    let count = array_count(view, integer).ok_or(ArrayHeaderError::Framing)?;
+    let count = view
+        .counted(u64::from(count), 1)
+        .ok_or(ArrayHeaderError::CountExceedsBytes)?;
+    let class = array_class(view, integer).ok_or(ArrayHeaderError::Framing)?;
+    Ok(ArrayHeader { count, class })
 }
 
 /// Read the header of an annotation array after an optional `f1`, `f2`, `f3`, or
@@ -103,12 +167,12 @@ pub(crate) fn annotation_array(view: &mut View<'_>) -> Option<(ArrayHeader, usiz
         [0xf4, 0x04, ..] => view.skip(2)?,
         _ => {}
     }
-    let header = array_header(view, compact)?;
+    let header = array_header(view, compact).ok()?;
     let mut nulls = 0_usize;
     while view.unread().first() == Some(&0xe1) {
         view.skip(1)?;
         nulls = nulls.checked_add(1)?;
-        (nulls <= header.count).then_some(())?;
+        (nulls <= header.count.get()).then_some(())?;
     }
     Some((header, nulls))
 }
@@ -182,16 +246,16 @@ pub(crate) fn token_at(data: &[u8], offset: usize) -> Option<Token> {
             Ok((_, end)) => (end - offset, TokenKind::EntityReference),
             Err(_) => (data.len() - offset, TokenKind::Truncated(head)),
         },
-        token::ARRAY_OPEN => match complete_compact_int(data, offset + 1) {
+        token::ARRAY_OPEN => match compact_int(data, offset + 1) {
             Some((_, end)) => (end - offset, TokenKind::ArrayOpen),
             None => (data.len() - offset, TokenKind::Truncated(head)),
         },
-        token::SCALAR_BODY => match complete_compact_int(data, offset + 1)
-            .and_then(|(_, end)| complete_compact_int(data, end))
-        {
-            Some((_, end)) => (end - offset, TokenKind::ScalarBody),
-            None => (data.len() - offset, TokenKind::Truncated(head)),
-        },
+        token::SCALAR_BODY => {
+            match compact_int(data, offset + 1).and_then(|(_, end)| compact_int(data, end)) {
+                Some((_, end)) => (end - offset, TokenKind::ScalarBody),
+                None => (data.len() - offset, TokenKind::Truncated(head)),
+            }
+        }
         token::ARRAY_CLOSE => (1, TokenKind::ArrayClose),
         0xe2 => (1, TokenKind::CompoundOpen),
         token::COMPOUND_CLOSE => (1, TokenKind::CompoundClose),
@@ -211,7 +275,7 @@ pub(crate) fn token_at(data: &[u8], offset: usize) -> Option<Token> {
         }
         0x46 | 0x2d if offset + 8 <= data.len() => (8, TokenKind::WorldCoordinate),
         0x46 | 0x2d => (data.len() - offset, TokenKind::Truncated(head)),
-        0..=0xbf => match complete_compact_int(data, offset) {
+        0..=0xbf => match compact_int(data, offset) {
             Some((_, end)) => (end - offset, TokenKind::CompactInt),
             None => (data.len() - offset, TokenKind::Truncated(head)),
         },
@@ -227,7 +291,14 @@ pub(crate) fn token_at(data: &[u8], offset: usize) -> Option<Token> {
     })
 }
 
-pub(crate) fn complete_compact_int(data: &[u8], offset: usize) -> Option<(u32, usize)> {
+/// The PSB compact integer at `offset`, and the offset after it
+/// ([spec §2.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#21-compact-integers)).
+///
+/// - `0x00..=0x7f`: one-byte direct value.
+/// - `0x80..=0xbf XX`: two-byte big-endian `((head - 0x80) << 8) | XX`.
+///
+/// `0xc0..=0xff` are control bytes and state no integer.
+pub(crate) fn compact_int(data: &[u8], offset: usize) -> Option<(u32, usize)> {
     let &head = data.get(offset)?;
     match head {
         0..=0x7f => Some((u32::from(head), offset + 1)),
@@ -237,6 +308,16 @@ pub(crate) fn complete_compact_int(data: &[u8], offset: usize) -> Option<(u32, u
         }
         _ => None,
     }
+}
+
+/// The compact integer at `offset`, or `None` for the null token `f6`, and the
+/// offset after it.
+pub(crate) fn nullable_compact_int(data: &[u8], offset: usize) -> Option<(Option<u32>, usize)> {
+    if data.get(offset) == Some(&0xf6) {
+        return Some((None, offset + 1));
+    }
+    let (value, next) = compact_int(data, offset)?;
+    Some((Some(value), next))
 }
 
 pub(crate) fn packed_compact_int(payload: &[u8], offset: usize) -> Option<(u32, usize)> {
@@ -249,43 +330,111 @@ pub(crate) fn packed_compact_int(payload: &[u8], offset: usize) -> Option<(u32, 
                 offset + 3,
             ))
         }
-        _ => complete_compact_int(payload, offset),
+        _ => compact_int(payload, offset),
     }
 }
 
-/// Decode a generic PSB compact integer at `offset` ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#21-compact-integers)).
+/// How many times the run token at `offset` repeats the value before it, and the
+/// offset after the token.
 ///
-/// - `0x00..=0x7f`: one-byte direct value.
-/// - `0x80..=0xbf XX`: two-byte big-endian `((head - 0x80) << 8) | XX`.
-/// - `0xc0..=0xff`: control/special range; on the generic lane this returns the
-///   raw byte as a one-byte value (callers that need the stricter reference-id
-///   grammar must reject this range themselves).
-///
-/// Returns `(value, new_offset)`. `new_offset == offset` signals end-of-buffer
-/// and is the only route that does not advance: every byte at `offset` inside
-/// `data` consumes one or two bytes, so `new_offset > offset` there and a
-/// scanner that follows `new_offset` always makes progress.
-pub(crate) fn compact_int(data: &[u8], offset: usize) -> (u32, usize) {
-    let Some(&b) = data.get(offset) else {
-        return (0, offset);
-    };
-    if b <= 0x7f {
-        (u32::from(b), offset + 1)
-    } else if (0x80..=0xbf).contains(&b) {
-        match data.get(offset + 1) {
-            Some(&lo) => (((u32::from(b - 0x80)) << 8) | u32::from(lo), offset + 2),
-            None => (u32::from(b), offset + 1),
+/// `e4..=e6` repeat it one to three times. `e7` asks `read_count`, because the
+/// lanes that carry a count do not store it the same way. A count of zero is
+/// no run.
+pub(crate) fn repeat_run(
+    data: &[u8],
+    offset: usize,
+    read_count: impl FnOnce(&[u8], usize) -> Option<(usize, usize)>,
+) -> Option<(usize, usize)> {
+    let next = offset.checked_add(1)?;
+    match *data.get(offset)? {
+        head @ 0xe4..=0xe6 => Some((usize::from(head - 0xe3), next)),
+        0xe7 => {
+            let (count, end) = read_count(data, next)?;
+            (count > 0).then_some((count, end))
         }
-    } else {
-        (u32::from(b), offset + 1)
+        _ => None,
     }
+}
+
+/// The `e7` count as a compact integer, and the offset after it.
+pub(crate) fn compact_repeat_count(data: &[u8], offset: usize) -> Option<(usize, usize)> {
+    let (count, end) = compact_int(data, offset)?;
+    Some((usize::try_from(count).ok()?, end))
+}
+
+/// The `e7` count as a reference id, and the offset after it.
+pub(crate) fn reference_repeat_count(data: &[u8], offset: usize) -> Option<(usize, usize)> {
+    let (count, end) = reference_id(data, offset).ok()?;
+    Some((usize::try_from(count).ok()?, end))
+}
+
+/// `count` integers that `read` takes at `offset`, and the offset after them. A
+/// run token repeats the integer before it.
+pub(crate) fn int_run(
+    data: &[u8],
+    mut offset: usize,
+    count: usize,
+    read: impl Fn(&[u8], usize) -> Option<(u32, usize)>,
+) -> Option<(Vec<u32>, usize)> {
+    let mut values = Vec::new();
+    while values.len() < count {
+        if let Some((repeats, end)) = repeat_run(data, offset, compact_repeat_count) {
+            let previous = *values.last()?;
+            (repeats <= count - values.len()).then_some(())?;
+            for _ in 0..repeats {
+                values.push(previous);
+            }
+            offset = end;
+        } else {
+            let (value, end) = read(data, offset)?;
+            values.push(value);
+            offset = end;
+        }
+    }
+    Some((values, offset))
 }
 
 /// Whether the bytes are exactly one complete entity reference.
 pub(crate) fn is_entity_reference(bytes: &[u8]) -> bool {
-    bytes.first() == Some(&token::ENTITY_REF)
-        && reference_id(bytes, 1).is_ok_and(|(_, end)| end == bytes.len())
+    entity_ref(bytes, 0).is_some_and(|(_, end)| end == bytes.len())
 }
+
+/// The entity reference `f7 <id>` at `offset`, and the offset after it.
+pub(crate) fn entity_ref(data: &[u8], offset: usize) -> Option<(u32, usize)> {
+    (data.get(offset) == Some(&token::ENTITY_REF)).then_some(())?;
+    reference_id(data, offset.checked_add(1)?).ok()
+}
+
+/// The offset after the entity reference at `offset`, or `offset` when another
+/// token is there.
+pub(crate) fn skip_entity_ref(data: &[u8], offset: usize) -> Option<usize> {
+    if data.get(offset) != Some(&token::ENTITY_REF) {
+        return Some(offset);
+    }
+    entity_ref(data, offset).map(|(_, end)| end)
+}
+
+/// The offset of `byte` when it is at `offset` or after the one entity
+/// reference there.
+pub(crate) fn skip_entity_ref_before(data: &[u8], offset: usize, byte: u8) -> Option<usize> {
+    skip_entity_ref(data, offset).filter(|&end| data.get(end) == Some(&byte))
+}
+
+/// The first offset in `start..end` at which one of `labels` begins, or `end`.
+pub(crate) fn first_label_in(data: &[u8], labels: &[&[u8]], start: usize, end: usize) -> usize {
+    labels
+        .iter()
+        .filter_map(|label| cadmpeg_core::bytes::find_from(data, label, start))
+        .fold(end, usize::min)
+}
+
+/// The labels that open the geometry arrays of a section.
+pub(crate) const GEOMETRY_ARRAY_LABELS: [&[u8]; 4] = [
+    b"crv_array\0",
+    b"lo_array\0",
+    b"qlt_array\0",
+    b"srf_array\0",
+];
 
 pub(crate) fn reference_id(data: &[u8], offset: usize) -> Result<(u32, usize), &'static str> {
     let Some(&head) = data.get(offset) else {
@@ -401,6 +550,43 @@ impl<'a> Cursor<'a> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_control_byte_or_a_cut_integer_is_no_compact_integer() {
+        for head in 0xc0..=0xff {
+            assert_eq!(super::compact_int(&[head, 0x01], 0), None);
+        }
+        assert_eq!(super::compact_int(&[0x81], 0), None);
+        assert_eq!(super::compact_int(&[], 0), None);
+    }
+
+    #[test]
+    fn a_run_token_repeats_the_integer_before_it() {
+        let run = |bytes: &[u8], count| super::int_run(bytes, 0, count, super::compact_int);
+        assert_eq!(run(&[0x03, 0xe4], 2), Some((vec![3, 3], 2)));
+        assert_eq!(
+            run(&[0x81, 0x00, 0xe6, 0x05, 0xe7, 0x02], 7),
+            Some((vec![256, 256, 256, 256, 5, 5, 5], 6))
+        );
+        assert_eq!(run(&[0xe4, 0x03], 2), None);
+        assert_eq!(run(&[0x03, 0xe5], 2), None);
+        assert_eq!(run(&[0x03, 0xe7, 0x00], 2), None);
+    }
+
+    #[test]
+    fn a_run_token_asks_the_caller_how_to_read_e7() {
+        let byte = |data: &[u8], offset: usize| {
+            let count = usize::from(*data.get(offset)?);
+            Some((count, offset.checked_add(1)?))
+        };
+        assert_eq!(super::repeat_run(&[0xe4], 0, byte), Some((1, 1)));
+        assert_eq!(super::repeat_run(&[0xe5], 0, byte), Some((2, 1)));
+        assert_eq!(super::repeat_run(&[0xe6], 0, byte), Some((3, 1)));
+        assert_eq!(super::repeat_run(&[0xe7, 0x04], 0, byte), Some((4, 2)));
+        assert_eq!(super::repeat_run(&[0xe7, 0x00], 0, byte), None);
+        assert_eq!(super::repeat_run(&[0xe7, 0x04], 0, |_, _| None), None);
+        assert_eq!(super::repeat_run(&[0x05], 0, byte), None);
+    }
+
     #[test]
     fn packed_compact_integer_extends_only_its_identity_lanes() {
         assert_eq!(
