@@ -119,7 +119,7 @@ impl Fixture {
                         SketchInputKind::Point,
                     );
                     point.feature_ref = Some("feature".into());
-                    point.coordinates_m = cadmpeg_ir::units::FiniteVector::new([x, 0.0]);
+                    point.coordinates_m = cadmpeg_ir::scalar::FiniteVector::new([x, 0.0]);
                     point
                 })
                 .collect(),

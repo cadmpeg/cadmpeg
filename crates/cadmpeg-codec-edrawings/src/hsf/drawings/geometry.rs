@@ -14,11 +14,11 @@ use cadmpeg_ir::drawings::{
 };
 use cadmpeg_ir::geometry::nurbs::KnotVector;
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles, WeightedPole2};
-use cadmpeg_ir::math::planar::circle;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::circle;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
+use cadmpeg_ir::scalar::{FinitePoint2, FiniteVector, UnitVector2};
 use cadmpeg_ir::transform::Transform2;
-use cadmpeg_ir::units::{FinitePoint2, FiniteVector, UnitVector2};
 
 use super::super::mesh_decode::{dequantize_code, read_quantized_code};
 use super::super::shape::MILLIMETRES_PER_METRE;

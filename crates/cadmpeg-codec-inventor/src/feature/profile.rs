@@ -14,12 +14,12 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::regions::chains::{chains, Chain};
 use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::ids::IdentityKey;
-use cadmpeg_ir::math::planar::segment::{loop_winding, PlanarSegment};
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::segment::{loop_winding, PlanarSegment};
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::owners::BodyOwners;
 use cadmpeg_ir::topology::EdgeCarrier;
@@ -383,6 +383,7 @@ pub(super) struct ProfileIndex<'a> {
     incomplete_sketches: HashMap<(&'a str, u32), Vec<Option<LoopCurve>>>,
     non_curves: std::collections::HashSet<String>,
     added: RefCell<HashMap<String, Vec<Vec<CurveUse>>>>,
+    split_limit_hits: std::cell::Cell<usize>,
 }
 
 impl<'a> ProfileIndex<'a> {
@@ -566,7 +567,21 @@ impl<'a> ProfileIndex<'a> {
                 .map(|entity| (entity.id.as_str(), entity))
                 .collect(),
             added: RefCell::default(),
+            split_limit_hits: std::cell::Cell::new(0),
         }
+    }
+
+    pub(in crate::feature) fn split_limit_loss(
+        &self,
+    ) -> Option<cadmpeg_ir::report::loss::LossNote> {
+        crate::loss::InventorLossCode::FeatureProfileSplitLoopLimitReached.counted(
+            self.split_limit_hits.get(),
+            |count| {
+                format!(
+                    "{count} composite profile region(s) exceeded the split-loop cap and stayed unsplit."
+                )
+            },
+        )
     }
 
     pub(in crate::feature) fn added_loops(
@@ -1066,12 +1081,21 @@ fn nest_marked(nesting: &Nesting, inner: &[bool]) -> Option<Vec<(usize, Vec<usiz
 
 fn ring_nesting(rings: &[Vec<LoopCurve>]) -> Option<Nesting> {
     Nesting::try_new(rings.len(), |outer, inner| {
-        rings[inner]
-            .iter()
-            .map(|curve| curve.middle())
-            .find(|point| !rings[outer].iter().any(|curve| curve.touches(*point)))
-            .map(|point| encloses(&rings[outer], point))
-            .ok_or(())
+        let mut contained = None;
+        for curve in &rings[inner] {
+            for t in [0.25, 0.5, 0.75] {
+                let point = curve.sample(t);
+                if rings[outer].iter().any(|other| other.touches(point)) {
+                    continue;
+                }
+                let inside = encloses(&rings[outer], point);
+                if contained.is_some_and(|prev| prev != inside) {
+                    return Err(());
+                }
+                contained = Some(inside);
+            }
+        }
+        contained.ok_or(())
     })
     .ok()
 }
@@ -1484,16 +1508,24 @@ impl LoopCurve {
 
     fn middle(self) -> Point2 {
         match self {
-            Self::Line { start, end } => {
-                Point2::new(start.u.midpoint(end.u), start.v.midpoint(end.v))
-            }
+            Self::Circle { center, radius } => polar(center, radius, 0.0),
+            _ => self.sample(0.5),
+        }
+    }
+
+    fn sample(self, t: f64) -> Point2 {
+        match self {
+            Self::Line { start, end } => Point2::new(
+                t.mul_add(end.u - start.u, start.u),
+                t.mul_add(end.v - start.v, start.v),
+            ),
             Self::Arc {
                 center,
                 radius,
                 start_angle,
                 sweep,
-            } => polar(center, radius, sweep.mul_add(0.5, start_angle)),
-            Self::Circle { center, radius } => polar(center, radius, 0.0),
+            } => polar(center, radius, sweep.mul_add(t, start_angle)),
+            Self::Circle { center, radius } => polar(center, radius, TAU * t),
         }
     }
 

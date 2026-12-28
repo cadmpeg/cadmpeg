@@ -19,22 +19,24 @@ pub(crate) fn only_match<K: Copy + PartialEq, A: Copy, B: Copy>(
     second: &[(K, B)],
     fits: impl Fn(A, B) -> bool,
 ) -> Option<[K; 2]> {
-    let fits = &fits;
-    same_two(first.iter().flat_map(|&(a, left)| {
-        second
-            .iter()
-            .filter(move |&&(b, right)| a != b && fits(left, right))
-            .map(move |&(b, _)| [a, b])
-    }))
+    only_pairs_with(first, |_| second, fits)
 }
 
 pub(crate) fn only_pair<K: Copy + PartialEq, V: Copy>(
     items: &[(K, V)],
     fits: impl Fn(V, V) -> bool,
 ) -> Option<[K; 2]> {
+    only_pairs_with(items, |index| &items[index + 1..], fits)
+}
+
+fn only_pairs_with<'a, K: Copy + PartialEq, A: Copy, B: Copy + 'a>(
+    first: &'a [(K, A)],
+    candidates: impl Fn(usize) -> &'a [(K, B)],
+    fits: impl Fn(A, B) -> bool,
+) -> Option<[K; 2]> {
     let fits = &fits;
-    same_two(items.iter().enumerate().flat_map(|(index, &(a, left))| {
-        items[index + 1..]
+    same_two(first.iter().enumerate().flat_map(|(index, &(a, left))| {
+        candidates(index)
             .iter()
             .filter(move |&&(b, right)| a != b && fits(left, right))
             .map(move |&(b, _)| [a, b])

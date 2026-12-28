@@ -12,9 +12,9 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
 
 use super::writable_model;
 use crate::test_support::derived::{derived_model, linear_sweep};
@@ -204,7 +204,7 @@ fn a_cached_procedural_curve_states_its_cache_and_names_its_construction() {
         [ReducedProcedural {
             carrier: CarrierFamily::Curve,
             id: ir.geometry.curves[0].id.to_string(),
-            construction: "Exact".to_owned(),
+            construction: "exact".to_owned(),
         }]
     );
 }
@@ -566,6 +566,12 @@ fn an_offset_support_stays_while_its_offset_is_written() {
     };
     let (kept_support, kept) = offset_over(&mut ir, 0);
     let (omitted_support, omitted) = offset_over(&mut ir, 1);
+    ir.geometry
+        .surfaces
+        .iter_mut()
+        .find(|surface| surface.id == omitted_support)
+        .expect("the omitted support")
+        .geometry = elliptical_cone();
     ir.geometry.faces[0].surface = kept.clone();
     let writable = writable_model(&ir).expect("the model is writable");
     let written: Vec<&SurfaceId> = writable
@@ -685,17 +691,15 @@ fn an_unreferenced_unit_sweep_of_a_written_curve_stays() {
 }
 
 #[test]
-fn an_unreferenced_sweep_vector_of_another_length_is_omitted_and_named() {
-    use super::CarrierFamily;
-
+fn an_unreferenced_sweep_vector_of_another_length_stays_writable() {
     let (ir, surface) = cube_with_unreferenced(|ir| linear_sweep(ir, [0.0, 0.0, 2.0]));
     let writable = writable_model(&ir).expect("the model is writable");
-    let [omitted] = &writable.omitted[..] else {
-        panic!("one omitted carrier: {:?}", writable.omitted);
-    };
-    assert_eq!(omitted.carrier, CarrierFamily::Surface);
-    assert_eq!(omitted.id, surface.to_string());
-    assert!(!writable
+    assert!(
+        writable.omitted.is_empty(),
+        "non-unit linear sweep omitted: {:?}",
+        writable.omitted
+    );
+    assert!(writable
         .ir
         .geometry
         .surfaces
@@ -904,7 +908,7 @@ fn a_polyline_without_source_parameters_is_named() {
 fn pcurve_uses_stay_only_within_reader_resolution_and_matching_range() {
     use crate::test_support::pcurve::offset_line_pcurve_cube;
     use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
-    use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+    use cadmpeg_ir::scalar::DirectedParameterRange;
 
     let ir = offset_line_pcurve_cube(0.5 * LINEAR_RESOLUTION_MM).expect("the pcurve fixture");
     let writable = writable_model(&ir).expect("the model is writable");
@@ -1007,6 +1011,40 @@ fn a_shell_that_face_omission_disconnects_splits_into_connected_shells() {
 }
 
 #[test]
+fn omitting_opaque_faces_drops_orphaned_points() {
+    use cadmpeg_ir::ids::PointId;
+    use cadmpeg_ir::topology::Point;
+
+    let mut ir = cube();
+    // Add an unrelated free point that no vertex references.
+    let free_point = PointId::mint("test:model:point#free").expect("identity grammar");
+    ir.geometry.points.push(Point::new(
+        free_point.clone(),
+        FinitePoint3::new(Point3::new(9.0, 9.0, 9.0)).expect("finite"),
+        None,
+    ));
+    // Mark every surface opaque so every face, edge, and vertex is omitted.
+    for surface in &mut ir.geometry.surfaces {
+        surface.geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
+    }
+    let writable = writable_model(&ir).expect("the model is writable");
+    assert!(writable.ir.geometry.faces.is_empty());
+    assert!(writable.ir.geometry.edges.is_empty());
+    assert!(writable.ir.geometry.vertices.is_empty());
+    assert_eq!(
+        writable
+            .ir
+            .geometry
+            .points
+            .iter()
+            .map(|point| &point.id)
+            .collect::<Vec<_>>(),
+        vec![&free_point],
+        "only the unrelated free point should remain"
+    );
+}
+
+#[test]
 fn unbounded_edges_are_named_only_inside_their_polyline_domain() {
     let ir = cube_with_unbounded_polyline_edge(1.0);
     let writable = writable_model(&ir).expect("the model is writable");
@@ -1018,4 +1056,117 @@ fn unbounded_edges_are_named_only_inside_their_polyline_domain() {
     let ir = cube_with_unbounded_polyline_edge(0.0);
     let writable = writable_model(&ir).expect("the model is writable");
     assert!(writable.vertex_intervals.is_empty());
+}
+
+#[test]
+fn unreferenced_polyline_and_polygonal_carriers_stay_writable() {
+    use cadmpeg_ir::geometry::sampled::{
+        PolygonalSurface, PolylineCurve, PolylineSamples, PolylineVertex,
+    };
+    use cadmpeg_ir::geometry::{Curve, Surface};
+    use cadmpeg_ir::ids::{CurveId, SurfaceId};
+
+    let mut ir = cube();
+    let polyline_id = CurveId::mint("test:model:curve#free_polyline").expect("identity grammar");
+    let polyline = PolylineCurve::new(
+        PolylineSamples::Parameterized {
+            vertices: vec![
+                PolylineVertex {
+                    parameter: 0.0,
+                    point: Point3::new(0.0, 0.0, 0.0),
+                },
+                PolylineVertex {
+                    parameter: 1.0,
+                    point: Point3::new(1.0, 0.0, 0.0),
+                },
+                PolylineVertex {
+                    parameter: 2.0,
+                    point: Point3::new(1.0, 1.0, 0.0),
+                },
+            ]
+            .try_into()
+            .expect("polyline samples"),
+        },
+        0.0,
+    )
+    .expect("valid polyline");
+    ir.geometry.curves.push(Curve::new(
+        polyline_id,
+        CurveGeometry::Solved(SolvedCurveGeometry::Polyline(polyline)),
+    ));
+    let mesh_id = SurfaceId::mint("test:model:surface#free_mesh").expect("identity grammar");
+    let mesh = PolygonalSurface::new(
+        vec![
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(0.0, 1.0, 0.0),
+        ],
+        vec![[0, 1, 2]],
+        0.01,
+    )
+    .expect("valid mesh");
+    ir.geometry.surfaces.push(Surface::new(
+        mesh_id,
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(mesh)),
+    ));
+    let writable = writable_model(&ir).expect("the model is writable");
+    assert!(
+        writable.omitted.is_empty(),
+        "writable carriers omitted: {:?}",
+        writable.omitted
+    );
+}
+
+#[test]
+fn bounded_edge_on_polyline_reports_dropped_interval() {
+    use cadmpeg_ir::geometry::sampled::{PolylineCurve, PolylineSamples, PolylineVertex};
+    use cadmpeg_ir::geometry::Curve;
+    use cadmpeg_ir::ids::CurveId;
+    use cadmpeg_ir::topology::EdgeCarrier;
+
+    let mut ir = cube();
+    let polyline_id = CurveId::mint("test:model:curve#bounded_polyline").expect("identity grammar");
+    let polyline = PolylineCurve::new(
+        PolylineSamples::Parameterized {
+            vertices: vec![
+                PolylineVertex {
+                    parameter: 0.0,
+                    point: Point3::new(0.0, 0.0, 0.0),
+                },
+                PolylineVertex {
+                    parameter: 1.0,
+                    point: Point3::new(1.0, 0.0, 0.0),
+                },
+                PolylineVertex {
+                    parameter: 2.0,
+                    point: Point3::new(2.0, 0.0, 0.0),
+                },
+            ]
+            .try_into()
+            .expect("polyline samples"),
+        },
+        0.0,
+    )
+    .expect("valid polyline");
+    ir.geometry.curves.push(Curve::new(
+        polyline_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Polyline(polyline)),
+    ));
+    let edge_id = ir.geometry.edges[0].id.clone();
+    ir.geometry.edges[0].carrier =
+        EdgeCarrier::new(Some(polyline_id.clone()), Some([0.0, 2.0])).expect("bounded");
+    assert!(writable_model(&ir)
+        .expect("the model is writable")
+        .dropped_edge_intervals
+        .is_empty());
+    ir.geometry.edges[0].carrier =
+        EdgeCarrier::new(Some(polyline_id), Some([0.0, 1.0])).expect("bounded");
+    let writable = writable_model(&ir).expect("the model is writable");
+    assert!(
+        writable
+            .dropped_edge_intervals
+            .contains(&edge_id.to_string()),
+        "bounded polyline edge must report dropped interval: {:?}",
+        writable.dropped_edge_intervals
+    );
 }

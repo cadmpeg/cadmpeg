@@ -10,6 +10,7 @@ use crate::design::profile_select::{
     SketchCurveSelectionResolution,
 };
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::design::scope_members::Operands;
 use crate::loss::F3dLossCode;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
@@ -428,7 +429,7 @@ fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
                 curve_resolution: &SketchCurveSelectionResolution {
                     groups: &groups,
                     paths: EntitySelectionPathResolution {
-                        operands: &[],
+                        operands: Operands::held(&[]),
                         profile_curves: if case.form == Form::Nested {
                             &[]
                         } else {

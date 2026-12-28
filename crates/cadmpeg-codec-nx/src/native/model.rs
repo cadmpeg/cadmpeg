@@ -182,9 +182,8 @@ use super::om::{
 use super::parasolid::{
     parasolid_attribute_class_uses, parasolid_attribute_definitions, parasolid_attribute_facts,
     parasolid_attribute_field_names, parasolid_attribute_field_uses, parasolid_blend_bound_records,
-    parasolid_chart_records, parasolid_deltas_events_from_records,
-    parasolid_entity_51_numeric_uses, parasolid_entity_51_records, parasolid_entity_51_string_uses,
-    parasolid_entity_51_structured_uses, parasolid_entity_value_records_with_parsed,
+    parasolid_chart_records, parasolid_deltas_events_from_records, parasolid_entity_51_records,
+    parasolid_entity_51_value_uses, parasolid_entity_value_records_with_parsed,
     parasolid_field_names_records, parasolid_groups_with_parsed, parasolid_support_uv_records,
     parasolid_term_use_records, parasolid_topology_attribute_class_uses,
     parasolid_topology_attribute_list_references, per_parasolid_stream, resolve_group_members,
@@ -311,6 +310,7 @@ pub(in crate::native) struct DisplayJtRecords {
 pub(in crate::native) struct ParasolidRecords {
     pub(super) group_records: Vec<ParasolidGroupRecord>,
     pub(super) group_members: Vec<ParasolidGroupMember>,
+    pub(super) broken_group_chains: Vec<super::parasolid::group_state::BrokenGroupChain>,
     pub(super) deltas_transmit_headers: Vec<ParasolidDeltasTransmitHeader>,
     pub(super) deltas_records: Vec<ParasolidDeltasRecord>,
     pub(super) deltas_instances: Vec<ParasolidDeltasInstance>,
@@ -832,7 +832,7 @@ impl NativeModel {
         );
         let main_lines = super::main_line::MainLines::read(streams, parsed, &delta_pairs)?;
         let deltas_events = parasolid_deltas_events_from_records(streams, parsed.take_deltas())?;
-        let (parasolid_group_records, mut parasolid_group_members) =
+        let (parasolid_group_records, mut parasolid_group_members, broken_group_chains) =
             parasolid_groups_with_parsed(streams, Some(parsed), &delta_pairs, &deltas_events)?;
         resolve_group_members(&mut parasolid_group_members, parsed);
         let parasolid_blend_surface_records =
@@ -853,6 +853,19 @@ impl NativeModel {
         let parasolid_attribute_definitions = parasolid_attribute_definitions(&attribute_facts)?;
         let parasolid_entity_51_records = parasolid_entity_51_records(streams, parsed)?;
         let value_records = parasolid_entity_value_records_with_parsed(streams, Some(parsed))?;
+        let parasolid_field_names_records = parasolid_field_names_records(streams, parsed)?;
+        let parasolid_attribute_field_names = parasolid_attribute_field_names(
+            &attribute_facts,
+            &parasolid_attribute_definitions,
+            &parasolid_field_names_records,
+            &value_records.strings,
+            &value_records.unicode,
+        )?;
+        let (
+            parasolid_entity_51_numeric_uses,
+            parasolid_entity_51_string_uses,
+            parasolid_entity_51_structured_uses,
+        ) = parasolid_entity_51_value_uses(&parasolid_entity_51_records, &value_records);
         let parasolid_entity_52_integer_records = value_records.integers;
         let parasolid_entity_53_double_records = value_records.doubles;
         let parasolid_entity_54_string_records = value_records.strings;
@@ -860,30 +873,6 @@ impl NativeModel {
         let parasolid_entity_57_axis_records = value_records.axes;
         let parasolid_entity_58_tag_records = value_records.tags;
         let parasolid_entity_62_unicode_records = value_records.unicode;
-        let parasolid_field_names_records = parasolid_field_names_records(streams, parsed)?;
-        let parasolid_attribute_field_names = parasolid_attribute_field_names(
-            &attribute_facts,
-            &parasolid_attribute_definitions,
-            &parasolid_field_names_records,
-            &parasolid_entity_54_string_records,
-            &parasolid_entity_62_unicode_records,
-        )?;
-        let parasolid_entity_51_numeric_uses = parasolid_entity_51_numeric_uses(
-            &parasolid_entity_51_records,
-            &parasolid_entity_52_integer_records,
-            &parasolid_entity_53_double_records,
-        );
-        let parasolid_entity_51_string_uses = parasolid_entity_51_string_uses(
-            &parasolid_entity_51_records,
-            &parasolid_entity_54_string_records,
-        );
-        let parasolid_entity_51_structured_uses = parasolid_entity_51_structured_uses(
-            &parasolid_entity_51_records,
-            &parasolid_entity_vector_records,
-            &parasolid_entity_57_axis_records,
-            &parasolid_entity_58_tag_records,
-            &parasolid_entity_62_unicode_records,
-        );
         let parasolid_attribute_class_uses = parasolid_attribute_class_uses(
             &parasolid_entity_51_records,
             &parasolid_attribute_definitions,
@@ -992,8 +981,8 @@ impl NativeModel {
             );
         let feature_input_block_identity_groups =
             feature_input_block_identity_groups(&feature_input_blocks);
-        let display_jt_indices = display_jt_indices(ctx, container)?;
         let mut display_jt_unread = DisplayJtUnreadReasons::default();
+        let display_jt_indices = display_jt_indices(ctx, container, &mut display_jt_unread)?;
         let display_jt_documents =
             display_jt_documents(ctx, container, &display_jt_indices, &mut display_jt_unread)?;
         let mut jt_inflations = super::display_jt::DisplayJtInflations::default();
@@ -1004,16 +993,25 @@ impl NativeModel {
             &display_jt_documents,
             &mut display_jt_unread,
         )?;
-        let display_jt_shape_lod_elements =
-            display_jt_shape_lod_elements(ctx, container, &display_jt_segments)?;
-        let display_jt_tri_strip_lod_headers =
-            display_jt_tri_strip_lod_headers(ctx, container, &display_jt_shape_lod_elements)?;
+        let display_jt_shape_lod_elements = display_jt_shape_lod_elements(
+            ctx,
+            container,
+            &display_jt_segments,
+            &mut display_jt_unread,
+        )?;
+        let display_jt_tri_strip_lod_headers = display_jt_tri_strip_lod_headers(
+            ctx,
+            container,
+            &display_jt_shape_lod_elements,
+            &mut display_jt_unread,
+        )?;
         let jt_work_bound = ArithmeticWorkBound::default();
         let display_jt_initial_face_degree_symbols = display_jt_initial_face_degree_symbols(
             ctx,
             &jt_work_bound,
             container,
             &display_jt_shape_lod_elements,
+            &mut display_jt_unread,
         )?;
         let DisplayJtTopologyArrays {
             sequences: display_jt_topology_packet_sequences,
@@ -1032,6 +1030,7 @@ impl NativeModel {
             &jt_work_bound,
             container,
             &display_jt_coordinate_array_headers,
+            &mut display_jt_unread,
         )?;
         let display_jt_vertex_normals = display_jt_vertex_normals(
             ctx,
@@ -1040,6 +1039,7 @@ impl NativeModel {
             &display_jt_vertex_records_headers,
             &display_jt_coordinate_array_headers,
             &display_jt_vertex_coordinates,
+            &mut display_jt_unread,
         )?;
         let display_jt_vertex_colors = display_jt_vertex_colors(
             ctx,
@@ -1048,7 +1048,7 @@ impl NativeModel {
             &display_jt_vertex_records_headers,
             &display_jt_coordinate_array_headers,
             &display_jt_vertex_coordinates,
-            &display_jt_vertex_normals,
+            (&display_jt_vertex_normals, &mut display_jt_unread),
         )?;
         let display_jt_vertex_texture_coordinates = display_jt_vertex_texture_coordinates(
             ctx,
@@ -1061,6 +1061,7 @@ impl NativeModel {
                 normals: &display_jt_vertex_normals,
                 colors: &display_jt_vertex_colors,
             },
+            &mut display_jt_unread,
         )?;
         let display_jt_vertex_flags = display_jt_vertex_flags(
             ctx,
@@ -1074,11 +1075,13 @@ impl NativeModel {
                 colors: &display_jt_vertex_colors,
                 texture_coordinates: &display_jt_vertex_texture_coordinates,
             },
+            &mut display_jt_unread,
         )?;
         let display_jt_polygon_meshes = display_jt_polygon_meshes(
             ctx,
             &display_jt_topology_packet_sequences,
             &display_jt_coordinate_array_headers,
+            &mut display_jt_unread,
         )?;
         let (display_jt_compressed_elements, display_jt_compressed_element_sequences) =
             display_jt_compressed_element_sequences(
@@ -1086,18 +1089,21 @@ impl NativeModel {
                 ctx,
                 container,
                 &display_jt_segments,
+                &mut display_jt_unread,
             )?;
         let display_jt_string_property_atoms = display_jt_string_property_atoms(
             &mut jt_inflations,
             ctx,
             container,
             &display_jt_segments,
+            &mut display_jt_unread,
         )?;
         let display_jt_shape_lod_bindings = display_jt_shape_lod_bindings(
             &mut jt_inflations,
             ctx,
             container,
             &display_jt_segments,
+            &mut display_jt_unread,
         )?;
         let display_jt_base_node_data = display_jt_base_node_data(
             &mut jt_inflations,
@@ -1105,6 +1111,7 @@ impl NativeModel {
             container,
             &display_jt_segments,
             &display_jt_documents,
+            &mut display_jt_unread,
         )?;
         let display_jt_group_node_data = display_jt_group_node_data(
             &mut jt_inflations,
@@ -1112,6 +1119,7 @@ impl NativeModel {
             container,
             &display_jt_segments,
             &display_jt_documents,
+            &mut display_jt_unread,
         )?;
         let display_jt_instance_nodes = display_jt_instance_nodes(
             &mut jt_inflations,
@@ -1119,6 +1127,7 @@ impl NativeModel {
             container,
             &display_jt_segments,
             &display_jt_documents,
+            &mut display_jt_unread,
         )?;
         let display_jt_geometric_transform_attributes = display_jt_geometric_transform_attributes(
             &mut jt_inflations,
@@ -1126,6 +1135,7 @@ impl NativeModel {
             container,
             &display_jt_segments,
             &display_jt_documents,
+            &mut display_jt_unread,
         )?;
         let display_jt_material_attributes = display_jt_material_attributes(
             &mut jt_inflations,
@@ -1133,6 +1143,7 @@ impl NativeModel {
             container,
             &display_jt_segments,
             &display_jt_documents,
+            &mut display_jt_unread,
         )?;
         let display_jt_partition_nodes = display_jt_partition_nodes(
             &mut jt_inflations,
@@ -1140,6 +1151,7 @@ impl NativeModel {
             container,
             &display_jt_segments,
             &display_jt_documents,
+            &mut display_jt_unread,
         )?;
         let display_jt_range_lod_nodes = display_jt_range_lod_nodes(
             &mut jt_inflations,
@@ -1147,6 +1159,7 @@ impl NativeModel {
             container,
             &display_jt_segments,
             &display_jt_documents,
+            &mut display_jt_unread,
         )?;
         let display_jt_tri_strip_shape_nodes = display_jt_tri_strip_shape_nodes(
             &mut jt_inflations,
@@ -1154,6 +1167,7 @@ impl NativeModel {
             container,
             &display_jt_segments,
             &display_jt_documents,
+            &mut display_jt_unread,
         )?;
         drop(jt_inflations);
         let feature_datum_csys_constructions =
@@ -1576,6 +1590,7 @@ impl NativeModel {
             parasolid: ParasolidRecords {
                 group_records: parasolid_group_records,
                 group_members: parasolid_group_members,
+                broken_group_chains,
                 deltas_transmit_headers,
                 deltas_records,
                 deltas_instances,

@@ -1120,7 +1120,7 @@ fn self_crossing_loop_splits_into_the_four_triangles_of_an_x_braced_window() {
             .iter()
             .find(|face| face.boundary[..] == outer_boundary[..])
             .expect("the boundary of an atomic region");
-        let area = cadmpeg_ir::math::planar::polygon_area_twice(&face.polyline)
+        let area = cadmpeg_ir::numeric::planar::polygon_area_twice(&face.polyline)
             .unwrap()
             .get()
             .abs()

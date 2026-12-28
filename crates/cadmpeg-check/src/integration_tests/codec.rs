@@ -3,8 +3,9 @@
 use cadmpeg_core::decode::{DecodeContext, DecodePolicy, View};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::{CodecBackend, Confidence, DecodeOptions, DecodeResult, Decoded, FormatId};
+use cadmpeg_ir::codec::{CodecBackend, Confidence, DecodeOptions, DecodeResult, Decoded};
 use cadmpeg_ir::examples::unit_cube;
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::test_support::codec::{add_procedural_curve, decoded, deep_line, given_up};
 use cadmpeg_ir::CadIr;
 use cadmpeg_ir::Codec;
@@ -159,7 +160,7 @@ fn assert_resolves(result: &DecodeResult) {
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).unwrap();
     assert_eq!(
         result.source_fidelity().content_digest,
-        Some(cadmpeg_ir::hash::content_digest(&ctx, ir).unwrap())
+        Some(cadmpeg_ir::document_digest::content_digest(&ctx, ir).unwrap())
     );
 }
 

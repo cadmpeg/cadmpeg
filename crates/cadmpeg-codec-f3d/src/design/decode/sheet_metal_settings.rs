@@ -100,17 +100,7 @@ pub(crate) fn decode_settings(
         if !has_supported_settings(&meta) {
             continue;
         }
-        let mut by_entity = crate::design::decode::meta::StreamTypes::default();
-        for row in &meta.types {
-            for &id in row.entities.values() {
-                if by_entity.contains_key(id) {
-                    return Err(CodecError::Malformed(
-                        "F3D settings type registration repeats an entity ID".into(),
-                    ));
-                }
-                by_entity.insert(id, (row.type_guid.as_str(), row.version));
-            }
-        }
+        let by_entity = super::meta::StreamTypes::of(&meta.types);
         let bytes = scan.entry_bytes(&entry.name)?;
         let frames = primary_record_frames(&meta, bytes.len())?;
         let primary =

@@ -213,7 +213,7 @@ pub struct F3zSession<'a> {
     pub(super) archive: archive::ArchiveSession,
     pub(super) model_root: String,
     pub(super) omitted_drawing_root: Option<String>,
-    identities: BTreeMap<String, cadmpeg_ir::products::ExternalDocument>,
+    identities: BTreeMap<String, cadmpeg_ir::ExternalDocument>,
     checkpoint: DecodeCheckpoint,
     members: Vec<F3zMember>,
     origin: Arc<()>,
@@ -317,10 +317,7 @@ impl<'a> F3zSession<'a> {
         })
     }
 
-    pub(super) fn document_identity(
-        &self,
-        path: &str,
-    ) -> Option<&cadmpeg_ir::products::ExternalDocument> {
+    pub(super) fn document_identity(&self, path: &str) -> Option<&cadmpeg_ir::ExternalDocument> {
         self.identities.get(path)
     }
 
@@ -541,7 +538,13 @@ impl<'a> F3zSession<'a> {
             .compose_into(&ctx, members)
             .map_err(DecodeFailure::from)
             .and_then(|decoded| {
-                DecodeResult::from_decoded(&ctx, decoded, cadmpeg_ir::format_id!("f3d"), strictness)
+                DecodeResult::from_decoded(
+                    &ctx,
+                    decoded,
+                    cadmpeg_ir::format_id!("f3d"),
+                    strictness,
+                    cadmpeg_ir::codec::ContentDigest::Record,
+                )
             });
         ctx.finish_session()?;
         result

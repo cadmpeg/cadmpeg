@@ -44,10 +44,9 @@ use cadmpeg_ir::ids::{
     AttributeId, CurveId, DeclaredMeasureId, IdentityKey, LayerId, MassPropertiesId, OccurrenceId,
     PhysicalMaterialId, PmiId, ProductDefinitionId,
 };
-use cadmpeg_ir::math::array::dot;
-use cadmpeg_ir::math::planar::circle;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::members::NonEmptyMembers;
+use cadmpeg_ir::numeric::planar::circle;
 use cadmpeg_ir::physics::{MassProperties, PhysicalMaterial, PhysicsTarget, PrincipalInertia};
 use cadmpeg_ir::pmi::{
     MeasuredAlong, MeasuredIn, Placement, PmiAnnotation, PmiDefinition, PmiDimension,
@@ -56,11 +55,10 @@ use cadmpeg_ir::pmi::{
 use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, NonzeroVector, UnitVector3};
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength, NonNegativeReal, PositiveReal};
+use cadmpeg_ir::transform::ProperRigidTransform;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{
-    FinitePoint3, FiniteVector3, NonzeroVector, ProperRigidTransform, UnitVector3,
-};
 
 use super::drawings::{
     apply_colour, decode_alignment, decode_poly_polyline_points_3d, ATTR_TEXT_COLOUR,
@@ -68,12 +66,12 @@ use super::drawings::{
 use super::images::ImageTable;
 use super::shape::MILLIMETRES_PER_METRE;
 use super::structure::{
-    column_transform, compose_row, first_segment_matrix, is_identity_matrix, is_numbered,
-    unit_to_mm, Structure, IDENTITY_MATRIX, RIGID_MATRIX_TOL,
+    column_transform, first_segment_matrix, is_identity_matrix, is_numbered, unit_to_mm, Structure,
+    RIGID_MATRIX_TOL,
 };
 use super::tree::{
-    apply_text_font, decode_colour_map, decode_text, for_each_option, image_media_type, latin1,
-    slot_segment, ClaimedSide, DecodedFont, RecordKind, Segment, SegmentId, SegmentTree, SlotKind,
+    apply_text_font, decode_colour_map, decode_text, for_each_option, latin1, slot_segment,
+    ClaimedSide, DecodedFont, RecordKind, Segment, SegmentId, SegmentTree, SlotKind,
 };
 use super::walk::Record;
 use crate::loss::EdrawingsLossCode;
@@ -179,7 +177,7 @@ pub(super) fn apply<'a>(
         ir.state_root_definition(
             ctx,
             crate::ids::definition(0),
-            cadmpeg_ir::products::ExternalDocument::default(),
+            cadmpeg_ir::ExternalDocument::default(),
         )?;
     }
     let root_def = ir
@@ -745,8 +743,8 @@ impl Projector<'_, '_> {
         let matrix = first_text
             .and_then(|t| t.matrix)
             .or(collected.fallback_matrix);
-        let placement = anchor_mm
-            .map(|anchor| build_placement(anchor, collected.r_u, plane_normal, matrix.as_ref()));
+        let placement =
+            anchor_mm.map(|anchor| build_placement(anchor, collected.r_u, plane_normal, matrix));
         let text_anchor = joined
             .is_some()
             .then(|| first_text.and_then(|t| t.anchor))
@@ -838,6 +836,7 @@ impl Projector<'_, '_> {
         root_matrix: Option<[f32; 12]>,
     ) -> Result<(), CodecError> {
         let mut collected = DimCollect::default();
+        let root_matrix = root_matrix.and_then(|m| collected.composed(m, None));
         collect_dim_subtree(
             self.ctx,
             tree,
@@ -1226,7 +1225,9 @@ impl Projector<'_, '_> {
             return Ok(());
         };
         let image = found.value.image;
-        let Some(media_type) = image_media_type(image.data) else {
+        let Some(media_type) = cadmpeg_ir::assets::image_media_type_from_bytes(image.data)
+            .filter(|mime| matches!(*mime, "image/jpeg" | "image/png"))
+        else {
             self.counters.dropped_sketch_bitmaps += 1;
             return Ok(());
         };
@@ -1251,7 +1252,8 @@ impl Projector<'_, '_> {
             let placement = matrix.and_then(|matrix| {
                 let [.., x, y, z] = matrix.map(|value| f64::from(value) * self.unit_scale);
                 let origin = FinitePoint3::new(Point3::new(x, y, z))?;
-                Some(build_placement(origin, None, None, Some(&matrix)))
+                let matrix = column_transform(&matrix, 1.0);
+                Some(build_placement(origin, None, None, matrix))
             });
             if matrix.is_some() && !matches!(placement, Some(Placement::Plane { .. })) {
                 self.counters.non_rigid_picture_matrices += 1;
@@ -1663,7 +1665,7 @@ fn animation_has_explode(tree: &SegmentTree<'_>, seg_id: SegmentId) -> bool {
 
 #[derive(Clone)]
 struct DimInherit<'t> {
-    matrix: Option<[f32; 12]>,
+    matrix: Option<Transform>,
     layer: Option<&'t str>,
     text_align: Option<TextAnchor>,
     text_rgb: Option<[u8; 3]>,
@@ -1774,7 +1776,7 @@ fn collect_dim_subtree<'t>(
                         continue;
                     }
                     saw_local_matrix = true;
-                    state.matrix = Some(out.composed(m, parent_matrix));
+                    state.matrix = out.composed(m, parent_matrix);
                     if name.starts_with("textseg") && out.fallback_matrix.is_none() {
                         out.fallback_matrix = state.matrix;
                     }
@@ -1791,10 +1793,10 @@ fn collect_dim_subtree<'t>(
                     let child_matrix =
                         closed_seg.and_then(|child_seg| first_segment_matrix(tree, child_seg).0);
                     let mat = match child_matrix {
-                        Some(inner) => Some(out.composed(inner, state.matrix)),
+                        Some(inner) => out.composed(inner, state.matrix),
                         None => state.matrix,
                     };
-                    if mat.is_some_and(|m| rigid_matrix(&m).is_none()) {
+                    if mat.is_some_and(|m| rigid_matrix(m).is_none()) {
                         out.non_rigid_matrices += 1;
                     }
                     let (entry, undecoded) =
@@ -1818,14 +1820,14 @@ fn collect_dim_subtree<'t>(
                             let child_matrix = closed_seg
                                 .and_then(|child_seg| first_segment_matrix(tree, child_seg).0);
                             let mat = match child_matrix {
-                                Some(inner) => Some(out.composed(inner, state.matrix)),
+                                Some(inner) => out.composed(inner, state.matrix),
                                 None => state.matrix,
                             };
                             if let Some(curves) = read_dim_curves(
                                 ctx,
                                 tree,
                                 id,
-                                mat.unwrap_or(IDENTITY_MATRIX),
+                                mat.unwrap_or_else(Transform::identity),
                                 unit_scale,
                             )? {
                                 out.curves.push((id, layer_name.to_owned(), curves));
@@ -1846,7 +1848,7 @@ fn collect_dim_subtree<'t>(
 fn read_text_slot(
     tree: &SegmentTree<'_>,
     id: u32,
-    matrix: Option<[f32; 12]>,
+    matrix: Option<Transform>,
     anchor: Option<TextAnchor>,
     rgb: Option<[u8; 3]>,
     unit_scale: f64,
@@ -1868,8 +1870,11 @@ fn read_text_slot(
                     undecoded += 1;
                     continue;
                 };
-                let anchor_mm =
-                    transform_point_mm(anchor_pt, matrix.unwrap_or(IDENTITY_MATRIX), unit_scale);
+                let anchor_mm = transform_point_mm(
+                    anchor_pt,
+                    matrix.unwrap_or_else(Transform::identity),
+                    unit_scale,
+                );
                 return (
                     Some(DimText {
                         text: decoded,
@@ -1908,7 +1913,7 @@ fn read_line_object(
         let mut view = View::over_retained(points);
         let mut end = || {
             let point = [view.f32_le()?, view.f32_le()?, view.f32_le()?];
-            transform_point_mm(point, IDENTITY_MATRIX, unit_scale)
+            transform_point_mm(point, Transform::identity(), unit_scale)
         };
         let start = end()?;
         let direction = end()
@@ -1924,7 +1929,9 @@ fn read_marker_object(tree: &SegmentTree<'_>, id: u32, unit_scale: f64) -> Optio
         .records
         .iter()
         .find_map(|record| match record.kind {
-            RecordKind::Marker(point) => transform_point_mm(point, IDENTITY_MATRIX, unit_scale),
+            RecordKind::Marker(point) => {
+                transform_point_mm(point, Transform::identity(), unit_scale)
+            }
             _ => None,
         })
 }
@@ -1965,7 +1972,7 @@ fn has_dim_curve_record(tree: &SegmentTree<'_>, id: u32) -> bool {
 
 fn transform_points_mm(
     bytes: &[u8],
-    matrix: [f32; 12],
+    matrix: Transform,
     unit_scale: f64,
 ) -> Option<Vec<FinitePoint3>> {
     if !bytes.len().is_multiple_of(12) {
@@ -1986,23 +1993,6 @@ fn transform_points_mm(
 fn build_dim_polyline(pts: Vec<FinitePoint3>) -> Option<PolylineCurve> {
     let points = NonEmptyMembers::try_from(pts).ok()?;
     PolylineCurve::from_checked_samples(PolylineSamples::Unparameterized { points }, None).ok()
-}
-
-fn is_uniform_similarity_matrix(matrix: &[f32; 12]) -> bool {
-    let m = matrix.map(f64::from);
-    let r0 = [m[0], m[1], m[2]];
-    let r1 = [m[3], m[4], m[5]];
-    let r2 = [m[6], m[7], m[8]];
-    let (n0, n1, n2) = (dot(r0, r0), dot(r1, r1), dot(r2, r2));
-    if !n0.is_finite() || !n1.is_finite() || !n2.is_finite() || n0 <= 0.0 {
-        return false;
-    }
-    let tol = RIGID_MATRIX_TOL * n0;
-    (n1 - n0).abs() <= tol
-        && (n2 - n0).abs() <= tol
-        && dot(r0, r1).abs() <= tol
-        && dot(r1, r2).abs() <= tol
-        && dot(r2, r0).abs() <= tol
 }
 
 fn build_dim_circle(pts: &[FinitePoint3]) -> Option<CircleCurve> {
@@ -2030,7 +2020,7 @@ fn read_dim_curves(
     ctx: &DecodeContext<'_>,
     tree: &SegmentTree<'_>,
     id: u32,
-    matrix: [f32; 12],
+    matrix: Transform,
     unit_scale: f64,
 ) -> Result<Option<Vec<SolvedCurveGeometry>>, CodecError> {
     let Some(reopened) = tree.reopened_object(id) else {
@@ -2114,7 +2104,7 @@ fn read_dim_curves(
                 }
             }
             RecordKind::Circle { points } => {
-                if points.len() != 36 || !is_uniform_similarity_matrix(&matrix) {
+                if points.len() != 36 || matrix.similarity(RIGID_MATRIX_TOL).is_none() {
                     return Ok(None);
                 }
                 let Some(pts) = transform_points_mm(points, matrix, unit_scale) else {
@@ -2145,7 +2135,7 @@ struct DimCollect {
     r_normal: Option<Vector3>,
     r_u: Option<Vector3>,
     text_font: DecodedFont,
-    fallback_matrix: Option<[f32; 12]>,
+    fallback_matrix: Option<Transform>,
     texts: Vec<DimText>,
     curves: Vec<(u32, String, Vec<SolvedCurveGeometry>)>,
     seen_curve_slots: BTreeSet<u32>,
@@ -2157,19 +2147,28 @@ struct DimCollect {
 impl DimCollect {
     /// `inner` placed in `outer`. An `inner` whose product overflows is not
     /// applied.
-    fn composed(&mut self, inner: [f32; 12], outer: Option<[f32; 12]>) -> [f32; 12] {
-        let Some(outer) = outer else { return inner };
-        compose_row(&inner, &outer).unwrap_or_else(|| {
+    fn composed(&mut self, inner: [f32; 12], outer: Option<Transform>) -> Option<Transform> {
+        let Some(inner) = column_transform(&inner, 1.0) else {
             self.extra_matrices += 1;
-            outer
-        })
+            return outer;
+        };
+        let Some(outer) = outer else {
+            return Some(inner);
+        };
+        match outer.compose(inner) {
+            Ok(composed) => Some(composed),
+            Err(_) => {
+                self.extra_matrices += 1;
+                Some(outer)
+            }
+        }
     }
 }
 
 struct DimText {
     text: String,
     anchor_mm: Option<FinitePoint3>,
-    matrix: Option<[f32; 12]>,
+    matrix: Option<Transform>,
     anchor: Option<TextAnchor>,
     rgb: Option<[u8; 3]>,
 }
@@ -2191,28 +2190,29 @@ fn vec3_fields(fields: &BTreeMap<String, String>, prefix: &str) -> Option<[f64; 
 
 fn transform_point_f64_mm(
     point: [f64; 3],
-    matrix: [f32; 12],
+    matrix: Transform,
     unit_scale: f64,
 ) -> Option<FinitePoint3> {
     let [x, y, z] = point;
-    let m = matrix.map(f64::from);
-    let px = (x * m[0] + y * m[3] + z * m[6] + m[9]) * unit_scale;
-    let py = (x * m[1] + y * m[4] + z * m[7] + m[10]) * unit_scale;
-    let pz = (x * m[2] + y * m[5] + z * m[8] + m[11]) * unit_scale;
-    FinitePoint3::new(Point3::new(px, py, pz))
+    let p = matrix.apply_point(Point3::new(x, y, z))?.get();
+    FinitePoint3::new(Point3::new(
+        p.x * unit_scale,
+        p.y * unit_scale,
+        p.z * unit_scale,
+    ))
 }
 
 fn transform_point_mm(
     anchor: [f32; 3],
-    matrix: [f32; 12],
+    matrix: Transform,
     unit_scale: f64,
 ) -> Option<FinitePoint3> {
     transform_point_f64_mm(anchor.map(f64::from), matrix, unit_scale)
 }
 
 /// The rigid transform, in stream units, that a stream matrix states.
-fn rigid_matrix(matrix: &[f32; 12]) -> Option<ProperRigidTransform> {
-    column_transform(matrix, 1.0)?.nearest_rigid(RIGID_MATRIX_TOL)
+fn rigid_matrix(matrix: Transform) -> Option<ProperRigidTransform> {
+    matrix.nearest_rigid(RIGID_MATRIX_TOL)
 }
 
 /// The plane through `anchor` that the normal and the u axis state, or else
@@ -2221,7 +2221,7 @@ fn build_placement(
     anchor: FinitePoint3,
     u_axis: Option<Vector3>,
     normal: Option<Vector3>,
-    matrix: Option<&[f32; 12]>,
+    matrix: Option<Transform>,
 ) -> Placement {
     let stated = u_axis.zip(normal).and_then(|(u_axis, normal)| {
         let normal = UnitVector3::normalized(normal)?;

@@ -172,7 +172,7 @@ mod tests {
         ];
         for curve in &cases {
             let plain = Plain::new(curve).expect("plain");
-            let [low, high] = curve.full_knot_endpoints().endpoints();
+            let [low, high] = curve.full_knot_endpoints();
             for step in 0..=60 {
                 let t = low + (high - low) * f64::from(step) / 60.0;
                 let Some(value) = plain.point(t) else {

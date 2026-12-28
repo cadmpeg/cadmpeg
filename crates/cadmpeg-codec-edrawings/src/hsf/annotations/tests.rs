@@ -12,7 +12,8 @@ use cadmpeg_ir::pmi::{
     MeasuredAlong, MeasuredIn, Placement, PmiDefinition, PmiDimensionKind, PmiQuantity, PmiTarget,
     PresentationForm,
 };
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
+use cadmpeg_ir::products::{ProductDefinition, ProductDefinitionKind};
+use cadmpeg_ir::ExternalDocument;
 
 use crate::dialect::Grammar;
 use crate::hsf::structure::Structure;
@@ -1150,9 +1151,17 @@ fn uses_first_matrix_per_segment_and_reports_extra_in_dim_annot() {
 }
 
 #[test]
-fn a_text_matrix_whose_product_overflows_is_ignored_and_reported() {
+fn text_matrices_compose_past_f32_and_one_that_is_not_finite_is_ignored_and_reported() {
+    for (inner_x, expected_x, ignored) in [(3.0e38, 6.0e41, false), (f32::NAN, 3.0e41, true)] {
+        text_under_two_matrices(inner_x, expected_x, ignored);
+    }
+}
+
+fn text_under_two_matrices(inner_x: f32, expected_x: f64, ignored: bool) {
     let mut far = IDENTITY;
     far[9] = 3.0e38;
+    let mut inner = IDENTITY;
+    inner[9] = inner_x;
     let mut s = Stream::new();
     s.header(2)
         .user_option("length=3,angle=0")
@@ -1162,7 +1171,7 @@ fn a_text_matrix_whose_product_overflows_is_ignored_and_reported() {
         .open("flip1")
         .modelling_matrix(&far)
         .open("textseg0")
-        .modelling_matrix(&far)
+        .modelling_matrix(&inner)
         .v_text()
         .close()
         .slot()
@@ -1187,10 +1196,13 @@ fn a_text_matrix_whose_product_overflows_is_ignored_and_reported() {
             _ => None,
         })
         .expect("the text keeps the placement of the outer matrix");
-    assert!((x / 3.0e41 - 1.0).abs() < 1.0e-6, "got {x}");
-    assert!(losses
-        .iter()
-        .any(|l| l.code == EdrawingsLossCode::StructurePlacementIgnored.kind()));
+    assert!((x / expected_x - 1.0).abs() < 1.0e-6, "got {x}");
+    assert_eq!(
+        losses
+            .iter()
+            .any(|l| l.code == EdrawingsLossCode::StructurePlacementIgnored.kind()),
+        ignored
+    );
 }
 
 /// The row-vector turn by 30 degrees about X after 45 degrees about Z, with

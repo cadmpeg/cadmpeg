@@ -15,7 +15,8 @@ use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::pmi::{HorizontalAnchor, PmiDefinition, TextAnchor, VerticalAnchor};
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
+use cadmpeg_ir::products::{ProductDefinition, ProductDefinitionKind};
+use cadmpeg_ir::ExternalDocument;
 
 fn side_poly_polyline(out: &mut Stream, id: u32, flags: u16, parts: &[&[[f32; 3]]]) {
     let total_points: u32 = parts.iter().map(|p| u32::try_from(p.len()).unwrap()).sum();
@@ -61,6 +62,7 @@ fn dim_annot_transfers_text_alignment_and_text_colour() {
         .v_text()
         .close()
         .slot()
+        .close()
         .close()
         .close()
         .close()

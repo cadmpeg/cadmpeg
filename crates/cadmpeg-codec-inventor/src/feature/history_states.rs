@@ -896,6 +896,7 @@ pub(crate) struct History<'a> {
     carrier: Option<&'a crate::kernel::ActiveCarrier<'a>>,
     framing: &'a OnceCell<Framing>,
     read: OnceCell<Read<'a>>,
+    selectors: OnceCell<HashMap<String, Vec<super::edge_selection::historical::StoredSelector>>>,
 }
 
 impl<'a> History<'a> {
@@ -910,7 +911,23 @@ impl<'a> History<'a> {
             },
             framing,
             read: OnceCell::new(),
+            selectors: OnceCell::new(),
         }
+    }
+
+    pub(in crate::feature) fn selectors_or_init(
+        &self,
+        init: impl FnOnce() -> Result<
+            HashMap<String, Vec<super::edge_selection::historical::StoredSelector>>,
+            CodecError,
+        >,
+    ) -> Result<&HashMap<String, Vec<super::edge_selection::historical::StoredSelector>>, CodecError>
+    {
+        if let Some(selectors) = self.selectors.get() {
+            return Ok(selectors);
+        }
+        let parsed = init()?;
+        Ok(self.selectors.get_or_init(|| parsed))
     }
 
     pub(crate) fn read(

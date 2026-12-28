@@ -16,14 +16,12 @@ use super::super::dimensions::transfer_feature_dimensions;
 fn features(ids: &[&str]) -> SourceUnitCarriers {
     let mut carriers = SourceUnitCarriers::default();
     for id in ids {
-        carriers
-            .admit_feature(FeatureRecord::new(
-                FeatureId::mint((*id).to_owned()).expect("feature ID"),
-                Operation::Native {
-                    kind: "test".to_owned(),
-                },
-            ))
-            .expect("feature");
+        carriers.admit_feature(FeatureRecord::new(
+            FeatureId::mint((*id).to_owned()).expect("feature ID"),
+            Operation::Native {
+                kind: "test".to_owned(),
+            },
+        ));
     }
     carriers
 }
