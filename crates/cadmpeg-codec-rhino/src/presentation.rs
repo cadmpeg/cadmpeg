@@ -27,7 +27,7 @@ use crate::class_wrapper::{
     AttributeUserdataDescriptor, ClassDescriptor, ClassUserdata, UserdataDescriptor,
     UserdataSource,
 };
-use crate::container::{give_up_table_record, NativeInstall, Scan};
+use crate::container::{give_up_part, NativeInstall, Scan, TABLE_RECORD_PART};
 use crate::loss::RhinoLossCode;
 use crate::objects::{
     apply_attribute_userdata, parse_attribute_userdata, parse_attributes, parse_user_string_list,
@@ -1239,16 +1239,13 @@ fn anonymous(
     range: Range<usize>,
     archive: ArchiveVersion,
 ) -> Result<(Chunk, BoundedReader<'_>, (i32, i32)), FramingError> {
-    let (chunk, mut reader) = open_anonymous(
+    crate::chunks::open_versioned_anonymous(
         data,
         range.start,
         range.end,
         archive,
-        ANONYMOUS,
         "presentation wrapper is invalid",
-    )?;
-    let version = (reader.i32()?, reader.i32()?);
-    Ok((chunk, reader, version))
+    )
 }
 
 fn component(
@@ -1522,10 +1519,7 @@ fn find_rdk_material_userdata<'a, U, T>(
     mut accept: impl FnMut(Result<U, FramingError>) -> Option<T>,
 ) -> Result<Option<T>, CodecError> {
     for value in records {
-        let result = parse(value.payload_range.clone());
-        if let Err(FramingError::Resource(limit)) = &result {
-            return Err(CodecError::ResourceLimit(*limit));
-        }
+        let result = crate::loss::admit_non_resource(parse(value.payload_range.clone()))?;
         if let Some(found) = accept(result) {
             return Ok(Some(found));
         }
@@ -3908,12 +3902,9 @@ fn parse_embedded_image(
                     })?;
                     reader.skip(size)?;
                 } else {
-                    let chunk = long_chunk_at(
-                        data,
-                        reader.position(),
-                        reader.end(),
+                    let chunk = crate::chunks::anonymous_chunk(
+                        &reader,
                         archive,
-                        ANONYMOUS,
                         "compressed image chunk is invalid",
                     )?;
                     reader.advance_past(&chunk)?;
@@ -4759,10 +4750,11 @@ pub(crate) fn install(
                 }
             } else if table_type == LIGHT_TABLE {
                 let Some(scale) = physical_scale else {
-                    given_up.push(give_up_table_record(
+                    given_up.push(give_up_part(
                         ctx,
                         scan.data,
-                        record,
+                        TABLE_RECORD_PART,
+                        record.range.clone(),
                         Cause::Undecoded,
                         unbound_presentation_text(record, binding, "light"),
                     )?);
@@ -4839,10 +4831,11 @@ pub(crate) fn install(
                             return Err(CodecError::ResourceLimit(limit));
                         }
                         Err(error) => {
-                            given_up.push(give_up_table_record(
+                            given_up.push(give_up_part(
                                 ctx,
                                 scan.data,
-                                record,
+                                TABLE_RECORD_PART,
+                                record.range.clone(),
                                 error.cause(),
                                 format_args!(
                                     "{}: linetype record at offset {} was retained as complete source: {error}",
@@ -4885,10 +4878,11 @@ pub(crate) fn install(
                             return Err(CodecError::ResourceLimit(limit));
                         }
                         Err(error) => {
-                            given_up.push(give_up_table_record(
+                            given_up.push(give_up_part(
                                 ctx,
                                 scan.data,
-                                record,
+                                TABLE_RECORD_PART,
+                                record.range.clone(),
                                 error.cause(),
                                 format_args!(
                                     "{}: hatch pattern record at offset {} was retained as complete source: {error}",
@@ -4903,10 +4897,11 @@ pub(crate) fn install(
                 }
             } else if table_type == DIMSTYLE_TABLE {
                 let Some(scale) = physical_scale else {
-                    given_up.push(give_up_table_record(
+                    given_up.push(give_up_part(
                         ctx,
                         scan.data,
-                        record,
+                        TABLE_RECORD_PART,
+                        record.range.clone(),
                         Cause::Undecoded,
                         unbound_presentation_text(record, binding, "dimension style"),
                     )?);
@@ -5156,10 +5151,11 @@ pub(crate) fn install(
             if recognized && !parsed {
                 losses.truncate(record_losses);
                 let (cause, reason) = failure;
-                given_up.push(give_up_table_record(
+                given_up.push(give_up_part(
                     ctx,
                     scan.data,
-                    record,
+                    TABLE_RECORD_PART,
+                    record.range.clone(),
                     cause,
                     format_args!(
                         "{}: record at offset {} in table {table_type:#x} could not be transferred: {reason}",

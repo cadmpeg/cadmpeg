@@ -16,8 +16,8 @@ use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::scalar::{NonNegativeReal, PositiveReal};
 
 use crate::chunks::{
-    chunk_at, finish_anonymous_chunk, finish_anonymous_direct_chunk, long_chunk_at,
-    verify_checksum_ranges, ArchiveVersion, BoundedReader, ChecksumStatus, Chunk,
+    chunk_at, finish_anonymous_chunk, finish_anonymous_direct_chunk, verify_checksum_ranges,
+    ArchiveVersion, BoundedReader, ChecksumStatus, Chunk,
 };
 use crate::class_wrapper::{
     parse_class_wrapper, parse_class_wrapper_with_userdata, userdata_records, ClassUserdata,
@@ -51,7 +51,6 @@ const TL_BREP: Uuid = Uuid::from_canonical([
 ]);
 // resource-cap: MAX_BREP_ITEMS = 2
 const MAX_BREP_ITEMS: usize = 1 << 20;
-const ANONYMOUS: u32 = 0x4000_8000;
 const ON_UNSET_VALUE: f64 = -1.234_321_012_343_21e308;
 const ON_UNSET_POSITIVE_VALUE: f64 = -ON_UNSET_VALUE;
 
@@ -134,38 +133,20 @@ impl RawBrepCarrier {
         }
     }
 
-    pub(crate) fn decode(
+    pub(crate) fn decode_in(
         &self,
         ctx: &DecodeContext<'_>,
         data: &[u8],
-        scale: MillimeterScale,
+        space: crate::curves::CurveSpace,
         archive: ArchiveVersion,
-    ) -> Result<DecodedGeometry, GeometryError> {
+    ) -> Result<Cow<'_, DecodedGeometry>, GeometryError> {
         match self {
             Self::Object(child) => crate::curves::decode(
                 ctx,
                 data,
                 child.class_uuid,
                 child.class_data_range.clone(),
-                scale,
-                archive,
-            ),
-            Self::Decoded(geometry) => Ok(geometry.clone()),
-        }
-    }
-
-    pub(crate) fn decode_2d(
-        &self,
-        ctx: &DecodeContext<'_>,
-        data: &[u8],
-        archive: ArchiveVersion,
-    ) -> Result<Cow<'_, DecodedGeometry>, GeometryError> {
-        match self {
-            Self::Object(child) => crate::curves::decode_2d(
-                ctx,
-                data,
-                child.class_uuid,
-                child.class_data_range.clone(),
+                space,
                 archive,
             )
             .map(Cow::Owned),
@@ -706,7 +687,7 @@ impl ValidatedRawBrep {
             resolved.faces.push(ResolvedFace { surface, loops });
         }
         validate_rings(raw, &resolved)?;
-        if raw.minor >= 3 && (!raw.face_sides.is_empty() || !raw.regions.is_empty()) {
+        if !raw.face_sides.is_empty() || !raw.regions.is_empty() {
             if let Some(face_sides) = warnings.optional(
                 validate_regions(raw),
                 crate::loss::RhinoLossCode::RedundantFieldRepaired,
@@ -1055,13 +1036,19 @@ fn parse_legacy_major2(
     let mut c2 = Vec::new();
     let mut c2_domains = Vec::new();
     for _ in 0..trim_count {
-        let curve_range =
-            crate::curves::consume_legacy_polycurve_2d(ctx, bytes, &mut reader, archive)?;
-        let decoded = crate::curves::decode_2d(
+        let curve_range = crate::curves::consume_legacy_polycurve(
+            ctx,
+            bytes,
+            &mut reader,
+            crate::curves::CurveSpace::Parameter2d,
+            archive,
+        )?;
+        let decoded = crate::curves::decode(
             ctx,
             bytes,
             crate::curves::POLYCURVE,
             curve_range.clone(),
+            crate::curves::CurveSpace::Parameter2d,
             archive,
         )?;
         let (domain, _) = legacy_curve_shape(&decoded, curve_range.start)?;
@@ -1076,7 +1063,7 @@ fn parse_legacy_major2(
             ctx,
             bytes,
             &mut reader,
-            crate::settings::MillimeterScale::IDENTITY,
+            crate::curves::CurveSpace::Model(crate::settings::MillimeterScale::IDENTITY),
             archive,
         )?;
         let decoded = crate::curves::decode(
@@ -1084,7 +1071,7 @@ fn parse_legacy_major2(
             bytes,
             crate::curves::POLYCURVE,
             curve_range.clone(),
-            crate::settings::MillimeterScale::IDENTITY,
+            crate::curves::CurveSpace::Model(crate::settings::MillimeterScale::IDENTITY),
             archive,
         )?;
         let (domain, endpoints) = legacy_curve_shape(&decoded, curve_range.start)?;
@@ -1805,6 +1792,47 @@ fn legacy_vertex(
     Ok(index)
 }
 
+fn read_mesh_slot_loop(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    reader: &mut BoundedReader<'_>,
+    archive: ArchiveVersion,
+    face_count: usize,
+    legacy: bool,
+    warnings: &mut Diagnostics,
+) -> Result<(Vec<Option<RawBrepMesh>>, Vec<Range<usize>>), GeometryError> {
+    let mut slots = ctx.alloc_filled(
+        face_count,
+        None,
+        if legacy {
+            "Rhino legacy Brep mesh cache slots"
+        } else {
+            "Rhino Brep mesh cache slots"
+        },
+    )?;
+    let mut children = Vec::new();
+    let label = if legacy {
+        "legacy Brep mesh cache slot"
+    } else {
+        "Brep mesh cache slot"
+    };
+    for slot in &mut slots {
+        let present = if legacy {
+            reader.u8()? != 0
+        } else {
+            reader.bool()?
+        };
+        if present {
+            let start = reader.position();
+            let object = chunk_at(bytes, start, reader.end(), archive, false)?;
+            children.push(object.range());
+            reader.skip(object.next_offset() - start)?;
+            *slot = read_mesh_slot(bytes, &object, archive, label, warnings)?;
+        }
+    }
+    Ok((slots, children))
+}
+
 fn read_legacy_mesh_sides(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -1814,63 +1842,17 @@ fn read_legacy_mesh_sides(
     warnings: &mut Diagnostics,
 ) -> Result<(Vec<Option<RawBrepMesh>>, Range<usize>), GeometryError> {
     let start = reader.position();
-    let mut slots = Vec::new();
-    for _ in 0..face_count {
-        let present = match reader.u8() {
-            Ok(value) => value != 0,
-            Err(error) => {
-                reader.skip_remaining()?;
-                let degraded = empty_mesh_slots(ctx, face_count)?;
-                warnings.push_coded(
-                    crate::loss::RhinoLossCode::BrepMeshCacheDegraded,
-                    format_args!("legacy Brep mesh cache degraded: {error}"),
-                );
-                return Ok((degraded, start..reader.position()));
-            }
-        };
-        let mesh = if present {
-            let object_start = reader.position();
-            let object = match chunk_at(bytes, object_start, reader.end(), archive, false) {
-                Ok(object) => object,
-                Err(error) => {
-                    reader.skip_remaining()?;
-                    let degraded = empty_mesh_slots(ctx, face_count)?;
-                    warnings.push_coded(
-                        crate::loss::RhinoLossCode::BrepMeshCacheDegraded,
-                        format_args!("legacy Brep mesh cache degraded: {error}"),
-                    );
-                    return Ok((degraded, start..reader.position()));
-                }
-            };
-            if let Err(error) = reader.skip(object.next_offset() - object_start) {
-                reader.skip_remaining()?;
-                let degraded = empty_mesh_slots(ctx, face_count)?;
-                warnings.push_coded(
-                    crate::loss::RhinoLossCode::BrepMeshCacheDegraded,
-                    format_args!("legacy Brep mesh cache degraded: {error}"),
-                );
-                return Ok((degraded, start..reader.position()));
-            }
-            read_mesh_slot(
-                bytes,
-                &object,
-                archive,
-                "legacy Brep mesh cache slot",
-                warnings,
-            )?
-        } else {
-            None
-        };
-        slots.push(mesh);
+    let parsed = read_mesh_slot_loop(ctx, bytes, reader, archive, face_count, true, warnings);
+    if let Some((slots, _)) = warnings.optional(
+        parsed,
+        crate::loss::RhinoLossCode::BrepMeshCacheDegraded,
+        "legacy Brep mesh cache degraded",
+    )? {
+        return Ok((slots, start..reader.position()));
     }
-    Ok((slots, start..reader.position()))
-}
-
-fn empty_mesh_slots(
-    ctx: &DecodeContext<'_>,
-    count: usize,
-) -> Result<Vec<Option<RawBrepMesh>>, GeometryError> {
-    Ok(ctx.alloc_filled(count, None, "Rhino legacy Brep degraded mesh slots")?)
+    reader.skip_remaining()?;
+    let degraded = ctx.alloc_filled(face_count, None, "Rhino legacy Brep degraded mesh slots")?;
+    Ok((degraded, start..reader.position()))
 }
 
 pub(crate) fn supported_class(uuid: Uuid) -> bool {
@@ -1937,31 +1919,53 @@ fn read_children(
     Ok(slots)
 }
 
+fn read_raw_array<T>(
+    bytes: &[u8],
+    reader: &mut BoundedReader<'_>,
+    archive: ArchiveVersion,
+    label: &str,
+    minimum_record_bytes: usize,
+    warnings: &mut Diagnostics,
+    mut parse: impl FnMut(&mut BoundedReader<'_>, usize) -> Result<T, GeometryError>,
+) -> Result<(Vec<T>, Range<usize>), GeometryError> {
+    read_anonymous(bytes, reader, archive, warnings, |child| {
+        let count = raw_array_start(child, label, minimum_record_bytes)?;
+        let mut result = Vec::new();
+        for _ in 0..count {
+            let start = child.position();
+            result.push(parse(child, start)?);
+        }
+        Ok(result)
+    })
+}
+
 fn read_vertices(
     bytes: &[u8],
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<(Vec<RawBrepVertex>, Range<usize>), GeometryError> {
-    read_anonymous(bytes, reader, archive, warnings, |child| {
-        let count = raw_array_start(child, "vertex", 40)?;
-        let mut result = Vec::new();
-        for _ in 0..count {
-            let start = child.position();
+    read_raw_array(
+        bytes,
+        reader,
+        archive,
+        "vertex",
+        40,
+        warnings,
+        |child, start| {
             let index = child.i32()?;
             let point = point(child)?;
             let edges = indexes(child)?;
             let tolerance = child.f64()?;
-            result.push(RawBrepVertex {
+            Ok(RawBrepVertex {
                 index,
                 point: CoordinateLane::Admitted(point.0),
                 edges,
                 tolerance,
                 source_range: start..child.position(),
-            });
-        }
-        Ok(result)
-    })
+            })
+        },
+    )
 }
 
 fn unstamped_legacy_layout(
@@ -2102,26 +2106,28 @@ fn read_loops(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<(Vec<RawBrepLoop>, Range<usize>), GeometryError> {
-    read_anonymous(bytes, reader, archive, warnings, |child| {
-        let count = raw_array_start(child, "loop", 20)?;
-        let mut result = Vec::new();
-        for _ in 0..count {
-            let start = child.position();
+    read_raw_array(
+        bytes,
+        reader,
+        archive,
+        "loop",
+        20,
+        warnings,
+        |child, start| {
             let index = child.i32()?;
             let trims = indexes(child)?;
             let loop_type = RawLoopKind::parse(child.i32()?)
                 .ok_or_else(|| error(child.position() - 4, "invalid loop enum value"))?;
             let face = child.i32()?;
-            result.push(RawBrepLoop {
+            Ok(RawBrepLoop {
                 index,
                 trims,
                 loop_type,
                 face,
                 source_range: start..child.position(),
-            });
-        }
-        Ok(result)
-    })
+            })
+        },
+    )
 }
 
 fn read_faces(
@@ -2238,22 +2244,8 @@ fn read_mesh_sides(
     let chunk = anonymous_chunk(bytes, reader, archive)?;
     let mut child = body_reader(bytes, &chunk)?;
     let parsed: Result<(Vec<Option<RawBrepMesh>>, Range<usize>), GeometryError> = (|| {
-        let mut result = ctx.alloc_filled(face_count, None, "Rhino Brep mesh cache slots")?;
-        let mut children = Vec::new();
-        for slot in &mut result {
-            let present = child.bool()?;
-            let mesh = if present {
-                let start = child.position();
-                let object = chunk_at(bytes, start, child.end(), archive, false)?;
-
-                children.push(object.range());
-                child.skip(object.next_offset() - start)?;
-                read_mesh_slot(bytes, &object, archive, "Brep mesh cache slot", warnings)?
-            } else {
-                None
-            };
-            *slot = mesh;
-        }
+        let (result, children) =
+            read_mesh_slot_loop(ctx, bytes, &mut child, archive, face_count, false, warnings)?;
         finish_anonymous_direct_chunk(reader, &chunk, &child, &children, "Brep", warnings)?;
         Ok((result, chunk.range()))
     })();
@@ -2860,19 +2852,15 @@ fn supported_mesh(uuid: Uuid) -> bool {
 }
 
 fn anonymous_chunk(
-    bytes: &[u8],
+    _bytes: &[u8],
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
 ) -> Result<Chunk, GeometryError> {
-    let chunk = long_chunk_at(
-        bytes,
-        reader.position(),
-        reader.end(),
+    Ok(crate::chunks::anonymous_chunk(
+        reader,
         archive,
-        ANONYMOUS,
         "expected bounded anonymous Brep chunk",
-    )?;
-    Ok(chunk)
+    )?)
 }
 
 fn body_reader<'a>(bytes: &'a [u8], chunk: &Chunk) -> Result<BoundedReader<'a>, GeometryError> {

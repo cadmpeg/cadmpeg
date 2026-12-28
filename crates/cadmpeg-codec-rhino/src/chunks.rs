@@ -200,6 +200,12 @@ impl fmt::Display for FramingError {
 
 impl std::error::Error for FramingError {}
 
+impl crate::loss::PartError for FramingError {
+    fn is_limit(&self) -> bool {
+        matches!(self, Self::Resource(_))
+    }
+}
+
 impl FramingError {
     /// The error of a record that is given up. A decode limit ends the decode
     /// instead.
@@ -664,6 +670,48 @@ pub(crate) fn long_chunk_at(
     Ok(chunk)
 }
 
+pub(crate) fn anonymous_chunk(
+    reader: &BoundedReader<'_>,
+    archive: ArchiveVersion,
+    message: impl Into<String>,
+) -> Result<Chunk, FramingError> {
+    long_chunk_at(
+        reader.backing_bytes(),
+        reader.position(),
+        reader.end(),
+        archive,
+        0x4000_8000,
+        message,
+    )
+}
+
+pub(crate) fn skip_next_chunk(
+    reader: &mut BoundedReader<'_>,
+    archive: ArchiveVersion,
+    expected_typecode: Option<u32>,
+    message: impl Into<String>,
+) -> Result<std::ops::Range<usize>, FramingError> {
+    let chunk = match expected_typecode {
+        Some(typecode) => long_chunk_at(
+            reader.backing_bytes(),
+            reader.position(),
+            reader.end(),
+            archive,
+            typecode,
+            message,
+        )?,
+        None => chunk_at(
+            reader.backing_bytes(),
+            reader.position(),
+            reader.end(),
+            archive,
+            false,
+        )?,
+    };
+    reader.advance_past(&chunk)?;
+    Ok(chunk.range())
+}
+
 pub(crate) fn open_anonymous(
     bytes: &[u8],
     offset: usize,
@@ -675,6 +723,18 @@ pub(crate) fn open_anonymous(
     let chunk = long_chunk_at(bytes, offset, end, archive, typecode, message)?;
     let reader = BoundedReader::new(bytes, chunk.body().start, chunk.body().end)?;
     Ok((chunk, reader))
+}
+
+pub(crate) fn open_versioned_anonymous(
+    bytes: &[u8],
+    offset: usize,
+    end: usize,
+    archive: ArchiveVersion,
+    message: impl Into<String>,
+) -> Result<(Chunk, BoundedReader<'_>, (i32, i32)), FramingError> {
+    let (chunk, mut reader) = open_anonymous(bytes, offset, end, archive, 0x4000_8000, message)?;
+    let version = (reader.i32()?, reader.i32()?);
+    Ok((chunk, reader, version))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

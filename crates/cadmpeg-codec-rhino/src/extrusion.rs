@@ -18,11 +18,9 @@ use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::scalar::{FiniteVector, UnitVector3};
 use cadmpeg_ir::transform::Turn;
 
-use crate::chunks::{
-    chunk_at, long_chunk_at, open_anonymous, ArchiveVersion, BoundedReader, Chunk,
-};
+use crate::chunks::{chunk_at, open_anonymous, ArchiveVersion, BoundedReader, Chunk};
 use crate::class_wrapper::{userdata_records, UserdataDescriptor, UserdataSource};
-use crate::curves::{decode_embedded_curve_2d, points_coincident};
+use crate::curves::{decode_embedded_curve, points_coincident, scale_decoded_curve, CurveSpace};
 use crate::decoded_curve::DecodedCurve;
 use crate::geometry_error::error;
 use crate::geometry_error::GeometryError;
@@ -133,7 +131,15 @@ pub(crate) fn decode(
     }
 
     let profile_start = reader.position();
-    let profile = decode_embedded_curve_2d(expand.ctx(), data, &mut reader, scale, archive, 1)?;
+    let mut profile = decode_embedded_curve(
+        expand.ctx(),
+        data,
+        &mut reader,
+        CurveSpace::Parameter2d,
+        archive,
+        1,
+    )?;
+    scale_decoded_curve(expand.ctx(), &mut profile, scale, profile_start)?;
     let profile_range = profile_start..reader.position();
     let path_from = crate::settings::scaled_point(point(&mut reader)?.0.get(), scale)
         .map_err(|unscaled| {
@@ -878,20 +884,16 @@ fn read_v5_mesh_cache(
 }
 
 fn anonymous_chunk(
-    data: &[u8],
+    _data: &[u8],
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
     name: &str,
 ) -> Result<Chunk, GeometryError> {
-    let chunk = long_chunk_at(
-        data,
-        reader.position(),
-        reader.end(),
+    Ok(crate::chunks::anonymous_chunk(
+        reader,
         archive,
-        ANONYMOUS,
         format!("expected anonymous {name} chunk"),
-    )?;
-    Ok(chunk)
+    )?)
 }
 
 #[derive(Clone, Copy)]

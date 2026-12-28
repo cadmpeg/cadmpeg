@@ -274,16 +274,13 @@ fn anonymous(
     archive: ArchiveVersion,
     expected_minor: i32,
 ) -> Result<BoundedReader<'_>, FramingError> {
-    let (chunk, mut reader) = open_anonymous(
+    let (chunk, reader, (major, minor)) = crate::chunks::open_versioned_anonymous(
         data,
         range.start,
         range.end,
         archive,
-        ANONYMOUS,
         "annotation wrapper is invalid",
     )?;
-    let major = reader.i32()?;
-    let minor = reader.i32()?;
     if major != 1 || minor < expected_minor {
         return Err(FramingError::unsupported(
             chunk.body().start,
@@ -681,6 +678,54 @@ fn decode_v2_annotation_arrow(
     Ok((tail, head))
 }
 
+fn annotation_record(
+    key: &str,
+    source_offset: u64,
+    source_uuid: String,
+    links: Vec<String>,
+    kind: AnnotationKind,
+    rich_text: String,
+    plane: Plane,
+    annotation_type: i32,
+    allow_text_scaling: bool,
+    v5_text_extra: Option<V5TextExtraRecord>,
+    leader_points: Vec<[FiniteReal; 2]>,
+) -> AnnotationRecord {
+    let horizontal_direction = plane_horizontal_direction(plane);
+    AnnotationRecord {
+        id: format!("rhino:document:annotation#{key}"),
+        source_offset,
+        source_uuid,
+        kind,
+        rich_text,
+        plane_origin: plane.origin,
+        plane_x_axis: plane.xaxis,
+        plane_y_axis: plane.yaxis,
+        plane_z_axis: plane.zaxis,
+        plane_equation: plane.equation,
+        dimstyle_uuid: None,
+        annotation_type,
+        text_rectangle_width: FiniteReal::ZERO,
+        text_rotation_radians: FiniteReal::ZERO,
+        horizontal_alignment: 0,
+        vertical_alignment: 0,
+        wrapped: false,
+        horizontal_direction,
+        allow_text_scaling,
+        legacy_text_display_mode: None,
+        legacy_user_text: None,
+        legacy_user_positioned_text: None,
+        legacy_style_index: None,
+        legacy_text_height: None,
+        legacy_justification: None,
+        v2_default_text: None,
+        v2_text: None,
+        v5_text_extra,
+        leader_points,
+        links,
+    }
+}
+
 fn record_identity(identity: &crate::objects::SourceIdentity) -> (Vec<String>, &str, String) {
     (
         vec![identity.record_id().to_string()],
@@ -799,6 +844,15 @@ pub(crate) fn install(
                 })?;
             }
         }
+        let source_offset = cadmpeg_core::decode::u64_from_index(object.range.start);
+        let (links, key, source_uuid) = record_identity(identity);
+        let annotation_kind = |leader| {
+            if leader {
+                AnnotationKind::Leader
+            } else {
+                AnnotationKind::Text
+            }
+        };
         match class {
             AnnotationClass::Modern { leader } => {
                 let Some((value, points)) = kept(
@@ -816,44 +870,28 @@ pub(crate) fn install(
                 else {
                     continue;
                 };
-
-                let (links, key, source_uuid) = record_identity(identity);
                 let record = AnnotationRecord {
-                    id: format!("rhino:document:annotation#{key}"),
-                    source_offset: cadmpeg_core::decode::u64_from_index(object.range.start),
-                    source_uuid,
-                    kind: if leader {
-                        AnnotationKind::Leader
-                    } else {
-                        AnnotationKind::Text
-                    },
-                    rich_text: value.rich_text,
-                    plane_origin: value.plane.origin,
-                    plane_x_axis: value.plane.xaxis,
-                    plane_y_axis: value.plane.yaxis,
-                    plane_z_axis: value.plane.zaxis,
-                    plane_equation: value.plane.equation,
                     dimstyle_uuid: (!value.dimstyle_id.is_nil())
                         .then(|| format!("{}", value.dimstyle_id)),
-                    annotation_type: value.kind,
                     text_rectangle_width: value.text_rectangle_width,
                     text_rotation_radians: value.text_rotation_radians,
                     horizontal_alignment: value.horizontal_alignment,
                     vertical_alignment: value.vertical_alignment,
                     wrapped: value.wrapped,
                     horizontal_direction: value.horizontal_direction,
-                    allow_text_scaling: value.allow_text_scaling,
-                    legacy_text_display_mode: None,
-                    legacy_user_text: None,
-                    legacy_user_positioned_text: None,
-                    legacy_style_index: None,
-                    legacy_text_height: None,
-                    legacy_justification: None,
-                    v2_default_text: None,
-                    v2_text: None,
-                    v5_text_extra,
-                    leader_points: points,
-                    links,
+                    ..annotation_record(
+                        key,
+                        source_offset,
+                        source_uuid,
+                        links,
+                        annotation_kind(leader),
+                        value.rich_text,
+                        value.plane,
+                        value.kind,
+                        value.allow_text_scaling,
+                        v5_text_extra,
+                        points,
+                    )
                 };
                 notes.push(source.annotation(&record)?);
                 annotations.push(record);
@@ -872,50 +910,31 @@ pub(crate) fn install(
                 else {
                     continue;
                 };
-                let mut leader_points = Vec::new();
-                leader_points.extend(
-                    value
-                        .points
-                        .into_iter()
-                        .map(cadmpeg_ir::scalar::FiniteVector::finite_components),
-                );
-
-                let (links, key, source_uuid) = record_identity(identity);
+                let leader_points = value
+                    .points
+                    .into_iter()
+                    .map(cadmpeg_ir::scalar::FiniteVector::finite_components)
+                    .collect();
                 let record = AnnotationRecord {
-                    id: format!("rhino:document:annotation#{key}"),
-                    source_offset: cadmpeg_core::decode::u64_from_index(object.range.start),
-                    source_uuid,
-                    kind: if leader {
-                        AnnotationKind::Leader
-                    } else {
-                        AnnotationKind::Text
-                    },
-                    rich_text: value.rich_text,
-                    plane_origin: value.plane.origin,
-                    plane_x_axis: value.plane.xaxis,
-                    plane_y_axis: value.plane.yaxis,
-                    plane_z_axis: value.plane.zaxis,
-                    plane_equation: value.plane.equation,
-                    dimstyle_uuid: None,
-                    annotation_type: value.kind,
-                    text_rectangle_width: FiniteReal::ZERO,
-                    text_rotation_radians: FiniteReal::ZERO,
-                    horizontal_alignment: 0,
-                    vertical_alignment: 0,
-                    wrapped: false,
-                    horizontal_direction: plane_horizontal_direction(value.plane),
-                    allow_text_scaling: value.allow_text_scaling,
                     legacy_text_display_mode: Some(value.text_display_mode),
                     legacy_user_text: Some(value.user_text),
                     legacy_user_positioned_text: Some(value.user_positioned_text),
                     legacy_style_index: Some(value.dimstyle_index),
                     legacy_text_height: Some(value.text_height),
                     legacy_justification: Some(value.justification),
-                    v2_default_text: None,
-                    v2_text: None,
-                    v5_text_extra,
-                    leader_points,
-                    links,
+                    ..annotation_record(
+                        key,
+                        source_offset,
+                        source_uuid,
+                        links,
+                        annotation_kind(leader),
+                        value.rich_text,
+                        value.plane,
+                        value.kind,
+                        value.allow_text_scaling,
+                        v5_text_extra,
+                        leader_points,
+                    )
                 };
                 notes.push(source.annotation(&record)?);
                 annotations.push(record);
@@ -934,10 +953,9 @@ pub(crate) fn install(
                 else {
                     continue;
                 };
-                let (links, key, source_uuid) = record_identity(identity);
                 let mut record = v2_record(
                     format!("rhino:document:annotation#{key}"),
-                    cadmpeg_core::decode::u64_from_index(object.range.start),
+                    source_offset,
                     object.class_uuid,
                     value,
                 );
@@ -955,11 +973,9 @@ pub(crate) fn install(
                 let Some(data) = kept(decoded, give_up)? else {
                     continue;
                 };
-
-                let (links, key, source_uuid) = record_identity(identity);
                 let record = TextDotRecord {
                     id: format!("rhino:document:text_dot#{key}"),
-                    source_offset: cadmpeg_core::decode::u64_from_index(object.range.start),
+                    source_offset,
                     source_uuid,
                     data,
                     links,
@@ -975,11 +991,9 @@ pub(crate) fn install(
                 else {
                     continue;
                 };
-
-                let (links, key, source_uuid) = record_identity(identity);
                 let record = AnnotationArrowRecord {
                     id: format!("rhino:document:annotation_arrow#{key}"),
-                    source_offset: cadmpeg_core::decode::u64_from_index(object.range.start),
+                    source_offset,
                     source_uuid,
                     tail,
                     head,

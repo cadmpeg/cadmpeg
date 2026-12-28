@@ -973,12 +973,9 @@ fn parse_layer_extensions(
     let mut entry_ranges = Vec::new();
 
     for _ in 0..count {
-        let entry = long_chunk_at(
-            data,
-            outer_reader.position(),
-            outer.body().end,
+        let entry = crate::chunks::anonymous_chunk(
+            &outer_reader,
             archive,
-            ANONYMOUS,
             "layer extensions entry is not a long anonymous chunk",
         )?;
         warn_checksum(data, &entry, &[], "layer extensions entry", warnings)?;
@@ -1348,18 +1345,16 @@ fn anonymous_payload<'a>(
     label: &str,
     warnings: &mut Diagnostics,
 ) -> Result<(BoundedReader<'a>, Range<usize>), FramingError> {
-    let start = reader.position();
-    let chunk = long_chunk_at(
+    let (chunk, payload) = crate::chunks::open_anonymous(
         data,
-        start,
+        reader.position(),
         reader.end(),
         archive,
         ANONYMOUS,
         format!("{label} must be a long anonymous chunk"),
     )?;
     warn_checksum(data, &chunk, &[], label, warnings)?;
-    let payload = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
-    reader.skip(chunk.next_offset() - start)?;
+    reader.advance_past(&chunk)?;
     Ok((payload, chunk.range()))
 }
 
@@ -1814,20 +1809,12 @@ pub(crate) struct RenderingChannel {
 }
 
 fn rendering_chunk(
-    data: &[u8],
+    _data: &[u8],
     reader: &BoundedReader<'_>,
     archive: ArchiveVersion,
     label: &str,
 ) -> Result<crate::chunks::Chunk, FramingError> {
-    let chunk = long_chunk_at(
-        data,
-        reader.position(),
-        reader.end(),
-        archive,
-        ANONYMOUS,
-        format!("{label} must be anonymous"),
-    )?;
-    Ok(chunk)
+    crate::chunks::anonymous_chunk(reader, archive, format!("{label} must be anonymous"))
 }
 
 fn rendering_count(reader: &mut BoundedReader<'_>) -> Result<usize, FramingError> {
@@ -2036,16 +2023,13 @@ fn begin_direct_object<'a>(
     archive: ArchiveVersion,
     label: &str,
 ) -> Result<(crate::chunks::Chunk, BoundedReader<'a>, (i32, i32)), FramingError> {
-    let (chunk, mut payload) = crate::chunks::open_anonymous(
+    crate::chunks::open_versioned_anonymous(
         data,
         reader.position(),
         reader.end(),
         archive,
-        ANONYMOUS,
         format!("{label} must be an object chunk"),
-    )?;
-    let version = (payload.i32()?, payload.i32()?);
-    Ok((chunk, payload, version))
+    )
 }
 
 fn skip_model_attributes(

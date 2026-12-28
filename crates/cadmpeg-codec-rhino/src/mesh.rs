@@ -957,12 +957,9 @@ pub(crate) fn read_compressed_buffer<'a>(
             (Cow::Owned(stored), declared)
         }
         1 => {
-            let chunk = long_chunk_at(
-                reader.backing_bytes(),
-                reader.position(),
-                reader.end(),
+            let chunk = crate::chunks::anonymous_chunk(
+                &reader,
                 archive,
-                0x4000_8000,
                 "compressed buffer is not anonymous",
             )?;
             let source = expand
@@ -1432,11 +1429,9 @@ fn consume_optional_chunk(
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
     _warnings: &mut Diagnostics,
-    _label: &str,
+    label: &str,
 ) -> Result<(), GeometryError> {
-    let bytes = reader.backing_bytes();
-    let chunk = chunk_at(bytes, reader.position(), reader.end(), archive, false)?;
-    reader.advance_past(&chunk)?;
+    let _range = crate::chunks::skip_next_chunk(reader, archive, None, label)?;
     Ok(())
 }
 

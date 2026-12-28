@@ -17,7 +17,7 @@ use cadmpeg_ir::subd::{
 use cadmpeg_ir::transform::Transform;
 
 use crate::chunks::{
-    finish_anonymous_direct_chunk, long_chunk_at, open_anonymous, warn_checksum, warn_unread_bytes,
+    finish_anonymous_direct_chunk, open_anonymous, warn_checksum, warn_unread_bytes,
     ArchiveVersion, BoundedReader, FramingError,
 };
 use crate::class_wrapper::ClassUserdata;
@@ -1784,16 +1784,12 @@ fn anonymous_chunk(
     archive: ArchiveVersion,
     label: &str,
 ) -> Result<crate::chunks::Chunk, SubdError> {
-    let chunk = long_chunk_at(
-        reader.backing_bytes(),
-        reader.position(),
-        reader.end(),
+    crate::chunks::anonymous_chunk(
+        reader,
         archive,
-        ANONYMOUS,
         format!("expected bounded anonymous {label} chunk"),
     )
-    .map_err(framing_as_subd)?;
-    Ok(chunk)
+    .map_err(framing_as_subd)
 }
 
 fn versioned_chunk<'a>(
@@ -1803,11 +1799,14 @@ fn versioned_chunk<'a>(
     version_label: &str,
     minimum: i32,
 ) -> Result<(crate::chunks::Chunk, BoundedReader<'a>, i32), SubdError> {
-    let chunk = anonymous_chunk(parent, archive, chunk_label)?;
-    let mut reader =
-        BoundedReader::new(parent.backing_bytes(), chunk.body().start, chunk.body().end)?;
-    let major = reader.i32()?;
-    let minor = reader.i32()?;
+    let (chunk, reader, (major, minor)) = crate::chunks::open_versioned_anonymous(
+        parent.backing_bytes(),
+        parent.position(),
+        parent.end(),
+        archive,
+        format!("expected bounded anonymous {chunk_label} chunk"),
+    )
+    .map_err(framing_as_subd)?;
     if major != 1 || minor < minimum {
         return Err(SubdError::UnsupportedVersion {
             offset: chunk.body().start,
@@ -1822,8 +1821,13 @@ fn consume_anonymous(
     archive: ArchiveVersion,
     label: &str,
 ) -> Result<(), SubdError> {
-    let chunk = anonymous_chunk(reader, archive, label)?;
-    reader.advance_past(&chunk)?;
+    let _range = crate::chunks::skip_next_chunk(
+        reader,
+        archive,
+        Some(ANONYMOUS),
+        format!("expected bounded anonymous {label} chunk"),
+    )
+    .map_err(framing_as_subd)?;
     Ok(())
 }
 

@@ -227,22 +227,15 @@ pub(crate) fn give_up_object_record(
     )
 }
 
-pub(crate) fn give_up_table_record(
+pub(crate) fn give_up_part(
     ctx: &DecodeContext<'_>,
     data: &[u8],
-    record: &Record,
+    part_kind: &str,
+    range: std::ops::Range<usize>,
     cause: Cause,
     error: impl std::fmt::Display,
 ) -> Result<GivenUpPart, CodecError> {
-    give_up_retained(
-        ctx,
-        data,
-        TABLE_RECORD_PART,
-        record.range.clone(),
-        None,
-        cause,
-        error,
-    )
+    give_up_retained(ctx, data, part_kind, range, None, cause, error)
 }
 
 #[derive(Debug, Clone, Default)]
@@ -627,22 +620,17 @@ fn compressed_preview_buffer_child(
 }
 
 fn take_anonymous_checksum_child(
-    data: &[u8],
+    _data: &[u8],
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
     label: &str,
 ) -> Result<std::ops::Range<usize>, FramingError> {
-    let start = reader.position();
-    let child = long_chunk_at(
-        data,
-        start,
-        reader.end(),
+    crate::chunks::skip_next_chunk(
+        reader,
         archive,
-        TCODE_ANONYMOUS,
+        Some(TCODE_ANONYMOUS),
         format!("{label} must be an anonymous long chunk"),
-    )?;
-    reader.skip(child.next_offset() - start)?;
-    Ok(child.range())
+    )
 }
 
 fn user_table_uuid_checksum_children(
@@ -876,7 +864,9 @@ fn first_writer_version(
     mut offset: usize,
 ) -> Result<Option<i64>, CodecError> {
     while offset < data.len() {
-        let chunk = chunk_at(data, offset, data.len(), archive, false).map_err(framing_error)?;
+        let Ok(chunk) = chunk_at(data, offset, data.len(), archive, false) else {
+            return Ok(None);
+        };
         if chunk.typecode == TCODE_ENDOFFILE {
             return Ok(None);
         }
@@ -952,8 +942,19 @@ fn scan_with_record_limit<'a>(
     let mut definitions = DefinitionScan::default();
     let mut history = Vec::new();
     let mut record_count = 0_usize;
+    let mut partial_end: Option<String> = None;
+    let mut saw_eof = false;
     while offset < data.len() {
-        let chunk = chunk_at(data, offset, data.len(), archive, false).map_err(framing_error)?;
+        let chunk = match chunk_at(data, offset, data.len(), archive, false) {
+            Ok(chunk) => chunk,
+            Err(error) if saw_settings && saw_objects => {
+                partial_end = Some(format!(
+                    "late table at offset {offset} could not be framed; kept earlier tables: {error}"
+                ));
+                break;
+            }
+            Err(error) => return Err(framing_error(error)),
+        };
         if chunk.typecode == TCODE_ENDOFFILE {
             if !saw_settings || !saw_objects {
                 return Err(CodecError::Malformed(
@@ -961,22 +962,8 @@ fn scan_with_record_limit<'a>(
                 ));
             }
             validate_eof(data, offset, archive).map_err(framing_error)?;
-            let mut metadata =
-                crate::settings::parse_metadata(ctx, data, archive, &tables, &mut warnings)?;
-            let all_objects = resolve_identities(all_objects, &metadata, &mut warnings)?;
-
-            opaque_records.append(&mut metadata.opaque_records);
-            return Ok(Scan {
-                data,
-                archive,
-                tables,
-                objects: all_objects,
-                opaque_records,
-                definitions,
-                history,
-                warnings,
-                metadata,
-            });
+            saw_eof = true;
+            break;
         }
         let rank = table_rank(chunk.typecode).ok_or_else(|| {
             CodecError::malformed(format_args!("expected table or EOF at offset {offset}"))
@@ -1026,9 +1013,24 @@ fn scan_with_record_limit<'a>(
         let mut object_typecodes = BTreeMap::new();
         let mut child_offset = chunk.body().start;
         let mut terminated = false;
+        let mut table_truncated = false;
         while child_offset < chunk.body().end {
-            let child = chunk_at(data, child_offset, chunk.body().end, archive, false)
-                .map_err(framing_error)?;
+            let child = match chunk_at(data, child_offset, chunk.body().end, archive, false) {
+                Ok(child) => child,
+                Err(error)
+                    if saw_settings
+                        && saw_objects
+                        && table_base(chunk.typecode) != TCODE_OBJECTS =>
+                {
+                    partial_end = Some(format!(
+                        "late table {:#x} at offset {offset} truncated at child offset {child_offset}; kept earlier tables: {error}",
+                        chunk.typecode
+                    ));
+                    table_truncated = true;
+                    break;
+                }
+                Err(error) => return Err(framing_error(error)),
+            };
             if child.typecode == TCODE_ENDOFTABLE {
                 if !child.short() || child.value().map_err(framing_error)? != 0 {
                     return Err(CodecError::Malformed(
@@ -1112,6 +1114,9 @@ fn scan_with_record_limit<'a>(
             }
             child_offset = child.next_offset();
         }
+        if table_truncated {
+            break;
+        }
         if !terminated {
             warnings.push(format_args!(
                 "table {:#x} has no end-of-table marker",
@@ -1163,9 +1168,32 @@ fn scan_with_record_limit<'a>(
         tables.push(table);
         offset = chunk.next_offset();
     }
-    Err(CodecError::Malformed(
-        "missing end-of-file chunk".to_string(),
-    ))
+    if !saw_eof && !(saw_settings && saw_objects) {
+        return Err(CodecError::Malformed(
+            "missing end-of-file chunk".to_string(),
+        ));
+    }
+    if !saw_eof {
+        let message = partial_end.unwrap_or_else(|| {
+            "missing end-of-file chunk after settings and object tables; kept earlier tables"
+                .to_string()
+        });
+        warnings.push_coded(crate::loss::RhinoLossCode::ContainerScanDiagnostic, message);
+    }
+    let mut metadata = crate::settings::parse_metadata(ctx, data, archive, &tables, &mut warnings)?;
+    let all_objects = resolve_identities(all_objects, &metadata, &mut warnings)?;
+    opaque_records.append(&mut metadata.opaque_records);
+    Ok(Scan {
+        data,
+        archive,
+        tables,
+        objects: all_objects,
+        opaque_records,
+        definitions,
+        history,
+        warnings,
+        metadata,
+    })
 }
 
 #[cfg(test)]

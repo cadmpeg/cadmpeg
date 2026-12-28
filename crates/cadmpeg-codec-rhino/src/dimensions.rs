@@ -8,9 +8,7 @@ pub(crate) use pmi::{project, Site};
 use crate::loss::Diagnostics;
 use std::ops::Range;
 
-use crate::chunks::{
-    checked_count_bytes, open_anonymous, ArchiveVersion, BoundedReader, FramingError,
-};
+use crate::chunks::{checked_count_bytes, ArchiveVersion, BoundedReader, FramingError};
 use crate::class_wrapper::{
     next_class_wrapper, userdata_records, ClassUserdata, UserdataDescriptor, UserdataSource,
 };
@@ -22,7 +20,6 @@ use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveAngle, PositiveReal};
 
-const ANONYMOUS: u32 = 0x4000_8000;
 pub(crate) const V5_DIM_EXTRA: Uuid = Uuid::from_canonical([
     0x8a, 0xd5, 0xb9, 0xfc, 0x0d, 0x5c, 0x47, 0xfb, 0xad, 0xfd, 0x74, 0xc2, 0x8b, 0x6f, 0x66, 0x1e,
 ]);
@@ -229,21 +226,19 @@ fn anonymous(
     end: usize,
     archive: ArchiveVersion,
 ) -> Result<(BoundedReader<'_>, usize, i32), FramingError> {
-    let (chunk, mut reader) = open_anonymous(
+    let (chunk, reader, (major, version)) = crate::chunks::open_versioned_anonymous(
         data,
         offset,
         end,
         archive,
-        ANONYMOUS,
         "expected dimension anonymous chunk",
     )?;
-    if reader.i32()? != 1 {
+    if major != 1 {
         return Err(FramingError::unsupported(
             chunk.body().start,
             "unsupported dimension chunk major version",
         ));
     }
-    let version = reader.i32()?;
     if version < 0 {
         return Err(FramingError::structural(
             chunk.body().start + 4,

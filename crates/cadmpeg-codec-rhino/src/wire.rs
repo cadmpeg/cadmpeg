@@ -165,17 +165,13 @@ pub(crate) fn anonymous_record<'a>(
     archive: ArchiveVersion,
     family: &str,
 ) -> Result<(BoundedReader<'a>, usize, i32, i32), GeometryError> {
-    const ANONYMOUS: u32 = 0x4000_8000;
-    let (chunk, mut reader) = open_anonymous(
+    let (chunk, reader, (major, minor)) = crate::chunks::open_versioned_anonymous(
         data,
         offset,
         end,
         archive,
-        ANONYMOUS,
         format!("{family} is not anonymous"),
     )?;
-    let major = reader.i32()?;
-    let minor = reader.i32()?;
     Ok((reader, chunk.next_offset(), major, minor))
 }
 

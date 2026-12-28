@@ -19,10 +19,7 @@ use crate::chunks::{
     ArchiveVersion, BoundedReader, FramingError, TCODE_ENDOFTABLE,
 };
 use crate::class_wrapper::{parse_userdata, require_long};
-use crate::container::{
-    give_up_retained, give_up_table_record, NativeInstall, Scan, TABLE_RECORD_PART,
-    VIEW_RECORD_PART,
-};
+use crate::container::{give_up_part, NativeInstall, Scan, TABLE_RECORD_PART, VIEW_RECORD_PART};
 use crate::records::{OpaqueRecord, Record};
 use crate::settings::{
     plane, scaled_coordinate, utf16_deferred, utf16_retained, MillimeterScale, UnitBinding,
@@ -502,40 +499,19 @@ fn view_record_id(kind: ViewListKind, index: usize) -> String {
     format!("rhino:document:view#{}-{index:04}", kind.as_str())
 }
 
-fn give_up_list(
+fn give_up_presentation(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
-    record: &Record,
+    part_kind: &str,
+    range: std::ops::Range<usize>,
     cause: Cause,
     message: std::fmt::Arguments<'_>,
 ) -> Result<GivenUpPart, CodecError> {
-    give_up_retained(
+    give_up_part(
         ctx,
         data,
-        TABLE_RECORD_PART,
-        record.range.clone(),
-        None,
-        cause,
-        format_args!(
-            "{}: {message}",
-            crate::loss::RhinoLossCode::PresentationRecordDropped.kind()
-        ),
-    )
-}
-
-fn give_up_view(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    data: &[u8],
-    view: &crate::chunks::Chunk,
-    cause: Cause,
-    message: std::fmt::Arguments<'_>,
-) -> Result<GivenUpPart, CodecError> {
-    give_up_retained(
-        ctx,
-        data,
-        VIEW_RECORD_PART,
-        view.range(),
-        None,
+        part_kind,
+        range,
         cause,
         format_args!(
             "{}: {message}",
@@ -1423,10 +1399,11 @@ fn parse_list(
     let mut reader = match BoundedReader::new(data, record.body().start, record.body().end) {
         Ok(reader) => reader,
         Err(error) => {
-            let part = give_up_list(
+            let part = give_up_presentation(
                 ctx,
                 data,
-                record,
+                TABLE_RECORD_PART,
+                record.range.clone(),
                 error.cause(),
                 format_args!(
                     "{kind} view list at offset {} could not be framed: {error}",
@@ -1439,10 +1416,11 @@ fn parse_list(
     let signed_count = match reader.i32() {
         Ok(value) => value,
         Err(error) => {
-            let part = give_up_list(
+            let part = give_up_presentation(
                 ctx,
                 data,
-                record,
+                TABLE_RECORD_PART,
+                record.range.clone(),
                 error.cause(),
                 format_args!(
                     "{kind} view list at offset {} has no readable count: {error}",
@@ -1453,10 +1431,11 @@ fn parse_list(
         }
     };
     let Ok(count) = usize::try_from(signed_count) else {
-        let part = give_up_list(
+        let part = give_up_presentation(
             ctx,
             data,
-            record,
+            TABLE_RECORD_PART,
+            record.range.clone(),
             Cause::Unreadable,
             format_args!(
                 "{kind} view list at offset {} has a negative count {signed_count}",
@@ -1466,10 +1445,11 @@ fn parse_list(
         return Ok((Vec::new(), Vec::new(), vec![part]));
     };
     if count > 1 << 16 {
-        let part = give_up_list(
+        let part = give_up_presentation(
             ctx,
             data,
-            record,
+            TABLE_RECORD_PART,
+            record.range.clone(),
             Cause::Undecoded,
             format_args!(
                 "{kind} view list at offset {} exceeds the 65536-entry bound",
@@ -1500,10 +1480,11 @@ fn parse_list(
             }
         };
         if view.typecode != VIEW_RECORD || view.short() {
-            let part = give_up_view(
+            let part = give_up_presentation(
                 ctx,
                 data,
-                &view,
+                VIEW_RECORD_PART,
+                view.range(),
                 Cause::Unreadable,
                 format_args!(
                     "{kind} view list child at offset {child_offset} has unexpected typecode {:#010x}",
@@ -1514,10 +1495,11 @@ fn parse_list(
             break;
         }
         if let Err(error) = reader.skip(view.next_offset() - child_offset) {
-            let part = give_up_view(
+            let part = give_up_presentation(
                 ctx,
                 data,
-                &view,
+                VIEW_RECORD_PART,
+                view.range(),
                 error.cause(),
                 format_args!(
                     "{kind} view record at offset {child_offset} could not advance to its bounded end: {error}"
@@ -1540,10 +1522,11 @@ fn parse_list(
             &mut view_losses,
         );
         let value = kept(parsed, |error| {
-            given_up.push(give_up_view(
+            given_up.push(give_up_presentation(
                 ctx,
                 data,
-                &view,
+                VIEW_RECORD_PART,
+                view.range(),
                 error.cause(),
                 format_args!(
                     "{kind} view record at offset {child_offset} was omitted after child parsing failed: {error}"
@@ -1628,10 +1611,11 @@ fn give_up_settings_record(
     cause: Cause,
     message: std::fmt::Arguments<'_>,
 ) -> Result<(), CodecError> {
-    installed.given_up.push(give_up_table_record(
+    installed.given_up.push(give_up_part(
         ctx,
         data,
-        record,
+        TABLE_RECORD_PART,
+        record.range.clone(),
         cause,
         format_args!(
             "{}: {message}",

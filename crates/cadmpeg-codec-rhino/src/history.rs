@@ -5,7 +5,7 @@ use crate::loss::Diagnostics;
 use std::collections::HashSet;
 use std::ops::Range;
 
-use crate::chunks::{open_anonymous, ArchiveVersion, BoundedReader, FramingError};
+use crate::chunks::{ArchiveVersion, BoundedReader, FramingError};
 use crate::class_wrapper::{next_class_wrapper, parse_class_wrapper};
 use crate::polyedge::{EdgeDomains, PolyEdge, Segment};
 use crate::records::{OpaqueRecord, Record};
@@ -16,7 +16,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::NativeToken;
 
 const HISTORY_RECORD: u32 = 0x2000_807b;
-const ANONYMOUS: u32 = 0x4000_8000;
 const HISTORY_CLASS: Uuid = Uuid::from_canonical([
     0xec, 0xd0, 0xfd, 0x2f, 0x20, 0x88, 0x49, 0xdc, 0x96, 0x41, 0x9c, 0xf7, 0xa2, 0x8f, 0xfa, 0x6b,
 ]);
@@ -206,23 +205,20 @@ fn anonymous(
     end: usize,
     archive: ArchiveVersion,
 ) -> Result<(BoundedReader<'_>, usize, u32), FramingError> {
-    let (chunk, mut reader) = open_anonymous(
+    let (chunk, reader, (major, minor)) = crate::chunks::open_versioned_anonymous(
         bytes,
         offset,
         end,
         archive,
-        ANONYMOUS,
         "expected long anonymous chunk",
     )?;
-    let major = reader.i32()?;
-    let minor = reader.u32()?;
-    if major != 1 || minor > i32::MAX.unsigned_abs() {
+    if major != 1 || minor < 0 {
         return Err(FramingError::unsupported(
             chunk.body().start,
             "unsupported anonymous major version",
         ));
     }
-    Ok((reader, chunk.next_offset(), minor))
+    Ok((reader, chunk.next_offset(), minor.cast_unsigned()))
 }
 
 fn count(reader: &mut BoundedReader<'_>, element_size: usize) -> Result<usize, FramingError> {

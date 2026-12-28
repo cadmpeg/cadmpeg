@@ -336,19 +336,16 @@ fn anonymous_versioned<'a>(
     verify_container_crc: bool,
     warnings: &mut Diagnostics,
 ) -> Result<(crate::chunks::Chunk, BoundedReader<'a>, (i32, i32)), FramingError> {
-    let chunk = long_chunk_at(
+    let (chunk, payload, version) = crate::chunks::open_versioned_anonymous(
         data,
         reader.position(),
         reader.end(),
         archive,
-        ANONYMOUS,
         format!("{label} is not anonymous"),
     )?;
     if verify_container_crc {
         crate::chunks::warn_checksum(data, &chunk, &[], label, warnings)?;
     }
-    let mut payload = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
-    let version = (payload.i32()?, payload.i32()?);
     reader.advance_past(&chunk)?;
     Ok((chunk, payload, version))
 }
@@ -506,14 +503,7 @@ pub(crate) fn file_reference<'a>(
     let content_time = hash_payload.u64()?;
     let mut read_sha1 =
         |payload: &mut BoundedReader<'a>| -> Result<([u8; 20], Range<usize>), FramingError> {
-            let digest = long_chunk_at(
-                data,
-                payload.position(),
-                payload.end(),
-                archive,
-                ANONYMOUS,
-                "missing SHA-1 chunk",
-            )?;
+            let digest = crate::chunks::anonymous_chunk(&payload, archive, "missing SHA-1 chunk")?;
             crate::chunks::warn_checksum(data, &digest, &[], "SHA-1 hash", warnings)?;
             let mut bytes = BoundedReader::new(data, digest.body().start, digest.body().end)?;
             let digest_major = bytes.i32()?;
@@ -880,20 +870,18 @@ fn parse_v6(
 }
 
 fn skip_definition_child(
-    data: &[u8],
+    _data: &[u8],
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
     typecode: u32,
 ) -> Result<(), FramingError> {
-    let child = long_chunk_at(
-        data,
-        reader.position(),
-        reader.end(),
+    let _range = crate::chunks::skip_next_chunk(
+        reader,
         archive,
-        typecode,
+        Some(typecode),
         "unexpected definition metadata child",
     )?;
-    reader.advance_past(&child)
+    Ok(())
 }
 
 fn extract_member_ids(
