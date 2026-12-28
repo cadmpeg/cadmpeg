@@ -11,10 +11,10 @@ use std::f64::consts::FRAC_PI_2;
 
 use super::bezier::{homogeneous_spans, level, split, value};
 use crate::geometry::pcurve::PcurveNurbs;
-use crate::math::planar::segment::{on_circle, point_chord_distance, PlanarSegment};
-use crate::math::planar::{boxes_overlap, joined_bounds, merged_bounds, point_in_box};
 use crate::math::portable::Portable;
 use crate::math::Point2;
+use crate::numeric::planar::segment::{on_circle, point_chord_distance, PlanarSegment};
+use crate::numeric::planar::{boxes_overlap, joined_bounds, merged_bounds, point_in_box};
 use cadmpeg_core::convert::f64_from_index;
 
 /// The most Bezier pieces to search for the crossings of one pair of curves. A

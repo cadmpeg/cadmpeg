@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Measurement of a resolved design state.
 
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::CadIr;
 
 use crate::report::BodyBox;

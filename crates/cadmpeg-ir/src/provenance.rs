@@ -9,10 +9,83 @@ use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::design::names::CodecId;
+use cadmpeg_core::dialect::{DialectLayers, DialectMatch, FormatIdentity};
+use cadmpeg_core::text::NonBlankString;
 use std::fmt;
+
+/// Source-container metadata preserved for reporting.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+pub struct SourceMeta {
+    /// Format identity: classified dialect layers, or a bare known format.
+    identity: FormatIdentity<DialectLayers>,
+    /// Format-specific attributes.
+    #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
+    pub attributes: BTreeMap<NonBlankString, String>,
+}
+
+impl SourceMeta {
+    pub(crate) fn repro_header(&self) -> Self {
+        Self {
+            identity: FormatIdentity::unclassified(self.identity.codec()),
+            attributes: BTreeMap::new(),
+        }
+    }
+    /// Constructs metadata with dialect layers whose primary format is authoritative.
+    #[must_use]
+    pub fn classified(
+        dialects: DialectLayers,
+        attributes: BTreeMap<NonBlankString, String>,
+    ) -> Self {
+        Self {
+            identity: FormatIdentity::classified(dialects),
+            attributes,
+        }
+    }
+
+    #[must_use]
+    pub(crate) const fn classification(&self) -> &FormatIdentity<DialectLayers> {
+        &self.identity
+    }
+
+    /// Registry format namespace of this source's primary layer.
+    #[must_use]
+    pub fn format(&self) -> &str {
+        self.identity.format()
+    }
+
+    /// Returns every source dialect layer when the source was classified.
+    #[must_use]
+    pub const fn dialects(&self) -> Option<&DialectLayers> {
+        self.identity.classified_payload()
+    }
+
+    /// Returns the primary source dialect match when the source was classified.
+    ///
+    /// The match contains the registry dialect id, source declarations,
+    /// admission, and optional instance discriminator. Its format is also the
+    /// source format returned by [`Self::format`].
+    #[must_use]
+    pub fn dialect(&self) -> Option<&DialectMatch> {
+        self.dialects().map(DialectLayers::primary)
+    }
+}
+
+impl crate::one_zero::OneZero for SourceMeta {
+    fn one_zero(&mut self) {
+        let Self {
+            identity: _,
+            attributes: _,
+        } = self;
+    }
+}
 
 /// Whether source geometry is a standalone object or a support of another object.
 /// Supports retain their mathematics when their owner cannot be projected; writers

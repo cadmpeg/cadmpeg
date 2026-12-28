@@ -391,6 +391,20 @@ fn sketch_records_use_the_primary_index_live_copy() {
     .is_empty());
     assert!(malformed_losses.is_empty(), "{malformed_losses:?}");
     assert_eq!(malformed_given_up.len(), 1);
+    let read_version = meta.types[1].version;
+    meta.types[1].version = 12;
+    let mut version_given_up = Vec::new();
+    assert!(decode_sketch_points_from_stream(
+        &bytes,
+        &meta,
+        "Design/BulkStream.dat",
+        &mut Vec::new(),
+        &mut version_given_up,
+    )
+    .expect("a point of another version costs only that point")
+    .is_empty());
+    assert_eq!(version_given_up.len(), 1);
+    meta.types[1].version = read_version;
 
     let curves = decode_sketch_curve_identities_from_stream(
         &bytes,

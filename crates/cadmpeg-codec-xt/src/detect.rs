@@ -42,7 +42,7 @@ pub(crate) fn preamble_metadata(
         let key = format!(
             "preamble.{}.{}",
             entry.part,
-            String::from_utf8_lossy(entry.key)
+            String::from_utf8_lossy(entry.key.as_ref())
         );
         let mut name = key.clone();
         let mut ordinal = 1_usize;
@@ -50,7 +50,7 @@ pub(crate) fn preamble_metadata(
             ordinal += 1;
             name = format!("{key}#{ordinal}");
         }
-        insert_text(&mut attributes, &name, entry.value, &mut losses);
+        insert_text(&mut attributes, &name, entry.value.as_ref(), &mut losses);
     }
     (attributes, losses)
 }
@@ -111,7 +111,7 @@ pub(crate) fn inspect(
         ),
         attributes: stream_attributes,
     };
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         layers,
         cadmpeg_ir::ContainerKind::Stream,
         vec![preamble_entry, stream_entry],

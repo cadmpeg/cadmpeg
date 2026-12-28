@@ -341,7 +341,7 @@ fn history_states_share_the_sheet_construction_and_repeat_no_loss() {
         .clone();
     let unresolved = ir.geometry.clone();
     ir.geometry.faces.truncate(1);
-    let state = |geometry: &cadmpeg_ir::document::Topology| StateRecords {
+    let state = |geometry: &cadmpeg_ir::brep::Topology| StateRecords {
         geometry: geometry.clone(),
         ..Default::default()
     };

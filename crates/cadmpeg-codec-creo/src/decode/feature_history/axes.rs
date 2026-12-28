@@ -13,10 +13,11 @@ use crate::vecmath::normalize;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{parallel, SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveAngle;
-use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3, UnitVector3};
+use cadmpeg_ir::topology::parallel;
 use std::collections::{BTreeMap, BTreeSet};
 
 const EPS_FULL_TURN: f64 = 1.0e-12;
@@ -50,7 +51,16 @@ pub(in super::super) fn resolved_revolution_axis(
         .filter_map(|segment| {
             let start = points.get(&segment.point_ids()[0])?;
             let end = points.get(&segment.point_ids()[1])?;
-            if start[0] != 0.0 || end[0] != 0.0 || start == end {
+            let scale = start
+                .iter()
+                .chain(end.iter())
+                .copied()
+                .map(f64::abs)
+                .fold(1.0, f64::max);
+            if start[0].abs() > EPS_FULL_TURN * scale
+                || end[0].abs() > EPS_FULL_TURN * scale
+                || start == end
+            {
                 return None;
             }
             let start = section_point_in_model(transform, *start);
@@ -204,15 +214,7 @@ pub(super) fn feature_revolution_axis_for_transfer(
         .filter(|transform| transform.feature_id == Some(feature_id));
     let transform = transforms.next().filter(|_| transforms.next().is_none());
     let axis = match definition.zip(transform) {
-        Some((definition, transform)) => revolution_axis_for_transfer(
-            ctx,
-            scan,
-            ir,
-            source_carriers,
-            feature_id,
-            (definition, transform),
-            extent,
-        )?,
+        Some((definition, transform)) => resolved_revolution_axis(ctx, definition, transform)?,
         None => None,
     };
     if let Some(axis) = axis {
@@ -279,41 +281,27 @@ pub(in super::super) fn geometry_generator_features(
         datum_feature_ids.insert(datum.feature_id);
     }
     let mut generators = BTreeMap::<u32, GeometryGeneratorFeature>::new();
-    for row in &scan.surfaces.rows {
-        if row.feature_id == 0 {
-            continue;
+    let mut record = |feature_id: u32, offset: usize, surface: Option<u32>, curve: Option<u32>| {
+        if feature_id == 0 {
+            return;
         }
-        let generator = match generators.entry(row.feature_id) {
-            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(GeometryGeneratorFeature {
-                    feature_id: row.feature_id,
-                    offset: row.offset,
-                    surface_ids: Vec::new(),
-                    curve_ids: Vec::new(),
-                })
-            }
-        };
-        generator.offset = generator.offset.min(row.offset);
-        generator.surface_ids.push(row.id);
+        let generator = generators
+            .entry(feature_id)
+            .or_insert_with(|| GeometryGeneratorFeature {
+                feature_id,
+                offset,
+                surface_ids: Vec::new(),
+                curve_ids: Vec::new(),
+            });
+        generator.offset = generator.offset.min(offset);
+        generator.surface_ids.extend(surface);
+        generator.curve_ids.extend(curve);
+    };
+    for row in &scan.surfaces.rows {
+        record(row.feature_id, row.offset, Some(row.id), None);
     }
     for row in &scan.curves.topology_rows {
-        if row.feature_id == 0 {
-            continue;
-        }
-        let generator = match generators.entry(row.feature_id) {
-            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(GeometryGeneratorFeature {
-                    feature_id: row.feature_id,
-                    offset: row.offset,
-                    surface_ids: Vec::new(),
-                    curve_ids: Vec::new(),
-                })
-            }
-        };
-        generator.offset = generator.offset.min(row.offset);
-        generator.curve_ids.push(row.id);
+        record(row.feature_id, row.offset, None, Some(row.id));
     }
     let mut output = Vec::new();
     for generator in generators.into_values() {
@@ -329,32 +317,109 @@ pub(in super::super) fn geometry_generator_features(
     output
 }
 
-pub(in super::super) fn model_feature_ids(
+pub(in super::super) fn model_feature_order(
     scan: &ContainerScan,
-) -> Result<BTreeSet<IrFeatureId>, CodecError> {
-    let mut ids = BTreeSet::new();
+) -> Result<BTreeMap<IrFeatureId, usize>, CodecError> {
+    let mut order = BTreeMap::new();
     let mut numeric_ids = BTreeSet::new();
     for feature_id in scan
-        .features
-        .operations
+        .planes
+        .datums
         .iter()
-        .map(|operation| operation.feature_id)
-        .chain(scan.features.rows.iter().map(|row| row.feature_id))
-        .chain(scan.planes.datums.iter().map(|datum| datum.feature_id))
+        .map(|datum| datum.feature_id)
         .chain(
             geometry_generator_features(scan)
                 .into_iter()
                 .map(|generator| generator.feature_id),
         )
+        .chain(
+            scan.features
+                .operations
+                .iter()
+                .map(|operation| operation.feature_id),
+        )
+        .chain(scan.features.rows.iter().map(|row| row.feature_id))
     {
-        if numeric_ids.contains(&feature_id) {
+        if !numeric_ids.insert(feature_id) {
             continue;
         }
-        numeric_ids.insert(feature_id);
         let text = format!("creo:model:feature#{feature_id}");
         let id = IrFeatureId::mint(text)
             .map_err(|_| CodecError::Malformed("constructed Creo feature ID is invalid".into()))?;
-        ids.insert(id);
+        let index = order.len();
+        order.insert(id, index);
     }
-    Ok(ids)
+    Ok(order)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolved_revolution_axis;
+    use crate::feature::definitions::{
+        FeatureSectionPoint, FeatureSegment, FeatureSegmentKind, FeatureSegmentTable,
+        FeatureVariableTable,
+    };
+    use crate::feature::segment_rows::SegmentRow;
+    use crate::placement::FeatureSectionTransform;
+    use crate::test_support::blank_definition;
+
+    #[test]
+    fn resolved_revolution_axis_accepts_solver_rounding_near_zero_u() {
+        let mut definition = blank_definition(40, None);
+        definition.variables = Some(crate::feature::definitions::test_support::with_points(
+            FeatureVariableTable {
+                rows_end: 0,
+                declared_count: 0,
+                entity_ref: None,
+                rows: Vec::new(),
+                offset: 0,
+            },
+            vec![
+                FeatureSectionPoint {
+                    point_id: 1,
+                    u: Some(1.0e-17),
+                    v: Some(0.0),
+                },
+                FeatureSectionPoint {
+                    point_id: 2,
+                    u: Some(1.0e-17),
+                    v: Some(10.0),
+                },
+            ],
+        ));
+        definition.segments = Some(FeatureSegmentTable {
+            declared_count: 1,
+            has_elided_prototype: false,
+            entity_ref: None,
+            rows: vec![SegmentRow::Ordinary(FeatureSegment {
+                kind: FeatureSegmentKind::Line([1, 2]),
+                directions: [None; 3],
+                center_id: None,
+                arc_orientation: None,
+                vertical_horizontal: None,
+                radius_ref: None,
+                radius2_ref: None,
+                external_id: 0,
+                body: Vec::new(),
+                offset: 0,
+            })]
+            .into_iter()
+            .collect(),
+            offset: 0,
+        });
+        let transform = FeatureSectionTransform::new(
+            40,
+            Some(40),
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            0,
+        )
+        .expect("section frame");
+        let axis = crate::decode::with_service_context(|ctx| {
+            resolved_revolution_axis(ctx, &definition, &transform)
+        })
+        .expect("axis resolve");
+        assert!(axis.is_some());
+    }
 }

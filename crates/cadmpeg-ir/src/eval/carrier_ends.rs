@@ -15,15 +15,15 @@ use crate::eval::foot::pcurve_foot;
 use crate::eval::model_curve_point_by_id;
 use crate::eval::model_surface_partials_by_id;
 use crate::eval::model_surface_point_by_id;
-use crate::eval::nurbs_pcurve_parameter_domain;
 use crate::eval::EvaluationFailure;
+use crate::geometry::nurbs::nurbs_pcurve_parameter_domain;
 use crate::geometry::{
     pcurve::PcurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use crate::math::Point3;
 use crate::scalar::FiniteReal;
+use crate::scalar::{FinitePoint3, FiniteVector3};
 use crate::topology::Sense;
-use crate::units::{FinitePoint3, FiniteVector3};
 
 use crate::geometry::legacy_cache::FitTolerance;
 use crate::units::{
@@ -906,8 +906,8 @@ fn compare_images<'ir>(
                 first,
                 first_use
                     .parameter_range
-                    .map(crate::geometry::procedural_curves::DirectedParameterRange::endpoints),
-                edge.param_range().map(crate::units::FiniteVector::get),
+                    .map(crate::scalar::DirectedParameterRange::endpoints),
+                edge.param_range().map(crate::scalar::FiniteVector::get),
             )?
         } else {
             let first_range = match first.stated_range_of(first_use) {
@@ -1043,7 +1043,7 @@ fn pcurve_parameter_ranges(
     let mut ranges = Vec::new();
     if let Some(range) = pcurve_range.or(pcurve
         .parameter_range()
-        .map(crate::units::FiniteVector::get))
+        .map(crate::scalar::FiniteVector::get))
     {
         ranges.push(range);
     }
@@ -1124,7 +1124,7 @@ fn edge_pcurve_parameter_ranges(
     let mut start_parameters = Vec::new();
     for seed in &seeds {
         if let Some(parameter) =
-            curve_parameter_near_point(ctx, curve_geometry, start, seed.get(), tolerance)?
+            curve_parameter_near_point(ctx, curve_geometry, start, tolerance, seed.get())?
         {
             start_parameters.push(parameter);
         }
@@ -1133,7 +1133,7 @@ fn edge_pcurve_parameter_ranges(
     let mut end_parameters = Vec::new();
     for seed in &seeds {
         if let Some(parameter) =
-            curve_parameter_near_point(ctx, curve_geometry, end, seed.get(), tolerance)?
+            curve_parameter_near_point(ctx, curve_geometry, end, tolerance, seed.get())?
         {
             end_parameters.push(parameter);
         }
@@ -1309,7 +1309,7 @@ fn pcurve_parameter_extremes(
 ) -> Result<Option<[f64; 2]>, ResourceLimit> {
     match pcurve
         .parameter_range()
-        .map(crate::units::FiniteVector::get)
+        .map(crate::scalar::FiniteVector::get)
     {
         Some(range) => Ok(Some(range)),
         None => pcurve.geometry.trim_range(ctx),

@@ -121,7 +121,9 @@ pub(super) fn admit(
         }
         if entities.next().is_some() {
             return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(
-                "SolidWorks sketch entity offset is outside its native payload marker set".into(),
+                "SolidWorks sketch entity is extra, duplicates an existing marker offset, \
+                 or lies outside its native payload marker set"
+                    .into(),
             ));
         }
     }

@@ -15,6 +15,7 @@ use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::band_seam::BandSeam;
+use std::collections::HashSet;
 
 /// One write the host applies for a synthesized seam, in emission order.
 #[derive(Debug)]
@@ -213,6 +214,32 @@ pub struct BandSeams {
     pub steps: Vec<SeamStep>,
 }
 
+struct SeamLookup<'a> {
+    surfaces: HashMap<&'a cadmpeg_ir::ids::SurfaceId, &'a cadmpeg_ir::geometry::Surface>,
+    loops: HashMap<&'a LoopId, &'a cadmpeg_ir::topology::Loop>,
+    coedges: HashMap<&'a CoedgeId, &'a IrCoedge>,
+    edges: HashMap<&'a EdgeId, &'a Edge>,
+    curves: HashMap<&'a CurveId, &'a Curve>,
+}
+
+impl<'a> SeamLookup<'a> {
+    fn new(
+        surfaces: &'a [cadmpeg_ir::geometry::Surface],
+        loops: &'a [cadmpeg_ir::topology::Loop],
+        coedges: &'a [IrCoedge],
+        edges: &'a [Edge],
+        curves: &'a [Curve],
+    ) -> Self {
+        Self {
+            surfaces: surfaces.iter().map(|s| (&s.id, s)).collect(),
+            loops: loops.iter().map(|lp| (&lp.id, lp)).collect(),
+            coedges: coedges.iter().map(|c| (&c.id, c)).collect(),
+            edges: edges.iter().map(|e| (&e.id, e)).collect(),
+            curves: curves.iter().map(|c| (&c.id, c)).collect(),
+        }
+    }
+}
+
 /// Synthesize the periodic seam that closes each two-ring cylinder or cone
 /// face.
 ///
@@ -260,26 +287,13 @@ pub fn synthesize_band_seams(
         .iter()
         .filter_map(|vertex| Some((&vertex.id, *point_positions.get(&vertex.point)?)))
         .collect::<HashMap<_, _>>();
-    let surfaces = surfaces
-        .iter()
-        .map(|surface| (&surface.id, surface))
-        .collect::<HashMap<_, _>>();
-    let loops = loops
-        .iter()
-        .map(|lp| (&lp.id, lp))
-        .collect::<HashMap<_, _>>();
-    let coedges = coedges
-        .iter()
-        .map(|coedge| (&coedge.id, coedge))
-        .collect::<HashMap<_, _>>();
-    let edges = edges
-        .iter()
-        .map(|edge| (&edge.id, edge))
-        .collect::<HashMap<_, _>>();
-    let curves = curves
-        .iter()
-        .map(|curve| (&curve.id, curve))
-        .collect::<HashMap<_, _>>();
+    let SeamLookup {
+        surfaces,
+        loops,
+        coedges,
+        edges,
+        curves,
+    } = SeamLookup::new(surfaces, loops, coedges, edges, curves);
     let mut candidates = Vec::new();
     let mut rings = Vec::new();
     for face in faces {
@@ -369,7 +383,7 @@ pub fn synthesize_band_seams(
     }
 
     let mut seams = BandSeams::default();
-    let mut moved = std::collections::HashSet::new();
+    let mut moved = HashSet::new();
     let placed = place_ring_seams(&rings);
     for ((face_id, loop_a, loop_b, circle_a, circle_b), (ring, seam)) in
         candidates.into_iter().zip(rings.iter().zip(placed))
@@ -379,20 +393,6 @@ pub fn synthesize_band_seams(
         };
         let [vertex_a, vertex_b] = ring.vertices.clone();
         let [stored_a, stored_b] = ring.stored.map(|stored| stored.is_some());
-        for (vertex_id, position, pinned) in [(&vertex_a, pa, stored_a), (&vertex_b, pb, stored_b)]
-        {
-            if pinned || !moved.insert(vertex_id.clone()) {
-                continue;
-            }
-            let Some(&point_id) = vertex_point_ids.get(vertex_id) else {
-                continue;
-            };
-            seams.steps.push(SeamStep::Point {
-                id: point_id.clone(),
-                position: cadmpeg_ir::units::FinitePoint3::new(position)
-                    .ok_or_else(|| CodecError::Malformed(Point::NON_FINITE_POSITION.into()))?,
-            });
-        }
         let direction = cadmpeg_ir::math::Vector3::new(pb.x - pa.x, pb.y - pa.y, pb.z - pa.z);
         let norm = direction.norm();
         if norm == 0.0 {
@@ -403,6 +403,9 @@ pub fn synthesize_band_seams(
             direction.y / norm,
             direction.z / norm,
         );
+        let Ok(line) = cadmpeg_ir::geometry::analytic::LineCurve::try_new(pa, direction) else {
+            continue;
+        };
         let suffix = format!("{}{}", inputs.key_prefix, face_id.key());
         let curve_id: CurveId = mint(
             inputs.policy,
@@ -446,32 +449,14 @@ pub fn synthesize_band_seams(
                 ..IdentityCandidate::default()
             },
         )?;
-        for id in [
-            cadmpeg_ir::annotations::AnnotationKey::from(&curve_id),
-            cadmpeg_ir::annotations::AnnotationKey::from(&edge_id),
-            cadmpeg_ir::annotations::AnnotationKey::from(&seam_a),
-            cadmpeg_ir::annotations::AnnotationKey::from(&seam_b),
-        ] {
-            seams.steps.push(SeamStep::Note {
-                id,
-                tag: inputs.label,
-            });
-        }
-        seams.steps.push(SeamStep::Admit);
-        seams.steps.push(SeamStep::Curve(Curve::new(
-            curve_id.clone(),
-            CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                match cadmpeg_ir::geometry::analytic::LineCurve::try_new(pa, direction) {
-                    Ok(payload) => payload,
-                    Err(_) => continue,
-                },
-            )),
-        )));
         let edge = Edge {
-            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vertex_a, vertex_b)),
+            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
+                vertex_a.clone(),
+                vertex_b.clone(),
+            )),
             ..Edge::new(
-                edge_id,
-                cadmpeg_ir::topology::EdgeCarrier::new(Some(curve_id), Some([0.0, norm]))
+                edge_id.clone(),
+                cadmpeg_ir::topology::EdgeCarrier::new(Some(curve_id.clone()), Some([0.0, norm]))
                     .map_err(CodecError::malformed)?,
             )
         };
@@ -486,6 +471,36 @@ pub fn synthesize_band_seams(
                 ))
             },
         )?;
+        for (vertex_id, position, pinned) in [(&vertex_a, pa, stored_a), (&vertex_b, pb, stored_b)]
+        {
+            if pinned || !moved.insert(vertex_id.clone()) {
+                continue;
+            }
+            let Some(&point_id) = vertex_point_ids.get(vertex_id) else {
+                continue;
+            };
+            seams.steps.push(SeamStep::Point {
+                id: point_id.clone(),
+                position: cadmpeg_ir::scalar::FinitePoint3::new(position)
+                    .ok_or_else(|| CodecError::Malformed(Point::NON_FINITE_POSITION.into()))?,
+            });
+        }
+        for id in [
+            cadmpeg_ir::annotations::AnnotationKey::from(&curve_id),
+            cadmpeg_ir::annotations::AnnotationKey::from(&edge.id),
+            cadmpeg_ir::annotations::AnnotationKey::from(&seam_a.id),
+            cadmpeg_ir::annotations::AnnotationKey::from(&seam_b.id),
+        ] {
+            seams.steps.push(SeamStep::Note {
+                id,
+                tag: inputs.label,
+            });
+        }
+        seams.steps.push(SeamStep::Admit);
+        seams.steps.push(SeamStep::Curve(Curve::new(
+            curve_id,
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
+        )));
         seams.steps.push(SeamStep::Admit);
         seams.steps.push(SeamStep::Edge(edge));
         seams.steps.push(SeamStep::Admit);
@@ -760,6 +775,7 @@ pub fn synthesize_sphere_seams(
         })
         .collect::<HashMap<_, _>>();
     let mut existing = Vec::new();
+    let mut collapsed = HashSet::new();
     for face in faces {
         let Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface))) =
             surface_geometry.get(&face.surface).copied()
@@ -817,7 +833,7 @@ pub fn synthesize_sphere_seams(
                         })
                     })
             });
-            if let Some(pole) = pole {
+            if let Some(pole) = pole.filter(|_| collapsed.insert(*edge_index)) {
                 existing.push((*edge_index, pole));
             }
         }
@@ -861,26 +877,13 @@ pub fn synthesize_sphere_seams(
         curves_local.push(curve);
     }
 
-    let surfaces = surfaces
-        .iter()
-        .map(|surface| (&surface.id, surface))
-        .collect::<HashMap<_, _>>();
-    let loops = loops
-        .iter()
-        .map(|lp| (&lp.id, lp))
-        .collect::<HashMap<_, _>>();
-    let coedges = coedges
-        .iter()
-        .map(|coedge| (&coedge.id, coedge))
-        .collect::<HashMap<_, _>>();
-    let edges = edges_local
-        .iter()
-        .map(|edge| (&edge.id, edge))
-        .collect::<HashMap<_, _>>();
-    let curves = curves_local
-        .iter()
-        .map(|curve| (&curve.id, curve))
-        .collect::<HashMap<_, _>>();
+    let SeamLookup {
+        surfaces,
+        loops,
+        coedges,
+        edges,
+        curves,
+    } = SeamLookup::new(surfaces, loops, coedges, &edges_local, &curves_local);
     let mut candidates = Vec::new();
     for (face_index, face) in faces.iter().enumerate() {
         let Some(surface) = surfaces.get(&face.surface) else {
@@ -1093,7 +1096,7 @@ pub fn synthesize_sphere_seams(
                 cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(curve_id)),
             )
         }));
-        let Some(travel) = cadmpeg_ir::units::FiniteVector::new([0.0, amount]) else {
+        let Some(travel) = cadmpeg_ir::scalar::FiniteVector::new([0.0, amount]) else {
             continue;
         };
         seams.steps.push(SeamStep::Admit);
@@ -1109,7 +1112,7 @@ pub fn synthesize_sphere_seams(
         ring.insert(after_pole, coedge_id.clone());
         let pcurve_uses = vec![cadmpeg_ir::topology::PcurveUse {
             parameter_range: Some(
-                cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(travel.get())
+                cadmpeg_ir::scalar::DirectedParameterRange::new(travel.get())
                     .map_err(CodecError::malformed)?,
             ),
             ..cadmpeg_ir::topology::PcurveUse::new(pcurve_id)

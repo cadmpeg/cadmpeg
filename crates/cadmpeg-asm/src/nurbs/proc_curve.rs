@@ -3,8 +3,8 @@
 
 use crate::analytic;
 use crate::nurbs::core::{
-    curve_block, early_close_projection_from_owned, owned_curve_cache_resolving_refs,
-    owned_surface_cache_resolving_refs, solved_curve_and_next_with_markers,
+    curve_block, owned_curve_cache_resolving_refs, owned_surface_cache_resolving_refs,
+    solved_curve_and_next,
 };
 use crate::nurbs::pcurve::pcurve_block_with_end;
 use crate::nurbs::proc_surface::{
@@ -16,10 +16,10 @@ use crate::nurbs::support_chart::SupportChart;
 use crate::nurbs::toks::{self, Cur, SubtypeTable};
 use crate::sab::Token;
 use crate::units::{millimetres, LEN_TO_MM};
-use cadmpeg_ir::eval::nurbs_domain_knots;
 use cadmpeg_ir::geometry::helix::HelixSurfaceConstruction;
 use cadmpeg_ir::geometry::isoline::Isoline;
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
+use cadmpeg_ir::geometry::nurbs::nurbs_domain_knots;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::procedural_curves::IntersectionAsm;
 use cadmpeg_ir::geometry::surface_curves::CacheFirstCurveForm;
@@ -242,7 +242,7 @@ pub struct EmbeddedSilhouette {
     /// The embedded surface the silhouette is cast on.
     pub cast_surface: SurfaceGeometry,
     /// The projection direction of the silhouette light.
-    pub light_direction: cadmpeg_ir::units::UnitVector3,
+    pub light_direction: cadmpeg_ir::scalar::UnitVector3,
 }
 
 /// Shared context and tail fields of an `off_surf_int_cur`.
@@ -889,17 +889,7 @@ fn solved_procedural_curve(
         .then(|| compound_definition(toks))
         .flatten()
         .map(|(definition, _)| definition);
-    let projection = (present & B_PROJECTION != 0)
-        .then(|| early_close_projection_from_owned(toks, &owned))
-        .flatten();
-    let (start, scope, markers) = match projection {
-        Some((start, scope)) => (start, scope, None),
-        None => {
-            let (start, scope, markers) = toks::cache_scope_with_markers_from_owned(toks, &owned)?;
-            (start, scope, Some(markers))
-        }
-    };
-    let (curve, next) = solved_curve_and_next_with_markers(toks, start, scope, markers)?;
+    let (curve, next) = solved_curve_and_next(toks, &owned)?;
     let cache_fit_tolerance = match next {
         Some(Token::Double(value)) => Some(*value * LEN_TO_MM),
         _ => None,
@@ -1066,36 +1056,19 @@ fn embedded_deformable(
             }
         }
         3 => {
-            let mut leading_vectors = [Vector3::new(0.0, 0.0, 0.0); 4];
-            for vector in &mut leading_vectors {
-                let value = cur.take_vector3()?;
-                *vector = Vector3::new(value[0], value[1], value[2]);
-            }
-            let leading_parameter = cur.take_f64()?;
-            let leading_flags = [cur.take_bool()?, cur.take_bool()?, cur.take_bool()?];
-            let value = cur.take_position()?;
-            let trailing_point = Point3::new(
-                value[0] * LEN_TO_MM,
-                value[1] * LEN_TO_MM,
-                value[2] * LEN_TO_MM,
-            );
-            let mut trailing_vectors = [Vector3::new(0.0, 0.0, 0.0); 2];
-            for vector in &mut trailing_vectors {
-                let value = cur.take_vector3()?;
-                *vector = Vector3::new(value[0], value[1], value[2]);
-            }
-            let frame_parameter = cur.take_f64()?;
-            let frame_flags = [cur.take_bool()?, cur.take_bool()?];
-            let parameters = [cur.take_f64()?, cur.take_f64()?, cur.take_f64()?];
-            let trailing_flags = [
-                cur.take_bool()?,
-                cur.take_bool()?,
-                cur.take_bool()?,
-                cur.take_bool()?,
-                cur.take_bool()?,
-            ];
-            let trailing_parameter = cur.take_f64()?;
-            let trailing_value = cur.take_long()?;
+            let crate::nurbs::proc_surface::DeformableMode3 {
+                leading_vectors,
+                leading_parameter,
+                leading_flags,
+                trailing_point,
+                trailing_vectors,
+                frame_parameter,
+                frame_flags,
+                parameters,
+                trailing_flags,
+                trailing_parameter,
+                trailing_value,
+            } = crate::nurbs::proc_surface::take_deformable_mode3(&mut cur)?;
             EmbeddedDeformableData::Mode3 {
                 leading_vectors,
                 leading_parameter,
@@ -1175,10 +1148,7 @@ fn embedded_law_curve(
     let discontinuities = cur.take_float_arrays()?;
     let extension = cur.take_long()?;
     let primary = propagate_resource!(law_formula(ctx, &mut cur)?);
-    let count = usize::try_from(cur.take_long()?).ok()?;
-    if count > 100_000 {
-        return None;
-    }
+    let count = cur.take_count()?;
     let mut additional = Vec::new();
     for _ in 0..count {
         additional.push(propagate_resource!(law_formula(ctx, &mut cur)?));
@@ -1395,15 +1365,8 @@ pub(super) struct StoredConic {
 }
 
 impl StoredConic {
-    /// The conic over its angular parameter. A negative ratio turns the minor
-    /// axis, which an analytic carrier states as the opposite normal.
     pub(super) fn geometry(&self, bounds: [Option<f64>; 2]) -> Option<CurveGeometry> {
-        let axis = if self.ratio < 0.0 {
-            self.normal.map(|component| -component)
-        } else {
-            self.normal
-        };
-        analytic::ellipse(self.center, axis, self.major, self.ratio)
+        analytic::ellipse(self.center, self.normal, self.major, self.ratio)
             .or_else(|| self.nurbs(bounds).map(SolvedCurveGeometry::Nurbs))
             .map(CurveGeometry::Solved)
     }
@@ -2694,6 +2657,98 @@ fn skip_cone_bound(cur: &mut Cur<'_>) -> Option<()> {
     Some(())
 }
 
+/// Decode the ordered fields of an analytic surface `kind` from its origin
+/// through its last geometric scalar (and sense logical when `with_chart` is
+/// set) ([spec §6.2](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/asm.md#62-analytic-surface-byte-layouts)).
+pub(crate) fn parse_analytic_surface(
+    kind: &str,
+    cur: &mut Cur<'_>,
+    with_chart: bool,
+) -> Option<(
+    cadmpeg_ir::geometry::SolvedSurfaceGeometry,
+    bool,
+    Option<SupportChart>,
+)> {
+    let origin = cur.take_position()?;
+    Some(match kind {
+        "plane" => {
+            let normal = cur.take_vector3()?;
+            let reference = cur.take_vector3()?;
+            let scale = Vector3::from(reference).norm();
+            let surface = analytic::plane(origin, normal, reference)?;
+            let chart = with_chart
+                .then(|| SupportChart::plane(cur.take_bool()?, scale))
+                .map(|c| c.ok_or(()))
+                .transpose()
+                .ok()?;
+            (surface, false, chart)
+        }
+        "cone" => {
+            let axis = cur.take_vector3()?;
+            let major = cur.take_vector3()?;
+            let (ratio, sine, cosine, u_scale) = if with_chart {
+                let ratio = cur.take_f64()?;
+                skip_cone_bound(cur)?;
+                skip_cone_bound(cur)?;
+                let sine = cur.take_f64()?;
+                let cosine = cur.take_f64()?;
+                let u_scale = cur.take_f64()?;
+                (ratio, sine, cosine, Some(u_scale))
+            } else {
+                let ratio = cur.take_f64().unwrap_or(1.0);
+                // Short/legacy cone records omit optional bound flags and `u_scale`.
+                for _ in 0..2 {
+                    if cur.take_bool() == Some(true) {
+                        cur.take_f64()?;
+                    }
+                }
+                let sine = cur.take_f64().unwrap_or(0.0);
+                let cosine = cur.take_f64().unwrap_or(1.0);
+                (ratio, sine, cosine, None)
+            };
+            let surface = analytic::cone(origin, axis, major, ratio, [sine, cosine])?;
+            let chart = with_chart
+                .then(|| SupportChart::cone(sine, cosine, ratio, u_scale?, cur.take_bool()?))
+                .map(|c| c.ok_or(()))
+                .transpose()
+                .ok()?;
+            (surface, cosine < 0.0, chart)
+        }
+        "sphere" => {
+            let radius = cur.take_f64()?;
+            let reference = cur.take_vector3()?;
+            let axis = cur.take_vector3()?;
+            let surface = analytic::sphere(origin, axis, reference, radius)?;
+            let chart = if with_chart {
+                Some(SupportChart::sphere(radius, cur.take_bool()?))
+            } else {
+                None
+            };
+            (surface, false, chart)
+        }
+        "torus" => {
+            let axis = cur.take_vector3()?;
+            let major_radius = cur.take_f64()?;
+            let minor_radius = cur.take_f64()?;
+            let reference = cur.take_vector3()?;
+            let surface = analytic::torus(origin, axis, reference, major_radius, minor_radius)?;
+            let chart = if with_chart {
+                Some(SupportChart::torus(
+                    major_radius,
+                    minor_radius,
+                    cur.take_bool()?,
+                ))
+            } else {
+                None
+            };
+            let inward = (minor_radius < 0.0)
+                != (major_radius < 0.0 && major_radius.abs() < minor_radius.abs());
+            (surface, inward, chart)
+        }
+        _ => return None,
+    })
+}
+
 /// Decode the fields of an analytic support `kind` from its origin through its
 /// sense logical into the neutral surface and the native chart of the pcurves
 /// on it ([spec §6.2](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/asm.md#62-analytic-surface-byte-layouts)).
@@ -2702,53 +2757,8 @@ pub(crate) fn analytic_support(
     kind: &str,
     cur: &mut Cur<'_>,
 ) -> Option<(SurfaceGeometry, SupportChart)> {
-    let origin = cur.take_position()?;
-    let (surface, chart) = match kind {
-        "plane" => {
-            let normal = cur.take_vector3()?;
-            let reference = cur.take_vector3()?;
-            let scale = Vector3::from(reference).norm();
-            (
-                analytic::plane(origin, normal, reference)?,
-                SupportChart::plane(cur.take_bool()?, scale)?,
-            )
-        }
-        "cone" => {
-            let axis = cur.take_vector3()?;
-            let major = cur.take_vector3()?;
-            let ratio = cur.take_f64()?;
-            skip_cone_bound(cur)?;
-            skip_cone_bound(cur)?;
-            let sine = cur.take_f64()?;
-            let cosine = cur.take_f64()?;
-            let u_scale = cur.take_f64()?;
-            (
-                analytic::cone(origin, axis, major, ratio, [sine, cosine])?,
-                SupportChart::cone(sine, cosine, ratio, u_scale, cur.take_bool()?)?,
-            )
-        }
-        "sphere" => {
-            let radius = cur.take_f64()?;
-            let reference = cur.take_vector3()?;
-            let axis = cur.take_vector3()?;
-            (
-                analytic::sphere(origin, axis, reference, radius)?,
-                SupportChart::sphere(radius, cur.take_bool()?),
-            )
-        }
-        "torus" => {
-            let axis = cur.take_vector3()?;
-            let major_radius = cur.take_f64()?;
-            let minor_radius = cur.take_f64()?;
-            let reference = cur.take_vector3()?;
-            (
-                analytic::torus(origin, axis, reference, major_radius, minor_radius)?,
-                SupportChart::torus(major_radius, minor_radius, cur.take_bool()?),
-            )
-        }
-        _ => return None,
-    };
-    Some((SurfaceGeometry::Solved(surface), chart))
+    let (surface, _, chart) = parse_analytic_surface(kind, cur, true)?;
+    Some((SurfaceGeometry::Solved(surface), chart?))
 }
 
 #[derive(Clone)]
@@ -3199,7 +3209,7 @@ mod cache_form_tests {
                         if conic {
                             const MIN_CHART_SEPARATION_MM: f64 = 0.1;
                             let u = -7.0 * PI / 8.0;
-                            let cached = cadmpeg_ir::eval::decode::surface_point_solved(
+                            let cached = cadmpeg_ir::eval::decode::surface_point(
                                 &ctx,
                                 geometry.solved().unwrap(),
                                 u,

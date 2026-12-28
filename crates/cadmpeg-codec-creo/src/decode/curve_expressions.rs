@@ -139,8 +139,8 @@ fn curve_expression_helix_operation(
     Some(Operation::Helix(Helix {
         axis: HelixAxis::Placed {
             origin: *helix_payload.center(),
-            direction: cadmpeg_ir::units::NonzeroVector3::new(axis.get())?,
-            reference: cadmpeg_ir::units::NonzeroVector3::new(reference)?,
+            direction: cadmpeg_ir::scalar::NonzeroVector3::new(axis.get())?,
+            reference: cadmpeg_ir::scalar::NonzeroVector3::new(reference)?,
             radius: helix.radius,
             pitch: cadmpeg_ir::scalar::NonZeroLength::new(axial_pitch)?,
         },
@@ -423,7 +423,7 @@ pub(super) fn transfer_curve_expression_features(
                 },
                 dependencies,
                 native_ref: curve_expression_record_id(record),
-            })?;
+            });
             transferred_parameter_count += 1;
         }
         let helix = crate::curve::expression_helix(ctx, record)?;
@@ -512,7 +512,7 @@ pub(super) fn transfer_curve_expression_features(
         source_carriers.admit_feature(FeatureRecord {
             native_ref: Some(curve_expression_record_id(record)),
             ..FeatureRecord::new(feature_id, operation)
-        })?;
+        });
     }
     Ok(transferred_parameter_count)
 }

@@ -92,7 +92,7 @@ fn a_solid_does_not_join_a_body_with_an_unstated_region() {
 fn reverse_chain_body_presence_matches_bottom_up_replay() {
     use std::collections::{BTreeMap, HashMap, HashSet};
 
-    use cadmpeg_ir::document::Topology;
+    use cadmpeg_ir::brep::Topology;
     use cadmpeg_ir::identity_hash::FastBuildHasher;
     use cadmpeg_ir::ids::BodyId;
     use cadmpeg_ir::topology::{Body, BodyKind};

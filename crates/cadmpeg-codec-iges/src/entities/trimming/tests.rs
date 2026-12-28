@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::test_lookups::coedge_by_id;
+use crate::test_support::test_lookups::{coedge_by_id, face_by_id};
 use crate::test_support::test_owned::owned_spec;
 use crate::test_support::{
     assert_resolution_bracket, code_count, decode, mentions, reported_count, reports_text,
@@ -394,12 +394,7 @@ fn pcurve_bounds_keep_partial_domains_and_periodic_seams() {
 #[test]
 fn decode_reports_an_out_of_domain_alternate_for_model_preferred_type_142() {
     let result = decode(subrange_nurbs_surface_boundary_file(2));
-    assert!(result
-        .ir()
-        .geometry
-        .faces
-        .iter()
-        .any(|face| face.id.as_str() == "iges:model:face#D9"));
+    let _face = face_by_id(result.ir(), "iges:model:face#D9");
     assert!(
         code_count(
             result.report(),
@@ -432,17 +427,7 @@ fn the_model_curve_on_the_support_replaces_an_out_of_domain_parameter_curve() {
 #[test]
 fn decode_admits_pcurve_whose_source_intervals_reach_support_bounds() {
     let result = decode(subrange_nurbs_surface_boundary_file_with_source_precision());
-
-    assert!(
-        result
-            .ir()
-            .geometry
-            .faces
-            .iter()
-            .any(|face| face.id.as_str() == "iges:model:face#D9"),
-        "losses={:#?}",
-        result.report().losses
-    );
+    let _face = face_by_id(result.ir(), "iges:model:face#D9");
     assert_eq!(
         code_count(
             result.report(),
@@ -463,7 +448,7 @@ fn boundary_vertex_clustering_uses_canonical_representatives() {
         Point3::new(0.0, 0.0, 0.0),
     ];
     let clusters = cluster_boundary_positions(
-        &points.map(|point| cadmpeg_ir::units::FinitePoint3::new(point).unwrap()),
+        &points.map(|point| cadmpeg_ir::scalar::FinitePoint3::new(point).unwrap()),
         cadmpeg_ir::scalar::PositiveReal::new(1.0).unwrap(),
     )
     .unwrap();
@@ -551,25 +536,25 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
     ir.geometry.points.extend([
         Point::new(
             PointId::mint("test:model:point#wrong-point-start").expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(10.0, 0.0, 0.0))
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(10.0, 0.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         ),
         Point::new(
             PointId::mint("test:model:point#wrong-point-end").expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(11.0, 0.0, 0.0))
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(11.0, 0.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         ),
         Point::new(
             PointId::mint("test:model:point#matching-point-start").expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         ),
         Point::new(
             PointId::mint("test:model:point#matching-point-end").expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(2.0, 0.0, 0.0))
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(2.0, 0.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         ),
@@ -771,7 +756,7 @@ fn a_reversed_closed_boundary_takes_the_direction_of_its_pcurve() {
             .unwrap(),
         )
     };
-    let seam = cadmpeg_ir::units::FinitePoint3::new(Point3::new(2.0, 0.0, 0.0)).unwrap();
+    let seam = cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(2.0, 0.0, 0.0)).unwrap();
     let index = cadmpeg_ir::index::ModelIndex::build(&ir);
     for (v_axis, expected) in [
         (1.0, super::PcurveDirection::ModelCurve),
@@ -1320,7 +1305,7 @@ fn boundary_clustering_chain_uses_no_call_stack_depth() {
     let points: Vec<_> = (0..=m)
         .map(|i| f64::from(i) * 1.5)
         .chain((0..m).rev().map(|i| f64::from(i) * 1.5 + 0.75))
-        .map(|x| cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, 0.0, 0.0)).unwrap())
+        .map(|x| cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(x, 0.0, 0.0)).unwrap())
         .collect();
     assert!(matches!(
         cluster_boundary_positions(&points, cadmpeg_ir::scalar::PositiveReal::new(1.0).unwrap()),
@@ -1413,7 +1398,7 @@ fn boundary_vertex_clustering_rejects_non_transitive_tolerance_neighborhoods() {
 
     assert!(matches!(
         cluster_boundary_positions(
-            &points.map(|point| cadmpeg_ir::units::FinitePoint3::new(point).unwrap()),
+            &points.map(|point| cadmpeg_ir::scalar::FinitePoint3::new(point).unwrap()),
             cadmpeg_ir::scalar::PositiveReal::new(1.0).unwrap(),
         ),
         Err(BoundaryVertexCreationError::Cluster(
@@ -1910,5 +1895,103 @@ fn decode_rejects_arc_angle_shift_when_shifted_pcurves_disagree_or_stay_outside(
             outside.report(),
             IgesLossCode::BoundaryPcurveOutsideSupportDomain
         ) > 0
+    );
+}
+
+#[test]
+fn trimmed_surface_keeps_good_outer_and_hole_when_second_hole_is_absent() {
+    let source = owned_test_file(&[
+        // D1: plane z = 0
+        OwnedTestEntity::new(108, 0, "PLANE", "00010000", "108,0,0,1,0,0,0,0,0,0;"),
+        // D3: outer square [0,10]x[0,10]
+        OwnedTestEntity::new(
+            106,
+            11,
+            "OUTER",
+            "00010000",
+            "106,1,5,0,0,0,10,0,10,10,0,10,0,0;",
+        ),
+        // D5: outer type 142 (model-space preferred)
+        OwnedTestEntity::new(142, 0, "OBND", "00010500", "142,0,1,0,3,2;"),
+        // D7: good hole [1,2]x[1,2]
+        OwnedTestEntity::new(
+            106,
+            11,
+            "HOLE1",
+            "00010000",
+            "106,1,5,0,1,1,1,2,2,2,2,1,1,1;",
+        ),
+        // D9: good hole type 142
+        OwnedTestEntity::new(142, 0, "HBND1", "00010500", "142,0,1,0,7,2;"),
+        // D11: Type 144 with outer=D5, 2 inner boundaries: D9 (valid) and D99 (absent)
+        OwnedTestEntity::new(144, 0, "TRIM", "00000000", "144,1,1,2,5,9,99;"),
+    ]);
+    let result = decode(source);
+    assert_eq!(
+        result.ir().geometry.faces.len(),
+        1,
+        "losses={:#?}",
+        result.report().losses
+    );
+    let face = &result.ir().geometry.faces[0];
+    assert_eq!(face.loops.stated().count(), 2, "{:?}", face.loops);
+    assert!(
+        matches!(
+            face.loops,
+            cadmpeg_ir::topology::FaceLoops::PartialClassified { .. }
+        ),
+        "{:?}",
+        face.loops
+    );
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == IgesLossCode::GeometryNotProjected.kind()),
+        "{:#?}",
+        result.report().losses
+    );
+}
+
+#[test]
+fn offset_ruled_surface_model_preferred_boundary_reports_dropped_pcurve() {
+    let source = owned_test_file(&[
+        // D1, D3: rails for ruled surface
+        OwnedTestEntity::new(
+            126,
+            0,
+            "RAIL1",
+            "00010000",
+            "126,1,1,0,0,1,0,0,0,1,1,1,1,0,0,0,1,0,0,0,1;",
+        ),
+        OwnedTestEntity::new(
+            126,
+            0,
+            "RAIL2",
+            "00010000",
+            "126,1,1,0,0,1,0,0,0,1,1,1,1,0,1,0,1,1,0,0,1;",
+        ),
+        // D5: ruled surface (Type 118)
+        OwnedTestEntity::new(118, 1, "RULED", "00010000", "118,1,3,0,0;"),
+        // D7: offset of Type 118 (Type 140)
+        OwnedTestEntity::new(140, 0, "OFF", "00010000", "140,0,0,1,0.5,5;"),
+        // D9: model-space curve on D7
+        OwnedTestEntity::new(110, 0, "MC", "00010000", "110,0,0,0.5,1,0,0.5;"),
+        // D11: parameter-space curve
+        OwnedTestEntity::new(110, 0, "PC", "00010500", "110,0,0,0,1,0,0;"),
+        // D13: Type 142 preferring model-space (PREF=2)
+        OwnedTestEntity::new(142, 0, "BND", "00010500", "142,0,7,11,9,2;"),
+        // D15: Type 144 face
+        OwnedTestEntity::new(144, 0, "FACE", "00000000", "144,7,1,0,13;"),
+    ]);
+    let result = decode(source);
+    assert!(
+        result.report().losses.iter().any(|loss| matches!(
+            loss.provenance.as_ref().and_then(|p| p.tag.as_deref()),
+            Some("directory_entry:D13" | "directory_entry:D15")
+        )),
+        "{:#?}",
+        result.report().losses
     );
 }

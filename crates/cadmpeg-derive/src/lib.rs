@@ -19,6 +19,7 @@ use proc_macro::{Delimiter, LexError, TokenStream, TokenTree};
 
 mod attrs;
 mod identities;
+mod lanes;
 mod new;
 mod structural;
 mod tagged;
@@ -106,6 +107,13 @@ pub fn identities(input: TokenStream) -> TokenStream {
 #[proc_macro_derive(New)]
 pub fn new_record(input: TokenStream) -> TokenStream {
     tokens(new::derive(input))
+}
+
+/// Derives `LaneValue`, `admit`, and `to_raw` for a raw/finite construction
+/// record in `cadmpeg-ir`.
+#[proc_macro_derive(LaneRecord)]
+pub fn lane_record(input: TokenStream) -> TokenStream {
+    tokens(lanes::derive(input))
 }
 
 fn tokens(expanded: Result<String, String>) -> TokenStream {
