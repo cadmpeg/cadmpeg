@@ -461,12 +461,15 @@ fn inner_point_keeps_clearance_from_slanted_notch() {
 
 #[test]
 fn containment_is_exact_for_a_thin_ring_beside_a_full_arc() {
-    let sketch = empty_sketch(sketch_id());
-    let mut sketch = sketch;
-    let entities = vec![
-        circle_entity(&sketch.id, "inner", Point2::new(0.0, 0.0), 1.0),
-        circle_entity(&sketch.id, "outer", Point2::new(0.0, 0.0), 1.002),
-    ];
+    let mut sketch = crate::design::test_support::empty_sketch(sketch_id());
+    let mk_circle = |name: &str, radius: f64| {
+        SketchEntity::new(
+            SketchEntityId::mint(format!("synthetic:test:circle#{name}")).unwrap(),
+            sketch.id.clone(),
+            SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(radius).unwrap()).unwrap(),
+        )
+    };
+    let entities = vec![mk_circle("inner", 1.0), mk_circle("outer", 1.002)];
     sketch.profiles = entities
         .iter()
         .map(|entity| {

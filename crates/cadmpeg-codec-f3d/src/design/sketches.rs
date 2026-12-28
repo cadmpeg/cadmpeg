@@ -53,7 +53,16 @@ impl SketchFrame {
         (normal.dot(u_axis).abs() <= EPS_FRAME_ORTHOGONALITY).then_some(frame)
     }
 
-    fn v_axis(&self) -> Vector3 {
+    pub(crate) fn unit(&self) -> Option<Self> {
+        let [normal, u_axis] = [self.normal.unit_nonzero()?, self.u_axis.unit_nonzero()?];
+        Some(Self {
+            origin: self.origin,
+            normal: FiniteVector3::new(normal)?,
+            u_axis: FiniteVector3::new(u_axis)?,
+        })
+    }
+
+    pub(crate) fn v_axis(&self) -> Vector3 {
         self.normal.cross(self.u_axis.get())
     }
 

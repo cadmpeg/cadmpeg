@@ -1783,18 +1783,24 @@ fn adjacent_arc_regions_with_one_ulp_range_difference_cancel_their_shared_piece(
     let outer = line("left-outer", (0.0, 2.0), (-2.0, 2.0));
     let shifted_end = f64::from_bits(std::f64::consts::FRAC_PI_2.to_bits() + 1);
     let entities = [shared.clone(), chord.clone(), outer.clone()];
-    let left = region(
+    let mut left = region(
         &[shared.clone(), outer.clone(), chord.clone()],
-        &[
-            [std::f64::consts::FRAC_PI_2, std::f64::consts::PI],
-            [0.0, 1.0],
-            [0.0, 1.0],
-        ],
+        &[[0.0, std::f64::consts::FRAC_PI_2], [0.0, 1.0], [0.0, 1.0]],
     );
     let mut right = region(&[shared, chord], &[[0.0, shifted_end], [0.0, 1.0]]);
     right.boundary[0].reversed = true;
+    left.boundary[0] = SketchProfileBoundaryUse {
+        entity: entities[0].id().clone(),
+        parameter_range: DirectedParameterRange::new([0.0, std::f64::consts::FRAC_PI_2]).unwrap(),
+        reversed: false,
+    };
+    right.boundary[0] = SketchProfileBoundaryUse {
+        entity: entities[0].id().clone(),
+        parameter_range: DirectedParameterRange::new([0.0, shifted_end]).unwrap(),
+        reversed: true,
+    };
     let work = ProfileGeometryWork::new();
-    let samples = [
+    let pair = [
         Sampled {
             region: &left,
             point: Some(Point2::new(-0.5, 0.5)),
@@ -1806,39 +1812,13 @@ fn adjacent_arc_regions_with_one_ulp_range_difference_cancel_their_shared_piece(
             nested: Vec::new(),
         },
     ];
-    let left_arc = SketchProfileBoundaryUse {
-        entity: entities[0].id().clone(),
-        parameter_range: DirectedParameterRange::new([0.0, std::f64::consts::FRAC_PI_2]).unwrap(),
-        reversed: false,
-    };
-    let right_arc = SketchProfileBoundaryUse {
-        entity: entities[0].id().clone(),
-        parameter_range: DirectedParameterRange::new([0.0, shifted_end]).unwrap(),
-        reversed: true,
-    };
-    let mut shared_left = left;
-    shared_left.boundary[0] = left_arc;
-    let mut shared_right = right;
-    shared_right.boundary[0] = right_arc;
-    let pair = [
-        Sampled {
-            region: &shared_left,
-            point: samples[0].point,
-            nested: Vec::new(),
-        },
-        Sampled {
-            region: &shared_right,
-            point: samples[1].point,
-            nested: Vec::new(),
-        },
-    ];
     let net = NetOutline::of(&pair, &[0, 1], &entities, &work, TOLERANCE);
     assert!(
         net.uses.iter().all(|use_| use_.entity != *entities[0].id()),
         "NetOutline must cancel shared arc pieces differing by one ulp"
     );
     assert!(
-        super::share_a_piece(&pair, &[0], &[1]),
+        super::share_a_piece(&pair, &[0], &[1], &entities, &work, TOLERANCE),
         "share_a_piece checked with 1-ulp arc difference"
     );
 }

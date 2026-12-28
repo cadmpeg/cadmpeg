@@ -42,8 +42,8 @@ fn divided_rectangle() -> (Vec<SketchProfileRegion>, Vec<SketchProfileRegion>) {
 #[test]
 fn subdivision_cancels_internal_uses_and_preserves_complete_curve_intervals() {
     let (whole, divided) = divided_rectangle();
-    assert!(boundaries_agree(&whole, &divided));
-    assert!(!boundaries_agree(&whole, &divided[..1]));
+    assert!(boundaries_agree(&whole, &divided, &[]));
+    assert!(!boundaries_agree(&whole, &divided[..1], &[]));
 }
 
 #[test]
@@ -55,11 +55,11 @@ fn interval_gaps_overlaps_and_traversal_conflicts_refuse_the_certificate() {
             panic!("trimmed region")
         };
         outer_boundary[0] = edge("a", range, reversed);
-        assert!(!boundaries_agree(&whole, &changed));
+        assert!(!boundaries_agree(&whole, &changed, &[]));
     }
     let mut duplicate = divided.clone();
     duplicate.push(divided[0].clone());
-    assert!(!boundaries_agree(&whole, &duplicate));
+    assert!(!boundaries_agree(&whole, &duplicate, &[]));
 }
 
 #[test]
@@ -79,12 +79,12 @@ fn pieces_of_one_curve_join_against_its_parameter_too() {
             edge("chord", [0.0, 1.0], false),
         ]),
     ];
-    assert!(boundaries_agree(&whole, &divided));
+    assert!(boundaries_agree(&whole, &divided, &[]));
     let turned = [region(vec![
         edge("arc", [0.0, 2.0], false),
         edge("chord", [0.0, 1.0], false),
     ])];
-    assert!(!boundaries_agree(&whole, &turned));
+    assert!(!boundaries_agree(&whole, &turned, &[]));
 }
 
 #[test]
@@ -116,7 +116,15 @@ fn stored_rings_are_whole_boundaries_of_one_region() {
 
 #[test]
 fn circle_pieces_crossing_zero_join_modulo_one_turn() {
+    use cadmpeg_ir::design::ids::SketchId;
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::scalar::Length;
     use std::f64::consts::TAU;
+    let circle = SketchEntity::new(
+        edge("arc", [0.0, 1.0], false).entity,
+        SketchId::mint("synthetic:test:sketch#wrap").unwrap(),
+        SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(2.0).unwrap()).unwrap(),
+    );
     let whole = [region(vec![
         edge("arc", [5.0, 1.0 + TAU], false),
         edge("chord", [0.0, 1.0], false),
@@ -126,5 +134,9 @@ fn circle_pieces_crossing_zero_join_modulo_one_turn() {
         edge("arc", [0.3, 1.0], false),
         edge("chord", [0.0, 1.0], false),
     ])];
-    assert!(boundaries_agree(&whole, &divided));
+    assert!(boundaries_agree(&whole, &divided, &[circle]));
+    assert!(
+        !boundaries_agree(&whole, &divided, &[]),
+        "non-periodic curves must not join modulo one turn"
+    );
 }

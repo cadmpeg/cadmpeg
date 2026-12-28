@@ -193,6 +193,8 @@ pub(super) fn interiors_are_disjoint(
     };
     let mut heights = Vec::new();
     let mut crossings = Vec::new();
+    let mut ring_refs = Vec::new();
+    let mut ring_boxes = Vec::new();
     for (first_index, first) in regions.iter().enumerate() {
         for second in &regions[first_index + 1..] {
             let Some(overlap) = first[0].bounds.interior_overlap(second[0].bounds) else {
@@ -211,41 +213,29 @@ pub(super) fn interiors_are_disjoint(
             {
                 return false;
             }
-            heights.clear();
+            ring_refs.clear();
+            ring_boxes.clear();
             for ring in first.iter().chain(second) {
-                heights.extend(ring.vertices.iter().map(|point| point.v));
+                ring_refs.push(ring.vertices);
+                ring_boxes.push(ring.bounds);
             }
-            heights.sort_by(f64::total_cmp);
-            heights.dedup();
-            let rows = heights.windows(2).map(|pair| 0.5 * (pair[0] + pair[1]));
-            for row in rows {
-                if row < overlap.min_v || row > overlap.max_v {
-                    continue;
-                }
-                crossings.clear();
-                for ring in first.iter().chain(second) {
-                    if row < ring.bounds.min_v || row > ring.bounds.max_v {
-                        continue;
-                    }
-                    ring.visit_row(row, |start, end| {
-                        if (start.v - row) * (end.v - row) < 0.0 {
-                            crossings.push(
-                                start.u + (end.u - start.u) * (row - start.v) / (end.v - start.v),
-                            );
-                        }
-                    });
-                }
-                crossings.sort_by(f64::total_cmp);
-                for pair in crossings.windows(2) {
-                    let mid_u = 0.5 * (pair[0] + pair[1]);
-                    if mid_u < overlap.min_u || mid_u > overlap.max_u {
-                        continue;
-                    }
-                    let point = Point2::new(mid_u, row);
+            let mut disjoint = true;
+            super::visit_scanline_midpoints(
+                &ring_refs,
+                Some(&ring_boxes),
+                Some(overlap),
+                &mut heights,
+                &mut crossings,
+                |point| {
                     if shared_interior(point) {
+                        disjoint = false;
                         return false;
                     }
-                }
+                    true
+                },
+            );
+            if !disjoint {
+                return false;
             }
         }
     }
