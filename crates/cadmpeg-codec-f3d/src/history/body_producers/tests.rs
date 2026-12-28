@@ -87,6 +87,7 @@ fn producers(sources: &[Option<&str>]) -> BTreeSet<u32> {
             operands: &[],
             recipes: &[],
             tags: &[],
+            primary_brep: None,
         },
         &[],
         &native.asm_histories,
