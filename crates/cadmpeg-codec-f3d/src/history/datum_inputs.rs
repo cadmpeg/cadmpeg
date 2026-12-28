@@ -239,13 +239,13 @@ pub(super) fn finish_datum_inputs(
     Ok(())
 }
 
-/// Whether a slot of `history` can name an entity of the model. The entities of
-/// a design with one model blob do not name it, so a slot of another blob would
-/// select an entity of the model.
+/// Whether a slot of `history` can name an entity of the model. An entity or a
+/// history can lack the name of its blob, so a slot of a blob outside the model
+/// would select an entity of the model.
 fn in_model(history: &AsmHistory, model_blobs: &[String]) -> bool {
     let entry = history_stream(&history.id);
     let blob = entry.as_deref().and_then(|entry| entry.rsplit('/').next());
-    model_blobs.len() > 1 || blob.is_some() && blob == model_blobs.first().map(String::as_str)
+    blob.is_some_and(|blob| model_blobs.iter().any(|model| model == blob))
 }
 
 #[cfg(test)]

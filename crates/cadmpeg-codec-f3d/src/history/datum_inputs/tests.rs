@@ -529,7 +529,7 @@ fn a_whole_body_target_selects_the_face_that_holds_the_centre_with_its_normal() 
 }
 
 #[test]
-fn a_target_in_a_blob_beside_the_one_model_blob_stays_unresolved() {
+fn a_target_in_a_blob_outside_the_model_stays_unresolved() {
     let selects = |kind, blob: &str, model_blobs: &[&str]| {
         let history = format!("f3d:Breps.BlobParts/{blob}:asm-history#1");
         let name = DatumInputName::Body(DatumBody {
@@ -547,11 +547,9 @@ fn a_target_in_a_blob_beside_the_one_model_blob_stays_unresolved() {
         assert!(!decal(other, &["BREP.model.smbh"]), "{other}");
         assert!(!decal(other, &["model.smbh"]), "{other}");
         assert!(!decal(other, &[]), "{other}");
+        assert!(!decal(other, &["BREP.a.smbh", "BREP.b.smbh"]), "{other}");
+        assert!(decal(other, &["BREP.model.smbh", other]), "{other}");
     }
-    assert!(
-        decal("BREP.other.smbh", &["BREP.model.smbh", "BREP.other.smbh"]),
-        "the faces of several model blobs name their blob"
-    );
     let axis = DesignFeatureKind::WorkAxis;
     assert!(selects(axis, "BREP.other.smbh", &["BREP.model.smbh"]));
 }
