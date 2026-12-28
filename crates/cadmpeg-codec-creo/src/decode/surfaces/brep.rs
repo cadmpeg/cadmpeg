@@ -4644,7 +4644,7 @@ pub(in super::super) fn transfer_native_brep(
         annotations.exactness(&vertex, Exactness::Derived);
         ctx.charge_entities(1, "admit Creo model vertices")?;
         let vertex_position = ir.geometry.vertices.len();
-        source_carriers.admit_vertex(ir, Vertex::new(vertex, point_id))?;
+        source_carriers.admit_vertex(ir, Vertex::new(vertex, point_id));
         vertex_ids.admit(
             ir.geometry.vertices[vertex_position].id.as_str(),
             vertex_position,
@@ -4866,7 +4866,7 @@ pub(in super::super) fn transfer_native_brep(
 
     for (vertex, gap) in &vertex_gaps {
         if let Some(position) = vertex_ids.unique(*vertex) {
-            source_carriers.widen_vertex(&mut ir.geometry.vertices[position], *gap)?;
+            source_carriers.widen_vertex(&mut ir.geometry.vertices[position], *gap);
         }
     }
     emitted_half_edges.clear();
@@ -5072,7 +5072,7 @@ pub(in super::super) fn transfer_native_brep(
                     face_sense,
                     face_loops,
                 ),
-            )?;
+            );
             losses.extend(inferred_owner_loss(scan, *face_id));
             for (native_loop, loop_id) in native_loops.iter().zip(loop_ids) {
                 let ring = native_loop_ring(native_loop, *face_id)?;
@@ -5472,9 +5472,6 @@ pub(in super::super) fn transfer_cap_pair_cylinders(
             &crate::identity::VISIBGEOM_SURFACE,
             pair.surface_id,
         )?;
-        if source_carriers.holds_surface(&id) {
-            continue;
-        }
         let Some(cylinder_surface) = super::stated_carrier(
             losses,
             crate::loss::CreoLossCode::VisibGeomSurfaceUntransferred,
@@ -5488,7 +5485,7 @@ pub(in super::super) fn transfer_cap_pair_cylinders(
         ) else {
             continue;
         };
-        source_carriers.admit_row_surface(
+        if !source_carriers.admit_row_surface(
             ctx,
             ir,
             annotations,
@@ -5500,7 +5497,9 @@ pub(in super::super) fn transfer_cap_pair_cylinders(
                 tag: "fc05_cap_pair_cylinder",
                 object: format_args!("VisibGeom:{}", pair.surface_id),
             },
-        )?;
+        )? {
+            continue;
+        }
         for crate::curve::Fc05CapEdge {
             curve_id,
             cap_plane_id,

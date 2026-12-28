@@ -533,9 +533,6 @@ pub(super) fn transfer_fc05_cap_circles(
             &crate::identity::VISIBGEOM_SURFACE,
             cylinder_id,
         )?;
-        if source_carriers.holds_surface(&surface_id) {
-            continue;
-        }
         let Some(cylinder_surface) = stated_carrier(
             losses,
             crate::loss::CreoLossCode::VisibGeomSurfaceUntransferred,
@@ -549,7 +546,7 @@ pub(super) fn transfer_fc05_cap_circles(
         ) else {
             continue;
         };
-        source_carriers.admit_row_surface(
+        if !source_carriers.admit_row_surface(
             ctx,
             ir,
             annotations,
@@ -561,7 +558,9 @@ pub(super) fn transfer_fc05_cap_circles(
                 tag: "fc05_axis_cylinder",
                 object: format_args!("VisibGeom:{cylinder_id}"),
             },
-        )?;
+        )? {
+            continue;
+        }
         if position_assumed {
             losses.push(crate::loss::CreoLossCode::CylinderPositionAssumed.note(format!(
                 "Cylinder {cylinder_id} has different positions in its cap circle at byte {} and in \

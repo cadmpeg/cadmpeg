@@ -314,10 +314,14 @@ fn terminal_feature_body_indices(
     } = body_lineage_inputs;
 
     if labels.iter().any(|label| {
-        label.value == "DELETE"
+        (label.value == "DELETE"
             && !references
                 .iter()
-                .any(|reference| reference.operation_label == label.id)
+                .any(|reference| reference.operation_label == label.id))
+            || (matches!(label.value.as_str(), "UNITE" | "SUBTRACT" | "INTERSECT")
+                && !booleans
+                    .iter()
+                    .any(|operation| operation.operation_label == label.id))
     }) {
         return None;
     }
@@ -1134,6 +1138,30 @@ mod tests {
                 ..lineage_inputs(&labels, &[])
             },
             &[10],
+        );
+    }
+
+    #[test]
+    fn feature_body_lineage_is_unresolved_when_boolean_has_no_read_operands() {
+        let label = |ordinal: u32, value| numbered_label(ordinal, value, 2 - u64::from(ordinal));
+        let labels = [
+            label(2, "SUBTRACT"),
+            label(1, "EXTRUDE"),
+            label(0, "EXTRUDE"),
+        ];
+        let references = [
+            body_reference("operation#0", 10, 0),
+            body_reference("operation#1", 20, 0),
+        ];
+
+        assert!(
+            super::terminal_feature_body_indices(&super::BodyLineageInputs {
+                references: &references,
+                booleans: &[],
+                ..lineage_inputs(&labels, &[])
+            })
+            .is_none(),
+            "Boolean label without read operands must leave body lineage unresolved"
         );
     }
 
