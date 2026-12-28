@@ -203,6 +203,7 @@ pub(crate) enum SolidEdgeLossCode {
     SurfaceSweptVectorUnsupported,
     CurveUnsupported,
     EdgeTrimUnresolved,
+    CurveIntersectionTrimAssumed,
     DialectLayerCollision,
     KernelUnverified,
     KernelSchemaFieldsAssumed,
@@ -916,6 +917,10 @@ impl SolidEdgeLossCode {
             Self::EdgeTrimUnresolved => {
                 ("edge.trim-unresolved", LossTaxonomy::GeometryNotTransferred)
             }
+            Self::CurveIntersectionTrimAssumed => (
+                "curve.intersection-trim-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::DialectLayerCollision => (
                 "source.dialect-layer-collision",
                 LossTaxonomy::DecodeDiagnostic,

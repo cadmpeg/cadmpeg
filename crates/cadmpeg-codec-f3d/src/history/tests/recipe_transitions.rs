@@ -590,8 +590,12 @@ fn delete_face_resolves_deleted_bounded_face_candidates_and_rejects_kept_ones() 
             Vec::new(),
         )
     };
-    let mut scope =
-        DesignParameterScope::try_empty("f3d:scope#1", DesignFeatureKind::DeleteFace, 1).unwrap();
+    let mut scope = DesignParameterScope::try_empty(
+        "f3d:Design/BulkStream.dat:scope#1",
+        DesignFeatureKind::DeleteFace,
+        1,
+    )
+    .unwrap();
     scope
         .try_edit(|draft| {
             draft.feature_ordinal_offset = draft.paired_byte_offset - 76;
@@ -601,7 +605,7 @@ fn delete_face_resolves_deleted_bounded_face_candidates_and_rejects_kept_ones() 
         })
         .unwrap();
     let mut group: DesignConstructionOperandGroup = json::from_value(cadmpeg_core::json!({
-        "id": "f3d:group#2",
+        "id": "f3d:Design/BulkStream.dat:group#2",
         "scope_record_index": 1,
         "scope_reference_ordinal": 0,
         "record_index": 2,
@@ -628,7 +632,7 @@ fn delete_face_resolves_deleted_bounded_face_candidates_and_rejects_kept_ones() 
             DesignOperandRole::ROLE_0X10,
         );
     let operand: DesignFaceOperand = json::from_value(cadmpeg_core::json!({
-        "id": "f3d:face-operand#3",
+        "id": "f3d:Design/BulkStream.dat:face-operand#3",
         "scope_record_index": 1,
         "scope_reference_ordinal": 0,
         "group_record_index": 2,

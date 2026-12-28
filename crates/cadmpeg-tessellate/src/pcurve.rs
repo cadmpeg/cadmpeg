@@ -3,7 +3,7 @@
 //! a face, each span mapped onto the surface within a stated distance of the
 //! edge curve.
 
-use cadmpeg_ir::eval::curve_tangent_solved;
+use cadmpeg_ir::eval::curve_derivative;
 use cadmpeg_ir::geometry::pcurve::trace::{
     parameter_rate, spline, trace, TraceLimits, TraceNode, TraceSpan,
 };
@@ -133,7 +133,12 @@ impl Derivation<'_, '_, '_, '_, '_> {
         if let Some(geometry) = self.solved {
             let sampler = self.sampler;
             return crate::eval_in_slice(sampler.admission, sampler.work, |admission| {
-                curve_tangent_solved(admission, geometry, t)
+                curve_derivative(
+                    admission,
+                    geometry,
+                    t,
+                    cadmpeg_ir::eval::CurveDerivative::First,
+                )
             })
             .map(|tangent| tangent.map(cadmpeg_ir::units::FiniteVector3::get));
         }

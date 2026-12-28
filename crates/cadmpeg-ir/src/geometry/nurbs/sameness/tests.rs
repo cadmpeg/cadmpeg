@@ -63,3 +63,15 @@ fn a_common_factor_of_the_weights_keeps_the_curve() {
     assert!(same(&polynomial, &uniform));
     assert!(!same(&polynomial, &first));
 }
+
+#[test]
+fn extreme_weight_scales_match_self_and_distinguish_unequal_ratios() {
+    let knots = [0.0, 0.0, 0.0, 1.0, 3.0, 3.0, 3.0];
+    let wide = curve(knots, POLES, Some([1.0e-308, 1.0e10, 1.0, 1.0]));
+    assert!(wide.is_same_curve(&wide, Forward, Equal, 1.0e-9, equal));
+    let shifted = curve(knots, POLES, Some([2.0e-308, 1.0e10, 1.0, 1.0]));
+    assert!(!wide.is_same_curve(&shifted, Forward, Equal, 1.0e-9, equal));
+    let first = curve(knots, POLES, Some([1.0e200, 1.0e-200, 1.0, 1.0]));
+    let second = curve(knots, POLES, Some([1.0e200, 2.0e-200, 1.0, 1.0]));
+    assert!(!first.is_same_curve(&second, Forward, Equal, 1.0e-9, equal));
+}

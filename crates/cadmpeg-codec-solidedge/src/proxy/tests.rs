@@ -717,3 +717,40 @@ fn edge_selection_checks_stated_record_count() {
         "edge selection with stated count 2 and 1 parsed record must not be complete"
     );
 }
+
+fn vertex_proxy(class: [u8; 6], stated: u32, coords: &[[f64; 3]]) -> Vec<u8> {
+    const IDENTIFIER_AT: usize = 104;
+    let mut bytes = vec![0_u8; IDENTIFIER_AT];
+    bytes[IDENTIFIER_AT - 9..IDENTIFIER_AT - 5].copy_from_slice(&stated.to_le_bytes());
+    for point in coords {
+        bytes.extend_from_slice(&class);
+        bytes.extend_from_slice(&super::GEOMETRY_TAIL);
+        for value in point {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+    bytes
+}
+
+#[test]
+fn vertex_and_key_point_require_one_record() {
+    let key_class = [0x72, 0xc7, 0xd4, 0x1d, 0x15, 0x3a];
+    let first = [0.001, 0.002, 0.003];
+    let second = [0.010, 0.020, 0.030];
+
+    let single = vertex_proxy(key_class, 1, &[first]);
+    assert!(super::vertex_point(&single).is_some());
+    assert!(super::key_point(&single).is_some());
+
+    let stated_two_one_present = vertex_proxy(key_class, 2, &[first]);
+    assert!(super::vertex_point(&stated_two_one_present).is_none());
+    assert!(super::key_point(&stated_two_one_present).is_none());
+
+    let two_present = vertex_proxy(key_class, 2, &[first, second]);
+    assert!(super::vertex_point(&two_present).is_none());
+    assert!(super::key_point(&two_present).is_none());
+
+    let stated_one_two_present = vertex_proxy(key_class, 1, &[first, second]);
+    assert!(super::vertex_point(&stated_one_two_present).is_none());
+    assert!(super::key_point(&stated_one_two_present).is_none());
+}

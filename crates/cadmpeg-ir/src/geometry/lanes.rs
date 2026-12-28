@@ -75,8 +75,8 @@ fn raw_frame(frame: Option<(FinitePoint3, FiniteVector3)>) -> Option<(Point3, Ve
 impl RevisionSurfaceParameterization {
     pub(super) fn admit(self) -> Option<RevisionSurfaceParameterization<FiniteReal>> {
         Some(RevisionSurfaceParameterization {
-            u_interval: FiniteReal::optional(self.u_interval)?,
-            v_interval: FiniteReal::optional(self.v_interval)?,
+            u_interval: FiniteReal::admit(self.u_interval)?,
+            v_interval: FiniteReal::admit(self.v_interval)?,
             u_closure: self.u_closure,
             v_closure: self.v_closure,
             u_singularity: self.u_singularity,
@@ -103,7 +103,7 @@ impl RevisionSurfaceParameterization<FiniteReal> {
 impl CacheFirstCurveParameterization {
     pub(super) fn admit(self) -> Option<CacheFirstCurveParameterization<FiniteReal>> {
         Some(CacheFirstCurveParameterization {
-            interval: FiniteReal::optional(self.interval)?,
+            interval: FiniteReal::admit(self.interval)?,
             closed_form: self.closed_form,
         })
     }
@@ -184,12 +184,12 @@ impl<F: Default> RevisionSurfaceForm<F> {
     pub(super) fn admit(self) -> Option<RevisionSurfaceForm<F, FiniteReal>> {
         Some(RevisionSurfaceForm {
             revision: self.revision,
-            support_bounds: FiniteReal::optional(self.support_bounds)?,
-            reference_endpoints: FiniteReal::optional(self.reference_endpoints)?,
-            second_endpoints: FiniteReal::optional(self.second_endpoints)?,
+            support_bounds: FiniteReal::admit(self.support_bounds)?,
+            reference_endpoints: FiniteReal::admit(self.reference_endpoints)?,
+            second_endpoints: FiniteReal::admit(self.second_endpoints)?,
             flags: self.flags,
             cache: self.cache.admit()?,
-            discontinuities: FiniteReal::lanes(self.discontinuities)?,
+            discontinuities: FiniteReal::admit(self.discontinuities)?,
             tail_flag: self.tail_flag,
             trailing_flags: self.trailing_flags,
         })
@@ -316,7 +316,7 @@ impl LoftClosure {
             Self::Closed {
                 interval: Some(interval),
             } => LoftClosure::Closed {
-                interval: Some(FiniteReal::optional(interval)?),
+                interval: Some(FiniteReal::admit(interval)?),
             },
             Self::Periodic {} => LoftClosure::Periodic {},
         })
@@ -346,7 +346,7 @@ impl LoftLayout {
                 bridge,
                 cache,
             } => LoftLayout::Legacy {
-                ranges: FiniteReal::grid(ranges)?,
+                ranges: FiniteReal::admit(ranges)?,
                 closures: LoftClosure::admit_pair(closures)?,
                 singularities,
                 mode,
@@ -401,7 +401,7 @@ impl ExactSpline {
                 extension,
                 form,
             } => ExactSpline::Revision {
-                intervals: FiniteReal::optional_grid(intervals)?,
+                intervals: FiniteReal::admit(intervals)?,
                 extension,
                 form: Box::new((*form).admit()?),
             },
@@ -563,14 +563,14 @@ impl DeformableSurfaceData {
                 vectors: FiniteVector3::array(vectors)?,
                 frame_parameter: FiniteReal::new(frame_parameter)?,
                 flags,
-                parameter_triples: FiniteReal::rows(parameter_triples)?,
+                parameter_triples: FiniteReal::admit(parameter_triples)?,
             },
             Self::Plain {
                 frame,
                 parameter_triples,
             } => DeformableSurfaceData::Plain {
                 frame: Box::new(frame.admit()?),
-                parameter_triples: FiniteReal::rows(parameter_triples)?,
+                parameter_triples: FiniteReal::admit(parameter_triples)?,
             },
             Self::Guided {
                 frame,
@@ -605,7 +605,7 @@ impl DeformableSurfaceData {
                 trailing_vectors: FiniteVector3::array(trailing_vectors)?,
                 frame_parameter: FiniteReal::new(frame_parameter)?,
                 frame_flags,
-                parameters: FiniteReal::array(parameters)?,
+                parameters: FiniteReal::admit(parameters)?,
                 trailing_flags,
                 trailing_parameter: FiniteReal::new(trailing_parameter)?,
                 trailing_value,
@@ -733,7 +733,7 @@ impl DeformableSurfaceConstruction {
                 Some(cache) => Some(cache.admit_form(RevisionSurfaceForm::admit)?),
                 None => None,
             },
-            discontinuities: FiniteReal::lanes(self.discontinuities)?,
+            discontinuities: FiniteReal::admit(self.discontinuities)?,
             discontinuity_flag: self.discontinuity_flag,
         })
     }
@@ -934,9 +934,9 @@ impl TaperSurfaceKind<FiniteReal, FiniteVector3> {
 impl LoftSubdataRow {
     fn admit(self) -> Option<LoftSubdataRow<FiniteReal>> {
         Some(LoftSubdataRow {
-            parameters: FiniteReal::array(self.parameters)?,
-            columns: FiniteReal::rows(self.columns)?,
-            extra: admit_present(self.extra, FiniteReal::array).ok()?,
+            parameters: FiniteReal::admit(self.parameters)?,
+            columns: FiniteReal::admit(self.columns)?,
+            extra: admit_present(self.extra, FiniteReal::admit).ok()?,
         })
     }
 }
@@ -986,7 +986,7 @@ impl LoftSubdata {
         Some(match self {
             Self::Type211 { dimensions, row } => LoftSubdata::Type211 {
                 dimensions,
-                row: FiniteReal::array(row)?,
+                row: FiniteReal::admit(row)?,
             },
             Self::Table(table) => LoftSubdata::Table(table.admit()?),
         })
@@ -1050,7 +1050,7 @@ impl LoftMemberForm {
             } => LoftMemberForm::Support {
                 type_code,
                 surface,
-                support_bounds: FiniteReal::optional(support_bounds)?,
+                support_bounds: FiniteReal::admit(support_bounds)?,
                 pcurve,
                 first_flag,
                 asm_extension,
@@ -1121,7 +1121,7 @@ impl LoftPathCurve {
             id: self.id,
             endpoints: match self.endpoints {
                 None => None,
-                Some(endpoints) => Some(FiniteReal::optional(endpoints)?),
+                Some(endpoints) => Some(FiniteReal::admit(endpoints)?),
             },
         })
     }
@@ -1216,7 +1216,7 @@ impl LoftRevisionForm {
             flags: self.flags,
             ints: self.ints,
             cache: self.cache.admit()?,
-            discontinuities: FiniteReal::lanes(self.discontinuities)?,
+            discontinuities: FiniteReal::admit(self.discontinuities)?,
             tail_flag: self.tail_flag,
         })
     }
@@ -1321,7 +1321,7 @@ impl G2BlendFirstShape {
                 extension,
                 pcurve,
             } => G2BlendFirstShape::None {
-                coefficients: FiniteReal::array(coefficients)?,
+                coefficients: FiniteReal::admit(coefficients)?,
                 tolerance,
                 extension: match extension {
                     None => None,
@@ -1365,11 +1365,11 @@ impl G2BlendConstruction {
             second: self.second.admit()?,
             second_exact_surface: self.second_exact_surface,
             center_curve: self.center_curve,
-            center_parameters: FiniteReal::array(self.center_parameters)?,
+            center_parameters: FiniteReal::admit(self.center_parameters)?,
             center_flag: self.center_flag,
-            parameter_ranges: FiniteReal::grid(self.parameter_ranges)?,
-            trailing_parameters: FiniteReal::array(self.trailing_parameters)?,
-            discontinuities: FiniteReal::lanes(self.discontinuities)?,
+            parameter_ranges: FiniteReal::admit(self.parameter_ranges)?,
+            trailing_parameters: FiniteReal::admit(self.trailing_parameters)?,
+            discontinuities: FiniteReal::admit(self.discontinuities)?,
         })
     }
 }
@@ -1398,7 +1398,7 @@ impl<S> RollingBallSupportSurface<S> {
     fn admit(self) -> Option<RollingBallSupportSurface<S, FiniteReal>> {
         Some(RollingBallSupportSurface {
             surface: self.surface,
-            parameter_ranges: FiniteReal::optional_grid(self.parameter_ranges)?,
+            parameter_ranges: FiniteReal::admit(self.parameter_ranges)?,
         })
     }
 }
@@ -1418,7 +1418,7 @@ impl<C> RollingBallSupportCurve<C> {
     pub(super) fn admit(self) -> Option<RollingBallSupportCurve<C, FiniteReal>> {
         Some(RollingBallSupportCurve {
             curve: self.curve,
-            parameter_range: FiniteReal::optional(self.parameter_range)?,
+            parameter_range: FiniteReal::admit(self.parameter_range)?,
         })
     }
 }
@@ -1535,16 +1535,16 @@ impl RollingBallConstruction {
             revision: self.revision,
             sides: [first.admit()?, second.admit()?],
             slice: self.slice,
-            slice_range: FiniteReal::optional(self.slice_range)?,
-            offsets: FiniteReal::array(self.offsets)?,
+            slice_range: FiniteReal::admit(self.slice_range)?,
+            offsets: FiniteReal::admit(self.offsets)?,
             radius_selector: self.radius_selector.admit()?,
-            u_range: FiniteReal::optional(self.u_range)?,
-            v_range: FiniteReal::optional(self.v_range)?,
+            u_range: FiniteReal::admit(self.u_range)?,
+            v_range: FiniteReal::admit(self.v_range)?,
             shape_prefix: self.shape_prefix,
-            parameters: FiniteReal::array(self.parameters)?,
+            parameters: FiniteReal::admit(self.parameters)?,
             tail: self.tail,
             cache: self.cache.admit()?,
-            discontinuities: FiniteReal::lanes(self.discontinuities)?,
+            discontinuities: FiniteReal::admit(self.discontinuities)?,
             tail_flag: self.tail_flag,
             third: match self.third {
                 None => None,
@@ -1587,7 +1587,7 @@ impl VariableBlendInterpolationPoint {
         Some(VariableBlendInterpolationPoint {
             parameter: FiniteReal::new(self.parameter)?,
             radius: FiniteReal::new(self.radius)?,
-            tangents: FiniteReal::optional(self.tangents)?,
+            tangents: FiniteReal::admit(self.tangents)?,
             location: FinitePoint3::new(self.location)?,
             normal: FiniteVector3::new(self.normal)?,
         })
@@ -1661,8 +1661,8 @@ impl VariableBlendValuePayload {
                 radii,
             } => VariableBlendValuePayload::TwoEnds {
                 discriminator,
-                parameters: FiniteReal::array(parameters)?,
-                radii: FiniteReal::array(radii)?,
+                parameters: FiniteReal::admit(parameters)?,
+                radii: FiniteReal::admit(radii)?,
             },
             Self::FixedWidth {
                 discriminator,
@@ -1670,7 +1670,7 @@ impl VariableBlendValuePayload {
                 width,
             } => VariableBlendValuePayload::FixedWidth {
                 discriminator,
-                parameters: FiniteReal::array(parameters)?,
+                parameters: FiniteReal::admit(parameters)?,
                 width: FiniteReal::new(width)?,
             },
             Self::EdgeOffset {
@@ -1679,8 +1679,8 @@ impl VariableBlendValuePayload {
                 lengths,
             } => VariableBlendValuePayload::EdgeOffset {
                 discriminator,
-                scalars: FiniteReal::array(scalars)?,
-                lengths: FiniteReal::array(lengths)?,
+                scalars: FiniteReal::admit(scalars)?,
+                lengths: FiniteReal::admit(lengths)?,
             },
             Self::Functional {
                 discriminator,
@@ -1707,7 +1707,7 @@ impl VariableBlendValuePayload {
                 nested,
             } => VariableBlendValuePayload::Constant {
                 discriminator,
-                parameters: FiniteReal::array(parameters)?,
+                parameters: FiniteReal::admit(parameters)?,
                 radius: FiniteReal::new(radius)?,
                 variable_chamfer,
                 chamfer_type,
@@ -1856,7 +1856,7 @@ impl VariableBlendCrossSection {
         Some(match self {
             Self::Circular {} => VariableBlendCrossSection::Circular {},
             Self::Thumbweights { parameters } => VariableBlendCrossSection::Thumbweights {
-                parameters: FiniteReal::array(parameters)?,
+                parameters: FiniteReal::admit(parameters)?,
             },
             Self::RoundedChamfer { radius } => VariableBlendCrossSection::RoundedChamfer {
                 radius: match radius {
@@ -1865,7 +1865,7 @@ impl VariableBlendCrossSection {
                 },
             },
             Self::G2Round { parameters } => VariableBlendCrossSection::G2Round {
-                parameters: FiniteReal::array(parameters)?,
+                parameters: FiniteReal::admit(parameters)?,
             },
             Self::UnclassifiedBare { selector } => {
                 VariableBlendCrossSection::UnclassifiedBare { selector }
@@ -1906,14 +1906,14 @@ impl VariableBlendConstruction {
             revision: self.revision,
             sides: [first.admit()?, second.admit()?],
             slice: self.slice,
-            slice_range: FiniteReal::optional(self.slice_range)?,
-            offsets: FiniteReal::array(self.offsets)?,
+            slice_range: FiniteReal::admit(self.slice_range)?,
+            offsets: FiniteReal::admit(self.offsets)?,
             radii: self.radii.admit()?,
             cross_section: match self.cross_section {
                 None => None,
                 Some(cross_section) => Some(cross_section.admit()?),
             },
-            u_range: FiniteReal::array(self.u_range)?,
+            u_range: FiniteReal::admit(self.u_range)?,
             v_lower: match self.v_lower {
                 None => None,
                 Some(lower) => Some(FiniteReal::new(lower)?),
@@ -1922,7 +1922,7 @@ impl VariableBlendConstruction {
             shape_length: FiniteReal::new(self.shape_length)?,
             shape_tail: self.shape_tail,
             cache: self.cache.admit()?,
-            discontinuities: FiniteReal::lanes(self.discontinuities)?,
+            discontinuities: FiniteReal::admit(self.discontinuities)?,
             tail_flag: self.tail_flag,
             tail_extensions: self.tail_extensions,
             secondary_curve: match self.secondary_curve {
@@ -1931,7 +1931,7 @@ impl VariableBlendConstruction {
             },
             convexity: self.convexity,
             render_mode: self.render_mode,
-            post_range: FiniteReal::optional(self.post_range)?,
+            post_range: FiniteReal::admit(self.post_range)?,
             post_curve: self.post_curve,
             post_pcurve: self.post_pcurve,
         })
@@ -2015,9 +2015,9 @@ impl VertexBlendBoundaryGeometry {
                 sense,
             } => VertexBlendBoundaryGeometry::Circle {
                 curve,
-                curve_endpoints: FiniteReal::optional(curve_endpoints)?,
+                curve_endpoints: FiniteReal::admit(curve_endpoints)?,
                 twists: twists.admit()?,
-                parameters: FiniteReal::array(parameters)?,
+                parameters: FiniteReal::admit(parameters)?,
                 sense,
             },
             Self::Degenerate { location, normals } => VertexBlendBoundaryGeometry::Degenerate {
@@ -2032,7 +2032,7 @@ impl VertexBlendBoundaryGeometry {
                 fit_tolerance,
             } => VertexBlendBoundaryGeometry::Pcurve {
                 surface,
-                support_bounds: FiniteReal::optional(support_bounds)?,
+                support_bounds: FiniteReal::admit(support_bounds)?,
                 pcurve,
                 sense,
                 fit_tolerance,
@@ -2044,9 +2044,9 @@ impl VertexBlendBoundaryGeometry {
                 curve_endpoints,
             } => VertexBlendBoundaryGeometry::Plane {
                 normal: FiniteVector3::new(normal)?,
-                parameters: FiniteReal::array(parameters)?,
+                parameters: FiniteReal::admit(parameters)?,
                 curve,
-                curve_endpoints: FiniteReal::optional(curve_endpoints)?,
+                curve_endpoints: FiniteReal::admit(curve_endpoints)?,
             },
         })
     }
@@ -2258,7 +2258,7 @@ impl CompoundLoftTail {
                 scale: Box::new(scale.admit()?),
                 selector,
                 direction: FiniteVector3::new(direction)?,
-                parameter_range: FiniteReal::array(parameter_range)?,
+                parameter_range: FiniteReal::admit(parameter_range)?,
                 curve,
             },
             Self::Seven {
@@ -2391,8 +2391,8 @@ impl ScaledCompoundLoftShape {
                 parameter_ranges,
                 parameters,
             } => ScaledCompoundLoftShape::None {
-                parameter_ranges: FiniteReal::grid(parameter_ranges)?,
-                parameters: FiniteReal::lanes(parameters)?,
+                parameter_ranges: FiniteReal::admit(parameter_ranges)?,
+                parameters: FiniteReal::admit(parameters)?,
             },
         })
     }
@@ -2489,7 +2489,7 @@ impl ScaledCompoundLoftConstruction {
         Some(ScaledCompoundLoftConstruction {
             singularity: self.singularity,
             shape: self.shape.admit()?,
-            discontinuities: FiniteReal::lanes(self.discontinuities)?,
+            discontinuities: FiniteReal::admit(self.discontinuities)?,
             discontinuity_flag: self.discontinuity_flag,
             scales: self.scales.admit()?,
             flags: self.flags,
@@ -2548,7 +2548,7 @@ impl LawExpression {
                 value: FiniteVector3::new(value)?,
             },
             Self::Transform { scalars, enums } => LawExpression::Transform {
-                scalars: FiniteReal::array(scalars)?,
+                scalars: FiniteReal::admit(scalars)?,
                 enums,
             },
             Self::TransformVec {
@@ -2562,7 +2562,7 @@ impl LawExpression {
             },
             Self::Edge { curve, parameters } => LawExpression::Edge {
                 curve: curve.admit()?,
-                parameters: FiniteReal::array(parameters)?,
+                parameters: FiniteReal::admit(parameters)?,
             },
             Self::Spline {
                 native_id,
@@ -2571,8 +2571,8 @@ impl LawExpression {
                 point,
             } => LawExpression::Spline {
                 native_id,
-                knots: FiniteReal::lane(knots)?,
-                controls: FiniteReal::lane(controls)?,
+                knots: FiniteReal::admit(knots)?,
+                controls: FiniteReal::admit(controls)?,
                 point: FinitePoint3::new(point)?,
             },
             Self::Algebraic { operator, operands } => LawExpression::Algebraic {
@@ -2678,7 +2678,7 @@ impl LawSurfaceTail {
                 closures,
                 singularities,
             } => LawSurfaceTail::Summary {
-                parameters: FiniteReal::lanes(parameters)?,
+                parameters: FiniteReal::admit(parameters)?,
                 fit_tolerance,
                 closures,
                 singularities,
@@ -2688,7 +2688,7 @@ impl LawSurfaceTail {
                 closures,
                 singularities,
             } => LawSurfaceTail::None {
-                parameter_ranges: FiniteReal::grid(parameter_ranges)?,
+                parameter_ranges: FiniteReal::admit(parameter_ranges)?,
                 closures,
                 singularities,
             },
@@ -2737,7 +2737,7 @@ impl LawSurfaceConstruction {
         Some(LawSurfaceConstruction {
             parameter_ranges: match self.parameter_ranges {
                 None => None,
-                Some(ranges) => Some(FiniteReal::grid(ranges)?),
+                Some(ranges) => Some(FiniteReal::admit(ranges)?),
             },
             primary: self.primary.admit()?,
             additional: self
@@ -2746,7 +2746,7 @@ impl LawSurfaceConstruction {
                 .map(LawFormula::admit)
                 .collect::<Option<Vec<_>>>()?,
             tail: self.tail.admit()?,
-            discontinuities: FiniteReal::lanes(self.discontinuities)?,
+            discontinuities: FiniteReal::admit(self.discontinuities)?,
         })
     }
 }
@@ -2869,7 +2869,7 @@ impl SkinSurfaceConstruction {
             trailing_parameter: FiniteReal::new(self.trailing_parameter)?,
             formula: self.formula.admit()?,
             parameter_curve: self.parameter_curve,
-            discontinuities: FiniteReal::lanes(self.discontinuities)?,
+            discontinuities: FiniteReal::admit(self.discontinuities)?,
             discontinuity_flag: self.discontinuity_flag,
         })
     }
@@ -2904,7 +2904,7 @@ impl NetSurfaceConstruction {
         let [primary, secondary, tertiary, quaternary] = *self.formulas;
         Some(NetSurfaceConstruction {
             sections: Box::new([first.admit()?, second.admit()?]),
-            frame_parameters: FiniteReal::array(self.frame_parameters)?,
+            frame_parameters: FiniteReal::admit(self.frame_parameters)?,
             flag: self.flag,
             directions: FiniteVector3::array(self.directions)?,
             formulas: Box::new([
@@ -2913,7 +2913,7 @@ impl NetSurfaceConstruction {
                 tertiary.admit()?,
                 quaternary.admit()?,
             ]),
-            discontinuities: FiniteReal::lanes(self.discontinuities)?,
+            discontinuities: FiniteReal::admit(self.discontinuities)?,
             discontinuity_flag: self.discontinuity_flag,
         })
     }
@@ -2950,7 +2950,7 @@ impl SweepSurfaceLayout {
                     secondary_kind,
                     directions: FiniteVector3::array(directions)?,
                     origin: FinitePoint3::new(origin)?,
-                    parameters: FiniteReal::array(parameters)?,
+                    parameters: FiniteReal::admit(parameters)?,
                     formulas: Box::new([first.admit()?, second.admit()?, third.admit()?]),
                 }
             }
@@ -2968,12 +2968,12 @@ impl SweepSurfaceLayout {
                 trailing_flag,
             } => SweepSurfaceLayout::ExplicitFormula {
                 mode,
-                profile_range: FiniteReal::array(profile_range)?,
+                profile_range: FiniteReal::admit(profile_range)?,
                 profile_frame: admit_present(profile_frame, admit_frame).ok()?,
                 origin: FinitePoint3::new(origin)?,
                 directions: FiniteVector3::array(directions)?,
                 trajectory_flag,
-                path_range: FiniteReal::array(path_range)?,
+                path_range: FiniteReal::admit(path_range)?,
                 path_parameter: FiniteReal::new(path_parameter)?,
                 formula_flag,
                 formula: formula.admit()?,
@@ -2996,18 +2996,18 @@ impl SweepSurfaceLayout {
                 trailing_flags,
             } => SweepSurfaceLayout::ExplicitGuide {
                 mode,
-                profile_range: FiniteReal::array(profile_range)?,
+                profile_range: FiniteReal::admit(profile_range)?,
                 profile_frame: admit_present(profile_frame, admit_frame).ok()?,
                 origin: FinitePoint3::new(origin)?,
                 directions: FiniteVector3::array(directions)?,
                 trajectory_flag,
-                path_range: FiniteReal::array(path_range)?,
+                path_range: FiniteReal::admit(path_range)?,
                 path_parameter: FiniteReal::new(path_parameter)?,
                 guide_flags,
                 guide_curve,
-                guide_range: FiniteReal::array(guide_range)?,
+                guide_range: FiniteReal::admit(guide_range)?,
                 guide_modes,
-                guide_parameters: FiniteReal::array(guide_parameters)?,
+                guide_parameters: FiniteReal::admit(guide_parameters)?,
                 trailing_flags,
             },
             Self::ExplicitSurface {
@@ -3026,12 +3026,12 @@ impl SweepSurfaceLayout {
                 legacy_flag,
             } => SweepSurfaceLayout::ExplicitSurface {
                 mode,
-                profile_range: FiniteReal::array(profile_range)?,
+                profile_range: FiniteReal::admit(profile_range)?,
                 profile_frame: admit_present(profile_frame, admit_frame).ok()?,
                 origin: FinitePoint3::new(origin)?,
                 directions: FiniteVector3::array(directions)?,
                 trajectory_flag,
-                path_range: FiniteReal::array(path_range)?,
+                path_range: FiniteReal::admit(path_range)?,
                 path_parameter: FiniteReal::new(path_parameter)?,
                 singularity,
                 support_surface,
@@ -3060,17 +3060,17 @@ impl SweepSurfaceLayout {
                 trailing_flag,
             } => SweepSurfaceLayout::LawDriven {
                 mode,
-                profile_range: FiniteReal::array(profile_range)?,
+                profile_range: FiniteReal::admit(profile_range)?,
                 profile_frame: admit_present(profile_frame, admit_frame).ok()?,
                 origin: FinitePoint3::new(origin)?,
                 directions: FiniteVector3::array(directions)?,
                 first_law: Box::new(first_law.admit()?),
                 first_mode,
-                first_range: FiniteReal::array(first_range)?,
+                first_range: FiniteReal::admit(first_range)?,
                 law_direction: FiniteVector3::new(law_direction)?,
                 path_mode,
                 path_flag,
-                path_range: FiniteReal::array(path_range)?,
+                path_range: FiniteReal::admit(path_range)?,
                 path_parameter: FiniteReal::new(path_parameter)?,
                 second_law_flag,
                 second_law: Box::new(second_law.admit()?),
@@ -3233,8 +3233,8 @@ impl SweepRevisionForm {
         Some(SweepRevisionForm {
             revision: self.revision,
             primary_flag: self.primary_flag,
-            profile_endpoints: FiniteReal::optional(self.profile_endpoints)?,
-            path_endpoints: FiniteReal::optional(self.path_endpoints)?,
+            profile_endpoints: FiniteReal::admit(self.profile_endpoints)?,
+            path_endpoints: FiniteReal::admit(self.path_endpoints)?,
             cache: self.cache.admit()?,
         })
     }
@@ -3265,7 +3265,7 @@ impl SweepSurfaceConstruction {
                 None => None,
             },
             layout: self.layout.admit()?,
-            discontinuities: FiniteReal::lanes(self.discontinuities)?,
+            discontinuities: FiniteReal::admit(self.discontinuities)?,
             discontinuity_flag: self.discontinuity_flag,
         })
     }
@@ -3293,8 +3293,8 @@ impl CacheFirstCurveForm {
         Some(CacheFirstCurveForm {
             revision: self.revision,
             cache: self.cache.admit()?,
-            support_bounds: FiniteReal::optional_grid(self.support_bounds)?,
-            solved_range: FiniteReal::optional(self.solved_range)?,
+            support_bounds: FiniteReal::admit(self.support_bounds)?,
+            solved_range: FiniteReal::admit(self.solved_range)?,
             extension: self.extension,
         })
     }
@@ -3318,7 +3318,7 @@ impl SpringSupport {
     fn admit(self) -> Option<SpringSupport<FiniteReal>> {
         Some(match self {
             Self::Surface(surface) => SpringSupport::Surface(surface),
-            Self::Ranges(ranges) => SpringSupport::Ranges(FiniteReal::grid(ranges)?),
+            Self::Ranges(ranges) => SpringSupport::Ranges(FiniteReal::admit(ranges)?),
         })
     }
 }
@@ -3338,7 +3338,7 @@ impl SpringPcurve {
     fn admit(self) -> Option<SpringPcurve<FiniteReal>> {
         Some(match self {
             Self::Pcurve(pcurve) => SpringPcurve::Pcurve(pcurve),
-            Self::Range(range) => SpringPcurve::Range(FiniteReal::array(range)?),
+            Self::Range(range) => SpringPcurve::Range(FiniteReal::admit(range)?),
         })
     }
 }
@@ -3372,7 +3372,7 @@ impl SpringLayout {
                     first_pcurve: Box::new((*first_pcurve).admit()?),
                     second_pcurve,
                     parameter_range: ParameterInterval::new(parameter_range).ok()?,
-                    discontinuities: FiniteReal::lanes(discontinuities)?,
+                    discontinuities: FiniteReal::admit(discontinuities)?,
                     discontinuity_flag,
                     cache,
                 }
@@ -3426,7 +3426,7 @@ impl ProjectionTail {
                 role,
             } => ProjectionTail::Ranged {
                 flag,
-                parameter_range: FiniteReal::array(parameter_range)?,
+                parameter_range: FiniteReal::admit(parameter_range)?,
                 role,
             },
         })
@@ -3462,7 +3462,7 @@ impl DeformableCurveData {
                 parameter_pairs,
             } => DeformableCurveData::VectorField {
                 vectors: FiniteVector3::array(vectors)?,
-                parameter_pairs: FiniteReal::rows(parameter_pairs)?,
+                parameter_pairs: FiniteReal::admit(parameter_pairs)?,
             },
             Self::Mode3 {
                 leading_vectors,
@@ -3484,7 +3484,7 @@ impl DeformableCurveData {
                 trailing_vectors: FiniteVector3::array(trailing_vectors)?,
                 frame_parameter: FiniteReal::new(frame_parameter)?,
                 frame_flags,
-                parameters: FiniteReal::array(parameters)?,
+                parameters: FiniteReal::admit(parameters)?,
                 trailing_flags,
                 trailing_parameter: FiniteReal::new(trailing_parameter)?,
                 trailing_value,
@@ -3573,7 +3573,7 @@ impl CurveOffsetDistanceLaw {
                 control_range,
             } => CurveOffsetDistanceLaw::Linear {
                 basis,
-                distances: FiniteReal::array(distances)?,
+                distances: FiniteReal::admit(distances)?,
                 control_range,
             },
             Self::Coordinate {

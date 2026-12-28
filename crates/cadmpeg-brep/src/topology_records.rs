@@ -6,7 +6,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::transform::Transform;
 
-use super::geometry_records::read_range;
+use super::geometry_records::{read_range, read_real_pair};
 use super::record_source::RecordSource;
 use super::triangulation::TextTriangulation;
 use super::{
@@ -356,10 +356,7 @@ pub(super) fn read_edge_representation(
                 .transpose()?;
             let surface = source.index("edge surface", rows.surfaces)?;
             let location = source.optional_index("edge surface location", rows.locations)?;
-            let parameter_range = [
-                source.real("edge parameter curve")?,
-                source.real("edge parameter curve")?,
-            ];
+            let parameter_range = read_real_pair(source, "edge parameter curve")?;
             let uv_endpoints = if layout.uv_endpoints {
                 Some([
                     source.point2("edge first UV endpoint")?,

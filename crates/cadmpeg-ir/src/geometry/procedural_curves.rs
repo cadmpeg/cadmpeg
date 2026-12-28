@@ -93,7 +93,7 @@ impl CompoundCurveConstruction {
         if components.is_empty() {
             return Err("compound curve components must not be empty");
         }
-        let [parameters] = FiniteReal::lanes([parameters]).ok_or(INVALID)?;
+        let [parameters] = FiniteReal::admit([parameters]).ok_or(INVALID)?;
         let components = components
             .into_iter()
             .map(CompoundComponent::admit)
@@ -413,22 +413,38 @@ impl std::fmt::Display for ParameterRangeError {
 
 impl std::error::Error for ParameterRangeError {}
 
-impl DirectedParameterRange {
-    /// Build from finite angle endpoints, checking only that they differ.
-    pub fn from_angle_endpoints(
-        values: [crate::scalar::Angle; 2],
-    ) -> Result<Self, ParameterRangeError> {
-        (values[0] != values[1])
-            .then_some(Self(values.map(crate::scalar::Angle::get)))
-            .ok_or(ParameterRangeError)
-    }
+mod sealed {
+    pub trait FiniteEndpoint {}
+}
 
-    /// Build from finite endpoints, checking only that they differ.
-    pub fn from_finite_endpoints(
-        values: [crate::scalar::FiniteReal; 2],
+/// A scalar endpoint accepted by [`DirectedParameterRange::from_finite_endpoints`].
+pub trait FiniteEndpoint: sealed::FiniteEndpoint + Copy + PartialEq {
+    #[doc(hidden)]
+    fn get(self) -> f64;
+}
+
+impl sealed::FiniteEndpoint for FiniteReal {}
+impl FiniteEndpoint for FiniteReal {
+    fn get(self) -> f64 {
+        Self::get(self)
+    }
+}
+
+impl sealed::FiniteEndpoint for crate::scalar::Angle {}
+impl FiniteEndpoint for crate::scalar::Angle {
+    fn get(self) -> f64 {
+        Self::get(self)
+    }
+}
+
+impl DirectedParameterRange {
+    /// Build from finite endpoints (either [`FiniteReal`] or
+    /// [`Angle`](crate::scalar::Angle)), checking only that they differ.
+    pub fn from_finite_endpoints<T: FiniteEndpoint>(
+        values: [T; 2],
     ) -> Result<Self, ParameterRangeError> {
         (values[0] != values[1])
-            .then_some(Self(values.map(crate::scalar::FiniteReal::get)))
+            .then_some(Self(values.map(FiniteEndpoint::get)))
             .ok_or(ParameterRangeError)
     }
 

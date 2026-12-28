@@ -24,6 +24,7 @@ use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::resolved_features::hops;
 use crate::resolved_features::scalars::FeatureObjects;
 use crate::sole::sole;
+use crate::word::CLASS_TAG_BIT;
 
 /// The most own words an identity class writes (`sldprt.md` §2.3).
 const IDENTITY_OWN_WORDS: usize = 3;
@@ -195,7 +196,7 @@ fn identity_head(bytes: &[u8], head: usize) -> Option<(u32, u32)> {
     }
     let tag = View::u16_le_at(bytes, head + hop::RECORD_TAG)?;
     let document = View::u16_le_at(bytes, head + hop::DOCUMENT)?;
-    if tag & 0x8000 == 0 || document & 0x8000 != 0 || document == 0 {
+    if tag & CLASS_TAG_BIT == 0 || document & CLASS_TAG_BIT != 0 || document == 0 {
         return None;
     }
     let producer = View::u32_le_at(bytes, head + hop::PRODUCER)

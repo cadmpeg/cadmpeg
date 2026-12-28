@@ -13,6 +13,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{AxisValue, FrameValue, PlaneValue};
 use cadmpeg_ir::document::{CadIr, ProceduralOwners};
+use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
@@ -29,7 +30,7 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::Tolerances;
-use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
+use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3, UnitVector3};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct SolidBodyIndex<'a> {
@@ -73,7 +74,7 @@ impl<'a> SolidBodyIndex<'a> {
 
     pub(super) fn connected_solid_body_faces(&self, body_id: &BodyId) -> Option<Vec<&'a Face>> {
         let body = self.bodies.get(body_id)?;
-        if body.kind != BodyKind::Solid {
+        if body.kind != BodyKind::Solid || body.transform.is_some() {
             return None;
         }
         let [region] = self.children.stated_body_regions(&body.id) else {
@@ -116,7 +117,6 @@ impl<'a> ProjectionArenas<'a> {
 pub(super) struct FeatureProjectionIndex<'a> {
     bodies: &'a [Body],
     solid_bodies: SolidBodyIndex<'a>,
-    first_surfaces: BTreeMap<&'a SurfaceId, &'a Surface>,
     last_surfaces: BTreeMap<&'a SurfaceId, &'a Surface>,
     sphere_surfaces: BTreeSet<&'a SurfaceId>,
     sole_faces: BTreeMap<&'a SurfaceId, Option<&'a Face>>,
@@ -125,10 +125,8 @@ pub(super) struct FeatureProjectionIndex<'a> {
 
 impl<'a> FeatureProjectionIndex<'a> {
     pub(super) fn new(arenas: ProjectionArenas<'a>) -> Self {
-        let mut first_surfaces = BTreeMap::new();
         let mut sphere_surfaces = BTreeSet::new();
         for surface in arenas.surfaces {
-            first_surfaces.entry(&surface.id).or_insert(surface);
             if matches!(
                 surface.geometry.solved(),
                 Some(SolvedSurfaceGeometry::Sphere(_))
@@ -136,7 +134,7 @@ impl<'a> FeatureProjectionIndex<'a> {
                 sphere_surfaces.insert(&surface.id);
             }
         }
-        let owners = ProceduralOwners::of_surfaces(arenas.surfaces);
+        let owners = ProceduralOwners::of(arenas.surfaces);
         let mut owned_procedurals = BTreeMap::<_, Vec<_>>::new();
         for (position, procedural) in arenas.procedural_surfaces.iter().enumerate() {
             if let Some(owner) = owners.get(procedural.id.as_str()) {
@@ -153,7 +151,6 @@ impl<'a> FeatureProjectionIndex<'a> {
         Self {
             bodies: arenas.bodies,
             solid_bodies: SolidBodyIndex::of_arenas(arenas),
-            first_surfaces,
             last_surfaces: last_surfaces(arenas.surfaces),
             sphere_surfaces,
             sole_faces,
@@ -523,20 +520,6 @@ pub(super) fn block_placement(
         maximum: f64,
     }
 
-    fn canonical_normal(
-        normal: cadmpeg_ir::units::UnitVector3,
-        angular_tolerance: f64,
-    ) -> Option<Vector3> {
-        let mut normal = *normal.to_unit_length_charted().as_raw();
-        let leading = [normal.x, normal.y, normal.z]
-            .into_iter()
-            .find(|component| component.abs() > angular_tolerance)?;
-        if leading < 0.0 {
-            normal = Vector3::new(-normal.x, -normal.y, -normal.z);
-        }
-        Some(normal)
-    }
-
     fn plane_extent(band: &mut PlaneBand, linear_tolerance: f64) -> Option<PlaneExtent> {
         band.offsets.sort_by(f64::total_cmp);
         let mut first: Option<[f64; 2]> = None;
@@ -610,19 +593,22 @@ pub(super) fn block_placement(
             continue;
         };
         let origin = plane_surface.origin().get();
-        let normal = canonical_normal(*plane_surface.frame().axis(), angular_tolerance)?;
-        let offset = normal.dot(Vector3::new(origin.x, origin.y, origin.z));
+        let origin_vec = Vector3::new(origin.x, origin.y, origin.z);
+        let normal = canonical_axis(*plane_surface.frame().axis(), angular_tolerance)?;
+        let normal_unit = UnitVector3::normalized(normal)?;
 
-        let existing = bands
-            .iter_mut()
-            .find(|band| (1.0 - band.normal.dot(normal)).abs() <= angular_tolerance);
+        let existing = bands.iter_mut().find(|band| {
+            UnitVector3::normalized(band.normal)
+                .and_then(|b| parallel::directions(b, normal_unit, angular_tolerance.sin()))
+                .is_some()
+        });
 
         if let Some(band) = existing {
-            band.offsets.push(offset);
+            band.offsets.push(band.normal.dot(origin_vec));
         } else {
             bands.push(PlaneBand {
                 normal,
-                offsets: vec![offset],
+                offsets: vec![normal.dot(origin_vec)],
             });
         }
     }
@@ -742,7 +728,7 @@ pub(super) fn sphere_body_projection(
         return None;
     };
 
-    let surface = index.first_surfaces.get(&face.surface)?;
+    let surface = index.last_surfaces.get(&face.surface)?;
     let Some(SolvedSurfaceGeometry::Sphere(sphere_surface)) = surface.geometry.solved() else {
         return None;
     };
@@ -773,8 +759,7 @@ pub(super) fn makes_new_body(evidence: &NewBodyEvidence<'_>) -> bool {
         return false;
     }
     evidence.has_complete_projection
-        && matches!(evidence.outputs, [_])
-        && !evidence.history.has_preceding_writer(
+        && evidence.history.makes_new(
             evidence.native_primary_body,
             evidence.offset_store_primary_body,
             evidence.outputs,
@@ -1069,15 +1054,6 @@ pub(super) fn stored_brep_definition(outputs: &[BodyId]) -> Option<Definition> {
     (!outputs.is_empty() && super::all_distinct(outputs)).then_some(Definition::StoredBrep)
 }
 
-pub(super) fn expressions_by_id(
-    expressions: &[crate::native::om::ParameterFormula],
-) -> BTreeMap<&str, &crate::native::om::ParameterFormula> {
-    expressions
-        .iter()
-        .map(|expression| (expression.id.as_str(), expression))
-        .collect()
-}
-
 pub(super) fn native_feature_parameters(
     uses: &[&crate::native::features::FeatureParameterUse],
     expressions_by_id: &BTreeMap<&str, &crate::native::om::ParameterFormula>,
@@ -1129,9 +1105,10 @@ pub(super) fn simple_hole_operations(
             continue;
         }
 
-        if !single_templates.contains(template.operation_label.as_str())
-            || !operation_positions.contains_key(template.operation_label.as_str())
-        {
+        if !single_templates.contains(template.operation_label.as_str()) {
+            continue;
+        }
+        if !operation_positions.contains_key(template.operation_label.as_str()) {
             return None;
         }
         ordered_templates.push(template);
@@ -1184,15 +1161,38 @@ pub(super) fn simple_hole_operations(
     Some(operations)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum HoleOperationKind {
+    SimpleBlind,
+    PlainThroughCounterbore,
+}
+
+impl HoleOperationKind {
+    fn matches(self, template: &crate::native::features::holes::FeatureSimpleHoleTemplate) -> bool {
+        match self {
+            Self::SimpleBlind => {
+                template.form == SimpleHoleForm::Simple
+                    && template.extent == SimpleHoleExtent::Blind
+            }
+            Self::PlainThroughCounterbore => {
+                template.form == SimpleHoleForm::Counterbored
+                    && template.extent == SimpleHoleExtent::Through
+                    && template.start_treatment == SimpleHoleEndTreatment::None
+                    && template.end_treatment == SimpleHoleEndTreatment::None
+            }
+        }
+    }
+}
+
 pub(super) fn selected_hole_operations(
     templates: &[crate::native::features::holes::FeatureSimpleHoleTemplate],
     operation_positions: &BTreeMap<&str, usize>,
-    accepts: impl Fn(&crate::native::features::holes::FeatureSimpleHoleTemplate) -> bool,
+    kind: HoleOperationKind,
 ) -> Option<Vec<String>> {
     let single_templates = single_template_operations(templates);
     let mut operations = Vec::new();
     for template in templates {
-        if !accepts(template) {
+        if !kind.matches(template) {
             continue;
         }
 
@@ -1217,30 +1217,6 @@ pub(super) fn selected_hole_operations(
             .then_with(|| first.cmp(second))
     });
     Some(operations)
-}
-
-pub(super) fn blind_hole_operations(
-    templates: &[crate::native::features::holes::FeatureSimpleHoleTemplate],
-    operation_positions: &BTreeMap<&str, usize>,
-) -> Option<Vec<String>> {
-    selected_hole_operations(templates, operation_positions, |template| {
-        template.form == crate::native::features::holes::SimpleHoleForm::Simple
-            && template.extent == crate::native::features::holes::SimpleHoleExtent::Blind
-    })
-}
-
-pub(super) fn counterbore_operations(
-    templates: &[crate::native::features::holes::FeatureSimpleHoleTemplate],
-    operation_positions: &BTreeMap<&str, usize>,
-) -> Option<Vec<String>> {
-    selected_hole_operations(templates, operation_positions, |template| {
-        template.form == crate::native::features::holes::SimpleHoleForm::Counterbored
-            && template.extent == crate::native::features::holes::SimpleHoleExtent::Through
-            && template.start_treatment
-                == crate::native::features::holes::SimpleHoleEndTreatment::None
-            && template.end_treatment
-                == crate::native::features::holes::SimpleHoleEndTreatment::None
-    })
 }
 
 #[derive(Default)]
@@ -1494,9 +1470,13 @@ pub(super) fn insert_hole_output_body(
     outputs.insert(operation.to_owned(), vec![body.clone()]);
 }
 
-fn common_bore_radius(bores: &[CylindricalFaceWitness], operations: usize) -> Option<f64> {
+fn common_bore_radius(
+    bores: &[CylindricalFaceWitness],
+    operations: usize,
+    linear_tolerance: f64,
+) -> Option<f64> {
     let radius = bores.first()?.radius;
-    let agrees = |bore: &CylindricalFaceWitness| bore.radius.to_bits() == radius.to_bits();
+    let agrees = |bore: &CylindricalFaceWitness| (bore.radius - radius).abs() <= linear_tolerance;
     (bores.len() == operations && bores.iter().all(agrees)).then_some(radius)
 }
 
@@ -1527,7 +1507,8 @@ pub(super) fn hole_body_projection(
                 projection.placements.insert(operation.clone(), placement);
             }
         }
-        let Some(diameter) = common_bore_radius(&bores, operations.len())
+        let linear_tolerance = recognition_tolerances(&geometry.ir.tolerances).linear.get();
+        let Some(diameter) = common_bore_radius(&bores, operations.len(), linear_tolerance)
             .and_then(|radius| Length::new(radius * 2.0))
         else {
             sizes_complete = false;
@@ -1750,7 +1731,12 @@ pub(super) fn circular_loop_geometry(
         let axis = canonical_axis(*axis, angular_tolerance)?;
         if let Some((previous_center, previous_axis, previous_radius)) = witness {
             if (radius - previous_radius).abs() > linear_tolerance
-                || (1.0 - axis.dot(previous_axis).abs()) > angular_tolerance
+                || parallel::directions(
+                    UnitVector3::normalized(axis)?,
+                    UnitVector3::normalized(previous_axis)?,
+                    angular_tolerance.sin(),
+                )
+                .is_none()
                 || Vector3::new(
                     center.x - previous_center.x,
                     center.y - previous_center.y,
@@ -1819,7 +1805,12 @@ pub(super) fn cylindrical_face_witnesses(
             let (center, circle_axis, circle_radius) =
                 circular_loop_geometry(carriers, loop_id, linear_tolerance, angular_tolerance)?;
             if (circle_radius - radius).abs() > linear_tolerance
-                || (1.0 - axis.dot(circle_axis).abs()) > angular_tolerance
+                || parallel::directions(
+                    UnitVector3::normalized(axis)?,
+                    UnitVector3::normalized(circle_axis)?,
+                    angular_tolerance.sin(),
+                )
+                .is_none()
                 || Vector3::new(
                     center.x - origin.x,
                     center.y - origin.y,
@@ -1894,7 +1885,10 @@ pub(super) fn plane_annulus_witness(
         let Some(normal) = canonical_axis(*normal, angular_tolerance) else {
             continue;
         };
-        if (1.0 - normal.dot(axis).abs()) > angular_tolerance
+        if UnitVector3::normalized(normal)
+            .zip(UnitVector3::normalized(axis))
+            .and_then(|(a, b)| parallel::directions(a, b, angular_tolerance.sin()))
+            .is_none()
             || (Vector3::new(
                 origin.x - line_origin.x,
                 origin.y - line_origin.y,
@@ -1919,7 +1913,10 @@ pub(super) fn plane_annulus_witness(
                 valid = false;
                 break;
             };
-            if (1.0 - circle_axis.dot(normal).abs()) > angular_tolerance
+            if UnitVector3::normalized(circle_axis)
+                .zip(UnitVector3::normalized(normal))
+                .and_then(|(a, b)| parallel::directions(a, b, angular_tolerance.sin()))
+                .is_none()
                 || (Vector3::new(
                     center.x - origin.x,
                     center.y - origin.y,
@@ -1990,7 +1987,10 @@ pub(super) fn counterbore_cylinders(
                 (second, first)
             };
             if large.radius - small.radius <= linear_tolerance
-                || (1.0 - small.axis.dot(large.axis).abs()) > angular_tolerance
+                || UnitVector3::normalized(small.axis)
+                    .zip(UnitVector3::normalized(large.axis))
+                    .and_then(|(a, b)| parallel::directions(a, b, angular_tolerance.sin()))
+                    .is_none()
                 || Vector3::new(
                     large.line_origin.x - small.line_origin.x,
                     large.line_origin.y - small.line_origin.y,
@@ -2124,8 +2124,18 @@ fn blind_bore_cylinder(
                 continue;
             };
             if (circle_radius - cylinder.radius).abs() > linear_tolerance
-                || (1.0 - circle_axis.dot(normal).abs()) > angular_tolerance
-                || (1.0 - normal.dot(cylinder.axis).abs()) > angular_tolerance
+                || parallel::directions(
+                    UnitVector3::normalized(circle_axis)?,
+                    UnitVector3::normalized(normal)?,
+                    angular_tolerance.sin(),
+                )
+                .is_none()
+                || parallel::directions(
+                    UnitVector3::normalized(normal)?,
+                    UnitVector3::normalized(cylinder.axis)?,
+                    angular_tolerance.sin(),
+                )
+                .is_none()
                 || Vector3::new(
                     center.x - cylinder.line_origin.x,
                     center.y - cylinder.line_origin.y,
@@ -2259,7 +2269,8 @@ pub(super) fn simple_hole_chamfers(
         let Some(bores) = cylindrical_face_witnesses(ir, carriers, &body_faces) else {
             return Ok(BTreeMap::new());
         };
-        let Some(bore_radius) = common_bore_radius(&bores, operations.len()) else {
+        let Some(bore_radius) = common_bore_radius(&bores, operations.len(), linear_tolerance)
+        else {
             return Ok(BTreeMap::new());
         };
         let mut cone_counts =
@@ -2288,8 +2299,11 @@ pub(super) fn simple_hole_chamfers(
             for (ordinal, bore) in bores.iter().enumerate() {
                 let bore_origin = bore.line_origin;
                 let bore_axis = bore.axis;
-                let dot = axis.dot(bore_axis);
-                if (1.0 - dot.abs()) > angular_tolerance {
+                if UnitVector3::normalized(*axis)
+                    .zip(UnitVector3::normalized(bore_axis))
+                    .and_then(|(a, b)| parallel::directions(a, b, angular_tolerance.sin()))
+                    .is_none()
+                {
                     continue;
                 }
                 let delta = Vector3::new(
@@ -2339,7 +2353,7 @@ pub(super) fn simple_hole_chamfers(
             if inner.total_cmp(&outer).is_gt() {
                 std::mem::swap(&mut inner, &mut outer);
             }
-            if inner.to_bits() != bore_radius.to_bits() || outer <= inner {
+            if (inner - bore_radius).abs() > linear_tolerance || outer <= inner {
                 return Ok(BTreeMap::new());
             }
 

@@ -1124,7 +1124,7 @@ fn edge_pcurve_parameter_ranges(
     let mut start_parameters = Vec::new();
     for seed in &seeds {
         if let Some(parameter) =
-            curve_parameter_near_point(ctx, curve_geometry, start, seed.get(), tolerance)?
+            curve_parameter_near_point(ctx, curve_geometry, start, tolerance, seed.get())?
         {
             start_parameters.push(parameter);
         }
@@ -1133,7 +1133,7 @@ fn edge_pcurve_parameter_ranges(
     let mut end_parameters = Vec::new();
     for seed in &seeds {
         if let Some(parameter) =
-            curve_parameter_near_point(ctx, curve_geometry, end, seed.get(), tolerance)?
+            curve_parameter_near_point(ctx, curve_geometry, end, tolerance, seed.get())?
         {
             end_parameters.push(parameter);
         }

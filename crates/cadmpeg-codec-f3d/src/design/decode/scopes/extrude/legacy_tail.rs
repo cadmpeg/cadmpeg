@@ -30,8 +30,7 @@ pub(super) fn with_distance_tail(
     reference_members: &[u32],
 ) -> DesignExtrudePrologue {
     if let DesignExtrudePrologue::LegacyShifted {
-        operation_offset,
-        side_extent_discriminator_offsets: [first, _],
+        common,
         extent,
         distance_tail,
         ..
@@ -41,7 +40,10 @@ pub(super) fn with_distance_tail(
             .and_then(|direction| {
                 read_tail(
                     bytes,
-                    [*operation_offset, *first],
+                    [
+                        common.operation_offset,
+                        common.side_extent_discriminator_offsets[0],
+                    ],
                     reference_count_at,
                     reference_members,
                     direction,
@@ -92,7 +94,7 @@ pub(crate) fn distance_tail_admitted(
     reference_count_offset: u64,
 ) -> bool {
     let DesignExtrudePrologue::LegacyShifted {
-        side_extent_discriminator_offsets: [first, _],
+        common,
         extent,
         distance_tail: Some(tail),
         ..
@@ -100,6 +102,7 @@ pub(crate) fn distance_tail_admitted(
     else {
         return true;
     };
+    let first = common.side_extent_discriminator_offsets[0];
     let after_first = |place: usize| first.checked_add(u64_from_index(place));
     tail.states(extent)
         && Some(tail.target_option_offset) == after_first(extent_pair::TARGET_OPTION)

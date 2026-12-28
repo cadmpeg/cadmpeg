@@ -576,3 +576,177 @@ fn an_insert_of_a_linked_design_is_named_after_its_occurrence() {
         );
     }
 }
+
+#[test]
+fn reparent_pass_two_does_not_override_pass_one_ambiguity() {
+    use crate::tree::operand_keys::OperandKeys;
+    use cadmpeg_f3d_native::records::feature::assembly_features::{
+        DesignComponentOccurrence, DesignComponentOccurrenceDraft,
+        DesignComponentOccurrencePlacement,
+    };
+    use cadmpeg_f3d_native::records::feature::new_component::DesignNewComponent;
+    use cadmpeg_f3d_native::records::feature::occurrence_transfer::{
+        DesignOccurrenceTransferIntent, DesignOccurrenceTransferMode,
+    };
+    use cadmpeg_f3d_native::records::xref::{XrefPlacementSource, XrefReference};
+    use cadmpeg_ir::design::container::OrderedKind;
+    use cadmpeg_ir::design::feature::FeatureDefinition;
+    use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+
+    let stream = "f3d:Design/BulkStream.dat";
+    let root = crate::tree::file_root_id();
+    let local_occ_id = occurrence("local");
+    let xref_occ_id = occurrence("xref");
+    let carrier_id = format!("{stream}:design-component-occurrence#300");
+    let xref_id = "f3d:xref:reference#0-occurrence-0".to_owned();
+    let carrier = DesignComponentOccurrence::try_new(DesignComponentOccurrenceDraft {
+        id: carrier_id.clone(),
+        class_tag: "300".to_owned().try_into().unwrap(),
+        record_index: 12,
+        byte_offset: 300,
+        component_record_index: 44,
+        component_guid: "11111111-2222-4333-8444-555555555555"
+            .to_owned()
+            .try_into()
+            .unwrap(),
+        occurrence_guid: "123".to_owned().try_into().unwrap(),
+        placement: DesignComponentOccurrencePlacement::Base,
+        owner_entity: 3,
+    })
+    .unwrap();
+    let xref = XrefReference {
+        id: xref_id.clone(),
+        ordinal: 0,
+        occurrence_ordinal: 0,
+        placement_source: Some(XrefPlacementSource {
+            frame_bytes: crate::test_support::legacy_attributed_external_placement(
+                "11111111-2222-4333-8444-555555555555",
+                false,
+                None,
+            )
+            .into(),
+            occurrence_guid: None,
+            stream: stream.to_owned(),
+            carrier_record_index: 12,
+            owner: None,
+        }),
+        from: "root.f3d".to_owned().try_into().unwrap(),
+        relative_path: "part.f3d".to_owned().try_into().unwrap(),
+        neutron_role: "11111111-2222-4333-8444-555555555555"
+            .to_owned()
+            .try_into()
+            .unwrap(),
+        neutron_data: String::new(),
+        transform: None,
+        current_pose: None,
+        operation_pose: None,
+        contained_poses: Vec::new(),
+        owned_poses: Vec::new(),
+        hidden_contained: Vec::new(),
+    };
+    let group = DesignNewComponent {
+        id: format!("{stream}:design-new-component#100"),
+        byte_offset: 100,
+        record_index: 10,
+        rows: Vec::new(),
+        step_record_index: 11,
+        step_byte_offset: 200,
+        occurrence_record_index: 12,
+        no_result: false,
+        rolled_back: false,
+    }
+    .admit()
+    .unwrap();
+    let mut cut = super::super::body::tests::scope_at(
+        DesignFeatureKind::try_from("CutPaste".to_owned()).unwrap(),
+        30,
+    );
+    cut.try_edit(|draft| {
+        draft.reference_members =
+            cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![40]);
+        draft.layout_fixture_references();
+    })
+    .unwrap();
+    cut.occurrence_transfer_intent = Some(DesignOccurrenceTransferIntent {
+        mode: DesignOccurrenceTransferMode::Reparent,
+        relation_record_index: Some(40),
+        occurrence_record_index: Some(12),
+        component_record_index: Some(44),
+        source_owner_component_record_index: None,
+        target_owner_collection_record_index: None,
+        target_owner_component_record_index: Some(3),
+        source_transform: None,
+        target_transform: None,
+    });
+    let records = super::super::records::Records {
+        design_new_components: vec![group],
+        design_component_occurrences: vec![carrier],
+        design_parameter_scopes: vec![cut],
+        xref_references: vec![xref],
+        ..Default::default()
+    };
+    let group_id = FeatureId::mint("f3d:model:feature#group").unwrap();
+    let cut_id = FeatureId::mint("f3d:model:feature#cut").unwrap();
+    let native = |kind| FeatureOperation::Native {
+        kind,
+        marker: None,
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    };
+    let feature = |id, operation, reference| Feature {
+        native_ref: cadmpeg_ir::native::native_record_id(reference),
+        ..Feature::new(id, FeatureDefinition::new(operation))
+    };
+    let mut features = vec![
+        feature(
+            group_id.clone(),
+            native(cadmpeg_ir::codec_name!("f3d:NewComponent")),
+            format!("{stream}:design-feature-timeline#500"),
+        ),
+        feature(
+            cut_id.clone(),
+            native(cadmpeg_ir::codec_name!("f3d:CutPaste")),
+            records.design_parameter_scopes[0].id.clone(),
+        ),
+    ];
+    let mut definition = ProductDefinition::new(root.clone(), Storage::Embedded);
+    definition.occurrences = vec![local_occ_id.clone(), xref_occ_id.clone()];
+    let mut local_occ = Occurrence::new(local_occ_id, root.clone(), None);
+    local_occ.native_ref = cadmpeg_ir::native::native_record_id(carrier_id);
+    let mut xref_occ = Occurrence::new(xref_occ_id, root.clone(), None);
+    xref_occ.native_ref = cadmpeg_ir::native::native_record_id(xref_id);
+    let definitions = [definition];
+    let occurrences = [local_occ, xref_occ];
+    let places = super::super::joint::Places::new(
+        &definitions,
+        &occurrences,
+        &OperandKeys::new(&[], &[], &[]),
+    );
+    let spanned = BTreeSet::from([root]);
+    let items = BTreeMap::from([
+        (group_id.clone(), (stream.to_owned(), 10)),
+        (cut_id.clone(), (stream.to_owned(), 30)),
+    ]);
+    let containers = [Container::Ordered {
+        id: cadmpeg_ir::design::ids::ContainerId::mint("f3d:model:container#timeline").unwrap(),
+        name: None,
+        kind: OrderedKind::Timeline,
+        members: vec![Member::Feature(group_id), Member::Feature(cut_id.clone())],
+        folders: Vec::new(),
+        rollback: None,
+        placement: None,
+    }];
+    let moved = creations(
+        &mut features,
+        &containers,
+        &items,
+        &records,
+        &places,
+        &spanned,
+    );
+    assert_eq!(
+        moved.get(&cut_id),
+        None,
+        "pass 2 must not override pass 1 ambiguity between local carrier and xref"
+    );
+}

@@ -17,7 +17,7 @@ use serde_json::{Map, Value};
 use cadmpeg_ir::design::dimension::ParamRef;
 use cadmpeg_ir::design::selection::{Anchor, PickContext, Picked};
 use cadmpeg_ir::hash::finite_json::admission::CanonicalAdmission;
-use cadmpeg_ir::hash::finite_json::{write_serde_json, Structs};
+use cadmpeg_ir::hash::finite_json::{write_json, JsonFloats, Structs};
 use cadmpeg_ir::process::state::ProcessStateOf;
 use cadmpeg_ir::queries::process::{OwnerKey, ProcessRecords};
 
@@ -30,9 +30,9 @@ pub(super) struct ChoiceSite {
 }
 
 #[derive(Default)]
-pub(super) struct Found {
+pub(in crate::validate) struct Found {
     pub(super) choices: Vec<ChoiceSite>,
-    pub(super) references: Vec<(At, ParamRef)>,
+    pub(in crate::validate) references: Vec<(At, ParamRef)>,
     pub(super) workpieces: Vec<(At, Option<u64>)>,
     pub(super) unplaced: Vec<At>,
     pub(super) anchors: Vec<(At, Anchor)>,
@@ -65,14 +65,14 @@ impl Found {
     }
 }
 
-pub(super) struct Walked<'a> {
+pub(in crate::validate) struct Walked<'a> {
     pub(super) arena: &'static str,
     pub(super) id: &'a str,
     pub(super) owner: OwnerKey<'a>,
-    pub(super) found: Found,
+    pub(in crate::validate) found: Found,
 }
 
-pub(super) fn walk_records<'a>(records: &ProcessRecords<'a>) -> Vec<Walked<'a>> {
+pub(in crate::validate) fn walk_records<'a>(records: &ProcessRecords<'a>) -> Vec<Walked<'a>> {
     let process = &records.ir.process;
     let mut walked = Vec::new();
     let mut push = |arena, id, owner, found| {
@@ -138,8 +138,9 @@ pub(super) fn walk_records<'a>(records: &ProcessRecords<'a>) -> Vec<Walked<'a>> 
 pub(super) fn walk<T: Serialize + ?Sized>(record: &T) -> Found {
     let reader = RefCell::new(Reader::default());
     let structs: &dyn Structs = &Sink(&reader);
-    match write_serde_json(
+    match write_json(
         CanonicalAdmission::unlimited(),
+        JsonFloats::SerdeJson,
         Some(structs),
         &mut Sink(&reader),
         record,

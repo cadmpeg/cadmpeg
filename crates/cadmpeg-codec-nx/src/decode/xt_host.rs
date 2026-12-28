@@ -44,6 +44,7 @@ use super::selection::{
     rmfastload_allows_terminal_lineage, rmfastload_selected_bodies, rmfastload_stream_indices,
     select_active_body, select_terminal_feature_bodies, withhold_plain_history_images,
     MODEL_BODY_RECORD_SELECTOR, RMFASTLOAD_MEMBERSHIP_SELECTOR,
+    TERMINAL_FEATURE_BODY_LINEAGE_SELECTOR,
 };
 use crate::loss::NxLossCode;
 use crate::native::model::{
@@ -74,6 +75,7 @@ pub(super) struct NxXtHost<'a, 'scan> {
     body_colors: BTreeMap<BodyId, Color>,
     face_colors: BTreeMap<FaceId, Option<Color>>,
     selection_applied: bool,
+    pruned_streams: bool,
     carriers_unpruned: bool,
     attributes: Vec<StreamAttributes>,
     groups: Vec<StreamGroups>,
@@ -104,6 +106,7 @@ impl<'a, 'scan> NxXtHost<'a, 'scan> {
             body_colors: BTreeMap::new(),
             face_colors: BTreeMap::new(),
             selection_applied: false,
+            pruned_streams: false,
             carriers_unpruned: false,
             attributes: Vec::new(),
             groups: Vec::new(),
@@ -199,17 +202,22 @@ impl<'a, 'scan> NxXtHost<'a, 'scan> {
                 live.insert(stream.ordinal);
             }
         }
+        let (groups, withheld_groups): (Vec<_>, Vec<_>) = if self.pruned_streams {
+            std::mem::take(&mut self.groups)
+                .into_iter()
+                .partition(|stream| live.contains(&stream.ordinal))
+        } else {
+            (std::mem::take(&mut self.groups), Vec::new())
+        };
         let labels: BTreeMap<usize, String> = live
             .iter()
-            .map(|ordinal| (*ordinal, format!("s{ordinal}")))
+            .copied()
+            .chain(groups.iter().map(|stream| stream.ordinal))
+            .map(|ordinal| (ordinal, format!("s{ordinal}")))
             .collect();
         let (attributes, withheld): (Vec<_>, Vec<_>) = std::mem::take(&mut self.attributes)
             .into_iter()
             .partition(|stream| live.contains(&stream.ordinal));
-        let groups = std::mem::take(&mut self.groups)
-            .into_iter()
-            .filter(|stream| live.contains(&stream.ordinal))
-            .collect();
         let mut unresolved = attach_attributes(
             ir,
             annotations,
@@ -230,6 +238,12 @@ impl<'a, 'scan> NxXtHost<'a, 'scan> {
         attach_groups(ir, NX_PROFILES, &labels, groups, &BTreeMap::new())?;
         self.attach_losses
             .extend(crate::loss::attribute_fact_losses(&unresolved));
+        if !withheld_groups.is_empty() {
+            self.attach_losses.push(NxLossCode::AttributeRecordUnresolved.note(format!(
+                "Withheld Parasolid GROUP records from {} stream(s) whose bodies were pruned by active-body selection.",
+                withheld_groups.len()
+            )));
+        }
         Ok(())
     }
 }
@@ -307,8 +321,9 @@ impl XtHostHooks for NxXtHost<'_, '_> {
                 terminal_feature_body_ids(&emitted, &lineage.bindings, &lineage.statuses)
                     .filter(|selected| selected.len() < body_node_ids.len())
                     .and_then(|selected| {
-                        rmfastload_stream_indices(&selected)
-                            .map(|streams| (selected, streams, "terminal_feature_body_lineage"))
+                        rmfastload_stream_indices(&selected).map(|streams| {
+                            (selected, streams, TERMINAL_FEATURE_BODY_LINEAGE_SELECTOR)
+                        })
                     })
             }
             None => None,
@@ -349,8 +364,18 @@ impl XtHostHooks for NxXtHost<'_, '_> {
             lineage,
         )?);
         self.name_colored(parsed)?;
+        let mut precomputed_facts = self
+            .native_model
+            .as_mut()
+            .map(NativeModel::take_attribute_facts)
+            .unwrap_or_default()
+            .into_iter()
+            .collect::<BTreeMap<_, _>>();
         for (ordinal, stream) in parsed.iter() {
-            let facts = attribute_facts_with_primary(stream.source, parsed.primary(ordinal))?;
+            let facts = match precomputed_facts.remove(&ordinal) {
+                Some(facts) => facts,
+                None => attribute_facts_with_primary(stream.source, parsed.primary(ordinal))?,
+            };
             self.attributes
                 .push(stream_attributes(&stream.graph, ordinal, facts));
             let extras = parsed
@@ -406,6 +431,7 @@ impl XtHostHooks for NxXtHost<'_, '_> {
         if !membership_selection {
             let withheld = withhold_plain_history_images(ir, &self.scan.streams);
             if withheld != 0 {
+                self.pruned_streams = true;
                 self.carriers_unpruned = true;
                 self.selection_losses
                     .push(NxLossCode::PlainHistoryImagesWithheld.note(format!(
@@ -425,6 +451,7 @@ impl XtHostHooks for NxXtHost<'_, '_> {
             );
         }
         self.selection_applied = applied;
+        self.pruned_streams |= applied;
         self.carriers_unpruned |= applied;
         Ok(())
     }

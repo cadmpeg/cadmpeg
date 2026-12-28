@@ -680,3 +680,167 @@ fn a_look_is_written_on_its_body_and_on_its_named_face() {
     assert_eq!(record["look"]["color"], json!([0, 0, 255]));
     assert_eq!((coverage, omitted), (ArenaDisposition::Written, 0));
 }
+
+#[test]
+fn full_primitives_without_explicit_angular_ranges_write_live() {
+    use cadmpeg_ir::design::ops::shared::RadialDimension;
+    use cadmpeg_ir::design::ops::swept::Primitive;
+    use cadmpeg_ir::scalar::PositiveLength;
+    let ir = design::cube();
+    let len = |v: f64| Some(Dimension::Literal(PositiveLength::new(v).unwrap()));
+    let rad = |v: f64| {
+        Some(RadialDimension::Radius(Dimension::Literal(
+            PositiveLength::new(v).unwrap(),
+        )))
+    };
+    let nrad = |v: f64| {
+        Some(RadialDimension::Radius(Dimension::Literal(
+            cadmpeg_ir::scalar::NonNegativeLength::new(v).unwrap(),
+        )))
+    };
+    let shapes = [
+        (
+            "cylinder",
+            PrimitiveShape::Cylinder {
+                radius: rad(5.0),
+                height: len(10.0),
+                angle: None,
+            },
+        ),
+        (
+            "cone",
+            PrimitiveShape::Cone {
+                radii: [nrad(5.0), nrad(2.0)],
+                height: len(10.0),
+                angle: None,
+            },
+        ),
+        (
+            "sphere",
+            PrimitiveShape::Sphere {
+                radius: rad(5.0),
+                latitudes: None,
+                longitude: None,
+            },
+        ),
+        (
+            "torus",
+            PrimitiveShape::Torus {
+                radii: [rad(10.0), rad(2.0)],
+                latitudes: None,
+                longitude: None,
+            },
+        ),
+    ];
+    for (kind, shape) in shapes {
+        let mut model = ir.clone();
+        let feature_id = design::feature_id("Prim");
+        let output = cadmpeg_ir::design::options::SolidOutput {
+            boolean: Some(Boolean::NewBody),
+            ..cadmpeg_ir::design::options::SolidOutput::new()
+        };
+        let feature = cadmpeg_ir::design::feature::Feature::new(
+            feature_id.clone(),
+            cadmpeg_ir::design::feature::FeatureDefinition::new(FeatureOperation::Primitive(
+                Box::new(Primitive::new(shape, output)),
+            )),
+        );
+        model.design.features.push(feature);
+        if let cadmpeg_ir::design::container::Container::Ordered { members, .. } =
+            &mut model.design.containers[0]
+        {
+            members.push(Member::Feature(feature_id));
+        }
+        let doc = write(&model).unwrap_or_else(|err| panic!("{kind}: {err}"));
+        assert_eq!(doc.0["features"][0]["type"], kind, "{kind}");
+    }
+}
+
+#[test]
+fn fully_frozen_history_does_not_report_features_as_written() {
+    let mut ir = design::cube();
+    let feature_id = design::feature_id("Unsupported");
+    let feature = cadmpeg_ir::design::feature::Feature::new(
+        feature_id.clone(),
+        cadmpeg_ir::design::feature::FeatureDefinition::new(FeatureOperation::Native {
+            kind: cadmpeg_ir::codec_name!("other:feature"),
+            marker: None,
+            native_options: cadmpeg_ir::design::options::NativeOptions::new(),
+            source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
+        }),
+    );
+    ir.design.features.push(feature);
+    if let cadmpeg_ir::design::container::Container::Ordered { members, .. } =
+        &mut ir.design.containers[0]
+    {
+        members.push(Member::Feature(feature_id));
+    }
+    let body = exported(
+        &ir,
+        Encoding::Json,
+        super::super::super::import::test_step_exporter,
+    );
+    let ArenaCoverage::Declared(arenas) = body.coverage else {
+        panic!("expected declared coverage");
+    };
+    assert_ne!(arenas.design.features, ArenaDisposition::Written);
+    assert_ne!(arenas.design.scopes, ArenaDisposition::Written);
+    assert_ne!(arenas.design.containers, ArenaDisposition::Written);
+}
+
+#[test]
+fn history_free_sheet_body_writes_step_import() {
+    let mut ir = design::cube();
+    ir.geometry.bodies[0].kind = BodyKind::Sheet;
+    let doc = write(&ir).expect("sheet body should write as STEP import");
+    assert_eq!(doc.0["features"][0]["type"], "import");
+}
+
+#[test]
+fn inactive_constraint_names_the_omitted_constraint() {
+    let mut ir = design::cube();
+    design::push_sketch(
+        &mut ir,
+        "Sketch",
+        design::frame(UnitVector3::Z_AXIS),
+        design::polygon(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]),
+    );
+    let l0 =
+        cadmpeg_ir::design::ops::sketch::Operand::Entity(ir.design.sketch_entities[0].id.clone());
+    let l1 =
+        cadmpeg_ir::design::ops::sketch::Operand::Entity(ir.design.sketch_entities[1].id.clone());
+    design::push_constraint(
+        &mut ir,
+        "Sketch",
+        "c_inactive",
+        cadmpeg_ir::design::ops::sketch::SketchRelation::Perpendicular {
+            a: l0.clone(),
+            b: l1.clone(),
+        },
+    );
+    design::push_constraint(
+        &mut ir,
+        "Sketch",
+        "c_active",
+        cadmpeg_ir::design::ops::sketch::SketchRelation::Parallel { a: l0, b: l1 },
+    );
+    assert!(ir.design.sketch_constraints.len() >= 2);
+    let inactive_id = ir.design.sketch_constraints[0].id.clone();
+    ir.design.sketch_constraints[0].active = Some(Dimension::Literal(false));
+    let body = exported(
+        &ir,
+        Encoding::Json,
+        super::super::super::import::test_step_exporter,
+    );
+    assert!(
+        body.losses
+            .iter()
+            .any(|loss| loss.message.contains(inactive_id.as_str())),
+        "inactive constraint {inactive_id} not named in losses: {:?}",
+        body.losses
+    );
+    let ArenaCoverage::Declared(arenas) = body.coverage else {
+        panic!("declared coverage");
+    };
+    assert_eq!(arenas.design.sketch_constraints, ArenaDisposition::Reported);
+}
