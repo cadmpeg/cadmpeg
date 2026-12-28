@@ -376,6 +376,7 @@ fn from_kernel(
         &mut source_fidelity,
         FORMAT,
         remainder.unknowns,
+        &remainder.retained_kinds,
     )?;
     let root = cadmpeg_ir::ids::ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("alibre", "model", "product-definition"),
@@ -436,7 +437,11 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> LossNote {
         | AsmLoss::TolerantCoedgeExtensionTailUnread { .. } => {
             AlibreLossCode::SourceRecordExtensionsUnprojected
         }
-        AsmLoss::RecordsUnread(_) => AlibreLossCode::SourceStreamsUndecoded,
+        AsmLoss::RecordsUnread(_) | AsmLoss::DuplicateRecordIndices { .. } => {
+            AlibreLossCode::SourceStreamsUndecoded
+        }
+        AsmLoss::PcurveTailFlagsDropped { .. } => AlibreLossCode::SourceRecordExtensionsUnprojected,
+        AsmLoss::PcurveIntervalFallback { .. } => AlibreLossCode::GeometryPcurveUndecoded,
         AsmLoss::UnmappedSupportChart { .. } | AsmLoss::SupportPcurveDropped { .. } => {
             AlibreLossCode::GeometrySupportChartUnresolved
         }

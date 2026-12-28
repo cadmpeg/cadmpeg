@@ -484,12 +484,7 @@ impl<'a> LiftedPcurve<'a> {
     fn at(&self, ctx: &DecodeContext<'_>, t: f64) -> Result<Option<Point3>, CodecError> {
         let sign = if self.negate { -1.0 } else { 1.0 };
         let u = (sign * t).clamp(self.knots[0], self.knots[1]);
-        let Some(uv) = settled(cadmpeg_ir::eval::decode::pcurve_uv(ctx, &self.geometry, u))? else {
-            return Ok(None);
-        };
-        let uv = uv.get();
-        let point = cadmpeg_ir::eval::decode::surface_point(ctx, self.surface, uv.u, uv.v);
-        Ok(settled(point)?.map(cadmpeg_ir::units::FinitePoint3::get))
+        crate::brep::line_pcurves::eval_pcurve_on_surface(ctx, &self.geometry, self.surface, u)
     }
 }
 
