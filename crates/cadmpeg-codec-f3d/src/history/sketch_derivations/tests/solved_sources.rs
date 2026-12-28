@@ -101,6 +101,55 @@ fn solved_results_select_a_face_that_the_references_leave_open() {
     );
 }
 
+/// f3d.md: an operand can store several references, and all of them name its
+/// faces.
+#[test]
+fn two_references_of_the_first_operand_leave_two_agreeing_faces_open() {
+    let placed = placed_box_corner();
+    let topology = AsmHistoricalTopology {
+        persistent_subentity_tags: vec![
+            tag(AsmHistoricalEntityKind::Face, 10, "4", 500),
+            tag(AsmHistoricalEntityKind::Face, 20, "4", 501),
+        ]
+        .into(),
+        vertex_points: placed.vertex_points,
+        point_positions: placed.point_positions,
+        edge_samples: placed.edge_samples,
+        ..crate::test_support::history::topology_from_loops(
+            &[
+                (10, 200, &[(300, 100), (301, 101)]),
+                (20, 201, &[(302, 100), (303, 101)]),
+            ],
+            &[(100, 1000, 1001), (101, 1000, 1002)],
+            (1000, 50, Point3::new(0.0, 0.0, 0.0)),
+        )
+    };
+    let mut caches = SketchDerivationCaches::default();
+    let mut pick = |second_operand| {
+        let mut references = [
+            recipe_ref("4", 500, 10),
+            recipe_ref("4", 501, second_operand),
+        ];
+        for reference in &mut references {
+            bind_historical_recipe_reference_candidates(
+                reference,
+                &topology,
+                &mut caches.recipe_topologies,
+            )
+            .unwrap();
+        }
+        pick_from_results(
+            ResultPickKind::Face,
+            &ground_results(&[ALONG_X, ALONG_Y]),
+            &references,
+            &topology,
+            &mut caches,
+        )
+    };
+    assert_eq!(pick(10), ResultPick::Open);
+    assert_eq!(pick(20), ResultPick::OfFirstOperand(10));
+}
+
 fn hit(slot: i64) -> SourceHit {
     SourceHit {
         history_index: 0,
@@ -526,7 +575,10 @@ fn keys(places: &SketchDerivationPlaces) -> [Vec<&str>; 2] {
 fn a_source_in_the_component_of_the_second_locator_keeps_the_two_places() {
     let open = [("9", 600), ("1", 500)];
     let solved = derived_elsewhere(&open, 20.0);
-    let assumed = solved.assumed_source.as_ref().expect("the edge of the copy");
+    let assumed = solved
+        .assumed_source
+        .as_ref()
+        .expect("the edge of the copy");
     assert_eq!(
         (assumed.source.slot, assumed.source.brep_source.as_deref()),
         (100, Some("copy.smbh"))
