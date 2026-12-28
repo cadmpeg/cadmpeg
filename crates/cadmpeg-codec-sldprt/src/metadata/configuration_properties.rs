@@ -75,6 +75,11 @@ pub(super) fn append(
         };
         match ctx.run_part(|| saved_properties::table(ctx, owner, &ROOT))? {
             Ok(mut table) => {
+                if table.utf16_damaged {
+                    losses.push(crate::container::utf16_damage_note(
+                        owner.source_stream().as_str(),
+                    ));
+                }
                 for (name, selection) in table.selections() {
                     match selection {
                         Selection::Property(property) if !property.formula => {

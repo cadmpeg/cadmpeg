@@ -4,10 +4,8 @@ use cadmpeg_test_support::edit;
 use cadmpeg_test_support::ids::mint;
 
 use crate::native::attach::feature_projection::blind_hole_body_projection;
-use crate::native::attach::feature_projection::blind_hole_operations;
 use crate::native::attach::feature_projection::counterbore_body_projection;
 use crate::native::attach::feature_projection::counterbore_cylinders;
-use crate::native::attach::feature_projection::counterbore_operations;
 use crate::native::attach::feature_projection::cylindrical_face_witnesses;
 use crate::native::attach::feature_projection::offset_surface_definition;
 use crate::native::attach::feature_projection::plane_annulus_witness;
@@ -19,6 +17,7 @@ use crate::native::attach::feature_projection::HoleProjection;
 use crate::native::attach::feature_projection::ProjectionArenas;
 use crate::native::attach::feature_projection::SolidBodyIndex;
 use crate::native::attach::feature_projection::{label_definition, LabelSources};
+use crate::native::attach::feature_projection::{selected_hole_operations, HoleOperationKind};
 use crate::native::operation::{
     Counterbore, Definition, FaceOperand, Hole, HoleExtent, HoleHead, HolePosition, ThickenSide,
 };
@@ -60,7 +59,8 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
     use crate::native::features::holes::SimpleHoleExtent;
     use crate::native::features::holes::SimpleHoleFamily;
     use crate::native::features::holes::SimpleHoleForm;
-    use cadmpeg_ir::document::{CadIr, Topology};
+    use cadmpeg_ir::brep::Topology;
+    use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, Surface};
     use cadmpeg_ir::ids::{
         BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, RegionId, ShellId, SurfaceId, VertexId,
@@ -207,7 +207,11 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
     ({
         let operation_positions = BTreeMap::from([("blind", 0usize)]);
         assert_eq!(
-            blind_hole_operations(std::slice::from_ref(&template), &operation_positions),
+            selected_hole_operations(
+                std::slice::from_ref(&template),
+                &operation_positions,
+                HoleOperationKind::SimpleBlind,
+            ),
             Some(vec![operation.clone()]),
         );
         let outputs = BTreeMap::from([(operation.clone(), vec![body.clone()])]);
@@ -234,16 +238,17 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
             BTreeMap::from([(
                 operation.clone(),
                 HolePosition::Directed {
-                    position: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                    position: cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                         .unwrap(),
-                    direction: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0))
+                    direction: cadmpeg_ir::scalar::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0))
                         .unwrap(),
                 },
             )])
         );
         let positions = vec![HolePosition::Directed {
-            position: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-            direction: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
+            position: cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            direction: cadmpeg_ir::scalar::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0))
+                .unwrap(),
         }];
         let definition = label_definition(
             "SIMPLE HOLE",
@@ -325,7 +330,8 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
     use crate::native::features::holes::SimpleHoleExtent;
     use crate::native::features::holes::SimpleHoleFamily;
     use crate::native::features::holes::SimpleHoleForm;
-    use cadmpeg_ir::document::{CadIr, Topology};
+    use cadmpeg_ir::brep::Topology;
+    use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, Surface};
     use cadmpeg_ir::ids::{
         BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, RegionId, ShellId, SurfaceId, VertexId,
@@ -348,9 +354,10 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
             end_treatment: SimpleHoleEndTreatment::None,
         };
         assert_eq!(
-            counterbore_operations(
+            selected_hole_operations(
                 std::slice::from_ref(&template),
                 &BTreeMap::from([("counterbore", 0usize)]),
+                HoleOperationKind::PlainThroughCounterbore,
             ),
             Some(vec![operation.clone()]),
         );
@@ -358,9 +365,10 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
             form: SimpleHoleForm::Simple,
             ..template.clone()
         };
-        assert!(counterbore_operations(
+        assert!(selected_hole_operations(
             &[template.clone(), competing_template],
             &BTreeMap::from([("counterbore", 0usize)]),
+            HoleOperationKind::PlainThroughCounterbore,
         )
         .is_none());
         let mut geometry = Topology::default();
@@ -579,16 +587,16 @@ fn nx_counterbore_projection_requires_a_coaxial_pair_and_shoulder() {
             BTreeMap::from([(
                 operation.clone(),
                 HolePosition::Axis {
-                    origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                    origin: cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                         .unwrap(),
-                    axis: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0))
+                    axis: cadmpeg_ir::scalar::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0))
                         .unwrap(),
                 },
             )])
         );
         let positions = vec![HolePosition::Axis {
-            origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-            axis: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
+            origin: cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            axis: cadmpeg_ir::scalar::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
         }];
         let definition = label_definition(
             "CBORE_HOLE",

@@ -13,22 +13,23 @@
 pub mod at_offset;
 pub mod outcome;
 
+use crate::report::loss::{GiveUpIds, Tail};
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, View};
 use cadmpeg_core::text::CodecId;
 use cadmpeg_core::CodecError;
 
-use crate::codec::member::Moved;
 use crate::document::CadIr;
 use crate::hash::digest::Sha256Digest;
 use crate::ids::{Identity, UnknownId};
+use crate::native::unknown::NativeUnknownRecord;
 use crate::native::NativeRecord;
 use crate::provenance::{SourceOwner, SourceProvenance, StreamName};
 use crate::report::loss::{LossKind, LossNote, LossTaxonomy, NamespacedLossKind};
 use crate::report::Severity;
+use crate::source_fidelity::Moved;
 use crate::source_fidelity::{RetainedBytes, RetainedSourceRecord, SourceFidelity};
-use crate::unknown::NativeUnknownRecord;
 
 /// The `record.unreadable` loss: one per given-up part whose bytes break
 /// its format's rules.
@@ -254,15 +255,6 @@ fn charge(cause: Cause, head: &str, named: Identity, tail: Tail) -> LossNote {
     loss
 }
 
-/// The ids of a give-up that its loss carries, from which the decode
-/// wrapper names the records dropped with each give-up (§3.3). The report's
-/// wire form leaves them out: its text states them.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum GiveUpIds {
-    Charge { named: Identity, tail: Tail },
-    Needs { record: Identity, needs: Identity },
-}
-
 /// The one loss of a record a decoder drops whole for `cause` as the codec
 /// loss `why` states: the loss of [`GivenUpRecord::caused_by`], which names
 /// the record by its id `record` and carries `why`'s code and message.
@@ -278,7 +270,7 @@ pub fn record_given_up(record: impl Into<Identity>, cause: Cause, why: &LossNote
 #[must_use]
 pub fn dropped_with(record: impl Into<Identity>, needs: impl Into<Identity>) -> LossNote {
     let (record, needs) = (record.into(), needs.into());
-    let mut note = crate::codec::loss::DecodeLossCode::RecordDroppedWith
+    let mut note = crate::report::loss::decode::DecodeLossCode::RecordDroppedWith
         .note(format!("record {record} needs {needs}"));
     note.give_up = Some(Box::new(GiveUpIds::Needs { record, needs }));
     note
@@ -661,14 +653,6 @@ pub struct GivenUpPart {
     loss: LossNote,
     head: String,
     tail: Option<Tail>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct Tail {
-    dropped: Vec<String>,
-    marked: Option<Vec<String>>,
-    stated: Vec<String>,
-    lost: Vec<String>,
 }
 
 fn message(head: &str, tail: Option<&Tail>) -> String {

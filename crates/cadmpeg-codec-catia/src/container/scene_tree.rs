@@ -10,7 +10,7 @@ use std::ops::Range;
 use cadmpeg_core::bytes::find_from;
 use cadmpeg_core::decode::{index_from_u32, View};
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use crate::layout::{
     mds_bagrep_header as bagrep_hdr, mds_line_symbol as line_symbol,
@@ -340,7 +340,7 @@ fn rep_allocation_end(mds: &[u8], rstart: usize, rend: usize) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use cadmpeg_ir::math::Vector3;
-    use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_ir::scalar::UnitVector3;
 
     use super::{SceneTree, Symbol};
     use crate::test_support::test_scene_tree::{build_bagrep_header, mds_from_body};

@@ -103,4 +103,42 @@ mod tests {
         assert_eq!(header.record_stream_start(&bytes), Some(record_start));
         assert_eq!(header.solved_record_limit(&bytes), Some(history_start));
     }
+
+    #[test]
+    fn extended_history_boundary_resolves_interned_names() {
+        let mut bytes = Vec::from(MAGIC.as_slice());
+        for value in [1_500_u32, 0, 1, 1] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        for value in ["ACIS", "15.0 synthetic", "Synthetic"] {
+            bytes.push(0x07);
+            bytes.push(u8::try_from(value.len()).expect("short string"));
+            bytes.extend_from_slice(value.as_bytes());
+        }
+        for value in [10.0_f64, 1.0e-6, 1.0e-10] {
+            bytes.push(0x06);
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        // Extended header key string: absent (0x0b = false).
+        bytes.push(0x0b);
+        let record_start = bytes.len();
+        let mut first = b"point%".to_vec();
+        first.extend_from_slice(&1_u32.to_le_bytes());
+        bytes.push(0x0d);
+        bytes.push(u8::try_from(first.len()).expect("short name"));
+        bytes.extend_from_slice(&first);
+        bytes.push(0x11);
+        let history_start = bytes.len();
+        let mut boundary = b"delta_state%".to_vec();
+        boundary.extend_from_slice(&2_u32.to_le_bytes());
+        bytes.push(0x0d);
+        bytes.push(u8::try_from(boundary.len()).expect("short name"));
+        bytes.extend_from_slice(&boundary);
+        bytes.push(0x11);
+
+        let header = parse(&bytes).expect("extended ACIS header");
+        assert!(header.metadata.has_extended_records());
+        assert_eq!(header.record_stream_start(&bytes), Some(record_start));
+        assert_eq!(header.solved_record_limit(&bytes), Some(history_start));
+    }
 }

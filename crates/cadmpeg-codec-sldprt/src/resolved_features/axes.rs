@@ -35,10 +35,11 @@ use cadmpeg_ir::design::construction::{AxisValue, FrameValue};
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
-use cadmpeg_ir::geometry::{parallel, Surface, SurfaceGeometry};
+use cadmpeg_ir::geometry::{Surface, SurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::units::{SumSquaresUnitVector3, UnitVector3};
+use cadmpeg_ir::scalar::{SumSquaresUnitVector3, UnitVector3};
+use cadmpeg_ir::topology::parallel;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
@@ -71,18 +72,18 @@ fn square_sum_unit_direction(values: [f64; 3]) -> Option<UnitVector3> {
 /// (sldprt.md §2).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct LineTail {
-    pub(super) origin: cadmpeg_ir::units::FinitePoint3,
+    pub(super) origin: cadmpeg_ir::scalar::FinitePoint3,
     pub(super) direction: UnitVector3,
-    pub(super) end: cadmpeg_ir::units::FinitePoint3,
+    pub(super) end: cadmpeg_ir::scalar::FinitePoint3,
 }
 
 pub(super) fn line_segment(
-    origin: cadmpeg_ir::units::FinitePoint3,
+    origin: cadmpeg_ir::scalar::FinitePoint3,
     direction: UnitVector3,
     length: f64,
 ) -> Option<(
-    cadmpeg_ir::units::FinitePoint3,
-    cadmpeg_ir::units::FinitePoint3,
+    cadmpeg_ir::scalar::FinitePoint3,
+    cadmpeg_ir::scalar::FinitePoint3,
 )> {
     if !length.is_finite() || length <= 0.0 || length > 1.0e6 {
         return None;
@@ -90,7 +91,7 @@ pub(super) fn line_segment(
     let length = length * NATIVE_TO_IR;
     let start = origin.get();
     let direction = direction.as_raw();
-    let end = cadmpeg_ir::units::FinitePoint3::new(Point3::new(
+    let end = cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(
         start.x + length * direction.x,
         start.y + length * direction.y,
         start.z + length * direction.z,
@@ -353,9 +354,9 @@ pub(super) fn typed_linear_pattern_dimensions<'a>(
 pub(super) struct LineReference {
     pub(super) source: u32,
     pub(super) line: Option<u16>,
-    pub(super) origin: cadmpeg_ir::units::FinitePoint3,
+    pub(super) origin: cadmpeg_ir::scalar::FinitePoint3,
     pub(super) direction: UnitVector3,
-    pub(super) end: Option<cadmpeg_ir::units::FinitePoint3>,
+    pub(super) end: Option<cadmpeg_ir::scalar::FinitePoint3>,
 }
 
 fn revolution_line_reference_inputs(
@@ -537,7 +538,7 @@ pub(crate) struct RevolutionInput {
     pub(crate) axis: Option<AxisValue>,
     pub(crate) sense: Option<TurnSense>,
     pub(crate) line: Option<u16>,
-    pub(crate) axis_end: Option<cadmpeg_ir::units::FinitePoint3>,
+    pub(crate) axis_end: Option<cadmpeg_ir::scalar::FinitePoint3>,
     tails: Tails,
     pub(crate) first_of_several: bool,
 }
@@ -649,7 +650,7 @@ pub(crate) fn revolution_inputs<'a>(
     let mut inputs = HashMap::<String, Vec<Option<AxisValue>>>::new();
     let mut senses = HashMap::<String, Vec<Option<TurnSense>>>::new();
     let mut lines = HashMap::<String, Vec<Option<u16>>>::new();
-    let mut ends = HashMap::<String, Vec<Option<cadmpeg_ir::units::FinitePoint3>>>::new();
+    let mut ends = HashMap::<String, Vec<Option<cadmpeg_ir::scalar::FinitePoint3>>>::new();
     let mut tail_read = HashSet::<String>::new();
     let mut tail_conflict = HashSet::<String>::new();
     for (lane, names) in lanes.iter().zip(&lane_names) {
@@ -944,7 +945,7 @@ pub(crate) struct PlacedProfile<'a> {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum AxisSource {
-    SelectedChord([cadmpeg_ir::units::FinitePoint3; 2]),
+    SelectedChord([cadmpeg_ir::scalar::FinitePoint3; 2]),
     Derived,
 }
 
@@ -1063,8 +1064,8 @@ fn profile_roster_construction_axis(
         return None;
     }
     let (Some(origin), Some(chord_end), Some(direction)) = (
-        cadmpeg_ir::units::FinitePoint3::new(start),
-        cadmpeg_ir::units::FinitePoint3::new(end),
+        cadmpeg_ir::scalar::FinitePoint3::new(start),
+        cadmpeg_ir::scalar::FinitePoint3::new(end),
         UnitVector3::normalized_by_square_sum_division(delta),
     ) else {
         return None;
@@ -1103,7 +1104,7 @@ fn profile_generated_surface_axis(
         axis.origin = origin;
     } else {
         let projection = origin_offset.dot(direction);
-        let projected_origin = cadmpeg_ir::units::FinitePoint3::new(Point3::new(
+        let projected_origin = cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(
             axis.origin.x + projection * direction.x,
             axis.origin.y + projection * direction.y,
             axis.origin.z + projection * direction.z,
@@ -1178,7 +1179,7 @@ fn common_generated_surface_axis(surfaces: &[Surface]) -> Option<AxisValue> {
         origin.z - origin_projection * direction_raw.z,
     );
     Some(AxisValue {
-        origin: cadmpeg_ir::units::FinitePoint3::new(origin)?,
+        origin: cadmpeg_ir::scalar::FinitePoint3::new(origin)?,
         direction,
     })
 }
@@ -1270,7 +1271,7 @@ fn profile_roster_origin_axis_endpoints(
             .filter_map(|marker| {
                 marker
                     .coordinates_m
-                    .map(cadmpeg_ir::units::FiniteVector::get)
+                    .map(cadmpeg_ir::scalar::FiniteVector::get)
             })
             .filter(|[u, v]| {
                 let relative_u = u - origin_u;
@@ -1301,7 +1302,7 @@ fn profile_roster_principal_axis_endpoints(
             .filter_map(|marker| {
                 marker
                     .coordinates_m
-                    .map(cadmpeg_ir::units::FiniteVector::get)
+                    .map(cadmpeg_ir::scalar::FiniteVector::get)
             })
             .filter(|[u, v]| {
                 (u * axis_v - v * axis_u).abs()
@@ -1464,7 +1465,7 @@ fn bounded_profile_axis_endpoints(
     let [Some(start), Some(end)] = endpoints.map(|endpoint| {
         endpoint
             .coordinates_m
-            .map(cadmpeg_ir::units::FiniteVector::get)
+            .map(cadmpeg_ir::scalar::FiniteVector::get)
     }) else {
         return false;
     };
@@ -1501,7 +1502,7 @@ fn bounded_profile_axis_coordinates(
         .then_some(
             marker
                 .coordinates_m
-                .map(cadmpeg_ir::units::FiniteVector::get),
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
         )
         .flatten()
     });

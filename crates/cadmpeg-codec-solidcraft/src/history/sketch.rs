@@ -17,11 +17,11 @@ use std::f64::consts::TAU;
 use cadmpeg_core::json;
 use cadmpeg_ir::design::ops::sketch::{EllipseAxes, PlanarCurve};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
-use cadmpeg_ir::math::planar::ccw_range;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::ccw_range;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::units::UnitVector2;
+use cadmpeg_ir::scalar::UnitVector2;
 use serde_json::Value;
 
 use super::expr::{Kind, Scope};

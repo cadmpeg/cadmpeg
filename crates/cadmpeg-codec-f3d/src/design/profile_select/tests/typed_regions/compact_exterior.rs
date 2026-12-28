@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design::scope_members::Operands;
 
 const COMPACT_UNION_LINEAR_TOLERANCE: f64 = 1.0e-7;
 const COMPACT_UNION_ANGULAR_TOLERANCE: f64 = 1.0e-9;
@@ -111,7 +112,7 @@ fn compact_exteriors_bind_for_a_join_from_a_face_without_cap_assumptions() {
                 curve_resolution: &SketchCurveSelectionResolution {
                     groups: &groups,
                     paths: EntitySelectionPathResolution {
-                        operands: &[],
+                        operands: Operands::held(&[]),
                         profile_curves: &selections,
                         placements: &placements,
                         curve_identities: &curves,

@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::brep::wire_body::WireBodyIds;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, Surface, SurfaceGeometry};
@@ -17,12 +18,11 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::wire_body::WireBodyIds;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{
     radial_rings, Body, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary,
     LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use super::roster::BodyRoots;
@@ -62,12 +62,12 @@ fn edge_discrepancy(a: &Use, b: &Use) -> f64 {
             let fraction = f64::from(step) / f64::from(EDGE_SAMPLES);
             let a = curve_point(
                 &a.curve,
-                interval_parameter(a.curve.full_knot_endpoints().endpoints(), fraction),
+                interval_parameter(a.curve.full_knot_endpoints(), fraction),
             )?;
             let b = curve_point(
                 &b.curve,
                 interval_parameter(
-                    b.curve.full_knot_endpoints().endpoints(),
+                    b.curve.full_knot_endpoints(),
                     if same { fraction } else { 1.0 - fraction },
                 ),
             )?;
@@ -83,8 +83,7 @@ fn matches_edge(a: &Use, b: &Use) -> Option<bool> {
 fn matches_edge_within(a: &Use, b: &Use, tolerance: f64) -> Option<bool> {
     let same = edge_alignment::edge_relation(a, b)?;
     let [first, second] = [a, b].map(|side| CurveGauge::new(&side.curve));
-    let at =
-        |side: &Use, f: f64| interval_parameter(side.curve.full_knot_endpoints().endpoints(), f);
+    let at = |side: &Use, f: f64| interval_parameter(side.curve.full_knot_endpoints(), f);
     (0..=EDGE_SAMPLES)
         .all(|step| {
             let f = f64::from(step) / f64::from(EDGE_SAMPLES);
@@ -493,7 +492,7 @@ fn repair_corroborated_vertices(
                     && prior
                         .vertices
                         .iter()
-                        .zip(prior.curve.full_knot_endpoints().endpoints())
+                        .zip(prior.curve.full_knot_endpoints())
                         .any(|(&(id, point), parameter)| {
                             id == vertex
                                 && point.distance(anchor) <= GAP_MM
@@ -534,10 +533,8 @@ fn endpoint_witnesses(patches: &[Patch]) -> BTreeMap<usize, Vec<TrimEndpoint>> {
     let mut witnesses = BTreeMap::<_, Vec<_>>::new();
     for patch in patches {
         for side in &patch.sides {
-            for (&(vertex, _), parameter) in side
-                .vertices
-                .iter()
-                .zip(side.curve.full_knot_endpoints().endpoints())
+            for (&(vertex, _), parameter) in
+                side.vertices.iter().zip(side.curve.full_knot_endpoints())
             {
                 if let Some(point) = curve_point(&side.curve, parameter) {
                     witnesses.entry(vertex).or_default().push(TrimEndpoint {
@@ -559,7 +556,7 @@ fn has_trim_witnesses(
 ) -> bool {
     side.vertices
         .iter()
-        .zip(side.curve.full_knot_endpoints().endpoints())
+        .zip(side.curve.full_knot_endpoints())
         .all(|(&(vertex, anchor), parameter)| {
             curve_point(&side.curve, parameter).is_some_and(|point| {
                 point.distance(anchor) <= GAP_MM
@@ -779,11 +776,7 @@ fn centered_candidate(
         .chain([patch])
     {
         for side in &candidate.sides {
-            for (&(id, point), t) in side
-                .vertices
-                .iter()
-                .zip(side.curve.full_knot_endpoints().endpoints())
-            {
+            for (&(id, point), t) in side.vertices.iter().zip(side.curve.full_knot_endpoints()) {
                 if let Some(sites) = sites.get_mut(&id) {
                     sites.push(point);
                     sites.push(curve_point(&side.curve, t)?);
@@ -816,10 +809,8 @@ fn reconcile_admitted_vertices(
     let mut sites = BTreeMap::<usize, Vec<Point3>>::new();
     for &index in admitted {
         for side in &patches[index].sides {
-            for (&(vertex, point), parameter) in side
-                .vertices
-                .iter()
-                .zip(side.curve.full_knot_endpoints().endpoints())
+            for (&(vertex, point), parameter) in
+                side.vertices.iter().zip(side.curve.full_knot_endpoints())
             {
                 let sites = sites.entry(vertex).or_default();
                 sites.push(point);
@@ -1103,11 +1094,8 @@ fn append_component(
             tolerance,
             ..Edge::new(
                 edge_id,
-                EdgeCarrier::new(
-                    Some(curve),
-                    Some(side.curve.full_knot_endpoints().endpoints()),
-                )
-                .map_err(CodecError::malformed)?,
+                EdgeCarrier::new(Some(curve), Some(side.curve.full_knot_endpoints()))
+                    .map_err(CodecError::malformed)?,
             )
         });
     }
@@ -1186,7 +1174,7 @@ fn append_component(
                 });
                 let pcurve_use = PcurveUse::over(
                     pcurve,
-                    side.curve.full_knot_endpoints().endpoints(),
+                    side.curve.full_knot_endpoints(),
                     side.forward == flip_shell,
                 )
                 .map_err(CodecError::malformed)?;
@@ -1389,11 +1377,8 @@ fn append_wire_body(
             tolerance: cadmpeg_ir::scalar::PositiveLength::new(GAP_MM),
             ..Edge::new(
                 edge_id.clone(),
-                EdgeCarrier::new(
-                    Some(curve_id),
-                    Some(edge.curve.full_knot_endpoints().endpoints()),
-                )
-                .map_err(CodecError::malformed)?,
+                EdgeCarrier::new(Some(curve_id), Some(edge.curve.full_knot_endpoints()))
+                    .map_err(CodecError::malformed)?,
             )
         });
         edge_ids.push(edge_id);

@@ -2,7 +2,7 @@
 //! A `TOROIDAL_SURFACE` with a negative major radius.
 
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::surface_partials_solved;
+use cadmpeg_ir::eval::surface_partials;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -74,7 +74,7 @@ fn a_negative_major_radius_states_the_inner_sheet_with_the_opposite_normal() {
         };
         for (u, v) in [(0.3, 1.2), (2.0, -0.7), (4.5, 2.5)] {
             let (point, normal) = source_normal(u, v);
-            let partials = surface_partials_solved(
+            let partials = surface_partials(
                 EvaluationAdmission::Standard,
                 surface.geometry.solved().expect("solved"),
                 u + std::f64::consts::PI,

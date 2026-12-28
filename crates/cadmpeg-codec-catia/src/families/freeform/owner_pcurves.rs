@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native spherical UV jets selected by complete source owner occurrences.
 
+use std::collections::BTreeSet;
+
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationStorage;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::end_order::EndOrder;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbsPoles};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::topology::{Coedge, PcurveUse, Sense, Vertex};
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
@@ -67,7 +69,7 @@ fn replaceable(coedge: &Coedge, annotations: &cadmpeg_ir::Annotations) -> bool {
         })
 }
 
-fn endpoint_matches(point: Point3, stored: Point3, tolerance: f64) -> bool {
+pub(super) fn endpoint_matches(point: Point3, stored: Point3, tolerance: f64) -> bool {
     if point.distance(stored) <= tolerance {
         return true;
     }
@@ -113,7 +115,7 @@ fn directed_range(
         lifted[at] = cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
             cadmpeg_ir::eval::decode::surface_point(ctx, surface, uv.get().u, uv.get().v),
         )?)?
-        .map(cadmpeg_ir::units::FinitePoint3::get);
+        .map(cadmpeg_ir::scalar::FinitePoint3::get);
     }
     let [Some(first), Some(second)] = lifted else {
         return Ok(None);
@@ -170,12 +172,12 @@ fn retained_size(
     match nurbs.pole_rows() {
         PcurveNurbsPoles::Polynomial { points } => add(
             points.len(),
-            std::mem::size_of::<cadmpeg_ir::units::FinitePoint2>(),
+            std::mem::size_of::<cadmpeg_ir::scalar::FinitePoint2>(),
         )?,
         PcurveNurbsPoles::Rational { points } => add(
             points.len(),
             std::mem::size_of::<
-                cadmpeg_ir::geometry::pcurve::WeightedPole2<cadmpeg_ir::units::FinitePoint2>,
+                cadmpeg_ir::geometry::pcurve::WeightedPole2<cadmpeg_ir::scalar::FinitePoint2>,
             >(),
         )?,
     }
@@ -500,7 +502,7 @@ pub(in crate::families) fn attach_in_sources_with_journal(
                     geometry,
                     metadata: PcurveMetadata::general(
                         None,
-                        cadmpeg_ir::units::FiniteVector::new(range),
+                        cadmpeg_ir::scalar::FiniteVector::new(range),
                         None,
                     ),
                 };
@@ -576,13 +578,20 @@ pub(in crate::families) fn attach_in_sources_with_journal(
     for _ in 0..used {
         admission.charge()?;
     }
-    for plan in plans.into_iter().take(used).flatten() {
-        if let Some(replaced_pcurve) = plan.replaced_pcurve {
-            ir.geometry
-                .pcurves
-                .retain(|pcurve| pcurve.id != replaced_pcurve);
+    let replaced_pcurves: BTreeSet<_> = plans[..used]
+        .iter()
+        .flatten()
+        .filter_map(|plan| plan.replaced_pcurve.clone())
+        .collect();
+    if !replaced_pcurves.is_empty() {
+        ir.geometry
+            .pcurves
+            .retain(|pcurve| !replaced_pcurves.contains(&pcurve.id));
+        for replaced_pcurve in &replaced_pcurves {
             annotations.remove_entity(replaced_pcurve.as_str());
         }
+    }
+    for plan in plans.into_iter().take(used).flatten() {
         crate::assemble::annotate(
             annotations,
             &plan.pcurve.id,

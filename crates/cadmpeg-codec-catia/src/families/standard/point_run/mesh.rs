@@ -11,8 +11,9 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::disjoint_set::labels;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, ConeSurface, PlaneSurface};
-use cadmpeg_ir::geometry::{derive_reference_direction, SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::reference::derive_reference_direction;
 
 use super::analytic::{
     aabb_of, collinear, decode_face, emit, in_aabb, line_form, normal_of, on_surface, parse_tables,
@@ -27,6 +28,7 @@ use crate::families::standard::records::{
     PointRunPopulations, StandardCurveGeometry, StandardSurfaceRecord,
 };
 use crate::layout::fbb_face_row as fbb_row;
+use crate::mesh_boundary::boundary_cycles;
 use crate::trim_packet::handle_width;
 use crate::visualization_table::{VisualizationTable, VisualizationTables};
 
@@ -119,7 +121,7 @@ fn assemble(
             let frame = trims
                 .as_ref()
                 .and_then(|records| records.get(index)?.frame_vector)
-                .map(cadmpeg_ir::units::FiniteVector::get);
+                .map(cadmpeg_ir::scalar::FiniteVector::get);
             let (face, cone_is_fitted) = face_carrier(surfaces, record, mesh, frame, sag)?;
             faces.push(face);
             if cone_is_fitted {
@@ -242,7 +244,7 @@ fn face_mesh(
             corners.push(ordinals);
         }
     }
-    let cycles = fbb::boundary_cycles(&corners)?;
+    let cycles = boundary_cycles(&corners)?;
     Some(FaceMesh { triangles, cycles })
 }
 

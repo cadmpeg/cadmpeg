@@ -426,3 +426,43 @@ fn stamped_legacy_proxy_records_are_read_and_restated() {
         });
     }
 }
+
+#[test]
+fn parallel_lists_and_16_byte_identifier_members_are_not_erased_silently() {
+    let mut run = Run::in_form(19, false, &[]);
+    run.typed_identity(1, &[0x81]).head("Pad", 10);
+    run.typed_identity(2, &[0x81])
+        .object("Links", 8, 0xd4)
+        .object("IdRef", 8, 0xd4);
+    run.open_objects();
+    run.raw(&[0x00, 0xfe, 0xfe]).name("Pad").raw(&[0xfe]);
+    run.name("Links")
+        .raw(&[0x7f, 0x81, 0x83, 0x85, 0x86, 0x83, 0x87, 0x88])
+        .name("IdRef")
+        .raw(&[0xf6])
+        .raw(&[0x55; 16])
+        .raw(&[0x85, 0xfe]);
+    let streams = RunStreams::of(&run.bytes);
+    let runs = streams.runs();
+    let (stream, unread) =
+        super::restate_with_unread(runs[0].records().expect("the design records"))
+            .expect("an object graph");
+    assert_eq!(unread, 1);
+    assert!(stream
+        .windows(17)
+        .any(|w| w[0] == 0xf6 && w[1..] == [0x55; 16]));
+    with_service_context(|ctx| {
+        let layer = ObjectLayer::unplaced(ctx, &stream).expect("the object layer");
+        let named = NamedRecords::of(
+            &stream,
+            &layer.catalogs,
+            &layer.object_graphs,
+            &layer.entity_records,
+        );
+        let [graph] = named.graphs() else {
+            panic!("one graph");
+        };
+        let pad = &named.records(graph)[1];
+        assert_eq!(pad.fields().list("Links"), None);
+    });
+}

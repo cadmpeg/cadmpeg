@@ -138,7 +138,13 @@ pub(super) fn fillet(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
     let input = context.state(source);
     let ids = picks::references(source, "entities")?;
     stored_edges(&ids)?;
-    let seeds = picks::edge_picks(source, "entities", &ids, input.as_deref())?;
+    let seeds = picks::witnessed_picks(
+        source,
+        "entities",
+        &ids,
+        input.as_deref(),
+        picks::WitnessKind::Edge,
+    )?;
     if seeds.is_empty() {
         return Err(Refusal::new(
             Cause::Parameter("entities".into()),
@@ -345,6 +351,15 @@ fn variable_sets(
         }
         Err(_) => &[],
     };
+    let edge_samples: std::collections::HashMap<_, _> = if settings.is_empty() {
+        std::collections::HashMap::new()
+    } else {
+        state
+            .into_iter()
+            .flat_map(|state| state.samples.iter())
+            .map(|sample| (sample.edge.as_str(), sample))
+            .collect()
+    };
     let mut ends: Vec<[Option<Dimension<NonNegativeLength>>; 2]> = vec![[None, None]; ids.len()];
     let mut named = BTreeSet::new();
     for item in settings {
@@ -354,8 +369,8 @@ fn variable_sets(
         }
         let mut matched = false;
         for (edge, id) in ids.iter().enumerate() {
-            let stored = state
-                .and_then(|state| state.samples.iter().find(|sample| sample.edge == *id))
+            let stored = edge_samples
+                .get(id)
                 .and_then(|sample| sample.vertices.as_ref())
                 .ok_or_else(|| {
                     refuse(
@@ -508,7 +523,16 @@ pub(super) fn chamfer(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
         .copied()
         .filter(|id| tangent || !overridden.contains(id))
         .collect();
-    let overrides = picks::edge_picks(source, "entities", &overridden, input.as_deref())?;
+    let edges = |ids: &[&str]| {
+        picks::witnessed_picks(
+            source,
+            "entities",
+            ids,
+            input.as_deref(),
+            picks::WitnessKind::Edge,
+        )
+    };
+    let overrides = edges(&overridden)?;
     let set = |edges, flip| ChamferSet {
         size: Some(size.clone()),
         flip: Some(Dimension::Literal(flip)),
@@ -517,7 +541,7 @@ pub(super) fn chamfer(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
     };
     let mut sets = Vec::new();
     if !base.is_empty() {
-        let base = picks::edge_picks(source, "entities", &base, input.as_deref())?;
+        let base = edges(&base)?;
         let edges = if tangent || features::parameter(source.record, "tangentPropagation").is_ok() {
             picks::blend(
                 base,
@@ -541,12 +565,7 @@ pub(super) fn chamfer(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
         option(
             &mut native_options,
             "chamfer_seed_order",
-            NativeOption::OrderedSelection(picks::selection(picks::edge_picks(
-                source,
-                "entities",
-                &ids,
-                input.as_deref(),
-            )?)?),
+            NativeOption::OrderedSelection(picks::selection(edges(&ids)?)?),
         )?;
     }
     if sided {
@@ -776,7 +795,7 @@ pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<Fe
             }
             Targets::unread(Anchor::Input)
         } else {
-            Targets::Selected(picks::owned_ids(source, "scope", ids)?)
+            Targets::Selected(picks::native_ids(&ids, Some((source, "scope")))?)
         }
     } else {
         Targets::unread(Anchor::Input)

@@ -140,9 +140,9 @@ fn profile_circle(center: [f64; 2], radius: f64, reversed: bool) -> super::Profi
             radius: cadmpeg_ir::scalar::Length::new(radius).expect("positive radius"),
         },
         reversed,
-        start: cadmpeg_ir::units::FinitePoint2::new(Point2::new(center[0] + radius, center[1]))
+        start: cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(center[0] + radius, center[1]))
             .expect("finite"),
-        end: cadmpeg_ir::units::FinitePoint2::new(Point2::new(center[0] + radius, center[1]))
+        end: cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(center[0] + radius, center[1]))
             .expect("finite"),
     }
 }

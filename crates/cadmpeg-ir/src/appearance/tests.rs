@@ -143,3 +143,24 @@ fn unstated_texture_controls_are_omitted_and_null_is_refused() {
         assert!(json::from_value::<BumpMap>(invalid).is_err(), "{key}");
     }
 }
+
+#[test]
+fn decompose_uv_linear_preserves_first_column_and_signed_area() {
+    use super::decompose_uv_linear;
+    let (scale, rotation, exact) = decompose_uv_linear([3.0, 4.0], [-8.0, 6.0], 1e-12);
+    assert!(exact);
+    assert!((scale[0] - 5.0).abs() <= 1e-12);
+    assert!((scale[1] - 10.0).abs() <= 1e-12);
+    assert!((rotation - 4.0_f64.atan2(3.0)).abs() <= 1e-12);
+
+    let (scale, rotation, exact) = decompose_uv_linear([2.0, 0.0], [1.0, 3.0], 1e-12);
+    assert!(!exact);
+    assert!((scale[0] - 2.0).abs() <= 1e-12);
+    assert!((scale[1] - 3.0).abs() <= 1e-12);
+    assert!((scale[0] * scale[1] - 6.0).abs() <= 1e-12);
+    assert!(rotation.abs() <= 1e-12);
+
+    let (scale, _, exact) = decompose_uv_linear([1.0, 0.0], [0.0, -2.0], 1e-12);
+    assert!(exact);
+    assert!((scale[1] + 2.0).abs() <= 1e-12);
+}

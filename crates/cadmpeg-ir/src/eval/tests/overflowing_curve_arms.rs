@@ -24,8 +24,8 @@ use crate::geometry::{
 use crate::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
 use crate::math::portable::Portable;
 use crate::math::{Point2, Point3, Vector3};
+use crate::scalar::FinitePoint3;
 use crate::transform::Transform;
-use crate::units::FinitePoint3;
 use crate::CadIr;
 
 fn edge_line() -> CurveGeometry {
@@ -430,7 +430,8 @@ fn a_revolution_whose_directrix_point_overflows_reports_the_point_its_revolution
                 curves[0].clone(),
                 (
                     FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("finite origin"),
-                    crate::units::UnitVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("unit axis"),
+                    crate::scalar::UnitVector3::new(Vector3::new(0.0, 0.0, 1.0))
+                        .expect("unit axis"),
                 ),
                 [0.0, std::f64::consts::TAU],
                 None,
@@ -523,7 +524,7 @@ fn an_offset_pcurve_over_an_offset_basis_has_no_tangent() {
             &outer,
             0.5
         )
-        .map(crate::units::FinitePoint2::get),
+        .map(crate::scalar::FinitePoint2::get),
         Ok(Point2::new(0.5, 2.0))
     );
     assert_eq!(
@@ -756,7 +757,7 @@ fn a_revolution_whose_directrix_acceleration_overflows_keeps_its_point_and_first
                     curves[0].clone(),
                     (
                         FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).expect("finite origin"),
-                        crate::units::UnitVector3::new(Vector3::new(0.0, 0.0, 1.0))
+                        crate::scalar::UnitVector3::new(Vector3::new(0.0, 0.0, 1.0))
                             .expect("unit axis"),
                     ),
                     [0.0, std::f64::consts::TAU],

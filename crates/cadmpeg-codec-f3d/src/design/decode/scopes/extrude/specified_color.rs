@@ -4,7 +4,7 @@
 
 use crate::design::decode::scopes::shared_frames::extrude_operation_at;
 use cadmpeg_core::decode::View;
-use cadmpeg_f3d_native::bytes::zeros_in;
+use cadmpeg_f3d_native::bytes::{zeros_in, Utf16Controls};
 
 use crate::layout::extrude_specified_color_property_block as block;
 use crate::layout::shifted_typed_reference_extrude_prologue as head;
@@ -55,7 +55,7 @@ pub(super) fn color(bytes: &[u8], start: usize) -> Option<[f32; 4]> {
 fn states_color(bytes: &[u8]) -> bool {
     let word = |at, value| View::u32_le_at(bytes, at) == Some(value);
     let text = |at, value: &str| {
-        lp_utf16_bounded_view(bytes, at, 0..=64)
+        lp_utf16_bounded_view(bytes, at, 0..=64, Utf16Controls::Allow)
             .is_some_and(|(stored, _)| stored.chars().eq(value.chars()))
     };
     bytes.get(block::PRESENT) == Some(&block::PRESENT_VALUE)

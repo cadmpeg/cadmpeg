@@ -46,7 +46,7 @@
 //! with analytic intersections and pcurves, `SolidPrimdata` triangle strips,
 //! a root product identity occurrence, placed section sketches, and typed
 //! features, parameters, and expressions. Recognized PSB geometry sections are
-//! retained as [`cadmpeg_ir::unknown::UnknownRecord`] values. Unresolved
+//! retained as [`cadmpeg_ir::native::unknown::UnknownRecord`] values. Unresolved
 //! prototype instances, curve families, face bindings, and feature evaluations
 //! are recorded in the decode report.
 
@@ -94,7 +94,8 @@ pub mod fuzz;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
+use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded};
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::ContainerSummary;
 

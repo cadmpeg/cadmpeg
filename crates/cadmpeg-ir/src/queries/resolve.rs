@@ -20,9 +20,9 @@ use crate::design::parameter::{DesignParameter, ParameterValue};
 use crate::design::program::ParameterProgram;
 use crate::design::refs::ConfigurationRef;
 use crate::design::scope::DesignScope;
-use crate::design::timeline::Timelines;
 use crate::document::Design;
 use crate::ids::{OccurrenceId, ProductDefinitionId};
+use crate::queries::timeline::Timelines;
 use crate::queries::EditError;
 use crate::CadIr;
 
@@ -349,7 +349,6 @@ impl CadIr {
         &self,
         feature: &Feature,
         chain: &[&DesignConfiguration],
-        configuration: Option<&ConfigurationId>,
     ) -> Result<bool, EditError> {
         if let Some(own) = chain.iter().find_map(|level| {
             level
@@ -366,10 +365,19 @@ impl CadIr {
             Some(Dimension::Parameter(parameter)) => (parameter, false),
             Some(Dimension::Negated(parameter)) => (parameter, true),
         };
-        Ok(match self.parameter_cache(parameter, configuration)? {
-            Some(ParameterValue::Boolean(value)) => *value != negated,
-            _ => false,
-        })
+        self.design_parameter(parameter)?;
+        Ok(crate::design::expr_eval::boolean_parameter_value(
+            chain,
+            parameter,
+            &|target| self.design_parameter(target).ok(),
+            &|program| {
+                self.design
+                    .programs
+                    .iter()
+                    .find(|candidate| &candidate.id == program)
+            },
+        )
+        .is_some_and(|value| value != negated))
     }
 
     /// The definition of a feature that applies in a configuration: the
@@ -408,8 +416,8 @@ impl CadIr {
     /// `configuration` (`None` in a scope with no configurations, §5.4): its
     /// `suppressed` resolves to true there, or the operation of the
     /// definition that applies there cannot change a state. A suppression
-    /// bound to a parameter that holds no Boolean cache there does not
-    /// resolve to true.
+    /// bound to a parameter reads its Boolean cache there, or evaluates an
+    /// uncached measure-free neutral Boolean expression.
     ///
     /// # Errors
     ///
@@ -428,7 +436,7 @@ impl CadIr {
             Some(configuration) => self.design.configuration_chain(configuration)?,
             None => Vec::new(),
         };
-        if self.feature_suppressed_in(record, &chain, configuration)? {
+        if self.feature_suppressed_in(record, &chain)? {
             return Ok(true);
         }
         let definition = self.feature_definition_in(feature, configuration)?;

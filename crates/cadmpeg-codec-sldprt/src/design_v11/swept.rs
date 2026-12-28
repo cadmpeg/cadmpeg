@@ -5,6 +5,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
+use crate::brep::attrib::NativeIdentity;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::FeatureId;
@@ -13,7 +14,7 @@ use cadmpeg_ir::design::ops::sketch::{Planar, SketchEntity};
 use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picked};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface};
-use cadmpeg_ir::ids::FaceId;
+use cadmpeg_ir::ids::{FaceId, SurfaceId};
 use cadmpeg_ir::topology::Face;
 
 use super::names::Names;
@@ -52,21 +53,34 @@ pub(super) struct Context<'a> {
     pub(super) solid: Evidence<'a>,
     pub(super) outside_profile: &'a HashSet<SketchEntityId>,
     pub(super) profiles: RefCell<HashMap<(SketchId, bool), Profiled>>,
+    pub(super) face_by_id: HashMap<&'a FaceId, &'a Face>,
+    pub(super) surface_by_id: HashMap<&'a SurfaceId, &'a Surface>,
+    pub(super) identities_by_producer: HashMap<u32, Vec<&'a NativeIdentity<FaceId>>>,
 }
 
 impl<'a> Context<'a> {
+    pub(super) fn face(&self, face: &FaceId) -> Option<&'a Face> {
+        self.face_by_id.get(face).copied()
+    }
+
     pub(super) fn surface(&self, face: &Face) -> Option<&'a Surface> {
-        self.surfaces.iter().find(|row| row.id == face.surface)
+        self.surface_by_id.get(&face.surface).copied()
     }
 
     pub(super) fn surface_of(&self, face: &FaceId) -> Option<&'a Surface> {
-        self.surface(self.faces.iter().find(|row| &row.id == face)?)
+        self.surface(self.face(face)?)
+    }
+
+    pub(super) fn identities_of_producer(&self, producer: u32) -> &[&'a NativeIdentity<FaceId>] {
+        self.identities_by_producer
+            .get(&producer)
+            .map_or(&[], Vec::as_slice)
     }
 
     /// The NURBS faces that the feature with the number `source` made.
     pub(super) fn nurbs_of(&self, source: u32) -> impl Iterator<Item = &'a NurbsSurface> + '_ {
-        let made = self.names.identities().iter();
-        made.filter(move |identity| identity.values.get(1) == Some(&source))
+        self.identities_of_producer(source)
+            .iter()
             .filter_map(
                 |identity| match self.surface_of(&identity.target)?.geometry.solved()? {
                     SolvedSurfaceGeometry::Nurbs(nurbs) => Some(nurbs),
