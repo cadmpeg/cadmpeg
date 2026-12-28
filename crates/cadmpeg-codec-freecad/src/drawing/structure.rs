@@ -439,6 +439,22 @@ impl<'a> Graph<'a> {
         };
         let mut sheets = BTreeMap::new();
         let mut listers = BTreeMap::new();
+        for (object, (owner, role)) in
+            crate::drawing_roles::listers(records, targets, |role, link| {
+                targets
+                    .drawing(link)
+                    .is_some_and(|(_, target)| role.lists(*target))
+            })
+        {
+            if let Some(id) = targets.id(&object) {
+                if role == Role::Sheet {
+                    sheets.insert(id.clone(), owner);
+                } else {
+                    graph.inside.insert(id.clone());
+                    listers.insert(id.clone(), owner);
+                }
+            }
+        }
         for record in records {
             let role = role_of(record.kind.as_str());
             let owned = owned(&record.object);
@@ -449,24 +465,20 @@ impl<'a> Graph<'a> {
             }
             let views = record.relationships.get("Views").into_iter().flatten();
             for link in views.flatten() {
-                let Some((id, listed)) = targets.drawing(link) else {
+                let Some((id, item_role)) = targets.drawing(link) else {
                     continue;
                 };
-                if !role.is_some_and(|role| role.lists(*listed)) {
+                if !role.is_some_and(|role| role.lists(*item_role)) {
                     continue;
                 }
                 graph.listed.extend(link.object());
-                if matches!(role, Some(Role::Group | Role::Clip)) {
-                    graph.inside.insert(id.clone());
-                    listers.entry(id.clone()).or_insert_with(|| own.clone());
-                } else {
-                    sheets.entry(id.clone()).or_insert_with(|| own.clone());
-                }
                 if role == Some(Role::Group) {
                     let anchor = one_link(record, "Anchor", targets, Role::View);
                     graph.anchors.insert(id.clone(), anchor);
-                    let group = graph.groups.entry(id.clone());
-                    group.or_insert_with(|| own.clone());
+                    graph
+                        .groups
+                        .entry(id.clone())
+                        .or_insert_with(|| own.clone());
                 }
             }
         }

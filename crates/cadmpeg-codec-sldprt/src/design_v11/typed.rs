@@ -218,6 +218,28 @@ pub(super) fn project<'a>(
         solid: Evidence::new(scope.geometry, tessellations),
         outside_profile: scope.outside_profile,
         profiles: RefCell::default(),
+        face_by_id: scope
+            .geometry
+            .faces
+            .iter()
+            .map(|row| (&row.id, row))
+            .collect(),
+        surface_by_id: scope
+            .geometry
+            .surfaces
+            .iter()
+            .map(|row| (&row.id, row))
+            .collect(),
+        identities_by_producer: {
+            let mut by_producer =
+                HashMap::<u32, Vec<&crate::brep::attrib::NativeIdentity<_>>>::new();
+            for identity in names.identities() {
+                if let Some(&producer) = identity.values.get(1) {
+                    by_producer.entry(producer).or_default().push(identity);
+                }
+            }
+            by_producer
+        },
     };
     let untyped = timeline.features.clone();
     let mut operations = ops::project(&mut timeline.features, &context);

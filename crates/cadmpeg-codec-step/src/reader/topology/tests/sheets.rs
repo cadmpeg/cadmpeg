@@ -478,16 +478,39 @@ fn unmeasured_unflagged_boundaries_stay_unclassified() {
 
 #[test]
 fn a_sole_unflagged_boundary_is_the_outer_boundary() {
+    let square = |min: f64, max: f64| {
+        vec![
+            cadmpeg_ir::math::Point2::new(min, min),
+            cadmpeg_ir::math::Point2::new(max, min),
+            cadmpeg_ir::math::Point2::new(max, max),
+            cadmpeg_ir::math::Point2::new(min, max),
+        ]
+    };
     assert_eq!(
-        crate::reader::topology::largest_boundary([None].into_iter()),
+        crate::reader::topology::outer_boundary_by_containment(
+            &[(1, Vec::new(), false, None, None)],
+            [None, None],
+        ),
         Some(0)
     );
     assert_eq!(
-        crate::reader::topology::largest_boundary([Some(1.0), Some(-4.0)].into_iter()),
+        crate::reader::topology::outer_boundary_by_containment(
+            &[
+                (1, Vec::new(), false, Some(1.0), Some(square(1.0, 2.0))),
+                (2, Vec::new(), false, Some(-4.0), Some(square(0.0, 4.0))),
+            ],
+            [None, None],
+        ),
         Some(1)
     );
     assert_eq!(
-        crate::reader::topology::largest_boundary([Some(4.0), None].into_iter()),
+        crate::reader::topology::outer_boundary_by_containment(
+            &[
+                (1, Vec::new(), false, Some(4.0), Some(square(0.0, 4.0))),
+                (2, Vec::new(), false, None, None),
+            ],
+            [None, None],
+        ),
         None
     );
 }
@@ -581,4 +604,23 @@ fn curve_bounded_surface_on_trimmed_revolved_support_classifies_outer_loop() {
         "left its 2 boundaries unclassified"
     ));
     assert_valid(result.ir());
+}
+
+#[test]
+fn curve_bounded_surface_disjoint_boundaries_stay_unspecified() {
+    let source = b"ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('disjoint curve-bounded'),'2;1');\nFILE_NAME('disjoint-cb','2026-08-18T00:00:00',('cadmpeg'),('cadmpeg'),'cadmpeg-step','','');\nFILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\n#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));\n#2=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));\n#3=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1,#2)) REPRESENTATION_CONTEXT('model','3D'));\n#4=CARTESIAN_POINT('',(0.,0.,0.));\n#5=DIRECTION('',(0.,0.,1.));\n#6=DIRECTION('',(1.,0.,0.));\n#7=AXIS2_PLACEMENT_3D('',#4,#5,#6);\n#8=PLANE('',#7);\n#10=CARTESIAN_POINT('',(0.,0.,0.));\n#11=CARTESIAN_POINT('',(10.,0.,0.));\n#12=CARTESIAN_POINT('',(10.,10.,0.));\n#13=CARTESIAN_POINT('',(0.,10.,0.));\n#14=B_SPLINE_CURVE_WITH_KNOTS('',1,(#10,#11),.POLYLINE_FORM.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);\n#15=B_SPLINE_CURVE_WITH_KNOTS('',1,(#11,#12),.POLYLINE_FORM.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);\n#16=B_SPLINE_CURVE_WITH_KNOTS('',1,(#12,#13),.POLYLINE_FORM.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);\n#17=B_SPLINE_CURVE_WITH_KNOTS('',1,(#13,#10),.POLYLINE_FORM.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);\n#18=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#14);\n#19=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#15);\n#20=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#16);\n#21=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#17);\n#22=BOUNDARY_CURVE('a',(#18,#19,#20,#21),.F.);\n#30=CARTESIAN_POINT('',(20.,0.,0.));\n#31=CARTESIAN_POINT('',(22.,0.,0.));\n#32=CARTESIAN_POINT('',(22.,2.,0.));\n#33=CARTESIAN_POINT('',(20.,2.,0.));\n#34=B_SPLINE_CURVE_WITH_KNOTS('',1,(#30,#31),.POLYLINE_FORM.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);\n#35=B_SPLINE_CURVE_WITH_KNOTS('',1,(#31,#32),.POLYLINE_FORM.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);\n#36=B_SPLINE_CURVE_WITH_KNOTS('',1,(#32,#33),.POLYLINE_FORM.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);\n#37=B_SPLINE_CURVE_WITH_KNOTS('',1,(#33,#30),.POLYLINE_FORM.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);\n#38=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#34);\n#39=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#35);\n#40=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#36);\n#41=COMPOSITE_CURVE_SEGMENT(.CONTINUOUS.,.T.,#37);\n#42=BOUNDARY_CURVE('b',(#38,#39,#40,#41),.F.);\n#50=CURVE_BOUNDED_SURFACE('patch',#8,(#22,#42),.F.);\n#51=GEOMETRIC_SET('',(#50));\n#52=GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION('',(#51),#3);\nENDSEC;\nEND-ISO-10303-21;\n";
+    let result = decode_source(source);
+    let face = &result.ir().geometry.faces[0];
+    assert!(
+        matches!(
+            face.loops,
+            cadmpeg_ir::topology::FaceLoops::Unspecified { .. }
+        ),
+        "expected unspecified loops for disjoint boundaries, got {:?}",
+        face.loops
+    );
+    assert!(reports_loss(
+        result.report(),
+        "left its 2 boundaries unclassified"
+    ));
 }

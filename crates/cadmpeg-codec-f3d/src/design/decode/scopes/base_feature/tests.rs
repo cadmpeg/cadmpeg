@@ -98,15 +98,25 @@ fn owned_notes(
     let reference_count = bytes.len();
     bytes.resize(reference_count + 512, 0);
     let scope = owned_scope(start, reference_count);
-    let types = [crate::design::test_support::segment_type(
-        "f3d:Design1/MetaStream.dat:design-type#0".into(),
-        0,
-        owner_type,
-        1,
-        vec![u64::from(OWNER)],
-    )];
+    let row = |guid| {
+        crate::design::test_support::segment_type(
+            "f3d:Design1/MetaStream.dat:design-type#0".into(),
+            0,
+            guid,
+            1,
+            vec![u64::from(OWNER)],
+        )
+    };
     let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
-    let owners = timeline_body_owners(&bytes, &records, types.iter());
+    let owners = timeline_body_owners(&bytes, &records, [row(owner_type)].iter());
+    for second in [
+        PASTE_BODIES_TYPE_GUID,
+        BODY_TO_COMPONENT_TYPE_GUID,
+        GROUP_TYPE,
+    ] {
+        let types = [row(owner_type), row(second)];
+        assert!(timeline_body_owners(&bytes, &records, types.iter()).is_empty());
+    }
     let mut losses = Vec::new();
     let construction = crate::test_support::with_decode_context(|ctx| {
         timeline_owned_base_feature(

@@ -1280,7 +1280,7 @@ pub(super) fn decode(
                 },
             );
             ir.geometry.curves.push(Curve::new(curve.clone(), geometry));
-            let _attached = procedural_admission.add_curve(&mut ir.geometry, &curve, procedural)?;
+            let _attached = procedural_admission.add(&mut ir.geometry, &curve, procedural)?;
             carrier_index.curves.insert(id, curve_index);
             if let Some(offset) = curve_parameter_offsets.get(&parent_step).copied() {
                 curve_parameter_offsets.insert(id, offset);
@@ -1399,7 +1399,7 @@ pub(super) fn decode(
             };
             ir.geometry.curves.push(Curve::new(curve.clone(), geometry));
 
-            let _attached = procedural_admission.add_curve(&mut ir.geometry, &curve, procedural)?;
+            let _attached = procedural_admission.add(&mut ir.geometry, &curve, procedural)?;
 
             carrier_index.curves.insert(id, curve_index);
             typed.insert(id);
@@ -1539,7 +1539,7 @@ pub(super) fn decode(
         };
         let procedural = ProceduralCurve::new(construction, definition);
         ir.geometry.curves.push(Curve::new(curve.clone(), geometry));
-        let _attached = procedural_admission.add_curve(&mut ir.geometry, &curve, procedural)?;
+        let _attached = procedural_admission.add(&mut ir.geometry, &curve, procedural)?;
         carrier_index.curves.insert(id, curve_index);
         if let Some(offset) = curve_parameter_offsets.get(&source_step).copied() {
             curve_parameter_offsets.insert(id, offset);
@@ -1720,7 +1720,7 @@ pub(super) fn decode(
             surface.clone(),
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
         ));
-        let _attached = procedural_admission.add_surface(
+        let _attached = procedural_admission.add(
             &mut ir.geometry,
             &surface,
             ProceduralSurface::new(
@@ -2036,8 +2036,7 @@ pub(super) fn decode(
                 surface.clone(),
                 SurfaceGeometry::Solved(copied_surface(solved_geometry)),
             ));
-            let _attached =
-                procedural_admission.add_surface(&mut ir.geometry, &surface, construction)?;
+            let _attached = procedural_admission.add(&mut ir.geometry, &surface, construction)?;
             carrier_index
                 .surfaces
                 .insert(id, SurfaceIndex(ir.geometry.surfaces.len() - 1));
@@ -2100,7 +2099,7 @@ pub(super) fn decode(
             ir.geometry
                 .surfaces
                 .push(Surface::new(surface.clone(), geometry));
-            let _attached = procedural_admission.add_surface(
+            let _attached = procedural_admission.add(
                 &mut ir.geometry,
                 &surface,
                 ProceduralSurface::new(
@@ -2157,8 +2156,7 @@ pub(super) fn decode(
                 surface.clone(),
                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
             ));
-            let _attached =
-                procedural_admission.add_surface(&mut ir.geometry, &surface, construction)?;
+            let _attached = procedural_admission.add(&mut ir.geometry, &surface, construction)?;
             carrier_index.surfaces.insert(id, surface_index);
             typed.insert(id);
             true
@@ -2205,7 +2203,7 @@ pub(super) fn decode(
                 surface.clone(),
                 SurfaceGeometry::Solved(geometry),
             ));
-            let _attached = procedural_admission.add_surface(
+            let _attached = procedural_admission.add(
                 &mut ir.geometry,
                 &surface,
                 ProceduralSurface::new(
@@ -2506,7 +2504,7 @@ pub(super) fn decode(
             continue;
         }
         let surface = SurfaceId::from(ids::data(kind!("surface"), id));
-        let _attached = procedural_admission.add_surface(
+        let _attached = procedural_admission.add(
             &mut ir.geometry,
             &surface,
             ProceduralSurface::new(
@@ -2534,7 +2532,7 @@ pub(super) fn decode(
         if !carrier_index.surfaces.contains_key(&id) {
             continue;
         }
-        let _attached = procedural_admission.add_surface(
+        let _attached = procedural_admission.add(
             &mut ir.geometry,
             &surface,
             ProceduralSurface::new(
@@ -2721,6 +2719,9 @@ fn decode_tessellated_curve_sets(
     Ok(unplaced)
 }
 
+// resource-cap: MAX_REPOSITIONED_PLACEMENTS = 4
+pub(super) const MAX_REPOSITIONED_PLACEMENTS: usize = 64;
+
 struct TessellatedContainers<'a> {
     exchange: &'a Exchange,
     placements: &'a BTreeMap<u64, (FinitePoint3, UnitVector3, UnitVector3)>,
@@ -2782,7 +2783,9 @@ impl<'a> TessellatedContainers<'a> {
                 let placement = outer
                     .zip(local)
                     .and_then(|(outer, local)| outer.compose(local).ok());
-                if placements.len() < 2 && !placements.contains(&placement) {
+                if placements.len() < MAX_REPOSITIONED_PLACEMENTS
+                    && !placements.contains(&placement)
+                {
                     placements.push(placement);
                 }
             }
@@ -3753,6 +3756,9 @@ fn is_presentation_or_style_record(record: &RawRecord) -> bool {
                 | "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION"
                 | "PRESENTATION_AREA"
                 | "PRESENTATION_VIEW"
+                | "DRAWING_SHEET_REVISION"
+                | "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_AREA"
+                | "MECHANICAL_DESIGN_SHADED_PRESENTATION_AREA"
                 | "PRESENTATION_STYLE_ASSIGNMENT"
                 | "PRESENTATION_STYLE_BY_CONTEXT"
         )

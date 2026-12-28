@@ -20,13 +20,14 @@ use super::Builder;
 use crate::geometry;
 use crate::loss::{told, StepLossCode};
 use crate::pmi_words;
-use crate::writer::{refs, string, Emitter, Ref};
+use crate::writer::{refs, string, Ref};
 
 mod aspects;
 mod dimensions;
 mod general_tolerance;
 mod measures;
 mod notes;
+mod presentation_check;
 mod presentations;
 mod tolerances;
 
@@ -64,6 +65,7 @@ struct Writer<'b, 'a> {
     options: HashSet<(&'a str, &'static str)>,
     formats: HashMap<&'a str, ValueFormat<'a>>,
     formatted: HashMap<&'a str, String>,
+    dimensions: HashMap<&'a str, presentation_check::WrittenDimension>,
     surfaces: HashMap<&'a str, Vec<FaceId>>,
     /// The parameters that a nominal can bind.
     parameters: HashMap<&'a str, &'a DesignParameter>,
@@ -168,6 +170,7 @@ impl<'a> Builder<'a> {
             options: HashSet::new(),
             formats: HashMap::new(),
             formatted: HashMap::new(),
+            dimensions: HashMap::new(),
             surfaces,
             parameters,
             assumed: HashSet::new(),
@@ -513,17 +516,9 @@ impl<'a> Writer<'_, 'a> {
     }
 
     fn direction(&mut self, name: &str, direction: &NonzeroVector<3>) -> Ref {
-        let [x, y, z] = *direction.as_raw();
-        self.b.emitter.emit(
-            "DIRECTION",
-            &format!(
-                "{},({},{},{})",
-                string(name),
-                Emitter::real(x),
-                Emitter::real(y),
-                Emitter::real(z)
-            ),
-        )
+        self.b
+            .emitter
+            .named_coordinates("DIRECTION", name, *direction.as_raw())
     }
 
     fn datum_system(&mut self, annotation: &'a PmiAnnotation, references: &'a [DatumReference]) {

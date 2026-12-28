@@ -961,6 +961,72 @@ pub fn parameter_expression_matches<'a, R>(
     .is_ok()
 }
 
+/// A parameter's Boolean value in `chain`: its cache if one holds (a
+/// non-Boolean cache returns `None` without falling back to the expression),
+/// else its nearest expression evaluated when neutral and measure-free.
+#[must_use]
+pub fn boolean_parameter_value<'a>(
+    chain: &[&'a crate::design::configuration::DesignConfiguration],
+    parameter: &crate::design::ids::ParameterId,
+    record: &dyn Fn(
+        &crate::design::ids::ParameterId,
+    ) -> Option<&'a crate::design::parameter::DesignParameter>,
+    program: &dyn Fn(
+        &crate::design::ids::ParameterProgramId,
+    ) -> Option<&'a crate::design::program::ParameterProgram>,
+) -> Option<bool> {
+    use crate::design::configuration::{ParameterCaches, Stated};
+    use crate::design::dimension::RefTarget;
+    use crate::design::expr::{Expression, Neutral};
+    use crate::design::parameter::ParameterDefinition;
+    let over = |target: &crate::design::ids::ParameterId| {
+        chain
+            .iter()
+            .find_map(|level| level.overrides.parameters.get(target))
+    };
+    let mut caches = ParameterCaches::new(Stated::of(chain), &over, record, program);
+    let target = record(parameter)?;
+    if let Some(value) = caches.of(target) {
+        return match value {
+            ParameterValue::Boolean(value) => Some(*value),
+            _ => None,
+        };
+    }
+    let expr = match over(parameter) {
+        Some(stated) => stated.expression.as_ref()?,
+        None => match &target.definition {
+            ParameterDefinition::Expression(expression) => expression,
+            _ => return None,
+        },
+    };
+    let Expression::Neutral(Neutral(root)) = expr else {
+        return None;
+    };
+    if !root
+        .picked(|n| {
+            if let Node::Measure(m) = n {
+                Some(&**m)
+            } else {
+                None
+            }
+        })
+        .is_empty()
+    {
+        return None;
+    }
+    let ok = evaluate(root, &mut |r| match &r.target {
+        RefTarget::Parameter(id) if r.through.is_none() => {
+            let p = record(id)?;
+            cache_value(p.kind.as_ref()?, caches.of(p)?)
+        }
+        _ => None,
+    });
+    match ok {
+        Ok(Value::Boolean(value)) => Some(value),
+        _ => None,
+    }
+}
+
 /// A cache as an expression value of the declared kind, or `None` where the
 /// two do not agree.
 pub fn cache_value(kind: &ValueKind, cache: &ParameterValue) -> Option<Value> {

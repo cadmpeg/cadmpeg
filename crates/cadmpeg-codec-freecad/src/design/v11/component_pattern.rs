@@ -23,7 +23,7 @@ use cadmpeg_ir::design::ops::shared::{
 };
 use cadmpeg_ir::design::selection::{Anchor, Members, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{Identity, IdentityKey, OccurrenceId};
+use cadmpeg_ir::ids::{Identity, OccurrenceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::loss::LossNote;
@@ -31,7 +31,7 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::super::stored::{StoredParameter, StoredValue};
-use super::super::{design_identity_text, feature_id};
+use super::super::{feature_id, parameter_id, ParameterPlace};
 use super::operations::{dimension, Parameters};
 use super::{joints, Source};
 use crate::loss::FreecadLossCode;
@@ -85,12 +85,7 @@ pub(super) fn parameters(
                 )));
                 continue;
             };
-            let id = ParameterId::mint(design_identity_text(
-                "parameter",
-                object,
-                format_args!(":{}", IdentityKey::encode_segment(path)),
-            ))
-            .map_err(CodecError::malformed)?;
+            let id = parameter_id(object, ParameterPlace::Property(path))?;
             if existing.contains(&id) || !stated.insert(path) {
                 continue;
             }

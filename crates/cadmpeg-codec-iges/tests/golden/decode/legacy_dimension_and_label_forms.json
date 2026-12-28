@@ -1255,6 +1255,60 @@
           "tag": "directory_entry:D7"
         },
         "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "entity.retained-unprojected",
+            "kind": "record_not_typed",
+            "namespace": "iges"
+          }
+        },
+        "message": "IGES entity type 202 form 0 retained without neutral projection",
+        "provenance": {
+          "format": "iges",
+          "offset": 1215,
+          "stream": "iges",
+          "tag": "directory_entry:D13"
+        },
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "entity.retained-unprojected",
+            "kind": "record_not_typed",
+            "namespace": "iges"
+          }
+        },
+        "message": "IGES entity type 204 form 0 retained without neutral projection",
+        "provenance": {
+          "format": "iges",
+          "offset": 1377,
+          "stream": "iges",
+          "tag": "directory_entry:D15"
+        },
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "entity.retained-unprojected",
+            "kind": "record_not_typed",
+            "namespace": "iges"
+          }
+        },
+        "message": "IGES entity type 206 form 0 retained without neutral projection",
+        "provenance": {
+          "format": "iges",
+          "offset": 1539,
+          "stream": "iges",
+          "tag": "directory_entry:D17"
+        },
+        "severity": "warning"
       }
     ],
     "notes": [
@@ -1331,7 +1385,7 @@
         {
           "outcome": {
             "kind": "retained",
-            "note": "native record retained; semantic projection emitted",
+            "note": "native record retained; semantic projection emitted with an attributed loss",
             "target": "iges:entity:directory#13"
           },
           "source": "D13"
@@ -1339,7 +1393,7 @@
         {
           "outcome": {
             "kind": "retained",
-            "note": "native record retained; semantic projection emitted",
+            "note": "native record retained; semantic projection emitted with an attributed loss",
             "target": "iges:entity:directory#15"
           },
           "source": "D15"
@@ -1347,7 +1401,7 @@
         {
           "outcome": {
             "kind": "retained",
-            "note": "native record retained; semantic projection emitted",
+            "note": "native record retained; semantic projection emitted with an attributed loss",
             "target": "iges:entity:directory#17"
           },
           "source": "D17"

@@ -18,8 +18,14 @@ pub(super) fn corner_relief(
     losses: &mut Vec<LossNote>,
 ) -> (FeatureOperation, bool) {
     let mut dropped = Vec::new();
-    if stating.is_driven("Size") {
-        dropped.push("expression of the relief size");
+    for (name, what) in [
+        ("Size", "expression of the relief size"),
+        ("XOffset", "expression of the relief offset"),
+        ("YOffset", "expression of the relief offset"),
+    ] {
+        if stating.is_driven(name) {
+            dropped.push(what);
+        }
     }
     let mut native_options = NativeOptions::from([(
         cadmpeg_ir::codec_name!("fcstd:Size"),

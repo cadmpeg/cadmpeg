@@ -153,7 +153,7 @@ const EDGE_DOMAIN_ROUNDING: f64 = 1.0e-9;
 
 pub(super) fn nurbs_domain(curve: &Curve) -> Option<IncreasingParameterInterval> {
     match &curve.geometry {
-        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) if !nurbs.periodic() => {
             cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)
         }
         _ => None,
@@ -198,11 +198,11 @@ pub(super) fn is_collapsed(edge: &Record, kind_of: impl FnOnce(i64) -> Option<Re
         }
 }
 
-/// Whether a record is a plain `edge` without a curve that starts and ends at
-/// one vertex ([spec §6.3](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/asm.md#63-analytic-curve-byte-layouts)).
+/// Whether a record is an `edge` or `tedge` without a curve that starts and
+/// ends at one vertex ([spec §6.3](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/asm.md#63-analytic-curve-byte-layouts)).
 pub(super) fn is_point_edge(kind: RecordKind, record: &Record) -> bool {
-    kind == RecordKind::Edge
-        && matches!(record.tokens.get(8), Some(Token::Ref(curve)) if *curve < 0)
+    kind.is_edge()
+        && matches!(record.chunk(8), Some(Token::Ref(curve)) if *curve < 0)
         && record.ref_at(3).is_some()
         && record.ref_at(3) == record.ref_at(5)
 }

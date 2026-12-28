@@ -1,44 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The records of a document past a bound of §2.5, found from the calls that
-//! write its canonical JSON instead of from the text.
-//!
-//! The decode wrapper finds them with [`Measure`](super::Measure) while it
-//! writes the canonical JSON for the content digest. A decode whose caller
-//! reads no digest still gives them up, and [`probe`] finds them without the
-//! text: it takes the same walk through the same `Serialize` code, opens and
-//! closes the JSON containers each call writes as `serde_json` writes them,
-//! and enters the walk's depth admission at each call as the canonical writer
-//! does. It therefore finds the records and values that [`Measure`] finds,
-//! and stops with the error the writer stops with, without formatting a
-//! number or hashing a byte.
-//!
-//! [`Measure`]: super::Measure
+//! The records of one arena past a bound of §2.5, found on worker threads from
+//! the calls that write their canonical JSON.
 
 use std::cell::{Cell, RefCell};
 
-use cadmpeg_core::decode::{DecodeContext, DepthGuard, ResourceLimit};
 use cadmpeg_core::parallelism::Schedule;
 use serde::ser::{self, Error as _, Serialize};
 
-use super::{Bound, Measured, Places, FOLLOWED, KEYED, MAX_DOCUMENT_DEPTH};
-use crate::hash::finite_json::admission::CanonicalAdmission;
-use crate::hash::finite_json::CanonicalJsonError;
+use crate::bounds::{
+    clear_balanced, take_balanced, take_expression_past, text_depth, Balanced, Bound,
+    MAX_DOCUMENT_DEPTH,
+};
 
 const RAW_VALUE: &str = "$serde_json::private::RawValue";
 
 #[derive(Clone, Copy)]
-struct ProbeRun {
-    workers: usize,
-    floats: Floats,
-    initial_headroom: Option<u64>,
-    depth_at_arena: usize,
-    local_depth_at_arena: u64,
+pub(crate) struct ProbeRun {
+    pub(crate) workers: usize,
+    pub(crate) floats: Floats,
+    pub(crate) initial_headroom: Option<u64>,
+    pub(crate) depth_at_arena: usize,
+    pub(crate) local_depth_at_arena: u64,
 }
 
 thread_local! {
     static PROBING: Cell<bool> = const { Cell::new(false) };
-    static PROBE_RUN: Cell<Option<ProbeRun>> = const { Cell::new(None) };
-    static PENDING_ARENA: RefCell<(Vec<(usize, Bound)>, usize)> = const { RefCell::new((Vec::new(), 0)) };
+    pub(crate) static PROBE_RUN: Cell<Option<ProbeRun>> = const { Cell::new(None) };
+    pub(crate) static PENDING_ARENA: RefCell<(Vec<(usize, Bound)>, usize)> = const { RefCell::new((Vec::new(), 0)) };
 }
 
 pub(crate) fn probing() -> bool {
@@ -119,20 +107,20 @@ fn probe_chunk<T: Serialize>(
         },
     };
     for (offset, record) in chunk.iter().enumerate() {
-        super::take_expression_past();
-        super::clear_balanced();
+        take_expression_past();
+        clear_balanced();
         local.depth = 3;
         local.local_depth = 0;
         local.open.clear();
         local.mode.found_doc = false;
         local.mode.refused = false;
         if record.serialize(&mut local).is_err() || local.mode.refused {
-            super::take_expression_past();
-            super::clear_balanced();
+            take_expression_past();
+            clear_balanced();
             return (findings, Some(offset));
         }
-        let expr_past = super::take_expression_past();
-        super::clear_balanced();
+        let expr_past = take_expression_past();
+        clear_balanced();
         if local.mode.found_doc {
             findings.push((base_idx + offset, Bound::Document));
         } else if expr_past {
@@ -142,7 +130,7 @@ fn probe_chunk<T: Serialize>(
     (findings, None)
 }
 
-struct Probing {
+pub(crate) struct Probing {
     prev_probing: bool,
     prev_run: Option<ProbeRun>,
 }
@@ -155,7 +143,7 @@ impl Probing {
         }
     }
 
-    fn start_with_run(run: ProbeRun) -> Self {
+    pub(crate) fn start_with_run(run: ProbeRun) -> Self {
         Self {
             prev_probing: PROBING.with(|probing| probing.replace(true)),
             prev_run: PROBE_RUN.with(|slot| slot.replace(Some(run))),
@@ -181,88 +169,14 @@ pub(crate) enum Floats {
     Null,
 }
 
-pub(crate) fn probe(
-    admission: CanonicalAdmission<'_, '_>,
-    floats: Floats,
-    write: &dyn Fn(
-        cadmpeg_core::serde_erase::SerAdapter<'_>,
-    ) -> Result<(), cadmpeg_core::serde_erase::SerError>,
-) -> (Result<(), CanonicalJsonError>, Measured) {
-    probe_with_workers(admission, floats, cadmpeg_core::parallelism(), write)
-}
-
-pub(crate) fn probe_with_workers(
-    admission: CanonicalAdmission<'_, '_>,
-    floats: Floats,
-    workers: usize,
-    write: &dyn Fn(
-        cadmpeg_core::serde_erase::SerAdapter<'_>,
-    ) -> Result<(), cadmpeg_core::serde_erase::SerError>,
-) -> (Result<(), CanonicalJsonError>, Measured) {
-    let headroom = admission.context().map(|(ctx, _)| ctx.nesting_headroom());
-    let _probing = Probing::start_with_run(ProbeRun {
-        workers,
-        floats,
-        initial_headroom: headroom,
-        depth_at_arena: 0,
-        local_depth_at_arena: 0,
-    });
-    super::take_expression_past();
-    super::clear_balanced();
-    let mut probe = Probe {
-        floats,
-        headroom,
-        local_depth: 0,
-        depth: 0,
-        open: Vec::new(),
-        mode: FullMode {
-            admission: admission.context(),
-            places: Places {
-                levels: Vec::with_capacity(FOLLOWED),
-                found: Measured::default(),
-            },
-            guards: Vec::new(),
-            refused: None,
-            resource: None,
-        },
-    };
-    let outcome = cadmpeg_core::serde_erase::serialize_with(&mut probe, write);
-    let FullMode {
-        places,
-        mut guards,
-        refused,
-        resource,
-        ..
-    } = probe.mode;
-    drop(guards.drain(..));
-    let mut measured = places.found;
-    if super::take_expression_past() {
-        measured
-            .outside
-            .entry(super::Outside {
-                field: String::new(),
-                entry: None,
-            })
-            .or_insert(Bound::Expression);
-    }
-    let result = if let Some(limit) = resource {
-        Err(CanonicalJsonError::Resource(limit.into()))
-    } else if let Some(value) = refused {
-        Err(CanonicalJsonError::NonFinite { value })
-    } else {
-        outcome.map_err(CanonicalJsonError::Serialize)
-    };
-    (result, measured)
-}
-
 #[derive(Debug)]
-struct Open {
+pub(crate) struct Open {
     guards: usize,
     /// The compound is a variant, which `serde_json` writes inside an object
     /// that holds the variant's name.
     variant: bool,
     body: Body,
-    written: usize,
+    pub(crate) written: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -272,7 +186,7 @@ enum Body {
     Raw,
 }
 
-trait ProbeMode {
+pub(crate) trait ProbeMode {
     fn push_overflow(&mut self, headroom: Option<u64>) -> Result<(), serde_json::Error>;
     fn pop_to(&mut self, local_depth: u64);
     fn refuse_float(&mut self, value: f64) -> serde_json::Error;
@@ -284,115 +198,6 @@ trait ProbeMode {
     fn mark_doc(&mut self);
     fn sync_arena_state(&self, depth: usize, local_depth: u64);
     fn apply_pending_parallel(&mut self, depth: usize, open: &mut [Open]);
-}
-
-struct FullMode<'c, 'i> {
-    admission: Option<(&'c DecodeContext<'i>, &'static str)>,
-    places: Places,
-    guards: Vec<DepthGuard<'c>>,
-    refused: Option<f64>,
-    resource: Option<ResourceLimit>,
-}
-
-impl ProbeMode for FullMode<'_, '_> {
-    fn push_overflow(&mut self, headroom: Option<u64>) -> Result<(), serde_json::Error> {
-        let (Some(headroom), Some((ctx, operation))) = (headroom, self.admission) else {
-            return Ok(());
-        };
-        while cadmpeg_core::decode::u64_from_index(self.guards.len()) < headroom {
-            match ctx.enter_nested_limit(operation) {
-                Ok(guard) => self.guards.push(guard),
-                Err(limit) => {
-                    self.resource.get_or_insert(limit);
-                    return Err(admission_refused());
-                }
-            }
-        }
-        match ctx.enter_nested_limit(operation) {
-            Ok(guard) => {
-                self.guards.push(guard);
-                Ok(())
-            }
-            Err(limit) => {
-                self.resource.get_or_insert(limit);
-                Err(admission_refused())
-            }
-        }
-    }
-
-    fn pop_to(&mut self, local_depth: u64) {
-        while cadmpeg_core::decode::u64_from_index(self.guards.len()) > local_depth {
-            self.guards.pop();
-        }
-    }
-
-    fn refuse_float(&mut self, value: f64) -> serde_json::Error {
-        self.refused = Some(value);
-        serde_json::Error::custom(format_args!("non-finite float {value}"))
-    }
-
-    fn open(&mut self, depth: &mut usize, array: bool) {
-        self.places.open(depth, array);
-    }
-
-    fn close(&mut self, depth: &mut usize, array: bool) {
-        self.places.close(depth, array);
-    }
-
-    fn comma(&mut self, depth: usize) {
-        self.places.comma(depth);
-    }
-
-    fn key(&mut self, depth: usize, key: &str) {
-        self.places.key(depth, key);
-    }
-
-    fn keyed(&self, depth: usize) -> bool {
-        self.places.levels.len() == depth && depth <= KEYED
-    }
-
-    fn mark_doc(&mut self) {
-        self.places.mark(Bound::Document);
-    }
-
-    fn sync_arena_state(&self, depth: usize, local_depth: u64) {
-        if depth <= 4 {
-            PROBE_RUN.with(|slot| {
-                if let Some(mut run) = slot.get() {
-                    run.depth_at_arena = depth;
-                    run.local_depth_at_arena = local_depth;
-                    slot.set(Some(run));
-                }
-            });
-        }
-    }
-
-    fn apply_pending_parallel(&mut self, depth: usize, open: &mut [Open]) {
-        PENDING_ARENA.with(|slot| {
-            let mut pending = slot.borrow_mut();
-            if pending.0.is_empty() && pending.1 == 0 {
-                return;
-            }
-            let findings = std::mem::take(&mut pending.0);
-            let advance = std::mem::replace(&mut pending.1, 0);
-            if self.places.record_level() == Some(depth) && self.places.levels.len() == depth {
-                for (idx, bound) in findings {
-                    if let Some(level) = self.places.levels.last_mut() {
-                        level.index = idx;
-                    }
-                    self.places.mark(bound);
-                }
-                if advance > 0 {
-                    if let Some(level) = self.places.levels.last_mut() {
-                        level.index = advance - 1;
-                    }
-                    if let Some(open) = open.last_mut() {
-                        open.written = advance;
-                    }
-                }
-            }
-        });
-    }
 }
 
 struct LocalMode {
@@ -453,17 +258,17 @@ impl ProbeMode for LocalMode {
     fn apply_pending_parallel(&mut self, _depth: usize, _open: &mut [Open]) {}
 }
 
-fn admission_refused() -> serde_json::Error {
+pub(crate) fn admission_refused() -> serde_json::Error {
     serde_json::Error::custom("canonical JSON resource admission refused")
 }
 
-struct Probe<M> {
-    floats: Floats,
-    headroom: Option<u64>,
-    local_depth: u64,
-    depth: usize,
-    open: Vec<Open>,
-    mode: M,
+pub(crate) struct Probe<M> {
+    pub(crate) floats: Floats,
+    pub(crate) headroom: Option<u64>,
+    pub(crate) local_depth: u64,
+    pub(crate) depth: usize,
+    pub(crate) open: Vec<Open>,
+    pub(crate) mode: M,
 }
 
 impl<M: ProbeMode> Probe<M> {
@@ -571,9 +376,9 @@ impl<M: ProbeMode> Probe<M> {
     }
 
     fn raw(&mut self, text: &str) {
-        let containers = match super::take_balanced(text.len()) {
-            Some(super::Balanced::Value { depth }) => depth,
-            Some(super::Balanced::Records { .. }) | None => super::text_depth(text),
+        let containers = match take_balanced(text.len()) {
+            Some(Balanced::Value { depth }) => depth,
+            Some(Balanced::Records { .. }) | None => text_depth(text),
         };
         if self.depth + containers > MAX_DOCUMENT_DEPTH {
             self.mode.mark_doc();
@@ -595,31 +400,6 @@ impl<M: ProbeMode> Probe<M> {
             self.mode.key(self.depth, name);
         }
         value.serialize(&mut *self)
-    }
-}
-
-impl Places {
-    fn key(&mut self, depth: usize, key: &str) {
-        if self.levels.len() != depth || depth > KEYED {
-            return;
-        }
-        if let Some(level) = self.levels.last_mut().filter(|level| level.expect_key) {
-            level.expect_key = false;
-            level.key.clear();
-            push_escaped(&mut level.key, key);
-        }
-    }
-}
-
-fn push_escaped(out: &mut Vec<u8>, text: &str) {
-    if text
-        .bytes()
-        .any(|byte| byte < 0x20 || byte == b'"' || byte == b'\\')
-    {
-        let quoted = serde_json::to_string(text).unwrap_or_default();
-        out.extend_from_slice(quoted.trim_matches('"').as_bytes());
-    } else {
-        out.extend_from_slice(text.as_bytes());
     }
 }
 
@@ -1043,6 +823,3 @@ impl<M: ProbeMode> ser::Serializer for Key<'_, M> {
         self.text(|| value.to_string())
     }
 }
-
-#[cfg(test)]
-mod tests;

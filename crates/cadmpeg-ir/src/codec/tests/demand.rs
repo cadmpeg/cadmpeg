@@ -19,12 +19,9 @@ fn demand_losses(result: &DecodeResult) -> Vec<&crate::report::loss::LossNote> {
 
 fn read_back(ir: &CadIr) -> CadIr {
     let text = ir.to_canonical_json().expect("the document writes");
-    let (document, _, _) = CadIr::read(
-        text.as_bytes(),
-        &crate::document::read::ReadOptions::default(),
-    )
-    .expect("the written document reads")
-    .without_sidecar();
+    let (document, _, _) = CadIr::read(text.as_bytes(), &crate::read::ReadOptions::default())
+        .expect("the written document reads")
+        .without_sidecar();
     document
 }
 
