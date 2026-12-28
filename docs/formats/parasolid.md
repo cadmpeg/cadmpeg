@@ -211,10 +211,12 @@ directly on the next line without inserting a separator. In `**PART1;`, `FORMAT=
 the binary form and `FORMAT=text` names the text form. A line that
 starts with `**END_OF_HEADER` and continues with `*` ends the preamble.
 
-In the binary form (`.x_b`), the stream of §1 and §2 starts at the byte after
-the end-of-header line and continues to the end of the file. The stream is
-neutral binary (§1) or bare binary (§1.1). In the text form
-(`.x_t`), the text stream of §3.2 starts at the same byte.
+In the binary form (`.x_b`, `.xmt_bin`), the stream of §1 and §2 starts at the
+byte after the end-of-header line and continues to the end of the file. The
+stream is neutral binary (§1) or bare binary (§1.1). In the text form
+(`.x_t`, `.xmt_txt`), the text stream of §3.2 starts at the same byte. The long
+companion extensions `.xmt_bin` and `.xmt_txt` use the same preamble and stream
+grammar as `.x_b` and `.x_t`, respectively.
 
 ### 3.2 Text transmit stream
 

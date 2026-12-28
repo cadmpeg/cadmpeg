@@ -17,8 +17,8 @@ fn feature_array(body: &[u8]) -> Option<()> {
     if matches!(view.unread().first(), Some(0xf1..=0xf3)) {
         view.skip(1)?;
     }
-    let header = crate::psb::array_header(&mut view, crate::psb::complete_compact)?;
-    (header.count > 0).then_some(())?;
+    let header = crate::psb::array_header(&mut view, crate::psb::complete_compact).ok()?;
+    (header.count.get() > 0).then_some(())?;
     crate::psb::expect(&mut view, &[0xe3])?;
     if view.unread().starts_with(b"\xe0\x01id\0") {
         crate::psb::expect(&mut view, b"\xe0\x01id\0")?;

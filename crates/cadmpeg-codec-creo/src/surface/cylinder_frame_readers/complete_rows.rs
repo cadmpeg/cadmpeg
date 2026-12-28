@@ -54,10 +54,16 @@ fn token(view: &mut View<'_>) -> Option<Token> {
                 .copy_from_slice(view.take(low)?);
             scalar::be_f64(raw)
         }
-        0xe4..=0xe6 => return Some(Token::Repeat(usize::from(head.checked_sub(0xe3)?))),
-        0xe7 => {
-            let count = view.u8().filter(|count| (0x01..=0x7f).contains(count))?;
-            return Some(Token::Repeat(usize::from(count)));
+        0xe4..=0xe7 => {
+            let at = view.read_len().checked_sub(1)?;
+            let (count, end) = psb::repeat_run(view.window(), at, |data, offset| {
+                let count = usize::from(*data.get(offset)?);
+                (1..=0x7f)
+                    .contains(&count)
+                    .then_some((count, offset.checked_add(1)?))
+            })?;
+            view.seek(view.start().checked_add(end)?)?;
+            return Some(Token::Repeat(count));
         }
         0xeb => {
             let [a, b, c, d] = view.array::<4>()?;
