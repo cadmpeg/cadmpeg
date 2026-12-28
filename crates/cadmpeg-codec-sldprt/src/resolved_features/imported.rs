@@ -114,7 +114,7 @@ pub(crate) fn recover(
         .iter()
         .flat_map(|history| &history.features)
         .collect::<Vec<_>>();
-    let mut name_counts = HashMap::<&str, usize>::new();
+    let mut name_counts = std::collections::HashMap::<&str, usize>::new();
     for feature in &features {
         *name_counts.entry(feature.name.as_str()).or_default() += 1;
     }

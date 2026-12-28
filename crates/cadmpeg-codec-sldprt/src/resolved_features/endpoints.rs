@@ -15,7 +15,8 @@ use super::markers::{
     compact_legacy_coordinate_roster_coordinates, compact_legacy_embedded_geometry_coordinates,
     compact_legacy_marker_body, current_reverse_incidence_endpoint_offsets, finite_coordinate_pair,
     geometry_point_tail, has_prefix, legacy_header, marker_head, marker_native_code,
-    marker_object_index, packed_legacy_marker_body, sketch_marker_follows, sketch_marker_prefix_at,
+    marker_object_index, packed_legacy_marker_body, sketch_marker_follows, sketch_marker_offsets,
+    sketch_marker_prefix_at,
 };
 use super::relation_loci::same_dimension_length;
 use super::scalars::operand_kind;
@@ -2217,7 +2218,7 @@ pub(super) fn coordinate_circle_radius(
         for (axis, count) in axes.iter_mut().zip(&mut counts) {
             axis.sort_unstable_by(f64::total_cmp);
             for index in 1..axis.len() {
-                if axis[index] != axis[*count - 1] {
+                if !same_dimension_length(axis[index], axis[*count - 1]) {
                     axis[*count] = axis[index];
                     *count += 1;
                 }
@@ -2572,9 +2573,8 @@ pub(super) fn compact_legacy_profile_full_circle(
     let points = point_roster(markers, circle);
     let center = points.first()?;
     let feature_start = usize::try_from(center.offset()).ok()?;
-    let radial_offset = (feature_start..=offset)
-        .filter(|candidate| sketch_marker_prefix_at(payload, *candidate))
-        .nth(radial_index)?;
+    let radial_offset =
+        sketch_marker_offsets(payload, feature_start..offset.checked_add(1)?).nth(radial_index)?;
     let radial = sole_in(&points, |marker| {
         usize::try_from(marker.offset()).ok() == Some(radial_offset)
     })?;
@@ -4510,17 +4510,7 @@ fn legacy_terminal_wide_indexed_curve(payload: &[u8], offset: usize) -> bool {
 }
 
 fn class_declaration_at(payload: &[u8], offset: usize) -> bool {
-    let Some(length) = View::u16_le_at(payload, offset + 4).map(usize::from) else {
-        return false;
-    };
-    has_prefix(payload, offset, CLASS_MARKER)
-        && (1..=128).contains(&length)
-        && payload
-            .get(offset + 6..offset + 6 + length)
-            .is_some_and(|name| {
-                name.iter()
-                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-            })
+    crate::declaration::declaration_at(payload, offset).is_some()
 }
 
 fn legacy_compact_92_profile_object_endpoint_markers<'a>(

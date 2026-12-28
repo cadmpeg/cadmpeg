@@ -88,21 +88,18 @@ fn start_at(payload: &[u8], object: usize) -> Option<(usize, u32)> {
 }
 
 fn drafted_tail_ends_at(payload: &[u8], end: usize) -> bool {
+    use crate::carchive::start_blocks::drafted_tail_at;
     use crate::layout::extrusion_drafted_compact_tail as compact_tail;
+    use crate::layout::extrusion_drafted_second_slot_tail as second_slot_tail;
     use crate::layout::extrusion_drafted_short_tail as short_tail;
-    let tail = |len: usize, flag: usize, flag_value: u32| {
-        end.checked_sub(len).is_some_and(|start| {
-            zeros_at(payload, start, flag)
-                && View::u32_le_at(payload, start + flag) == Some(flag_value)
-                && zeros_at(payload, start + flag + 4, len - flag - 4)
-        })
+    let tail = |len: usize, flag: usize, allow_zero_flag: bool| {
+        end.checked_sub(len)
+            .is_some_and(|start| drafted_tail_at(payload, start, len, flag, allow_zero_flag))
     };
-    tail(short_tail::LEN, short_tail::FLAG, short_tail::FLAG_VALUE)
-        || tail(
-            compact_tail::LEN,
-            compact_tail::FLAG,
-            compact_tail::FLAG_VALUE,
-        )
+    tail(short_tail::LEN, short_tail::FLAG, false)
+        || tail(compact_tail::LEN, compact_tail::FLAG, false)
+        || tail(34, short_tail::FLAG, true)
+        || tail(second_slot_tail::LEN, second_slot_tail::FLAG, false)
 }
 
 /// The start object after the block whose [`BLOCK_ANCHOR`] stands at

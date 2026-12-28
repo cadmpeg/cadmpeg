@@ -1308,7 +1308,9 @@ pub(super) fn sketch_marker_offsets(
     let finder = memchr::memmem::Finder::new(&[0xff, 0xff]);
     let mut from = range.start;
     let end = range.end.min(payload.len());
-    let search_end = end.saturating_add(1).min(payload.len());
+    let search_end = end
+        .checked_add(1)
+        .map_or(payload.len(), |next| next.min(payload.len()));
     std::iter::from_fn(move || loop {
         if from >= end {
             return None;

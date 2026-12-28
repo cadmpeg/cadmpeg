@@ -1777,7 +1777,7 @@ pub(crate) struct HeldMarkerGeometry {
     /// states one.
     unread_admitted: Vec<((SketchId, String), Option<ChordConflict>)>,
     unbound_readings: Vec<UnboundMarkerReading>,
-    outside_profile: HashSet<SketchEntityId>,
+    pub(crate) outside_profile: HashSet<SketchEntityId>,
 }
 
 impl HeldMarkerGeometry {
@@ -5538,7 +5538,7 @@ mod detached_legacy_sketch_tests {
                 instances: &instances,
                 sketches: &[source],
                 sketch_entities: &[first, second, third],
-                outside_profile: &HashSet::new(),
+                outside_profile: &std::collections::HashSet::new(),
             },
             BlockPlane::of_first(instances[0].transform).unwrap(),
         )
@@ -5632,7 +5632,7 @@ mod detached_legacy_sketch_tests {
                 instances: &instances,
                 sketches: &sketches,
                 sketch_entities: &entities,
-                outside_profile: &HashSet::new(),
+                outside_profile: &std::collections::HashSet::new(),
             },
             BlockPlane::of_first(instances[0].transform).unwrap(),
         )
@@ -5744,7 +5744,7 @@ mod detached_legacy_sketch_tests {
                         }],
                         sketches: &[source],
                         sketch_entities: &[entity],
-                        outside_profile: &HashSet::new(),
+                        outside_profile: &std::collections::HashSet::new(),
                     },
                     BlockPlane::HOST,
                 )
@@ -5801,7 +5801,7 @@ mod detached_legacy_sketch_tests {
         let outside = entities
             .iter()
             .map(|entity| entity.id().clone())
-            .collect::<HashSet<_>>();
+            .collect::<std::collections::HashSet<_>>();
         let copies = assemble_sketch_block_copies(
             &SketchBlockProfileInput {
                 sketch_id: &sketch().id,

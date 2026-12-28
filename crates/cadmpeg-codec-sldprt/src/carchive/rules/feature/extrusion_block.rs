@@ -46,17 +46,19 @@ pub(super) fn drafted_tail_len(reader: &Reader<'_>) -> Res<Option<usize>> {
         return Ok(Some(compact_drafted_tail::LEN));
     }
     let t = reader.slice(reader.p, 34);
-    let sub = |a: usize, b: usize| t.get(a.min(t.len())..b.min(t.len())).unwrap_or(&[]);
-    let head = sub(drafted_tail::LEADING_ZEROS, drafted_tail::FLAG) == [0; 22]
-        && (sub(drafted_tail::FLAG, drafted_tail::TRAILING_ZEROS) == [1, 0, 0, 0]
-            || sub(drafted_tail::FLAG, drafted_tail::TRAILING_ZEROS) == [0, 0, 0, 0]);
-    if head && sub(26, 34) == [0; 8] {
+    if crate::carchive::start_blocks::drafted_tail_at(t, 0, 34, drafted_tail::FLAG, true) {
         return Ok(Some(34));
     }
+    let head = crate::carchive::start_blocks::drafted_tail_at(
+        t,
+        0,
+        drafted_tail::LEN,
+        drafted_tail::FLAG,
+        true,
+    );
     Ok((head
         && ver_or(reader, 99999) == EXTRUSION_OVERLAP_VERSION
         && reader.pu32(reader.p + drafted_tail::FLAG)? == drafted_tail::FLAG_VALUE
-        && sub(drafted_tail::TRAILING_ZEROS, drafted_tail::LEN) == [0; 4]
         && objat(reader, reader.p + drafted_tail::LEN)
         && isclass(reader, reader.p + drafted_tail::LEN, &["moFromEndSpec_c"])?)
     .then_some(drafted_tail::LEN))
@@ -85,13 +87,14 @@ pub(crate) const EXTRUSION_OVERLAP_VERSION: u32 = 9000;
 /// bytes after the pointer slot, in a file of `swVersion` 9000: twenty zero bytes, u32 `1` and four
 /// zero bytes before a `moFromEndSpec_c` object. Later files end the block with the compact tail.
 pub(super) fn second_slot_tail_len(reader: &Reader<'_>) -> Res<Option<usize>> {
+    let tail = reader.slice(reader.p, second_slot_tail::LEN);
     Ok((ver_or(reader, 99999) == EXTRUSION_OVERLAP_VERSION
-        && reader.zeros(reader.p, second_slot_tail::FLAG)
-        && reader.pu32(reader.p + second_slot_tail::FLAG).ok()
-            == Some(second_slot_tail::FLAG_VALUE)
-        && reader.zeros(
-            reader.p + second_slot_tail::TRAILING_ZEROS,
-            second_slot_tail::LEN - second_slot_tail::TRAILING_ZEROS,
+        && crate::carchive::start_blocks::drafted_tail_at(
+            tail,
+            0,
+            second_slot_tail::LEN,
+            second_slot_tail::FLAG,
+            false,
         )
         && isclass(
             reader,

@@ -1513,6 +1513,7 @@ fn flatten_surface_references(
 type SurfaceForm = fn(&[u8], usize) -> Option<Vec<FeatureInputComponentPathEntry>>;
 
 const SURFACE_FORMS: [SurfaceForm; 8] = [
+    counted_surface_component_path_at,
     compact_surface_selection_at,
     component_vector_path_at,
     |payload, marker| {
@@ -1521,7 +1522,6 @@ const SURFACE_FORMS: [SurfaceForm; 8] = [
     |payload, marker| {
         flatten_surface_references(compact_component_reference_list(payload, marker, false))
     },
-    counted_surface_component_path_at,
     compact_termination_reference_path_at,
     compact_sketch_surface_component_path_at,
     surface_chain_at,

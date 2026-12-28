@@ -114,9 +114,12 @@ pub(crate) fn fitted(
                 }
             }
         }
-        let [points] = meshes.as_slice() else {
+        let Some(points) = meshes.first() else {
             continue;
         };
+        if !meshes.iter().skip(1).all(|other| other == points) {
+            continue;
+        }
         let (Some(first), Some(last)) = (points.first(), points.last()) else {
             continue;
         };
@@ -1069,7 +1072,7 @@ mod tests {
             &cadmpeg_core::decode::DecodePolicy::service(),
         )
         .unwrap();
-        let lanes = [lane_of(payload.clone()), lane_of(payload)];
+        let lanes = [lane_of(payload.clone()), lane_of(payload.clone())];
         let read = super::fitted(&ctx, std::slice::from_ref(&history), &lanes).unwrap();
         let radius = read.get("coil").map(|fit| fit.radius.get());
         assert!(

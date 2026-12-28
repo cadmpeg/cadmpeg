@@ -60,6 +60,27 @@ pub(crate) fn zeros_at(payload: &[u8], offset: usize, len: usize) -> bool {
         .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
 }
 
+/// Whether a drafted extrusion tail at `start` has `flag` leading zeros,
+/// a u32 flag word (`1`, or `0 | 1` when `allow_zero_flag` is set), and
+/// `len - flag - 4` trailing zeros.
+pub(crate) fn drafted_tail_at(
+    payload: &[u8],
+    start: usize,
+    len: usize,
+    flag: usize,
+    allow_zero_flag: bool,
+) -> bool {
+    let Some(flag_word) = View::u32_le_at(payload, start + flag) else {
+        return false;
+    };
+    let flag_ok = if allow_zero_flag {
+        flag_word <= 1
+    } else {
+        flag_word == 1
+    };
+    zeros_at(payload, start, flag) && flag_ok && zeros_at(payload, start + flag + 4, len - flag - 4)
+}
+
 pub(crate) fn vertex_block(payload: &[u8], block: usize) -> Option<([f64; 3], usize)> {
     use crate::layout::extrusion_vertex_block_head as head;
     if payload.get(block + head::LEAD..block + head::LEAD + VERTEX_BLOCK_LEAD.len())
