@@ -326,8 +326,8 @@ fn a_high_cache_index_stays_a_section_scalar() {
     }
     let cache = ScalarCache::from_section(&section);
     let at = |index: u8| f64::from_be_bytes([0x40, tag(index), 0x10, 0x20, 0x30, 0x40, 0x50, 0x60]);
-    assert_eq!(cache.value(u32::from(0xe5)), Some(at(0xe5)));
-    assert_eq!(cache.value(u32::from(0xc0)), Some(at(0xc0)));
+    assert_eq!(cache.value(0xe5), Some(at(0xe5)));
+    assert_eq!(cache.value(0xc0), Some(at(0xc0)));
     let body = [0x18, 0xe5, 0x0f];
     for decode in [
         decode_in_lane,
