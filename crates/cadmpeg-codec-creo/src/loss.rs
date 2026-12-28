@@ -179,6 +179,8 @@ pub(crate) enum CreoLossCode {
     SectionRelationJoinMissing,
     SectionIncidenceNative,
     SectionRelationNative,
+    SectionFrameUnresolved,
+    SectionOwnerInferred,
     SectionRelationLocusUnplaced,
     SectionRelationSinglePoint,
     SectionRelationValueUnread,
@@ -387,6 +389,8 @@ impl CreoLossCode {
             Self::SectionRelationJoinMissing => "section.relation-join-missing",
             Self::SectionIncidenceNative => "section.incidence-native",
             Self::SectionRelationNative => "section.relation-native",
+            Self::SectionFrameUnresolved => "section.frame-unresolved",
+            Self::SectionOwnerInferred => "section.owner-inferred",
             Self::SectionRelationLocusUnplaced => "section.relation-locus-unplaced",
             Self::SectionRelationSinglePoint => "section.relation-single-point",
             Self::SectionRelationValueUnread => "section.relation-value-unread",
@@ -572,6 +576,8 @@ impl CreoLossCode {
             | Self::SectionRelationJoinMissing
             | Self::SectionIncidenceNative
             | Self::SectionRelationNative
+            | Self::SectionOwnerInferred
+            | Self::SectionFrameUnresolved
             | Self::SectionRelationLocusUnplaced
             | Self::SectionRelationSinglePoint
             | Self::SectionRelationValueUnread
@@ -761,6 +767,8 @@ impl CreoLossCode {
             | Self::SectionRelationJoinMissing
             | Self::SectionIncidenceNative
             | Self::SectionRelationNative
+            | Self::SectionOwnerInferred
+            | Self::SectionFrameUnresolved
             | Self::SectionRelationLocusUnplaced
             | Self::SectionRelationSinglePoint
             | Self::SectionRelationValueUnread
@@ -1002,6 +1010,8 @@ mod tests {
                 "section.relation-join-missing",
                 "section.incidence-native",
                 "section.relation-native",
+                "section.frame-unresolved",
+                "section.owner-inferred",
                 "section.relation-locus-unplaced",
                 "section.relation-single-point",
                 "section.relation-value-unread",

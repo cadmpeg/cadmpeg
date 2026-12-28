@@ -944,7 +944,7 @@ complete = false
 # `looks_like_nx` (crates/cadmpeg-codec-nx/src/container.rs:912-915), hard
 # check at container.rs:952-956. Two further structural markers are required:
 # ASCII `HEADER` at offset 25 (layout.rs:83-86) and ASCII `FOOTER` at the
-# 48-bit footer offset (container.rs:975-982).
+# 64-bit footer offset (container.rs).
 # Fixture verified: nx_topology_part.prt is `SPLMSSTR` at byte 0, version tag
 # 0x06 at byte 8, footer offset 340, `HEADER` at 25, `FOOTER` at 340. Its one
 # entry is `/Root/UG_PART/UG_PART` with a zlib payload, so no `SCH_` or `NX `

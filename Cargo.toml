@@ -197,6 +197,7 @@ flate2 = "1"
 # of `crates/cadmpeg-core/src/decode/zstd.rs`.
 ruzstd = { version = "0.9.1", default-features = false, features = ["std", "hash"] }
 crc32fast = "1"
+twox-hash = { version = "2.1.5", default-features = false, features = ["xxhash32"] }
 roxmltree = "0.21"
 self_cell = "1.2.2"
 xmlparser = "0.13.6"
