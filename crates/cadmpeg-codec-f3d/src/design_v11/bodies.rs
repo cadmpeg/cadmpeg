@@ -12,7 +12,7 @@ use cadmpeg_ir::design::ops::body::{
 use cadmpeg_ir::design::ops::dressup::{Offset, OffsetResult, OffsetSet, Thicken};
 use cadmpeg_ir::design::ops::shared::Locus;
 use cadmpeg_ir::design::options::{
-    Boolean, BooleanOp, NativeOptions, SheetOutput, Solidify, Targets, Thickness, WallSide,
+    Boolean, NativeOptions, SheetOutput, Solidify, Targets, Thickness, WallSide,
 };
 use cadmpeg_ir::design::selection::SetSelection;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};

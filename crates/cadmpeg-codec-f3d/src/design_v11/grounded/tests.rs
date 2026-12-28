@@ -47,7 +47,8 @@ fn unread_pins_keep_their_registered_entity_ids() {
 fn target_of_refuses_ambiguous_key_and_neutral_only_continuation() {
     use crate::tree::operand_keys::{KeyMode, OperandKeys};
     use cadmpeg_f3d_native::records::feature::assembly_features::{
-        DesignComponentOccurrence, DesignComponentOccurrenceWire,
+        DesignComponentOccurrence, DesignComponentOccurrenceDraft,
+        DesignComponentOccurrencePlacement,
     };
     use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
     use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition};
@@ -66,18 +67,26 @@ fn target_of_refuses_ambiguous_key_and_neutral_only_continuation() {
     let leaf = ProductDefinition::new(leaf_id.clone(), cadmpeg_ir::products::Storage::Embedded);
     let defs = [root, sub, leaf];
     let carrier = |idx: u32, guid: &str| {
-        DesignComponentOccurrence::try_from(DesignComponentOccurrenceWire {
+        DesignComponentOccurrence::try_new(DesignComponentOccurrenceDraft {
             id: format!("{STREAM}:component-occurrence#{idx}"),
+            class_tag: "318".to_owned().try_into().unwrap(),
             record_index: idx,
-            occurrence_guid: guid.to_owned(),
-            ..Default::default()
+            byte_offset: 0,
+            component_record_index: 3,
+            component_guid: "11111111-1111-4111-8111-111111111111"
+                .to_owned()
+                .try_into()
+                .unwrap(),
+            occurrence_guid: guid.to_owned().try_into().unwrap(),
+            placement: DesignComponentOccurrencePlacement::Base,
+            owner_entity: 4,
         })
         .unwrap()
     };
     let carriers = [
-        carrier(1, "START-KEY"),
-        carrier(2, "DUP-KEY"),
-        carrier(3, "dup-key"),
+        carrier(1, "22222222-2222-4222-8222-000000000001"),
+        carrier(2, "22222222-2222-4222-8222-00000000000A"),
+        carrier(3, "22222222-2222-4222-8222-00000000000a"),
     ];
     let mut occs = [
         Occurrence::new(occ_start.clone(), sub_id.clone(), None),
@@ -91,10 +100,16 @@ fn target_of_refuses_ambiguous_key_and_neutral_only_continuation() {
     let places = Places::new(&defs, &occs, &keys);
     let paths = LocalOccurrencePaths::new(&carriers, &[], &defs, &occs, &[]);
 
-    let dup_chain = vec!["start-key".to_owned(), "DUP-KEY".to_owned()];
+    let dup_chain = vec![
+        "22222222-2222-4222-8222-000000000001".to_owned(),
+        "22222222-2222-4222-8222-00000000000A".to_owned(),
+    ];
     assert!(Target::of(&paths, &places, Some(&root_id), STREAM, &dup_chain).is_none());
 
-    let neutral_chain = vec!["start-key".to_owned(), "alpha".to_owned()];
+    let neutral_chain = vec![
+        "22222222-2222-4222-8222-000000000001".to_owned(),
+        "alpha".to_owned(),
+    ];
     let (named, ambiguous) =
         places.below_with_mode(&occs[0], &neutral_chain[1..], KeyMode::NativeOnly);
     assert!(named.is_empty());

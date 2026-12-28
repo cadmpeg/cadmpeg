@@ -677,24 +677,24 @@ impl SketchConstraintDefinition {
             Self::Native {
                 entities, operands, ..
             } => !entities.is_empty() || !operands.is_empty(),
-            Self::Midpoint {
-                point: first,
-                entity: second,
+            Self::Midpoint { point, entity } => point.entity() != entity,
+            Self::Symmetric {
+                first,
+                second,
+                axis,
+            } => first != second && first.entity() != axis && second.entity() != axis,
+            Self::LinearDiameter {
+                entities: [first, second],
+                ..
             }
             | Self::Concentric { first, second }
             | Self::Coradial { first, second }
             | Self::Collinear { first, second }
-            | Self::Symmetric { first, second, .. }
             | Self::Parallel { first, second }
             | Self::Perpendicular { first, second }
             | Self::Tangent { first, second }
             | Self::Curvature { first, second }
             | Self::Equal { first, second }
-            | Self::LinearDiameter {
-                entity: first,
-                axis: second,
-                ..
-            }
             | Self::Angle { first, second, .. } => first != second,
             Self::Horizontal { .. }
             | Self::Vertical { .. }

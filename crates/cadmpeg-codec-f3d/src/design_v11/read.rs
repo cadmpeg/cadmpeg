@@ -1894,14 +1894,15 @@ impl<'a> Read<'a> {
                 return None;
             }
         }
-        let [curve] = self
+        let curve = self
             .index
             .curves
-            .get(&(stream, owner, curve_identity))?
-            .as_slice()
-        else {
-            return None;
-        };
+            .sole(crate::design::sketch_curves::CurveName {
+                stream,
+                owner,
+                primary: curve_identity,
+                secondary: None,
+            })?;
         self.sketch_entity(&curve.id)
     }
 

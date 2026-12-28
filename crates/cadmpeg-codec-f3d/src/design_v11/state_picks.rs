@@ -3228,49 +3228,50 @@ impl FeatureWalker<'_, '_> {
     ) {
         let stored = self.states.of_feature(self.feature).anchored(&selection.at);
         let mut seen = FastSet::default();
-        let record_pick = |pick: &Picked,
-                           seen: &mut FastSet<u32>,
-                           out: &mut Vec<(F3dLossCode, String)>| {
-            if pick.resolved.is_some()
-                || pick.context.is_some()
-                || pick.target != (PickTarget::Native { within: None })
-            {
-                return;
-            }
-            let Some(NativeNameValue::Integers(values)) =
-                pick.native.as_ref().map(|native| &native.value)
-            else {
-                return;
+        let record_pick =
+            |pick: &Picked,
+             seen: &mut FastSet<u32>,
+             out: &mut Vec<(F3dLossCode, Option<String>, String)>| {
+                if pick.resolved.is_some()
+                    || pick.context.is_some()
+                    || pick.target != (PickTarget::Native { within: None })
+                {
+                    return;
+                }
+                let Some(NativeNameValue::Integers(values)) =
+                    pick.native.as_ref().map(|native| &native.value)
+                else {
+                    return;
+                };
+                let Some(record) = (match values.as_slice() {
+                    &[value] => u32::try_from(value).ok(),
+                    _ => None,
+                }) else {
+                    return;
+                };
+                if !seen.insert(record) {
+                    return;
+                }
+                let key = (self.stream, self.scope_record_index, record);
+                let reason = if code == F3dLossCode::FeatureDatumElementUnresolved
+                    && !stored.is_empty()
+                    && self.slots.resolve_datum(key).is_none()
+                    && self
+                        .slots
+                        .resolve(key, expected)
+                        .is_some_and(|(_, slots, _)| slots.len() == 1)
+                {
+                    "its decoded operands do not identify one unambiguous entity kind and slot of the input state".to_owned()
+                } else {
+                    self.unresolved_reason(&stored, record, expected)
+                };
+                out.push((
+                    code,
+                    Some(role.to_owned()),
+                    format!("its {role} pick {record} keeps its native identity: {reason}"),
+                ));
             };
-            let Some(record) = (match values.as_slice() {
-                &[value] => u32::try_from(value).ok(),
-                _ => None,
-            }) else {
-                return;
-            };
-            if !seen.insert(record) {
-                return;
-            }
-            let key = (self.stream, self.scope_record_index, record);
-            let reason = if code == F3dLossCode::FeatureDatumElementUnresolved
-                && !stored.is_empty()
-                && self.slots.resolve_datum(key).is_none()
-                && self
-                    .slots
-                    .resolve(key, expected)
-                    .is_some_and(|(_, slots, _)| slots.len() == 1)
-            {
-                "its decoded operands do not identify one unambiguous entity kind and slot of the input state".to_owned()
-            } else {
-                self.unresolved_reason(&stored, record, expected)
-            };
-            out.push((
-                code,
-                Some(role.to_owned()),
-                format!("its {role} pick {record} keeps its native identity: {reason}"),
-            ));
-        };
-        let mut out = Vec::new();
+        let mut out: Vec<(F3dLossCode, Option<String>, String)> = Vec::new();
         match &selection.picks {
             Picks::Unread => {}
             Picks::Named(members) => {

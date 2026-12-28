@@ -817,19 +817,20 @@ pub(crate) fn project_spatial_sketch_design(
                     .next()
                     .is_some()
                     .then(|| poles.weights().collect::<Vec<_>>());
-                let curve3d = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+                let Ok(curve3d) = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
                     geometry.degree(),
                     geometry.knots_copy(),
                     transformed_poles,
                     weights,
                     false,
-                )
-                .map_err(|_| "nurbs")?;
+                ) else {
+                    return Ok(Err("nurbs"));
+                };
                 SpatialSketchGeometry::nurbs(curve3d).ok_or("nurbs")
             }
             (None, Some(SketchCurveGeometry::Conic { geometry, .. })) => {
                 let poles = geometry.poles();
-                let curve3d = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+                let Ok(curve3d) = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
                     geometry.degree(),
                     geometry.knots_copy(),
                     poles
@@ -838,8 +839,9 @@ pub(crate) fn project_spatial_sketch_design(
                         .collect(),
                     Some(poles.weights().collect()),
                     false,
-                )
-                .map_err(|_| "conic")?;
+                ) else {
+                    return Ok(Err("conic"));
+                };
                 SpatialSketchGeometry::nurbs(curve3d).ok_or("conic")
             }
         };

@@ -11,7 +11,7 @@ use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks};
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::{parallel, InlineSurface, SolvedSurfaceGeometry, Surface};
 use cadmpeg_ir::ids::BodyId;
-use cadmpeg_ir::math::Portable;
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::queries::state_view::StateChains;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{Body, Face, Region, Shell};

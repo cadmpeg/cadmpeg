@@ -22,7 +22,6 @@ use cadmpeg_f3d_native::records::feature::path_features::{
     DesignRevolveConstruction, DesignRevolveTravel,
 };
 use cadmpeg_f3d_native::records::feature::swept_selection::DesignAxisSense;
-use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 
 const TARGET: &str = "the target of the extent";
@@ -177,7 +176,7 @@ fn span(
                     ),
                 ] {
                     let group = source.read.group_at(source.scope, record);
-                    assume_work_plane(group, source);
+                    let _ = group.and_then(|group| travel_plane(group, TARGET, source));
                     let selection = source.members(group, TARGET);
                     native_options.insert(key, NativeOption::Selection(selection));
                 }

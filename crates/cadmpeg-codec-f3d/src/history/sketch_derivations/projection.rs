@@ -180,7 +180,7 @@ impl Projection {
                 same(center, arc.center)
                     && (radius - arc.radius()).abs() <= EPS_PROJECTION
                     && crate::design::face_resolve::parallel_vectors(
-                        normal.into(),
+                        *normal.as_raw(),
                         Vector3::new(0.0, 0.0, 1.0),
                         EPS_DIRECTION,
                     )
