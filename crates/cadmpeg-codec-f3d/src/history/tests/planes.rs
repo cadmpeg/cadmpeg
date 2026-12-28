@@ -121,17 +121,19 @@ fn mirror_plane_binding_falls_back_when_identity_has_no_persistent_value() {
     );
 
     {
+        let types =
+            crate::test_support::origin_types::origin_design_types("f3d:Design/MetaStream.dat", 39);
         bind_mirror_selection_planes(
             std::slice::from_mut(&mut scope),
-            std::slice::from_ref(&group),
-            std::slice::from_ref(&operand),
-            &[],
-            &[],
-            (std::slice::from_ref(&history), &HashMap::new()),
-            &crate::test_support::origin_types::origin_design_types(
-                "f3d:Design/MetaStream.dat",
-                39,
-            ),
+            &crate::history::selection::MirrorSelectionInputs {
+                groups: std::slice::from_ref(&group),
+                operands: std::slice::from_ref(&operand),
+                face_operands: &[],
+                identities: &[],
+                histories: std::slice::from_ref(&history),
+                scope_histories: &HashMap::new(),
+                design_types: &types,
+            },
         );
     };
 
@@ -139,26 +141,28 @@ fn mirror_plane_binding_falls_back_when_identity_has_no_persistent_value() {
     assert_eq!(
         construction.plane,
         cadmpeg_f3d_native::records::feature::patterns::DesignPlane::from_parts(
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
                 .expect("finite plane origin"),
-            cadmpeg_ir::units::FiniteVector3::new(Vector3::new(0.0, 0.0, 1.0))
+            cadmpeg_ir::scalar::FiniteVector3::new(Vector3::new(0.0, 0.0, 1.0))
                 .expect("finite plane normal")
         )
     );
 
     operand.primary_identity = 44;
     {
+        let types =
+            crate::test_support::origin_types::origin_design_types("f3d:Design/MetaStream.dat", 39);
         bind_mirror_selection_planes(
             std::slice::from_mut(&mut scope),
-            std::slice::from_ref(&group),
-            std::slice::from_ref(&operand),
-            &[],
-            &[],
-            (std::slice::from_ref(&history), &HashMap::new()),
-            &crate::test_support::origin_types::origin_design_types(
-                "f3d:Design/MetaStream.dat",
-                39,
-            ),
+            &crate::history::selection::MirrorSelectionInputs {
+                groups: std::slice::from_ref(&group),
+                operands: std::slice::from_ref(&operand),
+                face_operands: &[],
+                identities: &[],
+                histories: std::slice::from_ref(&history),
+                scope_histories: &HashMap::new(),
+                design_types: &types,
+            },
         );
     };
 
@@ -166,9 +170,9 @@ fn mirror_plane_binding_falls_back_when_identity_has_no_persistent_value() {
     assert_eq!(
         construction.plane,
         cadmpeg_f3d_native::records::feature::patterns::DesignPlane::from_parts(
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                 .expect("finite plane origin"),
-            cadmpeg_ir::units::FiniteVector3::new(Vector3::new(1.0, 0.0, 0.0))
+            cadmpeg_ir::scalar::FiniteVector3::new(Vector3::new(1.0, 0.0, 0.0))
                 .expect("finite plane normal")
         )
     );
@@ -533,12 +537,15 @@ fn bound_mirror_plane_with_history_count(
         .collect::<Vec<_>>();
     bind_mirror_selection_planes(
         std::slice::from_mut(&mut scope),
-        std::slice::from_ref(&group),
-        std::slice::from_ref(&operand),
-        &[],
-        &identities,
-        (&histories, &HashMap::new()),
-        design_types,
+        &crate::history::selection::MirrorSelectionInputs {
+            groups: std::slice::from_ref(&group),
+            operands: std::slice::from_ref(&operand),
+            face_operands: &[],
+            identities: &identities,
+            histories: &histories,
+            scope_histories: &HashMap::new(),
+            design_types,
+        },
     );
     scope
         .mirror_construction()
@@ -577,8 +584,8 @@ fn an_origin_plane_identity_keeps_its_plane_when_an_asm_face_shares_it() {
     use cadmpeg_ir::math::{Point3, Vector3};
     let plane = |origin, normal| {
         cadmpeg_f3d_native::records::feature::patterns::DesignPlane::from_parts(
-            cadmpeg_ir::units::FinitePoint3::new(origin).expect("finite plane origin"),
-            cadmpeg_ir::units::FiniteVector3::new(normal).expect("finite plane normal"),
+            cadmpeg_ir::scalar::FinitePoint3::new(origin).expect("finite plane origin"),
+            cadmpeg_ir::scalar::FiniteVector3::new(normal).expect("finite plane normal"),
         )
     };
     let historical = plane(Point3::new(1.0, 2.0, 3.0), Vector3::new(0.0, 0.0, 1.0));
@@ -744,17 +751,19 @@ fn a_compact_plane_selection_without_a_usable_face_assumes_the_next_work_plane()
                 "next_record_index": 42, "next_byte_offset": 29
             }))
             .expect("mirror plane selection");
+        let types =
+            crate::test_support::origin_types::origin_design_types("f3d:Design/MetaStream.dat", 39);
         bind_mirror_selection_planes(
             std::slice::from_mut(&mut scope),
-            std::slice::from_ref(&group),
-            std::slice::from_ref(&operand),
-            &[],
-            &[],
-            (histories, &HashMap::new()),
-            &crate::test_support::origin_types::origin_design_types(
-                "f3d:Design/MetaStream.dat",
-                39,
-            ),
+            &crate::history::selection::MirrorSelectionInputs {
+                groups: std::slice::from_ref(&group),
+                operands: std::slice::from_ref(&operand),
+                face_operands: &[],
+                identities: &[],
+                histories,
+                scope_histories: &HashMap::new(),
+                design_types: &types,
+            },
         );
         let construction = scope.mirror_construction().expect("mirror construction");
         (
@@ -962,12 +971,15 @@ fn a_construction_plane_identity_names_its_work_plane_without_an_assumption() {
         let mut scopes = [mirror, work_plane];
         bind_mirror_selection_planes(
             &mut scopes,
-            std::slice::from_ref(&group),
-            std::slice::from_ref(&operand),
-            &[],
-            &[],
-            (histories, &HashMap::new()),
-            &types,
+            &crate::history::selection::MirrorSelectionInputs {
+                groups: std::slice::from_ref(&group),
+                operands: std::slice::from_ref(&operand),
+                face_operands: &[],
+                identities: &[],
+                histories,
+                scope_histories: &HashMap::new(),
+                design_types: &types,
+            },
         );
         let construction = scopes[0]
             .mirror_construction()
@@ -1141,12 +1153,15 @@ fn an_origin_plane_selection_outranks_a_face_reading_with_a_later_recipe() {
         let mut scopes = [mirror];
         bind_mirror_selection_planes(
             &mut scopes,
-            std::slice::from_ref(&group),
-            std::slice::from_ref(&operand),
-            std::slice::from_ref(&face),
-            &[],
-            (std::slice::from_ref(&history), &HashMap::new()),
-            &types,
+            &crate::history::selection::MirrorSelectionInputs {
+                groups: std::slice::from_ref(&group),
+                operands: std::slice::from_ref(&operand),
+                face_operands: std::slice::from_ref(&face),
+                identities: &[],
+                histories: std::slice::from_ref(&history),
+                scope_histories: &HashMap::new(),
+                design_types: &types,
+            },
         );
         scopes[0]
             .mirror_construction()
@@ -1164,7 +1179,7 @@ fn an_origin_plane_selection_outranks_a_face_reading_with_a_later_recipe() {
 #[test]
 fn origin_mirror_planes_do_not_require_a_unique_history_pair() {
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
     let types =
         crate::test_support::origin_types::origin_design_types("f3d:Design/MetaStream.dat", 39);

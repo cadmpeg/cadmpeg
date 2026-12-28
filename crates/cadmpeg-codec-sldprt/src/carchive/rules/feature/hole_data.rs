@@ -2,11 +2,13 @@
 //! Fixed headers in a Hole Wizard catalogue record.
 
 use crate::carchive::reader::{bad, Reader, Res, V};
+use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::{
     hole_instance_tail as instance_tail, hole_wizard_catalog_tail as tail,
     hole_wizard_catalog_tail_short as short_tail, hole_wizard_data_header as header,
     hole_wizard_face_form_lead as face_lead, hole_wizard_second_data_form as second,
 };
+use cadmpeg_core::decode::View;
 
 const CATALOG_CELL_OFFSET: usize = short_tail::LEN;
 const CATALOG_CELL_LEN: usize = tail::LEN - CATALOG_CELL_OFFSET;
@@ -48,11 +50,49 @@ pub(super) struct Header {
     pub(super) depth: f64,
 }
 
+pub(crate) const THIRD_WORDS: [u32; 2] = [0, 3];
+
+/// Checks whether a Hole Wizard data header slice holds `header::ONE_VALUE`.
+pub(crate) fn data_header_valid(bytes: &[u8]) -> bool {
+    View::u32_le_at(bytes, header::ONE) == Some(header::ONE_VALUE)
+}
+
+/// Checks whether a 56-byte slice holds the second Hole Wizard data form.
+pub(crate) fn is_second_form(bytes: &[u8]) -> bool {
+    let f64_is = |at: usize, value: f64| {
+        View::f64_le_at(bytes, at).map(f64::to_bits) == Some(value.to_bits())
+    };
+    f64_is(second::FIRST_SIGN, second::FIRST_SIGN_VALUE)
+        && f64_is(second::FIRST_UNIT, second::FIRST_UNIT_VALUE)
+        && f64_is(second::SECOND_UNIT, second::SECOND_UNIT_VALUE)
+        && f64_is(second::SECOND_SIGN, second::SECOND_SIGN_VALUE)
+        && View::u32_le_at(bytes, second::SEPARATOR) == Some(second::SEPARATOR_VALUE)
+        && f64_is(second::DEPTH, second::DEPTH_VALUE)
+        && View::u32_le_at(bytes, second::ONE) == Some(second::ONE_VALUE)
+}
+
+/// Steps over the two leading names, three words, and three catalogue
+/// designation strings (standard, type, size) of a Hole Wizard record.
+pub(super) fn read_designation(reader: &mut Reader<'_>) -> Res<()> {
+    reader.skip_cstring()?;
+    reader.skip_cstring()?;
+    reader.u32()?;
+    reader.u32()?;
+    reader.u32()?;
+    reader.skip_cstring()?;
+    reader.skip_cstring()?;
+    reader.skip_cstring()?;
+    Ok(())
+}
+
 /// Reads the data header and steps past it (§2). Its leading f64 is the
-/// diameter.
+/// depth (or zero).
 pub(super) fn read_header(reader: &mut Reader<'_>) -> Res<Header> {
     let start = reader.p;
-    if reader.pu32(start + header::ONE)? != header::ONE_VALUE {
+    if start + header::LEN > reader.len() {
+        return Err(crate::carchive::reader::Stop::End(start));
+    }
+    if !data_header_valid(reader.slice(start, header::LEN)) {
         return Err(bad(format!("hole data header at +{start}")));
     }
     let depth = reader.pf64(start + header::DEPTH)?;
@@ -118,7 +158,7 @@ pub(super) fn take_short_catalog_prefix(reader: &mut Reader<'_>) -> bool {
         && reader.pu32(at + short_tail::SECOND_ONE) == Ok(short_tail::SECOND_ONE_VALUE)
         && reader.pu32(at + short_tail::SENTINEL) == Ok(short_tail::SENTINEL_VALUE)
         && (at + short_tail::LEN == reader.len() || super::objat(reader, at + short_tail::LEN))
-        && !reader.eq(at + tail::LEN, &[0xff, 0xfe, 0xff]);
+        && !reader.eq(at + tail::LEN, &STRING_MARKER);
     if ends {
         reader
             .layout_assumptions
@@ -152,12 +192,7 @@ pub(super) fn read_catalog_tail(reader: &mut Reader<'_>) -> Res<[u8; CATALOG_CEL
 /// reports it as a layout assumption ([`CLOSE_ABSENT_ASSUMED`]).
 pub(super) fn ends_after_catalogue_names(reader: &mut Reader<'_>) -> bool {
     let at = reader.p;
-    let ends = at == reader.len()
-        || super::objat(reader, at)
-        || matches!(
-            super::named_object_start(reader, at + 4, false),
-            Ok(Some(start)) if start == at
-        );
+    let ends = at == reader.len() || super::objat(reader, at) || super::named_object_at(reader, at);
     if ends {
         reader
             .layout_assumptions
@@ -341,7 +376,7 @@ pub(super) fn read_body_scope(reader: &mut Reader<'_>) -> Res<super::V> {
     let Some(count) = count else {
         return Ok(V::None);
     };
-    if count > super::HOLE_BODY_IDS {
+    if count > super::BODY_SELECTOR_IDS {
         return Err(bad("hole body ids"));
     }
     let ids = u32s(reader, count)?;

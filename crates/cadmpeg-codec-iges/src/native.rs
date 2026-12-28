@@ -393,17 +393,7 @@ struct NativeDefinitionLevels {
     levels: Vec<Option<i64>>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum PrimitiveSolidKind {
-    Block,
-    RightAngularWedge,
-    RightCircularCylinder,
-    RightCircularConeFrustum,
-    Sphere,
-    Torus,
-    Ellipsoid,
-}
+use crate::entities::csg::{primitive_layout, PrimitiveLayout, PrimitiveSolidKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -1677,7 +1667,7 @@ struct NativeDrawing {
 #[derive(Clone)]
 struct OccurrenceDefinition {
     members: Vec<u32>,
-    transform: Transform,
+    transform: Option<Transform>,
 }
 
 struct NativeEntity<'a> {
@@ -1868,9 +1858,13 @@ impl OccurrenceExpansion<'_, '_> {
             malformed_placement_sequences.insert(instance_sequence);
             return Ok(None);
         };
+        let Some(definition_transform) = definition.transform else {
+            malformed_placement_sequences.insert(instance_sequence);
+            return Ok(None);
+        };
         let Ok(definition_world) = parent
             .compose(local)
-            .and_then(|world| world.compose(definition.transform))
+            .and_then(|world| world.compose(definition_transform))
         else {
             malformed_placement_sequences.insert(instance_sequence);
             return Ok(None);
@@ -2728,57 +2722,16 @@ pub(crate) fn store(
     {
         let record = by_directory.get(&entry.sequence).copied();
         let number = |index| record.and_then(|record| record.number(index));
-        let (kind, dimension_names, origin_start, x_axis_start, z_axis_start): (
-            PrimitiveSolidKind,
-            &[&str],
-            usize,
-            Option<usize>,
-            Option<usize>,
-        ) = match entry.entity_type {
-            150 => (
-                PrimitiveSolidKind::Block,
-                &["x_length", "y_length", "z_length"],
-                4,
-                Some(7),
-                Some(10),
-            ),
-            152 => (
-                PrimitiveSolidKind::RightAngularWedge,
-                &["x_length", "y_length", "z_length", "top_x_length"],
-                5,
-                Some(8),
-                Some(11),
-            ),
-            154 => (
-                PrimitiveSolidKind::RightCircularCylinder,
-                &["height", "radius"],
-                3,
-                None,
-                Some(6),
-            ),
-            156 => (
-                PrimitiveSolidKind::RightCircularConeFrustum,
-                &["height", "large_radius", "small_radius"],
-                4,
-                None,
-                Some(7),
-            ),
-            158 => (PrimitiveSolidKind::Sphere, &["radius"], 2, None, None),
-            160 => (
-                PrimitiveSolidKind::Torus,
-                &["major_radius", "minor_radius"],
-                3,
-                None,
-                Some(6),
-            ),
-            168 => (
-                PrimitiveSolidKind::Ellipsoid,
-                &["x_radius", "y_radius", "z_radius"],
-                4,
-                Some(7),
-                Some(10),
-            ),
-            _ => continue,
+        let Some(PrimitiveLayout {
+            kind,
+            dimension_names,
+            origin_start,
+            x_axis_start,
+            z_axis_start,
+            ..
+        }) = primitive_layout(entry.entity_type)
+        else {
+            continue;
         };
 
         let mut dimensions = BTreeMap::new();
@@ -5041,11 +4994,17 @@ pub(crate) fn store(
         &mut overdeclared_counts,
         global.global_table(),
     )?;
-    let fem_entities = fem::build(directory, &by_directory, &parameter_resolver)?;
+    let fem_entities = fem::build(
+        directory,
+        &by_directory,
+        &parameter_resolver,
+        &mut overdeclared_counts,
+    )?;
     let occurrence_matrices = global
         .length_context()
         .map(|context| context.matrix_context());
     let mut malformed_definition_sequences = Vec::new();
+    let mut malformed_placement_sequences = std::collections::BTreeSet::new();
     let mut all_occurrence_definitions = BTreeMap::new();
     for entry in directory
         .iter()
@@ -5063,38 +5022,32 @@ pub(crate) fn store(
                 entry.sequence,
                 OccurrenceDefinition {
                     members: Vec::new(),
-                    transform: Transform::identity(),
+                    transform: Some(Transform::identity()),
                 },
             );
             continue;
         };
-        let mut malformed = false;
+        let mut malformed_members = false;
         let mut members = Vec::new();
-        for index in 0..count {
-            let member = record
-                .integer(4 + index)
-                .and_then(stated_sequence)
-                .filter(|sequence| entries.contains_key(sequence));
-            match member {
-                Some(member) => {
-                    members.push(member);
-                }
-                None => malformed = true,
+        for member in crate::entities::structure::definition_member_pointers(record, count) {
+            match member.filter(|sequence| entries.contains_key(sequence)) {
+                Some(member) => members.push(member),
+                None => malformed_members = true,
             }
         }
         let transform = if let Some(matrices) = occurrence_matrices {
             match entry_transform(entry, &entries, &by_directory, matrices, ctx) {
-                Ok(transform) => transform,
+                Ok(transform) => Some(transform),
                 Err(error) => {
                     error.non_resource()?;
-                    malformed = true;
-                    Transform::identity()
+                    malformed_placement_sequences.insert(entry.sequence);
+                    None
                 }
             }
         } else {
-            Transform::identity()
+            Some(Transform::identity())
         };
-        if malformed {
+        if malformed_members {
             malformed_definition_sequences.push(entry.sequence);
         }
         all_occurrence_definitions
@@ -5177,7 +5130,6 @@ pub(crate) fn store(
     let mut product_occurrences = Vec::new();
     let mut output_truncated_at = None;
     let mut depth_truncated_at = None;
-    let mut malformed_placement_sequences = std::collections::BTreeSet::new();
     if let Some(matrices) = occurrence_matrices {
         if let Some(admission) = structure_admitted {
             for sequence in admission.placement_rejections.iter().filter_map(

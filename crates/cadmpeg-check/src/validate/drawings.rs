@@ -229,7 +229,7 @@ mod tests {
         TemplateGeometry, View, ViewDerivation,
     };
     use cadmpeg_ir::scalar::PositiveLength;
-    use cadmpeg_ir::units::{FiniteVector, NonzeroVector, UnitVector2};
+    use cadmpeg_ir::scalar::{FiniteVector, NonzeroVector, UnitVector2};
 
     fn drawing_id(name: &str) -> DrawingId {
         DrawingId::mint(format!("test:model:drawing#{name}")).unwrap()

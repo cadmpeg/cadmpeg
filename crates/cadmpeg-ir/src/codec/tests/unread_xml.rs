@@ -4,10 +4,10 @@
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
-use super::super::loss::DecodeLossCode;
 use super::super::DecodeResult;
 use super::decoded;
 use crate::examples::unit_cube;
+use crate::report::loss::decode::DecodeLossCode;
 use crate::report::strictness::Strictness;
 use crate::report::Severity;
 
@@ -30,6 +30,7 @@ fn unread_doctype_parts_are_charged_once_as_decode_losses() {
             decoded(unit_cube().expect("valid unit cube fixture")),
             crate::format_id!("test"),
             &Strictness::default(),
+            crate::codec::ContentDigest::Record,
         )
         .expect("decode result")
     };

@@ -43,7 +43,7 @@ fn doubled_line() -> PcurveGeometry {
 }
 
 fn is_non_finite_point2(
-    value: Result<crate::units::FinitePoint2, EvaluationFailure<Point2>>,
+    value: Result<crate::scalar::FinitePoint2, EvaluationFailure<Point2>>,
     u: impl Fn(f64) -> bool,
     v: impl Fn(f64) -> bool,
 ) -> bool {
@@ -380,7 +380,7 @@ fn pcurve_tangents_whose_helper_quotient_overflows_report_the_tangent_they_reach
             &polar,
             0.0
         )
-        .map(crate::units::FinitePoint2::get),
+        .map(crate::scalar::FinitePoint2::get),
         Ok(Point2::new(0.0, 0.0))
     );
     assert_eq!(
@@ -644,7 +644,7 @@ fn a_replica_whose_placement_overflows_reports_the_point_it_reached() {
             -f64::MAX,
             2.0
         )
-        .map(crate::units::FinitePoint3::get),
+        .map(crate::scalar::FinitePoint3::get),
         Ok(Point3::new(0.0, 2.0, 0.0))
     );
 }
@@ -840,7 +840,7 @@ fn acyclic_replica_chain_beyond_sixty_four_frames_retains_its_point() {
             &source,
             0.25
         )
-        .map(crate::units::FinitePoint3::get),
+        .map(crate::scalar::FinitePoint3::get),
         expected
     );
     let budget = WorkBudget::new(usize::MAX);
@@ -849,7 +849,7 @@ fn acyclic_replica_chain_beyond_sixty_four_frames_retains_its_point() {
             .within_work_slice(&budget, |admission| model_curve_point_by_id(
                 admission, &index, &source, 0.25
             ))
-            .map(crate::units::FinitePoint3::get),
+            .map(crate::scalar::FinitePoint3::get),
         expected
     );
     assert!(!budget.exhausted());
@@ -923,7 +923,7 @@ fn a_tolerant_intersection_reads_the_point_of_a_pcurve_whose_placed_tangent_over
             &curve,
             0.0
         )
-        .map(crate::units::FinitePoint3::get),
+        .map(crate::scalar::FinitePoint3::get),
         Ok(Point3::new(0.0, 0.0, 0.0))
     );
 }
@@ -1004,7 +1004,7 @@ fn a_contact_track_evaluates_its_support_where_its_offset_pcurve_point_overflows
         pcurve: Some(pcurve),
         ..RollingBallSide::new(
             VariableBlendSupportKind::Surface,
-            crate::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("finite location"),
+            crate::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("finite location"),
         )
     };
     let overflowing = side(PcurveGeometry::Offset(
@@ -1086,10 +1086,11 @@ fn a_nurbs_surface_whose_second_partial_overflows_keeps_its_first_partials() {
             &surface,
             0.0,
             0.5,
+            None,
         ),
         crate::eval::admission::EvaluationAdmission::Standard
             .within_work_slice(&budget, |admission| {
-                crate::eval::nurbs_surface_partials(admission, &surface, 0.0, 0.5)
+                crate::eval::nurbs_surface_partials(admission, &surface, 0.0, 0.5, None)
             }),
     ] {
         let partials = partials.expect("first partials").into_raw();
@@ -1104,11 +1105,14 @@ fn a_nurbs_surface_whose_second_partial_overflows_keeps_its_first_partials() {
             &surface,
             0.0,
             0.5,
+            None,
         ),
-        crate::eval::admission::EvaluationAdmission::Standard
-            .within_work_slice(&budget, |admission| {
-                crate::eval::nurbs_surface_second_partials(admission, &surface, 0.0, 0.5)
-            }),
+        crate::eval::admission::EvaluationAdmission::Standard.within_work_slice(
+            &budget,
+            |admission| {
+                crate::eval::nurbs_surface_second_partials(admission, &surface, 0.0, 0.5, None)
+            },
+        ),
     ] {
         assert_eq!(
             second.map(crate::eval::SurfaceSecondPartials::into_raw),
@@ -1262,7 +1266,7 @@ fn an_arena_nurbs_surface_whose_partial_overflows_has_its_finite_point_on_both_i
                 5.0e-301,
                 0.5
             )
-            .map(crate::units::FinitePoint3::get),
+            .map(crate::scalar::FinitePoint3::get),
             Ok(Point3::new(5.0e9, 0.5, 0.0))
         );
         assert_eq!(
@@ -1272,7 +1276,7 @@ fn an_arena_nurbs_surface_whose_partial_overflows_has_its_finite_point_on_both_i
                         admission, &index, surface, 5.0e-301, 0.5,
                     )
                 })
-                .map(crate::units::FinitePoint3::get),
+                .map(crate::scalar::FinitePoint3::get),
             Ok(Point3::new(5.0e9, 0.5, 0.0))
         );
         assert!(matches!(
@@ -1360,7 +1364,7 @@ fn offset_surface_uses_normal_of_finite_partials_with_overflowing_cross() {
             0.0,
             0.0
         )
-        .map(crate::units::FinitePoint3::get),
+        .map(crate::scalar::FinitePoint3::get),
         Ok(Point3::new(0.0, 0.0, 1.0))
     );
 }

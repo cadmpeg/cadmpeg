@@ -24,9 +24,10 @@ use cadmpeg_ir::physics::{
     PrincipalInertia, RigidBody,
 };
 use cadmpeg_ir::products::{sole, JointId, Occurrence, Placements};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
+use cadmpeg_ir::transform::ProperRigidTransform;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, ProperRigidTransform};
 
 use cadmpeg_ir::physics::solver::SolverTarget;
 
@@ -359,33 +360,24 @@ impl super::Builder<'_, '_, '_, '_> {
                 .find(|freedom| crate::joint::instance(*freedom) == instance)?,
             _ => return None,
         };
-        let millimetres = self.scale;
-        let kilograms = self.kilograms_per_unit;
-        let degrees = 180.0 / std::f64::consts::PI;
-        let (position, response, limit) = match axis {
-            DriveAxis::Rotation { .. } => (
-                1.0 / degrees,
-                kilograms * millimetres * millimetres * degrees,
-                kilograms * millimetres * millimetres,
-            ),
-            DriveAxis::Translation { .. } => (self.scale, kilograms, kilograms * millimetres),
-        };
+        let factors =
+            crate::joint::DriveFactors::for_axis(axis, self.scale, self.kilograms_per_unit);
         Some(JointDrive {
             target_position: drive
                 .target_position
-                .and_then(|value| FiniteReal::new(value * position)),
+                .and_then(|value| FiniteReal::new(value * factors.position)),
             target_velocity: drive
                 .target_velocity
-                .and_then(|value| FiniteReal::new(value * position)),
+                .and_then(|value| FiniteReal::new(value * factors.position)),
             stiffness: drive
                 .stiffness
-                .and_then(|value| NonNegativeReal::new(value * response)),
+                .and_then(|value| NonNegativeReal::new(value * factors.response)),
             damping: drive
                 .damping
-                .and_then(|value| NonNegativeReal::new(value * response)),
+                .and_then(|value| NonNegativeReal::new(value * factors.response)),
             max_force: drive
                 .max_force
-                .and_then(|value| NonNegativeReal::new(value * limit)),
+                .and_then(|value| NonNegativeReal::new(value * factors.limit)),
             ..JointDrive::new(
                 axis,
                 if drive.acceleration {
@@ -564,14 +556,13 @@ impl super::Builder<'_, '_, '_, '_> {
             if feature.is_some() {
                 dropped.retain(|name| {
                     !(data.real_options.iter().any(|(option, value)| {
-                        let factor = if option.contains("coneAngle") {
-                            std::f64::consts::PI / 180.0
-                        } else if option == "physics:breakForce" {
-                            self.kilograms_per_unit * self.scale
-                        } else {
-                            self.kilograms_per_unit * self.scale * self.scale
-                        };
-                        option == name && (value * factor).is_finite()
+                        option == name
+                            && crate::joint::real_option_factor(
+                                option,
+                                self.scale,
+                                self.kilograms_per_unit,
+                            )
+                            .is_some_and(|factor| (value * factor).is_finite())
                     }) || data.bool_options.iter().any(|(option, _)| option == name)
                         || (data.cone_axis.is_some() && name == "physics:axis"))
                 });
@@ -644,15 +635,15 @@ impl super::Builder<'_, '_, '_, '_> {
         }
         for (name, value) in &data.real_options {
             use cadmpeg_ir::design::options::NativeOption;
+            let Some(factor) =
+                crate::joint::real_option_factor(name, self.scale, self.kilograms_per_unit)
+            else {
+                continue;
+            };
             let option = if name.contains("coneAngle") {
-                cadmpeg_ir::scalar::Angle::new(value.to_radians())
+                cadmpeg_ir::scalar::Angle::new(value * factor)
                     .map(|value| NativeOption::Angle(Dimension::Literal(value)))
             } else {
-                let factor = if name == "physics:breakForce" {
-                    self.kilograms_per_unit * self.scale
-                } else {
-                    self.kilograms_per_unit * self.scale * self.scale
-                };
                 FiniteReal::new(value * factor)
                     .map(|value| NativeOption::Real(Dimension::Literal(value)))
             };

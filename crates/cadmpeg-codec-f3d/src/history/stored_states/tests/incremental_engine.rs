@@ -55,7 +55,7 @@ fn step_serially(
     use crate::design_v11::states::steps::{Current, Stepper};
 
     let targets = wanted.iter().rev().cloned().map(Some).collect::<Vec<_>>();
-    let topology = cadmpeg_ir::document::Topology::default();
+    let topology = cadmpeg_ir::brep::Topology::default();
     let geometry = Current::new(&topology);
     let names = std::collections::HashSet::new();
     let mut stepper = Stepper::new(targets, false, &geometry, &names, "");
@@ -395,8 +395,8 @@ fn t21_t24_subphase_wave_parity_across_workers_and_cow_o_delta_scaling() {
     use cadmpeg_asm::history::MemoryLedger;
     use cadmpeg_ir::ids::PointId;
     use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::topology::Point;
-    use cadmpeg_ir::units::FinitePoint3;
 
     use super::super::row_snapshot::{PagedRowArena, RowOrderKey, SlotRevisionTree};
     use crate::design_v11::states::steps::{Current, Stepper};
@@ -413,7 +413,7 @@ fn t21_t24_subphase_wave_parity_across_workers_and_cow_o_delta_scaling() {
     let bytes = scale.history_smbh();
     let (current_bodies, wanted) = head_bodies_and_states(&bytes);
     let targets: Vec<Option<Want>> = wanted.iter().rev().cloned().map(Some).collect();
-    let empty_topo = cadmpeg_ir::document::Topology::default();
+    let empty_topo = cadmpeg_ir::brep::Topology::default();
     let current = Current::new(&empty_topo);
     let names = std::collections::HashSet::new();
 

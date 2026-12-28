@@ -310,7 +310,7 @@ pub(in crate::writer::generate::design::roster) fn losses(ctx: &Context<'_>) -> 
             ));
         }
     }
-    cadmpeg_ir::codec::write::record_residual_unavailable(
+    cadmpeg_ir::codec::write::ListedExportLoss::RecordResidualUnavailable.note(
         "F3D",
         "writes the sketch relations and dimensions with these values where f3d-open-items.md DR-901 and DR-917 state no rule",
         values,

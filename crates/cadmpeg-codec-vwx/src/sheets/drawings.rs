@@ -18,8 +18,8 @@ use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::pmi::Placement;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveReal};
+use cadmpeg_ir::scalar::{FiniteVector, NonzeroVector};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
 
 use crate::curves::{self, Shape2d};
 use crate::loss::VwxLossCode;

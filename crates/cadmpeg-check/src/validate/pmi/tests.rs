@@ -29,8 +29,8 @@ use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{FiniteVector, NonzeroVector};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
 
 fn named(text: &str) -> NativeName {
     NativeName::text(
@@ -1344,7 +1344,7 @@ fn a_datum_target_names_a_datum_and_is_placed_rigidly_in_one_definition() {
             ..Movable::new()
         })
     };
-    let up = cadmpeg_ir::units::NonzeroVector::new([0.0, 0.0, 1.0]);
+    let up = cadmpeg_ir::scalar::NonzeroVector::new([0.0, 0.0, 1.0]);
     assert_no_pmi_errors(&mut target(Some("datum"), rigid, moves(up), true, 2));
     assert_no_pmi_errors(&mut target(None, rigid, moves(up), false, 1));
     assert_no_pmi_errors(&mut target(None, None, moves(None), false, 2));
@@ -1361,4 +1361,34 @@ fn a_datum_target_names_a_datum_and_is_placed_rigidly_in_one_definition() {
         ir.model.pmi[1].unstated = Some(cadmpeg_ir::topology::Unstated::Members);
         assert_no_pmi_errors(&mut ir);
     }
+}
+
+#[test]
+fn long_acyclic_placement_annotation_chain_validates_without_stack_overflow() {
+    let count = 30_000;
+    let mut ir = CadIr::empty();
+    let id = |index: usize| PmiId::mint(format!("test:model:pmi#{index}")).expect("valid identity");
+    for index in 0..count {
+        let placement = if index + 1 < count {
+            Placement::Annotation {
+                on: id(index + 1),
+                at: None,
+                rotation: None,
+            }
+        } else {
+            Placement::Plane {
+                plane: Transform::identity(),
+                at: None,
+                rotation: None,
+            }
+        };
+        let presentation = Presentation::new(None, Some(placement), Vec::new());
+        ir.model.pmi.push(PmiAnnotation::new(
+            id(index),
+            Vec::new(),
+            PmiDefinition::Presentation(presentation),
+        ));
+    }
+    let findings = pmi_errors(&mut ir);
+    assert!(findings.is_empty(), "{findings:#?}");
 }

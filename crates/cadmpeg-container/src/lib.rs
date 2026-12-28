@@ -22,6 +22,7 @@ pub mod property_set;
 pub mod scan;
 
 pub use archive::evidence::PackageEvidence;
+pub use archive::local::cp437_to_latin1;
 pub use archive::write::member_options;
 pub use archive::{
     ArchiveSnapshot, EntryRecord, MemberPath, PhysicalSpan, ZipCompression, ZipSpanRole,

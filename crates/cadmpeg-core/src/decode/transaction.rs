@@ -45,6 +45,24 @@ pub(super) enum Event {
     },
 }
 
+impl Event {
+    fn is_batchable(self) -> bool {
+        match self {
+            Self::Charge(dimension, _, _) => !matches!(dimension, ResourceDimension::InputBytes),
+            Self::Leave | Self::Batch(_) => true,
+            Self::Available(_)
+            | Self::Allowance(_)
+            | Self::AllowanceUse(..)
+            | Self::Expand(_)
+            | Self::Space(_)
+            | Self::Xml(_)
+            | Self::OptionalOutput { .. }
+            | Self::Begin
+            | Self::End { .. } => false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct Charges {
     amounts: [u64; 3],
@@ -53,48 +71,63 @@ pub(super) struct Charges {
     minimum: i64,
 }
 
+impl Charges {
+    fn merge(&mut self, event: Event) -> bool {
+        match event {
+            Event::Charge(dimension, amount, _) => {
+                let slot = match dimension {
+                    ResourceDimension::DecompressedBytes => 0,
+                    ResourceDimension::RetainedBytes => 1,
+                    ResourceDimension::Entities => 2,
+                    ResourceDimension::RecursionDepth => {
+                        let Ok(delta) = i64::try_from(amount) else {
+                            return false;
+                        };
+                        let Some(depth) = self.depth.checked_add(delta) else {
+                            return false;
+                        };
+                        self.depth = depth;
+                        self.peak = self.peak.max(depth);
+                        return true;
+                    }
+                    ResourceDimension::InputBytes => return false,
+                };
+                let Some(total) = self.amounts[slot].checked_add(amount) else {
+                    return false;
+                };
+                self.amounts[slot] = total;
+                true
+            }
+            Event::Leave => {
+                let Some(depth) = self.depth.checked_sub(1) else {
+                    return false;
+                };
+                self.depth = depth;
+                self.minimum = self.minimum.min(depth);
+                true
+            }
+            Event::Batch(next) => match self.then(next) {
+                Some(joined) => {
+                    *self = joined;
+                    true
+                }
+                None => false,
+            },
+            _ => false,
+        }
+    }
+}
+
 pub(super) fn record(events: &mut Vec<Event>, event: Event) {
+    if !event.is_batchable() {
+        events.push(event);
+        return;
+    }
     let mut batch = match events.last() {
         Some(Event::Batch(batch)) => *batch,
         _ => Charges::default(),
     };
-    let compacted = match event {
-        Event::Charge(dimension, amount, _) => {
-            let index = match dimension {
-                ResourceDimension::DecompressedBytes => Some(0),
-                ResourceDimension::RetainedBytes => Some(1),
-                ResourceDimension::Entities => Some(2),
-                ResourceDimension::RecursionDepth => None,
-                ResourceDimension::InputBytes => {
-                    events.push(event);
-                    return;
-                }
-            };
-            if let Some(index) = index {
-                batch.amounts[index]
-                    .checked_add(amount)
-                    .map(|total| batch.amounts[index] = total)
-            } else {
-                i64::try_from(amount)
-                    .ok()
-                    .and_then(|delta| batch.depth.checked_add(delta))
-                    .map(|depth| {
-                        batch.depth = depth;
-                        batch.peak = batch.peak.max(depth);
-                    })
-            }
-        }
-        Event::Leave => batch.depth.checked_sub(1).map(|depth| {
-            batch.depth = depth;
-            batch.minimum = batch.minimum.min(depth);
-        }),
-        Event::Batch(next) => batch.then(next).map(|joined| batch = joined),
-        _ => {
-            events.push(event);
-            return;
-        }
-    };
-    if compacted.is_none() {
+    if !batch.merge(event) {
         events.push(event);
     } else if let Some(Event::Batch(last)) = events.last_mut() {
         *last = batch;
@@ -108,10 +141,7 @@ pub(super) struct Trace {
     events: RefCell<Option<Vec<Event>>>,
     recording: Cell<bool>,
     open: Cell<bool>,
-    amounts: [Cell<u64>; 3],
-    depth: Cell<i64>,
-    peak: Cell<i64>,
-    minimum: Cell<i64>,
+    batch: Cell<Charges>,
 }
 
 impl Trace {
@@ -120,29 +150,27 @@ impl Trace {
         if !self.recording.get() {
             return;
         }
-        let merged = match event {
-            Event::Charge(dimension, amount, _) => match dimension {
-                ResourceDimension::InputBytes => return self.push(event),
-                ResourceDimension::RecursionDepth => self.enter(amount),
-                ResourceDimension::DecompressedBytes => self.add(0, amount),
-                ResourceDimension::RetainedBytes => self.add(1, amount),
-                ResourceDimension::Entities => self.add(2, amount),
-            },
-            Event::Leave => {
-                self.open_group();
-                self.depth.get().checked_sub(1).map(|depth| {
-                    self.depth.set(depth);
-                    self.minimum.set(self.minimum.get().min(depth));
-                })
+        if self.open.get() {
+            let mut batch = self.batch.get();
+            if batch.merge(event) {
+                self.batch.set(batch);
+                return;
             }
-            Event::Batch(next) => {
-                self.open_group();
-                self.group().then(next).map(|joined| self.set_group(joined))
-            }
-            _ => return self.push(event),
-        };
-        if merged.is_none() {
             self.push(event);
+            return;
+        }
+        if !event.is_batchable() {
+            self.push(event);
+            return;
+        }
+        if let Some(events) = self.events.borrow_mut().as_mut() {
+            record(events, event);
+            if matches!(events.last(), Some(Event::Batch(_))) {
+                if let Some(Event::Batch(batch)) = events.pop() {
+                    self.batch.set(batch);
+                    self.open.set(true);
+                }
+            }
         }
     }
 
@@ -156,63 +184,10 @@ impl Trace {
         self.events.replace(events)
     }
 
-    #[inline]
-    fn add(&self, slot: usize, amount: u64) -> Option<()> {
-        self.open_group();
-        let total = self.amounts[slot].get().checked_add(amount)?;
-        self.amounts[slot].set(total);
-        Some(())
-    }
-
-    #[inline]
-    fn enter(&self, amount: u64) -> Option<()> {
-        let delta = i64::try_from(amount).ok()?;
-        self.open_group();
-        let depth = self.depth.get().checked_add(delta)?;
-        self.depth.set(depth);
-        self.peak.set(self.peak.get().max(depth));
-        Some(())
-    }
-
-    fn group(&self) -> Charges {
-        Charges {
-            amounts: self.amounts.each_ref().map(Cell::get),
-            depth: self.depth.get(),
-            peak: self.peak.get(),
-            minimum: self.minimum.get(),
-        }
-    }
-
-    fn set_group(&self, group: Charges) {
-        for (cell, amount) in self.amounts.iter().zip(group.amounts) {
-            cell.set(amount);
-        }
-        self.depth.set(group.depth);
-        self.peak.set(group.peak);
-        self.minimum.set(group.minimum);
-    }
-
-    #[inline]
-    fn open_group(&self) {
-        if self.open.get() {
-            return;
-        }
-        let mut events = self.events.borrow_mut();
-        let group = match events.as_mut().and_then(|events| events.last()) {
-            Some(&Event::Batch(group)) => {
-                events.as_mut().and_then(Vec::pop);
-                group
-            }
-            _ => Charges::default(),
-        };
-        self.set_group(group);
-        self.open.set(true);
-    }
-
     fn close_group(&self) {
         if self.open.replace(false) {
             if let Some(events) = self.events.borrow_mut().as_mut() {
-                events.push(Event::Batch(self.group()));
+                events.push(Event::Batch(self.batch.get()));
             }
         }
     }

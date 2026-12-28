@@ -15,7 +15,7 @@ use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 
 use super::super::{records, Located};
-use crate::document::Topology;
+use crate::brep::Topology;
 use crate::identity_hash::FastBuildHasher;
 use crate::index::identities::{FlatStrMap, IdentitySet};
 use crate::index::ModelIndex;
@@ -489,11 +489,11 @@ impl Drop for Marks {
 #[cfg(test)]
 mod tests {
     use super::RefGraph;
-    use crate::document::Topology;
+    use crate::brep::Topology;
     use crate::ids::PointId;
     use crate::math::Point3;
+    use crate::scalar::FinitePoint3;
     use crate::topology::Point;
-    use crate::units::FinitePoint3;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
     fn make_point(id: &str, x: f64) -> Point {

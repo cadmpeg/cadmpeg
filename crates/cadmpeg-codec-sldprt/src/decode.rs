@@ -38,22 +38,23 @@ use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+use cadmpeg_ir::changes::projection::project_layer;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::design::projection::project_layer;
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, FaceId, UnknownId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::topology::Color;
+use cadmpeg_ir::SourceMeta;
 
 use crate::design_read::configurations::Configuration;
 use crate::design_read::nodes::Role;
 use crate::design_read::DesignRead;
 use crate::loss::SldprtLossCode;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
-use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 mod retention;
@@ -277,6 +278,7 @@ fn decode_scan_with_workers(
             parasolid_owner_unread,
             site_given_up,
         )?;
+        crate::swift::append_unsupported_annotation_losses(ctx, &scan, &mut report.losses)?;
         report.losses.append(&mut source_losses);
         report.transfer = cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {};
         let decoded = decode_result(
@@ -4421,7 +4423,6 @@ fn build_geometry_report(
 ) -> Result<DecodeBody, CodecError> {
     let mut losses = brep_losses(decoded);
     append_parasolid_container_losses(scan, &mut losses);
-    append_swift_pmi_losses(ctx, scan, &mut losses)?;
     classification.append_losses(&mut losses);
     Ok({
         let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
@@ -4699,7 +4700,20 @@ fn project_design_history(
             read: DesignRead {
                 nodes: crate::node_read::read(histories, &datums, lanes)?,
                 configurations: crate::configuration::read(histories)?,
-                parameters: crate::history::parameters::project_parameters(ctx, histories)?,
+                parameters: {
+                    let mut parameters =
+                        crate::history::parameters::project_parameters(ctx, histories)?;
+                    let unit = crate::design_v11::length_unit(scan);
+                    if unit.is_some() {
+                        crate::history::parameters::evaluate_parameters(
+                            ctx,
+                            histories,
+                            &mut parameters,
+                            unit,
+                        )?;
+                    }
+                    parameters
+                },
                 ..DesignRead::default()
             },
             datums,
@@ -4754,7 +4768,16 @@ fn project_design_history(
         pmi_dimensions,
         &nodes,
     );
-    let parameters = crate::history::parameters::project_parameters(ctx, &parameter_projection)?;
+    let mut parameters =
+        crate::history::parameters::project_parameters(ctx, &parameter_projection)?;
+    if part.length_unit.is_some() {
+        crate::history::parameters::evaluate_parameters(
+            ctx,
+            &parameter_projection,
+            &mut parameters,
+            part.length_unit,
+        )?;
+    }
     let projection = crate::configuration::project_configuration_design_states(
         ctx,
         &parameters,
@@ -4839,7 +4862,7 @@ fn complete_resolved_configuration_parameter_snapshots(read: &mut DesignRead) {
 
 fn mark_active_configuration(
     configurations: &mut [Configuration],
-    source: Option<&cadmpeg_ir::document::SourceMeta>,
+    source: Option<&cadmpeg_ir::SourceMeta>,
 ) {
     let selectors = configurations
         .iter()
@@ -4853,7 +4876,7 @@ fn mark_active_configuration(
 
 fn assign_configuration_bodies(
     configurations: &mut Vec<Configuration>,
-    source: Option<&cadmpeg_ir::document::SourceMeta>,
+    source: Option<&cadmpeg_ir::SourceMeta>,
     configuration_bodies: Vec<(usize, Vec<cadmpeg_ir::ids::BodyId>)>,
     scan: Option<&ContainerScan<'_>>,
 ) -> Result<(), CodecError> {
@@ -4953,7 +4976,7 @@ fn assign_configuration_bodies(
 
 fn bind_active_configuration_partition(
     configurations: &mut [Configuration],
-    source: Option<&cadmpeg_ir::document::SourceMeta>,
+    source: Option<&cadmpeg_ir::SourceMeta>,
 ) -> Option<(u32, usize)> {
     let active_index = source
         .and_then(|source| source.attributes.get("active_parasolid_block"))
@@ -5250,7 +5273,6 @@ fn build_container_report(
         );
     }
     append_parasolid_container_losses(scan, &mut losses);
-    append_swift_pmi_losses(ctx, scan, &mut losses)?;
     classification.append_losses(&mut losses);
 
     Ok({
@@ -5271,6 +5293,9 @@ fn append_parasolid_container_losses(
 ) {
     for deviation in &scan.noncanonical {
         losses.push(SldprtLossCode::ContainerNoncanonical.note(deviation.clone()));
+    }
+    for section in &scan.solidworks.utf16_damaged {
+        losses.push(crate::container::utf16_damage_note(section));
     }
     for stream in &scan.compound_streams {
         if let Some(count) = stream.count_mismatch {
@@ -5297,27 +5322,6 @@ fn append_parasolid_container_losses(
         capped.count(),
         crate::parasolid::PROBE_WORK_PER_PAYLOAD_BYTE,
     )));
-}
-
-fn append_swift_pmi_losses(
-    ctx: &DecodeContext<'_>,
-    scan: &ContainerScan<'_>,
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<(), CodecError> {
-    let unsupported = crate::swift::unsupported_annotation_classes(ctx, scan)?;
-    if unsupported.is_empty() {
-        return Ok(());
-    }
-    let count = unsupported.values().sum::<usize>();
-    let classes = unsupported
-        .iter()
-        .map(|(class, class_count)| format!("{class} ({class_count})"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let message =
-        format!("{count} SWIFT semantic annotation(s) have no neutral PMI definition: {classes}.");
-    losses.push(SldprtLossCode::PmiSwiftAnnotationUnsupported.note(message));
-    Ok(())
 }
 
 #[cfg(test)]

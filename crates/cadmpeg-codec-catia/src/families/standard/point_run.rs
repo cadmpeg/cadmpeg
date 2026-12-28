@@ -16,17 +16,18 @@ use cadmpeg_core::decode::{DecodeDepth, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
-use cadmpeg_ir::geometry::{derive_reference_direction, SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
-use cadmpeg_ir::math::point_plane::PointPlane;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::numeric::point_plane::PointPlane;
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::reference::derive_reference_direction;
 use cadmpeg_ir::{AnnotationBuilder, CadIr, Exactness};
 
 use crate::closed_shell::Triangle;
 use crate::face_family::FaceFamilies;
-use crate::families::standard::fbb::{self, FbbFaceRun, EDGE_DELIMITER};
+use crate::families::standard::fbb::{self, FbbFaceRun};
 use crate::families::standard::records::{surface_prefixes, AnalyticSurfaceKind};
 use crate::families::FamilyOutput;
 use crate::layout::analytic_surface_cone as analytic_cone;
@@ -54,7 +55,6 @@ const COLLINEAR_CROSS: f64 = 1.0e-8;
 const NEWELL_PARALLEL: f64 = 1.0e-6;
 /// `03 <n> 01` plus two binary32 points. Shorter rows are not edges.
 pub(super) const MIN_ROW_BYTES: usize = 3 + 2 * 12;
-const VERTEX_RECORD_BYTES: usize = 15;
 const POINT_BYTES: usize = 12;
 
 pub(crate) struct Plane {
@@ -219,50 +219,12 @@ fn assemble(main: &[u8], surfaces: &[u8]) -> Option<ClosedSolid> {
 }
 
 fn parse_spine(main: &[u8]) -> Option<Spine> {
-    let run = fbb::largest_fbb_run(main)?;
-    let face_count = run.face_count();
-    if face_count == 0 {
-        return None;
-    }
-    let mut position = run.after_faces();
-    if main.get(position..position.checked_add(2)?) != Some(&[0x01, 0x01]) {
-        return None;
-    }
-    position = position.checked_add(2)?;
-    let count = parse_count(main, &mut position)?;
-    let rest = main.get(position..)?;
-    if count == 0 || count > rest.len() / MIN_ROW_BYTES || rest.first() != Some(&0x03) {
-        return None;
-    }
-    let mut rows = Vec::with_capacity(count);
-    for _ in 0..count {
-        let (points, next) = parse_point_row(main, position)?;
-        rows.push(points);
-        position = next;
-    }
-    let mut delimiters = 0usize;
-    while main.get(position..)?.starts_with(&EDGE_DELIMITER) {
-        position = position.checked_add(EDGE_DELIMITER.len())?;
-        delimiters = delimiters.checked_add(1)?;
-    }
-    if delimiters == 0 || main.get(position..position.checked_add(2)?) != Some(&[0x01, 0x06]) {
-        return None;
-    }
-    let (vertices, next) = parse_vertices(main, position)?;
-    if vertices.is_empty() {
-        return None;
-    }
-    if matches!(
-        main.get(next..next.checked_add(2)?),
-        Some(&[0x01, 0x01] | &[0x01, 0x02])
-    ) {
-        return None;
-    }
+    let tables = analytic::parse_tables_with_mode(main, &fbb::largest_fbb_run(main)?, true)?;
     Some(Spine {
-        face_start: run.face_start(),
-        face_count,
-        rows,
-        vertices,
+        face_start: tables.face_start,
+        face_count: tables.face_count,
+        rows: tables.rows,
+        vertices: tables.vertices,
     })
 }
 
@@ -277,28 +239,6 @@ pub(super) fn parse_point_row(bytes: &[u8], mut position: usize) -> Option<(Vec<
     position = position.checked_add(3)?;
     let mut points = Vec::with_capacity(count);
     for _ in 0..count {
-        points.push(read_point(bytes, position)?);
-        position = position.checked_add(POINT_BYTES)?;
-    }
-    Some((points, position))
-}
-
-pub(super) fn parse_vertices(bytes: &[u8], mut position: usize) -> Option<(Vec<[f64; 3]>, usize)> {
-    if bytes.get(position..position.checked_add(2)?) != Some(&[0x01, 0x06]) {
-        return None;
-    }
-    position = position.checked_add(2)?;
-    let count = parse_count(bytes, &mut position)?;
-    let rest = bytes.get(position..)?;
-    if count == 0 || count > rest.len() / VERTEX_RECORD_BYTES {
-        return None;
-    }
-    let mut points = Vec::with_capacity(count);
-    for _ in 0..count {
-        if bytes.get(position..position.checked_add(3)?) != Some(&[0x05, 0x08, 0x01]) {
-            return None;
-        }
-        position = position.checked_add(3)?;
         points.push(read_point(bytes, position)?);
         position = position.checked_add(POINT_BYTES)?;
     }
@@ -689,7 +629,7 @@ pub(super) fn point_run_id<T>(kind: &str, key: impl std::fmt::Display) -> Result
 where
     T: TryFrom<String, Error = cadmpeg_ir::ids::IdentityError>,
 {
-    T::try_from(format!("catia:point_run:{kind}#{key}")).map_err(CodecError::malformed)
+    crate::ids::scoped_id("point_run", kind, key, T::try_from)
 }
 
 #[cfg(test)]

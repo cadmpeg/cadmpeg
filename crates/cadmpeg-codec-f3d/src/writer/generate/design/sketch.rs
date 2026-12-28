@@ -30,8 +30,8 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::units::FinitePoint2;
 
 use crate::loss::F3dLossCode;
 use dimensions::{Candidate, PlannedDimension, Tolerances};
@@ -40,13 +40,13 @@ use super::super::reduce::named_loss;
 use super::expression;
 use super::item::unwritten_beside;
 use super::parameters::{OwnedParameter, ParameterPlan};
+use super::MIN_LINEAR_TOLERANCE;
 use cadmpeg_ir::design::units::UnitSymbol;
 
 /// The largest sine of the angle between a sketch normal and the normal of
 /// its origin plane.
 const NORMAL_SINE: f64 = 4.472_135_953_881_545e-5;
 const AXIS_TOLERANCE: f64 = 1e-9;
-const MIN_LINEAR_TOLERANCE: f64 = 1e-5;
 const MM_PER_CM: f64 = 10.0;
 const FULL_TURN: f64 = std::f64::consts::TAU;
 const TILTED: &str = "lies on a plane tilted from every origin plane";

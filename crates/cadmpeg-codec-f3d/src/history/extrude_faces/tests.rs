@@ -140,6 +140,9 @@ impl Fixture {
             std::slice::from_ref(&self.sketch),
             &mut Inputs {
                 resolution: ExtrudeFaceResolution {
+                    places: &crate::design::scope_members::OperandPlaces::of(std::slice::from_ref(
+                        &self.operand,
+                    )),
                     faces: &self.faces,
                     surfaces: &self.surfaces,
                     groups: std::slice::from_ref(&self.group),

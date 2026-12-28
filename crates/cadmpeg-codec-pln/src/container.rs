@@ -300,7 +300,7 @@ pub(crate) fn summary(
         }
     }
 
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         dialect::layers(opened.generation, declared),
         ContainerKind::Binary,
         entries,

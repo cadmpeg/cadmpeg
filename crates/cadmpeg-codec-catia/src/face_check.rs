@@ -19,6 +19,7 @@ use crate::face_carrier::points_on_carrier;
 use crate::face_carrier::Carriers;
 use crate::face_family::FaceFamilies;
 use crate::loss::CatiaLossCode;
+use crate::mesh_index::mesh_points;
 use crate::surface_distance::vertex_rounding;
 use crate::surfacic_mesh::group_vertices;
 
@@ -140,12 +141,7 @@ fn shown_faces<'a>(
                 continue;
             };
             if vertices.is_empty() {
-                vertices.extend(
-                    tessellation
-                        .vertices()
-                        .into_iter()
-                        .map(cadmpeg_ir::units::FinitePoint3::get),
-                );
+                vertices = mesh_points(tessellation);
             }
             let sag = tessellation
                 .chordal_deflection()
@@ -201,7 +197,7 @@ mod tests {
         position.z += 0.25;
         *point = cadmpeg_ir::topology::Point::new(
             point.id.clone(),
-            cadmpeg_ir::units::FinitePoint3::new(position).expect("finite"),
+            cadmpeg_ir::scalar::FinitePoint3::new(position).expect("finite"),
             None,
         );
         let charged = losses(&ir, &FaceFamilies::default());
