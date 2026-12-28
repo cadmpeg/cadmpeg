@@ -418,3 +418,24 @@ fn the_dictionary_names_take_from_the_budget() {
     assert_eq!(properties.attributes[0], ("file_name", "a".to_owned()));
     assert_eq!(parsed_within(&bytes, 23), Err(OVER_BUDGET));
 }
+
+#[test]
+fn drawing_profile_reads_standard_summary_and_user_properties() {
+    let bytes = summary(vec![
+        (2, Stored::Text("Drawing Title")),
+        (4, Stored::Text("Drawing Author")),
+        (18, Stored::Text("IRONCAD 2025")),
+    ]);
+    let properties =
+        super::read_drawing(View::over_retained(&bytes), &[SUMMARY], u64::MAX).unwrap();
+    assert!(properties.unread.is_empty(), "{:?}", properties.unread);
+    assert!(properties
+        .attributes
+        .contains(&("title", "Drawing Title".to_owned())));
+    assert!(properties
+        .attributes
+        .contains(&("author", "Drawing Author".to_owned())));
+    assert!(properties
+        .attributes
+        .contains(&("application", "IRONCAD 2025".to_owned())));
+}

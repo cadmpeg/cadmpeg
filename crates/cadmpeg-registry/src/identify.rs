@@ -436,4 +436,76 @@ mod tests {
             Err(InspectError::Unrecognized)
         ));
     }
+
+    #[cfg(feature = "alibre")]
+    #[test]
+    fn alibre_ad_drw_extension_and_compound_container_resolve_unambiguously() {
+        use cadmpeg_test_support::bytes::{put_u16, put_u32};
+        use cadmpeg_test_support::compound::directory_entry;
+
+        let catalog = InputCatalog::with_builtins();
+        let alibre = catalog
+            .descriptors()
+            .find(|descriptor| descriptor.format_id() == cadmpeg_ir::format_id!("alibre"))
+            .expect("alibre descriptor registered");
+        assert!(
+            alibre.extensions().contains(&"ad_drw"),
+            "alibre extensions: {:?}",
+            alibre.extensions()
+        );
+
+        // Minimal MS-CFB v3 with Root Entry -> DRAWING_DATA + VERSION (both regular 4096-byte streams).
+        let mut file = vec![0_u8; 512 * 19];
+        file[..8].copy_from_slice(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
+        put_u16(&mut file, 24, 0x003e);
+        put_u16(&mut file, 26, 3);
+        put_u16(&mut file, 28, 0xfffe);
+        put_u16(&mut file, 30, 9);
+        put_u16(&mut file, 32, 6);
+        put_u32(&mut file, 44, 1);
+        put_u32(&mut file, 48, 0);
+        put_u32(&mut file, 56, 4096);
+        put_u32(&mut file, 60, 0xffff_fffe);
+        put_u32(&mut file, 68, 0xffff_fffe);
+        for i in 0..109 {
+            put_u32(&mut file, 76 + i * 4, 0xffff_ffff);
+        }
+        put_u32(&mut file, 76, 17);
+
+        let dir = &mut file[512..1024];
+        for entry in dir.chunks_exact_mut(128) {
+            entry[68..80].fill(0xff);
+        }
+        // "VERSION" (len 7) < "DRAWING_DATA" (len 12) in MS-CFB length-first order.
+        directory_entry(dir, 0, "Root Entry", 5, 1, 0xffff_fffe, 0);
+        directory_entry(dir, 1, "VERSION", 2, 0xffff_ffff, 1, 4096);
+        put_u32(&mut dir[128..256], 72, 2); // VERSION.right = DRAWING_DATA
+        directory_entry(dir, 2, "DRAWING_DATA", 2, 0xffff_ffff, 9, 4096);
+
+        let fat = &mut file[18 * 512..19 * 512];
+        fat.fill(0xff);
+        put_u32(fat, 0, 0xffff_fffe);
+        for s in 1..8 {
+            put_u32(fat, s * 4, u32::try_from(s + 1).unwrap());
+        }
+        put_u32(fat, 8 * 4, 0xffff_fffe);
+        for s in 9..16 {
+            put_u32(fat, s * 4, u32::try_from(s + 1).unwrap());
+        }
+        put_u32(fat, 16 * 4, 0xffff_fffe);
+        put_u32(fat, 17 * 4, 0xffff_fffd);
+
+        let inspected = run(&file, &inspection()).expect("alibre drawing inspects unambiguously");
+        assert_eq!(inspected.format, cadmpeg_ir::format_id!("alibre"));
+        assert_eq!(
+            inspected
+                .summary
+                .dialects()
+                .expect("dialects")
+                .primary()
+                .dialect()
+                .as_str(),
+            "alibre:ad-drw"
+        );
+    }
 }
