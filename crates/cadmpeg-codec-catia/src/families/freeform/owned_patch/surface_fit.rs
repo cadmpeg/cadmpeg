@@ -37,7 +37,7 @@ pub(super) fn offset_point(
     v: f64,
 ) -> Option<Point3> {
     let partials =
-        eval::nurbs_surface_partials(EvaluationAdmission::Standard, surface, u, v).ok()?;
+        eval::nurbs_surface_partials(EvaluationAdmission::Standard, surface, u, v, None).ok()?;
     let normal =
         UnitVector3::normalized_by_largest_component(partials.du.get().cross(partials.dv.get()))?;
     Some(partials.point.get().translated(*normal.as_raw(), distance))
@@ -633,7 +633,7 @@ mod tests {
             offset(&source, 1.0, [[one_ulp_below, 40.0], [0.0, 1.0]]).expect("sliver is snapped");
         let expected = offset_point(&source, 1.0, 39.5, 0.5).expect("offset midpoint");
         let actual =
-            eval::nurbs_surface_partials(EvaluationAdmission::Standard, &fitted, 39.5, 0.5)
+            eval::nurbs_surface_partials(EvaluationAdmission::Standard, &fitted, 39.5, 0.5, None)
                 .expect("evaluated fitted surface")
                 .point
                 .get();

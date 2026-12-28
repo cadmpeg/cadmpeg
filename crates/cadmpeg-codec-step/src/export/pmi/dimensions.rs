@@ -18,7 +18,8 @@ use cadmpeg_ir::pmi::{
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::NonzeroVector;
 
-use super::{ValueFormat, Writer, SHAPE_ASPECT};
+use super::general_tolerance::{supports_general_tolerance_rule, GeneralScope};
+use super::{ValueFormat, Writer, DATUM_FEATURE, SHAPE_ASPECT};
 use crate::geometry;
 use crate::pmi_words;
 use crate::reader::pmi::dimensions::number_format;
@@ -28,6 +29,12 @@ use crate::writer::{refs, string, Ref};
 enum Ends {
     Size(Ref),
     Location(Ref, Ref),
+}
+
+enum GeneralEmission {
+    None,
+    Inherited { decimals: Option<u8> },
+    Flattened(Deviations),
 }
 
 impl<'a> Writer<'_, 'a> {
@@ -68,7 +75,7 @@ impl<'a> Writer<'_, 'a> {
                         .reduced(annotation, "a part of the path that a length follows");
                 }
                 self.charge_named(annotation, &path);
-                self.semantic_aspect(&path)
+                self.aspect(&path, &[DATUM_FEATURE, SHAPE_ASPECT])
             });
             Ok((shape, path, ends))
         });
@@ -78,16 +85,48 @@ impl<'a> Writer<'_, 'a> {
         };
         let characteristic = self.characteristic(annotation, dimension, &ends, path);
         self.record(annotation, characteristic, shape);
-        self.represent(annotation, dimension, characteristic, quantity);
-        self.plus_minus(annotation, dimension, characteristic, quantity);
-        if matches!(dimension.tolerance, Some(Tolerance::General)) {
-            let definition = self.contexts.of_dimension(annotation, dimension);
-            let loss = cadmpeg_ir::codec::write::general_tolerance_dropped(
-                "STEP",
-                annotation.id.as_str(),
-                definition,
-            );
-            self.b.losses.push(loss);
+        self.dimensions.insert(
+            annotation.id.as_str(),
+            super::presentation_check::WrittenDimension {
+                kind: dimension.dimension.clone(),
+                nominal: dimension.literal_nominal(),
+            },
+        );
+        let general = if matches!(dimension.tolerance, Some(Tolerance::General)) {
+            self.resolve_general_tolerance(annotation, dimension, quantity)
+        } else {
+            GeneralEmission::None
+        };
+        let mark_general = matches!(general, GeneralEmission::Inherited { .. });
+        let decimals_written = matches!(
+            general,
+            GeneralEmission::Inherited {
+                decimals: Some(_),
+                ..
+            }
+        );
+        self.represent(
+            annotation,
+            dimension,
+            characteristic,
+            quantity,
+            mark_general,
+        );
+        match general {
+            GeneralEmission::Inherited {
+                decimals: Some(decimals),
+                ..
+            } => {
+                self.emit_dimension_decimals(characteristic, decimals);
+            }
+            GeneralEmission::Flattened(deviations) => {
+                if let Some(quantity) = quantity {
+                    self.emit_plus_minus_deviations(characteristic, &deviations, quantity);
+                }
+            }
+            GeneralEmission::Inherited { decimals: None, .. } | GeneralEmission::None => {
+                self.plus_minus(annotation, dimension, characteristic, quantity);
+            }
         }
         let bound = stated.nominal.is_some() && stated.literal_nominal().is_none();
         let resolved = dimension.literal_nominal().is_some();
@@ -107,7 +146,7 @@ impl<'a> Writer<'_, 'a> {
                 "the fit of a parameter whose negative drives a nominal",
             ),
             (
-                dimension.decimals.is_some(),
+                dimension.decimals.is_some() && !decimals_written,
                 "the number of decimals of a dimension",
             ),
             (
@@ -196,8 +235,8 @@ impl<'a> Writer<'_, 'a> {
             for side in [&first, &second] {
                 self.charge_side(annotation, side);
             }
-            let first = self.semantic_aspect(&first);
-            let mut other = self.semantic_aspect(&second);
+            let first = self.aspect(&first, &[DATUM_FEATURE, SHAPE_ASPECT]);
+            let mut other = self.aspect(&second, &[DATUM_FEATURE, SHAPE_ASPECT]);
             if other == first {
                 other = self.new_aspect(SHAPE_ASPECT, &second);
             }
@@ -307,17 +346,103 @@ impl<'a> Writer<'_, 'a> {
         }
     }
 
+    fn resolve_general_tolerance(
+        &mut self,
+        annotation: &'a PmiAnnotation,
+        dimension: &PmiDimension,
+        quantity: Option<PmiQuantity>,
+    ) -> GeneralEmission {
+        let scope = self.general_scope(annotation, dimension);
+        let (definition_id, definition_label) = match scope {
+            GeneralScope::One(id) => (Some(id), Some(id.to_owned())),
+            GeneralScope::Several(ids) => (None, Some(ids.join(", "))),
+            GeneralScope::None => (None, None),
+        };
+        let rule = definition_id.and_then(|id| {
+            let def = self
+                .b
+                .ir
+                .model
+                .product_definitions
+                .iter()
+                .find(|def| def.id.as_str() == id)?;
+            let general = def.general_tolerance.as_ref()?;
+            let shape = self.b.definition_shapes.get(id).copied()?;
+            Some((id, shape, general))
+        });
+        let nominal = dimension.literal_nominal().map(|value| value.value.get());
+        let resolved = rule.zip(quantity).and_then(|((id, shape, general), q)| {
+            let dev =
+                pmi_words::resolve_general_deviations(general, q, dimension.decimals, nominal)?;
+            let decimals = if Self::uses_by_decimals(general, q) {
+                dimension.decimals
+            } else {
+                None
+            };
+            Some((id, shape, general, dev, decimals))
+        });
+        if supports_general_tolerance_rule(self.b.schema) {
+            if let Some((id, shape, general, _, decimals)) = resolved {
+                self.emit_general_tolerance_for(id, shape, general);
+                return GeneralEmission::Inherited { decimals };
+            }
+            let loss = cadmpeg_ir::codec::write::general_tolerance_dropped(
+                "STEP",
+                annotation.id.as_str(),
+                definition_label.as_deref(),
+            );
+            self.b.losses.push(loss);
+            return GeneralEmission::None;
+        }
+        // AP242 Edition 1 cannot carry part-scoped general-tolerance inheritance;
+        // emit the resolved deviations explicitly when resolvable and always
+        // report the loss of inheritance naming the dimension and definition.
+        let loss = cadmpeg_ir::codec::write::general_tolerance_dropped(
+            "STEP",
+            annotation.id.as_str(),
+            definition_label.as_deref(),
+        );
+        self.b.losses.push(loss);
+        match resolved {
+            Some((_, _, _, deviations, _)) => GeneralEmission::Flattened(deviations),
+            None => GeneralEmission::None,
+        }
+    }
+
+    fn emit_plus_minus_deviations(
+        &mut self,
+        characteristic: Ref,
+        deviations: &Deviations,
+        quantity: PmiQuantity,
+    ) {
+        let [first, second] = [deviations.lower, deviations.upper].map(|value| {
+            self.b
+                .emit_pmi_measure(PmiValue::from_parts(value, quantity))
+        });
+        let range = self
+            .b
+            .emitter
+            .emit("TOLERANCE_VALUE", &format!("{first},{second}"));
+        self.b
+            .emitter
+            .emit("PLUS_MINUS_TOLERANCE", &format!("{range},{characteristic}"));
+    }
+
     fn represent(
         &mut self,
         annotation: &'a PmiAnnotation,
         dimension: &PmiDimension,
         characteristic: Ref,
         quantity: Option<PmiQuantity>,
+        mark_general: bool,
     ) {
         let nominal = dimension.literal_nominal();
         let mut items = self.values(annotation, dimension, nominal);
         if matches!(dimension.tolerance, Some(Tolerance::Basic)) {
             items.push(self.note(pmi_words::THEORETICAL));
+        }
+        if mark_general {
+            items.push(self.note(pmi_words::GENERAL_TOLERANCE));
         }
         if let Some(MeasuredAlong::Direction(direction)) = &dimension.along {
             items.extend(self.orientation(direction));

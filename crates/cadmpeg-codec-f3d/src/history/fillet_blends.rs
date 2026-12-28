@@ -509,6 +509,46 @@ pub(super) fn replaceable<'a>(
         .filter(|group| replaced && !group.members().is_empty())
 }
 
+pub(super) fn apply_group_edges(
+    sets: &mut [TreatmentSet<'_>],
+    previous_state_id: i64,
+    edges: Vec<Vec<i64>>,
+    notes: &mut Vec<LossNote>,
+    mut validate_and_note: impl FnMut(usize, &[i64], &[i64]) -> Option<Vec<LossNote>>,
+) -> bool {
+    if !sets
+        .iter()
+        .zip(&edges)
+        .all(|(set, slots)| agrees(&set.edges, previous_state_id, slots))
+    {
+        return false;
+    }
+    let mut rebound = false;
+    for (index, (set, slots)) in sets.iter_mut().zip(edges).enumerate() {
+        if replaceable(set).is_none() {
+            continue;
+        }
+        let stated = match &set.edges {
+            GroupEdges::State { slots, .. } => slots.as_slice(),
+            _ => &[],
+        };
+        let Some(mut inferred) = validate_and_note(index, &slots, stated) else {
+            continue;
+        };
+        let bound = GroupEdges::state(previous_state_id, slots);
+        if bound != GroupEdges::Unread {
+            set.edges = if inferred.is_empty() {
+                bound
+            } else {
+                bound.assumed()
+            };
+            notes.append(&mut inferred);
+            rebound = true;
+        }
+    }
+    rebound
+}
+
 pub(super) fn bind_fillet_groups(
     sets: &mut [TreatmentSet<'_>],
     feature_id: &cadmpeg_ir::design::ids::FeatureId,
@@ -527,7 +567,6 @@ pub(super) fn bind_fillet_groups(
     let covering = blends
         .iter()
         .any(|blend| matches!(blend.found, Found::Covering { .. }));
-    let mut rebound = false;
     let radii = sets
         .iter()
         .map(|set| match set.size {
@@ -562,48 +601,37 @@ pub(super) fn bind_fillet_groups(
     }) {
         return GroupBinding::Unbound;
     }
-    'groups: for (index, (set, slots)) in sets.iter_mut().zip(edges).enumerate() {
-        if replaceable(set).is_none() {
-            continue;
-        }
-        let stated = match &set.edges {
-            GroupEdges::State { slots, .. } => slots.as_slice(),
-            _ => &[],
-        };
-        let mut inferred = Vec::new();
-        for slot in &slots {
-            let at = format!(
+    let rebound = apply_group_edges(
+        sets,
+        previous_state_id,
+        edges,
+        notes,
+        |index, slots, stated| {
+            let mut inferred = Vec::new();
+            for slot in slots {
+                let at = format!(
                 "Fillet group {index} of feature {}: the edge at slot {slot} of history state {previous_state_id}",
                 feature_id.as_str()
             );
-            match found.get(slot) {
-                Some(Found::Inferred { candidates }) if !stated.contains(slot) => {
-                    let Some(notes) = inferred_edge_notes(&at, candidates) else {
-                        continue 'groups;
-                    };
-                    inferred.extend(notes);
-                }
-                Some(Found::Overlapping) if !stated.contains(slot) => {
-                    inferred.push(F3dLossCode::HistoricalFilletEdgeOverlapAssumed.note(format!(
+                match found.get(slot) {
+                    Some(Found::Inferred { candidates }) if !stated.contains(slot) => {
+                        inferred.extend(inferred_edge_notes(&at, candidates)?);
+                    }
+                    Some(Found::Overlapping) if !stated.contains(slot) => {
+                        inferred.push(F3dLossCode::HistoricalFilletEdgeOverlapAssumed.note(format!(
                         "{at} is the sole deleted shared edge along the cylinder axis whose endpoint span intersects the blend's axial extent within 1e-6 mm. The reading assumes that this edge is rounded although its span does not cover the extent. The group has one constant radius and one blend edge per member."
                     )));
+                    }
+                    Some(Found::Overlapping) => {}
+                    Some(Found::Covering { shared }) => {
+                        inferred.push(covering_edge_note(&at, shared));
+                    }
+                    Some(Found::Shared | Found::Inferred { .. }) | None => {}
                 }
-                Some(Found::Overlapping) => {}
-                Some(Found::Covering { shared }) => inferred.push(covering_edge_note(&at, shared)),
-                Some(Found::Shared | Found::Inferred { .. }) | None => {}
             }
-        }
-        let bound = GroupEdges::state(previous_state_id, slots);
-        if bound != GroupEdges::Unread {
-            set.edges = if inferred.is_empty() {
-                bound
-            } else {
-                bound.assumed()
-            };
-            notes.append(&mut inferred);
-            rebound = true;
-        }
-    }
+            Some(inferred)
+        },
+    );
     if rebound && overlapping {
         return GroupBinding::BoundOverlapping;
     }

@@ -7,7 +7,6 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::{ConeSurface, CylinderSurface};
 use cadmpeg_ir::geometry::{parallel, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::super::super::sketch::equations_coordinate::approximately_equal;
@@ -31,9 +30,7 @@ pub(in crate::decode) struct BoundaryDrilledHole {
 }
 
 fn close(first: f64, second: f64) -> bool {
-    FiniteReal::new(first)
-        .zip(FiniteReal::new(second))
-        .is_some_and(|(first, second)| approximately_equal(first, second))
+    approximately_equal(first, second)
 }
 
 /// Whether two axes, each a point and a direction, are one line.

@@ -449,23 +449,11 @@ pub(super) fn fast_load_component_roster(
         return Ok((Vec::new(), Vec::new(), FastLoadOccurrences::default()));
     };
 
-    let mut anchored = payload
-        .windows(ROSTER_ANCHOR.len())
-        .enumerate()
-        .filter_map(|(offset, window)| {
-            (window == ROSTER_ANCHOR)
-                .then(|| offset.checked_add(4))
-                .flatten()
-        })
+    let mut anchored = crate::om::scan::prefix_matches(payload, ROSTER_ANCHOR)
+        .filter_map(|offset| offset.checked_add(4))
         .chain(
-            payload
-                .windows(MODEL_FRAME.len())
-                .enumerate()
-                .filter_map(|(offset, window)| {
-                    (window == MODEL_FRAME)
-                        .then(|| offset.checked_sub(2))
-                        .flatten()
-                }),
+            crate::om::scan::prefix_matches(payload, MODEL_FRAME)
+                .filter_map(|offset| offset.checked_sub(2)),
         )
         .filter_map(|start| parse_candidate(payload, start))
         .peekable();

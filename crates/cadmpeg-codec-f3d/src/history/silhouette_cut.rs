@@ -233,7 +233,9 @@ fn outline(surface: &HistoricalFaceSurface, direction: Vector3) -> Outline {
             }
             (cylinder.origin().get(), along)
         }
-        HistoricalFaceSurface::Cone(cone) if cone.ratio().get() == 1.0 => {
+        HistoricalFaceSurface::Cone(cone)
+            if (cone.ratio().get() - 1.0).abs() <= super::topology_rows::EPS_CONE_SLOPE =>
+        {
             let axis = Vector3::from(*cone.frame().axis());
             let slope = cone.half_angle().get().tan();
             let apex = cone

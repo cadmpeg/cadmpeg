@@ -2230,7 +2230,7 @@ fn sample_points(regions: &[AtomicSketchRegion], tolerance: f64) -> Vec<RegionSa
 /// and, where the grid has no clear point, of the scan lines between the
 /// corners, with that clearance. The first ring is the outer one, and the
 /// others are holes in it.
-fn deepest_point<'a>(
+pub(super) fn deepest_point<'a>(
     rings: impl Iterator<Item = (&'a [Point2], Aabb2)>,
     tolerance: f64,
 ) -> Option<(Point2, f64)> {

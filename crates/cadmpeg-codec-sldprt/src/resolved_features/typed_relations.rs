@@ -1617,6 +1617,42 @@ fn point_marker_at<'a>(
     })
 }
 
+pub(super) fn distinct_endpoints(
+    endpoints: [&SketchInputEntity; 2],
+) -> Option<[&SketchInputEntity; 2]> {
+    (endpoints[0].id() != endpoints[1].id()
+        && endpoints[0].coordinates_m != endpoints[1].coordinates_m)
+        .then_some(endpoints)
+}
+
+fn resolve_object_index_endpoints<'a>(
+    curve: &SketchInputEntity,
+    markers: &[&'a SketchInputEntity],
+    endpoint_ids: [u32; 2],
+    zero_as_none: bool,
+) -> Option<[&'a SketchInputEntity; 2]> {
+    let resolve = |id| {
+        let wanted = if zero_as_none {
+            (id != 0).then_some(id)
+        } else {
+            Some(id)
+        };
+        sole_point_marker(markers, curve, |marker| marker.object_index() == wanted)
+    };
+    distinct_endpoints([resolve(endpoint_ids[0])?, resolve(endpoint_ids[1])?])
+}
+
+fn distinct_point_markers_at<'a>(
+    markers: &[&'a SketchInputEntity],
+    curve: &SketchInputEntity,
+    [start, end]: [cadmpeg_ir::units::FiniteVector<2>; 2],
+) -> Option<[&'a SketchInputEntity; 2]> {
+    distinct_endpoints([
+        point_marker_at(markers, curve, start)?,
+        point_marker_at(markers, curve, end)?,
+    ])
+}
+
 pub(super) fn extended_direct_object_line_endpoints<'a>(
     payload: &[u8],
     curve: &SketchInputEntity,
@@ -1627,15 +1663,7 @@ pub(super) fn extended_direct_object_line_endpoints<'a>(
     }
     let offset = usize::try_from(curve.offset()).ok()?;
     let endpoint_ids = extended_direct_object_line_endpoint_ids(payload, offset)?;
-    let resolve = |id| {
-        sole_point_marker(markers, curve, |marker| {
-            marker.object_index() == (id != 0).then_some(id)
-        })
-    };
-    let endpoints = [resolve(endpoint_ids[0])?, resolve(endpoint_ids[1])?];
-    (endpoints[0].id() != endpoints[1].id()
-        && endpoints[0].coordinates_m != endpoints[1].coordinates_m)
-        .then_some(endpoints)
+    resolve_object_index_endpoints(curve, markers, endpoint_ids, true)
 }
 
 pub(super) fn compact_legacy_object_line_endpoints<'a>(
@@ -1645,12 +1673,7 @@ pub(super) fn compact_legacy_object_line_endpoints<'a>(
 ) -> Option<[&'a SketchInputEntity; 2]> {
     let offset = usize::try_from(curve.offset()).ok()?;
     let endpoint_ids = compact_legacy_code_one_line_endpoint_indices(payload, offset)?;
-    let resolve =
-        |id| sole_point_marker(markers, curve, |marker| marker.object_index() == Some(id));
-    let endpoints = [resolve(endpoint_ids[0])?, resolve(endpoint_ids[1])?];
-    (endpoints[0].id() != endpoints[1].id()
-        && endpoints[0].coordinates_m != endpoints[1].coordinates_m)
-        .then_some(endpoints)
+    resolve_object_index_endpoints(curve, markers, endpoint_ids, false)
 }
 
 fn extended_wide_selected_axis_endpoints<'a>(
@@ -1686,8 +1709,8 @@ fn extended_wide_selected_axis_endpoints<'a>(
     };
     let object_endpoints = encoded.map(|index| resolve_object(index + 1));
     if let [Some(first), Some(second)] = object_endpoints {
-        if first.id() != second.id() && first.coordinates_m != second.coordinates_m {
-            return Some([first, second]);
+        if let Some(pair) = distinct_endpoints([first, second]) {
+            return Some(pair);
         }
     }
     let indices = encoded.map(|index| usize::try_from(index).ok()?.checked_sub(1));
@@ -1695,10 +1718,7 @@ fn extended_wide_selected_axis_endpoints<'a>(
         return None;
     };
     let points = point_roster(markers, curve);
-    let endpoints = [*points.get(first_index)?, *points.get(second_index)?];
-    (endpoints[0].id() != endpoints[1].id()
-        && endpoints[0].coordinates_m != endpoints[1].coordinates_m)
-        .then_some(endpoints)
+    distinct_endpoints([*points.get(first_index)?, *points.get(second_index)?])
 }
 
 pub(super) fn legacy_marker104_arc_endpoints<'a>(
@@ -1765,8 +1785,7 @@ fn one_based_point_roster_line_endpoint_markers<'a>(
         return None;
     }
     let points = point_roster(markers, curve);
-    let endpoints = [*points.get(indices[0])?, *points.get(indices[1])?];
-    (endpoints[0].id() != endpoints[1].id()).then_some(endpoints)
+    distinct_endpoints([*points.get(indices[0])?, *points.get(indices[1])?])
 }
 
 fn legacy_point_roster_line_endpoint_markers<'a>(
@@ -1797,10 +1816,7 @@ fn legacy_point_roster_line_endpoint_markers<'a>(
     })();
     let indices = indices?;
     let points = point_roster(markers, curve);
-    let endpoints = [*points.get(indices[0])?, *points.get(indices[1])?];
-    (endpoints[0].id() != endpoints[1].id()
-        && endpoints[0].coordinates_m != endpoints[1].coordinates_m)
-        .then_some(endpoints)
+    distinct_endpoints([*points.get(indices[0])?, *points.get(indices[1])?])
 }
 
 pub(super) fn legacy_terminal_profile_indexed_endpoints<'a>(
@@ -1825,7 +1841,7 @@ pub(super) fn legacy_terminal_profile_indexed_endpoints<'a>(
     let [Some(first), Some(second)] = resolved else {
         return None;
     };
-    (first.id() != second.id()).then_some([first, second])
+    distinct_endpoints([first, second])
 }
 
 fn inline_arc_endpoint_markers<'a>(
@@ -1835,11 +1851,7 @@ fn inline_arc_endpoint_markers<'a>(
 ) -> Option<[&'a SketchInputEntity; 2]> {
     let offset = usize::try_from(arc.offset()).ok()?;
     let [_, start, end] = inline_arc_coordinates(payload, offset)?;
-    let endpoints = [
-        point_marker_at(markers, arc, start)?,
-        point_marker_at(markers, arc, end)?,
-    ];
-    (endpoints[0].id() != endpoints[1].id()).then_some(endpoints)
+    distinct_point_markers_at(markers, arc, [start, end])
 }
 
 fn compact_legacy_142_profile_curve_endpoint_markers<'a>(
@@ -1851,12 +1863,8 @@ fn compact_legacy_142_profile_curve_endpoint_markers<'a>(
         return None;
     }
     let offset = usize::try_from(curve.offset()).ok()?;
-    let [start, end] = compact_legacy_142_profile_curve_endpoints(payload, offset)?;
-    let endpoints = [
-        point_marker_at(markers, curve, start)?,
-        point_marker_at(markers, curve, end)?,
-    ];
-    (endpoints[0].id() != endpoints[1].id()).then_some(endpoints)
+    let endpoints = compact_legacy_142_profile_curve_endpoints(payload, offset)?;
+    distinct_point_markers_at(markers, curve, endpoints)
 }
 
 pub(super) fn current_undetailed_bounded_curve_is_line(payload: &[u8], offset: usize) -> bool {

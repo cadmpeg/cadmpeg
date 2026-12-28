@@ -860,7 +860,7 @@ fn lane_support_class(
     }
 }
 
-pub(crate) fn open_intersection_lanes(
+pub(crate) fn intersection_lanes(
     ir: &CadIr,
 ) -> impl Iterator<
     Item = (
@@ -885,7 +885,18 @@ pub(crate) fn open_intersection_lanes(
                 .enumerate()
                 .map(move |(side, support)| (id, side, support))
         })
-        .filter(|(_, _, support)| support.pcurve.is_none())
+}
+
+pub(crate) fn open_intersection_lanes(
+    ir: &CadIr,
+) -> impl Iterator<
+    Item = (
+        &cadmpeg_ir::ids::ProceduralCurveId,
+        usize,
+        &cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide,
+    ),
+> {
+    intersection_lanes(ir).filter(|(_, _, support)| support.pcurve.is_none())
 }
 
 /// Collect the facts of each bounded model-wide geometry phase and of the
@@ -1038,22 +1049,6 @@ impl XtLoss {
             | Self::BodyResolutionInvalid { .. }
             | Self::BodyResolutionUnread { .. } => None,
         }
-    }
-
-    /// Whether the fact names content that the decode does not transfer or
-    /// transfers by assumption. A wire-topology fact with zero counts names
-    /// none.
-    #[must_use]
-    pub fn states_loss(&self) -> bool {
-        !matches!(
-            self,
-            Self::WireTopologyNotTransferred {
-                bodies: 0,
-                edges: 0,
-                vertices: 0,
-                ..
-            }
-        )
     }
 }
 
@@ -1447,9 +1442,24 @@ pub fn completion_losses(ir: &CadIr, stats: &XtStats) -> impl Iterator<Item = Xt
             .unresolved_message()
             .map(XtCompletionLoss::LanesUnresolved),
         rejected.map(XtCompletionLoss::IntersectionsRejected),
+        unconfirmed_pcurves_message(stats).map(XtCompletionLoss::PhasesBounded),
     ]
     .into_iter()
     .flatten()
+}
+
+/// The loss text of the pcurves on reordered blends that no measurement places
+/// within the bound of their completion, when there are any.
+#[must_use]
+pub fn unconfirmed_pcurves_message(stats: &XtStats) -> Option<String> {
+    let count = stats.unconfirmed_pcurves;
+    (count > 0).then(|| {
+        format!(
+            "{count} pcurve(s) on blends whose supports changed their order have no measured \
+             distance from their edge within the bound of their completion; each states its \
+             measured distance, or that bound if there is none"
+        )
+    })
 }
 
 /// The loss text of the surface-intersection constructions that did not

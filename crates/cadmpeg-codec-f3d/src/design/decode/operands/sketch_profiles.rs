@@ -407,14 +407,7 @@ fn parse_indexed_frame<'a>(
             let id = e.entity_id.as_str();
             cadmpeg_core::decode::insert_unique(&mut ids, (key, e.entity_id.suffix()), id);
             let prefix = id.rsplit_once('_').map(|(p, _)| p);
-            prefixes
-                .entry(key)
-                .and_modify(|v| {
-                    if *v != prefix {
-                        *v = None;
-                    }
-                })
-                .or_insert(prefix);
+            cadmpeg_core::collections::insert_consistent_option(&mut prefixes, key, prefix);
         }
         (ids, prefixes)
     });

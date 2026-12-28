@@ -136,6 +136,21 @@ fn inner_loops_join_the_innermost_outer_loop_that_contains_them() {
 }
 
 #[test]
+fn signed_area_keeps_precision_far_from_origin() {
+    let origin = 1.0e7_f64;
+    let side = 1.0e-3_f64;
+    let mut square = square([origin, origin], side, false).points;
+    let area = signed_area(&square);
+    assert!(area > 0.0 && (area - 1.0e-6).abs() < 1.0e-9, "got {area}");
+    square.reverse();
+    let reversed = signed_area(&square);
+    assert!(
+        reversed < 0.0 && (reversed + 1.0e-6).abs() < 1.0e-9,
+        "got {reversed}"
+    );
+}
+
+#[test]
 fn uncontained_inner_loop_is_an_unclassified_region() {
     let polygons = vec![
         Some(square([0.0, 0.0], 1.0, false)),
@@ -145,6 +160,23 @@ fn uncontained_inner_loop_is_an_unclassified_region() {
     assert_eq!(
         regions(&[false, false, true], &polygons, [None, None]),
         [region(&[0], true), region(&[1], true), region(&[2], false)]
+    );
+}
+
+#[test]
+fn touching_hole_with_first_sample_on_outer_edge_joins_that_region() {
+    let hole = LoopPolygon {
+        points: vec![[10.0, 5.0], [8.0, 7.0], [6.0, 5.0], [8.0, 3.0]],
+        wrap: [0.0, 0.0],
+    };
+    let polygons = vec![
+        Some(square([0.0, 0.0], 10.0, false)),
+        Some(square([20.0, 0.0], 10.0, false)),
+        Some(hole),
+    ];
+    assert_eq!(
+        regions(&[false, false, true], &polygons, [None, None]),
+        [region(&[0, 2], true), region(&[1], true)]
     );
 }
 

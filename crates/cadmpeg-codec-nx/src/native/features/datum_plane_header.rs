@@ -102,9 +102,7 @@ pub(in crate::native) fn feature_datum_plane_headers(
                 let resolved = stores.unique(&operation_label).and_then(|input_prefix| {
                     branch.resolve(|index| {
                         unique_offset_data_block_id(&indexed, index).filter(|data_block| {
-                            data_block
-                                .rsplit_once(":block#")
-                                .is_some_and(|(prefix, _)| prefix == input_prefix)
+                            crate::container::OffsetBlockId::store(data_block) == Some(input_prefix)
                         })
                     })
                 });

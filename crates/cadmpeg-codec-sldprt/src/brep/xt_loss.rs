@@ -9,11 +9,8 @@ use cadmpeg_parasolid::xt::topology::FaceLoopFailure;
 
 use crate::loss::SldprtLossCode;
 
-pub(super) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
+pub(super) fn xt_loss(fact: &XtLoss) -> LossNote {
     use SldprtLossCode as Code;
-    if !fact.states_loss() {
-        return None;
-    }
     let code = match fact {
         XtLoss::PrimaryEdgeUnresolved { .. }
         | XtLoss::PrimaryNodeUnresolved { .. }
@@ -60,7 +57,7 @@ pub(super) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
         XtLoss::BodyResolutionInvalid { .. } => Code::BodyResolutionInvalid,
         XtLoss::BodyResolutionUnread { .. } => Code::BodyResolutionUnread,
     };
-    Some(code.note(fact.to_string()))
+    code.note(fact.to_string())
 }
 
 pub(super) fn project_issue_loss(issue: &XtProjectIssue) -> LossNote {

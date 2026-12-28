@@ -10,18 +10,16 @@ use cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut;
 fn tapered(controls: [u32; 2], typed: bool) -> Stated {
     let mut stored = stored(to(DesignExtrudeExtent::TwoSidedThroughAll));
     let Some(DesignExtrudePrologue::ReferenceAware {
-        direction_face_extend_values,
-        side_extent_discriminators,
-        side_extent_discriminator_offsets,
+        common,
         distance_tail,
         ..
     }) = &mut stored.extrude_prologue
     else {
         panic!("reference-aware prologue")
     };
-    *direction_face_extend_values = [2, 1];
-    *side_extent_discriminators = [4, 4];
-    *side_extent_discriminator_offsets = [77, 90];
+    common.direction_face_extend_values = [2, 1];
+    common.side_extent_discriminators = [4, 4];
+    common.side_extent_discriminator_offsets = [77, 90];
     *distance_tail = Some(DesignExtrudeDistanceTail {
         target_option: 1,
         target_option_offset: 86,
