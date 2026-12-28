@@ -172,7 +172,7 @@ fn table_top_position_sketch() -> (
     );
     point.feature_ref = Some("native-position-sketch".into());
     point = point.with_test_identity(Some(1), None);
-    point.coordinates_m = cadmpeg_ir::units::FiniteVector::new([0.002, 0.003]);
+    point.coordinates_m = cadmpeg_ir::scalar::FiniteVector::new([0.002, 0.003]);
     marker_lane.sketch_entities.push(point);
 
     let position = crate::design_read::nodes::Node {

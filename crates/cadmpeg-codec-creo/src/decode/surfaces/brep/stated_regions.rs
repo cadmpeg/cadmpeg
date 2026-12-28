@@ -155,7 +155,7 @@ fn model_point(
         cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
             cadmpeg_ir::eval::decode::surface_point(ctx, surface, u, v),
         )?)?
-        .map(cadmpeg_ir::units::FinitePoint3::get),
+        .map(cadmpeg_ir::scalar::FinitePoint3::get),
     )
 }
 

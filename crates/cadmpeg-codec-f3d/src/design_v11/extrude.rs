@@ -3,6 +3,7 @@
 
 pub(super) mod absent_limit;
 mod at_target;
+pub(super) mod cap_sketch;
 pub(super) mod chain;
 mod face_extend;
 mod limit_point;
@@ -33,8 +34,8 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::units::FinitePoint3;
 
 use super::body::{names_bodies, output, Source, TARGET_BODIES};
 use super::pattern::has_role;
@@ -558,6 +559,10 @@ fn wall_beside_members(
 }
 
 pub(super) fn profile(source: &mut Source<'_>) -> OrderedSelection {
+    if let Some(profile) = cap_sketch::profile(source.scope) {
+        source.mark("value.profile", cadmpeg_ir::Exactness::Inferred);
+        return profile;
+    }
     if let Some((profile, shown)) = source.read.shown_profile(source.scope) {
         if let Some(exactness) = shown {
             source.mark("value.profile", exactness);
@@ -649,6 +654,7 @@ fn participant_group(
                         | DesignExtrudeExtent::TwoSidedThroughAll
                         | DesignExtrudeExtent::SymmetricThroughAll
                         | DesignExtrudeExtent::TwoSidedDistanceThroughAll
+                        | DesignExtrudeExtent::TwoSidedThroughAllDistance
                         | DesignExtrudeExtent::TwoSidedThroughAllToFace
                 )
             )
@@ -1227,6 +1233,7 @@ fn assumptions(
                 | Form::TwoSidedThroughAll
                 | Form::SymmetricThroughAll
                 | Form::TwoSidedDistanceThroughAll
+                | Form::TwoSidedThroughAllDistance
                 | Form::TwoSidedThroughAllToFace
         )
     ) && source.read.groups(source.scope).iter().any(|group| {
@@ -1300,7 +1307,7 @@ fn unused(
         )
     );
     let against = match extent {
-        Some(Form::TwoSidedDistance) => true,
+        Some(Form::TwoSidedDistance | Form::TwoSidedThroughAllDistance) => true,
         Some(Form::TwoSidedTargetToDistanceOptionZero) => measures.along.is_none(),
         _ => false,
     };

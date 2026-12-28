@@ -878,7 +878,8 @@ fn the_features_of_a_placed_container_are_frozen() {
     };
     let mut moved = design::frame(UnitVector3::Z_AXIS);
     moved.origin =
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(5.0, 0.0, 0.0)).unwrap();
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(5.0, 0.0, 0.0))
+            .unwrap();
     *placement = Some(Box::new(
         cadmpeg_ir::design::construction::Construction::new(Vec::new(), Some(moved)),
     ));

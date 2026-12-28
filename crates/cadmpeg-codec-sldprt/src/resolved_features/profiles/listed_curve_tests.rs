@@ -11,7 +11,7 @@ use cadmpeg_test_support::losses::charged_kind;
 use std::collections::BTreeMap;
 
 use crate::design_read::nodes::{Node, Role};
-use crate::design_read::sketches::SketchEntity;
+use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::report::loss::LossNote;
@@ -26,6 +26,8 @@ use crate::records::{
 use crate::resolved_features::markers::sketch_input_entities;
 use crate::test_support::sketch_records::coded_record_head;
 
+/// Bytes +5 to +12 of a record head that no marker layout admits.
+const UNMARKED_HEAD: [u8; 8] = [0xff, 0xff, 0xff, 0xff, 0, 0, 0xff, 0xff];
 const F64_MINUS_ONE: [u8; 8] = [0, 0, 0, 0, 0, 0, 0xf0, 0xbf];
 fn point(out: &mut Vec<u8>, u: f64, v: f64) -> usize {
     coded_point_record(out, 0, u, v)
@@ -185,7 +187,7 @@ fn an_unmarked_open_curve_record_is_charged() {
     for (selector, charged) in [(5, false), (69, false), (65, true)] {
         let (mut payload, curve) = sketch_with_line(0, 4, [0, 1], 0, 7);
         let open = line(&mut payload, 0, selector, [1, 0], 0, 8);
-        payload[open + 5..open + 13].copy_from_slice(&[0xff, 0xff, 0xff, 0xff, 0, 0, 0xff, 0xff]);
+        payload[open + 5..open + 13].copy_from_slice(&UNMARKED_HEAD);
         payload.extend_from_slice(&[0; 36]);
         let (_, _, _, _, losses) = projection(payload, curve, None);
         let notes = unread_record_notes(&losses);
@@ -202,4 +204,38 @@ fn an_unmarked_open_curve_record_is_charged() {
             notes[0]
         );
     }
+}
+
+/// `docs/formats/sldprt.md` §2: a point record that is no marker places a listed curve record of the same feature object that is no marker.
+#[test]
+fn a_point_record_without_a_marker_places_an_unmarked_curve_record() {
+    let mut payload = vec![0; 7];
+    push_fields(&mut payload, "u32:3 00*6 u32:1");
+    point(&mut payload, 0.0, 0.0);
+    point(&mut payload, 0.01, 0.0);
+    let unmarked = point(&mut payload, 0.01, 0.02);
+    payload.extend_from_slice(&0u32.to_le_bytes());
+    let marked = line(&mut payload, 0, 4, [0, 1], 0, 7);
+    let curve = line(&mut payload, 0, 4, [1, 2], 0, 8);
+    payload.extend_from_slice(&[0; 36]);
+    for at in [unmarked, curve] {
+        payload[at + 5..at + 13].copy_from_slice(&UNMARKED_HEAD);
+    }
+    let (_, _, entities, _, losses) = projection(payload, marked, None);
+    assert!(unread_record_notes(&losses).is_empty());
+    let ends = entities.iter().filter_map(|entity| {
+        let SketchGeometryDefinition::Line { start, end } = entity.geometry.definition() else {
+            return None;
+        };
+        entity
+            .native_ref
+            .is_none()
+            .then(|| [start.get(), end.get()])
+    });
+    let ends = ends.collect::<Vec<_>>();
+    let [[start, end]] = ends[..] else {
+        panic!("one unmarked line: {ends:?}");
+    };
+    let length = (end.u - start.u).hypot(end.v - start.v);
+    assert!((length - 20.0).abs() < 1e-9, "{length}");
 }

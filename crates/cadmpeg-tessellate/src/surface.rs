@@ -14,10 +14,11 @@ use cadmpeg_ir::eval::edge_range::model_curve_interval;
 use cadmpeg_ir::eval::foot::{other_end, surface_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::swept::{SweepMotion, SweptSurface};
 use cadmpeg_ir::eval::{
-    analytic_surface_parameters_solved, nurbs_domain_knots, nurbs_surface_isocurve,
+    analytic_surface_parameters_solved, nurbs_surface_isocurve,
     nurbs_surface_parameter_and_point_near_point, EvaluationFailure, ModelSurfaceEvaluator,
     SurfacePartials,
 };
+use cadmpeg_ir::geometry::nurbs::nurbs_domain_knots;
 use cadmpeg_ir::geometry::nurbs::sides::side_gap;
 use cadmpeg_ir::geometry::nurbs::{NurbsSurface, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -28,7 +29,7 @@ use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::period::nearest_lift;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
 use crate::plane::{angle, cross, distance, length, Uv};
 use crate::refusal::Refusal;
@@ -359,7 +360,7 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
             let [u, v] = self.in_domain(uv);
             self.evaluator.point(admission, u, v)
         })
-        .map(|point| point.map(cadmpeg_ir::units::FinitePoint3::get))
+        .map(|point| point.map(cadmpeg_ir::scalar::FinitePoint3::get))
     }
 
     pub(crate) fn partials(&self, uv: Uv) -> Result<Option<SurfacePartials>, Refusal> {

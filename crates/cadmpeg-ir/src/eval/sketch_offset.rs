@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Endpoint frames and fitted offset distance for sketch NURBS curves.
 
-use super::nurbs_pcurve_parameter_domain;
+use crate::geometry::nurbs::nurbs_pcurve_parameter_domain;
 use crate::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
 use crate::math::portable::Portable;
 use crate::math::{Point2, Vector3};
 use crate::scalar::FiniteReal;
-use crate::units::FiniteVector3;
+use crate::scalar::FiniteVector3;
 
 /// Shortest tangent that has a direction.
 const EPS_TANGENT_LENGTH: f64 = 1.0e-12;
@@ -147,7 +147,7 @@ impl EndFrames {
                 return None;
             }
             let displacement = |x, y| {
-                crate::math::sum::finite_dot(
+                crate::scalar::sum::finite_dot(
                     [
                         result.point.u,
                         -source.point.u,
@@ -171,7 +171,7 @@ impl EndFrames {
         let scale = 1.0 + first.abs().max(last.abs());
         ((first - last).abs() <= linear_tolerance.max(EPS_OFFSET_DISTANCE * scale)
             && first.abs() > linear_tolerance.max(EPS_OFFSET_DISTANCE))
-        .then(|| crate::math::interpolate(first, last, 0.5))
+        .then(|| crate::scalar::interpolate(first, last, 0.5))
         .flatten()
     }
 }

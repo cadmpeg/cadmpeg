@@ -98,14 +98,14 @@ fn archive(
     let mut root = ProductDefinition::new(
         crate::tree::file_root_id(),
         Storage::File {
-            document: cadmpeg_ir::products::ExternalDocument::default(),
+            document: cadmpeg_ir::ExternalDocument::default(),
             source: None,
         },
     );
     let mut document = ProductDefinition::new(
         definition.clone(),
         Storage::File {
-            document: cadmpeg_ir::products::ExternalDocument::path("member.f3d"),
+            document: cadmpeg_ir::ExternalDocument::path("member.f3d"),
             source: Some(member_source()),
         },
     );

@@ -733,7 +733,7 @@ fn attach_display_jt_color(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
     annotation_stream: &cadmpeg_ir::annotations::StreamHandle,
-    (tessellation, source_offset): (&cadmpeg_ir::tessellation::TessellationId, u64),
+    (tessellation, source_offset): (&cadmpeg_ir::ids::TessellationId, u64),
     color: Color,
 ) -> Result<(), CodecError> {
     let key = tessellation

@@ -78,7 +78,7 @@ fn design_content_alone_writes_an_empty_archive_and_says_so() {
 fn the_display_mesh_of_a_brep_body_is_withheld_and_named() {
     let mut ir = super::planar_tetrahedron();
     let mut mesh = cadmpeg_ir::tessellation::Tessellation::new(
-        cadmpeg_ir::tessellation::TessellationId::mint("cadir:model:tessellation#display")
+        cadmpeg_ir::ids::TessellationId::mint("cadir:model:tessellation#display")
             .expect("identity"),
         cadmpeg_ir::tessellation::TessellationMesh::List {
             vertices: vec![
@@ -157,7 +157,8 @@ fn a_carrier_from_another_format_is_written_without_its_source_identity() {
 
 #[test]
 fn display_and_unresolved_meshes_keep_their_role_on_write() {
-    use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationId, TessellationMesh};
+    use cadmpeg_ir::ids::TessellationId;
+    use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh};
     let mut ir = super::planar_tetrahedron();
     let mesh = Tessellation::new(
         TessellationId::mint("cadir:model:tessellation#role").expect("id"),

@@ -388,9 +388,9 @@ fn publication_witness_body_rescopes_edge_ends_and_skin_surface_path() {
     );
 
     // Free-text fields sharing the same key names keep identity-shaped text.
-    let ext = crate::products::ExternalDocument {
+    let ext = crate::provenance::ExternalDocument {
         path: Some(cadmpeg_core::text::NonBlankString::new(BODY).unwrap()),
-        ..crate::products::ExternalDocument::new()
+        ..crate::provenance::ExternalDocument::new()
     };
     let ext_moved =
         with_ctx(|ctx| super::rescoped_def(ctx, &ext, "ExternalDocument", &in_part)).unwrap();

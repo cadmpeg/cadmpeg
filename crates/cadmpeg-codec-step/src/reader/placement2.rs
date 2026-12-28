@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `AXIS2_PLACEMENT_2D` and the two-dimensional records that it names.
 
-use cadmpeg_ir::units::HypotDirection2;
+use cadmpeg_ir::scalar::HypotDirection2;
 
 use super::{named_parameter, ValueExt};
 use crate::parse::{Exchange, RawRecord, Value};

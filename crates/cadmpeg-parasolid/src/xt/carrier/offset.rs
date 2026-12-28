@@ -14,7 +14,6 @@ use cadmpeg_ir::eval::admission::EvaluationRefusal;
 use cadmpeg_ir::eval::foot::{surface_foot, Foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::model_surface_partials_by_id;
 use cadmpeg_ir::eval::model_surface_point_by_id;
-use cadmpeg_ir::eval::nurbs_domain_knots;
 use cadmpeg_ir::eval::swept::{
     model_surface_periods, offset_base, offset_keeps_sides, walk_offset_lineage, OffsetStep,
     MAX_OFFSET_DEPTH,
@@ -23,6 +22,7 @@ use cadmpeg_ir::eval::{
     analytic_surface_parameters, finite_or_refusal, nurbs_surface_closest_parameter_with_budget,
     nurbs_surface_partials,
 };
+use cadmpeg_ir::geometry::nurbs::nurbs_domain_knots;
 use cadmpeg_ir::geometry::{
     intersection_curves::IntcurveSupportSide,
     nurbs::{NurbsPoleGrid, NurbsSurface},
@@ -34,11 +34,11 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::period::nearest_turn;
-use cadmpeg_ir::math::solve::{least_squares_step, solve_dense};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::solve::{least_squares_step, solve_dense};
+use cadmpeg_ir::scalar::FinitePoint2;
+use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::scalar::{NonNegativeLength, PositiveLength};
-use cadmpeg_ir::units::FinitePoint2;
-use cadmpeg_ir::units::FiniteVector3;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::convert::Infallible;
 
@@ -289,7 +289,7 @@ struct SupportSample {
 #[derive(Default)]
 pub(super) struct OffsetSamples<'a> {
     supports: BTreeMap<&'a SurfaceId, Option<SupportSample>>,
-    candidates: BTreeMap<(&'a SurfaceId, [u64; 2]), Option<cadmpeg_ir::units::FinitePoint3>>,
+    candidates: BTreeMap<(&'a SurfaceId, [u64; 2]), Option<cadmpeg_ir::scalar::FinitePoint3>>,
 }
 
 impl<'a> OffsetSamples<'a> {
@@ -311,7 +311,7 @@ impl<'a> OffsetSamples<'a> {
         (id, candidate): (&'a SurfaceId, &NurbsSurface),
         [u, v]: [f64; 2],
         geometry_budget: &GeometryWorkBudget<'_>,
-    ) -> Result<Option<cadmpeg_ir::units::FinitePoint3>, cadmpeg_core::decode::ResourceLimit> {
+    ) -> Result<Option<cadmpeg_ir::scalar::FinitePoint3>, cadmpeg_core::decode::ResourceLimit> {
         let key = (id, [u.to_bits(), v.to_bits()]);
         if let Some(point) = self.candidates.get(&key) {
             return Ok(*point);
@@ -1329,7 +1329,7 @@ pub(super) fn coarse_model_surface_parameters(
     let mut best_distance = f64::INFINITY;
     for ui in 0..u_samples.get() {
         for vi in 0..v_samples.get() {
-            let Some(u) = cadmpeg_ir::math::interpolate(
+            let Some(u) = cadmpeg_ir::scalar::interpolate(
                 u_domain[0],
                 u_domain[1],
                 {
@@ -1347,7 +1347,7 @@ pub(super) fn coarse_model_surface_parameters(
             ) else {
                 return Ok(None);
             };
-            let Some(v) = cadmpeg_ir::math::interpolate(
+            let Some(v) = cadmpeg_ir::scalar::interpolate(
                 v_domain[0],
                 v_domain[1],
                 {
@@ -2084,18 +2084,18 @@ pub(crate) fn solve_damped_least_squares_4x4(
         .flatten()
         .map(|v| v.abs())
         .fold(0.0_f64, f64::max);
-    let matrix_exponent = cadmpeg_ir::math::power_of_two_bound(matrix_scale)?;
+    let matrix_exponent = cadmpeg_ir::scalar::power_of_two_bound(matrix_scale)?;
     let rhs_scale = rhs.iter().map(|v| v.abs()).fold(0.0_f64, f64::max);
-    let Some(rhs_exponent) = cadmpeg_ir::math::power_of_two_bound(rhs_scale) else {
+    let Some(rhs_exponent) = cadmpeg_ir::scalar::power_of_two_bound(rhs_scale) else {
         return Some([0.0; 4]);
     };
     for row in &mut matrix {
         for value in row.iter_mut() {
-            *value = cadmpeg_ir::math::scale_power_of_two(*value, -matrix_exponent)?.get();
+            *value = cadmpeg_ir::scalar::scale_power_of_two(*value, -matrix_exponent)?.get();
         }
     }
     for value in &mut rhs {
-        *value = cadmpeg_ir::math::scale_power_of_two(*value, -rhs_exponent)?.get();
+        *value = cadmpeg_ir::scalar::scale_power_of_two(*value, -rhs_exponent)?.get();
     }
     let lengths: [f64; 4] =
         std::array::from_fn(|column| (0..4).fold(0.0_f64, |n, row| n.hypot(matrix[row][column])));
@@ -2134,7 +2134,7 @@ pub(crate) fn solve_damped_least_squares_4x4(
         if linear_error.is_finite() && linear_error < initial_error {
             let mut step = [0.0; 4];
             for (index, value) in step.iter_mut().enumerate() {
-                *value = cadmpeg_ir::math::scale_power_of_two(
+                *value = cadmpeg_ir::scalar::scale_power_of_two(
                     scaled_step[index] / column_scales[index],
                     rhs_exponent - matrix_exponent,
                 )?
@@ -2169,7 +2169,7 @@ pub(crate) type SupportParameterization = (SupportParameterMap, [Option<f64>; 2]
 
 pub(crate) fn intersection_side(
     support: Option<(&SurfaceId, Option<SupportParameterization>)>,
-    uv: Option<(&[cadmpeg_ir::units::FiniteVector<2>], &[f64])>,
+    uv: Option<(&[cadmpeg_ir::scalar::FiniteVector<2>], &[f64])>,
 ) -> Result<IntcurveSupportSide, cadmpeg_core::CodecError> {
     let surface = support.map(|(id, _)| id.clone());
     let lanes = match (support, uv) {
@@ -2286,7 +2286,7 @@ fn normalize_pcurve_parameters_with(
             let end = Point2::new(origin.u + direction.u, origin.v + direction.v);
             let converted_origin = convert([origin.u, origin.v])?;
             let converted_end = convert([end.u, end.v])?;
-            let converted_direction = cadmpeg_ir::units::NonzeroPoint2::new(Point2::new(
+            let converted_direction = cadmpeg_ir::scalar::NonzeroPoint2::new(Point2::new(
                 converted_end.u - converted_origin.u,
                 converted_end.v - converted_origin.v,
             ))?;

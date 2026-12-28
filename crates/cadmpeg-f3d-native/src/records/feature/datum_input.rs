@@ -2,7 +2,7 @@
 //! The entities that the input records of a datum and the limits of an Extrude
 //! select.
 
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use serde::{Deserialize, Serialize};
 
 /// The kind of a B-rep entity that a datum input selects.

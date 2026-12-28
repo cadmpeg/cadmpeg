@@ -62,7 +62,7 @@ fn analytic_reprojection_preserves_both_torus_chart_branches() {
     let position = |t| {
         eval::decode::surface_point(EvaluationAdmission::Standard, &surface, 6.1, 6.1 + 0.4 * t)
             .ok()
-            .map(cadmpeg_ir::units::FinitePoint3::get)
+            .map(cadmpeg_ir::scalar::FinitePoint3::get)
     };
     let curve = fit_edge_with_error(
         [0.0, 1.0],

@@ -8,8 +8,8 @@ use super::decode::curve_point;
 use super::edge_range::bounded_domain;
 use super::{curve_derivative, finite_or_refusal};
 use crate::geometry::{Curve, SolvedCurveGeometry};
+use crate::scalar::{FinitePoint3, UnitVector3};
 use crate::topology::Edge;
-use crate::units::{FinitePoint3, UnitVector3};
 
 /// The parameters at the two ends of `edge` on `curve`: those that the edge
 /// states, else the domain over which an edge without a range runs, else the
@@ -18,7 +18,7 @@ use crate::units::{FinitePoint3, UnitVector3};
 pub fn edge_interval(edge: &Edge, curve: &Curve) -> Option<[f64; 2]> {
     let closes = edge.ends.as_ref().is_none_or(|ends| ends.start == ends.end);
     edge.param_range()
-        .map(crate::units::FiniteVector::get)
+        .map(crate::scalar::FiniteVector::get)
         .or_else(|| bounded_domain(curve))
         .or_else(|| {
             let range = curve.geometry.solved()?.closed_traversal_range()?;

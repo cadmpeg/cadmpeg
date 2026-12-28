@@ -52,8 +52,12 @@ fn an_undecided_side_keeps_the_sketch_normal_and_is_charged() {
     let stated = opposed(by(8.0), None).stated();
     assert_eq!(reversed(&stated), Some(false));
     assert!(stated.noted(OPPOSED) && !stated.noted(BY_CAPS));
-    let through_all = opposed(document(to(DesignExtrudeExtent::OneSidedThroughAll)), None);
-    assert!(through_all.stated().noted(OPPOSED));
+    for extent in [
+        DesignExtrudeExtent::OneSidedThroughAll,
+        DesignExtrudeExtent::TwoSidedThroughAllDistance,
+    ] {
+        assert!(opposed(document(to(extent)), None).stated().noted(OPPOSED));
+    }
     for extent in [
         DesignExtrudeExtent::SymmetricThroughAll,
         DesignExtrudeExtent::TwoSidedThroughAll,

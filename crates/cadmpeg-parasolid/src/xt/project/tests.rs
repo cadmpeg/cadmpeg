@@ -213,7 +213,7 @@ fn a_degree_one_pcurve_extends_linearly_over_its_trim_ranges() {
     let points: Vec<Point2> = nurbs
         .control_points()
         .into_iter()
-        .map(cadmpeg_ir::units::FinitePoint2::get)
+        .map(cadmpeg_ir::scalar::FinitePoint2::get)
         .collect();
     assert_eq!(
         points,

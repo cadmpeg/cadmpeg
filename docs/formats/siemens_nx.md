@@ -27,20 +27,20 @@ Record offsets, field widths, and endianness are also maintained as machine-chec
 ```text
 0x00..0x07   ASCII "SPLMSSTR"
 0x08         version tag, constant 0x06
-0x09..0x0b   file-specific uint24 LE (correlates with file complexity, not footer offset)
-0x0c..0x0f   constant 0x00000000
-0x10         constant 0x00
-0x11..0x16   FOOTER offset, 48-bit LE (points into the FOOTER region near EOF)
-0x17..0x18   two unassigned bytes (the parser skips them)
+0x09..0x10   part offset:u64 LE (the first byte of the `/Root/UG_PART/UG_PART` content)
+0x11..0x18   FOOTER offset:u64 LE (points into the FOOTER region near EOF)
 0x19..0x1e   ASCII "HEADER"
 0x1f..0x22   entry_count:u32 LE
 0x23..       exactly entry_count directory entries
 ```
 
+A part offset that differs from the `file_offset` of the `/Root/UG_PART/UG_PART`
+directory entry charges `container.noncanonical`. The value of the entry holds.
+
 The HEADER directory is `HEADER, entry_count:u32 LE`, followed by exactly
 `entry_count` directory entries. The FOOTER offset addresses
 `FOOTER, entry_count:u32 LE`, followed by exactly `entry_count` directory
-entries and one terminal four-byte fingerprint ending at the file boundary.
+entries and the checksum, which ends at the file boundary.
 An entry is `name_len:u32 LE, ASCII path[name_len], payload[16]`; the path
 begins `/Root` and has length 6 through 128. Its bytes are `01` through `7e`: a stream
 of an embedded OLE document keeps its name, which can begin with a control character,
@@ -50,12 +50,26 @@ later than the FOOTER offset. Other payloads remain exact opaque bytes. Entry
 framing is contiguous; invalid framing rejects the complete containing
 directory without bytewise recovery.
 
-A FOOTER offset of `0xffffffffffff` states that the file has no FOOTER region.
-The HEADER directory is then the complete directory, a file range ends no later
-than the file boundary, and the file has no fingerprint.
+Each directory has a `checksum:u32 LE`. It is the xxHash32 of its region with seed
+zero. The FOOTER region starts at `FOOTER` and ends with the last entry. The
+HEADER region starts at `HEADER` and ends with a counted record that follows the
+last entry:
 
-The four-byte FOOTER fingerprint is retained exactly. The `/Root/` sentinel
-node carries UUID `611ec9b3-fa60-d111-8ad9-0800362fb302` across files.
+```text
+word_count:u16 LE  word_count x word:u16 LE  checksum:u32 LE
+```
+
+Zero bytes fill the space from the HEADER checksum to the first file content. In
+a file whose first content leaves no room for the record and the checksum, the
+HEADER directory has none. The checksums do not cover the file contents, nor the
+bytes before `HEADER`. A stated checksum that differs from the computed value
+charges `container.noncanonical`, and the directory is read as it stands.
+
+A FOOTER offset of `0xffffffffffffffff` states that the file has no FOOTER region.
+The HEADER directory is then the complete directory, a file range ends no later
+than the file boundary, and the file has no FOOTER checksum.
+
+The `/Root/` sentinel node carries UUID `611ec9b3-fa60-d111-8ad9-0800362fb302` across files.
 
 NX XML streams contain one UTF-8 XML document and may carry one terminal `00`
 byte after the document. An embedded `00` or multiple terminal `00` bytes
