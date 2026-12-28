@@ -391,7 +391,7 @@ fn scope_order_sets<'a>(
     };
     let mut entries = scope_groups
         .iter()
-        .map(|group| Some((position(group.record_index)?, TableEntry::Group(*group))))
+        .map(|group| Some((position(group.record_index)?, TableEntry::Group(group))))
         .chain(named_owners.iter().map(|(owner, parameter)| {
             let entry = if parameter.source_kind() == "TangencyWeight" {
                 TableEntry::Weight(*parameter)
