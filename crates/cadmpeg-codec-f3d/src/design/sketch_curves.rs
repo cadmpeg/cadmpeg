@@ -130,7 +130,7 @@ impl<'a> SketchCurveIndex<'a> {
         self.id_in(sketch, curve)
     }
 
-    fn id_in<S: cadmpeg_f3d_native::ids::SketchSpace>(
+    fn id_in<S: cadmpeg_f3d_native::ids::SketchIdSpace>(
         &self,
         sketch: &S,
         curve: &SketchCurveIdentity,
