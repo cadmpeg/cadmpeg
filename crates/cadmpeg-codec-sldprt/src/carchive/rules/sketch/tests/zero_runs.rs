@@ -1,7 +1,9 @@
 //! A run of zero bytes ends where the next field starts, also where that field's first bytes
 //! are zero.
 
-use super::super::{group_curve_end, meshvertex, pgmprofile, sketchextref, synch_group_box_end};
+use super::super::{
+    group_curve_end, meshvertex, pgmprofile, sketchextref, synch_group_box_end, versioned_name_at,
+};
 use crate::carchive::reader::V;
 use crate::test_support::carchive::read_with_classes;
 use cadmpeg_test_support::bytes::push_fields;
@@ -86,6 +88,32 @@ fn the_end_points_of_a_group_curve_can_have_zero_low_bytes() {
             assert_eq!(next, Some(bytes.len() - 10));
         });
     }
+}
+
+/// The f64 `-1` before the next object, and that object, are no end points.
+#[test]
+fn a_group_curve_without_end_points_takes_no_object_for_them() {
+    let head = "00*16 f64:1 00 ff*8 ff*4 00 00 f64:-1 f64:-1 f64:-1 f64:-1";
+    let object = "01 80 07 00 02 00 00*14 02 00*40 u32:2 00*40";
+    let bytes = field_bytes(&format!("{head} 00*64 f64:-1 {object}"));
+    let classes = HashMap::from([(1, "moGeneralCurveRef_w".into())]);
+    read_with_classes(&bytes, classes, 9, None, |reader| {
+        reader.objs.insert(7, "moCompEntGroup_c".into());
+        assert!(group_curve_end(reader, 0).is_none());
+    });
+}
+
+/// `docs/formats/sldprt.md` §2.3: the version of the handle block stands after the context
+/// component, whose rule can take it.
+#[test]
+fn a_name_after_a_context_component_follows_the_version_of_its_handle() {
+    let bytes = field_bytes("00*4 u32:6000 00*12 ff*4 00*10 ff fe ff 00");
+    read_with_classes(&bytes, HashMap::new(), 9, None, |reader| {
+        for end in [4, 8] {
+            assert_eq!(versioned_name_at(reader, end), Some(bytes.len() - 4));
+        }
+        assert_eq!(versioned_name_at(reader, 0), None);
+    });
 }
 
 /// The count of a reference's zero bytes stops where the stream ends.

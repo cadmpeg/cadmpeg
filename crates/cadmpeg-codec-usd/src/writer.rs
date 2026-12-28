@@ -45,7 +45,7 @@ use cadmpeg_ir::codec::write::{
 };
 use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
 use cadmpeg_ir::display::{DisplayIndex, Look};
-use cadmpeg_ir::eval::nurbs_pcurve_parameter_domain;
+use cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -53,9 +53,11 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{AppearanceBindingId, BodyId, Identity, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::products::{
-    InstanceState, Occurrence, Presence, ProductDefinition, ProductDefinitionKind, Storage,
+    InstanceState, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
 use cadmpeg_ir::queries::carrier_display::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
+use cadmpeg_ir::queries::presence::Presence;
+use cadmpeg_ir::queries::DisplayQueries;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{
     ColorAddressing, MeshProperty, Meshed, Tessellation, TessellationMesh,
@@ -375,7 +377,7 @@ enum Geometry<'ir> {
     Mesh(&'ir Tessellation),
     Meshed(
         Option<Box<Tessellation>>,
-        cadmpeg_ir::tessellation::TessellationId,
+        cadmpeg_ir::ids::TessellationId,
         Vec<brep::FaceTriangles>,
         Option<Box<text::Finished>>,
     ),
@@ -624,6 +626,7 @@ struct Writer<'ir, 'spool> {
     definitions: FastMap<&'ir ProductDefinitionId, &'ir ProductDefinition>,
     occurrences: FastMap<&'ir OccurrenceId, &'ir Occurrence>,
     display: DisplayIndex<'ir>,
+    placed: DisplayQueries<'ir>,
     ir: &'ir CadIr,
     loose: LooseCarriers<'ir>,
     supports: usize,
@@ -657,7 +660,7 @@ struct Writer<'ir, 'spool> {
     positions: FastMap<&'ir str, u32>,
     definition_meshes: BTreeMap<&'ir ProductDefinitionId, Vec<&'ir Tessellation>>,
     preformatted_meshes: std::collections::HashMap<
-        &'ir cadmpeg_ir::tessellation::TessellationId,
+        &'ir cadmpeg_ir::ids::TessellationId,
         text::Finished,
         cadmpeg_ir::identity_hash::FastBuildHasher,
     >,
@@ -679,7 +682,7 @@ struct Writer<'ir, 'spool> {
 #[derive(Clone, Copy)]
 enum MeshTessellation<'a> {
     Loaded(&'a Tessellation),
-    Consumed(&'a cadmpeg_ir::tessellation::TessellationId),
+    Consumed(&'a cadmpeg_ir::ids::TessellationId),
 }
 
 impl<'ir, 'spool> Writer<'ir, 'spool> {
@@ -863,6 +866,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             unwritten: Unwritten::default(),
             materials: BTreeMap::new(),
             display: DisplayIndex::of(ir),
+            placed: DisplayQueries::of(ir),
             group_bindings,
             definitions,
             occurrences,
@@ -1302,7 +1306,9 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         let path = self.material_path(binding)?;
         self.written_bindings.insert(&binding.id);
         let strength = match binding.precedence {
-            Some(cadmpeg_ir::appearance::AppearancePrecedence::Outer) => "strongerThanDescendants",
+            Some(cadmpeg_ir::design::configuration::AppearancePrecedence::Outer) => {
+                "strongerThanDescendants"
+            }
             _ => "weakerThanDescendants",
         };
         Some(format!(
@@ -2423,14 +2429,14 @@ impl<'ir> Writer<'ir, '_> {
                     path: instance,
                     state,
                 };
-                self.ir.effective_display_color(&target).ok().map(|color| {
+                self.placed.color(&target).ok().map(|color| {
                     color.or_else(|| {
                         let body = AppearanceTarget::Body(body?.id.clone());
                         let target = cadmpeg_ir::references::InstanceTarget {
                             entity: body,
                             ..target
                         };
-                        self.ir.effective_display_color(&target).ok().flatten()
+                        self.placed.color(&target).ok().flatten()
                     })
                 })
             };
@@ -2721,7 +2727,9 @@ impl<'ir> Writer<'ir, '_> {
             .start()
             .and_then(&position)
             .zip(edge.end().and_then(&position));
-        let range = edge.param_range().map(cadmpeg_ir::units::FiniteVector::get);
+        let range = edge
+            .param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get);
         let open = edge.start() != edge.end();
         let nurbs = matches!(
             curve.geometry.solved().map(SolvedCurveGeometry::unplaced),
@@ -2754,8 +2762,8 @@ impl<'ir> Writer<'ir, '_> {
         curve: &cadmpeg_ir::geometry::Curve,
         segments: &cadmpeg_ir::geometry::CompositeCurveSegments,
     ) -> bool {
-        let Some([start, end]) = (curve.parameter_range)
-            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+        let Some([start, end]) =
+            (curve.parameter_range).map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
         else {
             return false;
         };
@@ -3383,30 +3391,36 @@ impl<'ir> Writer<'ir, '_> {
                 unwritten.rounded_points
             )));
         }
-        losses.extend(cadmpeg_ir::codec::write::value_unwritable(
-            "USD",
-            "leaves out the prims whose geometry holds a point past the binary32 range of its \
+        losses.extend(
+            cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+                "USD",
+                "leaves out the prims whose geometry holds a point past the binary32 range of its \
              `point3f` coordinates",
-            unwritten.past_range_prims.iter().cloned(),
-        ));
-        losses.extend(cadmpeg_ir::codec::write::value_unwritable(
-            "USD",
-            "leaves out the attribute values past the binary32 range of their `float` type; \
+                unwritten.past_range_prims.iter().cloned(),
+            ),
+        );
+        losses.extend(
+            cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+                "USD",
+                "leaves out the attribute values past the binary32 range of their `float` type; \
              each attribute takes its fallback value",
-            unwritten.past_range_values.iter().cloned(),
-        ));
-        losses.extend(cadmpeg_ir::codec::write::value_unwritable(
-            "USD",
-            "leaves out the relationship targets and connections that name a prim left out, \
+                unwritten.past_range_values.iter().cloned(),
+            ),
+        );
+        losses.extend(
+            cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+                "USD",
+                "leaves out the relationship targets and connections that name a prim left out, \
              the joints that name one, and the prims whose references or inherits reach one",
-            unwritten.cut_links.iter().cloned(),
-        ));
+                unwritten.cut_links.iter().cloned(),
+            ),
+        );
         losses
     }
 }
 
 fn count_supports(
-    geometry: &cadmpeg_ir::document::Topology,
+    geometry: &cadmpeg_ir::brep::Topology,
     used: &UsedCarriers<'_>,
     loose: &LooseCarriers<'_>,
 ) -> usize {
@@ -3439,7 +3453,7 @@ fn curve_nurbs(
     let across_seam = match (geometry.unplaced(), range) {
         (SolvedCurveGeometry::Nurbs(_), Some([start, end])) => geometry
             .period()
-            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
             .filter(|[low, high]| start < *low || *high < end),
         _ => None,
     };

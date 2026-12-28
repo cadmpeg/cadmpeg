@@ -4,7 +4,7 @@
 
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
 use crate::layout::revolution_line_reference_record_tail as record_tail;
 use crate::stored::{finite_f64, millimetres, triple};

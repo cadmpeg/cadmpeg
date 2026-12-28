@@ -41,10 +41,10 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::VertexId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{Angle, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::topology::{BodyKind, EdgeCarrier};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
 
 fn pick(key: u32, entity: EntityRef) -> Picked {
     Picked {

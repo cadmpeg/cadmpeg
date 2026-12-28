@@ -69,12 +69,12 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::design::stated_relation::Statement;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
-use cadmpeg_ir::math::planar::same_circle;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::native::native_record_id;
+use cadmpeg_ir::numeric::planar::same_circle;
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::string_values::string_values;
 use cadmpeg_ir::topology::Sense;
-use cadmpeg_ir::units::FinitePoint2;
 
 use super::ops::outside::{Place, Row};
 use super::parameters::Entries;
@@ -1825,7 +1825,7 @@ mod tests {
                 else {
                     panic!()
                 };
-                let placed = |p: cadmpeg_ir::units::FinitePoint2| {
+                let placed = |p: cadmpeg_ir::scalar::FinitePoint2| {
                     let p = p.get();
                     Point2::new(
                         rows[0][0] * p.u + rows[0][1] * p.v + rows[0][3],
@@ -1996,7 +1996,7 @@ mod tests {
             assert_eq!(
                 point.definition,
                 EntityDefinition::Free(PlanarCurve::Point(
-                    cadmpeg_ir::units::FinitePoint2::new(insertion).unwrap()
+                    cadmpeg_ir::scalar::FinitePoint2::new(insertion).unwrap()
                 ))
             );
             assert_eq!(out.entities.iter().filter(|entity| matches!(&entity.definition,

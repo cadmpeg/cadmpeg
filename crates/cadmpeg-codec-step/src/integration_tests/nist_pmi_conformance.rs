@@ -9,10 +9,11 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::design::parameter::FitZone;
 use cadmpeg_ir::design::parameter::{FitDeviations, Tolerance as DimensionTolerance};
 use cadmpeg_ir::pmi::modifiers::{DefinedAreaUnit, ToleranceModifier};
 use cadmpeg_ir::pmi::{
-    DimensionModifier, FitZone, GeometricToleranceKind, PmiAnnotation, PmiDefinition,
+    DimensionModifier, GeometricToleranceKind, PmiAnnotation, PmiDefinition,
     PmiDimensionKind as DimensionKind,
 };
 use cadmpeg_ir::CadIr;

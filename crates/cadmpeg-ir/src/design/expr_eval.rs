@@ -433,6 +433,7 @@ fn call(function: Function, args: Vec<Value>) -> Result<Value, EvalError> {
             finite(result, DIMENSIONLESS)
         }
         Function::Min | Function::Max => {
+            arity(function, args.len()).map_err(type_error)?;
             let mut best: Option<(f64, Quantity)> = None;
             for arg in args {
                 let (value, quantity) = number(&arg, function.name())?;
@@ -449,8 +450,9 @@ fn call(function: Function, args: Vec<Value>) -> Result<Value, EvalError> {
                     }
                 });
             }
-            let (value, quantity) =
-                best.ok_or_else(|| type_error(format!("{} takes an argument", function.name())))?;
+            let (value, quantity) = best.ok_or_else(|| {
+                type_error(format!("{} takes at least two arguments", function.name()))
+            })?;
             finite(value, quantity)
         }
         Function::Floor => finite(dimensionless(function, args)?.floor(), DIMENSIONLESS),

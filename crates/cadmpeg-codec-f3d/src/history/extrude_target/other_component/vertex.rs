@@ -5,8 +5,8 @@ use std::collections::HashMap;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FinitePoint3;
 
 use super::{exact_plane, profile_frame, selects_for, sole, Inputs};
 use crate::design::decode::operands::limit_places::LimitPlaces;

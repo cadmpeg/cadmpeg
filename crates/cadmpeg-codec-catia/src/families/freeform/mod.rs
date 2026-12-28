@@ -14,6 +14,7 @@ use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::{u64_from_index, WorkBudget};
 use cadmpeg_core::text::NamedCount;
 
+use cadmpeg_ir::brep::wire_body::WireBodyIds;
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::end_order::EndMisses;
@@ -36,13 +37,12 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::point_grid::PointGrid;
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::topology::wire_body::WireBodyIds;
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, Face, FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse, Point,
     Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3};
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
 use cadmpeg_ir::SourceObjectAssociation;
@@ -1923,7 +1923,7 @@ fn standard_carrier_endpoint_loci(
         Err(cadmpeg_ir::eval::EvaluationFailure::ResourceLimit(limit)) => return Err(limit.into()),
         Err(_) => return Ok(None),
     };
-    let locus = |uv: cadmpeg_ir::units::FinitePoint2| -> Result<_, cadmpeg_core::CodecError> {
+    let locus = |uv: cadmpeg_ir::scalar::FinitePoint2| -> Result<_, cadmpeg_core::CodecError> {
         match cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::surface_point(
             ctx, surface, uv.u, uv.v,
         ))? {
@@ -3193,16 +3193,11 @@ pub(in crate::families) fn append_resolved_consolidated_surface_curves(
                     let Some(cylinder) = standalone.get(pos) else {
                         continue;
                     };
-                    let carrier = cylinder.surface_geometry();
-                    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) = carrier else {
-                        continue;
-                    };
- let radius = cylinder_surface.radius().get();
                     (
                         (*pos, None),
-                        carrier,
+                        cylinder.surface_geometry(),
                         None,
-                        ConsolidatedCarrierChart::Scaled(ChartMap::arc_lengths(1.0, [radius, 1.0])),
+                        ConsolidatedCarrierChart::Scaled(cylinder.carrier.chart),
                         "consolidated_b2_03_28_cylinder",
                         cadmpeg_ir::identity_namespace!("catia", "consolidated", "cylinder"),
                     )
@@ -3753,7 +3748,7 @@ pub(in crate::families) fn append_resolved_consolidated_surface_curves(
                         geometry,
                         metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
                             None,
-                            Some(cadmpeg_ir::units::FiniteVector::from(
+                            Some(cadmpeg_ir::scalar::FiniteVector::from(
                                 resolved.block.parameters.range,
                             )),
                             None,
@@ -3771,7 +3766,7 @@ pub(in crate::families) fn append_resolved_consolidated_surface_curves(
                 }
             }
             ir.geometry.edges[edge_index].set_param_range(Some(
-                cadmpeg_ir::topology::ParameterInterval::from(resolved.block.parameters.range),
+                cadmpeg_ir::scalar::ParameterInterval::from(resolved.block.parameters.range),
             ));
             let procedural = &mut ir.geometry.procedural_curves[procedure_index];
             procedural.replace_definition(definition);
@@ -4042,7 +4037,7 @@ fn unique_paired_surface_lift_match<'a, T>(
         ordinary_midpoint
     } else {
         let Some(midpoint) =
-            cadmpeg_ir::math::interpolate(parameter_range[0], parameter_range[1], 0.5)
+            cadmpeg_ir::scalar::interpolate(parameter_range[0], parameter_range[1], 0.5)
         else {
             return Ok(None);
         };
@@ -4184,21 +4179,35 @@ fn rechart_equivalent_surface_pcurve(
     if shift == [0.0; 2] {
         return Ok(Some(pcurve.clone()));
     }
-    let shifted = |point: FinitePoint2| {
-        FinitePoint2::new(Point2::new(point.u + shift[0], point.v + shift[1])).ok_or(RechartFailure)
-    };
-    match pcurve {
-        PcurveGeometry::Line(line) => Ok(Some(PcurveGeometry::Line(LinePcurve::new(
-            shifted(*line.origin())?,
-            *line.direction(),
-        )))),
+    affine_pcurve_image(pcurve, |[u, v]| [u + shift[0], v + shift[1]], |step| step)
+}
+
+/// The image of a line or a NURBS under a map of points and the linear part of
+/// that map. `None` for another curve.
+fn affine_pcurve_image(
+    pcurve: &PcurveGeometry,
+    point: impl Fn([f64; 2]) -> [f64; 2],
+    step: impl Fn([f64; 2]) -> [f64; 2],
+) -> Result<Option<PcurveGeometry>, RechartFailure> {
+    Ok(Some(match pcurve {
+        PcurveGeometry::Line(line) => {
+            let (origin, direction) = (line.origin().get(), *line.direction().as_raw());
+            let image = LinePcurve::try_new(
+                point([origin.u, origin.v]).into(),
+                step([direction.u, direction.v]).into(),
+            );
+            PcurveGeometry::Line(image.map_err(|_| RechartFailure)?)
+        }
         PcurveGeometry::Nurbs { nurbs } => {
             let mut nurbs = nurbs.clone();
-            nurbs.try_map_control_points_in_place(shifted)?;
-            Ok(Some(PcurveGeometry::Nurbs { nurbs }))
+            nurbs.try_map_control_points_in_place(|pole| {
+                let pole = pole.get();
+                FinitePoint2::new(point([pole.u, pole.v]).into()).ok_or(RechartFailure)
+            })?;
+            PcurveGeometry::Nurbs { nurbs }
         }
-        _ => Ok(None),
-    }
+        _ => return Ok(None),
+    }))
 }
 
 fn append_a8_rolling_ball_pools(
@@ -4768,7 +4777,7 @@ mod tests {
             ir.geometry.points.push(Point::new(
                 PointId::mint(format!("catia:test:point#point%23{index}"))
                     .expect("identity grammar"),
-                cadmpeg_ir::units::FinitePoint3::new(position)
+                cadmpeg_ir::scalar::FinitePoint3::new(position)
                     .expect("a finite position is a point"),
                 None,
             ));
@@ -4922,7 +4931,7 @@ mod tests {
         assert_eq!(
             ir.geometry.edges[0]
                 .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get),
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
             Some([0.0, 1.0])
         );
     }
@@ -5030,7 +5039,7 @@ mod tests {
             ir.geometry.points.push(Point::new(
                 PointId::mint(format!("catia:test:point#point%23{index}"))
                     .expect("identity grammar"),
-                cadmpeg_ir::units::FinitePoint3::new(position)
+                cadmpeg_ir::scalar::FinitePoint3::new(position)
                     .expect("a finite position is a point"),
                 None,
             ));

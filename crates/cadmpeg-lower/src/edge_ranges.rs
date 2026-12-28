@@ -14,8 +14,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::codec::write::record_invalid;
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::edge_range::{
     directed_range, forward_arc, is_full_turn, model_curve_period, seed_domain, whole_range,
@@ -28,9 +29,10 @@ use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::schema::EntityKind;
-use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, IncreasingParameterInterval, Sense};
+use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Sense};
 use cadmpeg_ir::units::binding_allowance;
 
 /// The ranges [`unstated_edge_ranges`] states, and what a writer reports for them.

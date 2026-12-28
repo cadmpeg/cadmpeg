@@ -13,7 +13,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationKey, Annotations};
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding};
 use cadmpeg_ir::attributes::SourceAttribute;
-use cadmpeg_ir::document::{CadIr, Model, Topology};
+use cadmpeg_ir::brep::Topology;
+use cadmpeg_ir::document::{CadIr, Model};
 use cadmpeg_ir::drawings::Drawing;
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::{Curve, ProceduralCurve, ProceduralSurface, Surface};
@@ -24,93 +25,7 @@ use cadmpeg_ir::tessellation::Tessellation;
 use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};
 use cadmpeg_ir::Exactness;
 
-mod private {
-    pub trait Sealed {}
-}
-
-/// Entity type owned by one registry-declared neutral arena.
-pub trait ArenaEntity: private::Sealed + EntitySchema + Sized {
-    /// Returns this entity type's arena in `document`.
-    fn arena(document: &CadIr) -> &Vec<Self>;
-
-    /// Returns this entity type's mutable arena in `document`.
-    fn arena_mut(document: &mut CadIr) -> &mut Vec<Self>;
-}
-
-/// Registry-complete arena lengths captured at a model transaction boundary.
-#[derive(Debug)]
-pub struct ModelCheckpoint {
-    lengths: [usize; cadmpeg_ir::document::MODEL_ARENA_COUNT],
-}
-
-impl ModelCheckpoint {
-    /// Capture a decoded document's arena lengths.
-    pub fn capture(document: &CadIr) -> Self {
-        Self {
-            lengths: cadmpeg_ir::document::arena_lengths(document),
-        }
-    }
-
-    fn length<T: ArenaEntity>(&self) -> usize {
-        self.lengths[T::KIND.index()]
-    }
-
-    /// Returns the captured length of one typed arena.
-    pub fn arena_len<T: ArenaEntity>(&self) -> usize {
-        self.length::<T>()
-    }
-
-    /// Returns mutable entities of `T` added since this checkpoint.
-    pub fn added_mut<'a, T: ArenaEntity>(&self, document: &'a mut CadIr) -> Option<&'a mut [T]> {
-        T::arena_mut(document).get_mut(self.length::<T>()..)
-    }
-
-    /// Discards appended entities.
-    ///
-    /// This is an append-only checkpoint, not a snapshot of existing entities.
-    /// Between capture and discard, callers must not remove, reorder, or modify
-    /// entities that preceded the checkpoint.
-    pub fn discard_appended(&self, document: &mut CadIr) -> Result<(), CodecError> {
-        macro_rules! admit_truncation {
-            ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {$(
-                if document.$home.$field.len() < self.length::<$ty>() {
-                    return Err(CodecError::malformed("checkpoint cannot restore removed entities"));
-                }
-            )*};
-        }
-        cadmpeg_ir::document::arena_registry!(admit_truncation);
-        macro_rules! truncate_arenas {
-            ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => { $(document.$home.$field.truncate(self.length::<$ty>());)* };
-        }
-        cadmpeg_ir::document::arena_registry!(truncate_arenas);
-        Ok(())
-    }
-
-    /// Compare captured arena lengths.
-    pub fn same_state(&self, other: &Self) -> bool {
-        self.lengths == other.lengths
-    }
-}
-
-macro_rules! impl_arena_entities {
-    ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
-        $(
-            impl private::Sealed for $ty {}
-
-            impl ArenaEntity for $ty {
-                fn arena(document: &CadIr) -> &Vec<Self> {
-                    &document.$home.$field
-                }
-
-                fn arena_mut(document: &mut CadIr) -> &mut Vec<Self> {
-                    &mut document.$home.$field
-                }
-            }
-        )*
-    };
-}
-
-cadmpeg_ir::document::arena_registry!(impl_arena_entities);
+use crate::checkpoint::{ArenaEntity, ModelCheckpoint};
 
 #[derive(Debug, Clone, Copy)]
 struct IdentitySlot {
@@ -567,7 +482,7 @@ pub struct CommitSession<'ctx, D: BorrowMut<CadIr>> {
 #[derive(Debug)]
 struct CommitState<'ctx, D: BorrowMut<CadIr>> {
     base: D,
-    unknowns: Vec<cadmpeg_ir::unknown::UnknownRecord>,
+    unknowns: Vec<cadmpeg_ir::native::unknown::UnknownRecord>,
     unknown_namespace: Option<&'ctx str>,
     identities: Option<CommittedIdentityIndex>,
     admission: Option<crate::validate::admit::incremental::AdmittedState>,
@@ -610,7 +525,7 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
     }
 
     /// Release the cache and transfer the document and staged source records.
-    pub fn into_parts(self) -> (D, Vec<cadmpeg_ir::unknown::UnknownRecord>) {
+    pub fn into_parts(self) -> (D, Vec<cadmpeg_ir::native::unknown::UnknownRecord>) {
         let Self { state, ctx: _ } = self;
         let CommitState {
             base,
@@ -628,7 +543,7 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
     }
 
     /// Borrow staged source records without constructing native product records.
-    pub fn unknowns(&self) -> &[cadmpeg_ir::unknown::UnknownRecord] {
+    pub fn unknowns(&self) -> &[cadmpeg_ir::native::unknown::UnknownRecord] {
         &self.state.unknowns
     }
 
@@ -651,7 +566,7 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
             .state
             .unknowns
             .get_mut(index)
-            .map(cadmpeg_ir::unknown::UnknownRecord::id_and_links_mut))
+            .map(cadmpeg_ir::native::unknown::UnknownRecord::id_and_links_mut))
     }
 
     /// Expose model arenas for append-only staging. Existing entities and native
@@ -694,7 +609,7 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
     /// Move an owned source population into the session and invalidate cached positions.
     pub fn replace_unknowns(
         &mut self,
-        records: Vec<cadmpeg_ir::unknown::UnknownRecord>,
+        records: Vec<cadmpeg_ir::native::unknown::UnknownRecord>,
     ) -> Result<(), CodecError> {
         self.state.identities = None;
         self.state.unindexed_start = None;
@@ -707,7 +622,7 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
     /// Admit a moved source record and extend a previously built identity cache.
     pub fn push_unknown(
         &mut self,
-        record: cadmpeg_ir::unknown::UnknownRecord,
+        record: cadmpeg_ir::native::unknown::UnknownRecord,
     ) -> Result<(), CodecError> {
         if let Some(index) = &mut self.state.identities {
             index.insert(
@@ -814,7 +729,7 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
         native: cadmpeg_ir::native::Native,
         admit: impl FnOnce(
             &CadIr,
-            &[cadmpeg_ir::unknown::UnknownRecord],
+            &[cadmpeg_ir::native::unknown::UnknownRecord],
         ) -> Result<Result<T, E>, CodecError>,
     ) -> Result<Result<T, E>, CodecError> {
         self.state.ensure_identities()?;
@@ -1068,7 +983,7 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
 
 fn index_committed_identities(
     base: &CadIr,
-    unknowns: &[cadmpeg_ir::unknown::UnknownRecord],
+    unknowns: &[cadmpeg_ir::native::unknown::UnknownRecord],
     unknown_namespace: Option<&str>,
 ) -> CommittedIdentityIndex {
     let mut identities =
@@ -1117,7 +1032,7 @@ fn index_committed_identities(
 
 fn committed_identity_contains(
     base: &CadIr,
-    unknowns: &[cadmpeg_ir::unknown::UnknownRecord],
+    unknowns: &[cadmpeg_ir::native::unknown::UnknownRecord],
     identities: &CommittedIdentityIndex,
     identity: &str,
 ) -> bool {
@@ -1132,7 +1047,7 @@ fn committed_identity_contains(
 
 fn committed_hash_contains(
     base: &CadIr,
-    unknowns: &[cadmpeg_ir::unknown::UnknownRecord],
+    unknowns: &[cadmpeg_ir::native::unknown::UnknownRecord],
     identities: &CommittedIdentityIndex,
     hash: u64,
     identity: &str,
@@ -1344,7 +1259,8 @@ mod tests {
     mod owned_session;
     mod scaling;
 
-    use super::{CommitSession, DraftError, ModelCheckpoint, ModelDraft};
+    use super::{CommitSession, DraftError, ModelDraft};
+    use crate::checkpoint::ModelCheckpoint;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::ids::PointId;
@@ -1355,7 +1271,7 @@ mod tests {
     fn point(id: &str) -> Point {
         Point::new(
             PointId::mint(id).expect("valid identity"),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         )

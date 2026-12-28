@@ -569,7 +569,7 @@ impl Statements<'_, '_, '_> {
                     first,
                 };
                 let member = self.item(graph_offset, item, place)?;
-                first &= item.leaves_solid();
+                first &= item.leaves_solid() || self.is_suppressed(item.object_record());
                 members.push(member);
             }
             if current.as_ref() == Some(&feature)
@@ -590,6 +590,13 @@ impl Statements<'_, '_, '_> {
         };
         self.in_work_stated |= rollback.is_some();
         self.push_body(id, set.name, members, rollback)
+    }
+
+    /// Whether the feature of an object record passes the solid through (DI-23).
+    fn is_suppressed(&self, object_record: Option<&str>) -> bool {
+        object_record
+            .and_then(|record| self.named.of_object(record))
+            .is_some_and(|record| is_inactive_bypass(self.named, record))
     }
 
     fn push_body(
@@ -619,22 +626,16 @@ impl Statements<'_, '_, '_> {
         place: Place<'_>,
     ) -> Result<Member, CodecError> {
         let entity_id = item.entity_id();
-        let (record, class) = match item {
+        let class = match item {
             Item::Set(set) => return Ok(Member::Container(self.set(graph_offset, set)?)),
-            Item::Feature { record, class, .. } => (Some(*record), Ok(*class)),
-            Item::Unread { member, reason } => (
-                member
-                    .target
-                    .as_ref()
-                    .map(|target| target.object_record.as_str()),
-                Err(*reason),
-            ),
+            Item::Feature { class, .. } => Ok(*class),
+            Item::Unread { reason, .. } => Err(*reason),
         };
         let id = member_feature_id(graph_offset, entity_id)?;
         if let Some(record) = self.operation_records.get(&id).copied() {
             return self.record(record, place);
         }
-        let native_ref = record.map(str::to_owned);
+        let native_ref = item.object_record().map(str::to_owned);
         let operation = match class {
             Ok(class) => match classes::operation(class) {
                 Operation::Boolean { kind, .. } => Operation::Boolean {
@@ -867,10 +868,7 @@ impl Statements<'_, '_, '_> {
         }
         self.ctx.charge_entities(1, "project a CATIA feature")?;
         self.restated.insert(id.clone());
-        let suppressed = native_ref
-            .as_deref()
-            .and_then(|record| self.named.of_object(record))
-            .is_some_and(|record| is_inactive_bypass(self.named, record));
+        let suppressed = self.is_suppressed(native_ref.as_deref());
         let mut built = feature(
             id.clone(),
             stated,

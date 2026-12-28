@@ -9,10 +9,82 @@ use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use crate::design::names::CodecId;
+use cadmpeg_core::dialect::{DialectLayers, DialectMatch, FormatIdentity};
+use cadmpeg_core::text::{CodecId, NonBlankString};
 use std::fmt;
+
+/// Source-container metadata preserved for reporting.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+pub struct SourceMeta {
+    /// Format identity: classified dialect layers, or a bare known format.
+    identity: FormatIdentity<DialectLayers>,
+    /// Format-specific attributes.
+    #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
+    pub attributes: BTreeMap<NonBlankString, String>,
+}
+
+impl SourceMeta {
+    pub(crate) fn repro_header(&self) -> Self {
+        Self {
+            identity: FormatIdentity::unclassified(self.identity.codec()),
+            attributes: BTreeMap::new(),
+        }
+    }
+    /// Constructs metadata with dialect layers whose primary format is authoritative.
+    #[must_use]
+    pub fn classified(
+        dialects: DialectLayers,
+        attributes: BTreeMap<NonBlankString, String>,
+    ) -> Self {
+        Self {
+            identity: FormatIdentity::classified(dialects),
+            attributes,
+        }
+    }
+
+    #[must_use]
+    pub(crate) const fn classification(&self) -> &FormatIdentity<DialectLayers> {
+        &self.identity
+    }
+
+    /// Registry format namespace of this source's primary layer.
+    #[must_use]
+    pub fn format(&self) -> &str {
+        self.identity.format()
+    }
+
+    /// Returns every source dialect layer when the source was classified.
+    #[must_use]
+    pub const fn dialects(&self) -> Option<&DialectLayers> {
+        self.identity.classified_payload()
+    }
+
+    /// Returns the primary source dialect match when the source was classified.
+    ///
+    /// The match contains the registry dialect id, source declarations,
+    /// admission, and optional instance discriminator. Its format is also the
+    /// source format returned by [`Self::format`].
+    #[must_use]
+    pub fn dialect(&self) -> Option<&DialectMatch> {
+        self.dialects().map(DialectLayers::primary)
+    }
+}
+
+impl crate::one_zero::OneZero for SourceMeta {
+    fn one_zero(&mut self) {
+        let Self {
+            identity: _,
+            attributes: _,
+        } = self;
+    }
+}
 
 /// Whether source geometry is a standalone object or a support of another object.
 /// Supports retain their mathematics when their owner cannot be projected; writers
@@ -465,6 +537,86 @@ pub enum Exactness {
     /// Origin or trustworthiness could not be established.
     Unknown,
 }
+
+/// Every identity a source records for a document link, and the object
+/// inside the document that the link names.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::New)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
+pub struct ExternalDocument {
+    /// The document's path.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_path"
+    )]
+    pub path: Option<NonBlankString>,
+    /// The document's identity.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_document_id"
+    )]
+    pub document_id: Option<NonBlankString>,
+    /// The document's version.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_version"
+    )]
+    pub version: Option<NonBlankString>,
+    /// The document's stamp.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_stamp"
+    )]
+    pub stamp: Option<NonBlankString>,
+    /// The object inside the document that the link names.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_object"
+    )]
+    pub object: Option<NonBlankString>,
+}
+
+impl ExternalDocument {
+    /// A document named by its path; no identity where the path is blank.
+    pub fn path(path: impl Into<String>) -> Self {
+        Self {
+            path: NonBlankString::new(path),
+            ..Self::default()
+        }
+    }
+
+    /// A document named by its identity; no identity where it is blank.
+    pub fn document_id(document_id: impl Into<String>) -> Self {
+        Self {
+            document_id: NonBlankString::new(document_id),
+            ..Self::default()
+        }
+    }
+
+    /// The same document with the object the link names inside it; no
+    /// object where it is blank.
+    #[must_use]
+    pub fn with_object(self, object: impl Into<String>) -> Self {
+        Self {
+            object: NonBlankString::new(object),
+            ..self
+        }
+    }
+}
+
+cadmpeg_core::named_optional_field!(deserialize_path, NonBlankString, "path");
+cadmpeg_core::named_optional_field!(deserialize_document_id, NonBlankString, "document_id");
+cadmpeg_core::named_optional_field!(deserialize_version, NonBlankString, "version");
+cadmpeg_core::named_optional_field!(deserialize_stamp, NonBlankString, "stamp");
+cadmpeg_core::named_optional_field!(deserialize_object, NonBlankString, "object");
 
 #[cfg(test)]
 mod tests {

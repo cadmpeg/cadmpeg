@@ -23,7 +23,7 @@ fn has_loss(losses: &[String], code: &str, needle: &str) -> bool {
 fn free_point(ir: &mut CadIr, name: &str, position: Point3) {
     ir.geometry.points.push(Point::new(
         PointId::mint(format!("cadir:model:point#{name}")).expect("identity grammar"),
-        cadmpeg_ir::units::FinitePoint3::new(position).expect("a finite position is a point"),
+        cadmpeg_ir::scalar::FinitePoint3::new(position).expect("a finite position is a point"),
         None,
     ));
 }
@@ -273,7 +273,7 @@ fn a_pcurve_no_coedge_uses_is_named_as_not_written() {
 fn a_free_bounded_line_round_trips() {
     let mut ir = CadIr::empty();
     ir.geometry.curves.push(Curve {
-        parameter_range: cadmpeg_ir::topology::IncreasingParameterInterval::new([1.0, 3.0]),
+        parameter_range: cadmpeg_ir::scalar::IncreasingParameterInterval::new([1.0, 3.0]),
         ..Curve::new(
             CurveId::mint("cadir:model:curve#line").expect("identity grammar"),
             CurveGeometry::Solved(SolvedCurveGeometry::Line(

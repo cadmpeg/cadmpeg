@@ -31,9 +31,9 @@ use crate::design::scope_members::{Operands, ScopeGroups};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::math::planar::segment::point_chord_distance;
-use cadmpeg_ir::math::planar::{encloses, points_bounds};
 use cadmpeg_ir::math::{Point2, Vector3};
+use cadmpeg_ir::numeric::planar::segment::point_chord_distance;
+use cadmpeg_ir::numeric::planar::{encloses, points_bounds};
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::cap_regions::{
@@ -830,7 +830,7 @@ fn reaches_a_cap(rings: &[Vec<Point2>], caps: &[Cap], tolerance: f64) -> bool {
             .any(|cap| cap.contains(point) && cap.boundary_distance(point) > tolerance)
     };
     let ring_area = |ring: &[Point2]| {
-        cadmpeg_ir::math::planar::polygon_area_twice(ring).map_or(0.0, |area| area.get().abs())
+        cadmpeg_ir::numeric::planar::polygon_area_twice(ring).map_or(0.0, |area| area.get().abs())
     };
     let Some(largest) = rings
         .iter()

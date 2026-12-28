@@ -111,7 +111,7 @@ pub(crate) fn inspect(
         ),
         attributes: stream_attributes,
     };
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         layers,
         cadmpeg_ir::ContainerKind::Stream,
         vec![preamble_entry, stream_entry],

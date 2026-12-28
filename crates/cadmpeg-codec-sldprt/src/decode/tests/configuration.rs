@@ -60,7 +60,7 @@ fn mark_active_configuration(fixture: &mut Fixture) {
     );
 }
 
-fn active_source(partition: u32, name: Option<&str>) -> cadmpeg_ir::document::SourceMeta {
+fn active_source(partition: u32, name: Option<&str>) -> cadmpeg_ir::SourceMeta {
     let mut attributes = BTreeMap::from([(
         cadmpeg_core::nonblank_literal!("active_parasolid_block"),
         format!("Contents/Config-{partition}-Partition"),
@@ -71,7 +71,7 @@ fn active_source(partition: u32, name: Option<&str>) -> cadmpeg_ir::document::So
             name.into(),
         );
     }
-    cadmpeg_ir::document::SourceMeta::classified(
+    cadmpeg_ir::SourceMeta::classified(
         cadmpeg_core::dialect::DialectLayers::of(cadmpeg_core::dialect::DialectMatch::admitted(
             cadmpeg_core::dialect_id!("sldprt:test"),
         )),

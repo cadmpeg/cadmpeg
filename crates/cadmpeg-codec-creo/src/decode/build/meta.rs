@@ -13,7 +13,7 @@ use super::coverage::{legacy_numeric_coverage, torus_parameter_coverage, LegacyN
 use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_core::text::insert_attribute_text;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::SourceMeta;
+use cadmpeg_ir::SourceMeta;
 
 fn insert_source_attribute(
     attributes: &mut BTreeMap<String, String>,

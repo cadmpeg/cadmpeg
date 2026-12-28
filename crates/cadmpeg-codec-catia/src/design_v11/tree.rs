@@ -80,6 +80,18 @@ impl Item<'_> {
         }
     }
 
+    /// The object record of a listed feature, for a member that is no set.
+    pub(super) fn object_record(&self) -> Option<&str> {
+        match self {
+            Item::Feature { record, .. } => Some(record),
+            Item::Unread { member, .. } => {
+                let target = member.target.as_ref()?;
+                Some(&target.object_record)
+            }
+            Item::Set(_) => None,
+        }
+    }
+
     pub(super) fn leaves_solid(&self) -> bool {
         match self {
             Item::Feature { class, .. } => classes::operation(class).leaves_solid(),
@@ -899,11 +911,7 @@ impl<'a> Walk<'a, '_> {
                             .target
                             .as_ref()
                             .and_then(|target| target.class.as_ref())
-                            .is_some_and(|class| {
-                                class.name == classes::STORED_SOLID
-                                    || classes::BODY_FEATURES.contains(&class.name.as_str())
-                                    || classes::boolean(&class.name).is_some()
-                            })
+                            .is_some_and(|class| classes::makes_solid(&class.name))
                     })))
         {
             SetKind::Body

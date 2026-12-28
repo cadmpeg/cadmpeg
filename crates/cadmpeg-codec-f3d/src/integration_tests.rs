@@ -3,6 +3,7 @@
 
 mod act_links;
 mod align;
+mod archive_profile_placement;
 mod archive_session;
 mod archive_states;
 mod body_appearances;
@@ -62,6 +63,7 @@ mod fusion_drafts;
 mod fusion_edge_flange_width;
 mod fusion_edge_recipe_nodes;
 mod fusion_emboss;
+mod fusion_extrude_all_then_distance;
 mod fusion_extrude_cylinder_sides;
 mod fusion_extrude_distance_sign;
 mod fusion_extrude_extents;
@@ -75,6 +77,7 @@ mod fusion_feature_owners;
 mod fusion_folds;
 mod fusion_gated_occurrence_carriers;
 mod fusion_hidden_contained;
+mod fusion_hole_axis_frames;
 mod fusion_hole_on_edge;
 mod fusion_hole_participants;
 mod fusion_join_participants;
@@ -390,7 +393,7 @@ fn preserved_source_pipeline_applies_semantic_geometry_edits_without_losing_arch
     let mut edited = decoded.ir().clone();
     let moved = edited.geometry.points[0].position().get();
     edited.geometry.points[0].set_position(
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(2.5, moved.y, moved.z))
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(2.5, moved.y, moved.z))
             .expect("a finite position is a point"),
     );
     edited.geometry.faces[0].sense = cadmpeg_ir::topology::Sense::Reversed;
@@ -738,7 +741,7 @@ fn the_patch_path_names_the_preserved_dialect() {
     let mut edited = result.ir().clone();
     let moved = edited.geometry.points[0].position().get();
     edited.geometry.points[0].set_position(
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x + 1.0,
             moved.y,
             moved.z,

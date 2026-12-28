@@ -27,14 +27,15 @@ use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::topology::owners::loops_from_faces;
-use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::AnnotationBuilder;
 
 use super::owned_patch::surface_fit;
 use super::standard_carriers::rolling_ball_form;
 use crate::families::a5a8::records::EPS_OWNED_ROLLING_BALL;
 use crate::loss::CatiaLossCode;
+use crate::math::value_bits;
 use crate::support::Support;
 
 const EDGE_STEPS: u32 = 8;
@@ -278,7 +279,7 @@ fn boundary_points(
                     curve,
                     low + (high - low) * fraction,
                 );
-                along.extend(finite_or_refusal(point)?.map(cadmpeg_ir::units::FinitePoint3::get));
+                along.extend(finite_or_refusal(point)?.map(cadmpeg_ir::scalar::FinitePoint3::get));
             }
         }
         for surface in surfaces {
@@ -308,7 +309,7 @@ fn boundary_points(
         let set = seen.entry(surface.clone()).or_default();
         let mut kept = Vec::with_capacity(list.len());
         for &pt in list.iter() {
-            if set.insert([pt.x.to_bits(), pt.y.to_bits(), pt.z.to_bits()]) {
+            if set.insert(value_bits(pt)) {
                 kept.push(pt);
             }
         }
@@ -340,7 +341,7 @@ fn boundary_points(
             if !budget.charge() {
                 break;
             }
-            if set.insert([pt.x.to_bits(), pt.y.to_bits(), pt.z.to_bits()]) {
+            if set.insert(value_bits(pt)) {
                 target.push(pt);
                 forwarded.push(pt);
             }

@@ -61,7 +61,7 @@ fn placed_cube() -> CadIr {
     let part = ProductDefinitionId::mint("test:display:product-definition#part").unwrap();
     let mut root = ProductDefinition::root(
         ProductDefinitionId::mint("test:display:product-definition#root").unwrap(),
-        crate::products::ExternalDocument::default(),
+        crate::provenance::ExternalDocument::default(),
     );
     root.occurrences.push(occurrence());
     ir.model.product_definitions = vec![

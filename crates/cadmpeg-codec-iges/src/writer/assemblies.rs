@@ -9,14 +9,14 @@ use super::{
 use crate::loss::IgesLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::queries::body_reach::{BodyIndex, UsedRecord};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::schema::EntitySchema;
-use cadmpeg_ir::topology::body_reach::{BodyIndex, UsedRecord};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
@@ -624,7 +624,7 @@ fn metadata_losses(ir: &CadIr) -> Vec<LossNote> {
         match &definition.storage {
             Storage::External(_) => fields.push("storage.external"),
             Storage::File { document, source } => {
-                if *document != cadmpeg_ir::products::ExternalDocument::default() {
+                if *document != cadmpeg_ir::ExternalDocument::default() {
                     fields.push("storage.document");
                 }
                 if source.is_some() {
