@@ -9,7 +9,7 @@ use cadmpeg_core::decode::View;
 
 use crate::design::decode::parameters::PARAMETER_OWNER_TYPE_GUID;
 use crate::layout::named_parameter_scope_tail as tail;
-use crate::metastream::{primary_record_frames, MetaStream};
+use crate::metastream::{primary_record_frames, MetaStream, RegisteredTypes};
 use cadmpeg_f3d_native::bytes::{lp_utf16_bounded_view, take_reference};
 use cadmpeg_f3d_native::records::body_ownership::roster::OWNER_GUID;
 use cadmpeg_f3d_native::records::entity_header::{DesignFeatureTimeline, DesignTimelineItemTail};
@@ -33,16 +33,12 @@ const KIND_UNITS: usize = 256;
 
 pub(super) struct ItemTails<'a> {
     bytes: &'a [u8],
-    types: &'a HashMap<u64, Vec<&'a str>>,
+    types: &'a RegisteredTypes<'a>,
     frames: HashMap<u64, (usize, usize)>,
 }
 
 impl<'a> ItemTails<'a> {
-    pub(super) fn new(
-        meta: &MetaStream,
-        bytes: &'a [u8],
-        types: &'a HashMap<u64, Vec<&'a str>>,
-    ) -> Self {
+    pub(super) fn new(meta: &MetaStream, bytes: &'a [u8], types: &'a RegisteredTypes<'a>) -> Self {
         Self {
             bytes,
             types,
@@ -161,11 +157,7 @@ impl<'a> ItemTails<'a> {
     }
 
     fn registers(&self, record: u64, type_guid: &str) -> bool {
-        self.types.get(&record).is_some_and(|registered| {
-            registered
-                .iter()
-                .any(|registered| registered.eq_ignore_ascii_case(type_guid))
-        })
+        self.types.has(record, type_guid)
     }
 }
 

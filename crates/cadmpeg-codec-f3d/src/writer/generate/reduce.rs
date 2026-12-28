@@ -544,7 +544,7 @@ impl<'a> Reduction<'a> {
             culprit,
             native,
         } = failure;
-        if matches!(error, CodecError::ResourceLimit(_)) {
+        if error.is_fatal() {
             return Err(error);
         }
         if native.is_some_and(|unwritable| self.drop_unwritable(&unwritable)) {

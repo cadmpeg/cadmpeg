@@ -651,7 +651,7 @@ impl HeadBodies<'_> {
     pub(crate) fn key_bodies<'b>(
         &self,
         body_keys: &'b [cadmpeg_asm::brep::records::BodyNativeKey],
-    ) -> Result<BTreeMap<u64, &'b BodyId>, String> {
+    ) -> BTreeMap<u64, &'b BodyId> {
         let mut bodies = BTreeMap::new();
         let mut candidates = BTreeMap::<_, Vec<_>>::new();
         for body in body_keys {
@@ -668,19 +668,11 @@ impl HeadBodies<'_> {
             let Some(matches) = candidates.get(key) else {
                 continue;
             };
-            match crate::brep::resolve_map_selector(
-                matches.iter().copied(),
-                *key,
-                self.ordinal_keys,
-            ) {
-                Ok(Some(body)) => {
-                    bodies.insert(*key, body);
-                }
-                Ok(None) => {}
-                Err(error) => return Err(format!("its head does not select key {key}: {error}")),
-            }
+            let found =
+                crate::brep::resolve_map_selector(matches.iter().copied(), *key, self.ordinal_keys);
+            bodies.extend(found.map(|found| (*key, found.value)));
         }
-        Ok(bodies)
+        bodies
     }
 }
 
@@ -2047,53 +2039,46 @@ impl StateDecoder<'_> {
                         let body_native_keys: Vec<cadmpeg_asm::brep::records::BodyNativeKey> =
                             out.body_native_keys().to_vec();
                         let mut keyed = BTreeMap::new();
-                        let key_result = held.key_bodies(&body_native_keys);
-                        match key_result {
-                            Ok(found_keys) => {
-                                for (key, body) in found_keys {
-                                    keyed.insert(key, selector.select(body)?);
-                                }
-                                let selected = keyed.values().collect::<BTreeSet<_>>();
-                                let mut working = BTreeMap::new();
-                                let mut unnamed = bodies
-                                    .iter()
-                                    .filter(|body| {
-                                        !(current.contains(*body)
-                                            || selected.contains(body)
-                                            || regions.contains(*body))
-                                    })
-                                    .cloned()
-                                    .collect::<BTreeSet<_>>();
-                                if !held.null_keys {
-                                    for (body, slot) in working_bodies(&body_native_keys) {
-                                        if let Some(body) = unnamed.take(&selector.select(body)?) {
-                                            working.insert(body, slot);
-                                        }
-                                    }
-                                }
-                                let kept: Vec<BodyId> = current
-                                    .iter()
-                                    .filter_map(|body| graph.get(body).cloned())
-                                    .collect();
-                                let sequence = self.next_sequence();
-                                Ok(self
-                                    .retain_or_fresh_incremental(
-                                        ctx, &out, &kept, false, false, sequence,
-                                    )?
-                                    .map(|rows| {
-                                        (
-                                            Head {
-                                                bodies,
-                                                consumed: keyed,
-                                                unnamed,
-                                                working,
-                                            },
-                                            row_snapshot::InitialHeadSnapshot { rows, sequence },
-                                        )
-                                    }))
-                            }
-                            Err(reason) => Ok(Err(reason)),
+                        let found_keys = held.key_bodies(&body_native_keys);
+                        for (key, body) in found_keys {
+                            keyed.insert(key, selector.select(body)?);
                         }
+                        let selected = keyed.values().collect::<BTreeSet<_>>();
+                        let mut working = BTreeMap::new();
+                        let mut unnamed = bodies
+                            .iter()
+                            .filter(|body| {
+                                !(current.contains(*body)
+                                    || selected.contains(body)
+                                    || regions.contains(*body))
+                            })
+                            .cloned()
+                            .collect::<BTreeSet<_>>();
+                        if !held.null_keys {
+                            for (body, slot) in working_bodies(&body_native_keys) {
+                                if let Some(body) = unnamed.take(&selector.select(body)?) {
+                                    working.insert(body, slot);
+                                }
+                            }
+                        }
+                        let kept: Vec<BodyId> = current
+                            .iter()
+                            .filter_map(|body| graph.get(body).cloned())
+                            .collect();
+                        let sequence = self.next_sequence();
+                        Ok(self
+                            .retain_or_fresh_incremental(ctx, &out, &kept, false, false, sequence)?
+                            .map(|rows| {
+                                (
+                                    Head {
+                                        bodies,
+                                        consumed: keyed,
+                                        unnamed,
+                                        working,
+                                    },
+                                    row_snapshot::InitialHeadSnapshot { rows, sequence },
+                                )
+                            }))
                     }
                 }
                 HotDecoded::WholeLocal(local) => {
@@ -2115,50 +2100,46 @@ impl StateDecoder<'_> {
                             .map(|body| selector.select(body))
                             .collect::<Result<BTreeSet<_>, _>>()?;
                         let mut keyed = BTreeMap::new();
-                        match held.key_bodies(&asm.body_native_keys) {
-                            Ok(found_keys) => {
-                                for (key, body) in found_keys {
-                                    keyed.insert(key, selector.select(body)?);
-                                }
-                                let selected = keyed.values().collect::<BTreeSet<_>>();
-                                let mut working = BTreeMap::new();
-                                let mut unnamed = bodies
-                                    .iter()
-                                    .filter(|body| {
-                                        !(current.contains(*body)
-                                            || selected.contains(body)
-                                            || regions.contains(*body))
-                                    })
-                                    .cloned()
-                                    .collect::<BTreeSet<_>>();
-                                if !held.null_keys {
-                                    for (body, slot) in working_bodies(&asm.body_native_keys) {
-                                        if let Some(body) = unnamed.take(&selector.select(body)?) {
-                                            working.insert(body, slot);
-                                        }
-                                    }
-                                }
-                                let kept: Vec<BodyId> = current
-                                    .iter()
-                                    .filter_map(|body| graph.get(body).cloned())
-                                    .collect();
-                                let sequence = self.next_sequence();
-                                Ok(self
-                                    .transfer_whole_local(ctx, asm, &kept, false, sequence)?
-                                    .map(|rows| {
-                                        (
-                                            Head {
-                                                bodies,
-                                                consumed: keyed,
-                                                unnamed,
-                                                working,
-                                            },
-                                            row_snapshot::InitialHeadSnapshot { rows, sequence },
-                                        )
-                                    }))
-                            }
-                            Err(reason) => Ok(Err(reason)),
+                        let found_keys = held.key_bodies(&asm.body_native_keys);
+                        for (key, body) in found_keys {
+                            keyed.insert(key, selector.select(body)?);
                         }
+                        let selected = keyed.values().collect::<BTreeSet<_>>();
+                        let mut working = BTreeMap::new();
+                        let mut unnamed = bodies
+                            .iter()
+                            .filter(|body| {
+                                !(current.contains(*body)
+                                    || selected.contains(body)
+                                    || regions.contains(*body))
+                            })
+                            .cloned()
+                            .collect::<BTreeSet<_>>();
+                        if !held.null_keys {
+                            for (body, slot) in working_bodies(&asm.body_native_keys) {
+                                if let Some(body) = unnamed.take(&selector.select(body)?) {
+                                    working.insert(body, slot);
+                                }
+                            }
+                        }
+                        let kept: Vec<BodyId> = current
+                            .iter()
+                            .filter_map(|body| graph.get(body).cloned())
+                            .collect();
+                        let sequence = self.next_sequence();
+                        Ok(self
+                            .transfer_whole_local(ctx, asm, &kept, false, sequence)?
+                            .map(|rows| {
+                                (
+                                    Head {
+                                        bodies,
+                                        consumed: keyed,
+                                        unnamed,
+                                        working,
+                                    },
+                                    row_snapshot::InitialHeadSnapshot { rows, sequence },
+                                )
+                            }))
                     }
                 }
             };
@@ -2258,7 +2239,7 @@ impl StateDecoder<'_> {
                             )?
                         }
                         Ok(_) => Err("its record table does not decode".to_owned()),
-                        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                        Err(error) if error.is_fatal() => return Err(error),
                         Err(error) => Err(format!("its record table does not decode: {error}")),
                     }
                 }
@@ -2459,7 +2440,7 @@ impl StateDecoder<'_> {
                         Ok(Ok(HotDecoded::WholeLocal(local)))
                     }
                     Ok(_) => Ok(Err("its record table does not decode".to_owned())),
-                    Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+                    Err(error) if error.is_fatal() => Err(error),
                     Err(error) => Ok(Err(format!("its record table does not decode: {error}"))),
                 }
             }
@@ -2563,7 +2544,7 @@ impl StateDecoder<'_> {
                 record_transfer_eligibility(follows, is_live_eligible);
                 Ok(Ok(row_snapshot::RowSnapshot::from_state_records(&records)))
             }
-            Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+            Err(error) if error.is_fatal() => Err(error),
             Err(error) => {
                 #[cfg(test)]
                 engine::note(|obs| obs.transfers.push(engine::TransferEligibility::Fresh));
@@ -2611,7 +2592,7 @@ impl StateDecoder<'_> {
                 };
                 Ok(Ok(self.qualify(ctx, records)?))
             }
-            Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+            Err(error) if error.is_fatal() => Err(error),
             Err(error) => Ok(Err(format!("its records do not transfer: {error}"))),
         }
     }
@@ -2661,7 +2642,7 @@ impl StateDecoder<'_> {
                 };
                 Ok(Ok(self.qualify(ctx, records)?))
             }
-            Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+            Err(error) if error.is_fatal() => Err(error),
             Err(error) => Ok(Err(format!("its records do not transfer: {error}"))),
         }
     }
@@ -2739,7 +2720,7 @@ impl StateDecoder<'_> {
         self.carriers.end_table();
         match decoded {
             Ok(asm) => Ok(Ok(asm)),
-            Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+            Err(error) if error.is_fatal() => Err(error),
             Err(error) => Ok(Err(format!("its record table does not decode: {error}"))),
         }
     }
@@ -2772,13 +2753,9 @@ impl StateDecoder<'_> {
             .map(|body| selector.select(body))
             .collect::<Result<BTreeSet<_>, _>>()?;
         let mut keyed = BTreeMap::new();
-        match held.key_bodies(&asm.body_native_keys) {
-            Ok(found) => {
-                for (key, body) in found {
-                    keyed.insert(key, selector.select(body)?);
-                }
-            }
-            Err(reason) => return Ok(Err(reason)),
+        let found = held.key_bodies(&asm.body_native_keys);
+        for (key, body) in found {
+            keyed.insert(key, selector.select(body)?);
         }
         let selected = keyed.values().collect::<BTreeSet<_>>();
         let mut working = BTreeMap::new();
