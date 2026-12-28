@@ -256,7 +256,7 @@ pub(super) fn stored_values(
         let first = *values.first()?;
         values
             .iter()
-            .all(|value| value.to_bits() == first.to_bits())
+            .all(|value| same_number(*value, first))
             .then_some(first)
     };
     read.keys()

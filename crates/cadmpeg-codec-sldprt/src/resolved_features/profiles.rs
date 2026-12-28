@@ -596,13 +596,12 @@ impl ExactProfiles {
         sole::sole_in(&self.walks.get(lane)?.fills, |fill| span.contains(&fill.at))
     }
 
-    pub(crate) fn mirror_plane(
+    pub(crate) fn mirror(
         &self,
         lane: &str,
         name: &str,
-    ) -> Option<&crate::carchive::reader::WalkedEntity> {
+    ) -> Option<&crate::carchive::reader::WalkedMirror> {
         sole::sole_in(&self.walks.get(lane)?.mirrors, |held| held.name == name)
-            .map(|held| &held.plane)
     }
 
     /// The points at which the references of the lane `lane` name a face of the Hole Wizard feature

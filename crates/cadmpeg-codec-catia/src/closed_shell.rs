@@ -5,7 +5,7 @@ use std::borrow::Cow;
 
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::shell_volume::{
-    largest_triangle_center, point_containment, ShellContainment, ShellVolume,
+    bbox_encloses, largest_triangle_center, point_containment, ShellContainment, ShellVolume,
 };
 
 pub(crate) type Triangle = [[f64; 3]; 3];
@@ -47,12 +47,8 @@ impl<'a> ClosedShell<'a> {
     /// Whether `inner` lies inside this shell, whichever way the two face. Of two
     /// shells on the same surface, neither lies inside the other.
     fn encloses(&self, inner: &ClosedShell<'_>) -> bool {
-        let boxed = (0..3).all(|axis| {
-            self.bounds[0][axis] <= inner.bounds[0][axis]
-                && self.bounds[1][axis] >= inner.bounds[1][axis]
-        });
         self.volume.abs() > inner.volume.abs()
-            && boxed
+            && bbox_encloses(inner.bounds, self.bounds, 0.0)
             && inner.point().is_some_and(|point| {
                 matches!(
                     point_containment(
