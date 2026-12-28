@@ -384,14 +384,12 @@ fn deferred_ring_pcurve(vertexless_ring: bool, aside: f64) -> super::DeferredFin
     edge.set_curve(Some(curve.clone())).expect("a carrier");
     edge.ends = Some(cadmpeg_ir::topology::EdgeEnds::new(vertex.clone(), vertex));
     let edge = edge.id.clone();
-    model.curves.push(Curve {
-        id: curve,
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+    model.curves.push(Curve::new(
+        curve,
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
             CircleCurve::try_new(center, *axis, *reference, RADIUS).expect("a circle"),
         )),
-        source_object: None,
-        parameter_range: None,
-    });
+    ));
     let delta = [
         center.x - origin.x,
         center.y - origin.y,
