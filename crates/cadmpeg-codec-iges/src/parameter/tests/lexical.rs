@@ -109,7 +109,7 @@ fn tokenize_with_declared_limits(value: &str) -> Result<Vec<Token>, TokenizeFail
         GlobalTable::V5_0,
         declared_numeric_limits(),
     )
-    .map(|(tokens, _, _)| tokens)
+    .map(|tokenized| tokenized.tokens)
 }
 
 #[test]

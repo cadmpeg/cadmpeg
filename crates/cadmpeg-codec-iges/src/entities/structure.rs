@@ -3419,7 +3419,6 @@ pub(super) fn project(
                     "solid-assembly use flag, form, members, transforms, or acyclicity is invalid"
                 ),
             );
-            continue;
         }
         // Leave valid Type 184 assemblies out of `decoded` so the reader
         // reports EntityRetainedUnprojected until neutral trees are emitted.

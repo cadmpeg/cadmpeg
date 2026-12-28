@@ -2115,22 +2115,21 @@ pub(super) fn project(
             );
             continue;
         }
-        if entry.transform != 0 {
-            if first
+        if entry.transform != 0
+            && (first
                 .try_map_control_points(|_, point| transform.apply_point(point.get()).ok_or(()))
                 .is_err()
                 || second
                     .try_map_control_points(|_, point| transform.apply_point(point.get()).ok_or(()))
-                    .is_err()
-            {
-                super::push_geometry_loss(
-                    &mut losses,
-                    entry,
-                    Cause::Undecoded,
-                    format_args!("ruled-surface placement produces a non-finite rail"),
-                );
-                continue;
-            }
+                    .is_err())
+        {
+            super::push_geometry_loss(
+                &mut losses,
+                entry,
+                Cause::Undecoded,
+                format_args!("ruled-surface placement produces a non-finite rail"),
+            );
+            continue;
         }
         let carrier = ruled_surface_carrier(&first, &second);
         let surface = match ruled_carrier_or_loss(carrier)? {

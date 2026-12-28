@@ -2540,13 +2540,19 @@ fn numeric_with_limits(
     Ok((Token::new(value, span)?, recovered))
 }
 
+struct Tokenized {
+    tokens: Vec<Token>,
+    end: usize,
+    recovered_reals: Vec<(usize, u32, u32)>,
+}
+
 fn tokenize_with_limits(
     bytes: &[u8],
     parameter_delimiter: u8,
     record_delimiter: u8,
     global_table: GlobalTable,
     limits: NumericLimits,
-) -> Result<(Vec<Token>, usize, Vec<(usize, u32, u32)>), TokenizeFailure> {
+) -> Result<Tokenized, TokenizeFailure> {
     let mut tokens = Vec::new();
     let mut recovered_reals = Vec::new();
     let mut cursor = 0_usize;
@@ -2555,7 +2561,11 @@ fn tokenize_with_limits(
             cursor += 1;
         }
         if bytes.get(cursor) == Some(&record_delimiter) {
-            return Ok((tokens, cursor + 1, recovered_reals));
+            return Ok(Tokenized {
+                tokens,
+                end: cursor + 1,
+                recovered_reals,
+            });
         }
         if bytes.get(cursor) == Some(&parameter_delimiter) {
             tokens.push(Token::new(TokenValue::Omitted, cursor..cursor)?);
@@ -2625,7 +2635,11 @@ fn tokenize_with_limits(
         match bytes.get(end).copied() {
             Some(value) if value == parameter_delimiter => cursor = end + 1,
             Some(value) if value == record_delimiter => {
-                return Ok((tokens, end + 1, recovered_reals))
+                return Ok(Tokenized {
+                    tokens,
+                    end: end + 1,
+                    recovered_reals,
+                })
             }
             _ => {
                 return Err(TokenizeFailure::Defect(
@@ -2646,7 +2660,7 @@ pub(crate) fn reread(bytes: &[u8], global: &ResolvedGlobal) -> Option<Vec<Token>
         global.numeric_limits(),
     )
     .ok()
-    .map(|(tokens, _, _)| tokens)
+    .map(|tokenized| tokenized.tokens)
 }
 
 #[cfg(test)]
@@ -2664,7 +2678,7 @@ fn tokenize(
         global_table,
         NumericLimits::default(),
     )
-    .map(|(tokens, end, _)| (tokens, end))
+    .map(|tokenized| (tokenized.tokens, tokenized.end))
 }
 
 enum DeclaredRange {
@@ -3057,7 +3071,11 @@ fn assemble_owned(
             global.parameter_delimiter,
             global.record_delimiter,
         )
-        .map(|(tokens, end)| (tokens, end, Vec::new()))
+        .map(|(tokens, end)| Tokenized {
+            tokens,
+            end,
+            recovered_reals: Vec::new(),
+        })
     } else {
         tokenize_with_limits(
             &owned_bytes.bytes,
@@ -3067,7 +3085,11 @@ fn assemble_owned(
             global.numeric_limits(),
         )
     };
-    let (tokens, record_end, recovered_reals) = match tokenized {
+    let Tokenized {
+        tokens,
+        end: record_end,
+        recovered_reals,
+    } = match tokenized {
         Ok(value) => value,
         Err(TokenizeFailure::Error(error)) => return Err(error),
         Err(TokenizeFailure::Defect(defect, offset)) => return quarantined(defect, Some(offset)),
