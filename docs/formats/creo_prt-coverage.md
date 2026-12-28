@@ -1481,3 +1481,11 @@ off-plane endpoints. They also cover short edges with and without a stored
 direction, the signed forms in a two-row body, and separate loop regions. The
 refused region cases are a path outside the accuracy, an absent accuracy, loops
 that are too near, and a loop that goes round the cylinder.
+
+### Section scalar positions
+
+Variable, dimension, and saved-entity fields use the bounded section scalar
+language. Synthetic tests cover signed eight-byte forms, seven-byte DICT
+heads, small-value forms, constants, adjusted constants, tokens without a
+value, and short-image refusals. Saved line endpoints and `var_arr` values share
+that reader.
