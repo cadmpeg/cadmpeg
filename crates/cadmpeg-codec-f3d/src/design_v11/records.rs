@@ -248,6 +248,34 @@ impl BodySlotIndex {
         Some((index, state, previous))
     }
 
+    /// The body slots that the states of `scope` insert after the state before
+    /// it, where one history holds both states.
+    pub(super) fn inserted(
+        &self,
+        scope: &DesignParameterScope,
+        bound: Option<&String>,
+    ) -> Option<Vec<i64>> {
+        let last = scope.history_state_id()?;
+        let previous = self.previous_state(scope, bound)?;
+        let index = match bound {
+            Some(id) => self
+                .histories
+                .iter()
+                .position(|history| history.id == *id)?,
+            None => self.unique_history_state_pair(&scope.id, last, previous)?.0,
+        };
+        let history = &self.histories[index];
+        history.links.pair(last, previous)?;
+        let mut inserted = Vec::new();
+        let mut state = last;
+        while state != previous {
+            let slots = history.states.get(history.links.state(state)?)?;
+            inserted.extend_from_slice(&slots.inserted);
+            state = history.links.previous(state)?;
+        }
+        Some(inserted)
+    }
+
     pub(super) fn build(
         histories: &[AsmHistory],
         scopes: &[DesignParameterScope],
