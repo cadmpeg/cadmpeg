@@ -125,6 +125,29 @@ impl Editor<'_> {
         Ok(done)
     }
 
+    /// Runs `edit` on one clone of the document and validates once. Commits
+    /// and returns `Some(result)` when no Error finding is added; otherwise
+    /// leaves the document unchanged and returns `None`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Editor::new`].
+    pub fn apply_batch<T>(
+        &mut self,
+        edit: impl FnOnce(&mut CadIr) -> T,
+    ) -> Result<Option<T>, EditError> {
+        let mut next = self.document.clone();
+        let done = edit(&mut next);
+        let findings = findings(&next)?;
+        if added_errors(&self.findings, &findings).is_empty() {
+            *self.document = next;
+            self.findings = findings;
+            Ok(Some(done))
+        } else {
+            Ok(None)
+        }
+    }
+
     /// Sets a parameter's value to a literal: its base definition becomes a
     /// one-literal expression (§4). It writes no configuration's or
     /// arrangement's override; each override of the parameter is then

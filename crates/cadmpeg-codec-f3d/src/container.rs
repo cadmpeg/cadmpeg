@@ -2371,7 +2371,7 @@ pub(crate) fn summarize(
     scan: &ContainerScan<'_>,
     dialects: cadmpeg_core::dialect::DialectLayers,
 ) -> ContainerSummary {
-    ContainerSummary::classified(
+    ContainerSummary::new(
         dialects,
         cadmpeg_ir::ContainerKind::Zip,
         scan.entries.clone(),

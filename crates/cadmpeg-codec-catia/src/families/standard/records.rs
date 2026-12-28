@@ -49,6 +49,14 @@ pub(in crate::families) enum AnalyticSurfaceKind {
     Torus,
 }
 
+struct AnalyticLayout {
+    marker: u8,
+    prebyte: u8,
+    record_len: usize,
+    sign_offset: usize,
+    bounds_offset: usize,
+}
+
 impl AnalyticSurfaceKind {
     pub(super) fn from_marker(marker: u8) -> Option<Self> {
         match marker {
@@ -60,50 +68,47 @@ impl AnalyticSurfaceKind {
             _ => None,
         }
     }
+    const fn layout(self) -> AnalyticLayout {
+        match self {
+            Self::Plane => AnalyticLayout {
+                marker: 0x32,
+                prebyte: 0x02,
+                record_len: analytic_plane::LEN,
+                sign_offset: analytic_plane::SIGN,
+                bounds_offset: analytic_plane::BOUNDS - analytic_plane::MARKER,
+            },
+            Self::Cylinder => AnalyticLayout {
+                marker: 0x33,
+                prebyte: 0x1a,
+                record_len: analytic_cylinder::LEN,
+                sign_offset: analytic_cylinder::SIGN,
+                bounds_offset: analytic_cylinder::BOUNDS - analytic_cylinder::MARKER,
+            },
+            Self::Cone => AnalyticLayout {
+                marker: 0x34,
+                prebyte: 0x1a,
+                record_len: analytic_cone::LEN,
+                sign_offset: analytic_cone::SIGN,
+                bounds_offset: analytic_cone::BOUNDS - analytic_cone::MARKER,
+            },
+            Self::Sphere => AnalyticLayout {
+                marker: 0x35,
+                prebyte: 0x12,
+                record_len: analytic_sphere::LEN,
+                sign_offset: analytic_sphere::SIGN,
+                bounds_offset: analytic_sphere::BOUNDS - analytic_sphere::MARKER,
+            },
+            Self::Torus => AnalyticLayout {
+                marker: 0x38,
+                prebyte: 0x1e,
+                record_len: analytic_torus::LEN,
+                sign_offset: analytic_torus::SIGN,
+                bounds_offset: analytic_torus::BOUNDS - analytic_torus::MARKER,
+            },
+        }
+    }
     pub(super) const fn marker(self) -> u8 {
-        match self {
-            Self::Plane => 0x32,
-            Self::Cylinder => 0x33,
-            Self::Cone => 0x34,
-            Self::Sphere => 0x35,
-            Self::Torus => 0x38,
-        }
-    }
-    const fn prebyte(self) -> u8 {
-        match self {
-            Self::Plane => 0x02,
-            Self::Cylinder => 0x1a,
-            Self::Cone => 0x1a,
-            Self::Sphere => 0x12,
-            Self::Torus => 0x1e,
-        }
-    }
-    const fn record_len(self) -> usize {
-        match self {
-            Self::Plane => analytic_plane::LEN,
-            Self::Cylinder => analytic_cylinder::LEN,
-            Self::Cone => analytic_cone::LEN,
-            Self::Sphere => analytic_sphere::LEN,
-            Self::Torus => analytic_torus::LEN,
-        }
-    }
-    const fn sign_offset(self) -> usize {
-        match self {
-            Self::Plane => analytic_plane::SIGN,
-            Self::Cylinder => analytic_cylinder::SIGN,
-            Self::Cone => analytic_cone::SIGN,
-            Self::Sphere => analytic_sphere::SIGN,
-            Self::Torus => analytic_torus::SIGN,
-        }
-    }
-    const fn bounds_offset(self) -> usize {
-        match self {
-            Self::Plane => analytic_plane::BOUNDS - analytic_plane::MARKER,
-            Self::Cylinder => analytic_cylinder::BOUNDS - analytic_cylinder::MARKER,
-            Self::Cone => analytic_cone::BOUNDS - analytic_cone::MARKER,
-            Self::Sphere => analytic_sphere::BOUNDS - analytic_sphere::MARKER,
-            Self::Torus => analytic_torus::BOUNDS - analytic_torus::MARKER,
-        }
+        self.layout().marker
     }
 }
 
@@ -177,7 +182,7 @@ pub(in crate::families) fn standard_face_bounds(
     match record {
         StandardSurfaceRecord::Freeform { bounds, .. } => Some(*bounds),
         StandardSurfaceRecord::Analytic(prefix) => {
-            let relative = prefix.kind.bounds_offset();
+            let relative = prefix.kind.layout().bounds_offset;
             face_bounds_at(brep, prefix.pos + relative)
                 .filter(|bounds| bounds.sphere_radius.get() > 0.0)
         }
@@ -194,7 +199,7 @@ impl StandardSurfaceRecord {
 
     fn end(&self) -> usize {
         match self {
-            Self::Analytic(prefix) => self.pos() + prefix.kind.record_len(),
+            Self::Analytic(prefix) => self.pos() + prefix.kind.layout().record_len,
             Self::Freeform { pos, .. } => pos + freeform_core::LEN,
         }
     }
@@ -209,7 +214,7 @@ fn analytic_record_fields_are_valid(brep: &[u8], prefix: &SurfacePrefix) -> bool
     (|| -> Option<()> {
         let marker_length = analytic_plane::KIND + 1 - analytic_plane::MARKER;
         let parameter_start = prefix.pos.checked_add(marker_length)?;
-        let bounds_start = prefix.pos.checked_add(prefix.kind.bounds_offset())?;
+        let bounds_start = prefix.pos.checked_add(prefix.kind.layout().bounds_offset)?;
         let parameter_bytes = bounds_start.checked_sub(parameter_start)?;
         let mut view = View::over_retained(brep);
         view.seek(parameter_start)?;
@@ -798,7 +803,7 @@ fn point_run_curve_at(brep: &[u8], position: usize) -> Option<(StandardCurveGeom
 }
 
 pub(super) fn face_sense(brep: &[u8], prefix: &SurfacePrefix) -> Option<bool> {
-    let sign = prefix.kind.sign_offset();
+    let sign = prefix.kind.layout().sign_offset;
     match *brep.get(
         prefix
             .pos
@@ -923,7 +928,8 @@ fn surface_prefix_at(brep: &[u8], marker: usize) -> Option<SurfacePrefix> {
         target: View::u32_le_at(brep, target_at)?,
         kind,
     };
-    (brep[marker - 1] == kind.prebyte() && face_sense(brep, &prefix).is_some()).then_some(prefix)
+    (brep[marker - 1] == kind.layout().prebyte && face_sense(brep, &prefix).is_some())
+        .then_some(prefix)
 }
 
 pub(super) fn plane_params<S: std::hash::BuildHasher>(

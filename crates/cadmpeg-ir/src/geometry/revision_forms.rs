@@ -28,7 +28,7 @@ macro_rules! define_revision_surface_form {
         #[serde(bound(
             deserialize = "F: ::serde::de::DeserializeOwned + Default, R: ::serde::de::DeserializeOwned"
         ))]
-        #[derive(cadmpeg_derive::Identities)]
+        #[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
         pub struct $name<F: Default = Vec<bool>, R = f64> {
             $($(#[$field_meta])* pub $field: $ty,)*
         }
@@ -181,7 +181,7 @@ impl<P> RevisionCacheForm<P> {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub enum VariableBlendCache<R = f64> {
     /// A nonzero approximation-current flag with an active fit contract.
     Current {
@@ -258,7 +258,7 @@ impl<R> VariableBlendCache<R> {
 #[serde(deny_unknown_fields)]
 #[serde(bound(deserialize = "R: ::serde::de::DeserializeOwned"))]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub struct RevisionSurfaceParameterization<R = f64> {
     /// U parameter interval, an ordered `[lo, hi]` pair of optional bounds.
     /// `None` is a false bound-presence flag.

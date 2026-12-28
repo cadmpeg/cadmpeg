@@ -137,6 +137,18 @@ fn push_attributed_loss(
     losses.push(attributed_note(entry, code, message));
 }
 
+/// The note of an entity that stays in the native records alone.
+pub(crate) fn retained_note(entry: &DirectoryEntry) -> LossNote {
+    attributed_note(
+        entry,
+        IgesLossCode::EntityRetainedUnprojected,
+        format_args!(
+            "IGES entity type {} form {} retained without neutral projection",
+            entry.entity_type, entry.form
+        ),
+    )
+}
+
 fn push_given_up_loss(
     losses: &mut Vec<LossNote>,
     entry: &DirectoryEntry,

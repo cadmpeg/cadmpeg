@@ -59,7 +59,7 @@ pub(crate) fn inspect(
         if let Some(unit) = &tcb.master_unit_label {
             declared.push((cadmpeg_core::nonblank_const!("master_unit"), unit.clone()));
         }
-        return Ok(ContainerSummary::classified(
+        return Ok(ContainerSummary::new(
             dialect::layers(DgnVersion::V7, declared),
             ContainerKind::Flat,
             v7::container_entries(root, &tcb),

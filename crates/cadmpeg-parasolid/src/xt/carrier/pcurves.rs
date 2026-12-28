@@ -1611,12 +1611,22 @@ fn transfer_opposite_chart<'a>(
     )))
 }
 
+/// The curves whose cache tolerance completion raised.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct CacheRaises {
+    /// The curves whose completed lanes miss their ends by more than the
+    /// stated tolerance.
+    pub(crate) missed: usize,
+    /// The curves whose check stopped at its work slice.
+    pub(crate) unverified: usize,
+}
+
 pub(crate) fn raise_cache_tolerances_for_completed_lanes_with_workers(
     ir: &mut CadIr,
     ledger: &CompletionLedger,
     geometry_budget: &GeometryWorkBudget<'_>,
     workers: usize,
-) -> Result<usize, cadmpeg_core::CodecError> {
+) -> Result<CacheRaises, cadmpeg_core::CodecError> {
     raise_cache_tolerances_within_lane_work_with_workers(
         ir,
         ledger,
@@ -1678,7 +1688,7 @@ fn raise_cache_tolerances_within_lane_work(
     ledger: &CompletionLedger,
     geometry_budget: &GeometryWorkBudget<'_>,
     lane_work: usize,
-) -> Result<usize, cadmpeg_core::CodecError> {
+) -> Result<CacheRaises, cadmpeg_core::CodecError> {
     raise_cache_tolerances_within_lane_work_with_workers(ir, ledger, geometry_budget, lane_work, 1)
 }
 
@@ -1688,10 +1698,10 @@ fn raise_cache_tolerances_within_lane_work_with_workers(
     geometry_budget: &GeometryWorkBudget<'_>,
     lane_work: usize,
     workers: usize,
-) -> Result<usize, cadmpeg_core::CodecError> {
+) -> Result<CacheRaises, cadmpeg_core::CodecError> {
     let raised = ledger.raised();
     if raised.is_empty() {
-        return Ok(0);
+        return Ok(CacheRaises::default());
     }
     let mut required = Vec::new();
     let mut unverified = 0_usize;
@@ -1808,12 +1818,13 @@ fn raise_cache_tolerances_within_lane_work_with_workers(
             }
         }
     }
+    let missed = required.len() - unverified;
     for (position, effective) in required {
         if let Some(procedural) = ir.geometry.procedural_curves.get_mut(position) {
             procedural.require_cache_fit_tolerance(effective)?;
         }
     }
-    Ok(unverified)
+    Ok(CacheRaises { missed, unverified })
 }
 
 fn opposite_chart_transfer_priority<'a>(
