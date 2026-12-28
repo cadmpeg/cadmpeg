@@ -8,12 +8,12 @@ use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{
     DesignParameter, Deviations, FitDeviations, LimitSide, Tolerance,
 };
+use cadmpeg_ir::design::parameter::{FitStandard, FitZone, LimitsAndFits};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::pmi::display::NumberFormat;
 use cadmpeg_ir::pmi::{
-    AngleSelection, DimensionModifier, FitStandard, FitZone, LimitsAndFits, MeasuredAlong,
-    MeasuredIn, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiQuantity,
-    PmiValue, PresentationForm,
+    AngleSelection, DimensionModifier, MeasuredAlong, MeasuredIn, PmiAnnotation, PmiDefinition,
+    PmiDimension, PmiDimensionKind, PmiQuantity, PmiValue, PresentationForm,
 };
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::NonzeroVector;

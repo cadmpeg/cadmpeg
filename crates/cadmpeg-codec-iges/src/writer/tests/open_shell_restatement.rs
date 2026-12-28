@@ -177,7 +177,7 @@ fn a_body_colour_is_charged_unless_an_uncharged_binding_carries_it() {
     );
 
     ir.model.appearance_bindings[0].precedence =
-        Some(cadmpeg_ir::appearance::AppearancePrecedence::Outer);
+        Some(cadmpeg_ir::design::configuration::AppearancePrecedence::Outer);
     let (losses, _) = written(&ir, IgesVersion::V5_0);
     let charges = charged_kind(&losses, &IgesLossCode::WriterBodyColorNotRepresented.kind());
     assert_eq!(charges.len(), 1, "{losses:#?}");

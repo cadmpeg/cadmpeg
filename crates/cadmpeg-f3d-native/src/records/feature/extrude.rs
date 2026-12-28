@@ -86,6 +86,8 @@ pub enum DesignExtrudeExtent {
     TwoSidedToTargetsOptionZero,
     TwoSidedToTargetsOptionTwo,
     TwoSidedThroughAllToFace,
+    /// Travel through all material on the first side and a fixed distance on the second side.
+    TwoSidedThroughAllDistance,
     /// Travel one fixed total distance symmetrically around the profile plane.
     SymmetricDistance,
     /// Travel symmetrically through all material on both sides of the profile plane.

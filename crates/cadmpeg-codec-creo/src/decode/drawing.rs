@@ -6,8 +6,9 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::drawings::{
-    Drawing, DrawingDefinition, DrawingId, DrawingSet, SetSheet, Sheet, SheetSize, Template,
+    Drawing, DrawingDefinition, DrawingSet, SetSheet, Sheet, SheetSize, Template,
 };
+use cadmpeg_ir::ids::DrawingId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};

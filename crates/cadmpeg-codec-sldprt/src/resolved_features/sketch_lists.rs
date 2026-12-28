@@ -56,7 +56,7 @@ const I32_MINUS_TWO: [u8; 4] = [0xfe, 0xff, 0xff, 0xff];
 const SKETCH_HEADER_LEN: usize = 14;
 const EXTERNAL_FLAG_BEFORE: usize = 10;
 // resource-cap: MAX_SKETCH_POINTS = 2
-const MAX_SKETCH_POINTS: usize = 4096;
+const MAX_SKETCH_POINTS: usize = 1 << 16;
 /// Where a record's fields start after a head with its eight zero bytes.
 const CURRENT_FIELDS: usize = arc::START;
 /// Where a record's fields start in files before `swVersion` 11000.

@@ -58,7 +58,7 @@ fn authored_partial_insert_retains_placement_and_an_unresolved_source() {
     );
     assert_eq!(
         definitions[0].storage,
-        cadmpeg_ir::products::Storage::External(cadmpeg_ir::products::ExternalDocument::default())
+        cadmpeg_ir::products::Storage::External(cadmpeg_ir::ExternalDocument::default())
     );
     assert_eq!(
         occurrence
