@@ -181,7 +181,7 @@ fn assert_interval_of_the_first_edge(decoded: &DecodeResult, expected: Option<[f
         .expect("spline pcurve use");
     let range = use_
         .parameter_range
-        .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints);
+        .map(cadmpeg_ir::scalar::DirectedParameterRange::endpoints);
     match (range, expected) {
         (Some(range), Some(expected)) => {
             for (actual, expected) in range.into_iter().zip(expected) {

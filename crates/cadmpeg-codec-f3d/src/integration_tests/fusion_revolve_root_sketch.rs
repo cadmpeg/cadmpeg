@@ -9,7 +9,7 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::selection::{PickContext, Picks};
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::{Codec, DecodeOptions};
 
 use crate::loss::F3dLossCode;

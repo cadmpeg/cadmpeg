@@ -5,8 +5,9 @@
 //! two, so that a small circle far from the origin keeps its digits.
 
 use crate::math::portable::Portable;
-use crate::math::{power_of_two_bound, power_of_two_product, Point2};
-use crate::units::FinitePoint2;
+use crate::math::{power_of_two_product, Point2};
+use crate::scalar::power_of_two_bound;
+use crate::scalar::FinitePoint2;
 
 /// The share of rounding in the products of coordinates below which points
 /// count as collinear.
@@ -104,7 +105,7 @@ impl Chart {
 mod tests {
     use super::{fitted, through};
     use crate::math::Point2;
-    use crate::units::FinitePoint2;
+    use crate::scalar::FinitePoint2;
 
     fn on_circle(center: Point2, radius: f64, angle: f64) -> Point2 {
         Point2::new(

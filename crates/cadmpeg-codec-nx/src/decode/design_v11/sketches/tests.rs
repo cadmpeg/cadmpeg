@@ -182,7 +182,7 @@ fn a_solved_planar_sketch_states_plane_name_and_free_curves_without_native_loss(
     use cadmpeg_ir::design::ops::sketch::{PlanarCurve, SketchOrigin};
     use cadmpeg_ir::math::{Point2, Point3};
     use cadmpeg_ir::scalar::{Angle, PositiveLength};
-    use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
+    use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, UnitVector3};
 
     let plane = FrameValue {
         origin: FinitePoint3::new(Point3::new(0.0, 0.0, 5.0)).unwrap(),
@@ -263,7 +263,7 @@ fn a_solved_planar_sketch_states_plane_name_and_free_curves_without_native_loss(
 fn empty_sketch_with_decoded_geometry_list_is_not_charged_as_unprojected() {
     use cadmpeg_ir::design::construction::FrameValue;
     use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
     let plane = FrameValue {
         origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
@@ -314,7 +314,7 @@ fn ellipse_entity_projects_and_validates_in_neutral_ir() {
     use cadmpeg_ir::design::ops::sketch::PlanarCurve;
     use cadmpeg_ir::math::{Point2, Point3};
     use cadmpeg_ir::scalar::PositiveLength;
-    use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector2, UnitVector3};
+    use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, UnitVector2, UnitVector3};
 
     let plane = FrameValue {
         origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),

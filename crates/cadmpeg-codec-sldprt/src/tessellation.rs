@@ -3,9 +3,9 @@
 
 mod owner_index;
 
-use cadmpeg_ir::math::planar::segment::angle_in_sweep;
-use cadmpeg_ir::math::planar::{point_segment_distance, ray_crosses, segments_intersect};
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::numeric::planar::segment::angle_in_sweep;
+use cadmpeg_ir::numeric::planar::{point_segment_distance, ray_crosses, segments_intersect};
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_parasolid::xt::emitted::evaluate;
 
 use crate::brep::feature_source::FeatureSourceId;
@@ -26,11 +26,11 @@ use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::OrthonormalFrame3;
 use cadmpeg_ir::scalar::PositiveReal;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::tessellation::{TessellationChannel, TessellationMesh};
 use cadmpeg_ir::topology::{FaceBoundary, Sense};
-use cadmpeg_ir::units::OrthonormalFrame3;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::CadIr;
 use std::collections::{HashMap, HashSet};
 
@@ -2505,7 +2505,9 @@ fn planar_trim(
             let (samples, sample_tolerance) = planar_boundary_samples_with_range(
                 &records.curves(edge.curve()?.as_str())?.geometry,
                 BoundarySpan {
-                    param_range: edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+                    param_range: edge
+                        .param_range()
+                        .map(cadmpeg_ir::scalar::FiniteVector::get),
                     sense: coedge.sense,
                     start,
                     end,
@@ -3078,7 +3080,7 @@ impl SweptEdge {
 
 fn is_simple_polygon(polygon: &[Point2], edges: &[SweptEdge], tolerance: f64) -> bool {
     if polygon.len() < 3
-        || cadmpeg_ir::math::planar::polygon_area_twice(polygon)
+        || cadmpeg_ir::numeric::planar::polygon_area_twice(polygon)
             .is_none_or(|area| area.get().abs() <= tolerance * tolerance)
     {
         return false;
@@ -3103,7 +3105,7 @@ fn triangulate_polygon(
     if size < 3 || !charge_product(work, size, size) || !boundary.is_simple(tolerance) {
         return None;
     }
-    let orientation = cadmpeg_ir::math::planar::polygon_area_twice(polygon)?
+    let orientation = cadmpeg_ir::numeric::planar::polygon_area_twice(polygon)?
         .get()
         .signum();
     let finite_tol = tolerance.is_finite() && tolerance >= 0.0;

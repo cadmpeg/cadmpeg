@@ -23,11 +23,11 @@ use cadmpeg_ir::ids::{
     ProceduralSurfaceId, ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse,
     Point, Sense, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
 
 use super::key;
 use crate::xt::emitted::chart_refine::{REFINED_CHORD_LIMIT_MM, REFINED_CHORD_TOLERANCE_MM};
@@ -438,7 +438,7 @@ fn a_line_pcurve_with_understated_tolerance_is_refined_onto_the_chart() {
     );
     brep.pcurves[0].metadata = PcurveMetadata::general(
         None,
-        cadmpeg_ir::units::FiniteVector::new([0.0, span]),
+        cadmpeg_ir::scalar::FiniteVector::new([0.0, span]),
         Some(FitTolerance::try_new(REFINED_CHORD_TOLERANCE_MM).unwrap()),
     );
 

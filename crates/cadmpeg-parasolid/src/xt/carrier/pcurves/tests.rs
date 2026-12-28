@@ -865,7 +865,7 @@ fn exact_boundary_pcurve_uses_trimmed_edge_parameter_range() {
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
     use cadmpeg_ir::geometry::CurveGeometry;
     use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::topology::{IncreasingParameterInterval, ParameterInterval};
+    use cadmpeg_ir::scalar::{IncreasingParameterInterval, ParameterInterval};
     use cadmpeg_ir::AnnotationBuilder;
 
     let mut ir = intersection_cube(1000.0, 1.0e-5).expect("the intersection fixture");
@@ -1452,12 +1452,12 @@ mod fin_endpoint_key_tests {
         let p1 = PointId::mint("test:fin:pt#1").unwrap();
         ir.geometry.points.push(Point::new(
             p0.clone(),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, half, half)).unwrap(),
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, half, half)).unwrap(),
             None,
         ));
         ir.geometry.points.push(Point::new(
             p1.clone(),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(5.0, half, half)).unwrap(),
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(5.0, half, half)).unwrap(),
             None,
         ));
         let v0 = VertexId::mint("test:fin:v#0").unwrap();

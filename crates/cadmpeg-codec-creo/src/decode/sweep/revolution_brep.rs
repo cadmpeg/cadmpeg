@@ -293,7 +293,7 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
                 revolution_identity(feature_id, format_args!("edge:vertex:{index}"))?;
             let position = section_point_in_model(transform, entity.start());
             source_carriers.admit_curve(ctx, ir, Curve::new(curve_id.clone(), curve_geometry))?;
-            let finite_position = cadmpeg_ir::units::FinitePoint3::new(Point3::from(position))
+            let finite_position = cadmpeg_ir::scalar::FinitePoint3::new(Point3::from(position))
                 .ok_or(Point::NON_FINITE_POSITION)
                 .map_err(cadmpeg_core::CodecError::malformed)?;
             ctx.charge_entities(1, "admit Creo model points")?;

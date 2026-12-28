@@ -23,13 +23,13 @@ use crate::design::options::{
 };
 use crate::design::selection::{OrderedSelection, SetSelection};
 use crate::design::units::PositiveArea;
-use crate::geometry::parallel;
+use crate::scalar::UnitVector3;
 use crate::scalar::{
     Angle, FiniteReal, Fraction, Length, NonNegativeLength, NonZeroLength, PositiveLength,
     PositiveReal,
 };
+use crate::topology::parallel;
 use crate::topology::Sense;
-use crate::units::UnitVector3;
 
 const EPS_PROFILE_NORMAL_SINE: f64 = 4.472_135_954e-5;
 

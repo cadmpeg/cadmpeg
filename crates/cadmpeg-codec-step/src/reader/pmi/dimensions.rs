@@ -13,7 +13,7 @@ use cadmpeg_ir::pmi::{
     Presentation, PresentationForm,
 };
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::units::NonzeroVector;
+use cadmpeg_ir::scalar::NonzeroVector;
 
 use super::super::geometry::GeometryData;
 use super::super::{decode_text, named_parameter, representation, RecordExt, ValueExt};

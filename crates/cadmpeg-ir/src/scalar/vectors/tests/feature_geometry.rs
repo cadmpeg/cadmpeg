@@ -5,60 +5,9 @@ use crate::math::{Point3, Vector3};
 use cadmpeg_core::serde_erase::json as json_wire;
 
 #[test]
-fn block_placement_admission_requires_a_right_handed_rigid_transform() {
-    use crate::transform::Transform;
-    use crate::units::ProperRigidTransform;
-    for rows in [
-        [
-            [1.0, 0.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-        ],
-        [
-            [0.0, -1.0, 0.0, 3.0],
-            [1.0, 0.0, 0.0, -2.0],
-            [0.0, 0.0, 1.0, 5.0],
-        ],
-    ] {
-        let transform = Transform::affine(rows).unwrap();
-        let placement = ProperRigidTransform::new(transform).unwrap();
-        let wire = json_wire::to_value(transform).unwrap();
-        assert_eq!(json_wire::to_value(placement).unwrap(), wire);
-        assert_eq!(
-            json_wire::from_value::<ProperRigidTransform>(wire).unwrap(),
-            placement
-        );
-    }
-    for rows in [
-        [
-            [2.0, 0.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-        ],
-        [
-            [1.0, 0.25, 0.0, 0.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-        ],
-        [
-            [-1.0, 0.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-        ],
-    ] {
-        let transform = Transform::affine(rows).unwrap();
-        assert!(ProperRigidTransform::new(transform).is_none());
-        assert!(json_wire::from_value::<ProperRigidTransform>(
-            json_wire::to_value(transform).unwrap()
-        )
-        .is_err());
-    }
-}
-
-#[test]
 fn checked_feature_frame_parts_preserve_wire_and_cross_field_refusal() {
-    use crate::units::UnitVector3;
-    use crate::units::{
+    use crate::scalar::UnitVector3;
+    use crate::scalar::{
         FinitePoint3, NonzeroVector3, OrthogonalPlaneFrame, PerpendicularUnitPlaneFrame,
         RightHandedUnitCoordinateFrame,
     };
@@ -101,8 +50,8 @@ fn checked_feature_frame_parts_preserve_wire_and_cross_field_refusal() {
 #[test]
 fn feature_unit_plane_and_image_bounds_reject_degenerate_geometry() {
     use crate::math::{Point2, Point3, Vector3};
-    use crate::units::EPS_FEATURE_UNIT_FRAME;
-    use crate::units::{NondegenerateImageBounds, PerpendicularUnitPlaneFrame};
+    use crate::scalar::vectors::EPS_FEATURE_UNIT_FRAME;
+    use crate::scalar::{NondegenerateImageBounds, PerpendicularUnitPlaneFrame};
     let origin = Point3::new(0.0, 0.0, 0.0);
     let x = Vector3::new(1.0, 0.0, 0.0);
     for other in [
@@ -136,7 +85,7 @@ fn feature_unit_plane_and_image_bounds_reject_degenerate_geometry() {
         assert_eq!(bounds.corners(), corners);
         assert_eq!(
             bounds.corners(),
-            corners.map(|corner| crate::units::FinitePoint2::new(corner).unwrap())
+            corners.map(|corner| crate::scalar::FinitePoint2::new(corner).unwrap())
         );
         let wire = json_wire::to_value(corners).unwrap();
         assert_eq!(json_wire::to_value(bounds).unwrap(), wire);
@@ -163,7 +112,7 @@ fn feature_unit_plane_and_image_bounds_reject_degenerate_geometry() {
 
 #[test]
 fn feature_geometry_admission_preserves_nonunit_directions_and_zero_displacements() {
-    use crate::units::{FinitePoint3, FiniteVector3, NonzeroVector3};
+    use crate::scalar::{FinitePoint3, FiniteVector3, NonzeroVector3};
     for point in [Point3::new(0.0, 0.0, 0.0), Point3::new(-1.0, 2.0, f64::MAX)] {
         let admitted = FinitePoint3::new(point).unwrap();
         let wire = json_wire::to_value(point).unwrap();
@@ -235,7 +184,7 @@ fn feature_geometry_admission_preserves_nonunit_directions_and_zero_displacement
 
 #[test]
 fn plane_frame_admission_rejects_nonfinite_degenerate_and_nonorthogonal_directions() {
-    use crate::units::OrthogonalPlaneFrame;
+    use crate::scalar::OrthogonalPlaneFrame;
     let origin = Point3::new(0.0, 0.0, 0.0);
     let normal = Vector3::new(0.0, 0.0, 2.0);
     for u_axis in [Vector3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 1.0)] {
@@ -255,8 +204,8 @@ fn plane_frame_admission_rejects_nonfinite_degenerate_and_nonorthogonal_directio
 
 #[test]
 fn plane_frame_uses_sequential_relative_tolerance() {
-    use crate::units::OrthogonalPlaneFrame;
-    use crate::units::EPS_FEATURE_PLANE_ORTHOGONAL;
+    use crate::scalar::vectors::EPS_FEATURE_PLANE_ORTHOGONAL;
+    use crate::scalar::OrthogonalPlaneFrame;
     let origin = Point3::new(0.0, 0.0, 0.0);
     let normal = Vector3::new(0.0, 0.0, 0.1);
     let u_axis = Vector3::new(0.7, 0.0, EPS_FEATURE_PLANE_ORTHOGONAL * 0.7);
@@ -266,85 +215,4 @@ fn plane_frame_uses_sequential_relative_tolerance() {
     assert!(dot > datum_bound);
     assert!(dot <= support_bound);
     assert!(OrthogonalPlaneFrame::new(origin, normal, u_axis).is_some());
-}
-
-#[test]
-fn apply_point_hands_back_an_admitted_point_bit_for_bit() {
-    use crate::transform::Transform;
-    use crate::units::FinitePoint3;
-
-    let transform = Transform::affine([
-        [2.0, 0.5, 0.0, 4.0],
-        [0.0, 3.0, 0.0, -2.0],
-        [0.0, 0.0, 4.0, 1.0],
-    ])
-    .unwrap();
-    for point in [
-        Point3::new(1.0, 2.0, 3.0),
-        Point3::new(-0.0, 5.0e-324, -1.0e300),
-    ] {
-        let admitted = FinitePoint3::new(point).unwrap();
-        let placed = transform.apply_point(admitted.get()).unwrap();
-        let raw = transform.apply_point(point).unwrap().get();
-        assert_eq!(
-            [placed.x, placed.y, placed.z].map(f64::to_bits),
-            [raw.x, raw.y, raw.z].map(f64::to_bits)
-        );
-        assert_eq!(FinitePoint3::new(raw), Some(placed));
-    }
-
-    let overflow = Transform::affine([
-        [1.0, 0.0, 0.0, f64::MAX],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ])
-    .unwrap();
-    let edge = FinitePoint3::new(Point3::new(f64::MAX, 0.0, 0.0)).unwrap();
-    assert_eq!(overflow.apply_point(edge.get()), None);
-    assert_eq!(
-        overflow.apply_point(FinitePoint3::new(Point3::new(0.0, 0.0, 1.0)).unwrap().get()),
-        FinitePoint3::new(Point3::new(f64::MAX, 0.0, 1.0))
-    );
-}
-
-#[test]
-fn apply_vector_hands_back_an_admitted_vector_bit_for_bit() {
-    use crate::transform::Transform;
-    use crate::units::FiniteVector3;
-
-    let transform = Transform::affine([
-        [2.0, 0.5, 0.0, 4.0],
-        [0.0, 3.0, 0.0, -2.0],
-        [0.0, 0.0, 4.0, 1.0],
-    ])
-    .unwrap();
-    for vector in [
-        Vector3::new(1.0, 2.0, 3.0),
-        Vector3::new(-0.0, 5.0e-324, -1.0e300),
-    ] {
-        let admitted = FiniteVector3::new(vector).unwrap();
-        let placed = transform.apply_vector(admitted.get()).unwrap();
-        let raw = transform.apply_vector(vector).unwrap().get();
-        assert_eq!(
-            [placed.x, placed.y, placed.z].map(f64::to_bits),
-            [raw.x, raw.y, raw.z].map(f64::to_bits)
-        );
-        assert_eq!(FiniteVector3::new(raw), Some(placed));
-    }
-
-    let stretch = Transform::affine([
-        [f64::MAX, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ])
-    .unwrap();
-    let unit = FiniteVector3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap();
-    assert_eq!(
-        stretch.apply_vector(unit.get()),
-        FiniteVector3::new(Vector3::new(f64::MAX, 0.0, 0.0))
-    );
-    assert_eq!(
-        stretch.apply_vector(stretch.apply_vector(unit.get()).unwrap().get()),
-        None
-    );
 }

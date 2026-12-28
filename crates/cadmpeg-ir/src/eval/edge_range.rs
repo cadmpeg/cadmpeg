@@ -12,20 +12,20 @@ use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
 
 use super::admission::EvaluationAdmission;
-use super::{
-    decode, finite_or_refusal, model_curve_parameter_near_point_in_index_with_tolerance,
-    nurbs_curve_parameter_domain,
-};
+use super::{decode, finite_or_refusal, model_curve_parameter_near_point_in_index_with_tolerance};
+use crate::geometry::nurbs::nurbs_curve_parameter_domain;
 use crate::geometry::procedural_curves::ProceduralCurveDefinition;
 use crate::geometry::surface_curves::SurfaceCurveFamily;
 use crate::geometry::{Curve, SolvedCurveGeometry};
 use crate::ids::CurveId;
 use crate::index::{ModelIndex, StandardIndex};
 use crate::math::portable::Portable;
-use crate::math::{wrap_parameter, Point3, Vector3};
+use crate::math::{Point3, Vector3};
+use crate::scalar::wrap_parameter;
+use crate::scalar::FinitePoint3;
 use crate::scalar::FiniteReal;
-use crate::topology::{IncreasingParameterInterval, Sense};
-use crate::units::FinitePoint3;
+use crate::scalar::IncreasingParameterInterval;
+use crate::topology::Sense;
 
 const TAU: f64 = std::f64::consts::TAU;
 

@@ -197,7 +197,7 @@ mod tests {
         position.z += 0.25;
         *point = cadmpeg_ir::topology::Point::new(
             point.id.clone(),
-            cadmpeg_ir::units::FinitePoint3::new(position).expect("finite"),
+            cadmpeg_ir::scalar::FinitePoint3::new(position).expect("finite"),
             None,
         );
         let charged = losses(&ir, &FaceFamilies::default());

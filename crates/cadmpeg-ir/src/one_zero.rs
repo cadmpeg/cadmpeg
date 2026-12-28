@@ -37,9 +37,6 @@ zero_free!(
     std::num::NonZeroI64,
     cadmpeg_core::text::CodecId,
     cadmpeg_core::text::NonBlankString,
-    crate::ids::Identity,
-    crate::ids::IdentityKey,
-    crate::ids::NativeId,
 );
 
 macro_rules! floats {
@@ -236,7 +233,7 @@ mod tests {
             kinds, AnyConstruction, Construction, ConstructionInput, InputReference,
         };
         use crate::math::Point3;
-        use crate::units::FinitePoint3;
+        use crate::scalar::FinitePoint3;
         use std::collections::BTreeMap;
 
         std::thread::Builder::new()

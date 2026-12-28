@@ -4100,9 +4100,9 @@ fn project_plate(
         .and_then(|record| record.unit())
         .refuse(PlateRefusal::Direction)?;
     require(
-        cadmpeg_ir::geometry::parallel::directions(
+        cadmpeg_ir::topology::parallel::directions(
             direction,
-            cadmpeg_ir::units::UnitVector3::normalized(*normal.as_raw())
+            cadmpeg_ir::scalar::UnitVector3::normalized(*normal.as_raw())
                 .refuse(PlateRefusal::DirectionNormal)?,
             (2.0 * EPS_FEATURE_PROJECT_HOLE_E10).sqrt(),
         ) == Some(cadmpeg_ir::topology::Sense::Forward),
@@ -4126,7 +4126,7 @@ fn project_plate(
 fn plate_profile(
     source: &PmDcFeature,
     index: &ProjectionIndex<'_>,
-) -> Option<(maps::ProfileRead, cadmpeg_ir::units::FiniteVector3)> {
+) -> Option<(maps::ProfileRead, cadmpeg_ir::scalar::FiniteVector3)> {
     let token = source.identity.segment_token.as_str();
     let selection = slot_property(source, 0, index)?;
     let PmDcFeaturePropertyKind::ProfileSelection { entity_link, .. } = &selection.kind else {
@@ -4276,7 +4276,7 @@ fn extrusion_side(
     slots: ExtrusionSideSlots,
     extent: u16,
     label: &PmDcFeatureLabel,
-    direction: &cadmpeg_ir::units::UnitVector3,
+    direction: &cadmpeg_ir::scalar::UnitVector3,
 ) -> Option<operation::Side> {
     let taper =
         cadmpeg_ir::scalar::SlopeAngle::try_from(angle_parameter(source, slots.taper, index)?)
@@ -5416,7 +5416,7 @@ pub(crate) mod tests {
         end: f64,
     ) -> crate::feature::edge_selection::historical::SelectedEdge {
         let point = |x| {
-            cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(x, 0.0, 0.0))
+            cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(x, 0.0, 0.0))
                 .expect("point")
         };
         crate::feature::edge_selection::historical::SelectedEdge {
@@ -5426,7 +5426,7 @@ pub(crate) mod tests {
                 start: point(0.0),
                 end: point(end),
                 interior: point(end / 2.0),
-                tangent: cadmpeg_ir::units::UnitVector3::X_AXIS,
+                tangent: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             },
             faces: None,
             qualifier_assumed: false,

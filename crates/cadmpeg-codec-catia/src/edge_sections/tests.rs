@@ -30,6 +30,7 @@ use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, UnitVector3};
 use cadmpeg_ir::tessellation::{
     Meshed, Tessellation, TessellationId, TessellationMesh, TessellationTriangleGroup,
 };
@@ -38,7 +39,6 @@ use cadmpeg_ir::topology::{
     Sense, Vertex,
 };
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector3};
 
 use super::trace::{Outlines, MAX_TRACE_STEPS_PER_ITEM};
 use crate::support::Support;
@@ -714,10 +714,9 @@ fn an_edge_beside_an_unresolved_surface_is_its_display_polyline() {
 fn an_edge_beside_an_unresolved_surface_is_the_lift_of_its_parameter_curve() {
     use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
     use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry};
-    use cadmpeg_ir::geometry::procedural_curves::{
-        DirectedParameterRange, ProceduralCurveDefinition, SupportPcurve,
-    };
+    use cadmpeg_ir::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
     use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
+    use cadmpeg_ir::scalar::DirectedParameterRange;
 
     let helix = |angle: f64| Point3::new(3.0 * angle.cos(), 3.0 * angle.sin(), 0.5 * angle);
     let ends = [helix(0.0), helix(1.0)];
@@ -1217,11 +1216,10 @@ fn a_walk_goes_on_past_a_vertex_where_the_outline_touches_itself() {
 fn a_lifted_pcurve_uses_its_coedge_hint_on_a_self_near_nurbs_surface() {
     use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
     use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
-    use cadmpeg_ir::geometry::procedural_curves::{
-        DirectedParameterRange, ProceduralCurveDefinition, SupportPcurve,
-    };
+    use cadmpeg_ir::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
     use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
     use cadmpeg_ir::ids::PcurveId;
+    use cadmpeg_ir::scalar::DirectedParameterRange;
     use cadmpeg_ir::topology::PcurveUse;
 
     let turns = 12;
@@ -1280,7 +1278,7 @@ fn a_lifted_pcurve_uses_its_coedge_hint_on_a_self_near_nurbs_surface() {
         geometry: PcurveGeometry::Line(ribbon_line),
         metadata: PcurveMetadata::general(
             None,
-            cadmpeg_ir::units::FiniteVector::new([0.0, 1.0]),
+            cadmpeg_ir::scalar::FiniteVector::new([0.0, 1.0]),
             None,
         ),
     });
@@ -1326,10 +1324,9 @@ fn a_lifted_pcurve_uses_its_coedge_hint_on_a_self_near_nurbs_surface() {
 #[test]
 fn a_parameter_curve_with_its_own_range_is_lifted_over_that_range() {
     use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
-    use cadmpeg_ir::geometry::procedural_curves::{
-        DirectedParameterRange, ProceduralCurveDefinition, SupportPcurve,
-    };
+    use cadmpeg_ir::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
     use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
+    use cadmpeg_ir::scalar::DirectedParameterRange;
 
     let ends = [Point3::new(0.0, 2.0, 0.0), Point3::new(3.0, 2.0, 0.0)];
     let mut ir = edge_between(
@@ -1378,10 +1375,10 @@ fn a_parameter_curve_with_its_own_range_is_lifted_over_that_range() {
 #[test]
 fn a_coedge_pcurve_without_a_procedure_lifts_beside_an_unresolved_surface() {
     use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveMetadata};
-    use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
     use cadmpeg_ir::ids::PcurveId;
+    use cadmpeg_ir::scalar::DirectedParameterRange;
+    use cadmpeg_ir::scalar::FiniteVector;
     use cadmpeg_ir::topology::PcurveUse;
-    use cadmpeg_ir::units::FiniteVector;
 
     let helix = |angle: f64| Point3::new(3.0 * angle.cos(), 3.0 * angle.sin(), 0.5 * angle);
     let ends = [helix(0.0), helix(1.0)];

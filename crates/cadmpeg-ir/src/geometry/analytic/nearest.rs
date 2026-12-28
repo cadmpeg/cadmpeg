@@ -9,7 +9,7 @@ use crate::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use crate::geometry::SolvedSurfaceGeometry;
 use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
-use crate::units::{FinitePoint3, UnitVector3};
+use crate::scalar::{FinitePoint3, UnitVector3};
 
 /// The share of the radius of a cone up to which the radius of a section is
 /// rounding of the slope, so that the section is the apex.
@@ -376,8 +376,8 @@ mod tests {
     use crate::geometry::revolved::{RevolvedForm, RevolvedProfile};
     use crate::geometry::{PlacedSurface, SolvedSurfaceGeometry};
     use crate::math::{Point3, Vector3};
+    use crate::scalar::UnitVector3;
     use crate::transform::Transform;
-    use crate::units::UnitVector3;
 
     const X: Vector3 = Vector3 {
         x: 1.0,

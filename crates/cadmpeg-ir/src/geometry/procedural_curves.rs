@@ -21,6 +21,7 @@ use super::surface_curves::{
 };
 use crate::ids::{CurveId, SurfaceId, UnknownId};
 use crate::math::{Point3, Vector3};
+use crate::scalar::DirectedParameterRange;
 use crate::scalar::FiniteReal;
 use crate::transform::Transform;
 #[cfg(feature = "schema")]
@@ -347,98 +348,9 @@ impl From<PcurveGeometry> for SupportPcurve {
     }
 }
 
-/// A finite, non-zero-width directed parameter interval.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, cadmpeg_derive::StructuralOrd)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(transparent)]
-#[derive(cadmpeg_derive::Identities)]
-#[identities(none)]
-pub struct DirectedParameterRange([f64; 2]);
-
-one_zero_wrapper!(DirectedParameterRange);
-
-/// Error returned when a directed parameter range cannot be admitted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ParameterRangeError;
-
-impl std::fmt::Display for ParameterRangeError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("parameter range endpoints must be finite and distinct")
-    }
-}
-
-impl std::error::Error for ParameterRangeError {}
-
-mod sealed {
-    pub trait FiniteEndpoint {}
-}
-
-/// A scalar endpoint accepted by [`DirectedParameterRange::from_finite_endpoints`].
-pub trait FiniteEndpoint: sealed::FiniteEndpoint + Copy + PartialEq {
-    #[doc(hidden)]
-    fn get(self) -> f64;
-}
-
-impl sealed::FiniteEndpoint for FiniteReal {}
-impl FiniteEndpoint for FiniteReal {
-    fn get(self) -> f64 {
-        Self::get(self)
-    }
-}
-
-impl sealed::FiniteEndpoint for crate::scalar::Angle {}
-impl FiniteEndpoint for crate::scalar::Angle {
-    fn get(self) -> f64 {
-        Self::get(self)
-    }
-}
-
-impl DirectedParameterRange {
-    /// Build from finite endpoints (either [`FiniteReal`] or
-    /// [`Angle`](crate::scalar::Angle)), checking only that they differ.
-    pub fn from_finite_endpoints<T: FiniteEndpoint>(
-        values: [T; 2],
-    ) -> Result<Self, ParameterRangeError> {
-        (values[0] != values[1])
-            .then_some(Self(values.map(FiniteEndpoint::get)))
-            .ok_or(ParameterRangeError)
-    }
-
-    /// Construct an interval. Either ascending or descending direction is valid.
-    pub fn new(values: [f64; 2]) -> Result<Self, ParameterRangeError> {
-        let [first, second] = values.map(FiniteReal::new);
-        let [Some(first), Some(second)] = [first, second] else {
-            return Err(ParameterRangeError);
-        };
-        Self::from_finite_endpoints([first, second])
-    }
-
-    /// The interval from the end to the start.
-    #[must_use]
-    pub const fn reversed(self) -> Self {
-        let [start, end] = self.0;
-        Self([end, start])
-    }
-
-    /// Return the directed endpoints.
-    #[must_use]
-    pub const fn endpoints(self) -> [f64; 2] {
-        self.0
-    }
-}
-
-impl<'de> Deserialize<'de> for DirectedParameterRange {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        Self::new(<[f64; 2]>::deserialize(deserializer)?).map_err(serde::de::Error::custom)
-    }
-}
-
 pub(super) fn require_mapped_interval(
     sides: &[IntcurveSupportSide; 2],
-    parameter_range: crate::topology::ParameterInterval,
+    parameter_range: crate::scalar::ParameterInterval,
 ) -> Result<(), &'static str> {
     let [start, end] = parameter_range.endpoints();
     if start == end

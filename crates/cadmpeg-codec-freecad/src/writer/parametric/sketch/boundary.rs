@@ -4,8 +4,8 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::math::planar::{orientation, segments_intersect};
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::{orientation, segments_intersect};
 
 use super::{refuse, Curve};
 
