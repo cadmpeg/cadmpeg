@@ -12,10 +12,10 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, SurfaceId, UnknownId};
 use cadmpeg_ir::math::period::nearest_turn;
-use cadmpeg_ir::math::planar::encloses;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::numeric::planar::encloses;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::transform::Turn;
-use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::container::ContainerScan;
@@ -37,7 +37,7 @@ use super::planes::{
     placed_planes, topology_bound_plane, BoundaryLine,
 };
 use super::stored_samples::EPS_STORED_SAMPLE;
-use super::vertices::{solved_topological_vertices, VisibleModelCurves};
+use super::vertices::{solve_topological_vertices, VisibleModelCurves};
 use crate::curve::ChartPaths;
 use crate::plane::PlaneEquation;
 use crate::uniqueness::{exactly_one, UniqueById};
@@ -80,6 +80,8 @@ pub(super) fn stored_plane_contradicts_boundary(
         })
 }
 
+pub(in crate::decode) type CachedTopologicalVertices = BTreeMap<u32, [f64; 3]>;
+
 pub(in crate::decode) fn transfer_topology_bound_planes(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -88,16 +90,18 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
     nurbs_endpoint_witnesses: &BTreeSet<CurveId>,
     carrier_state: &PlacedCarrierState<'_>,
     source_carriers: &mut SourceUnitCarriers,
-) -> Result<usize, cadmpeg_core::CodecError> {
+) -> Result<(usize, Option<CachedTopologicalVertices>), cadmpeg_core::CodecError> {
     let carriers = carrier_state.carriers(ctx, scan, ir, source_carriers)?;
-    let solved_vertices = solved_topological_vertices(
+    let solved_vertices = solve_topological_vertices(
         ctx,
         scan,
         ir,
         &carriers,
         nurbs_endpoint_witnesses,
         source_carriers,
-    )?;
+    )?
+    .points;
+    let mut changed = false;
     let vertex_faces =
         crate::topology::vertex_incident_faces(&scan.topology.vertices, &scan.topology.half_edges);
     let unique_rows = crate::identity::uniquely_identified_rows(&scan.surfaces.rows, |row| row.id);
@@ -176,6 +180,7 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
             if !conflict {
                 continue;
             }
+            changed = true;
             let tag = if existing_count == 1 {
                 "conflicting_topology_plane_carrier"
             } else {
@@ -205,11 +210,12 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
         let Ok(plane_surface) = cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
             Point3::from(plane.origin),
             normal,
-            cadmpeg_ir::geometry::derive_reference_direction(normal),
+            cadmpeg_ir::scalar::reference::derive_reference_direction(normal),
         ) else {
             continue;
         };
         source_carriers.mark_topology_bound_plane(id.clone());
+        changed = true;
         source_carriers.admit_row_surface(
             ctx,
             ir,
@@ -225,7 +231,15 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
         )?;
         transferred += 1;
     }
-    Ok(transferred)
+    Ok((transferred, (!changed).then_some(solved_vertices)))
+}
+
+pub(in crate::decode) enum TopologicalVertexSource<'a, 's> {
+    Solve {
+        carrier_state: &'a PlacedCarrierState<'s>,
+        nurbs_endpoint_witnesses: &'a BTreeSet<CurveId>,
+    },
+    Cached(CachedTopologicalVertices),
 }
 
 pub(in crate::decode) fn transfer_topology_bound_cylinders(
@@ -233,19 +247,27 @@ pub(in crate::decode) fn transfer_topology_bound_cylinders(
     scan: &ContainerScan,
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
-    nurbs_endpoint_witnesses: &BTreeSet<CurveId>,
-    carrier_state: &PlacedCarrierState<'_>,
+    vertices: TopologicalVertexSource<'_, '_>,
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<usize, cadmpeg_core::CodecError> {
-    let carriers = carrier_state.carriers(ctx, scan, ir, source_carriers)?;
-    let solved_vertices = solved_topological_vertices(
-        ctx,
-        scan,
-        ir,
-        &carriers,
-        nurbs_endpoint_witnesses,
-        source_carriers,
-    )?;
+    let solved_vertices = match vertices {
+        TopologicalVertexSource::Cached(cached) => cached,
+        TopologicalVertexSource::Solve {
+            carrier_state,
+            nurbs_endpoint_witnesses,
+        } => {
+            let carriers = carrier_state.carriers(ctx, scan, ir, source_carriers)?;
+            solve_topological_vertices(
+                ctx,
+                scan,
+                ir,
+                &carriers,
+                nurbs_endpoint_witnesses,
+                source_carriers,
+            )?
+            .points
+        }
+    };
     let model_curves = VisibleModelCurves::new(&ir.geometry.curves);
     let mut face_loops = BTreeMap::<u32, Vec<_>>::new();
     for lp in &scan.topology.loops {
@@ -1094,11 +1116,9 @@ fn projected_loop_polygon(
 }
 
 pub(in crate::decode) fn polygon_strictly_contains(polygon: &[[f64; 2]], point: [f64; 2]) -> bool {
-    use cadmpeg_ir::math::{
-        planar::{point_segment_distance, ray_crosses},
-        Point2,
-    };
-    use cadmpeg_ir::units::FinitePoint2;
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::numeric::planar::{point_segment_distance, ray_crosses};
+    use cadmpeg_ir::scalar::FinitePoint2;
     if polygon.len() < 3 {
         return false;
     }
@@ -1140,7 +1160,7 @@ fn segments_intersect(first: [[f64; 2]; 2], second: [[f64; 2]; 2]) -> bool {
         })
         .fold(0.0_f64, f64::max);
     let [a, b, c, d] = points.map(|point| Point2::new(point[0], point[1]));
-    cadmpeg_ir::math::planar::segments_intersect(a, b, c, d, EPS_AGREE * scale)
+    cadmpeg_ir::numeric::planar::segments_intersect(a, b, c, d, EPS_AGREE * scale)
 }
 
 pub(in crate::decode) fn polygon_strictly_contains_polygon(
@@ -1184,7 +1204,7 @@ pub(in crate::decode) fn valid_parameter_polygon(polygon: &[[f64; 2]]) -> bool {
             (point[1] - origin[1]) / scale,
         ));
     }
-    cadmpeg_ir::math::planar::polygon_area_twice(&local)
+    cadmpeg_ir::numeric::planar::polygon_area_twice(&local)
         .is_some_and(|area| area.get().abs() > EPS_NEAR_ZERO)
 }
 
@@ -1214,7 +1234,7 @@ pub(in crate::decode) fn place_on_containing_turn(
     polygons: &mut [Vec<[f64; 2]>],
     periods: [Option<f64>; 2],
 ) {
-    use cadmpeg_ir::math::planar::bounds;
+    use cadmpeg_ir::numeric::planar::bounds;
     if periods == [None; 2] || polygons.len() < 2 || polygons.iter().any(Vec::is_empty) {
         return;
     }

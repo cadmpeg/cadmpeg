@@ -3,7 +3,8 @@
 //! `moPart_c` object and the objects it holds.
 
 use super::super::reader::{bad, Reader, Res, Stop, V};
-use super::feature::{f64s, feature, isblob, isclass, named, objat};
+use super::feature::{f64s, feature, isblob, isclass, named, objat, skip_counted_ptrs};
+use crate::declaration::{declaration_at, Declaration};
 use crate::framed_string::{text_range, MARKER as STRING_MARKER};
 
 /// The first `swVersion` whose marker block writes a leading u32.
@@ -519,11 +520,7 @@ pub(crate) fn visual_body(r: &mut Reader<'_>) -> Res<V> {
 }
 
 pub(crate) fn units_table(r: &mut Reader<'_>) -> Res<V> {
-    let n = r.u16()?;
-    for _ in 0..n {
-        r.ptr(None)?;
-    }
-    Ok(V::from(n))
+    skip_counted_ptrs(r, u16::MAX, "units table count").map(V::from)
 }
 
 pub(crate) fn unit(r: &mut Reader<'_>) -> Res<V> {
@@ -730,7 +727,9 @@ pub(crate) fn relmgr(r: &mut Reader<'_>) -> Res<V> {
     while r.p + 1 < end {
         let at = r.p;
         let held = r.tagged_class_at(at).cloned();
-        let declared = r.pu16(at)? == u16::MAX && declared_class(r, at).is_some();
+        let declared = declaration_at(r.b, at)
+            .as_ref()
+            .is_some_and(Declaration::is_distinct);
         let body = r.tag_end(at);
         let kind = r.pu32(body).unwrap_or(0);
         let unit = held.as_deref().is_some_and(|class| {
@@ -921,21 +920,14 @@ fn manager_declaration(r: &Reader<'_>, from: usize) -> Option<usize> {
     let mut at = from;
     loop {
         at = r.find(DECLARATION, at, r.len())?;
-        if declared_class(r, at).is_some_and(|class| MANAGERS.contains(&class)) {
+        if declaration_at(r.b, at)
+            .filter(Declaration::is_distinct)
+            .is_some_and(|decl| MANAGERS.contains(&decl.name))
+        {
             return Some(at);
         }
         at += DECLARATION.len();
     }
-}
-
-/// The class a declaration at `at` names: `ff ff`, a u16 schema, a u16
-/// length and that many name bytes.
-fn declared_class<'a>(r: &Reader<'a>, at: usize) -> Option<&'a str> {
-    let len = usize::from(r.pu16(at + 4).ok()?);
-    let name = r.slice(at + 6, len);
-    (len >= 3 && name.len() == len && name.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_'))
-        .then(|| std::str::from_utf8(name).ok())
-        .flatten()
 }
 
 /// `moFeatColorTab_c`: a u32 count, that many entries (a visual-properties

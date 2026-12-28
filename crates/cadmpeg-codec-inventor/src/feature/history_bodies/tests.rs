@@ -202,11 +202,11 @@ fn given_up(built: &Built) -> Vec<(&str, Unbuilt)> {
         .collect()
 }
 
-fn cube() -> cadmpeg_ir::document::Topology {
+fn cube() -> cadmpeg_ir::brep::Topology {
     cadmpeg_ir::examples::unit_cube().expect("cube").geometry
 }
 
-fn measure_cube(geometry: &cadmpeg_ir::document::Topology) -> Result<Option<Extent>, Unbuilt> {
+fn measure_cube(geometry: &cadmpeg_ir::brep::Topology) -> Result<Option<Extent>, Unbuilt> {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let body = geometry.bodies[0].id.as_str().to_owned();
     measure(&ctx, geometry, &body).expect("the measure runs")
@@ -233,7 +233,7 @@ fn a_body_that_leads_to_another_body_is_not_closed() {
     );
 }
 
-fn alone_on_first_edge(geometry: &mut cadmpeg_ir::document::Topology) {
+fn alone_on_first_edge(geometry: &mut cadmpeg_ir::brep::Topology) {
     let edge = geometry.edges[0].id.clone();
     let members = geometry
         .coedges
@@ -254,7 +254,7 @@ fn alone_on_first_edge(geometry: &mut cadmpeg_ir::document::Topology) {
     });
 }
 
-fn collapse_first_edge(geometry: &mut cadmpeg_ir::document::Topology) {
+fn collapse_first_edge(geometry: &mut cadmpeg_ir::brep::Topology) {
     let start = geometry.edges[0].ends.as_ref().expect("ends").start.clone();
     geometry.edges[0].ends = Some(cadmpeg_ir::topology::EdgeEnds {
         start: start.clone(),
@@ -263,7 +263,7 @@ fn collapse_first_edge(geometry: &mut cadmpeg_ir::document::Topology) {
 }
 
 fn carrier_on_first_edge(
-    geometry: &mut cadmpeg_ir::document::Topology,
+    geometry: &mut cadmpeg_ir::brep::Topology,
     name: &str,
     solved: cadmpeg_ir::geometry::SolvedCurveGeometry,
     range: Option<[f64; 2]>,
@@ -318,7 +318,7 @@ fn a_self_partnered_coedge_on_a_full_circle_edge_is_not_closed() {
     assert_eq!(measure_cube(&geometry), Err(Unbuilt::NotClosed(Open::Edge)));
 }
 
-fn join_edges(geometry: &mut cadmpeg_ir::document::Topology, into: usize, from: usize) {
+fn join_edges(geometry: &mut cadmpeg_ir::brep::Topology, into: usize, from: usize) {
     let [into, from] = [into, from].map(|index| geometry.edges[index].id.clone());
     for coedge in &mut geometry.coedges {
         if coedge.edge == from {
@@ -328,7 +328,7 @@ fn join_edges(geometry: &mut cadmpeg_ir::document::Topology, into: usize, from: 
     geometry.edges.retain(|edge| edge.id != from);
 }
 
-fn first_edge_uses(geometry: &mut cadmpeg_ir::document::Topology) -> Vec<&mut Coedge> {
+fn first_edge_uses(geometry: &mut cadmpeg_ir::brep::Topology) -> Vec<&mut Coedge> {
     let edge = geometry.edges[0].id.clone();
     geometry
         .coedges

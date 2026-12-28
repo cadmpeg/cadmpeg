@@ -5,17 +5,18 @@ use crate::loss::Diagnostics;
 use std::ops::Range;
 
 use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_ir::eval::{nurbs_curve_parameter_domain, nurbs_curve_point_at_with_basis};
+use cadmpeg_ir::eval::nurbs_curve_point_at_with_basis;
+use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::{
     nurbs::{NurbsCurve, NurbsPoles3, NurbsSurface},
     CurveGeometry, SolvedCurveGeometry,
 };
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::FiniteVector3;
+use cadmpeg_ir::scalar::{FiniteVector, UnitVector3};
 use cadmpeg_ir::transform::Turn;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::FiniteVector3;
-use cadmpeg_ir::units::{FiniteVector, UnitVector3};
 
 use crate::chunks::{chunk_at, ArchiveVersion, BoundedReader, Chunk};
 use crate::class_wrapper::{userdata_records, UserdataDescriptor, UserdataSource};
@@ -400,7 +401,7 @@ fn exact_orientation(
         return Err(error(offset, "extrusion profile is not in the XY plane"));
     }
     let domain = nurbs_curve_parameter_domain(curve)
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+        .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
         .ok_or_else(|| error(offset, "extrusion profile parameter domain is invalid"))?;
     let degree = usize::try_from(curve.degree())
         .map_err(|_| error(offset, "extrusion profile degree is too large"))?;
@@ -414,7 +415,7 @@ fn exact_orientation(
         if ordinary.is_finite() {
             Ok(ordinary)
         } else {
-            cadmpeg_ir::math::interpolate(start, end, fraction)
+            cadmpeg_ir::scalar::interpolate(start, end, fraction)
                 .map(cadmpeg_ir::scalar::FiniteReal::get)
                 .ok_or_else(|| error(offset, "extrusion profile parameter domain is invalid"))
         }
@@ -571,7 +572,7 @@ fn evaluate_profile_point(
     basis: &mut [f64],
 ) -> Result<Point3, GeometryError> {
     nurbs_curve_point_at_with_basis(ctx, curve, parameter, basis)
-        .map(cadmpeg_ir::units::FinitePoint3::get)
+        .map(cadmpeg_ir::scalar::FinitePoint3::get)
         .map_err(|failure| profile_evaluation_error(failure, offset))
 }
 
@@ -1539,7 +1540,7 @@ pub(crate) mod tests {
                 if index == 1 {
                     point.z = 1.0;
                 }
-                cadmpeg_ir::units::FinitePoint3::new(point).ok_or_else(|| {
+                cadmpeg_ir::scalar::FinitePoint3::new(point).ok_or_else(|| {
                     cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                         "control_points contains a non-finite point".into(),
                     )

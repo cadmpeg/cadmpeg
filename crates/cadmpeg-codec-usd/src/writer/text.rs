@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
 
-use cadmpeg_core::text::{maybe_halfway_tie_f32, maybe_halfway_tie_f64};
+use cadmpeg_core::text::maybe_halfway_tie_f64;
 use cadmpeg_ir::codec::taken_names::TakenNames;
 
 use crate::text::grammar::{scan_path_targets, scan_prim_head, STORED};
@@ -1101,7 +1101,6 @@ pub(super) fn push_formatted(out: &mut String, arguments: std::fmt::Arguments<'_
 trait FloatFormat: Copy + std::fmt::Display + std::fmt::LowerExp + zmij::Float {
     const ZMIJ_MAX: f64;
     fn to_f64(self) -> f64;
-    fn maybe_halfway_tie(self, plain: &str) -> bool;
 }
 
 impl FloatFormat for f64 {
@@ -1110,10 +1109,6 @@ impl FloatFormat for f64 {
     fn to_f64(self) -> f64 {
         self
     }
-
-    fn maybe_halfway_tie(self, plain: &str) -> bool {
-        maybe_halfway_tie_f64(self, plain)
-    }
 }
 
 impl FloatFormat for f32 {
@@ -1121,10 +1116,6 @@ impl FloatFormat for f32 {
 
     fn to_f64(self) -> f64 {
         f64::from(self)
-    }
-
-    fn maybe_halfway_tie(self, plain: &str) -> bool {
-        maybe_halfway_tie_f32(self, plain)
     }
 }
 
@@ -1157,7 +1148,7 @@ fn push_float<F: FloatFormat>(out: &mut String, value: F) {
         let mut buf = zmij::Buffer::new();
         let text = buf.format_finite(value);
         let plain = text.strip_suffix(".0").unwrap_or(text);
-        if !value.maybe_halfway_tie(plain) {
+        if !maybe_halfway_tie_f64(wide, plain) {
             out.push_str(plain);
             return;
         }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::scope_members::Operands;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use super::{interval, InPlaneSketch};
@@ -23,7 +24,7 @@ use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOp
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
 const TOLERANCE: f64 = 1.0e-6;
 const EPS_PARAMETER: f64 = 1.0e-9;
@@ -244,7 +245,7 @@ fn with_extrude<T>(
                 curve_resolution: &SketchCurveSelectionResolution {
                     groups: &[],
                     paths: EntitySelectionPathResolution {
-                        operands: &[],
+                        operands: Operands::held(&[]),
                         profile_curves: &[],
                         placements: &placements,
                         curve_identities: &identities,

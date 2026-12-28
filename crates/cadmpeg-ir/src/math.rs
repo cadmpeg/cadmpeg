@@ -6,36 +6,20 @@
 //! non-degenerate" where the IR is expected to hold geometry.
 
 use crate::math::portable::Portable;
-use crate::scalar::FiniteReal;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub mod array;
-/// The least value of a function of one parameter.
-#[doc(hidden)]
-pub mod minimum;
 pub(crate) mod natural_cubic;
 /// Whole periods of angles and closed parameters.
 #[doc(hidden)]
 pub mod period;
-/// Scaled planar intersections and exact orientation signs.
-#[doc(hidden)]
-pub mod planar;
 /// Points held in a grid of cells.
 #[doc(hidden)]
 pub mod point_grid;
-/// The plane through a set of points.
-#[doc(hidden)]
-pub mod point_plane;
 #[doc(hidden)]
 pub mod portable;
-
-/// Scaled least-squares solvers.
-#[doc(hidden)]
-pub mod solve;
-#[doc(hidden)]
-pub mod sum;
 
 pub(crate) trait OneZeroFloat: Copy + Serialize {
     fn normalized_zero(self) -> Self;
@@ -112,16 +96,6 @@ impl Point3 {
             .portable_hypot(self.z - other.z)
     }
 
-    /// Squared Euclidean distance to another point (no square root).
-    #[inline]
-    pub fn distance_squared(self, other: Point3) -> f64 {
-        let delta = [self.x - other.x, self.y - other.y, self.z - other.z];
-        sum::finite_dot(delta, delta).map_or_else(
-            |_| delta[0].powi(2) + delta[1].powi(2) + delta[2].powi(2),
-            FiniteReal::get,
-        )
-    }
-
     /// Displacement from `origin` to `self`, i.e. `self - origin`.
     #[inline]
     pub fn vector_from(self, origin: Point3) -> Vector3 {
@@ -190,116 +164,11 @@ impl Vector3 {
         self.x.portable_hypot(self.y).portable_hypot(self.z)
     }
 
-    /// Dot product with another vector.
-    #[inline]
-    pub fn dot(self, other: Vector3) -> f64 {
-        sum::plain_dot([self.x, self.y, self.z], [other.x, other.y, other.z])
-            .map_or_else(|| self.exact_dot(other), FiniteReal::get)
-    }
-
-    #[cold]
-    #[inline(never)]
-    pub(super) fn exact_dot(self, other: Vector3) -> f64 {
-        sum::finite_dot([self.x, self.y, self.z], [other.x, other.y, other.z])
-            .map_or_else(|plain| plain, FiniteReal::get)
-    }
-
-    /// Cross product with another vector.
-    #[inline]
-    #[must_use]
-    pub fn cross(self, other: Vector3) -> Vector3 {
-        Vector3::new(
-            cross_component(self.y, self.z, other.z, other.y),
-            cross_component(self.z, self.x, other.x, other.z),
-            cross_component(self.x, self.y, other.y, other.x),
-        )
-    }
-
     /// Vector scaled by a factor.
     #[inline]
     #[must_use]
     pub fn scale(self, factor: f64) -> Vector3 {
         Vector3::new(self.x * factor, self.y * factor, self.z * factor)
-    }
-
-    /// Unit vector in the same direction, or `None` when a component is
-    /// non-finite or the length is within [`f64::EPSILON`] of zero.
-    #[must_use]
-    pub fn unit(self) -> Option<Vector3> {
-        if !self.is_finite() {
-            return None;
-        }
-        let largest = self.x.abs().max(self.y.abs()).max(self.z.abs());
-        // `sqrt(3) * 0.5 * ε < ε`, so no vector with `largest <= 0.5ε` passes.
-        if largest <= 0.5 * f64::EPSILON {
-            return None;
-        }
-        let exponent = power_of_two_bound(largest)?;
-        let cx = power_of_two_product(self.x, -exponent);
-        let cy = power_of_two_product(self.y, -exponent);
-        let cz = power_of_two_product(self.z, -exponent);
-        let length = Vector3::new(cx, cy, cz).norm();
-        if largest <= 2.0 * f64::EPSILON && power_of_two_product(length, exponent) <= f64::EPSILON {
-            return None;
-        }
-        let component = |value: f64, chart: f64| {
-            if chart.abs() < f64::MIN_POSITIVE {
-                if let (Some(value), Some(len)) = (
-                    crate::scalar::NonZeroReal::new(value),
-                    crate::scalar::NonZeroReal::new(length),
-                ) {
-                    return sum::ScaledValue::of_nonzero(value)
-                        .quotient_shifted_product(sum::ScaledValue::of_nonzero(len), -exponent);
-                }
-            }
-            chart / length
-        };
-        Some(Vector3::new(
-            component(self.x, cx),
-            component(self.y, cy),
-            component(self.z, cz),
-        ))
-    }
-}
-
-#[cold]
-#[inline(never)]
-fn exact_cross_component(a: f64, b: f64, c: f64, d: f64) -> f64 {
-    sum::finite_dot([a, -b], [c, d]).map_or_else(|plain| plain, FiniteReal::get)
-}
-
-#[inline]
-fn cross_component(a: f64, b: f64, c: f64, d: f64) -> f64 {
-    match plain_cross_component(a, b, c, d) {
-        Some(value) => value,
-        None => exact_cross_component(a, b, c, d),
-    }
-}
-
-#[inline]
-fn plain_cross_component(a: f64, b: f64, c: f64, d: f64) -> Option<f64> {
-    let left = a * c;
-    let right = -b * d;
-    if left == 0.0 && (a == 0.0 || c == 0.0) {
-        return if right == 0.0 {
-            (b == 0.0 || d == 0.0).then_some(0.0)
-        } else {
-            (right.abs() >= f64::MIN_POSITIVE && right.is_finite()).then_some(right)
-        };
-    }
-    if right == 0.0 && (b == 0.0 || d == 0.0) {
-        return (left.abs() >= f64::MIN_POSITIVE && left.is_finite()).then_some(left);
-    }
-    let sum = 0.0 + left + right;
-    let abs_l = left.abs();
-    let abs_r = right.abs();
-    let scale = abs_l.max(abs_r);
-    if abs_l >= f64::MIN_POSITIVE && abs_r >= f64::MIN_POSITIVE {
-        (sum.is_finite() && sum.abs() >= scale * f64::EPSILON).then_some(sum)
-    } else {
-        let rounded = (abs_l < f64::MIN_POSITIVE && a != 0.0 && c != 0.0)
-            || (abs_r < f64::MIN_POSITIVE && b != 0.0 && d != 0.0);
-        (!rounded && sum.is_finite() && sum.abs() >= scale * f64::EPSILON).then_some(sum)
     }
 }
 
@@ -366,20 +235,6 @@ impl Point2 {
     }
 }
 
-/// Multiply a finite value by a power of two, retaining representable subnormals.
-/// Large exponents are applied in normal chunks. Downward chunks leave 53 bits
-/// of exponent headroom so only the final multiplication rounds to subnormal.
-/// A chunk that rounds the value to zero ends the downward chunks: the final
-/// factor is then finite and positive, so the product keeps the signed zero.
-#[doc(hidden)]
-pub fn scale_power_of_two(value: f64, exponent: i32) -> Option<FiniteReal> {
-    let admitted = FiniteReal::new(value)?;
-    if value == 0.0 {
-        return Some(admitted);
-    }
-    FiniteReal::new(power_of_two_product(value, exponent))
-}
-
 pub(crate) fn power_of_two_product(mut value: f64, mut exponent: i32) -> f64 {
     while exponent > 1023 {
         value *= 2.0_f64.powi(1023);
@@ -414,284 +269,5 @@ pub(crate) fn normal_power_of_two(exponent: i32) -> Option<f64> {
         .then(|| f64::from_bits(field << 52))
 }
 
-/// The exponent of the least power of two above a finite nonzero magnitude.
-///
-/// `value` has magnitude in `[2^(exponent - 1), 2^exponent)`, so
-/// `scale_power_of_two(value, -exponent)` lands in `[0.5, 1)` and states the
-/// same significand: a normalisation by this exponent moves no bit of the data
-/// it normalises. `None` states a zero or non-finite value, which bounds no
-/// binade.
-#[doc(hidden)]
-pub fn power_of_two_bound(value: f64) -> Option<i32> {
-    sum::scaled_finite(value).map(sum::ScaledValue::exponent)
-}
-
-/// Compute `left * right / denominator` without intermediate range loss.
-/// The denominator must be nonzero and the result finite.
-#[doc(hidden)]
-pub fn multiply_divide(
-    left: FiniteReal,
-    right: FiniteReal,
-    denominator: FiniteReal,
-) -> Option<FiniteReal> {
-    let denominator = sum::scaled_finite(denominator.get())?;
-    match sum::product_sum(std::iter::once(Some([left.get(), right.get()]))) {
-        sum::ProductSum::Value(numerator) => numerator.quotient(denominator).ok(),
-        sum::ProductSum::Zero => Some(FiniteReal::ZERO),
-        sum::ProductSum::Undefined => None,
-    }
-}
-
-/// Evaluate a quotient of products with up to four finite factors per side.
-/// A zero denominator or a nonfinite result returns `None`. Intermediate
-/// products keep their exponent range until the final division.
-#[doc(hidden)]
-pub fn product_quotient<const N: usize, const D: usize>(
-    numerator: [f64; N],
-    denominator: [f64; D],
-) -> Option<FiniteReal> {
-    if N > 4 || D > 4 {
-        return None;
-    }
-    let sum::ProductSum::Value(denominator) = sum::product_sum(std::iter::once(Some(denominator)))
-    else {
-        return None;
-    };
-    match sum::product_sum(std::iter::once(Some(numerator))) {
-        sum::ProductSum::Value(value) => value.quotient(denominator).ok(),
-        sum::ProductSum::Zero => Some(FiniteReal::ZERO),
-        sum::ProductSum::Undefined => None,
-    }
-}
-
-/// The finite products `(scale * sinh(parameter), scale * cosh(parameter))`.
-/// Large parameters are exponentiated in thirds before the products are
-/// combined; a small scale can then retain otherwise overflowing values.
-///
-/// A product outside the finite range leaves the pair non-finite; it then
-/// carries the plain products.
-#[doc(hidden)]
-pub fn scaled_sinh_cosh(
-    scale: FiniteReal,
-    parameter: FiniteReal,
-) -> Result<(FiniteReal, FiniteReal), (f64, f64)> {
-    let parameter = parameter.get();
-    let plain = || {
-        (
-            scale.get() * parameter.portable_sinh(),
-            scale.get() * parameter.portable_cosh(),
-        )
-    };
-    if scale == FiniteReal::ZERO {
-        return Ok((FiniteReal::ZERO, FiniteReal::ZERO));
-    }
-    let sinh = parameter.portable_sinh();
-    if let Some(cosh) = FiniteReal::new(parameter.portable_cosh()) {
-        let products = FiniteReal::new(sinh).and_then(|sinh| {
-            Some((
-                multiply_divide(scale, sinh, FiniteReal::ONE)?,
-                multiply_divide(scale, cosh, FiniteReal::ONE)?,
-            ))
-        });
-        return products.ok_or_else(plain);
-    }
-    let third = parameter.abs() / 3.0;
-    let exponential = third.portable_exp();
-    let tail = (parameter.abs() - third - third).portable_exp();
-    let magnitude =
-        product_quotient([scale.get(), exponential, exponential, tail], [2.0]).ok_or_else(plain)?;
-    let signed = if parameter.is_sign_negative() {
-        magnitude.negated()
-    } else {
-        magnitude
-    };
-    Ok((signed, magnitude))
-}
-
-/// Interpolate between finite endpoints at a fraction in `[0, 1]`.
-/// The weighted sum does not form an overflowing endpoint difference.
-#[doc(hidden)]
-pub fn interpolate(start: f64, end: f64, fraction: f64) -> Option<FiniteReal> {
-    if !(0.0..=1.0).contains(&fraction) {
-        return None;
-    }
-    sum::finite_dot([1.0 - fraction, fraction], [start, end]).ok()
-}
-
-/// The finite fraction `(parameter - start) / (end - start)`.
-/// Exact differences retain finite quotients across overflowing widths. Fractions
-/// outside `[0, 1]` are retained for exterior knots of unclamped curves.
-#[doc(hidden)]
-pub fn parameter_fraction(parameter: f64, start: f64, end: f64) -> Option<FiniteReal> {
-    if ![parameter, start, end].into_iter().all(f64::is_finite) || start == end {
-        return None;
-    }
-    let numerator = parameter - start;
-    let denominator = end - start;
-    if numerator.is_finite() && denominator.is_finite() {
-        if let Some(fraction) = FiniteReal::new(numerator / denominator) {
-            return Some(fraction);
-        }
-    }
-    let mut numerator = sum::ExactSignedSum::default();
-    numerator.add_product(parameter, 1.0);
-    numerator.add_product(start, -1.0);
-    let mut denominator = sum::ExactSignedSum::default();
-    denominator.add_product(end, 1.0);
-    denominator.add_product(start, -1.0);
-    let denominator = denominator.finish()?;
-    numerator.finish().map_or(Some(FiniteReal::ZERO), |value| {
-        value.quotient(denominator).ok()
-    })
-}
-
-/// Whether a finite parameter lies in an ordered domain, allowing roundoff
-/// relative to its width. No absolute parameter-unit floor is imposed.
-#[doc(hidden)]
-pub fn parameter_in_domain(value: f64, domain: [f64; 2], relative_tolerance: f64) -> bool {
-    if ![value, domain[0], domain[1], relative_tolerance]
-        .into_iter()
-        .all(f64::is_finite)
-        || domain[0] > domain[1]
-        || relative_tolerance < 0.0
-    {
-        return false;
-    }
-    if (domain[0]..=domain[1]).contains(&value) {
-        return true;
-    }
-    parameter_fraction(value, domain[0], domain[1]).is_some_and(|fraction| {
-        fraction.get() >= -relative_tolerance && fraction.get() - 1.0 <= relative_tolerance
-    })
-}
-
-/// Map a finite parameter into the half-open finite interval `[start, end)`.
-/// A period wider than f64's range is evaluated in a half-scale chart.
-#[doc(hidden)]
-pub fn wrap_parameter(parameter: f64, start: f64, end: f64) -> Option<FiniteReal> {
-    let [Some(admitted_parameter), Some(admitted_start), Some(_)] =
-        [parameter, start, end].map(FiniteReal::new)
-    else {
-        return None;
-    };
-    if start >= end {
-        return None;
-    }
-    if (start..end).contains(&parameter) {
-        return Some(admitted_parameter);
-    }
-    if parameter == end {
-        return Some(admitted_start);
-    }
-    let period = end - start;
-    if !period.is_finite() {
-        return multiply_divide(
-            wrap_parameter(parameter * 0.5, start * 0.5, end * 0.5)?,
-            FiniteReal::TWO,
-            FiniteReal::ONE,
-        );
-    }
-    let relative = parameter - start;
-    let offset = if relative.is_finite() {
-        relative.rem_euclid(period)
-    } else {
-        (parameter.rem_euclid(period) - start.rem_euclid(period)).rem_euclid(period)
-    };
-    FiniteReal::new(start + offset).map(|wrapped| {
-        if wrapped.get() >= end {
-            admitted_start
-        } else {
-            wrapped
-        }
-    })
-}
-
-/// Reflect a parameter about the midpoint of two bounds.
-/// The exact sum avoids overflow and cancellation in `start + end - parameter`.
-/// Returns `None` when the reflected result is non-finite.
-#[doc(hidden)]
-pub fn reflect_parameter(
-    parameter: FiniteReal,
-    start: FiniteReal,
-    end: FiniteReal,
-) -> Option<FiniteReal> {
-    let ends = start.get() + end.get();
-    let added = ends - start.get();
-    if (start.get() - (ends - added)) + (end.get() - added) == 0.0 {
-        if let Some(reflected) = FiniteReal::new(ends - parameter.get() + 0.0) {
-            return Some(reflected);
-        }
-    }
-    let mut sum = sum::ExactSignedSum::default();
-    sum.add_product(start.get(), 1.0);
-    sum.add_product(end.get(), 1.0);
-    sum.add_product(parameter.get(), -1.0);
-    sum.finish()
-        .map_or(Some(FiniteReal::ZERO), |value| value.finite().ok())
-}
-
-/// The knots of a spline that is traversed as `start + end - t`: each value
-/// reflected by [`reflect_parameter`], in the opposite order. Where that value
-/// is not finite, the knot is the plain `start + end - knot`.
-#[doc(hidden)]
-#[must_use]
-pub fn reflected_knots(knots: &[f64], [start, end]: [f64; 2]) -> Vec<f64> {
-    let exact = |knot| {
-        let [knot, start, end] = [knot, start, end].map(FiniteReal::new);
-        reflect_parameter(knot?, start?, end?).map(FiniteReal::get)
-    };
-    knots
-        .iter()
-        .rev()
-        .map(|knot| exact(*knot).unwrap_or(start + end - knot))
-        .collect()
-}
-
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod h15c_tests {
-    use super::Vector3;
-
-    #[test]
-    fn vector3_unit_single_norm_matches_reference_near_epsilon() {
-        let eps = f64::EPSILON;
-        let samples = [
-            Vector3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.5 * eps, 0.0, 0.0),
-            Vector3::new(0.5 * eps, 0.5 * eps, 0.5 * eps),
-            Vector3::new(0.6 * eps, 0.6 * eps, 0.6 * eps),
-            Vector3::new(eps, 0.0, 0.0),
-            Vector3::new(eps.next_up(), 0.0, 0.0),
-            Vector3::new(1.5 * eps, -0.8 * eps, 0.2 * eps),
-            Vector3::new(2.0 * eps, 0.0, 0.0),
-            Vector3::new(2.0 * eps.next_up(), 0.0, 0.0),
-            Vector3::new(f64::MIN_POSITIVE, 0.0, 0.0),
-            Vector3::new(f64::from_bits(1), 0.0, 0.0),
-            Vector3::new(1.0e200, -1.0e200, 1.0e200),
-            Vector3::new(3.0, -4.0, 12.0),
-            Vector3::new(f64::NAN, 1.0, 0.0),
-            Vector3::new(f64::INFINITY, 1.0, 0.0),
-        ];
-        for v in samples {
-            let reference = if v.is_finite() {
-                let largest = v.x.abs().max(v.y.abs()).max(v.z.abs());
-                if largest <= 2.0 * eps && v.norm() <= eps {
-                    None
-                } else {
-                    crate::units::FiniteVector3::new(v)
-                        .and_then(crate::units::FiniteVector3::unit_nonzero)
-                }
-            } else {
-                None
-            };
-            let got = v.unit();
-            assert_eq!(
-                got.map(|u| [u.x.to_bits(), u.y.to_bits(), u.z.to_bits()]),
-                reference.map(|u| [u.x.to_bits(), u.y.to_bits(), u.z.to_bits()]),
-                "Vector3::unit mismatch for {v:?}"
-            );
-        }
-    }
-}

@@ -3,8 +3,8 @@
 //! scope keys of native records.
 
 use cadmpeg_core::text::lower_hex;
-use cadmpeg_ir::codec::FormatId;
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId, SketchId};
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::ids::{
     Identity, IdentityComponent, IdentityKey, IdentityNamespace, ProductDefinitionId,
 };

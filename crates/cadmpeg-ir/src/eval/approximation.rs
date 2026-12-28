@@ -8,12 +8,14 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
+use crate::eval::admission::EvaluationAdmission;
+use crate::eval::decode::pcurve_uv;
 use crate::eval::{
-    admission::EvaluationAdmission, decode::pcurve_uv, exact_blend_cap_point,
-    exact_blend_rail_point, exact_intersection_point, finite_or_refusal, model_curve_point_by_id,
-    model_surface_point_by_id, nurbs_curve_parameter_domain, procedural_surface_breaks,
+    exact_blend_cap_point, exact_blend_rail_point, exact_intersection_point, finite_or_refusal,
+    model_curve_point_by_id, model_surface_point_by_id, procedural_surface_breaks,
     spine_rolling_ball_domain, EvaluationFailure, SmoothChart,
 };
+use crate::geometry::nurbs::nurbs_curve_parameter_domain;
 use crate::geometry::nurbs::{
     bezier::cubic_through, NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
 };
@@ -154,6 +156,15 @@ impl FitBudget {
             samples_ran_out: false,
         }
     }
+
+    fn take_sample(&mut self) -> Option<()> {
+        let Some(left) = self.samples.checked_sub(1) else {
+            self.samples_ran_out = true;
+            return None;
+        };
+        self.samples = left;
+        Some(())
+    }
 }
 
 #[derive(Debug)]
@@ -267,23 +278,27 @@ impl PrefixSums {
         Self((0..items).map(|_| AtomicUsize::new(0)).collect())
     }
 
-    fn add(&self, item: usize, work: usize) {
-        let mut node = item + 1;
-        while let Some(counter) = self.0.get(node - 1) {
-            counter.fetch_add(work, Ordering::Relaxed);
-            node += lowest_bit(node);
-        }
-    }
-
-    fn sub(&self, item: usize, work: usize) {
+    fn update(&self, item: usize, work: usize, apply: impl Fn(&AtomicUsize, usize)) {
         if work == 0 {
             return;
         }
         let mut node = item + 1;
         while let Some(counter) = self.0.get(node - 1) {
-            counter.fetch_sub(work, Ordering::Relaxed);
+            apply(counter, work);
             node += lowest_bit(node);
         }
+    }
+
+    fn add(&self, item: usize, work: usize) {
+        self.update(item, work, |counter, work| {
+            counter.fetch_add(work, Ordering::Relaxed);
+        });
+    }
+
+    fn sub(&self, item: usize, work: usize) {
+        self.update(item, work, |counter, work| {
+            counter.fetch_sub(work, Ordering::Relaxed);
+        });
     }
 
     fn through(&self, item: usize) -> Option<usize> {
@@ -628,18 +643,10 @@ impl<'a> Approximator<'a> {
     /// only through whether they run out, so what is written does not depend on which fits ran
     /// ahead, nor on the number of workers.
     pub fn fit_ahead(&mut self, surfaces: &[&str]) {
-        self.fit_ahead_with_workers(surfaces, cadmpeg_core::parallelism::parallelism());
-    }
-
-    /// Fits `surfaces`, in the order they are expected to be asked for, on up to `workers`
-    /// worker threads.
-    pub fn fit_ahead_with_workers(&mut self, surfaces: &[&str], workers: usize) {
-        let requests: Vec<AheadRequest<'_>> = surfaces
-            .iter()
-            .copied()
-            .map(AheadRequest::Surface)
-            .collect();
-        self.fit_requests_ahead_with_workers(&requests, workers);
+        self.fit_requests_ahead_with_workers(
+            surfaces.iter().copied().map(AheadRequest::Surface),
+            cadmpeg_core::parallelism::parallelism(),
+        );
     }
 
     /// Fits the exact intersections `exact` and the sampled carriers `sampled`, each in the
@@ -647,35 +654,21 @@ impl<'a> Approximator<'a> {
     /// threads, so that [`Self::exact_intersection`] and [`Self::curve`] can take each fit
     /// instead of running it. A fit is taken only as [`Self::fit_ahead`] states.
     pub fn fit_curves_ahead(&mut self, exact: &[&str], sampled: &[&str]) {
-        self.fit_curves_ahead_with_workers(
-            exact,
-            sampled,
+        self.fit_requests_ahead_with_workers(
+            exact
+                .iter()
+                .copied()
+                .map(AheadRequest::ExactIntersection)
+                .chain(sampled.iter().copied().map(AheadRequest::Sampled)),
             cadmpeg_core::parallelism::parallelism(),
         );
     }
 
-    /// Fits the exact intersections `exact` and the sampled carriers `sampled`, each in the
-    /// order it is expected to be asked for, on up to `workers` worker threads.
-    pub fn fit_curves_ahead_with_workers(
-        &mut self,
-        exact: &[&str],
-        sampled: &[&str],
-        workers: usize,
-    ) {
-        let requests: Vec<AheadRequest<'_>> = exact
-            .iter()
-            .copied()
-            .map(AheadRequest::ExactIntersection)
-            .chain(sampled.iter().copied().map(AheadRequest::Sampled))
-            .collect();
-        self.fit_requests_ahead_with_workers(&requests, workers);
-    }
-
     /// Fits `requests`, in the order they are expected to be asked for, on up to `workers`
     /// worker threads without wave barriers, sharing [`AheadPools`] prefix budgets.
-    pub fn fit_requests_ahead_with_workers(
+    pub fn fit_requests_ahead_with_workers<'req>(
         &mut self,
-        requests: &[AheadRequest<'_>],
+        requests: impl IntoIterator<Item = AheadRequest<'req>>,
         workers: usize,
     ) {
         let ir = self.ir;
@@ -698,9 +691,8 @@ impl<'a> Approximator<'a> {
         let mut seen_surfaces = HashSet::new();
         let mut seen_exact = HashSet::new();
         let mut seen_sampled = HashSet::new();
-        let filtered: Vec<AheadRequest<'_>> = requests
-            .iter()
-            .copied()
+        let filtered: Vec<AheadRequest<'req>> = requests
+            .into_iter()
             .filter(|request| match *request {
                 AheadRequest::Surface(surface) => {
                     rem_work[0] > 0
@@ -1006,7 +998,7 @@ fn fit_surface(
                 }),
         );
         evaluation.settle(1);
-        point.map(crate::units::FinitePoint3::get)
+        point.map(crate::scalar::FinitePoint3::get)
     };
     if !trims_meet_vertices(
         ir,
@@ -1081,12 +1073,9 @@ impl Approximator<'_> {
     /// for a curve with no exact carrier.
     pub fn chart_on_edge_vertices(&mut self, curve: &str) -> Option<SolvedCurveGeometry> {
         let ir = self.ir;
-        let index = &*self
-            .index
+        self.index
             .get_or_insert_with(|| ModelIndex::new_model_only(ir));
-        let (owner, chart, cache) = exact_intersection_chart(index, curve)?;
-        chart_ending_on_edge_vertices(index, self.edges.get(owner), chart, cache)
-            .map(SolvedCurveGeometry::Nurbs)
+        self.ahead_view().chart_on_edge_vertices_ro(curve)
     }
 
     /// Fit a carrier with the edge's residual limit in model length units.
@@ -1407,7 +1396,7 @@ fn fit_exact_intersection(
     let carrier = exact_carrier(index, context)?;
     let free_form = carrier.has_free_form_surface();
     let range = nurbs_curve_parameter_domain(chart)
-        .map(crate::topology::IncreasingParameterInterval::endpoints)?;
+        .map(crate::scalar::IncreasingParameterInterval::endpoints)?;
     let seeds = &SmoothChart::of(chart)?;
     let attempts: &[(f64, &WorkBudget)] = if free_form {
         &[
@@ -1450,7 +1439,7 @@ fn fit_exact_intersection(
                             }),
                     );
                     evaluation.settle(1);
-                    point.map(crate::units::FinitePoint3::get)
+                    point.map(crate::scalar::FinitePoint3::get)
                 };
                 let axis = Axis::new(range, &[], SEED_PATCHES)?;
                 if let Some((curve, _)) = fit_curve(axis, tolerance, budget, &mut evaluate) {
@@ -1509,7 +1498,7 @@ fn sample_curve_with_limit(
     let edges_inside = edges
         .get(owner)
         .iter()
-        .filter_map(|edge| edge.param_range().map(crate::units::FiniteVector::get))
+        .filter_map(|edge| edge.param_range().map(crate::scalar::FiniteVector::get))
         .all(|[start, end]| {
             start.min(end) >= range[0] - slack && start.max(end) <= range[1] + slack
         });
@@ -1538,7 +1527,7 @@ fn sample_curve_with_limit(
                 }),
         );
         evaluation.settle(1);
-        point.map(crate::units::FinitePoint3::get)
+        point.map(crate::scalar::FinitePoint3::get)
     };
     let axis = match procedural.definition().plane_offset() {
         Some(offset) => {
@@ -1652,7 +1641,7 @@ pub fn lift_nurbs_on_plane(
     plane: &crate::geometry::analytic::PlaneSurface,
     range: [f64; 2],
 ) -> Option<NurbsCurve> {
-    let domain = crate::eval::nurbs_pcurve_parameter_domain(
+    let domain = crate::geometry::nurbs::nurbs_pcurve_parameter_domain(
         nurbs.degree(),
         nurbs.knots(),
         nurbs.pole_rows().count(),
@@ -2218,7 +2207,7 @@ fn spine_blend_face_domain(
                 let Some((curve, range)) = edge.curve().and_then(|curve| {
                     let range = edge
                         .param_range()
-                        .map(crate::units::FiniteVector::get)
+                        .map(crate::scalar::FiniteVector::get)
                         .or_else(|| curve_domain(index, edges, curve))?;
                     Some((curve, range))
                 }) else {
@@ -2265,7 +2254,7 @@ fn curve_domain(
     }
     if let Some(SolvedCurveGeometry::Nurbs(nurbs)) = carrier.geometry.solved() {
         return nurbs_curve_parameter_domain(nurbs)
-            .map(crate::topology::IncreasingParameterInterval::endpoints);
+            .map(crate::scalar::IncreasingParameterInterval::endpoints);
     }
     if let Some(ProceduralCurveDefinition::SurfaceCurve {
         family: crate::geometry::surface_curves::SurfaceCurveFamily::Parametric { context, .. },
@@ -2298,7 +2287,7 @@ fn curve_domain(
     edges
         .get(curve)
         .iter()
-        .filter_map(|edge| edge.param_range().map(crate::units::FiniteVector::get))
+        .filter_map(|edge| edge.param_range().map(crate::scalar::FiniteVector::get))
         .reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1])])
         .or_else(|| {
             let source =
@@ -2307,7 +2296,7 @@ fn curve_domain(
                 .geometry
                 .solved()?
                 .closed_traversal_range()
-                .map(crate::topology::IncreasingParameterInterval::endpoints)
+                .map(crate::scalar::IncreasingParameterInterval::endpoints)
         })
 }
 
@@ -2382,7 +2371,7 @@ fn exact_projection_or_offset(
                                     .get()
                                     .translated(*line.direction().as_raw(), t),
                             )
-                            .map(crate::units::FinitePoint3::get)
+                            .map(crate::scalar::FinitePoint3::get)
                     });
                     let [Some(first), Some(last)] = points else {
                         return None;
@@ -2635,17 +2624,15 @@ fn sample(
     let mut known: HashMap<(u64, u64), Point3, FastBuildHasher> =
         HashMap::with_hasher(FastBuildHasher::default());
     let poles_left = budget.poles;
-    let (samples, ran_out) = (&mut budget.samples, &mut budget.samples_ran_out);
-    let mut point = |known: &mut HashMap<(u64, u64), Point3, FastBuildHasher>, u: f64, v: f64| {
+    let mut point = |known: &mut HashMap<(u64, u64), Point3, FastBuildHasher>,
+                     budget: &mut FitBudget,
+                     u: f64,
+                     v: f64| {
         let key = (u.to_bits(), v.to_bits());
         if let Some(&point) = known.get(&key) {
             return Some(point);
         }
-        let Some(left) = samples.checked_sub(1) else {
-            *ran_out = true;
-            return None;
-        };
-        *samples = left;
+        budget.take_sample()?;
         let point = evaluate(u, v)?;
         known.insert(key, point);
         Some(point)
@@ -2670,7 +2657,7 @@ fn sample(
         for u in axes[0].samples() {
             let mut row = Vec::with_capacity(height);
             for &v in v_samples.iter().take(height) {
-                row.push(point(&mut known, u, v)?);
+                row.push(point(&mut known, budget, u, v)?);
             }
             if !curve {
                 controls(&mut row);
@@ -2704,6 +2691,7 @@ fn sample(
                     for &along_v in v_probes {
                         let exact = point(
                             &mut known,
+                            budget,
                             u_patch.parameter(along_u),
                             v_patch.parameter(along_v),
                         )?;

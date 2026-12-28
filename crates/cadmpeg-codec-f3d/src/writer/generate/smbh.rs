@@ -33,9 +33,10 @@ use super::{
     native_geometry::{
         native_analytic_surface, native_nurbs_curve, native_nurbs_surface, native_pcurve,
         native_procedural_curve, native_procedural_surface, native_ref_pcurve_companion,
-        native_smbh_header, Carriers, NativePcurveForm,
+        native_smbh_header, Carriers, NativePcurveForm, MAX_GENERATED_CONIC_SPANS,
     },
     ownership::{first_positions, partial_owner, source_less_wire_count, OwnerLinks},
+    pcurve_domains::{PcurveDomain, PcurveDomains},
     pcurve_supports::PcurveSupports,
     preconditions::validate_source_less_body_kinds,
     records::{native_tolerant_coedge_extension, tolerant_coedge_range},
@@ -76,6 +77,7 @@ struct PlannedPcurve<'a> {
     geometry: &'a PcurveGeometry,
     support: &'a SurfaceGeometry,
     form: NativePcurveForm<'a>,
+    domain: PcurveDomain,
 }
 
 #[derive(Debug)]
@@ -100,7 +102,10 @@ struct NativeRecordPlan<'a> {
 }
 
 impl<'a> NativeRecordPlan<'a> {
-    fn for_model(geometry: &'a cadmpeg_ir::document::Topology) -> Result<Self, CodecError> {
+    fn for_model(
+        geometry: &'a cadmpeg_ir::brep::Topology,
+        native: &F3dNative,
+    ) -> Result<Self, CodecError> {
         let body_start = 1;
         let region_start = native_record_index(body_start, geometry.bodies.len())?;
         let shell_start = native_record_index(region_start, geometry.regions.len())?;
@@ -115,10 +120,10 @@ impl<'a> NativeRecordPlan<'a> {
         let mut ref_pcurve_count = 0usize;
         let mut pcurves = Vec::new();
         let supports = PcurveSupports::new(geometry);
-        let descending = descending_uses(geometry);
+        let domains = PcurveDomains::new(geometry, &supports, &native.tolerant_coedge_parameters)?;
         for pcurve in &geometry.pcurves {
-            let reversed = descending.get(&pcurve.id).copied();
-            let form = native_pcurve_form(pcurve, reversed, || {
+            let domain = domains.of(&pcurve.id)?;
+            let form = native_pcurve_form(pcurve, domain.descending(), || {
                 let companion_ref = native_record_index(ref_pcurve_start, ref_pcurve_count)?;
                 ref_pcurve_count += 1;
                 Ok(companion_ref)
@@ -127,6 +132,7 @@ impl<'a> NativeRecordPlan<'a> {
                 geometry: &pcurve.geometry,
                 support: supports.geometry(&pcurve.id)?,
                 form,
+                domain,
             });
         }
         let pcurve_record_count = geometry
@@ -175,19 +181,6 @@ impl<'a> NativeRecordPlan<'a> {
     }
 }
 
-fn descending_uses(
-    geometry: &cadmpeg_ir::document::Topology,
-) -> HashMap<&cadmpeg_ir::ids::PcurveId, bool> {
-    let mut descending = HashMap::new();
-    for use_ in geometry.coedges.iter().flat_map(|coedge| &coedge.pcurves) {
-        if let Some(interval) = use_.parameter_range {
-            let [first, last] = interval.endpoints();
-            descending.entry(&use_.pcurve).or_insert(last < first);
-        }
-    }
-    descending
-}
-
 fn native_pcurve_form(
     pcurve: &cadmpeg_ir::geometry::pcurve::Pcurve,
     reversed: Option<bool>,
@@ -209,7 +202,7 @@ fn native_pcurve_form(
                     reversed.or(form.wrapper_reversed).unwrap_or(false),
                     [false; 4],
                     form.uv_offset
-                        .unwrap_or(cadmpeg_ir::units::FinitePoint2::ZERO.into()),
+                        .unwrap_or(cadmpeg_ir::scalar::FinitePoint2::ZERO.into()),
                     form.fit_tolerance()
                         .unwrap_or(cadmpeg_ir::geometry::legacy_cache::FitTolerance::ZERO),
                 ),
@@ -219,15 +212,39 @@ fn native_pcurve_form(
             reversed: reversed.unwrap_or(false),
             uv_offset: form
                 .uv_offset
-                .map_or([0.0, 0.0], cadmpeg_ir::units::FiniteVector::get),
+                .map_or([0.0, 0.0], cadmpeg_ir::scalar::FiniteVector::get),
             companion_ref: companion_ref()?,
         },
     })
 }
 
+/// The pcurves that one record cannot write for all their uses.
+pub(super) fn pcurves_with_different_uses(
+    geometry: &cadmpeg_ir::brep::Topology,
+    native: Option<&F3dNative>,
+) -> Result<HashSet<cadmpeg_ir::ids::PcurveId>, CodecError> {
+    let supports = PcurveSupports::new(geometry);
+    let domains = PcurveDomains::new(geometry, &supports, tolerant_coedges(native))?;
+    Ok(geometry
+        .pcurves
+        .iter()
+        .filter(|pcurve| domains.uses_differ(&pcurve.id))
+        .map(|pcurve| pcurve.id.clone())
+        .collect())
+}
+
+fn tolerant_coedges(
+    native: Option<&F3dNative>,
+) -> impl Iterator<Item = &cadmpeg_asm::brep::records::TolerantCoedgeParameters> {
+    native
+        .into_iter()
+        .flat_map(|native| &native.tolerant_coedge_parameters)
+}
+
 pub(super) fn unwritable_pcurves(
-    geometry: &cadmpeg_ir::document::Topology,
-) -> Vec<(cadmpeg_ir::ids::PcurveId, CodecError)> {
+    geometry: &cadmpeg_ir::brep::Topology,
+    native: Option<&F3dNative>,
+) -> Result<Vec<(cadmpeg_ir::ids::PcurveId, CodecError)>, CodecError> {
     let mut unwritable = Vec::new();
     for coedge in &geometry.coedges {
         if coedge.pcurves.len() > 1 {
@@ -244,13 +261,21 @@ pub(super) fn unwritable_pcurves(
     }
     let mut scratch = Vec::new();
     let supports = PcurveSupports::new(geometry);
+    let domains = PcurveDomains::new(geometry, &supports, tolerant_coedges(native))?;
     for pcurve in &geometry.pcurves {
         scratch.clear();
-        let written = native_pcurve_form(pcurve, None, || Ok(0)).and_then(|form| {
+        let written = domains.of(&pcurve.id).and_then(|domain| {
+            let form = native_pcurve_form(pcurve, domain.descending(), || Ok(0))?;
             let support = supports.geometry(&pcurve.id)?;
-            native_pcurve(&mut scratch, &pcurve.geometry, &form, support)?;
+            native_pcurve(&mut scratch, &pcurve.geometry, &form, support, &domain)?;
             if let NativePcurveForm::Reference { uv_offset, .. } = form {
-                native_ref_pcurve_companion(&mut scratch, &pcurve.geometry, uv_offset, support)?;
+                native_ref_pcurve_companion(
+                    &mut scratch,
+                    &pcurve.geometry,
+                    uv_offset,
+                    support,
+                    &domain,
+                )?;
             }
             Ok(())
         });
@@ -258,10 +283,10 @@ pub(super) fn unwritable_pcurves(
             unwritable.push((pcurve.id.clone(), error));
         }
     }
-    unwritable
+    Ok(unwritable)
 }
 
-fn wire_offsets(geometry: &cadmpeg_ir::document::Topology) -> Vec<usize> {
+fn wire_offsets(geometry: &cadmpeg_ir::brep::Topology) -> Vec<usize> {
     let mut total = 0;
     geometry
         .shells
@@ -375,7 +400,7 @@ fn encode_source_less_wires(
 
 fn encode_owner_records(
     records: &mut Vec<u8>,
-    geometry: &cadmpeg_ir::document::Topology,
+    geometry: &cadmpeg_ir::brep::Topology,
     attributes: &AttributeIndex<'_>,
     starts: &NativeRecordPlan<'_>,
     wire_offsets: &[usize],
@@ -447,7 +472,7 @@ fn encode_owner_records(
 
 fn encode_wire_coedges(
     records: &mut Vec<u8>,
-    geometry: &cadmpeg_ir::document::Topology,
+    geometry: &cadmpeg_ir::brep::Topology,
     edge_positions: &HashMap<&EdgeId, usize>,
     wire_offsets: &[usize],
     wire_start: i64,
@@ -499,20 +524,9 @@ fn reversed_curves<'a>(
     target: &'a CadIr,
     topology: &NativeGenerationIndex<'_>,
 ) -> HashSet<&'a CurveId> {
-    let mut reversed = HashSet::new();
-    let mut forward = HashSet::new();
-    for edge in &target.geometry.edges {
-        let Some(curve) = edge.curve() else {
-            continue;
-        };
-        if retained_sense(topology, edge) == Sense::Reversed {
-            reversed.insert(curve);
-        } else {
-            forward.insert(curve);
-        }
-    }
-    reversed.retain(|curve| !forward.contains(curve));
-    reversed
+    crate::writer::primitives::reversed_curve_ids(&target.geometry.edges, |edge| {
+        retained_sense(topology, edge)
+    })
 }
 
 fn retained_sense(
@@ -549,9 +563,33 @@ pub(super) fn surface_has_no_form(
     }
 }
 
+pub(super) fn edge_curve_ranges(
+    geometry: &cadmpeg_ir::brep::Topology,
+) -> HashMap<&CurveId, [f64; 2]> {
+    let mut ranges = HashMap::<&CurveId, [f64; 2]>::new();
+    for edge in &geometry.edges {
+        let (Some(curve), Some(range)) = (edge.curve(), edge.param_range()) else {
+            continue;
+        };
+        let [a, b] = range.get();
+        let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+        if lo < hi && lo.is_finite() && hi.is_finite() {
+            ranges
+                .entry(curve)
+                .and_modify(|existing| {
+                    existing[0] = existing[0].min(lo);
+                    existing[1] = existing[1].max(hi);
+                })
+                .or_insert([lo, hi]);
+        }
+    }
+    ranges
+}
+
 pub(super) fn curve_has_no_form(
     model: &Carriers<'_>,
     curve: &cadmpeg_ir::geometry::Curve,
+    range: Option<[f64; 2]>,
 ) -> Result<bool, CodecError> {
     match curve.geometry.solved() {
         Some(
@@ -562,10 +600,12 @@ pub(super) fn curve_has_no_form(
             | SolvedCurveGeometry::Degenerate(_),
         ) => Ok(false),
         Some(
-            SolvedCurveGeometry::Parabola(_)
+            solved @ (SolvedCurveGeometry::Parabola(_)
             | SolvedCurveGeometry::Hyperbola(_)
-            | SolvedCurveGeometry::Composite { .. }
-            | SolvedCurveGeometry::Polyline(_)
+            | SolvedCurveGeometry::Polyline(_)),
+        ) => Ok(range.is_none_or(|span| solved.to_nurbs(span, MAX_GENERATED_CONIC_SPANS).is_err())),
+        Some(
+            SolvedCurveGeometry::Composite { .. }
             | SolvedCurveGeometry::Transformed(_)
             | SolvedCurveGeometry::Unknown { .. },
         ) => Ok(true),
@@ -583,6 +623,7 @@ fn encode_source_less_curves(
 ) -> Result<(), CodecError> {
     let geometry = &target.geometry;
     let reversed = reversed_curves(target, topology);
+    let ranges = edge_curve_ranges(geometry);
     for carrier in &geometry.curves {
         let reverse = reversed.contains(&carrier.id);
         match carrier.geometry.solved() {
@@ -648,6 +689,23 @@ fn encode_source_less_curves(
                     native_nurbs_curve(records, curve)?;
                 }
             }
+            Some(
+                solved @ (SolvedCurveGeometry::Parabola(_)
+                | SolvedCurveGeometry::Hyperbola(_)
+                | SolvedCurveGeometry::Polyline(_)),
+            ) => {
+                let range = ranges.get(&carrier.id).copied().ok_or_else(|| {
+                    CodecError::NotImplemented(format!(
+                        "source-less F3D cannot serialize unbounded conic or polyline curve {}",
+                        carrier.id
+                    ))
+                })?;
+                let nurbs = solved
+                    .to_nurbs(range, MAX_GENERATED_CONIC_SPANS)
+                    .map_err(|error| CodecError::NotImplemented(error.to_string()))?;
+                native_intcurve_base(records, reverse)?;
+                native_nurbs_curve(records, &nurbs)?;
+            }
             None => {
                 if !native_procedural_curve(records, model, carrier, reverse)? {
                     return Err(CodecError::NotImplemented(format!(
@@ -701,7 +759,7 @@ fn encode_body_records(
         (topology.face_sidedness.get(face.as_str())).is_some_and(|side| side.containment.is_some())
     })?;
 
-    let plan = NativeRecordPlan::for_model(geometry)?;
+    let plan = NativeRecordPlan::for_model(geometry, native)?;
     let NativeRecordPlan {
         body: body_start,
         shell: shell_start,
@@ -835,6 +893,16 @@ fn encode_body_records(
         records.push(0x11);
     }
 
+    let mut next_loops =
+        HashMap::<&cadmpeg_ir::ids::LoopId, Option<&cadmpeg_ir::ids::LoopId>>::new();
+    for face in &geometry.faces {
+        if let Some(face_loops) = face.loops.boundary() {
+            let mut iter = face_loops.iter().peekable();
+            while let Some(loop_id) = iter.next() {
+                next_loops.insert(loop_id, iter.peek().copied());
+            }
+        }
+    }
     for loop_ in &geometry.loops {
         let face_position = face_positions.get(&loop_.face).copied().ok_or_else(|| {
             CodecError::malformed(format_args!("loop references missing face {}", loop_.face))
@@ -850,20 +918,17 @@ fn encode_body_records(
         native_i64(&mut records, -1);
         native_ref(&mut records, -1);
         let face = &geometry.faces[face_position];
-        let face_loops = face
-            .loops
-            .boundary()
-            .ok_or_else(|| partial_owner(face.id.as_str()))?;
-        let ordinal = face_loops
-            .iter()
-            .position(|id| *id == loop_.id)
-            .ok_or_else(|| {
+        let next_id = next_loops.get(&loop_.id).copied().ok_or_else(|| {
+            if face.loops.boundary().is_none() {
+                partial_owner(face.id.as_str())
+            } else {
                 CodecError::malformed(format_args!(
                     "face {} does not own loop {}",
                     face.id, loop_.id
                 ))
-            })?;
-        let next_loop = if let Some(next_id) = face_loops.iter().nth(ordinal + 1) {
+            }
+        })?;
+        let next_loop = if let Some(next_id) = next_id {
             let position = loop_positions.get(next_id).copied().ok_or_else(|| {
                 CodecError::malformed(format_args!("face references missing loop {next_id}"))
             })?;
@@ -921,12 +986,24 @@ fn encode_body_records(
     encode_source_less_curves(&mut records, target, topology, model)?;
 
     for pcurve in pcurves {
-        native_pcurve(&mut records, pcurve.geometry, &pcurve.form, pcurve.support)?;
+        native_pcurve(
+            &mut records,
+            pcurve.geometry,
+            &pcurve.form,
+            pcurve.support,
+            &pcurve.domain,
+        )?;
         records.push(0x11);
     }
     for pcurve in pcurves {
         if let NativePcurveForm::Reference { uv_offset, .. } = pcurve.form {
-            native_ref_pcurve_companion(&mut records, pcurve.geometry, uv_offset, pcurve.support)?;
+            native_ref_pcurve_companion(
+                &mut records,
+                pcurve.geometry,
+                uv_offset,
+                pcurve.support,
+                &pcurve.domain,
+            )?;
             records.push(0x11);
         }
     }
@@ -1252,7 +1329,7 @@ fn encode_source_less_edges_vertices_points(
 }
 
 fn vertex_ownership(
-    geometry: &cadmpeg_ir::document::Topology,
+    geometry: &cadmpeg_ir::brep::Topology,
     topology: &NativeGenerationIndex<'_>,
     vertex: &cadmpeg_ir::topology::Vertex,
     edge_positions: &HashMap<&cadmpeg_ir::ids::EdgeId, usize>,

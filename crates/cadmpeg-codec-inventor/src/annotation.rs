@@ -333,6 +333,7 @@ struct Outcome {
     tolerance_unresolved: usize,
     hole_parameters_assumed: usize,
     thread_diameters_assumed: usize,
+    thread_decimal_commas_assumed: usize,
 }
 
 impl Outcome {
@@ -696,6 +697,9 @@ fn dimension(
         |thread: &ThreadNote| !thread_verified(scope, value.nominal_parameter, thread);
     if matches!(&value.shown, Shown::Thread(thread) if assumed_thread(thread)) {
         outcome.thread_diameters_assumed += 1;
+    }
+    if matches!(&value.shown, Shown::Thread(thread) if thread.decimal_comma_assumed) {
+        outcome.thread_decimal_commas_assumed += 1;
     }
     let mut annotation = PmiAnnotation::new(
         annotation_id(segment, owner_ordinal)?,
@@ -1621,6 +1625,7 @@ fn losses(outcome: &Outcome) -> Vec<LossNote> {
     losses.extend(InventorLossCode::PmiFrameNative.counted(outcome.frames_native, |count| format!("{count} feature control frames store a characteristic code, zone or datum modifiers, or further values outside the established grammar; they stay native")));
     losses.extend(InventorLossCode::PmiDatumSystemUnresolved.counted(outcome.datum_systems_unresolved, |count| format!("{count} feature control frames name datums through a datum reference frame or an unresolved datum feature; they transfer without a datum system")));
     losses.extend(InventorLossCode::PmiThreadDiameterAssumed.counted(outcome.thread_diameters_assumed, |count| format!("{count} thread hole notes state as their nominal diameter the size of their ISO metric designation, with tolerance form 0; the hole diameter is not the minor diameter of that designation, or a tolerance field is not zero")));
+    losses.extend(InventorLossCode::PmiThreadDecimalCommaAssumed.counted(outcome.thread_decimal_commas_assumed, |count| format!("{count} thread hole note(s) contained a comma followed by three digits; assumed decimal comma rather than thousands grouping")));
     losses.extend(InventorLossCode::PmiHoleParametersAssumed.counted(outcome.hole_parameters_assumed, |count| format!("{count} plain hole notes store an earlier unaligned run that also reads as four parameter references; their hole parameters are read as the run that the plain hole flags follow")));
     let malformed = outcome.malformed.len();
     losses.extend(InventorLossCode::PmiRecordMalformed.counted(malformed, |malformed| format!(

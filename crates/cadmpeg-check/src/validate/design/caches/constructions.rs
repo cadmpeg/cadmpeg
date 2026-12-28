@@ -40,8 +40,8 @@ use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::queries::design::DesignRecords;
 use cadmpeg_ir::report::check::Finding;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 #[derive(Clone, Copy)]
 enum Locus {
@@ -50,6 +50,7 @@ enum Locus {
     Line(Vector3, Vector3),
     Plane(Vector3, Vector3),
     Round(Vector3, Vector3),
+    Axis(Vector3, Vector3),
     Frame(Vector3, [Vector3; 3]),
 }
 
@@ -173,6 +174,7 @@ fn placed(placement: Placement, locus: Locus) -> Option<Locus> {
         Locus::Line(origin, direction) => Locus::Line(at(origin)?, along(direction)?),
         Locus::Plane(origin, normal) => Locus::Plane(at(origin)?, along(normal)?),
         Locus::Round(center, axis) => Locus::Round(at(center)?, along(axis)?),
+        Locus::Axis(origin, axis) => Locus::Axis(at(origin)?, along(axis)?),
         Locus::Frame(origin, [x, y, z]) => {
             Locus::Frame(at(origin)?, [along(x)?, along(y)?, along(z)?])
         }
@@ -257,7 +259,8 @@ fn direction(locus: Locus) -> Option<Vector3> {
         Locus::Direction(direction)
         | Locus::Line(_, direction)
         | Locus::Plane(_, direction)
-        | Locus::Round(_, direction) => Some(direction),
+        | Locus::Round(_, direction)
+        | Locus::Axis(_, direction) => Some(direction),
         Locus::Frame(_, axes) => Some(axes[2]),
         Locus::Point(_) => None,
     }
@@ -413,6 +416,12 @@ impl Reader<'_, '_> {
                     SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)) => {
                         Locus::Round(point(cylinder.origin()), unit(*cylinder.frame().axis()))
                     }
+                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) => {
+                        Locus::Axis(point(cone.origin()), unit(*cone.frame().axis()))
+                    }
+                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus)) => {
+                        Locus::Round(point(torus.center()), unit(*torus.frame().axis()))
+                    }
                     _ => return None,
                 };
                 let body = topology.face_body(id.as_str()).map(|body| body.id.as_str());
@@ -504,14 +513,36 @@ impl Reader<'_, '_> {
                 if input.value.is_some() {
                     return None;
                 }
-                let [Locus::Point(first), Locus::Point(second)] = self.references(input)?[..]
-                else {
-                    return None;
-                };
-                let Locus::Point(at) = subject else {
-                    return None;
-                };
-                length((at - (first + second).scale(0.5)).norm())
+                match (&self.references(input)?[..], subject) {
+                    ([Locus::Point(first), Locus::Point(second)], Locus::Point(at)) => {
+                        length((at - (*first + *second).scale(0.5)).norm())
+                    }
+                    (
+                        [Locus::Plane(first, first_normal), Locus::Plane(second, second_normal)],
+                        Locus::Plane(origin, normal),
+                    ) => {
+                        let angular = self.index.ir.tolerances.angular.get();
+                        if skew(*first_normal, *second_normal) > angular {
+                            return None;
+                        }
+                        let same_side = if first_normal.dot(*second_normal) >= 0.0 {
+                            1.0
+                        } else {
+                            -1.0
+                        };
+                        let first_distance = to_plane(origin, *first, *first_normal);
+                        let second_distance = to_plane(origin, *second, *second_normal);
+                        Some(vec![
+                            (skew(normal, *first_normal), Measure::Angle),
+                            (skew(normal, *second_normal), Measure::Angle),
+                            (
+                                (first_distance + same_side * second_distance).abs() * 0.5,
+                                Measure::Length,
+                            ),
+                        ])
+                    }
+                    _ => None,
+                }
             }
             Relation::Coordinates => self.coordinates(subject, input),
             Relation::Center => {
@@ -524,7 +555,9 @@ impl Reader<'_, '_> {
                 length((at - center).norm())
             }
             Relation::AxisOf => {
-                let [Locus::Round(center, axis)] = self.references(input)?[..] else {
+                let [Locus::Round(center, axis) | Locus::Axis(center, axis)] =
+                    self.references(input)?[..]
+                else {
                     return None;
                 };
                 let Locus::Line(origin, direction) = subject else {

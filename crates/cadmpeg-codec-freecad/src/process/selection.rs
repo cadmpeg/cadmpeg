@@ -4,15 +4,13 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::codec_id;
 use cadmpeg_ir::design::construction::{kinds, Construction};
-use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::selection::{
     Anchor, NativeOwner, OrderedSelection, PickTarget, Picked, Selection, SetSelection,
 };
 use cadmpeg_ir::process::operation::GeometrySource;
 use cadmpeg_ir::process::{ProcessConstruction, WorkpieceSelection};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use super::source::Graph;
 use super::stock::Workpieces;
@@ -20,10 +18,7 @@ use crate::native::ObjectRecord;
 
 fn pick(target: PickTarget, native: Option<NonBlankString>) -> Picked {
     Picked {
-        native: native.map(|name| NativeName {
-            codec: codec_id!("fcstd"),
-            value: NativeNameValue::Text(name),
-        }),
+        native: native.and_then(|name| crate::facts::native_name(name.as_str())),
         ..Picked::new(target)
     }
 }

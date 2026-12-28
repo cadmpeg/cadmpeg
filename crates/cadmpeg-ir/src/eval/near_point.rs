@@ -11,9 +11,9 @@ use super::{finite_or_refusal, nurbs_surface_evaluation_cost, EvaluationFailure,
 use crate::geometry::nurbs::NurbsSurface;
 use crate::identity_hash::FastBuildHasher;
 use crate::math::{Point2, Point3};
+use crate::scalar::ParameterInterval;
 use crate::scalar::{ExtendedReal, FiniteReal};
-use crate::topology::ParameterInterval;
-use crate::units::{FinitePoint2, FinitePoint3, FiniteVector3};
+use crate::scalar::{FinitePoint2, FinitePoint3, FiniteVector3};
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit, WorkBudget};
 use std::cell::RefCell;
@@ -148,7 +148,7 @@ fn coarse_grid_best_seed(
         let Some(u_index) = f64_from_index(u_index) else {
             return Ok(None);
         };
-        let Some(u) = crate::math::interpolate(u_start, u_end, u_index / COARSE_GRID_F64) else {
+        let Some(u) = crate::scalar::interpolate(u_start, u_end, u_index / COARSE_GRID_F64) else {
             return Ok(None);
         };
         *slot = u;
@@ -158,7 +158,7 @@ fn coarse_grid_best_seed(
         let Some(v_index) = f64_from_index(v_index) else {
             return Ok(None);
         };
-        let Some(v) = crate::math::interpolate(v_start, v_end, v_index / COARSE_GRID_F64) else {
+        let Some(v) = crate::scalar::interpolate(v_start, v_end, v_index / COARSE_GRID_F64) else {
             return Ok(None);
         };
         *slot = v;

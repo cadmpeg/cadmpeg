@@ -571,7 +571,7 @@ pub(super) fn push_unread_legacy_rows(
 pub(super) fn push_brep_transfer_note(
     losses: &mut Vec<LossNote>,
     diagnostics: &BrepTransferDiagnostics,
-    geometry: &cadmpeg_ir::document::Topology,
+    geometry: &cadmpeg_ir::brep::Topology,
     geometry_section_count: usize,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let rejected = diagnostics
@@ -1153,7 +1153,7 @@ mod tests {
                 Identity::from(withheld.clone()),
             ],
         );
-        let mut geometry = cadmpeg_ir::document::Topology::default();
+        let mut geometry = cadmpeg_ir::brep::Topology::default();
         geometry.curves.push(Curve::new(
             retained,
             CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),

@@ -14,8 +14,10 @@ use crate::design::decode::placement_construction::work_planes::{
 use crate::design::decode::record::{recover, DesignRecord};
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
+use cadmpeg_f3d_native::records::entity_header::{SegmentType, SegmentTypeData};
 use cadmpeg_f3d_native::records::feature::hole::DesignHoleConstruction;
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignParameterScope, DesignScopePayloadMut, DesignWorkPlaneTransform,
@@ -42,7 +44,7 @@ pub(crate) struct WorkPointCarrierInputs<'a> {
     pub(crate) recipes: &'a [ConstructionRecipe],
     pub(crate) edge_operands: &'a [DesignEdgeOperand],
     pub(crate) sketch_points: &'a [SketchPoint],
-    pub(crate) types: &'a [cadmpeg_f3d_native::records::entity_header::SegmentType],
+    pub(crate) types: &'a [SegmentType],
 }
 
 pub(crate) fn bind_work_point_input_carriers(
@@ -273,7 +275,7 @@ pub(crate) fn bind_work_plane_input_selections(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
     headers: &[DesignRecordHeader],
-    types: &[cadmpeg_f3d_native::records::entity_header::SegmentType],
+    types: &[SegmentType],
     placements: &[cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction],
     recipes: &[ConstructionRecipe],
 ) -> Result<(), CodecError> {
@@ -374,13 +376,9 @@ pub(crate) fn bind_work_plane_input_selections(
 /// recipe envelope, the last of them the recipe record.
 pub(crate) fn registered_recipe_selection(registrations: &Registrations<'_>, record: u32) -> bool {
     let registered = |delta: u32, guid: &str, versions: &[u32]| {
-        record.checked_add(delta).is_some_and(|record| {
-            matches!(
-                registrations.get(&u64::from(record)).map(Vec::as_slice),
-                Some([(registered, version)])
-                    if registered.eq_ignore_ascii_case(guid) && versions.contains(version)
-            )
-        })
+        record
+            .checked_add(delta)
+            .is_some_and(|record| registered_only_as(registrations, record, guid, versions))
     };
     registered(
         0,
@@ -483,22 +481,29 @@ pub(in crate::design::decode) fn work_plane_recipe_input(
     )
 }
 
-pub(crate) type Registrations<'a> = HashMap<u64, Vec<(&'a str, u32)>>;
+/// The type row of each entity that only one row registers.
+pub(crate) type Registrations<'a> = FastMap<u64, &'a SegmentTypeData>;
 
 pub(crate) fn stream_registrations<'a>(
-    types: &'a [cadmpeg_f3d_native::records::entity_header::SegmentType],
+    types: &'a [SegmentType],
     bulk_entry_name: &str,
 ) -> Registrations<'a> {
-    let mut registrations = Registrations::new();
-    for design_type in crate::design::decode::meta::bulk_stream_types(types, bulk_entry_name) {
-        for &entity in design_type.entities.values() {
-            registrations
-                .entry(entity)
-                .or_default()
-                .push((design_type.type_guid.as_str(), design_type.version));
-        }
-    }
+    crate::metastream::sole_types(
+        crate::design::decode::meta::bulk_stream_types(types, bulk_entry_name).map(|row| &**row),
+    )
+}
+
+/// Whether the only registration of `record` has the type `guid` and one of
+/// `versions`.
+pub(crate) fn registered_only_as(
+    registrations: &Registrations<'_>,
+    record: u32,
+    guid: &str,
+    versions: &[u32],
+) -> bool {
     registrations
+        .get(&u64::from(record))
+        .is_some_and(|row| row.is_type(guid) && versions.contains(&row.version))
 }
 
 /// Whether `registrations` lists `record` only as an entity selection of
@@ -508,20 +513,14 @@ fn registered_selection(
     record: u32,
     identity_type: &str,
 ) -> bool {
-    let registered = |record: u32, guid: &str, version: u32| {
-        matches!(
-            registrations.get(&u64::from(record)).map(Vec::as_slice),
-            Some([(registered, registered_version)])
-                if registered.eq_ignore_ascii_case(guid) && *registered_version == version
-        )
-    };
-    registered(
+    registered_only_as(
+        registrations,
         record,
         cadmpeg_f3d_native::records::feature::path_features::pipe::PERSISTENT_GUID,
-        1,
+        &[1],
     ) && record
         .checked_add(3)
-        .is_some_and(|identity| registered(identity, identity_type, 0))
+        .is_some_and(|identity| registered_only_as(registrations, identity, identity_type, &[0]))
 }
 
 /// Whether `registrations` lists `record` only as an entity selection of
@@ -919,10 +918,7 @@ pub(crate) fn bind_work_plane_constructions(
 pub(crate) const SKETCH_PROFILE_TYPE_GUID: &str = "4BD53E5A-0B3E-45E5-AE8B-02044306485A";
 
 pub(crate) fn registered_sketch_profile(registrations: &Registrations<'_>, record: u32) -> bool {
-    matches!(
-        registrations.get(&u64::from(record)).map(Vec::as_slice),
-        Some([(registered, 0)]) if registered.eq_ignore_ascii_case(SKETCH_PROFILE_TYPE_GUID)
-    )
+    registered_only_as(registrations, record, SKETCH_PROFILE_TYPE_GUID, &[0])
 }
 
 /// Parse the owning sketch record from the 77-byte nested record `record + 1`
@@ -995,7 +991,7 @@ pub(crate) fn bind_offset_plane_parent_selections(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
     headers: &[DesignRecordHeader],
-    types: &[cadmpeg_f3d_native::records::entity_header::SegmentType],
+    types: &[SegmentType],
     placements: &[cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction],
 ) -> Result<(), CodecError> {
     use crate::design::decode::placement_construction::work_planes::OFFSET_REF_TYPE;

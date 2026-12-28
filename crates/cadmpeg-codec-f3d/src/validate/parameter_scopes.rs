@@ -6,7 +6,8 @@ use super::assembly::{
     operand_list_combine_offsets_hold, rigid_alignment_scalars_hold, rigid_group_members_link,
     valid_assembly_operand_path_link, valid_axial_assembly_targets,
     valid_class_307_joint_origin_qualifier, valid_class_363_operand_path_link,
-    valid_component_insert_role, valid_component_pattern_occurrences,
+    valid_class_383_operand_path_link, valid_component_insert_role,
+    valid_component_pattern_occurrences,
 };
 use super::work_geometry::{valid_work_plane_construction, valid_work_point_construction};
 use super::{
@@ -23,6 +24,7 @@ use crate::design::decode::scopes::extrude::{
 use crate::layout::{
     assembly_operand_path_wrapper as path_wrapper, surface_ruled_controls as ruled_controls,
 };
+use crate::metastream::sole_row;
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
@@ -258,6 +260,17 @@ pub(super) fn validate_parameter_scopes(
     let entities_by_suffix = &ctx.entities_by_suffix;
     let mut scope_indices = HashSet::new();
     let mut stream_types_by_stream = std::collections::HashMap::new();
+    let mut stream_registrations_by_stream = std::collections::HashMap::new();
+    let mut stream_offsets_by_stream = std::collections::HashMap::<&str, Vec<(u64, u32)>>::new();
+    for (&(stream, index), header) in records_by_index {
+        stream_offsets_by_stream
+            .entry(stream)
+            .or_default()
+            .push((header.byte_offset, index));
+    }
+    for offsets in stream_offsets_by_stream.values_mut() {
+        offsets.sort_unstable();
+    }
     let mut scope_owners_by_key = std::collections::HashMap::new();
     for item in &native.design_parameter_owners {
         scope_owners_by_key
@@ -369,7 +382,7 @@ pub(super) fn validate_parameter_scopes(
                             && stream_types.get(u64::from(record_index)).is_some_and(|(guid, version)| {
                                 guid.eq_ignore_ascii_case(records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID) && version == frame.version
                             })
-                            && type_table(&native.design_types, native_stream).iter().flat_map(|row| row.entities.values()).filter(|id| **id == u64::from(record_index)).count() == 1
+                            && sole_row(type_table(&native.design_types, native_stream).into_iter().map(|row| &**row).enumerate(), u64::from(record_index)).is_some()
                             && native.design_record_headers.iter().filter(|header| design_stream(&header.id) == native_stream && header.byte_offset > frame.primary_offset).map(|header| header.byte_offset).min().is_none_or(|next| frame.end_offset <= next)
                     })
                 })
@@ -862,12 +875,24 @@ pub(super) fn validate_parameter_scopes(
                                 && paths
                                     .iter()
                                     .all(|path| path.link().locator_class_tag.as_str() == "363");
+                            let class_383_carriers = operand_frame_variant
+                                == Some(design::assembly::AssemblyOperandFrameVariant::LegacyClass383)
+                                && paths
+                                    .iter()
+                                    .all(|path| path.link().locator_class_tag.as_str() == "378");
                             if class_363_carriers {
                                 !axial_frames
                                     && paths[0].link().locator_record_index
                                         != paths[1].link().locator_record_index
                                     && paths.iter().zip(&frames).all(|(path, frame)| {
                                         valid_class_363_operand_path_link(scope, frame, path)
+                                    })
+                            } else if class_383_carriers {
+                                !axial_frames
+                                    && paths[0].link().locator_record_index
+                                        != paths[1].link().locator_record_index
+                                    && paths.iter().zip(&frames).all(|(path, frame)| {
+                                        valid_class_383_operand_path_link(scope, frame, path)
                                     })
                             } else {
                                 let locator_offsets =
@@ -1090,10 +1115,16 @@ pub(super) fn validate_parameter_scopes(
                                 .take(2)
                                 .eq(limit_reference_indices.iter())
                     })
-                } else if wide_family {
+                } else if let Some(start) = match operand_frame_variant {
+                    Some(variant) if variant.is_wide_family() => Some(0),
+                    Some(design::assembly::AssemblyOperandFrameVariant::LegacyClass388) => Some(4),
+                    Some(design::assembly::AssemblyOperandFrameVariant::LegacyClass383) => Some(8),
+                    _ => None,
+                } {
                     scope
                         .reference_members()
                         .values()
+                        .skip(start)
                         .take(alignment.owners.len())
                         .eq(alignment.owners.iter().map(|owner| &owner.value))
                 } else if variable_reference {
@@ -1332,6 +1363,7 @@ pub(super) fn validate_parameter_scopes(
                             native_stream,
                             construction,
                         )
+                        .unique()
                         .is_some())
             }
         };
@@ -1686,7 +1718,26 @@ pub(super) fn validate_parameter_scopes(
                 || placement.is_some_and(|(placement, _)| placement == *origin)
         });
         let work_point_link = valid_work_point_construction(ctx, scope, native_stream)?;
-        let work_plane_link = valid_work_plane_construction(ctx, scope, native_stream);
+        let registrations = stream_registrations_by_stream
+            .entry(native_stream)
+            .or_insert_with(|| {
+                cadmpeg_f3d_native::ids::stream_entry_name(native_stream).map(|entry| {
+                    design::decode::operands::work_constructions::stream_registrations(
+                        &native.design_types,
+                        &entry,
+                    )
+                })
+            });
+        let stream_offsets = stream_offsets_by_stream
+            .get(native_stream)
+            .map_or(&[][..], Vec::as_slice);
+        let work_plane_link = valid_work_plane_construction(
+            ctx,
+            scope,
+            native_stream,
+            registrations.as_ref(),
+            stream_offsets,
+        );
         let record_offset = |index| {
             records_by_index
                 .get(&(native_stream, index))
@@ -1700,19 +1751,11 @@ pub(super) fn validate_parameter_scopes(
                 .is_some_and(|(left, right)| left < right)
         };
         let has_type = |index, guid: &str| {
-            native
-                .design_types
-                .iter()
-                .filter(|kind| {
-                    ids::design_segment(kind.id()) == ids::design_segment(&scope.id)
-                        && kind.is_type(guid)
-                        && kind
-                            .entities
-                            .values()
-                            .any(|entity| *entity == u64::from(index))
-                })
-                .count()
-                == 1
+            let rows = native.design_types.iter().filter(|kind| {
+                ids::design_segment(kind.id()) == ids::design_segment(&scope.id)
+                    && kind.is_type(guid)
+            });
+            sole_row(rows.map(|kind| &**kind).enumerate(), u64::from(index)).is_some()
         };
         let valid = scope.extrude_prologue().is_none_or(|prologue| {
             frame_layouts::frame_stores(scope, prologue)
@@ -1909,15 +1952,14 @@ pub(super) fn act_link_is_document_root(
     }
     let folder = stream.rsplitn(3, '/').nth(2);
     let component_entities = |entity: u32| {
-        native.design_types.iter().any(|kind| {
-            kind.is_type(records::body_ownership::COMPONENT_GUID)
-                && ids::native_stream(kind.id()).and_then(|design| design.rsplitn(3, '/').nth(2))
-                    == folder
-                && kind
-                    .entities
-                    .values()
-                    .any(|value| *value == u64::from(entity))
-        })
+        let rows = native.design_types.iter().filter(|kind| {
+            ids::native_stream(kind.id()).and_then(|design| design.rsplitn(3, '/').nth(2)) == folder
+        });
+        crate::metastream::registered_as(
+            rows.map(|kind| &**kind),
+            u64::from(entity),
+            records::body_ownership::COMPONENT_GUID,
+        )
     };
     !component_entities(STANDARD_ROOT_COMPONENT_ENTITY) && component_entities(tracked)
 }

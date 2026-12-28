@@ -2,7 +2,7 @@
 //! A CAD document together with its load origin.
 
 use cadmpeg_ir::codec::write::EncodeInput;
-use cadmpeg_ir::hash::Rendering;
+use cadmpeg_ir::document_digest::Rendering;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::source_fidelity::SidecarReport;
 use cadmpeg_ir::{report::decode::DecodeReport, CadIr, CadirRead, DecodeResult, SourceFidelity};

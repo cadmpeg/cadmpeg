@@ -166,7 +166,7 @@ pub(crate) fn recovers_product_prototypes_occurrences_and_placements() {
             .element_scales()
             .iter()
             .copied()
-            .map(cadmpeg_ir::units::FiniteVector::get)
+            .map(cadmpeg_ir::scalar::FiniteVector::get)
             .collect::<Vec<_>>(),
         &[[1.0; 3], [2.0; 3]]
     );

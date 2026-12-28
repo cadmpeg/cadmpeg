@@ -789,6 +789,9 @@ fn resolve_pick_points(
             let want_arcs = centers.is_some_and(|c| c.contains(&CenterSource::Arcs));
             let mut out = Vec::new();
             for entity in index.sketch_entities_of(sketch_id.as_str()) {
+                if entity.construction == Some(true) {
+                    continue;
+                }
                 let curve = match &entity.definition {
                     EntityDefinition::Free(curve) => curve,
                     EntityDefinition::Defined {

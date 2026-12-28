@@ -92,19 +92,8 @@ fn sample_parameters(range: [f64; 2]) -> impl Iterator<Item = f64> {
 }
 
 pub(super) fn polygon_signed_area_twice(points: &[[f64; 2]]) -> f64 {
-    let Some(origin) = points.first().copied() else {
-        return 0.0;
-    };
-    let mut area = 0.0;
-    for (index, point) in points.iter().enumerate() {
-        let next = points[(index + 1) % points.len()];
-        let (a, b) = (
-            [point[0] - origin[0], point[1] - origin[1]],
-            [next[0] - origin[0], next[1] - origin[1]],
-        );
-        area += a[0] * b[1] - a[1] * b[0];
-    }
-    area
+    cadmpeg_ir::numeric::planar::polygon_area_twice(points)
+        .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get)
 }
 
 /// The length of the interval that `points` cover on each axis.
@@ -418,7 +407,7 @@ fn curved_model_parameters(geometry: &CurveGeometry, range: [f64; 2]) -> Vec<f64
     let Some(knots) = geometry
         .solved()
         .and_then(underlying_nurbs)
-        .map(NurbsCurve::knots)
+        .map(|curve| curve.knots())
     else {
         return sample_parameters_with(range, CURVED_MODEL_BOUNDARY_SAMPLES).collect();
     };
@@ -565,7 +554,7 @@ pub(super) struct TrimmedSupport<'a, 'ir> {
     pub(super) fit_tolerance: f64,
 }
 
-type CachedPartials = Vec<Option<[cadmpeg_ir::units::FiniteVector3; 2]>>;
+type CachedPartials = Vec<Option<[cadmpeg_ir::scalar::FiniteVector3; 2]>>;
 
 struct InvertedUvImage {
     points: Vec<[f64; 2]>,
@@ -995,7 +984,7 @@ fn invert_model_points_on_solved(
             let mut cache = cadmpeg_ir::eval::NurbsSurfaceNearPointCache::new(nurbs);
             let mut prev_point: Option<Point3> = None;
             let mut prev_uv: Option<Point2> = None;
-            let mut prev_partials: Option<[cadmpeg_ir::units::FiniteVector3; 2]> = None;
+            let mut prev_partials: Option<[cadmpeg_ir::scalar::FiniteVector3; 2]> = None;
             let mut prev_delta: Option<[f64; 2]> = None;
             let mut prev_dist: f64 = 0.0;
             for &point in points {
@@ -1339,7 +1328,7 @@ fn eval_support_point(
             ))?)?
         }
     };
-    Ok(point.map(cadmpeg_ir::units::FinitePoint3::get))
+    Ok(point.map(cadmpeg_ir::scalar::FinitePoint3::get))
 }
 
 /// The first of the points at `parameters` where all of them lie within
@@ -1552,7 +1541,7 @@ fn loop_bounds_one_region(
             Ok(finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
                 cadmpeg_ir::eval::decode::surface_point(ctx, support, u, v),
             )?)?
-            .map(cadmpeg_ir::units::FinitePoint3::get))
+            .map(cadmpeg_ir::scalar::FinitePoint3::get))
         })?;
         if pole.is_none() {
             return Ok(true);
@@ -1563,7 +1552,7 @@ fn loop_bounds_one_region(
 
 type CachedAreaPartials<'a> = (
     &'a [[f64; 2]],
-    &'a [Option<[cadmpeg_ir::units::FiniteVector3; 2]>],
+    &'a [Option<[cadmpeg_ir::scalar::FiniteVector3; 2]>],
 );
 
 /// Whether the parameter area of a loop is larger than an error of `apart`

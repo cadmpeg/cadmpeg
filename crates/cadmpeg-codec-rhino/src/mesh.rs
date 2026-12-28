@@ -17,8 +17,8 @@ use cadmpeg_core::decode::{
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteBinary32;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::tessellation::{Tessellation, TessellationChannel};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use sha1::{Digest, Sha1};
 
 use crate::chunks::{
@@ -924,15 +924,14 @@ struct MeshBufferSpec<'a> {
     name: &'a str,
 }
 
-fn read_buffer<'a>(
+pub(crate) fn read_compressed_buffer<'a>(
     expand: MeshExpand<'a>,
     reader: &mut BoundedReader<'_>,
-    spec: MeshBufferSpec<'_>,
+    name: &str,
     warnings: &mut Diagnostics,
     document_budget: &mut MeshBudget,
     archive: ArchiveVersion,
 ) -> Result<Option<Cow<'a, [u8]>>, GeometryError> {
-    let MeshBufferSpec { expected, name } = spec;
     let declared = usize::try_from(reader.u32()?)
         .map_err(|_| GeometryError::unpositioned("mesh count or index exceeds address space"))?;
     if declared == 0 {
@@ -1024,19 +1023,35 @@ fn read_buffer<'a>(
         }
     };
     reader.skip(consumed)?;
+    if crc32fast::hash(&bytes) != crc {
+        warnings.push_coded(
+            crate::loss::RhinoLossCode::IntegrityFailure,
+            format_args!("{name} compressed-buffer CRC mismatch"),
+        );
+    }
+    Ok(Some(bytes))
+}
+
+fn read_buffer<'a>(
+    expand: MeshExpand<'a>,
+    reader: &mut BoundedReader<'_>,
+    spec: MeshBufferSpec<'_>,
+    warnings: &mut Diagnostics,
+    document_budget: &mut MeshBudget,
+    archive: ArchiveVersion,
+) -> Result<Option<Cow<'a, [u8]>>, GeometryError> {
+    let MeshBufferSpec { expected, name } = spec;
+    let Some(bytes) =
+        read_compressed_buffer(expand, reader, name, warnings, document_budget, archive)?
+    else {
+        return Ok(None);
+    };
     if bytes.len() != expected {
         warnings.push_coded(
             crate::loss::RhinoLossCode::RedundantFieldRepaired,
             format_args!("redundant mesh {name} compressed-buffer size mismatch; channel dropped"),
         );
         return Ok(None);
-    }
-
-    if crc32fast::hash(&bytes) != crc {
-        warnings.push_coded(
-            crate::loss::RhinoLossCode::IntegrityFailure,
-            format_args!("{name} compressed-buffer CRC mismatch"),
-        );
     }
     Ok(Some(bytes))
 }

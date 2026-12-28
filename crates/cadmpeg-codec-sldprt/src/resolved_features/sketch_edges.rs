@@ -14,8 +14,8 @@ use cadmpeg_ir::geometry::pcurve::image::CurveImage;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::period::nearest_turn;
-use cadmpeg_ir::math::planar::ellipse;
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::numeric::planar::ellipse;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use std::collections::{BTreeMap, HashMap};
@@ -148,7 +148,7 @@ pub(super) fn nurbs_edge_trim_range(
 ) -> Result<Option<[f64; 2]>, CodecError> {
     if let Some(range) = edge
         .param_range()
-        .map(cadmpeg_ir::units::FiniteVector::get)
+        .map(cadmpeg_ir::scalar::FiniteVector::get)
         .filter(|[start, end]| start != end)
     {
         return Ok(Some(range));
@@ -181,7 +181,7 @@ pub(super) fn nurbs_edge_trim_range(
             return Ok((start != end).then_some([start, end]));
         }
     }
-    let Some(domain) = cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs) else {
+    let Some(domain) = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs) else {
         return Ok(None);
     };
     let [lower, upper] = domain.endpoints();
@@ -222,7 +222,7 @@ fn ccw_edge_range(
 ) -> Option<(bool, [f64; 2])> {
     let sweep = edge
         .param_range()
-        .map(cadmpeg_ir::units::FiniteVector::get)
+        .map(cadmpeg_ir::scalar::FiniteVector::get)
         .filter(|[start, end]| start != end)
         .map(|[start, end]| end - start);
     let hand = if handedness < 0.0 { -1.0 } else { 1.0 };

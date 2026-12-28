@@ -151,36 +151,18 @@ pub struct ContainerSummary {
 }
 
 impl ContainerSummary {
-    /// Constructs a classified summary whose format is its primary layer's format.
+    /// Constructs a container summary from classified dialect layers or a
+    /// bare known format.
     #[must_use]
-    pub fn classified(
-        dialects: DialectLayers,
+    pub fn new(
+        identity: impl Into<FormatIdentity<DialectLayers>>,
         container_kind: ContainerKind,
         entries: Vec<ContainerEntry>,
         losses: Vec<LossNote>,
         notes: Vec<String>,
     ) -> Self {
         Self {
-            identity: FormatIdentity::classified(dialects),
-            container_kind,
-            entries,
-            losses,
-            notes,
-        }
-    }
-
-    /// Constructs a summary of a known format whose dialect inspection could
-    /// not classify, as when the part that declares the dialect was given up.
-    #[must_use]
-    pub fn unclassified(
-        format: crate::design::names::CodecId,
-        container_kind: ContainerKind,
-        entries: Vec<ContainerEntry>,
-        losses: Vec<LossNote>,
-        notes: Vec<String>,
-    ) -> Self {
-        Self {
-            identity: FormatIdentity::unclassified(format),
+            identity: identity.into(),
             container_kind,
             entries,
             losses,
@@ -235,7 +217,7 @@ mod tests {
     fn a_classified_summary_carries_its_format_once() {
         let primary = DialectMatch::admitted(cadmpeg_core::dialect_id!("rhino:archive-80"));
         let extra = DialectMatch::admitted(cadmpeg_core::dialect_id!("acis:save-format-217"));
-        let summary = ContainerSummary::classified(
+        let summary = ContainerSummary::new(
             DialectLayers::of(primary.clone())
                 .with(extra.clone())
                 .expect("the test dialect layers have distinct keys"),

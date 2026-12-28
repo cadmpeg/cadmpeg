@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use super::payload_name::FeaturePayloadName;
 use super::{parse_sketch_point_name, FeatureConstructionPayload, FeaturePayloadScalar};
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 
 pub(super) struct NameInterval<'a> {
     pub(super) name: &'a FeaturePayloadName,

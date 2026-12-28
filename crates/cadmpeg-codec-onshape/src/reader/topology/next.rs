@@ -4,8 +4,8 @@
 //! no sample, area or bounding box decides coverage.
 use cadmpeg_ir::design::regions::chains::{chains, Chain, Link};
 use cadmpeg_ir::design::regions::linear_form::Side;
-use cadmpeg_ir::math::planar::encloses;
 use cadmpeg_ir::math::point_grid::PointGrid;
+use cadmpeg_ir::numeric::planar::encloses;
 use serde_json::Value;
 
 use super::super::intersection::{coordinate_roundoff, ROUNDOFF};
@@ -645,7 +645,7 @@ fn read_face(
         axis: signed.axis.map(|a| a / denominator),
     });
     let normal_unit =
-        cadmpeg_ir::units::UnitVector3::normalized(cadmpeg_ir::math::Vector3::from(normal))
+        cadmpeg_ir::scalar::UnitVector3::normalized(cadmpeg_ir::math::Vector3::from(normal))
             .ok_or("a face plane normal has zero length")?;
     let [face_x, face_y]: [[f64; 3]; 2] = normal_unit.derived_basis().map(|v| (*v.as_raw()).into());
     let chart = |point: [f64; 3]| {

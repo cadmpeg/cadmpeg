@@ -9,8 +9,9 @@ use std::fmt;
 
 use cadmpeg_core::dialect::{DialectLayers, DialectMatch};
 use cadmpeg_core::{CodecError, ContainerEntry};
-use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
+use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded};
 use cadmpeg_ir::hash::digest::Sha256Digest;
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::ContainerSummary;
@@ -153,7 +154,7 @@ impl StepCodec {
             Package::Gzip => cadmpeg_ir::ContainerKind::Iso10303Gzip,
             Package::Zip(zip) => return Ok(summarize_zip(&zip, inspected, references)),
         };
-        Ok(ContainerSummary::classified(
+        Ok(ContainerSummary::new(
             DialectLayers::of(inspected.matched),
             kind,
             inspected.entries,
@@ -551,7 +552,7 @@ fn summarize_zip(
     losses.extend(archive::excluded_root_losses(zip));
     losses.extend(references.losses);
     notes.extend(references.notes);
-    ContainerSummary::classified(
+    ContainerSummary::new(
         DialectLayers::of(inspected.matched),
         cadmpeg_ir::ContainerKind::Iso10303Zip,
         entries,

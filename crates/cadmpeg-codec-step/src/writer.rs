@@ -4,12 +4,12 @@
 //! The emitter allocates instance names, formats scalar values, counts entity
 //! types, and interns repeated points and directions.
 
+use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::BuildHasher;
 use std::ops::Range;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use cadmpeg_core::text::maybe_halfway_tie_f64;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
@@ -17,7 +17,9 @@ use hashbrown::HashTable;
 
 use crate::dialect::StepSchema;
 
-static NON_FINITE_EVER: AtomicBool = AtomicBool::new(false);
+thread_local! {
+    static NON_FINITE_COUNT: Cell<u64> = const { Cell::new(0) };
+}
 
 macro_rules! step_tallies {
     (@match $name:expr; $idx:expr; [$($arms:tt)*]) => {
@@ -238,6 +240,7 @@ pub(crate) struct DeferredChunk {
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct TallyId(u16);
 
+#[derive(Clone, Copy)]
 enum LineEntry {
     Empty,
     Inline {
@@ -358,7 +361,9 @@ pub(crate) struct Emitter {
     overflow_counts: HashMap<&'static str, usize, FastBuildHasher>,
     span_overflow: bool,
     interned: HashTable<(u64, Ref)>,
+    last_interned: Option<(u64, Ref)>,
     key: String,
+    non_finite_epoch: u64,
     /// Whether any instance holding a non-finite number has been emitted.
     non_finite_written: bool,
     /// The index in `lines` of each instance that holds a non-finite number,
@@ -391,7 +396,9 @@ impl Emitter {
             coordinates: HashTable::new(),
             last_coordinate: None,
             interned: HashTable::new(),
+            last_interned: None,
             key: String::new(),
+            non_finite_epoch: NON_FINITE_COUNT.with(Cell::get),
             non_finite_written: false,
             non_finite: Vec::new(),
             discarded: Vec::new(),
@@ -401,7 +408,7 @@ impl Emitter {
 
     pub(crate) fn reserve_for_document(
         &mut self,
-        geom: &cadmpeg_ir::document::Topology,
+        geom: &cadmpeg_ir::brep::Topology,
         deferred_parallel: bool,
     ) {
         let est_lines = geom
@@ -564,8 +571,12 @@ impl Emitter {
     pub(crate) fn push_real(out: &mut String, v: f64) {
         if !push_part21_real(out, v) {
             out.push_str(NON_FINITE);
-            NON_FINITE_EVER.store(true, Ordering::Relaxed);
+            NON_FINITE_COUNT.with(|count| count.set(count.get() + 1));
         }
+    }
+
+    fn non_finite_seen(&self) -> bool {
+        NON_FINITE_COUNT.with(Cell::get) != self.non_finite_epoch
     }
 
     pub(crate) fn write_for(&mut self, record: Option<&str>) {
@@ -603,6 +614,30 @@ impl Emitter {
         self.deferred_chunks.push(chunk);
     }
 
+    fn push_line(
+        &mut self,
+        tally: &'static str,
+        has_non_finite: bool,
+        record_non_finite: bool,
+        entry: impl FnOnce(TallyId) -> LineEntry,
+    ) -> (usize, Ref) {
+        let index = self.lines.len();
+        let id = cadmpeg_core::decode::u64_from_index(index) + 1;
+        if has_non_finite {
+            self.mark_non_finite();
+            if record_non_finite {
+                self.non_finite.push((index, false));
+            }
+        }
+        let tally_id = self.increment_tally(tally);
+        self.lines.push(entry(tally_id));
+        if self.record_dirty {
+            self.record_runs.push((index, self.record.clone()));
+            self.record_dirty = false;
+        }
+        (index, Ref(id))
+    }
+
     pub(crate) fn emit_coord_deferred(
         &mut self,
         key: CoordinateKey,
@@ -618,26 +653,16 @@ impl Emitter {
             }
         }
         let tally = coordinate_entity(key.direction);
-        let index = self.lines.len();
-        let id = cadmpeg_core::decode::u64_from_index(index) + 1;
-        if !finite {
-            self.mark_non_finite();
-        }
-        let tally_id = self.increment_tally(tally);
         let chunk_idx_u32 = self.span_u32(chunk_idx);
         let text_start_u32 = self.span_u32(text_start);
         let text_end_u32 = self.span_u32(text_end);
-        self.lines.push(LineEntry::DeferredCoord {
-            chunk_idx: chunk_idx_u32,
-            text_start: text_start_u32,
-            text_end: text_end_u32,
-            tally: tally_id,
-        });
-        if self.record_dirty {
-            self.record_runs.push((index, self.record.clone()));
-            self.record_dirty = false;
-        }
-        let reference = Ref(id);
+        let (index, reference) =
+            self.push_line(tally, !finite, false, |tally| LineEntry::DeferredCoord {
+                chunk_idx: chunk_idx_u32,
+                text_start: text_start_u32,
+                text_end: text_end_u32,
+                tally,
+            });
         if finite {
             self.coordinates
                 .insert_unique(hash, (hash, key, reference), |entry| entry.0);
@@ -654,26 +679,18 @@ impl Emitter {
         piece_start: usize,
         piece_end: usize,
     ) -> Ref {
-        let index = self.lines.len();
-        let id = cadmpeg_core::decode::u64_from_index(index) + 1;
-        if has_non_finite {
-            self.mark_non_finite();
-        }
-        let tally_id = self.increment_tally(tally);
         let chunk_idx_u32 = self.span_u32(chunk_idx);
         let piece_start_u32 = self.span_u32(piece_start);
         let piece_end_u32 = self.span_u32(piece_end);
-        self.lines.push(LineEntry::DeferredEntity {
-            chunk_idx: chunk_idx_u32,
-            piece_start: piece_start_u32,
-            piece_end: piece_end_u32,
-            tally: tally_id,
-        });
-        if self.record_dirty {
-            self.record_runs.push((index, self.record.clone()));
-            self.record_dirty = false;
-        }
-        Ref(id)
+        self.push_line(tally, has_non_finite, false, |tally| {
+            LineEntry::DeferredEntity {
+                chunk_idx: chunk_idx_u32,
+                piece_start: piece_start_u32,
+                piece_end: piece_end_u32,
+                tally,
+            }
+        })
+        .1
     }
 
     fn emit_with_checked(
@@ -683,8 +700,7 @@ impl Emitter {
         record_non_finite: bool,
         body: impl FnOnce(&mut String),
     ) -> Ref {
-        let index = self.lines.len();
-        let id = cadmpeg_core::decode::u64_from_index(index) + 1;
+        let id = cadmpeg_core::decode::u64_from_index(self.lines.len()) + 1;
         let start = self.arena.len();
         self.arena.push('#');
         self.arena.push_str(itoa::Buffer::new().format(id));
@@ -694,31 +710,19 @@ impl Emitter {
         let end = self.arena.len();
         let has_non_finite = match known_non_finite {
             Some(flag) => flag,
-            None => {
-                NON_FINITE_EVER.load(Ordering::Relaxed)
-                    && self.arena.as_bytes()[start..end].contains(&0)
-            }
+            None => self.non_finite_seen() && self.arena.as_bytes()[start..end].contains(&0),
         };
-        if has_non_finite {
-            self.mark_non_finite();
-            if record_non_finite {
-                self.non_finite.push((index, false));
-            }
-        }
-        let tally_id = self.increment_tally(tally);
         let start_u32 = self.span_u32(start);
         let end_u32 = self.span_u32(end);
-        self.lines.push(LineEntry::Inline {
-            start: start_u32,
-            end: end_u32,
-            tally: tally_id,
-        });
         self.arena.push('\n');
-        if self.record_dirty {
-            self.record_runs.push((index, self.record.clone()));
-            self.record_dirty = false;
-        }
-        Ref(id)
+        self.push_line(tally, has_non_finite, record_non_finite, |tally| {
+            LineEntry::Inline {
+                start: start_u32,
+                end: end_u32,
+                tally,
+            }
+        })
+        .1
     }
 
     pub(crate) fn emit(&mut self, type_: &'static str, params: &str) -> Ref {
@@ -748,8 +752,27 @@ impl Emitter {
         reference
     }
 
+    pub(crate) fn named_coordinates(
+        &mut self,
+        entity: &'static str,
+        name: &str,
+        coords: [f64; 3],
+    ) -> Ref {
+        self.emit_entity(entity, |out| {
+            out.push_str(&string(name));
+            out.push_str(",(");
+            for (i, value) in coords.into_iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                Self::push_real(out, value);
+            }
+            out.push(')');
+        })
+    }
+
     pub(crate) fn emit_interned(&mut self, type_: &'static str, params: &str) -> Ref {
-        if NON_FINITE_EVER.load(Ordering::Relaxed) && params.as_bytes().contains(&0) {
+        if self.non_finite_seen() && params.as_bytes().contains(&0) {
             return self.emit_with_checked(type_, Some(true), true, |out| {
                 out.push_str(type_);
                 out.push('(');
@@ -793,6 +816,7 @@ impl Emitter {
                 });
                 self.interned
                     .insert_unique(hash, (hash, r), |entry| entry.0);
+                self.last_interned = Some((hash, r));
                 r
             }
         };
@@ -833,68 +857,21 @@ impl StepEmit for Emitter {
 
 impl Emitter {
     fn ensure_inline(&mut self, index: usize) -> Option<(Range<usize>, &'static str)> {
-        let entry = self.lines.get(index)?;
+        let entry = *self.lines.get(index)?;
         let id = cadmpeg_core::decode::u64_from_index(index) + 1;
-        match *entry {
+        match entry {
             LineEntry::Empty => None,
             LineEntry::Inline { start, end, tally } => Some((
                 usize_from_u32(start)..usize_from_u32(end),
                 self.tally_name(tally),
             )),
-            LineEntry::DeferredCoord {
-                chunk_idx,
-                text_start,
-                text_end,
-                tally,
-            } => {
+            LineEntry::DeferredCoord { tally, .. } | LineEntry::DeferredEntity { tally, .. } => {
                 let tally_name = self.tally_name(tally);
                 let start = self.arena.len();
-                self.arena.push('#');
-                self.arena.push_str(itoa::Buffer::new().format(id));
-                self.arena.push_str(" = ");
-                self.arena.push_str(
-                    &self.deferred_chunks[usize_from_u32(chunk_idx)].text
-                        [usize_from_u32(text_start)..usize_from_u32(text_end)],
-                );
-                self.arena.push(';');
-                let end = self.arena.len();
-                self.arena.push('\n');
-                let start_u32 = self.span_u32(start);
-                let end_u32 = self.span_u32(end);
-                self.lines[index] = LineEntry::Inline {
-                    start: start_u32,
-                    end: end_u32,
-                    tally,
-                };
-                Some((start..end, tally_name))
-            }
-            LineEntry::DeferredEntity {
-                chunk_idx,
-                piece_start,
-                piece_end,
-                tally,
-            } => {
-                let tally_name = self.tally_name(tally);
-                let start = self.arena.len();
-                self.arena.push('#');
-                self.arena.push_str(itoa::Buffer::new().format(id));
-                self.arena.push_str(" = ");
-                let chunk = &self.deferred_chunks[usize_from_u32(chunk_idx)];
-                for piece in &chunk.pieces[usize_from_u32(piece_start)..usize_from_u32(piece_end)] {
-                    match *piece {
-                        ChunkPiece::Lit(s, e) => {
-                            self.arena
-                                .push_str(&chunk.text[usize_from_u32(s)..usize_from_u32(e)]);
-                        }
-                        ChunkPiece::LocalRef(idx) => {
-                            push_ref(
-                                &mut self.arena,
-                                Ref(u64::from(chunk.local_to_global[usize_from_u32(idx)])),
-                            );
-                        }
-                    }
-                }
-                self.arena.push(';');
+                let mut itoa_buf = itoa::Buffer::new();
+                write_deferred_entry(id, entry, &self.deferred_chunks, &mut itoa_buf, |s| {
+                    self.arena.push_str(s);
+                });
                 let end = self.arena.len();
                 self.arena.push('\n');
                 let start_u32 = self.span_u32(start);
@@ -924,6 +901,8 @@ impl Emitter {
     pub(crate) fn named(&mut self, reference: Ref, name: &str) -> Option<Ref> {
         let index = usize::try_from(reference.0).ok()?.checked_sub(1)?;
         let (line, tally) = self.ensure_inline(index)?;
+        let line_start = line.start;
+        let line_end = line.end;
         let (_, body) = self.arena[line].split_once(" = ")?;
         let body = body.strip_suffix(';')?;
         let named = if body.starts_with('(') {
@@ -939,22 +918,30 @@ impl Emitter {
             }
             format!("{entity}({}{rest}", string(name))
         };
-        let interned = body
-            .strip_prefix(tally)
-            .and_then(|rest| rest.strip_prefix('('))
-            .and_then(|rest| rest.strip_suffix(')'))
-            .map(|parameters| {
-                let mut key = String::new();
-                push_intern_key(&mut key, tally, parameters);
-                FastBuildHasher::default().hash_one(key.as_str())
-            })
-            .filter(|&hash| self.interned.find(hash, |&(_, r)| r == reference).is_some());
+        let interned = self
+            .last_interned
+            .filter(|&(_, r)| r == reference)
+            .map(|(hash, _)| hash)
+            .or_else(|| {
+                body.strip_prefix(tally)
+                    .and_then(|rest| rest.strip_prefix('('))
+                    .and_then(|rest| rest.strip_suffix(')'))
+                    .map(|parameters| {
+                        let mut key = String::new();
+                        push_intern_key(&mut key, tally, parameters);
+                        FastBuildHasher::default().hash_one(key.as_str())
+                    })
+                    .filter(|&hash| self.interned.find(hash, |&(_, r)| r == reference).is_some())
+            });
         if let Some(hash) = interned {
             if index + 1 < self.lines.len() {
                 return Some(self.emit_raw(tally, &named));
             }
             if let Ok(entry) = self.interned.find_entry(hash, |&(_, r)| r == reference) {
                 entry.remove();
+            }
+            if self.last_interned.is_some_and(|(_, r)| r == reference) {
+                self.last_interned = None;
             }
         }
         if matches!(tally, "CARTESIAN_POINT" | "DIRECTION") && interned.is_none() {
@@ -968,6 +955,9 @@ impl Emitter {
                 }
                 self.last_coordinate = None;
             }
+        }
+        if line_end + 1 == self.arena.len() {
+            self.arena.truncate(line_start);
         }
         let start = self.arena.len();
         self.arena.push('#');
@@ -1227,6 +1217,58 @@ impl Emitter {
     }
 }
 
+fn write_deferred_entry(
+    id: u64,
+    entry: LineEntry,
+    deferred_chunks: &[DeferredChunk],
+    itoa_buf: &mut itoa::Buffer,
+    mut push: impl FnMut(&str),
+) -> bool {
+    match entry {
+        LineEntry::Empty | LineEntry::Inline { .. } => false,
+        LineEntry::DeferredCoord {
+            chunk_idx,
+            text_start,
+            text_end,
+            ..
+        } => {
+            push("#");
+            push(itoa_buf.format(id));
+            push(" = ");
+            push(
+                &deferred_chunks[usize_from_u32(chunk_idx)].text
+                    [usize_from_u32(text_start)..usize_from_u32(text_end)],
+            );
+            push(";");
+            true
+        }
+        LineEntry::DeferredEntity {
+            chunk_idx,
+            piece_start,
+            piece_end,
+            ..
+        } => {
+            push("#");
+            push(itoa_buf.format(id));
+            push(" = ");
+            let chunk = &deferred_chunks[usize_from_u32(chunk_idx)];
+            for piece in &chunk.pieces[usize_from_u32(piece_start)..usize_from_u32(piece_end)] {
+                match *piece {
+                    ChunkPiece::Lit(s, e) => {
+                        push(&chunk.text[usize_from_u32(s)..usize_from_u32(e)]);
+                    }
+                    ChunkPiece::LocalRef(idx) => {
+                        push("#");
+                        push(itoa_buf.format(chunk.local_to_global[usize_from_u32(idx)]));
+                    }
+                }
+            }
+            push(";");
+            true
+        }
+    }
+}
+
 fn format_line_slice(
     base_line_idx: usize,
     lines: &[Line],
@@ -1260,49 +1302,12 @@ fn format_line_slice(
                 }
                 out.extend_from_slice(&arena_bytes[run_start..run_end]);
             }
-            LineEntry::DeferredCoord {
-                chunk_idx,
-                text_start,
-                text_end,
-                ..
-            } => {
+            entry @ (LineEntry::DeferredCoord { .. } | LineEntry::DeferredEntity { .. }) => {
                 let id = cadmpeg_core::decode::u64_from_index(base_line_idx + i) + 1;
-                out.push(b'#');
-                out.extend_from_slice(itoa_buf.format(id).as_bytes());
-                out.extend_from_slice(b" = ");
-                let text = deferred_chunks[usize_from_u32(chunk_idx)].text.as_bytes();
-                out.extend_from_slice(&text[usize_from_u32(text_start)..usize_from_u32(text_end)]);
-                out.extend_from_slice(b";\n");
-                i += 1;
-            }
-            LineEntry::DeferredEntity {
-                chunk_idx,
-                piece_start,
-                piece_end,
-                ..
-            } => {
-                let id = cadmpeg_core::decode::u64_from_index(base_line_idx + i) + 1;
-                out.push(b'#');
-                out.extend_from_slice(itoa_buf.format(id).as_bytes());
-                out.extend_from_slice(b" = ");
-                let chunk = &deferred_chunks[usize_from_u32(chunk_idx)];
-                let text = chunk.text.as_bytes();
-                for piece in &chunk.pieces[usize_from_u32(piece_start)..usize_from_u32(piece_end)] {
-                    match *piece {
-                        ChunkPiece::Lit(s, e) => {
-                            out.extend_from_slice(&text[usize_from_u32(s)..usize_from_u32(e)]);
-                        }
-                        ChunkPiece::LocalRef(idx) => {
-                            out.push(b'#');
-                            out.extend_from_slice(
-                                itoa_buf
-                                    .format(chunk.local_to_global[usize_from_u32(idx)])
-                                    .as_bytes(),
-                            );
-                        }
-                    }
-                }
-                out.extend_from_slice(b";\n");
+                write_deferred_entry(id, entry, deferred_chunks, &mut itoa_buf, |s| {
+                    out.extend_from_slice(s.as_bytes());
+                });
+                out.push(b'\n');
                 i += 1;
             }
         }
