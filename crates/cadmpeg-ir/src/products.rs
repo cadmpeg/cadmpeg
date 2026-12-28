@@ -22,6 +22,7 @@ crate::ids::id_type!(
     JointId, compose
 );
 
+pub mod placed;
 mod placements;
 pub use placements::{sole, Placements};
 
@@ -324,6 +325,21 @@ pub(crate) fn unplaced_definitions(
     })
 }
 
+/// The definitions at the top of `model`: those of its root file, or, in a
+/// model without one, each unplaced definition that places others and a
+/// definition that is alone in the model.
+#[must_use]
+pub fn top_definitions(model: &crate::document::Model) -> Vec<&ProductDefinition> {
+    let definitions = &model.product_definitions;
+    let roots: Vec<_> = definitions.iter().filter(|top| top.is_root()).collect();
+    if !roots.is_empty() {
+        return roots;
+    }
+    unplaced_definitions(model)
+        .filter(|top| !top.occurrences.is_empty() || definitions.len() == 1)
+        .collect()
+}
+
 /// The factory definition and configuration a table-driven member came from:
 /// at least one of them, except on a definition marked `unstated`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
@@ -543,6 +559,16 @@ impl Occurrence {
     }
 }
 
+/// Limits and entity-admission accounting for [`CadIr::place_multiple_roots`].
+pub struct RootPlacement<'a> {
+    /// Maximum number of occurrences allowed in the model.
+    pub max_occurrences: usize,
+    /// Count of already-admitted entities in the model.
+    pub admitted: &'a mut u64,
+    /// Operation label passed to [`cadmpeg_core::decode::DecodeContext::admit_entities`].
+    pub label: &'static str,
+}
+
 impl crate::document::CadIr {
     /// The root definition of a document that holds a model (§8.1), stated
     /// here where it is absent: [`Self::root_definition`]. A container decode
@@ -600,6 +626,42 @@ impl crate::document::CadIr {
         Ok(root)
     }
 
+    /// Places multiple top-level `roots` under a synthetic root definition
+    /// with identity occurrences (§8.1), stopping when
+    /// `self.model.occurrences.len() >= placement.max_occurrences`. Returns the
+    /// slot of the first unplaced root if stopped.
+    pub fn place_multiple_roots(
+        &mut self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        document_id: ProductDefinitionId,
+        roots: &[ProductDefinitionId],
+        placement: &mut RootPlacement<'_>,
+        mut occurrence_id: impl FnMut(usize) -> OccurrenceId,
+    ) -> Result<Option<usize>, cadmpeg_core::CodecError> {
+        let mut document = ProductDefinition::root(document_id, ExternalDocument::default());
+        let mut stopped_at = None;
+        for (slot, root) in roots.iter().enumerate() {
+            if self.model.occurrences.len() >= placement.max_occurrences {
+                stopped_at = Some(slot);
+                break;
+            }
+            let id = occurrence_id(slot);
+            self.model.occurrences.push(Occurrence::new(
+                id.clone(),
+                root.clone(),
+                Some(Transform::identity()),
+            ));
+            document.occurrences.push(id);
+            ctx.admit_entities(
+                cadmpeg_core::decode::u64_from_index(self.entity_count()),
+                placement.admitted,
+                placement.label,
+            )?;
+        }
+        self.model.product_definitions.push(document);
+        Ok(stopped_at)
+    }
+
     /// States each tessellation whose role is `Unresolved` as a display of
     /// `definition`: for a decoder whose stored meshes each display the
     /// geometry of the one definition its file holds at its top.
@@ -655,7 +717,7 @@ pub fn relist<I: Ord + Clone>(
             None => true,
         });
     }
-    for (id, owner) in places {
+    for (id, owner) in owners {
         if listed.insert(id) {
             list(&mut definitions[owner]).push(id.clone());
         }

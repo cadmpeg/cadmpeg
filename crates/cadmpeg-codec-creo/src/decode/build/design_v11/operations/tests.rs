@@ -103,6 +103,18 @@ fn depth(value: f64) -> NonZeroLength {
     NonZeroLength::new(value).expect("depth")
 }
 
+#[test]
+fn a_through_all_extrusion_keeps_its_limit_after_unit_conversion() {
+    let operation = extrude([0.0, 0.0, 1.0], ExtrudeExtent::ThroughAll);
+    let (operation, dropped) = Operation::read(operation, PositiveReal::new(25.4));
+    assert!(dropped.is_empty());
+    let projected = project(operation);
+    let FeatureOperation::Extrude(value) = projected.operation else {
+        panic!("extrusion");
+    };
+    assert_eq!(value.span, Some(Span::one_side(Limit::ThroughAll)));
+}
+
 fn positive(value: f64) -> PositiveLength {
     PositiveLength::new(value).expect("length")
 }

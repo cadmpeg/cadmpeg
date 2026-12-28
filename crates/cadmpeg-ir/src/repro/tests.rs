@@ -58,12 +58,13 @@ fn compact_projection_refuses_one_byte_past_its_limit() {
 #[test]
 fn repro_signature_ignores_identity_numbers_and_value_for_hash() {
     let mut finding = Finding {
-        rule: crate::rule_name!("test.edge-synthetic-scope-edge-123-misses"),
-        check: Check::GeometricConsistency,
-        severity: Severity::Error,
         entity: Some("synthetic:scope:edge#123".into()),
-        related: Vec::new(),
-        message: "edge synthetic:scope:edge#123 misses by 1.5e-3".into(),
+        ..Finding::new(
+            Check::GeometricConsistency,
+            crate::rule_name!("test.edge-synthetic-scope-edge-123-misses"),
+            Severity::Error,
+            "edge synthetic:scope:edge#123 misses by 1.5e-3".into(),
+        )
     };
     let first = Signature::new(&finding, crate::codec_id!("cadir"), Stage::Check);
     finding.entity = Some("synthetic:other:edge#999".into());
@@ -83,12 +84,13 @@ fn repro_signature_ignores_identity_numbers_and_value_for_hash() {
 #[test]
 fn repro_signature_strips_quoted_names_and_paths() {
     let finding = Finding {
-        rule: crate::rule_name!("test.carrier-planted-name-planted-path-file"),
-        check: Check::GeometricConsistency,
-        severity: Severity::Error,
         entity: Some("synthetic:scope:edge#1".into()),
-        related: Vec::new(),
-        message: "carrier `PLANTED_NAME` from /PLANTED_PATH/file.cad misses by 2.0".into(),
+        ..Finding::new(
+            Check::GeometricConsistency,
+            crate::rule_name!("test.carrier-planted-name-planted-path-file"),
+            Severity::Error,
+            "carrier `PLANTED_NAME` from /PLANTED_PATH/file.cad misses by 2.0".into(),
+        )
     };
     let signature = Signature::new(&finding, crate::codec_id!("cadir"), Stage::Check);
     assert!(!signature.message.contains("PLANTED"));
@@ -97,14 +99,12 @@ fn repro_signature_strips_quoted_names_and_paths() {
 
 #[test]
 fn repro_signature_normalizes_hex_ranges_and_decimal_exponents() {
-    let finding = Finding {
-        rule: crate::rule_name!("test.offsets-0x10-0x20-differ-1-5e"),
-        check: Check::NativeLinks,
-        severity: Severity::Error,
-        entity: None,
-        related: Vec::new(),
-        message: "offsets 0x10..0x20 differ by -1.5e+2".into(),
-    };
+    let finding = Finding::new(
+        Check::NativeLinks,
+        crate::rule_name!("test.offsets-0x10-0x20-differ-1-5e"),
+        Severity::Error,
+        "offsets 0x10..0x20 differ by -1.5e+2".into(),
+    );
     let signature = Signature::new(&finding, crate::codec_id!("f3d"), Stage::Check);
     assert_eq!(
         signature.message,
@@ -122,25 +122,20 @@ fn repro_signature_normalizes_hex_ranges_and_decimal_exponents() {
 
 #[test]
 fn bundle_metadata_context_refuses_a_key_stated_twice() {
-    let finding = Finding {
-        rule: crate::rule_name!("test.unresolved-link"),
-        check: Check::NativeLinks,
-        severity: Severity::Error,
-        entity: None,
-        related: Vec::new(),
-        message: "unresolved link".into(),
-    };
+    let finding = Finding::new(
+        Check::NativeLinks,
+        crate::rule_name!("test.unresolved-link"),
+        Severity::Error,
+        "unresolved link".into(),
+    );
     let context = AttributeJson::Object(BTreeMap::from([(
         "tool".to_owned(),
         AttributeJson::String("cli".into()),
     )]));
-    let metadata = BundleMetadata {
-        signature: Signature::new(&finding, crate::codec_id!("cadir"), Stage::Check),
-        roots: Vec::new(),
+    let metadata = BundleMetadata::new(
+        Signature::new(&finding, crate::codec_id!("cadir"), Stage::Check),
         context,
-        manifest: Vec::new(),
-        incomplete_reason: None,
-    };
+    );
     let wire = json::to_string(&metadata).expect("metadata writes");
     let read: BundleMetadata = serde_json::from_str(&wire).expect("distinct keys read");
     assert_eq!(read, metadata);
@@ -168,20 +163,18 @@ fn bundle_metadata_context_refuses_a_key_stated_twice() {
 /// `incomplete_reason` a `NonBlankString` (§2.7).
 #[test]
 fn bundle_metadata_reads_an_open_check_name_and_refuses_a_blank_reason() {
-    let finding = Finding {
-        rule: crate::rule_name!("test.unresolved-link"),
-        check: Check::NativeLinks,
-        severity: Severity::Error,
-        entity: None,
-        related: Vec::new(),
-        message: "unresolved link".into(),
-    };
+    let finding = Finding::new(
+        Check::NativeLinks,
+        crate::rule_name!("test.unresolved-link"),
+        Severity::Error,
+        "unresolved link".into(),
+    );
     let metadata = BundleMetadata {
-        signature: Signature::new(&finding, crate::codec_id!("cadir"), Stage::Check),
-        roots: Vec::new(),
-        context: AttributeJson::Object(BTreeMap::new()),
-        manifest: Vec::new(),
         incomplete_reason: NonBlankString::new("bounded cut"),
+        ..BundleMetadata::new(
+            Signature::new(&finding, crate::codec_id!("cadir"), Stage::Check),
+            AttributeJson::Object(BTreeMap::new()),
+        )
     };
     let wire = json::to_value(&metadata).unwrap();
     assert_eq!(wire["signature"]["check"], "native_links");
@@ -205,4 +198,46 @@ fn bundle_metadata_reads_an_open_check_name_and_refuses_a_blank_reason() {
             "{field}"
         );
     }
+}
+
+#[test]
+fn repro_signature_reproduces_zero_with_tiny_rounding_drift() {
+    let finding = |value: &str| Finding {
+        entity: Some("synthetic:scope:edge#1".into()),
+        ..Finding::new(
+            Check::GeometricConsistency,
+            crate::rule_name!("test.gap"),
+            Severity::Error,
+            format!("gap is {value}"),
+        )
+    };
+    let signature = Signature::new(&finding("0.0"), crate::codec_id!("cadir"), Stage::Check);
+    assert!(signature.reproduces(&finding("1e-16")));
+    assert!(signature.reproduces(&finding("-1e-16")));
+    assert!(!signature.reproduces(&finding("1.0")));
+}
+
+#[test]
+fn repro_selection_does_not_pull_unrelated_body_whose_id_equals_a_name() {
+    let id1 = crate::ids::BodyId::mint("test:geom:body#1").unwrap();
+    let id2 = crate::ids::BodyId::mint("test:geom:body#2").unwrap();
+    let mut body1 = crate::topology::Body::new(id1.clone(), crate::topology::BodyKind::Solid);
+    body1.name = Some(id2.as_str().to_owned());
+    let body2 = crate::topology::Body::new(id2.clone(), crate::topology::BodyKind::Solid);
+    let mut ir = Document::empty();
+    ir.geometry.bodies = vec![body1, body2];
+    let finding = Finding {
+        entity: Some(id1.as_str().to_owned()),
+        ..Finding::new(
+            Check::GeometricConsistency,
+            crate::rule_name!("test.body-issue"),
+            Severity::Error,
+            "body issue".into(),
+        )
+    };
+    let selected = selection::select(&ir, &finding, &CutOptions::default())
+        .unwrap()
+        .unwrap();
+    assert_eq!(selected.geometry.bodies.len(), 1);
+    assert_eq!(selected.geometry.bodies[0].id, id1);
 }

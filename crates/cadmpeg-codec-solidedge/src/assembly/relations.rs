@@ -59,13 +59,12 @@ use crate::collection;
 use crate::layout::{
     assembly_angular, assembly_angular_operand, assembly_axial, assembly_axial_compact,
     assembly_axis_pick, assembly_center_plane, assembly_coordinate_system, assembly_gear,
-    assembly_ground, assembly_planar, assembly_plane_pick, assembly_point, assembly_ratio_value,
-    assembly_rigid_set, assembly_tangent, old_constraint_entry, old_constraints_collection,
-    references_collection,
+    assembly_ground, assembly_planar, assembly_plane_pick, assembly_point, assembly_rigid_set,
+    assembly_tangent, old_constraint_entry, old_constraints_collection, references_collection,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
-use crate::slots::real_at;
+use crate::slots::{unit_axes, unit_axis};
 use crate::units::MM_PER_M;
 
 type OperandGroup = (usize, Option<usize>, usize);
@@ -169,10 +168,7 @@ fn vec3_at(bytes: &[u8], at: usize) -> Option<[f64; 3]> {
 }
 
 fn stored_unit(direction: [f64; 3]) -> Option<UnitVector3> {
-    let direction = Vector3::from(direction);
-    ((direction.norm() - 1.0).abs() <= EPS_UNIT_VEC)
-        .then(|| UnitVector3::normalized(direction))
-        .flatten()
+    unit_axis(direction.into(), EPS_UNIT_VEC)
 }
 
 /// Header tag and plane-geometry marker inside a `JAsmRefPlane` object (§9.7).
@@ -202,11 +198,11 @@ fn asm_ref_plane_pick(bytes: &[u8]) -> Option<PlaneRecord> {
     let point = vec3_at(bytes, frame_at)?;
     let normal = vec3_at(bytes, frame_at + 24)?;
     let x_axis = vec3_at(bytes, frame_at + 48)?;
-    let n_unit = stored_unit(normal)?;
-    let x_unit = stored_unit(x_axis)?;
-    if n_unit.as_raw().dot(*x_unit.as_raw()).abs() > EPS_UNIT_VEC {
-        return None;
-    }
+    unit_axes(
+        [normal, x_axis].map(Vector3::from),
+        EPS_UNIT_VEC,
+        EPS_UNIT_VEC,
+    )?;
     Some(PlaneRecord {
         point: point.map(|value| value * MM_PER_M),
         normal,
@@ -1076,16 +1072,13 @@ fn placement(
             ];
             record.ratio_objects = Some(ids);
             let values = ids.map(|id| {
-                let value = cluster
-                    .object(id)
-                    .ok_or_else(|| format!("ratio object {id:#x} is absent"))?;
-                if !same_class(
-                    types.class_name(value.form, value.flags),
-                    "CLSID_JDoubleValue",
-                ) {
-                    return Err(format!("ratio object {id:#x} has another class"));
-                }
-                real_at(&value, assembly_ratio_value::VALUE, "ratio")
+                crate::slots::scalar_value(
+                    cluster,
+                    types,
+                    id,
+                    "ratio",
+                    crate::slots::ScalarSlot::Double,
+                )
             });
             record.ratio_values = Some(values.map(Result::ok));
             expect_word(bytes, assembly_gear::ONE, ONE, &mut notes)?;

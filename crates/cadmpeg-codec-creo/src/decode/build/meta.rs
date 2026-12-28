@@ -45,9 +45,7 @@ pub(super) fn source_meta(
     classification: &crate::dialect::DialectClassification,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(SourceMeta, cadmpeg_ir::report::decode::Coverage), cadmpeg_core::CodecError> {
-    if let Some(loss) = super::super::feature_history::dimensions::diameter_projection_loss(scan) {
-        losses.push(loss);
-    }
+    losses.extend(super::super::feature_history::dimensions::diameter_projection_losses(scan));
     let mut attributes = BTreeMap::new();
     let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
     insert_source_text(
@@ -128,11 +126,11 @@ pub(super) fn source_meta(
         );
         coverage.record(
             crate::coverage::INCOMPLETE_LEGACY_OBJECT_ARRAY_COUNT,
-            legacy.persistence.incomplete_object_array_count,
+            legacy.persistence.incomplete_object_arrays().count(),
         );
         coverage.record(
             crate::coverage::UNRESOLVED_LEGACY_OBJECT_VALUE_COUNT,
-            legacy.persistence.unresolved_object_value_count,
+            legacy.persistence.unresolved_objects().count(),
         );
         let integer_counts = legacy_numeric_coverage(&legacy.persistence.integer_values.rows)?;
         coverage.record(
@@ -212,11 +210,11 @@ pub(super) fn source_meta(
         );
         coverage.record(
             crate::coverage::INCOMPLETE_LEGACY_STRING_ARRAY_COUNT,
-            legacy.persistence.incomplete_string_array_count,
+            legacy.persistence.incomplete_string_arrays().count(),
         );
         coverage.record(
             crate::coverage::UNRESOLVED_LEGACY_STRING_VALUE_COUNT,
-            legacy.persistence.unresolved_string_value_count,
+            legacy.persistence.unresolved_string_value_count(),
         );
         coverage.record(
             crate::coverage::UNDECODED_LEGACY_STRING_ENCODING_COUNT,
@@ -297,8 +295,7 @@ pub(super) fn source_meta(
     );
     coverage.record(
         crate::coverage::CONFLICTING_PRIMITIVE_TRIANGLE_STRIP_REPRESENTATION_COUNT,
-        scan.primitives
-            .conflicting_triangle_strip_representation_count,
+        scan.primitives.conflicting_triangle_strips.len(),
     );
     coverage.record(
         crate::coverage::DECODED_SURFACE_ROW_COUNT,
@@ -604,17 +601,22 @@ pub(super) fn source_meta(
         .iter()
         .map(|state| state.feature_id)
         .filter(|id| !projected_ids.contains(id))
-        .collect::<std::collections::BTreeSet<_>>()
-        .len();
+        .collect::<std::collections::BTreeSet<_>>();
     coverage.record(
         crate::coverage::UNRESOLVED_FEATURE_STATE_SELECTION_COUNT,
-        rejected_states,
+        rejected_states.len(),
     );
-    if rejected_states != 0 {
-        losses.push(crate::loss::CreoLossCode::FeatureStateSelectionUnresolved.note(format!(
-            "{rejected_states} operation(s) retain disagreeing state candidates without a current-state selector."
-        )));
-    }
+    let rejected_states = rejected_states
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>();
+    losses.extend(
+        crate::loss::CreoLossCode::FeatureStateSelectionUnresolved.notes_naming(
+            "The operations of these features retain disagreeing state candidates without a \
+             current-state selector",
+            &rejected_states,
+        ),
+    );
     coverage.record(
         crate::coverage::DECODED_FEATURE_OPERATION_STATE_COUNT,
         scan.features.operation_states.len(),
@@ -655,26 +657,26 @@ pub(super) fn source_meta(
             .map(|variables| variables.rows.len())
             .sum::<usize>(),
     );
-    let missing_feature_solver_variable_count = scan
-        .features
-        .definitions
-        .iter()
-        .filter_map(|definition| definition.variables.as_ref())
-        .try_fold(0usize, |total, variables| {
-            let declared_count = usize::try_from(variables.declared_count).map_err(|_| {
-                cadmpeg_core::CodecError::malformed(
-                    "feature solver variable count does not fit the host index type",
-                )
-            })?;
-            let missing = declared_count
-                .checked_sub(variables.rows.len())
-                .ok_or_else(|| {
-                    cadmpeg_core::CodecError::malformed(
-                        "feature solver variable rows exceed the declared variable count",
-                    )
-                })?;
-            Ok::<usize, cadmpeg_core::CodecError>(total + missing)
+    let mut missing_feature_solver_variable_count = 0usize;
+    for definition in &scan.features.definitions {
+        let Some(variables) = definition.variables.as_ref() else {
+            continue;
+        };
+        let declared_count = usize::try_from(variables.declared_count).map_err(|_| {
+            cadmpeg_core::CodecError::malformed(
+                "feature solver variable count does not fit the host index type",
+            )
         })?;
+        if variables.rows.len() > declared_count {
+            losses.push(CreoLossCode::SectionSolverVariableCountExceeded.note(format!(
+                "feature definition {} declares {declared_count} solver variable rows but contains {}",
+                definition.identity.id(),
+                variables.rows.len()
+            )));
+        } else {
+            missing_feature_solver_variable_count += declared_count - variables.rows.len();
+        }
+    }
     coverage.record(
         crate::coverage::MISSING_FEATURE_SOLVER_VARIABLE_COUNT,
         missing_feature_solver_variable_count,

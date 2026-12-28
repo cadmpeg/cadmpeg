@@ -13,22 +13,23 @@
 pub mod at_offset;
 pub mod outcome;
 
+use crate::report::loss::{GiveUpIds, Tail};
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, View};
 use cadmpeg_core::text::CodecId;
 use cadmpeg_core::CodecError;
 
-use crate::codec::member::Moved;
 use crate::document::CadIr;
 use crate::hash::digest::Sha256Digest;
 use crate::ids::{Identity, UnknownId};
+use crate::native::unknown::NativeUnknownRecord;
 use crate::native::NativeRecord;
 use crate::provenance::{SourceOwner, SourceProvenance, StreamName};
 use crate::report::loss::{LossKind, LossNote, LossTaxonomy, NamespacedLossKind};
 use crate::report::Severity;
+use crate::source_fidelity::Moved;
 use crate::source_fidelity::{RetainedBytes, RetainedSourceRecord, SourceFidelity};
-use crate::unknown::NativeUnknownRecord;
 
 /// The `record.unreadable` loss: one per given-up part whose bytes break
 /// its format's rules.
@@ -254,15 +255,6 @@ fn charge(cause: Cause, head: &str, named: Identity, tail: Tail) -> LossNote {
     loss
 }
 
-/// The ids of a give-up that its loss carries, from which the decode
-/// wrapper names the records dropped with each give-up (§3.3). The report's
-/// wire form leaves them out: its text states them.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum GiveUpIds {
-    Charge { named: Identity, tail: Tail },
-    Needs { record: Identity, needs: Identity },
-}
-
 /// The one loss of a record a decoder drops whole for `cause` as the codec
 /// loss `why` states: the loss of [`GivenUpRecord::caused_by`], which names
 /// the record by its id `record` and carries `why`'s code and message.
@@ -278,7 +270,7 @@ pub fn record_given_up(record: impl Into<Identity>, cause: Cause, why: &LossNote
 #[must_use]
 pub fn dropped_with(record: impl Into<Identity>, needs: impl Into<Identity>) -> LossNote {
     let (record, needs) = (record.into(), needs.into());
-    let mut note = crate::codec::loss::DecodeLossCode::RecordDroppedWith
+    let mut note = crate::report::loss::decode::DecodeLossCode::RecordDroppedWith
         .note(format!("record {record} needs {needs}"));
     note.give_up = Some(Box::new(GiveUpIds::Needs { record, needs }));
     note
@@ -663,14 +655,6 @@ pub struct GivenUpPart {
     tail: Option<Tail>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct Tail {
-    dropped: Vec<String>,
-    marked: Option<Vec<String>>,
-    stated: Vec<String>,
-    lost: Vec<String>,
-}
-
 fn message(head: &str, tail: Option<&Tail>) -> String {
     let mut message = head.to_owned();
     if let Some(tail) = tail {
@@ -731,10 +715,7 @@ impl GivenUpPart {
             name: None,
             stream: Some(stream),
             offset: 0,
-            stub: NativeUnknownRecord {
-                id: Self::record_id(codec, kind, path)?,
-                links: Vec::new(),
-            },
+            stub: NativeUnknownRecord::new(Self::record_id(codec, kind, path)?),
             retained,
             head: loss.message.clone(),
             tail: None,
@@ -1143,8 +1124,8 @@ impl GivenUpPart {
             piece.links.sort();
             piece.links.dedup();
             let stub = NativeUnknownRecord {
-                id,
                 links: piece.links,
+                ..NativeUnknownRecord::new(id)
             };
             let record = NativeRecord::from(&stub);
             ctx.retain_bytes(u64_from_index(record.text_len()), "given-up part stub")?;
@@ -1306,8 +1287,8 @@ pub fn link_committed(
         return Ok(false);
     };
     arena[at] = NativeRecord::from(&NativeUnknownRecord {
-        id: UnknownId::mint(id.to_owned()).map_err(CodecError::malformed)?,
         links: vec![record],
+        ..NativeUnknownRecord::new(UnknownId::mint(id.to_owned()).map_err(CodecError::malformed)?)
     });
     Ok(true)
 }
@@ -1459,7 +1440,10 @@ impl DecodeParts for DecodeContext<'_> {
             name: part.name,
             stream: part.stream,
             offset: part.offset,
-            stub: NativeUnknownRecord { id, links },
+            stub: NativeUnknownRecord {
+                links,
+                ..NativeUnknownRecord::new(id)
+            },
             retained,
             loss,
             head,

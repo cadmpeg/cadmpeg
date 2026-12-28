@@ -42,7 +42,6 @@ const DEPTH_SLOT: usize = 184;
 const DEPTH_MODE_OFFSET: usize = 88;
 const DEPTH_MODE_BLIND: u32 = 0;
 const DEPTH_MODE_FULL: u32 = 1;
-const ASCII_UNITS: std::ops::RangeInclusive<u16> = 0x20..=0x7e;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ThreadKind {
@@ -86,18 +85,10 @@ fn skip_slot(bytes: &[u8], at: usize) -> Option<usize> {
     None
 }
 
-/// The counted printable ASCII text at `at`, two bytes a character, and the
-/// offset after it.
+/// The counted text at `at` and the offset after it. Text with a control
+/// character is not text of a thread.
 pub(crate) fn read_utf16_counted(bytes: &[u8], at: usize) -> Option<(String, usize)> {
-    let (raw, end) = crate::counted_span(bytes, at, 2)?;
-    let text = raw
-        .chunks_exact(2)
-        .map(|unit| {
-            let unit = View::u16_le_at(unit, 0).filter(|unit| ASCII_UNITS.contains(unit))?;
-            Some(char::from(u8::try_from(unit).ok()?))
-        })
-        .collect::<Option<String>>()?;
-    Some((text, end))
+    crate::counted_utf16(bytes, at).filter(|(text, _)| !text.chars().any(char::is_control))
 }
 
 fn parse_standard_after_designation(
@@ -406,7 +397,8 @@ pub(crate) fn project(
                 "thread feature {id:#x} leaves pitch, hand, modeled flag, and the \
                  direction code unread{standard_note}"
             )));
-            let incomplete = has_unread || read.thread.spec.length.is_none();
+            let incomplete =
+                has_unread || read.thread.spec.length.is_none() || read.selection_incomplete;
             Ok((FeatureOperation::Thread(Box::new(read.thread)), incomplete))
         },
     );
@@ -429,7 +421,11 @@ mod tests {
 
     fn utf16_counted(text: &str) -> Vec<u8> {
         let mut out = Vec::new();
-        out.extend(u32::try_from(text.len()).unwrap().to_le_bytes());
+        out.extend(
+            u32::try_from(text.encode_utf16().count())
+                .unwrap()
+                .to_le_bytes(),
+        );
         for ch in text.encode_utf16() {
             out.extend(ch.to_le_bytes());
         }
@@ -530,6 +526,24 @@ mod tests {
         bytes.extend(list1_slot(start_id));
         bytes.extend(one_slot(depth_id));
         bytes
+    }
+
+    #[test]
+    fn a_designation_keeps_its_characters_outside_ascii() {
+        let read = |designation: &str| {
+            let prop = prop_object(
+                DEPTH_MODE_BLIND,
+                THREAD_EXTERNAL,
+                6.0,
+                4.917,
+                4.773,
+                designation,
+                "ISO Test",
+            );
+            parse_hole_prop_thread(&prop).map(|parsed| parsed.thread.designation)
+        };
+        assert_eq!(read("Ø6 × 1").as_deref(), Some("Ø6 × 1"));
+        assert_eq!(read("M\u{1}6"), None);
     }
 
     #[test]
@@ -749,5 +763,64 @@ mod tests {
         assert!(note.message.contains("0xa"));
         assert!(note.message.contains("direction slot target"));
         assert!(note.message.contains("start slot target"));
+    }
+
+    #[test]
+    fn incomplete_face_proxy_marks_thread_unstated() {
+        let prop = prop_object(
+            DEPTH_MODE_FULL,
+            THREAD_EXTERNAL,
+            8.0,
+            6.647,
+            6.466,
+            "M8",
+            "ISO Test",
+        );
+        let mut face = cylinder_proxy();
+        face[24..28].copy_from_slice(&2_u32.to_le_bytes());
+        let classes = ["CLSID_JMPart", PROP_DATA_CLASS, PROXY_CLASS, DOUBLE_CLASS];
+        let objects = [
+            TestObject {
+                id: 10,
+                form: 0,
+                flags: 0,
+                body: thread_part(11, 12, 0, 0, 0),
+            },
+            TestObject {
+                id: 11,
+                form: 1,
+                flags: 0,
+                body: prop[8..].to_vec(),
+            },
+            TestObject {
+                id: 12,
+                form: 2,
+                flags: 0,
+                body: face,
+            },
+        ];
+        let (cluster_bytes, map_bytes) = cluster_and_map(&objects);
+        let map = SpaceMap::parse(&map_bytes).unwrap();
+        let maps = [(0, map)];
+        let cluster = Cluster::parse_many(&cluster_bytes, &maps).unwrap();
+        let types = TypeTable::parse(&type_table(&classes, &[])).unwrap();
+        let listed = [Listed {
+            object: 10,
+            kind: crate::feature_list::Kind::Function(Some(THREAD_FUNCTION.to_owned())),
+            suppressed: Some(false),
+        }];
+        let operation =
+            FeatureOperation::unresolved(cadmpeg_ir::design::feature::OperationFamily::Thread);
+        let mut ir = crate::test_support::design_of([(10, operation)]);
+        let mut losses = Vec::new();
+        project(&cluster, &types, &listed, &mut ir, &mut losses);
+        assert!(matches!(
+            ir.design.features[0].definition.operation,
+            FeatureOperation::Thread(_)
+        ));
+        assert!(losses
+            .iter()
+            .any(|loss| loss.code.local_code() == "feature.selection-unread"));
+        assert_eq!(ir.design.features[0].unstated, Some(Unstated::Members));
     }
 }

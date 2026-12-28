@@ -551,6 +551,14 @@ fn polygon_point_side(polygon: &[[f64; 2]], point: [f64; 2]) -> PointSide {
     }
 }
 
+fn shares_exact_edge(first: [f64; 2], second: [f64; 2], other: &[[f64; 2]]) -> bool {
+    other.iter().enumerate().any(|(index, start)| {
+        let end = other[(index + 1) % other.len()];
+        (parameter_points_agree(first, *start) && parameter_points_agree(second, end))
+            || (parameter_points_agree(first, end) && parameter_points_agree(second, *start))
+    })
+}
+
 fn unshared_points_and_midpoints(polygon: &[[f64; 2]], other: &[[f64; 2]]) -> Vec<[f64; 2]> {
     let mut points = Vec::new();
     for (index, point) in polygon.iter().enumerate() {
@@ -561,7 +569,9 @@ fn unshared_points_and_midpoints(polygon: &[[f64; 2]], other: &[[f64; 2]]) -> Ve
             points.push(*point);
         }
         let next = polygon[(index + 1) % polygon.len()];
-        points.push([0.5 * (point[0] + next[0]), 0.5 * (point[1] + next[1])]);
+        if !shares_exact_edge(*point, next, other) {
+            points.push([0.5 * (point[0] + next[0]), 0.5 * (point[1] + next[1])]);
+        }
     }
     points
 }
@@ -606,26 +616,21 @@ pub(super) fn group_polygons(
     polygons: &[Vec<[f64; 2]>],
     mode: PolygonGroupMode,
 ) -> Option<Vec<Vec<usize>>> {
-    let signed_area = |polygon: &[[f64; 2]]| -> f64 {
-        let mut sum = 0.0;
-        for (index, point) in polygon.iter().enumerate() {
-            let next = polygon[(index + 1) % polygon.len()];
-            sum += point[0] * next[1] - point[1] * next[0];
-        }
-        0.5 * sum
-    };
-    let areas: Vec<f64> = polygons
+    let areas = polygons
         .iter()
-        .map(|polygon| signed_area(polygon))
-        .collect();
-    let outer_sign = areas
+        .map(|polygon| {
+            cadmpeg_ir::math::planar::polygon_area_twice(polygon.as_slice())
+                .map(|area| area.get() * 0.5)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let outer_area = areas
         .iter()
         .copied()
-        .max_by(|first, second| first.abs().total_cmp(&second.abs()))?
-        .signum();
-    if outer_sign == 0.0 {
+        .max_by(|first, second| first.abs().total_cmp(&second.abs()))?;
+    if outer_area == 0.0 {
         return None;
     }
+    let outer_sign = outer_area.signum();
     let count = polygons.len();
     let mut contains = vec![vec![false; polygons.len()]; polygons.len()];
     let mut has_containment = false;

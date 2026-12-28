@@ -129,6 +129,149 @@ impl Schema {
         names
     }
 
+    fn identity_keyed_values<'s>(&'s self, node: &'s Value) -> (bool, Option<&'s Value>) {
+        let patterned = node
+            .get("patternProperties")
+            .and_then(Value::as_object)
+            .filter(|patterns| patterns.len() == 1)
+            .and_then(|patterns| patterns.iter().next());
+        let keyed_by_ids = patterned.is_some_and(|(pattern, _)| {
+            self.0
+                .get("$defs")
+                .and_then(|defs| defs.get(IDENTITY))
+                .and_then(|identity| identity.get("pattern"))
+                .and_then(Value::as_str)
+                == Some(pattern.as_str())
+        });
+        let values = node
+            .get("additionalProperties")
+            .filter(|schema| schema.is_object())
+            .or(patterned.map(|(_, schema)| schema));
+        (keyed_by_ids, values)
+    }
+
+    pub(crate) fn rescope_record(
+        &self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        home: &str,
+        field: &str,
+        value: &mut Value,
+        identity: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<(), cadmpeg_core::CodecError> {
+        let schema = self
+            .record(home, field)
+            .ok_or_else(|| cadmpeg_core::CodecError::malformed("missing CADIR arena schema"))?;
+        self.rescope_value(ctx, schema, value, identity)
+    }
+
+    pub(crate) fn rescope_def(
+        &self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        def_name: &str,
+        value: &mut Value,
+        identity: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<(), cadmpeg_core::CodecError> {
+        let schema = self
+            .0
+            .get("$defs")
+            .and_then(|defs| defs.get(def_name))
+            .ok_or_else(|| cadmpeg_core::CodecError::malformed("missing CADIR type schema"))?;
+        self.rescope_value(ctx, schema, value, identity)
+    }
+
+    fn rescope_value(
+        &self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        schema: &Value,
+        value: &mut Value,
+        identity: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<(), cadmpeg_core::CodecError> {
+        let moved = |text: &str| {
+            crate::ids::is_valid_identity(text)
+                .then(|| identity(text))
+                .flatten()
+        };
+        let (node, definition) = self.resolve(schema);
+        if definition == Some(TOPOLOGY) {
+            // `Topology` wire rows add owner keys (`surface` / `curve`) outside
+            // the attached arena item schemas; delegate to its typed rewriter.
+            let topology: crate::document::Topology =
+                cadmpeg_core::serde_erase::json::from_value(std::mem::take(value))
+                    .map_err(cadmpeg_core::CodecError::malformed)?;
+            let mut map = crate::schema::rewrite::typed::IdentityMap::new(|id: &str| {
+                Ok(identity(id).unwrap_or_else(|| id.to_owned()))
+            });
+            let rewritten = crate::schema::rewrite::typed::RewriteIdentities::rewrite_identities(
+                topology, ctx, &mut map,
+            )?;
+            map.finish()?;
+            *value = cadmpeg_core::serde_erase::json::to_value(&rewritten)
+                .map_err(cadmpeg_core::CodecError::malformed)?;
+            return Ok(());
+        }
+        if definition == Some(IDENTITY) {
+            if let Some(next) = value.as_str().and_then(moved) {
+                *value = Value::String(next);
+            }
+            return Ok(());
+        }
+        if let Some(branches) = ["oneOf", "anyOf", "allOf"]
+            .iter()
+            .find_map(|key| node.get(*key).and_then(Value::as_array))
+        {
+            for branch in self.alternatives(branches, value) {
+                self.rescope_value(ctx, branch, value, identity)?;
+            }
+            return Ok(());
+        }
+        match value {
+            Value::Object(map) => {
+                let _depth = ctx.enter_nested("component record rescope")?;
+                let properties = node.get("properties").and_then(Value::as_object);
+                let (keyed_by_ids, values) = self.identity_keyed_values(node);
+                let mut rename_keys = false;
+                for (key, child) in map.iter_mut() {
+                    let listed = properties.and_then(|properties| properties.get(key));
+                    if listed.is_none() && keyed_by_ids && crate::ids::is_valid_identity(key) {
+                        rename_keys = true;
+                    }
+                    if let Some(child_schema) = listed.or(values) {
+                        self.rescope_value(ctx, child_schema, child, identity)?;
+                    }
+                }
+                if rename_keys {
+                    *map = std::mem::take(map)
+                        .into_iter()
+                        .map(|(key, child)| {
+                            let listed = properties.is_some_and(|p| p.contains_key(&key));
+                            let next = if listed {
+                                key
+                            } else {
+                                moved(&key).unwrap_or(key)
+                            };
+                            (next, child)
+                        })
+                        .collect();
+                }
+            }
+            Value::Array(items) => {
+                let _depth = ctx.enter_nested("component record rescope")?;
+                let positions = node.get("prefixItems").and_then(Value::as_array);
+                let members = node.get("items").filter(|schema| schema.is_object());
+                for (at, item) in items.iter_mut().enumerate() {
+                    if let Some(item_schema) = positions
+                        .and_then(|positions| positions.get(at))
+                        .or(members)
+                    {
+                        self.rescope_value(ctx, item_schema, item, identity)?;
+                    }
+                }
+            }
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
+        }
+        Ok(())
+    }
+
     fn name<'k>(
         &self,
         schema: &Value,
@@ -156,23 +299,7 @@ impl Schema {
         match value {
             Value::Object(map) => {
                 let properties = node.get("properties").and_then(Value::as_object);
-                let patterned = node
-                    .get("patternProperties")
-                    .and_then(Value::as_object)
-                    .filter(|patterns| patterns.len() == 1)
-                    .and_then(|patterns| patterns.iter().next());
-                let keyed_by_ids = patterned.is_some_and(|(pattern, _)| {
-                    self.0
-                        .get("$defs")
-                        .and_then(|defs| defs.get(IDENTITY))
-                        .and_then(|identity| identity.get("pattern"))
-                        .and_then(Value::as_str)
-                        == Some(pattern.as_str())
-                });
-                let values = node
-                    .get("additionalProperties")
-                    .filter(|schema| schema.is_object())
-                    .or(patterned.map(|(_, schema)| schema));
+                let (keyed_by_ids, values) = self.identity_keyed_values(node);
                 for (key, child) in map {
                     if path.is_empty() && key == "id" {
                         continue;

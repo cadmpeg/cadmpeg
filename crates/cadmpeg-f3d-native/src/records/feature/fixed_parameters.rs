@@ -158,9 +158,9 @@ impl DesignFixedFilletGroup {
         if !law
             .intermediate()
             .iter()
-            .all(|row| (0.0..1.0).contains(&row.parameter.value.get()))
+            .all(|row| row.parameter.value.get() > 0.0 && row.parameter.value.get() < 1.0)
         {
-            return Err("intermediate_parameters must be finite and in [0, 1)".into());
+            return Err("intermediate_parameters must be in (0, 1)".into());
         }
         if !law
             .intermediate()

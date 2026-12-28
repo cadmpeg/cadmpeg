@@ -350,7 +350,7 @@ pub enum ArenaKind {
     BodyNativeKeys,
     /// Emitted [`cadmpeg_ir::attributes::SourceAttribute`] rows.
     Attributes,
-    /// Emitted [`cadmpeg_ir::unknown::UnknownRecord`] rows.
+    /// Emitted [`cadmpeg_ir::native::unknown::UnknownRecord`] rows.
     Unknowns,
     /// Emitted [`crate::brep::UnboundedFace`] rows.
     UnboundedFaces,
@@ -534,7 +534,10 @@ const SLOT_CHANGE_CHUNK: usize = 4_096;
 /// in `pairs` order: `Remove` without a revision, `Upsert` where `lease`
 /// holds the revision for `slot` and materializes it under `authority`, and
 /// `Unresolved` otherwise. Each chunk of pairs reads its records into one
-/// token slab under one ledger reservation, on up to `workers` threads.
+/// token slab under one ledger reservation. Under `GlobalCoordinator`,
+/// large inputs run chunks on up to `workers` threads; under
+/// `SpeculativeWorker`, chunks run in order so concurrent chunks do not
+/// contend on `ledger` and turn valid records into `Unresolved`.
 #[must_use]
 pub fn materialize_slot_changes(
     lease: &ArchiveLease<'_>,
@@ -571,7 +574,10 @@ pub fn materialize_slot_changes(
     };
     let chunks: Vec<&[(i64, Option<i64>)]> = pairs.chunks(SLOT_CHANGE_CHUNK).collect();
     Schedule::at_once(workers)
-        .when(pairs.len() >= PARALLEL_SLOT_CHANGES)
+        .when(
+            pairs.len() >= PARALLEL_SLOT_CHANGES
+                && authority == ExecutionAuthority::GlobalCoordinator,
+        )
         .map(chunks.len(), |at| chunk_changes(chunks[at]))
         .into_iter()
         .flatten()

@@ -419,8 +419,8 @@ pub(crate) fn is_witness_line(entry: &DirectoryEntry) -> bool {
     (entry.entity_type, entry.form) == (106, 40)
 }
 
-#[derive(Clone, Copy)]
-enum Child {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Child {
     Note,
     Leader,
     CenterLeader,
@@ -429,6 +429,23 @@ enum Child {
     Curve,
     Enclosure,
     Geometry,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct AnnotationLayout {
+    pub(crate) note: usize,
+    pub(crate) leaders: Option<(usize, usize)>,
+    pub(crate) children: &'static [(usize, Child, bool)],
+}
+
+impl AnnotationLayout {
+    pub(crate) fn child_at(self, target: Child, nth: usize) -> Option<usize> {
+        self.children
+            .iter()
+            .filter(|&&(_, kind, _)| kind == target)
+            .nth(nth)
+            .map(|&(param, _, _)| param)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -509,7 +526,7 @@ fn general_symbol_note_valid(
     }
 }
 
-fn dimension_enclosure_type_allowed(
+pub(crate) fn dimension_enclosure_type_allowed(
     entity_type: i64,
     form: i64,
     global_table: GlobalTable,
@@ -558,37 +575,59 @@ pub(crate) fn parameterized_curve_type(entry: &DirectoryEntry) -> bool {
     )
 }
 
-const fn dimension_layout(entity_type: i64, form: i64) -> &'static [(usize, Child, bool)] {
+pub(crate) const fn annotation_layout(entity_type: i64, form: i64) -> Option<AnnotationLayout> {
     use Child::{CenterLeader, Curve, Enclosure, Leader, Ordinate, Witness};
-    match (entity_type, form) {
-        (202, 0) => &[
+    const fn dim(children: &'static [(usize, Child, bool)]) -> AnnotationLayout {
+        AnnotationLayout {
+            note: 1,
+            leaders: None,
+            children,
+        }
+    }
+    Some(match (entity_type, form) {
+        (202, 0) => dim(&[
             (2, Witness, true),
             (3, Witness, true),
             (7, Leader, false),
             (8, Leader, false),
-        ],
-        (204, 0) => &[
+        ]),
+        (204, 0) => dim(&[
             (2, Curve, false),
             (3, Curve, true),
             (4, Leader, false),
             (5, Leader, false),
             (6, Witness, true),
             (7, Witness, true),
-        ],
-        (206, 0) => &[(2, Leader, false), (3, Leader, true)],
-        (216, 0..=2) => &[
+        ]),
+        (206, 0) => dim(&[(2, Leader, false), (3, Leader, true)]),
+        (208, 0) => AnnotationLayout {
+            note: 5,
+            leaders: Some((6, 7)),
+            children: &[],
+        },
+        (210, 0) => AnnotationLayout {
+            note: 1,
+            leaders: Some((2, 3)),
+            children: &[],
+        },
+        (216, 0..=2) => dim(&[
             (2, Leader, false),
             (3, Leader, false),
             (4, Witness, true),
             (5, Witness, true),
-        ],
-        (218, 0) => &[(2, Ordinate, false)],
-        (218, 1) => &[(2, Witness, false), (3, Leader, false)],
-        (220, 0) => &[(2, Leader, false), (3, Enclosure, true)],
-        (222, 0) => &[(2, Leader, false)],
-        (222, 1) => &[(2, Leader, false), (5, CenterLeader, true)],
-        _ => &[],
-    }
+        ]),
+        (218, 0) => dim(&[(2, Ordinate, false)]),
+        (218, 1) => dim(&[(2, Witness, false), (3, Leader, false)]),
+        (220, 0) => dim(&[(2, Leader, false), (3, Enclosure, true)]),
+        (222, 0) => dim(&[(2, Leader, false)]),
+        (222, 1) => dim(&[(2, Leader, false), (5, CenterLeader, true)]),
+        (228, 0..=3 | 5001..=9999) => AnnotationLayout {
+            note: 1,
+            leaders: None,
+            children: &[],
+        },
+        _ => return None,
+    })
 }
 
 fn dimension_valid(
@@ -636,13 +675,15 @@ fn dimension_valid(
         }
         _ => false,
     };
-    let layout = dimension_layout(entry.entity_type, entry.form);
-    let sequences = std::iter::once(1)
-        .chain(layout.iter().map(|(index, ..)| *index))
+    let layout = annotation_layout(entry.entity_type, entry.form);
+    let children_layout = layout.map_or(&[][..], |layout| layout.children);
+    let note_index = layout.map_or(1, |layout| layout.note);
+    let sequences = std::iter::once(note_index)
+        .chain(children_layout.iter().map(|(index, ..)| *index))
         .filter_map(|index| existing_pointer(record, index, entries));
     fields_valid
-        && children.valid(1, Child::Note)
-        && layout.iter().all(|&(index, child, optional)| {
+        && children.valid(note_index, Child::Note)
+        && children_layout.iter().all(|&(index, child, optional)| {
             (optional && record.integer(index) == Some(0)) || children.valid(index, child)
         })
         && dimension_children_valid(entry, sequences, entries)
@@ -655,11 +696,13 @@ fn flag_or_label_valid(
     records: &BTreeMap<u32, &ParameterRecord>,
     global_table: GlobalTable,
 ) -> bool {
-    let (note_index, count_index, leader_start) = if entry.entity_type == 208 {
-        (5, 6, 7)
-    } else {
-        (1, 2, 3)
+    let Some(layout) = annotation_layout(entry.entity_type, entry.form) else {
+        return false;
     };
+    let Some((count_index, leader_start)) = layout.leaders else {
+        return false;
+    };
+    let note_index = layout.note;
     let children = Children {
         record,
         entries,

@@ -13,41 +13,118 @@ use crate::geometry::{
 };
 use crate::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
 
+trait CarrierSlot {
+    type Id: PartialEq + Clone + std::fmt::Display;
+    type Cache;
+    const NOUN: &'static str;
+
+    fn is_stated(solved: &Self::Cache) -> bool;
+    fn unknown() -> Self::Cache;
+    fn state(&mut self) -> CarrierState<'_, Self::Id, Self::Cache>;
+    fn set_procedural(&mut self, construction: Self::Id, cache: Option<Self::Cache>);
+}
+
+enum CarrierState<'a, Id, Solved> {
+    Procedural {
+        construction: &'a Id,
+        has_cache: bool,
+    },
+    Solved(&'a mut Solved),
+}
+
+macro_rules! impl_carrier_slot {
+    ($geometry:ty, $id:ty, $solved:ident, $noun:literal) => {
+        impl CarrierSlot for $geometry {
+            type Id = $id;
+            type Cache = $solved;
+            const NOUN: &'static str = $noun;
+
+            fn is_stated(solved: &Self::Cache) -> bool {
+                solved.is_stated()
+            }
+            fn unknown() -> Self::Cache {
+                $solved::Unknown { record: None }
+            }
+            fn state(&mut self) -> CarrierState<'_, Self::Id, Self::Cache> {
+                match self {
+                    Self::Procedural {
+                        construction,
+                        cache,
+                    } => CarrierState::Procedural {
+                        construction,
+                        has_cache: cache.is_some(),
+                    },
+                    Self::Solved(solved) => CarrierState::Solved(solved),
+                }
+            }
+            fn set_procedural(&mut self, construction: Self::Id, cache: Option<Self::Cache>) {
+                *self = Self::Procedural {
+                    construction,
+                    cache,
+                };
+            }
+        }
+    };
+}
+
+impl_carrier_slot!(
+    SurfaceGeometry,
+    ProceduralSurfaceId,
+    SolvedSurfaceGeometry,
+    "surface"
+);
+impl_carrier_slot!(
+    CurveGeometry,
+    ProceduralCurveId,
+    SolvedCurveGeometry,
+    "curve"
+);
+
+fn attach_carrier<G: CarrierSlot>(
+    carrier_id: &impl std::fmt::Display,
+    geometry: &mut G,
+    construction_id: &G::Id,
+    fitted: bool,
+) -> Result<(), ProceduralCarrierError> {
+    let noun = G::NOUN;
+    let cache = match geometry.state() {
+        CarrierState::Procedural {
+            construction,
+            has_cache: false,
+        } if construction == construction_id => {
+            if fitted {
+                return Err(ProceduralCarrierError::new(format!(
+                    "direct procedural {noun} {carrier_id} cannot carry a solved-cache tolerance"
+                )));
+            }
+            return Ok(());
+        }
+        CarrierState::Procedural { construction, .. } => {
+            return Err(ProceduralCarrierError::new(format!(
+                "{noun} {carrier_id} is already owned by procedural construction {construction}"
+            )));
+        }
+        CarrierState::Solved(solved) => std::mem::replace(solved, G::unknown()),
+    };
+    geometry.set_procedural(
+        construction_id.clone(),
+        (fitted || G::is_stated(&cache)).then_some(cache),
+    );
+    Ok(())
+}
+
 impl Surface {
     /// Make `procedural` the construction of this carrier. Its solved geometry
     /// becomes the construction's cache. Geometry that is not stated is no
     /// cache, except where the construction states the fit of one: that cache
     /// stays `Unknown`.
     pub fn attach(&mut self, procedural: &ProceduralSurface) -> Result<(), ProceduralCarrierError> {
-        let fitted = procedural.cache_fit_tolerance().is_some();
-        let cache = match &mut self.geometry {
-            SurfaceGeometry::Procedural {
-                construction,
-                cache: None,
-            } if *construction == procedural.id => {
-                if fitted {
-                    return Err(ProceduralCarrierError::new(format!(
-                        "direct procedural surface {} cannot carry a solved-cache tolerance",
-                        self.id
-                    )));
-                }
-                return Ok(());
-            }
-            SurfaceGeometry::Procedural { construction, .. } => {
-                return Err(ProceduralCarrierError::new(format!(
-                    "surface {} is already owned by procedural construction {construction}",
-                    self.id
-                )));
-            }
-            SurfaceGeometry::Solved(solved) => {
-                std::mem::replace(solved, SolvedSurfaceGeometry::Unknown { record: None })
-            }
-        };
-        self.geometry = SurfaceGeometry::Procedural {
-            construction: procedural.id.clone(),
-            cache: (fitted || cache.is_stated()).then_some(cache),
-        };
-        Ok(())
+        attach_carrier(
+            &self.id,
+            &mut self.geometry,
+            &procedural.id,
+            procedural.cache_fit_tolerance().is_some(),
+        )
     }
 }
 
@@ -57,35 +134,12 @@ impl Curve {
     /// cache, except where the construction states the fit of one: that cache
     /// stays `Unknown`.
     pub fn attach(&mut self, procedural: &ProceduralCurve) -> Result<(), ProceduralCarrierError> {
-        let fitted = procedural.cache_fit_tolerance().is_some();
-        let cache = match &mut self.geometry {
-            CurveGeometry::Procedural {
-                construction,
-                cache: None,
-            } if *construction == procedural.id => {
-                if fitted {
-                    return Err(ProceduralCarrierError::new(format!(
-                        "direct procedural curve {} cannot carry a solved-cache tolerance",
-                        self.id
-                    )));
-                }
-                return Ok(());
-            }
-            CurveGeometry::Procedural { construction, .. } => {
-                return Err(ProceduralCarrierError::new(format!(
-                    "curve {} is already owned by procedural construction {construction}",
-                    self.id
-                )));
-            }
-            CurveGeometry::Solved(solved) => {
-                std::mem::replace(solved, SolvedCurveGeometry::Unknown { record: None })
-            }
-        };
-        self.geometry = CurveGeometry::Procedural {
-            construction: procedural.id.clone(),
-            cache: (fitted || cache.is_stated()).then_some(cache),
-        };
-        Ok(())
+        attach_carrier(
+            &self.id,
+            &mut self.geometry,
+            &procedural.id,
+            procedural.cache_fit_tolerance().is_some(),
+        )
     }
 }
 
@@ -185,6 +239,142 @@ pub(super) fn owner_slot<'text>(
     })
 }
 
+mod sealed {
+    pub trait Sealed {}
+    impl Sealed for crate::geometry::Surface {}
+    impl Sealed for crate::geometry::Curve {}
+    impl Sealed for crate::geometry::ProceduralSurface {}
+    impl Sealed for crate::geometry::ProceduralCurve {}
+}
+
+/// A carrier (`Surface` or `Curve`) paired with its procedural construction.
+pub trait ProceduralCarrier: sealed::Sealed + Sized + 'static {
+    /// Carrier identity type.
+    type Id: Clone + Eq;
+    /// Procedural construction type.
+    type Construction: Clone;
+    /// Procedural construction identity type.
+    type ConstructionId: Eq;
+
+    /// Singular noun used in error messages (`"surface"` or `"curve"`).
+    const NOUN: &'static str;
+    /// Slot in [`ProceduralIndex`].
+    const FAMILY: usize;
+
+    /// Identity of this carrier.
+    fn id(&self) -> &Self::Id;
+    /// String form of a carrier identity.
+    fn id_str(id: &Self::Id) -> &str;
+    /// Procedural construction referenced by this carrier, if any.
+    fn procedural_construction(&self) -> Option<&Self::ConstructionId>;
+    /// Identity of `construction`.
+    fn construction_id(construction: &Self::Construction) -> &Self::ConstructionId;
+    /// String form of a construction identity.
+    fn construction_id_str(id: &Self::ConstructionId) -> &str;
+    /// Carriers in `topology`.
+    fn carriers(topology: &Topology) -> &[Self];
+    /// Constructions in `topology`.
+    fn constructions(topology: &Topology) -> &[Self::Construction];
+    /// Mutable carrier and construction arenas in `topology`.
+    fn carriers_and_constructions_mut(
+        topology: &mut Topology,
+    ) -> (&mut Vec<Self>, &mut Vec<Self::Construction>);
+    /// Attach `procedural` to this carrier.
+    fn attach(&mut self, procedural: &Self::Construction) -> Result<(), ProceduralCarrierError>;
+}
+
+/// A procedural construction paired with its owning carrier type.
+pub trait ProceduralConstruction: sealed::Sealed + Clone + 'static {
+    /// Carrier type that owns this construction.
+    type Carrier: ProceduralCarrier<Construction = Self>;
+}
+
+impl ProceduralConstruction for ProceduralSurface {
+    type Carrier = Surface;
+}
+
+impl ProceduralConstruction for ProceduralCurve {
+    type Carrier = Curve;
+}
+
+impl ProceduralCarrier for Surface {
+    type Id = SurfaceId;
+    type Construction = ProceduralSurface;
+    type ConstructionId = ProceduralSurfaceId;
+
+    const NOUN: &'static str = "surface";
+    const FAMILY: usize = 0;
+
+    fn id(&self) -> &SurfaceId {
+        &self.id
+    }
+    fn id_str(id: &SurfaceId) -> &str {
+        id.as_str()
+    }
+    fn procedural_construction(&self) -> Option<&ProceduralSurfaceId> {
+        self.geometry.procedural_construction()
+    }
+    fn construction_id(construction: &ProceduralSurface) -> &ProceduralSurfaceId {
+        &construction.id
+    }
+    fn construction_id_str(id: &ProceduralSurfaceId) -> &str {
+        id.as_str()
+    }
+    fn carriers(topology: &Topology) -> &[Self] {
+        &topology.surfaces
+    }
+    fn constructions(topology: &Topology) -> &[ProceduralSurface] {
+        &topology.procedural_surfaces
+    }
+    fn carriers_and_constructions_mut(
+        topology: &mut Topology,
+    ) -> (&mut Vec<Self>, &mut Vec<ProceduralSurface>) {
+        (&mut topology.surfaces, &mut topology.procedural_surfaces)
+    }
+    fn attach(&mut self, procedural: &ProceduralSurface) -> Result<(), ProceduralCarrierError> {
+        Surface::attach(self, procedural)
+    }
+}
+
+impl ProceduralCarrier for Curve {
+    type Id = CurveId;
+    type Construction = ProceduralCurve;
+    type ConstructionId = ProceduralCurveId;
+
+    const NOUN: &'static str = "curve";
+    const FAMILY: usize = 1;
+
+    fn id(&self) -> &CurveId {
+        &self.id
+    }
+    fn id_str(id: &CurveId) -> &str {
+        id.as_str()
+    }
+    fn procedural_construction(&self) -> Option<&ProceduralCurveId> {
+        self.geometry.procedural_construction()
+    }
+    fn construction_id(construction: &ProceduralCurve) -> &ProceduralCurveId {
+        &construction.id
+    }
+    fn construction_id_str(id: &ProceduralCurveId) -> &str {
+        id.as_str()
+    }
+    fn carriers(topology: &Topology) -> &[Self] {
+        &topology.curves
+    }
+    fn constructions(topology: &Topology) -> &[ProceduralCurve] {
+        &topology.procedural_curves
+    }
+    fn carriers_and_constructions_mut(
+        topology: &mut Topology,
+    ) -> (&mut Vec<Self>, &mut Vec<ProceduralCurve>) {
+        (&mut topology.curves, &mut topology.procedural_curves)
+    }
+    fn attach(&mut self, procedural: &ProceduralCurve) -> Result<(), ProceduralCarrierError> {
+        Curve::attach(self, procedural)
+    }
+}
+
 /// Owned indexes for a scope that only appends carriers and constructions.
 /// Existing carrier identities, construction references, and arena order must
 /// remain unchanged. Each accepted attachment updates its indexed ownership.
@@ -192,11 +382,19 @@ pub(super) fn owner_slot<'text>(
 #[derive(Default)]
 pub struct ProceduralIndex {
     model: Option<*const Topology>,
-    curves: FamilyIndex,
-    surfaces: FamilyIndex,
+    families: [FamilyIndex; 2],
 }
 
 impl ProceduralIndex {
+    /// Start an index for one model. Each family indexes on first use.
+    #[must_use]
+    pub fn new(model: &Topology) -> Self {
+        Self {
+            model: Some(model),
+            ..Self::default()
+        }
+    }
+
     fn bind(&mut self, model: &Topology) -> Result<(), CodecError> {
         if self
             .model
@@ -210,180 +408,71 @@ impl ProceduralIndex {
         Ok(())
     }
 
-    /// Admit one curve attachment.
-    pub fn add_curve(
+    /// Admit one procedural carrier attachment.
+    pub fn add<P: ProceduralConstruction>(
         &mut self,
         geometry: &mut Topology,
-        owner: &CurveId,
-        procedural: ProceduralCurve,
+        owner: &<P::Carrier as ProceduralCarrier>::Id,
+        procedural: P,
     ) -> Result<Result<(), ProceduralCarrierError>, CodecError> {
+        type C<P> = <P as ProceduralConstruction>::Carrier;
         self.bind(geometry)?;
-        self.curves.sync(
-            &geometry.curves,
+        let family = &mut self.families[C::<P>::FAMILY];
+        family.sync(
+            C::<P>::carriers(geometry),
             |carrier| {
                 (
-                    carrier.id.as_str(),
+                    C::<P>::id_str(carrier.id()),
                     carrier
-                        .geometry
                         .procedural_construction()
-                        .map(ProceduralCurveId::as_str),
+                        .map(C::<P>::construction_id_str),
                 )
             },
-            &geometry.procedural_curves,
-            |procedural| procedural.id.as_str(),
+            C::<P>::constructions(geometry),
+            |construction| C::<P>::construction_id_str(C::<P>::construction_id(construction)),
         )?;
-        let slot =
-            match self
-                .curves
-                .owner("curve", owner.as_str(), procedural.id.as_str(), |slot| {
-                    geometry.curves[slot].id.as_str()
-                }) {
-                Ok(slot) => slot,
-                Err(error) => return Ok(Err(error)),
-            };
-        if geometry.curves[slot].id.as_str() != owner.as_str() {
+        let slot = match family.owner(
+            C::<P>::NOUN,
+            C::<P>::id_str(owner),
+            C::<P>::construction_id_str(C::<P>::construction_id(&procedural)),
+            |slot| C::<P>::id_str(C::<P>::carriers(geometry)[slot].id()),
+        ) {
+            Ok(slot) => slot,
+            Err(error) => return Ok(Err(error)),
+        };
+        if C::<P>::id_str(C::<P>::carriers(geometry)[slot].id()) != C::<P>::id_str(owner) {
             return Err(CodecError::malformed("procedural admission prefix changed"));
         }
-        let associated = geometry.curves[slot]
-            .geometry
+        let associated = C::<P>::carriers(geometry)[slot]
             .procedural_construction()
             .is_some();
-        let result = geometry.attach_procedural_curve(slot, procedural);
+        let result = geometry.attach_procedural::<C<P>>(slot, procedural);
         if result.is_ok() {
-            let construction = geometry
-                .procedural_curves
-                .last()
-                .ok_or_else(|| {
-                    CodecError::malformed("procedural attachment appended no construction")
-                })?
-                .id
-                .as_str();
+            let construction = C::<P>::constructions(geometry).last().ok_or_else(|| {
+                CodecError::malformed("procedural attachment appended no construction")
+            })?;
+            let construction = C::<P>::construction_id_str(C::<P>::construction_id(construction));
+            let family = &mut self.families[C::<P>::FAMILY];
             if !associated {
-                self.curves.associate(construction, slot);
+                family.associate(construction, slot);
             }
-            self.curves.constructions.insert(construction.to_owned());
-            self.curves.construction_count = geometry.procedural_curves.len();
+            family.constructions.insert(construction.to_owned());
+            family.construction_count = C::<P>::constructions(geometry).len();
         }
         Ok(result)
-    }
-
-    /// Admit one surface attachment.
-    pub fn add_surface(
-        &mut self,
-        geometry: &mut Topology,
-        owner: &SurfaceId,
-        procedural: ProceduralSurface,
-    ) -> Result<Result<(), ProceduralCarrierError>, CodecError> {
-        self.bind(geometry)?;
-        self.surfaces.sync(
-            &geometry.surfaces,
-            |carrier| {
-                (
-                    carrier.id.as_str(),
-                    carrier
-                        .geometry
-                        .procedural_construction()
-                        .map(ProceduralSurfaceId::as_str),
-                )
-            },
-            &geometry.procedural_surfaces,
-            |procedural| procedural.id.as_str(),
-        )?;
-        let slot =
-            match self
-                .surfaces
-                .owner("surface", owner.as_str(), procedural.id.as_str(), |slot| {
-                    geometry.surfaces[slot].id.as_str()
-                }) {
-                Ok(slot) => slot,
-                Err(error) => return Ok(Err(error)),
-            };
-        if geometry.surfaces[slot].id.as_str() != owner.as_str() {
-            return Err(CodecError::malformed("procedural admission prefix changed"));
-        }
-        let associated = geometry.surfaces[slot]
-            .geometry
-            .procedural_construction()
-            .is_some();
-        let result = geometry.attach_procedural_surface(slot, procedural);
-        if result.is_ok() {
-            let construction = geometry
-                .procedural_surfaces
-                .last()
-                .ok_or_else(|| {
-                    CodecError::malformed("procedural attachment appended no construction")
-                })?
-                .id
-                .as_str();
-            if !associated {
-                self.surfaces.associate(construction, slot);
-            }
-            self.surfaces.constructions.insert(construction.to_owned());
-            self.surfaces.construction_count = geometry.procedural_surfaces.len();
-        }
-        Ok(result)
-    }
-}
-
-/// Append-only admission bound to one decode context.
-pub struct ProceduralAdmission {
-    index: ProceduralIndex,
-}
-
-impl ProceduralAdmission {
-    /// Start an index for one model. Each family indexes on first use.
-    pub fn new(model: &Topology) -> Self {
-        Self {
-            index: ProceduralIndex {
-                model: Some(model),
-                ..ProceduralIndex::default()
-            },
-        }
-    }
-    /// Admit one attachment while preserving the append-only prefix.
-    pub fn add_curve(
-        &mut self,
-        model: &mut Topology,
-        owner: &CurveId,
-        procedural: ProceduralCurve,
-    ) -> Result<Result<(), ProceduralCarrierError>, CodecError> {
-        self.index.add_curve(model, owner, procedural)
-    }
-    /// Admit one attachment while preserving the append-only prefix.
-    pub fn add_surface(
-        &mut self,
-        model: &mut Topology,
-        owner: &SurfaceId,
-        procedural: ProceduralSurface,
-    ) -> Result<Result<(), ProceduralCarrierError>, CodecError> {
-        self.index.add_surface(model, owner, procedural)
     }
 }
 
 impl Topology {
     /// Attach an owned batch using one index. Semantic rejection keeps
     /// the accepted prefix, as repeated single attachments do.
-    pub fn add_procedural_curves(
+    pub fn add_procedural_batch<P: ProceduralConstruction>(
         &mut self,
-        rows: Vec<(CurveId, ProceduralCurve)>,
+        rows: Vec<(<P::Carrier as ProceduralCarrier>::Id, P)>,
     ) -> Result<Result<(), ProceduralCarrierError>, CodecError> {
-        let mut admission = ProceduralAdmission::new(self);
+        let mut admission = ProceduralIndex::new(self);
         for (owner, procedural) in rows {
-            if let Err(error) = admission.add_curve(self, &owner, procedural)? {
-                return Ok(Err(error));
-            }
-        }
-        Ok(Ok(()))
-    }
-    /// Attach an owned batch using one index. Semantic rejection keeps
-    /// the accepted prefix, as repeated single attachments do.
-    pub fn add_procedural_surfaces(
-        &mut self,
-        rows: Vec<(SurfaceId, ProceduralSurface)>,
-    ) -> Result<Result<(), ProceduralCarrierError>, CodecError> {
-        let mut admission = ProceduralAdmission::new(self);
-        for (owner, procedural) in rows {
-            if let Err(error) = admission.add_surface(self, &owner, procedural)? {
+            if let Err(error) = admission.add(self, &owner, procedural)? {
                 return Ok(Err(error));
             }
         }

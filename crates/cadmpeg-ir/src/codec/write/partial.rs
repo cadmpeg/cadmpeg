@@ -15,14 +15,18 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use serde_json::Value as Json;
-
 use super::partial_topology_omitted;
+use crate::design::selection::{MemberOrder, PickDomain, PickResolution, Picked, Picks, Selection};
+use crate::design::walk::{Visit, Walk};
 use crate::document::{CadIr, Topology};
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, RegionId, ShellId};
+use crate::process::operation::{GeometrySource, ToolAxisControl};
+use crate::process::stock::{StockRule, Wcs, WcsOrientation, WcsOrigin};
+use crate::process::technology::TabPlacement;
 use crate::queries::carrier_use::UseCounts;
 use crate::report::loss::LossNote;
+use crate::schema::rewrite::typed::RewriteIdentities;
 use crate::schema::EntitySchema;
 use crate::topology::{radial_rings, Body, BodyKind, Coedge, Face, Loop, Region, Shell};
 use cadmpeg_core::decode::DecodeContext;
@@ -346,15 +350,207 @@ impl NamedOutside {
             };
         }
         crate::document::arena_registry!(model);
-        // The records of these homes state no typed references.
-        for home in [
-            to_json(&ir.design)?,
-            to_json(&ir.process)?,
-            to_json(&ir.native)?,
-        ] {
-            crate::string_values::string_values(&home, &mut |name| insert(name))?;
+        let mut picks = PickEntityRefs(&mut insert);
+        let design = &ir.design;
+        macro_rules! walk_design {
+            ($($arena:ident),*) => {$(
+                for record in &design.$arena {
+                    record.walk(ctx, &mut picks)?;
+                }
+            )*};
+        }
+        walk_design!(
+            scopes,
+            containers,
+            features,
+            sketches,
+            sketch_entities,
+            sketch_constraints,
+            spatial_sketches,
+            spatial_sketch_entities,
+            spatial_sketch_constraints,
+            sheet_metal_rules,
+            parameters,
+            programs,
+            configurations,
+            arrangements,
+            publications
+        );
+        for entity in design.names.entries().keys() {
+            picks.0(entity.id());
+        }
+        let deltas = design
+            .evaluations
+            .iter()
+            .filter_map(|evaluation| evaluation.content.as_ref())
+            .map(|content| &content.delta)
+            .chain(
+                ir.process
+                    .states
+                    .iter()
+                    .filter_map(|state| state.content.as_ref())
+                    .map(|content| &content.delta),
+            );
+        for delta in deltas {
+            delta.records.visit_identity_references(ctx, &mut |id| {
+                picks.0(id);
+                Ok(())
+            })?;
+            for entity in delta.names.keys() {
+                picks.0(entity.id());
+            }
+            for removed in &delta.removed {
+                picks.0(removed.id());
+            }
+        }
+        for setup in &ir.process.setups {
+            if let Some(fixtures) = &setup.fixtures {
+                picks.selection(fixtures)?;
+            }
+            for workpiece in &setup.workpieces {
+                picks.selection(&workpiece.workpiece)?;
+            }
+            if let Some(stock) = &setup.stock {
+                match &stock.value {
+                    Some(StockRule::Solid { selection, .. }) => picks.selection(selection)?,
+                    Some(StockRule::RelativeCylinder(cyl)) => {
+                        if let Some(axis) = &cyl.axis {
+                            axis.construction.walk(ctx, &mut picks)?;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            visit_wcs(ctx, &setup.wcs, &mut picks)?;
+        }
+        for operation in &ir.process.operations {
+            for geometry in &operation.geometry {
+                match &geometry.source {
+                    GeometrySource::Selection(selections) => {
+                        for selection in selections {
+                            picks.selection(&selection.selection)?;
+                        }
+                    }
+                    GeometrySource::Points(points) => {
+                        for point in points {
+                            point.construction.walk(ctx, &mut picks)?;
+                        }
+                    }
+                    GeometrySource::Direction(direction) => {
+                        direction.construction.walk(ctx, &mut picks)?;
+                    }
+                    GeometrySource::Axis(axis) => axis.construction.walk(ctx, &mut picks)?,
+                    GeometrySource::Profile(profile) => {
+                        profile.plane.walk(ctx, &mut picks)?;
+                        for curve in &profile.curves {
+                            if let Some(source) = &curve.source {
+                                picks.selection(source)?;
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(tool_frame) = &operation.tool_frame {
+                visit_wcs(ctx, tool_frame, &mut picks)?;
+            }
+            match &operation.tool_axis {
+                Some(ToolAxisControl::InPlane { plane }) => picks.selection(&plane.selection)?,
+                Some(ToolAxisControl::ThroughLine { line }) => picks.selection(&line.selection)?,
+                Some(
+                    ToolAxisControl::NormalToSurface { surfaces }
+                    | ToolAxisControl::AlongRuling { surfaces },
+                ) => picks.selection(&surfaces.selection)?,
+                Some(ToolAxisControl::Native(_)) | None => {}
+            }
+            if let Some(tabs) = &operation.technology.tabs {
+                if let TabPlacement::AtPoints(points) = &tabs.placement {
+                    for point in points {
+                        point.construction.walk(ctx, &mut picks)?;
+                    }
+                }
+            }
+        }
+        for codec in ir.native.0.keys() {
+            if let Ok(stubs) = ir.native_unknowns(codec.as_str()) {
+                for stub in stubs {
+                    for link in &stub.links {
+                        insert(link.as_str());
+                    }
+                }
+            }
         }
         Ok(Self(named))
+    }
+}
+
+fn visit_wcs(
+    ctx: &DecodeContext<'_>,
+    wcs: &Wcs,
+    picks: &mut PickEntityRefs<'_>,
+) -> Result<(), CodecError> {
+    match wcs.orientation.as_ref().and_then(|c| c.value.as_ref()) {
+        Some(WcsOrientation::Frame(frame)) => frame.construction.walk(ctx, picks)?,
+        Some(WcsOrientation::Axes {
+            primary, secondary, ..
+        }) => {
+            primary.direction.construction.walk(ctx, picks)?;
+            secondary.direction.construction.walk(ctx, picks)?;
+        }
+        Some(WcsOrientation::Model | WcsOrientation::Native(_)) | None => {}
+    }
+    if let Some(WcsOrigin::Point(point)) = wcs.origin.as_ref().and_then(|c| c.value.as_ref()) {
+        point.construction.walk(ctx, picks)?;
+    }
+    Ok(())
+}
+
+struct PickEntityRefs<'a>(&'a mut dyn FnMut(&str));
+
+impl PickEntityRefs<'_> {
+    fn visit_picked(&mut self, pick: &Picked) {
+        for entity in pick.resolved.iter().flatten() {
+            (self.0)(entity.id());
+        }
+        if let Some(PickResolution::Unresolved(unresolved)) = &pick.resolution {
+            for entity in unresolved.candidates.iter().flatten() {
+                (self.0)(entity.id());
+            }
+        }
+        if let Some(PickDomain::Limits { start, end }) = &pick.domain {
+            for limit in start.iter().chain(end) {
+                self.visit_picked(limit);
+            }
+        }
+    }
+}
+
+impl<'a> Visit<'a> for PickEntityRefs<'_> {
+    fn selection<O: MemberOrder>(&mut self, selection: &'a Selection<O>) -> Result<(), CodecError> {
+        match &selection.picks {
+            Picks::Unread => {}
+            Picks::Named(members) => {
+                for pick in members.as_slice() {
+                    self.visit_picked(pick);
+                }
+            }
+            Picks::Rule {
+                terms,
+                excluded,
+                resolved,
+            } => {
+                for term in terms.iter().chain(excluded) {
+                    for pick in term.seeds.as_slice() {
+                        self.visit_picked(pick);
+                    }
+                }
+                if let Some(resolved) = resolved {
+                    for pick in resolved.as_slice() {
+                        self.visit_picked(pick);
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -449,10 +645,6 @@ fn drop_unreferenced(
     }
     carrier_arenas!(retain);
     Ok(())
-}
-
-fn to_json<T: serde::Serialize>(record: &T) -> Result<Json, CodecError> {
-    cadmpeg_core::serde_erase::to_json_value(record).map_err(CodecError::malformed)
 }
 
 #[cfg(test)]

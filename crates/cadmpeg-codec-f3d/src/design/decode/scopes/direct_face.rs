@@ -2,9 +2,10 @@
 //! Exact direct-face, move and scale operation scopes.
 
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::bytes::{empty_prologue_end, marked_references, Utf16Controls};
 
 use super::parameter_scope::parameter_scope_payload_length;
-use super::point_data::{exact_point_data_construction, POINT_DATA_TYPE_GUID};
+use super::point_data::exact_point_data_construction;
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
 use super::shared_frames::rigid_transform_at;
@@ -13,7 +14,6 @@ use crate::design::decode::parameters::PARAMETER_OWNER_TYPE_GUID;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
 use crate::layout::indexed_design_record_header as indexed_header;
-use crate::layout::modify_marker_one_prologue as modify_one;
 use crate::layout::modify_marker_zero_prologue as modify_zero;
 use crate::layout::move_face_marker_one_prologue as face_one;
 use crate::layout::move_face_marker_zero_prologue as face_zero;
@@ -39,7 +39,6 @@ use crate::layout::move_transform_v3_frame_296 as move_v3_frame_296;
 use crate::layout::rigid_transform_leading_prefix as leading_move;
 use crate::layout::scale_counted_group_head as scale_counted;
 use crate::layout::scale_counted_group_suffix as scale_counted_suffix;
-use crate::layout::scale_matrix_marker_one_prologue as scale_matrix_one;
 use crate::layout::scale_matrix_marker_zero_prologue as scale_matrix_zero;
 use crate::layout::scale_owner_marker_one_head as scale_head_one;
 use crate::layout::scale_owner_marker_zero_head as scale_head_zero;
@@ -57,6 +56,7 @@ use cadmpeg_f3d_native::records::feature::direct_face::DesignModifyOperation;
 use cadmpeg_f3d_native::records::feature::direct_face::DesignMoveOperation;
 use cadmpeg_f3d_native::records::feature::scope;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DATA_TYPE_GUID;
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::parameters::{DesignParameter, DesignParameterOwner};
 use cadmpeg_ir::report::loss::LossNote;
@@ -206,6 +206,7 @@ fn scope_matrix_transform(
         bytes,
         start + scope_matrix::LEN,
         36..=36,
+        Utf16Controls::Allow,
     )?;
     let closing = bytes.get(guid_end..table_at)?;
     if !guid.eq_str("00000000-0000-0000-0000-000000000000")
@@ -270,17 +271,8 @@ fn marked_move_transform(
     class_types: &HashMap<u32, &SegmentType>,
 ) -> Option<DesignMoveOperation> {
     let start = usize::try_from(scope.byte_offset()).ok()?;
-    if bytes.get(start + indexed_header::LEN..start + extended_move::MARKER)? != [0; 9] {
-        return None;
-    }
-    let marker = match bytes.get(start + extended_move::MARKER)? {
-        0 => marked_move::TRANSFORM_REFERENCE,
-        1 if View::u32_le_at(bytes, start + extended_move::ZERO_WORD) == Some(0) => {
-            extended_move::TRANSFORM_REFERENCE
-        }
-        _ => return None,
-    };
-    let mut cursor = start.checked_add(marker)?;
+    let transform_at = empty_prologue_end(bytes, start)?;
+    let mut cursor = transform_at;
     let (transform, _) = take_reference(bytes, &mut cursor)?.into_local()?;
     let transform_record_index = u32::try_from(transform).ok()?;
     if View::u32_le_at(bytes, cursor)? != 1 {
@@ -289,18 +281,17 @@ fn marked_move_transform(
     cursor = cursor.checked_add(4)?;
     let (group, _) = take_reference(bytes, &mut cursor)?.into_local()?;
     let group_record_index = u32::try_from(group).ok()?;
-    let mut members = scope.reference_members().values();
-    let first = *members.clone().next()?;
+    let first = *scope.reference_members().values().next()?;
     if group_record_index == transform_record_index
         || !(first == group_record_index || first == transform_record_index)
-        || !members.clone().any(|index| *index == group_record_index)
-        || !members.any(|index| *index == transform_record_index)
+        || !scope.names_record(group_record_index)
+        || !scope.names_record(transform_record_index)
     {
         return None;
     }
     let (_, mut operation) =
         marked_transform(bytes, records, transform_record_index, true, class_types)?;
-    operation.transform_reference_offset = Some(u64_from_index(start + marker));
+    operation.transform_reference_offset = Some(u64_from_index(transform_at));
     Some(operation)
 }
 
@@ -896,52 +887,36 @@ pub(super) fn exact_modify_operation(
         return None;
     }
     let start = usize::try_from(scope.byte_offset()).ok()?;
-    if bytes.get(start + modify_zero::ZERO_RUN_9..start + modify_zero::MARKER)? != [0; 9] {
-        return None;
-    }
-    let (transform_at, count_at, groups_at) = match *bytes.get(start + modify_zero::MARKER)? {
-        modify_zero::MARKER_VALUE => (
-            modify_zero::TRANSFORM_REFERENCE,
-            modify_zero::BODY_COUNT,
-            modify_zero::FIRST_BODY_GROUP,
-        ),
-        modify_one::MARKER_VALUE if View::u32_le_at(bytes, start + modify_one::ZERO_WORD)? == 0 => {
-            (
-                modify_one::TRANSFORM_REFERENCE,
-                modify_one::BODY_COUNT,
-                modify_one::FIRST_BODY_GROUP,
-            )
-        }
-        _ => return None,
-    };
-    let transform_record_index = marked_record_reference(bytes, start + transform_at)?;
+    let transform_at = empty_prologue_end(bytes, start)?;
+    let count_at = transform_at + modify_zero::BODY_COUNT - modify_zero::TRANSFORM_REFERENCE;
+    let transform_record_index = marked_record_reference(bytes, transform_at)?;
     let references = scope
         .reference_members()
         .values()
         .copied()
         .collect::<Vec<_>>();
-    let count = usize::try_from(View::u32_le_at(bytes, start + count_at)?).ok()?;
-    if count == 0 || references.len() < 1 + 4 * count {
-        return None;
-    }
-    let mut body_group_record_indices = Vec::with_capacity(count);
-    for ordinal in 0..count {
-        let group = marked_record_reference(bytes, start + groups_at + 11 * ordinal)?;
-        if references.get(1 + 2 * count + 2 * ordinal) != Some(&group) {
-            return None;
-        }
-        body_group_record_indices.push(group);
-    }
-    if references.first() != Some(&transform_record_index) {
+    let mut view = View::over_retained(bytes);
+    view.seek(count_at)?;
+    let body_group_record_indices = marked_references(&mut view)?;
+    let count = body_group_record_indices.len();
+    if count == 0
+        || references.len() < 1 + 4 * count
+        || references.first() != Some(&transform_record_index)
+        || !references[1 + 2 * count..]
+            .iter()
+            .step_by(2)
+            .take(count)
+            .eq(&body_group_record_indices)
+    {
         return None;
     }
     let (_, mut motion) =
         marked_transform(bytes, records, transform_record_index, false, class_types)?;
-    motion.transform_reference_offset = Some(u64_from_index(start + transform_at));
+    motion.transform_reference_offset = Some(u64_from_index(transform_at));
     Some(DesignModifyOperation {
         motion,
         body_group_record_indices,
-        body_count_offset: u64_from_index(start + count_at),
+        body_count_offset: u64_from_index(count_at),
     })
 }
 
@@ -989,9 +964,7 @@ pub(crate) fn move_operation_links_hold(
                     face && face_offsets.is_some_and(|(_, expected)| group.offset == expected)
                 })
                 && (scope
-                    .reference_members()
-                    .values()
-                    .any(|index| *index == operation.transform_record_index)
+                    .names_record(operation.transform_record_index)
                     || marked_face_link)
                 && header.record_index == operation.transform_record_index
                 && (operation.form != direct_face::DesignMoveForm::Form4
@@ -1038,44 +1011,21 @@ fn matrix_scale(
         return None;
     }
     let start = usize::try_from(scope.byte_offset()).ok()?;
-    if bytes.get(start + scale_matrix_zero::ZERO_RUN_9..start + scale_matrix_zero::MARKER)?
-        != [0; 9]
-    {
-        return None;
-    }
-    let (word_at, count_at, groups_at) = match *bytes.get(start + scale_matrix_zero::MARKER)? {
-        scale_matrix_zero::MARKER_VALUE => (
-            scale_matrix_zero::WORD,
-            scale_matrix_zero::BODY_COUNT,
-            scale_matrix_zero::FIRST_BODY_GROUP,
-        ),
-        scale_matrix_one::MARKER_VALUE
-            if View::u32_le_at(bytes, start + scale_matrix_one::ZERO_WORD)? == 0 =>
-        {
-            (
-                scale_matrix_one::WORD,
-                scale_matrix_one::BODY_COUNT,
-                scale_matrix_one::FIRST_BODY_GROUP,
-            )
-        }
-        _ => return None,
-    };
-    let word = View::u32_le_at(bytes, start + word_at)?;
+    let word_at = empty_prologue_end(bytes, start)?;
+    let count_at = word_at + scale_matrix_zero::BODY_COUNT - scale_matrix_zero::WORD;
+    let word = View::u32_le_at(bytes, word_at)?;
     let references = scope
         .reference_members()
         .values()
         .copied()
         .collect::<Vec<_>>();
-    let count = usize::try_from(View::u32_le_at(bytes, start + count_at)?).ok()?;
-    if count == 0 || count > references.len() {
+    let mut view = View::over_retained(bytes);
+    view.seek(count_at)?;
+    let groups = marked_references(&mut view)?;
+    if groups.is_empty() || groups.len() > references.len() {
         return None;
     }
-    let mut at = start + groups_at;
-    let mut groups = Vec::with_capacity(count);
-    for _ in 0..count {
-        groups.push(marked_record_reference(bytes, at)?);
-        at += 11;
-    }
+    let mut at = view.position();
     let center_record_index = marked_record_reference(bytes, at)?;
     at += 11;
     let mut slots = [None; 4];
@@ -1097,7 +1047,7 @@ fn matrix_scale(
         .iter()
         .chain([&center_record_index])
         .chain(slots.iter().flatten());
-    if named.into_iter().any(|index| !references.contains(index)) {
+    if named.into_iter().any(|index| !scope.names_record(*index)) {
         return None;
     }
     if u64_from_index(at.checked_add(204)?) > scope.paired_byte_offset() {
@@ -1108,7 +1058,12 @@ fn matrix_scale(
     for value in &mut matrix {
         *value = view.f64_le()?;
     }
-    let (guid, _) = cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(bytes, at + 128, 36..=36)?;
+    let (guid, _) = cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(
+        bytes,
+        at + 128,
+        36..=36,
+        Utf16Controls::Allow,
+    )?;
     if !guid.eq_str("00000000-0000-0000-0000-000000000000")
         || matrix.iter().any(|value| !value.is_finite())
         || matrix[12..] != [0.0, 0.0, 0.0, 1.0]
@@ -1177,7 +1132,12 @@ fn matrix_scale(
 }
 
 fn scale_guid_closes_prefix(bytes: &[u8], guid_at: usize, table_at: u64) -> Option<()> {
-    let (guid, end) = cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(bytes, guid_at, 36..=36)?;
+    let (guid, end) = cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(
+        bytes,
+        guid_at,
+        36..=36,
+        Utf16Controls::Allow,
+    )?;
     (guid.eq_str("00000000-0000-0000-0000-000000000000")
         && end.checked_add(3)? == usize::try_from(table_at).ok()?
         && View::u24_le_at(bytes, end)? == 0)
@@ -1431,13 +1391,9 @@ fn group_member_indices(
     record_index: u32,
 ) -> Option<Vec<u32>> {
     let (start, paired) = records.frames(record_index).next()?;
-    let count = usize::try_from(View::u32_le_at(bytes, start + 21)?).ok()?;
-    if count == 0 || count > paired.checked_sub(start.checked_add(25)?)? / 11 {
-        return None;
-    }
-    (0..count)
-        .map(|ordinal| marked_record_reference(bytes, start + 25 + 11 * ordinal))
-        .collect()
+    let mut view = View::over_retained(bytes.get(..paired)?);
+    view.seek(start + 21)?;
+    marked_references(&mut view).filter(|members| !members.is_empty())
 }
 
 /// What the scope of a Scale record stores after the record that the

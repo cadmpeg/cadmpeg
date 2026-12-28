@@ -83,7 +83,8 @@ fn jt_tessellation_id(
 pub(super) struct DisplayJtUnreadReasons(BTreeMap<String, Vec<String>>);
 
 impl DisplayJtUnreadReasons {
-    pub(super) fn note(&mut self, document_id: impl Into<String>, reason: String) {
+    pub(super) fn note(&mut self, document_id: impl Into<String>, reason: impl Into<String>) {
+        let reason = reason.into();
         let reasons = self.0.entry(document_id.into()).or_default();
         if !reasons.contains(&reason) {
             reasons.push(reason);
@@ -1943,6 +1944,7 @@ pub(super) struct DisplayJtRangeLodNode {
 pub(super) fn display_jt_indices(
     ctx: &DecodeContext<'_>,
     container: &Container,
+    unread: &mut DisplayJtUnreadReasons,
 ) -> Result<Vec<DisplayJtIndex>, CodecError> {
     const JT_HEADER: &[u8] = b"Version ";
     let word_swapped_u64 = |bytes: &[u8]| -> Option<u64> {
@@ -1957,32 +1959,37 @@ pub(super) fn display_jt_indices(
         .filter(|entry| entry.name == "/Root/UG_PART/DisplayJT")
         .enumerate()
     {
+        let index_id = format!("nx:display-jt:index#{index_ordinal}");
+        let fail = |unread: &mut DisplayJtUnreadReasons, reason: &'static str| {
+            unread.note(&index_id, reason);
+            Ok(None)
+        };
         let parsed = (|| -> Result<Option<DisplayJtIndex>, CodecError> {
             let Some((source_offset, byte_len)) = entry.file_span() else {
-                return Ok(None);
+                return fail(unread, "index entry has no file span");
             };
             let Some(payload) = container.bounded_entry_bytes(source_offset, byte_len) else {
-                return Ok(None);
+                return fail(unread, "index span is out of bounds");
             };
             let (Some(version), Some(declared_count)) =
                 (View::u32_le_at(payload, 0), View::u32_le_at(payload, 4))
             else {
-                return Ok(None);
+                return fail(unread, "truncated index header");
             };
             let Ok(row_count) = usize::try_from(declared_count) else {
-                return Ok(None);
+                return fail(unread, "index row count exceeds usize");
             };
             let Some(table_end) = row_count
                 .checked_mul(16)
                 .and_then(|bytes| 8usize.checked_add(bytes))
             else {
-                return Ok(None);
+                return fail(unread, "index table bounds overflow");
             };
             if table_end > payload.len() {
-                return Ok(None);
+                return fail(unread, "index table extends past stream end");
             }
             if row_count == 0 {
-                return Ok(None);
+                return fail(unread, "empty index");
             }
 
             let mut rows = Vec::new();
@@ -1994,19 +2001,19 @@ pub(super) fn display_jt_indices(
                     .and_then(word_swapped_u64)
                     .and_then(NonZeroU64::new)
                 else {
-                    return Ok(None);
+                    return fail(unread, "invalid index row value");
                 };
                 let Some(header_offset) = payload
                     .get(row_offset + 8..row_offset + 16)
                     .and_then(word_swapped_u64)
                 else {
-                    return Ok(None);
+                    return fail(unread, "truncated index row offset");
                 };
                 if header_offset > u64::from(u32::MAX) {
-                    return Ok(None);
+                    return fail(unread, "index header offset exceeds u32");
                 }
                 let Ok(header_offset_usize) = usize::try_from(header_offset) else {
-                    return Ok(None);
+                    return fail(unread, "index header offset exceeds usize");
                 };
                 if header_offset_usize < table_end
                     || !payload
@@ -2014,12 +2021,12 @@ pub(super) fn display_jt_indices(
                         .is_some_and(|tail| tail.starts_with(JT_HEADER))
                     || previous_header_offset.is_some_and(|previous| header_offset <= previous)
                 {
-                    return Ok(None);
+                    return fail(unread, "invalid index row header offset");
                 }
                 previous_header_offset = Some(header_offset);
                 ctx.charge_entities(1, "admit DisplayJT index row")?;
                 rows.push(DisplayJtIndexRow {
-                    id: format!("nx:display-jt:index#{index_ordinal}-row-{ordinal}"),
+                    id: format!("{index_id}-row-{ordinal}"),
                     ordinal: u32::try_from(ordinal).map_err(|_| {
                         CodecError::malformed("DisplayJT index row ordinal exceeds u32")
                     })?,
@@ -2031,13 +2038,9 @@ pub(super) fn display_jt_indices(
                 });
             }
             ctx.charge_entities(1, "admit DisplayJT index entity")?;
-            Ok(DisplayJtIndex::new(
-                format!("nx:display-jt:index#{index_ordinal}"),
-                version,
-                rows,
-                source_offset,
-            )
-            .ok())
+            DisplayJtIndex::new(index_id.clone(), version, rows, source_offset)
+                .map(Some)
+                .or_else(|_| fail(unread, "invalid DisplayJT index"))
         })()?;
         if let Some(index) = parsed {
             indices.push(index);
@@ -2046,50 +2049,75 @@ pub(super) fn display_jt_indices(
     Ok(indices)
 }
 
+fn reject_jt<T>(unread: &mut DisplayJtUnreadReasons, id: &str, reason: &'static str) -> Vec<T> {
+    unread.note(id, reason);
+    Vec::new()
+}
+
 pub(super) fn display_jt_documents(
     ctx: &DecodeContext<'_>,
     container: &Container,
     indices: &[DisplayJtIndex],
     unread: &mut DisplayJtUnreadReasons,
 ) -> Result<Vec<DisplayJtDocument>, CodecError> {
+    const STREAM_ID: &str = "/Root/UG_PART/DisplayJT";
     let mut entries = container
         .entries
         .iter()
-        .filter(|entry| entry.name == "/Root/UG_PART/DisplayJT");
+        .filter(|entry| entry.name == STREAM_ID);
     let Some(entry) = entries.next() else {
         return Ok(Vec::new());
     };
     if entries.next().is_some() {
-        return Ok(Vec::new());
+        return Ok(reject_jt(
+            unread,
+            STREAM_ID,
+            "duplicate DisplayJT stream entry",
+        ));
     }
     let Some((stream_source_offset, stream_byte_len)) = entry.file_span() else {
-        return Ok(Vec::new());
+        return Ok(reject_jt(
+            unread,
+            STREAM_ID,
+            "DisplayJT entry has no file span",
+        ));
     };
     let Some(stream) = container.bounded_entry_bytes(stream_source_offset, stream_byte_len) else {
-        return Ok(Vec::new());
+        return Ok(reject_jt(
+            unread,
+            STREAM_ID,
+            "DisplayJT stream span is out of bounds",
+        ));
     };
     let [index] = indices else {
-        return Ok(Vec::new());
+        return Ok(reject_jt(
+            unread,
+            STREAM_ID,
+            "DisplayJT index is missing or malformed",
+        ));
     };
     let mut documents = Vec::new();
     let mut rows = index.rows.iter().peekable();
-    while let Some(row) = rows.next() {
-        let Ok(document_start) = usize::try_from(row.header_offset) else {
-            return Ok(Vec::new());
-        };
-        let document_end = rows.peek().map_or(stream.len(), |next| {
-            cadmpeg_core::decode::index_from_u32(next.header_offset)
-        });
-        let Some(document) = stream.get(document_start..document_end) else {
-            return Ok(Vec::new());
-        };
+    'docs: while let Some(row) = rows.next() {
         let document_key = row
             .id
             .rsplit_once('#')
             .map_or(row.id.as_str(), |(_, key)| key);
         let document_id = format!("nx:display-jt:document#{document_key}");
+        let Ok(document_start) = usize::try_from(row.header_offset) else {
+            unread.note(&document_id, "document header offset exceeds usize");
+            continue;
+        };
+        let document_end = rows.peek().map_or(stream.len(), |next| {
+            cadmpeg_core::decode::index_from_u32(next.header_offset)
+        });
+        let Some(document) = stream.get(document_start..document_end) else {
+            unread.note(&document_id, "document span is out of bounds");
+            continue;
+        };
         let Some(header) = parse_file_header(document) else {
-            return Ok(Vec::new());
+            unread.note(&document_id, "malformed JT file header");
+            continue;
         };
         if header.version.major() != 9 {
             unread.note(
@@ -2112,29 +2140,36 @@ pub(super) fn display_jt_documents(
             continue;
         }
         let Ok(toc_offset) = u32::try_from(header.toc_offset) else {
-            return Ok(Vec::new());
+            unread.note(&document_id, "TOC offset exceeds u32");
+            continue;
         };
         let version = header.version;
         let lsg_segment_id = header.lsg_segment_id;
         let Ok(toc_start) = usize::try_from(toc_offset) else {
-            return Ok(Vec::new());
+            unread.note(&document_id, "TOC offset exceeds usize");
+            continue;
         };
         let Some(toc_count) = View::u32_le_at(document, toc_start) else {
-            return Ok(Vec::new());
+            unread.note(&document_id, "truncated TOC count");
+            continue;
         };
         let Ok(toc_count_usize) = usize::try_from(toc_count) else {
-            return Ok(Vec::new());
+            unread.note(&document_id, "TOC count exceeds usize");
+            continue;
         };
         if toc_count_usize == 0 {
-            return Ok(Vec::new());
+            unread.note(&document_id, "empty TOC");
+            continue;
         }
         let Some(toc_end) = toc_start.checked_add(4).and_then(|start| {
             start.checked_add(toc_count_usize.checked_mul(TOC_ENTRY_LEN_PRE_V10)?)
         }) else {
-            return Ok(Vec::new());
+            unread.note(&document_id, "TOC bounds overflow");
+            continue;
         };
         if toc_end > document.len() {
-            return Ok(Vec::new());
+            unread.note(&document_id, "TOC extends past document end");
+            continue;
         }
 
         let mut toc_entries = Vec::new();
@@ -2144,7 +2179,8 @@ pub(super) fn display_jt_documents(
                 View::over_retained(&document[offset..offset + TOC_ENTRY_LEN_PRE_V10])
                     .array::<{ TOC_ENTRY_LEN_PRE_V10 }>()
             else {
-                return Ok(Vec::new());
+                unread.note(&document_id, "truncated TOC entry");
+                continue 'docs;
             };
             let [segment_id @ .., o0, o1, o2, o3, l0, l1, l2, l3, a0, a1, a2, a3] = bytes;
             let segment_offset = assemble_u32_le([o0, o1, o2, o3]);
@@ -2153,13 +2189,15 @@ pub(super) fn display_jt_documents(
             let Some(segment_end) = usize::try_from(segment_offset).ok().and_then(|start| {
                 start.checked_add(cadmpeg_core::decode::index_from_u32(segment_byte_len))
             }) else {
-                return Ok(Vec::new());
+                unread.note(&document_id, "TOC segment range overflow");
+                continue 'docs;
             };
             if segment_byte_len == 0
-                || (cadmpeg_core::decode::index_from_u32(segment_offset)) < toc_end
+                || cadmpeg_core::decode::index_from_u32(segment_offset) < toc_end
                 || segment_end > document.len()
             {
-                return Ok(Vec::new());
+                unread.note(&document_id, "invalid TOC segment range");
+                continue 'docs;
             }
             ctx.charge_entities(1, "admit DisplayJT toc entry")?;
             toc_entries.push(DisplayJtTocEntry {
@@ -2208,41 +2246,50 @@ pub(super) fn display_jt_segments(
         let Some(bytes) =
             container.bounded_entry_bytes(document.source_offset, document.physical_byte_len)
         else {
-            return Ok(Vec::new());
+            unread.note(&document.id, "document span is out of bounds");
+            continue;
         };
         for entry in &document.toc_entries {
             let (Ok(segment_start), Ok(segment_len)) = (
                 usize::try_from(entry.segment_offset),
                 usize::try_from(entry.segment_byte_len),
             ) else {
-                return Ok(Vec::new());
+                unread.note(&document.id, "segment offset or length exceeds usize");
+                continue;
             };
             let Some(segment_end) = segment_start.checked_add(segment_len) else {
-                return Ok(Vec::new());
+                unread.note(&document.id, "segment range overflow");
+                continue;
             };
             let Some(segment) = bytes.get(segment_start..segment_end) else {
-                return Ok(Vec::new());
+                unread.note(&document.id, "segment range out of bounds");
+                continue;
             };
             let Some(segment_id) = segment
                 .get(..16)
                 .and_then(|bytes| <[u8; 16]>::try_from(bytes).ok())
             else {
-                return Ok(Vec::new());
+                unread.note(&document.id, "truncated segment header");
+                continue;
             };
             let Some(segment_type) = View::u32_le_at(segment, 16) else {
-                return Ok(Vec::new());
+                unread.note(&document.id, "truncated segment type");
+                continue;
             };
             let Some(header_byte_len) = View::u32_le_at(segment, 20) else {
-                return Ok(Vec::new());
+                unread.note(&document.id, "truncated segment length");
+                continue;
             };
             let Some(attribute_type) = View::u32_be_at(entry.attributes.as_ref(), 0) else {
-                return Ok(Vec::new());
+                unread.note(&document.id, "truncated TOC segment attribute");
+                continue;
             };
             if segment_id != *entry.segment_id
                 || segment_type != attribute_type
                 || header_byte_len != entry.segment_byte_len
             {
-                return Ok(Vec::new());
+                unread.note(&document.id, "segment header mismatches TOC entry");
+                continue;
             }
             let payload = &segment[24..];
             let compression = match View::u32_le_at(payload, 0) {
@@ -2252,17 +2299,21 @@ pub(super) fn display_jt_segments(
                             .supports_envelope_compression() =>
                 {
                     let Some(compressed_data_byte_len) = View::u32_le_at(payload, 4) else {
-                        return Ok(Vec::new());
+                        unread.note(&document.id, "truncated compression length");
+                        continue;
                     };
                     let Some(&algorithm) = payload.get(8) else {
-                        return Ok(Vec::new());
+                        unread.note(&document.id, "truncated compression algorithm");
+                        continue;
                     };
                     let compressed = &payload[9..];
                     let Ok(compressed_byte_len) = u32::try_from(compressed.len()) else {
-                        return Ok(Vec::new());
+                        unread.note(&document.id, "compressed length exceeds u32");
+                        continue;
                     };
                     if compressed_byte_len.checked_add(1) != Some(compressed_data_byte_len) {
-                        return Ok(Vec::new());
+                        unread.note(&document.id, "compressed length mismatch");
+                        continue;
                     }
                     if flag == 2 && algorithm == 2 {
                         let Ok(envelope) = JtCompressionEnvelope::try_new_zlib(
@@ -2271,7 +2322,8 @@ pub(super) fn display_jt_segments(
                             algorithm,
                             compressed_byte_len,
                         ) else {
-                            return Ok(Vec::new());
+                            unread.note(&document.id, "invalid zlib envelope");
+                            continue;
                         };
                         let Some(member) = document
                             .source_offset
@@ -2284,7 +2336,8 @@ pub(super) fn display_jt_segments(
                                     .and_then(|end| container.data.view().child(start, end))
                             })
                         else {
-                            return Ok(Vec::new());
+                            unread.note(&document.id, "zlib member out of bounds");
+                            continue;
                         };
                         let Some(inflated) = inflate_display_jt(
                             cache,
@@ -2293,7 +2346,8 @@ pub(super) fn display_jt_segments(
                             member,
                         )?
                         else {
-                            return Ok(Vec::new());
+                            unread.note(&document.id, "zlib inflation failed");
+                            continue;
                         };
                         Some(DisplayJtCompression {
                             envelope,
@@ -2327,24 +2381,29 @@ pub(super) fn display_jt_shape_lod_elements(
     ctx: &DecodeContext<'_>,
     container: &Container,
     segments: &[DisplayJtSegment],
+    unread: &mut DisplayJtUnreadReasons,
 ) -> Result<Vec<DisplayJtShapeLodElement>, CodecError> {
     let mut elements = Vec::new();
-    for segment in segments.iter().filter(|segment| segment.segment_type == 7) {
+    'segments: for segment in segments.iter().filter(|segment| segment.segment_type == 7) {
         let Some(bytes) = container
             .bounded_entry_bytes(segment.source_offset, u64::from(segment.segment_byte_len))
         else {
-            return Ok(Vec::new());
+            unread.note(&segment.document, "shape LOD segment span out of bounds");
+            continue;
         };
         let payload = &bytes[24..];
         let Some((parsed, framed_end)) = parse_element_sequence(payload) else {
-            return Ok(Vec::new());
+            unread.note(&segment.document, "malformed shape LOD element sequence");
+            continue;
         };
         if payload.get(framed_end..) != Some(JT9_SEGMENT_TAIL.as_slice()) {
-            return Ok(Vec::new());
+            unread.note(&segment.document, "invalid shape LOD segment tail");
+            continue;
         }
         for (ordinal, element) in parsed.into_iter().enumerate() {
             if element.object_base_type != 4 {
-                return Ok(Vec::new());
+                unread.note(&segment.document, "unexpected shape LOD base type");
+                continue 'segments;
             }
             ctx.charge_entities(1, "store DisplayJT shape element")?;
             elements.push(DisplayJtShapeLodElement {
@@ -2386,11 +2445,13 @@ pub(super) fn display_jt_tri_strip_lod_headers(
     ctx: &DecodeContext<'_>,
     container: &Container,
     elements: &[DisplayJtShapeLodElement],
+    unread: &mut DisplayJtUnreadReasons,
 ) -> Result<Vec<DisplayJtTriStripLodHeader>, CodecError> {
     let mut headers = Vec::new();
     for lod in jt9_tri_strip_lods(container, elements) {
         let Some((element, header)) = lod else {
-            return Ok(Vec::new());
+            unread.note("nx:display-jt:lod", "malformed tri-strip LOD header");
+            continue;
         };
         let (
             vertex_bindings,
@@ -2425,21 +2486,25 @@ pub(super) fn display_jt_initial_face_degree_symbols(
     work_bound: &ArithmeticWorkBound,
     container: &Container,
     elements: &[DisplayJtShapeLodElement],
+    unread: &mut DisplayJtUnreadReasons,
 ) -> Result<Vec<DisplayJtInitialFaceDegreeSymbols>, CodecError> {
     let mut vectors = Vec::new();
     for lod in jt9_tri_strip_lods(container, elements) {
         let Some((element, header)) = lod else {
-            return Ok(Vec::new());
+            unread.note("nx:display-jt:lod", "malformed tri-strip LOD header");
+            continue;
         };
         let (_, _, _, _, representation) = header;
         let Some((residuals, packet_byte_len)) =
             decode_int32_cdp2(ctx, work_bound, representation)?
         else {
-            return Ok(Vec::new());
+            unread.note(&element.id, "malformed initial face-degree packet");
+            continue;
         };
         let degrees = unpack_predictor(&residuals, Predictor::Null);
         let Some(packet) = representation.get(..packet_byte_len) else {
-            return Ok(Vec::new());
+            unread.note(&element.id, "initial face-degree packet out of bounds");
+            continue;
         };
 
         ctx.charge_entities(1, "nx JT face degree records")?;
@@ -2470,21 +2535,24 @@ pub(super) fn display_jt_topology_packet_sequences(
     container: &Container,
     elements: &[DisplayJtShapeLodElement],
     initial_degrees: &[DisplayJtInitialFaceDegreeSymbols],
+    unread: &mut DisplayJtUnreadReasons,
 ) -> Result<DisplayJtTopologyArrays, CodecError> {
     let initial_degrees = first_by_key(initial_degrees, |initial| initial.element.as_str());
     let mut sequences = Vec::new();
     let mut headers = Vec::new();
     let mut coordinate_headers = Vec::new();
-    for lod in jt9_tri_strip_lods(container, elements) {
+    'lods: for lod in jt9_tri_strip_lods(container, elements) {
         let Some((element, header)) = lod else {
-            return Ok(DisplayJtTopologyArrays::default());
+            unread.note("nx:display-jt:lod", "malformed tri-strip LOD header");
+            continue;
         };
         let (lod_vertex_bindings, _, _, _, representation) = header;
         let mut cursor = 0usize;
         let Some(frames) =
             jt9_topology_packet_frames(ctx, work_bound, representation, lod_vertex_bindings)?
         else {
-            return Ok(DisplayJtTopologyArrays::default());
+            unread.note(&element.id, "malformed topology packet framing");
+            continue;
         };
         let high_degree_lane_count = frames.len() - PREFIX_PACKET_COUNT - SPLIT_PACKET_COUNT;
         let roles = TopologyContext::ALL
@@ -2516,22 +2584,26 @@ pub(super) fn display_jt_topology_packet_sequences(
         let mut packets = Vec::new();
         for (role, (value_count, codec, byte_len)) in roles.zip(frames) {
             let Some(remaining) = representation.get(cursor..) else {
-                return Ok(DisplayJtTopologyArrays::default());
+                unread.note(&element.id, "topology packet cursor out of bounds");
+                continue 'lods;
             };
             let decoded = match first_packet.take() {
                 Some(decoded) => Some(decoded),
                 None => decode_int32_cdp2(ctx, work_bound, remaining)?,
             };
             let Some(packet_end) = cursor.checked_add(byte_len) else {
-                return Ok(DisplayJtTopologyArrays::default());
+                unread.note(&element.id, "topology packet range overflow");
+                continue 'lods;
             };
             let Some(packet) = representation.get(cursor..packet_end) else {
-                return Ok(DisplayJtTopologyArrays::default());
+                unread.note(&element.id, "topology packet out of bounds");
+                continue 'lods;
             };
             let (Ok(byte_len), Ok(representation_offset)) =
                 (u32::try_from(byte_len), u32::try_from(cursor))
             else {
-                return Ok(DisplayJtTopologyArrays::default());
+                unread.note(&element.id, "topology packet length exceeds u32");
+                continue 'lods;
             };
             let values = match decoded {
                 Some((residuals, decoded_byte_len)) if decoded_byte_len == packet.len() => {
@@ -2557,17 +2629,20 @@ pub(super) fn display_jt_topology_packet_sequences(
             cursor += cadmpeg_core::decode::index_from_u32(byte_len);
         }
         let Some(composite_hash) = View::u32_le_at(representation, cursor) else {
-            return Ok(DisplayJtTopologyArrays::default());
+            unread.note(&element.id, "truncated topology composite hash");
+            continue;
         };
         cursor += 4;
         let Some(required_header_end) = cursor.checked_add(16) else {
-            return Ok(DisplayJtTopologyArrays::default());
+            unread.note(&element.id, "vertex records header overflow");
+            continue;
         };
         let Some(required_header) = representation
             .get(cursor..required_header_end)
             .and_then(|bytes| View::over_retained(bytes).array::<16>())
         else {
-            return Ok(DisplayJtTopologyArrays::default());
+            unread.note(&element.id, "truncated vertex records header");
+            continue;
         };
         let [bindings @ .., q0, q1, q2, q3, n0, n1, n2, n3] = required_header;
         let vertex_bindings = assemble_u64_le(bindings);
@@ -2577,46 +2652,54 @@ pub(super) fn display_jt_topology_packet_sequences(
             || quantization[2] > 24
             || quantization[3] > 24
         {
-            return Ok(DisplayJtTopologyArrays::default());
+            unread.note(&element.id, "invalid vertex quantization width");
+            continue;
         }
         if vertex_bindings != lod_vertex_bindings {
-            return Ok(DisplayJtTopologyArrays::default());
+            unread.note(&element.id, "vertex bindings mismatch LOD header");
+            continue;
         }
         let topological_vertex_count = assemble_u32_le([n0, n1, n2, n3]);
         let (vertex_attribute_count, vertex_header_byte_len) = if topological_vertex_count == 0 {
             (0, 16)
         } else {
             let Some(attribute_end) = cursor.checked_add(20) else {
-                return Ok(DisplayJtTopologyArrays::default());
+                unread.note(&element.id, "vertex attribute count overflow");
+                continue;
             };
             let Some(attribute_bytes) = representation
                 .get(cursor + 16..attribute_end)
                 .and_then(|bytes| View::over_retained(bytes).array::<4>())
             else {
-                return Ok(DisplayJtTopologyArrays::default());
+                unread.note(&element.id, "truncated vertex attribute count");
+                continue;
             };
             (assemble_u32_le(attribute_bytes), 20)
         };
         if i32::try_from(topological_vertex_count).is_err()
             || i32::try_from(vertex_attribute_count).is_err()
         {
-            return Ok(DisplayJtTopologyArrays::default());
+            unread.note(&element.id, "vertex count exceeds i32");
+            continue;
         }
         let arrays = &representation[cursor + vertex_header_byte_len..];
         let (Ok(topology_byte_len), Ok(compressed_arrays_byte_len)) =
             (u32::try_from(cursor), u32::try_from(arrays.len()))
         else {
-            return Ok(DisplayJtTopologyArrays::default());
+            unread.note(&element.id, "topology byte length exceeds u32");
+            continue;
         };
         let representation_source_offset = element.source_offset + 45;
         if topological_vertex_count != 0 {
             let Some(coordinate_header) = View::over_retained(arrays).array::<32>() else {
-                return Ok(DisplayJtTopologyArrays::default());
+                unread.note(&element.id, "truncated coordinate array header");
+                continue;
             };
             let [n0, n1, n2, n3, component_count, ranges @ ..] = coordinate_header;
             let unique_vertex_count = assemble_u32_le([n0, n1, n2, n3]);
             if unique_vertex_count != topological_vertex_count || component_count != 3 {
-                return Ok(DisplayJtTopologyArrays::default());
+                unread.note(&element.id, "invalid coordinate array header");
+                continue;
             }
             let mut component_ranges = [QuantizedRange::ZERO; 3];
             let mut component_quantization_bits = [0; 3];
@@ -2626,10 +2709,12 @@ pub(super) fn display_jt_topology_packet_sequences(
                 let minimum = assemble_f32_le([m0, m1, m2, m3]);
                 let maximum = assemble_f32_le([x0, x1, x2, x3]);
                 let Some(range) = QuantizedRange::new(minimum, maximum) else {
-                    return Ok(DisplayJtTopologyArrays::default());
+                    unread.note(&element.id, "invalid coordinate quantization range");
+                    continue 'lods;
                 };
                 if bits > 32 || bits != quantization[0] {
-                    return Ok(DisplayJtTopologyArrays::default());
+                    unread.note(&element.id, "invalid coordinate quantization width");
+                    continue 'lods;
                 }
                 component_ranges[component] = range;
                 component_quantization_bits[component] = bits;
@@ -2637,10 +2722,12 @@ pub(super) fn display_jt_topology_packet_sequences(
             let compressed_components = &arrays[32..];
             let Ok(compressed_components_byte_len) = u32::try_from(compressed_components.len())
             else {
-                return Ok(DisplayJtTopologyArrays::default());
+                unread.note(&element.id, "coordinate payload length exceeds u32");
+                continue;
             };
             let Ok(vertex_header_byte_len_u64) = u64::try_from(vertex_header_byte_len) else {
-                return Ok(DisplayJtTopologyArrays::default());
+                unread.note(&element.id, "vertex header length exceeds u64");
+                continue;
             };
 
             ctx.charge_entities(1, "nx JT coordinate headers")?;
@@ -2695,65 +2782,90 @@ pub(super) fn display_jt_topology_packet_sequences(
     })
 }
 
+fn decode_jt_vertex_arrays<H, V, R>(
+    ctx: &DecodeContext<'_>,
+    unread: &mut DisplayJtUnreadReasons,
+    headers: &[H],
+    (charge_label, id_of): (&'static str, impl Fn(&H) -> &str),
+    mut decode: impl FnMut(&H) -> Result<JtStep<(u64, DecodedVertexArray<V>)>, CodecError>,
+    mut build: impl FnMut(&H, u64, DecodedVertexArray<V>, u32) -> R,
+) -> Result<Vec<R>, CodecError> {
+    let mut arrays = Vec::new();
+    for header in headers {
+        let (source_offset, decoded) = match decode(header)? {
+            JtStep::Skip => continue,
+            JtStep::Reject(reason) => {
+                unread.note(id_of(header), reason);
+                continue;
+            }
+            JtStep::Take(value) => value,
+        };
+        let Ok(byte_len) = u32::try_from(decoded.byte_len) else {
+            unread.note(id_of(header), "vertex array length exceeds u32");
+            continue;
+        };
+        ctx.charge_entities(1, charge_label)?;
+        arrays.push(build(header, source_offset, decoded, byte_len));
+    }
+    Ok(arrays)
+}
+
 pub(super) fn display_jt_vertex_coordinates(
     ctx: &DecodeContext<'_>,
     work_bound: &ArithmeticWorkBound,
     container: &Container,
     headers: &[DisplayJtVertexCoordinateArrayHeader],
+    unread: &mut DisplayJtUnreadReasons,
 ) -> Result<Vec<DisplayJtVertexCoordinates>, CodecError> {
-    let mut arrays = Vec::new();
-    for header in headers {
-        let Some(start) = header.source_offset.checked_add(32) else {
-            return Ok(Vec::new());
-        };
-        let Some(bytes) =
-            container.bounded_entry_bytes(start, u64::from(header.compressed_components_byte_len))
-        else {
-            return Ok(Vec::new());
-        };
-        let Some(DecodedVertexArray {
-            values: points_m,
-            hash: coordinate_hash,
-            byte_len: consumed,
-        }) = decode_vertex_coordinates(
-            ctx,
-            work_bound,
-            bytes,
-            cadmpeg_core::decode::index_from_u32(header.unique_vertex_count),
-            header.component_ranges,
-            *header.component_quantization_bits,
-        )?
-        else {
-            return Ok(Vec::new());
-        };
-        let Ok(consumed) = u32::try_from(consumed) else {
-            return Ok(Vec::new());
-        };
-
-        ctx.charge_entities(1, "nx JT vertex coordinates")?;
-
-        arrays.push(DisplayJtVertexCoordinates {
+    decode_jt_vertex_arrays(
+        ctx,
+        unread,
+        headers,
+        ("nx JT vertex coordinates", |h| h.id.as_str()),
+        |header| {
+            let Some(start) = header.source_offset.checked_add(32) else {
+                return Ok(JtStep::Reject("coordinate offset overflow"));
+            };
+            let Some(bytes) = container
+                .bounded_entry_bytes(start, u64::from(header.compressed_components_byte_len))
+            else {
+                return Ok(JtStep::Reject("coordinate span out of bounds"));
+            };
+            let Some(decoded) = decode_vertex_coordinates(
+                ctx,
+                work_bound,
+                bytes,
+                cadmpeg_core::decode::index_from_u32(header.unique_vertex_count),
+                header.component_ranges,
+                *header.component_quantization_bits,
+            )?
+            else {
+                return Ok(JtStep::Reject("malformed coordinate array"));
+            };
+            Ok(JtStep::Take((start, decoded)))
+        },
+        |header, source_offset, decoded, byte_len| DisplayJtVertexCoordinates {
             id: header
                 .id
                 .replacen("coordinate-array-header", "vertex-coordinates", 1),
             header: header.id.clone(),
-            points_m,
-            coordinate_hash,
-            byte_len: consumed,
-            source_offset: header.source_offset + 32,
-        });
-    }
-    Ok(arrays)
+            points_m: decoded.values,
+            coordinate_hash: decoded.hash,
+            byte_len,
+            source_offset,
+        },
+    )
 }
 
 pub(super) fn display_jt_polygon_meshes(
     ctx: &DecodeContext<'_>,
     sequences: &[DisplayJtTopologyPacketSequence],
     coordinate_headers: &[DisplayJtVertexCoordinateArrayHeader],
+    unread: &mut DisplayJtUnreadReasons,
 ) -> Result<Vec<DisplayJtPolygonMesh>, CodecError> {
     let headers_by_element = first_by_key(coordinate_headers, |header| header.element.as_str());
     let mut meshes = Vec::new();
-    for sequence in sequences {
+    'seqs: for sequence in sequences {
         let values = |role: TopologyPacketRole| {
             sequence
                 .packets
@@ -2763,33 +2875,39 @@ pub(super) fn display_jt_polygon_meshes(
                 .as_deref()
         };
         let Some(valences) = values(TopologyPacketRole::VertexValences) else {
-            return Ok(Vec::new());
+            unread.note(&sequence.id, "missing vertex valence packet");
+            continue;
         };
         if valences.is_empty() {
             continue;
         }
         let Some(coordinate_header) = headers_by_element.get(sequence.element.as_str()) else {
-            return Ok(Vec::new());
+            unread.note(&sequence.id, "missing coordinate header for mesh");
+            continue;
         };
         let mut degrees = Vec::new();
         for context in TopologyContext::ALL {
             let Some(lane) = values(TopologyPacketRole::FaceDegrees(context)) else {
-                return Ok(Vec::new());
+                unread.note(&sequence.id, "missing face degree packet");
+                continue 'seqs;
             };
             degrees.push(lane);
         }
         let mut attribute_masks = Vec::new();
         for context in TopologyContext::ALL {
             let Some(lane) = values(TopologyPacketRole::FaceAttributeMasks(context)) else {
-                return Ok(Vec::new());
+                unread.note(&sequence.id, "missing face attribute mask packet");
+                continue 'seqs;
             };
             attribute_masks.push(lane);
         }
         let Some(context_7_next_30) = values(TopologyPacketRole::FaceAttributeMasks7Next30) else {
-            return Ok(Vec::new());
+            unread.note(&sequence.id, "missing context-7 next-30 mask packet");
+            continue;
         };
         let Some(context_7_upper_4) = values(TopologyPacketRole::FaceAttributeMasks7Upper4) else {
-            return Ok(Vec::new());
+            unread.note(&sequence.id, "missing context-7 upper-4 mask packet");
+            continue;
         };
         let mut large_lanes = Vec::new();
         for packet in sequence.packets.iter().filter(|packet| {
@@ -2799,7 +2917,8 @@ pub(super) fn display_jt_polygon_meshes(
             )
         }) {
             let Some(lane) = packet.values.as_deref() else {
-                return Ok(Vec::new());
+                unread.note(&sequence.id, "missing high-degree mask packet");
+                continue 'seqs;
             };
             large_lanes.push(lane);
         }
@@ -2812,7 +2931,8 @@ pub(super) fn display_jt_polygon_meshes(
             <[_; 8]>::try_from(degrees),
             <[_; 8]>::try_from(attribute_masks),
         ) else {
-            return Ok(Vec::new());
+            unread.note(&sequence.id, "invalid topology context lane count");
+            continue;
         };
         let Some(polygons) = topology::decode(
             ctx,
@@ -2832,7 +2952,8 @@ pub(super) fn display_jt_polygon_meshes(
             },
         )?
         else {
-            return Ok(Vec::new());
+            unread.note(&sequence.id, "malformed dual-mesh topology");
+            continue;
         };
         if polygons.iter().any(|polygon| {
             polygon
@@ -2840,7 +2961,8 @@ pub(super) fn display_jt_polygon_meshes(
                 .iter()
                 .any(|&(index, _)| index >= coordinate_header.unique_vertex_count)
         }) {
-            return Ok(Vec::new());
+            unread.note(&sequence.id, "polygon vertex index out of bounds");
+            continue;
         }
 
         let mesh = DisplayJtPolygonMesh {
@@ -2856,6 +2978,46 @@ pub(super) fn display_jt_polygon_meshes(
     Ok(meshes)
 }
 
+fn decode_jt_vertex_attribute_arrays<V, R>(
+    (ctx, unread): (&DecodeContext<'_>, &mut DisplayJtUnreadReasons),
+    container: &Container,
+    vertex_headers: &[DisplayJtCompressedVertexRecordsHeader],
+    (binding_mask, charge_label): (u64, &'static str),
+    mut start_offset: impl FnMut(&DisplayJtCompressedVertexRecordsHeader) -> Option<u64>,
+    mut decode: impl FnMut(
+        &[u8],
+        usize,
+        &DisplayJtCompressedVertexRecordsHeader,
+    ) -> Result<Option<DecodedVertexArray<V>>, CodecError>,
+    build: impl FnMut(&DisplayJtCompressedVertexRecordsHeader, u64, DecodedVertexArray<V>, u32) -> R,
+) -> Result<Vec<R>, CodecError> {
+    decode_jt_vertex_arrays(
+        ctx,
+        unread,
+        vertex_headers,
+        (charge_label, |h| h.id.as_str()),
+        |vertex_header| {
+            if vertex_header.vertex_attribute_count == 0
+                || vertex_header.vertex_bindings & binding_mask == 0
+            {
+                return Ok(JtStep::Skip);
+            }
+            let Some(source_offset) = start_offset(vertex_header) else {
+                return Ok(JtStep::Reject("missing predecessor vertex array"));
+            };
+            let Some(bytes) = container.bounded_entry_tail(source_offset) else {
+                return Ok(JtStep::Reject("vertex attribute tail out of bounds"));
+            };
+            let count = cadmpeg_core::decode::index_from_u32(vertex_header.vertex_attribute_count);
+            let Some(decoded) = decode(bytes, count, vertex_header)? else {
+                return Ok(JtStep::Reject("malformed vertex attribute array"));
+            };
+            Ok(JtStep::Take((source_offset, decoded)))
+        },
+        build,
+    )
+}
+
 pub(super) fn display_jt_vertex_normals(
     ctx: &DecodeContext<'_>,
     work_bound: &ArithmeticWorkBound,
@@ -2863,49 +3025,27 @@ pub(super) fn display_jt_vertex_normals(
     vertex_headers: &[DisplayJtCompressedVertexRecordsHeader],
     coordinate_headers: &[DisplayJtVertexCoordinateArrayHeader],
     coordinates: &[DisplayJtVertexCoordinates],
+    unread: &mut DisplayJtUnreadReasons,
 ) -> Result<Vec<DisplayJtVertexNormals>, CodecError> {
     let coordinates_by_element = element_coordinates(coordinate_headers, coordinates);
-    let mut arrays = Vec::new();
-    for vertex_header in vertex_headers {
-        if vertex_header.vertex_attribute_count == 0 || vertex_header.vertex_bindings & 0x8 == 0 {
-            continue;
-        }
-        let Some(source_offset) = past_coordinates(&coordinates_by_element, vertex_header) else {
-            return Ok(Vec::new());
-        };
-        let Some(bytes) = container.bounded_entry_tail(source_offset) else {
-            return Ok(Vec::new());
-        };
-        let Some(DecodedVertexArray {
-            values: normals,
-            hash: normal_hash,
-            byte_len,
-        }) = decode_vertex_normals(
-            ctx,
-            work_bound,
-            bytes,
-            cadmpeg_core::decode::index_from_u32(vertex_header.vertex_attribute_count),
-            vertex_header.normal_quantization_factor,
-        )?
-        else {
-            return Ok(Vec::new());
-        };
-        let Ok(byte_len) = u32::try_from(byte_len) else {
-            return Ok(Vec::new());
-        };
-
-        ctx.charge_entities(1, "nx JT vertex normals")?;
-
-        arrays.push(DisplayJtVertexNormals {
-            id: format!("{}-vertex-normals", vertex_header.element),
-            vertex_records_header: vertex_header.id.clone(),
-            normals,
-            normal_hash,
+    decode_jt_vertex_attribute_arrays(
+        (ctx, unread),
+        container,
+        vertex_headers,
+        (0x8, "nx JT vertex normals"),
+        |h| past_coordinates(&coordinates_by_element, h),
+        |bytes, count, h| {
+            decode_vertex_normals(ctx, work_bound, bytes, count, h.normal_quantization_factor)
+        },
+        |h, source_offset, decoded, byte_len| DisplayJtVertexNormals {
+            id: format!("{}-vertex-normals", h.element),
+            vertex_records_header: h.id.clone(),
+            normals: decoded.values,
+            normal_hash: decoded.hash,
             byte_len,
             source_offset,
-        });
-    }
-    Ok(arrays)
+        },
+    )
 }
 
 pub(super) fn display_jt_vertex_colors(
@@ -2915,53 +3055,28 @@ pub(super) fn display_jt_vertex_colors(
     vertex_headers: &[DisplayJtCompressedVertexRecordsHeader],
     coordinate_headers: &[DisplayJtVertexCoordinateArrayHeader],
     coordinates: &[DisplayJtVertexCoordinates],
-    normals: &[DisplayJtVertexNormals],
+    (normals, unread): (&[DisplayJtVertexNormals], &mut DisplayJtUnreadReasons),
 ) -> Result<Vec<DisplayJtVertexColors>, CodecError> {
     let coordinates_by_element = element_coordinates(coordinate_headers, coordinates);
     let normals_by_header = first_by_key(normals, |normal| normal.vertex_records_header.as_str());
-    let mut arrays = Vec::new();
-    for vertex_header in vertex_headers {
-        if vertex_header.vertex_attribute_count == 0 || vertex_header.vertex_bindings & 0x30 == 0 {
-            continue;
-        }
-        let Some(source_offset) =
-            past_normals(&coordinates_by_element, &normals_by_header, vertex_header)
-        else {
-            return Ok(Vec::new());
-        };
-        let Some(bytes) = container.bounded_entry_tail(source_offset) else {
-            return Ok(Vec::new());
-        };
-        let Some(DecodedVertexArray {
-            values: colors,
-            hash: color_hash,
-            byte_len,
-        }) = decode_vertex_colors(
-            ctx,
-            work_bound,
-            bytes,
-            cadmpeg_core::decode::index_from_u32(vertex_header.vertex_attribute_count),
-            vertex_header.color_quantization_bits,
-        )?
-        else {
-            return Ok(Vec::new());
-        };
-        let Ok(byte_len) = u32::try_from(byte_len) else {
-            return Ok(Vec::new());
-        };
-
-        ctx.charge_entities(1, "nx JT vertex colors")?;
-
-        arrays.push(DisplayJtVertexColors {
-            id: format!("{}-vertex-colors", vertex_header.element),
-            vertex_records_header: vertex_header.id.clone(),
-            colors,
-            color_hash,
+    decode_jt_vertex_attribute_arrays(
+        (ctx, unread),
+        container,
+        vertex_headers,
+        (0x30, "nx JT vertex colors"),
+        |h| past_normals(&coordinates_by_element, &normals_by_header, h),
+        |bytes, count, h| {
+            decode_vertex_colors(ctx, work_bound, bytes, count, h.color_quantization_bits)
+        },
+        |h, source_offset, decoded, byte_len| DisplayJtVertexColors {
+            id: format!("{}-vertex-colors", h.element),
+            vertex_records_header: h.id.clone(),
+            colors: decoded.values,
+            color_hash: decoded.hash,
             byte_len,
             source_offset,
-        });
-    }
-    Ok(arrays)
+        },
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -2978,6 +3093,7 @@ pub(super) fn display_jt_vertex_texture_coordinates(
     ctx: &DecodeContext<'_>,
     work_bound: &ArithmeticWorkBound,
     inputs: DisplayJtTextureCoordinateInputs<'_, '_>,
+    unread: &mut DisplayJtUnreadReasons,
 ) -> Result<Vec<DisplayJtVertexTextureCoordinates>, CodecError> {
     let DisplayJtTextureCoordinateInputs {
         container,
@@ -2991,14 +3107,18 @@ pub(super) fn display_jt_vertex_texture_coordinates(
     let normals_by_header = first_by_key(normals, |normal| normal.vertex_records_header.as_str());
     let colors_by_header = first_by_key(colors, |color| color.vertex_records_header.as_str());
     let mut arrays = Vec::new();
-    for vertex_header in vertex_headers {
+    'headers: for vertex_header in vertex_headers {
         if !(0..8)
             .any(|channel| vertex_header.vertex_bindings & (0xf_u64 << (8 + 4 * channel)) != 0)
         {
             continue;
         }
         if vertex_header.vertex_attribute_count == 0 {
-            return Ok(Vec::new());
+            unread.note(
+                &vertex_header.id,
+                "texture bindings with zero attribute count",
+            );
+            continue;
         }
         let Some(mut source_offset) = past_colors(
             &coordinates_by_element,
@@ -3006,13 +3126,18 @@ pub(super) fn display_jt_vertex_texture_coordinates(
             &colors_by_header,
             vertex_header,
         ) else {
-            return Ok(Vec::new());
+            unread.note(
+                &vertex_header.id,
+                "missing predecessor array before texture coords",
+            );
+            continue;
         };
         for channel in (0..8)
             .filter(|channel| vertex_header.vertex_bindings & (0xf_u64 << (8 + 4 * channel)) != 0)
         {
             let Some(bytes) = container.bounded_entry_tail(source_offset) else {
-                return Ok(Vec::new());
+                unread.note(&vertex_header.id, "texture coordinate tail out of bounds");
+                continue 'headers;
             };
             let Some(DecodedVertexArray {
                 values,
@@ -3026,10 +3151,12 @@ pub(super) fn display_jt_vertex_texture_coordinates(
                 vertex_header.texture_quantization_bits,
             )?
             else {
-                return Ok(Vec::new());
+                unread.note(&vertex_header.id, "malformed texture coordinate array");
+                continue 'headers;
             };
             let Ok(byte_len) = u32::try_from(byte_len) else {
-                return Ok(Vec::new());
+                unread.note(&vertex_header.id, "texture coordinate length exceeds u32");
+                continue 'headers;
             };
 
             ctx.charge_entities(1, "nx JT texture coordinates")?;
@@ -3045,7 +3172,8 @@ pub(super) fn display_jt_vertex_texture_coordinates(
                 source_offset,
             });
             let Some(next) = source_offset.checked_add(u64::from(byte_len)) else {
-                return Ok(Vec::new());
+                unread.note(&vertex_header.id, "texture coordinate offset overflow");
+                continue 'headers;
             };
             source_offset = next;
         }
@@ -3068,6 +3196,7 @@ pub(super) fn display_jt_vertex_flags(
     ctx: &DecodeContext<'_>,
     work_bound: &ArithmeticWorkBound,
     inputs: DisplayJtVertexFlagInputs<'_, '_>,
+    unread: &mut DisplayJtUnreadReasons,
 ) -> Result<Vec<DisplayJtVertexFlags>, CodecError> {
     let DisplayJtVertexFlagInputs {
         container,
@@ -3088,7 +3217,7 @@ pub(super) fn display_jt_vertex_flags(
         )
     });
     let mut arrays = Vec::new();
-    for vertex_header in vertex_headers {
+    'headers: for vertex_header in vertex_headers {
         if vertex_header.vertex_attribute_count == 0 || vertex_header.vertex_bindings & 0x40 == 0 {
             continue;
         }
@@ -3098,7 +3227,11 @@ pub(super) fn display_jt_vertex_flags(
             &colors_by_header,
             vertex_header,
         ) else {
-            return Ok(Vec::new());
+            unread.note(
+                &vertex_header.id,
+                "missing predecessor array before vertex flags",
+            );
+            continue;
         };
         for channel in (0..8)
             .filter(|channel| vertex_header.vertex_bindings & (0xf_u64 << (8 + 4 * channel)) != 0)
@@ -3106,15 +3239,21 @@ pub(super) fn display_jt_vertex_flags(
             let Some(array) =
                 texture_coordinates_by_channel.get(&(vertex_header.id.as_str(), channel))
             else {
-                return Ok(Vec::new());
+                unread.note(
+                    &vertex_header.id,
+                    "missing texture array before vertex flags",
+                );
+                continue 'headers;
             };
             let Some(next) = source_offset.checked_add(u64::from(array.byte_len)) else {
-                return Ok(Vec::new());
+                unread.note(&vertex_header.id, "vertex flag offset overflow");
+                continue 'headers;
             };
             source_offset = next;
         }
         let Some(bytes) = container.bounded_entry_tail(source_offset) else {
-            return Ok(Vec::new());
+            unread.note(&vertex_header.id, "vertex flag tail out of bounds");
+            continue;
         };
         let Some((values, byte_len)) = decode_vertex_flags(
             ctx,
@@ -3123,10 +3262,12 @@ pub(super) fn display_jt_vertex_flags(
             cadmpeg_core::decode::index_from_u32(vertex_header.vertex_attribute_count),
         )?
         else {
-            return Ok(Vec::new());
+            unread.note(&vertex_header.id, "malformed vertex flag array");
+            continue;
         };
         let Ok(byte_len) = u32::try_from(byte_len) else {
-            return Ok(Vec::new());
+            unread.note(&vertex_header.id, "vertex flag length exceeds u32");
+            continue;
         };
 
         ctx.charge_entities(1, "nx JT vertex flags")?;
@@ -3147,6 +3288,7 @@ pub(super) fn display_jt_compressed_element_sequences(
     ctx: &DecodeContext<'_>,
     container: &Container,
     segments: &[DisplayJtSegment],
+    unread: &mut DisplayJtUnreadReasons,
 ) -> Result<
     (
         Vec<DisplayJtCompressedElement>,
@@ -3161,10 +3303,12 @@ pub(super) fn display_jt_compressed_element_sequences(
         .filter(|segment| segment.compression.is_some())
     {
         let Some(inflated) = inflate_display_jt_segment(cache, ctx, container, segment)? else {
-            return Ok((Vec::new(), Vec::new()));
+            unread.note(&segment.document, "segment inflation failed");
+            continue;
         };
         let Some((parsed, framed_end)) = inflated.elements() else {
-            return Ok((Vec::new(), Vec::new()));
+            unread.note(&segment.document, "malformed inflated element sequence");
+            continue;
         };
         let mut element_ids = Vec::new();
         for (ordinal, element) in parsed.iter().enumerate() {
@@ -3221,27 +3365,32 @@ pub(super) fn display_jt_string_property_atoms(
     ctx: &DecodeContext<'_>,
     container: &Container,
     segments: &[DisplayJtSegment],
+    unread: &mut DisplayJtUnreadReasons,
 ) -> Result<Vec<DisplayJtStringPropertyAtom>, CodecError> {
     let mut atoms = Vec::new();
-    for segment in segments.iter().filter(|segment| segment.segment_type == 31) {
+    'segments: for segment in segments.iter().filter(|segment| segment.segment_type == 31) {
         if segment.compression.is_none() {
             continue;
         }
         let Some(inflated) = inflate_display_jt_segment(cache, ctx, container, segment)? else {
-            return Ok(Vec::new());
+            unread.note(&segment.document, "property segment inflation failed");
+            continue;
         };
         let Some((elements, _)) = inflated.elements() else {
-            return Ok(Vec::new());
+            unread.note(&segment.document, "malformed property element sequence");
+            continue;
         };
         for (ordinal, element) in elements.iter().enumerate() {
             if element.object_type_id != STRING_PROPERTY_ATOM_TYPE || element.object_base_type != 5
             {
-                return Ok(Vec::new());
+                unread.note(&segment.document, "unexpected string property atom type");
+                continue 'segments;
             }
             let Some(value) =
                 parse_jt9_string_property_atom_body(ctx, &inflated.bytes[element.body.clone()])?
             else {
-                return Ok(Vec::new());
+                unread.note(&segment.document, "malformed string property atom body");
+                continue 'segments;
             };
 
             ctx.charge_entities(1, "store DisplayJT string property atom")?;
@@ -3262,6 +3411,7 @@ pub(super) fn display_jt_shape_lod_bindings(
     ctx: &DecodeContext<'_>,
     container: &Container,
     segments: &[DisplayJtSegment],
+    unread: &mut DisplayJtUnreadReasons,
 ) -> Result<Vec<DisplayJtShapeLodBinding>, CodecError> {
     let mut targets = BTreeMap::new();
     for segment in segments.iter().filter(|s| s.segment_type == 7) {
@@ -3272,20 +3422,23 @@ pub(super) fn display_jt_shape_lod_bindings(
         );
     }
     let mut bindings = Vec::new();
-    for scene_segment in segments.iter().filter(|segment| segment.segment_type == 1) {
+    'segments: for scene_segment in segments.iter().filter(|segment| segment.segment_type == 1) {
         if scene_segment.compression.is_none() {
             continue;
         }
         let Some(inflated) = inflate_display_jt_segment(cache, ctx, container, scene_segment)?
         else {
-            return Ok(Vec::new());
+            unread.note(&scene_segment.document, "scene segment inflation failed");
+            continue;
         };
         let Some((_, scene_end)) = inflated.elements() else {
-            return Ok(Vec::new());
+            unread.note(&scene_segment.document, "malformed scene element sequence");
+            continue;
         };
         let tail = &inflated.bytes[scene_end..];
         let Some((property_atoms, property_table_offset)) = parse_element_sequence(tail) else {
-            return Ok(Vec::new());
+            unread.note(&scene_segment.document, "malformed property atom sequence");
+            continue;
         };
         let mut strings = BTreeMap::new();
         let mut late_loaded = BTreeMap::new();
@@ -3293,14 +3446,19 @@ pub(super) fn display_jt_shape_lod_bindings(
             let body = &tail[atom.body];
             if atom.object_type_id == STRING_PROPERTY_ATOM_TYPE && atom.object_base_type == 5 {
                 let Some(value) = parse_jt9_string_property_atom_body(ctx, body)? else {
-                    return Ok(Vec::new());
+                    unread.note(&scene_segment.document, "malformed string property atom");
+                    continue 'segments;
                 };
                 strings.insert(atom.object_id, value);
             } else if atom.object_type_id == LATE_LOADED_PROPERTY_ATOM_TYPE
                 && atom.object_base_type == 8
             {
                 let Some(prop) = parse_jt9_late_loaded_property_atom_body(body) else {
-                    return Ok(Vec::new());
+                    unread.note(
+                        &scene_segment.document,
+                        "malformed late-loaded property atom",
+                    );
+                    continue 'segments;
                 };
                 late_loaded.insert(
                     atom.object_id,
@@ -3318,25 +3476,30 @@ pub(super) fn display_jt_shape_lod_bindings(
         let table = &tail[property_table_offset..];
         let mut table_view = View::over_retained(table);
         let Some(table_version) = table_view.u16_le() else {
-            return Ok(Vec::new());
+            unread.note(&scene_segment.document, "truncated property table version");
+            continue;
         };
         let Some(table_count) = table_view.u32_le() else {
-            return Ok(Vec::new());
+            unread.note(&scene_segment.document, "truncated property table count");
+            continue;
         };
         for table_ordinal in 0..table_count {
             let Some(shape_node_object_id) = table_view.u32_le() else {
-                return Ok(Vec::new());
+                unread.note(&scene_segment.document, "truncated property table node id");
+                continue 'segments;
             };
             let mut pair_ordinal = 0u32;
             loop {
                 let Some(key_object_id) = table_view.u32_le() else {
-                    return Ok(Vec::new());
+                    unread.note(&scene_segment.document, "truncated property table key id");
+                    continue 'segments;
                 };
                 if key_object_id == 0 {
                     break;
                 }
                 let Some(value_object_id) = table_view.u32_le() else {
-                    return Ok(Vec::new());
+                    unread.note(&scene_segment.document, "truncated property table value id");
+                    continue 'segments;
                 };
                 if strings.get(&key_object_id).map(String::as_str) == Some(SHAPE_IMPLEMENTATION_KEY)
                 {
@@ -3349,15 +3512,24 @@ pub(super) fn display_jt_shape_lod_bindings(
                         reserved_value,
                     )) = late_loaded.get(&value_object_id)
                     else {
-                        return Ok(Vec::new());
+                        unread.note(
+                            &scene_segment.document,
+                            "missing late-loaded shape property",
+                        );
+                        continue 'segments;
                     };
                     let Some(Some(target)) =
                         targets.get(&(scene_segment.document.as_str(), *segment_id))
                     else {
-                        return Ok(Vec::new());
+                        unread.note(
+                            &scene_segment.document,
+                            "unresolved shape LOD target segment",
+                        );
+                        continue 'segments;
                     };
                     if *segment_type != 7 {
-                        return Ok(Vec::new());
+                        unread.note(&scene_segment.document, "invalid shape LOD target type");
+                        continue 'segments;
                     }
                     ctx.charge_entities(1, "store DisplayJT shape LOD binding")?;
                     bindings.push(DisplayJtShapeLodBinding {
@@ -3383,14 +3555,14 @@ pub(super) fn display_jt_shape_lod_bindings(
             }
         }
         if !table_view.is_empty() {
-            return Ok(Vec::new());
+            unread.note(&scene_segment.document, "trailing bytes in property table");
         }
     }
     Ok(bindings)
 }
 enum JtStep<T> {
     Skip,
-    Reject,
+    Reject(&'static str),
     Take(T),
 }
 
@@ -3420,31 +3592,38 @@ fn pre_jt10_segment(document: &DisplayJtDocument, segment: &DisplayJtSegment) ->
 
 fn decode_jt_scene_elements<T>(
     cache: &mut DisplayJtInflations,
-    ctx: &DecodeContext<'_>,
-    container: &Container,
-    segments: &[DisplayJtSegment],
-    documents: &[DisplayJtDocument],
+    (ctx, unread): (&DecodeContext<'_>, &mut DisplayJtUnreadReasons),
+    (container, segments, documents): (&Container, &[DisplayJtSegment], &[DisplayJtDocument]),
     admit: impl Fn(&DisplayJtDocument, &DisplayJtSegment) -> JtStep<()>,
     mut decode: impl FnMut(JtSceneElement<'_>) -> Result<JtStep<T>, CodecError>,
 ) -> Result<Vec<T>, CodecError> {
     let mut records = Vec::new();
-    for segment in segments.iter().filter(|segment| segment.segment_type == 1) {
+    'segments: for segment in segments.iter().filter(|segment| segment.segment_type == 1) {
         let Some(document) = documents
             .iter()
             .find(|document| document.id == segment.document)
         else {
-            return Ok(Vec::new());
+            unread.note(
+                &segment.document,
+                "missing owning document for scene segment",
+            );
+            continue;
         };
         match admit(document, segment) {
             JtStep::Skip => continue,
-            JtStep::Reject => return Ok(Vec::new()),
+            JtStep::Reject(reason) => {
+                unread.note(&segment.document, reason);
+                continue;
+            }
             JtStep::Take(()) => {}
         }
         let Some(inflated) = inflate_display_jt_segment(cache, ctx, container, segment)? else {
-            return Ok(Vec::new());
+            unread.note(&segment.document, "scene segment inflation failed");
+            continue;
         };
         let Some((elements, _)) = inflated.elements() else {
-            return Ok(Vec::new());
+            unread.note(&segment.document, "malformed scene element sequence");
+            continue;
         };
         for (ordinal, element) in elements.iter().enumerate() {
             let scene = JtSceneElement {
@@ -3456,12 +3635,59 @@ fn decode_jt_scene_elements<T>(
             };
             match decode(scene)? {
                 JtStep::Skip => {}
-                JtStep::Reject => return Ok(Vec::new()),
+                JtStep::Reject(reason) => {
+                    unread.note(&segment.document, reason);
+                    continue 'segments;
+                }
                 JtStep::Take(record) => records.push(record),
             }
         }
     }
     Ok(records)
+}
+
+fn family_data_digest(family_data: &[u8]) -> Result<(u32, Sha256Digest), CodecError> {
+    Ok((
+        u32::try_from(family_data.len())
+            .map_err(|_| CodecError::malformed("DisplayJT count exceeds u32"))?,
+        Sha256Digest::digest(family_data),
+    ))
+}
+
+fn decode_typed_scene_elements<P, R>(
+    cache: &mut DisplayJtInflations,
+    (ctx, unread): (&DecodeContext<'_>, &mut DisplayJtUnreadReasons),
+    scene: (&Container, &[DisplayJtSegment], &[DisplayJtDocument]),
+    admit: impl Fn(&DisplayJtDocument, &DisplayJtSegment) -> JtStep<()>,
+    (type_guid, expected_base_type, charge_label): ([u8; 16], Option<u8>, &'static str),
+    mut parse: impl FnMut(&[u8]) -> Result<Option<P>, CodecError>,
+    mut build: impl FnMut(&DisplayJtSegment, usize, &ParsedJtElement, P) -> R,
+) -> Result<Vec<R>, CodecError> {
+    decode_jt_scene_elements(
+        cache,
+        (ctx, unread),
+        scene,
+        admit,
+        |JtSceneElement {
+             segment,
+             ordinal,
+             element,
+             body,
+             ..
+         }| {
+            if element.object_type_id != type_guid {
+                return Ok(JtStep::Skip);
+            }
+            if expected_base_type.is_some_and(|expected| element.object_base_type != expected) {
+                return Ok(JtStep::Reject("unexpected scene element base type"));
+            }
+            let Some(parsed) = parse(body)? else {
+                return Ok(JtStep::Reject("malformed scene element body"));
+            };
+            ctx.charge_entities(1, charge_label)?;
+            Ok(JtStep::Take(build(segment, ordinal, element, parsed)))
+        },
+    )
 }
 
 pub(super) fn display_jt_base_node_data(
@@ -3470,13 +3696,12 @@ pub(super) fn display_jt_base_node_data(
     container: &Container,
     segments: &[DisplayJtSegment],
     documents: &[DisplayJtDocument],
+    unread: &mut DisplayJtUnreadReasons,
 ) -> Result<Vec<DisplayJtBaseNodeData>, CodecError> {
     decode_jt_scene_elements(
         cache,
-        ctx,
-        container,
-        segments,
-        documents,
+        (ctx, unread),
+        (container, segments, documents),
         |_, segment| {
             if segment.compression.is_none() {
                 JtStep::Skip
@@ -3497,9 +3722,10 @@ pub(super) fn display_jt_base_node_data(
             let Some((version, flags, attribute_object_ids, family_data)) =
                 parse_base_node_body(body, document.version.major())
             else {
-                return Ok(JtStep::Reject);
+                return Ok(JtStep::Reject("malformed base node body"));
             };
             let attribute_object_ids = read_object_ids(attribute_object_ids);
+            let (family_data_byte_len, family_data_sha256) = family_data_digest(family_data)?;
 
             ctx.charge_entities(1, "store DisplayJT base node")?;
 
@@ -3511,9 +3737,8 @@ pub(super) fn display_jt_base_node_data(
                 version,
                 flags,
                 attribute_object_ids,
-                family_data_byte_len: u32::try_from(family_data.len())
-                    .map_err(|_| CodecError::malformed("DisplayJT count exceeds u32"))?,
-                family_data_sha256: Sha256Digest::digest(family_data),
+                family_data_byte_len,
+                family_data_sha256,
                 source_offset: segment.source_offset + 24,
             }))
         },
@@ -3525,13 +3750,12 @@ pub(super) fn display_jt_group_node_data(
     container: &Container,
     segments: &[DisplayJtSegment],
     documents: &[DisplayJtDocument],
+    unread: &mut DisplayJtUnreadReasons,
 ) -> Result<Vec<DisplayJtGroupNodeData>, CodecError> {
     decode_jt_scene_elements(
         cache,
-        ctx,
-        container,
-        segments,
-        documents,
+        (ctx, unread),
+        (container, segments, documents),
         jt9_compressed_segment,
         |JtSceneElement {
              segment,
@@ -3545,12 +3769,13 @@ pub(super) fn display_jt_group_node_data(
             }
             let Some((version, child_object_ids, family_data)) = parse_jt9_group_node_body(body)
             else {
-                return Ok(JtStep::Reject);
+                return Ok(JtStep::Reject("malformed group node body"));
             };
             let child_object_ids = read_object_ids(child_object_ids);
             if version != 1 {
-                return Ok(JtStep::Reject);
+                return Ok(JtStep::Reject("unsupported group node version"));
             }
+            let (family_data_byte_len, family_data_sha256) = family_data_digest(family_data)?;
 
             ctx.charge_entities(1, "store DisplayJT group node")?;
 
@@ -3560,9 +3785,8 @@ pub(super) fn display_jt_group_node_data(
                 object_id: element.object_id,
                 version,
                 child_object_ids,
-                family_data_byte_len: u32::try_from(family_data.len())
-                    .map_err(|_| CodecError::malformed("DisplayJT count exceeds u32"))?,
-                family_data_sha256: Sha256Digest::digest(family_data),
+                family_data_byte_len,
+                family_data_sha256,
                 source_offset: segment.source_offset + 24,
             }))
         },
@@ -3574,41 +3798,22 @@ pub(super) fn display_jt_instance_nodes(
     container: &Container,
     segments: &[DisplayJtSegment],
     documents: &[DisplayJtDocument],
+    unread: &mut DisplayJtUnreadReasons,
 ) -> Result<Vec<DisplayJtInstanceNode>, CodecError> {
-    decode_jt_scene_elements(
+    decode_typed_scene_elements(
         cache,
-        ctx,
-        container,
-        segments,
-        documents,
+        (ctx, unread),
+        (container, segments, documents),
         jt9_compressed_segment,
-        |JtSceneElement {
-             segment,
-             ordinal,
-             element,
-             body,
-             ..
-         }| {
-            if element.object_type_id != INSTANCE_NODE_TYPE {
-                return Ok(JtStep::Skip);
-            }
-            if element.object_base_type != 0 {
-                return Ok(JtStep::Reject);
-            }
-            let Some((version, child_object_id)) = parse_jt9_instance_node_body(body) else {
-                return Ok(JtStep::Reject);
-            };
-
-            ctx.charge_entities(1, "store DisplayJT instance node")?;
-
-            Ok(JtStep::Take(DisplayJtInstanceNode {
-                id: format!("{}-instance-node-{ordinal}", segment.id),
-                base_node: format!("{}-base-node-{ordinal}", segment.id),
-                object_id: element.object_id,
-                version,
-                child_object_id,
-                source_offset: segment.source_offset + 24,
-            }))
+        (INSTANCE_NODE_TYPE, Some(0), "store DisplayJT instance node"),
+        |body| Ok(parse_jt9_instance_node_body(body)),
+        |segment, ordinal, element, (version, child_object_id)| DisplayJtInstanceNode {
+            id: format!("{}-instance-node-{ordinal}", segment.id),
+            base_node: format!("{}-base-node-{ordinal}", segment.id),
+            object_id: element.object_id,
+            version,
+            child_object_id,
+            source_offset: segment.source_offset + 24,
         },
     )
 }
@@ -3618,36 +3823,24 @@ pub(super) fn display_jt_geometric_transform_attributes(
     container: &Container,
     segments: &[DisplayJtSegment],
     documents: &[DisplayJtDocument],
+    unread: &mut DisplayJtUnreadReasons,
 ) -> Result<Vec<DisplayJtGeometricTransformAttribute>, CodecError> {
-    decode_jt_scene_elements(
+    decode_typed_scene_elements(
         cache,
-        ctx,
-        container,
-        segments,
-        documents,
+        (ctx, unread),
+        (container, segments, documents),
         jt9_compressed_segment,
-        |JtSceneElement {
-             segment,
-             ordinal,
-             element,
-             body,
-             ..
-         }| {
-            if element.object_type_id != GEOMETRIC_TRANSFORM_TYPE {
-                return Ok(JtStep::Skip);
-            }
-            if element.object_base_type != 3 {
-                return Ok(JtStep::Reject);
-            }
-            let Some((state_flags, field_inhibit_flags, stored_values_mask, matrix)) =
-                parse_jt9_geometric_transform_body(body)
-            else {
-                return Ok(JtStep::Reject);
-            };
-
-            ctx.charge_entities(1, "store DisplayJT geometric transform")?;
-
-            Ok(JtStep::Take(DisplayJtGeometricTransformAttribute {
+        (
+            GEOMETRIC_TRANSFORM_TYPE,
+            Some(3),
+            "store DisplayJT geometric transform",
+        ),
+        |body| Ok(parse_jt9_geometric_transform_body(body)),
+        |segment,
+         ordinal,
+         element,
+         (state_flags, field_inhibit_flags, stored_values_mask, matrix)| {
+            DisplayJtGeometricTransformAttribute {
                 id: format!("{}-geometric-transform-{ordinal}", segment.id),
                 element: format!("{}-inflated-element-{ordinal}", segment.id),
                 object_id: element.object_id,
@@ -3656,7 +3849,7 @@ pub(super) fn display_jt_geometric_transform_attributes(
                 stored_values_mask,
                 matrix,
                 source_offset: segment.source_offset + 24,
-            }))
+            }
         },
     )
 }
@@ -3666,36 +3859,24 @@ pub(super) fn display_jt_material_attributes(
     container: &Container,
     segments: &[DisplayJtSegment],
     documents: &[DisplayJtDocument],
+    unread: &mut DisplayJtUnreadReasons,
 ) -> Result<Vec<DisplayJtMaterialAttribute>, CodecError> {
-    decode_jt_scene_elements(
+    decode_typed_scene_elements(
         cache,
-        ctx,
-        container,
-        segments,
-        documents,
+        (ctx, unread),
+        (container, segments, documents),
         jt9_compressed_segment,
-        |JtSceneElement {
-             segment,
-             ordinal,
-             element,
-             body,
-             ..
-         }| {
-            if element.object_type_id != MATERIAL_ATTRIBUTE_TYPE {
-                return Ok(JtStep::Skip);
-            }
-            if element.object_base_type != 3 {
-                return Ok(JtStep::Reject);
-            }
-            let Some((state_flags, field_inhibit_flags, version, data_flags, colors, shininess)) =
-                parse_jt9_material_body(body)
-            else {
-                return Ok(JtStep::Reject);
-            };
-
-            ctx.charge_entities(1, "store DisplayJT material attribute")?;
-
-            Ok(JtStep::Take(DisplayJtMaterialAttribute {
+        (
+            MATERIAL_ATTRIBUTE_TYPE,
+            Some(3),
+            "store DisplayJT material attribute",
+        ),
+        |body| Ok(parse_jt9_material_body(body)),
+        |segment,
+         ordinal,
+         element,
+         (state_flags, field_inhibit_flags, version, data_flags, colors, shininess)| {
+            DisplayJtMaterialAttribute {
                 id: format!("{}-material-attribute-{ordinal}", segment.id),
                 element: format!("{}-inflated-element-{ordinal}", segment.id),
                 object_id: element.object_id,
@@ -3708,9 +3889,8 @@ pub(super) fn display_jt_material_attributes(
                 specular: colors[2],
                 emission: colors[3],
                 shininess,
-
                 source_offset: segment.source_offset + 24,
-            }))
+            }
         },
     )
 }
@@ -3720,45 +3900,29 @@ pub(super) fn display_jt_partition_nodes(
     container: &Container,
     segments: &[DisplayJtSegment],
     documents: &[DisplayJtDocument],
+    unread: &mut DisplayJtUnreadReasons,
 ) -> Result<Vec<DisplayJtPartitionNode>, CodecError> {
-    decode_jt_scene_elements(
+    decode_typed_scene_elements(
         cache,
-        ctx,
-        container,
-        segments,
-        documents,
+        (ctx, unread),
+        (container, segments, documents),
         pre_jt10_segment,
-        |JtSceneElement {
-             segment,
-             ordinal,
-             element,
-             body,
-             ..
-         }| {
-            if element.object_type_id != PARTITION_NODE_TYPE {
-                return Ok(JtStep::Skip);
-            }
-            let Some(node) = parse_jt9_partition_node_body(ctx, body)? else {
-                return Ok(JtStep::Reject);
-            };
-
-            ctx.charge_entities(1, "store DisplayJT partition node")?;
-
-            Ok(JtStep::Take(DisplayJtPartitionNode {
-                id: format!("{}-partition-node-{ordinal}", segment.id),
-                base_node: format!("{}-base-node-{ordinal}", segment.id),
-                object_id: element.object_id,
-                group_version: node.group_version,
-                child_object_ids: node.child_object_ids,
-                file_name: node.file_name,
-                transformed_bounds: node.transformed_bounds,
-                area: node.area,
-                vertex_count_range: node.vertex_count_range,
-                node_count_range: node.node_count_range,
-                polygon_count_range: node.polygon_count_range,
-                bounds: node.bounds,
-                source_offset: segment.source_offset + 24,
-            }))
+        (PARTITION_NODE_TYPE, None, "store DisplayJT partition node"),
+        |body| parse_jt9_partition_node_body(ctx, body),
+        |segment, ordinal, element, node| DisplayJtPartitionNode {
+            id: format!("{}-partition-node-{ordinal}", segment.id),
+            base_node: format!("{}-base-node-{ordinal}", segment.id),
+            object_id: element.object_id,
+            group_version: node.group_version,
+            child_object_ids: node.child_object_ids,
+            file_name: node.file_name,
+            transformed_bounds: node.transformed_bounds,
+            area: node.area,
+            vertex_count_range: node.vertex_count_range,
+            node_count_range: node.node_count_range,
+            polygon_count_range: node.polygon_count_range,
+            bounds: node.bounds,
+            source_offset: segment.source_offset + 24,
         },
     )
 }
@@ -3768,44 +3932,28 @@ pub(super) fn display_jt_range_lod_nodes(
     container: &Container,
     segments: &[DisplayJtSegment],
     documents: &[DisplayJtDocument],
+    unread: &mut DisplayJtUnreadReasons,
 ) -> Result<Vec<DisplayJtRangeLodNode>, CodecError> {
-    decode_jt_scene_elements(
+    decode_typed_scene_elements(
         cache,
-        ctx,
-        container,
-        segments,
-        documents,
+        (ctx, unread),
+        (container, segments, documents),
         pre_jt10_segment,
-        |JtSceneElement {
-             segment,
-             ordinal,
-             element,
-             body,
-             ..
-         }| {
-            if element.object_type_id != RANGE_LOD_NODE_TYPE {
-                return Ok(JtStep::Skip);
-            }
-            let Some(node) = parse_jt9_range_lod_node_body(body) else {
-                return Ok(JtStep::Reject);
-            };
-
-            ctx.charge_entities(1, "store DisplayJT range LOD node")?;
-
-            Ok(JtStep::Take(DisplayJtRangeLodNode {
-                id: format!("{}-range-lod-node-{ordinal}", segment.id),
-                base_node: format!("{}-base-node-{ordinal}", segment.id),
-                object_id: element.object_id,
-                group_version: node.group_version,
-                child_object_ids: node.child_object_ids,
-                lod_version: node.lod_version,
-                reserved_values: node.reserved_values,
-                reserved_value: node.reserved_value,
-                range_version: node.range_version,
-                range_limits: node.range_limits,
-                center: node.center,
-                source_offset: segment.source_offset + 24,
-            }))
+        (RANGE_LOD_NODE_TYPE, None, "store DisplayJT range LOD node"),
+        |body| Ok(parse_jt9_range_lod_node_body(body)),
+        |segment, ordinal, element, node| DisplayJtRangeLodNode {
+            id: format!("{}-range-lod-node-{ordinal}", segment.id),
+            base_node: format!("{}-base-node-{ordinal}", segment.id),
+            object_id: element.object_id,
+            group_version: node.group_version,
+            child_object_ids: node.child_object_ids,
+            lod_version: node.lod_version,
+            reserved_values: node.reserved_values,
+            reserved_value: node.reserved_value,
+            range_version: node.range_version,
+            range_limits: node.range_limits,
+            center: node.center,
+            source_offset: segment.source_offset + 24,
         },
     )
 }
@@ -3815,54 +3963,38 @@ pub(super) fn display_jt_tri_strip_shape_nodes(
     container: &Container,
     segments: &[DisplayJtSegment],
     documents: &[DisplayJtDocument],
+    unread: &mut DisplayJtUnreadReasons,
 ) -> Result<Vec<DisplayJtTriStripShapeNode>, CodecError> {
-    decode_jt_scene_elements(
+    decode_typed_scene_elements(
         cache,
-        ctx,
-        container,
-        segments,
-        documents,
+        (ctx, unread),
+        (container, segments, documents),
         jt9_compressed_segment,
-        |JtSceneElement {
-             segment,
-             ordinal,
-             element,
-             body,
-             ..
-         }| {
-            if element.object_type_id != TRI_STRIP_SHAPE_NODE_TYPE {
-                return Ok(JtStep::Skip);
-            }
-            if element.object_base_type != 2 {
-                return Ok(JtStep::Reject);
-            }
-            let Some(node) = parse_jt9_tri_strip_shape_node_body(body) else {
-                return Ok(JtStep::Reject);
-            };
-
-            ctx.charge_entities(1, "store DisplayJT tri strip shape node")?;
-
-            Ok(JtStep::Take(DisplayJtTriStripShapeNode {
-                id: format!("{}-tri-strip-shape-node-{ordinal}", segment.id),
-                base_node: format!("{}-base-node-{ordinal}", segment.id),
-                object_id: element.object_id,
-                reserved_bounds: node.reserved_bounds,
-                untransformed_bounds: node.untransformed_bounds,
-                area: node.area,
-                vertex_count_range: node.vertex_count_range,
-                node_count_range: node.node_count_range,
-                polygon_count_range: node.polygon_count_range,
-                memory_byte_len: node.memory_byte_len,
-                compression_level: node.compression_level,
-                vertex_version: node.vertex_version,
-                vertex_bindings: node.vertex_bindings,
-                vertex_quantization_bits: node.vertex_quantization_bits,
-                normal_quantization_factor: node.normal_quantization_factor,
-                texture_quantization_bits: node.texture_quantization_bits,
-                color_quantization_bits: node.color_quantization_bits,
-
-                source_offset: segment.source_offset + 24,
-            }))
+        (
+            TRI_STRIP_SHAPE_NODE_TYPE,
+            Some(2),
+            "store DisplayJT tri strip shape node",
+        ),
+        |body| Ok(parse_jt9_tri_strip_shape_node_body(body)),
+        |segment, ordinal, element, node| DisplayJtTriStripShapeNode {
+            id: format!("{}-tri-strip-shape-node-{ordinal}", segment.id),
+            base_node: format!("{}-base-node-{ordinal}", segment.id),
+            object_id: element.object_id,
+            reserved_bounds: node.reserved_bounds,
+            untransformed_bounds: node.untransformed_bounds,
+            area: node.area,
+            vertex_count_range: node.vertex_count_range,
+            node_count_range: node.node_count_range,
+            polygon_count_range: node.polygon_count_range,
+            memory_byte_len: node.memory_byte_len,
+            compression_level: node.compression_level,
+            vertex_version: node.vertex_version,
+            vertex_bindings: node.vertex_bindings,
+            vertex_quantization_bits: node.vertex_quantization_bits,
+            normal_quantization_factor: node.normal_quantization_factor,
+            texture_quantization_bits: node.texture_quantization_bits,
+            color_quantization_bits: node.color_quantization_bits,
+            source_offset: segment.source_offset + 24,
         },
     )
 }
@@ -4030,7 +4162,10 @@ impl<'b> JtSceneGraph<'b> {
                 if !by_object.contains_key(&child) {
                     return None;
                 }
-                parents.entry(child).or_default().push(*object_id);
+                let entry = parents.entry(child).or_default();
+                if !entry.contains(object_id) {
+                    entry.push(*object_id);
+                }
             }
         }
         Some(Self {
@@ -4517,7 +4652,7 @@ pub(super) fn display_jt_tessellations(
                 cadmpeg_core::decode::u64_from_index(lane_bytes),
                 "retain NX JT tessellation",
             )?;
-            let mesh = match cadmpeg_ir::tessellation::TessellationMesh::from_checked_list_lanes(
+            let mesh = match cadmpeg_ir::tessellation::TessellationMesh::from_list_lanes(
                 vertices,
                 triangles,
                 normal_vectors,

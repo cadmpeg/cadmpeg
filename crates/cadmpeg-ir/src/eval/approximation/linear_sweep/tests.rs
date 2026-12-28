@@ -67,20 +67,16 @@ fn extrusion(
     let construction =
         ProceduralSurfaceId::mint("test:approximation:construction#extrusion").unwrap();
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        id: curve.clone(),
-        geometry: CurveGeometry::Solved(directrix),
-        parameter_range: None,
-        source_object: None,
-    });
-    ir.geometry.surfaces.push(Surface {
-        id: surface.clone(),
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry
+        .curves
+        .push(Curve::new(curve.clone(), CurveGeometry::Solved(directrix)));
+    ir.geometry.surfaces.push(Surface::new(
+        surface.clone(),
+        SurfaceGeometry::Procedural {
             construction: construction.clone(),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         construction,
         ProceduralSurfaceDefinition::Extrusion(
@@ -156,13 +152,9 @@ fn deviation(ir: &CadIr, surface: &SurfaceId, fitted: NurbsSurface, ranges: [[f6
             let exact =
                 model_surface_point_by_id(EvaluationAdmission::Standard, &index, surface, u, v)
                     .unwrap();
-            let point = crate::eval::decode::surface_point_solved(
-                EvaluationAdmission::Standard,
-                &fitted,
-                u,
-                v,
-            )
-            .unwrap();
+            let point =
+                crate::eval::decode::surface_point(EvaluationAdmission::Standard, &fitted, u, v)
+                    .unwrap();
             largest = largest.max(point.get().distance(exact.get()));
         }
     }

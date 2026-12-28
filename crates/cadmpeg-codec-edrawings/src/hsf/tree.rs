@@ -12,7 +12,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::decode::{u64_from_index, utf16le, utf16le_lossy, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::pmi::TextStyle;
 use cadmpeg_ir::scalar::PositiveLength;
@@ -23,8 +23,6 @@ use crate::dialect::Grammar;
 
 const FONT_SIZE_UNIT_OBJECT: u8 = 0;
 const FONT_SIZE_UNIT_OBJECT_METRES: u8 = 6;
-const JPEG_MAGIC: [u8; 3] = [0xff, 0xd8, 0xff];
-const PNG_MAGIC: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
 
 #[derive(Debug, Default)]
 pub(super) struct ClaimedSide {
@@ -209,29 +207,12 @@ pub(super) fn latin1(bytes: &[u8]) -> String {
     bytes.iter().map(|&b| char::from(b)).collect()
 }
 
-pub(super) fn utf16(bytes: &[u8]) -> String {
-    let mut view = View::over_retained(bytes);
-    let units = std::iter::from_fn(|| view.u16_le());
-    char::decode_utf16(units)
-        .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER))
-        .collect()
-}
-
 pub(super) fn decode_text(encoding: Option<u8>, bytes: &[u8]) -> Option<String> {
     match encoding {
         None if bytes.is_ascii() => std::str::from_utf8(bytes).ok().map(str::to_owned),
         None => None,
         Some(0) => Some(latin1(bytes)),
-        Some(5 | 8) => {
-            if !bytes.len().is_multiple_of(2) {
-                return None;
-            }
-            let mut view = View::over_retained(bytes);
-            let units = std::iter::from_fn(|| view.u16_le());
-            char::decode_utf16(units)
-                .collect::<Result<String, _>>()
-                .ok()
-        }
+        Some(5 | 8) => utf16le(bytes),
         Some(6) => {
             if !bytes.len().is_multiple_of(4) {
                 return None;
@@ -327,16 +308,6 @@ pub(super) fn apply_text_font(
     }
 }
 
-pub(super) fn image_media_type(bytes: &[u8]) -> Option<&'static str> {
-    if bytes.starts_with(&JPEG_MAGIC) {
-        Some("image/jpeg")
-    } else if bytes.starts_with(&PNG_MAGIC) {
-        Some("image/png")
-    } else {
-        None
-    }
-}
-
 /// Parses an RGB colour map (`0x0c`) payload when `format == 0`.
 pub(super) fn decode_colour_map(format: u8, count: u32, colours: &[u8]) -> Option<Vec<[u8; 3]>> {
     if format != 0 {
@@ -400,7 +371,7 @@ fn decode_option(kind: RecordKind<'_>) -> Option<(Cow<'_, str>, bool)> {
                 Some((Cow::Owned(latin1(bytes)), true))
             }
         }
-        RecordKind::UserOptionWide(bytes) => Some((Cow::Owned(utf16(bytes)), false)),
+        RecordKind::UserOptionWide(bytes) => Some((Cow::Owned(utf16le_lossy(bytes)), false)),
         _ => None,
     }
 }

@@ -37,6 +37,7 @@ cadmpeg_ir::loss_codes! {
     EntityNotProjected => "entity.not-projected",
     GeometryNotProjected => "geometry.not-projected",
     ParameterLiteralUnusable => "parameter.literal-unusable",
+    ParameterNumericSyntaxRecovered => "parameter.numeric-syntax-recovered",
     SplineClaimRecovered => "geometry.spline-claim-recovered",
     /// A Type 126 or Type 128 active range leaves its knot domain, and the end
     /// spans are extended to it.
@@ -131,6 +132,11 @@ cadmpeg_ir::loss_codes! {
     WriterFreeGeometryOmitted => "writer.free-geometry-omitted",
     WriterDuplicateCarrierOmitted => "writer.duplicate-carrier-omitted",
     WriterSupportGeometryNotRepresented => "writer.support-geometry-not-represented",
+    WriterAssemblyNameNotRepresented => "writer.assembly-name-not-represented",
+    WriterProductMetadataNotRepresented => "writer.product-metadata-not-represented",
+    WriterOccurrenceFlattened => "writer.occurrence-flattened",
+    WriterOccurrenceOmitted => "writer.occurrence-omitted",
+    WriterSuppressedOccurrenceOmitted => "writer.suppressed-occurrence-omitted",
     /// A body name cannot be encoded as a Type 406 Form 15 name.
     WriterBodyNameNotRepresented => "writer.body-name-not-represented",
     WriterBodyColorNotRepresented => "writer.body-color-not-represented",
@@ -147,6 +153,7 @@ cadmpeg_ir::loss_codes! {
     WriterFaceLoopsUnchained => "writer.face-loops-unchained",
     WriterEdgeRangeAssumed => "writer.edge-range-assumed",
     WriterPcurveOmitted => "writer.pcurve-omitted",
+    WriterPcurveDirectionAssumed => "writer.pcurve-direction-assumed",
     WriterUnownedTopologyOmitted => "writer.unowned-topology-omitted",
     WriterPcurveMetadataNotRepresented => "writer.pcurve-metadata-not-represented",
     /// A face whose outer and inner loops have no Type 142 form was written
@@ -189,6 +196,7 @@ impl IgesLossCode {
             | Self::GeometryNotProjected
             | Self::CsgSolidUnsynthesized
             | Self::ParameterLiteralUnusable
+            | Self::ParameterNumericSyntaxRecovered
             | Self::SplineClaimRecovered
             | Self::SplineDomainExtended
             | Self::BoundaryPcurveOutsideSupportDomain
@@ -253,6 +261,10 @@ impl IgesLossCode {
             | Self::WriterSupportEdgeNotRepresented
             | Self::WriterFreeGeometryOmitted
             | Self::WriterDuplicateCarrierOmitted
+            | Self::WriterAssemblyNameNotRepresented
+            | Self::WriterProductMetadataNotRepresented
+            | Self::WriterOccurrenceFlattened
+            | Self::WriterSuppressedOccurrenceOmitted
             | Self::WriterBodyNameNotRepresented
             | Self::WriterBodyColorNotRepresented
             | Self::WriterBodyOpacityNotRepresented
@@ -261,6 +273,7 @@ impl IgesLossCode {
             | Self::WriterAppearanceNotRepresented
             | Self::WriterEdgeRangeAssumed
             | Self::WriterPcurveOmitted
+            | Self::WriterPcurveDirectionAssumed
             | Self::WriterPcurveMetadataNotRepresented
             | Self::WriterUnownedTopologyOmitted
             | Self::WriterVertexLoopOmitted
@@ -276,7 +289,9 @@ impl IgesLossCode {
             | Self::ProjectionInvalid
             | Self::FaceNameAmbiguous
             | Self::WriterFaceNameNotRepresented => Severity::Warning,
-            Self::WriterFaceOmitted | Self::WriterBodyOmitted => Severity::Error,
+            Self::WriterFaceOmitted | Self::WriterBodyOmitted | Self::WriterOccurrenceOmitted => {
+                Severity::Error
+            }
         }
     }
 
@@ -295,6 +310,7 @@ impl IgesLossCode {
             | Self::WriterUnownedTopologyOmitted => LossTaxonomy::TopologyNotTransferred,
             Self::WriterEdgeRangeAssumed
             | Self::WriterLoopClassificationAssumed
+            | Self::WriterPcurveDirectionAssumed
             | Self::WriterSplineClaimAssumed => LossTaxonomy::TopologyGaugeSubstituted,
             Self::VertexToleranceWidened
             | Self::OccurrenceExpansionOutputTruncated
@@ -372,6 +388,7 @@ impl IgesLossCode {
             | Self::AttributeTableCountUnstatable
             | Self::ParameterDataQuarantined
             | Self::ParameterLiteralUnusable
+            | Self::ParameterNumericSyntaxRecovered
             | Self::CardFramingRecovered => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::SourceDialectUnverified | Self::SourceVersionFlagInvalid => {
                 LossTaxonomy::SourceDialectUnverified
@@ -380,7 +397,12 @@ impl IgesLossCode {
             Self::EdgePcurveAgreementSampled
             | Self::EdgePcurveSampledToBspline
             | Self::WriterSplineClaimSampled => LossTaxonomy::GeometryAgreementSampled,
+            Self::WriterOccurrenceOmitted => LossTaxonomy::GeometryNotTransferred,
             Self::WriterMinimumResolutionAdjusted
+            | Self::WriterAssemblyNameNotRepresented
+            | Self::WriterProductMetadataNotRepresented
+            | Self::WriterOccurrenceFlattened
+            | Self::WriterSuppressedOccurrenceOmitted
             | Self::WriterGlobalFieldNotRestated
             | Self::WriterBodyNameNotRepresented
             | Self::WriterPcurveMetadataNotRepresented => LossTaxonomy::MetadataNotTransferred,
@@ -410,6 +432,7 @@ impl IgesLossCode {
             | Self::GlobalLengthUnitUnresolved
             | Self::GlobalNoncanonicalFraming
             | Self::ParameterLiteralUnusable
+            | Self::ParameterNumericSyntaxRecovered
             | Self::ParameterCountOverdeclared
             | Self::CardFramingRecovered => Some(Severity::Warning),
             _ => None,
@@ -455,6 +478,7 @@ mod tests {
                 "entity.not-projected",
                 "geometry.not-projected",
                 "parameter.literal-unusable",
+                "parameter.numeric-syntax-recovered",
                 "geometry.spline-claim-recovered",
                 "geometry.spline-domain-extended",
                 "topology.boundary-pcurve-outside-support-domain",
@@ -521,6 +545,11 @@ mod tests {
                 "writer.free-geometry-omitted",
                 "writer.duplicate-carrier-omitted",
                 "writer.support-geometry-not-represented",
+                "writer.assembly-name-not-represented",
+                "writer.product-metadata-not-represented",
+                "writer.occurrence-flattened",
+                "writer.occurrence-omitted",
+                "writer.suppressed-occurrence-omitted",
                 "writer.body-name-not-represented",
                 "writer.body-color-not-represented",
                 "writer.body-opacity-not-represented",
@@ -536,6 +565,7 @@ mod tests {
                 "writer.face-loops-unchained",
                 "writer.edge-range-assumed",
                 "writer.pcurve-omitted",
+                "writer.pcurve-direction-assumed",
                 "writer.unowned-topology-omitted",
                 "writer.pcurve-metadata-not-represented",
                 "writer.loop-classification-omitted",
@@ -575,6 +605,7 @@ mod tests {
             [
                 "directory.metadata-noncanonical",
                 "parameter.literal-unusable",
+                "parameter.numeric-syntax-recovered",
                 "geometry.spline-domain-extended",
                 "topology.edge-vertex-disagrees",
                 "topology.boundary-curves-apart",

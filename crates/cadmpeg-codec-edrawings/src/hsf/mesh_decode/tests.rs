@@ -324,7 +324,7 @@ fn append_shell_data_transforms_normals_and_clears_when_missing() {
     append_shell_data(
         &with_normals,
         Some(&scale_x),
-        Some(&mirrored_z),
+        crate::hsf::structure::column_transform(&mirrored_z, 1.0),
         crate::hsf::shape::MILLIMETRES_PER_METRE,
         (100, 100),
         &mut mesh,

@@ -62,6 +62,9 @@ fn record_name(stream: &str, entity: u64) -> String {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum OwnAppearance {
+    /// No decoded appearance has the visual token, and the pair of a snapshot
+    /// body map names the body.
+    Undecoded,
     Unclear,
     Assumed,
     Set,
@@ -72,6 +75,7 @@ pub(crate) struct Unstated {
     pub(crate) native: NamedRecords,
     pub(crate) bodies: NamedRecords,
     pub(crate) unclear: NamedRecords,
+    pub(crate) undecoded: NamedRecords,
     pub(crate) paths: NamedRecords,
     pub(crate) versions: NamedRecords,
     pub(crate) root_bodies: NamedRecords,
@@ -94,6 +98,12 @@ impl Unstated {
             losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note_records(
                 &self.unclear,
                 "body or bodies take the appearance of an occurrence in place of one of the physical-material library; that this is the appearance of their material, and none is set on them, is assumed (DR-4246).",
+            ));
+        }
+        if !self.undecoded.is_empty() {
+            losses.push(F3dLossCode::OccurrenceAppearanceAssumed.note_records(
+                &self.undecoded,
+                "body or bodies of a snapshot body map take the appearance of an occurrence in place of their own, which no decoded appearance gives; that the occurrence appearance holds is assumed (DR-4351).",
             ));
         }
         if !self.paths.is_empty() {
@@ -170,6 +180,16 @@ impl OccurrenceAppearances {
         let held = self.own.entry(body).or_insert(origin);
         *held = origin.max(*held);
     }
+
+    /// Let the own appearance of each body that `undecoded` admits yield to that
+    /// of an occurrence.
+    pub(super) fn yield_undecoded(&mut self, undecoded: impl Fn(&BodyId) -> bool) {
+        for (body, origin) in &mut self.own {
+            if undecoded(body) {
+                *origin = OwnAppearance::Undecoded;
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -188,17 +208,7 @@ pub(super) fn read_stream(
     metadata: &crate::metastream::MetaStream,
 ) -> Result<OccurrenceAppearances, CodecError> {
     let mut out = OccurrenceAppearances::default();
-    let versions = metadata
-        .types
-        .iter()
-        .filter(|row| row.is_type(TYPE_GUID))
-        .flat_map(|row| {
-            row.entities
-                .values()
-                .map(|entity| (*entity, row.version))
-                .collect::<Vec<_>>()
-        })
-        .collect::<HashMap<u64, u32>>();
+    let versions = metadata.typed_versions(TYPE_GUID);
     if versions.is_empty() {
         return Ok(out);
     }
@@ -233,6 +243,10 @@ pub(super) fn read_stream(
     let stream = cadmpeg_f3d_native::ids::native_scope(stream_name);
     for frame in frames {
         let Some(version) = versions.get(&frame.entity_id) else {
+            continue;
+        };
+        let Some(version) = version else {
+            out.unread.push(record_name(&stream, frame.entity_id));
             continue;
         };
         match read_record(&bytes[frame.start..frame.end], &named) {
@@ -524,6 +538,7 @@ pub(crate) fn bind(
     let mut partial = BTreeSet::new();
     let mut assumed = BTreeSet::new();
     let mut unclear = BTreeSet::new();
+    let mut undecoded = BTreeSet::new();
     let mut paths = BTreeSet::new();
     let mut versions = BTreeSet::new();
     let mut tokens = BTreeSet::new();
@@ -599,15 +614,21 @@ pub(crate) fn bind(
                     assumed.insert(body);
                     continue;
                 }
-                Some(OwnAppearance::Unclear) | None => {}
+                Some(OwnAppearance::Unclear | OwnAppearance::Undecoded) | None => {}
             }
             if bound == limit {
                 partial.insert(nearest);
                 continue;
             }
             bound += 1;
-            if appearances.own.contains_key(body) {
-                unclear.insert(body);
+            match appearances.own.get(body) {
+                Some(OwnAppearance::Undecoded) => {
+                    undecoded.insert(body);
+                }
+                Some(_) => {
+                    unclear.insert(body);
+                }
+                None => {}
             }
             if appearances.set[nearest].path_assumed {
                 paths.insert(nearest);
@@ -648,8 +669,8 @@ pub(crate) fn bind(
             .map(BodyId::as_str)
             .collect::<NamedRecords>()
     };
-    let [kept, unclear, root_bodies, root_hidden] =
-        [assumed, unclear, root_bodies, root_hidden].map(body_ids);
+    let [kept, unclear, undecoded, root_bodies, root_hidden] =
+        [assumed, unclear, undecoded, root_bodies, root_hidden].map(body_ids);
     let record_names = |records: &BTreeSet<usize>| {
         let mut names = NamedRecords::default();
         for record in records {
@@ -737,6 +758,7 @@ pub(crate) fn bind(
         native,
         bodies: kept,
         unclear,
+        undecoded,
         paths: record_names(&paths),
         versions: record_names(&versions),
         root_bodies,

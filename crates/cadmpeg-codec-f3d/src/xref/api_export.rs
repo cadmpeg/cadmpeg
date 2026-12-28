@@ -165,7 +165,7 @@ fn parse(ctx: &DecodeContext<'_>, mut view: View<'_>) -> Result<XrefTable, Refer
         };
         let lineage = field("LineageUrn")?;
         let lineage_id = field("LineageId")?;
-        let name = message_name(&path, std::iter::empty()).into_owned();
+        let name = message_name(&path, std::iter::empty());
         if lineage_id != lineage {
             identity_losses.push(F3dLossCode::XrefLineageDisagrees.note(format!(
                 "reference {ordinal} ({name}): LineageId {lineage_id:?} disagrees with LineageUrn {lineage:?}; LineageUrn supplies the document identity"

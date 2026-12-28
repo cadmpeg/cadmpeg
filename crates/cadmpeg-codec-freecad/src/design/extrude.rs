@@ -527,7 +527,8 @@ fn pad_side(
     let names = if side == 1 { PAD_FIRST } else { PAD_SECOND };
     let angle = match (taper_angle(ctx, properties, names.taper)?, &termination) {
         (None, ReadTermination::Blind(_) | ReadTermination::ThroughAll) => return Ok(None),
-        (angle, _) => angle,
+        (angle, ReadTermination::Blind(_) | ReadTermination::ThroughAll) => angle,
+        (_, _) => None,
     };
     Ok(Some(ReadSide {
         names,

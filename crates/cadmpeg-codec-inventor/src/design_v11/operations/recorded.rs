@@ -12,9 +12,7 @@ use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal::SheetMetal;
 use cadmpeg_ir::design::ops::{body as body_ops, swept as new};
-use cadmpeg_ir::design::options::{
-    BodyForm, BooleanOp, ProjectionDirection, SolidOutput, SymmetricMeasure,
-};
+use cadmpeg_ir::design::options::{BodyForm, ProjectionDirection, SolidOutput, SymmetricMeasure};
 use cadmpeg_ir::design::selection::{PickTarget, Picked};
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::NonzeroVector3;
@@ -23,7 +21,7 @@ use cadmpeg_ir::units::UnitVector3;
 use crate::feature::maps::ProfileRead;
 use crate::feature::operation::operands::{ChamferSize, HoleEnd};
 use crate::feature::operation::{
-    CombineOp, DraftHold, Extent, ExtrudeOrigin, Operation, PlaneTarget, SplitFaceTool, SplitTool,
+    DraftHold, Extent, ExtrudeOrigin, Operation, PlaneTarget, SplitFaceTool, SplitTool,
     Termination, TrimSide,
 };
 
@@ -160,11 +158,7 @@ fn project(
             keep_tools,
         } => FeatureOperation::Combine(Box::new(body_ops::Combine {
             target: Some(selections::set(selections::state_body(Some(target))?)?),
-            op: Some(match op {
-                CombineOp::Join => BooleanOp::Join,
-                CombineOp::Cut => BooleanOp::Cut,
-                CombineOp::Intersect => BooleanOp::Intersect,
-            }),
+            op: Some(op.clone()),
             tools_after: Some(if *keep_tools {
                 cadmpeg_ir::design::ops::shared::ToolDisposition::Kept
             } else {
@@ -282,12 +276,33 @@ fn project(
                 )
             }))
         }
-        Operation::Patch { profile } => {
+        Operation::Patch { bounds } => {
+            let patch_bounds = match bounds {
+                crate::feature::operation::PatchRead::Profile(profile) => {
+                    cadmpeg_ir::design::ops::surface::PatchBounds::Profile(
+                        selections::state_profile(Some(profile), sketches)?,
+                    )
+                }
+                crate::feature::operation::PatchRead::Loop(curves) => {
+                    let outer = curves
+                        .iter()
+                        .map(|id| {
+                            let pick = cadmpeg_ir::design::selection::Picked::new(
+                                cadmpeg_ir::design::selection::PickTarget::SketchEntity(id.clone()),
+                            );
+                            Ok(cadmpeg_ir::design::ops::surface::PatchEdge::new(
+                                selections::selection(vec![pick])?,
+                            ))
+                        })
+                        .collect::<Projected<Vec<_>>>()?;
+                    cadmpeg_ir::design::ops::surface::PatchBounds::Loops {
+                        outer,
+                        inner: Vec::new(),
+                    }
+                }
+            };
             FeatureOperation::Patch(Box::new(cadmpeg_ir::design::ops::surface::Patch::new(
-                cadmpeg_ir::design::ops::surface::PatchBounds::Profile(selections::state_profile(
-                    Some(profile),
-                    sketches,
-                )?),
+                patch_bounds,
                 cadmpeg_ir::design::options::SheetOutput {
                     solid: Some(cadmpeg_ir::design::options::Solidify::Sheet),
                     boolean: Some(cadmpeg_ir::design::options::Boolean::NewBody),
@@ -417,6 +432,7 @@ fn project(
             pitch,
             standard,
             designation,
+            ..
         } => dressup::thread(
             face,
             *diameter,

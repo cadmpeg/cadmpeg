@@ -14,9 +14,9 @@ use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, ProceduralCurve};
 use cadmpeg_ir::ids::{CurveId, EdgeId, ProceduralCurveId, RegionId, ShellId, UnknownId};
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{Edge, EdgeCarrier};
-use cadmpeg_ir::unknown::UnknownRecord;
 
 use super::super::consumed::{ConsumedRank, ConsumedTimeline, RankedWant};
 use super::super::steps::{step_with_revisions, Geometry, RevisionDiff};

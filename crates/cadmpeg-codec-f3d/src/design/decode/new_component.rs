@@ -10,7 +10,6 @@ use cadmpeg_ir::scalar::FiniteReal;
 
 use crate::container::ContainerScan;
 use crate::design::assembly::OPERAND_PATH_LOCATOR_TYPE_GUID;
-use crate::layout::{indexed_design_record_header as header, new_component_group_prefix as prefix};
 use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 use crate::metastream::RecordIndex;
@@ -22,7 +21,7 @@ use cadmpeg_f3d_native::records::feature::new_component::{
     DesignNewComponent, DesignNewComponentRow,
 };
 
-use super::scope_tables::{stores_member_byte, Fields, RegisteredTypes, REFERENCE_LEN};
+use super::scope_tables::{stores_member_byte, Fields, REFERENCE_LEN};
 use super::scopes::{occurrence_step, OccurrenceStep};
 
 const GROUP_TYPE: &str = "54F9ACE8-B5B8-4A6E-B582-64F629511DE4";
@@ -40,10 +39,7 @@ struct Group {
 }
 
 fn read_group(ctx: &DecodeContext<'_>, mut fields: Fields<'_>) -> Option<Group> {
-    fields.zeros(prefix::FLAG - header::LEN)?;
-    if fields.flag()? {
-        fields.zeros(4)?;
-    }
+    fields.empty_prologue()?;
     let count = fields.count(REFERENCE_LEN + 1)?;
     ctx.retain_bytes(
         u64_from_index(count.checked_mul(std::mem::size_of::<DesignNewComponentRow>())?),
@@ -76,7 +72,7 @@ fn read_group(ctx: &DecodeContext<'_>, mut fields: Fields<'_>) -> Option<Group> 
 
 struct Segment<'a> {
     index: RecordIndex<'a>,
-    types: RegisteredTypes<'a>,
+    types: crate::metastream::RegisteredTypes<'a>,
 }
 
 struct Creation {
@@ -239,7 +235,7 @@ pub(crate) fn decode(
         let states_member_byte = stores_member_byte(&meta);
         let segment = Segment {
             index,
-            types: RegisteredTypes::new(&meta),
+            types: meta.registered_types(),
         };
         for &entity in group_type.entities.values() {
             let Ok(group_index) = u32::try_from(entity) else {

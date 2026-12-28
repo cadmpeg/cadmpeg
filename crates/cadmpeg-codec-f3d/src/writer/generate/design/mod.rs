@@ -51,8 +51,7 @@ use cadmpeg_core::decode::ResourceLimits;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
-    evaluation_missing, evaluation_stale, value_unwritable, ArenaDisposition,
-    DesignArenaDispositions, MissingStateForm,
+    ArenaDisposition, DesignArenaDispositions, ListedExportLoss, MissingStateForm,
 };
 use cadmpeg_ir::design::container::{Container, Rollback, UnorderedKind};
 use cadmpeg_ir::design::evaluation::{CurrentState, Evaluation, EvaluationStatus};
@@ -688,10 +687,11 @@ pub(super) fn plan_with_expressions<'a>(
     } else {
         "stores the current bodies as one Base Feature and no timeline item for these features of the design"
     };
-    let mut losses = evaluation_missing("F3D", reason, unwritten)
+    let mut losses = ListedExportLoss::EvaluationMissing
+        .note("F3D", reason, unwritten)
         .into_iter()
         .collect::<Vec<_>>();
-    losses.extend(evaluation_missing(
+    losses.extend(ListedExportLoss::EvaluationMissing.note(
         "F3D",
         "writes these features after the timeline marker, rolled back with their definitions and without their states",
         features[rolled..]
@@ -731,7 +731,7 @@ pub(super) fn plan_with_expressions<'a>(
             .filter_map(|item| records.get(item.feature()))
             .flat_map(|record| item::unwritten_inputs(record)),
     ));
-    losses.extend(value_unwritable(
+    losses.extend(ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "has no record for the Boolean tolerance and the removal of splitter boundaries of these \
          features",
@@ -1362,7 +1362,7 @@ pub(super) fn dropped_records(target: &CadIr, reason: &str) -> Vec<LossNote> {
     let design = &target.design;
     let unwritten = format!("the F3D writer writes no design ({reason})");
     let mut losses = states(target, &BTreeSet::new());
-    losses.extend(evaluation_missing(
+    losses.extend(ListedExportLoss::EvaluationMissing.note(
         "F3D",
         &format!("stores no design for these features ({reason})"),
         design.features.iter().map(|feature| feature.id.to_string()),
@@ -1443,7 +1443,7 @@ fn states(target: &CadIr, restated: &BTreeSet<&EvaluationId>) -> Vec<LossNote> {
         }
     }
     let mut losses = Vec::new();
-    losses.extend(evaluation_stale(
+    losses.extend(ListedExportLoss::EvaluationStale.note(
         "F3D",
         "stores no stale or failure mark: it writes these current states as current bodies and writes no evaluation",
         stale,
@@ -1641,7 +1641,7 @@ fn unwritten_records(
         "the selected F3D Design form has no carrier for these scope values",
         configuration.chain(arrangements).chain(occurrences),
     ));
-    losses.extend(evaluation_missing(
+    losses.extend(ListedExportLoss::EvaluationMissing.note(
         "F3D",
         &format!(
             "writes the design of the root definition {} alone, and no timeline item for these features",

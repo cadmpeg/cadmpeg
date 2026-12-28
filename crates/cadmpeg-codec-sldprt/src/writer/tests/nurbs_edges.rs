@@ -28,13 +28,9 @@ fn round_trip(ir: &CadIr) -> CadIr {
         coedge.pcurves.clear();
     }
     let ir = &ir;
-    let stream = cadmpeg_parasolid::xt::encode::write_transmit_stream(
-        ir,
-        &crate::writer::emitter_profile(
-            cadmpeg_parasolid::xt::encode::SchemaDiscriminant::SchSw33103,
-        ),
-    )
-    .unwrap();
+    let stream =
+        cadmpeg_parasolid::xt::encode::write_transmit_stream(ir, &crate::writer::emitter_profile())
+            .unwrap();
     let mut native = crate::test_support::container::outer_header();
     native.extend(crate::test_support::container::make_block(
         0x20,

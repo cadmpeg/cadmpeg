@@ -7,7 +7,7 @@ use crate::eval::model_surface_point_by_id;
 use crate::eval::tests::bilinear_surface;
 use crate::eval::tests::overflowing_curve_arms::overflowing_placed_line;
 use crate::eval::variable_blend_is_zero_radius;
-use crate::eval::variable_blend_radius;
+use crate::eval::variable_blend_radius_eval;
 use crate::eval::{cacheless_circular_variable_blend_section, ContactTrack, SurfaceFirstOrder};
 use crate::geometry::blends::BlendCrossSection;
 use crate::geometry::blends::BlendRadiusLaw;
@@ -60,22 +60,20 @@ fn variable_blend_eval_fixture(
         SurfaceId::mint("test:model:entity#cacheless-variable-blend").expect("valid identity");
     let slice = CurveId::mint("test:model:entity#blend-slice").expect("valid identity");
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: slice.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    ir.geometry.curves.push(Curve::new(
+        slice.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             crate::geometry::analytic::LineCurve::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 1.0, 0.0),
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
+    ));
     ir.geometry.surfaces.extend([
-        Surface {
-            id: first_surface.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        Surface::new(
+            first_surface.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 crate::geometry::analytic::PlaneSurface::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     Vector3::new(0.0, 0.0, 1.0),
@@ -83,11 +81,10 @@ fn variable_blend_eval_fixture(
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        },
-        Surface {
-            id: second_surface.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        ),
+        Surface::new(
+            second_surface.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 crate::geometry::analytic::PlaneSurface::try_new(
                     second_origin,
                     Vector3::new(1.0, 0.0, 0.0),
@@ -95,33 +92,30 @@ fn variable_blend_eval_fixture(
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        },
-        Surface {
-            id: blend_surface.clone(),
-            geometry: SurfaceGeometry::Procedural {
+        ),
+        Surface::new(
+            blend_surface.clone(),
+            SurfaceGeometry::Procedural {
                 construction: ProceduralSurfaceId::mint(
                     "test:model:entity#variable-blend-construction",
                 )
                 .expect("valid identity"),
                 cache: None,
             },
-            source_object: None,
-        },
+        ),
     ]);
     let side = |surface, origin: Point2, direction: Point2| RollingBallSide {
-        support_kind: VariableBlendSupportKind::Surface,
         surface: Some(crate::geometry::blends::RollingBallSupportSurface {
             surface,
             parameter_ranges: [[None, None], [None, None]],
         }),
-        curve: None,
         pcurve: Some(PcurveGeometry::Line(
             crate::geometry::pcurve::LinePcurve::try_new(origin, direction).unwrap(),
         )),
-        location: Point3::new(0.0, 0.0, 0.0),
-        secondary_pcurve: None,
-        extension: None,
+        ..RollingBallSide::new(
+            VariableBlendSupportKind::Surface,
+            Point3::new(0.0, 0.0, 0.0),
+        )
     };
     let radius = VariableBlendValue {
         modern_flag: false,
@@ -751,14 +745,13 @@ fn cacheless_constant_rolling_ball_uses_its_spine_as_section_center() {
     let replica_construction =
         ProceduralSurfaceId::mint("test:model:entity#cacheless-rolling-ball-replica-def")
             .expect("valid identity");
-    ir.geometry.surfaces.push(Surface {
-        id: replica_surface.clone(),
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        replica_surface.clone(),
+        SurfaceGeometry::Procedural {
             construction: replica_construction.clone(),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ir.geometry.procedural_surfaces.push(procedural_surface! {
         id: replica_construction,
         definition: ProceduralSurfaceDefinition::Replica {
@@ -1085,28 +1078,31 @@ fn variable_blend_two_ends_radius_extrapolates_its_calibration_line() {
     .admit()
     .expect("finite value");
     assert_eq!(
-        variable_blend_radius(
+        variable_blend_radius_eval(
             crate::eval::admission::EvaluationAdmission::Standard,
             &value,
-            2.0
+            2.0,
+            false
         )
         .map(FiniteReal::get),
         Ok(5.0)
     );
     assert_eq!(
-        variable_blend_radius(
+        variable_blend_radius_eval(
             crate::eval::admission::EvaluationAdmission::Standard,
             &value,
-            3.0
+            3.0,
+            false
         )
         .map(FiniteReal::get),
         Ok(7.0)
     );
     assert_eq!(
-        variable_blend_radius(
+        variable_blend_radius_eval(
             crate::eval::admission::EvaluationAdmission::Standard,
             &value,
-            5.0
+            5.0,
+            false
         )
         .map(FiniteReal::get),
         Ok(11.0)
@@ -1135,10 +1131,11 @@ fn variable_blend_function_uses_its_first_coordinate_as_radius() {
     .admit()
     .expect("finite value");
     assert_eq!(
-        variable_blend_radius(
+        variable_blend_radius_eval(
             crate::eval::admission::EvaluationAdmission::Standard,
             &value,
-            0.5
+            0.5,
+            false
         )
         .map(FiniteReal::get),
         Ok(3.5)

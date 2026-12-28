@@ -147,7 +147,7 @@
             ]
           },
           "ends": {
-            "end": "iges:model:vertex#D11-end",
+            "end": "iges:model:vertex#D11-start",
             "start": "iges:model:vertex#D11-start"
           },
           "id": "iges:model:edge#D11"
@@ -161,7 +161,7 @@
             ]
           },
           "ends": {
-            "end": "iges:model:vertex#D9-end",
+            "end": "iges:model:vertex#D9-start",
             "start": "iges:model:vertex#D9-start"
           },
           "id": "iges:model:edge#D9"
@@ -172,25 +172,9 @@
       "pcurves": [],
       "points": [
         {
-          "id": "iges:model:point#D11-end",
-          "position": {
-            "x": 1.0,
-            "y": 0.0,
-            "z": 0.0
-          }
-        },
-        {
           "id": "iges:model:point#D11-start",
           "position": {
             "x": 1.0,
-            "y": 0.0,
-            "z": 0.0
-          }
-        },
-        {
-          "id": "iges:model:point#D9-end",
-          "position": {
-            "x": 5.0,
             "y": 0.0,
             "z": 0.0
           }
@@ -235,16 +219,8 @@
       "surfaces": [],
       "vertices": [
         {
-          "id": "iges:model:vertex#D11-end",
-          "point": "iges:model:point#D11-end"
-        },
-        {
           "id": "iges:model:vertex#D11-start",
           "point": "iges:model:point#D11-start"
-        },
-        {
-          "id": "iges:model:vertex#D9-end",
-          "point": "iges:model:point#D9-end"
         },
         {
           "id": "iges:model:vertex#D9-start",

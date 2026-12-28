@@ -640,60 +640,49 @@ fn is_nurbs_surface_isocurve(
     };
     let matched = match curve {
         SolvedCurveGeometry::Nurbs(edge_nurbs) => {
-            if isoline.is_same_curve(
-                edge_nurbs,
-                sense,
-                ParameterRelation::Affine,
-                EPS_TOPOLOGY_READ_EXACT_GEOMETRY,
-                |left, right| left.distance(right) <= bound,
-            ) {
-                true
-            } else if let Some([a, b]) = free_range {
-                let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
-                let slack = nurbs_domain_knots(
-                    isoline.degree(),
-                    isoline.knots().as_slice(),
-                    isoline.pole_count(),
+            matches_curve_or_restriction(&isoline, free_range, |candidate| {
+                candidate.is_same_curve(
+                    edge_nurbs,
+                    sense,
+                    ParameterRelation::Affine,
+                    EPS_TOPOLOGY_READ_EXACT_GEOMETRY,
+                    |left, right| left.distance(right) <= bound,
                 )
-                .map_or(EPS_TOPOLOGY_READ_EXACT_GEOMETRY, |[d0, d1]| {
-                    EPS_TOPOLOGY_READ_EXACT_GEOMETRY * (d1 - d0).abs().max(1.0)
-                });
-                isoline.restricted([lo, hi], slack).is_ok_and(|part| {
-                    part.is_same_curve(
-                        edge_nurbs,
-                        sense,
-                        ParameterRelation::Affine,
-                        EPS_TOPOLOGY_READ_EXACT_GEOMETRY,
-                        |left, right| left.distance(right) <= bound,
-                    )
-                })
-            } else {
-                false
-            }
+            })
         }
         SolvedCurveGeometry::Line(line) => {
-            if nurbs_curve_is_line(&isoline, line, along.signum(), bound) {
-                true
-            } else if let Some([a, b]) = free_range {
-                let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
-                let slack = nurbs_domain_knots(
-                    isoline.degree(),
-                    isoline.knots().as_slice(),
-                    isoline.pole_count(),
-                )
-                .map_or(EPS_TOPOLOGY_READ_EXACT_GEOMETRY, |[d0, d1]| {
-                    EPS_TOPOLOGY_READ_EXACT_GEOMETRY * (d1 - d0).abs().max(1.0)
-                });
-                isoline
-                    .restricted([lo, hi], slack)
-                    .is_ok_and(|part| nurbs_curve_is_line(&part, line, along.signum(), bound))
-            } else {
-                false
-            }
+            matches_curve_or_restriction(&isoline, free_range, |candidate| {
+                nurbs_curve_is_line(candidate, line, along.signum(), bound)
+            })
         }
         _ => false,
     };
     Ok(matched)
+}
+
+fn matches_curve_or_restriction(
+    isoline: &NurbsCurve,
+    free_range: Option<[f64; 2]>,
+    mut check: impl FnMut(&NurbsCurve) -> bool,
+) -> bool {
+    if check(isoline) {
+        return true;
+    }
+    let Some([a, b]) = free_range else {
+        return false;
+    };
+    let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+    let slack = nurbs_domain_knots(
+        isoline.degree(),
+        isoline.knots().as_slice(),
+        isoline.pole_count(),
+    )
+    .map_or(EPS_TOPOLOGY_READ_EXACT_GEOMETRY, |[d0, d1]| {
+        EPS_TOPOLOGY_READ_EXACT_GEOMETRY * (d1 - d0).abs().max(1.0)
+    });
+    isoline
+        .restricted([lo, hi], slack)
+        .is_ok_and(|part| check(&part))
 }
 
 fn is_axis_revolution_circle(

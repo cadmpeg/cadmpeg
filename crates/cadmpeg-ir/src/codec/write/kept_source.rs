@@ -12,7 +12,8 @@ use cadmpeg_core::CodecError;
 
 use super::target::ResolvedWrite;
 use super::{Consumption, EncodeInput, ExportBody};
-use crate::codec::{DecodeFailure, DecodeResult, Decoded, FormatId};
+use crate::codec::{DecodeFailure, DecodeResult, Decoded};
+use crate::ids::FormatId;
 use crate::report::strictness::Strictness;
 
 /// The source file that the fidelity of a document keeps.
@@ -271,8 +272,8 @@ mod tests {
             ExportBody::new(
                 bytes.to_vec(),
                 EntityCensus {
-                    basis: CensusBasis::IrArenas,
                     counts: CadIr::empty().census(),
+                    ..EntityCensus::new(CensusBasis::IrArenas)
                 },
                 write_path,
                 ArenaCoverage::Complete,
