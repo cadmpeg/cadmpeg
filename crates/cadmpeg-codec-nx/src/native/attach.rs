@@ -91,7 +91,7 @@ use super::toggle::has_complete_saved_toggle_stream;
 use super::TypedNative;
 use cadmpeg_ir::native::catalogue::NotePhase;
 
-pub(super) fn attach_container_layer(
+pub(crate) fn attach_container_layer(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     scan: &Scan,

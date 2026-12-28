@@ -128,43 +128,25 @@ struct RawPatternScalar<'a>(PatternScalarRef<'a>);
 
 impl Serialize for RawPatternScalar<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        NativeBytes::from(self.0.raw()).serialize(serializer)
+        NativeBytes::from(self.0.raw).serialize(serializer)
     }
 }
 
-enum PatternScalarRef<'a> {
-    Shifted(&'a super::PatternValue<super::PatternAtom, u64>),
-    Binary64(&'a super::PatternValue<super::PatternWide, u64>),
-    Terminal(&'a super::PatternValue<super::PatternTerminal, u64>),
+#[derive(Clone, Copy)]
+struct PatternScalarRef<'a> {
+    encoding: super::PatternScalarEncoding,
+    value: f64,
+    raw: &'a [u8],
+    offset: u64,
 }
 
-impl PatternScalarRef<'_> {
-    fn encoding(&self) -> super::PatternScalarEncoding {
-        match self {
-            Self::Shifted(value) => value.scalar.encoding(),
-            Self::Binary64(_) => super::PatternScalarEncoding::Binary64,
-            Self::Terminal(value) => value.scalar.encoding(),
-        }
-    }
-    fn value(&self) -> f64 {
-        match self {
-            Self::Shifted(value) => value.scalar.value().get(),
-            Self::Binary64(value) => value.scalar.value().get(),
-            Self::Terminal(value) => value.scalar.value().get(),
-        }
-    }
-    fn raw(&self) -> &[u8] {
-        match self {
-            Self::Shifted(value) => value.scalar.raw(),
-            Self::Binary64(value) => value.scalar.as_bytes(),
-            Self::Terminal(value) => value.scalar.raw(),
-        }
-    }
-    fn offset(&self) -> u64 {
-        match self {
-            Self::Shifted(value) => value.offset,
-            Self::Binary64(value) => value.offset,
-            Self::Terminal(value) => value.offset,
+impl<'a> PatternScalarRef<'a> {
+    fn from_value<A: super::PatternScalarAtom>(value: &'a super::PatternValue<A, u64>) -> Self {
+        Self {
+            encoding: value.scalar.encoding(),
+            value: value.scalar.value(),
+            raw: value.scalar.raw(),
+            offset: value.offset,
         }
     }
 }
@@ -174,13 +156,13 @@ impl<'a> Iterator for PatternScalars<'a> {
     fn next(&mut self) -> Option<Self::Item> {
         let value = match self.rows {
             super::PatternRows::Scalar(rows) => {
-                Self::Item::Shifted(&rows.as_slice().get(self.at)?.values)
+                PatternScalarRef::from_value(&rows.as_slice().get(self.at)?.values)
             }
             super::PatternRows::Wide(rows) => {
                 let row = rows.as_slice().get(self.at / 5)?;
                 match self.at % 5 {
-                    0..=3 => Self::Item::Binary64(&row.values.first[self.at % 5]),
-                    _ => Self::Item::Terminal(&row.values.terminal),
+                    0..=3 => PatternScalarRef::from_value(&row.values.first[self.at % 5]),
+                    _ => PatternScalarRef::from_value(&row.values.terminal),
                 }
             }
         };
@@ -214,11 +196,11 @@ impl Serialize for super::FeaturePatternTransformLane {
         };
         wire.serialize_entry(
             "encodings",
-            &IterWire(scalars.clone().map(|value| value.encoding())),
+            &IterWire(scalars.clone().map(|value| value.encoding)),
         )?;
         wire.serialize_entry(
             "values",
-            &IterWire(scalars.clone().map(|value| value.value())),
+            &IterWire(scalars.clone().map(|value| value.value)),
         )?;
         wire.serialize_entry(
             "raw_values",
@@ -253,7 +235,7 @@ impl Serialize for super::FeaturePatternTransformLane {
         wire.serialize_entry("source_offset", &self.source_offset)?;
         wire.serialize_entry(
             "value_source_offsets",
-            &IterWire(scalars.map(|value| value.offset())),
+            &IterWire(scalars.map(|value| value.offset)),
         )?;
         match &self.rows {
             super::PatternRows::Scalar(rows) => wire.serialize_entry(

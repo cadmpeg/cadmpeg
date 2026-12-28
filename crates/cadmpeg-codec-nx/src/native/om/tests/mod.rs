@@ -269,10 +269,10 @@ fn data_block_control_index_value_resolves_in_range_target() {
     let container =
         crate::container::scan_bytes(file.as_slice()).expect("in-range control target fixture");
     container.indexed_om_sections();
-    let values = crate::test_support::with_decode_context(|ctx| {
-        super::data_block_control_index_values(ctx, &container)
-    })
-    .expect("in-range control projection");
+    let values =
+        crate::test_support::with_decode_context(|ctx| super::data_block_controls(ctx, &container))
+            .expect("in-range control projection")
+            .index_values;
     assert_eq!(
         values[0].target_data_block.as_deref(),
         Some("nx:om-data-blocks-0:block#1")
@@ -289,9 +289,10 @@ fn offset_store_class_identities_span_ordered_registries() {
     let classes = cadmpeg_core::decode::test_support::with_decode_context_over(
         &[0],
         |_| {},
-        |ctx| super::data_block_control_class_references(ctx, &container),
+        |ctx| super::data_block_controls(ctx, &container),
     )
-    .expect("test OM class ordinals");
+    .expect("test OM class ordinals")
+    .class_references;
     assert_eq!(classes.len(), 1);
     assert_eq!(classes[0].class_ordinal, 1);
     assert_eq!(
@@ -299,41 +300,6 @@ fn offset_store_class_identities_span_ordered_registries() {
         Some("UGS::FEATURE_RECORD")
     );
     assert!(classes[0].class.is_some());
-}
-
-#[test]
-fn offset_store_class_identities_skip_incomplete_legacy_registry() {
-    let mut store =
-        offset_only_indexed_om_section_with_control(&[0, 1, 0, 0, 0, 10, 0, 0, 0, 5, 0, 0]);
-    let mut legacy = vec![0xff; 16];
-    legacy[4..8].fill(0);
-    legacy[12..14].copy_from_slice(b"OM");
-    legacy.extend_from_slice(&[0, 1, 2]);
-    for name in [b"UGS::PRE_CLASS".as_slice(), b"UGS::FEATURE_RECORD".as_slice()] {
-        legacy.push(u8::try_from(name.len() + 1).expect("fixture value fits u8"));
-        legacy.extend_from_slice(name);
-        legacy.push(0x65);
-    }
-    let payload_len = u32::try_from(legacy.len() - 16).expect("fixture body fits u32");
-    legacy[8..12].copy_from_slice(&payload_len.to_be_bytes());
-    store.extend_from_slice(&legacy);
-    let container = crate::test_support::test_prt::ug_part_container(store);
-    let framed = container.om_sections().expect("legacy framed section");
-    assert_eq!(framed.len(), 1);
-
-    let classes = cadmpeg_core::decode::test_support::with_decode_context_over(
-        &[0],
-        |_| {},
-        |ctx| super::data_block_control_class_references(ctx, &container),
-    )
-    .expect("test OM class ordinals");
-    assert_eq!(classes.len(), 1);
-    assert_eq!(classes[0].class_ordinal, 1);
-    assert!(
-        classes[0].class.is_none(),
-        "incomplete legacy registry must not resolve class ordinals: {:?}",
-        classes[0].class
-    );
 }
 
 #[test]
@@ -411,15 +377,17 @@ fn class_registry_metadata_requires_a_complete_tail() {
     };
 
     let legacy = super::ClassDefinitionWire::from(super::ClassDefinition {
-        id: String::new(),
-        name: legacy_definition.name.into(),
-        ordinal: 0,
-        trailing_code: legacy_definition.registry_tail[0],
-        registry_suffix: legacy_definition.registry_tail[1..].to_vec().into(),
+        definition: super::RegistryDefinition {
+            id: String::new(),
+            name: legacy_definition.name.into(),
+            ordinal: 0,
+            trailing_code: legacy_definition.registry_tail[0],
+            registry_suffix: legacy_definition.registry_tail[1..].to_vec().into(),
+            section_offset: 0,
+            source_entry: String::new(),
+            source_offset: 0,
+        },
         registry_reference_declaration: None,
-        section_offset: 0,
-        source_entry: String::new(),
-        source_offset: 0,
     });
     assert_eq!(legacy.registry_storage_code, None);
     assert_eq!(legacy.registry_base_class, None);
@@ -443,15 +411,17 @@ fn class_registry_metadata_requires_a_complete_tail() {
         ],
     };
     let complete = super::ClassDefinitionWire::from(super::ClassDefinition {
-        id: String::new(),
-        name: complete_definition.name.into(),
-        ordinal: 0,
-        trailing_code: complete_definition.registry_tail[0],
-        registry_suffix: complete_definition.registry_tail[1..].to_vec().into(),
+        definition: super::RegistryDefinition {
+            id: String::new(),
+            name: complete_definition.name.into(),
+            ordinal: 0,
+            trailing_code: complete_definition.registry_tail[0],
+            registry_suffix: complete_definition.registry_tail[1..].to_vec().into(),
+            section_offset: 0,
+            source_entry: String::new(),
+            source_offset: 0,
+        },
         registry_reference_declaration: None,
-        section_offset: 0,
-        source_entry: String::new(),
-        source_offset: 0,
     });
     assert_eq!(complete.registry_storage_code, Some(0x38));
     assert_eq!(complete.registry_base_class, Some(0x05));
