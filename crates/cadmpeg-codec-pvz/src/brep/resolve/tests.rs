@@ -136,6 +136,21 @@ fn inner_loops_join_the_innermost_outer_loop_that_contains_them() {
 }
 
 #[test]
+fn signed_area_keeps_precision_far_from_origin() {
+    let origin = 1.0e7_f64;
+    let side = 1.0e-3_f64;
+    let mut square = square([origin, origin], side, false).points;
+    let area = signed_area(&square);
+    assert!(area > 0.0 && (area - 1.0e-6).abs() < 1.0e-9, "got {area}");
+    square.reverse();
+    let reversed = signed_area(&square);
+    assert!(
+        reversed < 0.0 && (reversed + 1.0e-6).abs() < 1.0e-9,
+        "got {reversed}"
+    );
+}
+
+#[test]
 fn uncontained_inner_loop_is_an_unclassified_region() {
     let polygons = vec![
         Some(square([0.0, 0.0], 1.0, false)),
