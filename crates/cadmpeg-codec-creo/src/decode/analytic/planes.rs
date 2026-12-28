@@ -1466,7 +1466,7 @@ fn select_round_edge_origin_branches(
 
 fn plane_candidates_and_contradictions(
     scan: &ContainerScan,
-) -> Result<(BTreeMap<u32, Vec<PlaneCandidate>>, BTreeSet<u32>), cadmpeg_core::CodecError> {
+) -> Result<crate::plane::PlaneCandidateSet, cadmpeg_core::CodecError> {
     let mut matrix_frame_ids = BTreeSet::new();
     for id in scan
         .planes
@@ -1819,8 +1819,7 @@ fn held_coordinate_plane(envelope: &crate::surface::PlaneEnvelopeRecord) -> Opti
 
 fn memoized_plane_candidates<'s>(
     scan: &'s ContainerScan<'_>,
-) -> Result<Cow<'s, (BTreeMap<u32, Vec<PlaneCandidate>>, BTreeSet<u32>)>, cadmpeg_core::CodecError>
-{
+) -> Result<Cow<'s, crate::plane::PlaneCandidateSet>, cadmpeg_core::CodecError> {
     let Some(memo) = &scan.plane_candidates.0 else {
         return plane_candidates_and_contradictions(scan).map(Cow::Owned);
     };
