@@ -133,6 +133,7 @@ pub(crate) fn fuzz_parse_stream(ctx: &DecodeContext<'_>, source: View<'_>) {
 #[derive(Default)]
 pub(crate) struct ProteinInstances<'a> {
     pub(crate) members: Vec<ProteinInstanceRecords>,
+    pub(crate) definitions: cadmpeg_protein::catalog::DefinitionCatalog,
     outcomes: Vec<PartOutcome<'a>>,
 }
 
@@ -169,6 +170,11 @@ fn decode_instances_from<'a>(
     archive: &ArchiveSnapshot<'a>,
     payload: View<'a>,
 ) -> Result<ProteinInstances<'a>, CodecError> {
+    enum NonSchemaMember {
+        Instances(cadmpeg_protein::DecodeOutcome),
+        Definitions(cadmpeg_protein::catalog::DefinitionCatalog),
+    }
+
     let mut output = ProteinInstances::default();
     if let Some(reason) = archive.recovery_reason() {
         let (offset, bytes) = archive
@@ -202,6 +208,12 @@ fn decode_instances_from<'a>(
         members.filter(|(_, entry)| !cadmpeg_protein::is_schema_entry(&entry.name))
     {
         let (outcome, decoded) = read_member(ctx, archive, payload, ordinal, entry, || {
+            if entry.name.ends_with("DefinitionIteratorProperties.bin") {
+                let bytes = archive.open(ctx, &entry.name)?;
+                let frames = cadmpeg_protein::framing::record_frames(bytes.window())?;
+                return cadmpeg_protein::catalog::decode_definition_catalog(&frames)
+                    .map(|catalog| Some(NonSchemaMember::Definitions(catalog)));
+            }
             if !entry.name.ends_with("InstanceProperties.bin") {
                 return Ok(None);
             }
@@ -210,15 +222,22 @@ fn decode_instances_from<'a>(
             if catalog.is_empty() {
                 return Ok(None);
             }
-            cadmpeg_protein::decode_frames(ctx, &mut catalog, &frames).map(Some)
+            cadmpeg_protein::decode_frames(ctx, &mut catalog, &frames)
+                .map(|decoded| Some(NonSchemaMember::Instances(decoded)))
         })?;
         output.outcomes.push(outcome);
-        if let Some(decoded) = decoded {
-            output.members.push(ProteinInstanceRecords {
-                entry_name: entry.name.clone(),
-                records: decoded.records,
-                rejected: decoded.rejected,
-            });
+        match decoded {
+            Some(NonSchemaMember::Instances(decoded)) => {
+                output.members.push(ProteinInstanceRecords {
+                    entry_name: entry.name.clone(),
+                    records: decoded.records,
+                    rejected: decoded.rejected,
+                });
+            }
+            Some(NonSchemaMember::Definitions(definitions)) => {
+                output.definitions.merge(definitions);
+            }
+            None => {}
         }
     }
     Ok(output)
