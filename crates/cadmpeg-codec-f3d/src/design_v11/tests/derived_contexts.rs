@@ -21,7 +21,7 @@ fn the_item_of_a_derive_without_a_scope_links_its_source_and_stays_incomplete() 
     let mut ir = cadmpeg_ir::CadIr::empty();
     cadmpeg_ir::examples::add_document_root(&mut ir);
     // The archive reader links this definition after its derives add theirs.
-    let external = cadmpeg_ir::products::ExternalDocument {
+    let external = cadmpeg_ir::ExternalDocument {
         version: cadmpeg_core::text::NonBlankString::new(VERSION),
         ..Default::default()
     };

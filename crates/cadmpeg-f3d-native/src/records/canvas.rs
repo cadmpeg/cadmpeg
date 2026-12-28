@@ -8,8 +8,8 @@ use cadmpeg_core::decode::{u64_from_index, View};
 use super::references::DesignClassTag;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::units::{FinitePoint3, NondegenerateImageBounds, PerpendicularUnitPlaneFrame};
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::scalar::{FinitePoint3, NondegenerateImageBounds, PerpendicularUnitPlaneFrame};
 use serde::{Deserialize, Serialize};
 
 pub mod geometry_layout;

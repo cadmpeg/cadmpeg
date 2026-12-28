@@ -24,11 +24,11 @@ use cadmpeg_core::decode::{bounded_len, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::analytic::CylinderSurface;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::reference::ReferenceRule;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{NonNegativeLength, PositiveAngle, PositiveLength};
+use cadmpeg_ir::scalar::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::reference::ReferenceRule;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 
 use crate::layout::type24_first_coordinate_bounded_round as type24_round;
 use crate::layout::type24_segmented_first_coordinate_bounded_round as type24_seg;
@@ -729,19 +729,19 @@ pub(crate) fn unique_surface_parameter(
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct TabulatedCylinderFrame {
-    values: cadmpeg_ir::units::FiniteVector<6>,
+    values: cadmpeg_ir::scalar::FiniteVector<6>,
     prefixes: [u8; 6],
 }
 
 impl TabulatedCylinderFrame {
     pub(crate) fn new(values: [f64; 6], prefixes: [u8; 6]) -> Option<Self> {
         Some(Self {
-            values: cadmpeg_ir::units::FiniteVector::new(values)?,
+            values: cadmpeg_ir::scalar::FiniteVector::new(values)?,
             prefixes,
         })
     }
 
-    pub(crate) fn values(&self) -> cadmpeg_ir::units::FiniteVector<6> {
+    pub(crate) fn values(&self) -> cadmpeg_ir::scalar::FiniteVector<6> {
         self.values
     }
 
@@ -4606,7 +4606,7 @@ fn inline_readings(
             let mut values = directions;
             values[9..12].copy_from_slice(&origin);
             Some(scalar::InlineLocalSystemFrame {
-                values: cadmpeg_ir::units::FiniteVector::new(values)?,
+                values: cadmpeg_ir::scalar::FiniteVector::new(values)?,
                 cursor,
             })
         }));
@@ -7686,7 +7686,7 @@ fn plane_triple_frame(slots: &[Option<f64>], axes: [[usize; 3]; 3]) -> PlaneFram
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum PlaneLocalSystemReading {
     Frame(
-        cadmpeg_ir::units::FiniteVector<12>,
+        cadmpeg_ir::scalar::FiniteVector<12>,
         scalar::PlaneSupportFrameLayout,
     ),
     Refused(&'static str),
@@ -7697,7 +7697,7 @@ impl PlaneLocalSystemReading {
     fn frame(
         self,
     ) -> Option<(
-        cadmpeg_ir::units::FiniteVector<12>,
+        cadmpeg_ir::scalar::FiniteVector<12>,
         scalar::PlaneSupportFrameLayout,
     )> {
         match self {
@@ -7714,7 +7714,7 @@ pub(crate) fn complete_plane_local_system(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<
     Option<(
-        cadmpeg_ir::units::FiniteVector<12>,
+        cadmpeg_ir::scalar::FiniteVector<12>,
         scalar::PlaneSupportFrameLayout,
     )>,
     CodecError,
@@ -8061,12 +8061,12 @@ fn complete_row_envelope(
 }
 
 type PlaneFrameReading = Option<(
-    cadmpeg_ir::units::FiniteVector<12>,
+    cadmpeg_ir::scalar::FiniteVector<12>,
     scalar::PlaneSupportFrameLayout,
 )>;
 
 fn plane_reading_chart(
-    slots: cadmpeg_ir::units::FiniteVector<12>,
+    slots: cadmpeg_ir::scalar::FiniteVector<12>,
     layout: scalar::PlaneSupportFrameLayout,
 ) -> Option<([f64; 3], [f64; 3], [f64; 3])> {
     let frame = PlaneLocalSystem {

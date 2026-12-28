@@ -7,9 +7,10 @@ use std::io::Cursor;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::codec::write::EncodeInput;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::{CadIr, DecodeOptions};
 
 use crate::{build_encoder, DetectionOutcome, Format, InputCatalog};

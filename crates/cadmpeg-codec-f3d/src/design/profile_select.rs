@@ -13,8 +13,8 @@ use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfile
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::regions::chains::{chains, Chain};
-use cadmpeg_ir::math::planar::segment::point_chord_distance;
-use cadmpeg_ir::math::planar::{encloses, merged_bounds, point_in_box, same_circle};
+use cadmpeg_ir::numeric::planar::segment::point_chord_distance;
+use cadmpeg_ir::numeric::planar::{encloses, merged_bounds, point_in_box, same_circle};
 
 use crate::container::ContainerScan;
 use crate::design::decode::operands::sketch_profiles::{
@@ -239,7 +239,7 @@ mod stored_loop_cap;
 mod stored_rings;
 mod text_picks;
 mod transition_check;
-use transition_check::Checked;
+use transition_check::{Checked, ShownBy};
 
 #[derive(Clone, Copy)]
 pub(crate) struct ExtrudeProfileResolution<'a> {
@@ -573,8 +573,14 @@ fn changed_material_profile(
         let operand = scope
             .extrude_profile()
             .filter(|operand| operand.planar_region_selection().is_some());
-        let checked =
-            transition_check::of_extrude(&shown, operand, scope, sketch, selection, scoped)?;
+        let checked = transition_check::of_extrude(
+            &shown,
+            operand,
+            scope,
+            sketch,
+            (selection, ShownBy::Material),
+            scoped,
+        )?;
         let contradicts_rings = match checked {
             Checked::Agrees => false,
             Checked::Assumed(assumed) if assumed == shown => false,
@@ -1752,7 +1758,7 @@ fn bind_one_extrude_profile_selection_indexed(
                                         unresolved_region_operand,
                                         scope,
                                         sketch,
-                                        curve_resolution,
+                                        (curve_resolution, ShownBy::Faces),
                                         scoped_resolution,
                                     )?
                                 } else {
@@ -4549,7 +4555,7 @@ pub(super) fn concentric_ring_regions(
     innermost_hole: Option<&ConcentricCircle<'_>>,
 ) -> Option<Vec<crate::design::profiles::SketchProfileRegion>> {
     use crate::design::profiles::{SketchProfileBoundaryUse, SketchProfileRegion};
-    use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+    use cadmpeg_ir::scalar::DirectedParameterRange;
 
     let circle_use = |circle: &ConcentricCircle<'_>, reversed: bool| {
         Some(SketchProfileBoundaryUse {

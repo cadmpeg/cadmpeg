@@ -212,7 +212,7 @@ mod tests {
         let grid_vals = || -> [FiniteReal; COARSE_AXIS] {
             std::array::from_fn(|index| {
                 let index = f64::from(u32::try_from(index).unwrap());
-                crate::math::interpolate(0.0, 1.0, index / 8.0).unwrap()
+                crate::scalar::interpolate(0.0, 1.0, index / 8.0).unwrap()
             })
         };
         let (u_vals, v_vals) = (grid_vals(), grid_vals());

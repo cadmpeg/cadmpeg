@@ -1179,6 +1179,7 @@ fn an_unsettled_reading_of_an_extrusion_is_charged() {
         Extent::TwoSidedDistance,
         Extent::SymmetricDistance,
         Extent::TwoSidedDistanceThroughAll,
+        Extent::TwoSidedThroughAllDistance,
         Extent::TwoSidedThroughAllToFace,
     ] {
         assert!(charged(&held(extent), auxiliary), "{extent:?}");
@@ -1688,6 +1689,7 @@ mod spatial_profile;
 mod symmetric_measure;
 mod tapered_through_all;
 mod target_place;
+mod through_all_and_distance;
 mod turned_component;
 
 #[test]

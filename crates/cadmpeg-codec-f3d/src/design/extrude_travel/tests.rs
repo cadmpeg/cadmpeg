@@ -113,6 +113,29 @@ fn a_taper_drafts_its_own_side() {
 }
 
 #[test]
+fn a_through_all_side_and_a_distance_run_from_the_profile_plane_or_start_at_the_distance() {
+    let both = || TravelSides::Two(TravelEnd::ThroughAll, distance(6.0));
+    let one = || TravelSides::One(TravelEnd::ThroughAll);
+    for (against, reversed, start, sides) in [
+        (0.6, false, TravelStart::ProfilePlane, both()),
+        (-0.6, true, TravelStart::ProfilePlane, both()),
+        (-0.6, false, TravelStart::Offset(6.0), one()),
+        (0.6, true, TravelStart::Offset(-6.0), one()),
+        (0.0, false, TravelStart::ProfilePlane, one()),
+    ] {
+        let mut prologue = to(DesignExtrudeExtent::TwoSidedThroughAllDistance);
+        let Some(common) = shifted_mut(&mut prologue) else {
+            panic!("reference-aware prologue");
+        };
+        common.direction_reversed = reversed;
+        let travel = stated(prologue, &[("AgainstDistance", "mm", against)], &[]);
+        assert_eq!(travel.reversed, Some(reversed), "{against}");
+        assert_eq!(travel.start, start, "{against} {reversed}");
+        assert_eq!(travel.sides, sides, "{against} {reversed}");
+    }
+}
+
+#[test]
 fn two_distances_of_opposite_sign_leave_one_side_between_them() {
     let travel = stated(
         to(DesignExtrudeExtent::TwoSidedDistance),

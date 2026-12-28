@@ -480,11 +480,11 @@ fn shared<K, T: Clone + PartialEq>(
 }
 
 pub(super) fn reads_as_use_curve_range(
-    range: cadmpeg_ir::units::FiniteVector<2>,
+    range: cadmpeg_ir::scalar::FiniteVector<2>,
     curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
-    use_range: cadmpeg_ir::topology::ParameterInterval,
+    use_range: cadmpeg_ir::scalar::ParameterInterval,
 ) -> bool {
-    cadmpeg_ir::topology::ParameterInterval::from_finite_endpoints(range)
+    cadmpeg_ir::scalar::ParameterInterval::from_finite_endpoints(range)
         .map(|range| cadmpeg_asm::brep::emit::clamp_to_knot_domain(range, curve))
         .is_ok_and(|range| range.endpoints() == use_range.endpoints())
 }
@@ -543,7 +543,7 @@ pub(super) fn unwritable_tolerant_coedges(
                 };
                 let use_range = use_curve.parameter_range;
                 let stored = parameter_range.unwrap_or(parameters.parameter_range);
-                let regenerated = cadmpeg_ir::units::FiniteVector::new(use_range.endpoints());
+                let regenerated = cadmpeg_ir::scalar::FiniteVector::new(use_range.endpoints());
                 if !reads_as_use_curve_range(stored, curve, use_range)
                     && !regenerated
                         .is_some_and(|range| reads_as_use_curve_range(range, curve, use_range))

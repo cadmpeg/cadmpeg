@@ -1657,14 +1657,14 @@ fn a_compact_sketch_transfers_point_and_line_curves_in_sketch_coordinates() {
     assert_eq!(curves.len(), 2);
     assert!(
         curves.contains(&cadmpeg_ir::design::ops::sketch::PlanarCurve::Point(
-            cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(1.0, 2.0)).unwrap()
+            cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(1.0, 2.0)).unwrap()
         ))
     );
     assert!(
         curves.contains(&cadmpeg_ir::design::ops::sketch::PlanarCurve::Line {
-            start: cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(0.0, 0.0))
+            start: cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(0.0, 0.0))
                 .unwrap(),
-            end: cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(1.0, 0.0))
+            end: cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(1.0, 0.0))
                 .unwrap(),
         })
     );

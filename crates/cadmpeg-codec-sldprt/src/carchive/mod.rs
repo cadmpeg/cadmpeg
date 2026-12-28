@@ -148,7 +148,7 @@ pub(crate) struct Walk {
     /// Where the suppression flag of each feature stands, by the number of the feature.
     pub(crate) block_flags: WalkedFields,
     pub(crate) scale_tails: Vec<reader::ScaleTail>,
-    pub(crate) macro_meshes: Vec<(u32, u32)>,
+    pub(crate) macro_meshes: Vec<reader::MacroMesh>,
     pub(crate) layout_assumptions: Vec<String>,
     pub(crate) chamfer_identity_tails: Vec<(u32, u16)>,
     pub(crate) bend_tables: Vec<String>,

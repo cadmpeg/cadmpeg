@@ -15,8 +15,8 @@ use cadmpeg_ir::drawings::{
     TitleBlockField,
 };
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::scalar::{Length, PositiveLength, PositiveReal};
-use cadmpeg_ir::units::FiniteVector;
 
 use crate::drawing_formats::child;
 use crate::loss::FreecadLossCode;

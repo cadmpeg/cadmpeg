@@ -6,7 +6,7 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::scalar::FinitePoint2;
 
 use super::super::{profile_of_selection, towards_normal};
 use super::{

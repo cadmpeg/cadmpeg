@@ -30,7 +30,7 @@ use cadmpeg_f3d_native::history_records::states::StateLookup;
 use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::topology::historical_context::DesignEdgeRecipeReferenceContext;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 use std::collections::{BTreeSet, HashMap};
 
 pub(crate) fn bind_edge_operand_history_candidates(
@@ -1394,8 +1394,8 @@ pub(super) fn design_axis(
     direction: cadmpeg_ir::math::Vector3,
 ) -> Option<cadmpeg_f3d_native::records::recipes::DesignAxis> {
     cadmpeg_f3d_native::records::recipes::DesignAxis::from_parts(
-        cadmpeg_ir::units::FinitePoint3::new(origin)?,
-        cadmpeg_ir::units::FiniteVector3::new(direction)?,
+        cadmpeg_ir::scalar::FinitePoint3::new(origin)?,
+        cadmpeg_ir::scalar::FiniteVector3::new(direction)?,
     )
 }
 

@@ -317,7 +317,7 @@ mod tests {
         ];
         ir.geometry.coedges[0].use_curve = Some(crate::topology::CoedgeUseCurve {
             curve: beside.clone(),
-            parameter_range: crate::topology::ParameterInterval::UNIT,
+            parameter_range: crate::scalar::ParameterInterval::UNIT,
         });
         let segments = pieces.clone().map(|curve| CompositeCurveSegment {
             curve,

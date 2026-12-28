@@ -62,7 +62,8 @@ fn depends_on_normal(prologue: DesignExtrudePrologue, offset_start: bool) -> boo
             | Form::OneSidedThroughNext
             | Form::OneSidedThroughAll
             | Form::TwoSidedDistance
-            | Form::TwoSidedDistanceThroughAll,
+            | Form::TwoSidedDistanceThroughAll
+            | Form::TwoSidedThroughAllDistance,
         ) => true,
         Some(Form::SymmetricDistance | Form::SymmetricThroughAll | Form::TwoSidedThroughAll) => {
             false

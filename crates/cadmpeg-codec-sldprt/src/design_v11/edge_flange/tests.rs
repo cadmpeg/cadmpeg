@@ -118,8 +118,8 @@ fn typed_flange_past(
 ) -> Typed {
     use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
+    use cadmpeg_ir::scalar::FinitePoint2;
     use cadmpeg_ir::scalar::PositiveLength;
-    use cadmpeg_ir::units::FinitePoint2;
 
     use crate::design_read::sketches::{Sketch, SketchEntityUse, SketchPlacement, SketchProfiles};
     use crate::resolved_features::edge_flanges::{Form, Picks as EdgePicks};

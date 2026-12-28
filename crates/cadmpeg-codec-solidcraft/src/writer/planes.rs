@@ -28,8 +28,8 @@ use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::topology::Sense;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use serde_json::Value;
 
 use super::lower::{Lineage, PlaneFrame};

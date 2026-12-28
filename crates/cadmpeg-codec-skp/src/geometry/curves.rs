@@ -17,9 +17,9 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::{FinitePoint3, OrthonormalFrame3};
+use cadmpeg_ir::scalar::{FinitePoint3, OrthonormalFrame3};
 use cadmpeg_ir::{SourceGeometryRole, SourceObjectAssociation};
 
 use super::face::{PreparedEdge, MIN_NORM};

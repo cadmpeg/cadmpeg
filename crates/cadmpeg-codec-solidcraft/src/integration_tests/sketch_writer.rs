@@ -375,7 +375,7 @@ fn a_blind_extrude_is_a_positive_distance_on_its_side() {
 fn a_fixed_direction_along_the_sketch_normal_is_a_side_of_the_sketch() {
     use cadmpeg_ir::design::construction::Construction;
     use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
-    use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_ir::scalar::UnitVector3;
 
     let along = |direction| {
         let mut ir = plate();
@@ -777,7 +777,7 @@ fn scenario_c_ir_inner(fillet: bool) -> cadmpeg_ir::document::CadIr {
         let pick = Picked {
             witness: Some(Witness {
                 point: Some(
-                    cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                    cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
                         8.0, 5.0, 45.0,
                     ))
                     .unwrap(),
@@ -817,7 +817,7 @@ fn scenario_c_ir_inner(fillet: bool) -> cadmpeg_ir::document::CadIr {
         let outer = Picked {
             witness: Some(Witness {
                 point: Some(
-                    cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                    cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
                         20.0, 5.0, 45.0,
                     ))
                     .unwrap(),
@@ -1229,10 +1229,10 @@ pub(super) fn shell_ir() -> CadIr {
         Picks::Named(
             Members::new(vec![Picked {
                 witness: Some(Witness {
-                    point: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                    point: cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
                         10.0, 10.0, 20.0,
                     )),
-                    direction: Some(cadmpeg_ir::units::UnitVector3::Z_AXIS),
+                    direction: Some(cadmpeg_ir::scalar::UnitVector3::Z_AXIS),
                     ..Witness::default()
                 }),
                 ..Picked::new(PickTarget::Entity(TopoName::Generated {
@@ -1436,7 +1436,7 @@ pub(super) fn reversed_plane_ir() -> CadIr {
     use cadmpeg_ir::design::ops::swept::{ExtrudeDirection, ExtrudeOrigin};
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::scalar::Length;
-    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
     let mut ir = scenario_a_ir();
     let FeatureOperation::Extrude(extrude) = &mut ir.design.features[1].definition.operation else {
         panic!()
@@ -1564,7 +1564,7 @@ pub(super) fn isolated_fillet_ir() -> CadIr {
         Anchor, Members, PickTarget, Picked, Picks, Selection, Witness,
     };
     use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::units::FinitePoint3;
+    use cadmpeg_ir::scalar::FinitePoint3;
     let source = json!({"format":"solidcraft/87", "name":"Fillets", "units":"mm", "params":[], "features":[
         {"id":1,"name":"Box","type":"box","corner":[0,0,0],"length":"20 mm","width":"20 mm","height":"20 mm","operation":"new_body"},
         {"id":2,"name":"Vertical","type":"fillet","edges":[[0,0,10]],"radius":"3 mm"},
@@ -1612,7 +1612,7 @@ fn a_partial_turn_reads_back_about_its_axis() {
     use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::ops::shared::{Limit, Span};
-    use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_ir::scalar::UnitVector3;
     let written = generate(&partial_revolve_ir());
     let mut constructed = written.clone();
     let sketch = &mut constructed["features"][0]["sketch"];
@@ -1659,7 +1659,7 @@ fn a_profile_centred_on_its_axis_turns_along_it() {
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::ops::shared::{Limit, Span};
     use cadmpeg_ir::scalar::Angle;
-    use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_ir::scalar::UnitVector3;
     let circle = json!({"points":[{"id":"c","pos":[0.0,10.0]}],
         "curves":[{"id":"circle","type":"circle","c":0,"r":5.0}],"constraints":[]});
     let square = json!({
@@ -1707,7 +1707,7 @@ fn revolve_two_sided_and_flipped_axes_keep_right_hand_sides() {
     use cadmpeg_ir::design::ops::shared::{Limit, Span};
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::scalar::Angle;
-    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
     let mut ir = partial_revolve_ir();
     let angle = |v| Dimension::Literal(Angle::new(v).unwrap());
     let FeatureOperation::Revolve(revolve) = &mut ir.design.features[1].definition.operation else {

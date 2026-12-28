@@ -439,6 +439,8 @@ fn a_hole_owns_the_consumed_result_of_its_thread() {
     assert!(!continues(&hole, &thread));
 }
 
+mod assumed_state;
+
 #[test]
 fn the_thread_of_a_hole_charges_an_unread_length() {
     let mut stored = construction();
