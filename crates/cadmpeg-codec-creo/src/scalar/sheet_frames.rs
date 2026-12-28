@@ -5,7 +5,7 @@ use super::{
     fill_scalar_runs, rotation_plane_axes, sweep, ScalarCache, EPS_SUPPORT_FRAME_AGREEMENT,
 };
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 
 struct DirectionSlots {
     values: [f64; 12],

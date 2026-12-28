@@ -15,6 +15,7 @@ fn invalid_mesh_features(graph: &SyntheticMeshGraph, omitted_scope: Option<u64>)
         "test scope",
     )
     .unwrap()
+    .frames
     {
         if Some(frame.entity_id) == omitted_scope {
             continue;
@@ -71,6 +72,7 @@ fn validation_accepts_a_collection_with_an_unjoined_body() {
     let mut graph = synthetic_mesh_graph_with_body_count(false, 2);
     let second = typed_primary_frames(&graph.bytes, &graph.meta, MESH_BODY_TYPE_GUID, "test")
         .unwrap()
+        .frames
         .into_iter()
         .find(|frame| frame.entity_id == 117)
         .unwrap()

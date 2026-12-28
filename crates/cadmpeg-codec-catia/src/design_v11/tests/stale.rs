@@ -7,7 +7,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_test_support::EditableDecodeResult;
 
-use super::{decode, design_findings, entity};
+use super::{decode, design_findings, entity, operation};
 use crate::loss::CatiaLossCode;
 use crate::test_support::test_container::{splice_outer_body, tetrahedron_topology_catpart};
 use crate::test_support::test_feature_tree::{named_stream, NamedEntity, Stored};
@@ -254,5 +254,56 @@ fn an_inactive_bypass_feature_is_suppressed_and_excluded_from_staleness() {
         .iter()
         .all(|state| state.status == EvaluationStatus::Current));
     assert!(state_stale_losses(&result).is_empty());
+    assert_eq!(design_findings(&result), Vec::<String>::new());
+}
+
+#[test]
+fn a_pad_after_a_suppressed_pad_makes_the_body() {
+    let records = vec![
+        NamedEntity::new(2, "MechanicalPart")
+            .named("Part1")
+            .list("_FtrList", &[4, 3])
+            .one("CurrentFeature", 3)
+            .one("MainTool", 3)
+            .list("_ReferencePlanes", &[4]),
+        NamedEntity::new(3, "HybridBody")
+            .flags(0x08)
+            .list("_FtrList", &[5, 7, 8]),
+        NamedEntity::new(4, "GSMPlane").named("zx-plane"),
+        NamedEntity::new(5, "Pad")
+            .flags(0x08)
+            .one("Activity", 6)
+            .field_of("ResultOUT", 5, "ResultIN"),
+        NamedEntity::new(6, "Boolean")
+            .named("Activity")
+            .owned_by(5)
+            .stores(Stored::Boolean(false)),
+        NamedEntity::new(7, "Pad").flags(0x08),
+        NamedEntity::new(8, "Pad").flags(0x08),
+    ];
+    let result = decode(
+        solid_part_with_outer_body(named_stream(&records)),
+        &DecodeOptions::default(),
+    );
+    let pads = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .filter(|feature| entity(feature.id.as_str()) > 4)
+        .map(|feature| {
+            (
+                entity(feature.id.as_str()),
+                operation(&feature.definition.operation),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        pads[1..],
+        [
+            (7, "Extrude NewBody".to_owned()),
+            (8, "Extrude Join".to_owned()),
+        ]
+    );
     assert_eq!(design_findings(&result), Vec::<String>::new());
 }

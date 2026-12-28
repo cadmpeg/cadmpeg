@@ -4,18 +4,19 @@ use super::*;
 
 fn split_spherical_cap() -> DecodedFace<'static> {
     use crate::checked::{ExactHypotUnitVector3, UnitFrame3};
+    use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::scalar::PositiveLength;
-    use cadmpeg_ir::units::FinitePoint3;
     let axis_x = ExactHypotUnitVector3::from_scaled([1.0, 0.0, 0.0], 1.0).expect("axis_x");
     let axis_y = ExactHypotUnitVector3::from_scaled([0.0, 1.0, 0.0], 1.0).expect("axis_y");
     let axis_z = ExactHypotUnitVector3::from_scaled([0.0, 0.0, 1.0], 1.0).expect("axis_z");
-    let sphere = crate::families::b2::records::B2Sphere {
+    let sphere = crate::analytic::charts::SphereChart {
         pos: 1,
         center: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("center"),
         frame: UnitFrame3::right_handed(axis_z, axis_x, axis_y).expect("frame"),
         direction_y: axis_y,
         radius: PositiveLength::new(2.0).expect("radius"),
         construction_radius: PositiveLength::new(2.0).expect("radius"),
+        chart_origin: cadmpeg_ir::scalar::FiniteReal::ZERO,
         azimuth_range: IncreasingParameterInterval::new([0.0, 1.0]).expect("azimuth"),
         latitude_range: IncreasingParameterInterval::new([-std::f64::consts::FRAC_PI_2, 0.0])
             .expect("latitude"),

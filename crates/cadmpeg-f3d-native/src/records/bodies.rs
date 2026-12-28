@@ -6,7 +6,7 @@ use super::mesh::DesignMeshSceneBounds;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use serde::{Deserialize, Serialize};
 
 cadmpeg_core::named_optional_field!(deserialize_body, BodyId, "body");
@@ -52,12 +52,8 @@ pub struct DesignBodyBindingId(NativeRecordId);
 impl TryFrom<String> for DesignBodyBindingId {
     type Error = String;
     fn try_from(text: String) -> Result<Self, Self::Error> {
-        let key = text
-            .rsplit_once('#')
-            .ok_or("binding id requires a numeric key")?
-            .1
-            .parse::<u64>()
-            .map_err(|_| "binding id requires a numeric key")?;
+        let key =
+            super::identity::parse_u64_suffix(&text, '#', "binding id requires a numeric key")?;
         Ok(Self(NativeRecordId::try_f3d_new(
             text,
             "design-body-binding",

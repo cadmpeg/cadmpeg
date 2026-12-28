@@ -255,7 +255,8 @@ fn compound_edge_whose_end_break_is_off_by_rounding_spans_the_edge_range() {
         })
         .expect("the compound edge is written as one quadratic NURBS curve");
     assert_eq!(
-        edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+        edge.param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([0.0, 4.0])
     );
 }

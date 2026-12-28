@@ -126,7 +126,7 @@ fn a_use_of_one_piece_of_a_parameter_curve_is_kept() {
     let pcurve = records.find(|pcurve| pcurve.id == id).expect("a pcurve");
     let range = pcurve
         .parameter_range()
-        .map_or(range, cadmpeg_ir::units::FiniteVector::get);
+        .map_or(range, cadmpeg_ir::scalar::FiniteVector::get);
     let [from, to] = range.map(|at| {
         pcurve_uv(EvaluationAdmission::Standard, &pcurve.geometry, at)
             .expect("a finite point")
@@ -149,10 +149,8 @@ fn a_use_of_one_piece_of_a_parameter_curve_is_kept() {
     for coedge in &mut ir.geometry.coedges {
         for use_ in &mut coedge.pcurves {
             if use_.pcurve == id && use_.parameter_range.is_none() {
-                use_.parameter_range = Some(
-                    cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(range)
-                        .expect("a range"),
-                );
+                use_.parameter_range =
+                    Some(cadmpeg_ir::scalar::DirectedParameterRange::new(range).expect("a range"));
             }
         }
     }

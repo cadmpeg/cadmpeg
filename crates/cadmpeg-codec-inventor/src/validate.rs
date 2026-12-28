@@ -1705,7 +1705,7 @@ fn validate_segments(data: &NativeData, findings: &mut Vec<Finding>) {
                     != Some(section.long_references.len())
                 || metadata_by_token
                     .get(section.token.as_str())
-                    .is_none_or(|meta| meta.header_values[5] & 0xff != 10))
+                    .is_none_or(|meta| crate::rse::meta_version_major(&meta.header_values) != 10))
         {
             findings.push(finding(Check::NativeLinks,
                 "Long metadata references require section 7, segment major 10, and the declared entry count".into(),
@@ -2111,7 +2111,7 @@ fn validate_ufrx(ir: &CadIr, data: &NativeData, findings: &mut Vec<Finding>) {
         .iter()
         .map(|occurrence| occurrence.occurrence_id)
         .collect::<HashSet<_>>();
-    let mut actual_counts = HashMap::new();
+    let actual_counts = joined_occurrence_counts(data);
     let resolve = crate::native::ufrx::occurrence_resolver(data.ufrx.external_references());
     let assembly_document = is_assembly_document(ir);
     for occurrence in data
@@ -2120,11 +2120,7 @@ fn validate_ufrx(ir: &CadIr, data: &NativeData, findings: &mut Vec<Finding>) {
         .iter()
         .filter(|occurrence| !occurrence.is_document_entry())
     {
-        let reference = resolve(occurrence);
-        if let Some(reference) = reference {
-            *actual_counts.entry(reference.reference_id).or_insert(0_u64) += 1;
-        }
-        if reference.is_none()
+        if resolve(occurrence).is_none()
             || (assembly_document && !assembly_ids.contains(&occurrence.occurrence_id))
         {
             findings.push(finding(
@@ -2309,8 +2305,6 @@ fn validate_assembly(
     Ok(())
 }
 
-const META_HEADER_REGISTRY_MAJOR: usize = 5;
-
 fn segment_majors(data: &NativeData) -> HashMap<&str, u8> {
     let unique_segments = cadmpeg_core::decode::unique_keys(
         data.registry.iter().map(|entry| entry.segment_id.as_str()),
@@ -2319,8 +2313,10 @@ fn segment_majors(data: &NativeData) -> HashMap<&str, u8> {
         .iter()
         .filter(|meta| unique_segments.contains(meta.segment_id.as_str()))
         .map(|meta| {
-            let [major, _] = meta.header_values[META_HEADER_REGISTRY_MAJOR].to_le_bytes();
-            (meta.token.as_str(), major)
+            (
+                meta.token.as_str(),
+                crate::rse::meta_version_major(&meta.header_values),
+            )
         })
         .collect()
 }

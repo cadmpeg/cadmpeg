@@ -579,11 +579,10 @@ fn valid_body_scene_node(
 }
 
 fn entity_types(meta: &crate::metastream::MetaStream) -> HashMap<u64, (&str, u32)> {
-    cadmpeg_core::decode::unique_entries(meta.types.iter().flat_map(|row| {
-        row.entities
-            .values()
-            .map(move |entity| (*entity, (row.type_guid.as_str(), row.version)))
-    }))
+    crate::metastream::sole_types(&meta.types)
+        .into_iter()
+        .map(|(entity, row)| (entity, (row.type_guid.as_str(), row.version)))
+        .collect()
 }
 
 /// The marker strings of the material libraries that an envelope names.

@@ -170,7 +170,7 @@ pub(super) fn materials_payload(ir: &CadIr) -> Result<MaterialsPayload, CodecErr
         &materials.skipped,
         "the SLDPRT semantic exporter wrote no SWObjects material for them",
     );
-    let opaque = cadmpeg_ir::codec::write::value_unwritable(
+    let opaque = cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
         "SLDPRT",
         "states a material colour as red, green and blue and writes each of these materials opaque",
         materials
@@ -289,8 +289,7 @@ pub(super) fn retained_materials_kept(ir: &CadIr, baseline: Option<&CadIr>) -> O
     } else {
         changed
     };
-    cadmpeg_ir::codec::write::edit_dropped(
-        EntityKind::Appearance,
+    cadmpeg_ir::codec::write::ListedExportLoss::EditDropped(EntityKind::Appearance).note(
         "SLDPRT",
         if baseline.is_none() {
             "keeps the retained SWObjects materials and writes no material edit; with no source \

@@ -302,6 +302,7 @@ fn deferred_fin_pcurve_attachment(
         use_range: Some([0.0, 1.0]),
         drops_interval: false,
         missed_before_completion,
+        vertexless_ring: false,
     }];
     let assumed = crate::test_support::with_decode_context(|ctx| {
         let budget = super::GeometryWorkBudget::from_context(ctx, 10_000);
@@ -334,6 +335,112 @@ fn a_deferred_fin_pcurve_that_misses_its_edge_vertices_stays_unattached() {
     assert_eq!(outcome.assumed, 0);
     assert_eq!(outcome.rejected, 1);
     assert!(ir.geometry.coedges[0].pcurves.is_empty());
+}
+
+/// The pcurve runs once around the ring from a quarter of a turn past the vertex,
+/// `aside` away from the curve of the edge.
+fn deferred_ring_pcurve(vertexless_ring: bool, aside: f64) -> super::DeferredFinAttachment {
+    use cadmpeg_ir::geometry::{
+        analytic::CircleCurve, pcurve::CirclePcurve, SolvedCurveGeometry, SolvedSurfaceGeometry,
+        SurfaceGeometry,
+    };
+    const RADIUS: f64 = 3.0;
+
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("the example cube");
+    let model = &mut ir.geometry;
+    let coedge = model.coedges[0].clone();
+    let face = (model.faces.iter())
+        .find(|face| face.loops.contains(&coedge.owner_loop))
+        .expect("the coedge face");
+    let support = face.surface.clone();
+    let surface = (model.surfaces.iter())
+        .find(|surface| surface.id == support)
+        .expect("the face surface");
+    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = &surface.geometry else {
+        panic!("the cube states planes");
+    };
+    let origin = plane.origin().get();
+    let reference = plane.frame().reference().as_raw();
+    let axis = plane.frame().axis().as_raw();
+    let edge = (model.edges.iter_mut())
+        .find(|edge| edge.id == coedge.edge)
+        .expect("the coedge edge");
+    let vertex = edge.start().expect("a start vertex").clone();
+    let point = (model.vertices.iter())
+        .find(|candidate| candidate.id == vertex)
+        .map(|vertex| vertex.point.clone());
+    let start = (model.points.iter())
+        .find(|candidate| Some(&candidate.id) == point.as_ref())
+        .expect("the vertex point")
+        .position()
+        .get();
+    let center = Point3::new(
+        start.x - RADIUS * reference.x,
+        start.y - RADIUS * reference.y,
+        start.z - RADIUS * reference.z,
+    );
+    let curve = CurveId::mint("test:model:curve#ring").expect("identity grammar");
+    edge.set_param_range(None);
+    edge.set_curve(Some(curve.clone())).expect("a carrier");
+    edge.ends = Some(cadmpeg_ir::topology::EdgeEnds::new(vertex.clone(), vertex));
+    let edge = edge.id.clone();
+    model.curves.push(Curve::new(
+        curve,
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            CircleCurve::try_new(center, *axis, *reference, RADIUS).expect("a circle"),
+        )),
+    ));
+    let delta = [
+        center.x - origin.x,
+        center.y - origin.y,
+        center.z - origin.z,
+    ];
+    let binormal = [
+        axis.y * reference.z - axis.z * reference.y,
+        axis.z * reference.x - axis.x * reference.z,
+        axis.x * reference.y - axis.y * reference.x,
+    ];
+    let pcurve = PcurveId::mint("test:model:pcurve#deferred").expect("identity grammar");
+    model.pcurves.push(Pcurve {
+        id: pcurve.clone(),
+        geometry: PcurveGeometry::Circle(
+            CirclePcurve::try_new(
+                Point2::new(
+                    delta[0] * reference.x + delta[1] * reference.y + delta[2] * reference.z,
+                    delta[0] * binormal[0] + delta[1] * binormal[1] + delta[2] * binormal[2],
+                ),
+                Point2::new(0.0, 1.0),
+                Point2::new(-1.0, 0.0),
+                RADIUS + aside,
+            )
+            .expect("a circle"),
+        ),
+        metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
+    });
+    let turn = Some([0.0, std::f64::consts::TAU]);
+    let deferred = [super::DeferredFinPcurve {
+        coedge: coedge.id,
+        edge,
+        support,
+        pcurve,
+        witness_range: turn,
+        use_range: turn,
+        drops_interval: false,
+        missed_before_completion: false,
+        vertexless_ring,
+    }];
+    crate::test_support::with_decode_context(|ctx| {
+        let budget = super::GeometryWorkBudget::from_context(ctx, 10_000);
+        super::attach_deferred_fin_pcurves_with_budget(&mut ir, &deferred, &budget)
+            .expect("the deferred pass completes")
+    })
+}
+
+#[test]
+fn a_deferred_pcurve_starts_elsewhere_only_on_a_ring_without_a_stored_vertex() {
+    assert_eq!(deferred_ring_pcurve(true, 0.0).rejected, 0);
+    assert_eq!(deferred_ring_pcurve(false, 0.0).rejected, 1);
+    assert_eq!(deferred_ring_pcurve(true, 0.1).rejected, 1);
 }
 
 #[test]
@@ -465,6 +572,7 @@ fn a_deferred_fin_pcurve_check_takes_its_own_slice_of_an_exhausted_budget() {
         use_range: Some([0.0, 1.0]),
         drops_interval: false,
         missed_before_completion: false,
+        vertexless_ring: false,
     }];
     let outcome = crate::test_support::with_decode_context(|ctx| {
         let budget = super::GeometryWorkBudget::from_context(ctx, 1);
@@ -507,24 +615,82 @@ fn a_cache_raise_check_stops_at_its_lane_slice_and_leaves_the_model_budget() {
     crate::test_support::with_decode_context(|ctx| {
         let mut checked = ir.clone();
         let model = GeometryWorkBudget::from_context(ctx, MODEL_WORK);
-        let unverified = super::raise_cache_tolerances_within_lane_work(
+        let raises = super::raise_cache_tolerances_within_lane_work(
             &mut checked,
             &ledger,
             &model,
             super::MAX_CACHE_RAISE_CHECK_LANE_GEOMETRY_WORK,
         )
         .expect("the check stays within session limits");
-        assert_eq!(unverified, 0);
+        assert_eq!(raises, super::CacheRaises::default());
         assert_eq!(cache_tolerance(&checked), Some(SERIALIZED));
 
         let model = GeometryWorkBudget::from_context(ctx, MODEL_WORK);
-        let unverified =
-            super::raise_cache_tolerances_within_lane_work(&mut ir, &ledger, &model, 1)
-                .expect("the check stays within session limits");
-        assert_eq!(unverified, 1);
+        let raises = super::raise_cache_tolerances_within_lane_work(&mut ir, &ledger, &model, 1)
+            .expect("the check stays within session limits");
+        let expected = super::CacheRaises {
+            missed: 0,
+            unverified: 1,
+        };
+        assert_eq!(raises, expected);
         assert_eq!(cache_tolerance(&ir), Some(EFFECTIVE));
         assert!(!model.exhausted());
         assert!(model.remaining() >= MODEL_WORK - 1);
+    });
+}
+
+#[test]
+fn a_completed_lane_beside_its_curve_raises_the_cache_tolerance_and_is_counted() {
+    use crate::test_support::intersection::{intersection_cube, with_plane_lanes};
+    use crate::xt::carrier::geometry_work::GeometryWorkBudget;
+    use crate::xt::carrier::support_uv::CompletionLedger;
+    use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
+    use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
+
+    const EFFECTIVE: f64 = 1.0e-3;
+    let mut ir = intersection_cube(1.0, 1.0e-7).expect("the intersection fixture");
+    let [mut beside, _] = with_plane_lanes(&mut ir, [true, true]).expect("complete plane lanes");
+    for point in &mut beside {
+        point.u += 0.5 * EFFECTIVE;
+        point.v += 0.5 * EFFECTIVE;
+    }
+    let context = ir.geometry.procedural_curves[0]
+        .intersection_context_mut()
+        .expect("an intersection");
+    let Some(PcurveGeometry::Nurbs { nurbs }) = context.sides()[0]
+        .pcurve
+        .as_ref()
+        .map(|lane| &lane.geometry)
+    else {
+        panic!("the fixture states a NURBS lane");
+    };
+    let knots = nurbs.knots().as_slice().to_vec();
+    let nurbs = PcurveNurbs::from_lanes(1, knots, beside, None, false).expect("a degree-1 lane");
+    context.set_unmapped_pcurve(0, Some(PcurveGeometry::Nurbs { nurbs }));
+    let ledger = CompletionLedger::default();
+    ledger.require(
+        &ir.geometry.procedural_curves[0].id,
+        FitTolerance::try_new(EFFECTIVE).expect("a fit tolerance"),
+    );
+    crate::test_support::with_decode_context(|ctx| {
+        let model = GeometryWorkBudget::from_context(ctx, 1 << 24);
+        let raises = super::raise_cache_tolerances_within_lane_work(
+            &mut ir,
+            &ledger,
+            &model,
+            super::MAX_CACHE_RAISE_CHECK_LANE_GEOMETRY_WORK,
+        )
+        .expect("the check stays within session limits");
+        let expected = super::CacheRaises {
+            missed: 1,
+            unverified: 0,
+        };
+        assert_eq!(raises, expected);
+        let stated = ir.geometry.procedural_curves[0]
+            .cache_fit_tolerance()
+            .map_or(0.0, FitTolerance::get);
+        let measured = 0.5 * EFFECTIVE * std::f64::consts::SQRT_2;
+        assert!((stated - measured).abs() < 1.0e-9, "{stated}");
     });
 }
 
@@ -695,11 +861,11 @@ fn exact_boundary_pcurve_uses_trimmed_edge_parameter_range() {
     use crate::test_support::intersection::intersection_cube;
     use crate::xt::carrier::geometry_work::GeometryWorkBudget;
     use crate::xt::carrier::support_uv::CompletionLedger;
-    use crate::xt::emitted::evaluate::{pcurve_uv, surface_point};
+    use crate::xt::emitted::evaluate::finite;
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
     use cadmpeg_ir::geometry::CurveGeometry;
     use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::topology::{IncreasingParameterInterval, ParameterInterval};
+    use cadmpeg_ir::scalar::{IncreasingParameterInterval, ParameterInterval};
     use cadmpeg_ir::AnnotationBuilder;
 
     let mut ir = intersection_cube(1000.0, 1.0e-5).expect("the intersection fixture");
@@ -816,8 +982,20 @@ fn exact_boundary_pcurve_uses_trimmed_edge_parameter_range() {
                 .unwrap()
                 .geometry;
             for (t, expected) in [(0.5, start_pt), (1.5, end_pt)] {
-                let uv = pcurve_uv(ctx, &pcurve.geometry, t).unwrap().unwrap().get();
-                let point = surface_point(ctx, surf, uv.u, uv.v).unwrap().unwrap().get();
+                let uv = finite(cadmpeg_ir::eval::decode::pcurve_uv(
+                    ctx,
+                    &pcurve.geometry,
+                    t,
+                ))
+                .unwrap()
+                .unwrap()
+                .get();
+                let point = finite(cadmpeg_ir::eval::decode::surface_point(
+                    ctx, surf, uv.u, uv.v,
+                ))
+                .unwrap()
+                .unwrap()
+                .get();
                 let err = Point3::distance(point, expected);
                 assert!(err <= 1.0e-5, "endpoint t={t} off by {err} mm");
             }
@@ -1274,12 +1452,12 @@ mod fin_endpoint_key_tests {
         let p1 = PointId::mint("test:fin:pt#1").unwrap();
         ir.geometry.points.push(Point::new(
             p0.clone(),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, half, half)).unwrap(),
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, half, half)).unwrap(),
             None,
         ));
         ir.geometry.points.push(Point::new(
             p1.clone(),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(5.0, half, half)).unwrap(),
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(5.0, half, half)).unwrap(),
             None,
         ));
         let v0 = VertexId::mint("test:fin:v#0").unwrap();
@@ -1323,6 +1501,7 @@ mod fin_endpoint_key_tests {
             use_range: Some([0.0, 4.0]),
             drops_interval: false,
             missed_before_completion: true,
+            vertexless_ring: false,
         }];
         (ir, deferred, blend_surf)
     }
@@ -1333,7 +1512,7 @@ mod fin_endpoint_key_tests {
         blend_surf: &SurfaceId,
     ) -> CompactInputKey {
         let index = ModelIndex::new_model_only(ir);
-        let settled = rail_inputs::Samples::default();
+        let settled = rail_inputs::Samples::with_hasher(std::hash::BuildHasherDefault::default());
         let mut key = rail_inputs::support_compact_key(&index, &settled, blend_surf).unwrap();
         let pcurve = index
             .pcurves(
@@ -1454,4 +1633,54 @@ mod fin_endpoint_key_tests {
             (1, 0, 0)
         );
     }
+}
+
+#[test]
+fn boundary_curve_speed_bound_respects_reversed_torus_frame() {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+    use cadmpeg_ir::document::CadIr;
+    use cadmpeg_ir::geometry::analytic::TorusSurface;
+    use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry};
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+    use cadmpeg_ir::ids::SurfaceId;
+    use cadmpeg_ir::index::ModelIndex;
+    use cadmpeg_ir::math::{Point2, Point3, Vector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, NonZeroLength, OrthonormalFrame3, PositiveLength};
+
+    use crate::xt::carrier::geometry_work::GeometryWorkBudget;
+
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let budget = GeometryWorkBudget::from_context(&ctx, 1024);
+
+    let speed_at = |reversed: bool, v: f64, du: f64| {
+        let mut ir = CadIr::empty();
+        let id = SurfaceId::mint("test:torus:speed#0").unwrap();
+        let torus = TorusSurface::with_parameter_frame_reversed(
+            FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            OrthonormalFrame3::new(Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0))
+                .unwrap(),
+            PositiveLength::new(10.0).unwrap(),
+            NonZeroLength::from(PositiveLength::new(2.0).unwrap()),
+            reversed,
+        );
+        ir.geometry.surfaces.push(Surface::new(
+            id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus)),
+        ));
+        let index = ModelIndex::new_model_only(&ir);
+        let pcurve = PcurveGeometry::Line(
+            LinePcurve::try_new(Point2::new(0.0, v), Point2::new(du, 0.0)).unwrap(),
+        );
+        super::boundary_curve_speed_bound_with_index(&index, &id, &pcurve, &budget)
+            .unwrap()
+            .unwrap()
+    };
+
+    let pi = std::f64::consts::PI;
+    let du = 1.5;
+    assert!((speed_at(true, pi, du) - 12.0 * du).abs() < 1.0e-12);
+    assert!((speed_at(false, pi, du) - 8.0 * du).abs() < 1.0e-12);
+    assert!((speed_at(true, 0.0, du) - 8.0 * du).abs() < 1.0e-12);
+    assert!((speed_at(false, 0.0, du) - 12.0 * du).abs() < 1.0e-12);
 }

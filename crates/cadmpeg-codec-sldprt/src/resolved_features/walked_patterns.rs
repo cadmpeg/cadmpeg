@@ -6,8 +6,8 @@ use crate::stored::millimetres;
 use std::collections::HashMap;
 
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use super::axes::line_segment;
 use crate::carchive::reader::V;

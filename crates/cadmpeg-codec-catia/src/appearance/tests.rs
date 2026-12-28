@@ -6,7 +6,8 @@ use cadmpeg_core::decode::{
     DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ResourceDimension,
 };
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::appearance::{AppearancePrecedence, AppearanceTarget};
+use cadmpeg_ir::appearance::AppearanceTarget;
+use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::design::container::{Container, UnorderedKind};
 use cadmpeg_ir::ids::{BodyId, FaceId, Identity, ShellId, SurfaceId};
 use cadmpeg_ir::topology::{Body, BodyKind, Face, Sense};
@@ -15,10 +16,12 @@ use cadmpeg_ir::CadIr;
 use super::{bind_faces, bind_faces_of_one_store, bind_records, Appearances, RecordColors};
 use crate::container::scene_tree::SceneTree;
 use crate::design_v11::SelectedFaces;
+use crate::face_family::FaceFamilies;
 use crate::native::display::BlockDisplay;
 use crate::native::CatiaNative;
 use crate::object_graph::ModelingGraphScope;
 use crate::presentation::{places, Part};
+use crate::test_support::test_face_family::face_families;
 use crate::test_support::test_feature_tree::{display_value, displayed_part, VP_EDGE, VP_MESH};
 use crate::test_support::test_product::{displayed_stream, nested_frame};
 use crate::test_support::test_scene_tree::{
@@ -94,7 +97,9 @@ fn record_bindings(
     root.extend(1.0_f32.to_le_bytes());
     let mds = mds_from_body(root);
     let tree = SceneTree::read(&mds).expect("the tree has a reading");
-    let places = places(ir, Some(&tree), part.as_ref(), &face_starts(&mds));
+    let mut families = face_families(ir);
+    families.population_starts = face_starts(&mds);
+    let places = places(ir, Some(&tree), part.as_ref(), &families);
     bind_records(
         ctx,
         ir,
@@ -107,8 +112,9 @@ fn record_bindings(
 }
 
 fn unbound_faces(ir: &mut CadIr, brep: &[u8]) -> usize {
+    let families = face_families(ir);
     crate::test_support::with_service_context(|ctx| {
-        bind_faces(ctx, ir, &mut Appearances::default(), brep)
+        bind_faces(ctx, ir, &mut Appearances::default(), &families, brep)
     })
     .expect("the service profile admits the bindings")
     .unbound
@@ -201,7 +207,8 @@ fn a_color_of_a_selected_face_binds_to_the_face() {
             let mut appearances = Appearances::default();
             if colored {
                 let rows = six_face_brep([210, 210, 255, 255]);
-                bind_faces(ctx, &mut ir, &mut appearances, &rows)?;
+                let families = face_families(&ir);
+                bind_faces(ctx, &mut ir, &mut appearances, &families, &rows)?;
             }
             record_bindings(ctx, &mut ir, &mut appearances, &stream, &selected)
         })
@@ -372,8 +379,9 @@ fn e5_faces_take_the_colors_of_the_only_store_with_a_row_for_each_face() {
         for (record, face) in ir.geometry.faces.iter_mut().enumerate() {
             face.id = FaceId::mint(format!("catia:e5:face#{record}")).expect("face id");
         }
+        let families = FaceFamilies::default();
         crate::test_support::with_service_context(|ctx| {
-            bind_faces_of_one_store(ctx, &mut ir, &mut Appearances::default(), stores)
+            bind_faces_of_one_store(ctx, &mut ir, &mut Appearances::default(), &families, stores)
         })
         .expect("transfer the appearance");
         ir.model

@@ -10,20 +10,11 @@ fn framed_rows<T, const N: usize>(
     prefix: [u8; N],
     frame: impl Fn(usize) -> Option<(Option<T>, usize)>,
 ) -> Vec<T> {
-    let mut rows = Vec::new();
-    let mut start = 0;
-    while start + N <= bytes.len() {
-        let framed = (bytes.get(start..start + N) == Some(&prefix))
+    crate::om::scan::frames(bytes, |start| {
+        (bytes.get(start..start + N) == Some(&prefix))
             .then(|| frame(start))
-            .flatten();
-        let Some((row, end)) = framed else {
-            start += 1;
-            continue;
-        };
-        rows.extend(row);
-        start = end;
-    }
-    rows
+            .flatten()
+    })
 }
 
 pub(crate) fn index_rows(bytes: &[u8]) -> Vec<IndexRow> {

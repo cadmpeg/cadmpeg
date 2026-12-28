@@ -20,8 +20,8 @@ use cadmpeg_ir::design::ops::sketch::{
     Operand, Planar, PlanarCurve, SketchPattern, SketchPatternAxis, SketchPatternDirection,
     SketchPatternInstance, SketchPatternLayout, SketchRelation,
 };
-use cadmpeg_ir::math::planar::same_circle;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::same_circle;
 use cadmpeg_ir::scalar::FiniteReal;
 
 use super::read::ReadEntity;

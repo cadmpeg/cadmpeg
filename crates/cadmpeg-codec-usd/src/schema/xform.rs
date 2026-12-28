@@ -8,8 +8,8 @@
 use crate::schema::{attribute, tokens, Issues};
 use crate::stage::Prim;
 use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::transform::ProperRigidTransform;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::ProperRigidTransform;
 
 const INVERT_PREFIX: &str = "!invert!";
 const RESET_XFORM_STACK: &str = "!resetXformStack!";

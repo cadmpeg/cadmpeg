@@ -72,7 +72,7 @@ const LEGACY_OBJECT_START: &[u8] = b"#P_OBJECT ";
 const LEGACY_OBJECT_END: &[u8] = b"#END_OF_P_OBJECT";
 const LEGACY_BANNER_START: &[u8] = b"#Pro/ENGINEER";
 /// JPEG SOI magic, marking the `THMB_IMG_MAIN` preview payload (never geometry).
-pub(crate) const JPEG_MAGIC: &[u8] = &[0xff, 0xd8, 0xff];
+use cadmpeg_ir::assets::JPEG_MAGIC;
 
 /// ASCII names that appear in the header/TOC framing and look like section
 /// headers but are structural markers, not body sections ([spec §2.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/creo_prt.md#1-container)).
@@ -3271,7 +3271,7 @@ pub(crate) fn scan_bytes<'a>(
         .chain(&scoped_nonvisible_topology_rows)
         .cloned()
         .collect();
-    let (half_edges, loops) = topology::build(&joined_topology_rows)?;
+    let (half_edges, loops) = topology::build(&joined_topology_rows);
     let vertex_orbits = topology::vertex_orbits(&half_edges)?;
     let mut face_components = topology::face_components(&curve_topology_rows)?;
     topology::extend_component_curves(&mut face_components, &joined_topology_rows);
@@ -3343,8 +3343,11 @@ pub(crate) fn scan_bytes<'a>(
         |_| true,
     )?;
     let (feature_definitions, raw_replay_definitions) = feature_definitions_and_replays(sections)?;
-    let feature_definitions =
-        feature::definitions::bind_definition_owners(feature_definitions, &feature_geometry_tables);
+    let feature_definitions = feature::definitions::bind_definition_owners(
+        feature_definitions,
+        &feature_geometry_tables,
+        &BTreeSet::new(),
+    );
     let mut feature_definitions = feature::definitions::bind_trimmed_definition_owners(
         feature_definitions,
         &feature_entity_tables,
@@ -3362,8 +3365,11 @@ pub(crate) fn scan_bytes<'a>(
         &feature_entity_tables,
         &claimed_definition_owners,
     );
-    let replay_definitions =
-        feature::definitions::bind_definition_owners(replay_definitions, &feature_geometry_tables);
+    let replay_definitions = feature::definitions::bind_definition_owners(
+        replay_definitions,
+        &feature_geometry_tables,
+        &claimed_definition_owners,
+    );
     append_feature_definitions(&mut feature_definitions, replay_definitions);
     feature_definitions
         .as_mut_slice()
@@ -3719,11 +3725,11 @@ pub(crate) fn has_thumbnail(scan: &ContainerScan) -> bool {
             .get(payload_start..)
             .is_some_and(|payload| payload.starts_with(UNIX_COMPRESS_MAGIC));
         let expanded_carries_jpeg = expanded_section_for(scan, section)
-            .is_some_and(|expanded| find(&expanded.data, JPEG_MAGIC, 0).is_some());
+            .is_some_and(|expanded| find(&expanded.data, &JPEG_MAGIC, 0).is_some());
         let carries_jpeg = if raw_is_compressed {
             expanded_carries_jpeg
         } else {
-            find(raw, JPEG_MAGIC, 0).is_some() || expanded_carries_jpeg
+            find(raw, &JPEG_MAGIC, 0).is_some() || expanded_carries_jpeg
         };
         if carries_jpeg {
             return true;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::design::extrude_travel::TravelSides;
+use crate::design::scope_members::Operands;
 use crate::design::sketches::{
     SpatialSketch, SpatialSketchEntity, SpatialSketchEntityUse, SpatialSketchGeometry,
     SpatialSketchProfile,
@@ -339,9 +340,9 @@ fn bound_at(
 ) {
     let (mut sketch, mut entities, identities) = fixture();
     for profile in &mut sketch.profiles {
-        profile.normal = cadmpeg_ir::units::UnitVector3::normalized(normal).unwrap();
+        profile.normal = cadmpeg_ir::scalar::UnitVector3::normalized(normal).unwrap();
         profile.origin =
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, height)).unwrap();
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, height)).unwrap();
     }
     for entity in &mut entities {
         entity.geometry = lifted(&entity.geometry, height);
@@ -408,7 +409,7 @@ fn bound_in(
                 curve_resolution: &SketchCurveSelectionResolution {
                     groups: &[],
                     paths: EntitySelectionPathResolution {
-                        operands: &[],
+                        operands: Operands::held(&[]),
                         profile_curves: &[],
                         placements: &placements,
                         curve_identities: &identities,

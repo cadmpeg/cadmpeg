@@ -20,7 +20,7 @@ use cadmpeg_f3d_native::records::feature::scope::{
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use std::collections::HashMap;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
@@ -416,5 +416,37 @@ fn a_point_limit_without_one_common_vertex_in_its_own_history_is_unresolved() {
         let input = point_limit(bound, tokens, 301);
         assert_eq!(input.record_index, RECORD);
         assert_eq!((input.entity, input.position), (None, None), "{tokens:?}");
+    }
+}
+
+#[test]
+fn datum_face_normal_and_on_line_direction_tolerances_are_symmetric() {
+    for (angle, expected_non_empty) in [(1.0e-5_f64, true), (1.0e-4_f64, false)] {
+        let tilted_from_z = Vector3::new(angle.sin(), 0.0, angle.cos());
+        let tilted_from_x = Vector3::new(angle.cos(), 0.0, angle.sin());
+        let normal_hit = read(
+            DesignFeatureKind::WorkAxis,
+            state(),
+            ConstructionRecipeKind::Face,
+            &["6"],
+            DatumLocus::Normal(CORNER, tilted_from_z),
+        );
+        let line_hit = read(
+            DesignFeatureKind::WorkAxis,
+            state(),
+            ConstructionRecipeKind::Face,
+            &["6"],
+            DatumLocus::Line(CORNER, tilted_from_x),
+        );
+        assert_eq!(
+            !normal_hit.is_empty(),
+            expected_non_empty,
+            "angle={angle} normal={normal_hit:?}"
+        );
+        assert_eq!(
+            !line_hit.is_empty(),
+            expected_non_empty,
+            "angle={angle} line={line_hit:?}"
+        );
     }
 }

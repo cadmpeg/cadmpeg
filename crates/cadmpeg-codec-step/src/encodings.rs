@@ -457,34 +457,29 @@ fn is_uos_of(bytes: &[u8], namespaces: &[(&[u8], &str)]) -> bool {
             .any(|(namespace, _)| has_namespace_value(attributes, namespace))
 }
 
+pub(crate) const BO_MODEL_ED1_NS: &str =
+    "http://standards.iso.org/iso/ts/10303/-3001/-ed-1/tech/xml-schema/bo_model";
+pub(crate) const BO_MODEL_ED2_NS: &str =
+    "http://standards.iso.org/iso/ts/10303/-3001/-ed-2/tech/xml-schema/bo_model";
+pub(crate) const DOMAIN_MODEL_ED1_NS: &str =
+    "http://standards.iso.org/iso/ts/10303/-4442/-ed-1/tech/xml-schema/domain_model";
+pub(crate) const DOMAIN_MODEL_ED3_NS: &str =
+    "http://standards.iso.org/iso/ts/10303/-4442/ed-3/tech/xml-schema/domain_model";
+pub(crate) const DOMAIN_MODEL_ED4_NS: &str =
+    "https://standards.iso.org/iso/ts/10303/-4442/ed-4/tech/xml-schema/domain_model";
+pub(crate) const DOMAIN_MODEL_ED5_NS: &str =
+    "https://standards.iso.org/iso/ts/10303/-4442/ed-5/tech/xml-schema/domain_model";
+
 const BO_MODEL_SCHEMAS: [(&[u8], &str); 2] = [
-    (
-        b"http://standards.iso.org/iso/ts/10303/-3001/-ed-1/tech/xml-schema/bo_model",
-        "10303-3001-ed-1",
-    ),
-    (
-        b"http://standards.iso.org/iso/ts/10303/-3001/-ed-2/tech/xml-schema/bo_model",
-        "10303-3001-ed-2",
-    ),
+    (BO_MODEL_ED1_NS.as_bytes(), "10303-3001-ed-1"),
+    (BO_MODEL_ED2_NS.as_bytes(), "10303-3001-ed-2"),
 ];
 
 /// The target namespaces of the published ISO/TS 10303-4442 schemas. Edition 2
 /// keeps the namespace of edition 1.
 const DOMAIN_MODEL_SCHEMAS: [(&[u8], &str); 4] = [
-    (
-        b"http://standards.iso.org/iso/ts/10303/-4442/-ed-1/tech/xml-schema/domain_model",
-        "10303-4442-ed-1",
-    ),
-    (
-        b"http://standards.iso.org/iso/ts/10303/-4442/ed-3/tech/xml-schema/domain_model",
-        "10303-4442-ed-3",
-    ),
-    (
-        b"https://standards.iso.org/iso/ts/10303/-4442/ed-4/tech/xml-schema/domain_model",
-        "10303-4442-ed-4",
-    ),
-    (
-        b"https://standards.iso.org/iso/ts/10303/-4442/ed-5/tech/xml-schema/domain_model",
-        "10303-4442-ed-5",
-    ),
+    (DOMAIN_MODEL_ED1_NS.as_bytes(), "10303-4442-ed-1"),
+    (DOMAIN_MODEL_ED3_NS.as_bytes(), "10303-4442-ed-3"),
+    (DOMAIN_MODEL_ED4_NS.as_bytes(), "10303-4442-ed-4"),
+    (DOMAIN_MODEL_ED5_NS.as_bytes(), "10303-4442-ed-5"),
 ];

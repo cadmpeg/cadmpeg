@@ -342,7 +342,7 @@ fn assert_authored_dimension(
         shown.placement,
         Some(Placement::Drawing {
             on: host.id.clone(),
-            at: cadmpeg_ir::units::FiniteVector::new(position),
+            at: cadmpeg_ir::scalar::FiniteVector::new(position),
             rotation: None,
         }),
         "{name}"
@@ -1197,7 +1197,7 @@ fn dimension_text_position_survives_without_a_view_reference() {
                     Some(Placement::Drawing {
                         on: host.id.clone(),
                         at: if positioned {
-                            cadmpeg_ir::units::FiniteVector::new([17.0, -9.0])
+                            cadmpeg_ir::scalar::FiniteVector::new([17.0, -9.0])
                         } else {
                             None
                         },
@@ -1285,7 +1285,7 @@ fn a_dimension_with_no_resolved_view_reads_x_y_in_the_listing_frame() {
             shown.placement,
             Some(Placement::Drawing {
                 on: drawing(ir, expected).id.clone(),
-                at: cadmpeg_ir::units::FiniteVector::new([17.0, -9.0]),
+                at: cadmpeg_ir::scalar::FiniteVector::new([17.0, -9.0]),
                 rotation: None,
             }),
             "{case}"

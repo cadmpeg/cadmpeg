@@ -167,7 +167,7 @@ fn project_reads(
     crate::design_v11::project_history(&ctx, &mut ir.document, reads, false, &mut Vec::new())
         .expect("history");
     let losses = project(&ctx, &mut ir.document, reads).expect("sketches");
-    cadmpeg_ir::design::projection::name_sketch_owners(
+    cadmpeg_ir::changes::projection::name_sketch_owners(
         &mut ir.document.design,
         &cadmpeg_ir::codec_id!("inventor"),
     );
@@ -629,7 +629,7 @@ fn a_circle_center_record_states_the_center_role_of_its_point() {
             let radius = |value| cadmpeg_ir::scalar::PositiveLength::new(value).expect("radius");
             entity.curve = crate::sketch::read::ReadCurve::geometric(PlanarCurve::Ellipse {
                 center: FinitePoint2::new(Point2::new(8.0, 0.0)).expect("center"),
-                major: cadmpeg_ir::units::UnitVector2::new([1.0, 0.0]).expect("axis"),
+                major: cadmpeg_ir::scalar::UnitVector2::new([1.0, 0.0]).expect("axis"),
                 radii: [radius(3.0), radius(2.0)],
                 range: None,
             });

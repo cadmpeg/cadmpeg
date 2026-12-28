@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::brep::wire_body::WireBodyIds;
 use cadmpeg_ir::design::construction::{kinds, AxisValue, Construction, FrameValue};
 use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -50,12 +51,13 @@ use cadmpeg_ir::ids::{
     BodyId, CurveId, EdgeId, IdentityKey, PointId, ProductDefinitionId, RegionId, ShellId, VertexId,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition};
+use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::ParameterInterval;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength, PositiveReal};
-use cadmpeg_ir::topology::wire_body::WireBodyIds;
-use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, ParameterInterval, Point, Vertex};
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, UnitVector3};
+use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::{CadIr, SourceObjectAssociation};
 
 use crate::curves::{self, body_offset_rel, Shape2d, ShapeError};
