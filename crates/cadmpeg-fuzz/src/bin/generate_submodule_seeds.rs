@@ -390,6 +390,7 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
     write_seed("seeds/dwg_codec", "minimal", &synthetic_dwg_seed())?;
     write_seed("seeds/dwf_codec", "minimal", &synthetic_dwf_seed()?)?;
     write_seed("seeds/ifc_codec", "minimal", &synthetic_ifc_seed())?;
+    write_seed("seeds/idf_codec", "minimal", &synthetic_idf_seed())?;
     write_seed("seeds/onshape_codec", "minimal", &synthetic_onshape_seed()?)?;
     write_seed("seeds/xt_codec", "minimal", SYNTHETIC_XT_SEED)?;
     write_seed("seeds/xt_codec", "cube", &synthetic_xt_cube()?)?;
@@ -1841,4 +1842,31 @@ fn synthetic_pln_seed() -> Vec<u8> {
     file[0x3B..0x3F].copy_from_slice(&0x14_u32.to_le_bytes());
     file[0x3F..0x43].copy_from_slice(&0x8236_u32.to_le_bytes());
     file
+}
+
+fn synthetic_idf_seed() -> Vec<u8> {
+    concat!(
+        ".HEADER\n",
+        "BOARD_FILE 3.0 \"FuzzECAD\" 2026/01/01.00:00:00 1\n",
+        "\"SEED_BRD\" MM\n",
+        ".END_HEADER\n",
+        ".BOARD_OUTLINE\n",
+        "MCAD\n",
+        "1.6\n",
+        "0 0.0 0.0 0.0\n",
+        "0 20.0 0.0 0.0\n",
+        "0 20.0 10.0 0.0\n",
+        "0 0.0 10.0 0.0\n",
+        "0 0.0 0.0 0.0\n",
+        ".END_BOARD_OUTLINE\n",
+        ".DRILLED_HOLES\n",
+        "1.0 5.0 5.0 PTH BOARD VIA ECAD\n",
+        ".END_DRILLED_HOLES\n",
+        ".PLACEMENT\n",
+        "\"R0603\" \"RES10K\" \"R1\"\n",
+        "10.0 5.0 0.0 0.0 TOP PLACED\n",
+        ".END_PLACEMENT\n",
+    )
+    .as_bytes()
+    .to_vec()
 }
