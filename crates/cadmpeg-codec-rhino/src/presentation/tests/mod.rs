@@ -1898,11 +1898,11 @@ fn dimstyle_controls_decode_scale_font_and_mask_children() {
         &excluded,
     );
     let mut warnings = crate::loss::Diagnostics::new();
-    let parsed = parse_dimension_style(
+    let parsed = crate::presentation::parse_dimension_style(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &dimstyle,
         0..dimstyle.len(),
-        DimensionStyleStamp {
+        crate::presentation::DimensionStyleStamp {
             archive: ArchiveVersion::V8,
             writer_version: Some(202_608_010),
         },
