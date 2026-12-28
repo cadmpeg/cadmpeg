@@ -52,10 +52,17 @@ fn inflate_zlib_writer<'ctx, 'a>(
 /// bytes consumed before a malformed or truncated member failed.
 pub enum ZlibMemberProbe {
     /// Complete member and its compressed byte length.
-    Ok { inflated: Vec<u8>, consumed: usize },
-    /// Malformed or truncated member; `consumed` is the input byte count read
-    /// by the decompressor before it stopped.
-    Invalid { consumed: usize },
+    Ok {
+        /// Inflated member bytes.
+        inflated: Vec<u8>,
+        /// Compressed input bytes consumed from the source view.
+        consumed: usize,
+    },
+    /// Malformed or truncated member.
+    Invalid {
+        /// Input bytes read by the decompressor before it stopped.
+        consumed: usize,
+    },
 }
 
 /// Probes one zlib member that starts at `source`, reporting the input bytes
