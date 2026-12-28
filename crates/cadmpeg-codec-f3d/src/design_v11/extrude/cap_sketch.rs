@@ -16,7 +16,7 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::selection::{
     BoundaryUse, OrderedSelection, PickTarget, Picked, SketchRegion,
 };
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
 use crate::design_v11::selections;
 
