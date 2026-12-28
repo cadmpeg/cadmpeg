@@ -257,7 +257,7 @@ impl HiddenBinding {
             note(
                 &self.order_assumed,
                 F3dLossCode::OccurrenceVisibilityOrderAssumed,
-                "hidden occurrence path(s) name an occurrence after one that it contains; the decoder assumes that the record hides the occurrence inside all the others (DR-NNNN).",
+                "hidden occurrence path(s) name an occurrence after one that it contains; the decoder assumes that the record hides the occurrence inside all the others (DR-5748).",
             ),
         ]
         .into_iter()
