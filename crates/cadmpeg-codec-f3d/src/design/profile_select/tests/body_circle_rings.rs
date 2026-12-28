@@ -104,3 +104,30 @@ fn a_cap_that_a_body_cylinder_bounds_takes_each_ring_with_a_loss() {
         .iter()
         .all(|loss| loss.code != F3dLossCode::FeatureProfileBodyCircleRingsAssumed.kind()));
 }
+
+#[test]
+fn a_preceding_cylinder_at_another_center_does_not_match_the_ring() {
+    let id = "f3d:model:sketch#rings_offcenter";
+    let sketch_id = SketchId::mint(id).unwrap();
+    let circles = [("body", 1.0), ("middle", 2.0), ("outer", 3.0)]
+        .map(|(name, radius)| circle_entity(&sketch_id, name, Point2::new(0.0, 0.0), radius));
+    let sketch = make_sketch(
+        id,
+        circles
+            .iter()
+            .map(|circle| vec![circle.id().clone()])
+            .collect(),
+    );
+    let mut body = cylinder_face_topology(0, 1.0, 0.0);
+    for cylinder in &mut body.surface_cylinders {
+        cylinder.origin.x = 10.0;
+    }
+    let mut extruded = AsmHistoricalTopology::default();
+    append_cylinder_face(&mut extruded, 100, 3.0, 3.0);
+    append_annular_cap(&mut extruded, 200, 1.0, 3.0);
+    let history = history_with_topologies(&[body, extruded]);
+    let (_, losses) = walk_selection_with_losses(&sketch, &circles, &history, 1, 0);
+    assert!(losses
+        .iter()
+        .all(|loss| loss.code != F3dLossCode::FeatureProfileBodyCircleRingsAssumed.kind()));
+}
