@@ -427,7 +427,7 @@ fn a_sketch_that_a_main_lane_represents_owns_no_detached_run_after_projection() 
         user_sketch("detached", 4, 1, "Sketch3"),
     ]);
     let mut main_point = detached_point(MAIN_LANE, "main", 40);
-    main_point.coordinates_m = cadmpeg_ir::units::FiniteVector::new([0.01, 0.02]);
+    main_point.coordinates_m = cadmpeg_ir::scalar::FiniteVector::new([0.01, 0.02]);
     let main = feature_input_lane(
         MAIN_LANE,
         200,

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Scope history binding.
 
-use super::brep_source::{active_brep_face_matches_source, is_history_of_blob, sole_history};
+use super::brep_source::{is_history_of_blob, sole_history_for_faces, FaceMatch};
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::states::{insert_scope_history_binding, StateLookup};
 use cadmpeg_f3d_native::history_records::AsmHistory;
@@ -111,14 +111,16 @@ pub(crate) fn read_scope_histories(
         let has_current = candidate_faces
             .clone()
             .any(|face| !past_faces.contains(face.as_str()));
-        let candidate_faces =
-            candidate_faces.filter(|face| !has_current || !past_faces.contains(face.as_str()));
-        if candidate_faces.clone().next().is_some() {
-            if let Some(history) = sole_history(candidates.iter().copied(), |source| {
-                candidate_faces
-                    .clone()
-                    .any(|face| active_brep_face_matches_source(face, source))
-            }) {
+        let candidate_faces: Vec<_> = candidate_faces
+            .filter(|face| !has_current || !past_faces.contains(face.as_str()))
+            .collect();
+        if !candidate_faces.is_empty() {
+            if let Some(history) = sole_history_for_faces(
+                candidates.iter().copied(),
+                &candidate_faces,
+                FaceMatch::Any,
+                edge_recipes.primary_brep,
+            ) {
                 insert_scope_history_binding(&mut resolved, &scope.id, &history.id);
                 continue;
             }

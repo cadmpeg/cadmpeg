@@ -1458,8 +1458,8 @@ impl TryFrom<RseRecordRecordWire> for RseRecordRecord {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "ActiveCarrierRecordWire")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "ActiveCarrierRecordWire", into = "ActiveCarrierRecordWire")]
 pub(crate) enum ActiveCarrierRecord {
     NotApplicable {
         id: String,
@@ -1490,107 +1490,41 @@ pub(crate) enum ActiveCarrierRecord {
     },
 }
 
-#[derive(Serialize)]
-struct ActiveCarrierRecordView<'a> {
-    id: &'a str,
-    state: ActiveCarrierRecordState,
-    segment_token: Option<&'a str>,
-    record_ordinal: Option<u32>,
-    segment_version_major: Option<u8>,
-    family: Option<&'a str>,
-    header_state: Option<u32>,
-    header_kind: Option<u16>,
-    header_value: Option<u32>,
-    schema: Option<u32>,
-    carrier_len: Option<u64>,
-    carrier_offset: Option<u64>,
-    carrier_sha256: Option<&'a str>,
-    selected_key: Option<u32>,
-    enabled: Option<bool>,
-    delta_state: Option<i32>,
-    history_reference: Option<u32>,
-    detail: Option<&'a str>,
+#[derive(Serialize, cadmpeg_derive::DeserializeTagged)]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+enum ActiveCarrierRecordWire {
+    NotApplicable {
+        id: String,
+    },
+    Unavailable {
+        id: String,
+        detail: String,
+    },
+    Selected {
+        id: String,
+        segment_token: String,
+        record_ordinal: u32,
+        segment_version_major: u8,
+        family: String,
+        header_state: u32,
+        header_kind: u16,
+        header_value: u32,
+        schema: u32,
+        carrier_len: std::num::NonZeroU64,
+        carrier_offset: u64,
+        carrier_sha256: String,
+        selected_key: u32,
+        enabled: Option<bool>,
+        delta_state: i32,
+        history_reference: u32,
+    },
 }
 
-impl Serialize for ActiveCarrierRecord {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        ActiveCarrierRecordView::from(self).serialize(serializer)
-    }
-}
-
-#[derive(Deserialize)]
-struct ActiveCarrierRecordWire {
-    id: String,
-    state: ActiveCarrierRecordState,
-    segment_token: Option<String>,
-    record_ordinal: Option<u32>,
-    segment_version_major: Option<u8>,
-    family: Option<String>,
-    header_state: Option<u32>,
-    header_kind: Option<u16>,
-    header_value: Option<u32>,
-    schema: Option<u32>,
-    carrier_len: Option<u64>,
-    carrier_offset: Option<u64>,
-    carrier_sha256: Option<String>,
-    selected_key: Option<u32>,
-    enabled: Option<bool>,
-    delta_state: Option<i32>,
-    history_reference: Option<u32>,
-    detail: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum ActiveCarrierRecordState {
-    NotApplicable,
-    Selected,
-    Unavailable,
-}
-
-impl<'a> From<&'a ActiveCarrierRecord> for ActiveCarrierRecordView<'a> {
-    fn from(value: &'a ActiveCarrierRecord) -> Self {
+impl From<ActiveCarrierRecord> for ActiveCarrierRecordWire {
+    fn from(value: ActiveCarrierRecord) -> Self {
         match value {
-            ActiveCarrierRecord::NotApplicable { id } => Self {
-                id,
-                state: ActiveCarrierRecordState::NotApplicable,
-                segment_token: None,
-                record_ordinal: None,
-                segment_version_major: None,
-                family: None,
-                header_state: None,
-                header_kind: None,
-                header_value: None,
-                schema: None,
-                carrier_len: None,
-                carrier_offset: None,
-                carrier_sha256: None,
-                selected_key: None,
-                enabled: None,
-                delta_state: None,
-                history_reference: None,
-                detail: None,
-            },
-            ActiveCarrierRecord::Unavailable { id, detail } => Self {
-                id,
-                state: ActiveCarrierRecordState::Unavailable,
-                segment_token: None,
-                record_ordinal: None,
-                segment_version_major: None,
-                family: None,
-                header_state: None,
-                header_kind: None,
-                header_value: None,
-                schema: None,
-                carrier_len: None,
-                carrier_offset: None,
-                carrier_sha256: None,
-                selected_key: None,
-                enabled: None,
-                delta_state: None,
-                history_reference: None,
-                detail: Some(detail),
-            },
+            ActiveCarrierRecord::NotApplicable { id } => Self::NotApplicable { id },
+            ActiveCarrierRecord::Unavailable { id, detail } => Self::Unavailable { id, detail },
             ActiveCarrierRecord::Selected {
                 id,
                 segment_token,
@@ -1608,25 +1542,23 @@ impl<'a> From<&'a ActiveCarrierRecord> for ActiveCarrierRecordView<'a> {
                 enabled,
                 delta_state,
                 history_reference,
-            } => Self {
+            } => Self::Selected {
                 id,
-                state: ActiveCarrierRecordState::Selected,
-                segment_token: Some(segment_token),
-                record_ordinal: Some(*record_ordinal),
-                segment_version_major: Some(*segment_version_major),
-                family: Some(family.token()),
-                header_state: Some(*header_state),
-                header_kind: Some(*header_kind),
-                header_value: Some(*header_value),
-                schema: Some(*schema),
-                carrier_len: Some(carrier_len.get()),
-                carrier_offset: Some(*carrier_offset),
-                carrier_sha256: Some(carrier_sha256),
-                selected_key: Some(*selected_key),
-                enabled: *enabled,
-                delta_state: Some(*delta_state),
-                history_reference: Some(*history_reference),
-                detail: None,
+                segment_token,
+                record_ordinal,
+                segment_version_major,
+                family: family.token().to_owned(),
+                header_state,
+                header_kind,
+                header_value,
+                schema,
+                carrier_len,
+                carrier_offset,
+                carrier_sha256,
+                selected_key,
+                enabled,
+                delta_state,
+                history_reference,
             },
         }
     }
@@ -1636,111 +1568,66 @@ impl TryFrom<ActiveCarrierRecordWire> for ActiveCarrierRecord {
     type Error = String;
 
     fn try_from(wire: ActiveCarrierRecordWire) -> Result<Self, Self::Error> {
-        let has_selected_fields = wire.segment_token.is_some()
-            || wire.record_ordinal.is_some()
-            || wire.segment_version_major.is_some()
-            || wire.family.is_some()
-            || wire.header_state.is_some()
-            || wire.header_kind.is_some()
-            || wire.header_value.is_some()
-            || wire.schema.is_some()
-            || wire.carrier_len.is_some()
-            || wire.carrier_offset.is_some()
-            || wire.carrier_sha256.is_some()
-            || wire.selected_key.is_some()
-            || wire.enabled.is_some()
-            || wire.delta_state.is_some()
-            || wire.history_reference.is_some();
-        if !matches!(wire.state, ActiveCarrierRecordState::Selected) && has_selected_fields {
-            return Err("inactive carrier cannot carry selected fields".to_owned());
-        }
-        if !matches!(wire.state, ActiveCarrierRecordState::Unavailable) && wire.detail.is_some() {
-            return Err("active carrier detail requires unavailable state".to_owned());
-        }
-        match wire.state {
-            ActiveCarrierRecordState::NotApplicable => Ok(Self::NotApplicable { id: wire.id }),
-            ActiveCarrierRecordState::Unavailable => {
-                let detail = wire
-                    .detail
-                    .ok_or_else(|| "unavailable active carrier requires detail".to_owned())?;
-                Ok(Self::Unavailable {
-                    id: wire.id,
-                    detail,
-                })
+        match wire {
+            ActiveCarrierRecordWire::NotApplicable { id } => Ok(Self::NotApplicable { id }),
+            ActiveCarrierRecordWire::Unavailable { id, detail } => {
+                Ok(Self::Unavailable { id, detail })
             }
-            ActiveCarrierRecordState::Selected => {
-                let family = match wire.family.as_deref() {
-                    Some("asm") => cadmpeg_asm::kernel_header::KernelFamily::Asm,
-                    Some("acis") => cadmpeg_asm::kernel_header::KernelFamily::Acis,
+            ActiveCarrierRecordWire::Selected {
+                id,
+                segment_token,
+                record_ordinal,
+                segment_version_major,
+                family,
+                header_state,
+                header_kind,
+                header_value,
+                schema,
+                carrier_len,
+                carrier_offset,
+                carrier_sha256,
+                selected_key,
+                enabled,
+                delta_state,
+                history_reference,
+            } => {
+                let family = match family.as_str() {
+                    "asm" => cadmpeg_asm::kernel_header::KernelFamily::Asm,
+                    "acis" => cadmpeg_asm::kernel_header::KernelFamily::Acis,
                     other => {
                         return Err(format!(
                             "selected active carrier family must be asm or acis, got {other:?}"
                         ));
                     }
                 };
-                let carrier_len = std::num::NonZeroU64::new(wire.carrier_len.unwrap_or(0))
-                    .ok_or_else(|| "selected active carrier_len must be nonzero".to_owned())?;
-                let schema = wire
-                    .schema
-                    .ok_or_else(|| "selected active carrier requires schema".to_owned())?;
-                let segment_version_major = wire.segment_version_major.ok_or_else(|| {
-                    "selected active carrier requires segment_version_major".to_owned()
-                })?;
                 // The class-offset head's footer stores no Boolean byte; the
                 // plain head's footer stores one.
-                let enabled = match (
-                    crate::kernel::footer_stores_enabled(segment_version_major),
-                    wire.enabled,
-                ) {
-                    (true, Some(enabled)) => Some(enabled),
-                    (false, None) => None,
-                    (true, None) => {
-                        return Err("selected active carrier requires enabled".to_owned());
-                    }
-                    (false, Some(_)) => {
-                        return Err(
-                            "selected active carrier with a class-offset head has no enabled byte"
-                                .to_owned(),
-                        );
-                    }
-                };
+                if crate::kernel::footer_stores_enabled(segment_version_major) != enabled.is_some()
+                {
+                    return Err(if enabled.is_none() {
+                        "selected active carrier requires enabled".to_owned()
+                    } else {
+                        "selected active carrier with a class-offset head has no enabled byte"
+                            .to_owned()
+                    });
+                }
                 Ok(Self::Selected {
-                    id: wire.id,
-                    segment_token: wire.segment_token.ok_or_else(|| {
-                        "selected active carrier requires segment_token".to_owned()
-                    })?,
-                    record_ordinal: wire.record_ordinal.ok_or_else(|| {
-                        "selected active carrier requires record_ordinal".to_owned()
-                    })?,
+                    id,
+                    segment_token,
+                    record_ordinal,
                     segment_version_major,
                     family,
-                    header_state: wire.header_state.ok_or_else(|| {
-                        "selected active carrier requires header_state".to_owned()
-                    })?,
-                    header_kind: wire
-                        .header_kind
-                        .ok_or_else(|| "selected active carrier requires header_kind".to_owned())?,
-                    header_value: wire.header_value.ok_or_else(|| {
-                        "selected active carrier requires header_value".to_owned()
-                    })?,
+                    header_state,
+                    header_kind,
+                    header_value,
                     schema,
                     carrier_len,
-                    carrier_offset: wire.carrier_offset.ok_or_else(|| {
-                        "selected active carrier requires carrier_offset".to_owned()
-                    })?,
-                    carrier_sha256: wire.carrier_sha256.ok_or_else(|| {
-                        "selected active carrier requires carrier_sha256".to_owned()
-                    })?,
-                    selected_key: wire.selected_key.ok_or_else(|| {
-                        "selected active carrier requires selected_key".to_owned()
-                    })?,
+                    carrier_offset,
+                    carrier_sha256,
+                    selected_key,
                     enabled,
-                    delta_state: wire
-                        .delta_state
-                        .ok_or_else(|| "selected active carrier requires delta_state".to_owned())?,
-                    history_reference: wire.history_reference.ok_or_else(|| {
-                        "selected active carrier requires history_reference".to_owned()
-                    })?,
+                    delta_state,
+                    history_reference,
                 })
             }
         }
@@ -2156,7 +2043,7 @@ mod tests {
                 "schema": 31, "carrier_len": 4, "carrier_offset": 22,
                 "carrier_sha256": "0".repeat(64), "selected_key": 1,
                 "enabled": enabled, "delta_state": 0,
-                "history_reference": 0, "detail": null
+                "history_reference": 0
             })
         };
         for wire in [selected(15, Some(true)), selected(13, None)] {

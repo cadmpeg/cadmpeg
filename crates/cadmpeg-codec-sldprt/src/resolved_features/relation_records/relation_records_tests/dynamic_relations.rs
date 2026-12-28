@@ -90,7 +90,7 @@ fn dynamic_point_relation_with_ambiguous_geometry_stays_unbound() {
         vec![dynamic_tag_scalar(40, &[1, 2], 1.0)],
     );
     lane.sketch_entities = dynamic_point_markers();
-    lane.sketch_entities[3].coordinates_m = cadmpeg_ir::units::FiniteVector::new([1.0, 0.0]);
+    lane.sketch_entities[3].coordinates_m = cadmpeg_ir::scalar::FiniteVector::new([1.0, 0.0]);
 
     let relation = single_relation(&lane);
     assert!(relation

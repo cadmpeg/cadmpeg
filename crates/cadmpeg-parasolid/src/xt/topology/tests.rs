@@ -987,7 +987,7 @@ fn a_graph_owned_point_has_no_magnitude_limit() {
         graph
             .get(NodeKind::Point, 11)
             .and_then(Node::point_position)
-            .map(cadmpeg_ir::units::FinitePoint3::get),
+            .map(cadmpeg_ir::scalar::FinitePoint3::get),
         Some(cadmpeg_ir::math::Point3::new(
             1_001_000.0,
             f64::from_bits(1) * 1000.0,

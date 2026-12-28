@@ -15,10 +15,11 @@ use cadmpeg_core::decode::extend_unique;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, SphereSurface};
 use cadmpeg_ir::geometry::pcurve::image::meridian_poles;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-use cadmpeg_ir::geometry::{parallel, SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::{LoopId, SurfaceId};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::topology::{Face, LoopBoundary, Sense};
 
 use super::face_emit::ModelTables;

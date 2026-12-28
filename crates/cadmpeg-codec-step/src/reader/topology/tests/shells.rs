@@ -1028,3 +1028,52 @@ fn undecoded_edge_in_closed_shell_keeps_partial_face_and_marks_shell() {
         )
     }));
 }
+
+#[test]
+fn simple_face_rejects_out_of_slot_surface_and_sense() {
+    let bad_sense = decode_patched(
+        AP214_SHEET,
+        &[(
+            "#29=ADVANCED_FACE('',(#26),#28,.T.);",
+            "#29=ADVANCED_FACE(.F.,(#26),#28,$);",
+        )],
+        "",
+    );
+    assert!(bad_sense.ir().geometry.faces.is_empty());
+
+    let bad_surface = decode_patched(
+        AP214_SHEET,
+        &[(
+            "#29=ADVANCED_FACE('',(#26),#28,.T.);",
+            "#29=ADVANCED_FACE(#28,(#26),$,.T.);",
+        )],
+        "",
+    );
+    assert!(bad_surface.ir().geometry.faces.is_empty());
+}
+
+#[test]
+fn cyclic_oriented_edge_reports_cycle_failure() {
+    let cyclic = decode_patched(
+        AP214_SHEET,
+        &[("#30=OPEN_SHELL('',(#29));", "#30=OPEN_SHELL('',(#29,#92));")],
+        &SECOND_TRIANGLE_FACE
+            .replace(
+                "#89=ORIENTED_EDGE('',*,*,#86,.T.);",
+                "#89=ORIENTED_EDGE('',*,*,#99,.T.);",
+            )
+            .replace(
+                "#86=EDGE_CURVE('',#73,#74,#83,.T.);",
+                "#99=ORIENTED_EDGE('',*,*,#89,.T.);",
+            ),
+    );
+    assert!(
+        cyclic
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains("cyclic edge definition")),
+        "losses={:#?}",
+        cyclic.report().losses
+    );
+}

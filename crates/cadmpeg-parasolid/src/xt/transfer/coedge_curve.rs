@@ -7,7 +7,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry};
 use cadmpeg_ir::ids::{CoedgeId, CurveId};
-use cadmpeg_ir::topology::{CoedgeUseCurve, ParameterInterval};
+use cadmpeg_ir::scalar::ParameterInterval;
+use cadmpeg_ir::topology::CoedgeUseCurve;
 
 use super::extras::PrimaryExtras;
 use crate::xt::graph::ParsedStreams;

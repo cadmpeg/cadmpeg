@@ -195,11 +195,13 @@ pub(super) fn write(
     let mut placed = Vec::with_capacity(names.len());
     for (index, (document, (name, fault))) in written.documents.iter().zip(names).enumerate() {
         if let Some(fault) = fault {
-            losses.extend(cadmpeg_ir::codec::write::value_unwritable(
-                "F3D",
-                &fault.reason(),
-                [document.id()],
-            ));
+            losses.extend(
+                cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+                    "F3D",
+                    &fault.reason(),
+                    [document.id()],
+                ),
+            );
         }
         let payload = plan.payload(index, document);
         placed.push(DesignConfiguration::try_new(

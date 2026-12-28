@@ -9,8 +9,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
     target::ResolvedWrite, EditSupport, EncodeInput, EncoderBackend, ExportBody,
 };
-use cadmpeg_ir::codec::FormatId;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::ids::{BodyId, RegionId, ShellId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::native::NativeToken;

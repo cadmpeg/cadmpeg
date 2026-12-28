@@ -561,6 +561,24 @@ pub struct OccurrenceOverride {
     pub nested: Vec<NestedOverride>,
 }
 
+impl OccurrenceOverride {
+    /// Visits the representation of this override and each nested override
+    /// that states one.
+    pub fn visit_representations<'a>(
+        &'a self,
+        mut visit: impl FnMut(Option<&'a OccurrencePath>, &'a RepresentationRef),
+    ) {
+        if let Some(shown) = &self.representation {
+            visit(None, shown);
+        }
+        for nested in &self.nested {
+            if let Some(shown) = &nested.representation {
+                visit(Some(&nested.path), shown);
+            }
+        }
+    }
+}
+
 /// A material that overrides the base material in a configuration.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]

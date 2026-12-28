@@ -24,11 +24,11 @@ use cadmpeg_core::decode::{bounded_len, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::analytic::CylinderSurface;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::reference::ReferenceRule;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{NonNegativeLength, PositiveAngle, PositiveLength};
+use cadmpeg_ir::scalar::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::reference::ReferenceRule;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 
 use crate::layout::type24_first_coordinate_bounded_round as type24_round;
 use crate::layout::type24_segmented_first_coordinate_bounded_round as type24_seg;
@@ -729,19 +729,19 @@ pub(crate) fn unique_surface_parameter(
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct TabulatedCylinderFrame {
-    values: cadmpeg_ir::units::FiniteVector<6>,
+    values: cadmpeg_ir::scalar::FiniteVector<6>,
     prefixes: [u8; 6],
 }
 
 impl TabulatedCylinderFrame {
     pub(crate) fn new(values: [f64; 6], prefixes: [u8; 6]) -> Option<Self> {
         Some(Self {
-            values: cadmpeg_ir::units::FiniteVector::new(values)?,
+            values: cadmpeg_ir::scalar::FiniteVector::new(values)?,
             prefixes,
         })
     }
 
-    pub(crate) fn values(&self) -> cadmpeg_ir::units::FiniteVector<6> {
+    pub(crate) fn values(&self) -> cadmpeg_ir::scalar::FiniteVector<6> {
         self.values
     }
 
@@ -4606,7 +4606,7 @@ fn inline_readings(
             let mut values = directions;
             values[9..12].copy_from_slice(&origin);
             Some(scalar::InlineLocalSystemFrame {
-                values: cadmpeg_ir::units::FiniteVector::new(values)?,
+                values: cadmpeg_ir::scalar::FiniteVector::new(values)?,
                 cursor,
             })
         }));
@@ -4969,60 +4969,19 @@ fn inline_suffix_witness(
     let prefix_end = local_start.checked_sub(1)?;
     let prefix = body.get(..prefix_end)?;
     match kind {
-        SurfaceKind::Cylinder => decode_11_10_13_cylinder_witness(prefix, cache)
-            .or_else(|| cylinder_frame_readers::decode_held_axis_cylinder_frame(prefix, cache))
-            .map(|frame| InlineSurfaceCarrier::Cylinder {
-                frame,
-                split_bounds: None,
-            }),
+        SurfaceKind::Cylinder => {
+            cylinder_frame_readers::decode_11_10_13_cylinder_witness(prefix, cache)
+                .or_else(|| cylinder_frame_readers::decode_held_axis_cylinder_frame(prefix, cache))
+                .map(|frame| InlineSurfaceCarrier::Cylinder {
+                    frame,
+                    split_bounds: None,
+                })
+        }
         SurfaceKind::Cone => {
             decode_planar_envelope_cone_frame(prefix, cache).map(InlineSurfaceCarrier::Cone)
         }
         _ => None,
     }
-}
-
-fn decode_11_10_13_cylinder_witness(
-    body: &[u8],
-    cache: &scalar::ScalarCache,
-) -> Option<PositionalCylinderFrame> {
-    body.starts_with(&[0x11, 0x10, 0x13]).then_some(())?;
-    let decode = |cursor| {
-        let (value, next) = scalar::decode_in_surface_row_lane(body, cursor, cache)?;
-        value.is_finite().then_some((value, next))
-    };
-    let (auxiliary, mut cursor) = decode(3)?;
-    (auxiliary == 0.0).then_some(())?;
-    let (first_bound, next) = decode(cursor)?;
-    cursor = next;
-    (body.get(cursor) == Some(&0x10)).then_some(())?;
-    cursor += 1;
-    let (center, next) = decode(cursor)?;
-    cursor = next;
-    let (second_bound, next) = decode(cursor)?;
-    cursor = next;
-    matches!(body.get(cursor), Some(0x19 | 0x32)).then_some(())?;
-    let (_, next) = scalar::decode_model_reference_coordinate(body, cursor, cache)?;
-    cursor = next;
-    (body.get(cursor) == Some(&0x0e)).then_some(())?;
-    cursor += 1;
-    (body.get(cursor) == Some(&0xf7)).then_some(())?;
-    let (_, cursor) = psb::reference_id(body, cursor + 1).ok()?;
-    (cursor == body.len()).then_some(())?;
-
-    let scale = [first_bound, second_bound, center]
-        .into_iter()
-        .map(f64::abs)
-        .fold(1.0, f64::max);
-    let radius = 0.5 * (first_bound - second_bound).abs();
-    (radius > EPS_INLINE_WITNESS * scale).then_some(())?;
-    PositionalCylinderFrame::new(
-        [f64::midpoint(first_bound, second_bound), 0.0, center],
-        [0.0, 0.0, 1.0],
-        [(first_bound - second_bound).signum(), 0.0, 0.0],
-        radius,
-        None,
-    )
 }
 
 fn inline_suffix_witness_agrees(
@@ -5802,11 +5761,26 @@ pub(crate) fn parameter_records_for_rows_cached(
                     {
                         None
                     }
-                    _ => cylinder_frame_readers::decode_positional_cylinder_frame(
-                        &record.body,
-                        cache,
-                    )
-                    .or_else(|| record.type24_round_frame(cache)),
+                    _ => {
+                        match cylinder_frame_readers::decode_positional_cylinder_frame(
+                            &record.body,
+                            cache,
+                        ) {
+                            cylinder_frame_readers::PositionalCylinderRead::Resolved(frame) => {
+                                Some(frame)
+                            }
+                            cylinder_frame_readers::PositionalCylinderRead::Ambiguous => {
+                                losses.push(crate::loss::CreoLossCode::VisibGeomSurfaceAmbiguous.note(format!(
+                                    "Cylinder {} at byte {} matches disagreeing positional cylinder layouts; its source remains native",
+                                    row.id, row.offset
+                                )));
+                                None
+                            }
+                            cylinder_frame_readers::PositionalCylinderRead::Unresolved => {
+                                record.type24_round_frame(cache)
+                            }
+                        }
+                    }
                 };
                 let split_bounds = if refused {
                     None
@@ -7712,7 +7686,7 @@ fn plane_triple_frame(slots: &[Option<f64>], axes: [[usize; 3]; 3]) -> PlaneFram
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum PlaneLocalSystemReading {
     Frame(
-        cadmpeg_ir::units::FiniteVector<12>,
+        cadmpeg_ir::scalar::FiniteVector<12>,
         scalar::PlaneSupportFrameLayout,
     ),
     Refused(&'static str),
@@ -7723,7 +7697,7 @@ impl PlaneLocalSystemReading {
     fn frame(
         self,
     ) -> Option<(
-        cadmpeg_ir::units::FiniteVector<12>,
+        cadmpeg_ir::scalar::FiniteVector<12>,
         scalar::PlaneSupportFrameLayout,
     )> {
         match self {
@@ -7740,7 +7714,7 @@ pub(crate) fn complete_plane_local_system(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<
     Option<(
-        cadmpeg_ir::units::FiniteVector<12>,
+        cadmpeg_ir::scalar::FiniteVector<12>,
         scalar::PlaneSupportFrameLayout,
     )>,
     CodecError,
@@ -8087,12 +8061,12 @@ fn complete_row_envelope(
 }
 
 type PlaneFrameReading = Option<(
-    cadmpeg_ir::units::FiniteVector<12>,
+    cadmpeg_ir::scalar::FiniteVector<12>,
     scalar::PlaneSupportFrameLayout,
 )>;
 
 fn plane_reading_chart(
-    slots: cadmpeg_ir::units::FiniteVector<12>,
+    slots: cadmpeg_ir::scalar::FiniteVector<12>,
     layout: scalar::PlaneSupportFrameLayout,
 ) -> Option<([f64; 3], [f64; 3], [f64; 3])> {
     let frame = PlaneLocalSystem {

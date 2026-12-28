@@ -423,13 +423,13 @@ pub(super) fn design_geometry_axis_selection(
         return None;
     };
     let direction = match ordinal {
-        0 => cadmpeg_ir::units::UnitVector3::X_AXIS,
-        1 => cadmpeg_ir::units::UnitVector3::Y_AXIS,
-        2 => cadmpeg_ir::units::UnitVector3::Z_AXIS,
+        0 => cadmpeg_ir::scalar::UnitVector3::X_AXIS,
+        1 => cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
+        2 => cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
         _ => return None,
     };
     let axis = AxisValue {
-        origin: cadmpeg_ir::units::FinitePoint3::ZERO,
+        origin: cadmpeg_ir::scalar::FinitePoint3::ZERO,
         direction,
     };
     Some((axis, selection.id.clone()))
@@ -479,8 +479,8 @@ pub(super) fn sketch_line_axis(
     let origin = crate::design::face_resolve::placement_point(placement, foot_origin, start);
     let direction = crate::design::face_resolve::placement_vector(placement, direction);
     Some(AxisValue {
-        origin: cadmpeg_ir::units::FinitePoint3::new(origin)?,
-        direction: cadmpeg_ir::units::UnitVector3::normalized_by_reciprocal(direction)?,
+        origin: cadmpeg_ir::scalar::FinitePoint3::new(origin)?,
+        direction: cadmpeg_ir::scalar::UnitVector3::normalized_by_reciprocal(direction)?,
     })
 }
 

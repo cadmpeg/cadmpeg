@@ -6,16 +6,16 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::placement::{placed_curve, placed_surface};
 use cadmpeg_ir::geometry::{
     sampled::GeometryLayoutError, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
     SurfaceGeometry,
 };
+use cadmpeg_ir::queries::body_placement::{placed_records, BodyCopies};
 use cadmpeg_ir::queries::carrier_use::{drop_unused_carriers, Carrier};
 use cadmpeg_ir::tessellation::{MeshPlacementError, Meshed, Tessellation};
-use cadmpeg_ir::topology::body_placement::{placed_records, BodyCopies};
 use cadmpeg_ir::topology::Body;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
@@ -357,9 +357,10 @@ mod tests {
     };
     use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, LoopId, RegionId, ShellId, VertexId};
     use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::scalar::ParameterInterval;
     use cadmpeg_ir::topology::{
-        BodyKind, CoedgeUseCurve, EdgeCarrier, FaceLoops, Loop, LoopBoundary, ParameterInterval,
-        Region, Shell, ShellMember,
+        BodyKind, CoedgeUseCurve, EdgeCarrier, FaceLoops, Loop, LoopBoundary, Region, Shell,
+        ShellMember,
     };
     use cadmpeg_ir::transform::Transform;
     use cadmpeg_ir::CadIr;
@@ -509,7 +510,7 @@ mod tests {
         transform_curve(&mut geometry, rotation).unwrap();
         assert_eq!(
             curve_point(EvaluationAdmission::Standard, &geometry, 0.0)
-                .map(cadmpeg_ir::units::FinitePoint3::get),
+                .map(cadmpeg_ir::scalar::FinitePoint3::get),
             Ok(Point3::new(0.0, 0.0, -2.0))
         );
     }

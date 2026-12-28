@@ -4,10 +4,10 @@ use crate::parasolid::control_vertices::construction_curve;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
-use cadmpeg_ir::math::planar::circle;
-use cadmpeg_ir::math::solve::solve_dense;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::numeric::planar::circle;
+use cadmpeg_ir::numeric::solve::solve_dense;
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use std::collections::HashMap;
 
 /// The largest pivot at which the normal equations of a fit are singular.
@@ -563,7 +563,7 @@ mod tests {
     #[test]
     fn axial_sweep_measures_turns_and_rejects_degenerate_or_aliased_steps() {
         use cadmpeg_ir::math::Point3;
-        use cadmpeg_ir::units::UnitVector3;
+        use cadmpeg_ir::scalar::UnitVector3;
 
         let origin = Point3::new(1.0, -2.0, 3.0);
         let axis = UnitVector3::Z_AXIS;

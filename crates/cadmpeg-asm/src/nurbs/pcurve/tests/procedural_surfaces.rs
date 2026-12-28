@@ -97,7 +97,7 @@ fn a_revolved_analytic_profile_keeps_the_parameter_of_its_bounds() {
             panic!("expected revision revolution surface");
         };
         assert_eq!(parameter_interval, bounds);
-        let point = cadmpeg_ir::eval::decode::curve_point_solved(&ctx, &directrix, parameter)
+        let point = cadmpeg_ir::eval::decode::curve_point(&ctx, &directrix, parameter)
             .expect("a parameter inside the bounds")
             .get();
         assert!(point.distance(expected) < 1.0e-9, "{point:?} {expected:?}");

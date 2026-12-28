@@ -140,7 +140,7 @@ pub(crate) fn inspect<'a>(
     notes.push(format!(
         "f3z archive: {member_count} document member(s); model root {model_root}"
     ));
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         classified.layers,
         cadmpeg_ir::ContainerKind::Zip,
         scan.entries.clone(),
@@ -501,7 +501,7 @@ fn finalize_result(
     }
     let depth = body.transfer.depth();
     let mut project = |ctx: &DecodeContext<'_>, walk: Option<&crate::design_v11::Walk<'_>>| {
-        cadmpeg_ir::design::projection::project_layer(
+        cadmpeg_ir::changes::projection::project_layer(
             ctx,
             &cadmpeg_ir::codec_id!("f3d"),
             &mut ir,
@@ -570,7 +570,7 @@ fn finalize_result(
         });
     let mut projected = match walked {
         Some(Ok(projection)) => projection?,
-        Some(Err(error @ CodecError::ResourceLimit(_))) => return Err(error),
+        Some(Err(error)) if error.is_fatal() => return Err(error),
         Some(Err(_)) | None => project(ctx, None)?,
     }
     .unwrap_or_default();
@@ -995,7 +995,7 @@ fn finalize_result(
                             ExecutionAuthority::SpeculativeWorker,
                         );
                         if local.resource_refusal().is_some()
-                            || matches!(result, Err(CodecError::ResourceLimit(_)))
+                            || matches!(&result, Err(error) if error.is_fatal())
                         {
                             return None;
                         }

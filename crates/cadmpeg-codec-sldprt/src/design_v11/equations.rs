@@ -44,11 +44,11 @@ use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
-use cadmpeg_ir::document::SourceMeta;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::Tolerances;
+use cadmpeg_ir::SourceMeta;
 
 use self::line::{Line, Parsed, Segment};
 use self::stored::Stored;
@@ -256,7 +256,7 @@ pub(super) fn stored_values(
         let first = *values.first()?;
         values
             .iter()
-            .all(|value| value.to_bits() == first.to_bits())
+            .all(|value| same_number(*value, first))
             .then_some(first)
     };
     read.keys()

@@ -61,7 +61,7 @@ pub(super) fn graded_sheet() -> (CadIr, Vec<Point3>) {
     for (index, corner) in corners.iter().enumerate() {
         ir.geometry.points.push(Point::new(
             id(PointId::mint, &key(index)),
-            cadmpeg_ir::units::FinitePoint3::new(*corner).unwrap(),
+            cadmpeg_ir::scalar::FinitePoint3::new(*corner).unwrap(),
             None,
         ));
         ir.geometry.vertices.push(Vertex::new(
@@ -77,8 +77,8 @@ pub(super) fn graded_sheet() -> (CadIr, Vec<Point3>) {
         ir.geometry.curves.push(Curve::new(
             id(CurveId::mint, &key(start)),
             CurveGeometry::Solved(SolvedCurveGeometry::Line(LineCurve::new(
-                cadmpeg_ir::units::FinitePoint3::new(corners[start]).unwrap(),
-                cadmpeg_ir::units::UnitVector3::normalized(chord).unwrap(),
+                cadmpeg_ir::scalar::FinitePoint3::new(corners[start]).unwrap(),
+                cadmpeg_ir::scalar::UnitVector3::normalized(chord).unwrap(),
             ))),
         ));
         ir.geometry.edges.push(Edge {

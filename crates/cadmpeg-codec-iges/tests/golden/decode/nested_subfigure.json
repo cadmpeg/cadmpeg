@@ -797,7 +797,44 @@
       },
       "kind": "classified"
     },
-    "losses": [],
+    "losses": [
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "entity.retained-unprojected",
+            "kind": "record_not_typed",
+            "namespace": "iges"
+          }
+        },
+        "message": "IGES entity type 408 form 0 retained without neutral projection",
+        "provenance": {
+          "format": "iges",
+          "offset": 567,
+          "stream": "iges",
+          "tag": "directory_entry:D5"
+        },
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "entity.retained-unprojected",
+            "kind": "record_not_typed",
+            "namespace": "iges"
+          }
+        },
+        "message": "IGES entity type 408 form 0 retained without neutral projection",
+        "provenance": {
+          "format": "iges",
+          "offset": 891,
+          "stream": "iges",
+          "tag": "directory_entry:D9"
+        },
+        "severity": "warning"
+      }
+    ],
     "notes": [
       "entities=5",
       "entity.110.form.0=1",
@@ -833,7 +870,7 @@
         {
           "outcome": {
             "kind": "retained",
-            "note": "native record retained; semantic projection emitted",
+            "note": "native record retained; semantic projection emitted with an attributed loss",
             "target": "iges:entity:directory#5"
           },
           "source": "D5"
@@ -849,7 +886,7 @@
         {
           "outcome": {
             "kind": "retained",
-            "note": "native record retained; semantic projection emitted",
+            "note": "native record retained; semantic projection emitted with an attributed loss",
             "target": "iges:entity:directory#9"
           },
           "source": "D9"

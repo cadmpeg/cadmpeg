@@ -3,7 +3,8 @@
 
 use cadmpeg_core::scan::{DesignScan, ScanBudget, StopReason};
 use cadmpeg_ir::codec::write::{CadirEncoder, Encoder};
-use cadmpeg_ir::codec::{Codec, FormatId};
+use cadmpeg_ir::codec::Codec;
+use cadmpeg_ir::ids::FormatId;
 
 use crate::Format;
 
@@ -33,6 +34,17 @@ pub enum ForcedInput {
     Cadir,
 }
 
+impl ForcedInput {
+    /// Registered name of this input selection (`cadir` or a codec id).
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Codec(codec) => codec.id().as_str(),
+            Self::Cadir => "cadir",
+        }
+    }
+}
+
 impl PartialEq for ForcedInput {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
@@ -55,7 +67,9 @@ pub struct NativeDescriptor {
 }
 
 impl NativeDescriptor {
-    pub(crate) const fn id(&self) -> FormatId {
+    /// Format identifier of this codec descriptor.
+    #[must_use]
+    pub const fn id(&self) -> FormatId {
         self.id
     }
 
@@ -401,7 +415,8 @@ mod tests {
     #[cfg(all(feature = "solidcraft", feature = "step"))]
     #[test]
     fn solidcraft_step_export_allows_a_construction_only_coedge_curve() {
-        use cadmpeg_ir::topology::{CoedgeUseCurve, ParameterInterval};
+        use cadmpeg_ir::scalar::ParameterInterval;
+        use cadmpeg_ir::topology::CoedgeUseCurve;
 
         let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
         let mut local = ir.geometry.curves[0].clone();

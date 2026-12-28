@@ -2,7 +2,7 @@
 
 use super::*;
 use cadmpeg_ir::design::ids::SketchEntityId;
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 
 fn edge(id: &str, range: [f64; 2], reversed: bool) -> SketchProfileBoundaryUse {
     SketchProfileBoundaryUse {

@@ -17,7 +17,6 @@ use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::error::readable;
 use cadmpeg_f3d_native::bytes::Utf16Controls;
 
-use std::borrow::Cow;
 use std::collections::HashSet;
 
 use serde::Deserialize;
@@ -358,11 +357,8 @@ impl XrefFailure {
     }
 }
 
-fn refuses(error: &CodecError) -> bool {
-    matches!(
-        error,
-        CodecError::ResourceLimit(_) | CodecError::NotImplemented(_)
-    )
+pub(crate) fn refuses(error: &CodecError) -> bool {
+    error.is_fatal() || matches!(error, CodecError::NotImplemented(_))
 }
 
 fn reference_data(
@@ -381,9 +377,7 @@ fn reference_data(
         Ok(bytes) => parse(ctx, bytes)
             .map(|table| Some((table, XrefSource::Entry(REDIRECTIONS_ENTRY.to_owned()))))
             .map_err(|error| XrefFailure::entry(REDIRECTIONS_ENTRY, error)),
-        Err(error @ CodecError::ResourceLimit(_)) => {
-            Err(XrefFailure::entry(REDIRECTIONS_ENTRY, error))
-        }
+        Err(error) if error.is_fatal() => Err(XrefFailure::entry(REDIRECTIONS_ENTRY, error)),
         Err(_) => {
             let source = XrefSource::ManifestReferences;
             api_export::decode(ctx, scan)
@@ -591,20 +585,22 @@ pub(crate) fn file_name(path: &str) -> Option<&str> {
     }
 }
 
-pub(crate) fn message_name<'a, 'k>(
-    path: &'a str,
-    known: impl IntoIterator<Item = &'k str>,
-) -> Cow<'a, str> {
+/// The file name of `path` in quotes, as a message prints text of the file,
+/// with a digest where a path of `known` has the same file name.
+pub(crate) fn message_name<'k>(path: &str, known: impl IntoIterator<Item = &'k str>) -> String {
     let component = file_name(path);
-    let name = component.unwrap_or("unnamed reference");
+    let name = component.map_or_else(
+        || "unnamed reference".to_owned(),
+        |name| format!("{name:?}"),
+    );
     if known
         .into_iter()
         .any(|other| other != path && file_name(other) == component)
     {
         let digest = Sha256Digest::digest(path.as_bytes());
-        Cow::Owned(format!("{name} ({:.6})", digest.as_str()))
+        format!("{name} ({:.6})", digest.as_str())
     } else {
-        Cow::Borrowed(name)
+        name
     }
 }
 
@@ -620,7 +616,7 @@ impl XrefTable {
             )
     }
 
-    pub(crate) fn message_name<'a>(&self, path: &'a str) -> Cow<'a, str> {
+    pub(crate) fn message_name(&self, path: &str) -> String {
         message_name(path, self.paths())
     }
 }
@@ -690,50 +686,83 @@ pub(crate) fn pose_rows(transform: Option<impl Into<[[f64; 4]; 4]>>) -> [[f64; 4
     transform.map_or(IDENTITY_ROWS, Into::into)
 }
 
+pub(crate) enum InsertReferenceMatch<'a> {
+    None,
+    One(&'a XrefReference),
+    Ambiguous(Vec<&'a XrefReference>),
+}
+
+impl<'a> InsertReferenceMatch<'a> {
+    pub(crate) fn unique(self) -> Option<&'a XrefReference> {
+        match self {
+            Self::One(reference) => Some(reference),
+            Self::None | Self::Ambiguous(_) => None,
+        }
+    }
+}
+
+fn single_match(matches: Vec<&XrefReference>) -> InsertReferenceMatch<'_> {
+    match matches.len() {
+        0 => InsertReferenceMatch::None,
+        1 => InsertReferenceMatch::One(matches[0]),
+        _ => InsertReferenceMatch::Ambiguous(matches),
+    }
+}
+
 pub(crate) fn component_insert_scope_reference<'a>(
     references: &'a [XrefReference],
     scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
-) -> Option<&'a XrefReference> {
+) -> InsertReferenceMatch<'a> {
     let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)
         .unwrap_or(cadmpeg_f3d_native::ids::DEFAULT_STREAM);
     if let Some(construction) = scope.component_insert_construction() {
         return component_insert_reference(references, stream, construction);
     }
-    let carrier = u64::from(scope.component_insert_placement()?.carrier_record_index?);
-    let mut matches = references.iter().filter(|reference| {
-        reference
-            .placement_source
-            .as_ref()
-            .is_some_and(|source| source.stream == stream && source.carrier_record_index == carrier)
-    });
-    let reference = matches.next()?;
-    matches.next().is_none().then_some(reference)
+    let Some(carrier) = scope
+        .component_insert_placement()
+        .and_then(|placement| placement.carrier_record_index)
+        .map(u64::from)
+    else {
+        return InsertReferenceMatch::None;
+    };
+    let matches = references
+        .iter()
+        .filter(|reference| {
+            reference.placement_source.as_ref().is_some_and(|source| {
+                source.stream == stream && source.carrier_record_index == carrier
+            })
+        })
+        .collect();
+    single_match(matches)
 }
 
 pub(crate) fn component_insert_reference<'a>(
     references: &'a [XrefReference],
     stream: &str,
     construction: &DesignComponentInsertConstruction,
-) -> Option<&'a XrefReference> {
+) -> InsertReferenceMatch<'a> {
     let kept_placement = construction
         .placement
         .as_ref()
         .is_some_and(|placement| placement.carrier_offset.is_none());
-    let mut matches = references.iter().filter(|reference| {
-        reference.neutron_role.as_str() == construction.neutron_role
-            && reference.placement_source.as_ref().is_some_and(|source| {
-                source.stream == stream
-                    && source.carrier_record_index == u64::from(construction.carrier_record_index)
-            })
-            && (kept_placement
-                || placements_agree(
-                    pose_rows(reference.transform),
-                    construction.transform().rows(),
-                )
-                || legacy_carrier_kept_moved_pose(reference, construction))
-    });
-    let reference = matches.next()?;
-    matches.next().is_none().then_some(reference)
+    let matches = references
+        .iter()
+        .filter(|reference| {
+            reference.neutron_role.as_str() == construction.neutron_role
+                && reference.placement_source.as_ref().is_some_and(|source| {
+                    source.stream == stream
+                        && source.carrier_record_index
+                            == u64::from(construction.carrier_record_index)
+                })
+                && (kept_placement
+                    || placements_agree(
+                        pose_rows(reference.transform),
+                        construction.transform().rows(),
+                    )
+                    || legacy_carrier_kept_moved_pose(reference, construction))
+        })
+        .collect();
+    single_match(matches)
 }
 
 fn legacy_carrier_kept_moved_pose(

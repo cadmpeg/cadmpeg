@@ -7,8 +7,8 @@ use cadmpeg_ir::products::{
     ExternalDocument, InstanceBodies, NestedOverride, Occurrence, ProductDefinition,
     ProductDefinitionKind, Storage,
 };
+use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::CadIr;
 
 use crate::compare::instances::world_instances;

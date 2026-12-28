@@ -208,17 +208,7 @@ pub(super) fn read_stream(
     metadata: &crate::metastream::MetaStream,
 ) -> Result<OccurrenceAppearances, CodecError> {
     let mut out = OccurrenceAppearances::default();
-    let versions = metadata
-        .types
-        .iter()
-        .filter(|row| row.is_type(TYPE_GUID))
-        .flat_map(|row| {
-            row.entities
-                .values()
-                .map(|entity| (*entity, row.version))
-                .collect::<Vec<_>>()
-        })
-        .collect::<HashMap<u64, u32>>();
+    let versions = metadata.typed_versions(TYPE_GUID);
     if versions.is_empty() {
         return Ok(out);
     }
@@ -253,6 +243,10 @@ pub(super) fn read_stream(
     let stream = cadmpeg_f3d_native::ids::native_scope(stream_name);
     for frame in frames {
         let Some(version) = versions.get(&frame.entity_id) else {
+            continue;
+        };
+        let Some(version) = version else {
+            out.unread.push(record_name(&stream, frame.entity_id));
             continue;
         };
         match read_record(&bytes[frame.start..frame.end], &named) {

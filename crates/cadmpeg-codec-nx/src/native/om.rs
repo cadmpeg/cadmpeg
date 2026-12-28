@@ -198,14 +198,9 @@ impl<'a> OmLinkIndex<'a> {
     pub(super) fn new(container: &'a Container) -> Result<Self, CodecError> {
         let links = super::segments::segment_om_links(container)?;
         let history = crate::native::features::canonical_feature_history_links(links.clone());
-        let mut sections = BTreeMap::new();
         let framed = container.om_sections()?;
         super::features::feature_history_sections(container, &framed, Some(&history))?;
-        for (entry, section) in framed {
-            let offset = entry.file_span().map_or(0, |(base, _)| base)
-                + cadmpeg_core::decode::u64_from_index(section.offset);
-            sections.entry(offset).or_insert((entry, section));
-        }
+        let sections = super::segments::om_sections_by_offset(framed);
         Ok(Self {
             links,
             history,
@@ -4747,11 +4742,7 @@ pub(super) fn expressions(
         let markers = std::cell::OnceCell::new();
         for expression in crate::om::numeric_expressions(payload) {
             let offsets = markers.get_or_init(|| {
-                payload
-                    .windows(b"hostglobalvariables".len())
-                    .enumerate()
-                    .filter_map(|(i, w)| (w == b"hostglobalvariables").then_some(i))
-                    .collect::<Vec<_>>()
+                crate::om::scan::prefix_matches(payload, b"hostglobalvariables").collect::<Vec<_>>()
             });
             let count =
                 offsets.partition_point(|&i| i + b"hostglobalvariables".len() <= expression.offset);

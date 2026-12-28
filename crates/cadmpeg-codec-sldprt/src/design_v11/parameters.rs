@@ -162,11 +162,7 @@ impl<'a> Decoded<'a> {
         let mut named = HashMap::<_, Vec<_>>::new();
         for lane in lanes {
             let lane_stated = stated_parameters(lane, configuration_maps.get(&lane.id));
-            let names = lane
-                .names
-                .iter()
-                .map(|name| (name.id.as_str(), name.value.as_str()))
-                .collect::<HashMap<_, _>>();
+            let names = crate::resolved_features::scalars::name_values(lane);
             for scalar in &lane.scalars {
                 let (Some(feature), Some(&name)) = (
                     scalar.feature_ref.as_deref(),
@@ -789,11 +785,7 @@ impl<'a> Entries<'a> {
             .iter()
             .filter(|lane| lane.configuration.is_none())
             .flat_map(|lane| {
-                let names = lane
-                    .names
-                    .iter()
-                    .map(|name| (name.id.as_str(), name.value.as_str()))
-                    .collect::<HashMap<_, _>>();
+                let names = crate::resolved_features::scalars::name_values(lane);
                 lane.scalars.iter().filter_map(move |scalar| {
                     Some((
                         scalar.feature_ref.as_deref(),
@@ -978,8 +970,10 @@ impl<'a> Entries<'a> {
             .map(|parameter| &parameter.id)
             .collect::<HashSet<_>>();
         for entry in &self.list {
+            let unvalued_user = entry.owner.is_none() && !entry.text.trim().is_empty();
             if !unvalued.contains(&entry.id)
-                || named_parameters(entry.text, entry.owner.as_ref(), &names).is_empty()
+                || (!unvalued_user
+                    && named_parameters(entry.text, entry.owner.as_ref(), &names).is_empty())
             {
                 continue;
             }

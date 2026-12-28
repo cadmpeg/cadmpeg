@@ -6,7 +6,7 @@
 use cadmpeg_core::bytes::find;
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
 use super::{
     iter_payload_refs, read_nullable_payload_ref, resolve_constant_scalar, resolve_expression_name,
@@ -93,24 +93,9 @@ pub(crate) enum ResolvedPattern {
 }
 
 fn skip_hole_depth_tag(bytes: &[u8], at: &mut usize) -> Option<()> {
-    let b0 = *bytes.get(*at)?;
-    match b0 {
-        0x00..=0x7f => {
-            *at += 1;
-            Some(())
-        }
-        0x80..=0x8f => {
-            bytes.get(*at + 1)?;
-            *at += 2;
-            Some(())
-        }
-        0x90 => {
-            bytes.get(*at + 2)?;
-            *at += 3;
-            Some(())
-        }
-        _ => None,
-    }
+    let token = crate::om::reference_index::ReferenceIndexToken::read_feature(bytes.get(*at..)?)?;
+    *at += token.raw().len();
+    Some(())
 }
 
 /// Locates `ff (01|02) 02 <ext_code: 01..=06> 01 00 00 01 00` inside a hole

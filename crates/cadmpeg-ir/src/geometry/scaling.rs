@@ -18,9 +18,9 @@ use super::{
     CurveLeafMut, InlineCurve, InlineSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
     SurfaceLeafMut,
 };
+use crate::scalar::FinitePoint3;
 use crate::scalar::{NonNegativeLength, NonZeroLength, PositiveLength, PositiveReal};
 use crate::transform::Transform;
-use crate::units::FinitePoint3;
 
 /// A unit scaling that a solved carrier refuses.
 #[derive(Debug, Clone, PartialEq)]
@@ -112,11 +112,11 @@ fn scaled_length<L: ScalableLength>(
 
 fn scale_framed_one<L: ScalableLength, T>(
     origin: FinitePoint3,
-    frame: crate::units::OrthonormalFrame3,
+    frame: crate::scalar::OrthonormalFrame3,
     length: L,
     scale: PositiveReal,
     errs: [&'static str; 2],
-    build: impl FnOnce(FinitePoint3, crate::units::OrthonormalFrame3, L) -> T,
+    build: impl FnOnce(FinitePoint3, crate::scalar::OrthonormalFrame3, L) -> T,
 ) -> Result<T, ScaleRefusal> {
     Ok(build(
         scaled_point(origin, scale, errs[0])?,
@@ -127,12 +127,12 @@ fn scale_framed_one<L: ScalableLength, T>(
 
 fn scale_framed_two<L1: ScalableLength, L2: ScalableLength, T>(
     origin: FinitePoint3,
-    frame: crate::units::OrthonormalFrame3,
+    frame: crate::scalar::OrthonormalFrame3,
     major: L1,
     minor: L2,
     scale: PositiveReal,
     errs: [&'static str; 3],
-    build: impl FnOnce(FinitePoint3, crate::units::OrthonormalFrame3, L1, L2) -> T,
+    build: impl FnOnce(FinitePoint3, crate::scalar::OrthonormalFrame3, L1, L2) -> T,
 ) -> Result<T, ScaleRefusal> {
     Ok(build(
         scaled_point(origin, scale, errs[0])?,

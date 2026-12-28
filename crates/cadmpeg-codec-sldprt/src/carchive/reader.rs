@@ -986,6 +986,8 @@ impl WalkedFill {
 pub(crate) struct WalkedMirror {
     pub(crate) name: String,
     pub(crate) plane: WalkedEntity,
+    /// The mirror plane's stored point and normal when the trailing flag is `1`.
+    pub(crate) stored_plane: Option<([f64; 3], [f64; 3])>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1195,6 +1197,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) chamfer_identity_tails: Vec<(u32, u16)>,
     /// The path of the file of each bend table that a flange holds.
     pub(crate) bend_tables: Vec<String>,
+    /// Variable-pitch range records read from each helix feature table.
+    pub(crate) helix_ranges: Vec<(Option<u32>, Vec<Vec<f64>>)>,
     pub(crate) fillet_zero_blocks: Vec<(usize, u32)>,
     pub(crate) sheet_allowances: Vec<(String, [u8; 5])>,
     pub(crate) positions: LayeredMap<u32, usize>,
@@ -1395,6 +1399,7 @@ pub(crate) struct Snapshot {
     layout_assumptions: usize,
     chamfer_identity_tails: usize,
     bend_tables: usize,
+    helix_ranges: usize,
     fillet_zero_blocks: usize,
     profile_inputs: usize,
     pattern_seeds: usize,
@@ -1506,6 +1511,7 @@ impl<'b> Reader<'b> {
             layout_assumptions: Vec::new(),
             chamfer_identity_tails: Vec::new(),
             bend_tables: Vec::new(),
+            helix_ranges: Vec::new(),
             fillet_zero_blocks: Vec::new(),
             sheet_allowances: Vec::new(),
             positions: LayeredMap::default(),
@@ -1657,6 +1663,7 @@ impl<'b> Reader<'b> {
             layout_assumptions: self.layout_assumptions.len(),
             chamfer_identity_tails: self.chamfer_identity_tails.len(),
             bend_tables: self.bend_tables.len(),
+            helix_ranges: self.helix_ranges.len(),
             fillet_zero_blocks: self.fillet_zero_blocks.len(),
             profile_inputs: self.profile_inputs.len(),
             pattern_seeds: self.pattern_seeds.len(),
@@ -1762,6 +1769,7 @@ impl<'b> Reader<'b> {
         self.chamfer_identity_tails
             .truncate(snapshot.chamfer_identity_tails);
         self.bend_tables.truncate(snapshot.bend_tables);
+        self.helix_ranges.truncate(snapshot.helix_ranges);
         self.fillet_zero_blocks
             .truncate(snapshot.fillet_zero_blocks);
         self.sheet_allowances.truncate(snapshot.sheet_allowances);

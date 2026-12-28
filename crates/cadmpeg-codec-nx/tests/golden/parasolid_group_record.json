@@ -364,6 +364,18 @@
           },
           "message": "The Parasolid stream at stream@76 declares schema \"SCH_TEST_13006\", which maps to the named `parasolid:format-13006` row, but the host did not verify that row's schema grammar. It was admitted without substituting another schema grammar; bounded structural recovery retains the source stream.",
           "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "topology.group-membership-unresolved",
+              "kind": "topology_not_transferred",
+              "namespace": "nx"
+            }
+          },
+          "message": "Parasolid stream 0 GROUP node 7 has an ambiguous or broken membership chain.",
+          "severity": "warning"
         }
       ],
       "notes": [

@@ -141,15 +141,15 @@ fn generated_table_cap_classes_use_placed_cap_planes() {
         crate::surface::OutlinePlane {
             surface_id: 31,
             origin: [4.0, -2.0, 2.0],
-            normal: cadmpeg_ir::units::UnitVector3::Z_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             offset: 31,
         },
         crate::surface::OutlinePlane {
             surface_id: 32,
             origin: [4.0, -2.0, 8.0],
-            normal: cadmpeg_ir::units::UnitVector3::Z_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             offset: 32,
         },
     ]);

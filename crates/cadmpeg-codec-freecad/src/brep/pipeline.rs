@@ -6,7 +6,8 @@ use cadmpeg_brep::{transfer_curves, transfer_surfaces, BrepPayloadRef};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext};
 use cadmpeg_core::parallelism::{parallelism, stream, Window};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::brep::Topology;
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::Tessellation;
@@ -61,11 +62,11 @@ fn transfer(
     let mut ir = CadIr::empty();
     ir.geometry.curves = curves.curves;
     ir.geometry
-        .add_procedural_curves(curves.procedural)?
+        .add_procedural_batch(curves.procedural)?
         .map_err(CodecError::malformed)?;
     ir.geometry.surfaces = surfaces.surfaces;
     ir.geometry
-        .add_procedural_surfaces(surfaces.procedural)?
+        .add_procedural_batch(surfaces.procedural)?
         .map_err(CodecError::malformed)?;
     let lengths = (
         ir.geometry.curves.len(),

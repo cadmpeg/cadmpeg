@@ -4,12 +4,14 @@
 use crate::vecmath::{add, cross, normalize, scale, sub};
 use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
-use cadmpeg_ir::geometry::{derive_reference_direction, CurveGeometry, SolvedCurveGeometry};
-use cadmpeg_ir::math::planar::{
+use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::{
     circle_intersections, circle_touch, line_circle_intersections, line_circle_touch, line_crossing,
 };
-use cadmpeg_ir::math::{power_of_two_bound, scale_power_of_two, Point2, Point3, Vector3};
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::scalar::reference::derive_reference_direction;
+use cadmpeg_ir::scalar::FinitePoint2;
+use cadmpeg_ir::scalar::{power_of_two_bound, scale_power_of_two};
 
 use crate::decode::analytic::equations::{
     circular_cone, CarrierEquation, ConeEquation, CylinderEquation, TorusEquation,

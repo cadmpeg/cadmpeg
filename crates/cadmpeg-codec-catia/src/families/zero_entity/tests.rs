@@ -484,7 +484,7 @@ fn native_namespace_retains_zero_entity_surface_support_runs() {
     crate::test_support::assert_native_load_refuses(&invalid_oriented_endpoints);
 
     assert!(
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(f64::NAN, 6.0, 3.0))
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(f64::NAN, 6.0, 3.0))
             .is_none()
     );
 

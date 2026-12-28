@@ -9,8 +9,8 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{without_faces_and_bodies, NamedOutside};
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::queries::body_reach::{BodyIndex, UsedRecord};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::body_reach::{BodyIndex, UsedRecord};
 use cadmpeg_ir::CadIr;
 
 use super::Synthesis;
@@ -200,7 +200,7 @@ pub(super) fn parts_dropping<'ir>(
     }
     if parts.is_empty() {
         let mut empty = ir.clone();
-        empty.geometry = cadmpeg_ir::document::Topology::default();
+        empty.geometry = cadmpeg_ir::brep::Topology::default();
         parts.push(
             super::written_part(ctx, token, &empty, version)
                 .map_err(|unwritten| unwritten.error)?,
@@ -280,7 +280,7 @@ fn empty_file(
     mut dropped: Vec<LossNote>,
 ) -> Result<Synthesis, CodecError> {
     let mut empty = ir.clone();
-    empty.geometry = cadmpeg_ir::document::Topology::default();
+    empty.geometry = cadmpeg_ir::brep::Topology::default();
     let mut synthesis =
         super::synthesize(ctx, token, &empty, version).map_err(|unwritten| unwritten.error)?;
     dropped.extend(omitted_records(ir, error));
