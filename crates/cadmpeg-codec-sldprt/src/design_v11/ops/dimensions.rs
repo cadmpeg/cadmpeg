@@ -82,7 +82,7 @@ pub(in crate::design_v11) fn state(
         if OFFSET_CLASSES.contains(&row.class.as_str()) {
             continue;
         }
-        let feature = features.iter().find(|feature| feature.id == row.owner);
+        let feature = context.sketch_feature(features, &row.owner);
         let Some((feature, record)) =
             feature.and_then(|feature| Some((feature, context.read.record(feature)?)))
         else {
@@ -312,9 +312,10 @@ impl Reader<'_> {
 
     fn measured(&self, row: &RowDimension, read: &RowRelations) -> Option<Form> {
         use ArrayKind::{Arc, Line, Point};
+        let at = self.context.sketch_anchor(&row.owner);
         let operands = row.operands.as_ref()?.iter();
         let operands =
-            operands.map(|(kind, place)| Some((*kind, place_operand(self, place, read)?)));
+            operands.map(|(kind, place)| Some((*kind, place_operand(self, place, read, &at)?)));
         let operands = operands.collect::<Option<Vec<_>>>()?;
         if ["sgArcLenDim", "sgSplineLengthDim", "sgLoopLengthDim"].contains(&row.class.as_str()) {
             return measured_curve(operands).map(Form::Length);

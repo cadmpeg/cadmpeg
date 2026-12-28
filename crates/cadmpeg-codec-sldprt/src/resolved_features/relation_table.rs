@@ -1362,6 +1362,10 @@ pub(super) fn project_relation_tables_with_cache(
                     entity.is_some_and(|entity| &entity.sketch == *bound)
                 })
             });
+            if let (Some(bound), Some(feature)) = (block_sketch, block_feature) {
+                let feature = feature.to_owned();
+                read.sketch_features.insert(bound.clone(), feature);
+            }
             if let Some(bound) = block_sketch {
                 for (kind, array) in [
                     (ArrayKind::Point, &sketch.points),
