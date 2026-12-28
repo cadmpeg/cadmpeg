@@ -1532,23 +1532,18 @@ impl Home<'_, '_, '_> {
             .into()
     }
 
-    pub(super) fn arena<T: DeserializeOwned>(&mut self, name: &str, id: fn(&T) -> &str) -> Vec<T> {
-        self.arena_spans(name, id)
-            .into_iter()
-            .map(|(record, _)| record)
-            .collect()
-    }
-
-    pub(super) fn arena_keeping_spans<T: DeserializeOwned>(
+    pub(super) fn arena<T: DeserializeOwned>(
         &mut self,
         name: &str,
         id: fn(&T) -> &str,
+        keep_spans: bool,
     ) -> Vec<T> {
-        let records = self.arena_spans(name, id);
-        records
+        self.arena_spans(name, id)
             .into_iter()
             .map(|(record, span)| {
-                self.spans.insert(format!("{name}/{}", id(&record)), span);
+                if keep_spans {
+                    self.spans.insert(format!("{name}/{}", id(&record)), span);
+                }
                 record
             })
             .collect()

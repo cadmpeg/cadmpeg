@@ -5,9 +5,9 @@
 use super::axis::axistail;
 use super::dimension::DISPLAY;
 use super::{
-    body_selector, bodyhead, feature, isclass, item1, named_object_has_id, named_object_start,
-    next_named_object, objat, u32s, units_after_head, ver_or, BODY_SELECTOR_IDS, M12345,
-    PATTERN_INSTANCE_LIMIT, PMARK, REVOLVE_HEAD_REACH,
+    body_selector, bodyhead, feature, isclass, item1, named_object_at, named_object_has_id,
+    next_named_object, objat, selector_with_zero_words, u32s, units_after_head, ver_or,
+    BODY_SELECTOR_IDS, M12345, PATTERN_INSTANCE_LIMIT, PMARK, REVOLVE_HEAD_REACH,
 };
 use crate::carchive::reader::WalkedEntity;
 use crate::carchive::reader::{
@@ -156,16 +156,6 @@ pub(super) fn pattern_body_count(list: &Ptr) -> Option<usize> {
         .then_some(entries.len())
 }
 
-/// One of a body pattern's two identifier rosters: a body selector whose last two words are
-/// zero.
-pub(super) fn pattern_body_ids(reader: &mut Reader<'_>) -> Res<Vec<V>> {
-    let (ids, _) = body_selector(reader)?;
-    if !reader.zeros(reader.p - 8, 8) {
-        return Err(bad("pattern body identifier zeros"));
-    }
-    Ok(ids)
-}
-
 /// The bytes before a body pattern's matrix index helper: the flag byte `1`, or u16 `0` and
 /// u32 `1`.
 const PATTERN_HELPER_FLAGS: [&[u8]; 2] = [&[1], &[0, 0, 1, 0, 0, 0]];
@@ -185,7 +175,7 @@ pub(super) fn pattern_body_block(
     body_count: usize,
 ) -> Res<Option<PatternBlock>> {
     let block = reader.attempt(|reader| {
-        let first = pattern_body_ids(reader)?;
+        let (first, _) = selector_with_zero_words(reader, "pattern body identifiers")?;
         let Some(flags) = PATTERN_HELPER_FLAGS.into_iter().find(|flags| {
             reader.eq(reader.p, flags)
                 && isclass(reader, reader.p + flags.len(), &["moMatrixIndexHelper_c"])
@@ -195,7 +185,7 @@ pub(super) fn pattern_body_block(
         };
         reader.skip(flags.len());
         reader.ptr(Some(&["moMatrixIndexHelper_c"]))?;
-        let second = pattern_body_ids(reader)?;
+        let (second, _) = selector_with_zero_words(reader, "pattern body identifiers")?;
         let helper_byte = reader.u8()?;
         let mut block = pattern_block(reader, "moCirPattern_c");
         if !isclass(reader, reader.p + block.length, &["suObList"])? {
@@ -217,7 +207,7 @@ pub(super) fn pattern_body_end(
     let Ok(width) = u32::try_from(expected_ids.len()) else {
         return Ok(None);
     };
-    if width == 0 || width > PATTERN_BODY_ID_LIMIT {
+    if width == 0 || width > BODY_SELECTOR_IDS {
         return Ok(None);
     }
     let end = reader.attempt(|reader| {
@@ -257,9 +247,9 @@ pub(super) fn pattern_body_end(
         {
             return Err(bad("circular body end identifiers"));
         }
-        let name_at = reader.p + 4;
+        let name_at = reader.tag_end(reader.tag_end(reader.p));
         if !objat(reader, reader.p)
-            || named_object_start(reader, name_at, false)? != Some(reader.p)
+            || !named_object_at(reader, reader.p)
             || !named_object_has_id(reader, name_at)
         {
             return Err(bad("circular body end named-object boundary"));
@@ -275,7 +265,6 @@ pub(super) fn pattern_body_end(
     Ok(end.ok())
 }
 
-const PATTERN_BODY_ID_LIMIT: u32 = 64;
 const PATTERN_BODY_ROW_LIMIT: u32 = 4096;
 const PATTERN_BODY_ROW_LEN: usize = 8;
 
@@ -345,7 +334,7 @@ pub(super) fn seed_head(reader: &mut Reader<'_>, class: &str) -> Res<(V, Ptr)> {
         else {
             return Err(bad(format!("pattern head at +{}", reader.p)));
         };
-        reader.p = at;
+        reader.jump(at)?;
     }
     if !isclass(reader, reader.p, &["suObList"])? {
         reader.ptr(Some(&["moPMarkRecord_c"]))?;
@@ -430,7 +419,7 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
         let Some(tail) = tail else {
             return Err(bad(format!("pattern helper tail at +{}", reader.p)));
         };
-        reader.p = tail;
+        reader.jump(tail)?;
     } else if let PatternBlock {
         length,
         flagged: true,
@@ -612,10 +601,7 @@ fn pattern_fields(
             reader.skip(lead + 20);
         }
         display_objects(reader)?;
-        let mut zeros_ = 0;
-        while reader.p + zeros_ < reader.len() && reader.byte(reader.p + zeros_)? == 0 {
-            zeros_ += 1;
-        }
+        let zeros_ = reader.zero_run(reader.p, usize::MAX);
         if reader.p + zeros_ == reader.len()
             || zeros_ == 9
             || (matches!(zeros_, 8 | 12 | 13) && objat(reader, reader.p + zeros_))
@@ -641,10 +627,7 @@ fn pattern_fields(
         let ax = reader.ptr(None)?;
         let axis_entity = reader.entity_from(axis_at);
         item1(reader, &ax)?;
-        let mut z = 0;
-        while z < PATTERN_END_GAP && reader.zeros(reader.p + z, 1) {
-            z += 1;
-        }
+        let z = reader.zero_run(reader.p, PATTERN_END_GAP);
         let held_axis = z < PATTERN_END_GAP && objat(reader, reader.p + z);
         if held_axis {
             if let Some(V::List(read)) = ax.value() {
@@ -761,7 +744,7 @@ fn pattern_fields(
             else {
                 return Err(bad(format!("mirror face plane at +{}", reader.p)));
             };
-            reader.p = next;
+            reader.jump(next)?;
         }
         return Ok(count);
     }

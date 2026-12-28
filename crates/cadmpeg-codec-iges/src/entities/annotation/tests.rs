@@ -574,3 +574,45 @@ fn type212_with_valid_noncanonical_use_flag_retains_note_and_refuses_undefined_f
     );
     assert!(invalid.ir().model.pmi.is_empty());
 }
+
+#[test]
+fn iges_4_0_point_dimension_rejects_type_106_form_63_enclosure() {
+    let global_v4 = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,7Hproduct,1.0,2,2HMM,1,1.0,13H260714.000000,0.001,1000.0,6Hauthor,3Horg,6,0;";
+    let result = decode(owned_test_file_with_global(
+        &[
+            OwnedTestEntity::new(
+                212,
+                0,
+                "NOTE",
+                "00010100",
+                "212,1,4,20.0,4.0,1,1.5707963267948966,0.0,0,0,0.0,0.0,0.0,4HTEST;",
+            ),
+            OwnedTestEntity::new(
+                214,
+                1,
+                "LEAD",
+                "00010100",
+                "214,3,0.1,0.1,0.0,0.0,0.0,1.0,1.0,2.0,2.0;",
+            ),
+            OwnedTestEntity::new(
+                106,
+                63,
+                "ENCL",
+                "00010100",
+                "106,1,4,0.0,0.0,0.0,1.0,0.0,1.0,1.0,0.0,0.0,0.0;",
+            ),
+            OwnedTestEntity::new(220, 0, "PTDIM", "00000100", "220,1,3,5;"),
+        ],
+        global_v4,
+    ));
+    let annotations = iges_arena(&result, "annotations");
+    let ptdim = annotations
+        .iter()
+        .find(|item| item.id() == "iges:presentation:annotation#D7")
+        .expect("point dimension native record");
+    assert!(
+        ptdim.fields().unwrap()["enclosure"].is_null(),
+        "expected enclosure to be rejected in IGES 4.0: {:#?}",
+        ptdim.fields().unwrap()
+    );
+}

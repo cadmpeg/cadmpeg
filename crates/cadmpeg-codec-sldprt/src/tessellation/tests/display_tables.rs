@@ -411,10 +411,7 @@ fn single_reused_tag_before_a_known_table_admits() {
         &reused_tag_block(0x8001, 1, 1),
         &cstring("moPlaneSurfIdRep_c,7,3,"),
     );
-    assert_eq!(
-        reuse_of_second_face(&payload),
-        ReusedTagVerdict::Admit(0x8001)
-    );
+    assert_eq!(reuse_of_second_face(&payload), ReusedTagVerdict::Admit);
     assert_eq!(
         join_of_second_face(&payload),
         PersistentJoinVerdict::Admit(persistent_identity(7, 3, &[]))

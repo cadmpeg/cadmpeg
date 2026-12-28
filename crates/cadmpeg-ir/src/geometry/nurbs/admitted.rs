@@ -42,28 +42,24 @@ impl NurbsSurface {
     }
 }
 
-fn scale_points<'a>(
-    points: impl Iterator<Item = &'a mut FinitePoint3>,
-    scale: crate::scalar::PositiveReal,
-) -> Result<(), NurbsError> {
-    for point in points {
-        *point = point.scaled(scale).ok_or_else(|| {
-            NurbsError::Structure("control_points contains a non-finite point".to_owned())
-        })?;
-    }
-    Ok(())
-}
-
 impl NurbsCurve {
     pub(crate) fn scale_points(
         &mut self,
         scale: crate::scalar::PositiveReal,
     ) -> Result<(), NurbsError> {
+        let on_non_finite =
+            || NurbsError::Structure("control_points contains a non-finite point".to_owned());
         match &mut std::sync::Arc::make_mut(&mut self.inner).poles {
-            NurbsPoles3::Polynomial { points } => scale_points(points.iter_mut(), scale),
-            NurbsPoles3::Rational { points } => {
-                scale_points(points.iter_mut().map(|pole| &mut pole.point), scale)
-            }
+            NurbsPoles3::Polynomial { points } => crate::geometry::scaling::scale_finite_points(
+                points.iter_mut(),
+                scale,
+                on_non_finite,
+            ),
+            NurbsPoles3::Rational { points } => crate::geometry::scaling::scale_finite_points(
+                points.iter_mut().map(|pole| &mut pole.point),
+                scale,
+                on_non_finite,
+            ),
         }
     }
 }
@@ -73,11 +69,19 @@ impl NurbsSurface {
         &mut self,
         scale: crate::scalar::PositiveReal,
     ) -> Result<(), NurbsError> {
+        let on_non_finite =
+            || NurbsError::Structure("control_points contains a non-finite point".to_owned());
         match &mut std::sync::Arc::make_mut(&mut self.inner).poles {
-            NurbsPoleGrid::Polynomial { rows } => scale_points(rows.iter_mut().flatten(), scale),
-            NurbsPoleGrid::Rational { rows } => {
-                scale_points(rows.iter_mut().flatten().map(|pole| &mut pole.point), scale)
-            }
+            NurbsPoleGrid::Polynomial { rows } => crate::geometry::scaling::scale_finite_points(
+                rows.iter_mut().flatten(),
+                scale,
+                on_non_finite,
+            ),
+            NurbsPoleGrid::Rational { rows } => crate::geometry::scaling::scale_finite_points(
+                rows.iter_mut().flatten().map(|pole| &mut pole.point),
+                scale,
+                on_non_finite,
+            ),
         }
     }
 }

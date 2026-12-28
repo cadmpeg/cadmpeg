@@ -462,28 +462,27 @@ impl DesignAssemblyAlignment {
         }
     }
 
-    pub fn operand_qualifiers(&self) -> Option<[DesignAssemblyOperandQualifier; 2]> {
+    fn qualified_operands(&self) -> Option<&[DesignQualifiedAssemblyOperand; 2]> {
         match self.form.as_ref()? {
-            DesignAssemblyAlignmentForm::Qualified(operands) => {
-                Some(operands.each_ref().map(|operand| operand.qualifier.clone()))
-            }
+            DesignAssemblyAlignmentForm::Qualified(operands) => Some(operands),
             _ => None,
         }
     }
 
+    pub fn operand_qualifiers(&self) -> Option<[DesignAssemblyOperandQualifier; 2]> {
+        Some(
+            self.qualified_operands()?
+                .each_ref()
+                .map(|operand| operand.qualifier.clone()),
+        )
+    }
+
     pub fn operand_path_refs(&self) -> Option<[&DesignAssemblyOperandPath; 2]> {
-        match self.form.as_ref()? {
-            DesignAssemblyAlignmentForm::Qualified(operands) => {
-                let [Some(first), Some(second)] = operands
-                    .each_ref()
-                    .map(|operand| operand.qualifier.occurrence_path())
-                else {
-                    return None;
-                };
-                Some([first, second])
-            }
-            _ => None,
-        }
+        let [first, second] = self.qualified_operands()?;
+        Some([
+            first.qualifier.occurrence_path()?,
+            second.qualifier.occurrence_path()?,
+        ])
     }
 
     pub fn limits(&self) -> Option<&DesignAssemblyLimits> {

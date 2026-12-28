@@ -16,12 +16,13 @@
 use cadmpeg_core::decode::View;
 
 use super::line::{Line, Segment};
-use super::{REPEAT, STRING};
+use super::STRING;
 use crate::equation::quoted;
 use crate::framed_string::text_at;
 use crate::layout::equation_dimension_reference_token as reference;
 use crate::layout::equation_expression_separator as separator;
 use crate::layout::equation_token_words as words;
+use crate::word::is_class_token;
 use cadmpeg_core::bytes::find_from;
 
 const DIMENSION: &[u8] = b"\xff\xff\x01\x00\x10\x00moRelDimension_c";
@@ -146,7 +147,7 @@ fn dimension(payload: &[u8], at: usize) -> Option<(f64, usize)> {
 
 /// The class repeat token at `at`: bit 15 set, and not the new-class tag.
 fn repeat_token(payload: &[u8], at: usize) -> Option<u16> {
-    View::u16_le_at(payload, at).filter(|token| token & REPEAT != 0 && *token != u16::MAX)
+    View::u16_le_at(payload, at).filter(|&token| is_class_token(token))
 }
 
 fn class_end(payload: &[u8], at: usize) -> Option<usize> {

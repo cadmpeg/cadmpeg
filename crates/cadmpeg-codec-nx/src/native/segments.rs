@@ -290,6 +290,7 @@ pub(super) struct BodyLineageInputs<'inputs> {
     pub(super) labels: &'inputs [FeatureOperationLabel],
     pub(super) references: &'inputs [FeatureBodyReference],
     pub(super) data_block_uses: &'inputs [FeatureBodyDataBlockUse],
+    pub(super) segment_uses: &'inputs [crate::native::features::FeatureBodySegmentUse],
     pub(super) data_blocks: &'inputs [DataBlock],
     pub(super) booleans: &'inputs [FeatureBooleanOperation],
     pub(super) operands: &'inputs [FeatureOperationBodyOperand],
@@ -304,6 +305,7 @@ fn terminal_feature_body_indices(
         labels,
         references,
         data_block_uses,
+        segment_uses,
         data_blocks,
         booleans,
         operands,
@@ -312,30 +314,27 @@ fn terminal_feature_body_indices(
     } = body_lineage_inputs;
 
     if labels.iter().any(|label| {
-        label.value == "DELETE"
+        (label.value == "DELETE"
             && !references
                 .iter()
-                .any(|reference| reference.operation_label == label.id)
+                .any(|reference| reference.operation_label == label.id))
+            || (matches!(label.value.as_str(), "UNITE" | "SUBTRACT" | "INTERSECT")
+                && !booleans
+                    .iter()
+                    .any(|operation| operation.operation_label == label.id))
     }) {
         return None;
     }
 
-    let offset_store_references = data_block_uses
-        .iter()
-        .map(|use_| use_.feature_body_reference.as_str())
-        .collect::<BTreeSet<_>>();
-    let offset_store_operations =
-        crate::native::features::feature_input_store_operations(inputs, data_blocks);
-    let unique_references = crate::native::features::unique_feature_body_references(references);
-    let mut object_references = Vec::new();
-    for (_, reference) in unique_references {
-        if offset_store_references.contains(reference.id.as_str())
-            || offset_store_operations.contains(reference.operation_label.as_str())
-        {
-            continue;
-        }
-        object_references.push(reference);
-    }
+    let object_references: Vec<_> = crate::native::features::segment_body_references(
+        references,
+        data_block_uses,
+        segment_uses,
+        inputs,
+        data_blocks,
+    )
+    .into_values()
+    .collect();
     if object_references.is_empty() && bindings.is_empty() {
         return None;
     }
@@ -947,6 +946,7 @@ mod tests {
             labels,
             references: &[],
             data_block_uses: &[],
+            segment_uses: &[],
             data_blocks: &[],
             booleans: &[],
             operands: &[],
@@ -1142,6 +1142,30 @@ mod tests {
     }
 
     #[test]
+    fn feature_body_lineage_is_unresolved_when_boolean_has_no_read_operands() {
+        let label = |ordinal: u32, value| numbered_label(ordinal, value, 2 - u64::from(ordinal));
+        let labels = [
+            label(2, "SUBTRACT"),
+            label(1, "EXTRUDE"),
+            label(0, "EXTRUDE"),
+        ];
+        let references = [
+            body_reference("operation#0", 10, 0),
+            body_reference("operation#1", 20, 0),
+        ];
+
+        assert!(
+            super::terminal_feature_body_indices(&super::BodyLineageInputs {
+                references: &references,
+                booleans: &[],
+                ..lineage_inputs(&labels, &[])
+            })
+            .is_none(),
+            "Boolean label without read operands must leave body lineage unresolved"
+        );
+    }
+
+    #[test]
     fn later_boolean_target_write_supersedes_earlier_consumption() {
         let label = |ordinal: u32| numbered_label(ordinal, "UNITE", 1 - u64::from(ordinal));
         let labels = [label(1), label(0)];
@@ -1214,11 +1238,9 @@ mod tests {
 
     #[test]
     fn feature_body_lineage_excludes_offset_store_reference_collisions() {
-        use crate::native::features::FeatureBodyDataBlockUse;
-
         let labels = [operation_label("operation#delete", "DELETE")];
         let references = [body_reference("operation#delete", 11, 0)];
-        let data_block_uses = [FeatureBodyDataBlockUse {
+        let data_block_uses = [crate::native::features::FeatureBodyDataBlockUse {
             id: "data-block-use#11".to_string(),
             feature_body_reference: references[0].id.clone(),
             data_block: "block#11".to_string(),
@@ -1361,6 +1383,31 @@ mod tests {
                 ..lineage_inputs(&labels, &bindings)
             },
             &[20, 30],
+        );
+    }
+
+    #[test]
+    fn bridged_segment_reference_with_data_block_use_is_kept_in_terminal_lineage() {
+        let labels = [numbered_label(0, "EXTRUDE", 0)];
+        let references = [numbered_body_10_reference(0)];
+        let data_block_uses = [crate::native::features::FeatureBodyDataBlockUse {
+            id: "use#0".to_owned(),
+            feature_body_reference: "reference#0".to_owned(),
+            data_block: "nx:om-data-blocks-0:block#10".to_owned(),
+        }];
+        let segment_uses = [crate::native::features::FeatureBodySegmentUse {
+            id: "seg-use#0".to_owned(),
+            feature_body_reference: "reference#0".to_owned(),
+            segment_body_binding: "binding#0".to_owned(),
+        }];
+        assert_terminal_bodies(
+            &super::BodyLineageInputs {
+                references: &references,
+                data_block_uses: &data_block_uses,
+                segment_uses: &segment_uses,
+                ..lineage_inputs(&labels, &[])
+            },
+            &[10],
         );
     }
 }

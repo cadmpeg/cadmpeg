@@ -34,9 +34,9 @@ pub(crate) fn support_point(
             let Some(u) = on_directrix(directrix, uv.u) else {
                 return Ok(None);
             };
-            let foot = cadmpeg_ir::eval::finite_or_refusal(
-                cadmpeg_ir::eval::decode::curve_point_solved(ctx, directrix, u),
-            )?;
+            let foot = cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
+                ctx, directrix, u,
+            ))?;
             Ok(foot
                 .map(|foot| foot.get().translated(direction, uv.v))
                 .filter(Point3::is_finite))
