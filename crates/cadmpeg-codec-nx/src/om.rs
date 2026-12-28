@@ -1252,6 +1252,25 @@ fn operation_label_at(
     Some(OperationLabel { header, value })
 }
 
+fn label_for_header<'a>(
+    labels: &[OperationLabel<'a>],
+    index: &mut usize,
+    header_offset: usize,
+) -> Option<OperationLabel<'a>> {
+    while labels
+        .get(*index)
+        .is_some_and(|label| label.header.offset() < header_offset)
+    {
+        *index += 1;
+    }
+    let label = *labels.get(*index)?;
+    if label.header.offset() != header_offset {
+        return None;
+    }
+    *index += 1;
+    Some(label)
+}
+
 fn operation_records_with_labels_and_ordinals<'a>(
     bytes: &'a [u8],
     base_offset: usize,
@@ -1259,20 +1278,21 @@ fn operation_records_with_labels_and_ordinals<'a>(
     labels: &[OperationLabel<'a>],
 ) -> Vec<(usize, OperationRecord<'a>)> {
     let mut records = Vec::new();
+    let mut label_index = 0;
     for (ordinal, header) in headers.iter().enumerate() {
-        let record = (|| {
-            let label = labels
-                .iter()
-                .find(|label| label.header.offset() == header.offset())?;
+        let Some(label) = label_for_header(labels, &mut label_index, header.offset()) else {
+            continue;
+        };
+        let Some(record) = (|| {
             let start = label.header.offset().checked_sub(base_offset)?;
             let end = headers
                 .get(ordinal + 1)
                 .map_or(bytes.len(), |next| next.offset() - base_offset);
-            OperationRecord::new(bytes.get(start..end)?, *label)
-        })();
-        if let Some(record) = record {
-            records.push((ordinal, record));
-        }
+            OperationRecord::new(bytes.get(start..end)?, label)
+        })() else {
+            continue;
+        };
+        records.push((ordinal, record));
     }
     records
 }
@@ -1284,23 +1304,21 @@ fn unlabeled_operation_records_with_ordinals<'a>(
     labels: &[OperationLabel<'a>],
 ) -> Vec<(usize, UnlabeledOperationRecord<'a>)> {
     let mut records = Vec::new();
+    let mut label_index = 0;
     for (ordinal, header) in headers.iter().enumerate() {
-        let record = (|| {
-            if labels
-                .iter()
-                .any(|label| label.header.offset() == header.offset())
-            {
-                return None;
-            }
+        if label_for_header(labels, &mut label_index, header.offset()).is_some() {
+            continue;
+        }
+        let Some(record) = (|| {
             let start = header.offset().checked_sub(base_offset)?;
             let end = headers
                 .get(ordinal + 1)
                 .map_or(bytes.len(), |next| next.offset() - base_offset);
             UnlabeledOperationRecord::new(*header, bytes.get(start..end)?)
-        })();
-        if let Some(record) = record {
-            records.push((ordinal, record));
-        }
+        })() else {
+            continue;
+        };
+        records.push((ordinal, record));
     }
     records
 }
