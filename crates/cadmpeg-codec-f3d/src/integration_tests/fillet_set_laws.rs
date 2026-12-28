@@ -267,16 +267,13 @@ fn paired_weights(paired: PairedWeights) -> (Vec<Option<f64>>, Vec<LossNote>) {
 }
 
 #[test]
-fn a_set_that_names_no_weight_takes_the_weight_of_its_radius_group() {
+fn the_radius_groups_state_a_list_with_a_set_that_names_no_weight() {
     let assumed = F3dLossCode::FeatureFilletSetVersionAssumed;
-    let conflict = F3dLossCode::FeatureFilletSetConflict;
     let omitted = F3dLossCode::FeatureDesignOperandOmitted;
     for (layouts, is_radius_first, is_crossed, is_last_weight_unlisted, expected, code) in [
         ([4, 4], true, false, false, [Some(1.1), Some(0.9)], assumed),
-        ([9, 4], true, false, false, [Some(0.9), Some(0.9)], conflict),
-        ([9, 4], false, true, false, [Some(1.1), Some(1.1)], conflict),
-        ([9, 4], true, false, false, [Some(0.9), Some(0.9)], omitted),
-        ([9, 4], false, true, false, [Some(1.1), Some(1.1)], omitted),
+        ([9, 4], true, false, false, [Some(1.1), Some(0.9)], assumed),
+        ([9, 4], false, true, false, [Some(0.9), Some(1.1)], assumed),
         ([4, 4], false, false, true, [Some(0.9), None], omitted),
     ] {
         let (weights, losses) = paired_weights(PairedWeights {
@@ -289,8 +286,9 @@ fn a_set_that_names_no_weight_takes_the_weight_of_its_radius_group() {
             is_chain_off: false,
         });
         assert_eq!(weights, expected, "{layouts:?}");
-        let charged = losses.iter().any(|loss| loss.code == code.kind());
-        assert!(charged, "{layouts:?}");
+        let is_charged = |code: F3dLossCode| losses.iter().any(|loss| loss.code == code.kind());
+        assert!(is_charged(code), "{layouts:?}");
+        assert!(!is_charged(F3dLossCode::FeatureFilletSetConflict));
     }
 }
 

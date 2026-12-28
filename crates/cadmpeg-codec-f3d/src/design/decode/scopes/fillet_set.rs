@@ -274,7 +274,7 @@ pub(super) fn fillet_set_list(
 /// form of version 9, or the short form, and the places of the short sets
 /// complete the ordinals of the others.
 fn short_sets_keep_their_form(sets: &[DesignFilletSet], ordinals: &[u32]) -> bool {
-    let version_9 = EarlierConstantLayout::of_version(9).map(|layout| layout.frame_length(0));
+    let compact = EarlierConstantLayout::COMPACT.frame_length(0);
     let placed = (0..)
         .zip(sets)
         .zip(ordinals)
@@ -291,7 +291,7 @@ fn short_sets_keep_their_form(sets: &[DesignFilletSet], ordinals: &[u32]) -> boo
             set.is_short_constant()
                 || set.curvature_continuity.is_some()
                 || (matches!(set.law, DesignFilletSetLaw::Constant { .. })
-                    && usize::try_from(set.frame_length).ok() == version_9)
+                    && usize::try_from(set.frame_length) == Ok(compact))
         })
 }
 
@@ -720,6 +720,9 @@ pub(crate) fn settle_fillet_sets(
             {
                 slot.sets = None;
             }
+            continue;
+        }
+        if sets.treating_sets().is_empty() {
             continue;
         }
         let owned_parameter = |owner_record_index: u32| {

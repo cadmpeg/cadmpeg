@@ -71,6 +71,19 @@ pub struct DesignFilletSetList {
 }
 
 impl DesignFilletSetList {
+    /// The sets that state the treatment of the scope: none when a set other
+    /// than a short constant set names no `TangencyWeight` owner. The radius
+    /// groups then state the treatment.
+    pub fn treating_sets(&self) -> &[DesignFilletSet] {
+        let is_open =
+            |set: &DesignFilletSet| set.is_unweighted_constant() && !set.is_short_constant();
+        if self.sets.iter().any(is_open) {
+            &[]
+        } else {
+            &self.sets
+        }
+    }
+
     pub fn projects_short_sets(&self, groups: impl IntoIterator<Item = u32>) -> bool {
         self.sets.iter().any(DesignFilletSet::is_short_constant)
             && self.supports_set_law_projection()
@@ -190,6 +203,15 @@ pub struct EarlierConstantLayout {
 impl EarlierConstantLayout {
     pub const FORM_MARKER: usize = compact::FORM_MARKER;
 
+    /// The compact constant form.
+    pub const COMPACT: Self = Self::new(
+        9,
+        compact::FLAG,
+        compact::EDGE_GROUP_REFERENCE,
+        compact::RADIUS_OWNER_REFERENCE,
+        [true, true],
+    );
+
     pub const ALL: [Self; 5] = [
         Self::new(
             3,
@@ -219,13 +241,7 @@ impl EarlierConstantLayout {
             version_7::RADIUS_OWNER_REFERENCE,
             [true, true],
         ),
-        Self::new(
-            9,
-            compact::FLAG,
-            compact::EDGE_GROUP_REFERENCE,
-            compact::RADIUS_OWNER_REFERENCE,
-            [true, true],
-        ),
+        Self::COMPACT,
     ];
 
     const fn new(

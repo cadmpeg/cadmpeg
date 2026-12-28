@@ -165,7 +165,7 @@ pub(super) fn validate_fillet_radius_groups<'a>(
             && scope
                 .and_then(|scope| scope.fillet_sets())
                 .is_none_or(|list| {
-                    list.sets
+                    list.treating_sets()
                         .iter()
                         .filter(|set| set.group_record_index == assignment.group_record_index)
                         .all(|set| {
@@ -247,7 +247,7 @@ pub(super) fn validate_fillet_sets<'a>(
             );
         } else if list.supports_set_law_projection() {
             assigned_groups.extend(
-                list.sets
+                list.treating_sets()
                     .iter()
                     .map(|set| (native_stream, set.group_record_index)),
             );

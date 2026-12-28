@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The sets of fillets and chamfers, as the records of a scope store them.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::units::Quantity;
@@ -79,7 +79,7 @@ pub(crate) fn rounds<'a>(
     let mut rounds = stored
         .sets
         .iter()
-        .flat_map(|list| &list.sets)
+        .flat_map(|list| list.treating_sets())
         .map(|set| Round {
             group: groups
                 .iter()
@@ -107,45 +107,12 @@ pub(crate) fn rounds<'a>(
             }
         }
     }
-    let radius_groups = records.radius_groups();
-    let sole_weight = if radius_groups.is_empty() && groups.len() <= 1 {
-        by_role(None, records).weight
-    } else {
-        None
-    };
-    let names_no_weight =
-        |set: &&DesignFilletSet| set.is_unweighted_constant() && !set.is_short_constant();
-    if rounds
-        .iter()
-        .any(|round| round.stored.as_ref().is_some_and(names_no_weight))
-    {
-        let group_weights = radius_groups
-            .iter()
-            .filter_map(|assigned| {
-                let weight = assigned.tangency_weight_parameter_record_index?;
-                Some((assigned.group_record_index, records.owner(weight)?))
-            })
-            .collect::<HashMap<_, _>>();
-        let is_sole = rounds.len() == 1;
-        for round in &mut rounds {
-            if let Some(set) = round.stored.filter(names_no_weight) {
-                let weight = group_weights.get(&set.group_record_index);
-                let sole = sole_weight.filter(|_| is_sole || round.group.is_some());
-                round.weight = weight.copied().map(Scalar::Owner).or(sole);
-            }
-        }
-    }
-    for assignment in radius_groups {
+    for assignment in records.radius_groups() {
         let group = groups
             .iter()
             .copied()
             .find(|group| group.record_index == assignment.group_record_index);
-        let is_named = rounds.iter().any(|round| {
-            round
-                .stored
-                .is_some_and(|set| set.group_record_index == assignment.group_record_index)
-        });
-        if !is_named && !held(&rounds, group) {
+        if !held(&rounds, group) {
             rounds.extend(assigned(assignment, group, records));
         }
     }

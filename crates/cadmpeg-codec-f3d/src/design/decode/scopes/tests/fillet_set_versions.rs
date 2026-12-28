@@ -295,6 +295,8 @@ fn the_type_version_of_a_set_selects_its_layout() {
             assert_eq!(set.frame_length, u64::try_from(version.length).unwrap());
             assert!(set.frame_length_matches_law() && set.options_match_law());
         }
+        let stated = if version.weight.is_some() { 2 } else { 0 };
+        assert_eq!(list.treating_sets().len(), stated, "{number}");
     }
 }
 
