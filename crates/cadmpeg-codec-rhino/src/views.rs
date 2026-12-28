@@ -16,7 +16,7 @@ use serde::Serialize;
 
 use crate::chunks::{
     checksum_note, chunk_at, kept, long_chunk_at, open_anonymous, visit_children_through_class_end,
-    ArchiveVersion, BoundedReader, FramingError, TCODE_CLASS_END, TCODE_ENDOFTABLE,
+    ArchiveVersion, BoundedReader, FramingError, TCODE_ENDOFTABLE,
 };
 use crate::class_wrapper::{parse_userdata, require_long};
 use crate::container::{
@@ -2082,7 +2082,7 @@ mod tests {
         let archive = ArchiveVersion::V8;
         let cap = 3;
         let child = short_chunk(archive, crate::chunks::TCODE_SHORT | 7, 0);
-        let class_end = short_chunk(archive, super::TCODE_CLASS_END, 0);
+        let class_end = short_chunk(archive, crate::chunks::TCODE_CLASS_END, 0);
         let mut userdata_body = child.repeat(cap);
         userdata_body.extend(&class_end);
         let mut losses = Vec::new();

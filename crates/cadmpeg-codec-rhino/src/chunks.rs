@@ -328,8 +328,8 @@ impl<'a> BoundedReader<'a> {
     /// Reads an `i32` count and returns it as a `usize`.
     ///
     /// The recorded offset is the position before the `i32`. A negative count
-    /// is [`FramingError::InvalidLength`] from [`checked_count_bytes`]. The
-    /// conversion runs only after that check has accepted the value.
+    /// is [`FramingError::InvalidLength`] from [`checked_count_bytes`]. A
+    /// count that does not fit in `usize` is [`FramingError::Overflow`].
     pub(crate) fn checked_count(
         &mut self,
         element_size: usize,
@@ -338,7 +338,7 @@ impl<'a> BoundedReader<'a> {
         let offset = self.position();
         let value = self.i32()?;
         checked_count_bytes(value, element_size, self.remaining(), cap, offset)?;
-        Ok(usize::from(value.cast_unsigned()))
+        usize::try_from(value.cast_unsigned()).map_err(|_| FramingError::Overflow { offset })
     }
 
     pub(crate) fn skip_remaining(&mut self) -> Result<usize, FramingError> {

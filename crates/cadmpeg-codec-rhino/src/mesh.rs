@@ -1286,7 +1286,7 @@ fn read_v5_double_vertices(
     archive: ArchiveVersion,
     float_vertices: &[[FiniteBinary32; 3]],
 ) -> Result<Option<Vec<FinitePoint3>>, GeometryError> {
-    let (chunk, mut reader) = open_anonymous(
+    let (_, mut reader) = open_anonymous(
         data,
         extra.payload_range.start,
         extra.payload_range.end,
