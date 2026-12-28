@@ -443,6 +443,8 @@ fn a_text_height_binds_the_one_parameter_of_the_owner_that_the_text_names() {
         read(&[length("height", 11.0)], &bound(own.clone()), &["height"]),
         None
     );
+    let unitless = super::super::tests::parameter("height", Some(OWNER), "10", "", 10.0);
+    assert_eq!(read(&[unitless], &bound(own.clone()), &["height"]), None);
     for stranger in [place(STREAM, HEIGHT_OWNER + 1), place(&other, HEIGHT_OWNER)] {
         assert_eq!(
             read(std::slice::from_ref(&height), &bound(stranger), &["height"]),

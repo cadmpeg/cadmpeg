@@ -169,7 +169,11 @@ fn content(stored: &Record, scope: &Scope<'_>) -> Result<TextContent, String> {
         SketchTextLayout::TextexTag {
             second_reference: Some(index),
             ..
-        } => return Err(format!("has content driven by parameter record {index}")),
+        } => {
+            return Err(format!(
+                "has content driven by the parameter of owner record {index}"
+            ))
+        }
         SketchTextLayout::TextexTag {
             first_reference: Some(index),
             ..
