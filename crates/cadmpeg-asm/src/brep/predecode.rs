@@ -311,17 +311,19 @@ fn predecode_pcurve(
     ip: usize,
     selector: i64,
 ) -> Option<PreDecoded<(PcurveNurbs, bool)>> {
-    let decodes = CarrierDecodes {
-        table: token_table,
-        shared: None,
-    };
     let intcurve = records[ip];
     let used_construction = std::cell::Cell::new(false);
     let (traced, _) = Traced::record(local, || {
-        decodes.pcurve_with_construction(local, &intcurve.tokens, selector, &|| {
-            used_construction.set(true);
-            None
-        })
+        nurbs::proc_curve::pcurve_for_selector_with_construction(
+            local,
+            &intcurve.tokens,
+            selector,
+            token_table,
+            &|| {
+                used_construction.set(true);
+                None
+            },
+        )
     })
     .ok()?;
     (!used_construction.get()).then_some(traced).flatten()

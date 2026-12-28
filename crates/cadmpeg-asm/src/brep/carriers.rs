@@ -642,35 +642,14 @@ impl CarrierDecodes<'_> {
     ) -> Option<Result<(PcurveNurbs, bool), CodecError>> {
         self.decode_spec::<PcurveSpec>(ctx, CarrierSource::Tokens(tokens), selector)
     }
-
-    pub(super) fn pcurve_with_construction(
-        self,
-        ctx: &DecodeContext<'_>,
-        tokens: &TokenSlice,
-        selector: i64,
-        construction: &dyn Fn() -> Option<Result<DecodedProceduralCurve, CodecError>>,
-    ) -> Option<Result<(PcurveNurbs, bool), CodecError>> {
-        crate::nurbs::proc_curve::pcurve_for_selector_with_construction(
-            ctx,
-            tokens,
-            selector,
-            self.table,
-            construction,
-        )
-    }
 }
 
-/// A carrier decode outcome paired with the [`DecodeTrace`] needed to replay
-/// it against another [`DecodeContext`].
 pub(super) struct Traced<T> {
     pub(super) value: Option<T>,
     trace: DecodeTrace,
 }
 
 impl<T: Clone> Traced<T> {
-    /// Run `decode` and keep its [`DecodeTrace`]. When a resource refusal
-    /// occurs, the trace is dropped and the value is returned separately so
-    /// the caller does not cache a refused outcome.
     pub(super) fn record(
         ctx: &DecodeContext<'_>,
         decode: impl FnOnce() -> Option<Result<T, CodecError>>,
