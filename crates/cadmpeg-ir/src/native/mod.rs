@@ -1139,11 +1139,7 @@ where
             .map(|record| record.borrow().text.len())
             .sum::<usize>()
             >= NATIVE_HEAVY_ARENA_BYTES;
-    if heavy {
-        crate::document::records::heavy_records(&arena, serializer)
-    } else {
-        crate::document::records::records(&arena, serializer)
-    }
+    crate::document::records::records_by_weight(&arena, serializer, heavy)
 }
 
 /// Source-format arena collection.

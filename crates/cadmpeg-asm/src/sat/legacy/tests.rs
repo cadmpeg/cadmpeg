@@ -99,7 +99,7 @@ fn legacy_cone_pcurves_use_the_major_radius_as_u_scale() {
                 for uv in nurbs.control_points() {
                     let uv = uv.get();
                     let point =
-                        cadmpeg_ir::eval::decode::surface_point_solved(&eval_ctx, cone, uv.u, uv.v)
+                        cadmpeg_ir::eval::decode::surface_point(&eval_ctx, cone, uv.u, uv.v)
                             .unwrap()
                             .get();
                     let miss = vertices
@@ -391,14 +391,14 @@ End-of-ACIS-data\n";
         let isoline = crate::nurbs::proc_curve::par_int_cur_isoline(ctx, parcur_toks, Some(&table))
             .expect("parcur isoline should decode")
             .unwrap();
-        let start = cadmpeg_ir::eval::decode::curve_point_solved(
+        let start = cadmpeg_ir::eval::decode::curve_point(
             &eval_ctx,
             &cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(isoline.clone()),
             0.0,
         )
         .unwrap()
         .get();
-        let end = cadmpeg_ir::eval::decode::curve_point_solved(
+        let end = cadmpeg_ir::eval::decode::curve_point(
             &eval_ctx,
             &cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(isoline),
             10.0,
@@ -448,14 +448,14 @@ End-of-ACIS-data\n";
         )
         .expect("parcur on skinsur should decode")
         .unwrap();
-        let start = cadmpeg_ir::eval::decode::curve_point_solved(
+        let start = cadmpeg_ir::eval::decode::curve_point(
             &eval_ctx,
             &cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(isoline.clone()),
             0.0,
         )
         .unwrap()
         .get();
-        let end = cadmpeg_ir::eval::decode::curve_point_solved(
+        let end = cadmpeg_ir::eval::decode::curve_point(
             &eval_ctx,
             &cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(isoline),
             1.0,

@@ -509,7 +509,7 @@ impl Scanner<'_> {
 }
 
 fn number(text: &str) -> Option<Value> {
-    if !text.contains(['.', 'e', 'E']) {
+    if text != "-0" && !text.contains(['.', 'e', 'E']) {
         if let Ok(value) = text.parse::<u64>() {
             return Some(Value::Number(value.into()));
         }

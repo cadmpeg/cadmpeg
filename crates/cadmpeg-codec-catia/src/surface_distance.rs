@@ -35,6 +35,7 @@ pub(crate) fn on_nurbs_surface(
         point,
         *parameters,
         allowance,
+        None,
     )?;
     if let Some(found) = found {
         *parameters = Some(found.get());
