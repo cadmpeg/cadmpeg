@@ -35,6 +35,9 @@ const ROUNDING: f64 = 1.0e-14;
 /// but for rounding, relative to the largest of them.
 const LEVEL: f64 = 1.0e-6;
 const OUTLINE_STEPS: u32 = 32;
+/// The part of the tolerance of a trim that its fit may use. The rest is for the
+/// curves and points that the trim must meet.
+const TRIM_FIT_SHARE: f64 = 0.1;
 
 /// The arcs along one coordinate of a spline.
 ///
@@ -372,6 +375,43 @@ impl ArcChart {
             let point = finite_or_refusal(pcurve_uv(admission, &geometry, parameter))?;
             Ok(point.map(FinitePoint2::get))
         })
+    }
+
+    /// [`Self::restate_within`] for a trim of a surface that moves by at most
+    /// `speeds` per unit of each source coordinate. The trim keeps to the curve
+    /// within a share of the distance `tolerance`, and inside the part of the
+    /// surface that the poles of `source` span: the fit could pass their bounds
+    /// by its error, and a trim may not leave the surface.
+    ///
+    /// # Errors
+    ///
+    /// Returns the resource refusal of `admission`.
+    pub fn restate_trim<'ctx, 'arena: 'ctx>(
+        &self,
+        admission: impl Into<EvaluationAdmission<'ctx, 'arena>>,
+        source: PcurveNurbs,
+        range: [f64; 2],
+        speeds: [f64; 2],
+        tolerance: f64,
+    ) -> Result<Option<PcurveNurbs>, ResourceLimit> {
+        let corners = {
+            let [u, v] = self
+                .lanes(&source.pole_rows().raw_points())
+                .map(|lane| lane.ends);
+            [0, 1].map(|end| self.along_arcs(self.rescale(Point2::new(u[end], v[end]))))
+        };
+        let within = speeds.map(|speed| TRIM_FIT_SHARE * tolerance / speed);
+        let restated = self.restate_within(admission, source, range, within)?;
+        Ok(restated.and_then(|mut trim| {
+            let [low, high] = corners;
+            map_poles(&mut trim, |pole| {
+                Point2::new(
+                    pole.u.max(low.u.min(high.u)).min(low.u.max(high.u)),
+                    pole.v.max(low.v.min(high.v)).min(low.v.max(high.v)),
+                )
+            })
+            .then_some(trim)
+        }))
     }
 
     pub fn redraw(

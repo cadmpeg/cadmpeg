@@ -616,11 +616,8 @@ fn direct_uses(
             continue;
         };
         let mut run = Vec::with_capacity(parts.len());
-        for (&(place, _), &(_, [first, last])) in chain.iter().zip(&parts) {
-            let range = match sense {
-                Sense::Forward => [first, last],
-                Sense::Reversed => [last, first],
-            };
+        for (&(place, _), &(_, interval)) in chain.iter().zip(&parts) {
+            let range = sense.along(interval);
             run.push(PcurveUse {
                 parameter_range: DirectedParameterRange::new(range).ok(),
                 ..source.pcurves[place].clone()

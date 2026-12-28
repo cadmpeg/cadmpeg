@@ -5,15 +5,17 @@
 use super::covered_uses::{over, referenced_pcurves, visit_pole_use_lists};
 use super::degrade::{naming, Unwritten};
 use super::same_range;
-use super::{coedge_nurbs, TopologyIndex};
+use super::{coedge_nurbs, least_resolution, TopologyIndex};
 use crate::entities::curve_conversion::{turn_arc, ANGULAR_TOLERANCE};
 use crate::loss::IgesLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::eval::arc_chart::ArcChart;
 use cadmpeg_ir::eval::decode::pcurve_uv;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
+use cadmpeg_ir::geometry::nurbs::bezier::binomial;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::periods::{band_above, ring_band, LoopWalk, RingBand};
@@ -464,7 +466,7 @@ struct Exact {
     range: [f64; 2],
     start: Point2,
     end: Point2,
-    slope: Option<Slope>,
+    run: Run,
     backward: bool,
     turned: bool,
     piece: Option<usize>,
@@ -492,6 +494,17 @@ impl Exact {
             [CurveEnd::Start, CurveEnd::End]
         }
     }
+}
+
+/// How a straight parameter curve crosses the parameters of its support.
+#[derive(Clone, Copy)]
+enum Run {
+    /// Along one parameter.
+    Parameter,
+    /// Across both of a circular profile, with an exact rational form.
+    Whole(Slope),
+    /// Across both, without an exact form.
+    Slanted,
 }
 
 #[derive(Clone, Copy)]
@@ -646,13 +659,13 @@ fn exact_image(
             )))
         }
     };
-    let exact = |slope| {
+    let exact = |run| {
         Some(Ok(Exact {
             id: id.to_owned(),
             range,
             start,
             end,
-            slope,
+            run,
             backward: false,
             turned: false,
             piece: None,
@@ -674,7 +687,7 @@ fn exact_image(
     let (constant_u, monotone_u) = along(|point| point.u);
     let (constant_v, monotone_v) = along(|point| point.v);
     if constant_u != constant_v && ((constant_u && monotone_v) || (constant_v && monotone_u)) {
-        return exact(None);
+        return exact(Run::Parameter);
     }
     let delta = Point2::new(end.u - start.u, end.v - start.v);
     let length = delta.u.hypot(delta.v);
@@ -685,10 +698,9 @@ fn exact_image(
         })
         && monotone_u
         && monotone_v;
-    if circular && straight {
-        if let Some(slope) = whole_slope(delta) {
-            return exact(Some(slope));
-        }
+    if straight {
+        let whole = whole_slope(delta).filter(|_| circular);
+        return exact(whole.map_or(Run::Slanted, Run::Whole));
     }
     Some(Err(format!(
         "parameter curve {id} has no exact image on the rational parameters of its support"
@@ -759,33 +771,31 @@ fn restated_support(
             whole = true;
             continue;
         }
-        match face_images(ends, index, face, circular, [true, v_periodic(form)])? {
-            Ok(mut loops) => {
-                let spans = loops.iter().map(LoopImages::span).collect::<Vec<_>>();
-                let (shifts, reach) = face_sides(form, face.sense, &spans).unwrap_or_else(|| {
-                    (vec![Point2::new(0.0, 0.0); loops.len()], Default::default())
-                });
-                for (images, shift) in loops.iter_mut().zip(shifts) {
-                    images.shift(shift);
-                }
-                for (axis, parameter) in [(0, "azimuth"), (1, "tube angle")] {
-                    if axis == 1 && !v_periodic(form) {
-                        continue;
-                    }
-                    windowed(&mut loops, axis, &reach[axis]);
-                    if extent_of(&loops, &reach, axis)
-                        .is_some_and(|[low, high]| high - low > TAU + ANGULAR_TOLERANCE)
-                    {
-                        return Some(Err(naming(face.id.as_str())(CodecError::NotImplemented(
-                            format!(
-                                "IGES restated support {surface}: no one turn of the {parameter} holds the loops of face {}",
-                                face.id
-                            ),
-                        ))));
-                    }
-                }
-                images_of_faces.push((face, loops, reach));
+        let one_turn = |mut loops: Vec<LoopImages>| {
+            let spans = loops.iter().map(LoopImages::span).collect::<Vec<_>>();
+            let (shifts, reach) = face_sides(form, face.sense, &spans)
+                .unwrap_or_else(|| (vec![Point2::new(0.0, 0.0); loops.len()], Default::default()));
+            for (images, shift) in loops.iter_mut().zip(shifts) {
+                images.shift(shift);
             }
+            for (axis, parameter) in [(0, "azimuth"), (1, "tube angle")] {
+                if axis == 1 && !v_periodic(form) {
+                    continue;
+                }
+                windowed(&mut loops, axis, &reach[axis]);
+                if extent_of(&loops, &reach, axis)
+                    .is_some_and(|[low, high]| high - low > TAU + ANGULAR_TOLERANCE)
+                {
+                    return Err(format!(
+                        "no one turn of the {parameter} holds the loops of the face"
+                    ));
+                }
+            }
+            Ok((loops, reach))
+        };
+        match face_images(ends, index, face, circular, [true, v_periodic(form)])?.and_then(one_turn)
+        {
+            Ok((loops, reach)) => images_of_faces.push((face, loops, reach)),
             Err(reason) => {
                 if !circular {
                     for height in edge_heights(ctx, index, face, form)? {
@@ -976,30 +986,40 @@ fn restated_support(
         surface,
         profile: v_arc,
     } = form.patch(u_arc, false, [v_start, v_end], false).ok()?;
+    let within = |point: Point2| {
+        let v = v_arc.map_or(Some(point.v), |arc| angle_on(&arc, point.v))?;
+        Some(Point2::new(angle_on(&u_arc, point.u)?, v))
+    };
     let map = |point: Point2| {
-        Some(Point2::new(
-            u_arc.parameter(angle_on(&u_arc, point.u)?),
-            match &v_arc {
-                Some(arc) => arc.parameter(angle_on(arc, point.v)?),
-                None => point.v,
-            },
-        ))
+        let point = within(point)?;
+        let v = v_arc.map_or(point.v, |arc| arc.parameter(point.v));
+        Some(Point2::new(u_arc.parameter(point.u), v))
+    };
+    let line = |[start, end]: [f64; 2], poles: [Point2; 2]| {
+        let knots = vec![start, start, end, end];
+        PcurveNurbs::from_lanes(1, knots, poles.to_vec(), None, false).ok()
     };
     let mut pcurves = BTreeMap::new();
     for curve in curves {
-        let [start, end] = curve.range;
-        let nurbs = match (curve.slope, &v_arc) {
-            (Some(slope), Some(v_arc)) => {
+        let nurbs = match (curve.run, &v_arc) {
+            (Run::Whole(slope), Some(v_arc)) => {
                 rational_line(&u_arc, v_arc, curve.start, curve.end, slope, curve.range)?
             }
-            _ => PcurveNurbs::from_lanes(
-                1,
-                vec![start, start, end, end],
-                vec![map(curve.start)?, map(curve.end)?],
-                None,
-                false,
-            )
-            .ok()?,
+            (Run::Slanted, _) => {
+                let source = line(curve.range, [within(curve.start)?, within(curve.end)?])?;
+                let restated = ArcChart::new(Some(u_arc).into(), v_arc.into()).restate_trim(
+                    EvaluationAdmission::Write(ctx),
+                    source,
+                    curve.range,
+                    form.speeds([v_start, v_end]),
+                    least_resolution(index.ir),
+                );
+                match restated {
+                    Ok(restated) => restated?,
+                    Err(limit) => return Some(Err(CodecError::from(limit).into())),
+                }
+            }
+            _ => line(curve.range, [map(curve.start)?, map(curve.end)?])?,
         };
         pcurves.insert(curve.id, nurbs);
     }
@@ -1175,7 +1195,7 @@ fn windowed_image(mut image: Exact, axis: usize, start: f64, turns: f64) -> (Vec
         range: [first, parameter],
         start: image.start,
         end: point,
-        slope: image.slope,
+        run: image.run,
         backward: image.backward,
         turned: false,
         piece: Some(0),
@@ -1185,7 +1205,7 @@ fn windowed_image(mut image: Exact, axis: usize, start: f64, turns: f64) -> (Vec
         range: [parameter, last],
         start: point,
         end: image.end,
-        slope: image.slope,
+        run: image.run,
         backward: image.backward,
         turned: false,
         piece: Some(1),
@@ -1452,27 +1472,14 @@ impl Polynomial {
         if self.0.len() > degree + 1 {
             return None;
         }
-        let binomial = |n: usize, k: usize| {
-            (0..k).fold(1.0, |value, index| {
-                let numerator =
-                    cadmpeg_core::convert::f64_from_index(n - index).unwrap_or(f64::NAN);
-                let denominator =
-                    cadmpeg_core::convert::f64_from_index(index + 1).unwrap_or(f64::NAN);
-                value * numerator / denominator
-            })
-        };
-        Some(
-            (0..=degree)
-                .map(|i| {
-                    (0..=i)
-                        .map(|j| {
-                            self.0.get(j).copied().unwrap_or(0.0) * binomial(i, j)
-                                / binomial(degree, j)
-                        })
-                        .sum::<f64>()
+        (0..=degree)
+            .map(|i| {
+                (0..=i).try_fold(0.0, |sum, j| {
+                    let coefficient = self.0.get(j).copied().unwrap_or(0.0);
+                    Some(sum + coefficient * binomial(i, j)? / binomial(degree, j)?)
                 })
-                .collect(),
-        )
+            })
+            .collect()
     }
 }
 

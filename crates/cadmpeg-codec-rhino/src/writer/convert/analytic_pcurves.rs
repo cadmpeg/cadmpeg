@@ -144,10 +144,7 @@ impl Trace {
             Path::Stated(spline) => return super::spline_ends(spline).map(Point2::from),
             Path::Projected { projection, .. } => projection.ends(),
         };
-        match self.sense {
-            Sense::Forward => [start, end],
-            Sense::Reversed => [end, start],
-        }
+        self.sense.along([start, end])
     }
 
     fn shift(&mut self, shift: [f64; 2]) {

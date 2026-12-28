@@ -223,6 +223,22 @@ impl RevolvedForm {
         }
     }
 
+    /// The most that a point with a second parameter in `v` moves per unit of
+    /// each parameter.
+    #[must_use]
+    pub fn speeds(&self, v: [f64; 2]) -> [f64; 2] {
+        match self.profile {
+            RevolvedProfile::Ruled { slope, ratio, .. } => {
+                let [low, high] = v.map(|v| self.radius_at(v).abs());
+                let ratio = ratio.max(1.0);
+                [low.max(high) * ratio, (slope * ratio).hypot(1.0)]
+            }
+            RevolvedProfile::Circular { offset, radius } => {
+                [offset.abs() + radius.abs(), radius.abs()]
+            }
+        }
+    }
+
     /// Whether the section at the second parameter `v` is a point on the axis:
     /// a pole of a sphere or a torus, or the apex of a cone. The angle has no
     /// value there.
