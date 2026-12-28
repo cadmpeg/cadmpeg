@@ -841,8 +841,7 @@ fn tessellated_geometric_set_mesh_is_owned_by_product_definition() {
 
 #[test]
 fn transformed_shape_relationship_does_not_link_product_tessellation() {
-    let extra = format!(
-        "#90=(REPRESENTATION_RELATIONSHIP('transformed','',#39,#8) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#91) SHAPE_REPRESENTATION_RELATIONSHIP());\n\
+    let extra = "#90=(REPRESENTATION_RELATIONSHIP('transformed','',#39,#8) REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#91) SHAPE_REPRESENTATION_RELATIONSHIP());\n\
          #91=ITEM_DEFINED_TRANSFORMATION('','',#92,#92);\n\
          #92=AXIS2_PLACEMENT_3D('',#93,#94,#95);\n\
          #93=CARTESIAN_POINT('',(0.,0.,0.));\n\
@@ -856,7 +855,7 @@ fn transformed_shape_relationship_does_not_link_product_tessellation() {
          #85=PRODUCT_DEFINITION_CONTEXT('',#82,'design');\n\
          #86=PRODUCT_DEFINITION_SHAPE('','',#84);\n\
          #87=SHAPE_DEFINITION_REPRESENTATION(#86,#39);"
-    );
+        .to_string();
     let decoded = decode_tessellation(
         &[(
             "#39=MANIFOLD_SURFACE_SHAPE_REPRESENTATION('',(#38),#2);",
@@ -882,8 +881,8 @@ fn transformed_shape_relationship_does_not_link_product_tessellation() {
 fn body_owned_repositioned_mesh_reports_unapplied_placement_and_stays_opaque() {
     let decoded = decode_tessellation(
         &[(
-            "#4=TRIANGULATED_FACE('face',#1,4,$,$,((1,2,3),(1,3,4)),#30);",
-            "#4=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#83) REPRESENTATION_ITEM('face') TESSELLATED_FACE(#1,4,$,#30) TESSELLATED_ITEM() TRIANGULATED_FACE($,((1,2,3),(1,3,4))));",
+            "#4=TRIANGULATED_FACE('triangle',#3,3,((0.,0.,1.)),$,(),((1,2,3)));",
+            "#4=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#83) REPRESENTATION_ITEM('triangle') TESSELLATED_FACE(#3,3,((0.,0.,1.)),$) TESSELLATED_ITEM() TRIANGULATED_FACE((),((1,2,3))));",
         )],
         "#80=CARTESIAN_POINT('',(100.,200.,300.));\n\
          #81=DIRECTION('',(0.,0.,1.));\n\

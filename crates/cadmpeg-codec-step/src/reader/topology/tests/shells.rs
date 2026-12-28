@@ -1034,8 +1034,8 @@ fn simple_face_rejects_out_of_slot_surface_and_sense() {
     let bad_sense = decode_patched(
         AP214_SHEET,
         &[(
-            "#29=ADVANCED_FACE('',(#28),#20,.T.);",
-            "#29=ADVANCED_FACE(.F.,(#28),#20,$);",
+            "#29=ADVANCED_FACE('',(#26),#28,.T.);",
+            "#29=ADVANCED_FACE(.F.,(#26),#28,$);",
         )],
         "",
     );
@@ -1044,8 +1044,8 @@ fn simple_face_rejects_out_of_slot_surface_and_sense() {
     let bad_surface = decode_patched(
         AP214_SHEET,
         &[(
-            "#29=ADVANCED_FACE('',(#28),#20,.T.);",
-            "#29=ADVANCED_FACE(#20,(#28),$,.T.);",
+            "#29=ADVANCED_FACE('',(#26),#28,.T.);",
+            "#29=ADVANCED_FACE(#28,(#26),$,.T.);",
         )],
         "",
     );
@@ -1060,11 +1060,11 @@ fn cyclic_oriented_edge_reports_cycle_failure() {
         &SECOND_TRIANGLE_FACE
             .replace(
                 "#89=ORIENTED_EDGE('',*,*,#86,.T.);",
-                "#89=ORIENTED_EDGE('',*,*,#93,.T.);",
+                "#89=ORIENTED_EDGE('',*,*,#99,.T.);",
             )
             .replace(
                 "#86=EDGE_CURVE('',#73,#74,#83,.T.);",
-                "#93=ORIENTED_EDGE('',*,*,#89,.T.);",
+                "#99=ORIENTED_EDGE('',*,*,#89,.T.);",
             ),
     );
     assert!(

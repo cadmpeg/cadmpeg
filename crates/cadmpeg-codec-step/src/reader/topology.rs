@@ -1850,14 +1850,16 @@ fn curve_bounded_face_loops(
     }))
 }
 
+type MeasuredBoundary = (
+    u64,
+    Vec<BoundarySegment>,
+    bool,
+    Option<f64>,
+    Option<Vec<Point2>>,
+);
+
 fn outer_boundary_by_containment(
-    measured: &[(
-        u64,
-        Vec<BoundarySegment>,
-        bool,
-        Option<f64>,
-        Option<Vec<Point2>>,
-    )],
+    measured: &[MeasuredBoundary],
     periods: [Option<f64>; 2],
 ) -> Option<usize> {
     if measured.len() == 1 {
@@ -2385,10 +2387,9 @@ fn vertex_defs(exchange: &Exchange) -> std::collections::BTreeMap<u64, VertexDef
     }
     vertices
 }
-fn edge_defs(
-    exchange: &Exchange,
-    ctx: &DecodeContext<'_>,
-) -> Result<(BTreeMap<u64, Arc<EdgeDef>>, BTreeSet<u64>), CodecError> {
+type EdgeDefinitions = (BTreeMap<u64, Arc<EdgeDef>>, BTreeSet<u64>);
+
+fn edge_defs(exchange: &Exchange, ctx: &DecodeContext<'_>) -> Result<EdgeDefinitions, CodecError> {
     let mut edges = BTreeMap::new();
     let mut rejected = BTreeSet::new();
     let mut cyclic = BTreeSet::new();
@@ -5271,7 +5272,8 @@ fn pcurve_selection_seeds(
         }
         seeds.push(end);
         for step in 1..PCURVE_ENDPOINT_GRID_DIVISIONS {
-            if PCURVE_ENDPOINT_GRID_DIVISIONS % 2 == 0 && step == PCURVE_ENDPOINT_GRID_DIVISIONS / 2
+            if PCURVE_ENDPOINT_GRID_DIVISIONS.is_multiple_of(2)
+                && step == PCURVE_ENDPOINT_GRID_DIVISIONS / 2
             {
                 continue;
             }

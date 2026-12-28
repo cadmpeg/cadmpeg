@@ -599,10 +599,31 @@ enum AssociationMode {
     DetachedAnnotation,
 }
 
+#[derive(Clone, Copy)]
+enum InheritedPlacement {
+    Valid(Transform),
+    Unresolved,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum PlacementKey {
+    Valid([[u64; 4]; 3]),
+    Unresolved,
+}
+
+impl InheritedPlacement {
+    fn key(self) -> PlacementKey {
+        match self {
+            Self::Valid(placement) => PlacementKey::Valid(placement_key(placement)),
+            Self::Unresolved => PlacementKey::Unresolved,
+        }
+    }
+}
+
 #[derive(Default)]
 struct AssociationWalk {
     active: BTreeSet<u64>,
-    followed: BTreeMap<u64, BTreeSet<Option<Option<[[u64; 4]; 3]>>>>,
+    followed: BTreeMap<u64, BTreeSet<Option<PlacementKey>>>,
     crowded: BTreeSet<u64>,
 }
 
@@ -631,14 +652,14 @@ impl TessellationItemAssociator<'_, '_, '_> {
     fn visit(
         &mut self,
         id: u64,
-        inherited_placement: Option<Option<Transform>>,
+        inherited_placement: Option<InheritedPlacement>,
     ) -> Result<(), CodecError> {
         let _depth_guard = self.ctx.enter_nested("step_tessellation_association")?;
         if self.walk.active.contains(&id) || self.walk.crowded.contains(&id) {
             return Ok(());
         }
         let followed = self.walk.followed.entry(id).or_default();
-        let key = inherited_placement.map(|p| p.map(placement_key));
+        let key = inherited_placement.map(InheritedPlacement::key);
         if followed.contains(&key) {
             return Ok(());
         }
@@ -653,31 +674,45 @@ impl TessellationItemAssociator<'_, '_, '_> {
         let has_repositioned = has_entity(record, "REPOSITIONED_TESSELLATED_ITEM");
         let local_placement = if has_repositioned {
             let placement = repositioned_placement(record, self.geometry);
-            if placement.is_none() {
-                self.unresolved_placements.insert(id);
-            } else if self.mode != AssociationMode::DetachedAnnotation
-                && placement.is_some_and(|p| p != Transform::identity())
-            {
-                self.body_repositioned_records.insert(id);
+            match placement {
+                None => {
+                    self.unresolved_placements.insert(id);
+                    Some(InheritedPlacement::Unresolved)
+                }
+                Some(t) => {
+                    if self.mode != AssociationMode::DetachedAnnotation
+                        && t != Transform::identity()
+                    {
+                        self.body_repositioned_records.insert(id);
+                    }
+                    Some(InheritedPlacement::Valid(t))
+                }
             }
-            Some(placement)
         } else {
             None
         };
-        let (outer, local) = (inherited_placement, local_placement);
-        let placement = match (outer, local) {
-            (Some(None), _) | (Some(Some(_)), Some(None)) => Some(None),
-            (Some(Some(parent)), Some(Some(local))) => match parent.compose(local) {
-                Ok(composed) => Some(Some(composed)),
-                Err(_) => {
-                    self.unresolved_placements.insert(id);
-                    self.walk.active.remove(&id);
-                    return Ok(());
+        let placement = match (inherited_placement, local_placement) {
+            (Some(InheritedPlacement::Unresolved), _)
+            | (Some(InheritedPlacement::Valid(_)), Some(InheritedPlacement::Unresolved)) => {
+                Some(InheritedPlacement::Unresolved)
+            }
+            (Some(InheritedPlacement::Valid(parent)), Some(InheritedPlacement::Valid(local))) => {
+                match parent.compose(local) {
+                    Ok(composed) => Some(InheritedPlacement::Valid(composed)),
+                    Err(_) => {
+                        self.unresolved_placements.insert(id);
+                        self.walk.active.remove(&id);
+                        return Ok(());
+                    }
                 }
-            },
-            (Some(Some(parent)), None) => Some(Some(parent)),
-            (None, Some(Some(local))) => Some(Some(local)),
-            (None, Some(None)) | (None, None) => None,
+            }
+            (Some(InheritedPlacement::Valid(parent)), None) => {
+                Some(InheritedPlacement::Valid(parent))
+            }
+            (None, Some(InheritedPlacement::Valid(local))) => {
+                Some(InheritedPlacement::Valid(local))
+            }
+            (None, Some(InheritedPlacement::Unresolved) | None) => None,
         };
         if entity_kind(
             record,
@@ -696,7 +731,7 @@ impl TessellationItemAssociator<'_, '_, '_> {
             self.declared_items.insert(id);
             associate_bodies(self.item_bodies, id, self.bodies);
             match placement {
-                Some(Some(placement)) => {
+                Some(InheritedPlacement::Valid(placement)) => {
                     if self.mode != AssociationMode::DetachedAnnotation
                         && placement != Transform::identity()
                     {
@@ -704,7 +739,7 @@ impl TessellationItemAssociator<'_, '_, '_> {
                     }
                     self.placements.entry(id).or_default().push(placement);
                 }
-                Some(None) => {
+                Some(InheritedPlacement::Unresolved) => {
                     self.poisoned_placements.insert(id);
                 }
                 None => {}

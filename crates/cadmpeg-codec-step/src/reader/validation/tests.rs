@@ -701,8 +701,12 @@ fn reversed_composite_aspect_keeps_direction_assumed_loss() {
 #[test]
 fn non_finite_scaled_validation_measure_drops_item_not_file() {
     let part = part(&[CUBE]);
-    let validation =
-        validation_property(&part, 1000, 900, &[Item::Volume("volume measure", 1.0e305)]);
+    let validation = validation_property(
+        &part,
+        1000,
+        part.shape,
+        &[Item::Volume("volume measure", 1.0e305)],
+    );
     let source = format!(
         "{}{validation}",
         part.records

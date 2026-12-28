@@ -237,6 +237,9 @@ fn check_replaced_agreements_on(
     use cadmpeg_ir::identity_hash::FastBuildHasher;
     use std::collections::HashSet;
 
+    const FRACTIONS: [f64; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
+    const SEARCH_SAMPLES: u32 = 32;
+
     let ir = check.ir;
     let prep = check.prep;
     let replaced_pairs = check.replaced_pairs;
@@ -294,8 +297,6 @@ fn check_replaced_agreements_on(
         let Some(index) = new_index.as_ref() else {
             return Ok(false);
         };
-        const FRACTIONS: [f64; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
-        const SEARCH_SAMPLES: u32 = 32;
         let eval_old = |fraction: f64| {
             cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::curve_point_solved(
                 cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx),
