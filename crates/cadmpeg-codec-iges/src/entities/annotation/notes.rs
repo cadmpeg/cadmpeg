@@ -1754,7 +1754,7 @@ pub(crate) fn admit(
         let entities = [segments.len(), new_layers, bindings.len(), 1]
             .into_iter()
             .map(cadmpeg_core::decode::u64_from_index)
-            .fold(0, u64::saturating_add);
+            .sum();
         if !crate::entities::admit_last(ctx, losses, entities, "admit IGES annotation", |reason| {
             IgesLossCode::NoteNotStated
                 .note(format!("{what} {reason}"))
