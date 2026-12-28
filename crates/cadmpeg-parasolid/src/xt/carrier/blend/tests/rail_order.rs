@@ -896,6 +896,59 @@ fn a_lane_that_the_source_states_stays_on_its_rail() {
     assert_lanes_on_rail(&ir, 0.0);
 }
 
+/// The lane on the blend of [`blend_with_a_completed_lane`]`(s)` after the
+/// repair of lanes that miss the vertices of their edge.
+fn repaired_lane(s: f64) -> cadmpeg_ir::geometry::pcurve::PcurveGeometry {
+    use crate::xt::carrier::{geometry_work, pcurves, support_uv::CompletionLedger};
+    crate::test_support::with_decode_context(|ctx| {
+        let mut ir = blend_with_a_completed_lane(s);
+        ir.geometry.procedural_curves[0].edit_definition(|definition| {
+            let ProceduralCurveDefinition::Intersection { context, .. } = definition else {
+                panic!("the fixture's curve is an intersection");
+            };
+            context.set_unmapped_pcurve(0, Some(rail_pcurve(-RADIUS)));
+        });
+        ir.geometry.points.push(Point::new(
+            id!(PointId, "rail-start"),
+            FinitePoint3::new(Point3::new(0.0, RADIUS, 0.0)).unwrap(),
+            None,
+        ));
+        ir.geometry.vertices.push(Vertex::new(
+            id!(VertexId, "rail-start"),
+            id!(PointId, "rail-start"),
+        ));
+        ir.geometry.edges.push(Edge {
+            ends: Some(EdgeEnds::new(
+                id!(VertexId, "rail-start"),
+                id!(VertexId, "first-contact"),
+            )),
+            tolerance: cadmpeg_ir::scalar::PositiveLength::new(1.0e-3),
+            ..Edge::new(
+                id!(EdgeId, "rail"),
+                EdgeCarrier::new(Some(id!(CurveId, "first-rail")), Some([0.0, 1.0])).unwrap(),
+            )
+        });
+        let ledger = CompletionLedger::default();
+        ledger.note_chart_completed(&id!(ProceduralCurveId, "first-rail-construction"), 1);
+        let budget = geometry_work::GeometryWorkBudget::from_context(ctx, 1 << 24);
+        let transfers = pcurves::TransferBudget::new(1 << 20);
+        pcurves::complete_intersection_pcurves_from_opposite_charts_with_budget(
+            &mut ir,
+            (0, &ledger),
+            &transfers,
+            &budget,
+        )
+        .unwrap();
+        lane(&ir).expect("a lane on the blend").clone()
+    })
+}
+
+#[test]
+fn a_lane_on_the_other_rail_of_an_unordered_blend_is_not_repaired() {
+    assert_eq!(repaired_lane(1.0), rail_pcurve(1.0));
+    assert_ne!(repaired_lane(0.5), rail_pcurve(0.5));
+}
+
 /// The cache tolerance of the curve of [`blend_with_a_completed_lane`]`(s)`
 /// after completion and after the reorder of its blend. The source states 0.1,
 /// and completion admits its lanes within 1. Also the raised caches that the

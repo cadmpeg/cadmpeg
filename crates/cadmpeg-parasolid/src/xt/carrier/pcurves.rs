@@ -1071,14 +1071,29 @@ fn edge_vertex_repair_side(
         if !completed {
             continue;
         }
-        let reaches = |side: usize| -> Result<bool, cadmpeg_core::decode::ResourceLimit> {
-            let support = &context.sides()[side];
-            let (Some(surface), Some(pcurve)) = (&support.surface, &support.pcurve) else {
-                return Ok(false);
-            };
-            pcurve_reaches_lane_edge(index, surface, &pcurve.geometry, contract, geometry_budget)
+        let reaches = |surface: &SurfaceId, geometry: &PcurveGeometry| {
+            pcurve_reaches_lane_edge(index, surface, geometry, contract, geometry_budget)
         };
-        if !reaches(side)? && reaches(1 - side)? {
+        let [target, source] = [side, 1 - side].map(|side| {
+            let support = &context.sides()[side];
+            Some((
+                support.surface.as_ref()?,
+                &support.pcurve.as_ref()?.geometry,
+            ))
+        });
+        let (Some((surface, geometry)), Some((opposite, source))) = (target, source) else {
+            continue;
+        };
+        if reaches(surface, geometry)? {
+            continue;
+        }
+        let other_rail = super::blend::lane_on_the_other_rail(index, surface, opposite, geometry);
+        if let Some(other_rail) = other_rail {
+            if reaches(surface, &other_rail)? {
+                continue;
+            }
+        }
+        if reaches(opposite, source)? {
             return Ok(Some(side));
         }
     }

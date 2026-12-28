@@ -5744,6 +5744,24 @@ pub(super) fn section_parameter_flipped(geometry: &PcurveGeometry) -> Option<Pcu
     Some(PcurveGeometry::Nurbs { nurbs })
 }
 
+/// The lane `geometry` on the other rail of the blend `surface`. A curve whose
+/// other side is `opposite`, one support of the blend, has its lane put on the
+/// rail of that support once the rail order is known, so either rail is
+/// admissible before.
+pub(super) fn lane_on_the_other_rail(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    opposite: &SurfaceId,
+    geometry: &PcurveGeometry,
+) -> Option<PcurveGeometry> {
+    let surface = index.surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex)?;
+    let (_, blend) = blend_without_a_solved_form(index, surface)?;
+    let [first, second] = blend.supports.map(|support| support == opposite);
+    (first != second).then_some(())?;
+    constant_section_parameter(geometry)?;
+    section_parameter_flipped(geometry)
+}
+
 /// State each constant-radius circular blend that no solved cache carries
 /// with its supports in rail order: the support whose contact is the `s = 0`
 /// rail of the stored `(t, s)` parameterization (`parasolid.md` §6.5) comes
