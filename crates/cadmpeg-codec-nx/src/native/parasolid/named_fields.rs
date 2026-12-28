@@ -20,11 +20,11 @@ pub(super) struct FieldNamesWire {
     names: Vec<String>,
 }
 
-struct FieldColumn<'a, F>(&'a [NamedField], F);
+struct FieldColumn<'a>(&'a [NamedField], fn(&NamedField) -> &str);
 
-impl<'a, T: Serialize + 'a, F: Fn(&'a NamedField) -> &'a T> Serialize for FieldColumn<'a, F> {
+impl Serialize for FieldColumn<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.iter().map(|field| (self.1)(field)))
+        serializer.collect_seq(self.0.iter().map(self.1))
     }
 }
 
@@ -36,12 +36,9 @@ impl Serialize for NamedFieldColumns<'_> {
         let mut map = serializer.serialize_map(Some(2))?;
         map.serialize_entry(
             "value_records",
-            &FieldColumn(self.0, |field: &NamedField| &field.value_record),
+            &FieldColumn(self.0, |field| field.value_record.as_str()),
         )?;
-        map.serialize_entry(
-            "names",
-            &FieldColumn(self.0, |field: &NamedField| &field.name),
-        )?;
+        map.serialize_entry("names", &FieldColumn(self.0, |field| field.name.as_str()))?;
         map.end()
     }
 }
