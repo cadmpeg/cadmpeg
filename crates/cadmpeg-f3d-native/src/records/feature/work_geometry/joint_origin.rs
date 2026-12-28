@@ -162,18 +162,34 @@ impl DirectJointOriginCarrier {
         })
     }
 
-    fn identity(scope: &DesignParameterScope, length: usize) -> Option<Self> {
-        let omitted = counted::INPUT_COUNT - identity::INPUT_COUNT;
-        let carrier = Self::counted(scope, length.checked_add(omitted)?)?;
+    fn shifted_counted(
+        scope: &DesignParameterScope,
+        length: usize,
+        counted_length: usize,
+        input_count: usize,
+    ) -> Option<Self> {
+        let carrier = Self::counted(scope, counted_length)?;
         let extra = carrier.length.checked_sub(counted::LEN)?;
         Some(Self {
             length,
-            matrix: identity::IDENTITY_MARKER,
             scope_backlink: length.checked_sub(INPUT_REFERENCE_LEN)?,
-            is_identity: true,
             inputs: u32::try_from(extra / INPUT_REFERENCE_LEN + 1).ok(),
-            input_count: identity::INPUT_COUNT,
+            input_count,
             ..carrier
+        })
+    }
+
+    fn identity(scope: &DesignParameterScope, length: usize) -> Option<Self> {
+        let omitted = counted::INPUT_COUNT - identity::INPUT_COUNT;
+        Some(Self {
+            matrix: identity::IDENTITY_MARKER,
+            is_identity: true,
+            ..Self::shifted_counted(
+                scope,
+                length,
+                length.checked_add(omitted)?,
+                identity::INPUT_COUNT,
+            )?
         })
     }
 
@@ -183,17 +199,16 @@ impl DirectJointOriginCarrier {
 
     fn coordinate_system(scope: &DesignParameterScope, length: usize) -> Option<Self> {
         let shift = coordinate_system::INPUT_COUNT - counted::INPUT_COUNT;
-        let carrier = Self::counted(scope, length.checked_sub(shift)?)?;
-        let extra = carrier.length.checked_sub(counted::LEN)?;
         Some(Self {
-            length,
-            scope_backlink: length.checked_sub(INPUT_REFERENCE_LEN)?,
             reference_suffix: &coordinate_system::REFERENCE_SUFFIX_VALUE,
             stores_flip: false,
-            inputs: u32::try_from(extra / INPUT_REFERENCE_LEN + 1).ok(),
-            input_count: coordinate_system::INPUT_COUNT,
             scope_type: COORDINATE_SYSTEM_TYPE,
-            ..carrier
+            ..Self::shifted_counted(
+                scope,
+                length,
+                length.checked_sub(shift)?,
+                coordinate_system::INPUT_COUNT,
+            )?
         })
     }
 

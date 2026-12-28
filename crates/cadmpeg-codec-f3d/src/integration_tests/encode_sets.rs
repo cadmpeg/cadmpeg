@@ -13,7 +13,7 @@ use cadmpeg_ir::codec::write::{
     ArenaCoverage, EditSupport, EncodeInput, Encoder, EncoderBackend, ExportBody,
     NativeDispositions, OutputNames, Outputs,
 };
-use cadmpeg_ir::codec::FormatId;
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::CadIr;

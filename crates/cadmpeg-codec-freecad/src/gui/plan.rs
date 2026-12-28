@@ -145,42 +145,78 @@ impl Retired {
     }
 }
 
+const OBJECT_PREFIX: &str = "fcstd:appearance:object#";
+const EDGE_PREFIX: &str = "fcstd:appearance:edge#";
+const VERTEX_PREFIX: &str = "fcstd:appearance:vertex#";
+const FACE_PREFIX: &str = "fcstd:appearance:face#";
+const SHAPE_MATERIAL_PREFIX: &str = "fcstd:appearance:shape-material#";
+const TIP_MATERIAL_PREFIX: &str = "fcstd:appearance:tip-material#";
+const FACE_LIST_PREFIXES: [&str; 3] = [SHAPE_MATERIAL_PREFIX, FACE_PREFIX, TIP_MATERIAL_PREFIX];
+
 pub(super) fn provider_identity_key(name: &str) -> IdentityKey {
     IdentityKey::encode_segment(name)
 }
 
+fn minted(prefix: &str, provider: &IdentityKey) -> Result<AppearanceId, CodecError> {
+    AppearanceId::mint(format!("{prefix}{provider}")).map_err(CodecError::malformed)
+}
+
+fn minted_indexed(
+    prefix: &str,
+    provider: &IdentityKey,
+    number: usize,
+) -> Result<AppearanceId, CodecError> {
+    AppearanceId::mint(format!("{prefix}{provider}:{number}")).map_err(CodecError::malformed)
+}
+
 pub(super) fn object_appearance_id(provider: &IdentityKey) -> Result<AppearanceId, CodecError> {
-    AppearanceId::mint(format!("fcstd:appearance:object#{provider}")).map_err(CodecError::malformed)
+    minted(OBJECT_PREFIX, provider)
 }
 
 pub(super) fn edge_appearance_id(provider: &IdentityKey) -> Result<AppearanceId, CodecError> {
-    AppearanceId::mint(format!("fcstd:appearance:edge#{provider}")).map_err(CodecError::malformed)
+    minted(EDGE_PREFIX, provider)
 }
 
 pub(super) fn vertex_appearance_id(provider: &IdentityKey) -> Result<AppearanceId, CodecError> {
-    AppearanceId::mint(format!("fcstd:appearance:vertex#{provider}")).map_err(CodecError::malformed)
+    minted(VERTEX_PREFIX, provider)
+}
+
+pub(super) fn topology_appearance_id(
+    kind: super::subelements::Subelement,
+    provider: &IdentityKey,
+    index: usize,
+) -> Result<AppearanceId, CodecError> {
+    let prefix = match kind {
+        super::subelements::Subelement::Face => FACE_PREFIX,
+        super::subelements::Subelement::Edge => EDGE_PREFIX,
+        super::subelements::Subelement::Vertex => VERTEX_PREFIX,
+    };
+    minted_indexed(prefix, provider, index + 1)
 }
 
 pub(super) fn shape_material_appearance_id(
     provider: &IdentityKey,
     index: usize,
 ) -> Result<AppearanceId, CodecError> {
-    AppearanceId::mint(format!(
-        "fcstd:appearance:shape-material#{provider}:{}",
-        index + 1
-    ))
-    .map_err(CodecError::malformed)
+    minted_indexed(SHAPE_MATERIAL_PREFIX, provider, index + 1)
 }
 
 pub(super) fn tip_material_appearance_id(
     provider: &IdentityKey,
     index: usize,
 ) -> Result<AppearanceId, CodecError> {
-    AppearanceId::mint(format!(
-        "fcstd:appearance:tip-material#{provider}:{}",
-        index + 1
-    ))
-    .map_err(CodecError::malformed)
+    minted_indexed(TIP_MATERIAL_PREFIX, provider, index + 1)
+}
+
+pub(super) fn shape_appearance_provider(id: &AppearanceId) -> Option<&str> {
+    let id = id.as_str();
+    id.strip_prefix(OBJECT_PREFIX).or_else(|| {
+        FACE_LIST_PREFIXES
+            .iter()
+            .find_map(|list| id.strip_prefix(list))?
+            .rsplit_once(':')
+            .map(|(provider, _)| provider)
+    })
 }
 
 pub(super) fn binding_id(text: std::fmt::Arguments<'_>) -> Result<AppearanceBindingId, CodecError> {

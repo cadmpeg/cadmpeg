@@ -3,8 +3,10 @@
 
 use std::collections::{HashMap, HashSet};
 
+use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{bounded_len, u64_from_index, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 
 use cadmpeg_core::text::is_guid_hyphenated;
 use cadmpeg_f3d_native::bytes::{lp_ascii_filtered_view, lp_ascii_strict, lp_utf16_bounded};
@@ -50,7 +52,118 @@ pub(crate) fn indexed_header_tag(
     .then_some(tag)
 }
 
+/// The ordinal of the only row of `rows` that registers each entity, and `None`
+/// for an entity that two rows register. A repeat in one row is one
+/// registration.
+pub(crate) fn sole_rows<'a>(
+    rows: impl IntoIterator<Item = (usize, &'a SegmentTypeData)>,
+) -> FastMap<u64, Option<usize>> {
+    let mut sole = FastMap::default();
+    for (ordinal, row) in rows {
+        for &entity in row.entities.values() {
+            insert_consistent(&mut sole, entity, ordinal);
+        }
+    }
+    sole
+}
+
+/// The type row of each entity that only one of `rows` registers.
+pub(crate) fn sole_types<'a>(
+    rows: impl IntoIterator<Item = &'a SegmentTypeData>,
+) -> FastMap<u64, &'a SegmentTypeData> {
+    let rows = rows.into_iter().collect::<Vec<_>>();
+    sole_rows(rows.iter().copied().enumerate())
+        .into_iter()
+        .filter_map(|(entity, row)| Some((entity, rows[row?])))
+        .collect()
+}
+
+/// The answer of [`sole_rows`] for one entity.
+pub(crate) fn sole_row<'a>(
+    rows: impl IntoIterator<Item = (usize, &'a SegmentTypeData)>,
+    entity: u64,
+) -> Option<(usize, &'a SegmentTypeData)> {
+    let mut rows = rows
+        .into_iter()
+        .filter(|(_, row)| row.entities.values().any(|value| *value == entity));
+    rows.next().filter(|_| rows.next().is_none())
+}
+
+/// Whether any of `rows` registers `entity` with the type `guid`.
+pub(crate) fn registered_as<'a>(
+    rows: impl IntoIterator<Item = &'a SegmentTypeData>,
+    entity: u64,
+    guid: &str,
+) -> bool {
+    rows.into_iter()
+        .any(|row| row.is_type(guid) && row.entities.values().any(|value| *value == entity))
+}
+
+/// The type GUIDs of all the rows that register each entity. A reference that
+/// states a type agrees with any of them ([`registered_as`]); a reader that
+/// needs the one type of an entity asks [`sole_types`].
+#[derive(Default)]
+pub(crate) struct RegisteredTypes<'a>(FastMap<u64, Vec<&'a str>>);
+
+impl<'a> RegisteredTypes<'a> {
+    pub(crate) fn insert(&mut self, entity: u64, guid: &'a str) {
+        self.0.entry(entity).or_default().push(guid);
+    }
+
+    pub(crate) fn of(&self, entity: u64) -> &[&'a str] {
+        self.0.get(&entity).map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn has(&self, entity: u64, guid: &str) -> bool {
+        self.of(entity)
+            .iter()
+            .any(|registered| registered.eq_ignore_ascii_case(guid))
+    }
+}
+
+impl<'a> FromIterator<(u64, &'a str)> for RegisteredTypes<'a> {
+    fn from_iter<I: IntoIterator<Item = (u64, &'a str)>>(rows: I) -> Self {
+        let mut types = Self::default();
+        for (entity, guid) in rows {
+            types.insert(entity, guid);
+        }
+        types
+    }
+}
+
 impl MetaStream {
+    pub(crate) fn registered_types(&self) -> RegisteredTypes<'_> {
+        self.types
+            .iter()
+            .flat_map(|row| {
+                let guid = row.type_guid.as_str();
+                row.entities.values().map(move |entity| (*entity, guid))
+            })
+            .collect()
+    }
+
+    /// The only type row of each entity ([`sole_rows`]).
+    pub(crate) fn registrations(&self) -> FastMap<u64, Option<usize>> {
+        sole_rows(self.types.iter().enumerate())
+    }
+
+    /// The version of each entity that a row of type `guid` registers, and
+    /// `None` where another row of any type registers the entity too.
+    pub(crate) fn typed_versions(&self, guid: &str) -> FastMap<u64, Option<u32>> {
+        let typed = || self.types.iter().filter(|row| row.is_type(guid));
+        if typed().next().is_none() {
+            return FastMap::default();
+        }
+        let sole = self.registrations();
+        typed()
+            .flat_map(|row| row.entities.values())
+            .map(|entity| {
+                let row = sole.get(entity).copied().flatten();
+                (*entity, row.map(|row| self.types[row].version))
+            })
+            .collect()
+    }
+
     pub(crate) fn tagged_type(&self, tag: &str) -> Option<(usize, &SegmentTypeData)> {
         let row = tagged_row(tag)?;
         Some((row, self.types.get(row)?))
@@ -981,6 +1094,26 @@ mod tests {
             secondary_records: Vec::new(),
         };
         (bytes, meta)
+    }
+
+    #[test]
+    fn a_row_of_another_type_takes_the_version_of_an_entity() {
+        const OTHER: &str = "66666666-7777-8888-9999-AAAAAAAAAAAA";
+        let row = |guid, version, entities| {
+            crate::design::test_support::design_type(guid, None, version, "Test", entities)
+        };
+        let meta = MetaStream {
+            types: vec![
+                row(TYPE, 3, vec![7, 7, 8, 9]),
+                row(OTHER, 4, vec![8, 10]),
+                row(TYPE, 5, vec![9]),
+            ],
+            records: Vec::new(),
+            secondary_records: Vec::new(),
+        };
+        let versions = meta.typed_versions(TYPE);
+        let versions = [7, 8, 9, 10].map(|entity| versions.get(&entity).copied());
+        assert_eq!(versions, [Some(Some(3)), Some(None), Some(None), None]);
     }
 
     #[test]

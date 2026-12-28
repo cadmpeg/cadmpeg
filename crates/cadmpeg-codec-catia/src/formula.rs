@@ -189,6 +189,7 @@ pub(crate) fn transfer_parameters<'a>(
                 expression: reading.expression.clone(),
                 inputs: reading.inputs.clone(),
                 checked,
+                is_check: false,
                 records: [
                     Some(relation_entity),
                     Some(expression_entity),
@@ -229,6 +230,7 @@ pub(crate) fn transfer_parameters<'a>(
         .collect::<HashMap<_, _>>();
     transfer.untransferred_formula_count -= drivers.definitions.len();
     for (output, definition) in std::mem::take(&mut drivers.definitions) {
+        transfer.check_count += usize::from(definition.is_check);
         transfer.unchecked_formula_count += usize::from(!definition.checked);
         consumed.extend(
             definition
@@ -318,6 +320,7 @@ struct Definition<'a> {
     expression: Expression,
     inputs: Vec<ParameterId>,
     checked: bool,
+    is_check: bool,
     records: [Option<&'a CatiaEntityRecord>; 3],
 }
 

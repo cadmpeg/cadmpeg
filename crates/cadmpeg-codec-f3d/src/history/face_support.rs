@@ -88,14 +88,7 @@ fn join_state_carriers<'a>(
             .map(|binding| (binding.entity, binding.carrier)),
     );
     for (&entity, &carrier) in &*in_state {
-        summary
-            .entry(entity)
-            .and_modify(|held| {
-                if *held != carrier {
-                    *held = None;
-                }
-            })
-            .or_insert(carrier);
+        cadmpeg_core::collections::insert_consistent_option(summary, entity, carrier);
     }
 }
 
@@ -106,79 +99,52 @@ fn summarize_missing_carriers_from_history(
     if missing_faces.is_empty() {
         return FastMap::default();
     }
+    let mut summary = FastMap::default();
+    summary.reserve(missing_faces.len());
+    let mut in_state = FastMap::default();
     let states = history.states();
-    if let Some(order) = history.validated_state_chain() {
-        if !order.is_empty()
-            && order.len() == states.len()
-            && order[1..]
-                .iter()
-                .all(|&index| states[index].transition.is_some())
-        {
-            if let Some(head_topology) = history.topology(&states[order[0]]) {
-                return summarize_missing_carriers_from_deltas(
-                    missing_faces,
-                    states,
-                    order,
-                    &head_topology,
-                );
+    let head = history
+        .validated_state_chain()
+        .filter(|order| {
+            !order.is_empty()
+                && order.len() == states.len()
+                && order[1..]
+                    .iter()
+                    .all(|&index| states[index].transition.is_some())
+        })
+        .and_then(|order| Some((order, history.topology(&states[order[0]])?)));
+    if let Some((order, head_topology)) = head {
+        join_state_carriers(
+            missing_faces,
+            &head_topology.face_surfaces,
+            &mut in_state,
+            &mut summary,
+        );
+        for &index in &order[1..] {
+            let Some(transition) = &states[index].transition else {
+                continue;
+            };
+            if transition.rows.face_surfaces.set.is_empty()
+                && transition.rows.face_surfaces.removed.is_empty()
+            {
+                continue;
             }
+            join_state_carriers(
+                missing_faces,
+                &transition.rows.face_surfaces.set,
+                &mut in_state,
+                &mut summary,
+            );
         }
-    }
-    summarize_missing_carriers_materialized(missing_faces, history)
-}
-
-fn summarize_missing_carriers_from_deltas(
-    missing_faces: &FastSet<i64>,
-    states: &[cadmpeg_f3d_native::history_records::AsmDeltaState],
-    order: &[usize],
-    head_topology: &AsmHistoricalTopology,
-) -> FastMap<i64, Option<i64>> {
-    let mut summary = FastMap::default();
-    summary.reserve(missing_faces.len());
-    let mut in_state = FastMap::default();
-    join_state_carriers(
-        missing_faces,
-        &head_topology.face_surfaces,
-        &mut in_state,
-        &mut summary,
-    );
-    for &index in &order[1..] {
-        let Some(transition) = &states[index].transition else {
-            continue;
-        };
-        if transition.rows.face_surfaces.set.is_empty()
-            && transition.rows.face_surfaces.removed.is_empty()
-        {
-            continue;
+    } else {
+        for topology in states.iter().filter_map(|state| history.topology(state)) {
+            join_state_carriers(
+                missing_faces,
+                &topology.face_surfaces,
+                &mut in_state,
+                &mut summary,
+            );
         }
-        join_state_carriers(
-            missing_faces,
-            &transition.rows.face_surfaces.set,
-            &mut in_state,
-            &mut summary,
-        );
-    }
-    summary
-}
-
-fn summarize_missing_carriers_materialized(
-    missing_faces: &FastSet<i64>,
-    history: &AsmHistory,
-) -> FastMap<i64, Option<i64>> {
-    let mut summary = FastMap::default();
-    summary.reserve(missing_faces.len());
-    let mut in_state = FastMap::default();
-    for topology in history
-        .states()
-        .iter()
-        .filter_map(|state| history.topology(state))
-    {
-        join_state_carriers(
-            missing_faces,
-            &topology.face_surfaces,
-            &mut in_state,
-            &mut summary,
-        );
     }
     summary
 }

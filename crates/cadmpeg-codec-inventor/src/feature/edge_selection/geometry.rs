@@ -13,21 +13,18 @@ use cadmpeg_asm::{
 };
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::eval::decode::{curve_tangent, nurbs_curve_point_at};
-use cadmpeg_ir::eval::{finite_or_refusal, nurbs_curve_parameter_domain};
+use cadmpeg_ir::eval::finite_or_refusal;
+use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use super::historical::EdgeKey;
 use super::{is_edge, EdgeName, Selector};
 use crate::units::MM_PER_CM;
 
-const EPS_EDGE_REVISION_POINT_MM: f64 = 1.0e-5;
-const EPS_ELLIPSE_FRAME: f64 = 1.0e-6;
-const EPS_ELLIPSE_RANGE: f64 = 1.0e-9;
-
-const EPS_SAME_TANGENT: f64 = 1.0e-6;
+use crate::units::{EPS_COARSE, EPS_EXACT, EPS_POINT_MM};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct EdgeGeometry {
@@ -39,16 +36,15 @@ pub(crate) struct EdgeGeometry {
 
 impl EdgeGeometry {
     pub(super) fn same_as(&self, other: &Self) -> bool {
-        let near = |a: FinitePoint3, b: FinitePoint3| {
-            a.as_raw().distance(*b.as_raw()) <= EPS_EDGE_REVISION_POINT_MM
-        };
+        let near =
+            |a: FinitePoint3, b: FinitePoint3| a.as_raw().distance(*b.as_raw()) <= EPS_POINT_MM;
         let (a, b) = (self.tangent.as_raw(), other.tangent.as_raw());
         near(self.start, other.start)
             && near(self.end, other.end)
             && near(self.interior, other.interior)
-            && (a.x - b.x).abs() <= EPS_SAME_TANGENT
-            && (a.y - b.y).abs() <= EPS_SAME_TANGENT
-            && (a.z - b.z).abs() <= EPS_SAME_TANGENT
+            && (a.x - b.x).abs() <= EPS_COARSE
+            && (a.y - b.y).abs() <= EPS_COARSE
+            && (a.z - b.z).abs() <= EPS_COARSE
     }
 }
 
@@ -90,9 +86,7 @@ fn vertex_tolerance(edge: &Record, records: &HashMap<i64, &Record>, slot: usize)
         };
         (tolerance.is_finite() && *tolerance > 0.0).then_some(tolerance * MM_PER_CM)
     })();
-    stored.map_or(EPS_EDGE_REVISION_POINT_MM, |tolerance| {
-        tolerance.max(EPS_EDGE_REVISION_POINT_MM)
-    })
+    stored.map_or(EPS_POINT_MM, |tolerance| tolerance.max(EPS_POINT_MM))
 }
 
 pub(super) fn revision(
@@ -154,7 +148,7 @@ fn spline(
     let near = |a: FinitePoint3, b: FinitePoint3, tolerance: f64| {
         a.as_raw().distance(*b.as_raw()) <= tolerance
     };
-    if near(start, end, EPS_EDGE_REVISION_POINT_MM) || carrier.head() != "intcurve" {
+    if near(start, end, EPS_POINT_MM) || carrier.head() != "intcurve" {
         return Ok(None);
     }
     let decoded = match procedural_curve_resolving_refs(ctx, &carrier.tokens, subtypes) {
@@ -168,9 +162,6 @@ fn spline(
         Some(fit) if !exact && fit.is_finite() && fit > 0.0 => fit,
         _ => return Ok(None),
     };
-    if decoded.curve.periodic() {
-        return Ok(None);
-    }
     let edge_reversed = match edge.chunk(9) {
         Some(Token::False) => false,
         Some(Token::True) => true,
@@ -189,13 +180,15 @@ fn spline(
         return Ok(None);
     }
     let Some([low, high]) = nurbs_curve_parameter_domain(&decoded.curve)
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+        .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
     else {
         return Ok(None);
     };
     let within = |u: f64| (low..=high).contains(&u);
     let (u_first, u_last) = (sign * first, sign * last);
-    if !(within(u_first) && within(u_last)) {
+    if !(within(u_first) && within(u_last))
+        || (decoded.curve.periodic() && last - first >= high - low)
+    {
         return Ok(None);
     }
     let at = |u: f64| finite_or_refusal(nurbs_curve_point_at(ctx, &decoded.curve, u));
@@ -256,8 +249,8 @@ fn ellipse(edge: &Record, records: &HashMap<i64, &Record>) -> Option<EdgeGeometr
     if !ratio.is_finite()
         || *ratio == 0.0
         || !(major_length.is_finite() && major_length > 0.0)
-        || (normal.norm() - 1.0).abs() > EPS_ELLIPSE_FRAME
-        || (normal.dot(major) / major_length).abs() > EPS_ELLIPSE_FRAME
+        || (normal.norm() - 1.0).abs() > EPS_COARSE
+        || (normal.dot(major) / major_length).abs() > EPS_COARSE
     {
         return None;
     }
@@ -273,7 +266,7 @@ fn ellipse(edge: &Record, records: &HashMap<i64, &Record>) -> Option<EdgeGeometr
     let span = last - first;
     if !(first.is_finite() && last.is_finite())
         || span <= 0.0
-        || span > std::f64::consts::TAU + EPS_ELLIPSE_FRAME
+        || span > std::f64::consts::TAU + EPS_COARSE
     {
         return None;
     }
@@ -282,8 +275,8 @@ fn ellipse(edge: &Record, records: &HashMap<i64, &Record>) -> Option<EdgeGeometr
     } else {
         (*first, *last)
     };
-    if low.is_some_and(|low| u_low < low - EPS_ELLIPSE_RANGE)
-        || high.is_some_and(|high| u_high > high + EPS_ELLIPSE_RANGE)
+    if low.is_some_and(|low| u_low < low - EPS_EXACT)
+        || high.is_some_and(|high| u_high > high + EPS_EXACT)
     {
         return None;
     }

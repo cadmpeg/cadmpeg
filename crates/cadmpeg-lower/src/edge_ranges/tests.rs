@@ -13,11 +13,10 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, ProceduralCurveId, VertexId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::{
-    Edge, EdgeCarrier, EdgeEnds, IncreasingParameterInterval, Point, Vertex,
-};
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 
 const EPS_PARAMETER: f64 = 1.0e-12;
@@ -76,7 +75,8 @@ fn plan(ir: &CadIr, directed: bool) -> Option<EdgeRangePlan> {
     let arena = DecodeArena::new();
     let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
     let index = ModelIndex::new_model_only(ir);
-    unstated_edge_ranges(&ctx, &index, &ir.geometry, |_| directed).expect("no resource limit")
+    unstated_edge_ranges(&ctx, &index, &ir.geometry, |_| true, |_| directed)
+        .expect("no resource limit")
 }
 
 fn planned_range(mut ir: CadIr, directed: bool) -> Option<([f64; 2], bool)> {

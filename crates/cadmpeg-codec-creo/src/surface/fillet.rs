@@ -82,15 +82,6 @@ struct DecodedFilletSpline {
     params: Vec<f64>,
 }
 
-/// First two IEEE-754 bytes for a DICT-encoded coordinate prefix inside a
-/// `fillet_srf` record, adding `0xa4 -> 0xbfc0`.
-fn fillet_dict_head(prefix: u8) -> Option<u16> {
-    if prefix == 0xa4 {
-        return Some(0xbfc0);
-    }
-    scalar::dict_head(prefix)
-}
-
 fn constant_bits(selector: u8) -> Option<u64> {
     match selector {
         0x04 => Some(0x3fef_ffff_ffff_ffff),
@@ -102,29 +93,6 @@ fn constant_bits(selector: u8) -> Option<u64> {
         0x18 => Some(0),
         _ => None,
     }
-}
-
-fn decode_grouped_ieee(head: u8, view: &mut View<'_>, raw: &mut [u8; 8]) -> Option<()> {
-    let (base, first_lead) = if head < 0x32 {
-        (0x19_u8, 0x3c_u8)
-    } else {
-        (0x32_u8, 0xbc_u8)
-    };
-    let rank = head.checked_sub(base)?;
-    raw[0] = first_lead.checked_add(rank / 5)?;
-    match rank % 5 {
-        0 => raw[1..].copy_from_slice(view.take(7)?),
-        1 => {
-            let [second, fill] = view.array::<2>()?;
-            raw[1] = second;
-            raw[2..].fill(fill);
-        }
-        2 => raw[1..3].copy_from_slice(view.take(2)?),
-        3 => raw[1..4].copy_from_slice(view.take(3)?),
-        4 => raw[1..7].copy_from_slice(view.take(6)?),
-        _ => return None,
-    }
-    Some(())
 }
 
 #[derive(Clone, Copy)]
@@ -166,36 +134,19 @@ fn decode_scalar_run(
         (repeat > 0 && (!matches!(lane, ScalarLane::SurfaceRow) || repeat <= 127)).then_some(())?;
         return Some((value, repeat, end));
     }
-    let mut raw = [0_u8; 8];
-    match head {
+    let value = match head {
         0x00..=0x02 => {
             let selector = view.u8()?;
-            raw = lane.constant(selector)?.to_be_bytes();
+            let mut raw = lane.constant(selector)?.to_be_bytes();
             let tail_len = usize::from(head) + 1;
             let tail = view.take(tail_len)?;
             raw.get_mut(8 - tail_len..)?.copy_from_slice(tail);
+            scalar::be_f64(raw)
         }
-        0x03..=0x18 => raw = lane.constant(head)?.to_be_bytes(),
-        0x19..=0x4a => decode_grouped_ieee(head, &mut view, &mut raw)?,
-        0x4b..=0xdf => {
-            raw[..2].copy_from_slice(&fillet_dict_head(head)?.to_be_bytes());
-            raw[2..].copy_from_slice(view.take(6)?);
-        }
-        0xea => raw[..3].copy_from_slice(view.take(3)?),
-        0xeb if matches!(lane, ScalarLane::SurfaceRow) => {
-            raw[..4].copy_from_slice(view.take(4)?);
-        }
-        0xec => raw[..7].copy_from_slice(view.take(7)?),
-        0xed => raw.copy_from_slice(view.take(8)?),
-        0xee => {
-            let explicit = view.array::<3>()?;
-            (explicit[2] == 0xff).then_some(())?;
-            raw = [0xff; 8];
-            raw[..3].copy_from_slice(&explicit);
-        }
-        _ => return None,
-    }
-    let value = scalar::be_f64(raw);
+        0x03..=0x18 => f64::from_bits(lane.constant(head)?),
+        0xeb if matches!(lane, ScalarLane::Fillet) => return None,
+        _ => scalar::frame_scalar(head, &mut view)?,
+    };
     value
         .is_finite()
         .then_some((value, 1, offset.checked_add(view.read_len())?))

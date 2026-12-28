@@ -21,7 +21,7 @@ fn marker(id: usize, u_mm: f64, v_mm: f64) -> SketchInputEntity {
     );
     marker.feature_ref = Some("feature".into());
     marker.state_value = None;
-    marker.coordinates_m = cadmpeg_ir::units::FiniteVector::new([u_mm / 1000.0, v_mm / 1000.0]);
+    marker.coordinates_m = cadmpeg_ir::scalar::FiniteVector::new([u_mm / 1000.0, v_mm / 1000.0]);
     marker.links = None;
     marker
 }
@@ -38,7 +38,7 @@ fn exhaustive<'a>(
         .filter_map(|marker| {
             let [u, v] = marker
                 .coordinates_m
-                .map(cadmpeg_ir::units::FiniteVector::get)?;
+                .map(cadmpeg_ir::scalar::FiniteVector::get)?;
             let cell = quantize(Point2::new(u * 1000.0, v * 1000.0), QUANTUM).cells()?;
             Some((*marker, cell))
         })

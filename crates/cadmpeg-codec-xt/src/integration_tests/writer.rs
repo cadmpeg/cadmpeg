@@ -133,8 +133,8 @@ fn a_written_cube_reads_back_with_its_topology_and_preamble() {
         preamble
             .entries
             .iter()
-            .find(|entry| entry.key == b"SCH")
-            .map(|entry| String::from_utf8_lossy(entry.value).into_owned()),
+            .find(|entry| entry.key.as_ref() == b"SCH")
+            .map(|entry| String::from_utf8_lossy(entry.value.as_ref()).into_owned()),
         schema
     );
     let model = &decoded.ir().geometry;
@@ -486,6 +486,30 @@ fn a_coedge_with_two_pcurve_uses_keeps_the_first_and_charges_the_other() {
 }
 
 #[test]
+fn an_edge_on_an_offset_without_a_solved_form_is_written_as_a_fitted_curve() {
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    let curve = cadmpeg_test_support::cacheless::state_first_edge_as_an_offset(&mut ir);
+    let (bytes, report) = write(&ir).unwrap();
+    assert!(
+        report.losses.iter().any(|loss| {
+            loss.code == XtLossCode::WriterCurveFitted.kind()
+                && loss.message.contains(curve.as_str())
+        }),
+        "{:?}",
+        report.losses
+    );
+    let back = read(&bytes);
+    assert_eq!(back.ir().geometry.faces.len(), 6);
+    assert!(back
+        .ir()
+        .geometry
+        .edges
+        .iter()
+        .all(|edge| edge.curve().is_some()));
+    assert_eq!(vertex_positions(back.ir()), vertex_positions(&ir));
+}
+
+#[test]
 fn an_empty_model_reads_back_empty() {
     let ir = CadIr::empty();
     let (bytes, report) = write(&ir).unwrap();
@@ -624,7 +648,7 @@ fn an_edge_interval_a_reduced_cache_drops_is_charged() {
     )
     .expect("the blend fixture");
     ir.geometry.edges[0].set_param_range(Some(
-        cadmpeg_ir::topology::ParameterInterval::new([0.0, 0.0101]).unwrap(),
+        cadmpeg_ir::scalar::ParameterInterval::new([0.0, 0.0101]).unwrap(),
     ));
     let (_, report) = write(&ir).unwrap();
     assert!(report
@@ -993,7 +1017,7 @@ fn a_pcurve_beyond_the_reader_resolution_of_its_vertices_is_omitted_and_charged(
 #[test]
 fn a_pcurve_use_reads_back_in_the_direction_of_its_coedge() {
     use cadmpeg_ir::eval::admission::EvaluationAdmission;
-    use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+    use cadmpeg_ir::scalar::DirectedParameterRange;
     use cadmpeg_ir::topology::Sense;
     use cadmpeg_parasolid::test_support::pcurve::{coedge_ends, edge_line_pcurves_cube};
 
@@ -1189,7 +1213,7 @@ fn a_cached_procedural_curve_is_charged_as_reduced_to_its_cache() {
     };
     let charged = charged_messages(&ir, XtLossCode::WriterProceduralReducedToCarrier);
     assert_eq!(charged.len(), 1);
-    assert!(charged[0].contains("Exact"));
+    assert!(charged[0].contains("exact"));
 }
 
 #[test]

@@ -18,11 +18,11 @@ use cadmpeg_ir::design::configuration::{
     DesignConfiguration, MaterialOverride, MaterialRef, Overrides,
 };
 use cadmpeg_ir::design::ids::ConfigurationId;
-use cadmpeg_ir::document::SourceMeta;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Body;
+use cadmpeg_ir::SourceMeta;
 
 use crate::history::project::neutral_configuration_id;
 use crate::loss::SldprtLossCode;

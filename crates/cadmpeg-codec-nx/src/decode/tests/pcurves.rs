@@ -232,7 +232,7 @@ fn analytic_closed_isocurves_retain_the_native_full_turn() {
         let vertex = mint::<VertexId>("test:model:entity#nx:test:closed-vertex");
         ir.geometry.points.push(Point::new(
             point.clone(),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(3.0_f64.sqrt(), 0.0, 1.0))
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(3.0_f64.sqrt(), 0.0, 1.0))
                 .expect("a finite position is a point"),
             None,
         ));
@@ -298,7 +298,7 @@ fn analytic_closed_isocurves_retain_the_native_full_turn() {
         assert_eq!(
             ir.geometry.edges[0]
                 .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get),
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
             Some(range)
         );
         assert!(parameterization
@@ -782,13 +782,13 @@ fn pcurve_edge_admission_fails_closed_when_the_geometry_slice_is_empty() {
         ir.geometry.points.extend([
             Point::new(
                 start_point.clone(),
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                     .expect("a finite position is a point"),
                 None,
             ),
             Point::new(
                 end_point.clone(),
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
                     .expect("a finite position is a point"),
                 None,
             ),
@@ -1132,7 +1132,7 @@ fn move_poles(surface: &mut NurbsSurface, edit: impl Fn(usize, &mut Point3)) {
         .try_map_control_points(|index, pole| {
             let mut pole = pole.get();
             edit(index, &mut pole);
-            cadmpeg_ir::units::FinitePoint3::new(pole).ok_or_else(|| {
+            cadmpeg_ir::scalar::FinitePoint3::new(pole).ok_or_else(|| {
                 cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                     "control_points contains a non-finite point".into(),
                 )
@@ -1291,13 +1291,13 @@ fn edge_incidence_uses_only_declared_tolerances_at_large_scale() {
         ir.geometry.points.extend([
             Point::new(
                 start_point.clone(),
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 1.0))
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 1.0))
                     .expect("a finite position is a point"),
                 None,
             ),
             Point::new(
                 end_point.clone(),
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.005, 1.0))
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 0.005, 1.0))
                     .expect("a finite position is a point"),
                 None,
             ),
@@ -1415,13 +1415,13 @@ fn an_edge_endpoint_within_the_document_tolerance_keeps_its_curve_range() {
         ir.geometry.points.extend([
             Point::new(
                 start_point.clone(),
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                     .expect("a finite position is a point"),
                 None,
             ),
             Point::new(
                 end_point.clone(),
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.005, 0.0))
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 0.005, 0.0))
                     .expect("a finite position is a point"),
                 None,
             ),

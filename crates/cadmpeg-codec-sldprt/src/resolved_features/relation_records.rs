@@ -266,7 +266,7 @@ fn relation_measures_its_value(
             .iter()
             .find(|entity| entity.id() == entity_ref && is_finite_point(entity))?
             .coordinates_m
-            .map(cadmpeg_ir::units::FiniteVector::get)
+            .map(cadmpeg_ir::scalar::FiniteVector::get)
     };
     let [first, second] = relation.operands.as_slice() else {
         return false;
@@ -1032,10 +1032,7 @@ pub(super) fn bind_circle_dimension_centers(
     for scalar in &lane.scalars {
         scalars.insert(scalar.id.as_str(), scalar);
     }
-    let mut names = HashMap::new();
-    for name in &lane.names {
-        names.insert(name.id.as_str(), name.value.as_str());
-    }
+    let names = super::scalars::name_values(lane);
     for relation in relations.iter_mut().filter(|relation| {
         relation.family == FeatureInputRelationFamily::CircleDiameter
             && relation.operands.len() == 1
@@ -1153,10 +1150,7 @@ impl<'a> CircleHandleDrivers<'a> {
     pub(super) fn new(lane: &'a FeatureInputLane) -> Self {
         let mut sorted = lane.scalars.iter().collect::<Vec<_>>();
         sorted.sort_unstable_by_key(|left| left.offset);
-        let mut names = HashMap::new();
-        for name in &lane.names {
-            names.insert(name.id.as_str(), name.value.as_str());
-        }
+        let names = super::scalars::name_values(lane);
         let mut scalars = HashMap::new();
         for scalar in &sorted {
             scalars.entry(scalar.id.as_str()).or_insert(*scalar);
@@ -1246,10 +1240,7 @@ pub(super) fn bind_detached_relation_drivers(
     for scalar in &lane.scalars {
         scalars.insert(scalar.id.as_str(), scalar);
     }
-    let mut names = HashMap::new();
-    for name in &lane.names {
-        names.insert(name.id.as_str(), name.value.as_str());
-    }
+    let names = super::scalars::name_values(lane);
     let mut claimed = HashSet::new();
     for id in relations
         .iter()

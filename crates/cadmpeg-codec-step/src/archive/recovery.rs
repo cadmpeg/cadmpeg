@@ -7,7 +7,7 @@ use cadmpeg_core::{
     decode::{DecodeContext, View},
     CodecError,
 };
-use cadmpeg_ir::unknown::UnknownRecord;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 
 fn noncanonical(entry: &EntryRecord) -> bool {
     entry.uses_utf8_name_encoding()

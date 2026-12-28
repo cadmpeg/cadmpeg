@@ -139,7 +139,7 @@ fn nist_ftc_07_transfers_every_solid_face_carrier(decoded: &EditableDecodeResult
 }
 
 fn face_curve<'a>(
-    geometry: &'a cadmpeg_ir::document::Topology,
+    geometry: &'a cadmpeg_ir::brep::Topology,
     edge: &cadmpeg_ir::topology::Edge,
     surface: &str,
 ) -> &'a cadmpeg_ir::geometry::pcurve::Pcurve {

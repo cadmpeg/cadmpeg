@@ -313,7 +313,7 @@ fn controls(read: &ReadBinder, stating: &Stating<'_>) -> Controls {
                 && source
                     .subelements
                     .iter()
-                    .all(|name| name.as_str().contains("Face"))
+                    .all(|name| is_face_element(name.as_str()))
         });
     Controls {
         native_options,
@@ -417,10 +417,66 @@ fn stored(
     }
 }
 
+fn is_face_element(path: &str) -> bool {
+    let last = path.rsplit('.').next().unwrap_or(path);
+    last.strip_prefix("Face").is_some_and(|digits| {
+        !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+    })
+}
+
 fn omit(names: &[&str], stating: &Stating<'_>, losses: &mut Vec<LossNote>) {
     losses.push(FreecadLossCode::FeatureNativeValueOmitted.note(format!(
         "feature {}: {} are not stated in the design operation.",
         stating.feature,
         names.join(", ")
     )));
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Cursor;
+
+    use cadmpeg_ir::{Codec, DecodeOptions};
+
+    use crate::test_support::test_archive::archive;
+    use crate::FcstdCodec;
+
+    fn decode_binder(sub: &str) -> Vec<String> {
+        let document = format!(
+            r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2">
+ <Object type="Part::Box" name="Box"/>
+ <Object type="PartDesign::SubShapeBinder" name="Bind"/>
+</Objects>
+<ObjectData Count="2">
+ <Object name="Box"><Properties Count="3">
+  <Property name="Length" type="App::PropertyLength"><Float value="10"/></Property>
+  <Property name="Width" type="App::PropertyLength"><Float value="10"/></Property>
+  <Property name="Height" type="App::PropertyLength"><Float value="10"/></Property>
+ </Properties></Object>
+ <Object name="Bind"><Properties Count="2">
+  <Property name="Support" type="App::PropertyXLinkSubList"><XLinkSubList count="1"><XLink name="Box" sub="{sub}"/></XLinkSubList></Property>
+  <Property name="MakeFace" type="App::PropertyBool"><Bool value="true"/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#
+        );
+        FcstdCodec
+            .decode(
+                &mut Cursor::new(archive(&document)),
+                &DecodeOptions::default(),
+            )
+            .expect("decode")
+            .report()
+            .losses
+            .iter()
+            .map(|loss| loss.message.clone())
+            .collect()
+    }
+
+    #[test]
+    fn make_face_checks_last_element_not_substring() {
+        let my_face_edge = decode_binder("Body.MyFace.Edge3");
+        let sketch_edge = decode_binder("Body.Sketch.Edge3");
+        assert_eq!(my_face_edge, sketch_edge);
+    }
 }

@@ -2,7 +2,7 @@
 
 use cadmpeg_ir::design::ops::sheet_metal::{BendLineFace, BendZone, LineSide, RadiusSide};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use super::is_open_chain;
 use super::shown::{Cylinder, Flat, Fold, Sheet, Wall, WallPlace};

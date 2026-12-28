@@ -411,8 +411,14 @@ impl<'a> DesignIndex<'a> {
             }
             match container {
                 Container::Unstated { .. } => return None,
-                Container::Ordered { members, .. } => {
-                    for member in container.built().unwrap_or(members) {
+                Container::Ordered {
+                    members, rollback, ..
+                } => {
+                    let built = match rollback {
+                        None => members.as_slice(),
+                        Some(rollback) => rollback.built(members)?,
+                    };
+                    for member in built {
                         match member {
                             Member::Feature(feature) => {
                                 found.insert(feature.as_str());

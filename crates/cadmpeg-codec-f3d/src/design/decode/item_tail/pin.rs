@@ -104,11 +104,7 @@ impl ItemTails<'_> {
 
     fn typed(&self, index: u32, type_guid: &str) -> Option<&[u8]> {
         let index = u64::from(index);
-        self.types
-            .get(&index)?
-            .iter()
-            .any(|registered| registered.eq_ignore_ascii_case(type_guid))
-            .then_some(())?;
+        self.types.has(index, type_guid).then_some(())?;
         self.record(index)
     }
 }

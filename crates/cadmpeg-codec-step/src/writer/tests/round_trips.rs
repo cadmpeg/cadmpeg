@@ -384,7 +384,7 @@ fn align_sheet_edge_to_pcurve(
             .find(|point| point.id == point_id)
             .expect("sheet edge point")
             .set_position(
-                cadmpeg_ir::units::FinitePoint3::new(position)
+                cadmpeg_ir::scalar::FinitePoint3::new(position)
                     .expect("a finite position is a point"),
             );
     }
@@ -439,7 +439,7 @@ fn negative_cone_round_trip_preserves_point_set_and_face_sense() {
         .expect("written cone face");
     assert_eq!(written_face.sense, source_face_sense);
     for (u, v) in [(0.0, 0.0), (0.3, 0.7), (-1.2, 1.1), (2.5, -0.4)] {
-        let source_point = cadmpeg_ir::eval::decode::surface_point_solved(
+        let source_point = cadmpeg_ir::eval::decode::surface_point(
             cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
             &source,
             u,
@@ -447,7 +447,7 @@ fn negative_cone_round_trip_preserves_point_set_and_face_sense() {
         )
         .expect("source point")
         .get();
-        let written_point = cadmpeg_ir::eval::decode::surface_point_solved(
+        let written_point = cadmpeg_ir::eval::decode::surface_point(
             cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
             &written,
             -u,

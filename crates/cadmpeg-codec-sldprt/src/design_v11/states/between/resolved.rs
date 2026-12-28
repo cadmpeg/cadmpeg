@@ -25,8 +25,8 @@ use cadmpeg_ir::design::walk::{VisitMut, WalkMut};
 use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::ids::{EdgeId, FaceId, VertexId};
 use cadmpeg_ir::index::records::TopologyRecords;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds};
-use cadmpeg_ir::units::FinitePoint3;
 use serde_json::Value;
 
 use crate::brep::attrib::NativeIdentity;
@@ -657,14 +657,10 @@ impl<'a> Resolve<'a> {
         let mut corners = Vec::new();
         for pick in members.as_slice() {
             let lists = stored_lists(pick).unwrap_or_default();
-            let [first, second, ..] = lists.as_slice() else {
+            let Some(EntityRef::Edge(edge)) = records.entity(&lists) else {
                 return Ok(None);
             };
-            let edges = records.between(records.faces(first), records.faces(second));
-            let Some(edge) = sole(edges) else {
-                return Ok(None);
-            };
-            corners.push(records.corner(edge)?);
+            corners.push(records.corner(&edge)?);
         }
         Ok(Some(
             corners

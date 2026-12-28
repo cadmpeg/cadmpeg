@@ -942,19 +942,14 @@ fn measured_side(reader: &Reader<'_>, setback: &str, hops: &[Vec<u32>]) -> Optio
     };
     let context = reader.context;
     let holds = |list: &Vec<u32>, start: [f64; 3], end: [f64; 3]| {
-        let held = context
-            .names
-            .identities()
-            .iter()
-            .filter(|identity| identity.values.as_slice() == list.as_slice())
-            .filter_map(|identity| {
-                let geometry = context.surface_of(&identity.target)?.geometry.solved()?;
-                let near = |point: [f64; 3]| {
-                    let point = millimetres(point)?.get();
-                    Some(geometry.signed_distance(point)?.abs() <= EPS_SETBACK)
-                };
-                near(end)?.then(|| near(start)).flatten()
-            });
+        let held = context.names.faces_of(list).filter_map(|face| {
+            let geometry = context.surface_of(face)?.geometry.solved()?;
+            let near = |point: [f64; 3]| {
+                let point = millimetres(point)?.get();
+                Some(geometry.signed_distance(point)?.abs() <= EPS_SETBACK)
+            };
+            near(end)?.then(|| near(start)).flatten()
+        });
         sole::unanimous(held)
     };
     let measured = context.read.measured(reader.record, setback);
