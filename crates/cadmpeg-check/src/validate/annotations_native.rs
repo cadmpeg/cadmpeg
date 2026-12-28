@@ -8,10 +8,10 @@ use cadmpeg_core::error::readable;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationKey, AnnotationTarget, ExactnessNote};
+use cadmpeg_ir::document::native_view::{NativeEntity, NativeView};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::index::identities::{BorrowedIdentities, IdentitySet};
-use cadmpeg_ir::native::view::{NativeEntity, NativeView};
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 

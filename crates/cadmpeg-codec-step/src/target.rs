@@ -9,7 +9,8 @@ use cadmpeg_ir::codec::write::{
     ArenaCoverage, ArenaDisposition, ArenaDispositions, Consumption, EditSupport, EncodeInput,
     EncoderBackend, ExportBody, NativeDisposition, NativeDispositions, WritePath,
 };
-use cadmpeg_ir::codec::{CodecBackend, FormatId};
+use cadmpeg_ir::codec::CodecBackend;
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::native::NativeToken;
 
 use crate::dialect::{StepSchema, StepWriteTarget};

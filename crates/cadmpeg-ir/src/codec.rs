@@ -12,11 +12,12 @@
 //! [`CodecBackend`], so a codec cannot override an entry point and drop the
 //! enforcement.
 
+use crate::ids::FormatId;
 use std::fmt;
 
-use self::loss::DecodeLossCode;
 use crate::document::CadIr;
 use crate::native::NativeToken;
+use crate::report::loss::decode::DecodeLossCode;
 use crate::report::{
     check::Finding,
     decode::{Coverage, DecodeReport, DecodeTransfer, TransferLedger},
@@ -36,63 +37,6 @@ use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::Serialize;
-
-/// The stable registry format namespace of one codec, as a typed value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct FormatId(cadmpeg_core::text::StaticCodecId);
-
-impl FormatId {
-    /// Builds the format id for a registry namespace word, which is a codec
-    /// id (§2.2), returning `None` for any other text.
-    #[must_use]
-    pub const fn parse_static(namespace: &'static str) -> Option<Self> {
-        match cadmpeg_core::text::StaticCodecId::new(namespace) {
-            Some(id) => Some(Self(id)),
-            None => None,
-        }
-    }
-
-    /// The registry namespace word.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        self.0.as_str()
-    }
-
-    /// The namespace used to select native records for this format.
-    #[must_use]
-    pub const fn static_codec_id(self) -> cadmpeg_core::text::StaticCodecId {
-        self.0
-    }
-
-    /// The registry namespace word as a codec id.
-    #[must_use]
-    pub const fn codec(self) -> crate::design::names::CodecId {
-        crate::design::names::CodecId::from_static(self.0)
-    }
-}
-
-impl fmt::Display for FormatId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.pad(self.0.as_str())
-    }
-}
-
-/// Build a checked [`FormatId`] from a constant.
-///
-/// ```compile_fail
-/// let _ = cadmpeg_ir::format_id!("Step");
-/// ```
-#[macro_export]
-macro_rules! format_id {
-    ($id:expr) => {{
-        const STATIC_FORMAT_ID: $crate::codec::FormatId =
-            match $crate::codec::FormatId::parse_static($id) {
-                Some(id) => id,
-                None => panic!("a format id is a codec id"),
-            };
-        STATIC_FORMAT_ID
-    }};
-}
 
 /// How confident a codec is that it can handle a given byte prefix.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, DeserializeName)]
@@ -1167,8 +1111,6 @@ impl<C: CodecBackend + ?Sized> Codec for C {
 }
 
 mod dropped;
-#[doc(hidden)]
-pub mod loss;
 pub mod member;
 #[doc(hidden)]
 pub mod taken_names;

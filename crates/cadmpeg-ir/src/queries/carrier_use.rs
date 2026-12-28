@@ -16,13 +16,13 @@ use crate::geometry::{
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, Identity};
 use crate::index::identities::BorrowedIdentities;
+use crate::native::unknown::UnknownRecord;
 use crate::presentation::PresentationItem;
 use crate::schema::rewrite::typed::RewriteIdentities;
 use crate::schema::EntitySchema;
 use crate::topology::body_reach::{
     composite_segments, stated_support, BodyIndex, ReachedIds, UsedRecord,
 };
-use crate::unknown::UnknownRecord;
 
 #[derive(Clone, Copy)]
 pub enum CarrierUse<'a> {
@@ -488,7 +488,7 @@ pub(crate) fn unreached_carriers(
     }
     Ok(unreached(
         ctx,
-        crate::native::view::NativeView::new(ir, None),
+        crate::document::native_view::NativeView::new(ir, None),
         &ir.geometry,
     )?
     .into_iter()
@@ -544,7 +544,7 @@ impl<'a> ReachedCarriers<'a> {
 /// reaches, in that order, each in arena order.
 pub fn unreached<'a>(
     ctx: &DecodeContext<'_>,
-    view: crate::native::view::NativeView<'_>,
+    view: crate::document::native_view::NativeView<'_>,
     geometry: &'a crate::document::Topology,
 ) -> Result<Vec<CarrierUse<'a>>, CodecError> {
     let mut carriers = ReachedCarriers {

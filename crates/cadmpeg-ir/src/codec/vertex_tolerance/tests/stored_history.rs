@@ -7,7 +7,6 @@ use cadmpeg_core::decode::DecodePolicy;
 
 use super::super::{widen_measuring, Measured};
 use crate::annotations::{AnnotationBuilder, Annotations, StreamHandle};
-use crate::codec::loss::DecodeLossCode;
 use crate::design::evaluation::{StateBase, StateDelta};
 use crate::design::refs::RecordRef;
 use crate::document::{CadIr, Topology};
@@ -15,6 +14,7 @@ use crate::geometry::analytic::LineCurve;
 use crate::geometry::analytic::PlaneSurface;
 use crate::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::math::{Point3, Vector3};
+use crate::report::loss::decode::DecodeLossCode;
 use crate::report::loss::LossNote;
 use crate::test_support::design::{document, id};
 use crate::test_support::renamed_topology;
