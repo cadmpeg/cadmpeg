@@ -3427,7 +3427,7 @@ fn extend_related_design_records(
         &prereqs.construction_recipes,
         &design.design_parameter_scopes,
         &prereqs.design_component_naming_spaces,
-        &design.asm_histories,
+        asm_histories,
         &scope_histories,
     ));
     let owner_sources = owner_sources_res?;
