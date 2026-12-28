@@ -140,14 +140,30 @@ fn targets(feature: &Feature) -> Option<&Targets> {
 /// The steps of `features` whose target is each input body, by name, where
 /// the file saves `saved` solids.
 fn resolved(mut features: Vec<Feature>, saved: Option<usize>) -> Vec<String> {
-    project(&mut features, saved, &[], &[]);
-    features
+    let mut inferred = Vec::new();
+    let notes = project(&mut features, saved, &[], &[], &mut inferred);
+    let resolved: Vec<_> = features
         .iter()
         .filter(|feature| targets(feature) == Some(&Targets::All))
-        .map(|feature| {
-            let id = feature.id.as_str();
-            id.trim_start_matches("sldprt:model:feature#").to_owned()
-        })
+        .map(|feature| feature.id.as_str())
+        .collect();
+    assert_eq!(notes.len(), resolved.len());
+    assert_eq!(inferred.len(), resolved.len());
+    for (id, field) in &inferred {
+        let feature = features.iter().find(|feature| feature.id == *id).unwrap();
+        let mut value = &json::to_value(feature).unwrap();
+        for name in field.split('.') {
+            value = value.get(name).unwrap_or_else(|| panic!("{field}"));
+        }
+        assert_eq!(*value, json::to_value(Targets::All).unwrap());
+    }
+    for (note, id) in notes.iter().zip(&resolved) {
+        assert_eq!(note.code, SldprtLossCode::DesignBodyTargetAssumed.kind());
+        assert!(note.message.starts_with(&format!("{id}: ")), "{note:?}");
+    }
+    resolved
+        .iter()
+        .map(|id| id.trim_start_matches("sldprt:model:feature#").to_owned())
         .collect()
 }
 
@@ -359,21 +375,43 @@ fn the_regions_of_the_base_profile_count_its_solids() {
     ] {
         let base = extrude(BodyForm::Solid, Boolean::NewBody, profile());
         let mut steps = vec![step("base", base), join("join")];
-        project(&mut steps, Some(1), &sketches, &circles);
+        let notes = project(&mut steps, Some(1), &sketches, &circles, &mut Vec::new());
+        assert_eq!(notes.len(), usize::from(expected.is_some()));
         let all = targets(&steps[1]).filter(|targets| **targets == Targets::All);
         assert_eq!(all, expected);
+    }
+}
+
+/// A base of one region proves the count from the front, but the end of the
+/// program is not fixed where the number of saved solids is unread.
+#[test]
+fn a_base_of_one_region_leaves_the_target_unread_without_a_saved_count() {
+    let sketch_id = SketchId::mint("sldprt:model:sketch#profile").unwrap();
+    let profile = picked([PickTarget::Sketch(sketch_id)]);
+    let base = step("base", extrude(BodyForm::Solid, Boolean::NewBody, profile));
+    for (saved, expected) in [(Some(1), 1), (None, 0)] {
+        let mut steps = vec![base.clone(), cut("cut")];
+        let notes = project(
+            &mut steps,
+            saved,
+            &[sketch()],
+            &[circle("a", 0.0)],
+            &mut Vec::new(),
+        );
+        assert_eq!(notes.len(), expected);
+        assert_eq!(targets(&steps[1]) == Some(&Targets::All), saved.is_some());
     }
 }
 
 #[test]
 fn an_absent_or_resolved_target_stays() {
     let mut absent = None;
-    resolve(&mut absent);
+    assert!(!resolve(&mut absent));
     assert_eq!(absent, None);
     let named = PickTarget::FeatureResult(id("base"));
     let mut stated = Some(Targets::Selected(picked([named])));
     let before = stated.clone();
-    resolve(&mut stated);
+    assert!(!resolve(&mut stated));
     assert_eq!(stated, before);
 }
 
@@ -392,7 +430,7 @@ fn a_native_single_pick_resolves_but_two_picks_stay_unread() {
             ..unread()
         }));
         let before = targets.clone();
-        resolve(&mut targets);
+        assert_eq!(resolve(&mut targets), count == 1);
         let expected = if count == 1 {
             Some(Targets::All)
         } else {

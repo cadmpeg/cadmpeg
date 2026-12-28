@@ -19,16 +19,31 @@ use cadmpeg_ir::design::options::{
 };
 use cadmpeg_ir::design::regions::Arrangement;
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, Picks};
+use cadmpeg_ir::report::loss::LossNote;
+
+use crate::loss::SldprtLossCode;
+
+const OUTPUT: &str = "definition.operation.value.output.boolean.targets";
+const RIB: &str = "definition.operation.value.boolean.targets";
+const HOLE: &str = "definition.operation.value.targets";
 
 /// States the target of each Boolean feature and hole of `features` whose
 /// input is one solid. `features` are the built steps in order, and
-/// `saved_solids` is the number of solids after the last of them.
+/// `saved_solids` is the number of solids after the last of them, or `None`
+/// where that number is unread, which leaves each target as it is. Returns the
+/// loss notes of the targets that it states, and adds their fields to
+/// `inferred`.
 pub(super) fn project(
     features: &mut [Feature],
     saved_solids: Option<usize>,
     sketches: &[Sketch],
     entities: &[SketchEntity<Planar>],
-) {
+    inferred: &mut Vec<(FeatureId, &'static str)>,
+) -> Vec<LossNote> {
+    let mut notes = Vec::new();
+    if saved_solids.is_none() {
+        return notes;
+    }
     let effects = effects(features, |profile, nesting| {
         one_region(profile, nesting, sketches, entities)
     });
@@ -39,20 +54,27 @@ pub(super) fn project(
         if !single || feature.suppressed.is_none() {
             continue;
         }
-        let targets = match &mut feature.definition.operation {
-            FeatureOperation::Extrude(op) => boolean_targets(&mut op.output.boolean),
-            FeatureOperation::Revolve(op) => boolean_targets(&mut op.output.boolean),
-            FeatureOperation::Sweep(op) => boolean_targets(&mut op.output.boolean),
-            FeatureOperation::HelicalSweep(op) => boolean_targets(&mut op.output.boolean),
-            FeatureOperation::Loft(op) => boolean_targets(&mut op.output.boolean),
-            FeatureOperation::Rib(op) => boolean_targets(&mut op.boolean),
-            FeatureOperation::Hole(op) => Some(&mut op.targets),
-            _ => None,
+        let (targets, field) = match &mut feature.definition.operation {
+            FeatureOperation::Extrude(op) => (boolean_targets(&mut op.output.boolean), OUTPUT),
+            FeatureOperation::Revolve(op) => (boolean_targets(&mut op.output.boolean), OUTPUT),
+            FeatureOperation::Sweep(op) => (boolean_targets(&mut op.output.boolean), OUTPUT),
+            FeatureOperation::HelicalSweep(op) => (boolean_targets(&mut op.output.boolean), OUTPUT),
+            FeatureOperation::Loft(op) => (boolean_targets(&mut op.output.boolean), OUTPUT),
+            FeatureOperation::Rib(op) => (boolean_targets(&mut op.boolean), RIB),
+            FeatureOperation::Hole(op) => (Some(&mut op.targets), HOLE),
+            _ => continue,
         };
-        if let Some(targets) = targets {
-            resolve(targets);
+        if targets.is_some_and(resolve) {
+            notes.push(SldprtLossCode::DesignBodyTargetAssumed.note(format!(
+                "{}: the target of the feature is not read. Assumed: the feature targets the one \
+                 solid that the effects of the built steps and the number of solids in the file \
+                 leave before it",
+                feature.id
+            )));
+            inferred.push((feature.id.clone(), field));
         }
     }
+    notes
 }
 
 fn boolean_targets(boolean: &mut Option<Boolean>) -> Option<&mut Option<Targets>> {
@@ -62,12 +84,13 @@ fn boolean_targets(boolean: &mut Option<Boolean>) -> Option<&mut Option<Targets>
     }
 }
 
-fn resolve(targets: &mut Option<Targets>) {
+/// Whether `targets` was an unread target and is every input body now.
+fn resolve(targets: &mut Option<Targets>) -> bool {
     let Some(Targets::Selected(selection)) = targets else {
-        return;
+        return false;
     };
     if selection.at != Anchor::Input {
-        return;
+        return false;
     }
     let unresolved = match &selection.picks {
         Picks::Unread => true,
@@ -82,6 +105,7 @@ fn resolve(targets: &mut Option<Targets>) {
     if unresolved {
         *targets = Some(Targets::All);
     }
+    unresolved
 }
 
 /// Whether `profile` is one region of one sketch, so that its sweep is one

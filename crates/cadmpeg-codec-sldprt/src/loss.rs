@@ -488,6 +488,8 @@ pub(crate) enum SldprtLossCode {
     /// Extrude face offsets whose sense is not established (open item DI-130).
     DesignExtrudeOffsetSenseUnread,
     DesignBodySelectionAssumed,
+    /// Unread targets taken to be the one solid before the feature.
+    DesignBodyTargetAssumed,
     DesignHoleBodyIdentifiersNative,
     DesignSweepLawAssumed,
     DesignHoleBodyChainAssumed,
@@ -1030,6 +1032,7 @@ impl SldprtLossCode {
             Self::DesignExtrudeDraftSenseUnread => "design.extrude-draft-sense-unread",
             Self::DesignExtrudeOffsetSenseUnread => "design.extrude-offset-sense-unread",
             Self::DesignBodySelectionAssumed => "design.body-selection-assumed",
+            Self::DesignBodyTargetAssumed => "design.body-target-assumed",
             Self::DesignHoleBodyIdentifiersNative => "design.hole-body-identifiers-native",
             Self::DesignSweepLawAssumed => "design.sweep-law-assumed",
             Self::DesignHoleBodyChainAssumed => "design.hole-body-chain-assumed",
@@ -1449,6 +1452,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeDraftSenseUnread
             | Self::DesignExtrudeOffsetSenseUnread
             | Self::DesignBodySelectionAssumed
+            | Self::DesignBodyTargetAssumed
             | Self::DesignHoleBodyIdentifiersNative
             | Self::DesignSweepLawAssumed
             | Self::DesignHoleBodyChainAssumed
@@ -1717,6 +1721,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeDraftSenseUnread
             | Self::DesignExtrudeOffsetSenseUnread
             | Self::DesignBodySelectionAssumed
+            | Self::DesignBodyTargetAssumed
             | Self::DesignHoleBodyIdentifiersNative
             | Self::DesignSweepLawAssumed
             | Self::DesignHoleBodyChainAssumed
@@ -2434,6 +2439,7 @@ mod tests {
                 "design.extrude-draft-sense-unread",
                 "design.extrude-offset-sense-unread",
                 "design.body-selection-assumed",
+                "design.body-target-assumed",
                 "design.hole-body-identifiers-native",
                 "design.sweep-law-assumed",
                 "design.hole-body-chain-assumed",

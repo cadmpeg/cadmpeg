@@ -1065,12 +1065,13 @@ pub(crate) fn project(
     };
     // The stored states settle some Boolean operations, which count here.
     let steps = built.unwrap_or(timeline.features.len());
-    body_targets::project(
+    losses.extend(body_targets::project(
         &mut timeline.features[..steps],
         ends_at.and(saved_solids),
         &sketches.records,
         &sketches.entities,
-    );
+        &mut inferred,
+    ));
     losses.extend(typed::extrude_profiles_differ(
         &typed.extrude_profiles_differ,
         &timeline.features,
