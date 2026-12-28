@@ -2031,6 +2031,30 @@ sha256 = "eac5ba3cb11c25530b46c7edfbc22b39df1d834578a38f2e300c7b80f6e6c41a"
 notes = "CC0 Fusion API save. One Cut/Paste Bodies moves a 20 x 20 x 10 mm box of the root into a component whose occurrence is at y = +40 mm."
 
 [[file]]
+filename = "f3d/cut_paste_between_turned_components.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-28"
+license = "CC0-1.0"
+sha256 = "efad74eb22c43def9ea1f3bc0f478957bfbcbef99a5c8586d04ce4d681d80b0c"
+notes = "CC0 Fusion API save. One Cut/Paste Bodies moves an L-shaped body between two components whose occurrences have different rotations and translations."
+
+[[file]]
+filename = "f3d/cut_paste_between_turned_components_exchanged.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-28"
+license = "CC0-1.0"
+sha256 = "77bc4037a41467aa9780d5f11769d663b6ed29bc891be793d09f00cac0079975"
+notes = "CC0 Fusion API save. As cut_paste_between_turned_components.f3d, with the placements of the two occurrences exchanged."
+
+[[file]]
 filename = "f3d/reverse_normal_revolve.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

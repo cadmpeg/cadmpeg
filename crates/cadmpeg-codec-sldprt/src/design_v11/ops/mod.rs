@@ -39,7 +39,7 @@ use super::profile_check::Difference;
 use super::swept::{changes_body, Context};
 use crate::loss::SldprtLossCode;
 use crate::records;
-pub(super) use swept::{BOOLEAN_FIELD, UNREAD_BOOLEAN};
+pub(super) use swept::{BOOLEAN_FIELD, OWN_BOOLEAN_FIELD, UNREAD_BOOLEAN};
 
 #[derive(Default)]
 pub(super) struct Foreign {
@@ -72,6 +72,10 @@ pub(super) struct Out {
     sweep_paths: Vec<FeatureId>,
     sweep_laws: Vec<FeatureId>,
     sweep_walls: Vec<FeatureId>,
+    /// The surface features whose closing words or boxes are read.
+    surface_words: Vec<FeatureId>,
+    /// The surface offsets whose side rests on their reversal flag.
+    offset_sides: Vec<FeatureId>,
     draft_roles: Vec<FeatureId>,
     /// The drafts whose object names parting edges and no face.
     draft_edges: Vec<FeatureId>,
@@ -122,6 +126,8 @@ pub(super) struct Out {
     helix_frames: Vec<FeatureId>,
     /// The flexes with a trim plane outside their bodies.
     flex_trims: Vec<FeatureId>,
+    /// The thickens whose side and merge follow from their words.
+    thicken_words: Vec<FeatureId>,
 }
 
 /// The operands whose missing reading has a loss code of its own.
@@ -311,6 +317,16 @@ impl Out {
                 NamedCount::of(features),
             )));
         }
+        if !self.thicken_words.is_empty() {
+            let features = self.thicken_words.iter();
+            notes.push(SldprtLossCode::DesignThickenWordsAssumed.note(format!(
+                "the word after the thickness of a thicken is read as its side, `1` against the \
+                 normal of the surface, as the plates of a stored solid lie, and `0` along it, and \
+                 the next word as the merge of the result; {} thickens rest on it: {}",
+                self.thicken_words.len(),
+                NamedCount::of(features),
+            )));
+        }
         if !self.extension_methods.is_empty() {
             notes.push(SldprtLossCode::DesignExtensionMethodAssumed.note(format!(
                 "{} surface extensions store no method that the decoder reads: {}. Assumed: one \
@@ -427,6 +443,27 @@ impl Out {
                 NamedCount::of(features)
             )),
             );
+        }
+        if !self.offset_sides.is_empty() {
+            let features = self.offset_sides.iter();
+            notes.push(SldprtLossCode::DesignOffsetSideAssumed.note(format!(
+                "{} surface offsets are taken along the normals of their faces, or against them \
+                 where the last word of the object is 1; the normal that this word refers to is \
+                 not established (DI-126): {}",
+                self.offset_sides.len(),
+                NamedCount::of(features)
+            )));
+        }
+        if !self.surface_words.is_empty() {
+            let features = self.surface_words.iter();
+            notes.push(SldprtLossCode::DesignSurfaceWordsAssumed.note(format!(
+                "the closing words of a surface feature are read as its solid, its merge or its \
+                 closed gap, and the boxes of a trim as the pieces that it \
+                 keeps, because the features that follow agree with this reading; {} features \
+                 rest on it: {}",
+                self.surface_words.len(),
+                NamedCount::of(features)
+            )));
         }
         if !self.sweep_options.is_empty() {
             notes.push(SldprtLossCode::FeatureSweepOptionsRetained.note(format!(
@@ -637,11 +674,24 @@ pub(super) fn merge_unread(
     merged
 }
 
+/// Whether a boundary feature makes a surface. The history writes a solid boundary as a `Boundary`
+/// element and a boundary surface as a `Feature` element.
+fn boundary_surface(record: &records::Feature) -> bool {
+    record.input_class.as_deref() == Some("moNetBlend_c") && record.xml_tag == "Feature"
+}
+
 pub(super) fn adds_material(record: &records::Feature) -> bool {
-    matches!(
-        record.input_class.as_deref(),
-        Some("moRevolution_c" | "moRevolutionThin_c" | "moSweep_c" | "moBlend_c" | "moNetBlend_c")
-    )
+    !boundary_surface(record)
+        && matches!(
+            record.input_class.as_deref(),
+            Some(
+                "moRevolution_c"
+                    | "moRevolutionThin_c"
+                    | "moSweep_c"
+                    | "moBlend_c"
+                    | "moNetBlend_c"
+            )
+        )
 }
 
 fn by_operand<'u>(
@@ -745,7 +795,7 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
         .map(|(hole, profile)| (hole.id.clone(), profile))
         .collect();
     let mut body = false;
-    for feature in features {
+    for feature in features.iter_mut() {
         let before = body;
         body |= changes_body(feature, context.read);
         if matches!(
@@ -804,7 +854,62 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
             native_parents(context, feature, record);
         }
     }
+    join_no_solid(features, context, &mut out);
     out
+}
+
+/// The merge word of a thicken can stay set where no solid stands before the thicken, which then
+/// makes a new body.
+fn join_no_solid(features: &mut [Feature], context: &Context<'_>, out: &mut Out) {
+    use cadmpeg_ir::design::options::Boolean;
+
+    let place = |feature: &Feature| context.order.get(&feature.id).copied();
+    let solids = features
+        .iter()
+        .filter(|feature| !feature.is_suppressed() && makes_solid(&feature.definition.operation));
+    let Some(first) = solids.filter_map(place).min() else {
+        return;
+    };
+    for feature in features.iter_mut() {
+        let earlier = place(feature).is_some_and(|place| place <= first);
+        if let FeatureOperation::Thicken(thicken) = &mut feature.definition.operation {
+            if earlier && matches!(thicken.boolean, Some(Boolean::Apply { .. })) {
+                thicken.boolean = Some(Boolean::NewBody);
+                let path = "definition.operation.value.boolean";
+                out.inferred.push((feature.id.clone(), path));
+            }
+        }
+    }
+}
+
+const BASE_FLANGE_KIND: &str = "sldprt:base_flange";
+
+/// Whether `operation` makes a solid where none stands before it. An operation whose result the
+/// decoder does not know counts as one that does, and so does a knit that can close into a solid.
+fn makes_solid(operation: &FeatureOperation) -> bool {
+    use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
+    use cadmpeg_ir::design::options::Solidify;
+
+    if let Some(output) = operation.solid_output() {
+        return output.body != Some(cadmpeg_ir::design::options::BodyForm::Sheet);
+    }
+    match operation {
+        // The other kinds change a wall.
+        FeatureOperation::SheetMetal(sheet) => match &sheet.kind {
+            SheetMetalKind::Wall { .. } => true,
+            SheetMetalKind::Native(kind) => kind.as_str() == BASE_FLANGE_KIND,
+            _ => false,
+        },
+        FeatureOperation::Knit(knit) => knit.output.solid != Some(Solidify::Sheet),
+        FeatureOperation::Thicken(_)
+        | FeatureOperation::Primitive(_)
+        | FeatureOperation::BoundaryFill(_)
+        | FeatureOperation::Form(_)
+        | FeatureOperation::Stored { .. }
+        | FeatureOperation::Unresolved { .. }
+        | FeatureOperation::Native { marker: None, .. } => true,
+        _ => false,
+    }
 }
 
 pub(super) fn break_corners(
