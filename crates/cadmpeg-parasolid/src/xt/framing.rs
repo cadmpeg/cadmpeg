@@ -46,12 +46,22 @@ impl FixedRecordFrame {
 
 /// The offsets where the identity of the record at `pos` can start: after the
 /// type tag, and after a `0xff` escape byte that follows the tag.
-fn identity_starts(stream: &[u8], pos: usize) -> impl Iterator<Item = usize> {
+pub(crate) fn identity_starts(
+    stream: &[u8],
+    pos: usize,
+    escaped_first: bool,
+) -> impl Iterator<Item = usize> {
     let direct = pos.checked_add(2);
     let escaped = direct
         .filter(|at| stream.get(*at) == Some(&0xff))
         .and_then(|at| at.checked_add(1));
-    direct.into_iter().chain(escaped)
+    if escaped_first {
+        [escaped, direct]
+    } else {
+        [direct, escaped]
+    }
+    .into_iter()
+    .flatten()
 }
 
 pub(crate) fn fixed_record_frames<'a>(
@@ -62,7 +72,7 @@ pub(crate) fn fixed_record_frames<'a>(
     fixed_record_kind(layout, stream, pos)
         .into_iter()
         .flat_map(move |(kind, len)| {
-            identity_starts(stream, pos).filter_map(move |identity_at| {
+            identity_starts(stream, pos, false).filter_map(move |identity_at| {
                 fixed_record_frame(layout, stream, pos, (kind, len), identity_at)
             })
         })
@@ -190,7 +200,7 @@ fn chart_header(stream: &[u8], pos: usize) -> bool {
         let (xmt, _) = read_xmt(stream, at.checked_add(4)?)?;
         NonNullXmt::try_from(xmt).ok().map(|_| ())
     };
-    identity_starts(stream, pos).any(|at| header(at).is_some())
+    identity_starts(stream, pos, false).any(|at| header(at).is_some())
 }
 
 fn feature_frame(stream: &[u8], pos: usize) -> bool {
@@ -214,7 +224,7 @@ pub(crate) fn owned_frame<const N: usize>(
         tail(&mut at)?;
         stream.get(pos..at).map(|_| ())
     };
-    identity_starts(stream, pos).any(|identity_at| frame(identity_at).is_some())
+    identity_starts(stream, pos, false).any(|identity_at| frame(identity_at).is_some())
 }
 
 pub(crate) fn read_sequence_at<const N: usize>(stream: &[u8], at: &mut usize) -> Option<[u32; N]> {

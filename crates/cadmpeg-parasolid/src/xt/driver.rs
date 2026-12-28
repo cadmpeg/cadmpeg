@@ -102,11 +102,10 @@ use crate::xt::project::{
     annotate_node, bound_trim_range_solved, canonical_pcurve_trim_range, classify_body_kinds,
     copy_endpoint_witnesses, curve_tag, decoded_tolerance, emit_topology,
     extend_endpoint_witnesses, extend_linear_pcurve_domains, finalize_point_topology,
-    move_trims_into_pcurve_domains, ordered_curve_candidates, ordered_point_candidates,
-    ordered_surface_candidates, retain_live_unknown_links, retain_unresolved_topology_carriers,
-    surface_tag, unknown_stream_record, ChainCutLoops, DerivedBodyKind, OffsetEmitter,
-    TopologyBudgets, TopologyLosses, TopologyProjection, TopologyStream, UnresolvedTopologyStream,
-    XtProjectionHost,
+    move_trims_into_pcurve_domains, ordered_curve_candidates, ordered_surface_candidates,
+    retain_live_unknown_links, retain_unresolved_topology_carriers, surface_tag,
+    unknown_stream_record, ChainCutLoops, DerivedBodyKind, OffsetEmitter, TopologyBudgets,
+    TopologyLosses, TopologyProjection, TopologyStream, UnresolvedTopologyStream, XtProjectionHost,
 };
 use crate::xt::record::FixedLayout;
 use crate::xt::topology::{
@@ -593,6 +592,7 @@ struct StreamCarriers {
     pcurves_by_xmt: BTreeMap<u32, PcurveId>,
     pcurve_supports_by_xmt: BTreeMap<u32, SurfaceId>,
     trim_ranges: BTreeMap<u32, [f64; 2]>,
+    extended_pcurve_domains: BTreeMap<PcurveId, [f64; 2]>,
     pending_blend_supports: Vec<(usize, [u32; 2], [f64; 2])>,
     pending_blend_spines: Vec<(usize, u32)>,
     pending_ext11_support_uv: Vec<PendingExt11SupportUv>,
@@ -1452,35 +1452,35 @@ fn emit_points_and_surfaces(
         surfaces_by_xmt,
         ..
     } = carriers;
-    for (pi, (position, node)) in ordered_point_candidates(graph).into_iter().enumerate() {
-        let key = host.profiles.identity.carrier_key(pi, Some(node.xmt()));
-        let pid: PointId = scope.id_from_display_kind(
-            host.profiles.identity.kind(XtIdentityKind::PointCarrier),
-            key,
-        )?;
-        let vid: VertexId = scope.id_from_display_kind(
-            host.profiles.identity.kind(XtIdentityKind::VertexCarrier),
-            key,
-        )?;
-        annotate_node(
-            annotations,
-            &pid,
-            source_stream,
-            node,
-            label_for(projection, XtProjectionSite::Point, "POINT"),
-        );
-        write_fields(annotations, projection, XtProjectionSite::Point, &pid)?;
+    points_by_xmt.extend(crate::xt::transfer::insert_point_carriers(
+        graph,
+        scope,
+        host.profiles.identity,
+        |pid, key, position, node| {
+            let vid: VertexId = scope.id_from_display_kind(
+                host.profiles.identity.kind(XtIdentityKind::VertexCarrier),
+                key,
+            )?;
+            annotate_node(
+                annotations,
+                &pid,
+                source_stream,
+                node,
+                label_for(projection, XtProjectionSite::Point, "POINT"),
+            );
+            write_fields(annotations, projection, XtProjectionSite::Point, &pid)?;
 
-        ir.geometry
-            .points
-            .push(Point::new(pid.clone(), position, None));
+            ir.geometry
+                .points
+                .push(Point::new(pid.clone(), position, None));
 
-        ir.geometry
-            .vertices
-            .push(Vertex::new(vid.clone(), pid.clone()));
-        points_by_xmt.insert(node.xmt(), pid);
-        counts.points += 1;
-    }
+            ir.geometry
+                .vertices
+                .push(Vertex::new(vid.clone(), pid.clone()));
+            counts.points += 1;
+            Ok(pid)
+        },
+    )?);
     for (fi, (geometry, node)) in ordered_surface_candidates(graph).into_iter().enumerate() {
         match &geometry {
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_)) => counts.planes += 1,
@@ -1798,9 +1798,12 @@ fn emit_curves(
             CurveGeometry::Solved(SolvedCurveGeometry::Transformed(_)) => {}
             CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. }) => {}
         }
-        let id: CurveId = scope.id_from_display_kind(
-            host.profiles.identity.kind(XtIdentityKind::Curve),
-            host.profiles.identity.carrier_key(ci, Some(node.xmt())),
+        let id: CurveId = crate::xt::transfer::mint_carrier_id(
+            scope,
+            host.profiles.identity,
+            XtIdentityKind::Curve,
+            ci,
+            Some(node.xmt()),
         )?;
         annotate_node(
             annotations,
@@ -1823,11 +1826,12 @@ fn emit_curves(
     }
     for (ci, crv) in nurbs_curves.iter().enumerate() {
         counts.nurbs_curves += 1;
-        let id: CurveId = scope.id_from_display_kind(
-            host.profiles.identity.kind(XtIdentityKind::NurbsCurve),
-            host.profiles
-                .identity
-                .carrier_key(ci, graph.at_pos(crv.pos).map(Node::xmt)),
+        let id: CurveId = crate::xt::transfer::mint_carrier_id(
+            scope,
+            host.profiles.identity,
+            XtIdentityKind::NurbsCurve,
+            ci,
+            graph.at_pos(crv.pos).map(Node::xmt),
         )?;
         if *record_provenance {
             annotations.note(
@@ -3270,6 +3274,7 @@ fn settle_stream_carriers(
         pcurves_by_xmt,
         pcurve_supports_by_xmt,
         trim_ranges,
+        extended_pcurve_domains,
         pending_blend_supports,
         chart_fit_tolerances,
         pending_intersection_supports,
@@ -3295,7 +3300,9 @@ fn settle_stream_carriers(
         pcurve_supports_by_xmt,
         trim_ranges,
     )?;
-    let extended_pcurves = extend_linear_pcurve_domains(ir, pcurves_by_xmt, trim_ranges)?;
+    let (extended_pcurves, original_domains) =
+        extend_linear_pcurve_domains(ir, pcurves_by_xmt, trim_ranges)?;
+    *extended_pcurve_domains = original_domains;
     if extended_pcurves > 0 {
         native_facts.push(XtLoss::PcurveDomainExtended {
             stream: si,
@@ -3389,6 +3396,7 @@ fn project_stream_topology(
         pcurves_by_xmt,
         pcurve_supports_by_xmt,
         trim_ranges,
+        extended_pcurve_domains,
         chart_fit_tolerances,
         ..
     } = carriers;
@@ -3443,6 +3451,7 @@ fn project_stream_topology(
             trimmed_curves: &view.trimmed_curves,
             surface_curves: &view.surface_curves,
             trim_ranges,
+            extended_pcurve_domains,
             chart_fit_tolerances,
             source_stream,
             intersection_starts,
