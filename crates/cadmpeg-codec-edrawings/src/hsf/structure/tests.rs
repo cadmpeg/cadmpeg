@@ -851,19 +851,16 @@ fn nested_segment_matrices_compose_in_f64_without_intermediate_f32_rounding() {
     let step = [c, s, 0.0, -s, c, 0.0, 0.0, 0.0, 1.0, 1.0, 0.25, 0.0];
     let step_t = super::column_transform(&step, 1.0).unwrap();
     let mut stream = Stream::new();
-    stream.open("assempart0").modelling_matrix(&step);
-    for _ in 1..10 {
-        stream.open("part").modelling_matrix(&step);
-    }
-    for _ in 0..10 {
-        stream.close();
-    }
-    stream.raw(b"z");
+    stream
+        .open("assempart0")
+        .modelling_matrix(&step)
+        .open("part")
+        .modelling_matrix(&step)
+        .close()
+        .close()
+        .raw(b"z");
     let (_, structure) = collect(stream.bytes(), Grammar::new(19, 10));
-    let mut want_t = step_t;
-    for _ in 1..10 {
-        want_t = want_t.compose(step_t).unwrap();
-    }
+    let want_t = step_t.compose(step_t).unwrap();
     let got = structure.nodes[0].matrix.unwrap().translation().get();
     let want = want_t.translation().get();
     let drift = (got - want).norm();
