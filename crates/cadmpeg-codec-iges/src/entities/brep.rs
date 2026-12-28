@@ -344,12 +344,22 @@ fn resolve_pcurve(
         shared.precision,
     );
     let periodic = super::trimming::periodic_surface_parameters(support.geometry);
-    let outside_support = super::trimming::pcurve_bounds_on_support(
+    let pcurve_curve_id = crate::ids::curve(&crate::ids::Stem::directory(sequence));
+    let outside_support = super::trimming::pcurve_bounds_on_support_with_source(
         index,
-        support.id,
+        &super::trimming::PcurveSupport {
+            surface_id: support.id,
+            geometry: support.geometry,
+            factor: support.factor,
+        },
+        &pcurve_curve_id,
         (&use_.0, use_.1),
-        (intervals, periodic),
-        tolerance,
+        (intervals, periodic, tolerance),
+        &super::trimming::PcurveSource {
+            entries: shared.entries,
+            records: shared.records,
+            precision: shared.precision,
+        },
         ctx,
     )? != super::trimming::PcurveBounds::Within;
     Ok(Some(ResolvedPcurve {

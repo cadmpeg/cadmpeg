@@ -5195,6 +5195,21 @@ impl DesignParameterScope {
             && self.coil_has_ten_reference_compact_prologue()
     }
 
+    /// Frame length that this Coil scope has with the prefix word of its
+    /// prologue, which the unprefixed prologue omits.
+    pub fn coil_prefixed_frame_length(&self) -> Option<u64> {
+        use crate::layout::{
+            coil_long_scope_fixed_prologue as unprefixed,
+            coil_ten_reference_compact_prologue as prefixed,
+        };
+        let omitted = if self.coil_operation_at(unprefixed::OPERATION) {
+            u64_from_index(prefixed::OPERATION - unprefixed::OPERATION)
+        } else {
+            0
+        };
+        self.frame_length().checked_add(omitted)
+    }
+
     fn coil_has_ten_reference_compact_prologue(&self) -> bool {
         self.kind() == DesignFeatureKind::CoilPrimitive
             && self.reference_members().len() == 10

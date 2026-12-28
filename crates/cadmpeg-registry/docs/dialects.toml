@@ -2787,3 +2787,177 @@ title = "Unrecognized DWF input"
 unknown_kind = "detect-unreachable"
 discriminants = { container = "unmatched" }
 witness = "code:crates/cadmpeg-codec-dwf/src/container.rs"
+
+# --------------------------------------------------------------------------
+# ECAD-MCAD IDF (.emn, .emp)
+# --------------------------------------------------------------------------
+# Intermediate Data Format (IDF 2.0, 3.0, and 4.0) plain-text ECAD-MCAD
+# board (`.emn`), panel (`.emn`), and library (`.emp`) exchange files open
+# with `.HEADER` followed by `BOARD_FILE`, `PANEL_FILE`, or `LIBRARY_FILE`
+# and a numeric specification version (`2.0`, `3.0`, or `4.0`).
+[format.idf]
+complete = false
+
+[[dialect]]
+id = "idf:board-2.0"
+title = "IDF 2.0 board exchange file (.emn)"
+discriminants = { header = ".HEADER", file_type = "BOARD_FILE", version = "2.0" }
+witness = "spec:docs/formats/idf.md"
+
+[[dialect]]
+id = "idf:board-3.0"
+title = "IDF 3.0 board exchange file (.emn)"
+discriminants = { header = ".HEADER", file_type = "BOARD_FILE", version = "3.0" }
+witness = "spec:docs/formats/idf.md"
+
+[[dialect]]
+id = "idf:board-4.0"
+title = "IDF 4.0 board exchange file (.emn)"
+discriminants = { header = ".HEADER", file_type = "BOARD_FILE", version = "4.0" }
+witness = "spec:docs/formats/idf.md"
+
+[[dialect]]
+id = "idf:panel-3.0"
+title = "IDF 3.0 panel exchange file (.emn)"
+discriminants = { header = ".HEADER", file_type = "PANEL_FILE", version = "3.0" }
+witness = "spec:docs/formats/idf.md"
+
+[[dialect]]
+id = "idf:library-2.0"
+title = "IDF 2.0 library exchange file (.emp)"
+discriminants = { header = ".HEADER", file_type = "LIBRARY_FILE", version = "2.0" }
+witness = "spec:docs/formats/idf.md"
+
+[[dialect]]
+id = "idf:library-3.0"
+title = "IDF 3.0 library exchange file (.emp)"
+discriminants = { header = ".HEADER", file_type = "LIBRARY_FILE", version = "3.0" }
+witness = "spec:docs/formats/idf.md"
+
+[[dialect]]
+id = "idf:library-4.0"
+title = "IDF 4.0 library exchange file (.emp)"
+discriminants = { header = ".HEADER", file_type = "LIBRARY_FILE", version = "4.0" }
+witness = "spec:docs/formats/idf.md"
+
+[[dialect]]
+# `.HEADER`-framed IDF files whose version token is outside 2.0, 3.0, and 4.0
+# (or panel files outside 3.0) recover under idf:unknown with an explicit
+# `idf/header.unknown-version` loss. Non-IDF inputs return Confidence::No and
+# CodecError::WrongFormat.
+id = "idf:unknown"
+unknown_kind = "recovered-residual"
+title = "IDF file with an unrecognized version or panel-version combination"
+discriminants = { header = ".HEADER", version = "unrecognized" }
+witness = "code:crates/cadmpeg-codec-idf/src/dialect.rs"
+
+# --------------------------------------------------------------------------
+# ProSTEP iViP EDMD / IDX (.idx)
+# --------------------------------------------------------------------------
+# XML documents rooted at `<EDMDDataSet>` (with optional XML namespace prefix
+# such as `foundation:EDMDDataSet` or default `http://www.prostep.org/EDMD`).
+# Schema revisions are identified by `<Header>/<Version>` across PSI 5 v2, v3,
+# v4.0, and v4.5.
+[format.idx]
+complete = false
+
+[[dialect]]
+id = "idx:v2"
+title = "ProSTEP iViP EDMD / IDX v2.x XML exchange"
+discriminants = { root_element = "EDMDDataSet", version = "2 or 2.*" }
+witness = "spec:docs/formats/idx.md"
+
+[[dialect]]
+id = "idx:v3"
+title = "ProSTEP iViP EDMD / IDX v3.x XML exchange"
+discriminants = { root_element = "EDMDDataSet", version = "3 or 3.*" }
+witness = "spec:docs/formats/idx.md"
+
+[[dialect]]
+id = "idx:v4"
+title = "ProSTEP iViP EDMD / IDX v4.0 XML exchange"
+discriminants = { root_element = "EDMDDataSet", version = "4 or 4.0..4.4" }
+witness = "spec:docs/formats/idx.md"
+
+[[dialect]]
+id = "idx:v4.5"
+title = "ProSTEP iViP EDMD / IDX v4.5 XML exchange"
+discriminants = { root_element = "EDMDDataSet", version = "4.5 or 4.5.*" }
+witness = "spec:docs/formats/idx.md"
+
+[[dialect]]
+id = "idx:unknown"
+unknown_kind = "recovered-residual"
+title = "ProSTEP iViP EDMD / IDX XML document with missing or unrecognized version"
+discriminants = { root_element = "EDMDDataSet", version = "absent or outside 2.x..4.5" }
+witness = "code:crates/cadmpeg-codec-idx/src/dialect.rs"
+
+
+# --------------------------------------------------------------------------
+# OpenSCAD (.csg, .scad)
+# --------------------------------------------------------------------------
+# An OpenSCAD source file is either an evaluated CSG tree (.csg) of built-in
+# CSG/primitive/matrix calls without script declarations or assignments, or a
+# parametric script (.scad) carrying parameter assignments, module/function
+# declarations, include/use directives, control flow, parametric transforms,
+# or user module invocations.
+[format.openscad]
+complete = false
+aliases = ["csg", "scad"]
+
+[[dialect]]
+id = "openscad:csg"
+title = "OpenSCAD evaluated CSG tree (.csg)"
+discriminants = { form = "evaluated-csg", syntax = "built-in CSG/primitive/multmatrix call tree with no script declarations, assignments, or control flow" }
+witness = "spec:docs/formats/openscad.md"
+
+[[dialect]]
+id = "openscad:scad"
+title = "OpenSCAD parametric script (.scad)"
+discriminants = { form = "parametric-script", syntax = "assignments, module/function declarations, include/use directives, control flow, parametric transforms, or user module calls" }
+witness = "spec:docs/formats/openscad.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# `openscad:csg` and `openscad:scad`.
+id = "openscad:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the OpenSCAD .csg and .scad identities"
+discriminants = { syntax = "any other input" }
+witness = "code:crates/cadmpeg-codec-openscad/src/parser.rs"
+
+
+# --------------------------------------------------------------------------
+# Universal 3D and 3D PDF (.u3d, .pdf)
+# --------------------------------------------------------------------------
+# ECMA-363 Universal 3D streams appear either standalone (opening with the
+# 0x00443355 `U3D\0` File Header Block) or embedded inside a PDF container
+# (`%PDF-`) as a `/Subtype /U3D` 3D stream or embedded-file U3D payload.
+[format.u3d]
+complete = false
+aliases = ["universal3d"]
+
+[[dialect]]
+id = "u3d:stream"
+title = "Standalone ECMA-363 Universal 3D binary stream"
+discriminants = { magic = "U3D\\0 (0x00443355)", header = "valid File Header Block with data_size >= 24, non-negative version, and file_size >= header length" }
+witness = "spec:docs/formats/u3d.md"
+
+[[dialect]]
+id = "u3d:pdf-3d"
+title = "3D PDF container carrying embedded U3D stream(s)"
+discriminants = { container = "PDF (%PDF-)", stream = "/Subtype /U3D or embedded stream opening with a valid U3D File Header Block" }
+seam = "PDF object and stream framing (raw or FlateDecode) wrapping one or more ECMA-363 U3D streams"
+witness = "spec:docs/formats/u3d.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` (including for
+# ordinary 2D PDFs and PRC-only 3D PDFs) and a forced decode or inspect returns
+# `CodecError::WrongFormat` for every input outside `u3d:stream` and
+# `u3d:pdf-3d`.
+id = "u3d:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the U3D stream and 3D PDF U3D identities"
+discriminants = { container = "any other input, including 2D PDFs and non-U3D 3D PDFs" }
+witness = "code:crates/cadmpeg-codec-u3d/src/container.rs"
