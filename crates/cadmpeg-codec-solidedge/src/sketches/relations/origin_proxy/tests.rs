@@ -378,12 +378,13 @@ fn resolves_ref_plane_line_for_axes_and_listed_datums_and_rejects_invalid() {
 fn resolves_projected_2d_line_and_circle_proxies_and_rejects_malformed() {
     use cadmpeg_ir::design::ops::sketch::Operand;
 
-    let make_proxy = |header: [u8; 5], extended: bool, marker: &[u8], values: &[f64]| {
+    let make_proxy = |header: super::ProxyHeader, extended: bool, marker: &[u8], values: &[f64]| {
         let flags: u32 = if extended { 0x8000_0025 } else { 0x0020_0025 };
         let hdr_off = if extended { 20 } else { 16 };
         let mut raw = vec![0_u8; 220];
         raw[8..12].copy_from_slice(&flags.to_le_bytes());
-        raw[hdr_off..hdr_off + 5].copy_from_slice(&header);
+        let [kind, tag, layout] = header;
+        raw[hdr_off..hdr_off + 5].copy_from_slice(&[0xC8, kind, 0x93, tag, layout]);
         raw[100..100 + marker.len()].copy_from_slice(marker);
         let mut at = 100 + marker.len();
         for &v in values {
