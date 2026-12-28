@@ -4159,6 +4159,8 @@ mod tests {
                 "feature.unfold-all-bends-flag-assumed",
                 "feature.fillet-cached-parameter-assumed",
                 "feature.fillet-parameter-unit-assumed",
+                "feature.cached-parameter-assumed",
+                "feature.parameter-unit-assumed",
                 "feature.edge-flange-cached-parameter-assumed",
                 "feature.edge-flange-parameter-unit-assumed",
                 "feature.edge-flange-stored-radius-inside-assumed",

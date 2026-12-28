@@ -488,7 +488,7 @@ fn transformed_plane_surface_retains_flattened_witness() {
     input.surfaces[0].geometry = SurfaceGeometry::Solved(placed);
     let mut pick = super::super::read::named(PickTarget::Native { within: None }, 8);
     pick.resolved = Some(vec![EntityRef::Face(input.faces[0].id.clone())]);
-    retain_resolved_witness(&mut pick, &input, &[body.clone()]);
+    retain_resolved_witness(&mut pick, &input, std::slice::from_ref(&body));
     assert_eq!(
         pick.witness.as_ref().and_then(|w| w.surface.as_ref()),
         Some(&InlineSurface::Plane(
