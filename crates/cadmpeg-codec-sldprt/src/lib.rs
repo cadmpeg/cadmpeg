@@ -497,6 +497,12 @@ impl CodecBackend for SldprtCodec {
                 loss::SldprtLossCode::ContainerNoncanonical.note(deviation.clone())
             }),
         );
+        summary.losses.extend(
+            scan.solidworks
+                .utf16_damaged
+                .iter()
+                .map(|section| container::utf16_damage_note(section)),
+        );
         Ok(summary)
     }
 
