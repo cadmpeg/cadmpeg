@@ -219,14 +219,16 @@ fn a_frame_outside_the_payloads_takes_no_own_circle_from_another_dimension() {
 
 #[test]
 fn a_driven_dimension_outside_the_payloads_measures_the_circle_of_its_frame() {
-    let sketch = Diameters::new(&[(20, 5.0)], &[(101, 5.0), (102, 5.0)]);
-    for (style, held, expected) in [
-        (1, false, sizes(&[102], Some(false))),
-        (0, false, sizes(&[101, 102], None)),
-        (1, true, sizes(&[101, 102], Some(false))),
+    let sketch = Diameters::new(&[(20, 5.0)], &[(101, 5.0), (102, 5.0), (103, 8.0)]);
+    // The circle `103` does not have the size, so its frame states no relation.
+    for (style, member, held, expected) in [
+        (1, 102, false, sizes(&[102], Some(false))),
+        (0, 102, false, sizes(&[101, 102], None)),
+        (1, 102, true, sizes(&[101, 102], Some(false))),
+        (1, 103, false, sizes(&[101, 102], None)),
     ] {
-        let read = sketch.project(&[frame(20, 102, held, annotation(style, 0.25))]);
-        assert_eq!(read, [(20, expected)], "{style} {held}");
+        let read = sketch.project(&[frame(20, member, held, annotation(style, 0.25))]);
+        assert_eq!(read, [(20, expected)], "{style} {member} {held}");
     }
 }
 
@@ -277,7 +279,7 @@ fn a_frame_outside_the_payloads_leaves_a_dimension_of_a_spatial_sketch() {
         driving,
         native_ref: Some(native_ref.to_owned()),
     };
-    let native = |driving| {
+    let native = |sketch: &str, driving| {
         let definition = SketchConstraintDefinition::Native {
             native_kind: cadmpeg_core::nonblank_literal!("Diameter Dimension"),
             native_state: None,
@@ -286,30 +288,38 @@ fn a_frame_outside_the_payloads_leaves_a_dimension_of_a_spatial_sketch() {
             parameter: Some(parameter.clone()),
             operands: Vec::new(),
         };
-        constraint("spatial", "companion", definition, driving)
+        constraint(sketch, "companion", definition, driving)
     };
     let diameter = SketchConstraintDefinition::Diameter {
         entity: circle(101),
         parameter: parameter.clone(),
     };
-    let spatial = HashSet::from([native(None).sketch]);
+    let spatial = HashSet::from([SketchId::mint("synthetic:test:sketch#spatial").unwrap()]);
     let typed = TypedFrames {
         ids: HashSet::from([frame.as_str()]),
         outside: HashSet::from([frame.as_str()]),
         ..TypedFrames::default()
     };
-    for sketch in ["spatial", "planar"] {
-        let stated = constraint(sketch, &frame, diameter.clone(), Some(false));
-        let add = |spatial: &HashSet<SketchId>| {
-            add_frames_outside_payloads(
-                (vec![native(None)], TypedFrameConflicts::default()),
-                vec![native(Some(false)), stated.clone()],
-                &typed,
-                spatial,
-            )
-            .0
-        };
-        assert_eq!(add(&spatial), [native(None)], "{sketch}");
-        assert_eq!(add(&HashSet::new()), [stated.clone()], "{sketch}");
+    for (constrained, named, stays) in [
+        ("spatial", "spatial", true),
+        ("spatial", "planar", true),
+        ("planar", "spatial", true),
+        ("planar", "planar", false),
+    ] {
+        let settled = native(constrained, None);
+        let stated = constraint(named, &frame, diameter.clone(), Some(false));
+        let (constraints, _) = add_frames_outside_payloads(
+            (vec![settled.clone()], TypedFrameConflicts::default()),
+            vec![native(constrained, Some(false)), stated.clone()],
+            &typed,
+            &spatial,
+        );
+        if constrained == "spatial" {
+            assert_eq!(constraints, [settled], "{constrained} {named}");
+        } else if stays {
+            assert_eq!(constraints[0].definition, settled.definition);
+        } else {
+            assert_eq!(constraints, [stated], "{constrained} {named}");
+        }
     }
 }
