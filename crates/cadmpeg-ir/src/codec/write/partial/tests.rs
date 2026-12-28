@@ -167,7 +167,7 @@ fn design_names_entry_keeps_edge_of_dropped_face() {
         NameEntry {
             native: Some(NativeName::text(
                 CodecId::new("test").unwrap(),
-                NonBlankString::try_from("named-edge".to_owned()).unwrap(),
+                NonBlankString::new("named-edge").unwrap(),
             )),
             ..NameEntry::new()
         },

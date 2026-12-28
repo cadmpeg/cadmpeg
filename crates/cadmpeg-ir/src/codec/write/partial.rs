@@ -396,28 +396,6 @@ impl NamedOutside {
                 }
             }
         }
-        fn visit_wcs(
-            ctx: &DecodeContext<'_>,
-            wcs: &Wcs,
-            picks: &mut PickEntityRefs<'_>,
-        ) -> Result<(), CodecError> {
-            match wcs.orientation.as_ref().and_then(|c| c.value.as_ref()) {
-                Some(WcsOrientation::Frame(frame)) => frame.construction.walk(ctx, picks)?,
-                Some(WcsOrientation::Axes {
-                    primary, secondary, ..
-                }) => {
-                    primary.direction.construction.walk(ctx, picks)?;
-                    secondary.direction.construction.walk(ctx, picks)?;
-                }
-                Some(WcsOrientation::Model | WcsOrientation::Native(_)) | None => {}
-            }
-            if let Some(WcsOrigin::Point(point)) =
-                wcs.origin.as_ref().and_then(|c| c.value.as_ref())
-            {
-                point.construction.walk(ctx, picks)?;
-            }
-            Ok(())
-        }
         for setup in &ir.process.setups {
             if let Some(fixtures) = &setup.fixtures {
                 picks.selection(fixtures)?;
@@ -496,6 +474,27 @@ impl NamedOutside {
         }
         Ok(Self(named))
     }
+}
+
+fn visit_wcs(
+    ctx: &DecodeContext<'_>,
+    wcs: &Wcs,
+    picks: &mut PickEntityRefs<'_>,
+) -> Result<(), CodecError> {
+    match wcs.orientation.as_ref().and_then(|c| c.value.as_ref()) {
+        Some(WcsOrientation::Frame(frame)) => frame.construction.walk(ctx, picks)?,
+        Some(WcsOrientation::Axes {
+            primary, secondary, ..
+        }) => {
+            primary.direction.construction.walk(ctx, picks)?;
+            secondary.direction.construction.walk(ctx, picks)?;
+        }
+        Some(WcsOrientation::Model | WcsOrientation::Native(_)) | None => {}
+    }
+    if let Some(WcsOrigin::Point(point)) = wcs.origin.as_ref().and_then(|c| c.value.as_ref()) {
+        point.construction.walk(ctx, picks)?;
+    }
+    Ok(())
 }
 
 struct PickEntityRefs<'a>(&'a mut dyn FnMut(&str));
