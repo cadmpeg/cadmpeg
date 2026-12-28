@@ -218,6 +218,29 @@ fn native_pcurve_form(
     })
 }
 
+/// The pcurves that one record cannot write for all their uses.
+pub(super) fn pcurves_with_different_uses(
+    geometry: &cadmpeg_ir::document::Topology,
+    native: Option<&F3dNative>,
+) -> Result<HashSet<cadmpeg_ir::ids::PcurveId>, CodecError> {
+    let supports = PcurveSupports::new(geometry);
+    let domains = PcurveDomains::new(geometry, &supports, tolerant_coedges(native))?;
+    Ok(geometry
+        .pcurves
+        .iter()
+        .filter(|pcurve| domains.uses_differ(&pcurve.id))
+        .map(|pcurve| pcurve.id.clone())
+        .collect())
+}
+
+fn tolerant_coedges(
+    native: Option<&F3dNative>,
+) -> impl Iterator<Item = &cadmpeg_asm::brep::records::TolerantCoedgeParameters> {
+    native
+        .into_iter()
+        .flat_map(|native| &native.tolerant_coedge_parameters)
+}
+
 pub(super) fn unwritable_pcurves(
     geometry: &cadmpeg_ir::document::Topology,
     native: Option<&F3dNative>,
@@ -238,13 +261,7 @@ pub(super) fn unwritable_pcurves(
     }
     let mut scratch = Vec::new();
     let supports = PcurveSupports::new(geometry);
-    let domains = PcurveDomains::new(
-        geometry,
-        &supports,
-        native
-            .into_iter()
-            .flat_map(|native| &native.tolerant_coedge_parameters),
-    )?;
+    let domains = PcurveDomains::new(geometry, &supports, tolerant_coedges(native))?;
     for pcurve in &geometry.pcurves {
         scratch.clear();
         let written = domains.of(&pcurve.id).and_then(|domain| {

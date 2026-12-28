@@ -150,7 +150,23 @@ impl PcurveDomain {
     }
 }
 
-pub(super) struct PcurveDomains<'a>(HashMap<&'a PcurveId, Result<PcurveDomain, String>>);
+/// Why a pcurve has no interval to be written on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NoDomain {
+    LeavesItsEdge,
+    UsesDiffer,
+}
+
+impl NoDomain {
+    fn reason(self) -> &'static str {
+        match self {
+            Self::LeavesItsEdge => "it does not lie on its edge",
+            Self::UsesDiffer => "its uses give it different parameterizations",
+        }
+    }
+}
+
+pub(super) struct PcurveDomains<'a>(HashMap<&'a PcurveId, Result<PcurveDomain, NoDomain>>);
 
 impl<'a> PcurveDomains<'a> {
     pub(super) fn new<'n>(
@@ -163,7 +179,7 @@ impl<'a> PcurveDomains<'a> {
             .map(|row| (row.coedge.as_str(), row.parameter_range.get()))
             .collect::<HashMap<_, _>>();
         let records = TopologyRecords::new(geometry);
-        let mut domains = HashMap::<_, Result<PcurveDomain, String>>::new();
+        let mut domains = HashMap::<_, Result<PcurveDomain, NoDomain>>::new();
         for coedge in &geometry.coedges {
             for use_ in &coedge.pcurves {
                 let Some(pcurve) = records.pcurves(use_.pcurve.as_str()) else {
@@ -184,9 +200,7 @@ impl<'a> PcurveDomains<'a> {
                     .entry(&pcurve.id)
                     .and_modify(|held| {
                         if let (Ok(first), Ok(next)) = (&*held, &domain) {
-                            *held = first.joined(next).ok_or_else(|| {
-                                "its uses give it different parameterizations".to_owned()
-                            });
+                            *held = first.joined(next).ok_or(NoDomain::UsesDiffer);
                         } else if domain.is_err() {
                             held.clone_from(&domain);
                         }
@@ -200,8 +214,17 @@ impl<'a> PcurveDomains<'a> {
     pub(super) fn of(&self, pcurve: &PcurveId) -> Result<PcurveDomain, CodecError> {
         self.0.get(pcurve).map_or_else(
             || Ok(PcurveDomain::unchanged([0.0, 1.0])),
-            |domain| domain.clone().map_err(CodecError::NotImplemented),
+            |domain| {
+                domain
+                    .clone()
+                    .map_err(|error| CodecError::NotImplemented(error.reason().to_owned()))
+            },
         )
+    }
+
+    /// Whether the uses of `pcurve` give it different parameterizations.
+    pub(super) fn uses_differ(&self, pcurve: &PcurveId) -> bool {
+        matches!(self.0.get(pcurve), Some(Err(NoDomain::UsesDiffer)))
     }
 }
 
@@ -212,7 +235,7 @@ fn use_domain(
     stated: Option<[f64; 2]>,
     use_: &PcurveUse,
     pcurve: &Pcurve,
-) -> Result<Option<Result<PcurveDomain, String>>, ResourceLimit> {
+) -> Result<Option<Result<PcurveDomain, NoDomain>>, ResourceLimit> {
     let Some(edge) = records.edges(coedge.edge.as_str()) else {
         return Ok(None);
     };
@@ -336,7 +359,7 @@ fn use_domain(
             }
         }
     }
-    Ok(Some(Err("it does not lie on its edge".to_owned())))
+    Ok(Some(Err(NoDomain::LeavesItsEdge)))
 }
 
 fn between([first, last]: [f64; 2], share: f64) -> f64 {

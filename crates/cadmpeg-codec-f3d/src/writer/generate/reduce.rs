@@ -527,7 +527,7 @@ impl<'a> Reduction<'a> {
         self.reduce_procedural_carriers()?;
         self.fit_cacheless_curves();
         self.open_shells_over_unwritable_carriers()?;
-        self.drop_unwritable_pcurves()?;
+        self.write_pcurves()?;
         self.allocate_appearance_guids();
         self.drop_unwritable_appearances();
         self.separate_shared_appearance_guids();
@@ -1454,7 +1454,7 @@ impl<'a> Reduction<'a> {
         Ok(())
     }
 
-    fn drop_unwritable_pcurves(&mut self) -> Result<(), CodecError> {
+    fn write_pcurves(&mut self) -> Result<(), CodecError> {
         if self.ir.geometry.pcurves.is_empty() {
             return Ok(());
         }
@@ -1465,7 +1465,54 @@ impl<'a> Reduction<'a> {
             .and_then(|namespace| {
                 cadmpeg_f3d_native::native::F3dNative::load_inner(self.ctx, namespace).ok()
             });
-        let unwritable = super::smbh::unwritable_pcurves(&self.ir.geometry, native.as_ref())?;
+        self.separate_pcurve_uses(native.as_ref())?;
+        self.drop_unwritable_pcurves(native.as_ref())
+    }
+
+    /// Gives each use its own copy of a pcurve that two edges cover at different
+    /// parameters.
+    fn separate_pcurve_uses(
+        &mut self,
+        native: Option<&cadmpeg_f3d_native::native::F3dNative>,
+    ) -> Result<(), CodecError> {
+        let shared = super::smbh::pcurves_with_different_uses(&self.ir.geometry, native)?;
+        if shared.is_empty() {
+            return Ok(());
+        }
+        let geometry = &mut self.ir.to_mut().geometry;
+        let sources = geometry
+            .pcurves
+            .iter()
+            .filter(|pcurve| shared.contains(&pcurve.id))
+            .map(|pcurve| (pcurve.id.clone(), pcurve.clone()))
+            .collect::<HashMap<_, _>>();
+        let mut uses = HashMap::<PcurveId, usize>::new();
+        for use_ in geometry
+            .coedges
+            .iter_mut()
+            .flat_map(|coedge| &mut coedge.pcurves)
+        {
+            let Some(source) = sources.get(&use_.pcurve) else {
+                continue;
+            };
+            let earlier = uses.entry(source.id.clone()).or_default();
+            if *earlier > 0 {
+                let mut copy = source.clone();
+                copy.id = PcurveId::mint(format!("{}/use-{earlier}", source.id))
+                    .map_err(CodecError::malformed)?;
+                use_.pcurve.clone_from(&copy.id);
+                geometry.pcurves.push(copy);
+            }
+            *earlier += 1;
+        }
+        Ok(())
+    }
+
+    fn drop_unwritable_pcurves(
+        &mut self,
+        native: Option<&cadmpeg_f3d_native::native::F3dNative>,
+    ) -> Result<(), CodecError> {
+        let unwritable = super::smbh::unwritable_pcurves(&self.ir.geometry, native)?;
         if unwritable.is_empty() {
             return Ok(());
         }

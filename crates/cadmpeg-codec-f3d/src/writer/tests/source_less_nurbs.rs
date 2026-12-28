@@ -1521,6 +1521,64 @@ fn a_pcurve_that_leaves_its_edge_stays_only_within_its_own_fit_tolerance() {
 }
 
 #[test]
+fn a_pcurve_that_two_edges_cover_at_different_parameters_is_written_for_each() {
+    use cadmpeg_ir::geometry::analytic::LineCurve;
+    use cadmpeg_ir::geometry::Curve;
+    use cadmpeg_ir::ids::CurveId;
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::topology::{EdgeCarrier, Sense};
+
+    let mut model = planar_edge_with_pcurve(
+        Sense::Forward,
+        [0.0, 1.0],
+        vec![0.0, 0.0, 1.0, 1.0],
+        &[0.0, 1.0],
+    );
+    let geometry = &mut model.geometry;
+    let first = geometry.coedges[0].clone();
+    let second = geometry
+        .coedges
+        .iter_mut()
+        .find(|held| held.owner_loop == first.owner_loop && held.edge != first.edge)
+        .expect("second coedge of the loop");
+    second.sense = Sense::Forward;
+    second.pcurves.clone_from(&first.pcurves);
+    let edge = second.edge.clone();
+    let (first, second) = (first.id, second.id.clone());
+    // The same points at the parameters 12 to 37.
+    let curve = CurveId::mint("generated:test:edge-line#1").unwrap();
+    geometry.curves.push(Curve::new(
+        curve.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            LineCurve::try_new(Point3::new(-10.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+        )),
+    ));
+    geometry
+        .edges
+        .iter_mut()
+        .find(|held| held.id == edge)
+        .expect("owning edge")
+        .carrier = EdgeCarrier::new(Some(curve), Some([12.0, 37.0])).unwrap();
+    let place = |id| model.geometry.coedges.iter().position(|held| held.id == id);
+    let places = [first, second].map(|id| place(id).expect("coedge"));
+
+    let (report, bytes) = round_trip::write_reported(&model, "encode");
+    assert!(
+        report
+            .losses
+            .iter()
+            .all(|loss| loss.code != crate::loss::F3dLossCode::WriterPcurveOmitted.kind()),
+        "{:#?}",
+        report.losses
+    );
+    let decoded = F3dCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode");
+    let used = places.map(|at| decoded.ir().geometry.coedges[at].pcurves[0].pcurve.clone());
+    assert_ne!(used[0], used[1]);
+}
+
+#[test]
 fn a_pcurve_that_meets_the_points_of_a_chord_edge_is_kept() {
     use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
     use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
