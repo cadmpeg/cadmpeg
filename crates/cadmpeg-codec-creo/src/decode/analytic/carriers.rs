@@ -37,7 +37,7 @@ use super::planes::{
     placed_planes, topology_bound_plane, BoundaryLine,
 };
 use super::stored_samples::EPS_STORED_SAMPLE;
-use super::vertices::{solved_topological_vertices, VisibleModelCurves};
+use super::vertices::{solve_topological_vertices, VisibleModelCurves};
 use crate::curve::ChartPaths;
 use crate::plane::PlaneEquation;
 use crate::uniqueness::{exactly_one, UniqueById};
@@ -80,6 +80,8 @@ pub(super) fn stored_plane_contradicts_boundary(
         })
 }
 
+pub(in crate::decode) type CachedTopologicalVertices = BTreeMap<u32, [f64; 3]>;
+
 pub(in crate::decode) fn transfer_topology_bound_planes(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -88,16 +90,18 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
     nurbs_endpoint_witnesses: &BTreeSet<CurveId>,
     carrier_state: &PlacedCarrierState<'_>,
     source_carriers: &mut SourceUnitCarriers,
-) -> Result<usize, cadmpeg_core::CodecError> {
+) -> Result<(usize, Option<CachedTopologicalVertices>), cadmpeg_core::CodecError> {
     let carriers = carrier_state.carriers(ctx, scan, ir, source_carriers)?;
-    let solved_vertices = solved_topological_vertices(
+    let solved_vertices = solve_topological_vertices(
         ctx,
         scan,
         ir,
         &carriers,
         nurbs_endpoint_witnesses,
         source_carriers,
-    )?;
+    )?
+    .points;
+    let mut changed = false;
     let vertex_faces =
         crate::topology::vertex_incident_faces(&scan.topology.vertices, &scan.topology.half_edges);
     let unique_rows = crate::identity::uniquely_identified_rows(&scan.surfaces.rows, |row| row.id);
@@ -176,6 +180,7 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
             if !conflict {
                 continue;
             }
+            changed = true;
             let tag = if existing_count == 1 {
                 "conflicting_topology_plane_carrier"
             } else {
@@ -210,6 +215,7 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
             continue;
         };
         source_carriers.mark_topology_bound_plane(id.clone());
+        changed = true;
         source_carriers.admit_row_surface(
             ctx,
             ir,
@@ -225,7 +231,15 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
         )?;
         transferred += 1;
     }
-    Ok(transferred)
+    Ok((transferred, (!changed).then_some(solved_vertices)))
+}
+
+pub(in crate::decode) enum TopologicalVertexSource<'a, 's> {
+    Solve {
+        carrier_state: &'a PlacedCarrierState<'s>,
+        nurbs_endpoint_witnesses: &'a BTreeSet<CurveId>,
+    },
+    Cached(CachedTopologicalVertices),
 }
 
 pub(in crate::decode) fn transfer_topology_bound_cylinders(
@@ -233,19 +247,27 @@ pub(in crate::decode) fn transfer_topology_bound_cylinders(
     scan: &ContainerScan,
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
-    nurbs_endpoint_witnesses: &BTreeSet<CurveId>,
-    carrier_state: &PlacedCarrierState<'_>,
+    vertices: TopologicalVertexSource<'_, '_>,
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<usize, cadmpeg_core::CodecError> {
-    let carriers = carrier_state.carriers(ctx, scan, ir, source_carriers)?;
-    let solved_vertices = solved_topological_vertices(
-        ctx,
-        scan,
-        ir,
-        &carriers,
-        nurbs_endpoint_witnesses,
-        source_carriers,
-    )?;
+    let solved_vertices = match vertices {
+        TopologicalVertexSource::Cached(cached) => cached,
+        TopologicalVertexSource::Solve {
+            carrier_state,
+            nurbs_endpoint_witnesses,
+        } => {
+            let carriers = carrier_state.carriers(ctx, scan, ir, source_carriers)?;
+            solve_topological_vertices(
+                ctx,
+                scan,
+                ir,
+                &carriers,
+                nurbs_endpoint_witnesses,
+                source_carriers,
+            )?
+            .points
+        }
+    };
     let model_curves = VisibleModelCurves::new(&ir.geometry.curves);
     let mut face_loops = BTreeMap::<u32, Vec<_>>::new();
     for lp in &scan.topology.loops {

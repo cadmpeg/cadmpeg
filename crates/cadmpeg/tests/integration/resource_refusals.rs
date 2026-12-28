@@ -8,7 +8,7 @@ use cadmpeg_ir::CadIr;
 use serde_json::Value;
 use tempfile::tempdir;
 
-use crate::binary_support::{cadmpeg, read_json, success_json};
+use crate::binary_support::{assert_inspect_input_limit, cadmpeg, read_json, success_json};
 
 fn assert_resource_report(value: &Value, command: &str) {
     assert_eq!(value["ir_version"], cadmpeg_ir::IR_VERSION);
@@ -338,26 +338,7 @@ fn check_json_retains_semantic_decode_refusals() {
 
 #[test]
 fn inspect_container_json_retains_resource_evidence() {
-    let directory = tempdir().unwrap();
-    let input = directory.path().join("input.bin");
-    fs::write(&input, b"12345").unwrap();
-    let output = cadmpeg()
-        .args([
-            "inspect",
-            "container",
-            input.to_str().unwrap(),
-            "--json",
-            "--max-input-bytes",
-            "4",
-        ])
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(2));
-    let value: Value = json::from_slice(&output.stdout).unwrap();
-    assert_eq!(value["command"], "inspect");
-    assert_eq!(value["subcommand"], "container");
-    assert_eq!(value["status"], "failed");
-    assert_eq!(value["refusal"]["code"], "resource_limit");
+    let (value, stderr) = assert_inspect_input_limit("container", |file| vec![file.to_owned()]);
     assert_eq!(
         value["refusal"]["resource"],
         cadmpeg_core::json!({
@@ -365,5 +346,5 @@ fn inspect_container_json_retains_resource_evidence() {
             "used": 4, "requested": 1, "operation": "complete input",
         })
     );
-    assert!(String::from_utf8_lossy(&output.stderr).contains("during complete input"));
+    assert!(stderr.contains("during complete input"), "{stderr}");
 }

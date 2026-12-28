@@ -1430,9 +1430,7 @@ pub(crate) fn project(
     }
     let mut admission = cadmpeg_ir::document::procedural::ProceduralIndex::new(&ir.geometry);
     for stated in std::mem::take(&mut emitted.constructions) {
-        if let Err(error) =
-            admission.add_curve(&mut ir.geometry, &stated.curve, stated.construction)?
-        {
+        if let Err(error) = admission.add(&mut ir.geometry, &stated.curve, stated.construction)? {
             losses.push(SolidEdgeLossCode::CurveConstructionDropped.note(format!(
                 "the surface-intersection construction is not admitted: {error}"
             )));

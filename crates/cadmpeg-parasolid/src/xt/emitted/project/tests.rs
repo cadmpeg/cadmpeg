@@ -198,14 +198,20 @@ fn parallel_derived_pcurves_match_serial_and_preserve_projections_scope() {
         let saw_scope = AtomicBool::new(true);
         let items: Vec<usize> = (0..16).collect();
         let results = shared.scope(|| {
-            super::ordered_derive(ctx, None, &items, |_, &item| {
-                let active =
-                    Projections::current().is_some_and(|current| Arc::ptr_eq(&current, &shared));
-                if !active {
-                    saw_scope.store(false, Ordering::Relaxed);
-                }
-                Ok(item * 2)
-            })
+            super::ordered_on_workers(
+                ctx,
+                None,
+                super::MAX_DERIVED_PCURVE_WORKERS,
+                &items,
+                |_, &item| {
+                    let active = Projections::current()
+                        .is_some_and(|current| Arc::ptr_eq(&current, &shared));
+                    if !active {
+                        saw_scope.store(false, Ordering::Relaxed);
+                    }
+                    Ok(item * 2)
+                },
+            )
             .unwrap()
         });
         assert!(saw_scope.load(Ordering::Relaxed));

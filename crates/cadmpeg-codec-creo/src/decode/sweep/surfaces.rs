@@ -1609,12 +1609,22 @@ fn hole_generator(
     })
 }
 
-fn hole_generator_patch(
-    scan: &ContainerScan<'_>,
+type ActDatumsCache<'a> = std::collections::BTreeMap<
+    usize,
+    Option<(
+        &'a [u8],
+        Vec<(crate::surface::SurfaceRow, usize)>,
+        scalar::ScalarCache,
+    )>,
+>;
+
+fn hole_generator_patch<'a>(
+    scan: &'a ContainerScan<'_>,
     face: u32,
     owner: u32,
     surface: &Surface,
     source: &SourceUnitCarriers,
+    actdatums: &mut ActDatumsCache<'a>,
 ) -> Option<CylinderPatch> {
     let (frame, bounds) = if surface.id.as_str().starts_with("creo:visibgeom:surface#") {
         let row = crate::surface::unique_surface_row(&scan.surfaces.rows, face)?;
@@ -1641,10 +1651,20 @@ fn hole_generator_patch(
             crate::uniqueness::exactly_one(scan.framing.sections.iter().filter(|section| {
                 section.name() == "ActDatums" && section.contains(datum.offset_in_payload)
             }))?;
-        let payload = crate::container::section_region(&scan.framing.data, section)?;
+        let (payload, rows, cache) = actdatums
+            .entry(section.offset())
+            .or_insert_with(|| {
+                let payload = crate::container::section_region(&scan.framing.data, section)?;
+                let rows = crate::surface::counted_row_bounds(payload);
+                let cache = scalar::ScalarCache::from_section(payload);
+                Some((payload, rows, cache))
+            })
+            .as_ref()?;
         let offset = datum.offset_in_payload.checked_sub(section.offset())?;
         let bounds = crate::surface::cylinder_frame_readers::counted_rotation_parameter_bounds(
             payload,
+            rows,
+            cache,
             (face, owner, offset),
             datum.frame,
         )?;
@@ -1691,6 +1711,7 @@ pub(in crate::decode) fn transfer_hole_generators(
     });
     let mut candidates =
         ctx.alloc_filled(rows.clone().count(), None, "stage Creo hole generators")?;
+    let mut actdatums = std::collections::BTreeMap::new();
     for (row, candidate) in rows.zip(&mut candidates) {
         if scan.curves.topology_row(row.id).is_none() {
             continue;
@@ -1717,7 +1738,14 @@ pub(in crate::decode) fn transfer_hole_generators(
             continue;
         };
         let patches = [first, second].map(|face| {
-            hole_generator_patch(scan, face, row.feature_id, index.unique(face)?, source)
+            hole_generator_patch(
+                scan,
+                face,
+                row.feature_id,
+                index.unique(face)?,
+                source,
+                &mut actdatums,
+            )
         });
         let [Some(first), Some(second)] = patches else {
             continue;

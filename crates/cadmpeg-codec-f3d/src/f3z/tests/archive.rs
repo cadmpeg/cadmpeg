@@ -440,7 +440,9 @@ fn f3z_archive_reports_reference_cycles_without_recursing() {
 
     assert!(decoded.report().losses.iter().any(|loss| {
         loss.severity == cadmpeg_ir::report::Severity::Error
-            && loss.message.contains("reference cycle through root.f3d")
+            && loss
+                .message
+                .contains("reference cycle through \"root.f3d\"")
     }));
 }
 
@@ -462,7 +464,7 @@ fn f3z_messages_state_no_folder_of_a_missing_member() {
     let report = decoded.report();
     assert!(report.losses.iter().any(|loss| {
         loss.code == F3dLossCode::XrefMemberMissing.kind()
-            && loss.message.contains("member gone.f3d is not present")
+            && loss.message.contains("member \"gone.f3d\" is not present")
     }));
     for message in report
         .losses

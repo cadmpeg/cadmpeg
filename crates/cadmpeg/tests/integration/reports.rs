@@ -8,6 +8,8 @@ use cadmpeg_ir::examples::unit_cube;
 use predicates::prelude::predicate;
 use tempfile::tempdir;
 
+#[cfg(feature = "f3d")]
+use crate::binary_support::export_note_contains;
 use crate::binary_support::{cadmpeg, read_json};
 #[cfg(feature = "creo")]
 use crate::support::geometryless_creo;
@@ -129,13 +131,7 @@ fn f3d_export_report_identifies_regenerated_output() {
         value["export"]["identity"]["target"],
         "f3d:manifest-3-2-0-0"
     );
-    assert!(value["export"]["notes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|note| note
-            .as_str()
-            .is_some_and(|note| note.contains("regenerated"))));
+    assert!(export_note_contains(&value, "regenerated"));
 }
 
 #[cfg(feature = "creo")]
