@@ -8035,11 +8035,11 @@ nominal plus the upper value.
 lower deviation with the opposite sign in `PTC_DIM_LOWER_TOL_VALUE`: a positive
 stored lower value lies below the nominal. CADIR decision: a negative stored
 value keeps its sign, so both deviations can lie on one side of the nominal.
-Without both of these attributes, the two bounds state the deviations, and both can lie on one
-side of the nominal. CADIR decision: a
-pair of equal values states no tolerance and stays native, and the deviation of
-a limit is the shortest decimal that gives the limit when it is added to the
-nominal. Length values use
+Without both of these attributes, the two bounds state the deviations, and both
+can lie on one side of the nominal. CADIR decision: a pair of equal values
+states no tolerance and stays native, and the deviation of a limit is the
+shortest decimal that gives the limit when it is added to the nominal. Length
+values use
 the model length unit. Angular numeric values use radians; the
 `PTC_DIM_ANGULARDIM_UNIT` field selects the display unit.
 

@@ -241,7 +241,9 @@ pub(in super::super) fn affected_geometry<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::feature_result_edge_ids_by_feature;
+    use super::{
+        feature_result_edge_ids_by_feature, generated_entity_refs, BTreeMap, IrFeatureId, NameKind,
+    };
     use crate::test_support::curve_topology_row;
 
     #[test]
@@ -254,5 +256,29 @@ mod tests {
         let by_feature = feature_result_edge_ids_by_feature(&rows);
         assert_eq!(by_feature.get(&1), Some(&vec![100]));
         assert_eq!(by_feature.get(&2), None);
+    }
+
+    #[test]
+    fn only_a_feature_before_the_holder_generated_what_the_holder_selects() {
+        let scan = crate::test_support::one_surface_feature_scan(
+            10,
+            crate::feature::schema::SchemaClass::Surface,
+            crate::surface::SurfaceKind::Plane,
+        );
+        let id = |feature: u32| {
+            IrFeatureId::mint(format!("creo:model:feature#{feature}")).expect("feature id")
+        };
+        let results = BTreeMap::from([(10, vec![7])]);
+        for (order, found) in [
+            (vec![10, 20], true),
+            (vec![20, 10], false),
+            (vec![10], true),
+            (vec![20], false),
+        ] {
+            let order = order.into_iter().map(id).zip(0..).collect();
+            let faces = generated_entity_refs(&scan, NameKind::Surface, 20, &[7], &order, &results)
+                .expect("references");
+            assert_eq!(faces, found.then(|| vec![(id(10), 7)]), "{order:?}");
+        }
     }
 }

@@ -103,29 +103,39 @@ pub(in super::super) fn feature_entity_dependencies(
 ) -> Vec<u32> {
     let consumers = tables
         .iter()
-        .filter(|table| table.feature_id == feature_id && table.table_class_id == 100)
-        .flat_map(|table| &table.entries)
-        .map(|entry| entry.entity_id);
-    let mut producers = BTreeMap::new();
-    for id in consumers.clone() {
-        producers.insert(id, None);
+        .enumerate()
+        .filter(|(_, table)| table.feature_id == feature_id && table.table_class_id == 100)
+        .flat_map(|(table_index, table)| {
+            table
+                .entries
+                .iter()
+                .enumerate()
+                .map(move |(entry_index, entry)| {
+                    let position = (table.offset, entry.offset, table_index, entry_index);
+                    (entry.entity_id, position)
+                })
+        });
+    let mut producers = BTreeMap::<u32, (EntryPosition, Option<u32>)>::new();
+    for (id, position) in consumers.clone() {
+        let (last_use, _) = producers.entry(id).or_insert((position, None));
+        *last_use = position.max(*last_use);
     }
     if producers.is_empty() {
         return Vec::new();
     }
-    for (entity_id, producer, _) in produced_entities(tables) {
+    for (entity_id, producer, position) in produced_entities(tables) {
         if producer == feature_id {
             continue;
         }
-        if let Some(owner) = producers.get_mut(&entity_id) {
-            if *owner.get_or_insert(producer) != producer {
+        if let Some((last_use, owner)) = producers.get_mut(&entity_id) {
+            if position < *last_use && *owner.get_or_insert(producer) != producer {
                 producers.remove(&entity_id);
             }
         }
     }
     let mut seen = BTreeSet::new();
     consumers
-        .filter_map(|id| producers.remove(&id).flatten())
+        .filter_map(|(id, _)| producers.remove(&id)?.1)
         .filter(|&owner| seen.insert(owner))
         .collect()
 }

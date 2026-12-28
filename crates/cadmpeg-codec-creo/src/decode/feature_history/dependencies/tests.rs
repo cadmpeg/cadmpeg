@@ -225,3 +225,28 @@ fn merge_resolves_single_external_producer_with_repeated_rows_or_self_row() {
         Some(vec![50])
     );
 }
+
+#[test]
+fn a_later_row_for_the_same_entity_is_no_second_producer() {
+    use crate::feature::entity::{entry_payload, FeatureEntityTable, FeatureEntityTableEntry};
+
+    let table = |feature_id, table_class_id, offset| {
+        FeatureEntityTable::new(
+            feature_id,
+            table_class_id,
+            vec![FeatureEntityTableEntry {
+                entity_id: 50,
+                payload: entry_payload(200, None, None, None),
+                prefixed: false,
+                offset,
+                end_offset: offset + 1,
+            }],
+            &std::collections::BTreeSet::new(),
+            offset,
+        )
+    };
+    let tables = [table(1, 29, 10), table(2, 100, 20), table(3, 29, 30)];
+    assert_eq!(super::feature_entity_dependencies(&tables, 2), [1]);
+    let ambiguous = [table(1, 29, 10), table(3, 29, 15), table(2, 100, 20)];
+    assert_eq!(super::feature_entity_dependencies(&ambiguous, 2), []);
+}
