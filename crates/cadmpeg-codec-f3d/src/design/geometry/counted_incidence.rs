@@ -493,14 +493,18 @@ fn collect_touching_ends(
 
 /// Collect the points where `right` divides `left` when distances up to
 /// `tolerance` count as none: the one point where a circle touches a line or
-/// another circle, else the crossings and the ends of `right` on `left`.
+/// another circle, or where an arc touches a line, else the crossings and the
+/// ends of `right` on `left`.
 fn collect_near_cuts(
     left: &PlanarSegment,
     right: &PlanarSegment,
     tolerance: f64,
     cuts: &mut Vec<Point2>,
 ) {
-    if let Some(point) = whole_circle_touch(left, right, tolerance) {
+    let touch = whole_circle_touch(left, right, tolerance)
+        .or_else(|| line_arc_touch(left, right, tolerance))
+        .or_else(|| line_arc_touch(right, left, tolerance));
+    if let Some(point) = touch {
         cuts.push(point);
         return;
     }
@@ -530,6 +534,30 @@ fn whole_circle_touch(
                 .map(FinitePoint2::get)
         }
     }
+}
+
+/// Where a line touches an open arc within `tolerance`. An end of the one on
+/// the other is the contact. By the rounding of the arc the line can cross it a
+/// little before this end.
+fn line_arc_touch(line: &PlanarSegment, arc: &PlanarSegment, tolerance: f64) -> Option<Point2> {
+    let (PlanarSegment::Line { start, end }, PlanarSegment::Arc { center, radius, .. }) =
+        (*line, *arc)
+    else {
+        return None;
+    };
+    if whole_circle(arc).is_some() {
+        return None;
+    }
+    let (_, foot) = line_circle_touch(start, end, center, radius.get(), tolerance)?;
+    let foot = foot.get();
+    let (first, last) = arc.ends();
+    let on = |curve: &PlanarSegment, point: Point2| curve.distance(point) <= tolerance;
+    let line_ends = [start, end].into_iter().filter(|point| on(arc, *point));
+    let arc_ends = [first, last].into_iter().filter(|point| on(line, *point));
+    line_ends
+        .chain(arc_ends)
+        .min_by(|left, right| point_distance(*left, foot).total_cmp(&point_distance(*right, foot)))
+        .or_else(|| (on(line, foot) && on(arc, foot)).then_some(foot))
 }
 
 /// The center and the radius of an arc that is a whole circle.

@@ -461,6 +461,38 @@ fn the_end_of_an_arc_that_touches_a_line_cuts_it() {
     }
 }
 
+/// The arc over two uprights runs on past the end of the left one, which it
+/// touches. When the arc is a little too large, it crosses this side just
+/// before the end.
+#[test]
+fn a_side_that_ends_where_it_touches_an_arc_is_one_piece() {
+    let ring = [vec![
+        (1, [0, 1, 1]),
+        (2, [0, 1, 1]),
+        (3, [0, 1, 2]),
+        (4, [0, 1, 1]),
+    ]];
+    for (radius, lengths) in [
+        (5.0, Some(vec![4])),
+        (5.0 + 5.0e-11, Some(vec![4])),
+        (5.0 - 5.0e-11, Some(vec![4])),
+        (5.0 + 1.0e-6, None),
+        (5.0 - 1.0e-6, None),
+    ] {
+        let outline = [
+            Shape::Line((0.0, 0.0), (10.0, 0.0)),
+            Shape::Line((10.0, 0.0), (10.0, 5.0)),
+            Shape::Arc((5.0, 5.0), radius, [0.0, std::f64::consts::PI + 0.5]),
+            Shape::Line((0.0, 5.0), (0.0, 0.0)),
+        ];
+        assert_eq!(
+            loop_lengths(outline, &[], &ring, Coincident::Assumed),
+            (lengths, false),
+            "radius {radius}"
+        );
+    }
+}
+
 /// The corner between two sides and the circle that touches them.
 #[test]
 fn a_side_that_touches_a_circle_within_the_tolerance_divides_both_once() {
