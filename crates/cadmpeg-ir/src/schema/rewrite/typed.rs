@@ -389,6 +389,9 @@ rewrite_scalars!(
     ()
 );
 
+rewrite_scalar!([const N: usize] crate::scalar::FiniteVector<N>);
+rewrite_scalar!([const N: usize] crate::scalar::NonzeroVector<N>);
+
 impl RewriteIdentities for String {
     fn visit_identity_references(
         &self,

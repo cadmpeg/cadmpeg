@@ -21,13 +21,13 @@ use cadmpeg_ir::products::{
 };
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal, UnitBinary32};
 use cadmpeg_ir::tessellation::{
     ChannelAddressing, Tessellation, TessellationChannel, TessellationId, TessellationMesh,
 };
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::Exactness;
 use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{SourceFidelity, SourceObjectAssociation};

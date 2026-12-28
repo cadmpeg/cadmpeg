@@ -9,13 +9,11 @@
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::{
-    finite_or_refusal, model_curve_point_by_id, nurbs_domain_knots, nurbs_surface_isocurve,
-};
+use cadmpeg_ir::eval::{finite_or_refusal, model_curve_point_by_id, nurbs_surface_isocurve};
 use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve, PlaneSurface};
 use cadmpeg_ir::geometry::isoline::Isoline;
 use cadmpeg_ir::geometry::nurbs::bezier::{homogeneous_spans, HomogeneousBezierSpan};
-use cadmpeg_ir::geometry::nurbs::sameness::ParameterRelation;
+use cadmpeg_ir::geometry::nurbs::nurbs_domain_knots;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -26,6 +24,7 @@ use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::topology::sameness::ParameterRelation;
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::transform::Transform2;
 
@@ -367,7 +366,7 @@ fn plane_nurbs_is_line(
         return false;
     }
     for i in 0..count {
-        let Some(p2) = rows.point_at(i).map(cadmpeg_ir::units::FinitePoint2::get) else {
+        let Some(p2) = rows.point_at(i).map(cadmpeg_ir::scalar::FinitePoint2::get) else {
             return false;
         };
         let p3 = plane.point(p2);
@@ -423,7 +422,7 @@ fn plane_nurbs_is_circle(
     }
     let mut max_z = 0.0_f64;
     for i in 0..count {
-        let Some(p2) = rows.point_at(i).map(cadmpeg_ir::units::FinitePoint2::get) else {
+        let Some(p2) = rows.point_at(i).map(cadmpeg_ir::scalar::FinitePoint2::get) else {
             return false;
         };
         let p3 = plane.point(p2);
@@ -551,7 +550,7 @@ fn nurbs_curve_is_line(curve: &NurbsCurve, line: &LineCurve, sign: f64, bound: f
     };
     let mut controls = Vec::with_capacity(count);
     for i in 0..count {
-        let Some(p) = rows.point_at(i).map(cadmpeg_ir::units::FinitePoint3::get) else {
+        let Some(p) = rows.point_at(i).map(cadmpeg_ir::scalar::FinitePoint3::get) else {
             return false;
         };
         let w = rows.weight_at(i).unwrap_or(1.0);

@@ -31,8 +31,8 @@ use cadmpeg_ir::design::selection::{PickTarget, Picks, Witness};
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::Fraction;
-use cadmpeg_ir::units::FinitePoint3;
 
 mod circular_controls;
 mod circular_spacing;
@@ -1113,7 +1113,7 @@ fn mirror_states_its_plane_and_its_stitch_tolerance() {
                 .then(|| {
                     cadmpeg_f3d_native::records::feature::patterns::DesignPlane::from_parts(
                         origin,
-                        cadmpeg_ir::units::FiniteVector3::new(normal).unwrap(),
+                        cadmpeg_ir::scalar::FiniteVector3::new(normal).unwrap(),
                     )
                 })
                 .flatten(),

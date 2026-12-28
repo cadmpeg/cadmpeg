@@ -148,7 +148,8 @@ fn decode_maps_absolute_arc_parameters_to_the_neutral_domain() {
         .find(|edge| edge.id.as_str() == "iges:model:edge#D3")
         .expect("offset arc");
     assert_eq!(
-        edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+        edge.param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([0.0, std::f64::consts::FRAC_PI_2])
     );
     let start = result

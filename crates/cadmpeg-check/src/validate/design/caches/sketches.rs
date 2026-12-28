@@ -225,7 +225,7 @@ pub(super) fn check_sketches(
     Ok(())
 }
 
-fn coordinates(point: cadmpeg_ir::units::FinitePoint2) -> [f64; 2] {
+fn coordinates(point: cadmpeg_ir::scalar::FinitePoint2) -> [f64; 2] {
     let point = point.get();
     [point.u, point.v]
 }

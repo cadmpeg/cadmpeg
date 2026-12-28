@@ -357,9 +357,10 @@ mod tests {
     };
     use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, LoopId, RegionId, ShellId, VertexId};
     use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::scalar::ParameterInterval;
     use cadmpeg_ir::topology::{
-        BodyKind, CoedgeUseCurve, EdgeCarrier, FaceLoops, Loop, LoopBoundary, ParameterInterval,
-        Region, Shell, ShellMember,
+        BodyKind, CoedgeUseCurve, EdgeCarrier, FaceLoops, Loop, LoopBoundary, Region, Shell,
+        ShellMember,
     };
     use cadmpeg_ir::transform::Transform;
     use cadmpeg_ir::CadIr;
@@ -509,7 +510,7 @@ mod tests {
         transform_curve(&mut geometry, rotation).unwrap();
         assert_eq!(
             curve_point(EvaluationAdmission::Standard, &geometry, 0.0)
-                .map(cadmpeg_ir::units::FinitePoint3::get),
+                .map(cadmpeg_ir::scalar::FinitePoint3::get),
             Ok(Point3::new(0.0, 0.0, -2.0))
         );
     }

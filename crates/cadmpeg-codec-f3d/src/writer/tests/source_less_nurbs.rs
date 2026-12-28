@@ -127,7 +127,7 @@ fn generated_source_less_face_writes_rational_nurbs_edge_curve() {
     assert_eq!(
         round_trip.ir().geometry.edges[0]
             .param_range()
-            .map(cadmpeg_ir::units::FiniteVector::get),
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([-1.0, 2.0])
     );
 }
@@ -221,7 +221,7 @@ fn generated_source_less_face_lowers_line_pcurve_exactly() {
             Ok::<_, &str>(cadmpeg_ir::geometry::pcurve::PcurveInlineForm::new(
                 previous.wrapper_reversed,
                 previous.native_tail_flags,
-                cadmpeg_ir::units::FiniteVector::new(replacement).expect("finite fixture range"),
+                cadmpeg_ir::scalar::FiniteVector::new(replacement).expect("finite fixture range"),
                 previous.fit_tolerance(),
             ))
         })
@@ -236,7 +236,7 @@ fn generated_source_less_face_lowers_line_pcurve_exactly() {
     assert_eq!(
         round_trip.ir().geometry.pcurves[0]
             .uv_offset()
-            .map(cadmpeg_ir::units::FiniteVector::get),
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([-2.0, 3.0])
     );
     crate::test_support::smbh_pcurves_fixture::assert_pcurve_geometry_close(
@@ -297,7 +297,7 @@ fn generated_source_less_face_preserves_multiple_loop_chain() {
             .points
             .push(cadmpeg_ir::topology::Point::new(
                 point_id.clone(),
-                cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(x, y, z))
+                cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(x, y, z))
                     .expect("a finite position is a point"),
                 None,
             ));
@@ -492,7 +492,7 @@ fn generated_source_less_unit_cube_writes_closed_shared_edge_shell() {
             ),
             coedge: tolerant_coedge,
             record_index: 0,
-            parameter_range: cadmpeg_ir::units::FiniteVector::new([-1.5, 2.25])
+            parameter_range: cadmpeg_ir::scalar::FiniteVector::new([-1.5, 2.25])
                 .expect("finite interval"),
             extension: cadmpeg_asm::brep::records::TolerantCoedgeExtension::None {},
         }];
@@ -642,7 +642,7 @@ fn generated_source_less_multi_face_writes_torus_and_circle_carriers() {
     assert_eq!(
         round_trip.ir().geometry.edges[0]
             .param_range()
-            .map(cadmpeg_ir::units::FiniteVector::get),
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([0.25, 1.5])
     );
 }
@@ -772,11 +772,11 @@ fn generated_source_less_writes_revision_gated_extrusion_definition() {
                 definition_payload_0.directrix().clone(),
                 definition_payload_0
                     .parameter_interval()
-                    .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
+                    .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints),
                 definition_payload_0.direction().get(),
                 definition_payload_0
                     .native_position()
-                    .map(cadmpeg_ir::units::FinitePoint3::get),
+                    .map(cadmpeg_ir::scalar::FinitePoint3::get),
                 cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(revision_form),
             )
             .unwrap();
@@ -863,12 +863,12 @@ fn generated_cacheless_translational_extrusion_retains_exact_construction() {
         panic!("expected extrusion definition")
     };
     assert_eq!(
-        parameter_interval.map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
+        parameter_interval.map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints),
         Some([0.25, 0.75])
     );
     assert_eq!(*direction, cadmpeg_ir::math::Vector3::new(0.0, 0.0, 20.0));
     assert_eq!(
-        native_position.map(cadmpeg_ir::units::FinitePoint3::get),
+        native_position.map(cadmpeg_ir::scalar::FinitePoint3::get),
         Some(cadmpeg_ir::math::Point3::new(40.0, 50.0, 60.0))
     );
     let directrix_geometry = decoded
@@ -1001,7 +1001,7 @@ fn generated_cacheless_circle_extrusion_decodes_as_analytic_cylinder() {
                 Vector3::new(0.0, 0.0, -20.0),
                 definition_payload
                     .native_position()
-                    .map(cadmpeg_ir::units::FinitePoint3::get),
+                    .map(cadmpeg_ir::scalar::FinitePoint3::get),
                 cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(
                     definition_payload
                         .revision_form()
@@ -1292,10 +1292,10 @@ fn planar_edge_with_pcurve(
 ) -> cadmpeg_ir::document::CadIr {
     use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
     use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
-    use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
     use cadmpeg_ir::geometry::{Curve, SurfaceGeometry};
     use cadmpeg_ir::ids::CurveId;
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
+    use cadmpeg_ir::scalar::DirectedParameterRange;
 
     let source = f3d_with_smbh(&synthetic_geometry_with_pcurve_smbh());
     let decoded = F3dCodec

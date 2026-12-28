@@ -16,10 +16,10 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::tessellation::{ShadedVertex, Tessellation, TessellationId, TessellationMesh};
 use cadmpeg_ir::topology::Face;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use super::linked;
 use crate::records::node_type::{

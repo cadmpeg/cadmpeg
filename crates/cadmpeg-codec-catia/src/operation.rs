@@ -21,7 +21,7 @@ use cadmpeg_ir::design::parameter::Tolerance;
 use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Angle, Length, SlopeAngle};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
 use self::shape::{Heading, OptionValue, ShapeOperands};
 use crate::sketch_record::SketchRecord;

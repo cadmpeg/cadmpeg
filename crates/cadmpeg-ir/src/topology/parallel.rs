@@ -6,8 +6,8 @@
 //! the same one where the distance is within it.
 
 use crate::math::Point3;
+use crate::scalar::UnitVector3;
 use crate::topology::Sense;
-use crate::units::UnitVector3;
 
 /// Whether `other` runs with or against `direction`, or `None` where the sine
 /// of the angle between their lines is above `sine`.
@@ -60,8 +60,8 @@ pub fn lines(
 mod tests {
     use super::{directions, lines, planes};
     use crate::math::{Point3, Vector3};
+    use crate::scalar::UnitVector3;
     use crate::topology::Sense;
-    use crate::units::UnitVector3;
 
     const SINE: f64 = 1.0e-6;
 

@@ -10,8 +10,8 @@ use cadmpeg_ir::pmi::{
     HorizontalAnchor, Placement, PmiAnnotation, PmiDefinition, Presentation, PresentationForm,
     TextAnchor, TextStyle, VerticalAnchor,
 };
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector};
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector};
 
 use super::{AnnotationArrowRecord, AnnotationKind, AnnotationRecord, TextDotRecord};
 use crate::history::v11::options::Options;

@@ -47,7 +47,7 @@ fn consumed_boundary_carriers_keep_their_source_intervals() {
         .curves
         .iter()
         .all(|curve| curve.parameter_range
-            == cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, 4.0])));
+            == cadmpeg_ir::scalar::IncreasingParameterInterval::new([0.0, 4.0])));
 }
 
 #[test]

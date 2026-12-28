@@ -157,7 +157,7 @@ fn numerical_0922_wide_surface_chart_keeps_inverse_and_bound() {
         assert!(bound.unwrap() < CHORD_BOUND_TOLERANCE);
         let expected_u = d[0].midpoint(d[1]);
         assert_eq!(
-            inverse.map(crate::units::FinitePoint2::get),
+            inverse.map(crate::scalar::FinitePoint2::get),
             Some(Point2::new(expected_u, 0.5))
         );
     }
@@ -180,7 +180,7 @@ fn numerical_0922_far_surface_query_keeps_inverse() {
             budget.consumed()
         );
         assert_eq!(
-            result.map(crate::units::FinitePoint2::get),
+            result.map(crate::scalar::FinitePoint2::get),
             Some(Point2::new(0.5, 0.5))
         );
     }

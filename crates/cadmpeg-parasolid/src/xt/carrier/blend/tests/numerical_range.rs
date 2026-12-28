@@ -2,7 +2,7 @@
 
 use super::super::*;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 #[test]
 fn periodic_circle_inverse_refuses_nonfinite_seeds() {

@@ -1421,7 +1421,7 @@ pub(super) fn point(
 
 fn point_reference(
     reference: &DesignWorkPointInput,
-    position: cadmpeg_ir::units::FinitePoint3,
+    position: cadmpeg_ir::scalar::FinitePoint3,
     source: &mut Source<'_>,
 ) -> OrderedSelection {
     let record = reference.record_index();

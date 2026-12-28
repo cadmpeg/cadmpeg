@@ -2,8 +2,8 @@
 use super::BoundedCurve;
 use crate::geometry::InlineCurve;
 use crate::math::{Point3, Vector3};
-use crate::topology::IncreasingParameterInterval;
-use crate::units::FinitePoint3;
+use crate::scalar::FinitePoint3;
+use crate::scalar::IncreasingParameterInterval;
 
 fn point(x: f64, y: f64, z: f64) -> FinitePoint3 {
     FinitePoint3::new(Point3::new(x, y, z)).expect("finite point")

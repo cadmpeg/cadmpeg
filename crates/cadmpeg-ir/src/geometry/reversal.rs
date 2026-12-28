@@ -7,9 +7,10 @@ use super::pcurve::{
 };
 use super::{CurveLeafMut, InlineCurve, SolvedCurveGeometry};
 use crate::math::portable::Portable;
-use crate::math::{product_quotient, reflect_parameter, scaled_sinh_cosh, sum, Point2};
+use crate::math::Point2;
+use crate::scalar::FinitePoint2;
 use crate::scalar::FiniteReal;
-use crate::units::FinitePoint2;
+use crate::scalar::{product_quotient, reflect_parameter, scaled_sinh_cosh, sum};
 
 fn reverse_leaf(leaf: CurveLeafMut<'_>) -> Option<()> {
     match leaf {

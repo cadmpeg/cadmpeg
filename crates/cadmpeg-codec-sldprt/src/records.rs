@@ -1414,7 +1414,7 @@ pub(crate) struct SketchInputEntity {
     pub(crate) state_value: Option<cadmpeg_ir::scalar::FiniteReal>,
     /// Two little-endian coordinate fields stored by geometry-handle marker families, in metres.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) coordinates_m: Option<cadmpeg_ir::units::FiniteVector<2>>,
+    pub(crate) coordinates_m: Option<cadmpeg_ir::scalar::FiniteVector<2>>,
     /// The side words of a 92-byte profile line record (`docs/formats/sldprt.md` §5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) line_sides: Option<LineSides>,
@@ -1498,7 +1498,7 @@ pub(crate) struct SketchInputEntityWire {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_coordinates_m"
     )]
-    pub(crate) coordinates_m: Option<cadmpeg_ir::units::FiniteVector<2>>,
+    pub(crate) coordinates_m: Option<cadmpeg_ir::scalar::FiniteVector<2>>,
     /// The side words of a 92-byte profile line record.
     #[serde(default, deserialize_with = "deserialize_line_sides")]
     pub(crate) line_sides: Option<LineSides>,
@@ -2690,6 +2690,6 @@ cadmpeg_core::named_optional_field!(
 );
 cadmpeg_core::named_optional_field!(
     deserialize_coordinates_m,
-    cadmpeg_ir::units::FiniteVector<2>,
+    cadmpeg_ir::scalar::FiniteVector<2>,
     "coordinates_m"
 );

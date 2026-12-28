@@ -3056,7 +3056,7 @@ mod tests {
     };
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::scalar::Length;
-    use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_ir::scalar::UnitVector3;
     use cadmpeg_test_support::design;
 
     #[test]
@@ -3395,8 +3395,8 @@ mod tests {
         assert_eq!(combine["tools"], json!(["Body2"]));
     }
 
-    fn point3(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::FinitePoint3 {
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(x, y, z)).unwrap()
+    fn point3(x: f64, y: f64, z: f64) -> cadmpeg_ir::scalar::FinitePoint3 {
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(x, y, z)).unwrap()
     }
 
     fn plane_value(origin: [f64; 3], normal: UnitVector3, x_axis: UnitVector3) -> PlaneValue {

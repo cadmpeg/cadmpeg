@@ -37,9 +37,9 @@ pub(super) struct PlaneFrame {
 
 impl PlaneFrame {
     pub(super) fn from_axes(
-        origin: cadmpeg_ir::units::FinitePoint3,
-        x_axis: cadmpeg_ir::units::UnitVector3,
-        normal: cadmpeg_ir::units::UnitVector3,
+        origin: cadmpeg_ir::scalar::FinitePoint3,
+        x_axis: cadmpeg_ir::scalar::UnitVector3,
+        normal: cadmpeg_ir::scalar::UnitVector3,
     ) -> Self {
         let origin = origin.get();
         let x_axis = cadmpeg_ir::math::Vector3::from(x_axis);

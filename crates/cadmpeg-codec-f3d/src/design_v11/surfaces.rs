@@ -24,8 +24,8 @@ use cadmpeg_ir::design::selection::{
     Fragment, NativeOwner, PickDomain, PickTarget, Picked, Picks, SelectionRule, SetSelection,
 };
 use cadmpeg_ir::design::units::Quantity;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{Angle, Length, NonNegativeLength};
-use cadmpeg_ir::units::UnitVector3;
 
 use super::body::{self, input, Source, MM_PER_CM};
 use super::{read, selections};

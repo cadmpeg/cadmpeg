@@ -38,11 +38,11 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3};
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, Face, FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse, Point,
     Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3};
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
 use cadmpeg_ir::SourceObjectAssociation;
@@ -1923,7 +1923,7 @@ fn standard_carrier_endpoint_loci(
         Err(cadmpeg_ir::eval::EvaluationFailure::ResourceLimit(limit)) => return Err(limit.into()),
         Err(_) => return Ok(None),
     };
-    let locus = |uv: cadmpeg_ir::units::FinitePoint2| -> Result<_, cadmpeg_core::CodecError> {
+    let locus = |uv: cadmpeg_ir::scalar::FinitePoint2| -> Result<_, cadmpeg_core::CodecError> {
         match cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::surface_point(
             ctx, surface, uv.u, uv.v,
         ))? {
@@ -3748,7 +3748,7 @@ pub(in crate::families) fn append_resolved_consolidated_surface_curves(
                         geometry,
                         metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
                             None,
-                            Some(cadmpeg_ir::units::FiniteVector::from(
+                            Some(cadmpeg_ir::scalar::FiniteVector::from(
                                 resolved.block.parameters.range,
                             )),
                             None,
@@ -3766,7 +3766,7 @@ pub(in crate::families) fn append_resolved_consolidated_surface_curves(
                 }
             }
             ir.geometry.edges[edge_index].set_param_range(Some(
-                cadmpeg_ir::topology::ParameterInterval::from(resolved.block.parameters.range),
+                cadmpeg_ir::scalar::ParameterInterval::from(resolved.block.parameters.range),
             ));
             let procedural = &mut ir.geometry.procedural_curves[procedure_index];
             procedural.replace_definition(definition);
@@ -4037,7 +4037,7 @@ fn unique_paired_surface_lift_match<'a, T>(
         ordinary_midpoint
     } else {
         let Some(midpoint) =
-            cadmpeg_ir::math::interpolate(parameter_range[0], parameter_range[1], 0.5)
+            cadmpeg_ir::scalar::interpolate(parameter_range[0], parameter_range[1], 0.5)
         else {
             return Ok(None);
         };
@@ -4777,7 +4777,7 @@ mod tests {
             ir.geometry.points.push(Point::new(
                 PointId::mint(format!("catia:test:point#point%23{index}"))
                     .expect("identity grammar"),
-                cadmpeg_ir::units::FinitePoint3::new(position)
+                cadmpeg_ir::scalar::FinitePoint3::new(position)
                     .expect("a finite position is a point"),
                 None,
             ));
@@ -4931,7 +4931,7 @@ mod tests {
         assert_eq!(
             ir.geometry.edges[0]
                 .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get),
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
             Some([0.0, 1.0])
         );
     }
@@ -5039,7 +5039,7 @@ mod tests {
             ir.geometry.points.push(Point::new(
                 PointId::mint(format!("catia:test:point#point%23{index}"))
                     .expect("identity grammar"),
-                cadmpeg_ir::units::FinitePoint3::new(position)
+                cadmpeg_ir::scalar::FinitePoint3::new(position)
                     .expect("a finite position is a point"),
                 None,
             ));
