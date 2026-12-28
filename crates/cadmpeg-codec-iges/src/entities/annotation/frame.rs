@@ -131,11 +131,10 @@ pub(super) struct Space {
 #[cfg(test)]
 mod tests {
     use super::{text_plane, Frame};
-    use cadmpeg_ir::ids::DrawingId;
     use cadmpeg_ir::pmi::Placement;
     use cadmpeg_ir::transform::Transform;
 
-    fn sheet() -> DrawingId {
+    fn sheet() -> cadmpeg_ir::ids::DrawingId {
         crate::ids::drawing(&crate::ids::Stem::directory(1_u32))
     }
 
