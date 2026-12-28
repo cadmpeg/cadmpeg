@@ -54,6 +54,9 @@ pub struct AsmTransferRemainder {
     /// Cacheless procedural curve edges recovered by fitting an approximate
     /// cubic B-spline curve; the embedding codec emits an approximation loss.
     pub approximated_procedural_curve_edges: Vec<ApproximatedProceduralCurveEdge>,
+    /// Structural retention reasons recorded alongside `unknowns`.
+    pub retained_kinds:
+        std::collections::BTreeMap<cadmpeg_ir::ids::UnknownId, super::loss::RetainedKind>,
 }
 
 /// Neutral geometry and source links available to an inspecting codec.
@@ -204,6 +207,7 @@ pub fn transfer_typed(
         withheld,
         undecoded_procedural_curve_edges,
         approximated_procedural_curve_edges,
+        retained_kinds,
     } = brep;
     ir.model.attributes.extend(attributes);
 
@@ -230,6 +234,7 @@ pub fn transfer_typed(
             withheld,
             undecoded_procedural_curve_edges,
             approximated_procedural_curve_edges,
+            retained_kinds,
         },
     ))
 }

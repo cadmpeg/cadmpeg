@@ -43,6 +43,7 @@ pub(crate) fn sweep_operand(
     bytes.extend_from_slice(&[0; 6]);
     let options = bytes.len();
     bytes.resize(options + 105, 0);
+    bytes[options + 8..options + 16].copy_from_slice(&1.0f64.to_le_bytes());
     if let Some(diameter_m) = diameter_m {
         bytes[options + 86..options + 90].copy_from_slice(&[1, 0, 0, 0]);
         bytes[options + 90..options + 98].copy_from_slice(&diameter_m.to_le_bytes());

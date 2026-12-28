@@ -13,7 +13,7 @@ pub(crate) const MAX_PREVIEW_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_PNG_CHUNKS: usize = 4096;
 
 const REVIT_ARCHIVE_MAGIC: u32 = 0x0522_1962;
-const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
+use cadmpeg_ir::assets::PNG_MAGIC as PNG_SIGNATURE;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PreviewImage<'a> {

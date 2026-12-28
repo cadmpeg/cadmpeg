@@ -1932,7 +1932,7 @@ fn convert_texture(
     let (mime, image_bytes) = match dib {
         Some(d) => {
             charge_bytes(ctx, d.bytes.len(), "classic texture image")?;
-            let detected = crate::thumbnail::sniff_image_mime(&d.bytes)
+            let detected = cadmpeg_ir::assets::image_media_type_from_bytes(&d.bytes)
                 .or_else(|| dib_mime(d.subtype))
                 .map(str::to_owned);
             (detected, Some(d.bytes.clone()))

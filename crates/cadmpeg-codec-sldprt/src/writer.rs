@@ -751,11 +751,18 @@ pub(crate) fn write_semantic_with_records(
     }
     losses.extend(stale.losses(&marked));
     if let Some(name) = envelope_configuration {
+        let (xml, dropped) = generated_solidworks_xml(ir, &name);
+        if dropped {
+            losses.push(
+                crate::loss::SldprtLossCode::WriterKeywordsCharactersReplaced
+                    .note("Contents/SolidWorks: characters XML 1.0 cannot hold were left out"),
+            );
+        }
         members.push(
             &mut sections,
             &mut unwritten,
             "Contents/SolidWorks".into(),
-            generated_solidworks_xml(ir, &name),
+            xml,
         );
     }
     for (section, payload) in opaque.blocks {
@@ -854,7 +861,7 @@ fn native_skeleton(
             native::Body::numbered(&name, &numbering, index, body.kind == BodyKind::Sheet)
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let streams = native::skeleton(&native::Facts {
+    let (streams, dropped_streams) = native::skeleton(&native::Facts {
         numbering,
         name: &name,
         active: &plan.configuration,
@@ -871,7 +878,14 @@ fn native_skeleton(
             _ => None,
         })
         .collect::<Vec<_>>();
-    let losses = native_skeleton_losses(!features.is_empty(), &origin_relations, extruded);
+    let mut losses = native_skeleton_losses(!features.is_empty(), &origin_relations, extruded);
+    for stream in dropped_streams {
+        losses.push(
+            crate::loss::SldprtLossCode::WriterKeywordsCharactersReplaced.note(format!(
+                "{stream}: characters XML 1.0 cannot hold were left out"
+            )),
+        );
+    }
     Ok(NativeSkeleton {
         streams,
         stored_bodies: bodies
@@ -1113,18 +1127,18 @@ fn active_configuration_name(ir: &CadIr, configurations: &[Configuration]) -> St
         .unwrap_or_else(|| native::plan::configuration_name(ir))
 }
 
-fn generated_solidworks_xml(ir: &CadIr, active: &str) -> Vec<u8> {
+fn generated_solidworks_xml(ir: &CadIr, active: &str) -> (Vec<u8>, bool) {
     let model = ir
         .source
         .as_ref()
         .and_then(|source| source.attributes.get("sw_name"))
         .map_or("", String::as_str);
     let mut output = String::from("<?xml version=\"1.0\"?><swSolidWorks><swModel swName=\"");
-    push_xml(&mut output, model, XmlPlace::Attribute);
+    let mut dropped = push_xml(&mut output, model, XmlPlace::Attribute);
     output.push_str("\" swConfigurationName=\"");
-    push_xml(&mut output, active, XmlPlace::Attribute);
+    dropped |= push_xml(&mut output, active, XmlPlace::Attribute);
     output.push_str("\"/></swSolidWorks>");
-    output.into_bytes()
+    (output.into_bytes(), dropped)
 }
 
 pub(crate) fn sort_arenas(ir: &mut CadIr) {
@@ -1749,7 +1763,18 @@ fn opaque_blocks(
         if let Some(active_name) = active_name {
             let patched = patch_active_configuration_xml(patches.ctx, &payload, active_name)?;
             let patched = patched.map_err(|why| CodecError::NotImplemented(why.into()))?;
-            payload = patched.unwrap_or(payload);
+            if let Some((bytes, dropped)) = patched {
+                if dropped {
+                    kept_edits.push(
+                        crate::loss::SldprtLossCode::WriterKeywordsCharactersReplaced.note(
+                            format!(
+                                "{section}: characters XML 1.0 cannot hold were left out of the active configuration name"
+                            ),
+                        ),
+                    );
+                }
+                payload = bytes;
+            }
         }
         if !patches.stale.is_empty() {
             if let Some((patched, names)) = stale::mark(patches.ctx, &payload, patches.stale)? {
@@ -2086,11 +2111,13 @@ fn overwrite_bytes(payload: &mut [u8], offset: usize, bytes: &[u8]) -> Result<()
     Ok(())
 }
 
+type PatchedXml = Result<Option<(Vec<u8>, bool)>, &'static str>;
+
 fn patch_active_configuration_xml(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
     name: &str,
-) -> Result<Result<Option<Vec<u8>>, &'static str>, CodecError> {
+) -> Result<PatchedXml, CodecError> {
     let Some(text) = crate::container::xml_text(payload) else {
         return Ok(Ok(None));
     };
@@ -2098,15 +2125,18 @@ fn patch_active_configuration_xml(
     else {
         return Ok(Ok(None));
     };
-    Ok(active_configuration_patched(&document, &text, name)
-        .map(|patched| patched.map(|text| crate::container::xml_bytes(payload, &text))))
+    Ok(
+        active_configuration_patched(&document, &text, name).map(|patched| {
+            patched.map(|(text, dropped)| (crate::container::xml_bytes(payload, &text), dropped))
+        }),
+    )
 }
 
 fn active_configuration_patched(
     document: &XmlDocument<'_>,
     text: &str,
     name: &str,
-) -> Result<Option<String>, &'static str> {
+) -> Result<Option<(String, bool)>, &'static str> {
     if document.root_element().tag_name().name() != "swSolidWorks" {
         return Ok(None);
     }
@@ -2131,10 +2161,10 @@ fn active_configuration_patched(
     let mut output = String::with_capacity(text.len() + name.len());
     output.push_str(&text[..range.start]);
     output.push_str("swConfigurationName=\"");
-    push_xml(&mut output, name, XmlPlace::Attribute);
+    let dropped = push_xml(&mut output, name, XmlPlace::Attribute);
     output.push('"');
     output.push_str(&text[range.end..]);
-    Ok(Some(output))
+    Ok(Some((output, dropped)))
 }
 
 /// A feature-input object name: a `CString` whose u8 count counts UTF-16
