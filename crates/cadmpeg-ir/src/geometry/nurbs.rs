@@ -232,9 +232,21 @@ pub trait PoleSpace: Copy {
     /// JSON Schema name for a weighted pole in this space.
     #[cfg(feature = "schema")]
     const WEIGHTED_SCHEMA_NAME: &'static str;
+    /// JSON Schema description for a weighted pole in this space.
+    #[cfg(feature = "schema")]
+    const WEIGHTED_SCHEMA_DESCRIPTION: &'static str;
+    /// JSON Schema description for a weighted pole position in this space.
+    #[cfg(feature = "schema")]
+    const WEIGHTED_POINT_DESCRIPTION: &'static str;
     /// JSON Schema name for a pole lane in this space.
     #[cfg(feature = "schema")]
     const POLES_SCHEMA_NAME: &'static str;
+    /// JSON Schema description for a pole lane in this space.
+    #[cfg(feature = "schema")]
+    const POLES_SCHEMA_DESCRIPTION: &'static str;
+    /// JSON Schema descriptions for the polynomial and rational arms.
+    #[cfg(feature = "schema")]
+    const POLES_ARM_DESCRIPTIONS: [&'static str; 2];
 }
 
 impl PoleSpace for Point3 {
@@ -242,15 +254,36 @@ impl PoleSpace for Point3 {
     #[cfg(feature = "schema")]
     const WEIGHTED_SCHEMA_NAME: &'static str = "WeightedPole3";
     #[cfg(feature = "schema")]
+    const WEIGHTED_SCHEMA_DESCRIPTION: &'static str =
+        "One rational pole in model space: its position and its weight.";
+    #[cfg(feature = "schema")]
+    const WEIGHTED_POINT_DESCRIPTION: &'static str = "Pole position in model space.";
+    #[cfg(feature = "schema")]
     const POLES_SCHEMA_NAME: &'static str = "NurbsPoles3";
+    #[cfg(feature = "schema")]
+    const POLES_SCHEMA_DESCRIPTION: &'static str =
+        "The poles of a NURBS curve, stating the curve's rational form.\n\nA rational pole carries its weight in its own row, so a weight list that\ndoes not cover the poles has no spelling, and \"the curve is polynomial\" has\nexactly one spelling.";
+    #[cfg(feature = "schema")]
+    const POLES_ARM_DESCRIPTIONS: [&'static str; 2] = [
+        "A polynomial curve: its poles carry no weight.",
+        "A rational curve: every pole carries its weight.",
+    ];
 }
 
 impl PoleSpace for FinitePoint3 {
-    const LANE_FIELD: &'static str = "poles";
+    const LANE_FIELD: &'static str = Point3::LANE_FIELD;
     #[cfg(feature = "schema")]
-    const WEIGHTED_SCHEMA_NAME: &'static str = "WeightedPole3";
+    const WEIGHTED_SCHEMA_NAME: &'static str = Point3::WEIGHTED_SCHEMA_NAME;
     #[cfg(feature = "schema")]
-    const POLES_SCHEMA_NAME: &'static str = "NurbsPoles3";
+    const WEIGHTED_SCHEMA_DESCRIPTION: &'static str = Point3::WEIGHTED_SCHEMA_DESCRIPTION;
+    #[cfg(feature = "schema")]
+    const WEIGHTED_POINT_DESCRIPTION: &'static str = Point3::WEIGHTED_POINT_DESCRIPTION;
+    #[cfg(feature = "schema")]
+    const POLES_SCHEMA_NAME: &'static str = Point3::POLES_SCHEMA_NAME;
+    #[cfg(feature = "schema")]
+    const POLES_SCHEMA_DESCRIPTION: &'static str = Point3::POLES_SCHEMA_DESCRIPTION;
+    #[cfg(feature = "schema")]
+    const POLES_ARM_DESCRIPTIONS: [&'static str; 2] = Point3::POLES_ARM_DESCRIPTIONS;
 }
 
 impl PoleSpace for Point2 {
@@ -258,15 +291,35 @@ impl PoleSpace for Point2 {
     #[cfg(feature = "schema")]
     const WEIGHTED_SCHEMA_NAME: &'static str = "WeightedPole2";
     #[cfg(feature = "schema")]
+    const WEIGHTED_SCHEMA_DESCRIPTION: &'static str =
+        "One rational pole in parameter space: its position and its weight.";
+    #[cfg(feature = "schema")]
+    const WEIGHTED_POINT_DESCRIPTION: &'static str = "Pole position in parameter space.";
+    #[cfg(feature = "schema")]
     const POLES_SCHEMA_NAME: &'static str = "PcurveNurbsPoles";
+    #[cfg(feature = "schema")]
+    const POLES_SCHEMA_DESCRIPTION: &'static str = "The poles of a parameter-space NURBS curve.";
+    #[cfg(feature = "schema")]
+    const POLES_ARM_DESCRIPTIONS: [&'static str; 2] = [
+        "A polynomial pcurve: its poles carry no weight.",
+        "A rational pcurve: every pole carries its weight.",
+    ];
 }
 
 impl PoleSpace for FinitePoint2 {
-    const LANE_FIELD: &'static str = "pcurve poles";
+    const LANE_FIELD: &'static str = Point2::LANE_FIELD;
     #[cfg(feature = "schema")]
-    const WEIGHTED_SCHEMA_NAME: &'static str = "WeightedPole2";
+    const WEIGHTED_SCHEMA_NAME: &'static str = Point2::WEIGHTED_SCHEMA_NAME;
     #[cfg(feature = "schema")]
-    const POLES_SCHEMA_NAME: &'static str = "PcurveNurbsPoles";
+    const WEIGHTED_SCHEMA_DESCRIPTION: &'static str = Point2::WEIGHTED_SCHEMA_DESCRIPTION;
+    #[cfg(feature = "schema")]
+    const WEIGHTED_POINT_DESCRIPTION: &'static str = Point2::WEIGHTED_POINT_DESCRIPTION;
+    #[cfg(feature = "schema")]
+    const POLES_SCHEMA_NAME: &'static str = Point2::POLES_SCHEMA_NAME;
+    #[cfg(feature = "schema")]
+    const POLES_SCHEMA_DESCRIPTION: &'static str = Point2::POLES_SCHEMA_DESCRIPTION;
+    #[cfg(feature = "schema")]
+    const POLES_ARM_DESCRIPTIONS: [&'static str; 2] = Point2::POLES_ARM_DESCRIPTIONS;
 }
 
 /// One rational pole: its position and its weight.
@@ -302,7 +355,22 @@ impl<P: PoleSpace + JsonSchema> JsonSchema for WeightedPole<P> {
     }
 
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        WeightedPoleSchema::<P>::json_schema(generator)
+        let mut schema = WeightedPoleSchema::<P>::json_schema(generator);
+        schema.insert(
+            "description".to_owned(),
+            P::WEIGHTED_SCHEMA_DESCRIPTION.into(),
+        );
+        if let Some(point) = schema
+            .get_mut("properties")
+            .and_then(|props| props.get_mut("point"))
+            .and_then(|field| field.as_object_mut())
+        {
+            point.insert(
+                "description".to_owned(),
+                P::WEIGHTED_POINT_DESCRIPTION.into(),
+            );
+        }
+        schema
     }
 }
 
@@ -366,7 +434,16 @@ impl<P: PoleSpace + JsonSchema> JsonSchema for NurbsPoles<P> {
     }
 
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        NurbsPolesSchema::<P>::json_schema(generator)
+        let mut schema = NurbsPolesSchema::<P>::json_schema(generator);
+        schema.insert("description".to_owned(), P::POLES_SCHEMA_DESCRIPTION.into());
+        if let Some(arms) = schema.get_mut("oneOf").and_then(|v| v.as_array_mut()) {
+            for (arm, desc) in arms.iter_mut().zip(P::POLES_ARM_DESCRIPTIONS) {
+                if let Some(obj) = arm.as_object_mut() {
+                    obj.insert("description".to_owned(), desc.into());
+                }
+            }
+        }
+        schema
     }
 }
 
@@ -1843,6 +1920,12 @@ pub trait CurvePole:
     /// Module-qualified schema identifier.
     #[cfg(feature = "schema")]
     const SCHEMA_ID: &'static str;
+    /// JSON Schema description for this curve type.
+    #[cfg(feature = "schema")]
+    const SCHEMA_DESCRIPTION: &'static str;
+    /// JSON Schema field descriptions for `(degree, knots, poles, periodic)`.
+    #[cfg(feature = "schema")]
+    const FIELD_DESCRIPTIONS: [&'static str; 4];
 
     /// Convert an admitted pole to its raw wire coordinate.
     fn to_raw(self) -> Self::Raw;
@@ -1862,6 +1945,15 @@ impl CurvePole for FinitePoint3 {
     const ZERO_DEGREE_ERROR: Option<&'static str> = None;
     #[cfg(feature = "schema")]
     const SCHEMA_ID: &'static str = concat!(module_path!(), "::NurbsCurve");
+    #[cfg(feature = "schema")]
+    const SCHEMA_DESCRIPTION: &'static str = "A NURBS curve knot/pole payload.";
+    #[cfg(feature = "schema")]
+    const FIELD_DESCRIPTIONS: [&'static str; 4] = [
+        "Curve degree.",
+        "Full knot vector.",
+        "Poles in parameter order, with the curve's rational form.",
+        "Whether the curve is periodic.",
+    ];
 
     fn to_raw(self) -> Point3 {
         self.get()
@@ -1888,6 +1980,16 @@ impl CurvePole for FinitePoint2 {
     const ZERO_DEGREE_ERROR: Option<&'static str> = Some("pcurve NURBS degree must be positive");
     #[cfg(feature = "schema")]
     const SCHEMA_ID: &'static str = concat!(module_path!(), "::PcurveNurbs");
+    #[cfg(feature = "schema")]
+    const SCHEMA_DESCRIPTION: &'static str =
+        "Checked two-dimensional NURBS payload for pcurves and sketch curves.";
+    #[cfg(feature = "schema")]
+    const FIELD_DESCRIPTIONS: [&'static str; 4] = [
+        "Polynomial degree.",
+        "Knots in parameter order, repeated by multiplicity.",
+        "Poles in parameter order.",
+        "Whether the NURBS parameterization is periodic.",
+    ];
 
     fn to_raw(self) -> Point2 {
         self.get()
@@ -2010,7 +2112,19 @@ where
     }
 
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        SplineCurveInner::<P>::json_schema(generator)
+        let mut schema = SplineCurveInner::<P>::json_schema(generator);
+        schema.insert("description".to_owned(), P::SCHEMA_DESCRIPTION.into());
+        if let Some(props) = schema.get_mut("properties").and_then(|v| v.as_object_mut()) {
+            for (name, desc) in ["degree", "knots", "poles", "periodic"]
+                .into_iter()
+                .zip(P::FIELD_DESCRIPTIONS)
+            {
+                if let Some(field) = props.get_mut(name).and_then(|v| v.as_object_mut()) {
+                    field.insert("description".to_owned(), desc.into());
+                }
+            }
+        }
+        schema
     }
 }
 
@@ -2284,19 +2398,6 @@ macro_rules! impl_spline_wrapper {
         }
 
         impl $name {
-            /// Build a NURBS curve with consistent knot, pole, and weight cardinalities.
-            pub fn new<
-                Q: $crate::geometry::nurbs::PoleValue<$pole>,
-                K: $crate::geometry::nurbs::KnotValue,
-            >(
-                degree: u32,
-                knots: K,
-                poles: $crate::geometry::nurbs::NurbsPoles<Q>,
-                periodic: bool,
-            ) -> Result<Self, $crate::geometry::nurbs::NurbsError> {
-                $crate::geometry::nurbs::SplineCurve::new(degree, knots, poles, periodic).map(Self)
-            }
-
             /// Pair raw pole and weight lanes, then build the curve.
             pub fn from_lanes<
                 Q: $crate::geometry::nurbs::PoleValue<$pole>,
@@ -2371,6 +2472,16 @@ macro_rules! impl_spline_wrapper {
 pub(super) use impl_spline_wrapper;
 
 impl NurbsCurve {
+    /// Build a NURBS curve with consistent knot, pole, and weight cardinalities.
+    pub fn new<P: PoleValue<FinitePoint3>, K: KnotValue>(
+        degree: u32,
+        knots: K,
+        poles: NurbsPoles<P>,
+        periodic: bool,
+    ) -> Result<Self, NurbsError> {
+        SplineCurve::new(degree, knots, poles, periodic).map(Self)
+    }
+
     /// Copy the curve and map the copied pole positions. A non-finite result
     /// leaves the source untouched and returns no curve.
     pub fn map_control_points(&self, mut map: impl FnMut(Point3) -> Point3) -> Option<Self> {

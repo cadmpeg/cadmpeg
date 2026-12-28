@@ -1661,6 +1661,16 @@ pub struct PcurveNurbs(pub(super) SplineCurve<FinitePoint2>);
 super::nurbs::impl_spline_wrapper!(PcurveNurbs, FinitePoint2, Point2);
 
 impl PcurveNurbs {
+    /// Build a parameter-space NURBS with consistent knot, pole, and weight cardinalities.
+    pub fn new<P: PoleValue<FinitePoint2>, K: super::nurbs::KnotValue>(
+        degree: u32,
+        knots: K,
+        poles: NurbsPoles<P>,
+        periodic: bool,
+    ) -> Result<Self, NurbsError> {
+        SplineCurve::new(degree, knots, poles, periodic).map(Self)
+    }
+
     /// Map admitted pole positions in place without allocating storage.
     ///
     /// # Errors

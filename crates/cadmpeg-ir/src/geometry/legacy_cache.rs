@@ -67,14 +67,20 @@ pub(super) fn resolve_fit_tolerance<P>(
     revision.map_or_else(|| legacy.map(from_legacy), RevisionCacheForm::fit_tolerance)
 }
 
+pub(super) enum AsmCacheSlot<'a> {
+    Legacy(&'a mut Option<LegacyCache>),
+    Revision,
+    Absent,
+}
+
 pub(super) fn asm_legacy_cache_slot<'a>(
-    asm_slot: Option<Option<&'a mut Option<LegacyCache>>>,
+    asm_slot: AsmCacheSlot<'a>,
     fallback: &'a mut Option<LegacyCache>,
 ) -> Option<LegacyCacheSlot<'a>> {
     match asm_slot {
-        Some(Some(slot)) => Some(LegacyCacheSlot::Optional(slot)),
-        Some(None) => None,
-        None => Some(LegacyCacheSlot::Optional(fallback)),
+        AsmCacheSlot::Legacy(slot) => Some(LegacyCacheSlot::Optional(slot)),
+        AsmCacheSlot::Revision => None,
+        AsmCacheSlot::Absent => Some(LegacyCacheSlot::Optional(fallback)),
     }
 }
 

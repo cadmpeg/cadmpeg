@@ -484,72 +484,6 @@ impl VariableBlendValuePayload {
 }
 
 impl VariableBlendValuePayload<FiniteReal, FiniteVector3, FinitePoint3> {
-    fn to_raw_non_constant(&self) -> VariableBlendValuePayload {
-        match self {
-            Self::TwoEnds {
-                discriminator,
-                parameters,
-                radii,
-            } => VariableBlendValuePayload::TwoEnds {
-                discriminator: *discriminator,
-                parameters: LaneValue::to_raw_lane(parameters),
-                radii: LaneValue::to_raw_lane(radii),
-            },
-            Self::FixedWidth {
-                discriminator,
-                parameters,
-                width,
-            } => VariableBlendValuePayload::FixedWidth {
-                discriminator: *discriminator,
-                parameters: LaneValue::to_raw_lane(parameters),
-                width: width.get(),
-            },
-            Self::EdgeOffset {
-                discriminator,
-                scalars,
-                lengths,
-            } => VariableBlendValuePayload::EdgeOffset {
-                discriminator: *discriminator,
-                scalars: LaneValue::to_raw_lane(scalars),
-                lengths: LaneValue::to_raw_lane(lengths),
-            },
-            Self::Functional {
-                discriminator,
-                parameter,
-                radius,
-                function,
-                terminal,
-            } => VariableBlendValuePayload::Functional {
-                discriminator: *discriminator,
-                parameter: parameter.get(),
-                radius: radius.get(),
-                function: function.clone(),
-                terminal: terminal.as_ref().map(VariableBlendTerminal::to_raw),
-            },
-            Self::Interpolated {
-                discriminator,
-                parameter,
-                radius,
-                function,
-                enum_count,
-                enum_tagged,
-                points,
-            } => VariableBlendValuePayload::Interpolated {
-                discriminator: *discriminator,
-                parameter: parameter.get(),
-                radius: radius.get(),
-                function: function.clone(),
-                enum_count: *enum_count,
-                enum_tagged: *enum_tagged,
-                points: points
-                    .iter()
-                    .map(VariableBlendInterpolationPoint::to_raw)
-                    .collect(),
-            },
-            Self::Constant { .. } => unreachable!("handled iteratively by VariableBlendValue"),
-        }
-    }
-
     /// The payload with raw scalars and controls, iteratively.
     #[must_use]
     pub fn to_raw(&self) -> VariableBlendValuePayload {
@@ -576,7 +510,76 @@ impl VariableBlendValuePayload<FiniteReal, FiniteVector3, FinitePoint3> {
                     ));
                     current = &nested.payload;
                 }
-                leaf => break leaf.to_raw_non_constant(),
+                Self::TwoEnds {
+                    discriminator,
+                    parameters,
+                    radii,
+                } => {
+                    break VariableBlendValuePayload::TwoEnds {
+                        discriminator: *discriminator,
+                        parameters: LaneValue::to_raw_lane(parameters),
+                        radii: LaneValue::to_raw_lane(radii),
+                    };
+                }
+                Self::FixedWidth {
+                    discriminator,
+                    parameters,
+                    width,
+                } => {
+                    break VariableBlendValuePayload::FixedWidth {
+                        discriminator: *discriminator,
+                        parameters: LaneValue::to_raw_lane(parameters),
+                        width: width.get(),
+                    };
+                }
+                Self::EdgeOffset {
+                    discriminator,
+                    scalars,
+                    lengths,
+                } => {
+                    break VariableBlendValuePayload::EdgeOffset {
+                        discriminator: *discriminator,
+                        scalars: LaneValue::to_raw_lane(scalars),
+                        lengths: LaneValue::to_raw_lane(lengths),
+                    };
+                }
+                Self::Functional {
+                    discriminator,
+                    parameter,
+                    radius,
+                    function,
+                    terminal,
+                } => {
+                    break VariableBlendValuePayload::Functional {
+                        discriminator: *discriminator,
+                        parameter: parameter.get(),
+                        radius: radius.get(),
+                        function: function.clone(),
+                        terminal: terminal.as_ref().map(VariableBlendTerminal::to_raw),
+                    };
+                }
+                Self::Interpolated {
+                    discriminator,
+                    parameter,
+                    radius,
+                    function,
+                    enum_count,
+                    enum_tagged,
+                    points,
+                } => {
+                    break VariableBlendValuePayload::Interpolated {
+                        discriminator: *discriminator,
+                        parameter: parameter.get(),
+                        radius: radius.get(),
+                        function: function.clone(),
+                        enum_count: *enum_count,
+                        enum_tagged: *enum_tagged,
+                        points: points
+                            .iter()
+                            .map(VariableBlendInterpolationPoint::to_raw)
+                            .collect(),
+                    };
+                }
             }
         };
         while let Some((

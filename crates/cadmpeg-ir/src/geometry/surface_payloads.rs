@@ -2667,10 +2667,11 @@ impl ExactSurfacePayload {
     }
 
     pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
+        use super::legacy_cache::AsmCacheSlot;
         let asm_slot = match &mut self.asm {
-            Some(ExactSpline::Legacy { cache, .. }) => Some(Some(cache)),
-            Some(ExactSpline::Revision { .. }) => Some(None),
-            None => None,
+            Some(ExactSpline::Legacy { cache, .. }) => AsmCacheSlot::Legacy(cache),
+            Some(ExactSpline::Revision { .. }) => AsmCacheSlot::Revision,
+            None => AsmCacheSlot::Absent,
         };
         super::legacy_cache::asm_legacy_cache_slot(asm_slot, &mut self.cache)
     }
@@ -2694,10 +2695,11 @@ impl OffsetSurfaceConstruction {
     }
 
     pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
+        use super::legacy_cache::AsmCacheSlot;
         let asm_slot = match &mut self.asm {
-            Some(OffsetAsm::Legacy { cache, .. }) => Some(Some(cache)),
-            Some(_) => Some(None),
-            None => None,
+            Some(OffsetAsm::Legacy { cache, .. }) => AsmCacheSlot::Legacy(cache),
+            Some(_) => AsmCacheSlot::Revision,
+            None => AsmCacheSlot::Absent,
         };
         super::legacy_cache::asm_legacy_cache_slot(asm_slot, &mut self.cache)
     }
