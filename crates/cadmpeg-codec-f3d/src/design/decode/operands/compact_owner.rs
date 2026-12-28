@@ -59,6 +59,13 @@ pub(crate) fn source_selectors(
     identities: &[DesignConstructionOperandIdentity],
     bindings: &[DesignBodyBinding],
 ) -> Result<HashMap<String, Vec<String>>, CodecError> {
+    let mut groups_by_record = HashMap::<_, Vec<_>>::new();
+    for group in groups {
+        if let Some(stream) = native_stream(&group.id) {
+            let key = (stream, group.record_index);
+            groups_by_record.entry(key).or_default().push(group);
+        }
+    }
     let mut out = HashMap::<String, Vec<String>>::new();
     for entry in scan.entries.iter().filter(|entry| {
         scan.is_design_stream(entry, cadmpeg_core::container::ContainerRole::Bulkstream)
@@ -92,10 +99,8 @@ pub(crate) fn source_selectors(
             let Some(body_suffix) = suffix(bytes, owner, body) else {
                 continue;
             };
-            for group in groups.iter().filter(|group| {
-                native_stream(&group.id) == Some(stream.as_str())
-                    && group.record_index == identity.group_record_index
-            }) {
+            let named = groups_by_record.get(&(stream.as_str(), identity.group_record_index));
+            for group in named.into_iter().flatten() {
                 for binding in bindings.iter().filter(|binding| {
                     native_stream(binding.id()) == Some(stream.as_str())
                         && binding.entity_suffix == body_suffix

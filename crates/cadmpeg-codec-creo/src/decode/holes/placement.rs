@@ -159,24 +159,14 @@ pub(in crate::decode) fn cylinder_from_complementary_outline_bounds(
     } else {
         return None;
     };
-    let spans = [union[1][0] - union[0][0], union[1][1] - union[0][1]];
-    if spans.iter().any(|span| !span.is_finite() || *span <= 0.0) || !close(spans[0], spans[1]) {
-        return None;
-    }
-    let mut center = [origin.x, origin.y, origin.z];
+    let mut corners = [[origin.x, origin.y, origin.z]; 2];
     for (coordinate, index) in radial.iter().enumerate() {
-        center[*index] = 0.5 * (union[0][coordinate] + union[1][coordinate]);
+        corners[0][*index] = union[0][coordinate];
+        corners[1][*index] = union[1][coordinate];
     }
-    let mut ref_direction = [0.0; 3];
-    ref_direction[radial[0]] = 1.0;
+    let cap = cap_square_center_radius(corners, aligned_axis)?;
     Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
-        CylinderSurface::try_new(
-            Point3::from(center),
-            Vector3::from(axis),
-            Vector3::from(ref_direction),
-            0.5 * spans[0],
-        )
-        .ok()?,
+        cylinder_from_cap_circles(axis, aligned_axis, [cap])?,
     )))
 }
 

@@ -1108,16 +1108,9 @@ impl<'a> Read<'a> {
     }
 
     pub(super) fn sole_type(&self, stream: &str, record: u32) -> Option<&'a SegmentTypeData> {
-        let mut types = self.index.design_types.iter().filter(|design_type| {
-            native_stream(design_type.id()).is_some_and(|scope| {
-                cadmpeg_f3d_native::ids::meta_stream_pairs_entry(scope, stream)
-            }) && design_type
-                .entities
-                .values()
-                .any(|entity| *entity == u64::from(record))
-        });
-        let design_type = types.next()?;
-        types.next().is_none().then_some(&**design_type)
+        let rows = crate::design::decode::meta::bulk_stream_types(self.index.design_types, stream);
+        let rows = rows.map(|row| &**row).enumerate();
+        crate::metastream::sole_row(rows, u64::from(record)).map(|(_, row)| row)
     }
 
     pub(super) fn is_typed(&self, scope: &'a DesignParameterScope, record: u32) -> bool {
