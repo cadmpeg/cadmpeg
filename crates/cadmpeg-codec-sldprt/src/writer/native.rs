@@ -194,9 +194,9 @@ pub(super) const OMITTED_STREAMS: [&str; 22] = [
     "docProps/OpenTime.xml",
 ];
 
-pub(super) fn skeleton(
-    facts: &Facts<'_>,
-) -> Result<(Vec<(String, Vec<u8>)>, Vec<&'static str>), CodecError> {
+pub(super) type Skeleton = (Vec<(String, Vec<u8>)>, Vec<&'static str>);
+
+pub(super) fn skeleton(facts: &Facts<'_>) -> Result<Skeleton, CodecError> {
     let (config, map, part) = config::config(facts)?;
     let resolved = tree::resolved_features(facts, map, &part)?;
     let (features, features_dropped) = streams::features(facts);

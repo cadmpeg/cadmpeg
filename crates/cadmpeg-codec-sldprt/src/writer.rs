@@ -2129,11 +2129,13 @@ fn overwrite_bytes(payload: &mut [u8], offset: usize, bytes: &[u8]) -> Result<()
     Ok(())
 }
 
+type PatchedXml = Result<Option<(Vec<u8>, bool)>, &'static str>;
+
 fn patch_active_configuration_xml(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
     name: &str,
-) -> Result<Result<Option<(Vec<u8>, bool)>, &'static str>, CodecError> {
+) -> Result<PatchedXml, CodecError> {
     let Some(text) = crate::container::xml_text(payload) else {
         return Ok(Ok(None));
     };
