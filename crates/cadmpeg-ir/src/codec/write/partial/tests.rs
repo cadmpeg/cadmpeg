@@ -114,3 +114,45 @@ fn turns_that_share_the_outside_names_drop_the_same_records() {
     assert!(!holds(first.surface));
     assert!(holds(second.surface));
 }
+
+#[test]
+fn design_comment_spelling_a_surface_id_does_not_keep_it() {
+    use crate::design::configuration::{DesignConfiguration, Overrides};
+    use crate::design::ids::ConfigurationId;
+
+    let mut ir = crate::examples::unit_cube().unwrap();
+    crate::examples::add_document_root(&mut ir);
+    let dropped = ir.geometry.faces[0].id.as_str().to_owned();
+    let surface = ir.geometry.faces[0].surface.clone();
+    let scope = ir.model.product_definitions[0].id.clone();
+    ir.design.configurations.push(DesignConfiguration {
+        id: ConfigurationId::mint("test:config#comment").unwrap(),
+        scope,
+        name: None,
+        position: None,
+        parent: None,
+        comment: Some(surface.as_str().to_owned()),
+        overrides: Overrides::default(),
+        active_arrangements: BTreeSet::new(),
+        materials: Vec::new(),
+        unstated: None,
+        native_ref: None,
+    });
+    let written = without_faces_and_bodies(
+        &context(),
+        &ir,
+        &BTreeSet::from([dropped.as_str()]),
+        &BTreeSet::new(),
+        &mut None,
+    )
+    .unwrap();
+    assert!(
+        written
+            .geometry
+            .surfaces
+            .iter()
+            .all(|row| row.id != surface),
+        "design configuration comment kept unreferenced surface {}",
+        surface.as_str()
+    );
+}
