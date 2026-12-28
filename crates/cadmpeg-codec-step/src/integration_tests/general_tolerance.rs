@@ -447,8 +447,7 @@ fn two_part_assembly() -> (
         linear: Some(LinearGeneral::Uniform(deviations(0.5))),
         ..GeneralTolerance::new()
     });
-    let mut asm =
-        ProductDefinition::root(asm_id, cadmpeg_ir::products::ExternalDocument::default());
+    let mut asm = ProductDefinition::root(asm_id, cadmpeg_ir::ExternalDocument::default());
     asm.kind = Some(ProductDefinitionKind::Assembly);
     asm.part_number = Some("ASM".to_owned());
     asm.occurrences = vec![occ_a.clone(), occ_b.clone()];

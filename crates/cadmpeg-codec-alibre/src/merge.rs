@@ -15,7 +15,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::member::rescoped_def;
 use cadmpeg_ir::ids::{component, is_valid_identity, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinitionKind, Storage};
+use cadmpeg_ir::products::{ProductDefinitionKind, Storage};
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::{CadIr, SourceFidelity};
 
 use crate::assembly::Datums;

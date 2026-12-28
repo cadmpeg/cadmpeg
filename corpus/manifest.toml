@@ -5519,6 +5519,30 @@ sha256 = "11fcc670c747095b3d1fe5fd8a07d0fa2983c354784fb957b02e69b7aeed7325"
 notes = "CC0 Fusion API save. Extrude Ext of a 10 x 10 mm square on a Sketch at z 0 with normal +Z, from a construction plane at z 5 with normal -Z and the start offset 2 mm, by the distance -6 mm. The body covers z -3 to z 3 mm."
 
 [[file]]
+filename = "f3d/extrude_cut_all_then_distance_neg.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-28"
+license = "CC0-1.0"
+sha256 = "9908e6fb5421b8477d31c64c844fca7f2f8d506a9ebcbe76c660cd9e20e0b311"
+notes = "CC0 Fusion API save. A 40 x 30 x 10 mm block Extrude1 from z 0 to z 10, then a two-sided Cut Extrude2 of a 10 x 10 mm square over x 15 to 25 and y 10 to 20 on a Sketch on a plane at z 5 with normal +Z, through all on side one (+Z) and the distance -2 mm on side two. The cut removes z 7 to z 10; the body is 11700 mm³."
+
+[[file]]
+filename = "f3d/extrude_cut_all_then_distance_reversed.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-28"
+license = "CC0-1.0"
+sha256 = "39d35c2bc8575cd332b6c8ec0c7a9341491240c6a4c2ddda5936b18ade0c5d82"
+notes = "CC0 Fusion API save. A 40 x 30 x 10 mm block Extrude1 from z 0 to z 10, then a two-sided Cut Extrude2 of a 10 x 10 mm square over x 15 to 25 and y 10 to 20 on a Sketch on a plane at z 5 with normal +Z, through all on side one (-Z) and the distance 2 mm on side two. The cut removes z 0 to z 3; the body is 11700 mm³."
+
+[[file]]
 filename = "f3d/extrude_cut_taper_one_sided.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
