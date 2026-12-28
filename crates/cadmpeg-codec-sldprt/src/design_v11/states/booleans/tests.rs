@@ -6,15 +6,15 @@ use cadmpeg_core::{json, serde_erase::json};
 use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
-use cadmpeg_ir::design::feature::Feature;
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::options::{Boolean, BooleanOp};
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::ids::BodyId;
-use cadmpeg_ir::topology::{Face, Unstated};
+use cadmpeg_ir::topology::{Body, BodyKind, Face, Unstated};
 
 use super::super::super::ops::UNREAD_BOOLEAN;
-use super::{settle, sole_makers, Settled};
+use super::{separate_joins, settle, sole_makers, Settled};
 use std::collections::{HashMap, HashSet};
 
 fn id(name: &str) -> FeatureId {
@@ -369,4 +369,66 @@ fn a_curve_before_a_feature_leaves_the_state_before_the_curve() {
         .unwrap()
         .boolean;
     assert_eq!(*boolean, Some(Boolean::NewBody));
+}
+
+/// A thicken and an extrusion can ask for a merge where the state before them holds only sheets.
+#[test]
+fn a_feature_joins_only_a_stored_solid() {
+    let thicken = |name: &str| {
+        json::from_value::<Feature>(json!({
+            "id": format!("sldprt:model:feature#{name}"),
+            "definition": {"operation": {"kind": "thicken", "value": {
+                "faces": {"at": {"kind": "input"}, "picks": {"kind": "unread"}},
+                "boolean": {"kind": "apply", "op": {"kind": "join"}},
+                "native_options": {},
+                "source_settings": {},
+            }}},
+        }))
+        .unwrap()
+    };
+    let joined = |name: &str| {
+        let mut feature = revolve(name);
+        let output = feature.definition.operation.solid_output_mut().unwrap();
+        output.boolean = Some(Boolean::Apply {
+            op: BooleanOp::Join,
+            targets: None,
+        });
+        feature
+    };
+    let separate = |second: Feature, kind: Option<BodyKind>| {
+        let mut features = vec![revolve("First"), second];
+        let at = after("Second");
+        let bodies = [body("a")];
+        let scope = super::super::super::root_definition();
+        let first = state("First", StateBase::Current(at.clone()), Vec::new());
+        let states = Settled {
+            scope: &scope,
+            evaluations: kind.iter().map(|_| &first).collect(),
+            configuration: None,
+            current: (&at, &bodies),
+            faces: &[],
+            alone: HashSet::new(),
+        };
+        let stored = Body {
+            id: body("a"),
+            kind: kind.unwrap_or_default(),
+            ..json::from_value(json!({"id": "sldprt:brep:body#a", "kind": "solid"})).unwrap()
+        };
+        let limits = ResourceLimits::default();
+        let separate = separate_joins(&mut features, &states, &limits, &[stored]);
+        let boolean = match &features[1].definition.operation {
+            FeatureOperation::Thicken(thicken) => &thicken.boolean,
+            operation => &operation.solid_output().unwrap().boolean,
+        };
+        let own = *boolean == Some(Boolean::NewBody);
+        let separate = separate.into_iter().map(|(feature, _)| feature);
+        assert_eq!(own, separate.eq([id("Second")]));
+        own
+    };
+    for second in [thicken("Second"), joined("Second")] {
+        assert!(separate(second.clone(), Some(BodyKind::Sheet)));
+        assert!(!separate(second.clone(), Some(BodyKind::Solid)));
+        // No stored state tells what stands before the feature.
+        assert!(!separate(second, None));
+    }
 }
