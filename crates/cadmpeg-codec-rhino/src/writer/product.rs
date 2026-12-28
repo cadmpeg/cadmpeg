@@ -9,9 +9,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::products::{
-    top_definitions, Absence, Occurrence, Presence, ProductDefinition, Storage,
-};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::queries::placed::top_definitions;
+use cadmpeg_ir::queries::presence::{Absence, Presence};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::Meshed;
 use cadmpeg_ir::transform::Transform;

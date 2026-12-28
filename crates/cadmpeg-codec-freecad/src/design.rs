@@ -29,7 +29,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonZeroReal, PositiveLength, PositiveReal};
-use cadmpeg_ir::units::{FinitePoint2, FiniteVector};
+use cadmpeg_ir::scalar::{FinitePoint2, FiniteVector};
 
 use sketch_curve::{ReadEntity, ReadGeometry, SketchCurve};
 
@@ -2204,9 +2204,9 @@ struct ReadFrame {
 
 fn stated_frame(frame: &ReadFrame) -> Option<FrameValue> {
     FrameValue::from_normal_and_u_axis(
-        cadmpeg_ir::units::FinitePoint3::new(frame.origin)?,
-        cadmpeg_ir::units::FiniteVector3::new(frame.normal)?,
-        cadmpeg_ir::units::FiniteVector3::new(frame.u_axis)?,
+        cadmpeg_ir::scalar::FinitePoint3::new(frame.origin)?,
+        cadmpeg_ir::scalar::FiniteVector3::new(frame.normal)?,
+        cadmpeg_ir::scalar::FiniteVector3::new(frame.u_axis)?,
     )
 }
 
@@ -3491,7 +3491,7 @@ fn preceding_profile_feature_dependencies<'a>(
     objects: &'a [ObjectRecord],
     properties_by_owner: &HashMap<&'a str, Vec<&'a PropertyRecord>>,
     payloads: &[ShapePayloadMeta],
-    geometry: &cadmpeg_ir::document::Topology,
+    geometry: &cadmpeg_ir::brep::Topology,
     feature_order: ProfileFeatureOrder<'a>,
     in_cycle: &BTreeSet<String>,
     attachment_owners: &HashSet<&str>,
@@ -3654,7 +3654,7 @@ fn vector_property(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     name: &str,
-) -> Result<Option<cadmpeg_ir::units::FiniteVector3>, CodecError> {
+) -> Result<Option<cadmpeg_ir::scalar::FiniteVector3>, CodecError> {
     let property = required!(property(properties, name));
     if !is_vector_property_type(&property.type_name) {
         return Ok(None);
@@ -3670,7 +3670,7 @@ fn vector_property(
                     .ok()
                     .and_then(FiniteReal::new)
             };
-            Some(cadmpeg_ir::units::FiniteVector3::from_components(
+            Some(cadmpeg_ir::scalar::FiniteVector3::from_components(
                 component("valueX")?,
                 component("valueY")?,
                 component("valueZ")?,
@@ -3684,7 +3684,7 @@ fn vector_list_property(
     properties: &[&PropertyRecord],
     name: &str,
     entries: &HashMap<&str, &[u8]>,
-) -> Result<Option<Vec<cadmpeg_ir::units::FinitePoint3>>, CodecError> {
+) -> Result<Option<Vec<cadmpeg_ir::scalar::FinitePoint3>>, CodecError> {
     let Some(property) = property(properties, name) else {
         return Ok(None);
     };
@@ -3855,11 +3855,11 @@ fn frame_axis_reference(
     properties: &[&PropertyRecord],
     name: &str,
     references: DesignReferenceGraph<'_>,
-) -> Result<Option<(Point3, cadmpeg_ir::units::UnitVector3)>, CodecError> {
+) -> Result<Option<(Point3, cadmpeg_ir::scalar::UnitVector3)>, CodecError> {
     if let Some(direction) = vector_property(ctx, properties, name)? {
         return Ok(Some((
             Point3::new(0.0, 0.0, 0.0),
-            required!(cadmpeg_ir::units::UnitVector3::normalized(direction.get())),
+            required!(cadmpeg_ir::scalar::UnitVector3::normalized(direction.get())),
         )));
     }
     Ok(property(properties, name)
@@ -3881,7 +3881,7 @@ enum FrameAxis {
 fn linked_frame_axis(
     property: &PropertyRecord,
     references: DesignReferenceGraph<'_>,
-) -> Option<(Point3, cadmpeg_ir::units::UnitVector3, FrameAxis)> {
+) -> Option<(Point3, cadmpeg_ir::scalar::UnitVector3, FrameAxis)> {
     let DesignReferenceGraph {
         objects,
         properties_by_owner,
@@ -3914,7 +3914,7 @@ fn linked_frame_axis(
     };
     Some((
         origin,
-        cadmpeg_ir::units::UnitVector3::normalized(direction)?,
+        cadmpeg_ir::scalar::UnitVector3::normalized(direction)?,
         lies,
     ))
 }
@@ -3924,7 +3924,7 @@ fn plane_reference(
     name: &str,
     objects: &HashMap<&str, &ObjectRecord>,
     properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
-) -> Option<(Point3, cadmpeg_ir::units::UnitVector3)> {
+) -> Option<(Point3, cadmpeg_ir::scalar::UnitVector3)> {
     let (link, selector) = singular_reference_link(property(properties, name)?)?;
     let target = link.object()?;
     let object = objects.get(target)?;
@@ -3952,7 +3952,7 @@ fn plane_reference(
         },
         _ => return None,
     };
-    Some((origin, cadmpeg_ir::units::UnitVector3::normalized(normal)?))
+    Some((origin, cadmpeg_ir::scalar::UnitVector3::normalized(normal)?))
 }
 
 fn link_selectors(link: &crate::native::LinkTarget) -> impl Iterator<Item = &str> {

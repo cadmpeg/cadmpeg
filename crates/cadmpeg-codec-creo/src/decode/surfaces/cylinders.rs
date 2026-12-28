@@ -413,7 +413,7 @@ pub(in super::super) fn transfer_split_outline_cylinders(
             match cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                 Point3::from(plane.origin),
                 normal,
-                cadmpeg_ir::geometry::derive_reference_direction(normal),
+                cadmpeg_ir::scalar::reference::derive_reference_direction(normal),
             ) {
                 Ok(payload) => payload,
                 Err(_) => continue,

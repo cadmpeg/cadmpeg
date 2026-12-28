@@ -15,6 +15,9 @@ use std::borrow::Cow;
 
 use serde::de;
 
+use crate::document::CadIr;
+use crate::one_zero::OneZero;
+
 pub(crate) fn from_str<T: de::DeserializeOwned>(text: &str) -> Result<T, serde_json::Error> {
     let normalized = normalize_negative_zero(text);
     let mut deserializer = crate::bounds::deserializer(&normalized)?;
@@ -28,6 +31,39 @@ pub(crate) fn from_value<T: de::DeserializeOwned>(
 ) -> Result<T, serde_json::Error> {
     let text = serde_json::to_string(value)?;
     from_str(&text).map_err(cadmpeg_core::serde_erase::without_position)
+}
+
+/// Normalizes floating-point `-0.0` across `ir` in parallel across arenas and chunks.
+pub(crate) fn one_zero_ir(ir: &mut CadIr) {
+    let workers = cadmpeg_core::parallelism();
+    if workers <= 1 {
+        ir.one_zero();
+        return;
+    }
+    ir.tolerances.one_zero();
+    ir.design.names.one_zero();
+
+    let mut tasks: Vec<Box<dyn FnOnce() + Send + '_>> = Vec::new();
+    macro_rules! push_arenas {
+        ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
+            $(
+                let chunk_size = if matches!(stringify!($field), "evaluations" | "states") {
+                    2
+                } else {
+                    512
+                };
+                if ir.$home.$field.len() < chunk_size {
+                    ir.$home.$field.one_zero();
+                } else {
+                    for chunk in ir.$home.$field.chunks_mut(chunk_size) {
+                        tasks.push(Box::new(move || chunk.one_zero()));
+                    }
+                }
+            )*
+        };
+    }
+    crate::document::every_arena_registry!(push_arenas);
+    cadmpeg_core::parallelism::Schedule::at_once(workers).map_owned(tasks, |task| task());
 }
 
 /// Rewrites every negative-zero JSON number token outside string literals to a

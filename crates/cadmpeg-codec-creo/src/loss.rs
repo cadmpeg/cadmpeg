@@ -146,6 +146,7 @@ pub(crate) enum CreoLossCode {
     TopologyRowOwnersInferred,
     TopologyVertexIdentifierUnstatable,
     TopologyFaceBoundaryUnstated,
+    TopologyRulingSlitNative,
     FeatureNeutralSemanticsIncomplete,
     FeatureSweepIncomplete,
     FeatureDatumPlaneUnplaced,
@@ -354,6 +355,7 @@ impl CreoLossCode {
             Self::TopologyRowOwnersInferred => "topology.row-owners-inferred",
             Self::TopologyVertexIdentifierUnstatable => "topology.vertex-identifier-unstatable",
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
+            Self::TopologyRulingSlitNative => "topology.ruling-slit-native",
             Self::FeatureNeutralSemanticsIncomplete => "feature.neutral-semantics-incomplete",
             Self::FeatureSweepIncomplete => "feature.sweep-incomplete",
             Self::FeatureDatumPlaneUnplaced => "feature.datum-plane-unplaced",
@@ -601,6 +603,7 @@ impl CreoLossCode {
             | Self::DesignParameterReferenceAsText
             | Self::DesignParameterKindUnresolved
             | Self::TopologyFaceBoundaryUnstated
+            | Self::TopologyRulingSlitNative
             | Self::NonVisibleCarrierVisibilityNotStated
             | Self::GeneralToleranceUnresolved => Severity::Warning,
         }
@@ -727,6 +730,7 @@ impl CreoLossCode {
             | Self::TopologyExplicitUnownedSurface
             | Self::TopologyVertexIdentifierUnstatable
             | Self::TopologyFaceBoundaryUnstated
+            | Self::TopologyRulingSlitNative
             | Self::ExtrusionBodyRejected => LossTaxonomy::TopologyNotTransferred,
             Self::FeatureNeutralSemanticsIncomplete
             | Self::FeatureSweepIncomplete
@@ -966,6 +970,7 @@ mod tests {
                 "topology.row-owners-inferred",
                 "topology.vertex-identifier-unstatable",
                 "topology.face-boundary-unstated",
+                "topology.ruling-slit-native",
                 "feature.neutral-semantics-incomplete",
                 "feature.sweep-incomplete",
                 "feature.datum-plane-unplaced",

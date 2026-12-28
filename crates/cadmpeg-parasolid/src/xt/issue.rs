@@ -1195,8 +1195,8 @@ impl std::fmt::Display for XtLoss {
             Self::IntersectionCacheToleranceRaised { count } => write!(
                 f,
                 "{count} intersection curve(s) have a completed pcurve that misses a curve end by \
-                 more than the stated fit tolerance; each cache takes the wider tolerance under \
-                 which its pcurves were read"
+                 more than the stated fit tolerance; each cache takes the measured distance of its \
+                 pcurves, at most the tolerance under which they were read"
             ),
             Self::IntersectionCacheToleranceUnverified { count } => write!(
                 f,

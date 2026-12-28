@@ -75,7 +75,7 @@ mod tests {
 
     use cadmpeg_ir::design::construction::AxisValue;
     use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
     use super::{swept_box, turned};
 

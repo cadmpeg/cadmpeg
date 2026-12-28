@@ -346,6 +346,7 @@ pub(crate) enum F3dLossCode {
     FeatureMeshImportStateAssumed,
     FeatureDerivedInstanceComponentInsertAssumed,
     FeatureComponentInsertMembershipAssumed,
+    FeatureComponentInsertAmbiguous,
     FeatureComponentInsertFrameFormAssumed,
     FeatureDerivedInstanceSourcesUnresolved,
     FeatureDerivedInstanceCarrierPlacementAssumed,
@@ -553,6 +554,7 @@ pub(crate) enum F3dLossCode {
     HistoryStateBodyConsumerUnresolved,
     HistoricalFaceSlotIdentityAssumed,
     HistoryStateTailAssumed,
+    HistoryHoleThreadStateAssumed,
     HistoryStateOwnerAssumed,
     HistoryStateBodyInherited,
     HistoryStateMemberBodyInherited,
@@ -909,7 +911,6 @@ pub(crate) enum F3dLossCode {
     XrefPlacementLeadingTargetDiffersAssumed,
     XrefPlacementOrdinalPrefixOneAssumed,
     XrefPlacementPoseUnstated,
-    XrefOccurrenceUnplaced,
     XrefPlacementIdentityAssumed,
     XrefPlacementMetadataNative,
     XrefPlacementRoleUnbound,
@@ -1378,6 +1379,7 @@ impl F3dLossCode {
             Self::FeatureComponentInsertMembershipAssumed => {
                 "feature.component-insert-membership-assumed"
             }
+            Self::FeatureComponentInsertAmbiguous => "feature.component-insert-ambiguous",
             Self::FeatureComponentInsertFrameFormAssumed => {
                 "feature.component-insert-frame-form-assumed"
             }
@@ -1641,6 +1643,7 @@ impl F3dLossCode {
             Self::HistoryStateBodyConsumerUnresolved => "history.state-body-consumer-unresolved",
             Self::HistoricalFaceSlotIdentityAssumed => "history.face-slot-identity-assumed",
             Self::HistoryStateTailAssumed => "history.state-tail-assumed",
+            Self::HistoryHoleThreadStateAssumed => "history.hole-thread-state-assumed",
             Self::HistoryStateOwnerAssumed => "history.state-owner-assumed",
             Self::HistoryStateBodyInherited => "history.state-body-inherited",
             Self::HistoryStateMemberBodyInherited => "history.state-member-body-inherited",
@@ -2115,7 +2118,6 @@ impl F3dLossCode {
             }
             Self::XrefPlacementUndecoded => "xref.placement-undecoded",
             Self::XrefPlacementPoseUnstated => "xref.placement-pose-unstated",
-            Self::XrefOccurrenceUnplaced => "xref.occurrence-unplaced",
             Self::XrefPlacementIdentityAssumed => "xref.placement-identity-assumed",
             Self::XrefPlacementMetadataNative => "xref.placement-metadata-native",
             Self::XrefPlacementRoleUnbound => "xref.placement-role-unbound",
@@ -2601,6 +2603,7 @@ impl F3dLossCode {
             | Self::FeatureOutputStateChainUnbound
             | Self::FeatureDerivedInstanceComponentInsertAssumed
             | Self::FeatureComponentInsertMembershipAssumed
+            | Self::FeatureComponentInsertAmbiguous
             | Self::FeatureComponentInsertFrameFormAssumed
             | Self::FeatureDerivedInstanceSourcesUnresolved
             | Self::FeatureDerivedInstanceCarrierPlacementAssumed
@@ -2773,6 +2776,7 @@ impl F3dLossCode {
             | Self::HistoryStateBodyConsumerUnresolved
             | Self::HistoricalFaceSlotIdentityAssumed
             | Self::HistoryStateTailAssumed
+            | Self::HistoryHoleThreadStateAssumed
             | Self::HistoryStateOwnerAssumed
             | Self::HistoryStateBodyInherited
             | Self::HistoryStateMemberBodyInherited
@@ -3069,7 +3073,6 @@ impl F3dLossCode {
             | Self::XrefPlacementOrdinalPrefixOneAssumed
             | Self::XrefPlacementUndecoded
             | Self::XrefPlacementPoseUnstated
-            | Self::XrefOccurrenceUnplaced
             | Self::XrefPlacementIdentityAssumed
             | Self::XrefPlacementRoleUnbound
             | Self::XrefCurrentPoseAmbiguous
@@ -3354,7 +3357,6 @@ impl F3dLossCode {
             | Self::XrefPlacementOrdinalPrefixOneAssumed
             | Self::XrefPlacementUndecoded
             | Self::XrefPlacementPoseUnstated
-            | Self::XrefOccurrenceUnplaced
             | Self::XrefPlacementIdentityAssumed
             | Self::XrefPlacementRoleUnbound
             | Self::XrefPlacementMetadataMissing
@@ -3391,6 +3393,7 @@ impl F3dLossCode {
             | Self::FeatureOutputStateChainUnbound
             | Self::FeatureDerivedInstanceComponentInsertAssumed
             | Self::FeatureComponentInsertMembershipAssumed
+            | Self::FeatureComponentInsertAmbiguous
             | Self::FeatureComponentInsertFrameFormAssumed
             | Self::FeatureDerivedInstanceSourcesUnresolved
             | Self::FeatureDerivedInstanceCarrierPlacementAssumed
@@ -3565,6 +3568,7 @@ impl F3dLossCode {
             | Self::HistoryStateBodyConsumerUnresolved
             | Self::HistoricalFaceSlotIdentityAssumed
             | Self::HistoryStateTailAssumed
+            | Self::HistoryHoleThreadStateAssumed
             | Self::HistoryStateOwnerAssumed
             | Self::HistoryStateBodyInherited
             | Self::HistoryStateMemberBodyInherited
@@ -4418,6 +4422,7 @@ mod tests {
                 "feature.mesh-import-state-assumed",
                 "feature.derived-instance-component-insert-assumed",
                 "feature.component-insert-membership-assumed",
+                "feature.component-insert-ambiguous",
                 "feature.component-insert-frame-form-assumed",
                 "feature.derived-instance-sources-unresolved",
                 "feature.derived-instance-carrier-placement-assumed",
@@ -4598,6 +4603,7 @@ mod tests {
                 "history.state-body-consumer-unresolved",
                 "history.face-slot-identity-assumed",
                 "history.state-tail-assumed",
+                "history.hole-thread-state-assumed",
                 "history.state-owner-assumed",
                 "history.state-body-inherited",
                 "history.state-member-body-inherited",
@@ -4905,7 +4911,6 @@ mod tests {
                 "xref.placement-leading-target-differs-assumed",
                 "xref.placement-ordinal-prefix-one-assumed",
                 "xref.placement-pose-unstated",
-                "xref.occurrence-unplaced",
                 "xref.placement-identity-assumed",
                 "xref.placement-metadata-native",
                 "xref.placement-role-unbound",

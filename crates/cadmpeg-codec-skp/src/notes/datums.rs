@@ -14,8 +14,8 @@ use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::topology::Unstated;
-use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::CadIr;
 
 use crate::ids;

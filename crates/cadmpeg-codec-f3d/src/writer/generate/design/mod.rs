@@ -65,11 +65,11 @@ use cadmpeg_ir::design::parameter::ParameterOwner;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::StepRef;
-use cadmpeg_ir::design::timeline::Timelines;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::queries::state_view::{ResolvedState, StateResolutionError};
+use cadmpeg_ir::queries::timeline::Timelines;
 use cadmpeg_ir::report::export::LoweringReport;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_lower::freeze::{Effect, FreezeCut, Step, Timeline};
@@ -86,7 +86,7 @@ use item::{Decision, Item, Run};
 use parameters::ParameterPlan;
 use sketch::SketchPlan;
 
-const MIN_LINEAR_TOLERANCE: f64 = 1e-5;
+pub(super) const MIN_LINEAR_TOLERANCE: f64 = 1e-5;
 const MM_PER_CM: f64 = 10.0;
 
 #[cfg(test)]
@@ -508,6 +508,7 @@ pub(super) fn plan_with_expressions<'a>(
                 angular: target.tolerances.angular.get(),
             },
         );
+        revolve::add_missing_axes(&mut sketches, target, &features);
     }
     let mut rolled = features.len();
     let mut body_less = None;

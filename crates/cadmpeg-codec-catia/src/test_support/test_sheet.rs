@@ -3,13 +3,12 @@
 
 use crate::test_support::test_geometry::xy_plane;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::TessellationId;
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, EdgeId, FaceId, LoopId, PointId, RegionId, ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::tessellation::{
-    Meshed, Tessellation, TessellationId, TessellationMesh, TessellationTriangleGroup,
-};
+use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh, TessellationTriangleGroup};
 
 const SQUARE: [[f64; 2]; 4] = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
 
@@ -48,7 +47,7 @@ pub(crate) fn add_sheet(ir: &mut CadIr, name: &str, z: f64) {
         let coedge = CoedgeId::mint(corner("coedge", index)).expect("coedge");
         ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
             point.clone(),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, y, z)).expect("finite"),
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(x, y, z)).expect("finite"),
             None,
         ));
         ir.geometry

@@ -3375,7 +3375,7 @@ fn project_document(
         history_owners: &decoded.history_owners,
         fidelity: &decoded.source_fidelity,
     };
-    let projected = cadmpeg_ir::design::projection::project_layer(
+    let projected = cadmpeg_ir::changes::projection::project_layer(
         ctx,
         &cadmpeg_ir::codec_id!("f3d"),
         &mut decoded.ir,
@@ -3905,7 +3905,7 @@ fn project_inline_meshes(
             CodecError::malformed(format_args!("inline mesh record {}: {error}", record.id))
         })?;
         let tessellation = cadmpeg_ir::tessellation::Tessellation::from_parts(
-            cadmpeg_ir::tessellation::TessellationId::mint(record.tessellation_id.clone())
+            cadmpeg_ir::ids::TessellationId::mint(record.tessellation_id.clone())
                 .map_err(|error| CodecError::Malformed(error.to_string()))?,
             mesh,
             Vec::new(),

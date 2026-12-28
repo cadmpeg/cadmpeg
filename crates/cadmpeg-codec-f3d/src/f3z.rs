@@ -501,7 +501,7 @@ fn finalize_result(
     }
     let depth = body.transfer.depth();
     let mut project = |ctx: &DecodeContext<'_>, walk: Option<&crate::design_v11::Walk<'_>>| {
-        cadmpeg_ir::design::projection::project_layer(
+        cadmpeg_ir::changes::projection::project_layer(
             ctx,
             &cadmpeg_ir::codec_id!("f3d"),
             &mut ir,

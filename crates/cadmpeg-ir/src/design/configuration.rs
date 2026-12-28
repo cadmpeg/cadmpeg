@@ -24,8 +24,8 @@ use super::program::{ParameterProgram, ProgramBody, Statement};
 use super::refs::ConfigurationRef;
 use super::selection::{OccurrencePath, Picked, SetSelection};
 use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
+use crate::design::nested_override::{NestedOverride, RepresentationRef};
 use crate::ids::{AppearanceId, Identity, OccurrenceId, PhysicalMaterialId, ProductDefinitionId};
-use crate::products::{NestedOverride, RepresentationRef};
 use crate::scalar::Fraction;
 use crate::transform::Transform;
 
@@ -579,40 +579,6 @@ impl OccurrenceOverride {
     }
 }
 
-/// Visits every occurrence representation override across model occurrences,
-/// their nested overrides, and configuration/arrangement occurrence overrides.
-pub(crate) fn visit_occurrence_representations<'a>(
-    ir: &'a crate::CadIr,
-    mut visit: impl FnMut(&'a str, Option<&'a OccurrencePath>, &'a RepresentationRef),
-) {
-    for occurrence in &ir.model.occurrences {
-        if let Some(shown) = &occurrence.representation {
-            visit(occurrence.id.as_str(), None, shown);
-        }
-        for nested in &occurrence.overrides {
-            if let Some(shown) = &nested.representation {
-                visit(occurrence.id.as_str(), Some(&nested.path), shown);
-            }
-        }
-    }
-    for overrides in ir
-        .design
-        .configurations
-        .iter()
-        .map(|configuration| &configuration.overrides)
-        .chain(
-            ir.design
-                .arrangements
-                .iter()
-                .map(|arrangement| &arrangement.overrides),
-        )
-    {
-        for (id, value) in &overrides.occurrences {
-            value.visit_representations(|path, shown| visit(id.as_str(), path, shown));
-        }
-    }
-}
-
 /// A material that overrides the base material in a configuration.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -791,6 +757,31 @@ pub struct ArrangementAppearance {
     pub transparency: Option<Fraction>,
 }
 
+/// How an appearance stated in one definition stands against what the
+/// definitions it places state for the entities under its target.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    cadmpeg_derive::DeserializeName,
+)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "snake_case")]
+#[derive(cadmpeg_derive::Identities)]
+pub enum AppearancePrecedence {
+    /// The appearance holds over everything the placed definitions state.
+    Outer,
+    /// The appearance holds over what the placed definitions state on its
+    /// own target or a farther one, and under what they state on a nearer one.
+    Nearest,
+}
+
 /// The appearance an arrangement sets on an instance, and how it stands
 /// against what the instance's prototype states (§5.11, §8).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -801,7 +792,7 @@ pub struct InstanceAppearance {
     /// The appearance.
     pub appearance: AppearanceId,
     /// How the appearance stands against what the prototype states.
-    pub precedence: crate::appearance::AppearancePrecedence,
+    pub precedence: crate::design::configuration::AppearancePrecedence,
 }
 
 /// A move of the instances it lists in an arrangement: a `Translate` or

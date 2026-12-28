@@ -120,7 +120,7 @@ impl EndpointSites {
         let mut disputed = BTreeSet::new();
         for patch in &*patches {
             for side in &patch.sides {
-                let parameters = side.curve.full_knot_endpoints().endpoints();
+                let parameters = side.curve.full_knot_endpoints();
                 for (&(vertex, point), parameter) in side.vertices.iter().zip(parameters) {
                     let key = (patch.body, vertex);
                     if let Some(anchor) = anchors.get(&key) {

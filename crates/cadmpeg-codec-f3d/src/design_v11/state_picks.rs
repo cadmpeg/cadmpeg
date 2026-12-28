@@ -37,6 +37,7 @@ use cadmpeg_f3d_native::records::topology::construction::{
     DesignGroupEntity, DesignMemberEvidence, DesignUnresolvedMember, DesignUnresolvedMemberReason,
 };
 use cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::anchored::AnchoredStates;
 use cadmpeg_ir::design::construction::{kinds, Construction, ConstructionKind, InputReference};
 use cadmpeg_ir::design::container::Container;
@@ -67,10 +68,11 @@ use cadmpeg_ir::design::selection::{
     Anchor, Keyed, MemberOrder, Members, Ordered, PickResolution, PickTarget, Picked, Picks,
     Selection, SelectionRule, UnresolvedPick, UnresolvedPickReason, Witness,
 };
-use cadmpeg_ir::document::{CadIr, Topology};
-use cadmpeg_ir::geometry::{parallel, InlineSurface};
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, ProductDefinitionId, VertexId};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::Exactness;
 use std::collections::{BTreeMap, BTreeSet, HashMap};

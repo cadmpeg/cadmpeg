@@ -46,10 +46,10 @@ use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::Face;
 use cadmpeg_ir::topology::Point;
 use cadmpeg_ir::topology::Sense;
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::AnnotationBuilder;
 use std::collections::HashMap;
 
@@ -439,13 +439,13 @@ fn standard_emission_reverses_face_pcurve_range() {
         ir.geometry.points.extend([
             Point::new(
                 PointId::mint("catia:test:point#point-0").expect("identity grammar"),
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                     .expect("a finite position is a point"),
                 None,
             ),
             Point::new(
                 PointId::mint("catia:test:point#point-1").expect("identity grammar"),
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
                     .expect("a finite position is a point"),
                 None,
             ),
@@ -523,7 +523,7 @@ fn standard_emission_reverses_face_pcurve_range() {
         assert_eq!(
             pcurve
                 .parameter_range
-                .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints),
+                .map(cadmpeg_ir::scalar::DirectedParameterRange::endpoints),
             Some(if reversed { [1.0, 0.0] } else { [0.0, 1.0] })
         );
     }

@@ -931,6 +931,46 @@ fn a_solved_lane_that_leaves_the_chart_between_its_rows_is_not_nearer() {
     });
 }
 
+/// The chart lies past an end of the section, or within it.
+#[test]
+fn a_solved_lane_that_leaves_the_section_of_a_blend_is_not_nearer() {
+    crate::test_support::with_decode_context(|ctx| {
+        let rail = LooseStoredRail::new(ctx);
+        let blend = SurfaceId::mint("test:model:blend-surf#1").expect("identity grammar");
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(&rail.ir);
+        let geometry = &index
+            .surfaces(blend.as_str(), cadmpeg_ir::index::StandardIndex)
+            .expect("the blend")
+            .geometry;
+        let budget = GeometryWorkBudget::from_context(ctx, 1 << 24);
+        for (v, nearer) in [(0.01, true), (-0.01, false), (1.01, false)] {
+            let lane = |v: f64| rail.stored.iter().map(move |row| Point2::new(row.u, v));
+            let solved: Vec<_> = lane(v).collect();
+            let stored: Vec<_> = lane(v.clamp(0.0, 1.0).round()).collect();
+            let chart: Vec<_> = solved
+                .iter()
+                .map(|row| {
+                    super::super::blend::decoded_surface_point_with_geometry_and_budget(
+                        &index, &blend, geometry, row.u, row.v, 0, &budget,
+                    )
+                    .expect("the query stays within session limits")
+                    .expect("a point of the blend")
+                })
+                .collect();
+            let answer = super::solved_lane_is_nearer(
+                &index,
+                (&blend, geometry),
+                &chart,
+                (&solved, &stored),
+                1.0e-2,
+                &budget,
+            )
+            .expect("the lanes stay within session limits");
+            assert_eq!(answer, nearer, "{v}");
+        }
+    });
+}
+
 #[test]
 fn a_stored_lane_that_misses_the_chart_stays_when_no_lane_solves() {
     crate::test_support::with_decode_context(|ctx| {
@@ -1062,7 +1102,7 @@ fn a_chart_sample_is_off_edge_outside_every_edge_interval_and_vertex() {
             .expect("identity grammar");
         ir.geometry.points.push(Point::new(
             point.clone(),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, 0.0, 0.0))
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(x, 0.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         ));

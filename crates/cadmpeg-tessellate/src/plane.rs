@@ -13,7 +13,7 @@ pub(crate) fn cross2(origin: Uv, a: Uv, b: Uv) -> f64 {
 /// Twice the signed area of a closed polygon; positive when it runs
 /// counterclockwise.
 pub(crate) fn signed_area(points: &[Uv]) -> f64 {
-    cadmpeg_ir::math::planar::polygon_area_twice(points)
+    cadmpeg_ir::numeric::planar::polygon_area_twice(points)
         .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get)
 }
 

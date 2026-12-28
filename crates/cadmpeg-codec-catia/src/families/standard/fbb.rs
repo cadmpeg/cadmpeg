@@ -1,18 +1,19 @@
 //! Byte-level parsing for standard nested CATIA V5 B-rep (`FBB`) streams:
 //! edge/vertex tables, trim records, packet triangles, and face parsers.
 
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::FiniteVector;
 
 use crate::families::standard::topology::EdgeRow;
 use crate::layout::fbb_face_row as fbb_row;
 use crate::layout::standard_edge_table_delimiter as edge_delimiter;
+use crate::mesh_boundary::boundary_cycles;
 use crate::trim_packet::TrimRecord;
 use crate::trim_packet::{chain_budget, read_handle, trim_record, trim_record_layout, TRIM_KINDS};
 use crate::wire::bytes::parse_count;
+use crate::wire::records::{vertex_table, VERTEX_TABLE};
 use std::collections::{HashMap, HashSet};
 
 pub(super) const EDGE_DELIMITER: [u8; 8] = [0x10, 0x24, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00];
@@ -30,7 +31,6 @@ fn edge_delimiter_family(bytes: &[u8], position: usize) -> Option<u8> {
 
 const STANDARD_DELIMITER_FAMILY: u8 = 2;
 const COMPACT_DELIMITER_FAMILY: u8 = 1;
-const VERTEX_RECORD_BYTES: usize = 3 + 3 * size_of::<f32>();
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct EdgeTables {
@@ -211,15 +211,14 @@ pub(super) fn standard_vertex_points(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
 ) -> Result<Option<Vec<FinitePoint3>>, CodecError> {
-    Ok(selected_standard_edge_tables(ctx, bytes)?
-        .and_then(|tables| parse_vertex_table(bytes, tables.vertex_table)))
+    Ok(selected_standard_edge_tables(ctx, bytes)?.and_then(|tables| tables.vertices(bytes)))
 }
 
 pub(super) fn fbb_only_vertex_points(bytes: &[u8]) -> Option<Vec<FinitePoint3>> {
     let face_run = largest_fbb_run(bytes)?;
     let after_faces = face_run.after_faces();
     let tables = parse_fbb_edge_tables(bytes, after_faces)?;
-    parse_vertex_table(bytes, tables.vertex_table)
+    tables.vertices(bytes)
 }
 
 pub(crate) fn has_compact_second_kind_table(bytes: &[u8]) -> bool {
@@ -246,7 +245,7 @@ pub(crate) fn stored_nested_spine_points(
             let table = layout
                 .edge_table_form
                 .parse(bytes, layout.face_run.after_faces())
-                .and_then(|tables| parse_vertex_table(bytes, tables.vertex_table));
+                .and_then(|tables| tables.vertices(bytes));
             if let Some(table) = table {
                 points.extend(table);
             }
@@ -281,7 +280,7 @@ fn tables_of_one_width(
     let mut solutions = [1, 2, 3]
         .into_iter()
         .filter_map(parse)
-        .filter(|tables| vertex_table_end(bytes, tables.vertex_table).is_some());
+        .filter(|tables| vertex_table(bytes, tables.vertex_table).is_some());
     let solution = solutions.next()?;
     solutions.next().is_none().then_some(solution)
 }
@@ -350,7 +349,7 @@ pub(super) fn parse_fbb_edge_tables_width(
             return None;
         }
         position += EDGE_DELIMITER.len();
-        if bytes.get(position..position + 2) == Some(&[0x01, 0x06]) {
+        if bytes.get(position..position + 2) == Some(&VERTEX_TABLE) {
             break;
         }
     }
@@ -509,24 +508,11 @@ pub(crate) struct FbbPopulationLayout {
     pub(crate) edge_table_form: EdgeTableForm,
 }
 
-fn vertex_table_end(bytes: &[u8], position: usize) -> Option<usize> {
-    if bytes.get(position..position + 2) != Some(&[0x01, 0x06]) {
-        return None;
+impl EdgeTables {
+    /// The points of the vertex table that follows the edge tables.
+    pub(crate) fn vertices(&self, bytes: &[u8]) -> Option<Vec<FinitePoint3>> {
+        vertex_table(bytes, self.vertex_table).map(|(points, _)| points)
     }
-    let mut cursor = position + 2;
-    let count = parse_count(bytes, &mut cursor)?;
-    let end = cursor.checked_add(count.checked_mul(VERTEX_RECORD_BYTES)?)?;
-    let records = bytes.get(cursor..end)?;
-    for record in records.chunks_exact(VERTEX_RECORD_BYTES) {
-        if record.get(..3) != Some(&[0x05, 0x08, 0x01][..]) {
-            return None;
-        }
-        for offset in [3, 7, 11] {
-            let value = View::f32_le_at(record, offset)?;
-            FiniteReal::new(f64::from(value))?;
-        }
-    }
-    Some(end)
 }
 
 pub(super) fn population_spine<'a>(
@@ -542,7 +528,7 @@ pub(super) fn population_spine<'a>(
         layout.face_run.face_count(),
         tables.handle_width,
     )?;
-    let end = vertex_table_end(bytes, tables.vertex_table)?;
+    let (_, end) = vertex_table(bytes, tables.vertex_table)?;
     bytes.get(trim_start..end)
 }
 
@@ -697,7 +683,7 @@ pub(crate) fn parse_edge_tables(bytes: &[u8], position: usize) -> Option<EdgeTab
 
 pub(super) fn parse_standard_edge_tables(bytes: &[u8], position: usize) -> Option<EdgeTables> {
     if let Some(tables) = parse_standard_edge_tables_width(bytes, position, 2) {
-        if vertex_table_end(bytes, tables.vertex_table).is_some() {
+        if vertex_table(bytes, tables.vertex_table).is_some() {
             return Some(tables);
         }
     }
@@ -729,7 +715,7 @@ fn parse_standard_edge_tables_width(
         let first_table_rows = *first_table_rows.get_or_insert(rows.len());
         if family == COMPACT_DELIMITER_FAMILY && compact {
             position += edge_delimiter::LEN;
-            vertex_table_end(bytes, position)?;
+            vertex_table(bytes, position)?;
             return Some(EdgeTables {
                 rows,
                 first_table_rows,
@@ -743,7 +729,7 @@ fn parse_standard_edge_tables_width(
         while edge_delimiter_family(bytes, position) == Some(STANDARD_DELIMITER_FAMILY) {
             position += edge_delimiter::LEN;
         }
-        if bytes.get(position..position + 2) == Some(&[0x01, 0x06]) {
+        if bytes.get(position..position + 2) == Some(&VERTEX_TABLE) {
             return Some(EdgeTables {
                 rows,
                 first_table_rows,
@@ -752,38 +738,6 @@ fn parse_standard_edge_tables_width(
             });
         }
     }
-}
-
-/// The counted `05 08 01` vertex table at `position`, every coordinate
-/// admitted finite.
-pub(crate) fn parse_vertex_table(bytes: &[u8], mut position: usize) -> Option<Vec<FinitePoint3>> {
-    let rest = bytes.get(position..)?;
-    if !rest.starts_with(&[0x01, 0x06]) {
-        return None;
-    }
-    position += 2;
-    let count = parse_count(bytes, &mut position)?;
-    if count > bytes.get(position..).map_or(0, <[u8]>::len) / VERTEX_RECORD_BYTES {
-        return None;
-    }
-    let mut points = Vec::new();
-
-    for _ in 0..count {
-        if bytes.get(position..position + 3) != Some(&[0x05, 0x08, 0x01][..]) {
-            return None;
-        }
-        position += 3;
-        let mut coordinates = [FiniteReal::ZERO; 3];
-        for coordinate in &mut coordinates {
-            let value = View::f32_le_at(bytes, position)?;
-            let finite = FiniteReal::new(f64::from(value))?;
-            *coordinate = finite;
-            position += 4;
-        }
-        let [x, y, z] = coordinates;
-        points.push(FinitePoint3::from_coordinates(x, y, z));
-    }
-    Some(points)
 }
 
 pub(crate) fn parse_trim_chain(
@@ -911,130 +865,6 @@ fn parse_trim_chain_with_length_encoding(
     <[(usize, Vec<TrimRecord>); 1]>::try_from(solutions)
         .ok()
         .map(|[solution]| solution)
-}
-
-pub(crate) fn boundary_cycles(triangles: &[[u32; 3]]) -> Option<Vec<Vec<u32>>> {
-    type FastBuildHasher = cadmpeg_ir::identity_hash::FastBuildHasher;
-    let mut edge_directions = HashMap::<(u32, u32), u8, _>::with_capacity_and_hasher(
-        triangles
-            .len()
-            .checked_mul(3)
-            .map_or(triangles.len(), |edges| edges / 2 + 1),
-        FastBuildHasher::default(),
-    );
-    let mut half_edge_opp = HashMap::<(u32, u32), u32, _>::with_capacity_and_hasher(
-        triangles
-            .len()
-            .checked_mul(3)
-            .map_or(triangles.len(), |edges| edges),
-        FastBuildHasher::default(),
-    );
-    for &[a, b, c] in triangles {
-        for (start, end, opp) in [(a, b, c), (b, c, a), (c, a, b)] {
-            if start == end {
-                return None;
-            }
-            let (edge, direction) = if start < end {
-                ((start, end), 1)
-            } else {
-                ((end, start), 2)
-            };
-            if let Some(directions) = edge_directions.get_mut(&edge) {
-                if *directions & direction != 0 {
-                    return None;
-                }
-                *directions |= direction;
-            } else {
-                edge_directions.insert(edge, direction);
-            }
-            half_edge_opp.insert((start, end), opp);
-        }
-    }
-    let mut boundary_edges = HashSet::<(u32, u32), _>::with_capacity_and_hasher(
-        edge_directions.len(),
-        FastBuildHasher::default(),
-    );
-    let mut out_map = HashMap::<u32, Vec<u32>, _>::with_capacity_and_hasher(
-        edge_directions.len(),
-        FastBuildHasher::default(),
-    );
-    for (&(low, high), &directions) in &edge_directions {
-        let boundary = match directions {
-            1 => Some((low, high)),
-            2 => Some((high, low)),
-            3 => None,
-            _ => return None,
-        };
-        if let Some((start, end)) = boundary {
-            boundary_edges.insert((start, end));
-            out_map.entry(start).or_default().push(end);
-        }
-    }
-    let mut next_edge = HashMap::<(u32, u32), (u32, u32), _>::with_capacity_and_hasher(
-        boundary_edges.len(),
-        FastBuildHasher::default(),
-    );
-    let mut used_out = HashSet::<(u32, u32), _>::with_capacity_and_hasher(
-        boundary_edges.len(),
-        FastBuildHasher::default(),
-    );
-    for &(prev, v) in &boundary_edges {
-        let outs = out_map.get(&v)?;
-        let next = if outs.len() == 1 {
-            outs[0]
-        } else {
-            let mut cur_other = *half_edge_opp.get(&(prev, v))?;
-            let mut steps = 0usize;
-            loop {
-                if boundary_edges.contains(&(v, cur_other)) {
-                    break cur_other;
-                }
-                steps += 1;
-                if steps > triangles.len() {
-                    return None;
-                }
-                cur_other = *half_edge_opp.get(&(cur_other, v))?;
-            }
-        };
-        if !used_out.insert((v, next)) {
-            return None;
-        }
-        next_edge.insert((prev, v), (v, next));
-    }
-    let mut seen = HashSet::<(u32, u32), _>::with_capacity_and_hasher(
-        boundary_edges.len(),
-        FastBuildHasher::default(),
-    );
-    let mut sorted_edges: Vec<(u32, u32)> = boundary_edges.into_iter().collect();
-    sorted_edges.sort_unstable();
-    let mut cycles = Vec::new();
-    for start_edge in sorted_edges {
-        if !seen.insert(start_edge) {
-            continue;
-        }
-        let mut cycle = Vec::new();
-        let mut current = start_edge;
-        loop {
-            cycle.push(current.0);
-            let &following = next_edge.get(&current)?;
-            if following == start_edge {
-                break;
-            }
-            if !seen.insert(following) {
-                return None;
-            }
-            current = following;
-        }
-        let minimum = cycle
-            .iter()
-            .enumerate()
-            .min_by_key(|(_, handle)| *handle)
-            .map(|(index, _)| index)?;
-        cycle.rotate_left(minimum);
-        cycles.push(cycle);
-    }
-    cycles.sort_by(Ord::cmp);
-    (!cycles.is_empty()).then_some(cycles)
 }
 
 struct BoundaryRowIndex {
@@ -1210,25 +1040,6 @@ mod cycle_cover_tests {
         assert!(!covers(std::slice::from_ref(&flanked)));
         assert!(!covers(&[flanked, vec![4, 7], vec![4, 5]]));
         assert!(!covers(&[]));
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::boundary_cycles;
-
-    #[test]
-    fn boundary_cycles_reject_duplicate_directed_edges() {
-        let triangles = [[0, 1, 2], [0, 1, 3]];
-        assert_eq!(boundary_cycles(&triangles), None);
-    }
-
-    #[test]
-    fn boundary_cycles_decompose_pinch_vertex_fan_into_disjoint_loops() {
-        let triangles = [[0, 1, 2], [0, 3, 4]];
-        let mut cycles = boundary_cycles(&triangles).expect("pinch vertex loops decompose cleanly");
-        cycles.sort();
-        assert_eq!(cycles, vec![vec![0, 1, 2], vec![0, 3, 4]]);
     }
 }
 

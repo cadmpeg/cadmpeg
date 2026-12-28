@@ -211,7 +211,7 @@ fn speculative_session_append_reuses_source_cache_across_candidates() {
     let source_pointer = session.unknowns()[0].data().unwrap().as_ptr();
     assert!(session.contains(source).unwrap());
     for identity in ["test:model:point#first", "test:model:point#second"] {
-        let geometry = cadmpeg_ir::document::Topology {
+        let geometry = cadmpeg_ir::brep::Topology {
             points: vec![super::point(identity)],
             ..Default::default()
         };
@@ -264,7 +264,7 @@ fn speculative_session_append_extends_native_cache_and_preserves_rejected_positi
             );
         session
             .try_append(
-                cadmpeg_ir::document::Topology::default(),
+                cadmpeg_ir::brep::Topology::default(),
                 cadmpeg_ir::document::Model::default(),
                 native,
                 |_, _| Ok(Ok::<_, ()>(())),
@@ -276,7 +276,7 @@ fn speculative_session_append_extends_native_cache_and_preserves_rejected_positi
     }
     let rejected = "test:model:point#rejected";
     let before = session.document().clone();
-    let geometry = cadmpeg_ir::document::Topology {
+    let geometry = cadmpeg_ir::brep::Topology {
         points: vec![super::point(rejected)],
         ..Default::default()
     };
@@ -307,7 +307,7 @@ fn speculative_session_append_keeps_original_resource_refusal_and_model() {
         .unwrap()
         .unwrap();
     let before = session.document().clone();
-    let geometry = cadmpeg_ir::document::Topology {
+    let geometry = cadmpeg_ir::brep::Topology {
         points: vec![super::point("test:model:point#refused")],
         ..Default::default()
     };

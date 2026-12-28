@@ -100,12 +100,12 @@ impl<'ir> Unindexed<'ir> {
             })
             .collect::<HashMap<_, _, FastBuildHasher>>();
         if !wanted.is_empty() {
-            let delta_list: Vec<(&'ir str, &'ir cadmpeg_ir::document::Topology)> =
+            let delta_list: Vec<(&'ir str, &'ir cadmpeg_ir::brep::Topology)> =
                 cadmpeg_ir::annotations::deltas(ir).collect();
             let project_delta =
                 |c: &DecodeContext<'_>,
                  qualifier: &'ir str,
-                 records: &'ir cadmpeg_ir::document::Topology| {
+                 records: &'ir cadmpeg_ir::brep::Topology| {
                     let mut entries = Vec::new();
                     records.visit_projected_records(
                         c,

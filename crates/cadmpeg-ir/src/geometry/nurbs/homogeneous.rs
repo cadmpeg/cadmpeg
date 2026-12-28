@@ -11,9 +11,10 @@ use super::{
     NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes, SplineCurve,
 };
 use crate::geometry::pcurve::PcurveNurbs;
-use crate::math::{multiply_divide, power_of_two_bound, power_of_two_product, reflected_knots};
+use crate::math::power_of_two_product;
 use crate::math::{Point2, Point3, Vector3};
 use crate::scalar::FiniteReal;
+use crate::scalar::{multiply_divide, power_of_two_bound, reflected_knots};
 use cadmpeg_core::decode::index_from_u32;
 
 /// The slack of a range end that misses a knot by the rounding of its source.

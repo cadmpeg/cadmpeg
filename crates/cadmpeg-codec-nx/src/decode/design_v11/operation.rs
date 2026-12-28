@@ -638,7 +638,7 @@ fn block(
 }
 
 fn resolved_sphere(
-    center: cadmpeg_ir::units::FinitePoint3,
+    center: cadmpeg_ir::scalar::FinitePoint3,
     diameter_expression: &str,
     mode: Option<PrimitiveMode>,
     operation: &Operation,

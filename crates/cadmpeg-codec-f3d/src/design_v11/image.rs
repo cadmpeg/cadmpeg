@@ -15,9 +15,9 @@ use cadmpeg_ir::design::ops::dressup::{Decal, DecalPlacement};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{FiniteReal, Fraction, Length, PositiveLength};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
 
 use super::body::{Source, MM_PER_CM};
@@ -111,7 +111,7 @@ pub(super) fn canvas(source: &mut Source<'_>) -> Option<FeatureOperation> {
     let origin = frame.origin().get();
     let u = *frame.u_axis().as_raw();
     let v = *frame.v_axis().as_raw();
-    let [a, b] = bounds.corners().map(cadmpeg_ir::units::FinitePoint2::get);
+    let [a, b] = bounds.corners().map(cadmpeg_ir::scalar::FinitePoint2::get);
     for (name, value) in [
         ("origin_x", origin.x),
         ("origin_y", origin.y),

@@ -8,8 +8,8 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::CylinderSurface;
 use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::ids::{FaceId, PointId, SurfaceId, VertexId};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{Point, Vertex};
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_test_support::polyhedron::polyhedron;
 
 use super::*;

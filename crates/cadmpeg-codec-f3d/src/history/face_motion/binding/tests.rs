@@ -11,8 +11,8 @@ use cadmpeg_f3d_native::history_records::{
 };
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::DirectionAboveEpsilon;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::units::DirectionAboveEpsilon;
 use std::collections::BTreeSet;
 const NORMAL_Z: Vector3 = Vector3 {
     x: 0.0,
@@ -536,8 +536,8 @@ fn a_rotated_side_face_is_the_selection() {
     };
     let angle = 10.0_f64.to_radians();
     let rotation = FaceMotion::Rotate {
-        axis_origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-        axis_dir: DirectionAboveEpsilon::from(cadmpeg_ir::units::UnitVector3::Z_AXIS),
+        axis_origin: cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+        axis_dir: DirectionAboveEpsilon::from(cadmpeg_ir::scalar::UnitVector3::Z_AXIS),
         angle: cadmpeg_ir::scalar::Angle::new(angle).unwrap(),
     };
     let updated: BTreeSet<i64> = [10].into_iter().collect();

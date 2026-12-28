@@ -802,8 +802,8 @@ fn torus_parameter_frame_reversed_separates_key_sink_and_endpoint_mask() {
 
     let torus_surface = |parameter_frame_reversed: bool| {
         SolvedSurfaceGeometry::Torus(TorusSurface::with_parameter_frame_reversed(
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-            cadmpeg_ir::units::OrthonormalFrame3::new(
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            cadmpeg_ir::scalar::OrthonormalFrame3::new(
                 Vector3::new(0.0, 0.0, 1.0),
                 Vector3::new(1.0, 0.0, 0.0),
             )
@@ -835,7 +835,7 @@ fn torus_parameter_frame_reversed_separates_key_sink_and_endpoint_mask() {
         .unwrap();
         ir.geometry.curves.push(Curve {
             parameter_range: Some(
-                cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, 0.5]).unwrap(),
+                cadmpeg_ir::scalar::IncreasingParameterInterval::new([0.0, 0.5]).unwrap(),
             ),
             ..Curve::new(
                 curve_id,

@@ -89,7 +89,7 @@ pub(super) fn add_extrusion_pcurve(
         metadata: PcurveMetadata::general(
             None,
             Some(
-                cadmpeg_ir::units::FiniteVector::new(parameter_range)
+                cadmpeg_ir::scalar::FiniteVector::new(parameter_range)
                     .ok_or(PcurveMetadata::NON_FINITE_PARAMETER_RANGE)
                     .map_err(cadmpeg_core::CodecError::malformed)?,
             ),

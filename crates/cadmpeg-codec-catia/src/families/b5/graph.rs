@@ -16,15 +16,14 @@ use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::{
-    Angle, FiniteReal, NonNegativeLength, PositiveAngle, PositiveLength, PositiveReal,
-};
-use cadmpeg_ir::topology::{IncreasingParameterInterval, Sense};
-use cadmpeg_ir::transform::Turn;
-use cadmpeg_ir::units::{
     FinitePoint3, FiniteVector, FiniteVector3, OrthonormalFrame3, UnitVector3,
-    COINCIDENCE_TOLERANCE,
 };
+use cadmpeg_ir::scalar::{FiniteReal, PositiveAngle, PositiveLength, PositiveReal};
+use cadmpeg_ir::topology::Sense;
+use cadmpeg_ir::transform::Turn;
+use cadmpeg_ir::units::COINCIDENCE_TOLERANCE;
 
 /// Bodies that class-`5b` groups own.
 pub(in crate::families) mod body_groups;
@@ -42,10 +41,11 @@ use controls::{B5EdgeTerminalControl, B5FramingControl, B5VertexIncidenceControl
 use surface_copy::{CopiedBase, SurfaceCopy};
 
 use super::vecmath::{add, components, coordinates, scale};
+use crate::analytic::charts::{ConeChart, CylinderPayload, SphereChart, TorusChart};
 use crate::analytic::{
-    azimuth_sense, periodic_angular_range_is_valid, sphere_chart_origin, sphere_circle_chart_u,
+    azimuth_sense, periodic_angular_range_is_valid, sphere_circle_chart_u,
     sphere_circle_expression_agrees, sphere_circle_stations, sphere_circle_uses_affine_station,
-    torus_tube_range_is_valid, SPHERE_CIRCLE_TOLERANCE,
+    SPHERE_CIRCLE_TOLERANCE,
 };
 use crate::checked::ExactUnitVector3;
 use crate::families::chamfer::{ChamferParameters, ChamferResultKind};
@@ -56,9 +56,8 @@ use crate::families::object_frames::{
 };
 use crate::families::reference_chain::chain_end;
 use crate::layout::{
-    b5_arc_profile, b5_cone_payload, b5_cylinder_payload, b5_ellipse_pcurve_tail, b5_line_profile,
-    b5_loop_numeric_terminal, b5_plane_payload, b5_revolution_carrier_tail, b5_sphere_payload,
-    b5_torus_payload, b5_wide_fillet_tail,
+    b5_arc_profile, b5_ellipse_pcurve_tail, b5_line_profile, b5_loop_numeric_terminal,
+    b5_plane_payload, b5_revolution_carrier_tail, b5_wide_fillet_tail,
 };
 use crate::solve::closed_walk::closes;
 use crate::wire;
@@ -2831,24 +2830,6 @@ fn unit_and_orthogonal_directions(
     (dot.abs() <= EPS_B5_GRAPH_EXACT_GEOMETRY).then_some(directions)
 }
 
-/// Admit a `b5 03 2b` or `2d` frame: the two transverse directions are unit
-/// length, perpendicular, and `direction_x × direction_y` lies within `1e-12`
-/// of the axis. The frame holds the stored axis and `direction_x`; the
-/// admitted `direction_y` is returned beside it.
-fn right_handed_frame(
-    axis: [f64; 3],
-    direction_x: [f64; 3],
-    direction_y: [f64; 3],
-) -> Option<(OrthonormalFrame3, ExactUnitVector3)> {
-    let direction_y = ExactUnitVector3::new(direction_y)?;
-    let frame = OrthonormalFrame3::right_handed_euclidean_1e12(
-        UnitVector3::new(Vector3::from(axis))?,
-        ExactUnitVector3::new(direction_x)?.into(),
-        direction_y.into(),
-    )?;
-    Some((frame, direction_y))
-}
-
 /// Admit a `b5 03 27` or `28` frame: the two stored directions are unit
 /// length and perpendicular. The frame holds the unit normal of
 /// `first × second` and the stored `first` direction.
@@ -2857,50 +2838,6 @@ fn completed_frame(first: [f64; 3], second: ExactUnitVector3) -> Option<Orthonor
         ExactUnitVector3::new(first)?.into(),
         second.into(),
     )
-}
-
-const CONE_AXIS_DEVIATION: f64 = 1.0e-7;
-
-/// Admit a `b5 03 29` cone frame: the directions are unit length, the two
-/// transverse directions are perpendicular, and `direction_x × direction_y`
-/// lies near the axis or its reverse. The frame holds `direction_x` and the
-/// stored axis within `2e-12` of that product, and otherwise the product.
-fn cone_frame(
-    axis: [f64; 3],
-    direction_x: [f64; 3],
-    direction_y: [f64; 3],
-) -> Option<(OrthonormalFrame3, UnitVector3)> {
-    let axis = UnitVector3::new(Vector3::from(axis))?;
-    let direction_x = ExactUnitVector3::new(direction_x)?.into();
-    let direction_y = ExactUnitVector3::new(direction_y)?.into();
-    let frame =
-        OrthonormalFrame3::right_handed_euclidean(axis, direction_x, direction_y).or_else(|| {
-            let mut frame = OrthonormalFrame3::right_handed_euclidean(
-                axis.reversed(),
-                direction_x,
-                direction_y,
-            )?;
-            frame.reverse_axis();
-            Some(frame)
-        });
-    let frame = frame.or_else(|| {
-        let mut frame =
-            OrthonormalFrame3::completing_by_largest_component(direction_x, direction_y)?;
-        let normal = components(frame.axis());
-        let stored = components(&axis);
-        if normal
-            .into_iter()
-            .zip(stored)
-            .map(|(x, a)| x * a)
-            .sum::<f64>()
-            < 0.0
-        {
-            frame.reverse_axis();
-        }
-        let deviation = distance_squared(components(frame.axis()), stored);
-        (deviation <= CONE_AXIS_DEVIATION * CONE_AXIS_DEVIATION).then_some(frame)
-    })?;
-    Some((frame, direction_y))
 }
 
 fn parse_surface(record: &B5Record) -> Option<B5Surface> {
@@ -2937,31 +2874,15 @@ fn parse_surface(record: &B5Record) -> Option<B5Surface> {
                 })
         }
         0x28 => {
-            (record.payload.len() == b5_cylinder_payload::LEN
-                && record.payload.get(b5_cylinder_payload::LEAD) == Some(&0x80))
-            .then_some(())?;
-            let stored_u = read_f64_array::<3>(&record.payload, b5_cylinder_payload::REFERENCE_X)?
-                .map(FiniteReal::get);
-            let stored_v = read_f64_array::<3>(&record.payload, b5_cylinder_payload::STORED_V)?
-                .map(FiniteReal::get);
-            let radius = f64_le(&record.payload, b5_cylinder_payload::RADIUS)?.get();
-            let u_range = [
-                f64_le(&record.payload, b5_cylinder_payload::U_RANGE)?.get(),
-                f64_le(&record.payload, b5_cylinder_payload::U_RANGE + 8)?.get(),
-            ];
-            let v_range = IncreasingParameterInterval::new([
-                f64_le(&record.payload, b5_cylinder_payload::V_RANGE)?.get(),
-                f64_le(&record.payload, b5_cylinder_payload::V_RANGE + 8)?.get(),
-            ])?;
-            let angular_factor =
-                f64_le(&record.payload, b5_cylinder_payload::ANGULAR_FACTOR)?.get();
-            let chart_origin = f64_le(&record.payload, b5_cylinder_payload::CHART_ORIGIN)?;
-            let angular_scale = FiniteReal::new(radius / angular_factor)?;
+            let stored = CylinderPayload::read(record.payload.strip_prefix(&[0x80])?)?;
+            let chart_origin = stored.chart_origin?;
+            let angular_scale = FiniteReal::new(stored.radius.get() / stored.angular_factor.get())?;
             let chart_domain = [
                 chart_origin.get(),
                 chart_origin.get() + std::f64::consts::TAU * angular_scale.get(),
             ];
             chart_domain[1].is_finite().then_some(())?;
+            let u_range = stored.u_range;
             let chart_tolerance = EPS_B5_GRAPH_EXACT_GEOMETRY
                 * u_range
                     .into_iter()
@@ -2969,218 +2890,70 @@ fn parse_surface(record: &B5Record) -> Option<B5Surface> {
                     .chain([angular_scale.get()])
                     .map(f64::abs)
                     .fold(1.0, f64::max);
-            let admitted_radius = PositiveLength::new(radius)?;
+            let [stored_u, stored_v] = stored.frame.map(|direction| direction.get().into());
             let frame = completed_frame(stored_u, ExactUnitVector3::new(stored_v)?)?;
-            (angular_factor > 0.0
-                && f64_le(&record.payload, b5_cylinder_payload::ONE)?.get() == 1.0
+            (stored.axial_factor == FiniteReal::ONE
                 && u_range[0] >= chart_domain[0] - chart_tolerance
                 && u_range[1] <= chart_domain[1] + chart_tolerance)
                 .then_some(())?;
-            let u_range = IncreasingParameterInterval::new(u_range)?;
             Some(B5Surface::Cylinder {
-                origin: f64_point(&record.payload, b5_cylinder_payload::ORIGIN)?,
+                origin: stored.origin,
                 frame,
-                radius: admitted_radius,
-                u_range,
-                v_range,
+                radius: stored.radius,
+                u_range: IncreasingParameterInterval::new(u_range)?,
+                v_range: IncreasingParameterInterval::new(stored.v_range)?,
                 angular_scale,
                 chart_origin,
                 chart_scale: PositiveReal::ONE,
             })
         }
         0x29 => {
-            (record.payload.len() == b5_cone_payload::LEN
-                && record.payload.get(b5_cone_payload::LEAD) == Some(&0x80))
-            .then_some(())?;
-            let chart_origin = f64_point(&record.payload, b5_cone_payload::ORIGIN)?;
-            let direction_x = read_f64_array::<3>(&record.payload, b5_cone_payload::DIRECTION_X)?
-                .map(FiniteReal::get);
-            let direction_y = read_f64_array::<3>(&record.payload, b5_cone_payload::DIRECTION_Y)?
-                .map(FiniteReal::get);
-            let axis =
-                read_f64_array::<3>(&record.payload, b5_cone_payload::AXIS)?.map(FiniteReal::get);
-            let radial_angle = f64_le(&record.payload, b5_cone_payload::RADIAL_ANGLE)?;
-            let reference_radius = f64_le(&record.payload, b5_cone_payload::REFERENCE_RADIUS)?;
-            let angular_range = [
-                f64_le(&record.payload, b5_cone_payload::ANGULAR_RANGE)?.get(),
-                f64_le(&record.payload, b5_cone_payload::ANGULAR_RANGE + 8)?.get(),
-            ];
-            let mut slant_range = [
-                f64_le(&record.payload, b5_cone_payload::SLANT_RANGE)?.get(),
-                f64_le(&record.payload, b5_cone_payload::SLANT_RANGE + 8)?.get(),
-            ];
-            if slant_range[0].abs() <= EPS_B5_GRAPH_EXACT_GEOMETRY {
-                slant_range[0] = 0.0;
-            }
-            let angular_scale =
-                PositiveReal::new(f64_le(&record.payload, b5_cone_payload::ANGULAR_SCALE)?.get())?;
-            let angular_domain = [
-                f64_le(&record.payload, b5_cone_payload::ANGULAR_DOMAIN)?.get(),
-                f64_le(&record.payload, b5_cone_payload::ANGULAR_DOMAIN + 8)?.get(),
-            ];
-            let slant_shift = f64_le(&record.payload, b5_cone_payload::PARAMETER_SHIFT)?;
-            let (frame, direction_y) = cone_frame(axis, direction_x, direction_y)?;
-            let positive_radial_angle = PositiveAngle::new(radial_angle.get())?;
-            (radial_angle.get() < std::f64::consts::FRAC_PI_2
-                && periodic_angular_range_is_valid(angular_range, angular_domain)
-                && f64_le(&record.payload, b5_cone_payload::PARAMETER_SCALE)?.get() == 1.0)
-                .then_some(())?;
-            let angular_range = IncreasingParameterInterval::new(angular_range)?;
-            let angular_domain = IncreasingParameterInterval::new(angular_domain)?;
-            let slant_range = IncreasingParameterInterval::new(slant_range)?;
-            let origin = add(
-                coordinates(chart_origin),
-                scale(
-                    components(frame.axis()),
-                    slant_range.lower() * radial_angle.get().sin(),
-                ),
-            );
-            let radius = NonNegativeLength::new(
-                reference_radius.get() + slant_range.lower() * radial_angle.get().cos(),
-            );
-            let half_angle = Angle::from_assigned_real(FiniteReal::new(
-                std::f64::consts::FRAC_PI_2 - radial_angle.get(),
-            )?);
+            let payload = record.payload.strip_prefix(&[0x80])?;
+            let cone = ConeChart::read(record.offset, payload, Some)?;
             Some(B5Surface::Cone {
-                origin: chart_origin,
-                frame,
-                direction_y,
-                radial_angle: positive_radial_angle,
-                reference_radius,
-                angular_range,
-                slant_range,
-                slant_shift,
-                angular_scale,
-                angular_domain,
+                origin: cone.origin,
+                frame: cone.frame.into(),
+                direction_y: cone.direction_y.into(),
+                radial_angle: cone.radial_angle,
+                reference_radius: cone.reference_radius,
+                angular_range: cone.angular_range,
+                slant_range: cone.slant_range,
+                slant_shift: cone.slant_shift,
+                angular_scale: cone.angular_scale,
+                angular_domain: cone.angular_domain,
                 chart_scale: PositiveReal::ONE,
-                surface: FinitePoint3::new(Point3::from(origin)).zip(radius).map(
-                    |(origin, radius)| {
-                        ConeSurface::new(origin, frame, radius, PositiveReal::ONE, half_angle)
-                    },
-                ),
+                surface: cone.surface,
             })
         }
         0x2a => {
-            (record.payload.len() == b5_sphere_payload::LEN
-                && record.payload.get(b5_sphere_payload::LEAD) == Some(&0x80))
-            .then_some(())?;
-            let center = f64_point(&record.payload, b5_sphere_payload::CENTER)?;
-            let stored_x = read_f64_array::<3>(&record.payload, b5_sphere_payload::SCALED_X)?
-                .map(FiniteReal::get);
-            let stored_y = read_f64_array::<3>(&record.payload, b5_sphere_payload::SCALED_Y)?
-                .map(FiniteReal::get);
-            let stored_axis = read_f64_array::<3>(&record.payload, b5_sphere_payload::SCALED_AXIS)?
-                .map(FiniteReal::get);
-            let radius = f64_le(&record.payload, b5_sphere_payload::RADIUS)?.get();
-            let azimuth_range =
-                read_f64_array::<2>(&record.payload, b5_sphere_payload::AZIMUTH_RANGE)?
-                    .map(FiniteReal::get);
-            let latitude_range =
-                read_f64_array::<2>(&record.payload, b5_sphere_payload::LATITUDE_RANGE)?
-                    .map(FiniteReal::get);
-            let construction_radius =
-                f64_le(&record.payload, b5_sphere_payload::CONSTRUCTION_RADIUS)?.get();
-            let chart_origin = f64_le(&record.payload, b5_sphere_payload::CHART_ORIGIN)?;
-            let vector_length = |value: [f64; 3]| value[0].hypot(value[1]).hypot(value[2]);
-            let direction_x =
-                UnitVector3::normalized_by_largest_component(Vector3::from(stored_x))?;
-            let direction_y =
-                UnitVector3::normalized_by_largest_component(Vector3::from(stored_y))?;
-            let axis = UnitVector3::normalized_by_largest_component(Vector3::from(stored_axis))?;
-            let admitted_construction_radius = PositiveLength::new(construction_radius)?;
-            let expected_chart_origin =
-                sphere_chart_origin(azimuth_range, latitude_range, admitted_construction_radius)?;
-            let chart_origin_tolerance = 2.0
-                * f64::EPSILON
-                * chart_origin
-                    .get()
-                    .abs()
-                    .max(expected_chart_origin.abs())
-                    .max(1.0);
-            let admitted_radius = PositiveLength::new(radius)?;
-            let frame =
-                OrthonormalFrame3::right_handed_euclidean_1e12(axis, direction_x, direction_y)?;
-            ((chart_origin.get() - expected_chart_origin).abs() <= chart_origin_tolerance
-                && [stored_x, stored_y, stored_axis].iter().all(|direction| {
-                    ((vector_length(*direction) / radius) - 1.0).abs()
-                        <= EPS_B5_GRAPH_EXACT_GEOMETRY
-                }))
-            .then_some(())?;
+            let payload = record.payload.strip_prefix(&[0x80])?;
+            let sphere = SphereChart::read(record.offset, payload)?;
             Some(B5Surface::Sphere {
-                center,
-                frame,
-                direction_y,
-                radius: admitted_radius,
-                azimuth_range: IncreasingParameterInterval::new(azimuth_range)?,
-                latitude_range: IncreasingParameterInterval::new(latitude_range)?,
-                construction_radius: admitted_construction_radius,
-                chart_origin,
+                center: sphere.center,
+                frame: sphere.frame.into(),
+                direction_y: sphere.direction_y.into(),
+                radius: sphere.radius,
+                azimuth_range: sphere.azimuth_range,
+                latitude_range: sphere.latitude_range,
+                construction_radius: sphere.construction_radius,
+                chart_origin: sphere.chart_origin,
             })
         }
         0x2b => {
-            (record.payload.len() == b5_torus_payload::LEN
-                && record.payload.get(b5_torus_payload::LEAD) == Some(&0x80))
-            .then_some(())?;
-            let major_shift = f64_le(&record.payload, b5_torus_payload::MAJOR_SHIFT)?.get();
-            [0.0, -std::f64::consts::TAU]
-                .contains(&major_shift)
-                .then_some(())?;
-            let direction_x = read_f64_array::<3>(&record.payload, b5_torus_payload::DIRECTION_X)?
-                .map(FiniteReal::get);
-            let direction_y = read_f64_array::<3>(&record.payload, b5_torus_payload::DIRECTION_Y)?
-                .map(FiniteReal::get);
-            let axis =
-                read_f64_array::<3>(&record.payload, b5_torus_payload::AXIS)?.map(FiniteReal::get);
-            let major_radius = f64_le(&record.payload, b5_torus_payload::MAJOR_RADIUS)?.get();
-            let minor_radius = f64_le(&record.payload, b5_torus_payload::MINOR_RADIUS)?.get();
-            let major_angular_range = [
-                f64_le(&record.payload, b5_torus_payload::MAJOR_RANGE)?.get(),
-                f64_le(&record.payload, b5_torus_payload::MAJOR_RANGE + 8)?.get(),
-            ];
-            let major_angular_domain = [
-                f64_le(&record.payload, b5_torus_payload::MAJOR_DOMAIN)?.get(),
-                f64_le(&record.payload, b5_torus_payload::MAJOR_DOMAIN + 8)?.get(),
-            ];
-            let minor_angular_range = [
-                f64_le(&record.payload, b5_torus_payload::MINOR_RANGE)?.get(),
-                f64_le(&record.payload, b5_torus_payload::MINOR_RANGE + 8)?.get(),
-            ];
-            let minor_angular_domain = [
-                f64_le(&record.payload, b5_torus_payload::MINOR_DOMAIN)?.get(),
-                f64_le(&record.payload, b5_torus_payload::MINOR_DOMAIN + 8)?.get(),
-            ];
-            let major_scale =
-                PositiveReal::new(f64_le(&record.payload, b5_torus_payload::MAJOR_SCALE)?.get())?;
-            let minor_scale =
-                PositiveReal::new(f64_le(&record.payload, b5_torus_payload::MINOR_SCALE)?.get())?;
-            let (frame, direction_y) =
-                right_handed_frame(axis, direction_x, direction_y).or_else(|| {
-                    let (mut frame, direction_y) =
-                        right_handed_frame(scale(axis, -1.0), direction_x, direction_y)?;
-                    frame.reverse_axis();
-                    Some((frame, direction_y))
-                })?;
-            let admitted_major_radius = PositiveLength::new(major_radius)?;
-            let admitted_minor_radius = PositiveLength::new(minor_radius)?;
-            (periodic_angular_range_is_valid(major_angular_range, major_angular_domain)
-                && torus_tube_range_is_valid(
-                    [major_radius, minor_radius],
-                    minor_angular_range,
-                    minor_angular_domain,
-                ))
-            .then_some(())?;
+            let payload = record.payload.strip_prefix(&[0x80])?;
+            let torus = TorusChart::read(record.offset, payload)?;
             Some(B5Surface::Torus {
-                center: f64_point(&record.payload, b5_torus_payload::CENTER)?,
-                frame,
-                direction_y,
-                major_radius: admitted_major_radius,
-                minor_radius: admitted_minor_radius,
-                major_angular_range: IncreasingParameterInterval::new(major_angular_range)?,
-                major_angular_domain: IncreasingParameterInterval::new(major_angular_domain)?,
-                minor_angular_range: IncreasingParameterInterval::new(minor_angular_range)?,
-                minor_angular_domain: IncreasingParameterInterval::new(minor_angular_domain)?,
-                major_scale,
-                minor_scale,
+                center: torus.center,
+                frame: torus.frame.into(),
+                direction_y: torus.direction_y,
+                major_radius: torus.major_radius,
+                minor_radius: torus.minor_radius,
+                major_angular_range: torus.major_angular_range,
+                major_angular_domain: torus.major_angular_domain,
+                minor_angular_range: torus.minor_angular_range,
+                minor_angular_domain: torus.minor_angular_domain,
+                major_scale: torus.major_scale,
+                minor_scale: torus.minor_scale,
             })
         }
         0x2d => {
@@ -3244,7 +3017,11 @@ fn parse_surface(record: &B5Record) -> Option<B5Surface> {
                     ..position + b5_revolution_carrier_tail::ANGULAR_SCALE,
             ) == Some(&[0x05, 0x05]))
             .then_some(())?;
-            let (frame, _) = right_handed_frame(axis_direction, reference_x, reference_y)?;
+            let frame = OrthonormalFrame3::right_handed_euclidean_1e12(
+                UnitVector3::new(Vector3::from(axis_direction))?,
+                ExactUnitVector3::new(reference_x)?.into(),
+                ExactUnitVector3::new(reference_y)?.into(),
+            )?;
             let angular_range = IncreasingParameterInterval::new(angular_range)?;
             let profile_range = IncreasingParameterInterval::new(profile_range)?;
             let [lower, upper] = angular_range.endpoints();
@@ -4025,7 +3802,7 @@ fn parse_extrusion_directrix(
         .endpoints()
         .into_iter()
         .all(|value| {
-            cadmpeg_ir::math::parameter_in_domain(
+            cadmpeg_ir::scalar::parameter_in_domain(
                 value,
                 first.2.map(FiniteReal::get),
                 64.0 * f64::EPSILON,
@@ -4101,7 +3878,7 @@ fn parse_surface_curve_directrix(
     parameter_range
         .into_iter()
         .all(|value| {
-            cadmpeg_ir::math::parameter_in_domain(
+            cadmpeg_ir::scalar::parameter_in_domain(
                 value.get(),
                 pcurve_range.map(FiniteReal::get),
                 64.0 * f64::EPSILON,
