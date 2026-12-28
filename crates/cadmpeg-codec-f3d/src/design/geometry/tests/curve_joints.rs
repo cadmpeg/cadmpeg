@@ -159,13 +159,14 @@ fn the_curves_beside_the_largest_group_lie_apart() {
     let detached = |curves: &[&SketchEntity]| {
         super::super::detached_curves(curves, TOLERANCE, &ProfileGeometryWork::new())
     };
-    let [[a, b, c], [d, e, f]] = [&corner, &away].map(|part| part.each_ref());
+    let [bottom, right, top] = corner.each_ref();
+    let [far, beside_far, above] = away.each_ref();
     assert_eq!(
-        detached(&[a, d, b, f, e, c]),
+        detached(&[bottom, far, right, above, beside_far, top]),
         Some(vec![false, true, false, true, true, false])
     );
     assert_eq!(
-        detached(&[a, b, d, e, f]),
+        detached(&[bottom, right, far, beside_far, above]),
         Some(vec![false, false, false, false, true])
     );
 }
