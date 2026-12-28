@@ -434,11 +434,16 @@ pub(in super::super) fn schema_operation(
                                 )
                             },
                             |(entry_surface_id, direction, extent)| {
+                                let (position, direction) = drilled_placement.map_or(
+                                    (None, Vector3::from(direction)),
+                                    |(position, direction)| {
+                                        (FinitePoint3::new(position), direction)
+                                    },
+                                );
                                 (
                                     Some(face_selection(entry_surface_id)),
-                                    drilled_placement
-                                        .and_then(|(position, _)| FinitePoint3::new(position)),
-                                    NonzeroVector3::new(Vector3::from(direction)),
+                                    position,
+                                    NonzeroVector3::new(direction),
                                     None,
                                     Some(extent),
                                     false,
