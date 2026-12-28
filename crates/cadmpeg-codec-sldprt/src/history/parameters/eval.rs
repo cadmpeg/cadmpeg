@@ -134,12 +134,14 @@ pub(crate) fn blind_unit(
     }
 }
 
-fn blind_length(value: &ParameterValue, length_unit: Option<UnitSymbol>) -> Option<Length> {
+fn blind_value(
+    value: &ParameterValue,
+    quantity: Quantity,
+    length_unit: Option<UnitSymbol>,
+) -> Option<f64> {
     let bare = real_parameter_value(value)?;
-    let (scale, quantity) = blind_unit(Quantity::LENGTH, length_unit)?.canonical();
-    (quantity == Quantity::LENGTH)
-        .then(|| Length::new(bare * scale))
-        .flatten()
+    let (scale, stated) = blind_unit(quantity, length_unit)?.canonical();
+    (stated == quantity).then_some(bare * scale)
 }
 
 fn add_parameter_values(
@@ -154,15 +156,23 @@ fn add_parameter_values(
             ParameterValue::Length(Length::new(left.get() + sign * right.get())?)
         }
         (ParameterValue::Length(left), right) => {
-            let right = blind_length(&right, length_unit)?;
-            ParameterValue::Length(Length::new(left.get() + sign * right.get())?)
+            let right = blind_value(&right, Quantity::LENGTH, length_unit)?;
+            ParameterValue::Length(Length::new(left.get() + sign * right)?)
         }
         (left, ParameterValue::Length(right)) => {
-            let left = blind_length(&left, length_unit)?;
-            ParameterValue::Length(Length::new(left.get() + sign * right.get())?)
+            let left = blind_value(&left, Quantity::LENGTH, length_unit)?;
+            ParameterValue::Length(Length::new(left + sign * right.get())?)
         }
         (ParameterValue::Angle(left), ParameterValue::Angle(right)) => {
             ParameterValue::Angle(Angle::new(left.get() + sign * right.get())?)
+        }
+        (ParameterValue::Angle(left), right) => {
+            let right = blind_value(&right, Quantity::ANGLE, length_unit)?;
+            ParameterValue::Angle(Angle::new(left.get() + sign * right)?)
+        }
+        (left, ParameterValue::Angle(right)) => {
+            let left = blind_value(&left, Quantity::ANGLE, length_unit)?;
+            ParameterValue::Angle(Angle::new(left + sign * right.get())?)
         }
         (ParameterValue::Integer(left), ParameterValue::Integer(right)) => {
             let right = if subtract {
@@ -489,7 +499,7 @@ mod tests {
     use crate::design_read::parameters::ParameterValue;
     use crate::equation::Function;
     use cadmpeg_ir::design::units::UnitSymbol;
-    use cadmpeg_ir::scalar::{FiniteReal, Length};
+    use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
     #[test]
     fn real_arithmetic_rejects_non_finite_results_at_construction() {
@@ -521,5 +531,19 @@ mod tests {
             Some(ParameterValue::Length(Length::new(60.8).unwrap()))
         );
         assert_eq!(add_parameter_values(ten, two, false, None), None);
+    }
+
+    #[test]
+    fn an_angle_plus_a_bare_number_adds_degrees() {
+        let right_angle = ParameterValue::Angle(Angle::new(std::f64::consts::FRAC_PI_2).unwrap());
+        let ninety = ParameterValue::Integer(90);
+        for unit in [None, Some(UnitSymbol::In)] {
+            let Some(ParameterValue::Angle(sum)) =
+                add_parameter_values(right_angle.clone(), ninety.clone(), false, unit)
+            else {
+                panic!("an angle and a bare number make an angle");
+            };
+            assert!((sum.get() - std::f64::consts::PI).abs() < 1.0e-12);
+        }
     }
 }
