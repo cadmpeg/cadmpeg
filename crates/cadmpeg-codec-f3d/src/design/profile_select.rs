@@ -225,6 +225,7 @@ impl<'a> ExtrudeFastIndex<'a> {
 pub(crate) mod absent_curves;
 pub(crate) mod cap_regions;
 mod compact_members;
+pub(crate) mod ellipse_rings;
 pub(crate) mod face_profile_sets;
 mod group_union;
 mod in_plane_regions;
@@ -1556,6 +1557,16 @@ fn bind_one_extrude_profile_selection_indexed(
                             false,
                             fast,
                         )
+                        .or_else(|| {
+                            ellipse_rings::whole_curve_regions(
+                                stream,
+                                profile_operand,
+                                sketch,
+                                curve_resolution.paths.curve_identities,
+                                curve_resolution.paths.sketch_entities,
+                                scoped_resolution.linear_tolerance,
+                            )
+                        })
                     });
                 let mut unresolved_region_operand = None;
                 if explicit_profiles.is_none() {
@@ -8091,7 +8102,7 @@ fn planar_selection_regions(
     resolution: &SketchProfileResolution<'_>,
     scoped: ScopedExtrudeProfileResolution<'_>,
 ) -> Result<Option<crate::design::profiles::PlanarProfileRef>, CodecError> {
-    let flagged = resolved_sketch_profile_regions(
+    let flagged = ellipse_rings::stated_regions(
         stream,
         profile,
         sketch,
