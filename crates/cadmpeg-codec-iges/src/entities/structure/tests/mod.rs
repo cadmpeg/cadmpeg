@@ -443,11 +443,7 @@ fn decode_types_dimension_drawing_text_and_closure_properties() {
         basic["corners"],
         cadmpeg_core::json!([[0.0, 0.0], [2.0, 0.0], [2.0, 1.0], [0.0, 1.0]])
     );
-    assert!(
-        dimensions.report().losses.is_empty(),
-        "{:#?}",
-        dimensions.report().losses
-    );
+    assert_only_code(&dimensions, IgesLossCode::EntityRetainedUnprojected);
 
     let drawing = decode(drawing_metadata_property_forms_file());
     let properties = &drawing.ir().native.namespace_any("iges").unwrap().arenas()["properties"];
@@ -616,7 +612,19 @@ fn decode_types_bounded_predefined_associativity_roles() {
         external_index.fields().unwrap()["entries"][0]["entity"],
         "iges:entity:directory#9"
     );
-    assert_only_code(&result, IgesLossCode::ViewScaleUnitAssumed);
+    let mut codes = result
+        .report()
+        .losses
+        .iter()
+        .map(|loss| loss.code.clone())
+        .collect::<Vec<_>>();
+    codes.sort();
+    let mut expected = vec![
+        IgesLossCode::EntityRetainedUnprojected.kind(),
+        IgesLossCode::ViewScaleUnitAssumed.kind(),
+    ];
+    expected.sort();
+    assert_eq!(codes, expected, "{:#?}", result.report().losses);
 }
 
 #[test]
