@@ -2961,3 +2961,155 @@ unknown_kind = "detect-unreachable"
 title = "Input outside the U3D stream and 3D PDF U3D identities"
 discriminants = { container = "any other input, including 2D PDFs and non-U3D 3D PDFs" }
 witness = "code:crates/cadmpeg-codec-u3d/src/container.rs"
+
+
+# --------------------------------------------------------------------------
+# ISO 23952 Quality Information Framework (.qif)
+# --------------------------------------------------------------------------
+# A QIF XML document is rooted at `<QIFDocument>` (unprefixed or namespace-
+# prefixed), declaring `versionQIF` and/or a QIF XML namespace
+# (`http://qifstandards.org/xsd/qif3` or `http://qifstandards.org/xsd/qif2`).
+[format.qif]
+complete = false
+
+[[dialect]]
+id = "qif:3.0"
+title = "ISO 23952 / QIF 3.0 XML document"
+discriminants = { root_element = "QIFDocument", version_qif = "3.0 or 3.0.x, or namespace http://qifstandards.org/xsd/qif3 without versionQIF" }
+witness = "spec:docs/formats/qif.md"
+
+[[dialect]]
+id = "qif:2.1"
+title = "ANSI/DMSC QIF 2.1 XML document"
+discriminants = { root_element = "QIFDocument", version_qif = "2.1 or 2.1.x" }
+witness = "spec:docs/formats/qif.md"
+
+[[dialect]]
+id = "qif:2.0"
+title = "ANSI/DMSC QIF 2.0 XML document"
+discriminants = { root_element = "QIFDocument", version_qif = "2.0 or 2.0.x, or namespace http://qifstandards.org/xsd/qif2 without versionQIF" }
+witness = "spec:docs/formats/qif.md"
+
+[[dialect]]
+id = "qif:unknown"
+unknown_kind = "recovered-residual"
+title = "QIF XML document with an unrecognized or absent versionQIF"
+discriminants = { root_element = "QIFDocument", version_qif = "any other or absent without recognized QIF namespace" }
+witness = "code:crates/cadmpeg-codec-qif/src/dialect.rs"
+
+
+# --------------------------------------------------------------------------
+# DIN 66301 VDA-FS 1.0 and 2.0 (.vda)
+# --------------------------------------------------------------------------
+# Fixed 80-column ASCII card format standardized by DIN 66301 for automotive
+# free-form curve and surface exchange:
+#   - VDA-FS 1.0 (`vda:v1`): HEADER, POINT, PSET, MDI, CURVE, SURF, GROUP, END.
+#   - VDA-FS 2.0 (`vda:v2`): adds CIRCLE, CONS, FACE, TOP, SET, TMAT, TLIST,
+#     TRANS, COPY, and BEGINSET/ENDSET scoping (or explicit 2.0 HEADER version).
+[format.vda]
+complete = false
+aliases = ["vdafs"]
+
+[[dialect]]
+id = "vda:v1"
+title = "DIN 66301 VDA-FS 1.0 ASCII"
+discriminants = { container = "fixed-ascii", entities = "HEADER, POINT, PSET, MDI, CURVE, SURF, GROUP, END" }
+witness = "spec:docs/formats/vda.md"
+
+[[dialect]]
+id = "vda:v2"
+title = "DIN 66301 VDA-FS 2.0 ASCII"
+discriminants = { container = "fixed-ascii", entities = "VDA-FS 2.0 header or CIRCLE/CONS/FACE/TOP/SET/TMAT/BEGINSET/ENDSET" }
+witness = "spec:docs/formats/vda.md"
+
+[[dialect]]
+# Detection yields `Confidence::No` (and decode/inspect refuse) for inputs that
+# do not match the DIN 66301 VDA-FS ASCII statement grammar.
+id = "vda:unknown"
+title = "Unrecognized VDA-FS input"
+unknown_kind = "detect-unreachable"
+discriminants = { container = "unmatched" }
+witness = "code:crates/cadmpeg-codec-vda/src/detect.rs"
+
+
+# --------------------------------------------------------------------------
+# W3C Scalable Vector Graphics (.svg)
+# --------------------------------------------------------------------------
+# W3C SVG 1.0, 1.1, Tiny 1.2, and 2.0 XML documents carrying 2D vector and
+# sketch geometry. SVG 2 deprecates the `version` attribute, so versionless
+# `<svg>` documents without an SVG 1.0/1.1 DOCTYPE classify as `svg:2.0`.
+[format.svg]
+complete = false
+
+[[dialect]]
+id = "svg:1.0"
+title = "W3C SVG 1.0"
+discriminants = { root = "<svg>", version = "1.0 or SVG 1.0 DOCTYPE" }
+witness = "spec:docs/formats/svg.md"
+
+[[dialect]]
+id = "svg:1.1"
+title = "W3C SVG 1.1"
+discriminants = { root = "<svg>", version = "1.1 or SVG 1.1 DOCTYPE" }
+witness = "spec:docs/formats/svg.md"
+
+[[dialect]]
+id = "svg:1.2"
+title = "W3C SVG Tiny 1.2"
+discriminants = { root = "<svg>", version = "1.2" }
+witness = "spec:docs/formats/svg.md"
+
+[[dialect]]
+id = "svg:2.0"
+title = "W3C SVG 2.0"
+discriminants = { root = "<svg>", version = "2.0 or omitted without 1.0/1.1 DOCTYPE" }
+witness = "spec:docs/formats/svg.md"
+
+[[dialect]]
+# Mandatory `unknown` row. An `<svg>` root declaring an unrecognized `version`
+# attribute recovers under `svg:unknown` using the `svg:2.0` grammar.
+id = "svg:unknown"
+unknown_kind = "recovered-residual"
+title = "SVG document declaring an unrecognized specification version"
+discriminants = { root = "<svg>", version = "unrecognized attribute value" }
+witness = "code:crates/cadmpeg-codec-svg/src/dialect.rs"
+
+
+# --------------------------------------------------------------------------
+# Autodesk Navisworks (.nwd, .nwc)
+# --------------------------------------------------------------------------
+# Autodesk Navisworks uses the proprietary `#LcUStream` binary stream container
+# family across published review documents (`.nwd`) and per-source CAD caches
+# (`.nwc`), cataloged in PRONOM as `fmt/857`..`fmt/860`:
+#   - Navisworks Document (`nwd:nwd`): federated review/published model
+#     snapshot opening with `#LcUStream-V<major>.<minor> ... lichunk-<id>`
+#     (or explicit `NavisWorks`/`Navisworks` `NWD` binary framing / CFB wrapper).
+#   - Navisworks Cache (`nwd:nwc`): single-source conversion cache stream
+#     carrying explicit `nwc` / `LcNwc` / `CacheValidity` framing markers.
+#   - Residual recovery (`nwd:unknown`): truncated or noncanonical `#LcUStream`
+#     / `NavisWorks` prefixes opened via forced codec selection.
+[format.nwd]
+complete = false
+aliases = ["navisworks", "nwc"]
+
+[[dialect]]
+id = "nwd:nwd"
+title = "Autodesk Navisworks Document (.nwd)"
+discriminants = { container = "stream", header = "#LcUStream-V<M>.<m> ... lichunk-<id> (PRONOM fmt/857..fmt/860) or explicit NavisWorks NWD framing" }
+witness = "spec:docs/formats/nwd.md"
+
+[[dialect]]
+id = "nwd:nwc"
+title = "Autodesk Navisworks Cache (.nwc)"
+discriminants = { container = "stream", header = "#LcUStream-V<M>.<m> with nwc/LcNwc/CacheValidity markers or explicit NavisWorks NWC framing" }
+witness = "spec:docs/formats/nwd.md"
+
+[[dialect]]
+# Forced opens on truncated or noncanonical `#LcUStream` / `NavisWorks`
+# prefixes recover under `nwd:unknown` with explicit container and header
+# losses; detection returns `Confidence::No`.
+id = "nwd:unknown"
+title = "Truncated or noncanonical Navisworks container"
+unknown_kind = "recovered-residual"
+discriminants = { container = "noncanonical", header = "truncated #LcUStream or labeled NavisWorks prefix" }
+witness = "code:crates/cadmpeg-codec-nwd/src/header.rs"

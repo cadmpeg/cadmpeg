@@ -1578,6 +1578,10 @@ them, and its profile and direction state it without a FACE. A support
 construction of another kind that no FACE carries states no ruling extent, and
 the blend then has no solved surface.
 
+**Turns of a closed spine.** On a blend whose spine closes, the spine parameter
+repeats after one turn. The B-curve of an SP_CURVE can state it in any turn, also
+in a turn other than the one of the interval that a solved surface covers.
+
 A solved cache of the blend surface is fitted to these sections. Several
 FACEs can lie on one BLEND_SURF, for example the two images of a mirrored
 feature. They have one cache, so its span covers the vertices of all of them,

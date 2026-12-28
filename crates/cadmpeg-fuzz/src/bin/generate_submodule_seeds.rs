@@ -392,10 +392,21 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
     write_seed("seeds/jt_codec", "minimal", &synthetic_jt_seed()?)?;
     write_seed("seeds/dwg_codec", "minimal", &synthetic_dwg_seed())?;
     write_seed("seeds/dwf_codec", "minimal", &synthetic_dwf_seed()?)?;
+    write_seed("seeds/vda_codec", "minimal", SYNTHETIC_VDA_SEED)?;
+
+    write_seed("seeds/nwd_codec", "minimal", &synthetic_nwd_seed()?)?;
     write_seed("seeds/ifc_codec", "minimal", &synthetic_ifc_seed())?;
     write_seed("seeds/idf_codec", "minimal", &synthetic_idf_seed())?;
 
     write_seed("seeds/idx_codec", "minimal", &synthetic_idx_seed())?;
+
+    write_seed("seeds/qif_codec", "minimal", &synthetic_qif_seed())?;
+
+    write_seed(
+        "seeds/svg_codec",
+        "minimal",
+        b"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" version=\"1.1\" width=\"100mm\" height=\"50mm\" viewBox=\"0 0 100 50\"><g id=\"layer1\"><rect x=\"5\" y=\"5\" width=\"20\" height=\"10\" rx=\"2\"/><path d=\"M30 5 L50 5 A10 10 0 0 1 60 15 Z\"/></g></svg>\n",
+    )?;
     write_seed("seeds/onshape_codec", "minimal", &synthetic_onshape_seed()?)?;
     write_seed("seeds/xt_codec", "minimal", SYNTHETIC_XT_SEED)?;
     write_seed("seeds/xt_codec", "cube", &synthetic_xt_cube()?)?;
@@ -989,6 +1000,31 @@ fn synthetic_dwf_seed() -> std::io::Result<Vec<u8>> {
     }
     let mut out = b"(DWF V06.00)".to_vec();
     out.extend_from_slice(&cursor.into_inner());
+    Ok(out)
+}
+
+const SYNTHETIC_VDA_SEED: &[u8] = concat!(
+    "H1      = HEADER / 2                                                    00000010\n",
+    "VDA-FS 2.0 FUZZ SEED                                                    00000020\n",
+    "UNIT = MM                                                               00000030\n",
+    "P1      = POINT / 0.0, 0.0, 0.0                                         00000040\n",
+    "C1      = CURVE / 1, 0.0, 1.0, 2, 0.0, 10.0, 0.0, 0.0, 0.0, 0.0         00000050\n",
+    "S1      = SURF / 1, 1, 0.0, 1.0, 0.0, 1.0, 2, 2,                        00000060\n",
+    "          0.0, 10.0, 0.0, 0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 0.0, 0.0  00000070\n",
+    "END                                                                     00000080\n",
+)
+.as_bytes();
+
+fn synthetic_nwd_seed() -> std::io::Result<Vec<u8>> {
+    let mut out =
+        b"#LcUStream-V1.1 binary double release C lichunk-007 navisworks:448 lizlib\n".to_vec();
+    out.extend_from_slice(b"LcOpPublish\0Title=Seed Model\0Author=Seed\0");
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    std::io::Write::write_all(
+        &mut encoder,
+        b"LcOaPartition\0LcOaGeometry\0LcOpViewpoint\0LcClTest\0LcOaProperty\0",
+    )?;
+    out.extend_from_slice(&encoder.finish()?);
     Ok(out)
 }
 
@@ -1972,4 +2008,20 @@ fn synthetic_idx_seed() -> Vec<u8> {
 
 fn synthetic_openscad_seed() -> Vec<u8> {
     b"$fn = 24;\nw = 10;\ndifference() {\n  cube([w, 8, 4], center = true);\n  translate([0, 0, -3]) cylinder(h = 6, r = 2);\n}\npolyhedron(points = [[0,0,0],[2,0,0],[0,2,0],[0,0,2]], faces = [[0,2,1],[0,1,3],[1,2,3],[2,0,3]]);\n".to_vec()
+}
+
+fn synthetic_qif_seed() -> Vec<u8> {
+    br#"<?xml version="1.0" encoding="UTF-8"?>
+<QIFDocument xmlns="http://qifstandards.org/xsd/qif3" versionQIF="3.0.0" idMax="6">
+  <QPId>a1b2c3d4-e5f6-4789-80ab-cdef01234567</QPId>
+  <Header><Application><Name>Seed</Name></Application></Header>
+  <FileUnits><PrimaryUnits><LinearUnit><SIUnitName>meter</SIUnitName><UnitName>mm</UnitName><UnitConversion><Factor>0.001</Factor></UnitConversion></LinearUnit></PrimaryUnits></FileUnits>
+  <Product>
+    <PartSet n="1"><Part id="1"><Name>P1</Name><DefinitionInternal id="2"><BodyIds n="1"><Id>3</Id></BodyIds></DefinitionInternal></Part></PartSet>
+    <TopologySet><FaceSet n="1"><FaceMesh id="4"><Surface><Id>5</Id></Surface><Triangles>0 1 2</Triangles></FaceMesh></FaceSet><BodySet n="1"><Body id="3"><FaceIds n="1"><Id>4</Id></FaceIds></Body></BodySet></TopologySet>
+    <GeometrySet><SurfaceSet n="1"><SurfaceMesh id="5"><Vertices>0 0 0 1 0 0 0 1 0</Vertices></SurfaceMesh></SurfaceSet></GeometrySet>
+  </Product>
+</QIFDocument>
+"#
+    .to_vec()
 }
