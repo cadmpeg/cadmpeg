@@ -241,3 +241,60 @@ fn a_sum_surface_whose_point_overflows_reports_the_point_it_reached() {
         )))
     );
 }
+
+#[test]
+fn a_ruled_surface_between_curves_of_two_degrees_has_an_exact_carrier() {
+    let (mut ir, surface_id) = direct_surface_fixture(
+        ProceduralSurfaceDefinition::Ruled {
+            first: CurveId::mint("test:model:entity#first").expect("valid identity"),
+            second: CurveId::mint("test:model:entity#second").expect("valid identity"),
+            cache: None,
+        },
+        "ruled",
+    );
+    ir.geometry.curves[1].geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        crate::geometry::nurbs::NurbsCurve::from_lanes(
+            2,
+            vec![0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0],
+            vec![
+                Point3::new(5.0, 10.0, 13.0),
+                Point3::new(6.0, 14.0, 13.0),
+                Point3::new(4.0, 15.0, 12.0),
+                Point3::new(5.0, 13.0, 11.0),
+            ],
+            Some(vec![1.0, 0.5, 2.0, 1.0]),
+            false,
+        )
+        .expect("a rational curve"),
+    ));
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::default(),
+    )
+    .expect("a context");
+    let carrier = crate::eval::approximation::Approximator::new(&ir, &ctx)
+        .surface(surface_id.as_str())
+        .expect("the surface has a carrier");
+    let crate::geometry::SolvedSurfaceGeometry::Nurbs(exact) = &carrier else {
+        panic!("the carrier is a spline");
+    };
+    assert_eq!((exact.u_degree(), exact.v_degree()), (3, 1));
+    let index = crate::index::ModelIndex::build(&ir);
+    for (u, v) in [(0.0, 0.0), (0.2, 0.75), (0.5, 0.5), (0.9, 0.1), (1.0, 1.0)] {
+        let stated = model_surface_point_by_id(
+            crate::eval::admission::EvaluationAdmission::Standard,
+            &index,
+            &surface_id,
+            u,
+            v,
+        )
+        .expect("a stated point")
+        .get();
+        let found = crate::eval::decode::nurbs_surface_point(&ctx, exact, u, v)
+            .expect("a carrier point")
+            .get();
+        assert!(found.distance(stated) <= 1.0e-12, "({u}, {v})");
+    }
+}
