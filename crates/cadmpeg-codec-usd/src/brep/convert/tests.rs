@@ -903,3 +903,57 @@ fn a_point_of_a_spindle_torus_inverts_on_the_sheet_of_its_guide() {
         }
     }
 }
+
+#[test]
+fn loop_winding_keeps_precision_far_from_origin() {
+    let origin = 1.0e7_f64;
+    let side = 1.0e-3_f64;
+    let mut points = vec![
+        [origin, origin],
+        [origin + side, origin],
+        [origin + side, origin + side],
+        [origin, origin + side],
+        [origin, origin],
+    ];
+    let make_brep = |pts: Vec<[f64; 2]>| Brep {
+        vertices: Vec::new(),
+        edges: Vec::new(),
+        oriented_edges: vec![OrientedEdgeRecord {
+            edge: 0,
+            orientation: true,
+            pcurve: Some((Catalog::Nurbs, 0)),
+        }],
+        loops: Vec::new(),
+        faces: Vec::new(),
+        shells: Vec::new(),
+        solids: Vec::new(),
+        analytic_surfaces: Vec::new(),
+        nurbs_surfaces: Vec::new(),
+        analytic_curves: Vec::new(),
+        nurbs_curves: Vec::new(),
+        analytic_pcurves: Vec::new(),
+        nurbs_pcurves: vec![NurbsCurveRecord {
+            order: 2,
+            points: pts,
+            weights: vec![1.0; 5],
+            knots: vec![0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.0],
+            form: Form::Open,
+        }],
+        tolerance: crate::brep::DEFAULT_TOLERANCE,
+        angle_scale: 1.0,
+        valid: true,
+    };
+    let loop_record = LoopRecord {
+        oriented_edges: vec![0],
+        vertex: None,
+        poles: Vec::new(),
+    };
+    let area = super::winding(&make_brep(points.clone()), &loop_record).expect("area");
+    assert!(area > 0.0 && (area - 2.0e-6).abs() < 1.0e-9, "got {area}");
+    points.reverse();
+    let reversed = super::winding(&make_brep(points), &loop_record).expect("area");
+    assert!(
+        reversed < 0.0 && (reversed + 2.0e-6).abs() < 1.0e-9,
+        "got {reversed}"
+    );
+}

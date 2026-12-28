@@ -774,3 +774,24 @@ fn concentric_non_overlapping_arcs_and_tangent_shared_endpoints_do_not_cross() {
     ));
     assert!(segment_arc_crosses([1.0, -2.0], [1.0, 3.0], &first));
 }
+
+#[test]
+fn group_polygons_keeps_small_nested_loops_far_from_origin() {
+    let origin = 1.0e7_f64;
+    let outer = vec![
+        [origin, origin],
+        [origin + 1.0e-3, origin],
+        [origin + 1.0e-3, origin + 1.0e-3],
+        [origin, origin + 1.0e-3],
+    ];
+    let inner = vec![
+        [origin + 2.0e-4, origin + 2.0e-4],
+        [origin + 2.0e-4, origin + 7.0e-4],
+        [origin + 7.0e-4, origin + 7.0e-4],
+        [origin + 7.0e-4, origin + 2.0e-4],
+    ];
+    assert_eq!(
+        group_polygons(&[outer, inner], PolygonGroupMode::NestedOnly),
+        Some(vec![vec![0, 1]])
+    );
+}
