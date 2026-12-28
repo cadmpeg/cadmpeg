@@ -3375,6 +3375,10 @@ fn extend_related_design_records(
     swept.vertex_operands?;
     design.design_edge_treatment_vertex_operands = vertex_operands;
     let face_history_losses = swept.face_losses?;
+    crate::history::datum_inputs::keep_decal_faces_of_model(
+        &mut design.design_parameter_scopes,
+        &crate::design::decode::body::design_model_selection(scan)?.blob_names,
+    );
     crate::history::datum_faces::bind_datum_face_history(
         &mut face_operands,
         &design.design_parameter_scopes,

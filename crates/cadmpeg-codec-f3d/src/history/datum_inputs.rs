@@ -14,9 +14,11 @@ use super::recipe_index::{RecipeTopologyCache, ReferenceJoin};
 use super::topology_cache::{endpoint_index, BoundaryEdges, EdgeEndpoints, TopologyQueryCache};
 use super::topology_rows::{outward, plane_of_surface, surface_of_face};
 use super::vertex_recipes::{common_recipe_vertex, input_state};
+use crate::brep::brep_identity_namespace;
 use crate::design::decode::operands::datum_inputs::{
     DatumBody, DatumInputName, DatumInputPick, DatumLocus, DatumRecipe,
 };
+use cadmpeg_core::text::percent_decodes_to;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::face_points::VertexPositions;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
@@ -228,6 +230,33 @@ pub(super) fn finish_datum_inputs(
         }
     }
     Ok(())
+}
+
+/// Leave out the face of each Decal target that lies in the history of a blob
+/// other than the one of `model_blobs`. The entities of a design with one
+/// model blob do not name it, so such a face would select one of the model.
+pub(crate) fn keep_decal_faces_of_model(
+    scopes: &mut [DesignParameterScope],
+    model_blobs: &[String],
+) {
+    let [model_blob] = model_blobs else {
+        return;
+    };
+    let Some(name) = brep_identity_namespace(model_blob) else {
+        return;
+    };
+    for scope in scopes
+        .iter_mut()
+        .filter(|scope| matches!(scope.kind(), DesignFeatureKind::Decal))
+    {
+        scope.datum_inputs.retain(|input| {
+            let source = input
+                .entity
+                .as_ref()
+                .and_then(|entity| entity.brep_source.as_deref());
+            source.is_none_or(|source| percent_decodes_to(source, name))
+        });
+    }
 }
 
 #[cfg(test)]

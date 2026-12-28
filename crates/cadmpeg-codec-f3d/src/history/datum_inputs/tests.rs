@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{bind, DatumBody, DatumInputName, DatumInputPick, DatumLocus, DatumRecipe};
+use super::{
+    bind, keep_decal_faces_of_model, DatumBody, DatumInputName, DatumInputPick, DatumLocus,
+    DatumRecipe,
+};
 use crate::test_support::history::{
     authored_timeline, delta_state, history, three_faces_at_one_vertex, unlocated_recipe_reference,
 };
@@ -515,6 +518,33 @@ fn a_whole_body_target_selects_the_face_that_holds_the_centre_with_its_normal() 
     assert!(at(on_chord(0.98), Y).is_empty());
     assert!(at(on_chord(1.001), Y).is_empty());
     assert!(body_target(faced_state(), 302, facing(CORNER, Z, true)).is_empty());
+}
+
+#[test]
+fn a_target_in_a_blob_beside_the_one_model_blob_stays_unresolved() {
+    let kept = |kind, source: &str, model_blobs: &[&str]| {
+        let mut scope =
+            DesignParameterScope::try_empty(&format!("{STREAM}:design-parameter-scope#2"), kind, 2)
+                .unwrap();
+        let mut inputs = entity(DesignDatumEntityKind::Face, 5, false);
+        inputs[0].entity.as_mut().unwrap().brep_source = Some(source.to_owned());
+        scope.datum_inputs = inputs;
+        let model_blobs = model_blobs.iter().map(ToString::to_string);
+        let mut scopes = [scope];
+        keep_decal_faces_of_model(&mut scopes, &model_blobs.collect::<Vec<_>>());
+        !scopes[0].datum_inputs.is_empty()
+    };
+    let decal = DesignFeatureKind::Decal;
+    assert!(kept(decal.clone(), "model.smbh", &["BREP.model.smbh"]));
+    assert!(kept(decal.clone(), "a%2520b.smbh", &["BREP.a%20b.smbh"]));
+    assert!(!kept(decal.clone(), "other.smbh", &["BREP.model.smbh"]));
+    let both = ["BREP.model.smbh", "BREP.other.smbh"];
+    assert!(
+        kept(decal, "other.smbh", &both),
+        "its faces name their blob"
+    );
+    let axis = DesignFeatureKind::WorkAxis;
+    assert!(kept(axis, "other.smbh", &["BREP.model.smbh"]));
 }
 
 #[test]
