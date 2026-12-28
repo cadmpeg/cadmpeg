@@ -136,7 +136,7 @@ fn bounded_rotation_envelope_rejects_multi_turn_angular_span() {
     let mut body = vec![0x18, 0x18];
     encode_ieee8(&mut body, 10.0);
     encode_ieee8(&mut body, 2.0);
-    for value in [-1.0, -1.0, 0.0, 1.0, 1.0, 2.0] {
+    for value in [-1.0_f64, -1.0, 0.0, 1.0, 1.0, 2.0] {
         body.push(if value == 0.0 {
             0x18
         } else if value == 1.0 {
@@ -181,10 +181,22 @@ fn ambiguous_positional_cylinder_readers_record_a_loss() {
     body.extend_from_slice(&[0x71, 0xe0, 0, 0, 0, 0, 0]);
     body.extend_from_slice(&[0x46, 0, 0, 0, 0, 0, 0, 0]);
     let cache = crate::scalar::ScalarCache::default();
-    assert!(super::super::decode_compact_axis_aligned_cylinder_frame(&body, &cache).is_some());
-    assert!(
-        super::super::decode_directrix_lane_axis_aligned_cylinder_frame(&body, &cache).is_some()
-    );
+    assert!(super::super::decode_seven_scalar_axis_aligned_cylinder(
+        &body[3..],
+        &cache,
+        crate::scalar::decode_in_surface_row_lane,
+        false,
+        true,
+    )
+    .is_some());
+    assert!(super::super::decode_seven_scalar_axis_aligned_cylinder(
+        &body[3..],
+        &cache,
+        crate::scalar::decode_tabulated_cylinder_first_coordinate,
+        true,
+        false,
+    )
+    .is_some());
     let mut payload = b"srf_array\0\xf8\x01".to_vec();
     payload.extend([9, 0x24, 4, 1, 0, 0]);
     payload.extend_from_slice(&body);
