@@ -188,7 +188,7 @@ pub(crate) fn summary(
     }
 
     let entries = snapshot.container_entries(entry_role);
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         dialect.layers(declared),
         ContainerKind::Zip,
         entries,

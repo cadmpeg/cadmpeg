@@ -21,9 +21,10 @@ use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::drawings::{
     Clip, CurveSource, CurveVisibility, Drawing, DrawingCurve, DrawingCurveGeometry,
-    DrawingDefinition, DrawingId, DrawingSet, Placed, ScaleFrom, SetSheet, Sheet, SheetSize,
-    Template, TemplateGeometry, View, ViewDerivation,
+    DrawingDefinition, DrawingSet, Placed, ScaleFrom, SetSheet, Sheet, SheetSize, Template,
+    TemplateGeometry, View, ViewDerivation,
 };
+use cadmpeg_ir::ids::DrawingId;
 use cadmpeg_ir::ids::{AttributeId, LayerId, PmiId};
 use cadmpeg_ir::pmi::{
     Placement, PmiAnnotation, PmiDefinition, PmiTarget, Presentation, PresentationForm, TextAnchor,
@@ -33,21 +34,23 @@ use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength, PositiveReal};
-use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
+use cadmpeg_ir::scalar::{FiniteVector, NonzeroVector};
 
 use super::structure::{first_segment_matrix, Structure};
 use super::tree::{
-    apply_text_font, decode_colour_map, decode_text, for_each_option, image_media_type, latin1,
-    slot_segment, ClaimedSide, DecodedFont, RecordKind, SegmentId, SegmentTree, Span,
+    apply_text_font, decode_colour_map, decode_text, for_each_option, latin1, slot_segment,
+    ClaimedSide, DecodedFont, RecordKind, SegmentId, SegmentTree, Span,
 };
 use super::walk::{Image, Record};
 use crate::loss::EdrawingsLossCode;
+pub(super) use geometry::decode_poly_polyline_points_3d;
 use geometry::{
     decode_circle_or_arc, decode_clip, decode_ellipse, decode_line, decode_nurbs_curve,
     decode_poly_polyline, decode_poly_record, make_curve, nonzero_angle, Affine2D, DecodedClip,
     CURVE_BYTES, RETAIN_DRAWING,
 };
-use text::{apply_colour, decode_alignment, format_named_style, text_rotation};
+pub(super) use text::{apply_colour, decode_alignment};
+use text::{format_named_style, text_rotation};
 
 const MM_PER_M: f64 = super::shape::MILLIMETRES_PER_METRE;
 const KEY_FIT_WIDTH: &str = "fit width";
@@ -66,7 +69,7 @@ const SEG_PERVIEW: &str = "perview";
 const SEG_NAME: &str = "name";
 const ATTR_CURVE_STYLE: &str = "edrawings.curve_style";
 const ATTR_LINE_STYLE: &str = "edrawings.line_style";
-const ATTR_TEXT_COLOUR: &str = "edrawings.text_colour";
+pub(super) const ATTR_TEXT_COLOUR: &str = "edrawings.text_colour";
 const ADMIT_DRAWINGS: &str = "edrawings_drawings";
 const ADMIT_BATCH: usize = 256;
 const TEXT_OVERHEAD_BYTES: u64 = 128;
@@ -896,7 +899,9 @@ impl<'a, 't, 'c, 'd> Collector<'a, 't, 'c, 'd> {
         if image.compression != 2 {
             return Ok(None);
         }
-        let Some(media) = image_media_type(image.data) else {
+        let Some(media) = cadmpeg_ir::assets::image_media_type_from_bytes(image.data)
+            .filter(|mime| matches!(*mime, "image/jpeg" | "image/png"))
+        else {
             return Ok(None);
         };
         if image.data.is_empty() {

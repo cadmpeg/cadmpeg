@@ -14,7 +14,7 @@ use cadmpeg_ir::design::feature::{Feature, FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::selection::{PickContext, Picks};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::NativeToken;
-use cadmpeg_ir::products::ExternalDocument;
+use cadmpeg_ir::ExternalDocument;
 
 use super::Followed;
 use crate::container::ContainerScan;
@@ -38,7 +38,7 @@ pub(in crate::f3z) fn resolve(
     let table = match crate::xref::decode(ctx, scan, &mut Vec::new()) {
         Ok(Some(table)) => table,
         Ok(None) => return Ok(Followed::default()),
-        Err(failure) if matches!(failure.error, CodecError::ResourceLimit(_)) => {
+        Err(failure) if failure.error.is_fatal() => {
             return Err(failure.error);
         }
         Err(_) => return Ok(Followed::default()),

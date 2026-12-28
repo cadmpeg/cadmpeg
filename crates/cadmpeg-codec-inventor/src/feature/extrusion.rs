@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use super::operation::{
     BodyBoolean, Extent, ExtrudeOrigin, FaceSelection, Operation, PlaneFrame, PlaneSource,
@@ -37,14 +37,8 @@ pub(super) fn project(
     }
     let projected = super::project_extrusion(ctx, source, label, index, losses);
     if sheet_cut && matches!(projected, Some(Ok(_))) {
-        let [layout, controls] = super::sheet_cut::losses();
-        losses.push(layout);
-        if super::sheet_cut::control_slots(source)
-            .into_iter()
-            .any(|slot| boolean(source, slot, index) == Some(true))
-        {
-            losses.push(controls);
-        }
+        losses.push(super::sheet_cut::layout_loss());
+        losses.extend(super::sheet_cut::control_losses(source, index));
     }
     if projected.is_none() {
         losses.push(operand_loss());
@@ -205,8 +199,13 @@ fn plane_is_ahead(
         })
         .or_else(|| {
             let offset = plane.origin.get().vector_from(axes.origin.get());
-            let normal = *plane.normal.as_raw();
-            (normal.dot(travel).abs() >= 1.0 - EPS_PLANE_PARALLEL).then(|| [offset.dot(travel); 2])
+            cadmpeg_ir::topology::parallel::directions(
+                plane.normal,
+                cadmpeg_ir::scalar::UnitVector3::normalized(travel)?,
+                (2.0 * EPS_PLANE_PARALLEL).sqrt(),
+            )
+            .is_some()
+            .then(|| [offset.dot(travel); 2])
         })?;
     LimitSide::of(range, EPS_POINT_AHEAD).positive()
 }
@@ -548,8 +547,13 @@ fn surface_extent<'a>(
                 })
                 .or_else(|| {
                     let between = to.origin.get().vector_from(from.origin.get());
-                    (from_normal.dot(to_normal).abs() >= 1.0 - EPS_PLANE_PARALLEL)
-                        .then(|| between.dot(to_normal) / to_toward)
+                    cadmpeg_ir::topology::parallel::directions(
+                        from.normal,
+                        to.normal,
+                        (2.0 * EPS_PLANE_PARALLEL).sqrt(),
+                    )
+                    .is_some()
+                    .then(|| between.dot(to_normal) / to_toward)
                 });
             least.is_some_and(|least| least > EPS_FACE_GAP)
         }

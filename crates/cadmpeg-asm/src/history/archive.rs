@@ -39,8 +39,8 @@ pub use subtypes::{
     StoragePreference, SubtypeCheckpoint, SubtypeIndexOptions, SubtypeIndexStorage, SubtypeTokens,
 };
 pub use summary::{
-    AttributeBase, BinderSubtypeMeta, ChunkRef, ChunkSummary, IntegerTag, NeedsMaterialization,
-    RecordKindTag, SparseChunk,
+    BinderSubtypeMeta, ChunkRef, ChunkSummary, IntegerTag, NeedsMaterialization, RecordKindTag,
+    SparseChunk,
 };
 pub use symbolic::{symbolic_binding_census, BindingCensus, SymbolicVersions};
 

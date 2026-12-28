@@ -2214,7 +2214,7 @@ pub(super) fn profile_loci_by_marker(
                 }
                 let Some([u, v]) = marker
                     .coordinates_m
-                    .map(cadmpeg_ir::units::FiniteVector::get)
+                    .map(cadmpeg_ir::scalar::FiniteVector::get)
                 else {
                     continue;
                 };
@@ -2601,7 +2601,7 @@ pub(super) fn marker_transform_candidates_by_feature<'a>(
             for marker in &markers {
                 let Some([u, v]) = marker
                     .coordinates_m
-                    .map(cadmpeg_ir::units::FiniteVector::get)
+                    .map(cadmpeg_ir::scalar::FiniteVector::get)
                 else {
                     continue;
                 };
@@ -2675,7 +2675,7 @@ pub(super) fn marker_transform_candidates_by_feature<'a>(
                     };
                     let Some([u, v]) = marker
                         .coordinates_m
-                        .map(cadmpeg_ir::units::FiniteVector::get)
+                        .map(cadmpeg_ir::scalar::FiniteVector::get)
                     else {
                         continue;
                     };

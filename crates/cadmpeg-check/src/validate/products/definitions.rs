@@ -12,12 +12,13 @@ use crate::validate::design::configurations::check_configuration_ref;
 use crate::validate::design::selections::{check_path, check_unconfigured};
 use crate::validate::{record_finding, record_related_finding};
 use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
+use cadmpeg_ir::design::nested_override::RepresentationRef;
 use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
 use cadmpeg_ir::design::units::{Quantity, UnitSystem};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::products::{
     GeneratedFrom, ListedContent, MemberAction, MemberRule, ProductDefinition,
-    RepresentationContent, RepresentationRef, Storage,
+    RepresentationContent, Storage,
 };
 use cadmpeg_ir::queries::design::{DesignRecords, MemberKey};
 use cadmpeg_ir::queries::listed::ListedBodies;

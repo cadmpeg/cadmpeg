@@ -109,6 +109,7 @@ pub(super) struct Prepared<'ir> {
     pub(super) breps: Vec<String>,
     pub(super) untrimmed_breps: Vec<String>,
     pub(super) pole_breps: Vec<String>,
+    pub(super) unprojected_guides: usize,
     pub(super) outside_pcurve_ranges: usize,
     pub(super) faults: super::brep::FaceFaults,
     pub(super) tessellated: bool,
@@ -131,6 +132,7 @@ impl<'ir> Prepared<'ir> {
             breps: Vec::new(),
             untrimmed_breps: Vec::new(),
             pole_breps: Vec::new(),
+            unprojected_guides: 0,
             outside_pcurve_ranges: 0,
             faults: super::brep::FaceFaults::default(),
             tessellated: false,
@@ -288,6 +290,7 @@ impl<'ir> Prepared<'ir> {
         if exported.unwritten.pole_uses > 0 {
             self.pole_breps.push(name.clone());
         }
+        self.unprojected_guides += converted.unprojected_guides;
         self.outside_pcurve_ranges += exported.unwritten.outside_pcurve_ranges;
         let mut packed = Packed::default();
         if let Err(reason) = packed.push(&converted.brep, converted.trimmed) {

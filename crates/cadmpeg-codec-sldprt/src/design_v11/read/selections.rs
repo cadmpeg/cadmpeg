@@ -21,12 +21,13 @@ use crate::resolved_features::profiles::ExactProfiles;
 use crate::resolved_features::projections::{
     chamfer_record_edges, operand_selections, variable_fillet_radius_groups, RadiusStation,
 };
-use crate::resolved_features::scalars::{FeatureObjectNames, FeatureObjects};
+use crate::resolved_features::scalars::FeatureObjects;
 use crate::resolved_features::selections::{component_vector_at, component_vector_markers};
 use crate::resolved_features::side_generators::LaneTagClasses;
 use crate::resolved_features::stream_votes::StreamVotes;
 use crate::resolved_features::terminations::{compact_surface_selection_value, WalkedFace};
 use crate::sole;
+use crate::word::{is_class_token, CLASS_TAG_BIT};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -402,13 +403,14 @@ impl Read<'_> {
         self.held(record, |exact, lane, span| exact.fill(&lane.id, span))
     }
 
-    pub(in crate::design_v11) fn mirror_plane(
+    /// The mirror plane that the object of the mirror `record` holds.
+    pub(in crate::design_v11) fn mirror(
         &self,
         record: &records::Feature,
-    ) -> Option<&crate::carchive::reader::WalkedEntity> {
+    ) -> Option<&crate::carchive::reader::WalkedMirror> {
         let exact = self.objects.witnessed.exact_profiles;
-        let lane = self.lane(|lane| exact.mirror_plane(&lane.id, &record.name).is_some())?;
-        exact.mirror_plane(&lane.id, &record.name)
+        let lane = self.lane(|lane| exact.mirror(&lane.id, &record.name).is_some())?;
+        exact.mirror(&lane.id, &record.name)
     }
 
     /// The references that place the plane object that the mirror `record` names.
@@ -416,12 +418,12 @@ impl Read<'_> {
         &self,
         record: &records::Feature,
     ) -> Option<&[crate::carchive::reader::WalkedPlaneReference]> {
-        let crate::carchive::reader::WalkedEntity::Datum(number) = self.mirror_plane(record)?
+        let crate::carchive::reader::WalkedEntity::Datum(number) = &self.mirror(record)?.plane
         else {
             return None;
         };
         let exact = self.objects.witnessed.exact_profiles;
-        let lane = self.lane(|lane| exact.mirror_plane(&lane.id, &record.name).is_some())?;
+        let lane = self.lane(|lane| exact.mirror(&lane.id, &record.name).is_some())?;
         exact.numbered_plane(&lane.id, *number)
     }
 
@@ -503,6 +505,31 @@ impl Read<'_> {
         let feature = record.source_value()?;
         let mut lanes = self.lanes.iter();
         lanes.find_map(|lane| exact.draft(&lane.id, feature))
+    }
+
+    /// The closing words of the object of the surface feature `record`.
+    pub(in crate::design_v11) fn surface_words(
+        &self,
+        record: &records::Feature,
+    ) -> Option<crate::carchive::surface_words::SurfaceWords> {
+        self.held(record, |exact, lane, span| {
+            exact.surface_words(&lane.id, span)
+        })
+    }
+
+    /// The boxes of the pieces that the object of `record` holds after its
+    /// lists of references, in stream order.
+    pub(in crate::design_v11) fn kept_pieces(
+        &self,
+        record: &records::Feature,
+    ) -> &[crate::carchive::surface_words::PieceBox] {
+        let Some(from) = self.reference_lists(record).last().map(|list| list.at) else {
+            return &[];
+        };
+        self.listed(record, |exact, lane, span| {
+            let after = from.clamp(span.start, span.end)..span.end;
+            exact.piece_boxes(&lane.id, &after)
+        })
     }
 
     pub(in crate::design_v11) fn walked_bodies(
@@ -683,19 +710,14 @@ impl Read<'_> {
         record: &records::Feature,
         name: &str,
     ) -> Option<f64> {
-        let values = self.lanes.iter().flat_map(|lane| {
-            let named = |scalar: &&records::FeatureInputScalar| {
-                let mut names = lane.names.iter();
-                names.any(|held| held.id == scalar.name && held.value == name)
-            };
-            let owned = |scalar: &&records::FeatureInputScalar| {
-                scalar.feature_ref.as_deref() == Some(record.id.as_str())
-                    && scalar.archive_class == Some(records::ArchiveParameterClass::Length)
-            };
-            let scalars = lane.scalars.iter().filter(owned).filter(named);
-            scalars.filter_map(|scalar| Some(scalar.value?.get()))
-        });
-        sole::unanimous_by(values, |value, first| value.to_bits() == first.to_bits())
+        let entries = self.named_lengths().get(&(record.id.as_str(), name))?;
+        let readings: Vec<_> = entries
+            .iter()
+            .map(|&(lane, bits)| (lane, Some(bits)))
+            .collect();
+        StreamVotes::new(self.hops.active)
+            .decided(&readings)
+            .map(|bits| f64::from_bits(*bits))
     }
 
     fn owned_edges(
@@ -897,8 +919,11 @@ impl Read<'_> {
     /// next object, which can be one that stands in place in it, and the lane
     /// that holds them.
     fn object_span(&self, record: &records::Feature) -> Option<(&FeatureInputLane, Range<usize>)> {
-        let lane = self.lane(|lane| FeatureObjectNames::new(&lane.names).of(record).is_some())?;
-        let span = FeatureObjects::new(self.histories, lane).span(record)?;
+        let lane = self.lane(|lane| {
+            self.lane_objects(lane)
+                .is_some_and(|objects| objects.names().of(record).is_some())
+        })?;
+        let span = self.lane_objects(lane)?.span(record)?;
         Some((lane, span))
     }
 
@@ -909,7 +934,7 @@ impl Read<'_> {
         record: &records::Feature,
     ) -> Option<(&FeatureInputLane, Vec<Range<usize>>)> {
         let (lane, span) = self.object_span(record)?;
-        let objects = FeatureObjects::new(self.histories, lane);
+        let objects = self.lane_objects(lane)?;
         let next = |at| objects.next_start(at).unwrap_or(lane.native_payload.len());
         let exact = self.objects.witnessed.exact_profiles;
         let own = |source| exact.own_spans(&lane.id, source, span.clone(), next);
@@ -1111,12 +1136,12 @@ fn post_stop_plane_face_markers(
         let tag_before = (h >= start + 2)
             .then(|| cadmpeg_core::decode::View::u16_le_at(payload, h - 2))
             .flatten()
-            .filter(|&tag| tag != 0xffff && (tag & 0x8000) != 0);
+            .filter(|&tag| is_class_token(tag));
         if !inline_face_ref && tag_before.is_none() {
             continue;
         }
         if let (Some(classes), Some(tag)) = (classes, tag_before) {
-            if let Some(known_name) = classes.get(&(tag & 0x7fff)) {
+            if let Some(known_name) = classes.get(&(tag & !CLASS_TAG_BIT)) {
                 if known_name != "moFaceRef_c" {
                     continue;
                 }
@@ -1135,8 +1160,8 @@ fn post_stop_plane_face_markers(
         }) || classes.is_some_and(|classes| {
             (lookback_start..tag_end).any(|pos| {
                 cadmpeg_core::decode::View::u16_le_at(payload, pos)
-                    .filter(|&tag| tag != 0xffff && (tag & 0x8000) != 0)
-                    .and_then(|tag| classes.get(&(tag & 0x7fff)))
+                    .filter(|&tag| is_class_token(tag))
+                    .and_then(|tag| classes.get(&(tag & !CLASS_TAG_BIT)))
                     .is_some_and(|name| {
                         matches!(name.as_str(), "moCompRefPlane_c" | "moFaceRefPlnData_c")
                     })

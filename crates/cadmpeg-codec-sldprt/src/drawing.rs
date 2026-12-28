@@ -14,16 +14,19 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeDepth, View};
 use cadmpeg_core::error::readable;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::drawings::{
-    Drawing, DrawingDefinition, DrawingId, DrawingSet, SetSheet, Sheet, SheetSize, Template,
+    Drawing, DrawingDefinition, DrawingSet, SetSheet, Sheet, SheetSize, Template,
 };
+use cadmpeg_ir::ids::DrawingId;
 use cadmpeg_ir::ids::ProductDefinitionId;
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::unknown::part::GivenUpPart;
+use cadmpeg_ir::ExternalDocument;
+use cadmpeg_ir::SourceMeta;
 
 use crate::container::{normalized_section_name, ContainerScan, Section};
 use crate::design_read::DesignRead;
@@ -42,7 +45,7 @@ const APP_XML_SECTION: &str = "docprops/app.xml";
 const SHEET_IMAGE_PREFIX: &str = "images/sheet_";
 
 const SHEET_SIZE_TRAILER: &[u8] = &[0x00, 0x00, 0x00, 0x00, 0x00];
-const PNG_MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+use cadmpeg_ir::assets::PNG_MAGIC;
 const METRES_TO_MILLIMETRES: f64 = 1000.0;
 const MIN_SHEET_METRES: f64 = 0.001;
 // resource-cap: MAX_SHEET_METRES = N
@@ -238,14 +241,20 @@ fn parse_format_size_mm(text: &str) -> Option<(f64, f64)> {
 fn extract_format_size_from_custom_xml(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
+    losses: &mut Vec<LossNote>,
 ) -> Result<Option<(f64, f64)>, CodecError> {
     let Some(section) = find_section(scan, CUSTOM_XML_SECTION) else {
         return Ok(None);
     };
-    let Some(text) = crate::container::xml_text(section.payload()) else {
+    let Some(decoded) = crate::container::xml_text_checked(section.payload()) else {
         return Ok(None);
     };
-    let Some(doc) = readable(ctx.parse_xml(&text, "SLDDRW custom.xml"))? else {
+    if decoded.utf16_damaged {
+        losses.push(crate::container::utf16_damage_note(
+            section.source_stream().as_str(),
+        ));
+    }
+    let Some(doc) = readable(ctx.parse_xml(decoded.text.as_ref(), "SLDDRW custom.xml"))? else {
         return Ok(None);
     };
     for node in doc.descendants().filter(roxmltree::Node::is_element) {
@@ -273,10 +282,15 @@ fn add_doc_props_xml(
     let Some(section) = find_section(scan, section_name) else {
         return Ok(());
     };
-    let Some(text) = crate::container::xml_text(section.payload()) else {
+    let Some(decoded) = crate::container::xml_text_checked(section.payload()) else {
         return Ok(());
     };
-    let Some(doc) = readable(ctx.parse_xml(&text, "SLDDRW docProps XML"))? else {
+    if decoded.utf16_damaged {
+        losses.push(crate::container::utf16_damage_note(
+            section.source_stream().as_str(),
+        ));
+    }
+    let Some(doc) = readable(ctx.parse_xml(decoded.text.as_ref(), "SLDDRW docProps XML"))? else {
         return Ok(());
     };
     for node in doc.descendants().filter(roxmltree::Node::is_element) {
@@ -347,7 +361,7 @@ fn collect_sheet_images<'a>(scan: &'a ContainerScan<'_>) -> BTreeMap<usize, &'a 
             continue;
         };
         let payload = section.payload();
-        if payload.starts_with(PNG_MAGIC) {
+        if payload.starts_with(&PNG_MAGIC) {
             images.insert(index, payload);
         }
     }
@@ -446,6 +460,9 @@ pub(crate) fn decode(
     for deviation in &scan.noncanonical {
         losses.push(SldprtLossCode::ContainerNoncanonical.note(deviation.clone()));
     }
+    for section in &scan.solidworks.utf16_damaged {
+        losses.push(crate::container::utf16_damage_note(section));
+    }
     classification.append_losses(&mut losses);
 
     if ctx.container_only() {
@@ -468,7 +485,7 @@ pub(crate) fn decode(
     let definition = find_section(scan, DEFINITION_SECTION)
         .map(|section| scan_definition_summary(section.payload()))
         .unwrap_or_default();
-    let fallback_size = extract_format_size_from_custom_xml(ctx, scan)?;
+    let fallback_size = extract_format_size_from_custom_xml(ctx, scan, &mut losses)?;
     let sheet_images = collect_sheet_images(scan);
     let model_paths = referenced_model_paths(scan);
 

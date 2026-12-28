@@ -6,9 +6,9 @@ use std::f64::consts::TAU;
 
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::options::WallSide;
-use cadmpeg_ir::math::planar::segment::{counterclockwise_sweep, PlanarSegment};
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::numeric::planar::segment::{counterclockwise_sweep, PlanarSegment};
+use cadmpeg_ir::scalar::FinitePoint2;
 
 const JOIN_TOLERANCE: f64 = 1e-9;
 
@@ -17,13 +17,13 @@ const ZERO_AREA_TOLERANCE: f64 = 1e-12;
 struct Piece {
     start: Point2,
     end: Point2,
-    /// Twice the signed area that the curve sweeps about the sketch origin,
-    /// the integral of `u dv - v du` from its start to its end.
+    /// Twice the signed area that the curve sweeps about the start of the
+    /// chain, the integral of `(u - u0) dv - (v - v0) du`.
     swept: f64,
     length: f64,
 }
 
-fn piece(curve: &PlanarCurve) -> Option<Piece> {
+fn piece(curve: &PlanarCurve, about: Point2) -> Option<Piece> {
     let [start, end] = curve.ends()?.map(FinitePoint2::get);
     let (segment, length) = match curve {
         PlanarCurve::Line { .. } => (
@@ -53,7 +53,7 @@ fn piece(curve: &PlanarCurve) -> Option<Piece> {
     Some(Piece {
         start,
         end,
-        swept: segment.doubled_area(Point2::new(0.0, 0.0)),
+        swept: segment.doubled_area(about),
         length,
     })
 }
@@ -63,7 +63,9 @@ fn joins(a: Point2, b: Point2) -> bool {
 }
 
 pub(in crate::design_v11) fn wall_sides(curves: &[&PlanarCurve]) -> Option<[WallSide; 2]> {
-    let mut pieces = curves.iter().map(|curve| piece(curve));
+    let first_curve = curves.first()?;
+    let about = first_curve.ends()?[0].get();
+    let mut pieces = curves.iter().map(|curve| piece(curve, about));
     let first = pieces.next()??;
     let (start, mut end) = (first.start, first.end);
     let (mut swept, mut length) = (first.swept, first.length);
@@ -85,7 +87,6 @@ pub(in crate::design_v11) fn wall_sides(curves: &[&PlanarCurve]) -> Option<[Wall
     if joins(start, end) {
         return None;
     }
-    swept += end.u * start.v - start.u * end.v;
     Some(if swept < -2.0 * ZERO_AREA_TOLERANCE * length * length {
         [WallSide::Right, WallSide::Left]
     } else {
@@ -96,7 +97,7 @@ pub(in crate::design_v11) fn wall_sides(curves: &[&PlanarCurve]) -> Option<[Wall
 pub(in crate::design_v11) fn is_open(curves: &[&PlanarCurve]) -> Option<bool> {
     let mut rest = curves
         .iter()
-        .map(|curve| piece(curve).map(|piece| [piece.start, piece.end]))
+        .map(|curve| Some(curve.ends()?.map(FinitePoint2::get)))
         .collect::<Option<Vec<_>>>()?;
     if rest.iter().any(|[start, end]| joins(*start, *end)) {
         return Some(false);

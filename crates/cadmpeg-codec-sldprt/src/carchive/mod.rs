@@ -31,6 +31,7 @@ pub(crate) mod reader;
 pub(crate) mod references;
 pub(crate) mod rules;
 pub(crate) mod start_blocks;
+pub(crate) mod surface_words;
 
 use layered_map::LayeredMap;
 
@@ -107,6 +108,8 @@ pub(crate) struct Walk {
     pub(crate) surface_turns: Vec<(usize, u32)>,
     pub(crate) flexes: Vec<flex::WalkedFlex>,
     pub(crate) reference_lists: Vec<references::ReferenceList>,
+    /// What the walk read of the surface features.
+    pub(crate) surfaces: surface_words::WalkedSurfaces,
     pub(crate) chamfers: Vec<reader::WalkedChamfer>,
     pub(crate) combine_words: Vec<(usize, u32)>,
     pub(crate) mesh_sources: Vec<(u32, reader::MeshSource)>,
@@ -148,9 +151,11 @@ pub(crate) struct Walk {
     /// Where the suppression flag of each feature stands, by the number of the feature.
     pub(crate) block_flags: WalkedFields,
     pub(crate) scale_tails: Vec<reader::ScaleTail>,
-    pub(crate) macro_meshes: Vec<(u32, u32)>,
+    pub(crate) macro_meshes: Vec<reader::MacroMesh>,
     pub(crate) layout_assumptions: Vec<String>,
     pub(crate) chamfer_identity_tails: Vec<(u32, u16)>,
+    pub(crate) bend_tables: Vec<String>,
+    pub(crate) helix_ranges: Vec<(Option<u32>, Vec<Vec<f64>>)>,
     pub(crate) fillet_zero_blocks: Vec<(usize, u32)>,
     pub(crate) profile_inputs: Vec<(String, String)>,
     pub(crate) pattern_seeds: Vec<PatternSeeds>,
@@ -440,6 +445,7 @@ fn finish(
     let made_bodies = made_bodies
         .filter_map(|(at, ids)| Some((r.names.get(at)?.clone(), ids.clone())))
         .collect();
+    let surfaces = surface_words::surfaces(&r);
     let known_tags = r
         .known
         .iter()
@@ -491,6 +497,7 @@ fn finish(
         lines: r.lines,
         thread_values: r.thread_values,
         reference_lists,
+        surfaces,
         thin_walls: r.thin_walls,
         body_moves: r.body_moves,
         turn_ends: r.turn_ends,
@@ -538,6 +545,8 @@ fn finish(
         macro_meshes: r.macro_meshes,
         layout_assumptions: r.layout_assumptions,
         chamfer_identity_tails: r.chamfer_identity_tails,
+        bend_tables: r.bend_tables,
+        helix_ranges: r.helix_ranges,
         fillet_zero_blocks: r.fillet_zero_blocks,
         #[cfg(test)]
         trace: r.trace,
@@ -1058,20 +1067,7 @@ fn read_base_body(
 }
 
 fn expected_field_class(r: &mut reader::Reader<'_>, expected: &str) -> reader::Res<()> {
-    let saved = r.p;
-    let index = (|| {
-        let token = r.u16()?;
-        Ok::<_, reader::Stop>(if token == 0x7fff {
-            let long = r.u32()?;
-            (long & 0x8000_0000 != 0).then_some(long & 0x7fff_ffff)
-        } else if token != 0xffff && token & 0x8000 != 0 {
-            Some(u32::from(token & 0x7fff))
-        } else {
-            None
-        })
-    })();
-    r.p = saved;
-    if let Some(index) = index? {
+    if let Some(index) = r.class_tag_at(r.p) {
         if let Some(class) = r.known.get(&index) {
             if &**class != expected {
                 return Err(reader::bad("inconsistent imported field class"));

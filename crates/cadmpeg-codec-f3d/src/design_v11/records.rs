@@ -248,6 +248,34 @@ impl BodySlotIndex {
         Some((index, state, previous))
     }
 
+    /// The body slots that the states of `scope` insert after the state before
+    /// it, where one history holds both states.
+    pub(super) fn inserted(
+        &self,
+        scope: &DesignParameterScope,
+        bound: Option<&String>,
+    ) -> Option<Vec<i64>> {
+        let last = scope.history_state_id()?;
+        let previous = self.previous_state(scope, bound)?;
+        let index = match bound {
+            Some(id) => self
+                .histories
+                .iter()
+                .position(|history| history.id == *id)?,
+            None => self.unique_history_state_pair(&scope.id, last, previous)?.0,
+        };
+        let history = &self.histories[index];
+        history.links.pair(last, previous)?;
+        let mut inserted = Vec::new();
+        let mut state = last;
+        while state != previous {
+            let slots = history.states.get(history.links.state(state)?)?;
+            inserted.extend_from_slice(&slots.inserted);
+            state = history.links.previous(state)?;
+        }
+        Some(inserted)
+    }
+
     pub(super) fn build(
         histories: &[AsmHistory],
         scopes: &[DesignParameterScope],
@@ -451,6 +479,10 @@ macro_rules! declare_records {
             pub(super) body_slots: BodySlotIndex,
             pub(super) stored_histories: bool,
             pub(super) body_states: BTreeSet<String>,
+            /// The operation tables of the document by Design stream. A
+            /// merged archive states none.
+            pub(crate) pose_histories:
+                std::collections::BTreeMap<String, crate::xref::operation_pose::StreamPoseHistories>,
             pub(super) item_histories: ItemHistories,
             pub(crate) component_paths: Vec<cadmpeg_f3d_native::records::component_path::DesignComponentPath>,
         }
@@ -494,6 +526,7 @@ macro_rules! declare_records {
                         .iter()
                         .any(|(name, records)| name.as_str() == HISTORIES && !records.is_empty()),
                     body_states,
+                    pose_histories: std::collections::BTreeMap::new(),
                     item_histories: ItemHistories::default(),
                     component_paths: Vec::new(),
                     histories,
@@ -554,6 +587,7 @@ macro_rules! declare_records {
                         .flat_map(AsmHistory::body_states)
                         .map(str::to_owned)
                         .collect(),
+                    pose_histories: std::collections::BTreeMap::new(),
                     item_histories,
                     component_paths: native.design_component_paths,
                     histories: native.asm_histories,
@@ -612,11 +646,11 @@ declare_records! {
     body_visibilities: BodyVisibility, load_body_visibilities, |record| record.id();
 }
 
-struct ByDocument<'a, T>(HashMap<&'a str, Vec<&'a [T]>>);
+pub(crate) struct ByDocument<'a, T>(BTreeMap<&'a str, Vec<&'a [T]>>);
 
 impl<'a, T: Clone> ByDocument<'a, T> {
-    fn new(records: &'a [T], id: impl Fn(&T) -> &str) -> Self {
-        let mut runs = HashMap::<_, Vec<_>>::new();
+    pub(crate) fn new(records: &'a [T], id: impl Fn(&T) -> &str) -> Self {
+        let mut runs = BTreeMap::<_, Vec<_>>::new();
         for run in
             records.chunk_by(|left, right| document_prefix(id(left)) == document_prefix(id(right)))
         {
@@ -627,12 +661,24 @@ impl<'a, T: Clone> ByDocument<'a, T> {
         Self(runs)
     }
 
-    fn of(&self, document: &str) -> Cow<'a, [T]> {
+    pub(crate) fn of(&self, document: &str) -> Cow<'a, [T]> {
         match self.0.get(document).map(Vec::as_slice) {
             None => Cow::Borrowed(&[]),
             Some([run]) => Cow::Borrowed(run),
             Some(runs) => Cow::Owned(runs.concat()),
         }
+    }
+
+    pub(crate) fn keys(&self) -> impl Iterator<Item = &&'a str> {
+        self.0.keys()
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&&'a str, &Vec<&'a [T]>)> {
+        self.0.iter()
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
     }
 }
 
@@ -826,7 +872,7 @@ impl Records {
         let recipe_records =
             ByDocument::new(&self.design_dimension_recipe_records, |record| &record.id);
         let mut out = Sketches::default();
-        for &document in placements.0.keys().collect::<BTreeSet<_>>() {
+        for &document in placements.keys() {
             let read = crate::design::sketches::read(
                 ctx,
                 &Sources {

@@ -3,7 +3,7 @@
 
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::decode::curve_point_solved;
+use cadmpeg_ir::eval::decode::curve_point;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
@@ -21,7 +21,7 @@ use crate::F3dCodec;
 const EPS_EDGE_POINT_MM: f64 = 1.0e-9;
 
 fn point_at(geometry: &CurveGeometry, parameter: f64) -> Point3 {
-    curve_point_solved(
+    curve_point(
         EvaluationAdmission::Standard,
         geometry.solved().expect("a solved edge curve"),
         parameter,

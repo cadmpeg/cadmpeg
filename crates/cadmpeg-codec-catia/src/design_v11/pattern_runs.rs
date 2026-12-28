@@ -7,18 +7,18 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::{NameTable, TopoName};
 use cadmpeg_ir::design::ops::shared::{PatternRun, Spacing};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
 use cadmpeg_ir::design::refs::EntityRef;
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::analytic::ConeSurface;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use super::dimensions::FeatureFacts;
 use crate::operation::{DirectedRun, Layout};

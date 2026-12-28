@@ -10,7 +10,7 @@ use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::Annotations;
 
 use super::{V1AnnotationPayload, V1Plane, V1String};

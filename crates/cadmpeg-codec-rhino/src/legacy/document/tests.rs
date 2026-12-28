@@ -281,6 +281,95 @@ fn an_object_is_on_the_layer_its_attributes_name() {
 }
 
 #[test]
+fn a_two_segment_legacy_curve_produces_one_wire_body() {
+    let mut curve = vec![3, 0];
+    curve.extend(2_u16.to_le_bytes());
+    curve.extend([0_u8; 48]);
+    let seg = |from: [f64; 3], to: [f64; 3]| {
+        let mut spline = vec![3_u8, 0, 2];
+        spline.extend(2_u16.to_le_bytes());
+        spline.extend([0, 0]);
+        for value in from.iter().chain(&to) {
+            spline.extend(value.to_le_bytes());
+        }
+        spline.extend(0.0_f64.to_le_bytes());
+        spline.extend(1.0_f64.to_le_bytes());
+        for point in [from, to] {
+            for value in point {
+                spline.extend(value.to_le_bytes());
+            }
+        }
+        legacy_chunk(
+            super::super::TCODE_LEGACY_SPL,
+            &legacy_chunk(super::super::TCODE_LEGACY_SPLSTUFF, &spline),
+        )
+    };
+    curve.extend(seg([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
+    curve.extend(seg([1.0, 0.0, 0.0], [1.0, 1.0, 0.0]));
+    let record = legacy_chunk(
+        super::super::TCODE_LEGACY_CRV,
+        &legacy_chunk(super::super::TCODE_LEGACY_CRVSTUFF, &curve),
+    );
+    let result = decoded(&[record]);
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+}
+
+#[test]
+fn a_gapped_legacy_curve_stays_composite_without_moving_endpoints() {
+    let mut curve = vec![3, 0];
+    curve.extend(2_u16.to_le_bytes());
+    curve.extend([0_u8; 48]);
+    let seg = |from: [f64; 3], to: [f64; 3]| {
+        let mut spline = vec![3_u8, 0, 2];
+        spline.extend(2_u16.to_le_bytes());
+        spline.extend([0, 0]);
+        for value in from.iter().chain(&to) {
+            spline.extend(value.to_le_bytes());
+        }
+        spline.extend(0.0_f64.to_le_bytes());
+        spline.extend(1.0_f64.to_le_bytes());
+        for point in [from, to] {
+            for value in point {
+                spline.extend(value.to_le_bytes());
+            }
+        }
+        legacy_chunk(
+            super::super::TCODE_LEGACY_SPL,
+            &legacy_chunk(super::super::TCODE_LEGACY_SPLSTUFF, &spline),
+        )
+    };
+    curve.extend(seg([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
+    curve.extend(seg([5.0, 0.0, 0.0], [6.0, 0.0, 0.0]));
+    let record = legacy_chunk(
+        super::super::TCODE_LEGACY_CRV,
+        &legacy_chunk(super::super::TCODE_LEGACY_CRVSTUFF, &curve),
+    );
+    let result = decoded(&[record]);
+    assert_eq!(result.ir().geometry.bodies.len(), 1);
+    let composite = result
+        .ir()
+        .geometry
+        .curves
+        .iter()
+        .find_map(|curve| match &curve.geometry {
+            cadmpeg_ir::geometry::CurveGeometry::Solved(
+                cadmpeg_ir::geometry::SolvedCurveGeometry::Composite { segments, .. },
+            ) => Some(segments),
+            _ => None,
+        })
+        .expect("gapped V1 curve stays composite");
+    assert_eq!(composite.len(), 2);
+    assert!(composite.iter().all(|segment| {
+        segment.transition == cadmpeg_ir::geometry::CompositeCurveTransition::Discontinuous
+    }));
+    assert_eq!(
+        result.report().losses,
+        [],
+        "no midpoint-join warning should be emitted for a stored gap"
+    );
+}
+
+#[test]
 fn an_object_with_unreadable_attributes_is_transferred_with_a_note() {
     let mut point = f64s(&[1.0, 2.0, 3.0]);
     point.extend([0xde, 0xad]);

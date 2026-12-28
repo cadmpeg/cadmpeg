@@ -272,7 +272,7 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
         inputs.histories,
         inputs.scope_histories,
     );
-    let results = ResultRecords::new(inputs);
+    let result_records = ResultRecords::new(inputs);
     let mut recipes_by_stream: FastMap<&str, Vec<&ConstructionRecipe>> = FastMap::default();
     for recipe in inputs.recipes {
         if let Some(stream) = native_stream(&recipe.id) {
@@ -282,41 +282,6 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
     for list in recipes_by_stream.values_mut() {
         list.sort_by_key(|recipe| recipe.byte_offset);
     }
-
-    let mut results_by_record: FastMap<(&str, u32), Option<ResultGeometry<'_>>> =
-        FastMap::default();
-    let mut store_result = |id, record, geometry| {
-        if let Some(stream) = native_stream(id) {
-            cadmpeg_core::decode::insert_unique_with(
-                &mut results_by_record,
-                (stream, record),
-                || geometry,
-            );
-        }
-    };
-    for point in inputs.sketch_points {
-        let at = point.coordinates();
-        let at = ResultGeometry::Point(Point3::new(at.u, at.v, 0.0));
-        store_result(&point.id, point.record_index, Some(at));
-    }
-    for curve in inputs.sketch_curves {
-        let geometry = curve.geometry.as_ref().map(ResultGeometry::Curve);
-        store_result(&curve.id, curve.record_index, geometry);
-    }
-    let stored_projection = |stream: &str, derivation: &SketchDerivation| {
-        let placement = sole(inputs.sketch_placements.iter().filter(|placement| {
-            native_stream(&placement.id) == Some(stream)
-                && placement.scope_record_index == Some(derivation.sketch_reference)
-        }))?;
-        let results = derivation
-            .results
-            .iter()
-            .flatten()
-            .map(|record| *results_by_record.get(&(stream, *record))?)
-            .collect::<Option<Vec<_>>>()?;
-        let foot_origin = inputs.foot_origins.contains(&placement.id);
-        Some((SketchAxes::of(placement, foot_origin), results))
-    };
 
     let mut points_by_owner_pid: FastMap<(&str, u32, u64), Option<&SketchPoint>> =
         FastMap::default();
@@ -539,15 +504,10 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
             };
             let creator_bound = inputs.scope_histories.get(&creator.id).map(String::as_str);
             let compact_occurrence_records = if siblings.len() >= 2 {
-                compact_aux_occurrence_records(
-                    AuxLocatorContext {
-                        scan,
-                        entry_name: &entry.name,
-                        bytes,
-                        stream,
-                        expected_scope_record_index: group.scope_record_index,
-                    },
-                    &group.frame.auxiliary_records,
+                aux_occurrence_records(
+                    scan,
+                    (&entry.name, bytes, stream),
+                    &group,
                     &mut offsets_cache,
                     &mut meta_types_cache,
                 )
@@ -600,17 +560,12 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
         else {
             continue;
         };
-        let results = results.of(stream, derivation)?;
+        let results = result_records.of(stream, derivation)?;
         let locators = if siblings.len() >= 2 || results.is_some() {
-            compact_aux_occurrence_records(
-                AuxLocatorContext {
-                    scan,
-                    entry_name: &entry.name,
-                    bytes,
-                    stream,
-                    expected_scope_record_index: group.scope_record_index,
-                },
-                &group.frame.auxiliary_records,
+            aux_occurrence_records(
+                scan,
+                (&entry.name, bytes, stream),
+                &group,
                 &mut offsets_cache,
                 &mut meta_types_cache,
             )
@@ -627,7 +582,7 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
             body_state,
             flag,
             stored: flag
-                .then(|| stored_projection(stream, derivation))
+                .then(|| result_records.stored_projection(stream, derivation))
                 .flatten(),
             siblings,
             states_known,
@@ -968,11 +923,13 @@ fn choose_source(findings: Vec<Finding<SourceHit>>, entering: Option<usize>) -> 
     }
 }
 
+type PointRecord = (Option<u32>, cadmpeg_ir::math::Point2);
+
 struct ResultRecords<'a> {
     placements: HashMap<(&'a str, u32), Option<&'a DesignSketchPlacement>>,
     foot_origin: &'a BTreeSet<String>,
     linear_tolerance: f64,
-    points: HashMap<(&'a str, u32), Option<u32>>,
+    points: HashMap<(&'a str, u32), Option<PointRecord>>,
     curves: HashMap<(&'a str, u32), Option<&'a SketchCurveIdentity>>,
 }
 
@@ -990,16 +947,40 @@ impl<'a> ResultRecords<'a> {
             points: unique_index(inputs.sketch_points.iter().filter_map(|point| {
                 Some((
                     (native_stream(&point.id)?, point.record_index),
-                    point.owner_reference,
+                    (point.owner_reference, point.coordinates()),
                 ))
-            }))
-            .into_iter()
-            .map(|(key, owner)| (key, owner.flatten()))
-            .collect(),
+            })),
             curves: unique_index(inputs.sketch_curves.iter().filter_map(|curve| {
                 Some(((native_stream(&curve.id)?, curve.record_index), curve))
             })),
         }
+    }
+
+    fn stored_projection(
+        &self,
+        stream: &str,
+        derivation: &SketchDerivation,
+    ) -> Option<(SketchAxes, Vec<ResultGeometry<'a>>)> {
+        let placement = self
+            .placements
+            .get(&(stream, derivation.sketch_reference))
+            .copied()
+            .flatten()?;
+        let results = derivation
+            .results
+            .iter()
+            .flatten()
+            .map(|record| {
+                if let Some(point) = self.points.get(&(stream, *record)) {
+                    let (_, at) = (*point)?;
+                    return Some(ResultGeometry::Point(Point3::new(at.u, at.v, 0.0)));
+                }
+                let curve = self.curves.get(&(stream, *record))?;
+                (*curve)?.geometry.as_ref().map(ResultGeometry::Curve)
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let foot_origin = self.foot_origin.contains(&placement.id);
+        Some((SketchAxes::of(placement, foot_origin), results))
     }
 
     fn of(
@@ -1027,8 +1008,8 @@ impl<'a> ResultRecords<'a> {
         };
         let mut curves = Vec::new();
         for record_index in derivation.results.iter().flatten() {
-            if let Some(owner) = self.points.get(&(stream, *record_index)) {
-                if *owner != Some(sketch) {
+            if let Some(point) = self.points.get(&(stream, *record_index)) {
+                if point.and_then(|(owner, _)| owner) != Some(sketch) {
                     return Ok(None);
                 }
                 continue;
@@ -1397,6 +1378,21 @@ fn resolve_selection_carrier(
             .then(|| resolve_selection_identity(ctx, &identity, sketch_reference, sketch_ordinal))
             .flatten();
     }
+    let resolve_trailing_curve_wrapper = |start: usize, end: usize| {
+        if end.checked_sub(start)? < 22 {
+            return None;
+        }
+        let mut cursor = end.checked_sub(11)?;
+        let wrapper_rid =
+            u32::try_from(take_reference(bytes, &mut cursor)?.into_local()?.0).ok()?;
+        if cursor != end {
+            return None;
+        }
+        let identity = parse_wrapper_identity(bytes, offsets, meta_types, wrapper_rid)?;
+        matches!(identity, TrackingIdentity::Curve { .. })
+            .then(|| resolve_selection_identity(ctx, &identity, sketch_reference, sketch_ordinal))
+            .flatten()
+    };
     if let Some((start, end)) = unique_typed_frame(
         offsets,
         meta_types,
@@ -1462,19 +1458,7 @@ fn resolve_selection_carrier(
                 return two_point;
             }
         }
-        if end.checked_sub(start)? < 22 {
-            return None;
-        }
-        let mut cursor = end.checked_sub(11)?;
-        let wrapper_rid =
-            u32::try_from(take_reference(bytes, &mut cursor)?.into_local()?.0).ok()?;
-        if cursor != end {
-            return None;
-        }
-        let identity = parse_wrapper_identity(bytes, offsets, meta_types, wrapper_rid)?;
-        return matches!(identity, TrackingIdentity::Curve { .. })
-            .then(|| resolve_selection_identity(ctx, &identity, sketch_reference, sketch_ordinal))
-            .flatten();
+        return resolve_trailing_curve_wrapper(start, end);
     }
     if let Some((start, end)) = unique_typed_frame(
         offsets,
@@ -1494,19 +1478,7 @@ fn resolve_selection_carrier(
             2,
         )
     }) {
-        if end.checked_sub(start)? < 22 {
-            return None;
-        }
-        let mut cursor = end.checked_sub(11)?;
-        let wrapper_rid =
-            u32::try_from(take_reference(bytes, &mut cursor)?.into_local()?.0).ok()?;
-        if cursor != end {
-            return None;
-        }
-        let identity = parse_wrapper_identity(bytes, offsets, meta_types, wrapper_rid)?;
-        return matches!(identity, TrackingIdentity::Curve { .. })
-            .then(|| resolve_selection_identity(ctx, &identity, sketch_reference, sketch_ordinal))
-            .flatten();
+        return resolve_trailing_curve_wrapper(start, end);
     }
     None
 }
@@ -1611,6 +1583,27 @@ fn placed_results(
 /// Groups that carry a 190-byte transform locator (or any unparsed auxiliary
 /// record) return `None` so rotated/translated occurrence projections are never
 /// bound without an explicit `Pick.context`.
+fn aux_occurrence_records<'a>(
+    scan: &'a ContainerScan<'a>,
+    (entry_name, bytes, stream): (&'a str, &'a [u8], &'a str),
+    group: &cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup,
+    offsets_cache: &mut FastMap<&'a str, Option<Arc<IndexedRecordOffsets>>>,
+    meta_types_cache: &mut FastMap<&'a str, Option<Vec<(String, u32)>>>,
+) -> Option<OccurrenceLocators> {
+    compact_aux_occurrence_records(
+        AuxLocatorContext {
+            scan,
+            entry_name,
+            bytes,
+            stream,
+            expected_scope_record_index: group.scope_record_index,
+        },
+        &group.frame.auxiliary_records,
+        offsets_cache,
+        meta_types_cache,
+    )
+}
+
 fn compact_aux_occurrence_records<'a>(
     ctx: AuxLocatorContext<'a>,
     auxiliary_records: &[cadmpeg_f3d_native::records::identity::Located<u32>],
@@ -1776,7 +1769,13 @@ fn resolve_recipe_member<'a>(
                 return Ok(Some(Finding::Stated(face)));
             }
             Ok(results.and_then(|results| {
-                let pick = face_from_results(results, &operand.recipe_references, topology, caches);
+                let pick = pick_from_results(
+                    ResultPickKind::Face,
+                    results,
+                    &operand.recipe_references,
+                    topology,
+                    caches,
+                );
                 picked(
                     pick,
                     caches.search_exhausted,
@@ -1812,7 +1811,13 @@ fn resolve_recipe_member<'a>(
                 ))));
             }
             Ok(results.and_then(|results| {
-                let pick = edge_from_results(results, &parsed.recipe_references, topology, caches);
+                let pick = pick_from_results(
+                    ResultPickKind::Edge,
+                    results,
+                    &parsed.recipe_references,
+                    topology,
+                    caches,
+                );
                 picked(
                     pick,
                     caches.search_exhausted,
@@ -1889,75 +1894,67 @@ pub(crate) struct SketchDerivationCaches<'a> {
     topology_queries: TopologyQueryCache<'a>,
     edge_traces: SnapshotCache<'a, AsmHistoricalTopology, EdgeTraces>,
     search_exhausted: bool,
-    live_faces: Option<(*const AsmHistoricalTopology, FamilySlots<'a>)>,
-    live_edges: Option<(*const AsmHistoricalTopology, FamilySlots<'a>)>,
-    live_vertices: Option<(*const AsmHistoricalTopology, FamilySlots<'a>)>,
+    live_faces: SnapshotCache<'a, AsmHistoricalTopology, FamilySlots<'a>>,
+    live_edges: SnapshotCache<'a, AsmHistoricalTopology, FamilySlots<'a>>,
+    live_vertices: SnapshotCache<'a, AsmHistoricalTopology, FamilySlots<'a>>,
 }
 
-fn face_from_results<'a>(
+#[derive(Clone, Copy)]
+enum ResultPickKind {
+    Face,
+    Edge,
+}
+
+fn pick_from_results<'a>(
+    kind: ResultPickKind,
     results: &SolvedResults,
     references: &[DesignRecipeReference],
     topology: &'a AsmHistoricalTopology,
     caches: &mut SketchDerivationCaches<'a>,
 ) -> ResultPick {
-    let faces = named_faces(
+    let faces = named_slots(
         references,
-        live_family_slots(&mut caches.live_faces, topology, &topology.faces),
+        caches
+            .live_faces
+            .get(topology, |topology| FamilySlots::new(&topology.faces)),
+        |reference| reference.candidate_faces.iter().map(FaceId::as_str),
     );
     let traces = caches.edge_traces.get(topology, EdgeTraces::new);
     let boundaries = caches
         .topology_queries
         .vertices
         .get(topology, VertexBoundaryIndex::new);
-    results.face(
-        &faces,
-        &topology.faces.to_vec(),
-        &boundaries.boundaries,
-        traces,
-        &WorkBudget::new(MAX_RESULT_COMPARISONS),
-    )
+    let budget = WorkBudget::new(MAX_RESULT_COMPARISONS);
+    match kind {
+        ResultPickKind::Face => results.face(
+            &faces,
+            &topology.faces.to_vec(),
+            &boundaries.boundaries,
+            traces,
+            &budget,
+        ),
+        ResultPickKind::Edge => {
+            let edges = named_slots(
+                references,
+                caches
+                    .live_edges
+                    .get(topology, |topology| FamilySlots::new(&topology.edges)),
+                |reference| reference.candidate_edges.iter().map(EdgeId::as_str),
+            );
+            results.edge(&faces, &edges, &boundaries.boundaries, traces, &budget)
+        }
+    }
 }
 
-fn edge_from_results<'a>(
-    results: &SolvedResults,
-    references: &[DesignRecipeReference],
-    topology: &'a AsmHistoricalTopology,
-    caches: &mut SketchDerivationCaches<'a>,
-) -> ResultPick {
-    let faces = named_faces(
-        references,
-        live_family_slots(&mut caches.live_faces, topology, &topology.faces),
-    );
-    let edges = named_edges(
-        references,
-        live_family_slots(&mut caches.live_edges, topology, &topology.edges),
-    );
-    let traces = caches.edge_traces.get(topology, EdgeTraces::new);
-    let boundaries = caches
-        .topology_queries
-        .vertices
-        .get(topology, VertexBoundaryIndex::new);
-    results.edge(
-        &faces,
-        &edges,
-        &boundaries.boundaries,
-        traces,
-        &WorkBudget::new(MAX_RESULT_COMPARISONS),
-    )
-}
-
-fn named_faces(references: &[DesignRecipeReference], live: &FamilySlots<'_>) -> Vec<Vec<i64>> {
-    let faces = |reference: &DesignRecipeReference| {
-        live_slots(reference.candidate_faces.iter().map(FaceId::as_str), live)
-    };
-    references.iter().map(faces).collect()
-}
-
-fn named_edges(references: &[DesignRecipeReference], live: &FamilySlots<'_>) -> Vec<Vec<i64>> {
-    let edges = |reference: &DesignRecipeReference| {
-        live_slots(reference.candidate_edges.iter().map(EdgeId::as_str), live)
-    };
-    references.iter().map(edges).collect()
+fn named_slots<'a, I: Iterator<Item = &'a str>>(
+    references: &'a [DesignRecipeReference],
+    live: &FamilySlots<'_>,
+    select: impl Fn(&'a DesignRecipeReference) -> I,
+) -> Vec<Vec<i64>> {
+    references
+        .iter()
+        .map(|reference| live_slots(select(reference), live))
+        .collect()
 }
 
 fn live_slots<'i>(ids: impl Iterator<Item = &'i str>, live: &FamilySlots<'_>) -> Vec<i64> {
@@ -1969,20 +1966,6 @@ fn live_slots<'i>(ids: impl Iterator<Item = &'i str>, live: &FamilySlots<'_>) ->
 fn one_slot(slots: &[i64]) -> Option<i64> {
     let (first, rest) = slots.split_first()?;
     rest.iter().all(|slot| slot == first).then_some(*first)
-}
-
-fn live_family_slots<'a, 'c>(
-    slot: &'c mut Option<(*const AsmHistoricalTopology, FamilySlots<'a>)>,
-    topology: &'a AsmHistoricalTopology,
-    family: &'a cadmpeg_f3d_native::history_records::PagedSlots,
-) -> &'c FamilySlots<'a> {
-    let key = std::ptr::from_ref(topology);
-    if slot.as_ref().is_none_or(|(cached, _)| *cached != key) {
-        *slot = Some((key, FamilySlots::new(family)));
-    }
-    &slot
-        .get_or_insert_with(|| (key, FamilySlots::new(family)))
-        .1
 }
 
 pub(crate) fn resolve_face_source<'a>(
@@ -1998,7 +1981,9 @@ pub(crate) fn resolve_face_source<'a>(
             &mut caches.recipe_topologies,
         )?;
     }
-    let live_faces = live_family_slots(&mut caches.live_faces, topology, &topology.faces);
+    let live_faces = caches
+        .live_faces
+        .get(topology, |topology| FamilySlots::new(&topology.faces));
     let mut every_name = false;
     let mut face = None;
     if FaceRecipeIndex::reads(operand) {
@@ -2051,15 +2036,21 @@ pub(crate) fn resolve_edge_source<'a>(
             &mut caches.recipe_topologies,
         )?;
     }
-    let live_edges = live_family_slots(&mut caches.live_edges, topology, &topology.edges);
-    let named = named_edges(references, live_edges)
-        .into_iter()
-        .filter(|edges| !edges.is_empty())
-        .map(Some);
+    let live_edges = caches
+        .live_edges
+        .get(topology, |topology| FamilySlots::new(&topology.edges));
+    let named = named_slots(references, live_edges, |reference| {
+        reference.candidate_edges.iter().map(EdgeId::as_str)
+    })
+    .into_iter()
+    .filter(|edges| !edges.is_empty())
+    .map(Some);
     if let Some([edge]) = common_edges(named).as_deref() {
         return Ok(Some(*edge));
     }
-    let live_faces = live_family_slots(&mut caches.live_faces, topology, &topology.faces);
+    let live_faces = caches
+        .live_faces
+        .get(topology, |topology| FamilySlots::new(&topology.faces));
     let boundary_index = caches
         .topology_queries
         .vertices
@@ -2089,7 +2080,9 @@ pub(crate) fn resolve_edge_source<'a>(
         }
     }
     let mut unique_faces = Vec::new();
-    for faces in named_faces(references, live_faces) {
+    for faces in named_slots(references, live_faces, |reference| {
+        reference.candidate_faces.iter().map(FaceId::as_str)
+    }) {
         if let Some(face) = one_slot(&faces) {
             if !unique_faces.contains(&face) {
                 unique_faces.push(face);
@@ -2114,7 +2107,9 @@ pub(crate) fn resolve_vertex_source<'a>(
         &mut caches.recipe_topologies,
         &mut caches.topology_queries,
     )?;
-    let live_vertices = live_family_slots(&mut caches.live_vertices, topology, &topology.vertices);
+    let live_vertices = caches
+        .live_vertices
+        .get(topology, |topology| FamilySlots::new(&topology.vertices));
     Ok(vertex.filter(|slot| live_vertices.contains(*slot)))
 }
 

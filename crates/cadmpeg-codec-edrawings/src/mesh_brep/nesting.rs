@@ -18,12 +18,10 @@ use super::{
     PLANE_DISTANCE_TOLERANCE_MM, THIN_COMPONENT_FACTOR,
 };
 use cadmpeg_ir::math::array::{cross, dot, sub};
-
-const RAY_DIRECTIONS: [V3; 3] = [
-    [0.371_5, 0.516_3, 0.770_1],
-    [-0.618_3, 0.279_1, 0.735_7],
-    [0.145_7, -0.884_3, 0.442_9],
-];
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::topology::shell_volume::{
+    bbox_encloses, largest_triangle_center, point_containment, ShellContainment,
+};
 
 pub(super) struct Component {
     pub(super) first: u32,
@@ -148,43 +146,22 @@ fn canonical_tri([mut a, mut b, mut c]: [u32; 3]) -> ([u32; 3], bool) {
     ([a, b, c], even)
 }
 
-fn ray_hits(origin: V3, direction: V3, tri: [V3; 3]) -> bool {
-    let [p0, p1, p2] = tri;
-    let (edge1, edge2) = (sub(p1, p0), sub(p2, p0));
-    let pivot = cross(direction, edge2);
-    let det = dot(edge1, pivot);
-    if det == 0.0 {
-        return false;
-    }
-    let offset = sub(origin, p0);
-    let along = dot(offset, pivot) / det;
-    if !(0.0..=1.0).contains(&along) {
-        return false;
-    }
-    let side = cross(offset, edge1);
-    let across = dot(direction, side) / det;
-    if across < 0.0 || along + across > 1.0 {
-        return false;
-    }
-    dot(edge2, side) / det > 0.0
-}
-
 fn box_within(inner: [V3; 2], outer: [V3; 2]) -> bool {
-    let [inner_low, inner_high] = inner;
-    let [outer_low, outer_high] = outer;
-    inner_low
-        .iter()
-        .zip(outer_low)
-        .all(|(i, o)| *i >= o - NESTING_BBOX_SLACK_MM)
-        && inner_high
-            .iter()
-            .zip(outer_high)
-            .all(|(i, o)| *i <= o + NESTING_BBOX_SLACK_MM)
+    bbox_encloses(inner, outer, NESTING_BBOX_SLACK_MM)
 }
 
 const BOX_TREE_LEAF: usize = 4;
-const TRI_TREE_THRESHOLD: usize = 128;
-const TRI_TREE_LEAF: usize = 8;
+
+fn tri_points<'a>(mesh: &'a Mesh, tris: &'a [u32]) -> impl Iterator<Item = [Point3; 3]> + 'a {
+    tris.iter().filter_map(|&t_u32| {
+        let [a, b, c] = *mesh.tris.get(usize::try_from(t_u32).ok()?)?;
+        Some([
+            Point3::from(*mesh.pos.get(usize::try_from(a).ok()?)?),
+            Point3::from(*mesh.pos.get(usize::try_from(b).ok()?)?),
+            Point3::from(*mesh.pos.get(usize::try_from(c).ok()?)?),
+        ])
+    })
+}
 
 fn union_box(items: &[(usize, [V3; 2])]) -> [V3; 2] {
     let mut lo = [f64::INFINITY; 3];
@@ -270,26 +247,6 @@ impl BoxTree {
         Self::new(items, BOX_TREE_LEAF)
     }
 
-    fn of_triangles(mesh: &Mesh, triangles: &[u32]) -> Result<Self, MeshBrepError> {
-        let mut items = Vec::with_capacity(triangles.len());
-        for &t_u32 in triangles {
-            let t = to_usize(t_u32)?;
-            let mut lo = [f64::INFINITY; 3];
-            let mut hi = [f64::NEG_INFINITY; 3];
-            for &v in mesh.tris.slot(t)? {
-                let p = *mesh.pos.slot(to_usize(v)?)?;
-                for (dst, src) in lo.iter_mut().zip(p) {
-                    *dst = dst.min(src);
-                }
-                for (dst, src) in hi.iter_mut().zip(p) {
-                    *dst = dst.max(src);
-                }
-            }
-            items.push((t, [lo, hi]));
-        }
-        Self::new(items, TRI_TREE_LEAF)
-    }
-
     fn containing(
         &self,
         components: &[Component],
@@ -315,113 +272,19 @@ impl BoxTree {
         }
         Ok(())
     }
-
-    fn crossings(
-        &self,
-        mesh: &Mesh,
-        probe: V3,
-        direction: V3,
-        budget: &mut usize,
-    ) -> Result<Option<usize>, MeshBrepError> {
-        let inv_dir = [1.0 / direction[0], 1.0 / direction[1], 1.0 / direction[2]];
-        let mut hits = 0_usize;
-        let mut stack = vec![0_usize];
-        while let Some(index) = stack.pop() {
-            if *budget == 0 {
-                return Ok(None);
-            }
-            *budget -= 1;
-            let node = self.nodes.slot(index)?;
-            if !ray_hits_box(probe, inv_dir, node.bbox) {
-                continue;
-            }
-            if let Some(children) = node.children {
-                stack.extend(children);
-                continue;
-            }
-            for &t in self.order.get(node.members.clone()).into_iter().flatten() {
-                if *budget == 0 {
-                    return Ok(None);
-                }
-                *budget -= 1;
-                let [a, b, c] = *mesh.tris.slot(t)?;
-                let tri = [
-                    *mesh.pos.slot(to_usize(a)?)?,
-                    *mesh.pos.slot(to_usize(b)?)?,
-                    *mesh.pos.slot(to_usize(c)?)?,
-                ];
-                if ray_hits(probe, direction, tri) {
-                    hits += 1;
-                }
-            }
-        }
-        Ok(Some(hits))
-    }
-}
-
-fn ray_hits_box(origin: V3, inv_dir: V3, bbox: [V3; 2]) -> bool {
-    let [lo, hi] = bbox;
-    let mut tmin = 0.0_f64;
-    let mut tmax = f64::INFINITY;
-    for k in 0..3 {
-        let t1 = (lo[k] - origin[k]) * inv_dir[k];
-        let t2 = (hi[k] - origin[k]) * inv_dir[k];
-        let (near, far) = if t1 <= t2 { (t1, t2) } else { (t2, t1) };
-        tmin = tmin.max(near);
-        tmax = tmax.min(far);
-        if tmax < tmin {
-            return false;
-        }
-    }
-    true
 }
 
 impl Nesting {
-    fn inside(
-        mesh: &Mesh,
-        probe: V3,
-        triangles: &[u32],
-        tree: Option<&BoxTree>,
-        budget: &mut usize,
-    ) -> Result<Option<bool>, MeshBrepError> {
-        if tree.is_none()
-            && triangles
-                .len()
-                .checked_mul(RAY_DIRECTIONS.len())
-                .is_none_or(|need| *budget < need)
-        {
+    fn inside(mesh: &Mesh, probe: Point3, triangles: &[u32], budget: &mut usize) -> Option<bool> {
+        if *budget < triangles.len() {
             *budget = 0;
-            return Ok(None);
+            return None;
         }
-        let mut votes = 0_usize;
-        for direction in RAY_DIRECTIONS {
-            let crossings = match tree {
-                Some(tree) => match tree.crossings(mesh, probe, direction, budget)? {
-                    Some(count) => count,
-                    None => return Ok(None),
-                },
-                None => {
-                    let mut crossings = 0_usize;
-                    for &t_u32 in triangles {
-                        let [a, b, c] = *mesh.tris.slot(to_usize(t_u32)?)?;
-                        let tri = [
-                            *mesh.pos.slot(to_usize(a)?)?,
-                            *mesh.pos.slot(to_usize(b)?)?,
-                            *mesh.pos.slot(to_usize(c)?)?,
-                        ];
-                        if ray_hits(probe, direction, tri) {
-                            crossings += 1;
-                        }
-                    }
-                    *budget = budget.checked_sub(triangles.len()).unwrap_or(0);
-                    crossings
-                }
-            };
-            if !crossings.is_multiple_of(2) {
-                votes += 1;
-            }
-        }
-        Ok(Some(votes * 2 > RAY_DIRECTIONS.len()))
+        *budget -= triangles.len();
+        Some(matches!(
+            point_containment(tri_points(mesh, triangles), probe),
+            ShellContainment::Inside
+        ))
     }
 
     pub(super) fn nest(&mut self, mesh: &Mesh) -> Result<(), MeshBrepError> {
@@ -444,17 +307,10 @@ impl Nesting {
             *solid_slot.slot_mut(id)? = to_u32(pos)?;
         }
         let mut counts: Vec<u32> = (0..solids.len()).map(|_| 0).collect();
-        let mut largest: Vec<u32> = (0..solids.len()).map(|_| NONE).collect();
-        for (t, &component) in self.component_of.iter().enumerate() {
+        for &component in &self.component_of {
             let s = *solid_slot.slot(to_usize(component)?)?;
-            if s == NONE {
-                continue;
-            }
-            let s_u = to_usize(s)?;
-            *counts.slot_mut(s_u)? += 1;
-            let best = largest.slot_mut(s_u)?;
-            if *best == NONE || *mesh.area.slot(t)? > *mesh.area.slot(to_usize(*best)?)? {
-                *best = to_u32(t)?;
+            if s != NONE {
+                *counts.slot_mut(to_usize(s)?)? += 1;
             }
         }
         let mut starts: Vec<u32> = Vec::with_capacity(solids.len() + 1);
@@ -479,17 +335,16 @@ impl Nesting {
         drop(write_at);
 
         let boxes = BoxTree::of_components(&self.components, &solids)?;
-        let mut trees: Vec<Option<BoxTree>> = (0..solids.len()).map(|_| None).collect();
         let mut outers = Vec::new();
         for (inner_slot, &inner) in solids.iter().enumerate() {
-            let tri = *mesh.tris.slot(to_usize(*largest.slot(inner_slot)?)?)?;
-            let mut probe = [0.0; 3];
-            for corner in tri {
-                let p = *mesh.pos.slot(to_usize(corner)?)?;
-                for (sum, value) in probe.iter_mut().zip(p) {
-                    *sum += value / 3.0;
-                }
-            }
+            let inner_start = to_usize(*starts.slot(inner_slot)?)?;
+            let inner_end = to_usize(*starts.slot(inner_slot + 1)?)?;
+            let inner_tris = solid_tris
+                .get(inner_start..inner_end)
+                .ok_or(MeshBrepError::Internal("solid triangle slice"))?;
+            let Some(probe) = largest_triangle_center(tri_points(mesh, inner_tris)) else {
+                continue;
+            };
             let inner_box = self.components.slot(inner)?.bbox;
             let inner_volume = self.components.slot(inner)?.volume.abs();
             boxes.containing(&self.components, inner_box, &mut outers)?;
@@ -507,17 +362,10 @@ impl Nesting {
                 let outer_tris = solid_tris
                     .get(start..end)
                     .ok_or(MeshBrepError::Internal("solid triangle slice"))?;
-                if budget > 0
-                    && outer_tris.len() > TRI_TREE_THRESHOLD
-                    && trees.slot(outer_slot)?.is_none()
-                {
-                    *trees.slot_mut(outer_slot)? = Some(BoxTree::of_triangles(mesh, outer_tris)?);
-                }
-                let tree = trees.slot(outer_slot)?.as_ref();
                 let enclosed = if budget == 0 {
                     true
                 } else {
-                    Self::inside(mesh, probe, outer_tris, tree, &mut budget)?.unwrap_or(true)
+                    Self::inside(mesh, probe, outer_tris, &mut budget).unwrap_or(true)
                 };
                 if enclosed {
                     depth += 1;

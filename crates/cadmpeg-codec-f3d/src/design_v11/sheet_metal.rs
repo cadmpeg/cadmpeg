@@ -10,6 +10,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::SheetMetalRuleId;
+use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::ops::sheet_metal::{
     BendAllowance, BendPosition, BendSet, BendSpec, BendZone, Convert, ConvertFrom, Flange,
     FlangeHeight, FlangeWidth, HeightDatum, Hem, HemForm, HemLengthBasis, HemSide, NormalSide,
@@ -18,19 +19,20 @@ use cadmpeg_ir::design::ops::sheet_metal::{
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
 use cadmpeg_ir::design::selection::{
-    Keyed, MemberOrder, NativeOwner, PickTarget, Picked, Picks, Selection, SetSelection,
+    Keyed, MemberOrder, NativeOwner, PickTarget, Picked, Picks, Selection, SelectionRule,
+    SetSelection,
 };
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::scalar::{
     Angle, FiniteReal, Length, NonNegativeLength, NonNegativeReal, PositiveLength, PositiveReal,
 };
-use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::Exactness;
 
-use super::body::{Source, MM_PER_CM};
+use super::body::{ruled, Source, MM_PER_CM};
 use super::records::Records;
 use super::{pattern, read, selections};
 use crate::loss::F3dLossCode;
@@ -280,28 +282,31 @@ fn normal_side(stored: DesignFlangeSide) -> NormalSide {
     }
 }
 
-fn selection_has_sketch_native_pick<O: MemberOrder>(selection: &Selection<O>) -> bool {
+fn selection_has_pick<O: MemberOrder>(
+    selection: &Selection<O>,
+    pred: impl Fn(&PickTarget) -> bool,
+) -> bool {
     matches!(
         &selection.picks,
-        Picks::Named(picks)
-            if picks.as_slice().iter().any(|pick| matches!(
-                pick.target,
-                PickTarget::Native {
-                    within: Some(NativeOwner::Sketch(_))
-                }
-            ))
+        Picks::Named(picks) if picks.as_slice().iter().any(|pick| pred(&pick.target))
     )
 }
 
+fn selection_has_sketch_native_pick<O: MemberOrder>(selection: &Selection<O>) -> bool {
+    selection_has_pick(selection, |target| {
+        matches!(
+            target,
+            PickTarget::Native {
+                within: Some(NativeOwner::Sketch(_))
+            }
+        )
+    })
+}
+
 fn selection_has_resolved_target<O: MemberOrder>(selection: &Selection<O>) -> bool {
-    matches!(
-        &selection.picks,
-        Picks::Named(picks)
-            if picks
-                .as_slice()
-                .iter()
-                .any(|pick| !matches!(pick.target, PickTarget::Native { within: None }))
-    )
+    selection_has_pick(selection, |target| {
+        !matches!(target, PickTarget::Native { within: None })
+    })
 }
 
 pub(super) fn base_flange(source: &mut Source<'_>) -> FeatureOperation {
@@ -731,6 +736,15 @@ fn is_rule_thickness(copy: f64, settings: Option<u32>, source: &mut Source<'_>) 
     equal
 }
 
+fn rule_supplies_bend_radius(
+    settings: Option<&DesignSheetMetalSettings>,
+    source: &Source<'_>,
+) -> bool {
+    settings.is_some_and(|settings| {
+        rule_bend_radius(settings).is_some() && source.read.rule(source.scope, settings).is_some()
+    })
+}
+
 fn bend_radius(
     stored: Option<f64>,
     ruled: bool,
@@ -862,9 +876,7 @@ pub(super) fn edge_flange(
         }
     };
     let settings = source.read.settings(source.scope, stored.settings);
-    let ruled = settings.is_some_and(|settings| {
-        rule_bend_radius(settings).is_some() && source.read.rule(source.scope, settings).is_some()
-    });
+    let ruled = rule_supplies_bend_radius(settings, source);
     let overridden = settings.is_some_and(DesignSheetMetalSettings::overrides_bend_radius);
     let other_scalar = stored
         .thickness_copy
@@ -1567,11 +1579,10 @@ pub(super) fn bend(source: &mut Source<'_>) -> FeatureOperation {
             None
         }
     };
-    let overridden = source
-        .read
-        .settings(source.scope, None)
-        .is_some_and(DesignSheetMetalSettings::overrides_bend_radius);
-    let radius = bend_radius(None, false, source);
+    let settings = source.read.settings(source.scope, None);
+    let overridden = settings.is_some_and(DesignSheetMetalSettings::overrides_bend_radius);
+    let ruled = !overridden && rule_supplies_bend_radius(settings, source);
+    let radius = bend_radius(None, ruled, source);
     let radius = typed_bend_radius(radius, overridden, &mut native_options);
     let zone = bend_zone(&lines, source);
     if zone.is_none() {
@@ -1633,7 +1644,16 @@ pub(super) fn convert(
     } else {
         source.unread("the face that stays in place")
     };
-    let body = source.unread("the converted body");
+    let body = if matches!(fixed.picks, Picks::Unread) {
+        source.unread("the converted body")
+    } else {
+        ruled(
+            fixed.clone(),
+            &SelectionRule::Of {
+                kind: NameKind::Body,
+            },
+        )
+    };
     let made = stored.and_then(|stored| {
         let made = stored.rule.as_ref()?;
         let rule = source

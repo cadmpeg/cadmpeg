@@ -5,8 +5,8 @@
 use super::own_rings::{self, Coincident};
 use super::stored_rings::{member_selections, Ring};
 use super::{
-    native_stream, profile_curve_selection_candidates, DesignOperandRole, DesignParameterScope,
-    ScopedExtrudeProfileResolution, SketchCurveSelectionResolution,
+    native_stream, profile_curve_selection_candidates, selection_in_group, DesignOperandRole,
+    DesignParameterScope, ScopedExtrudeProfileResolution, SketchCurveSelectionResolution,
 };
 use crate::design::geometry::{
     boundary_use_carrier, boundary_use_samples, detached_curves, entities_share_carrier,
@@ -23,10 +23,10 @@ use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOp
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::regions::nesting::Nesting;
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
-use cadmpeg_ir::math::planar::segment::PlanarSegment;
-use cadmpeg_ir::math::planar::{encloses, polygon_area_twice};
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
+use cadmpeg_ir::numeric::planar::{encloses, polygon_area_twice};
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use std::hash::Hash;
 
 const CHORDS_PER_USE: u32 = 32;
@@ -37,6 +37,16 @@ pub(super) enum Checked {
     Stored(PlanarProfileRef),
     Refused,
     Unread,
+}
+
+/// What shows the regions that are compared with the stored rings.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ShownBy {
+    /// The faces of one state, or the regions that they certify.
+    Faces,
+    /// The material that the step changes, read over every region of the
+    /// Sketch.
+    Material,
 }
 
 #[derive(Default)]
@@ -194,7 +204,7 @@ pub(super) fn of_extrude(
     operand: Option<&DesignSketchProfileOperand>,
     scope: &DesignParameterScope,
     sketch: &Sketch,
-    selection: &SketchCurveSelectionResolution<'_>,
+    (selection, shown_by): (&SketchCurveSelectionResolution<'_>, ShownBy),
     resolution: ScopedExtrudeProfileResolution<'_>,
 ) -> Result<Checked, CodecError> {
     let work = resolution.profile_work.with_isolated_flags();
@@ -202,10 +212,15 @@ pub(super) fn of_extrude(
         profile_work: &work,
         ..resolution
     };
-    let stored = match operand {
+    let mut stored = match operand {
         Some(operand) => of_operand(scope, operand, sketch, selection, rings)?,
         None => of_group(scope, sketch, selection, rings)?,
     };
+    // An edit can draw a curve again in the other direction. The material shows
+    // the side by itself.
+    if let (Some(stored), ShownBy::Material) = (&mut stored, shown_by) {
+        stored.sides.clear();
+    }
     resolution.profile_work.note_skips_of(&work);
     match stored {
         Some(stored) if stored.complete => compare(shown, stored, sketch, resolution),
@@ -232,12 +247,11 @@ fn names_curves(
     selection: &SketchCurveSelectionResolution<'_>,
 ) -> bool {
     profile_groups(scope, selection).any(|group| {
-        selection.paths.profile_curves.iter().any(|curves| {
-            native_stream(&curves.id) == native_stream(&group.id)
-                && curves.scope_record_index == group.scope_record_index
-                && curves.group_record_index == group.record_index
-                && !curves.groups.is_empty()
-        })
+        selection
+            .paths
+            .profile_curves
+            .iter()
+            .any(|curves| selection_in_group(curves, group) && !curves.groups.is_empty())
     })
 }
 
@@ -832,6 +846,20 @@ fn runs_inside(
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
 ) -> Result<Option<bool>, CodecError> {
+    let segment = boundary_use_carrier(use_, resolution.entities, Some(resolution.profile_work));
+    match segment {
+        Some(segment) => is_inside(segment.middle(), region, sketch, resolution),
+        None => Ok(None),
+    }
+}
+
+/// Whether `point` lies inside `region` and not on its boundary.
+pub(super) fn is_inside(
+    point: Point2,
+    region: &SketchProfileRegion,
+    sketch: &Sketch,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<Option<bool>, CodecError> {
     let carrier = |use_: &SketchProfileBoundaryUse| {
         boundary_use_carrier(use_, resolution.entities, Some(resolution.profile_work))
     };
@@ -842,17 +870,16 @@ fn runs_inside(
             .map(carrier)
             .collect::<Option<Vec<_>>>()
     });
-    let (Some(segment), Some(around)) = (carrier(use_), around) else {
+    let Some(around) = around else {
         return Ok(None);
     };
-    let middle = segment.middle();
     if around
         .iter()
-        .any(|segment| segment.distance(middle) <= resolution.linear_tolerance)
+        .any(|segment| segment.distance(point) <= resolution.linear_tolerance)
     {
         return Ok(Some(false));
     }
-    contains(region, middle, sketch, resolution)
+    contains(region, point, sketch, resolution)
 }
 
 fn holds_outline(
@@ -1162,29 +1189,11 @@ fn in_rings(point: Point2, rings: &[Vec<Point2>]) -> bool {
 }
 
 fn inner_point(rings: &[Vec<Point2>]) -> Option<Point2> {
-    let mut heights = rings
-        .iter()
-        .flatten()
-        .map(|point| point.v)
-        .collect::<Vec<_>>();
-    heights.sort_by(f64::total_cmp);
-    let v = heights
-        .windows(2)
-        .max_by(|a, b| (a[1] - a[0]).total_cmp(&(b[1] - b[0])))
-        .map(|gap| f64::midpoint(gap[0], gap[1]))?;
-    let mut crossings = Vec::new();
+    let mut bounded = Vec::with_capacity(rings.len());
     for ring in rings {
-        for (start, end) in ring.iter().zip(ring.iter().cycle().skip(1)) {
-            if (start.v > v) != (end.v > v) {
-                crossings.push(start.u + (v - start.v) * (end.u - start.u) / (end.v - start.v));
-            }
-        }
+        bounded.push((ring.as_slice(), super::cap_regions::ring_bounds(ring)?));
     }
-    crossings.sort_by(f64::total_cmp);
-    crossings
-        .chunks_exact(2)
-        .max_by(|a, b| (a[1] - a[0]).total_cmp(&(b[1] - b[0])))
-        .map(|stretch| Point2::new(f64::midpoint(stretch[0], stretch[1]), v))
+    super::cap_regions::deepest_point(bounded.into_iter(), 0.0).map(|(point, _)| point)
 }
 
 #[cfg(test)]

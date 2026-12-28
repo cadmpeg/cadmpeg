@@ -6,8 +6,8 @@ use std::f64::consts::{FRAC_1_SQRT_2, PI};
 
 use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength, PositiveLength};
-use cadmpeg_ir::units::FinitePoint3;
 
 use super::common_meridian;
 use crate::families::standard::records::StandardFaceBounds;

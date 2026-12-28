@@ -21,7 +21,6 @@ const SAVED_MASS_PROPERTY_FIELDS: usize = 14;
 const MIN_SAVED_DECIMAL_PLACES: usize = 1;
 // resource-cap: MAX_SAVED_DECIMAL_PLACES = 1
 const MAX_SAVED_DECIMAL_PLACES: usize = 17;
-const DECIMAL_HALF_UNIT: f64 = 0.5;
 const VOLUME_FIELD: usize = 3;
 const AREA_FIELD: usize = 4;
 
@@ -264,8 +263,7 @@ fn decimal_value_and_error(text: &str) -> Option<(f64, f64)> {
         return None;
     }
     let value = text.parse::<f64>().ok()?;
-    let decimal_places = i32::try_from(fractional.len()).ok()?;
-    let error = DECIMAL_HALF_UNIT * 10_f64.powi(-decimal_places);
+    let error = crate::history::literals::half_unit(u32::try_from(fractional.len()).ok()?)?;
     (value.is_finite() && error.is_finite() && error > 0.0).then_some((value, error))
 }
 

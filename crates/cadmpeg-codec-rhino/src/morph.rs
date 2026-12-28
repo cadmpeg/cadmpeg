@@ -7,8 +7,8 @@ use std::ops::Range;
 use serde::{Deserialize, Serialize};
 
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::scalar::NonNegativeReal;
-use cadmpeg_ir::units::FiniteVector;
 
 use crate::cage::Cage;
 use crate::chunks::{checked_count_bytes, ArchiveVersion, BoundedReader};
@@ -118,25 +118,38 @@ fn count(
         .map_err(|_| GeometryError::malformed(offset, "morph-control count overflows"))
 }
 
+fn versioned_list<T>(
+    data: &[u8],
+    reader: &mut BoundedReader<'_>,
+    archive: ArchiveVersion,
+    labels: (&str, &str),
+    element_size: usize,
+    cap: usize,
+    mut read_item: impl FnMut(&mut BoundedReader<'_>) -> Result<T, GeometryError>,
+) -> Result<Vec<T>, GeometryError> {
+    versioned_child(data, reader, archive, labels.0, labels.1, |list| {
+        let item_count = count(list, element_size, cap)?;
+        let mut values = Vec::new();
+        for _ in 0..item_count {
+            values.push(read_item(list)?);
+        }
+        Ok(values)
+    })
+}
+
 fn captive_ids(
     data: &[u8],
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
 ) -> Result<Vec<Uuid>, GeometryError> {
-    versioned_child(
+    versioned_list(
         data,
         reader,
         archive,
-        "captive UUID list",
-        "captive UUID-list",
-        |ids| {
-            let count = count(ids, 16, MAX_CAPTIVES)?;
-            let mut values = Vec::new();
-            for _ in 0..count {
-                values.push(uuid(ids)?);
-            }
-            Ok(values)
-        },
+        ("captive UUID list", "captive UUID-list"),
+        16,
+        MAX_CAPTIVES,
+        |ids| Ok(uuid(ids)?),
     )
 }
 
@@ -384,20 +397,14 @@ fn localizers(
     scale: MillimeterScale,
     archive: ArchiveVersion,
 ) -> Result<Vec<Localizer>, GeometryError> {
-    versioned_child(
+    versioned_list(
         data,
         outer,
         archive,
-        "morph localizers",
-        "morph-localizer-list",
-        |list| {
-            let localizer_count = count(list, 12, MAX_LOCALIZERS)?;
-            let mut localizers = Vec::new();
-            for _ in 0..localizer_count {
-                localizers.push(localizer(data, list, scale, archive)?);
-            }
-            Ok(localizers)
-        },
+        ("morph localizers", "morph-localizer-list"),
+        12,
+        MAX_LOCALIZERS,
+        |list| localizer(data, list, scale, archive),
     )
 }
 
@@ -582,7 +589,7 @@ mod tests {
     fn a_morph_states_the_carriers_of_its_variant_and_of_its_localizers() {
         use crate::test_support::real_option;
         use cadmpeg_ir::math::{Point3, Vector3};
-        use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+        use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
         let list = |values: Vec<NativeOption>| NativeOption::List(values);
         let reals = |values: [f64; 2]| list(values.map(real_option).to_vec());
         let point = |x: f64, y: f64, z: f64| {

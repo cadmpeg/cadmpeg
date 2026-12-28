@@ -35,8 +35,11 @@ impl DecodeContext<'_> {
             if read == 0 {
                 break;
             }
-            self.budget
-                .charge_input(u64_from_index(read), "read input prefix")?;
+            self.budget.charge_for(
+                super::budget::Charge::Input,
+                u64_from_index(read),
+                "read input prefix",
+            )?;
 
             bytes
                 .try_reserve(read)

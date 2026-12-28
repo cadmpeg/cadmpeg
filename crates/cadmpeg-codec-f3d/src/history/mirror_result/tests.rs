@@ -180,12 +180,15 @@ fn bound(faces: &[i64]) -> (Option<Vector3>, Vec<cadmpeg_ir::report::loss::LossK
     );
     let losses = bind_mirror_selection_planes(
         std::slice::from_mut(&mut scope),
-        &[group],
-        &[],
-        &[operand],
-        &[],
-        (std::slice::from_ref(&history), &HashMap::new()),
-        &[],
+        &crate::history::selection::MirrorSelectionInputs {
+            groups: &[group],
+            operands: &[],
+            face_operands: &[operand],
+            identities: &[],
+            histories: std::slice::from_ref(&history),
+            scope_histories: &HashMap::new(),
+            design_types: &[],
+        },
     );
     let plane = scope.mirror_construction().unwrap().plane;
     (

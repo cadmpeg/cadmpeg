@@ -12,19 +12,20 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::drawings::{
-    Drawing, DrawingDefinition, DrawingId, DrawingSet, EdgeClass, Placed, SetSheet, Sheet,
-    SheetSize, View, ViewDerivation,
+    Drawing, DrawingDefinition, DrawingSet, EdgeClass, Placed, SetSheet, Sheet, SheetSize, View,
+    ViewDerivation,
 };
+use cadmpeg_ir::ids::DrawingId;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::pmi::PmiTarget;
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{Angle, PositiveLength, PositiveReal};
+use cadmpeg_ir::scalar::{FiniteVector, NonzeroVector};
 use cadmpeg_ir::topology::Unstated;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::ids;

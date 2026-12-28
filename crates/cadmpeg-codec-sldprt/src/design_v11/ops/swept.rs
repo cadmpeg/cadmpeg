@@ -171,6 +171,7 @@ impl Reader<'_> {
     fn swept(&mut self, joins: bool) -> SolidOutput {
         let class = self.record.input_class.as_deref().unwrap_or_default();
         let sheet = class.contains("RefSurface")
+            || super::boundary_surface(self.record)
             || matches_alnum_ascii(&self.record.kind, b"surfacesweep")
             || matches_alnum_ascii(&self.record.kind, b"surfaceloft");
         let op = if class.contains("Cut") {
@@ -192,7 +193,7 @@ impl Reader<'_> {
     }
 
     /// The boolean of the operation, whose field for it is `field`.
-    fn boolean(
+    pub(super) fn boolean(
         &mut self,
         op: Option<&BooleanOp>,
         adds: bool,
@@ -239,7 +240,7 @@ impl Reader<'_> {
 }
 
 pub(in crate::design_v11) const BOOLEAN_FIELD: &str = "definition.operation.value.output.boolean";
-const RIB_BOOLEAN_FIELD: &str = "definition.operation.value.boolean";
+pub(in crate::design_v11) const OWN_BOOLEAN_FIELD: &str = "definition.operation.value.boolean";
 
 pub(in crate::design_v11) const UNREAD_BOOLEAN: &str = "how the result combines with the bodies";
 
@@ -469,6 +470,9 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
         .or_else(|| reader.stated_chain(unsettled?))
         .or_else(|| reader.sketch_path(&unsettled?.id))
         .or_else(|| reader.spatial_path(unsettled?));
+    let path_mismatch = walked_path
+        .zip(path_record)
+        .is_some_and(|(walked, stated)| walked.id != stated);
     let path = match (path, curve) {
         (Some(Some(path)), _) | (_, Some(path)) => Some(path),
         (Some(None), None) => None,
@@ -493,25 +497,30 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
             }),
     }
     .unwrap_or_else(|| reader.unread_picks("the path of a sweep"));
-    let helix = walked_path
-        .or_else(|| context.read.record_of_id(path_record?))
-        .filter(|record| classify(record) == Some(FeatureClass::Helix));
+    let helix = if path_mismatch {
+        None
+    } else {
+        walked_path
+            .or_else(|| context.read.record_of_id(path_record?))
+            .filter(|record| classify(record) == Some(FeatureClass::Helix))
+    };
     let follows = if matches!(section, SweepSection::Generated { .. }) {
         Some(true)
     } else {
         helix.and_then(|record| super::sweep_witness::follows_helix(&reader, record))
     };
     let shown = follows == Some(true);
-    let plain = walked.is_some_and(|sweep| {
-        sweep.options.is_some()
-            && match &sweep.curve {
-                WalkedSweepCurve::Unread => false,
-                WalkedSweepCurve::None => true,
-                WalkedSweepCurve::Class(class) => {
-                    walked_path.is_some_and(|path| path.input_class.as_ref() == Some(class))
+    let plain = !path_mismatch
+        && walked.is_some_and(|sweep| {
+            sweep.options.is_some()
+                && match &sweep.curve {
+                    WalkedSweepCurve::Unread => false,
+                    WalkedSweepCurve::None => true,
+                    WalkedSweepCurve::Class(class) => {
+                        walked_path.is_some_and(|path| path.input_class.as_ref() == Some(class))
+                    }
                 }
-            }
-    });
+        });
     let orientation = (shown || plain && follows.is_none()).then_some(SweepOrientation::FollowPath);
     if orientation.is_some() {
         reader.inferred("definition.operation.value.controls.orientation");
@@ -727,6 +736,7 @@ pub(super) fn loft(mut reader: Reader<'_>) -> FeatureOperation {
     if reader.record.input_class.as_deref() == Some("moNetBlend_c") {
         reader.unread("the second-direction curves of a boundary feature");
     }
+    reader.unread("the spine of a loft");
     FeatureOperation::Loft(Box::new(Loft {
         sections,
         guides,
@@ -741,12 +751,17 @@ pub(super) fn rib(mut reader: Reader<'_>) -> FeatureOperation {
     reader.unread("the side, the direction and the extent of a rib");
     let boolean = match source_boolean(reader.record) {
         Some(SourceBoolean::NewBody) => Some(Boolean::NewBody),
-        Some(SourceBoolean::Apply(op)) => reader.boolean(Some(&op), true, RIB_BOOLEAN_FIELD),
+        Some(SourceBoolean::Apply(op)) => reader.boolean(Some(&op), true, OWN_BOOLEAN_FIELD),
         None if reader.record.properties.contains_key("Operation") => {
             reader.unread("the operation of a rib");
             None
         }
-        None => reader.boolean(Some(&BooleanOp::Join), true, RIB_BOOLEAN_FIELD),
+        None => {
+            if reader.body {
+                reader.inferred(OWN_BOOLEAN_FIELD);
+            }
+            reader.boolean(Some(&BooleanOp::Join), true, OWN_BOOLEAN_FIELD)
+        }
     };
     FeatureOperation::Rib(Box::new(Rib {
         thickness: Some(Thickness::OneSide {

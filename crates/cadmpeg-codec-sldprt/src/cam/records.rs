@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::declaration::declarations;
+use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::cam_box_geometry as box_layout;
 use crate::layout::cam_machine_label as machine_label_layout;
 use crate::layout::cam_tool_crib_prefix as crib_prefix;
@@ -143,7 +144,7 @@ pub(super) fn machine_label(
         };
         let body = record.body;
         let head = &body[..body.len().min(machine_label_layout::LEN)];
-        let Some(at) = memchr::memmem::find(head, &[0xff, 0xfe, 0xff]) else {
+        let Some(at) = memchr::memmem::find(head, &STRING_MARKER) else {
             continue;
         };
         let mut reader = crate::carchive::reader::Reader::new(

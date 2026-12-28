@@ -49,7 +49,8 @@ pub(crate) fn stream_outcome<T>(outcome: Result<T, StreamFailure>) -> Result<T, 
 pub(crate) fn native_token() -> cadmpeg_ir::native::NativeToken {
     use cadmpeg_core::decode::View;
     use cadmpeg_core::CodecError;
-    use cadmpeg_ir::codec::{Codec, CodecBackend, Confidence, Decoded, FormatId};
+    use cadmpeg_ir::codec::{Codec, CodecBackend, Confidence, Decoded};
+    use cadmpeg_ir::ids::FormatId;
     use cadmpeg_ir::native::NativeToken;
 
     struct TestCodec;
