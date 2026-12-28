@@ -528,6 +528,9 @@ pub(crate) enum F3dLossCode {
     /// first record states its derivation.
     SketchDerivationConflict,
     SketchSpatialConstructionAssumed,
+    /// A relation of a spatial sketch follows an axis of the sketch; the
+    /// principal axis of its definition with that direction is stated.
+    SketchSpatialAxisAssumed,
     DesignScopeBodyUnspanned,
     DesignSketchDimensionUnbound,
     ParameterOwnerUnresolvedOmitted,
@@ -1603,6 +1606,7 @@ impl F3dLossCode {
             Self::DesignSketchRelationSinglePoint => "design.sketch-relation-single-point",
             Self::DesignSketchRelationNative => "design.sketch-relation-native",
             Self::SketchSpatialConstructionAssumed => "sketch.spatial-construction-assumed",
+            Self::SketchSpatialAxisAssumed => "sketch.spatial-axis-assumed",
             Self::DesignSketchEntityNative => "design.sketch-entity-native",
             Self::DesignSketchDerivationSourceNative => "design.sketch-derivation-source-native",
             Self::DesignSketchDerivationSourceAssumed => "design.sketch-derivation-source-assumed",
@@ -3140,6 +3144,7 @@ impl F3dLossCode {
             | Self::DesignSketchRelationNative
             | Self::DesignScopeBodyUnspanned
             | Self::SketchSpatialConstructionAssumed
+            | Self::SketchSpatialAxisAssumed
             | Self::DesignSketchEntityNative
             | Self::DesignSketchDerivationSourceNative
             | Self::DesignSketchDerivationSourceAssumed
@@ -4003,6 +4008,7 @@ impl F3dLossCode {
             | Self::DesignSketchRelationNative
             | Self::DesignScopeBodyUnspanned
             | Self::SketchSpatialConstructionAssumed
+            | Self::SketchSpatialAxisAssumed
             | Self::DesignSketchEntityNative
             | Self::DesignSketchDerivationSourceNative
             | Self::DesignSketchDerivationSourceAssumed
@@ -4573,6 +4579,7 @@ mod tests {
                 "sketch.derivation-undecoded",
                 "sketch.derivation-conflict",
                 "sketch.spatial-construction-assumed",
+                "sketch.spatial-axis-assumed",
                 "design.scope-body-unspanned",
                 "design.sketch-dimension-unbound",
                 "parameter.owner-unresolved-omitted",

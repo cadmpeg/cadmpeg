@@ -286,7 +286,12 @@ fn constraints(
         entities: &out.entities,
     };
     let parallel = cadmpeg_core::parallelism() > 1;
-    let (constraints_res, mut spatial, (dimensions, conflicts), spatial_dimensions) = if parallel {
+    let (
+        constraints_res,
+        mut spatial,
+        (dimensions, mut conflicts),
+        (spatial_dimensions, spatial_conflicts),
+    ) = if parallel {
         cadmpeg_f3d_native::scoped::scope(|scope| {
             let spatial_handle = scope.spawn(|| {
                 crate::design::sketch_project::project_spatial_sketch_constraints(
@@ -381,6 +386,8 @@ fn constraints(
     }
     constraints.extend(dimensions);
     spatial.extend(spatial_dimensions);
+    conflicts.kept.extend(spatial_conflicts.kept);
+    conflicts.replaced.extend(spatial_conflicts.replaced);
     crate::design::dimensions::bind_offset_dimension_parameters(
         &mut constraints,
         sources.parameters,

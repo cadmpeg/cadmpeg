@@ -13,8 +13,8 @@ use crate::design::sketches::{
     SpatialSketchConstraintDefinition, SpatialSketchEntityPair, SpatialSketchGeometry,
 };
 use crate::design::solved_relation::{
-    coordinate_resolution, midpoint_relation, points_close, spatial_relation, tangent,
-    MidpointCarrier,
+    coordinate_resolution, midpoint_relation, points_close, spatial_points_close, spatial_relation,
+    tangent, MidpointCarrier,
 };
 use crate::layout::sketch_item_dimension_frame_angular as angular_measurement;
 use crate::layout::sketch_item_dimension_frame_linear as linear_measurement;
@@ -47,9 +47,10 @@ use cadmpeg_ir::design::stated_relation::SketchLocus;
 use cadmpeg_ir::geometry::nurbs::sameness::ParameterRelation;
 use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::topology::Sense;
+use cadmpeg_ir::units::FinitePoint3;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::rc::Rc;
+use std::sync::Arc;
 
 pub(super) mod measure;
 
@@ -235,7 +236,7 @@ pub(crate) struct TypedFrameConflicts {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct ReplacedMeasures {
     pub(crate) frame: String,
-    pub(crate) measures: Rc<[RepeatedMeasure]>,
+    pub(crate) measures: Arc<[RepeatedMeasure]>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -767,7 +768,7 @@ fn merge_typed_frame_constraints(
     settle_angle_sectors(&mut constraints, &stated);
     let repeated = repeated
         .into_iter()
-        .map(|(parameter, measures)| (parameter, Rc::<[RepeatedMeasure]>::from(measures)))
+        .map(|(parameter, measures)| (parameter, Arc::<[RepeatedMeasure]>::from(measures)))
         .collect::<HashMap<_, _>>();
     let mut related = HashMap::<_, Vec<_>>::new();
     for constraint in constraints
@@ -3315,11 +3316,15 @@ pub(crate) fn project_spatial_dimension_constraints(
     spatial_sketches: &[crate::design::sketches::SpatialSketch],
     spatial_entities: &[crate::design::sketches::SpatialSketchEntity],
     linear_tolerance: f64,
-) -> Vec<crate::design::sketches::SpatialSketchConstraint> {
+) -> (
+    Vec<crate::design::sketches::SpatialSketchConstraint>,
+    TypedFrameConflicts,
+) {
     let &DimensionConstraintInputs {
         placements,
         parameters,
         owners,
+        annotation_frames,
         companions,
         points,
         curves,
@@ -3454,53 +3459,13 @@ pub(crate) fn project_spatial_dimension_constraints(
                                 .copied()?;
                             measured.push(entity);
                         }
-                        let [first, second] = measured.as_slice() else {
-                            return None;
-                        };
-                        if !native_kind.as_str().starts_with("Linear Dimension")
-                            || first.sketch != sketch
-                            || second.sketch != sketch
-                            || first.id() == second.id()
-                        {
-                            return None;
-                        }
-                        let shapes = [first, second].map(|entity| entity.geometry.point_or_line());
-                        let [Some(first_shape), Some(second_shape)] = shapes else {
-                            return None;
-                        };
-                        if !separated_by(first_shape, second_shape, expected, 0.0) {
-                            return None;
-                        }
-                        let [first, second] = [first, second].map(|entity| entity.id().clone());
-                        let parameter = parameter.clone();
-                        Some(match (first_shape, second_shape) {
-                            (Shape::Point(_), Shape::Point(_)) => {
-                                SpatialSketchConstraintDefinition::PointDistance {
-                                    first,
-                                    second,
-                                    parameter,
-                                }
-                            }
-                            (Shape::Point(_), _) => {
-                                SpatialSketchConstraintDefinition::PointLineDistance {
-                                    point: first,
-                                    line: second,
-                                    parameter,
-                                }
-                            }
-                            (_, Shape::Point(_)) => {
-                                SpatialSketchConstraintDefinition::PointLineDistance {
-                                    point: second,
-                                    line: first,
-                                    parameter,
-                                }
-                            }
-                            _ => SpatialSketchConstraintDefinition::ParallelLineDistance {
-                                first,
-                                second,
-                                parameter,
-                            },
-                        })
+                        spatial_distance_dimension_definition(
+                            &measured,
+                            &sketch,
+                            native_kind.as_str(),
+                            expected,
+                            parameter,
+                        )
                     });
                     let radial = parameter.as_ref().and_then(|parameter| {
                         let expected = *parameter_lengths.get(parameter)?;
@@ -3723,7 +3688,294 @@ pub(crate) fn project_spatial_dimension_constraints(
             native_ref: Some(constraint_native_ref),
         });
     }
-    projected
+    let mut spatial_by_container = HashMap::new();
+    for placement in placements {
+        if let (Some(container), Some(sketch)) = (
+            placement.owner_key(),
+            spatial_by_planar_id.get(&crate::record_ids::neutral_sketch_id(placement)),
+        ) {
+            spatial_by_container.insert(container, sketch);
+        }
+    }
+    let parameters_by_record = parameters
+        .iter()
+        .filter_map(|parameter| {
+            Some((
+                (native_stream(&parameter.id)?, parameter.record_index),
+                parameter,
+            ))
+        })
+        .collect::<HashMap<_, _>>();
+    let mut relations = BTreeMap::<_, Vec<_>>::new();
+    for frame in annotation_frames
+        .iter()
+        .filter(|frame| frame.typed_paired_flag().is_some())
+    {
+        let relation = (|| {
+            let scope = native_stream(&frame.id)?;
+            let sketch = *spatial_by_container.get(&(scope, frame.owner_reference))?;
+            let owner = owners_by_record.get(&(scope, frame.governing_owner_record_index))?;
+            let parameter = *parameters_by_record.get(&(scope, owner.parameter_record_index()))?;
+            let parameter_id = crate::record_ids::neutral_parameter_id(parameter);
+            let expected = *parameter_lengths.get(&parameter_id)?;
+            let measured = frame
+                .return_members()
+                .iter()
+                .map(|member| spatial_by_record.get(&(scope, member.get())).copied())
+                .collect::<Option<Vec<_>>>()?;
+            let kind = parameter.dimension_kind();
+            let definition = match measured.as_slice() {
+                [circle] if circle.sketch == *sketch => spatial_radial_dimension_definition(
+                    circle,
+                    kind.as_str(),
+                    expected,
+                    &parameter_id,
+                ),
+                _ => spatial_distance_dimension_definition(
+                    &measured,
+                    sketch,
+                    kind.as_str(),
+                    expected,
+                    &parameter_id,
+                ),
+            }?
+            .consistent()?;
+            Some((
+                parameter_id.clone(),
+                SpatialSketchConstraint {
+                    id: cadmpeg_f3d_native::ids::neutral_dimension_constraint_id(
+                        &parameter_id,
+                        "annotation",
+                    ),
+                    sketch: sketch.clone(),
+                    definition,
+                    driving: parameter.driving(),
+                    native_ref: Some(frame.id.clone()),
+                },
+            ))
+        })();
+        if let Some((parameter, relation)) = relation {
+            relations
+                .entry(parameter.as_str().to_owned())
+                .or_default()
+                .push(relation);
+        }
+    }
+    let entities = spatial_entities
+        .iter()
+        .map(|entity| (entity.id(), &entity.geometry))
+        .collect();
+    let conflicts =
+        merge_spatial_typed_frames(&mut projected, relations, &entities, linear_tolerance);
+    (projected, conflicts)
+}
+
+/// The members of a relation that a search of the solved geometry for the value
+/// of its parameter finds.
+fn repeated_spatial_measure_members(
+    definition: &SpatialSketchConstraintDefinition,
+) -> Option<MeasuredMembers> {
+    use SpatialSketchConstraintDefinition as Definition;
+
+    match definition {
+        Definition::RepeatedLineLength { entities, .. } => {
+            Some(MeasuredMembers::Lines(entities.len()))
+        }
+        Definition::RepeatedParallelLineDistance { pairs, .. } => {
+            Some(MeasuredMembers::Pairs(pairs.len()))
+        }
+        Definition::ParallelLineSetDistance { first, second, .. } => {
+            Some(MeasuredMembers::CarrierLines(first.len() + second.len()))
+        }
+        _ => None,
+    }
+}
+
+/// Whether two definitions are equal, name one pair in either order, or are the
+/// length of a line and the distance of its ends.
+fn same_spatial_statement(
+    a: &SpatialSketchConstraintDefinition,
+    b: &SpatialSketchConstraintDefinition,
+    entities: &HashMap<&SpatialSketchEntityId, &SpatialSketchGeometry>,
+    linear_tolerance: f64,
+) -> bool {
+    use SpatialSketchConstraintDefinition as Definition;
+
+    let exchanged = match b.clone() {
+        Definition::PointDistance {
+            first,
+            second,
+            parameter,
+        } => Some(Definition::PointDistance {
+            first: second,
+            second: first,
+            parameter,
+        }),
+        Definition::ParallelLineDistance {
+            first,
+            second,
+            parameter,
+        } => Some(Definition::ParallelLineDistance {
+            first: second,
+            second: first,
+            parameter,
+        }),
+        _ => None,
+    };
+    if a == b || exchanged.is_some_and(|exchanged| *a == exchanged) {
+        return true;
+    }
+    let (Definition::LineLength { entity, .. }, Definition::PointDistance { first, second, .. }) =
+        (a, b)
+    else {
+        return false;
+    };
+    let [Some(SpatialSketchGeometry::Line { start, end }), Some(SpatialSketchGeometry::Point { position: first }), Some(SpatialSketchGeometry::Point { position: second })] =
+        [entity, first, second].map(|id| entities.get(id).copied())
+    else {
+        return false;
+    };
+    let ends = |a: &FinitePoint3, b: &FinitePoint3| {
+        spatial_points_close(start.get(), a.get(), linear_tolerance)
+            && spatial_points_close(end.get(), b.get(), linear_tolerance)
+    };
+    ends(first, second) || ends(second, first)
+}
+
+/// Give a parameter of `projected` that has only native relations and repeated
+/// measures the relation of its typed frames in `relations`, where they agree.
+fn merge_spatial_typed_frames(
+    projected: &mut Vec<SpatialSketchConstraint>,
+    relations: BTreeMap<String, Vec<SpatialSketchConstraint>>,
+    entities: &HashMap<&SpatialSketchEntityId, &SpatialSketchGeometry>,
+    linear_tolerance: f64,
+) -> TypedFrameConflicts {
+    let mut conflicts = TypedFrameConflicts::default();
+    for (parameter, relations) in relations {
+        let states = |constraint: &SpatialSketchConstraint| {
+            spatial_constraint_parameter(&constraint.definition)
+                .is_some_and(|stated| stated.as_str() == parameter)
+        };
+        let same = |a: &SpatialSketchConstraint, b: &SpatialSketchConstraint| {
+            a.sketch == b.sketch
+                && same_spatial_statement(&a.definition, &b.definition, entities, linear_tolerance)
+        };
+        let frames = |relations: &[SpatialSketchConstraint]| {
+            relations
+                .iter()
+                .filter_map(|relation| relation.native_ref.clone())
+                .collect::<Vec<_>>()
+        };
+        let stated = projected.iter().filter(|constraint| states(constraint));
+        let mut repeated = Vec::new();
+        let mut kept = Vec::new();
+        let mut driving = None;
+        for constraint in stated {
+            driving = driving.or(constraint.driving);
+            if let Some(members) = repeated_spatial_measure_members(&constraint.definition) {
+                repeated.push(RepeatedMeasure {
+                    constraint: constraint.id.as_str().to_owned(),
+                    members,
+                });
+            } else if !matches!(
+                constraint.definition,
+                SpatialSketchConstraintDefinition::Native { .. }
+            ) {
+                kept.push(constraint);
+            }
+        }
+        if !kept.is_empty() {
+            conflicts.kept.extend(frames(
+                &relations
+                    .iter()
+                    .filter(|relation| !kept.iter().any(|kept| same(kept, relation)))
+                    .cloned()
+                    .collect::<Vec<_>>(),
+            ));
+            continue;
+        }
+        let Some(first) = relations.first() else {
+            continue;
+        };
+        if !relations.iter().all(|relation| same(first, relation)) {
+            if !repeated.is_empty() {
+                conflicts.kept.extend(frames(&relations));
+            }
+            continue;
+        }
+        if !repeated.is_empty() {
+            let measures = Arc::<[RepeatedMeasure]>::from(repeated);
+            conflicts
+                .replaced
+                .extend(
+                    frames(&relations)
+                        .into_iter()
+                        .map(|frame| ReplacedMeasures {
+                            frame,
+                            measures: Arc::clone(&measures),
+                        }),
+                );
+        }
+        let relation = SpatialSketchConstraint {
+            driving: driving.or(first.driving),
+            ..first.clone()
+        };
+        projected.retain(|constraint| !states(constraint));
+        projected.push(relation);
+    }
+    conflicts
+}
+
+/// The distance of two points or lines of `sketch` that a linear dimension of
+/// `expected` millimetres states.
+fn spatial_distance_dimension_definition(
+    measured: &[&crate::design::sketches::SpatialSketchEntity],
+    sketch: &cadmpeg_ir::design::ids::SpatialSketchId,
+    source_kind: &str,
+    expected: f64,
+    parameter: &cadmpeg_ir::design::ids::ParameterId,
+) -> Option<SpatialSketchConstraintDefinition> {
+    let [first, second] = measured else {
+        return None;
+    };
+    if !source_kind.starts_with("Linear Dimension")
+        || first.sketch != *sketch
+        || second.sketch != *sketch
+        || first.id() == second.id()
+    {
+        return None;
+    }
+    let shapes = [first, second].map(|entity| entity.geometry.point_or_line());
+    let [Some(first_shape), Some(second_shape)] = shapes else {
+        return None;
+    };
+    if !separated_by(first_shape, second_shape, expected, 0.0) {
+        return None;
+    }
+    let [first, second] = [first, second].map(|entity| entity.id().clone());
+    let parameter = parameter.clone();
+    Some(match (first_shape, second_shape) {
+        (Shape::Point(_), Shape::Point(_)) => SpatialSketchConstraintDefinition::PointDistance {
+            first,
+            second,
+            parameter,
+        },
+        (Shape::Point(_), _) => SpatialSketchConstraintDefinition::PointLineDistance {
+            point: first,
+            line: second,
+            parameter,
+        },
+        (_, Shape::Point(_)) => SpatialSketchConstraintDefinition::PointLineDistance {
+            point: second,
+            line: first,
+            parameter,
+        },
+        _ => SpatialSketchConstraintDefinition::ParallelLineDistance {
+            first,
+            second,
+            parameter,
+        },
+    })
 }
 
 fn owner_scoped_spatial_line_length_dimension_definition(
