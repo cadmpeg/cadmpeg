@@ -721,12 +721,13 @@ pub(in crate::decode) fn solve_unsigned_dimension_coordinates(
         if cadmpeg_core::decode::u64_from_index(component_distances.len()) >= u64::from(usize::BITS)
             || (1usize << component_distances.len()) > MAX_SIGNED_BRANCHES
         {
-            losses.push(crate::loss::CreoLossCode::SectionSignBranchesCapped.note(
-                format!(
-                    "skipped a section distance component with {} distances because MAX_SIGNED_BRANCHES ({MAX_SIGNED_BRANCHES}) bounds the sign-branch search",
-                    component_distances.len()
-                ),
-            ));
+            let message = format!(
+                "skipped a section distance component with {} distances because MAX_SIGNED_BRANCHES ({MAX_SIGNED_BRANCHES}) bounds the sign-branch search",
+                component_distances.len()
+            );
+            if !losses.iter().any(|loss| loss.message == message) {
+                losses.push(crate::loss::CreoLossCode::SectionSignBranchesCapped.note(message));
+            }
             continue;
         }
         let mut component_equations = Vec::new();
