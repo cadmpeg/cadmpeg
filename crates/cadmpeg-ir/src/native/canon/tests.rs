@@ -213,7 +213,7 @@ fn raw_json_values_use_the_same_canonical_native_admission() {
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let mut policy = cadmpeg_core::decode::DecodePolicy::service();
     policy.limits.max_recursion_depth =
-        cadmpeg_core::decode::u64_from_index(super::super::MAX_NATIVE_NESTING_DEPTH + 2);
+        cadmpeg_core::decode::u64_from_index(crate::json_text::MAX_NATIVE_NESTING_DEPTH + 2);
     let (ctx, _) =
         cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let mut document = crate::CadIr::empty();
@@ -297,7 +297,8 @@ fn raw_json_values_use_the_same_canonical_native_admission() {
 
 #[test]
 fn one_budget_spans_the_whole_canonical_write() {
-    use crate::native::{NativeRecord, MAX_NATIVE_NESTING_DEPTH};
+    use crate::json_text::MAX_NATIVE_NESTING_DEPTH;
+    use crate::native::NativeRecord;
     use serde_json::{value::RawValue, Value};
 
     #[derive(Serialize)]

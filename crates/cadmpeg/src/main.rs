@@ -101,7 +101,7 @@ struct ListingArgs {
 }
 
 #[derive(Debug, Clone, Args)]
-struct DecodeArgs {
+pub(crate) struct DecodeArgs {
     /// Read the container only; do not decode geometry.
     #[arg(long)]
     container_only: bool,
@@ -111,25 +111,25 @@ struct DecodeArgs {
 
 /// The decode policy half of [`DecodeArgs`], without the container-only
 /// depth switch.
-#[derive(Debug, Clone, Args)]
-struct DecodePolicyArgs {
+#[derive(Debug, Clone, Copy, Args)]
+pub(crate) struct DecodePolicyArgs {
     /// Fail if required content cannot be decoded. Salvage is off.
     #[arg(long)]
-    no_salvage: bool,
+    pub(crate) no_salvage: bool,
     #[command(flatten)]
-    limits: LimitArgs,
+    pub(crate) limits: LimitArgs,
 }
 
 /// The resource ceilings of a read.
 #[derive(Debug, Clone, Copy, Args)]
-struct LimitArgs {
+pub(crate) struct LimitArgs {
     /// Resource-limit profile: `desktop` (generous, the default) or `service`
     /// (tight ceilings for unattended use).
     #[arg(id = "limits", long, value_enum, default_value_t = LimitProfile::Desktop)]
-    profile: LimitProfile,
+    pub(crate) profile: LimitProfile,
     /// Override the profile's maximum number of physical input bytes.
     #[arg(long)]
-    max_input_bytes: Option<u64>,
+    pub(crate) max_input_bytes: Option<u64>,
 }
 
 impl LimitArgs {
@@ -169,6 +169,19 @@ enum LimitProfile {
 }
 
 impl DecodeArgs {
+    pub(crate) fn replay_options(
+        &self,
+        input_format: Option<ForcedInput>,
+    ) -> crate::reporting::CheckReplay {
+        crate::reporting::CheckReplay {
+            input_format: input_format.map(|forced| forced.name().to_owned()),
+            container_only: self.container_only,
+            no_salvage: self.policy.no_salvage,
+            limits: self.policy.limits.profile.as_str().to_owned(),
+            max_input_bytes: self.policy.limits.max_input_bytes,
+        }
+    }
+
     fn options(&self) -> cadmpeg_ir::DecodeOptions {
         self.options_for(cadmpeg_core::decode::DecodeDemand::everything())
     }
@@ -184,7 +197,18 @@ impl DecodeArgs {
 }
 
 impl DecodePolicyArgs {
-    fn options_for(&self, demand: cadmpeg_core::decode::DecodeDemand) -> cadmpeg_ir::DecodeOptions {
+    pub(crate) const DESKTOP: Self = Self {
+        no_salvage: false,
+        limits: LimitArgs {
+            profile: LimitProfile::Desktop,
+            max_input_bytes: None,
+        },
+    };
+
+    pub(crate) fn options_for(
+        &self,
+        demand: cadmpeg_core::decode::DecodeDemand,
+    ) -> cadmpeg_ir::DecodeOptions {
         cadmpeg_ir::DecodeOptions {
             demand,
             policy: cadmpeg_core::decode::DecodePolicy {
@@ -199,6 +223,21 @@ impl DecodePolicyArgs {
 }
 
 impl LimitProfile {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            LimitProfile::Desktop => "desktop",
+            LimitProfile::Service => "service",
+        }
+    }
+
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        match text {
+            "desktop" => Some(LimitProfile::Desktop),
+            "service" => Some(LimitProfile::Service),
+            _ => None,
+        }
+    }
+
     const fn work_profile(self) -> cadmpeg_measure::WorkProfile {
         match self {
             LimitProfile::Desktop => cadmpeg_measure::WorkProfile::Desktop,

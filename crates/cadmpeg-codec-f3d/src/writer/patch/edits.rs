@@ -244,6 +244,12 @@ pub(super) fn validate_edge_ownership_edits(
     native: PatchNatives<'_>,
     target: &CadIr,
 ) -> Result<BTreeMap<usize, i64>, CodecError> {
+    let coedges_by_id = target
+        .geometry
+        .coedges
+        .iter()
+        .map(|coedge| (coedge.id.as_str(), coedge))
+        .collect::<std::collections::HashMap<_, _>>();
     record_edits(
         native.rows(|native| &native.edge_ownerships),
         "edge-ownership",
@@ -253,16 +259,11 @@ pub(super) fn validate_edge_ownership_edits(
             let Some(owner) = &after.owner_coedge else {
                 return Ok((after.record_index, -1));
             };
-            let coedge = target
-                .geometry
-                .coedges
-                .iter()
-                .find(|coedge| coedge.id == *owner)
-                .ok_or_else(|| {
-                    CodecError::malformed(format_args!(
-                        "F3D edge ownership {id} references missing coedge {owner}"
-                    ))
-                })?;
+            let coedge = coedges_by_id.get(owner.as_str()).copied().ok_or_else(|| {
+                CodecError::malformed(format_args!(
+                    "F3D edge ownership {id} references missing coedge {owner}"
+                ))
+            })?;
             if coedge.edge != after.edge {
                 return Err(CodecError::malformed(format_args!(
                     "F3D edge ownership {id} selects a coedge of another edge"
@@ -740,11 +741,12 @@ pub(super) fn validate_material_assignment_appearances(
             )));
         }
     }
+    let target_assignments_by_id = target_assignments
+        .iter()
+        .map(|assignment| (assignment.id.as_str(), assignment))
+        .collect::<std::collections::HashMap<_, _>>();
     for before in baseline_assignments {
-        let Some(after) = target_assignments
-            .iter()
-            .find(|assignment| assignment.id == before.id)
-        else {
+        let Some(after) = target_assignments_by_id.get(before.id.as_str()).copied() else {
             continue;
         };
         let selected = target_index
@@ -1525,6 +1527,11 @@ pub(in crate::writer) fn validate_body_native_key_edits(
     });
     let baseline_body_bindings =
         baseline_native.map_or(&[][..], |native| native.design_body_bindings.as_slice());
+    let snapshot_bindings = baseline_body_bindings
+        .iter()
+        .filter(|binding| binding.of_snapshot_map())
+        .map(|binding| ((binding.stream(), binding.asm_body_key_offset()), binding))
+        .collect::<BTreeMap<_, _>>();
     let [baseline, target] = native.rows(|native| &native.body_native_keys);
     let mut edits = BodyNativeKeyEdits::default();
     for (id, before, after) in edited(
@@ -1568,17 +1575,34 @@ pub(in crate::writer) fn validate_body_native_key_edits(
                 }),
         );
         if let Some(old_key) = before.asm_body_key {
+            for assignment in baseline_material_assignments
+                .iter()
+                .filter(|assignment| assignment.asm_body_key == old_key)
+            {
+                let stream = native_stream(&assignment.id, ":material-assignment#")?;
+                let offset = assignment.asm_body_key_offset;
+                let of_another_body = snapshot_bindings
+                    .get(&(stream.as_str(), offset))
+                    .is_some_and(|binding| match &binding.body {
+                        Some(body) => *body != before.body,
+                        None => before
+                            .source_brep
+                            .as_deref()
+                            .is_some_and(|brep| brep != binding.blob_name()),
+                    });
+                if !of_another_body {
+                    joined.push((stream, offset));
+                }
+            }
             joined.extend(
-                baseline_material_assignments
+                baseline_body_bindings
                     .iter()
-                    .filter(|assignment| assignment.asm_body_key == old_key)
-                    .map(|assignment| {
-                        Ok((
-                            native_stream(&assignment.id, ":material-assignment#")?,
-                            assignment.asm_body_key_offset,
-                        ))
+                    .filter(|binding| {
+                        !binding.selector_ordinal
+                            && binding.body.as_ref() == Some(&before.body)
+                            && binding.asm_body_key == old_key
                     })
-                    .collect::<Result<Vec<_>, CodecError>>()?,
+                    .map(|binding| (binding.stream().to_owned(), binding.asm_body_key_offset())),
             );
         }
         if !joined.is_empty() {

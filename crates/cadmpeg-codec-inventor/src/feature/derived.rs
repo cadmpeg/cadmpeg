@@ -24,6 +24,10 @@ pub(crate) const CLASS_ID: crate::label::ClassId =
         0x80,
     ]));
 
+pub(crate) const COMPONENT_RECORD_TYPE: [u8; 16] = [
+    0x93, 0xeb, 0xb5, 0xbf, 0xd4, 0x11, 0xe8, 0x43, 0xc0, 0x00, 0x1c, 0x85, 0xe8, 0x9c, 0x6b, 0x4f,
+];
+
 const SOURCE_TYPE: [u8; 16] = [
     0x3c, 0xc0, 0x48, 0x21, 0x00, 0x42, 0x42, 0x0b, 0xa6, 0x21, 0x03, 0xb2, 0x0b, 0x7f, 0x48, 0x91,
 ];
@@ -180,42 +184,69 @@ fn parse_component(
             "Inventor derived component version is outside the stored-body form",
         ));
     }
-    let mut cursor = Cursor::new(source);
-    let header = state_content_header(&mut cursor, version)?;
-    let state = cursor.i32("derived component state")?;
-    let references = [
-        cursor.reference("derived component reference 0")?,
-        cursor.reference("derived component reference 1")?,
-        cursor.reference("derived transform")?,
-        cursor.reference("derived component reference 3")?,
-    ];
-    if cursor.u32("derived component list marker")? != fields::MARKER_VALUE
-        || cursor.u32("derived component list count")? != fields::COUNT_VALUE
-    {
-        return Err(CodecError::malformed(
-            "Inventor derived component list is not empty",
-        ));
-    }
-    let terminal = cursor.reference("derived component terminal")?;
-    if Shape::of(version).is_some_and(|shape| shape.suffix)
-        && cursor.u32("derived component suffix state")? != suffix::STATE_VALUE
-    {
-        return Err(CodecError::malformed(
-            "Inventor derived component suffix state is unsupported",
-        ));
-    }
-    cursor.finish("derived component")?;
-    Ok(super::property(
-        version,
-        header,
-        PmDcFeaturePropertyKind::Derived {
+    super::parse_state_property(source, version, "derived component", |cursor| {
+        let state = cursor.i32("derived component state")?;
+        let references = [
+            cursor.reference("derived component reference 0")?,
+            cursor.reference("derived component reference 1")?,
+            cursor.reference("derived transform")?,
+            cursor.reference("derived component reference 3")?,
+        ];
+        if cursor.u32("derived component list marker")? != fields::MARKER_VALUE
+            || cursor.u32("derived component list count")? != fields::COUNT_VALUE
+        {
+            return Err(CodecError::malformed(
+                "Inventor derived component list is not empty",
+            ));
+        }
+        let terminal = cursor.reference("derived component terminal")?;
+        if Shape::of(version).is_some_and(|shape| shape.suffix)
+            && cursor.u32("derived component suffix state")? != suffix::STATE_VALUE
+        {
+            return Err(CodecError::malformed(
+                "Inventor derived component suffix state is unsupported",
+            ));
+        }
+        Ok(PmDcFeaturePropertyKind::Derived {
             definition: Property::Component {
                 state,
                 references,
                 terminal,
             },
-        },
-    ))
+        })
+    })
+}
+
+pub(crate) fn component_source_index(
+    ctx: &DecodeContext<'_>,
+    source: View<'_>,
+    version: u8,
+) -> Result<Option<u32>, CodecError> {
+    let read = (|| -> Result<Option<u32>, CodecError> {
+        let mut cursor = Cursor::new(source);
+        let header = state_content_header(&mut cursor, version)?;
+        let _state = cursor.u32("derived component state")?;
+        let _value = cursor.u32("derived component value")?;
+        let refs = crate::pmdc::reference_list(&mut cursor, 2, "derived component references")?;
+        if refs.references().is_empty() || cursor.u32("derived component name prefix")? != 0 {
+            return Ok(None);
+        }
+        let name = cursor.utf16_max(ctx, "derived component name", 4_096)?;
+        if name.is_empty() {
+            return Ok(None);
+        }
+        let _tail = cursor.reference("derived component tail reference")?;
+        if cursor.u32("derived component trailer")? != 0 {
+            return Ok(None);
+        }
+        cursor.finish("derived component")?;
+        Ok(Some(header.source_index))
+    })();
+    match read {
+        Ok(source) => Ok(source),
+        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+        Err(_) => Ok(None),
+    }
 }
 
 pub(crate) fn operands<'a>(

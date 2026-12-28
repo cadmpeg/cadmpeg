@@ -788,6 +788,23 @@ impl CatiaLossCode {
             | Self::DesignTableRowsAssumed
             | Self::HistoryObjectListEndAssumed
             | Self::HistoryObjectListOpenerAssumed
+            | Self::HistoryObjectHeadFormAssumed
+            | Self::AssemblyConstraintKindAssumed
+            | Self::AssemblyConnectorSenseAssumed
+            | Self::DesignStoredResultAssumed
+            | Self::DesignSuppressionAssumed
+            | Self::DesignSketchFixedAssumed
+            | Self::DesignLimitKindAssumed
+            | Self::DesignOperandSenseAssumed
+            | Self::DesignThicknessSideAssumed
+            | Self::DesignHoleRecessAssumed
+            | Self::DesignThreadReadingAssumed
+            | Self::DesignSheetMetalReadingAssumed
+            | Self::DesignNameFormAssumed
+            | Self::DesignPropagationAssumed
+            | Self::DesignDatumDefinitionAssumed
+            | Self::DesignSurfaceSideAssumed
+            | Self::DesignSurfaceReadingAssumed
             | Self::HistoryLegacyInlineQuantityUnread
             | Self::GeometryRollingResultWindowInferred
             | Self::GeometryRollingTailFlagInferred
@@ -941,7 +958,6 @@ impl CatiaLossCode {
             | Self::AssemblyComponentPathAssumed => LossTaxonomy::AssemblyComponentsExternal,
             Self::HistoryModelingScopeUnresolved
             | Self::HistoryObjectRecordsUnresolved
-            | Self::HistoryObjectHeadFormAssumed
             | Self::HistoryLegacyRunsUnresolved
             | Self::HistoryLegacyNamesUnresolved
             | Self::HistoryRelationDependenciesBounded
@@ -960,14 +976,11 @@ impl CatiaLossCode {
             | Self::AssemblyConstraintsNotTransferred
             | Self::AssemblyConstraintAttributeUnread
             | Self::AssemblyFeatureInputsNotTransferred
-            | Self::AssemblyConstraintKindAssumed
             | Self::AssemblyConnectorGeometryUnread
-            | Self::AssemblyConnectorSenseAssumed
             | Self::AssemblyApplicationDataNotTransferred => LossTaxonomy::FeatureHistoryRetained,
             Self::DesignTreeRecordsUnstated
             | Self::DesignMemberListUnread
             | Self::DesignBooleanToolUnread
-            | Self::DesignStoredResultAssumed
             | Self::DesignStoredResultUnlinked
             | Self::DesignFeaturesUngrouped
             | Self::DesignMembersUnread
@@ -976,33 +989,20 @@ impl CatiaLossCode {
             | Self::DesignRollbackUnread
             | Self::DesignSketchEntitiesUnread
             | Self::DesignSketchSplineConditionsUnread
-            | Self::DesignSuppressionAssumed
             | Self::DesignStateStale
             | Self::DesignSketchConstraintsUnstated
-            | Self::DesignSketchFixedAssumed
-            | Self::DesignLimitKindAssumed
             | Self::DesignLimitUnread
             | Self::DesignProfileUnread
             | Self::DesignProfileIdentityMismatch
             | Self::DesignProfileMarksUnread
             | Self::DesignBlendSizeUnread
             | Self::DesignOperandsUnread
-            | Self::DesignOperandSenseAssumed
-            | Self::DesignThicknessSideAssumed
-            | Self::DesignHoleRecessAssumed
-            | Self::DesignHoleRecessUnread
-            | Self::DesignThreadReadingAssumed
-            | Self::DesignSheetMetalReadingAssumed
             | Self::DesignPickLimitsUnread
+            | Self::DesignHoleRecessUnread
             | Self::DesignNamesUnstated
-            | Self::DesignNameFormAssumed
             | Self::DesignPickExternal
             | Self::DesignResultUntransferred
-            | Self::DesignPropagationAssumed
-            | Self::DesignDatumDefinitionAssumed
-            | Self::DesignDatumUnplaced
-            | Self::DesignSurfaceSideAssumed
-            | Self::DesignSurfaceReadingAssumed => LossTaxonomy::FeatureHistoryRetained,
+            | Self::DesignDatumUnplaced => LossTaxonomy::FeatureHistoryRetained,
         }
     }
 
@@ -1274,5 +1274,36 @@ mod tests {
             CatiaLossCode::ALL.iter().map(|code| code.code()),
             |byte| byte.is_ascii_lowercase() || byte.is_ascii_digit(),
         );
+    }
+
+    #[test]
+    fn assumed_reading_diagnostics_use_decode_diagnostic_taxonomy() {
+        use cadmpeg_ir::report::loss::LossTaxonomy;
+
+        for code in [
+            CatiaLossCode::HistoryObjectHeadFormAssumed,
+            CatiaLossCode::AssemblyConstraintKindAssumed,
+            CatiaLossCode::AssemblyConnectorSenseAssumed,
+            CatiaLossCode::DesignStoredResultAssumed,
+            CatiaLossCode::DesignSuppressionAssumed,
+            CatiaLossCode::DesignSketchFixedAssumed,
+            CatiaLossCode::DesignLimitKindAssumed,
+            CatiaLossCode::DesignOperandSenseAssumed,
+            CatiaLossCode::DesignThicknessSideAssumed,
+            CatiaLossCode::DesignHoleRecessAssumed,
+            CatiaLossCode::DesignThreadReadingAssumed,
+            CatiaLossCode::DesignSheetMetalReadingAssumed,
+            CatiaLossCode::DesignNameFormAssumed,
+            CatiaLossCode::DesignPropagationAssumed,
+            CatiaLossCode::DesignDatumDefinitionAssumed,
+            CatiaLossCode::DesignSurfaceSideAssumed,
+            CatiaLossCode::DesignSurfaceReadingAssumed,
+        ] {
+            assert_eq!(
+                code.kind().taxonomy(),
+                LossTaxonomy::DecodeDiagnostic,
+                "{code:?} should be DecodeDiagnostic"
+            );
+        }
     }
 }

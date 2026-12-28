@@ -191,6 +191,14 @@ pub(in crate::design_v11) fn project(
             if inputs_held {
                 restate_selected_inputs(&mut restated, own);
             }
+            let active_nodes = nodes.unwrap_or(&read.nodes);
+            let record_ref = feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str);
+            if let Some(own_nodes) = read.configuration_nodes.get(&record.id) {
+                restate_profile(&mut restated, own, record_ref, active_nodes, own_nodes);
+            }
             let partial = || partial(own, record, parameters);
             if !alternatives::same(&restated, own, partial) {
                 differs(&feature.id);
@@ -199,18 +207,8 @@ pub(in crate::design_v11) fn project(
             if inputs_held {
                 restate_selected_inputs(&mut definition, own);
             }
-            let active_nodes = nodes.unwrap_or(&read.nodes);
             if let Some(own_nodes) = read.configuration_nodes.get(&record.id) {
-                restate_profile(
-                    &mut definition,
-                    own,
-                    feature
-                        .native_ref
-                        .as_ref()
-                        .map(cadmpeg_ir::ids::Identity::as_str),
-                    active_nodes,
-                    own_nodes,
-                );
+                restate_profile(&mut definition, own, record_ref, active_nodes, own_nodes);
             }
             let inherited = if table_pattern {
                 inherited_table_definition(

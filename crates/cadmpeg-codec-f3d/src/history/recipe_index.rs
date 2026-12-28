@@ -32,7 +32,7 @@ pub(super) fn reference_lane_faces_by(
         references
             .entry(reference.selector_offset)
             .or_default()
-            .push(super::face_resolution::effective_faces(reference));
+            .push(crate::design::face_resolve::effective_faces(reference));
     }
     let mut names = references
         .into_values()

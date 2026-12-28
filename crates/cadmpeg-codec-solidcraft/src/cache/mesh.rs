@@ -31,14 +31,6 @@ fn malformed(what: &str) -> CodecError {
     CodecError::malformed(format_args!("mesh body slice: {what}"))
 }
 
-fn header_count(header: &Value, key: &str) -> Result<usize, CodecError> {
-    header
-        .get(key)
-        .and_then(Value::as_u64)
-        .and_then(|count| usize::try_from(count).ok())
-        .ok_or_else(|| malformed(key))
-}
-
 fn point(view: &mut View<'_>) -> Result<[f64; 3], CodecError> {
     let mut point = [0.0; 3];
     for slot in &mut point {
@@ -62,11 +54,11 @@ pub(super) fn read(ctx: &DecodeContext<'_>, slice: View<'_>) -> Result<MeshBody,
         .ok_or_else(|| malformed("truncated header"))?;
     let header = std::str::from_utf8(header).map_err(|_| malformed("the header is not UTF-8"))?;
     let header = ctx.parse_json_value(header, "SolidCraft mesh body header")?;
-    let positions = header_count(&header, "positions")?;
-    let triangles = header_count(&header, "triangles")?;
+    let positions = super::count_in(header.get("positions"), "mesh body slice", "positions")?;
+    let triangles = super::count_in(header.get("triangles"), "mesh body slice", "triangles")?;
     let normals = match header.get("corner_normals") {
         None | Some(Value::Null) => 0,
-        Some(_) => header_count(&header, "corner_normals")?,
+        Some(value) => super::count_in(Some(value), "mesh body slice", "corner_normals")?,
     };
     if normals != 0 && normals != triangles {
         return Err(malformed("the corner normals do not cover the triangles"));

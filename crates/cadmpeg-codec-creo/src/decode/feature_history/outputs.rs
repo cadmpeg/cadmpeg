@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature output bodies, sweep kind, and native parameter maps.
 
+use super::dependencies::agreed_feature_record_ids;
 use super::draft::feature_is_sheet_extrusion;
-use super::selections::{agreed_feature_geometry_ids, feature_edge_selection};
+use super::selections::{affected_geometry, feature_edge_selection};
 use crate::container::ContainerScan;
 use crate::decode::feature_record::{FeatureRecord, GeneratedEntity, RowParameter, RowValue};
 use crate::decode::operation::Edges;
@@ -10,7 +11,7 @@ use crate::decode::sketch_transfer::recipe::{
     current_feature_operation, unique_feature_revolution_extent,
 };
 use crate::feature::schema::SchemaClass;
-use crate::uniqueness::{all_equal, exactly_one};
+use crate::uniqueness::exactly_one;
 use cadmpeg_core::text::write_separated;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
@@ -158,11 +159,12 @@ impl<'a, 's> FeatureOutputIndex<'a, 's> {
             ),
             _ => EdgeOutputs::None,
         };
-        let affected_geometry = agreed_feature_geometry_ids(
+        let affected_geometry = affected_geometry(
             &scan.features.affected_ids,
             &scan.features.replay_affected_ids,
             feature_id,
-        );
+        )
+        .map(|(ids, _)| ids);
         let generated_surfaces = self
             .surface_rows
             .get(&feature_id)
@@ -603,12 +605,11 @@ pub(in super::super) fn feature_reference_name<'a>(
     scan: &'a ContainerScan<'_>,
     feature_id: u32,
 ) -> Option<&'a [u8]> {
-    all_equal(
-        scan.features
-            .reference_names
-            .iter()
-            .filter(|record| record.feature_id == feature_id)
-            .map(|record| record.name_bytes.as_slice()),
+    agreed_feature_record_ids(
+        &scan.features.reference_names,
+        feature_id,
+        |record| record.feature_id,
+        |record| record.name_bytes.as_slice(),
     )
 }
 

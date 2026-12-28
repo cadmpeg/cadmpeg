@@ -29,6 +29,21 @@ pub(crate) fn valid_direction(direction: Vector3) -> bool {
     direction.norm().is_finite() && direction.norm() > f64::EPSILON
 }
 
+const MM_PER_INCH: f64 = 25.4;
+
+/// The value of a decimal number, a fraction or a whole number and a fraction, as a dimension in
+/// inches shows it: `0.5`, `25/32` or `1 1/4`.
+fn mixed_number(text: &str) -> Option<f64> {
+    let Some((above, below)) = text.split_once('/') else {
+        return text.parse().ok();
+    };
+    let (whole, above) = above.trim().rsplit_once(' ').unwrap_or(("0", above));
+    let [whole, above, below] =
+        [whole, above, below].map(|part| part.trim().parse::<u32>().ok().map(f64::from));
+    let below = below.filter(|below| *below > 0.0)?;
+    Some(whole? + above? / below)
+}
+
 pub(crate) fn parse_length_mm(value: &str) -> Option<Length> {
     let value = value.trim();
     let (value, display_length) = value
@@ -39,7 +54,7 @@ pub(crate) fn parse_length_mm(value: &str) -> Option<Length> {
         ("mil", 0.0254),
         ("mm", 1.0),
         ("cm", 10.0),
-        ("in", 25.4),
+        ("in", MM_PER_INCH),
         ("ft", 304.8),
         ("nm", EPS_LITERALS_PARSE_LENGTH_MM_E6),
         ("um", 1.0e-3),
@@ -57,6 +72,9 @@ pub(crate) fn parse_length_mm(value: &str) -> Option<Length> {
                 .ok()
                 .and_then(|value| Length::new(value * scale));
         }
+    }
+    if let Some(number) = value.strip_suffix('"') {
+        return mixed_number(number.trim()).and_then(|value| Length::new(value * MM_PER_INCH));
     }
     display_length
         .then(|| value.parse::<f64>().ok())
@@ -255,6 +273,12 @@ pub(crate) struct DisplayNumber {
     pub(crate) rounding: f64,
 }
 
+/// Half a unit in the last place of a number shown with `places` decimal places.
+pub(crate) fn half_unit(places: u32) -> Option<f64> {
+    let places = i32::try_from(places).ok()?;
+    Some(0.5 * 10f64.powi(-places))
+}
+
 impl DisplayNumber {
     pub(crate) fn of(text: &str) -> Option<Self> {
         let body = DimensionText::of(text).number;
@@ -266,7 +290,7 @@ impl DisplayNumber {
             0.0
         } else {
             let places = body.split_once('.').map_or(0, |(_, places)| places.len());
-            0.5 * 10f64.powi(-i32::try_from(places).ok()?)
+            half_unit(u32::try_from(places).ok()?)?
         };
         Some(Self { number, rounding })
     }
@@ -280,7 +304,7 @@ impl DisplayNumber {
         let Some(places) = places else {
             return self;
         };
-        let rounding = i32::try_from(places).map_or(0.0, |places| 0.5 * 10f64.powi(-places));
+        let rounding = half_unit(places).unwrap_or(0.0);
         Self {
             rounding: self.rounding.min(rounding),
             ..self
@@ -313,18 +337,84 @@ fn strip_dimension_fit(text: &str) -> Option<&str> {
         .then(|| nominal.trim_end())
 }
 
+/// A `SolidWorks` modifier mark that precedes a decimal number in rendered text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mark {
+    Diameter,
+    Radius,
+    SphericalDiameter,
+    Depth,
+}
+
+impl Mark {
+    const fn tokens(self) -> [&'static str; 2] {
+        match self {
+            Self::Diameter => ["<MOD-DIAM>", "&lt;MOD-DIAM&gt;"],
+            Self::Radius => ["<MOD-RHO>", "&lt;MOD-RHO&gt;"],
+            Self::SphericalDiameter => ["<MOD-SPHDIA>", "&lt;MOD-SPHDIA&gt;"],
+            Self::Depth => ["<HOLE-DEPTH>", "&lt;HOLE-DEPTH&gt;"],
+        }
+    }
+
+    pub(crate) fn strip(self, text: &str) -> Option<&str> {
+        let [raw, escaped] = self.tokens();
+        text.strip_prefix(raw)
+            .or_else(|| text.strip_prefix(escaped))
+    }
+
+    /// Yield `(mark, token_start, parsed_decimal_and_places)` for every
+    /// occurrence of each requested mark in `text`.
+    pub(crate) fn marked_decimals<'a>(
+        text: &'a str,
+        marks: &'a [Self],
+        allow_sign: bool,
+    ) -> impl Iterator<Item = (Self, usize, Option<(cadmpeg_ir::scalar::PositiveReal, u32)>)> + 'a
+    {
+        marks.iter().copied().flat_map(move |mark| {
+            mark.tokens().into_iter().flat_map(move |token| {
+                let mut start = 0;
+                std::iter::from_fn(move || {
+                    let relative = text.get(start..)?.find(token)?;
+                    let token_start = start.checked_add(relative)?;
+                    let token_end = token_start.checked_add(token.len())?;
+                    start = token_end;
+                    let literal = text.get(token_end..)?.trim_start();
+                    let end = literal
+                        .bytes()
+                        .position(|byte| {
+                            !byte.is_ascii_digit()
+                                && byte != b'.'
+                                && (!allow_sign || !matches!(byte, b'+' | b'-'))
+                        })
+                        .unwrap_or(literal.len());
+                    let value_text = literal.get(..end).unwrap_or_default();
+                    let parsed = value_text.split_once('.').and_then(|(whole, fractional)| {
+                        if fractional.is_empty()
+                            || !fractional.bytes().all(|byte| byte.is_ascii_digit())
+                            || (!allow_sign
+                                && (whole.is_empty()
+                                    || !whole.bytes().all(|byte| byte.is_ascii_digit())))
+                        {
+                            return None;
+                        }
+                        let value =
+                            cadmpeg_ir::scalar::PositiveReal::new(value_text.parse::<f64>().ok()?)?;
+                        let places = u32::try_from(fractional.len()).ok()?;
+                        Some((value, places))
+                    });
+                    Some((mark, token_start, parsed))
+                })
+            })
+        })
+    }
+}
+
 pub(crate) fn strip_diameter_modifier(expression: &str) -> Option<&str> {
-    let expression = expression.trim();
-    expression
-        .strip_prefix("<MOD-DIAM>")
-        .or_else(|| expression.strip_prefix("&lt;MOD-DIAM&gt;"))
+    Mark::Diameter.strip(expression.trim())
 }
 
 pub(crate) fn strip_radius_modifier(expression: &str) -> Option<&str> {
-    let expression = expression.trim();
-    expression
-        .strip_prefix("<MOD-RHO>")
-        .or_else(|| expression.strip_prefix("&lt;MOD-RHO&gt;"))
+    Mark::Radius.strip(expression.trim())
 }
 
 pub(crate) fn conic_rho_number(expression: &str) -> Option<f64> {
@@ -473,8 +563,23 @@ mod direction_tests {
 
 #[cfg(test)]
 mod literal_tests {
-    use super::{format_length_mm, LengthLiteral};
+    use super::{format_length_mm, parse_length_mm, LengthLiteral};
     use cadmpeg_ir::scalar::Length;
+
+    #[test]
+    fn an_inch_mark_ends_a_decimal_a_fraction_or_a_mixed_number() {
+        for (text, inches) in [
+            ("0.5\"", 0.5),
+            ("25/32\"", 25.0 / 32.0),
+            ("1 1/4\"", 1.25),
+            ("R1/8\"", 0.125),
+        ] {
+            assert_eq!(parse_length_mm(text), Length::new(inches * 25.4), "{text}");
+        }
+        for text in ["25/32", "1/0\"", "1 1/\"", "1/4\"Min Thread", "\""] {
+            assert_eq!(parse_length_mm(text), None, "{text}");
+        }
+    }
 
     #[test]
     fn length_literal_keeps_decimal_and_scientific_boundaries() {

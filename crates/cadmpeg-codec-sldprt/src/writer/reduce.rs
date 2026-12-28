@@ -8,11 +8,11 @@ use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::{edit_dropped, output_empty};
+use cadmpeg_ir::codec::write::{output_empty, ListedExportLoss};
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::decode::curve_point_solved;
+use cadmpeg_ir::eval::decode::curve_point;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -24,7 +24,7 @@ use cadmpeg_ir::source_fidelity::CodecDigests;
 use cadmpeg_ir::topology::loop_order::open_joints;
 use cadmpeg_ir::topology::Edge;
 use cadmpeg_ir::{Annotations, Exactness};
-use cadmpeg_parasolid::xt::encode::{NoConeRecord, OpaqueOmission};
+use cadmpeg_parasolid::xt::encode::{NoConeRecord, WritableModel};
 
 use crate::design_read::configurations::Configuration;
 use crate::loss::SldprtLossCode;
@@ -158,11 +158,7 @@ fn range_stated_by_vertices(
     ) else {
         return Ok(false);
     };
-    let at = |parameter| match curve_point_solved(
-        EvaluationAdmission::Write(ctx),
-        geometry,
-        parameter,
-    ) {
+    let at = |parameter| match curve_point(EvaluationAdmission::Write(ctx), geometry, parameter) {
         Ok(point) => Ok(Some(point.get())),
         Err(failure) => failure.non_finite().map(|_| None),
     };
@@ -235,11 +231,13 @@ pub(super) fn unwritable_content(
         .bodies
         .iter_mut()
         .for_each(|body| body.visible = None);
-    losses.extend(cadmpeg_ir::codec::write::value_unwritable(
-        "SLDPRT",
-        "stores no display state of a body and shows each of these hidden bodies",
-        hidden,
-    ));
+    losses.extend(
+        cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+            "SLDPRT",
+            "stores no display state of a body and shows each of these hidden bodies",
+            hidden,
+        ),
+    );
     let mut named = Vec::new();
     for appearance in &mut ir.model.appearances {
         let fields = [
@@ -335,13 +333,14 @@ fn pmi(
          the retained SWIFT block nor a written Keywords history holds any of them",
         &omitted,
     ));
-    losses.extend(edit_dropped(
-        EntityKind::PmiAnnotation,
-        "SLDPRT",
-        "has no encoder for an edit of a history note and writes the note as the Keywords \
+    losses.extend(
+        ListedExportLoss::EditDropped(EntityKind::PmiAnnotation).note(
+            "SLDPRT",
+            "has no encoder for an edit of a history note and writes the note as the Keywords \
          history states it",
-        edited_notes,
-    ));
+            edited_notes,
+        ),
+    );
     if !retained || LocalDigest::Pmi.matches(ctx, held.digests, ir)? {
         return Ok(losses);
     }
@@ -355,13 +354,14 @@ fn pmi(
     if ids.is_empty() {
         ids.push("SWIFT PMI".to_owned());
     }
-    losses.extend(edit_dropped(
-        EntityKind::PmiAnnotation,
-        "SLDPRT",
-        "has no encoder for an edit of the retained SWIFT PMI and holds the PMI as the source \
+    losses.extend(
+        ListedExportLoss::EditDropped(EntityKind::PmiAnnotation).note(
+            "SLDPRT",
+            "has no encoder for an edit of the retained SWIFT PMI and holds the PMI as the source \
          file stores it; the PMI digest does not isolate the edited record among these",
-        ids,
-    ));
+            ids,
+        ),
+    );
     Ok(losses)
 }
 
@@ -610,7 +610,8 @@ pub(super) fn unwritable_carriers(
     .collect())
 }
 
-pub(super) fn opaque_carriers(opaque: &OpaqueOmission) -> impl Iterator<Item = LossNote> {
+pub(super) fn restated_carriers(writable: &WritableModel<'_>) -> impl Iterator<Item = LossNote> {
+    let opaque = &writable.opaque;
     let faces = opaque
         .faces
         .iter()
@@ -628,6 +629,18 @@ pub(super) fn opaque_carriers(opaque: &OpaqueOmission) -> impl Iterator<Item = L
             "edge or edges have a curve the SLDPRT writer has no record for, and are written \
              without it",
             &opaque.edge_curves,
+        ),
+        note(
+            SldprtLossCode::WriterEdgeCurvesFitted,
+            "edge curve or curves state only a construction the SLDPRT writer has no record \
+             for, and are written as curves fitted to it within the model tolerance",
+            &writable.fitted_curves,
+        ),
+        note(
+            SldprtLossCode::WriterEdgeCurvesFitted,
+            "vertex or vertices and edge or edges on fitted curves take a range from the \
+             vertices with an assumption or a change",
+            &writable.fitted_curve_assumptions,
         ),
     ]
     .into_iter()

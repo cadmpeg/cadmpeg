@@ -930,7 +930,7 @@ pub(super) fn after_state_selection_with_fallback(
             if selected.is_empty()
                 || selected
                     .iter()
-                    .any(|index| sampled[*index].region.encloses_island)
+                    .any(|index| sampled[*index].region.encloses_island())
             {
                 continue;
             }
@@ -1277,23 +1277,30 @@ fn trimmed_selection(
     let mut out = Vec::new();
     for &index in selected {
         let region = &sampled[index];
-        let holes = region
-            .nested
-            .iter()
-            .map(|nested| {
-                sampled[*nested]
-                    .region
-                    .boundary
-                    .iter()
-                    .rev()
-                    .map(|use_| {
-                        let mut use_ = use_.clone();
-                        use_.reversed = !use_.reversed;
-                        use_
-                    })
-                    .collect()
-            })
-            .collect();
+        let divided = region
+            .region
+            .holes
+            .as_ref()
+            .filter(|holes| !holes.is_empty() && holes.len() < region.nested.len());
+        let holes = divided.cloned().unwrap_or_else(|| {
+            region
+                .nested
+                .iter()
+                .map(|nested| {
+                    sampled[*nested]
+                        .region
+                        .boundary
+                        .iter()
+                        .rev()
+                        .map(|use_| {
+                            let mut use_ = use_.clone();
+                            use_.reversed = !use_.reversed;
+                            use_
+                        })
+                        .collect()
+                })
+                .collect()
+        });
         let Ok(region) = crate::design::profiles::SketchProfileRegion::trimmed(
             region.region.boundary.clone(),
             holes,
@@ -2222,7 +2229,7 @@ fn sample_points(regions: &[AtomicSketchRegion], tolerance: f64) -> Vec<RegionSa
 /// and, where the grid has no clear point, of the scan lines between the
 /// corners, with that clearance. The first ring is the outer one, and the
 /// others are holes in it.
-fn deepest_point<'a>(
+pub(super) fn deepest_point<'a>(
     rings: impl Iterator<Item = (&'a [Point2], Aabb2)>,
     tolerance: f64,
 ) -> Option<(Point2, f64)> {

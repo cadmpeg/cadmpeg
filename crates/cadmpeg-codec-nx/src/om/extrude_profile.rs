@@ -120,18 +120,15 @@ fn extrude_profile_reference_shape(
     }
     record.payload_offset().checked_add(references_start)?;
     let encoded_references = record.payload().get(references_start..at)?;
-    let witness_len = 2 + encoded_references.len() + 2;
+    let payload = record.payload();
     let witness_start = unique_candidate(
-        record
-            .payload()
-            .windows(witness_len)
-            .enumerate()
-            .filter_map(|(witness_start, candidate)| {
-                (candidate.starts_with(&[0x01, count])
-                    && candidate.get(2..2 + encoded_references.len()) == Some(encoded_references)
-                    && candidate.ends_with(&[0x00, 0x00]))
-                .then_some(witness_start)
-            }),
+        super::scan::prefix_matches(payload, encoded_references).filter_map(|mid| {
+            let witness_start = mid.checked_sub(2)?;
+            let tail = mid.checked_add(encoded_references.len())?;
+            (payload.get(witness_start..mid) == Some(&[0x01, count])
+                && payload.get(tail..tail + 2) == Some(&[0x00, 0x00]))
+            .then_some(witness_start)
+        }),
     );
     Some((start, count, references_start, witness_start))
 }

@@ -617,3 +617,28 @@ fn offset_selection_reads_held_topologies_without_materialized_history() {
 }
 
 mod merged_pieces;
+
+#[test]
+fn a_translated_or_transformed_plane_with_tangential_origin_shift_still_follows() {
+    let translated = with_plane_10(Point3::new(11.0, 2.0, 2.0), NORMAL_Z);
+    assert_eq!(
+        select(&[1], &translate(0.0, 0.0, 2.0), &[10, 20], &translated),
+        Some(vec![10])
+    );
+    let screw = complete_motion([[0., -1., 0., 2.], [1., 0., 0., -3.], [0., 0., 1., 0.25]]);
+    let transformed = with_plane_10(Point3::new(10.0, -4.0, 0.25), NORMAL_Z);
+    assert_eq!(
+        select(&[1], &screw, &[10, 20], &transformed),
+        Some(vec![10])
+    );
+    let pure_tangential = with_plane_10(Point3::new(10.0, 2.0, 0.0), NORMAL_Z);
+    assert_eq!(
+        select(
+            &[1],
+            &translate(0.0, 0.0, 0.0001),
+            &[10, 20],
+            &pure_tangential
+        ),
+        None
+    );
+}
