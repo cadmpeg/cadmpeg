@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Attached-plate dimensions and retained construction controls.
 
+use cadmpeg_ir::geometry::parallel::directions;
 use cadmpeg_ir::scalar::{Length, NonNegativeLength, PositiveLength};
+use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::refusal::{require, PlateRefusal, Refuse};
@@ -287,8 +289,6 @@ pub(crate) fn plate<'a>(
     let second_direction = direction(attachment.directions[1]).refuse(PlateRefusal::Direction)?;
     let v_axis = UnitVector3::normalized(normal.as_raw().cross(*u_axis.as_raw()))
         .refuse(PlateRefusal::SecondDirection)?;
-    use cadmpeg_ir::geometry::parallel::directions;
-    use cadmpeg_ir::topology::Sense;
     let attach_sine = (2.0 * EPS_ATTACHMENT_DIRECTION).sqrt();
     require(
         directions(

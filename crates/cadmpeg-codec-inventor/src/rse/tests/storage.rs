@@ -75,10 +75,7 @@ fn segment_version_major_falls_back_to_meta_header_when_registry_is_absent() {
         .iter_mut()
         .find(|segment| matches!(segment.meta, crate::rse::SegmentMetaState::Parsed(_)))
         .expect("parsed segment");
-    let meta_version = match &segment.meta {
-        crate::rse::SegmentMetaState::Parsed(meta) => meta.version_major(),
-        _ => unreachable!(),
-    };
+    let meta_version = segment.version_major().expect("parsed metadata version");
     segment.registry = Some(crate::rse::RegistryJoin {
         version_major: meta_version.wrapping_add(1),
     });
