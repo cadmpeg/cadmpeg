@@ -151,6 +151,14 @@ mod tests {
         };
         assert_eq!(sized(1).expect("options").diameter_m, Some(0.007));
         assert_eq!(sized(0).expect("options").diameter_m, None);
+        let bad_word = read(|bytes| {
+            bytes[options::CIRCULAR_SECTION] = 1;
+            bytes[options::SECTION_WORD..options::SECTION_WORD + 2]
+                .copy_from_slice(&1_u16.to_le_bytes());
+            bytes[options::DIAMETER..options::DIAMETER + 8]
+                .copy_from_slice(&0.01_f64.to_le_bytes());
+        });
+        assert_eq!(bad_word, None);
     }
 
     #[test]

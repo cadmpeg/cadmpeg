@@ -1075,3 +1075,37 @@ pub(crate) fn planeinteraxis(r: &mut Reader<'_>) -> Res<V> {
     }
     Ok(V::map([("values", list(v)), ("planes", list(planes))]))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::refplndata;
+    use crate::test_support::carchive::reader_over;
+
+    #[test]
+    fn refplndata_clears_byref_state_when_handle_only_errors() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&[0; 6 * 8 + 1 + 4 * 8 + 1 + 4 * 8 + 6 + 4 + 4 + 1]);
+        bytes.extend_from_slice(&1_u32.to_le_bytes());
+        bytes.extend_from_slice(&[0; 12]);
+        // Null reference read by byref_refs.
+        bytes.extend_from_slice(&[0, 0]);
+        // Handle-only lead, null ref, 14 zero bytes, three -12345, u32 0,
+        // non-version word, corrupted zero tail (byte 1), and 0xff sentinel.
+        bytes.extend_from_slice(&[0, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
+        bytes.extend_from_slice(&[0, 0]);
+        bytes.extend_from_slice(&[0; 14]);
+        for _ in 0..3 {
+            bytes.extend_from_slice(&(-12345_i32).to_le_bytes());
+        }
+        bytes.extend_from_slice(&[0; 4]);
+        bytes.extend_from_slice(&[0; 4]);
+        bytes.extend_from_slice(&[1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        bytes.extend_from_slice(&[0xff; 4]);
+
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let mut reader = reader_over(&ctx, &bytes);
+        reader.open.push(("moRefAtAngleData_c".into(), 0));
+        assert!(refplndata(&mut reader).is_err());
+        assert!(!reader.st.sk.byref());
+    }
+}
