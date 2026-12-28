@@ -150,9 +150,7 @@ pub(crate) fn decode_part<'a>(
     let prop_meta = parsed_part
         .as_ref()
         .zip(readable(container.stream(ctx, PROPERTIES_STREAM))?)
-        .and_then(|(part, stream)| {
-            crate::properties::read_and_verify(stream, part, DocumentKind::Part)
-        });
+        .and_then(|(part, stream)| crate::properties::read_and_verify(stream, part, true));
     let light_config_carried = parsed_part
         .as_ref()
         .zip(readable(container.stream(ctx, LIGHT_CONFIGURATION_STREAM))?)

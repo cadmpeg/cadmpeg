@@ -1281,16 +1281,16 @@ impl Reader<'_, '_> {
         }
         let at = Evaluated::State(Position::After(Member::Feature(feature.clone())));
         found.corner_solids.extend(self.broken_corner(index, state));
+        let lookup = resolved::StateLookup::new(state, identities);
         for next in self.features.iter().skip(index).skip(1) {
             let corners = self
                 .corner_breaks
                 .get(&next.id)
                 .filter(|_| !next.is_stateless());
-            let resolution = resolved::resolve_operation(
+            let resolution = resolved::resolve_operation_in(
                 self.ctx,
                 corners.unwrap_or(&next.definition.operation),
-                state,
-                identities,
+                &lookup,
             )?;
             if corners.is_some() {
                 if let (Some((operation, derived)), false) =

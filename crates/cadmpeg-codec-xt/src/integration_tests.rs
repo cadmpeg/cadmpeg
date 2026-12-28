@@ -817,3 +817,118 @@ fn a_rejected_intersection_construction_charges_a_loss_that_counts_it() {
             && loss.message.contains("1 with missing support")
     }));
 }
+
+fn unix_xmt_preamble(format: &str, filename: &str, newline: &str) -> Vec<u8> {
+    let pad = |head: &str| format!("{head}{}", "*".repeat(80 - head.len()));
+    let mut out = Vec::new();
+    for line in [
+        pad("**ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"),
+        pad("**PARASOLID !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~0123456789"),
+        format!("**PART1;MC=x86_64;OS=Linux;FORMAT={format};GUISE=transmit;FILE={filename};"),
+        "**PART2;SCH=SCH_999_13006;USFLD_SIZE=0;".to_owned(),
+        "**PART3;".to_owned(),
+        pad("**END_OF_HEADER"),
+    ] {
+        out.extend_from_slice(line.as_bytes());
+        out.extend_from_slice(newline.as_bytes());
+    }
+    out
+}
+
+#[test]
+fn xmt_bin_companion_stream_detects_inspects_decodes_and_writes_like_x_b() {
+    use cadmpeg_core::container::ContainerRole;
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    use cadmpeg_ir::codec::Confidence;
+
+    let mut xmt_bin = unix_xmt_preamble("binary", "cube.xmt_bin", "\n");
+    xmt_bin.extend_from_slice(&cube_stream());
+
+    assert_eq!(crate::detect::confidence(&xmt_bin), Confidence::High);
+
+    let summary = XtCodec
+        .inspect(&mut Cursor::new(&xmt_bin), &InspectOptions::default())
+        .expect("xmt_bin inspects");
+    assert_eq!(
+        summary.dialects().unwrap().primary().dialect(),
+        &XT_TRANSMIT_BINARY
+    );
+    assert_eq!(summary.entries.len(), 2);
+    assert_eq!(
+        summary.entries[0]
+            .attributes
+            .get("preamble.1.FILE")
+            .map(String::as_str),
+        Some("cube.xmt_bin")
+    );
+    assert_eq!(summary.entries[1].role, ContainerRole::ParasolidStream);
+
+    let decoded = decode(&xmt_bin).expect("xmt_bin decodes");
+    let baseline = decode(&cube_file()).expect("x_b decodes");
+    let source = decoded.ir().source.as_ref().unwrap();
+    assert_eq!(source.format(), "xt");
+    assert_eq!(source.dialect().unwrap().dialect(), &XT_TRANSMIT_BINARY);
+    assert_eq!(
+        source.attributes.get("preamble.1.FILE").map(String::as_str),
+        Some("cube.xmt_bin")
+    );
+    assert_eq!(
+        cadmpeg_core::serde_erase::json::to_value(&decoded.ir().geometry).unwrap(),
+        cadmpeg_core::serde_erase::json::to_value(&baseline.ir().geometry).unwrap()
+    );
+
+    let plan = XtCodec
+        .plan(EncodeInput::new(decoded.ir(), None).with_target(TargetRequest::Unnamed))
+        .expect("default xt target writes neutral-binary transmit stream");
+    let mut written = Vec::new();
+    plan.write_to(&mut written).expect("write succeeds");
+    assert_eq!(crate::detect::confidence(&written), Confidence::High);
+    let round_tripped = decode(&written).expect("written binary stream decodes");
+    assert_eq!(round_tripped.ir().geometry.bodies.len(), 1);
+    assert_eq!(round_tripped.ir().geometry.faces.len(), 6);
+    assert_eq!(round_tripped.ir().geometry.edges.len(), 12);
+    assert_eq!(round_tripped.ir().geometry.vertices.len(), 8);
+}
+
+#[test]
+fn xmt_txt_companion_stream_detects_inspects_and_decodes_like_x_t() {
+    use cadmpeg_core::container::ContainerRole;
+    use cadmpeg_ir::codec::Confidence;
+    use cadmpeg_parasolid::test_support::transmit::wrap_text_lines;
+
+    let mut xmt_txt = unix_xmt_preamble("text", "wire.xmt_txt", "\n");
+    xmt_txt.extend_from_slice(&wrap_text_lines(TRANSFERABLE_WIRE_TEXT, 80, "\n"));
+
+    assert_eq!(crate::detect::confidence(&xmt_txt), Confidence::High);
+
+    let summary = XtCodec
+        .inspect(&mut Cursor::new(&xmt_txt), &InspectOptions::default())
+        .expect("xmt_txt inspects");
+    assert_eq!(
+        summary.dialects().unwrap().primary().dialect(),
+        &XT_TRANSMIT_TEXT
+    );
+    assert_eq!(summary.entries.len(), 2);
+    assert_eq!(
+        summary.entries[0]
+            .attributes
+            .get("preamble.1.FILE")
+            .map(String::as_str),
+        Some("wire.xmt_txt")
+    );
+    assert_eq!(summary.entries[1].role, ContainerRole::BrepText);
+
+    let decoded = decode(&xmt_txt).expect("xmt_txt decodes");
+    let baseline = decode(&text_file()).expect("x_t decodes");
+    let source = decoded.ir().source.as_ref().unwrap();
+    assert_eq!(source.format(), "xt");
+    assert_eq!(source.dialect().unwrap().dialect(), &XT_TRANSMIT_TEXT);
+    assert_eq!(
+        source.attributes.get("preamble.1.FILE").map(String::as_str),
+        Some("wire.xmt_txt")
+    );
+    assert_eq!(
+        cadmpeg_core::serde_erase::json::to_value(&decoded.ir().geometry).unwrap(),
+        cadmpeg_core::serde_erase::json::to_value(&baseline.ir().geometry).unwrap()
+    );
+}

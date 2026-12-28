@@ -59,7 +59,7 @@ pub(crate) enum RowFault {
     Unread,
 }
 
-use crate::psb::{complete_compact, expect};
+use crate::psb::{complete_compact, expect, raw_array_header, RawArrayHeader};
 use crate::scalar;
 use RowFault::{Broken, Unread};
 
@@ -130,11 +130,11 @@ fn config_names(payload: &[u8]) -> std::collections::BTreeMap<u32, String> {
         };
         let value = &payload[start..start + length];
         let after = start + length + 1;
-        let Some((id, after_id)) = crate::psb::complete_compact_int(payload, after) else {
+        let Some((id, after_id)) = crate::psb::compact_int(payload, after) else {
             from = at + 1;
             continue;
         };
-        let Some((ref_type, end)) = crate::psb::complete_compact_int(payload, after_id) else {
+        let Some((ref_type, end)) = crate::psb::compact_int(payload, after_id) else {
             from = after_id.max(at + 1);
             continue;
         };
@@ -154,11 +154,13 @@ pub(crate) fn member_table(payload: &[u8]) -> Option<MemberTable> {
     let start = crate::psb::exactly_one_match(payload, MEMBERS_FIELD)?;
     let mut view = View::over_retained(payload);
     view.seek(start.checked_add(MEMBERS_FIELD.len())?)?;
-    expect(&mut view, &[0xf1, 0xf8])?;
-    let declared = complete_compact(&mut view)?;
-    expect(&mut view, &[0xf7])?;
-    let element = complete_compact(&mut view)?;
-    expect(&mut view, &[0xfb, 0xe3])?;
+    expect(&mut view, &[0xf1])?;
+    let RawArrayHeader {
+        count: declared,
+        class: element,
+        ..
+    } = raw_array_header(&mut view, complete_compact, complete_compact)?;
+    expect(&mut view, &[0xe3])?;
     let configs = config_names(payload);
     let mut table = MemberTable {
         offset: start,
@@ -391,7 +393,10 @@ fn frame_slots(view: &mut View<'_>, slots: &mut [f64]) -> Result<(), RowFault> {
             let previous = *slots
                 .get(filled.checked_sub(1).ok_or(Broken)?)
                 .ok_or(Broken)?;
-            let end = filled.checked_add(usize::from(head - 0xe3)).ok_or(Broken)?;
+            let at = view.read_len().checked_sub(1).ok_or(Broken)?;
+            let (count, _) =
+                crate::psb::repeat_run(view.window(), at, |_, _| None).ok_or(Broken)?;
+            let end = filled.checked_add(count).ok_or(Broken)?;
             slots.get_mut(filled..end).ok_or(Broken)?.fill(previous);
             filled = end;
             continue;
