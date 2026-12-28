@@ -72,24 +72,71 @@ fn the_start_of_a_gzip_stream_expands_from_a_prefix_of_it() {
 }
 
 #[test]
-fn a_single_gzip_member_refuses_reserved_flags_and_trailing_members() {
-    let mut reserved = gzip_member(b"payload");
-    reserved[3] = 0x80;
-    let mut two_members = gzip_member(b"first");
-    two_members.extend(gzip_member(b"second"));
-    for stream in [reserved, two_members] {
+fn a_single_gzip_member_expands_plain_empty_and_optional_header_bytes() {
+    for plain in [b"structure".as_slice(), b"".as_slice()] {
+        let stream = gzip_member(plain);
         with_root(&stream, &DecodePolicy::default(), |ctx, root| {
-            assert!(matches!(
-                inflate_gzip_member(ctx, root),
-                Err(CodecError::Malformed(_))
-            ));
+            assert_eq!(
+                inflate_gzip_member(ctx, root).expect("one member").window(),
+                plain
+            );
         });
     }
-    let single = gzip_member(b"payload");
-    with_root(&single, &DecodePolicy::default(), |ctx, root| {
+    let plain = gzip_member(b"payload");
+    let mut header = plain[..3].to_vec();
+    header.push(0x02 | 0x04 | 0x08 | 0x10);
+    header.extend_from_slice(&plain[4..10]);
+    header.extend_from_slice(&[3, 0, b'x', b'y', b'z']);
+    header.extend_from_slice(b"name\0comment\0");
+    let hcrc = u16::try_from(cadmpeg_test_support::zip_fixture::crc32(&header) & 0xffff).unwrap();
+    header.extend_from_slice(&hcrc.to_le_bytes());
+    header.extend_from_slice(&plain[10..]);
+    with_root(&header, &DecodePolicy::default(), |ctx, root| {
         assert_eq!(
-            inflate_gzip_member(ctx, root).expect("one member").window(),
+            inflate_gzip_member(ctx, root)
+                .expect("optional header fields")
+                .window(),
             b"payload"
         );
     });
+}
+
+#[test]
+fn a_single_gzip_member_refuses_damaged_headers_trailers_and_trailing_members() {
+    let member = gzip_member(b"payload");
+    let last = member.len() - 1;
+    let mut wrong_crc = member.clone();
+    wrong_crc[last - 4] ^= 1;
+    let mut wrong_size = member.clone();
+    wrong_size[last] ^= 1;
+    let mut wrong_magic = member.clone();
+    wrong_magic[1] = 0;
+    let mut wrong_method = member.clone();
+    wrong_method[2] = 7;
+    let mut reserved = member.clone();
+    reserved[3] = 0x80;
+    let mut trailing = member.clone();
+    trailing.push(0);
+    let mut two_members = gzip_member(b"first");
+    two_members.extend(gzip_member(b"second"));
+    for stream in [
+        wrong_crc,
+        wrong_size,
+        wrong_magic,
+        wrong_method,
+        reserved,
+        trailing,
+        two_members,
+        member[..12].to_vec(),
+    ] {
+        with_root(&stream, &DecodePolicy::default(), |ctx, root| {
+            assert!(
+                matches!(
+                    inflate_gzip_member(ctx, root),
+                    Err(CodecError::Malformed(_))
+                ),
+                "{stream:02x?}"
+            );
+        });
+    }
 }

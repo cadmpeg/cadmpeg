@@ -76,8 +76,6 @@ const CARRIER_DISTANCE_FACTOR: f64 = 2.0;
 
 const CARRIER_SAMPLES: u32 = 64;
 
-const CARRIER_SAMPLES_PER_SPAN: u32 = 16;
-
 const CARRIER_REFINEMENTS: u32 = 48;
 
 const SURFACE_PROJECTION_WORK: usize = 1_000_000;
@@ -1117,23 +1115,18 @@ fn sampled_curve_distance(
                 .map_or(f64::INFINITY, |at| Point3::distance(at.get(), point)),
         )
     };
-    let nearest = match solved {
-        Some(SolvedCurveGeometry::Nurbs(nurbs)) => minimum::sampled_spans(
-            [low, high],
-            nurbs.knots().as_slice(),
-            CARRIER_SAMPLES_PER_SPAN,
-            CARRIER_REFINEMENTS,
-            f64::NEG_INFINITY,
-            distance_at,
-        )?,
-        _ => minimum::sampled(
-            [low, high],
-            CARRIER_SAMPLES,
-            CARRIER_REFINEMENTS,
-            f64::NEG_INFINITY,
-            distance_at,
-        )?,
+    let (knots, samples) = match solved {
+        Some(SolvedCurveGeometry::Nurbs(nurbs)) => (nurbs.knots().as_slice(), CARRIER_SAMPLES / 4),
+        _ => (&[][..], CARRIER_SAMPLES),
     };
+    let nearest = minimum::sampled_spans(
+        [low, high],
+        knots,
+        samples,
+        CARRIER_REFINEMENTS,
+        f64::NEG_INFINITY,
+        distance_at,
+    )?;
     Ok(nearest.map(|nearest| nearest.value))
 }
 

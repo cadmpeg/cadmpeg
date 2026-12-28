@@ -8,9 +8,7 @@ use cadmpeg_check::draft::ModelDraft;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::disjoint_set;
-use cadmpeg_ir::eval::end_order::{
-    clamped_edge_tolerance, sense_from_arc_length, EDGE_SNAP_LENGTH_FRACTION,
-};
+use cadmpeg_ir::eval::end_order::{clamped_edge_tolerance, sense_from_arc_length};
 use cadmpeg_ir::eval::{finite_or_refusal, ModelSurfaceEvaluator};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
@@ -1024,11 +1022,14 @@ fn sample_edge_descriptor(
                 .map_or(0.0, PositiveLength::get),
         );
     let e_tol = edge.tolerance.map_or(0.0, PositiveLength::get);
-    let tol = e_tol
-        .max(v_tol)
-        .max(ws.face_slots[face_idx].tolerance)
-        .max(MIN_SEW_TOLERANCE_MM)
-        .min(length * EDGE_SNAP_LENGTH_FRACTION);
+    let tol = clamped_edge_tolerance(
+        e_tol
+            .max(v_tol)
+            .max(ws.face_slots[face_idx].tolerance)
+            .max(MIN_SEW_TOLERANCE_MM),
+        length,
+        length,
+    );
     let [aabb_min, aabb_max] = extent(samples.iter().copied());
     Ok(Some(EdgeDescriptor {
         edge_id: edge_id.clone(),
@@ -1384,7 +1385,7 @@ fn edges_match(
                 &right.samples,
                 right.length,
                 EDGE_SAMPLES,
-            ) == Sense::Reversed
+            ) == Some(Sense::Reversed)
         }
         (_, opposite) => opposite,
     };
@@ -1458,13 +1459,7 @@ fn build_multi_group<'entry>(
 ) -> Result<SewnGroup<'entry>, CodecError> {
     let coedges_by_edge = collect_component_edge_coedges(ws, component);
     let orientable = orient_component(ws, component, &coedges_by_edge);
-    let mut balance = cadmpeg_ir::topology::edge_balance::EdgeBalance::default();
-    for (edge, uses) in &coedges_by_edge {
-        for (_, coedge_id) in uses {
-            balance.add(edge, ws.coedges[coedge_id].sense);
-        }
-    }
-    let closed_manifold = balance.closes() == Some(true);
+    let closed_manifold = component_is_closed(&coedges_by_edge, &ws.coedges);
     let mut is_solid = false;
     if closed_manifold && orientable {
         if let Some(volume) = component_signed_volume(ws, component, carrier_index, ctx)? {
@@ -1836,6 +1831,19 @@ fn assemble_component_draft(
     draft.geometry_mut().bodies.push(Body::new(body_id, kind));
     draft.model_mut().finalize();
     Ok(draft)
+}
+
+fn component_is_closed(
+    coedges_by_edge: &BTreeMap<EdgeId, Vec<(usize, CoedgeId)>>,
+    coedges: &BTreeMap<CoedgeId, Coedge>,
+) -> bool {
+    let mut balance = cadmpeg_ir::topology::edge_balance::EdgeBalance::default();
+    for (edge, uses) in coedges_by_edge {
+        for (_, coedge_id) in uses {
+            balance.add(edge, coedges[coedge_id].sense);
+        }
+    }
+    balance.closes() == Some(true)
 }
 
 #[cfg(test)]

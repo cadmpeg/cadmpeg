@@ -26,7 +26,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::CodecError;
 
-use super::eval::NEAREST_POINT_WORK;
+use super::eval::nearest_point_work;
 use super::model::{CurveGeometry, ExactModel, Face, Vec2, Vec3};
 use super::resolve::{
     band_winding, closure_gap, coedge_geometry, domain_periods, domain_point, edges_along,
@@ -427,23 +427,29 @@ impl EdgeShape {
             .collect::<Option<Vec<Vec3>>>()?;
         let ends = [at(0.0)?, at(1.0)?];
         let samples = match curve {
-            CurveGeometry::Line { .. } => ends.iter().copied().map(Point3::from).collect(),
+            CurveGeometry::Line { .. } => Vec::new(),
             CurveGeometry::Bspline(bspline) => {
-                let mut params = Vec::new();
-                let mut start = low;
+                let mut breaks = vec![low];
                 for knot in bspline
                     .knots
                     .iter()
                     .copied()
                     .filter(|knot| *knot > low && *knot < high)
-                    .chain(std::iter::once(high))
                 {
-                    if knot <= start {
-                        continue;
+                    if breaks.last().is_some_and(|prev| knot > *prev) {
+                        breaks.push(knot);
                     }
-                    params.push(start);
-                    params.push(start.midpoint(knot));
-                    start = knot;
+                }
+                breaks.push(high);
+                let per_span = ARC_LENGTH_DIVISIONS.div_ceil(breaks.len() - 1).max(1);
+                let mut params = Vec::new();
+                for pair in breaks.windows(2) {
+                    let (a, b) = (pair[0], pair[1]);
+                    for step in 0..per_span {
+                        let fraction = f64::from(u32::try_from(step).ok()?)
+                            / f64::from(u32::try_from(per_span).ok()?);
+                        params.push(a + (b - a) * fraction);
+                    }
                 }
                 params.push(high);
                 params
@@ -459,10 +465,14 @@ impl EdgeShape {
                 })
                 .collect::<Option<Vec<Point3>>>()?,
         };
-        let length: f64 = samples
-            .windows(2)
-            .map(|pair| pair[0].distance(pair[1]))
-            .sum();
+        let length: f64 = if samples.is_empty() {
+            distance(ends[0], ends[1])
+        } else {
+            samples
+                .windows(2)
+                .map(|pair| pair[0].distance(pair[1]))
+                .sum()
+        };
         let finite = ends
             .iter()
             .chain(&interior)
@@ -557,26 +567,39 @@ fn coincident_partners(
                         &other_shape.samples,
                         other_shape.length,
                         ARC_LENGTH_DIVISIONS,
-                    ) == Sense::Forward
+                    ) != Some(Sense::Reversed)
                 }
             };
-            let matched = shape
-                .interior
-                .iter()
-                .zip(if same {
-                    other_shape.interior.clone()
-                } else {
-                    other_shape.interior.iter().rev().copied().collect()
-                })
-                .map(|(a, b)| distance(*a, b))
-                .fold(0.0_f64, f64::max);
+            let matched = if same {
+                shape
+                    .interior
+                    .iter()
+                    .zip(other_shape.interior.iter())
+                    .map(|(a, b)| distance(*a, *b))
+                    .fold(0.0_f64, f64::max)
+            } else {
+                shape
+                    .interior
+                    .iter()
+                    .zip(other_shape.interior.iter().rev())
+                    .map(|(a, b)| distance(*a, *b))
+                    .fold(0.0_f64, f64::max)
+            };
             let gap = if matched <= tolerance {
                 matched
             } else {
-                // The searches from the samples of both curves.
-                let charged = usize::try_from(NEAREST_POINT_WORK)
-                    .is_ok_and(|search| budget.charge_by(2 * PARTNER_FRACTIONS.len() * search));
-                if !charged {
+                // The searches from the samples of both curves, scaled by knot spans.
+                let Some(work) = nearest_point_work(&model.edges[*edge].geometry, shape.interval)
+                    .zip(nearest_point_work(
+                        &model.edges[*other].geometry,
+                        other_shape.interval,
+                    ))
+                    .and_then(|(a, b)| a.checked_add(b))
+                    .and_then(|sum| sum.checked_mul(PARTNER_FRACTIONS.len()))
+                else {
+                    break 'edges;
+                };
+                if !budget.charge_by(work) {
                     break 'edges;
                 }
                 let Some(gap) =

@@ -18,7 +18,7 @@ use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::ids::{CurveId, EdgeId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
-use cadmpeg_ir::math::minimum::{sampled, sampled_spans};
+use cadmpeg_ir::math::minimum::sampled_spans;
 use cadmpeg_ir::math::period::whole_periods;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point3;
@@ -41,7 +41,6 @@ const EDGE_WORK: usize = 1 << 28;
 /// Golden-section steps of a curve-parameter projection.
 const NEAREST_STEPS: u32 = 100;
 const NEAREST_SAMPLES: u32 = 64;
-const NEAREST_SAMPLES_PER_SPAN: u32 = 16;
 const PCURVE_MISMATCH: f64 = 1e-3;
 const JUNCTION_POINT_RATIO: f64 = 1e-9;
 const JUNCTION_GAP_RATIO: f64 = 1e-2;
@@ -190,21 +189,17 @@ impl Sampler<'_, '_> {
             let on = self.curve_point(curve, t)?;
             Ok(on.map_or(f64::INFINITY, |on| distance(on, point)))
         };
-        let nearest = match self
+        let (knots, samples) = match self
             .index
             .curves(curve.as_str(), StandardIndex)
             .and_then(|carrier| carrier.geometry.solved())
         {
-            Some(SolvedCurveGeometry::Nurbs(nurbs)) => sampled_spans(
-                domain,
-                nurbs.knots().as_slice(),
-                NEAREST_SAMPLES_PER_SPAN,
-                NEAREST_STEPS,
-                0.0,
-                gap,
-            )?,
-            _ => sampled(domain, NEAREST_SAMPLES, NEAREST_STEPS, 0.0, gap)?,
+            Some(SolvedCurveGeometry::Nurbs(nurbs)) => {
+                (nurbs.knots().as_slice(), NEAREST_SAMPLES / 4)
+            }
+            _ => (&[][..], NEAREST_SAMPLES),
         };
+        let nearest = sampled_spans(domain, knots, samples, NEAREST_STEPS, 0.0, gap)?;
         Ok(nearest.map(|nearest| (nearest.parameter, nearest.value)))
     }
 
