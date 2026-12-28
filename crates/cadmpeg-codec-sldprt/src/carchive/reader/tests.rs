@@ -392,17 +392,19 @@ fn the_edge_of_a_contour_names_its_curve_and_the_curves_at_its_ends() {
 fn a_profile_takes_the_parts_of_its_chooser_or_else_those_of_its_sketch() {
     let ctx = service_decode_context();
     let bytes = [0; 128];
-    let selected = |chooser: bool| {
+    // The stream position up to which the parts stand, the feature being read from 30 on.
+    let selected = |chooser: bool, earlier: bool, parts: usize| {
         let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
         reader.p = bytes.len();
-        for (end, curve) in [(20, 1), (50, 2), (90, 3)] {
+        let chains = [(20, 1), (50, 2), (90, 3)].into_iter();
+        for (end, curve) in chains.filter(|(end, _)| *end <= parts) {
             reader.sketch_chains.push(SketchChain {
                 end,
                 contour: 1,
                 curves: vec![curve],
             });
         }
-        for at in [5, 45, 85] {
+        for at in [5, 45, 85].into_iter().filter(|at| *at < parts) {
             let curves = Vec::new();
             reader.region_contours.push(WalkedContour { at, curves });
         }
@@ -416,15 +418,34 @@ fn a_profile_takes_the_parts_of_its_chooser_or_else_those_of_its_sketch() {
             let span = 80..100;
             reader.contour_holders.push((ContourHolder::Chooser, span));
         }
+        if earlier {
+            reader.shared_sketches.push(("Sketch1".to_owned(), 7));
+            reader.positions.insert(7, 2);
+            reader.ends.insert(2, 30);
+        }
         reader.note_selection(30, &V::map([("name", V::from("Sketch1"))]));
-        let [selection] = &reader.selections[..] else {
-            panic!("one selection: {:?}", reader.selections);
-        };
+        let selection = reader.selections.first()?;
+        assert_eq!(reader.selections.len(), 1);
         let regions = selection.regions.iter();
         let boxed = regions.map(|region| region.around.is_some()).collect();
-        (selection.chains.clone(), boxed, selection.chosen)
+        Some((selection.chains.clone(), boxed, selection.chosen))
     };
-    assert_eq!(selected(true), (vec![vec![3]], vec![true], true));
+    assert_eq!(
+        selected(true, false, 100),
+        Some((vec![vec![3]], vec![true], true))
+    );
     // The feature does not take the chain in the region, and one box is not that of two contours.
-    assert_eq!(selected(false), (vec![vec![3]], vec![false, false], false));
+    assert_eq!(
+        selected(false, false, 100),
+        Some((vec![vec![3]], vec![false, false], false))
+    );
+    // The feature names a sketch object before it, and takes its own parts where it holds some.
+    for chooser in [true, false] {
+        let own = selected(chooser, false, 100);
+        assert_eq!(selected(chooser, true, 100), own);
+    }
+    let before = (vec![vec![1]], vec![false], false);
+    assert_eq!(selected(false, true, 30), Some(before));
+    // A chooser that names nothing gives no parts of another object.
+    assert_eq!(selected(true, true, 30), None);
 }
