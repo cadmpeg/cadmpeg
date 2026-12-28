@@ -5,7 +5,7 @@
 use super::one_side_recipes::{bind_recipe, bind_recipe_updating, Names};
 use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalPersistentSubentityTag,
-    AsmHistoricalRelation, AsmHistoricalTopology,
+    AsmHistoricalPickTags, AsmHistoricalRelation, AsmHistoricalTopology,
 };
 use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
@@ -218,6 +218,67 @@ fn a_clause_runs_against_the_loops_of_its_faces() {
     let mixed = program(&PLAIN, [&[0, 2, 1], &[0, 3, 1]]);
     let (clause_edges, edge, notes) = read(&mixed, &REFERENCES, &NAMES, &[LEFT, RIGHT]);
     assert_eq!((clause_edges, edge, notes), (vec![], None, vec![]));
+}
+
+#[test]
+fn one_clause_that_fits_an_end_tells_mirrored_edges_apart() {
+    let read_ends = |clauses: [&[i32]; 2], names: &[(i64, &str, &[i64])]| {
+        read(
+            &program(&PLAIN, clauses),
+            &REFERENCES,
+            names,
+            &[LEFT, RIGHT],
+        )
+    };
+    // The faces around the other end of the edge changed after the pick.
+    let changed = &[0, 3, 0, 1][..];
+    for (clause, edge) in [([0, 2, 1], LEFT), ([1, 2, 0], RIGHT)] {
+        for clauses in [[&clause[..], changed], [changed, &clause[..]]] {
+            let (clause_edges, selected, notes) = read_ends(clauses, &NAMES);
+            assert_eq!((clause_edges, selected), (vec![], Some(edge)));
+            assert_eq!(notes.len(), 1, "{notes:?}");
+        }
+    }
+    // The clauses fit the ends of different edges, or no end.
+    for clauses in [[&[0, 2, 1][..], &[0, 3, 1]], [changed, changed]] {
+        assert_eq!(read_ends(clauses, &NAMES).1, None, "{clauses:?}");
+    }
+    // The right edge has no end like the one of the clause.
+    let mut other_end = NAMES;
+    other_end[3].1 = "other";
+    assert_eq!(read_ends([&[0, 2, 1], changed], &other_end).1, None);
+}
+
+#[test]
+fn one_clause_selects_no_edge_that_the_tags_of_the_picks_exclude() {
+    // The first clause fits the left edge. The operand has the record index 20,
+    // and 30 is another member of its scope.
+    let read = |left: &[u32], right: &[u32]| {
+        let mut before = block(&NAMES, &[]);
+        before.pick_tags = [(LEFT, left), (RIGHT, right)]
+            .into_iter()
+            .map(|(entity_ref, picks)| AsmHistoricalPickTags {
+                entity_ref,
+                entity_kind: AsmHistoricalEntityKind::Edge,
+                picks: picks.to_vec(),
+            })
+            .collect();
+        let (operand, notes) = bind_recipe(
+            DesignFeatureKind::Fillet,
+            &program(&PLAIN, [&[0, 2, 1], &[0, 3, 0, 1]]),
+            &REFERENCES,
+            before,
+            block(&NAMES, &[LEFT, RIGHT]),
+        );
+        (operand.resolved_edge_slot, notes.len())
+    };
+    assert_eq!(read(&[], &[]), (Some(LEFT), 1));
+    assert_eq!(read(&[20], &[20]), (Some(LEFT), 1));
+    assert_eq!(read(&[20], &[20, 30]), (Some(LEFT), 1));
+    // The left edge is the one tagged edge of the other member.
+    assert_eq!(read(&[20, 30], &[20]), (None, 0));
+    // The one tagged edge of the operand is the other edge.
+    assert_eq!(read(&[30], &[20]), (Some(RIGHT), 0));
 }
 
 #[test]

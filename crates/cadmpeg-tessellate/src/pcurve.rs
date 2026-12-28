@@ -140,7 +140,7 @@ impl Derivation<'_, '_, '_, '_, '_> {
                     cadmpeg_ir::eval::CurveDerivative::First,
                 )
             })
-            .map(|tangent| tangent.map(cadmpeg_ir::units::FiniteVector3::get));
+            .map(|tangent| tangent.map(cadmpeg_ir::scalar::FiniteVector3::get));
         }
         let [low, high] = self.range;
         let step = (high - low) * DIFFERENCE_STEP;

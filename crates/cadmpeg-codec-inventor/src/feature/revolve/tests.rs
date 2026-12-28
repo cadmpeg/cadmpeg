@@ -42,7 +42,7 @@ mod axis_side {
     use cadmpeg_ir::design::ids::SketchId;
     use cadmpeg_ir::design::ops::sketch::PlanarCurve;
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::units::FinitePoint2;
+    use cadmpeg_ir::scalar::FinitePoint2;
     use cadmpeg_test_support::ids::mint;
 
     fn sketch(profiles: Vec<Vec<CurveUse>>) -> ReadSketch {
@@ -206,7 +206,7 @@ mod axis_side {
         let angle = |degrees: f64| cadmpeg_ir::scalar::Angle::new(degrees.to_radians());
         let ellipse = |height: f64, range: Option<[f64; 2]>| PlanarCurve::Ellipse {
             center: point(0.0, height),
-            major: cadmpeg_ir::units::UnitVector2::new([1.0, 0.0]).expect("axis"),
+            major: cadmpeg_ir::scalar::UnitVector2::new([1.0, 0.0]).expect("axis"),
             radii: [3.0, 1.0]
                 .map(|radius| cadmpeg_ir::scalar::PositiveLength::new(radius).expect("radius")),
             range: range.map(|ends| ends.map(|end| angle(end).expect("angle"))),

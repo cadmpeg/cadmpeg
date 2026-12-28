@@ -4,7 +4,8 @@ use super::*;
 use cadmpeg_core::decode::{DecodeArena, DecodeDepth, DecodePolicy};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::topology::{EdgeCarrier, ParameterInterval, Point};
+use cadmpeg_ir::scalar::ParameterInterval;
+use cadmpeg_ir::topology::{EdgeCarrier, Point};
 use cadmpeg_test_support::cacheless::{
     state_first_edge_as_an_ellipse_offset, state_first_edge_as_an_offset,
 };
@@ -55,7 +56,7 @@ fn edge_on_an_ellipse_offset(parameters: [f64; 2]) -> (CadIr, CurveId, [Point3; 
         let row = ir.geometry.points.iter_mut().find(|row| row.id == point);
         *row.expect("the point of the vertex") = Point::new(point, place, None);
     }
-    (ir, curve, places.map(cadmpeg_ir::units::FinitePoint3::get))
+    (ir, curve, places.map(cadmpeg_ir::scalar::FinitePoint3::get))
 }
 
 #[test]

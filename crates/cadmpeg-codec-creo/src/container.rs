@@ -3010,13 +3010,14 @@ pub(crate) fn scan_bytes<'a>(
     )?;
     let cross_prototypes_per_section =
         surface_prototypes_per_section(ctx, cross_sections(sections), &mut prototype_refusals)?;
-    let (_, nonvisible_surface_parameters) = surface_parameters_for_section_rows(
-        ctx,
-        nonvisible_geometry_sections.iter(),
-        &nonvisible_rows_per_section,
-        &nonvisible_prototypes_per_section,
-        &mut local_work_cap_losses,
-    )?;
+    let (nonvisible_params_per_section, nonvisible_surface_parameters) =
+        surface_parameters_for_section_rows(
+            ctx,
+            nonvisible_geometry_sections.iter(),
+            &nonvisible_rows_per_section,
+            &nonvisible_prototypes_per_section,
+            &mut local_work_cap_losses,
+        )?;
     let (model_params_per_section, surface_parameters) = surface_parameters_for_section_rows(
         ctx,
         model_geometry_sections.iter(),
@@ -3317,7 +3318,21 @@ pub(crate) fn scan_bytes<'a>(
     let feature_choices = feature::rows::choices(&feature_rows)?;
     let feature_choice_fields = feature::rows::choice_fields(&feature_choices)?;
     let depdb_recipe_rows = depdb_recipe_rows(sections)?;
-    let feature_geometry_tables = feature_geometry_tables(&feature_rows, &depdb_recipe_rows)?;
+    let section_owner_rows = sections
+        .iter()
+        .filter(|section| section.section.name() == "AllFeatur")
+        .flat_map(|section| {
+            feature::rows::section_owner_rows(section.region, section.section.offset())
+        })
+        .collect::<Vec<_>>();
+    let mut feature_geometry_tables = feature_geometry_tables(&feature_rows, &depdb_recipe_rows)?;
+    for table in feature::rows::geometry_tables(&section_owner_rows)? {
+        if table.kind.datum_ids().is_some() {
+            feature_geometry_tables.retain(|existing| existing.offset != table.offset);
+            feature_geometry_tables.push(table);
+        }
+    }
+    feature_geometry_tables.sort_by_key(|table| table.offset);
     let feature_loop_history_entries =
         feature::rows::loop_history_entries(&feature_rows, &feature_geometry_tables)?;
     let feature_entity_tables = feature_entity_tables(sections, &feature_ids, &surface_rows);
@@ -3343,6 +3358,13 @@ pub(crate) fn scan_bytes<'a>(
         |_| true,
     )?;
     let (feature_definitions, raw_replay_definitions) = feature_definitions_and_replays(sections)?;
+    let feature_definitions = feature::definitions::section_owners::reconcile(
+        feature_definitions,
+        &raw_replay_definitions,
+        &feature_geometry_tables,
+        &section_owner_rows,
+        &mut local_work_cap_losses,
+    );
     let feature_definitions = feature::definitions::bind_definition_owners(
         feature_definitions,
         &feature_geometry_tables,
@@ -3368,7 +3390,7 @@ pub(crate) fn scan_bytes<'a>(
     let replay_definitions = feature::definitions::bind_definition_owners(
         replay_definitions,
         &feature_geometry_tables,
-        &claimed_definition_owners,
+        &feature::definitions::section_claims(&feature_definitions, &feature_geometry_tables),
     );
     append_feature_definitions(&mut feature_definitions, replay_definitions);
     feature_definitions
@@ -3456,19 +3478,35 @@ pub(crate) fn scan_bytes<'a>(
     )?;
     let feature_revolution_extents =
         feature::rows::revolution_extents(&feature_rows, &model_dimensions);
-    let feature_section_transforms = placement::resolve(
+    let placement_sources = placement::PlacementSources {
+        feature_rows: &feature_rows,
+        datums: &datum_planes,
+        surface_rows: &surface_rows,
+        model_planes: &plane_local_systems,
+        outline_planes: &placement_outline_planes,
+        plane_envelopes: &plane_envelopes,
+        surface_parameters: &surface_parameters,
+        geometry_tables: &feature_geometry_tables,
+        affected_ids: &feature_affected_ids,
+    };
+    let mut feature_section_transforms = placement::resolve(
         &feature_definitions,
-        &placement::PlacementSources {
-            datums: &datum_planes,
-            surface_rows: &surface_rows,
-            model_planes: &plane_local_systems,
-            outline_planes: &placement_outline_planes,
-            plane_envelopes: &plane_envelopes,
-            surface_parameters: &surface_parameters,
-            geometry_tables: &feature_geometry_tables,
-            affected_ids: &feature_affected_ids,
-        },
+        &placement_sources,
         &feature_entity_tables,
+    );
+    let hidden_planes = plane_local_systems_for_section_data(
+        ctx,
+        nonvisible_geometry_sections.iter(),
+        &nonvisible_rows_per_section,
+        &nonvisible_params_per_section,
+        &mut local_work_cap_losses,
+    )?;
+    placement::stored::reconcile(
+        &mut feature_section_transforms,
+        &feature_definitions,
+        &placement_sources,
+        &hidden_planes,
+        &mut local_work_cap_losses,
     );
     let (feature_entities, feature_entity_references) = feature_entity_graph(sections)?;
     let declared_body_count = geomlists_value(sections, b"n_bodies\0");

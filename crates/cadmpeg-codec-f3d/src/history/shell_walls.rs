@@ -15,8 +15,8 @@ use cadmpeg_f3d_native::records::topology::construction::{
 };
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
-use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology::parallel;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 const MM_PER_CM: f64 = 10.0;

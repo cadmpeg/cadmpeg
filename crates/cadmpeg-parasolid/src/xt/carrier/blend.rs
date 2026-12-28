@@ -38,9 +38,9 @@ use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::{FinitePoint2, FiniteVector3, UnitVector3};
 use cadmpeg_ir::topology::owners::loops_from_faces;
 use cadmpeg_ir::transform::Turn;
-use cadmpeg_ir::units::{FinitePoint2, FiniteVector3, UnitVector3};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::{BuildHasher, Hash};
 use std::sync::Arc;
@@ -223,7 +223,7 @@ pub(super) fn direct_or_model_surface_point(
     direct: impl for<'slice> FnOnce(
         cadmpeg_ir::eval::admission::EvaluationAdmission<'slice, 'slice>,
     ) -> Result<
-        cadmpeg_ir::units::FinitePoint3,
+        cadmpeg_ir::scalar::FinitePoint3,
         EvaluationFailure<Point3>,
     >,
 ) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
@@ -650,7 +650,8 @@ pub(crate) fn blend_surface_parameter_grid_with_index_and_budget(
     }
     let mut grid = Vec::new();
     for u_index in 0..=8 {
-        let Some(u) = cadmpeg_ir::math::interpolate(domain[0], domain[1], f64::from(u_index) / 8.0)
+        let Some(u) =
+            cadmpeg_ir::scalar::interpolate(domain[0], domain[1], f64::from(u_index) / 8.0)
         else {
             return Ok(None);
         };
@@ -732,9 +733,10 @@ fn spine_axis(index: &cadmpeg_ir::index::ModelIndex<'_>, spine: &CurveId) -> Foo
     let curve = index.curves(spine.as_str(), cadmpeg_ir::index::StandardIndex);
     match curve.and_then(|curve| curve.geometry.solved()) {
         Some(SolvedCurveGeometry::Nurbs(nurbs)) => {
-            cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs).map_or(FootAxis::Free, |domain| {
-                FootAxis::over(domain.into(), nurbs.periodic())
-            })
+            cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
+                .map_or(FootAxis::Free, |domain| {
+                    FootAxis::over(domain.into(), nurbs.periodic())
+                })
         }
         _ => FootAxis::Free,
     }
@@ -889,7 +891,7 @@ fn search_blend_surface_foot(
         let (u, v) = (u.get(), v.get());
         let Some(position) = point_at(u, v)?
             .filter(|position| !definitely_farther(*position, point, limit))
-            .and_then(cadmpeg_ir::units::FinitePoint3::new)
+            .and_then(cadmpeg_ir::scalar::FinitePoint3::new)
         else {
             return Ok(None);
         };
@@ -3114,7 +3116,7 @@ fn closest_contact_pcurve_parameter_with_geometry_and_budget(
     let Some((domain, periodic)) = pcurve_domain(contact_pcurve) else {
         return Ok(None);
     };
-    let Ok(interval) = cadmpeg_ir::topology::ParameterInterval::new(domain) else {
+    let Ok(interval) = cadmpeg_ir::scalar::ParameterInterval::new(domain) else {
         return Ok(None);
     };
     let normalize = |parameter: f64| {
@@ -3148,7 +3150,7 @@ fn closest_contact_pcurve_parameter_with_geometry_and_budget(
         };
     let mut best = None;
     for index in 0..=COARSE_CONTACT_PCURVE_SEARCH_INTERVALS {
-        let Some(parameter) = cadmpeg_ir::math::interpolate(
+        let Some(parameter) = cadmpeg_ir::scalar::interpolate(
             domain[0],
             domain[1],
             {
@@ -3212,7 +3214,7 @@ fn closest_contact_pcurve_parameter_with_geometry_and_budget(
             else {
                 return Ok(None);
             };
-            Ok(cadmpeg_ir::units::FinitePoint3::new(point))
+            Ok(cadmpeg_ir::scalar::FinitePoint3::new(point))
         },
         |uv| {
             cadmpeg_ir::eval::finite_or_refusal(
@@ -3252,7 +3254,7 @@ fn closest_pcurve_parameter_from_coarse_grid(
     };
     let mut closest = None;
     for index in 0..=COARSE_PCURVE_SEARCH_INTERVALS {
-        let Some(parameter) = cadmpeg_ir::math::interpolate(
+        let Some(parameter) = cadmpeg_ir::scalar::interpolate(
             domain[0],
             domain[1],
             {
@@ -3304,7 +3306,7 @@ fn closest_pcurve_parameter_from_seed(
     let Some((domain, periodic)) = pcurve_domain(pcurve) else {
         return Ok(None);
     };
-    let Ok(interval) = cadmpeg_ir::topology::ParameterInterval::new(domain) else {
+    let Ok(interval) = cadmpeg_ir::scalar::ParameterInterval::new(domain) else {
         return Ok(None);
     };
     let Some(seed) = cadmpeg_ir::scalar::FiniteReal::new(seed) else {
@@ -3323,7 +3325,8 @@ fn closest_pcurve_parameter_from_seed(
             return Ok(None);
         };
         let tangent = cadmpeg_ir::eval::finite_or_refusal(lifted.tangent)?;
-        let Some(point) = cadmpeg_ir::units::FinitePoint3::new(Point3::new(uv.u, uv.v, 0.0)) else {
+        let Some(point) = cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(uv.u, uv.v, 0.0))
+        else {
             return Ok(None);
         };
         let partials = tangent
@@ -3542,13 +3545,13 @@ fn rational_squared_distance_derivative<const DIMENSION: usize>(
         .try_fold(0.0_f64, |scale, value| {
             value.is_finite().then_some(scale.max(value.abs()))
         })?;
-    let exponent = cadmpeg_ir::math::power_of_two_bound(scale)?;
+    let exponent = cadmpeg_ir::scalar::power_of_two_bound(scale)?;
     let mut normalized_controls = Vec::new();
     normalized_controls.try_reserve_exact(controls.len()).ok()?;
     for control in controls {
         let mut normalized = *control;
         for value in &mut normalized {
-            let scaled = cadmpeg_ir::math::scale_power_of_two(*value, -exponent)?;
+            let scaled = cadmpeg_ir::scalar::scale_power_of_two(*value, -exponent)?;
             *value = scaled.get();
         }
         normalized_controls.push(normalized);
@@ -3596,31 +3599,71 @@ fn difference_controls(values: &[f64]) -> Vec<f64> {
     values.windows(2).map(|pair| pair[1] - pair[0]).collect()
 }
 
+const BINOMIAL_TABLE_MAX: usize = 24;
+
+const BINOMIAL_TABLE: [[f64; BINOMIAL_TABLE_MAX + 1]; BINOMIAL_TABLE_MAX + 1] = {
+    let mut table = [[0.0_f64; BINOMIAL_TABLE_MAX + 1]; BINOMIAL_TABLE_MAX + 1];
+    let mut n = 0;
+    while n <= BINOMIAL_TABLE_MAX {
+        table[n][0] = 1.0;
+        let mut k = 1;
+        while k <= n {
+            table[n][k] = table[n - 1][k - 1] + table[n - 1][k];
+            k += 1;
+        }
+        n += 1;
+    }
+    table
+};
+
+fn bernstein_product_with_rows(
+    first: &[f64],
+    second: &[f64],
+    first_row: &[f64],
+    second_row: &[f64],
+    row: &[f64],
+) -> Option<Vec<f64>> {
+    let first_degree = first.len().checked_sub(1)?;
+    let second_degree = second.len().checked_sub(1)?;
+    let mut out = Vec::new();
+    out.try_reserve_exact(row.len()).ok()?;
+    for (index, &denominator) in row.iter().enumerate() {
+        let lower = index - index.min(second_degree);
+        let upper = index.min(first_degree);
+        let mut value = 0.0;
+        for first_index in lower..=upper {
+            let second_index = index - first_index;
+            value += first[first_index]
+                * second[second_index]
+                * first_row[first_index]
+                * second_row[second_index]
+                / denominator;
+        }
+        if !value.is_finite() {
+            return None;
+        }
+        out.push(value);
+    }
+    Some(out)
+}
+
 fn bernstein_product(first: &[f64], second: &[f64]) -> Option<Vec<f64>> {
     let first_degree = first.len().checked_sub(1)?;
     let second_degree = second.len().checked_sub(1)?;
     let degree = first_degree.checked_add(second_degree)?;
+    if degree <= BINOMIAL_TABLE_MAX {
+        return bernstein_product_with_rows(
+            first,
+            second,
+            &BINOMIAL_TABLE[first_degree][..=first_degree],
+            &BINOMIAL_TABLE[second_degree][..=second_degree],
+            &BINOMIAL_TABLE[degree][..=degree],
+        );
+    }
     let first_row = binomial_row(first_degree)?;
     let second_row = binomial_row(second_degree)?;
     let row = binomial_row(degree)?;
-    row.iter()
-        .enumerate()
-        .map(|(index, denominator)| {
-            let lower = index - index.min(second_degree);
-            let upper = index.min(first_degree);
-            let value = (lower..=upper)
-                .map(|first_index| {
-                    let second_index = index - first_index;
-                    first[first_index]
-                        * second[second_index]
-                        * first_row[first_index]
-                        * second_row[second_index]
-                        / denominator
-                })
-                .sum::<f64>();
-            value.is_finite().then_some(value)
-        })
-        .collect()
+    bernstein_product_with_rows(first, second, &first_row, &second_row, &row)
 }
 
 fn binomial_row(degree: usize) -> Option<Vec<f64>> {
@@ -3671,6 +3714,64 @@ pub struct ScalarBezierSpan {
     pub controls: Vec<f64>,
 }
 
+const STACK_SCALAR_BEZIER_CONTROLS: usize = 16;
+
+enum SpanControls {
+    Stack {
+        values: [f64; STACK_SCALAR_BEZIER_CONTROLS],
+        len: usize,
+    },
+    Heap(Vec<f64>),
+}
+
+impl SpanControls {
+    fn from_vec(values: Vec<f64>) -> Self {
+        if values.len() <= STACK_SCALAR_BEZIER_CONTROLS {
+            let mut buf = [0.0_f64; STACK_SCALAR_BEZIER_CONTROLS];
+            buf[..values.len()].copy_from_slice(&values);
+            Self::Stack {
+                values: buf,
+                len: values.len(),
+            }
+        } else {
+            Self::Heap(values)
+        }
+    }
+
+    fn as_slice(&self) -> &[f64] {
+        match self {
+            Self::Stack { values, len } => &values[..*len],
+            Self::Heap(values) => values.as_slice(),
+        }
+    }
+
+    fn split(self, domain: [f64; 2], middle: f64) -> (([f64; 2], Self), ([f64; 2], Self)) {
+        match self {
+            Self::Stack { mut values, len } => {
+                let mut first = [0.0_f64; STACK_SCALAR_BEZIER_CONTROLS];
+                for (level, slot) in first.iter_mut().enumerate().take(len) {
+                    *slot = values[0];
+                    for index in 0..len - level - 1 {
+                        values[index] = values[index].midpoint(values[index + 1]);
+                    }
+                }
+                (
+                    ([domain[0], middle], Self::Stack { values: first, len }),
+                    ([middle, domain[1]], Self::Stack { values, len }),
+                )
+            }
+            Self::Heap(controls) => {
+                let (first, second) =
+                    subdivide_scalar_bezier_span(ScalarBezierSpan { domain, controls }, middle);
+                (
+                    (first.domain, Self::Heap(first.controls)),
+                    (second.domain, Self::Heap(second.controls)),
+                )
+            }
+        }
+    }
+}
+
 /// Return the isolated roots of one scalar Bezier span within the geometry budget.
 pub fn scalar_bezier_roots_with_budget(
     span: ScalarBezierSpan,
@@ -3701,34 +3802,32 @@ pub fn scalar_bezier_roots_with_budget(
         parameters.push(span.domain[1]);
     }
     let domain = span.domain;
-    let mut intervals = Vec::new();
-    intervals.push(span);
-    while let Some(span) = intervals.pop() {
+    let mut intervals = vec![(span.domain, SpanControls::from_vec(span.controls))];
+    while let Some((span_domain, controls)) = intervals.pop() {
         if !geometry_budget.charge() {
             return None;
         }
-        if scalar_bernstein_sign_variations(&span.controls) == 0 {
+        let slice = controls.as_slice();
+        if !scalar_bernstein_has_sign_variation(slice) {
             continue;
         }
-        let middle = cadmpeg_ir::math::interpolate(span.domain[0], span.domain[1], 0.5)?;
+        let middle = cadmpeg_ir::scalar::interpolate(span_domain[0], span_domain[1], 0.5)?;
         let middle = middle.get();
-        if middle == span.domain[0] || middle == span.domain[1] {
-            let first_value =
-                scalar_bezier_value(&span.controls, span.domain[0], span.domain).abs();
-            let second_value =
-                scalar_bezier_value(&span.controls, span.domain[1], span.domain).abs();
+        if middle == span_domain[0] || middle == span_domain[1] {
+            let first_value = scalar_bezier_value(slice, span_domain[0], span_domain).abs();
+            let second_value = scalar_bezier_value(slice, span_domain[1], span_domain).abs();
             let (parameter, value) = if first_value.total_cmp(&second_value).is_le() {
-                (span.domain[0], first_value)
+                (span_domain[0], first_value)
             } else {
-                (span.domain[1], second_value)
+                (span_domain[1], second_value)
             };
             if value <= tolerance {
                 parameters.push(parameter);
             }
             continue;
         }
-        let (first, second) = subdivide_scalar_bezier_span(span, middle);
-        if first.controls.last().is_some_and(|value| *value == 0.0) {
+        let (first, second) = controls.split(span_domain, middle);
+        if first.1.as_slice().last().is_some_and(|value| *value == 0.0) {
             parameters.push(middle);
         }
         intervals.push(second);
@@ -3736,8 +3835,8 @@ pub fn scalar_bezier_roots_with_budget(
     }
     parameters.sort_by(f64::total_cmp);
     parameters.dedup_by(|first, second| {
-        let first = cadmpeg_ir::math::parameter_fraction(*first, domain[0], domain[1]);
-        let second = cadmpeg_ir::math::parameter_fraction(*second, domain[0], domain[1]);
+        let first = cadmpeg_ir::scalar::parameter_fraction(*first, domain[0], domain[1]);
+        let second = cadmpeg_ir::scalar::parameter_fraction(*second, domain[0], domain[1]);
         first.zip(second).is_some_and(|(first, second)| {
             (first.get() - second.get()).abs() <= 64.0 * f64::EPSILON
         })
@@ -3745,19 +3844,19 @@ pub fn scalar_bezier_roots_with_budget(
     Some(ScalarBezierRoots::Isolated(parameters))
 }
 
-fn scalar_bernstein_sign_variations(controls: &[f64]) -> usize {
-    controls
-        .iter()
-        .copied()
-        .filter(|value| *value != 0.0)
-        .map(f64::is_sign_positive)
-        .fold((None, 0), |(previous, variations), positive| {
-            (
-                Some(positive),
-                variations + usize::from(previous.is_some_and(|previous| previous != positive)),
-            )
-        })
-        .1
+fn scalar_bernstein_has_sign_variation(controls: &[f64]) -> bool {
+    let mut previous = None;
+    for &value in controls {
+        if value == 0.0 {
+            continue;
+        }
+        let positive = value.is_sign_positive();
+        if previous.is_some_and(|prev| prev != positive) {
+            return true;
+        }
+        previous = Some(positive);
+    }
+    false
 }
 
 fn subdivide_scalar_bezier_span(
@@ -3809,7 +3908,7 @@ fn bezier_control<const DIMENSION: usize>(
     parameter: f64,
     domain: [f64; 2],
 ) -> [f64; DIMENSION] {
-    let fraction = cadmpeg_ir::math::parameter_fraction(parameter, domain[0], domain[1])
+    let fraction = cadmpeg_ir::scalar::parameter_fraction(parameter, domain[0], domain[1])
         .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get);
     cadmpeg_ir::geometry::nurbs::bezier::value(controls, fraction)
 }
@@ -3853,7 +3952,7 @@ fn canonical_periodic_parameter(domain: [f64; 2], periodic: bool, parameter: f64
     if !periodic {
         return parameter;
     }
-    cadmpeg_ir::math::wrap_parameter(parameter, domain[0], domain[1])
+    cadmpeg_ir::scalar::wrap_parameter(parameter, domain[0], domain[1])
         .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get)
 }
 
@@ -4573,7 +4672,7 @@ fn projected_contact_parameters_with_index_and_budget(
             radius + tolerance,
             geometry_budget,
         )?
-        .map(cadmpeg_ir::units::FinitePoint2::get),
+        .map(cadmpeg_ir::scalar::FinitePoint2::get),
         None => {
             let offset = offset_surface_parameters_with_tolerance_with_index_and_budget(
                 index,
@@ -4734,7 +4833,7 @@ pub(super) fn model_curve_point_with_index_and_budget(
                 cadmpeg_ir::eval::decode::curve_point(admission, &carrier.geometry, parameter)
             }),
     )
-    .map(|point| point.map(cadmpeg_ir::units::FinitePoint3::get))
+    .map(|point| point.map(cadmpeg_ir::scalar::FinitePoint3::get))
 }
 
 fn model_curve_tangent_with_index_and_budget(
@@ -4752,7 +4851,7 @@ fn model_curve_tangent_with_index_and_budget(
                 cadmpeg_ir::eval::decode::curve_tangent(admission, &carrier.geometry, parameter)
             }),
     )
-    .map(|tangent| tangent.and_then(cadmpeg_ir::units::FiniteVector3::unit_nonzero))
+    .map(|tangent| tangent.and_then(cadmpeg_ir::scalar::FiniteVector3::unit_nonzero))
 }
 
 #[cfg(test)]
@@ -5738,7 +5837,7 @@ pub(super) fn section_parameter_flipped(geometry: &PcurveGeometry) -> Option<Pcu
     nurbs
         .try_map_control_points(|_, point| {
             let Point2 { u, v } = point.get();
-            cadmpeg_ir::units::FinitePoint2::new(Point2::new(u, 1.0 - v)).ok_or(())
+            cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(u, 1.0 - v)).ok_or(())
         })
         .ok()?;
     Some(PcurveGeometry::Nurbs { nurbs })
@@ -6069,6 +6168,9 @@ pub fn state_blend_supports_in_rail_order_with_solves(
             }
         }
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+        if cadmpeg_core::parallelism() > 1 {
+            index.warm_procedural();
+        }
         let mut candidates = Vec::new();
         let mut slots = Lookup::default();
         for surface in &ir.geometry.surfaces {

@@ -284,13 +284,13 @@ fn check_replaced_agreements_on(
         let replacement = &document.geometry.edges[doc_ordinal];
         let Some(old_range) = original
             .param_range()
-            .map(cadmpeg_ir::units::FiniteVector::get)
+            .map(cadmpeg_ir::scalar::FiniteVector::get)
         else {
             return Ok(false);
         };
         let Some(new_range) = replacement
             .param_range()
-            .map(cadmpeg_ir::units::FiniteVector::get)
+            .map(cadmpeg_ir::scalar::FiniteVector::get)
         else {
             return Ok(false);
         };
@@ -374,16 +374,22 @@ fn check_replaced_agreements_on(
                             eval: &dyn Fn(
             f64,
         ) -> Result<
-            Option<cadmpeg_ir::units::FinitePoint3>,
+            Option<cadmpeg_ir::scalar::FinitePoint3>,
             cadmpeg_core::decode::ResourceLimit,
         >|
          -> Result<Option<f64>, cadmpeg_core::decode::ResourceLimit> {
-            match cadmpeg_ir::math::minimum::sampled([0.0, 1.0], SEARCH_SAMPLES, 40, limit, |f| {
-                eval(f)
-                    .map_err(EvalErr::Limit)?
-                    .map(|pt| pt.get().distance(target))
-                    .ok_or(EvalErr::NonFinite)
-            }) {
+            match cadmpeg_ir::numeric::minimum::sampled(
+                [0.0, 1.0],
+                SEARCH_SAMPLES,
+                40,
+                limit,
+                |f| {
+                    eval(f)
+                        .map_err(EvalErr::Limit)?
+                        .map(|pt| pt.get().distance(target))
+                        .ok_or(EvalErr::NonFinite)
+                },
+            ) {
                 Ok(found) => Ok(found.map(|m| m.value)),
                 Err(EvalErr::NonFinite) => Ok(None),
                 Err(EvalErr::Limit(limit)) => Err(limit),
@@ -903,12 +909,11 @@ mod tests {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
     use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
     use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
-    use cadmpeg_ir::geometry::procedural_curves::{
-        DirectedParameterRange, ProceduralCurveDefinition, SupportPcurve,
-    };
+    use cadmpeg_ir::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
     use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::math::{Point2, Point3};
+    use cadmpeg_ir::scalar::DirectedParameterRange;
     use cadmpeg_ir::topology::{EdgeCarrier, PcurveUse};
 
     #[test]

@@ -20,7 +20,8 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::ProceduralCurveId;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::topology::{ParameterInterval, PcurveUse, Sense};
+use cadmpeg_ir::scalar::ParameterInterval;
+use cadmpeg_ir::topology::{PcurveUse, Sense};
 use cadmpeg_ir::AnnotationBuilder;
 
 use super::owner_pcurves::endpoint_matches;
@@ -1776,7 +1777,7 @@ pub(in crate::families) fn attach_with_journal(
                 geometry,
                 metadata: PcurveMetadata::general(
                     None,
-                    cadmpeg_ir::units::FiniteVector::new(range.endpoints()),
+                    cadmpeg_ir::scalar::FiniteVector::new(range.endpoints()),
                     fit_tolerance,
                 ),
             });
@@ -1843,9 +1844,7 @@ mod tests {
     use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
     use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
     use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry};
-    use cadmpeg_ir::geometry::procedural_curves::{
-        DirectedParameterRange, ProceduralCurveDefinition,
-    };
+    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
     use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
     use cadmpeg_ir::geometry::{
         Curve, CurveGeometry, ProceduralCurve, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
@@ -1855,9 +1854,11 @@ mod tests {
         SurfaceId, VertexId,
     };
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
+    use cadmpeg_ir::scalar::DirectedParameterRange;
+    use cadmpeg_ir::scalar::ParameterInterval;
     use cadmpeg_ir::topology::{
         Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing,
-        ParameterInterval, PcurveUse, Point, Sense, Vertex,
+        PcurveUse, Point, Sense, Vertex,
     };
 
     use crate::families::b2::records::b2_cylinders_from_records;
@@ -1898,12 +1899,12 @@ mod tests {
 
         ir.geometry.points.push(Point::new(
             p0_id.clone(),
-            cadmpeg_ir::units::FinitePoint3::new(start).expect("finite p0"),
+            cadmpeg_ir::scalar::FinitePoint3::new(start).expect("finite p0"),
             None,
         ));
         ir.geometry.points.push(Point::new(
             p1_id.clone(),
-            cadmpeg_ir::units::FinitePoint3::new(end).expect("finite p1"),
+            cadmpeg_ir::scalar::FinitePoint3::new(end).expect("finite p1"),
             None,
         ));
         ir.geometry.vertices.push(Vertex::new(v0_id.clone(), p0_id));

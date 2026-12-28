@@ -18,7 +18,7 @@ use cadmpeg_ir::pmi::{
 use cadmpeg_ir::presentation::PresentationItem;
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
+use cadmpeg_ir::scalar::{FiniteVector, NonzeroVector};
 use cadmpeg_ir::CadIr;
 
 use crate::ids;

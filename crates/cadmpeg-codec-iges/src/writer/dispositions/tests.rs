@@ -1058,7 +1058,7 @@ fn binding_drop_reports_both_precedence_and_different_colour() {
         cadmpeg_ir::ids::AppearanceBindingId::try_from("test:model:binding#red-prec".to_owned())
             .unwrap();
     red_binding.appearance = red_id;
-    red_binding.precedence = Some(cadmpeg_ir::appearance::AppearancePrecedence::Outer);
+    red_binding.precedence = Some(cadmpeg_ir::design::configuration::AppearancePrecedence::Outer);
     let mut blue_binding = ir.model.appearance_bindings[0].clone();
     blue_binding.id =
         cadmpeg_ir::ids::AppearanceBindingId::try_from("test:model:binding#blue".to_owned())

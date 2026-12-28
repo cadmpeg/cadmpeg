@@ -202,7 +202,7 @@ fn native_pcurve_form(
                     reversed.or(form.wrapper_reversed).unwrap_or(false),
                     [false; 4],
                     form.uv_offset
-                        .unwrap_or(cadmpeg_ir::units::FinitePoint2::ZERO.into()),
+                        .unwrap_or(cadmpeg_ir::scalar::FinitePoint2::ZERO.into()),
                     form.fit_tolerance()
                         .unwrap_or(cadmpeg_ir::geometry::legacy_cache::FitTolerance::ZERO),
                 ),
@@ -212,7 +212,7 @@ fn native_pcurve_form(
             reversed: reversed.unwrap_or(false),
             uv_offset: form
                 .uv_offset
-                .map_or([0.0, 0.0], cadmpeg_ir::units::FiniteVector::get),
+                .map_or([0.0, 0.0], cadmpeg_ir::scalar::FiniteVector::get),
             companion_ref: companion_ref()?,
         },
     })

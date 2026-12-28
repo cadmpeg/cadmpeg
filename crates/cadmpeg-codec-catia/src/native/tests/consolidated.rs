@@ -399,7 +399,7 @@ fn native_namespace_retains_resolved_consolidated_revolution_carriers() {
             (
                 matched_payload.angular_interval().endpoints(),
                 &matched_payload.parameter_interval().map(
-                    cadmpeg_ir::topology::IncreasingParameterInterval::endpoints
+                    cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints
                 ),
             ),
             (angular_interval, Some([-4.0, 9.0]),)
