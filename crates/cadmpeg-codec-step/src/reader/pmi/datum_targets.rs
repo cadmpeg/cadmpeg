@@ -13,8 +13,8 @@ use cadmpeg_ir::pmi::{DatumTargetForm, PmiDefinition, PmiQuantity, PmiTarget};
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::scalar::{NonzeroVector, UnitVector3};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{NonzeroVector, UnitVector3};
 
 use super::super::geometry::{placement_transform, GeometryData};
 use super::super::{decode_text, named_parameter, representation, RecordExt, ValueExt};

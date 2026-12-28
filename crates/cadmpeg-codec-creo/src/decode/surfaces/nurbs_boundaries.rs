@@ -3,16 +3,14 @@
 
 use crate::lane_refusal::JoinedLaneRecords;
 use crate::vecmath::normalize;
-use cadmpeg_ir::geometry::{
-    nurbs::{
-        sameness::ParameterRelation, NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface,
-        SurfaceParameterAxis,
-    },
-    CurveGeometry, SolvedCurveGeometry,
+use cadmpeg_ir::geometry::nurbs::{
+    NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, SurfaceParameterAxis,
 };
+use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::topology::sameness::ParameterRelation;
 use cadmpeg_ir::topology::Sense;
-use cadmpeg_ir::units::FinitePoint3;
 
 use crate::decode::quadratic::{real_roots, Coefficient};
 use crate::plane::PlaneEquation;

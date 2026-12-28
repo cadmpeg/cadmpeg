@@ -14,7 +14,7 @@ use cadmpeg_ir::geometry::{Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeo
 use cadmpeg_ir::ids::{CurveId, ProceduralCurveId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::ParameterInterval;
+use cadmpeg_ir::scalar::ParameterInterval;
 
 const EPS_POINT: f64 = 1.0e-12;
 
@@ -213,7 +213,7 @@ fn a_kept_inner_subset_ends_the_chain_on_its_local_cache() {
 #[test]
 fn a_spline_cache_moves_back_onto_the_source_parameter() {
     use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
-    use cadmpeg_ir::units::FinitePoint3;
+    use cadmpeg_ir::scalar::FinitePoint3;
 
     let points = [
         Point3::new(0.0, 0.0, 0.0),

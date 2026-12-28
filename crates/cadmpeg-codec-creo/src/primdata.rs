@@ -3,7 +3,7 @@
 
 use crate::{psb, scalar};
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PrimitiveArrayField {
@@ -353,7 +353,7 @@ mod tests {
         PrimitiveScalarArray, TriangleStripError, TriangleStripGeometry,
     };
     use cadmpeg_ir::scalar::FiniteReal;
-    use cadmpeg_ir::units::FiniteVector;
+    use cadmpeg_ir::scalar::FiniteVector;
 
     fn finite_values(values: Vec<f64>) -> Vec<FiniteReal> {
         values

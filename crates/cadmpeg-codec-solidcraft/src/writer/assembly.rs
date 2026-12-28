@@ -10,6 +10,7 @@ use cadmpeg_ir::design::construction::FrameAxis;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::nested_override::NestedOverride;
 use cadmpeg_ir::design::ops::shared::{AxisLimits, Bounds, Joint};
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::refs::EntityRef;
@@ -18,7 +19,8 @@ use cadmpeg_ir::display::{DisplayIndex, Look};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::index::records::TopologyRecords;
-use cadmpeg_ir::products::{NestedOverride, Presence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{ProductDefinition, Storage};
+use cadmpeg_ir::queries::presence::Presence;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::string_values::string_values;
@@ -712,7 +714,8 @@ fn named_face(
 mod tests {
     use super::*;
     use cadmpeg_ir::design::ops::shared::JointKind;
-    use cadmpeg_ir::products::{ExternalDocument, Occurrence};
+    use cadmpeg_ir::products::Occurrence;
+    use cadmpeg_ir::ExternalDocument;
 
     fn assembly_ir() -> CadIr {
         displaced_ir(false, [0.0, 0.0], 0.0, 0.0)

@@ -7,7 +7,7 @@ use super::{
 };
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 /// A `00 86` record with attribute 10, node identifier 90 and `fields`
 /// after it; then descriptors 40, 90 and 256 (each with its own carrier).

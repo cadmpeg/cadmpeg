@@ -17,13 +17,14 @@ use std::sync::Arc;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Body;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::unknown::part::GivenUpPart;
+use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{AnnotationBuilder, SourceFidelity, StreamName};
 use cadmpeg_parasolid::deltas::replay::MainLine;
 use cadmpeg_parasolid::records::deltas::DeltasEnd;
@@ -1017,12 +1018,7 @@ fn decode_one_body(
         &name,
         &mut Admission(ctx),
     )?;
-    let orders = cadmpeg_parasolid::xt::carrier::blend::state_blend_supports_in_rail_order(
-        ctx,
-        &mut decoded.ir,
-        &decoded.completed_rail_orders,
-    )?;
-    decoded.stats.unconfirmed_pcurves = orders.unconfirmed_pcurves;
+    decoded.state_rail_orders(ctx, None)?;
     cadmpeg_parasolid::xt::project::retain_live_annotations(
         &decoded.ir,
         &decoded.unknowns,

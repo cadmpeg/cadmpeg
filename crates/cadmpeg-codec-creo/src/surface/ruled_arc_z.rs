@@ -3,8 +3,8 @@
 
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::scalar::{FinitePoint3, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::transform::Turn;
-use cadmpeg_ir::units::{FinitePoint3, OrthonormalFrame3, UnitVector3};
 
 use crate::psb;
 use crate::scalar;

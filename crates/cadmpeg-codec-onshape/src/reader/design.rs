@@ -22,10 +22,11 @@ use cadmpeg_ir::design::options::{BodyForm, NativeOption, NativeOptions};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::ids::BodyId;
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 use serde_json::Value;
 
 use super::history::{History, OffsetPlane};
@@ -643,11 +644,7 @@ pub(super) fn project<'a>(
         cadmpeg_ir::identity_key!("part-studio"),
     );
     let definition = ir
-        .root_definition(
-            ctx,
-            part_studio,
-            cadmpeg_ir::products::ExternalDocument::default(),
-        )?
+        .root_definition(ctx, part_studio, cadmpeg_ir::ExternalDocument::default())?
         .id
         .clone();
     let owned: BTreeMap<(&str, &str), &cadmpeg_ir::design::ids::ParameterId> = history

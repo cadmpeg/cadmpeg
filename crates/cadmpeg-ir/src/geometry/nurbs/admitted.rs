@@ -2,7 +2,7 @@
 //! Pole scaling shared by admitted NURBS curves and surfaces.
 
 use super::{NurbsCurve, NurbsError, NurbsSurface, PoleStorage};
-use crate::units::FinitePoint3;
+use crate::scalar::FinitePoint3;
 
 fn scale_pole_storage(
     storage: &mut impl PoleStorage<FinitePoint3>,

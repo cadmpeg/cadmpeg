@@ -14,14 +14,15 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::edge_range::{forward_range, model_curve_period, vertex_parameters};
+use cadmpeg_ir::eval::nurbs_curve_parameter_near_point;
 use cadmpeg_ir::eval::offset_nurbs::{offset_nurbs, OffsetFit};
-use cadmpeg_ir::eval::{nurbs_curve_parameter_domain, nurbs_curve_parameter_near_point};
 use cadmpeg_ir::geometry::legacy_cache::{LegacyCache, ProceduralGeometryError};
+use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::nurbs::{
     index_knots, KnotVector, NurbsCurve, NurbsSurface, NurbsSurfaceAxis,
 };
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs};
-use cadmpeg_ir::geometry::procedural_curves::{DirectedParameterRange, ProceduralCurveDefinition};
+use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::sampled::{PolylineCurve, PolylineSamples};
 use cadmpeg_ir::geometry::{
@@ -34,13 +35,15 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::{
     Angle, FiniteReal, NonNegativeLength, NonZeroLength, PositiveLength, PositiveReal,
 };
-use cadmpeg_ir::topology::{IncreasingParameterInterval, Point};
+use cadmpeg_ir::scalar::{HypotDirection2, OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::topology::Point;
 use cadmpeg_ir::transform::{Transform, Transform2};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{HypotDirection2, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::geometry::knot_domain;
@@ -556,8 +559,7 @@ pub(super) fn decode(
     ir: &mut CadIr,
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
 ) -> Result<(StageOutcome<GeometryData>, CarrierIndex), CodecError> {
-    let mut procedural_admission =
-        cadmpeg_ir::document::procedural::ProceduralIndex::new(&ir.geometry);
+    let mut procedural_admission = cadmpeg_ir::brep::procedural::ProceduralIndex::new(&ir.geometry);
 
     let mut losses = Vec::new();
     let units::DocumentLengthUnitOutcome {
@@ -4261,7 +4263,7 @@ fn trimmed_curve_parameter_range(
 ) -> [f64; 2] {
     let period = geometry
         .period()
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints);
+        .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints);
     directed_parameter_range(period, start, end, sense).0
 }
 
@@ -4422,7 +4424,7 @@ fn curve_parameter_at_point(
         }
         SolvedCurveGeometry::Nurbs(curve) => {
             let Some(domain) = nurbs_curve_parameter_domain(curve)
-                .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+                .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
             else {
                 return Ok(None);
             };
@@ -5011,9 +5013,9 @@ fn decode_pcurve_geometry(
                     records.insert(placement);
                     PcurveGeometry::Circle(geometry_or_none!(
                         cadmpeg_ir::geometry::pcurve::CirclePcurve::from_parts(
-                            geometry_or_none!(cadmpeg_ir::units::FinitePoint2::new(center)),
-                            cadmpeg_ir::units::FinitePoint2::from(x_axis),
-                            cadmpeg_ir::units::FinitePoint2::from(y_axis),
+                            geometry_or_none!(cadmpeg_ir::scalar::FinitePoint2::new(center)),
+                            cadmpeg_ir::scalar::FinitePoint2::from(x_axis),
+                            cadmpeg_ir::scalar::FinitePoint2::from(y_axis),
                             geometry_or_none!(PositiveReal::new(radius)),
                         )
                     ))
@@ -5033,9 +5035,9 @@ fn decode_pcurve_geometry(
                     records.insert(placement);
                     PcurveGeometry::Ellipse(geometry_or_none!(
                         cadmpeg_ir::geometry::pcurve::EllipsePcurve::from_parts(
-                            geometry_or_none!(cadmpeg_ir::units::FinitePoint2::new(center)),
-                            cadmpeg_ir::units::FinitePoint2::from(x_axis),
-                            cadmpeg_ir::units::FinitePoint2::from(y_axis),
+                            geometry_or_none!(cadmpeg_ir::scalar::FinitePoint2::new(center)),
+                            cadmpeg_ir::scalar::FinitePoint2::from(x_axis),
+                            cadmpeg_ir::scalar::FinitePoint2::from(y_axis),
                             geometry_or_none!(PositiveReal::new(major_radius)),
                             geometry_or_none!(PositiveReal::new(minor_radius)),
                         )
@@ -5054,8 +5056,8 @@ fn decode_pcurve_geometry(
                     PcurveGeometry::Parabola(geometry_or_none!(
                         cadmpeg_ir::geometry::pcurve::ParabolaPcurve::with_curve_parameter(
                             vertex,
-                            cadmpeg_ir::units::FinitePoint2::from(x_axis).get(),
-                            cadmpeg_ir::units::FinitePoint2::from(y_axis).get(),
+                            cadmpeg_ir::scalar::FinitePoint2::from(x_axis).get(),
+                            cadmpeg_ir::scalar::FinitePoint2::from(y_axis).get(),
                             focal_distance,
                         )
                         .ok()
@@ -5076,9 +5078,9 @@ fn decode_pcurve_geometry(
                     records.insert(placement);
                     PcurveGeometry::Hyperbola(geometry_or_none!(
                         cadmpeg_ir::geometry::pcurve::HyperbolaPcurve::from_parts(
-                            geometry_or_none!(cadmpeg_ir::units::FinitePoint2::new(center)),
-                            cadmpeg_ir::units::FinitePoint2::from(x_axis),
-                            cadmpeg_ir::units::FinitePoint2::from(y_axis),
+                            geometry_or_none!(cadmpeg_ir::scalar::FinitePoint2::new(center)),
+                            cadmpeg_ir::scalar::FinitePoint2::from(x_axis),
+                            cadmpeg_ir::scalar::FinitePoint2::from(y_axis),
                             geometry_or_none!(PositiveReal::new(major_radius)),
                             geometry_or_none!(PositiveReal::new(minor_radius)),
                         )

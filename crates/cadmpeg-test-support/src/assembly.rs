@@ -3,12 +3,12 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::arenas::home::EntityRewrite;
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ops::assembly::Place;
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::document::EntityRewrite;
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{ProductDefinition, ProductDefinitionKind, Storage};

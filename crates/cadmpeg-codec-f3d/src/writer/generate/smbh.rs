@@ -103,7 +103,7 @@ struct NativeRecordPlan<'a> {
 
 impl<'a> NativeRecordPlan<'a> {
     fn for_model(
-        geometry: &'a cadmpeg_ir::document::Topology,
+        geometry: &'a cadmpeg_ir::brep::Topology,
         native: &F3dNative,
     ) -> Result<Self, CodecError> {
         let body_start = 1;
@@ -202,7 +202,7 @@ fn native_pcurve_form(
                     reversed.or(form.wrapper_reversed).unwrap_or(false),
                     [false; 4],
                     form.uv_offset
-                        .unwrap_or(cadmpeg_ir::units::FinitePoint2::ZERO.into()),
+                        .unwrap_or(cadmpeg_ir::scalar::FinitePoint2::ZERO.into()),
                     form.fit_tolerance()
                         .unwrap_or(cadmpeg_ir::geometry::legacy_cache::FitTolerance::ZERO),
                 ),
@@ -212,7 +212,7 @@ fn native_pcurve_form(
             reversed: reversed.unwrap_or(false),
             uv_offset: form
                 .uv_offset
-                .map_or([0.0, 0.0], cadmpeg_ir::units::FiniteVector::get),
+                .map_or([0.0, 0.0], cadmpeg_ir::scalar::FiniteVector::get),
             companion_ref: companion_ref()?,
         },
     })
@@ -220,7 +220,7 @@ fn native_pcurve_form(
 
 /// The pcurves that one record cannot write for all their uses.
 pub(super) fn pcurves_with_different_uses(
-    geometry: &cadmpeg_ir::document::Topology,
+    geometry: &cadmpeg_ir::brep::Topology,
     native: Option<&F3dNative>,
 ) -> Result<HashSet<cadmpeg_ir::ids::PcurveId>, CodecError> {
     let supports = PcurveSupports::new(geometry);
@@ -242,7 +242,7 @@ fn tolerant_coedges(
 }
 
 pub(super) fn unwritable_pcurves(
-    geometry: &cadmpeg_ir::document::Topology,
+    geometry: &cadmpeg_ir::brep::Topology,
     native: Option<&F3dNative>,
 ) -> Result<Vec<(cadmpeg_ir::ids::PcurveId, CodecError)>, CodecError> {
     let mut unwritable = Vec::new();
@@ -286,7 +286,7 @@ pub(super) fn unwritable_pcurves(
     Ok(unwritable)
 }
 
-fn wire_offsets(geometry: &cadmpeg_ir::document::Topology) -> Vec<usize> {
+fn wire_offsets(geometry: &cadmpeg_ir::brep::Topology) -> Vec<usize> {
     let mut total = 0;
     geometry
         .shells
@@ -400,7 +400,7 @@ fn encode_source_less_wires(
 
 fn encode_owner_records(
     records: &mut Vec<u8>,
-    geometry: &cadmpeg_ir::document::Topology,
+    geometry: &cadmpeg_ir::brep::Topology,
     attributes: &AttributeIndex<'_>,
     starts: &NativeRecordPlan<'_>,
     wire_offsets: &[usize],
@@ -472,7 +472,7 @@ fn encode_owner_records(
 
 fn encode_wire_coedges(
     records: &mut Vec<u8>,
-    geometry: &cadmpeg_ir::document::Topology,
+    geometry: &cadmpeg_ir::brep::Topology,
     edge_positions: &HashMap<&EdgeId, usize>,
     wire_offsets: &[usize],
     wire_start: i64,
@@ -564,7 +564,7 @@ pub(super) fn surface_has_no_form(
 }
 
 pub(super) fn edge_curve_ranges(
-    geometry: &cadmpeg_ir::document::Topology,
+    geometry: &cadmpeg_ir::brep::Topology,
 ) -> HashMap<&CurveId, [f64; 2]> {
     let mut ranges = HashMap::<&CurveId, [f64; 2]>::new();
     for edge in &geometry.edges {
@@ -1329,7 +1329,7 @@ fn encode_source_less_edges_vertices_points(
 }
 
 fn vertex_ownership(
-    geometry: &cadmpeg_ir::document::Topology,
+    geometry: &cadmpeg_ir::brep::Topology,
     topology: &NativeGenerationIndex<'_>,
     vertex: &cadmpeg_ir::topology::Vertex,
     edge_positions: &HashMap<&cadmpeg_ir::ids::EdgeId, usize>,

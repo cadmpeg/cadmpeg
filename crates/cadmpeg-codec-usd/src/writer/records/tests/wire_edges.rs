@@ -7,10 +7,11 @@ use cadmpeg_ir::geometry::analytic::{LineCurve, ParabolaCurve};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::{CurveGeometry, PlacedCurve, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::topology::{EdgeCarrier, EdgeEnds, IncreasingParameterInterval};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector};
+use cadmpeg_ir::topology::{EdgeCarrier, EdgeEnds};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector};
 use cadmpeg_ir::CadIr;
 
 use crate::loss::UsdLossCode;

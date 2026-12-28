@@ -695,8 +695,8 @@ mod tests {
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::ids::{BodyId, PointId};
     use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::topology::{Body, BodyKind, Point};
-    use cadmpeg_ir::units::FinitePoint3;
     use std::collections::HashSet;
 
     fn graph() -> Brep {

@@ -25,11 +25,11 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::ProceduralSurfaceId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::native::NativeRecord;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector, UnitVector3};
 use cadmpeg_ir::topology::{
     AnchoredVertexUse, BodyKind, Face, LoopBoundary, LoopRing, PcurveUse, Sense,
 };
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector, UnitVector3};
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::losses::charged;
 
@@ -594,7 +594,7 @@ fn edge_curves(ir: &CadIr) -> Vec<(&SolvedCurveGeometry, [f64; 2])> {
             let [a, b] = edge.param_range().map(FiniteVector::get).or_else(|| {
                 curve
                     .parameter_range
-                    .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+                    .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
             })?;
             Some((
                 curve.geometry.solved().expect("an evaluable edge carrier"),

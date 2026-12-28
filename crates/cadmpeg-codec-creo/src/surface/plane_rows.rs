@@ -4,7 +4,7 @@
 use super::{BoundaryType, SurfaceRow};
 use crate::{psb, scalar};
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 
 const NAMED_FRAME: &[u8] = b"\xe0\x00srf_prim_ptr(plane)\0\xe3\xe0\x02local_sys\0\xf9\x04\x03";
 

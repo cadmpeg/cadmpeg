@@ -21,8 +21,9 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveReal;
+use cadmpeg_ir::scalar::{DirectionAboveEpsilon, FinitePoint2, UnitVector3};
 use cadmpeg_ir::transform::{Transform, Transform2};
-use cadmpeg_ir::units::{DirectionAboveEpsilon, FinitePoint2, UnitVector3, COINCIDENCE_TOLERANCE};
+use cadmpeg_ir::units::COINCIDENCE_TOLERANCE;
 
 use self::parabola::WrittenParabola;
 use crate::writer::{push_ref, push_refs, Emitter, Ref, StepEmit};
@@ -286,7 +287,7 @@ pub(crate) fn point2(e: &mut impl StepEmit, p: Point2) -> Ref {
 }
 
 fn unit_direction_2d(v: Point2) -> Option<Vector3> {
-    cadmpeg_ir::units::FiniteVector3::new(Vector3::new(v.u, v.v, 0.0))?.unit_nonzero()
+    cadmpeg_ir::scalar::FiniteVector3::new(Vector3::new(v.u, v.v, 0.0))?.unit_nonzero()
 }
 
 fn direction2(e: &mut impl StepEmit, v: Point2) -> Option<Ref> {

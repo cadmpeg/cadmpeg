@@ -326,7 +326,7 @@ fn bounded_line_carrier_excludes_an_endpoint_at_the_resolution_boundary() {
         .is_none());
 
         ir.geometry.points[0].set_position(
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.000_999, 0.0, 0.0))
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.000_999, 0.0, 0.0))
                 .expect("a finite position is a point"),
         );
         assert!(bounded_nurbs_for_curve_with_tolerance(
@@ -375,13 +375,13 @@ fn composite_flattening_over_its_depth_limit_is_refused_without_fusing_the_sessi
     ir.geometry.points.extend([
         Point::new(
             PointId::mint("test:model:point#base-start-point").expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         ),
         Point::new(
             PointId::mint("test:model:point#base-end-point").expect("identity grammar"),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         ),
@@ -462,13 +462,13 @@ fn composite_index_lookups_match_the_unindexed_scan() {
         ir.geometry.points.extend([
             Point::new(
                 PointId::mint("test:model:point#start-point").expect("identity grammar"),
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                     .expect("a finite position is a point"),
                 None,
             ),
             Point::new(
                 PointId::mint("test:model:point#end-point").expect("identity grammar"),
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(2.0, 0.0, 0.0))
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(2.0, 0.0, 0.0))
                     .expect("a finite position is a point"),
                 None,
             ),
@@ -585,7 +585,7 @@ fn repeated_nested_composites_flatten_up_to_the_composite_pole_limit() {
     ));
     ir.geometry.points.push(Point::new(
         point.clone(),
-        cadmpeg_ir::units::FinitePoint3::new(corner).expect("a finite position is a point"),
+        cadmpeg_ir::scalar::FinitePoint3::new(corner).expect("a finite position is a point"),
         None,
     ));
     ir.geometry
@@ -646,7 +646,7 @@ fn repeated_nested_composites_flatten_up_to_the_composite_pole_limit() {
 }
 
 fn children(ends: &[[f64; 4]]) -> Vec<super::ChildEnds> {
-    let point = |x, y| cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, y, 0.0)).unwrap();
+    let point = |x, y| cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(x, y, 0.0)).unwrap();
     ends.iter()
         .map(|&[x0, y0, x1, y1]| (point(x0, y0), point(x1, y1)))
         .collect()
@@ -832,7 +832,7 @@ fn placed_degraded_composite_keeps_and_places_its_segments() {
     assert_eq!(
         placed_transform
             .apply_point(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
-            .map(cadmpeg_ir::units::FinitePoint3::get),
+            .map(cadmpeg_ir::scalar::FinitePoint3::get),
         Some(cadmpeg_ir::math::Point3::new(5.0, 0.0, 0.0))
     );
     assert_eq!(

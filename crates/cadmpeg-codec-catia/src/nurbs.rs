@@ -12,14 +12,15 @@ use cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext;
 use cadmpeg_ir::geometry::nurbs::arc::{ArcPole, RationalArc};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsError, NurbsSurface, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
-use cadmpeg_ir::geometry::procedural_curves::{DirectedParameterRange, ProceduralCurveDefinition};
+use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
 use cadmpeg_ir::geometry::{CurveGeometry, ProceduralCurve, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::{IncreasingParameterInterval, ParameterInterval};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::scalar::{FiniteVector, OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::scalar::{IncreasingParameterInterval, ParameterInterval};
 
 const EPS_NURBS_GEOMETRY: f64 = 1.0e-9;
 
@@ -1312,7 +1313,7 @@ pub(crate) fn canonical_model_curve_range(
     }
     (|| match geometry {
         CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
-            let domain = cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)?;
+            let domain = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)?;
             let [lower, upper] = domain.endpoints();
             let domain_span = upper - lower;
             let tolerance = EPS_NURBS_GEOMETRY.max(if domain_span.is_finite() {
@@ -1651,7 +1652,7 @@ pub(crate) fn exact_isocurve(
     }
     if [start, end] != range {
         let speed = (range[1] - range[0]) / (end - start).abs();
-        let [first, last] = curve.full_knot_endpoints().endpoints();
+        let [first, last] = curve.full_knot_endpoints();
         curve
             .edit_knots(|knots| {
                 for knot in knots {

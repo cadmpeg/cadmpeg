@@ -17,7 +17,7 @@ use crate::uniqueness::{all_equal, exactly_one};
 use crate::vecmath::{add, dot, local_system_lanes, normalize, scale, unit_length};
 use cadmpeg_core::decode::unique_btree_index;
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 use std::collections::{BTreeMap, BTreeSet};
 
 const EPS_PLACEMENT_GEOMETRY: f64 = 1.0e-9;
@@ -41,7 +41,7 @@ impl FeatureSectionTransform {
     /// `dot(axis, axis)` `NaN` or `+inf`, and `squared.is_finite()` below refuses both. The
     /// origin reaches no such test and states its own.
     ///
-    /// This is not the admission of [`cadmpeg_ir::units::OrthonormalFrame3::new`]. The
+    /// This is not the admission of [`cadmpeg_ir::scalar::OrthonormalFrame3::new`]. The
     /// orthogonality half bounds the dot product at the same value. The unit half bounds the
     /// squared norm relative to itself, where that admission bounds the norm absolutely, so a
     /// stored length of `1 + d` is admitted here for `|d|` up to about half the bound there.
@@ -603,13 +603,13 @@ fn definition_local_plane_equation(definition: &FeatureDefinition) -> Option<Sig
 
 pub(crate) fn unique_complete_local_system(
     definition: &FeatureDefinition,
-) -> Option<cadmpeg_ir::units::FiniteVector<12>> {
+) -> Option<cadmpeg_ir::scalar::FiniteVector<12>> {
     sole_local_system(definition, |_| true)
 }
 
 fn section_location_frame(
     definition: &FeatureDefinition,
-) -> Option<cadmpeg_ir::units::FiniteVector<12>> {
+) -> Option<cadmpeg_ir::scalar::FiniteVector<12>> {
     sole_local_system(definition, |owner| {
         owner == FeatureParameterFrameOwner::SectionLocation
     })
@@ -618,7 +618,7 @@ fn section_location_frame(
 fn sole_local_system(
     definition: &FeatureDefinition,
     accepted: impl Fn(FeatureParameterFrameOwner) -> bool,
-) -> Option<cadmpeg_ir::units::FiniteVector<12>> {
+) -> Option<cadmpeg_ir::scalar::FiniteVector<12>> {
     let mut frames = definition
         .parameter_frames
         .iter()

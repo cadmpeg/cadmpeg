@@ -47,12 +47,14 @@ pub(crate) fn winding_number(polyline: &[[f64; 2]], point: [f64; 2]) -> i64 {
     let p = Point2::new(point[0], point[1]);
     let segments =
         polyline.windows(2).map(
-            |pair| cadmpeg_ir::math::planar::segment::PlanarSegment::Line {
+            |pair| cadmpeg_ir::numeric::planar::segment::PlanarSegment::Line {
                 start: Point2::new(pair[0][0], pair[0][1]),
                 end: Point2::new(pair[1][0], pair[1][1]),
             },
         );
-    i64::from(cadmpeg_ir::math::planar::segment::loop_winding(p, segments))
+    i64::from(cadmpeg_ir::numeric::planar::segment::loop_winding(
+        p, segments,
+    ))
 }
 
 pub(crate) fn winding(resolved: &ResolvedLoop<'_>, shape: Option<&LoopShape>) -> Winding {

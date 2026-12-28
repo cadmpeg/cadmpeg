@@ -222,7 +222,7 @@ fn an_exact_spline_layout_carries_only_the_keys_its_own_arm_owns() {
         trailing_flags: Vec::new(),
     };
     let unstated = ExactSurfacePayload::try_new(Some([[0.0, 1.0]; 2]), None).unwrap();
-    let interval = crate::topology::IncreasingParameterInterval::between(
+    let interval = crate::scalar::IncreasingParameterInterval::between(
         crate::scalar::FiniteReal::new(0.0).unwrap(),
         crate::scalar::FiniteReal::new(1.0).unwrap(),
     )
@@ -819,8 +819,8 @@ fn the_revision_gated_surface_admissions_refuse_every_non_finite_form_scalar() {
     };
     use crate::ids::CurveId;
     use crate::math::{Point3, Vector3};
-    use crate::units::FinitePoint3;
-    use crate::units::UnitVector3;
+    use crate::scalar::FinitePoint3;
+    use crate::scalar::UnitVector3;
 
     #[derive(Clone, Copy)]
     struct Fields {
@@ -1356,8 +1356,8 @@ fn a_revolution_admits_a_finite_axis_origin_and_a_unit_axis_direction() {
     use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use crate::ids::CurveId;
     use crate::math::{Point3, Vector3};
-    use crate::units::FinitePoint3;
-    use crate::units::UnitVector3;
+    use crate::scalar::FinitePoint3;
+    use crate::scalar::UnitVector3;
 
     let directrix = CurveId::mint("synthetic:test:curve#directrix").unwrap();
     let wire = |axis_origin: Point3, axis_direction: Vector3| RevolutionSurfaceConstructionWire {

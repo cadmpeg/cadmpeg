@@ -36,11 +36,12 @@ use cadmpeg_ir::pmi::{
     DimensionModifier, GeometricToleranceKind, PmiAnnotation, PmiDefinition, PmiDimension,
     PmiDimensionKind, PmiQuantity, PmiTarget,
 };
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+use cadmpeg_ir::products::{ProductDefinition, Storage};
+use cadmpeg_ir::queries::body_reach::{BodyIndex, UsedRecord};
 use cadmpeg_ir::report::export::{CensusBasis, EntityCensus};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::body_reach::{BodyIndex, UsedRecord};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::ExternalDocument;
 use zip::{CompressionMethod, ZipWriter};
 
 use crate::dialect::StepSchema;

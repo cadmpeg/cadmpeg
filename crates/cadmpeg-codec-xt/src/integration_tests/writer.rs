@@ -7,12 +7,11 @@ use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeError, EncodeInput, 
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{
-    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_parasolid::test_support::transmit::WireCircle;
 use cadmpeg_parasolid::xt::file::{self, TransmitFileForm};
 use cadmpeg_test_support::assembly::part_definition;
@@ -300,9 +299,9 @@ fn a_nested_override_changes_one_placement() {
         })
         .unwrap();
     let holder = ir.model.occurrences.iter_mut().find(|row| row.id == root);
-    holder.unwrap().overrides = vec![cadmpeg_ir::products::NestedOverride {
+    holder.unwrap().overrides = vec![cadmpeg_ir::design::nested_override::NestedOverride {
         suppressed: Some(true),
-        ..cadmpeg_ir::products::NestedOverride::new([child].into_iter().collect())
+        ..cadmpeg_ir::design::nested_override::NestedOverride::new([child].into_iter().collect())
     }];
     let decoded = read(&write(&ir).unwrap().0);
     assert_eq!(depths(decoded.ir()).len(), before.len() - 1);
@@ -648,7 +647,7 @@ fn an_edge_interval_a_reduced_cache_drops_is_charged() {
     )
     .expect("the blend fixture");
     ir.geometry.edges[0].set_param_range(Some(
-        cadmpeg_ir::topology::ParameterInterval::new([0.0, 0.0101]).unwrap(),
+        cadmpeg_ir::scalar::ParameterInterval::new([0.0, 0.0101]).unwrap(),
     ));
     let (_, report) = write(&ir).unwrap();
     assert!(report
@@ -1017,7 +1016,7 @@ fn a_pcurve_beyond_the_reader_resolution_of_its_vertices_is_omitted_and_charged(
 #[test]
 fn a_pcurve_use_reads_back_in_the_direction_of_its_coedge() {
     use cadmpeg_ir::eval::admission::EvaluationAdmission;
-    use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+    use cadmpeg_ir::scalar::DirectedParameterRange;
     use cadmpeg_ir::topology::Sense;
     use cadmpeg_parasolid::test_support::pcurve::{coedge_ends, edge_line_pcurves_cube};
 

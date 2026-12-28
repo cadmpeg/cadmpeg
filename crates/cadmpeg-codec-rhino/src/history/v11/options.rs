@@ -14,7 +14,7 @@ use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsS
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, RightHandedUnitCoordinateFrame};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, RightHandedUnitCoordinateFrame};
 
 use crate::decoded_curve::DecodedCurve;
 use crate::settings::{scaled_point, MillimeterScale, Xform};
@@ -164,7 +164,7 @@ impl<'c, 'd> Options<'c, 'd> {
             key,
             &entries,
             |value| {
-                let value = Xform(cadmpeg_ir::units::FiniteVector::new(value)?);
+                let value = Xform(cadmpeg_ir::scalar::FiniteVector::new(value)?);
                 Some(transform_option(&value.to_millimetres(scale?)?))
             },
             reals,

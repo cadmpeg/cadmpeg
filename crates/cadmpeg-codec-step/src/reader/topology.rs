@@ -15,8 +15,10 @@ use super::{
 use cadmpeg_check::draft::{CommitSession, DraftError, ModelDraft};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::brep::wire_body::WireBodyIds;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::disjoint_set;
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::edge_range::model_curve_interval;
 use cadmpeg_ir::eval::end_order::EndMisses;
 use cadmpeg_ir::eval::finite_or_refusal;
@@ -25,8 +27,8 @@ use cadmpeg_ir::eval::model_curve_parameter_near_point_in_index_with_tolerance;
 use cadmpeg_ir::eval::model_curve_point_by_id;
 use cadmpeg_ir::eval::model_surface_partials_by_id;
 use cadmpeg_ir::eval::model_surface_point_by_id;
-use cadmpeg_ir::eval::nurbs_pcurve_parameter_domain;
-use cadmpeg_ir::eval::swept::SweptSurface;
+use cadmpeg_ir::eval::swept::{model_surface_periods, SweptSurface};
+use cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::periods::{joint, unwrap_lane};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -36,17 +38,17 @@ use cadmpeg_ir::ids::{
     PointId, RegionId, ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::index::ModelIndex;
-use cadmpeg_ir::math::planar::polygon_area_twice;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::polygon_area_twice;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{FinitePoint3, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::topology::shell_components::{connected_faces, Join};
-use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
     radial_rings, Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, Loop, PcurveUse,
     Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::{FinitePoint3, OrthonormalFrame3, UnitVector3, COINCIDENCE_TOLERANCE};
+use cadmpeg_ir::units::COINCIDENCE_TOLERANCE;
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::ids;
@@ -1791,7 +1793,7 @@ fn curve_bounded_face_loops(
         surface
             .and_then(|surface| surface.geometry.solved())
             .map_or_else(
-                || procedural_surface_periods(sources.index, support),
+                || model_surface_periods(sources.index, support),
                 SolvedSurfaceGeometry::parameter_periods,
             )
     });
@@ -1877,14 +1879,14 @@ fn outer_boundary_by_containment(
         .iter()
         .map(|(_, _, _, _, uvs)| uvs.clone().filter(|uvs| uvs.len() >= 3))
         .collect::<Option<Vec<_>>>()?;
-    cadmpeg_ir::math::planar::align_polygons_periodic(&mut polygons, outer, periods);
+    cadmpeg_ir::numeric::planar::align_polygons_periodic(&mut polygons, outer, periods);
     let scale = polygons
         .iter()
         .flat_map(|polygon| polygon.iter())
         .flat_map(|p| [p.u.abs(), p.v.abs()])
         .fold(1.0_f64, f64::max);
     let tolerance = EPS_TOPOLOGY_READ_DEGENERATE * scale;
-    cadmpeg_ir::math::planar::holes_nest_once(&polygons, outer, tolerance).then_some(outer)
+    cadmpeg_ir::numeric::planar::holes_nest_once(&polygons, outer, tolerance).then_some(outer)
 }
 
 fn boundary_segments(
@@ -1943,7 +1945,7 @@ fn boundary_parameter_area_and_uvs(
     };
     let solved = surface.geometry.solved();
     let periods = solved.map_or_else(
-        || procedural_surface_periods(sources.index, support_id),
+        || model_surface_periods(sources.index, support_id),
         SolvedSurfaceGeometry::parameter_periods,
     );
     let domains = if solved.is_some() {
@@ -2006,16 +2008,6 @@ fn boundary_parameter_area_and_uvs(
     Ok(polygon_area_twice(&uvs).map(|area| (area.get(), uvs)))
 }
 
-fn procedural_surface_periods(index: &ModelIndex<'_>, surface_id: &SurfaceId) -> [Option<f64>; 2] {
-    match index
-        .procedural_surface_for_surface(surface_id.as_str(), cadmpeg_ir::index::StandardIndex)
-        .map(cadmpeg_ir::geometry::ProceduralSurface::definition)
-    {
-        Some(ProceduralSurfaceDefinition::AxisRevolution(_)) => [Some(std::f64::consts::TAU), None],
-        _ => [None, None],
-    }
-}
-
 fn boundary_surface_foot(
     surface_id: &SurfaceId,
     domains: [Option<[f64; 2]>; 2],
@@ -2023,7 +2015,7 @@ fn boundary_surface_foot(
     previous: Option<[f64; 2]>,
     sources: CurveBoundedSources<'_, '_>,
 ) -> Result<Option<Point2>, CodecError> {
-    let periods = procedural_surface_periods(sources.index, surface_id);
+    let periods = model_surface_periods(sources.index, surface_id);
     let axes = std::array::from_fn(|axis| match (domains[axis], periods[axis]) {
         (None, _) => FootAxis::Free,
         (Some(domain), None) => FootAxis::between(domain),
@@ -2147,7 +2139,7 @@ fn stage_boundary_loop(
         let vertex_id = VertexId::from(ids::data(kind!("vertex"), vertex_key));
         parts.points.push(cadmpeg_ir::topology::Point::new(
             point_id.clone(),
-            cadmpeg_ir::units::FinitePoint3::new(start)?,
+            cadmpeg_ir::scalar::FinitePoint3::new(start)?,
             None,
         ));
         parts
@@ -4232,7 +4224,7 @@ fn poly_segment_curve(
 ) -> Option<(cadmpeg_ir::geometry::Curve, f64)> {
     let length = end.vector_from(start).norm();
     let direction = UnitVector3::normalized(end.vector_from(start))?;
-    let origin = cadmpeg_ir::units::FinitePoint3::new(start)?;
+    let origin = cadmpeg_ir::scalar::FinitePoint3::new(start)?;
     Some((
         cadmpeg_ir::geometry::Curve::new(
             id,
@@ -4388,7 +4380,7 @@ fn implicit_face_plane(
     {
         return None;
     }
-    let origin = cadmpeg_ir::units::FinitePoint3::new(origin)?;
+    let origin = cadmpeg_ir::scalar::FinitePoint3::new(origin)?;
     let frame = OrthonormalFrame3::from_units(normal, normal.derived_reference())?;
     Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
         cadmpeg_ir::geometry::analytic::PlaneSurface::new(origin, frame),
@@ -5091,7 +5083,7 @@ fn mapped_pcurve_closest(
 
 fn add_pcurve_break_fraction(parameter: f64, parameters: [f64; 2], fractions: &mut Vec<f64>) {
     if let Some(fraction) =
-        cadmpeg_ir::math::parameter_fraction(parameter, parameters[0], parameters[1])
+        cadmpeg_ir::scalar::parameter_fraction(parameter, parameters[0], parameters[1])
     {
         if fraction.get() > 0.0 && fraction.get() < 1.0 {
             fractions.push(fraction.get());
@@ -5191,14 +5183,14 @@ fn pcurve_selection_seeds(
     let mut seeds = vec![0.0];
     let domain = geometry
         .parameter_domain(ctx)?
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints);
+        .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints);
     if let Some([start, end]) = domain {
         let at_fraction = |fraction: f64| {
             let ordinary = start + (end - start) * fraction;
             if ordinary.is_finite() {
                 Some(ordinary)
             } else {
-                cadmpeg_ir::math::interpolate(start, end, fraction)
+                cadmpeg_ir::scalar::interpolate(start, end, fraction)
                     .map(cadmpeg_ir::scalar::FiniteReal::get)
             }
         };
@@ -5302,7 +5294,7 @@ fn periodic_seed_coordinate([lower, upper]: [f64; 2], fraction: f64) -> Option<f
     if period.is_finite() {
         Some(period * fraction)
     } else {
-        cadmpeg_ir::math::interpolate(lower, upper, fraction)
+        cadmpeg_ir::scalar::interpolate(lower, upper, fraction)
             .map(cadmpeg_ir::scalar::FiniteReal::get)
     }
 }
@@ -5346,7 +5338,7 @@ fn surface_selection_parameter_domains(
         Some(ProceduralSurfaceDefinition::Subset(definition_payload)) => {
             let parameter_ranges = definition_payload
                 .parameter_ranges()
-                .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints);
+                .map(cadmpeg_ir::scalar::DirectedParameterRange::endpoints);
             [
                 subset_parameter_domain(parameter_ranges[0]),
                 subset_parameter_domain(parameter_ranges[1]),
@@ -5387,9 +5379,9 @@ fn surface_selection_parameter_domains_from_geometry(
             let (u_count, v_count) = (surface.u_count(), surface.v_count());
             [
                 nurbs_pcurve_parameter_domain(surface.u_degree(), surface.u_knots(), u_count)
-                    .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
+                    .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints),
                 nurbs_pcurve_parameter_domain(surface.v_degree(), surface.v_knots(), v_count)
-                    .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
+                    .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints),
             ]
         }
         SolvedSurfaceGeometry::Transformed(placed) => {
@@ -5429,7 +5421,7 @@ fn curve_selection_parameter_domain_from_geometry(
         | SolvedCurveGeometry::Ellipse(_)
         | SolvedCurveGeometry::Nurbs(_) => geometry
             .closed_traversal_range()
-            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
+            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints),
         SolvedCurveGeometry::Polyline(polyline) => {
             let mut parameters = polyline.parameters()?;
             let lower = parameters.next()?.get();

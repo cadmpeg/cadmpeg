@@ -4,10 +4,11 @@
 
 use cadmpeg_ir::design::selection::Witness;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
-use cadmpeg_ir::geometry::{parallel, InlineSurface};
+use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::parallel;
 
 use super::{work_plane, Source};
 

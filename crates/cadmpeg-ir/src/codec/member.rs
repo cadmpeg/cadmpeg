@@ -17,7 +17,8 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use super::{DecodeBody, Decoded};
-use crate::document::{CadIr, EntityRewrite};
+use crate::arenas::home::EntityRewrite;
+use crate::document::CadIr;
 use crate::ids::{is_valid_identity, Identity, ProductDefinitionId};
 use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use crate::source_fidelity::SourceFidelity;
