@@ -27,6 +27,7 @@ use crate::families::standard::records::{
     PointRunPopulations, StandardCurveGeometry, StandardSurfaceRecord,
 };
 use crate::layout::fbb_face_row as fbb_row;
+use crate::mesh_boundary::boundary_cycles;
 use crate::trim_packet::handle_width;
 use crate::visualization_table::{VisualizationTable, VisualizationTables};
 
@@ -242,7 +243,7 @@ fn face_mesh(
             corners.push(ordinals);
         }
     }
-    let cycles = fbb::boundary_cycles(&corners)?;
+    let cycles = boundary_cycles(&corners)?;
     Some(FaceMesh { triangles, cycles })
 }
 

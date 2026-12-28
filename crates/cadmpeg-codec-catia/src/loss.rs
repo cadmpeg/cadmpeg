@@ -160,6 +160,7 @@ pub(crate) enum CatiaLossCode {
     HistoryModelingScopeUnresolved,
     HistoryObjectRecordsUnresolved,
     HistoryObjectHeadFormAssumed,
+    HistoryEntityTablesUnread,
     HistoryLegacyRunsUnresolved,
     HistoryRelationDependenciesBounded,
     HistoryFormulasUntransferred,
@@ -626,6 +627,7 @@ impl CatiaLossCode {
             Self::HistoryModelingScopeUnresolved => "history.modeling-scope-unresolved",
             Self::HistoryObjectRecordsUnresolved => "history.object-records-unresolved",
             Self::HistoryObjectHeadFormAssumed => "history.object-head-form-assumed",
+            Self::HistoryEntityTablesUnread => "history.entity-tables-unread",
             Self::HistoryLegacyRunsUnresolved => "history.legacy-runs-unresolved",
             Self::HistoryRelationDependenciesBounded => "history.relation-dependencies-bounded",
             Self::HistoryFormulasUntransferred => "history.formulas-untransferred",
@@ -958,6 +960,7 @@ impl CatiaLossCode {
             | Self::AssemblyComponentPathAssumed => LossTaxonomy::AssemblyComponentsExternal,
             Self::HistoryModelingScopeUnresolved
             | Self::HistoryObjectRecordsUnresolved
+            | Self::HistoryEntityTablesUnread
             | Self::HistoryLegacyRunsUnresolved
             | Self::HistoryLegacyNamesUnresolved
             | Self::HistoryRelationDependenciesBounded
@@ -1147,6 +1150,7 @@ mod tests {
                 "history.modeling-scope-unresolved",
                 "history.object-records-unresolved",
                 "history.object-head-form-assumed",
+                "history.entity-tables-unread",
                 "history.legacy-runs-unresolved",
                 "history.relation-dependencies-bounded",
                 "history.formulas-untransferred",

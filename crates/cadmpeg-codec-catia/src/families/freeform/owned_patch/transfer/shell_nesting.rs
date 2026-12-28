@@ -35,7 +35,7 @@ pub(super) fn shells_around(shells: &[&[&Patch]]) -> Result<Vec<Vec<usize>>, Cod
         .iter()
         .map(|mesh| {
             mesh.as_ref()
-                .map_or_else(Vec::new, |mesh| mesh.shells_around(known()))
+                .map_or_else(Vec::new, |mesh| mesh.shells_around(known()).collect())
         })
         .collect())
 }
