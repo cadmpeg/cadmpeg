@@ -1403,7 +1403,7 @@ fn attach_feature_operations(
                 continue;
             };
             let (prefix, prefix_len) = stream_prefix(matched.stream, true)?;
-            let mut bodies = ir.geometry.bodies.iter().filter(|b| {
+            let bodies = ir.geometry.bodies.iter().filter(|b| {
                 let id = b.id.as_str().as_bytes();
                 id.strip_prefix(&prefix[..prefix_len])
                     .and_then(|s| std::str::from_utf8(s).ok())

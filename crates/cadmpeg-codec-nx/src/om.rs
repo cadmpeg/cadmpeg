@@ -434,7 +434,8 @@ pub(crate) fn offset_store_named_point<'a>(
     blocks: impl IntoIterator<Item = &'a [u8]>,
 ) -> Option<OffsetStoreNamedPoint> {
     let mut bytes = Vec::new();
-    let mut names = Vec::new();
+    // Names own their text. `bytes` grows, and a reallocation would invalidate a borrow of it.
+    let mut names: Vec<name_field::NameField<String, usize, ()>> = Vec::new();
     let mut scalars = Vec::new();
     let mut candidate = None;
     for (block_ordinal, block) in blocks.into_iter().enumerate() {
@@ -446,10 +447,14 @@ pub(crate) fn offset_store_named_point<'a>(
             return candidate;
         }
         let old_len = bytes.len();
-        bytes.extend_from_slice(block);
         let from = old_len.saturating_sub(NAMED_POINT_JOIN_OVERLAP);
-        names.retain(|name: &name_field::NameField<&str, usize, ()>| name.offset() < from);
-        names.extend(name_field::scan_from(&bytes, from));
+        names.retain(|name| name.offset() < from);
+        bytes.extend_from_slice(block);
+        names.extend(
+            name_field::scan_from(&bytes, from)
+                .into_iter()
+                .map(name_field::NameField::into_owned),
+        );
         scalars.retain(|scalar: &ConstructionPayloadScalarField| scalar.offset < from);
         scalars.extend(construction_payload_scalar_fields_from(&bytes, from));
         let name = names.first()?;
