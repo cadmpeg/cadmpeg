@@ -722,8 +722,13 @@ fn a_native_spatial_dimension_binds_its_design_quantity_or_is_unbound() {
             &unordered,
             if bound { &held } else { &[] },
         );
-        let records =
-            super::super::Records::new(&model, std::slice::from_ref(&stored), &mut Vec::new());
+        let places = HashMap::new();
+        let records = super::super::Records::new(
+            &model,
+            std::slice::from_ref(&stored),
+            &places,
+            &mut Vec::new(),
+        );
         scope.records = &records;
         let mut features = [unresolved_sketch(OWNER)];
         let mut out = Sketches::default();
