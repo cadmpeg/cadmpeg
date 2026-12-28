@@ -8,6 +8,7 @@ use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::design::container::{OrderedKind, UnorderedKind};
 use cadmpeg_ir::design::names::NativeName;
+use cadmpeg_ir::design::nested_override::NestedOverride;
 use cadmpeg_ir::design::ops::assembly::Place;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{
@@ -307,9 +308,9 @@ fn eval_saved_json(name: &str, document: &Value) -> Option<Value> {
 /// resolved, or where the occurrence itself has none. A loss names the occurrence.
 #[test]
 fn an_occurrence_that_hides_an_unwritten_one_is_written_with_a_loss() {
-    let hides = |steps: Vec<StepRef>| cadmpeg_ir::products::NestedOverride {
+    let hides = |steps: Vec<StepRef>| NestedOverride {
         visible: Some(false),
-        ..cadmpeg_ir::products::NestedOverride::new(OccurrencePath(
+        ..NestedOverride::new(OccurrencePath(
             steps.into_iter().map(PathStep::new).collect(),
         ))
     };
