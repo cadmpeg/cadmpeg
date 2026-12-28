@@ -182,7 +182,48 @@ fn a_jump_takes_the_bytes_of_a_stored_value_as_no_class_tag() {
         reader.counter - 0x100
     };
     assert_eq!(count([0xe5, 0xa9, 0xf1, 0xd2, 0x4d]), 0);
+    assert_eq!(count([0, 0x75, 0x4d, 0x6f, 0x4d]), 0);
     assert_eq!(count([0; 5]), 1, "a field word after a tag opens an object");
+}
+
+/// The first bytes of a coordinate read as a tag before a number below the counter.
+#[test]
+fn a_jump_takes_the_bytes_of_a_coordinate_as_no_class_tag() {
+    let count = |before: [u8; 8]| {
+        let mut bytes = before.to_vec();
+        bytes.extend_from_slice(&tagged_word());
+        bytes.extend_from_slice(&[0x73, 0x0b, 0x21, 0x60, 0x0a, 0xc0]);
+        let arena = DecodeArena::new();
+        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        let known = HashMap::from([(u32::from(TAGGED_INDEX), "mxTagged_c".into())]);
+        let mut reader = Reader::new(&ctx, &bytes, 0, known, 0x1000, None);
+        reader.jump(bytes.len()).expect("the jump moves");
+        reader.counter - 0x1000
+    };
+    assert_eq!(count([0xb0, 0x31, 0x83, 0xe2, 0xa1, 0x81, 0xe4, 0xbf]), 0);
+    assert_eq!(count([0; 8]), 1, "no coordinate stands beside the bytes");
+}
+
+/// `docs/formats/sldprt.md` §2.3: the body of a reference opens with a pointer to a component.
+#[test]
+fn a_jump_counts_a_reference_only_before_a_component() {
+    const EARLIER: u16 = 0x13;
+    let count = |class: &str| {
+        let mut bytes = tagged_word().to_vec();
+        bytes.extend_from_slice(&EARLIER.to_le_bytes());
+        bytes.extend_from_slice(&[0; 4]);
+        let arena = DecodeArena::new();
+        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        let known = HashMap::from([(u32::from(TAGGED_INDEX), "moPointRef_w".into())]);
+        let mut reader = Reader::new(&ctx, &bytes, 0, known, START_COUNTER, None);
+        reader.objs.insert(u32::from(EARLIER), class.into());
+        reader.jump(bytes.len()).expect("the jump moves");
+        reader.counter - START_COUNTER
+    };
+    assert_eq!(count("moCompVertex_c"), 1);
+    assert_eq!(count(NODE_NAME), 0);
 }
 
 #[test]
@@ -286,7 +327,11 @@ fn a_macro_part_depth_stop_survives_restore_and_allows_another_stream() {
     let walk = super::super::walk(&ctx, &classes, &bytes, Some(17000), &[]).unwrap();
     assert_eq!(walk.status, Status::Stop(Stop::DepthLimit));
     assert_eq!(walk.tops, 0);
-    assert_eq!(walk.macro_meshes, [(1, 1)]);
+    let counts = walk
+        .macro_meshes
+        .iter()
+        .map(|mesh| (mesh.vertices.1, mesh.faces.1));
+    assert_eq!(counts.collect::<Vec<_>>(), [(1, 1)]);
     assert_eq!(
         walk.trace
             .iter()

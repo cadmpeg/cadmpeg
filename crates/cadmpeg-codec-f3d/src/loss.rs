@@ -95,9 +95,10 @@ pub(crate) enum F3dLossCode {
     SceneOverrideUnbound,
     SceneOverrideDocumentUnread,
     OperationPoseApplied,
-    OperationPosePathOrdinalAssumed,
     OperationPoseVersionAssumed,
     OperationPoseFrameAssumed,
+    /// An operation-table entry with the flag pair `00 00`, whose meaning is not settled, gives a state between timeline items its pose.
+    OperationPoseFlagsAssumed,
     ScopeOwnerUnresolved,
     ScopeOwnerPositionAssumed,
     ScopeOutputOwnerMismatch,
@@ -249,6 +250,8 @@ pub(crate) enum F3dLossCode {
     AssemblyRigidGroupLightBulbAssumed,
     AssemblyOccurrencePinNative,
     AssemblyOccurrencePinStateAssumed,
+    /// A hidden path names the occurrence that it hides before one that contains it.
+    OccurrenceVisibilityOrderAssumed,
     AssemblyOccurrencePinFrameNative,
     AssemblyJointSuppressionConflict,
     AssemblyJointSuppressionAssumed,
@@ -364,6 +367,9 @@ pub(crate) enum F3dLossCode {
     FeatureTimelineNullSlotAssumed,
     FeatureTimelineOwnerUnpaired,
     FeaturePatternFeatureSeedSubstituted,
+    /// The axis selection of a Revolve identifies no line, or an entity that does
+    /// not state the stored line, so the axis is the line that the selection stores.
+    FeatureRevolveAxisStoredLineAssumed,
     FeatureRevolvePlaneWorkPlaneAssumed,
     FeatureRevolveAxisSenseAssumed,
     FeatureMirrorPlaneWorkPlaneAssumed,
@@ -392,7 +398,7 @@ pub(crate) enum F3dLossCode {
     FeatureRectangularPatternDistanceFormAssumed,
     FeaturePatternOptimizedComputeAssumed,
     FeatureRectangularPatternDirectionTwoRecordAssumed,
-    /// The auxiliary selection links of a 215- or 216-byte direction remain native.
+    /// The auxiliary selection links of a 215-, 216-, or 495-byte direction remain native.
     FeatureRectangularPatternDirectionLinksNative,
     FeatureCircularPatternAxisLinksNative,
     FeatureRectangularPatternConstructionNative,
@@ -567,6 +573,11 @@ pub(crate) enum F3dLossCode {
     HistoryStateBodyInherited,
     HistoryStateMemberBodyInherited,
     HistoryStateNameInherited,
+    /// An evaluation before an item that moves, creates, removes, or re-owns
+    /// occurrences takes the current poses and occurrence membership,
+    /// or an evaluation takes the current pose of an occurrence whose operation
+    /// table is read but not shown to agree with that pose at the saved timeline
+    /// position.
     HistoryStatePosesAssumed,
     HistoryStateHeld,
     HistoryStateInferred,
@@ -1125,11 +1136,9 @@ impl F3dLossCode {
             Self::ScopeOutputOwnerUnresolved => "scope.output-owner-unresolved",
             Self::ScopeSketchOwnerMismatch => "scope.sketch-owner-mismatch",
             Self::OperationPoseApplied => "assembly.operation-table-pose",
-            Self::OperationPosePathOrdinalAssumed => {
-                "assembly.operation-table-path-ordinal-assumed"
-            }
             Self::OperationPoseVersionAssumed => "assembly.operation-table-version-assumed",
             Self::OperationPoseFrameAssumed => "assembly.operation-table-frame-assumed",
+            Self::OperationPoseFlagsAssumed => "assembly.operation-table-flags-assumed",
             Self::OperationPoseDisagrees => "assembly.operation-table-pose-disagrees",
             Self::OperationPoseNative => "assembly.operation-table-pose-native",
             Self::OperationPoseSuperseded => "assembly.operation-table-pose-superseded",
@@ -1276,6 +1285,9 @@ impl F3dLossCode {
             Self::AssemblyRigidGroupLightBulbAssumed => "assembly.rigid-group-light-bulb-assumed",
             Self::AssemblyOccurrencePinNative => "assembly.occurrence-pin-native",
             Self::AssemblyOccurrencePinStateAssumed => "assembly.occurrence-pin-state-assumed",
+            Self::OccurrenceVisibilityOrderAssumed => {
+                "assembly.occurrence-visibility-order-assumed"
+            }
             Self::AssemblyOccurrencePinFrameNative => "assembly.occurrence-pin-frame-native",
             Self::AssemblyJointSuppressionConflict => "assembly.joint-suppression-conflict",
             Self::AssemblyJointSuppressionAssumed => "assembly.joint-suppression-assumed",
@@ -1431,6 +1443,7 @@ impl F3dLossCode {
             }
             Self::FeatureMirrorPlaneResultAssumed => "feature.mirror-plane-result-assumed",
             Self::FeatureMirrorPlaneUnresolved => "feature.mirror-plane-unresolved",
+            Self::FeatureRevolveAxisStoredLineAssumed => "feature.revolve-axis-stored-line-assumed",
             Self::FeatureRevolvePlaneWorkPlaneAssumed => "feature.revolve-plane-work-plane-assumed",
             Self::FeatureRevolveAxisSenseAssumed => "feature.revolve-axis-sense-assumed",
             Self::FeatureCircularPatternControlsAssumed => {
@@ -2392,9 +2405,9 @@ impl F3dLossCode {
             | Self::ScopeOwnerPositionAssumed
             | Self::ScopeOutputOwnerUnresolved
             | Self::OperationPoseApplied
-            | Self::OperationPosePathOrdinalAssumed
             | Self::OperationPoseVersionAssumed
             | Self::OperationPoseFrameAssumed
+            | Self::OperationPoseFlagsAssumed
             | Self::OperationPoseNative
             | Self::OperationPoseSuperseded
             | Self::BodylessDesignCarrier
@@ -2567,6 +2580,7 @@ impl F3dLossCode {
             | Self::AssemblyRigidGroupLightBulbAssumed
             | Self::AssemblyOccurrencePinNative
             | Self::AssemblyOccurrencePinStateAssumed
+            | Self::OccurrenceVisibilityOrderAssumed
             | Self::AssemblyOccurrencePinFrameNative
             | Self::AssemblyJointSuppressionConflict
             | Self::AssemblyJointSuppressionAssumed
@@ -2635,6 +2649,7 @@ impl F3dLossCode {
             | Self::FeatureMirrorPlaneStoredFrameAssumed
             | Self::FeatureMirrorPlaneResultAssumed
             | Self::FeatureMirrorPlaneUnresolved
+            | Self::FeatureRevolveAxisStoredLineAssumed
             | Self::FeatureRevolvePlaneWorkPlaneAssumed
             | Self::FeatureRevolveAxisSenseAssumed
             | Self::FeatureCircularPatternControlsAssumed
@@ -3306,9 +3321,9 @@ impl F3dLossCode {
             | Self::CoilSupportSelectionAssumed
             | Self::CoilInferredAxisAssumed
             | Self::OperationPoseApplied
-            | Self::OperationPosePathOrdinalAssumed
             | Self::OperationPoseVersionAssumed
             | Self::OperationPoseFrameAssumed
+            | Self::OperationPoseFlagsAssumed
             | Self::OperationPoseDisagrees
             | Self::OperationPoseNative
             | Self::OperationPoseSuperseded
@@ -3427,6 +3442,7 @@ impl F3dLossCode {
             | Self::FeatureMirrorPlaneStoredFrameAssumed
             | Self::FeatureMirrorPlaneResultAssumed
             | Self::FeatureMirrorPlaneUnresolved
+            | Self::FeatureRevolveAxisStoredLineAssumed
             | Self::FeatureRevolvePlaneWorkPlaneAssumed
             | Self::FeatureRevolveAxisSenseAssumed
             | Self::FeatureCircularPatternControlsAssumed
@@ -3882,6 +3898,7 @@ impl F3dLossCode {
             | Self::AssemblyRigidGroupLightBulbAssumed
             | Self::AssemblyOccurrencePinNative
             | Self::AssemblyOccurrencePinStateAssumed
+            | Self::OccurrenceVisibilityOrderAssumed
             | Self::AssemblyOccurrencePinFrameNative
             | Self::AssemblyJointSuppressionConflict
             | Self::AssemblyJointSuppressionAssumed
@@ -4211,9 +4228,9 @@ mod tests {
                 "scene.override-unbound",
                 "scene.override-document-unread",
                 "assembly.operation-table-pose",
-                "assembly.operation-table-path-ordinal-assumed",
                 "assembly.operation-table-version-assumed",
                 "assembly.operation-table-frame-assumed",
+                "assembly.operation-table-flags-assumed",
                 "scope.owner-unresolved",
                 "scope.owner-position-assumed",
                 "scope.output-owner-mismatch",
@@ -4343,6 +4360,7 @@ mod tests {
                 "assembly.rigid-group-light-bulb-assumed",
                 "assembly.occurrence-pin-native",
                 "assembly.occurrence-pin-state-assumed",
+                "assembly.occurrence-visibility-order-assumed",
                 "assembly.occurrence-pin-frame-native",
                 "assembly.joint-suppression-conflict",
                 "assembly.joint-suppression-assumed",
@@ -4451,6 +4469,7 @@ mod tests {
                 "feature.timeline-null-slot-assumed",
                 "feature.timeline-owner-unpaired",
                 "feature.pattern-feature-seed-substituted",
+                "feature.revolve-axis-stored-line-assumed",
                 "feature.revolve-plane-work-plane-assumed",
                 "feature.revolve-axis-sense-assumed",
                 "feature.mirror-plane-work-plane-assumed",
