@@ -1256,6 +1256,67 @@ fn break_corner_with_two_shared_edges_does_not_join() {
     assert!(resolved(&operation, &state).is_none());
 }
 
+#[test]
+fn break_corner_with_four_face_lists_uses_end_faces_to_disambiguate() {
+    let operation = break_corner_operation("chamfer", &picks(&[3, 2, 4, 5]));
+    let mut state = cube(&[
+        ("front", 3),
+        ("back", 3),
+        ("top", 2),
+        ("left", 4),
+        ("right", 5),
+        ("bottom", 6),
+    ]);
+    let face_of_loop: std::collections::HashMap<_, _> = state
+        .records
+        .loops
+        .iter()
+        .map(|l| (&l.id, &l.face))
+        .collect();
+    let mut beside = std::collections::HashMap::<_, Vec<_>>::new();
+    for coedge in &state.records.coedges {
+        if let Some(face) = face_of_loop.get(&coedge.owner_loop) {
+            beside.entry(&coedge.edge).or_default().push(*face);
+        }
+    }
+    let edge_between = |a: &str, b: &str| {
+        beside
+            .iter()
+            .find(|(_, faces)| {
+                faces.iter().any(|f| f.as_str().ends_with(a))
+                    && faces.iter().any(|f| f.as_str().ends_with(b))
+            })
+            .map(|(edge, _)| (*edge).clone())
+            .unwrap()
+    };
+    let back_top = edge_between("#back", "#top");
+    let back_bottom = edge_between("#back", "#bottom");
+    let other_vertex = state
+        .records
+        .edges
+        .iter()
+        .find(|edge| edge.id == back_bottom)
+        .unwrap()
+        .ends
+        .as_ref()
+        .unwrap()
+        .end
+        .clone();
+    let edge = state
+        .records
+        .edges
+        .iter_mut()
+        .find(|edge| edge.id == back_top)
+        .unwrap();
+    if let Some(ends) = &mut edge.ends {
+        ends.start = other_vertex.clone();
+        ends.end = other_vertex;
+    }
+    let only_two = break_corner_operation("chamfer", &picks(&[3, 2]));
+    assert!(resolved(&only_two, &state).is_none());
+    assert!(resolved(&operation, &state).is_some());
+}
+
 fn cube_with(broken: SolvedSurfaceGeometry) -> HeldState {
     let mut state = cube(&FACES);
     let left = state

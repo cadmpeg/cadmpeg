@@ -358,20 +358,92 @@ impl<'a> HeldTopologies<'a> {
 
 pub struct SlidingTopologies<'h> {
     history: &'h AsmHistory,
-    order: Vec<usize>,
     validity: Vec<bool>,
     prev: Option<(usize, AsmHistoricalTopology)>,
     curr: Option<(usize, AsmHistoricalTopology)>,
 }
 
+macro_rules! any_retained_row_nonempty {
+    ($holder:expr) => {
+        !$holder.face_surfaces.is_empty()
+            || !$holder.surface_planes.is_empty()
+            || !$holder.surface_cylinders.is_empty()
+            || !$holder.face_loops.is_empty()
+            || !$holder.loop_coedges.is_empty()
+            || !$holder.coedge_topology.is_empty()
+            || !$holder.edge_curves.is_empty()
+            || !$holder.coedge_pcurves.is_empty()
+            || !$holder.curve_axes.is_empty()
+    };
+}
+use any_retained_row_nonempty;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ApplyMode {
+    CheckAll,
+    TrustedFamily,
+    Validated,
+}
+
+fn check_row_delta_order<R: AsmHistoricalRow>(
+    delta: &AsmHistoricalRowDelta<R>,
+) -> Result<(), AsmTransitionError> {
+    if !ordered_keys(&delta.set) || !strictly_sorted(delta.removed.iter().copied()) {
+        return Err(AsmTransitionError::UnsortedFamily);
+    }
+    Ok(())
+}
+
+fn check_persistent_tags_order(
+    tags: &AsmHistoricalRowDelta<AsmHistoricalEntityTags>,
+) -> Result<(), AsmTransitionError> {
+    if tags.set.iter().any(|group| {
+        group.tags.is_empty()
+            || group
+                .tags
+                .iter()
+                .any(|tag| tag.entity_ref != group.entity_ref)
+    }) || !strictly_sorted(tags.set.iter().map(|group| group.entity_ref))
+        || !strictly_sorted(tags.removed.iter().copied())
+    {
+        return Err(AsmTransitionError::UnsortedFamily);
+    }
+    Ok(())
+}
+
+fn replay_slice(
+    states: &[AsmDeltaState],
+    slice: &[usize],
+    validity: Option<&[bool]>,
+    topology: &mut AsmHistoricalTopology,
+    include_envelopes: bool,
+    reserve: bool,
+    mut on_step: impl FnMut(usize, usize, &mut AsmHistoricalTopology),
+) -> Option<()> {
+    if reserve {
+        reserve_topology_prefix(states, slice, topology);
+    }
+    for (offset, &ordinal) in slice.iter().enumerate().rev() {
+        if let Some(validity) = validity {
+            if !validity.get(ordinal).copied().unwrap_or(false) {
+                return None;
+            }
+        }
+        let transition = states.get(ordinal)?.transition.as_ref()?;
+        transition
+            .apply_topology_inner(topology, ApplyMode::Validated, include_envelopes)
+            .ok()?;
+        on_step(offset, ordinal, topology);
+    }
+    Some(())
+}
+
 impl<'h> SlidingTopologies<'h> {
     pub fn new(history: &'h AsmHistory) -> Option<Self> {
-        let order = history.states_oldest_first()?;
         let newest_first = history.bound_chain_newest_first()?;
         let validity = history.transition_validity(newest_first).to_vec();
         Some(Self {
             history,
-            order,
             validity,
             prev: None,
             curr: None,
@@ -411,25 +483,30 @@ impl<'h> SlidingTopologies<'h> {
         let hit = self.prev.as_ref().is_some_and(|(p, _)| *p == before_pos)
             && self.curr.as_ref().is_some_and(|(p, _)| *p == after_pos);
         if !hit {
-            let (mut pos, mut topo) = match self.curr.take() {
+            let (pos, mut topo) = match self.curr.take() {
                 Some((curr_pos, curr_topo)) if curr_pos <= before_pos => (curr_pos + 1, curr_topo),
                 _ => {
                     self.prev = None;
                     (0, AsmHistoricalTopology::default())
                 }
             };
-            while pos <= before_pos {
-                let state_idx = self.order[pos];
-                let transition = self.history.states.get(state_idx)?.transition.as_ref()?;
-                transition
-                    .apply_topology_without_envelopes(&mut topo)
-                    .ok()?;
-                pos += 1;
-            }
+            let newest_first = self.history.bound_chain_newest_first()?;
+            let start = newest_first.len().checked_sub(before_pos + 1)?;
+            let end = newest_first.len().checked_sub(pos)?;
+            let slice = newest_first.get(start..end)?;
+            replay_slice(
+                &self.history.states,
+                slice,
+                Some(&self.validity),
+                &mut topo,
+                false,
+                true,
+                |_, _, _| {},
+            )?;
             let mut next = topo.clone();
             let after_transition = self.history.states.get(after_idx)?.transition.as_ref()?;
             after_transition
-                .apply_topology_without_envelopes(&mut next)
+                .apply_topology_inner(&mut next, ApplyMode::Validated, false)
                 .ok()?;
             self.prev = Some((before_pos, topo));
             self.curr = Some((after_pos, next));
@@ -464,11 +541,10 @@ fn lookup_sorted(versions: &[(i64, i64)], slot: i64) -> Option<i64> {
         .map(|idx| versions[idx].1)
 }
 
-fn entity_delta_sorted(
+fn entity_delta_with(
     newer: &[i64],
     older: &[i64],
-    new: &[(i64, i64)],
-    old: &[(i64, i64)],
+    mut version_changed: impl FnMut(i64) -> bool,
 ) -> Option<AsmHistoricalEntityDelta> {
     if !strictly_sorted(newer.iter().copied()) || !strictly_sorted(older.iter().copied()) {
         return None;
@@ -476,7 +552,7 @@ fn entity_delta_sorted(
     let mut result = AsmHistoricalEntityDelta::default();
     if newer == older {
         for &slot in newer {
-            if lookup_sorted(new, slot) != lookup_sorted(old, slot) {
+            if version_changed(slot) {
                 result.updated.push(slot);
             }
         }
@@ -495,51 +571,7 @@ fn entity_delta_sorted(
                 old_keys.next();
             }
             std::cmp::Ordering::Equal => {
-                if lookup_sorted(new, *newer) != lookup_sorted(old, *older) {
-                    result.updated.push(*newer);
-                }
-                new_keys.next();
-                old_keys.next();
-            }
-        }
-    }
-    result.inserted.extend(new_keys);
-    result.deleted.extend(old_keys);
-    Some(result)
-}
-
-fn entity_delta(
-    newer: &[i64],
-    older: &[i64],
-    new: &BTreeMap<i64, i64>,
-    old: &BTreeMap<i64, i64>,
-) -> Option<AsmHistoricalEntityDelta> {
-    if !strictly_sorted(newer.iter().copied()) || !strictly_sorted(older.iter().copied()) {
-        return None;
-    }
-    let mut result = AsmHistoricalEntityDelta::default();
-    if newer == older {
-        for slot in newer {
-            if new.get(slot) != old.get(slot) {
-                result.updated.push(*slot);
-            }
-        }
-        return Some(result);
-    }
-    let mut new_keys = newer.iter().peekable();
-    let mut old_keys = older.iter().peekable();
-    while let (Some(&newer), Some(&older)) = (new_keys.peek(), old_keys.peek()) {
-        match newer.cmp(older) {
-            std::cmp::Ordering::Less => {
-                result.inserted.push(*newer);
-                new_keys.next();
-            }
-            std::cmp::Ordering::Greater => {
-                result.deleted.push(*older);
-                old_keys.next();
-            }
-            std::cmp::Ordering::Equal => {
-                if new.get(newer) != old.get(older) {
+                if version_changed(*newer) {
                     result.updated.push(*newer);
                 }
                 new_keys.next();
@@ -599,16 +631,16 @@ impl<R: AsmHistoricalRow> AsmHistoricalRowDelta<R> {
     fn apply_inner_shared(
         &self,
         family: &mut crate::history_records::SharedVec<R>,
-        trusted_sorted: bool,
+        mode: ApplyMode,
     ) -> Result<(), AsmTransitionError> {
         if self.is_empty() {
             return Ok(());
         }
-        if !ordered_keys(&self.set)
-            || !strictly_sorted(self.removed.iter().copied())
-            || (!trusted_sorted && !family.is_sorted_by_key(R::key))
-        {
-            return Err(AsmTransitionError::UnsortedFamily);
+        if mode != ApplyMode::Validated {
+            check_row_delta_order(self)?;
+            if mode == ApplyMode::CheckAll && !family.is_sorted_by_key(R::key) {
+                return Err(AsmTransitionError::UnsortedFamily);
+            }
         }
         replace_key_runs_shared(
             family,
@@ -627,7 +659,12 @@ impl<R: AsmHistoricalRow> AsmHistoricalRowDelta<R> {
         trusted_sorted: bool,
     ) -> Result<(), AsmTransitionError> {
         let mut paged = crate::history_records::SharedVec::from(std::mem::take(family));
-        let result = self.apply_inner_shared(&mut paged, trusted_sorted);
+        let mode = if trusted_sorted {
+            ApplyMode::TrustedFamily
+        } else {
+            ApplyMode::CheckAll
+        };
+        let result = self.apply_inner_shared(&mut paged, mode);
         *family = paged.to_vec();
         result
     }
@@ -1130,13 +1167,12 @@ fn apply_slot_repeats_inner(
     trusted_sorted: bool,
 ) -> Result<(), AsmTransitionError> {
     let mut paged = crate::history_records::PagedSlots::from(std::mem::take(family));
-    let res = apply_slot_repeats_paged(
-        membership,
-        rows,
-        &mut paged,
-        updated_records,
-        trusted_sorted,
-    );
+    let mode = if trusted_sorted {
+        ApplyMode::TrustedFamily
+    } else {
+        ApplyMode::CheckAll
+    };
+    let res = apply_slot_repeats_paged(membership, rows, &mut paged, updated_records, mode);
     *family = paged.to_vec();
     res
 }
@@ -1146,7 +1182,7 @@ fn apply_slot_repeats_paged(
     rows: &AsmHistoricalRowDelta<AsmHistoricalSlotRepeat>,
     family: &mut crate::history_records::PagedSlots,
     updated_records: &[i64],
-    trusted_sorted: bool,
+    mode: ApplyMode,
 ) -> Result<(), AsmTransitionError> {
     if rows.is_empty()
         && membership.inserted.is_empty()
@@ -1156,17 +1192,17 @@ fn apply_slot_repeats_paged(
         return Ok(());
     }
     if rows.is_empty() && !family.has_adjacent_equal() {
-        return apply_membership_paged(membership, family, updated_records, trusted_sorted);
+        return apply_membership_paged(membership, family, updated_records, mode);
     }
-    if !trusted_sorted && family.has_descending_adjacent() {
-        return Err(AsmTransitionError::UnsortedFamily);
-    }
-    check_delta_order(membership)?;
-    check_membership_change(membership, family, updated_records)?;
-    if !rows.is_empty()
-        && (!ordered_keys(&rows.set) || !strictly_sorted(rows.removed.iter().copied()))
-    {
-        return Err(AsmTransitionError::UnsortedFamily);
+    if mode != ApplyMode::Validated {
+        if mode == ApplyMode::CheckAll && family.has_descending_adjacent() {
+            return Err(AsmTransitionError::UnsortedFamily);
+        }
+        check_delta_order(membership)?;
+        check_entity_membership(membership, family, updated_records)?;
+        if !rows.is_empty() {
+            check_row_delta_order(rows)?;
+        }
     }
     let mut cursor = PagedSlotCursor::new(family);
     let mut ins = membership.inserted.iter().copied().peekable();
@@ -1263,10 +1299,14 @@ impl AsmHistoricalTransition {
         let new_surfaces = slot_repeats(&new.surfaces)?;
         let old_curves = slot_repeats(&old_topology.curves)?;
         let new_curves = slot_repeats(&new.curves)?;
-        let delta = |n: &[i64], o: &[i64]| entity_delta_sorted(n, o, new_versions, old_versions);
+        let delta = |n: &[i64], o: &[i64]| {
+            entity_delta_with(n, o, |slot| {
+                lookup_sorted(new_versions, slot) != lookup_sorted(old_versions, slot)
+            })
+        };
         let delta_paged = |n: &crate::history_records::PagedSlots,
                            o: &crate::history_records::PagedSlots| {
-            entity_delta_sorted(&n.to_vec(), &o.to_vec(), new_versions, old_versions)
+            delta(&n.to_vec(), &o.to_vec())
         };
         let new_keys: Vec<i64> = new_versions.iter().map(|&(k, _)| k).collect();
         let old_keys: Vec<i64> = old_versions.iter().map(|&(k, _)| k).collect();
@@ -1479,10 +1519,14 @@ impl AsmHistoricalTransition {
         let new_surfaces = slot_repeats(&new.surfaces)?;
         let old_curves = slot_repeats(&old_topology.curves)?;
         let new_curves = slot_repeats(&new.curves)?;
-        let delta = |new: &[i64], old: &[i64]| entity_delta(new, old, newer.versions, old_versions);
+        let delta = |new: &[i64], old: &[i64]| {
+            entity_delta_with(new, old, |slot| {
+                newer.versions.get(&slot) != old_versions.get(&slot)
+            })
+        };
         let delta_paged = |n: &crate::history_records::PagedSlots,
                            o: &crate::history_records::PagedSlots| {
-            entity_delta(&n.to_vec(), &o.to_vec(), newer.versions, old_versions)
+            delta(&n.to_vec(), &o.to_vec())
         };
         let records = delta(
             &newer.versions.keys().copied().collect::<Vec<_>>(),
@@ -1519,21 +1563,21 @@ impl AsmHistoricalTransition {
         &self,
         topology: &mut AsmHistoricalTopology,
     ) -> Result<(), AsmTransitionError> {
-        self.apply_topology_inner(topology, false, true)
+        self.apply_topology_inner(topology, ApplyMode::CheckAll, true)
     }
 
     fn apply_topology_sorted(
         &self,
         topology: &mut AsmHistoricalTopology,
     ) -> Result<(), AsmTransitionError> {
-        self.apply_topology_inner(topology, true, true)
+        self.apply_topology_inner(topology, ApplyMode::TrustedFamily, true)
     }
 
     pub fn apply_topology_without_envelopes(
         &self,
         topology: &mut AsmHistoricalTopology,
     ) -> Result<(), AsmTransitionError> {
-        self.apply_topology_inner(topology, true, false)
+        self.apply_topology_inner(topology, ApplyMode::TrustedFamily, false)
     }
 
     pub fn apply_topology_for_body_closures(
@@ -1545,57 +1589,57 @@ impl AsmHistoricalTransition {
             &self.topology.bodies,
             &mut topology.bodies,
             &self.records.updated,
-            true,
+            ApplyMode::TrustedFamily,
         )?;
         self.rows
             .body_regions
-            .apply_inner_shared(&mut topology.body_regions, true)?;
+            .apply_inner_shared(&mut topology.body_regions, ApplyMode::TrustedFamily)?;
         self.rows
             .region_shells
-            .apply_inner_shared(&mut topology.region_shells, true)?;
+            .apply_inner_shared(&mut topology.region_shells, ApplyMode::TrustedFamily)?;
         self.rows
             .shell_faces
-            .apply_inner_shared(&mut topology.shell_faces, true)?;
+            .apply_inner_shared(&mut topology.shell_faces, ApplyMode::TrustedFamily)?;
         self.rows
             .shell_wire_edges
-            .apply_inner_shared(&mut topology.shell_wire_edges, true)?;
+            .apply_inner_shared(&mut topology.shell_wire_edges, ApplyMode::TrustedFamily)?;
         self.rows
             .shell_free_vertices
-            .apply_inner_shared(&mut topology.shell_free_vertices, true)?;
+            .apply_inner_shared(&mut topology.shell_free_vertices, ApplyMode::TrustedFamily)?;
         self.rows
             .face_loops
-            .apply_inner_shared(&mut topology.face_loops, true)?;
+            .apply_inner_shared(&mut topology.face_loops, ApplyMode::TrustedFamily)?;
         self.rows
             .loop_coedges
-            .apply_inner_shared(&mut topology.loop_coedges, true)?;
+            .apply_inner_shared(&mut topology.loop_coedges, ApplyMode::TrustedFamily)?;
         self.rows
             .coedge_topology
-            .apply_inner_shared(&mut topology.coedge_topology, true)?;
+            .apply_inner_shared(&mut topology.coedge_topology, ApplyMode::TrustedFamily)?;
         self.rows
             .edge_vertices
-            .apply_inner_shared(&mut topology.edge_vertices, true)?;
+            .apply_inner_shared(&mut topology.edge_vertices, ApplyMode::TrustedFamily)?;
         self.rows
             .face_surfaces
-            .apply_inner_shared(&mut topology.face_surfaces, true)?;
+            .apply_inner_shared(&mut topology.face_surfaces, ApplyMode::TrustedFamily)?;
         self.rows
             .vertex_points
-            .apply_inner_shared(&mut topology.vertex_points, true)?;
+            .apply_inner_shared(&mut topology.vertex_points, ApplyMode::TrustedFamily)?;
         self.rows
             .edge_curves
-            .apply_inner_shared(&mut topology.edge_curves, true)?;
+            .apply_inner_shared(&mut topology.edge_curves, ApplyMode::TrustedFamily)?;
         self.rows
             .coedge_pcurves
-            .apply_inner_shared(&mut topology.coedge_pcurves, true)?;
+            .apply_inner_shared(&mut topology.coedge_pcurves, ApplyMode::TrustedFamily)?;
         if include_retained_markers {
             self.rows
                 .surface_planes
-                .apply_inner_shared(&mut topology.surface_planes, true)?;
+                .apply_inner_shared(&mut topology.surface_planes, ApplyMode::TrustedFamily)?;
             self.rows
                 .surface_cylinders
-                .apply_inner_shared(&mut topology.surface_cylinders, true)?;
+                .apply_inner_shared(&mut topology.surface_cylinders, ApplyMode::TrustedFamily)?;
             self.rows
                 .curve_axes
-                .apply_inner_shared(&mut topology.curve_axes, true)?;
+                .apply_inner_shared(&mut topology.curve_axes, ApplyMode::TrustedFamily)?;
         }
         Ok(())
     }
@@ -1608,12 +1652,12 @@ impl AsmHistoricalTransition {
         if !self.rows.face_envelopes.is_empty() {
             self.rows
                 .face_envelopes
-                .apply_inner_shared(face_envelopes, true)?;
+                .apply_inner_shared(face_envelopes, ApplyMode::TrustedFamily)?;
         }
         if !self.rows.edge_envelopes.is_empty() {
             self.rows
                 .edge_envelopes
-                .apply_inner_shared(edge_envelopes, true)?;
+                .apply_inner_shared(edge_envelopes, ApplyMode::TrustedFamily)?;
         }
         Ok(())
     }
@@ -1621,186 +1665,181 @@ impl AsmHistoricalTransition {
     fn apply_topology_inner(
         &self,
         topology: &mut AsmHistoricalTopology,
-        trusted_sorted: bool,
+        mode: ApplyMode,
         include_envelopes: bool,
     ) -> Result<(), AsmTransitionError> {
         apply_membership_paged(
             &self.topology.bodies,
             &mut topology.bodies,
             &self.records.updated,
-            trusted_sorted,
+            mode,
         )?;
         apply_membership_paged(
             &self.topology.regions,
             &mut topology.regions,
             &self.records.updated,
-            trusted_sorted,
+            mode,
         )?;
         apply_membership_paged(
             &self.topology.shells,
             &mut topology.shells,
             &self.records.updated,
-            trusted_sorted,
+            mode,
         )?;
         apply_membership_paged(
             &self.topology.faces,
             &mut topology.faces,
             &self.records.updated,
-            trusted_sorted,
+            mode,
         )?;
         apply_membership_paged(
             &self.topology.loops,
             &mut topology.loops,
             &self.records.updated,
-            trusted_sorted,
+            mode,
         )?;
         apply_membership_paged(
             &self.topology.coedges,
             &mut topology.coedges,
             &self.records.updated,
-            trusted_sorted,
+            mode,
         )?;
         apply_membership_paged(
             &self.topology.edges,
             &mut topology.edges,
             &self.records.updated,
-            trusted_sorted,
+            mode,
         )?;
         apply_membership_paged(
             &self.topology.vertices,
             &mut topology.vertices,
             &self.records.updated,
-            trusted_sorted,
+            mode,
         )?;
         apply_membership_paged(
             &self.topology.points,
             &mut topology.points,
             &self.records.updated,
-            trusted_sorted,
+            mode,
         )?;
         apply_slot_repeats_paged(
             &self.topology.surfaces,
             &self.rows.surface_repeats,
             &mut topology.surfaces,
             &self.records.updated,
-            trusted_sorted,
+            mode,
         )?;
         apply_slot_repeats_paged(
             &self.topology.curves,
             &self.rows.curve_repeats,
             &mut topology.curves,
             &self.records.updated,
-            trusted_sorted,
+            mode,
         )?;
         apply_membership_paged(
             &self.topology.pcurves,
             &mut topology.pcurves,
             &self.records.updated,
-            trusted_sorted,
+            mode,
         )?;
         self.rows
             .surface_radii
-            .apply_inner_shared(&mut topology.surface_radii, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.surface_radii, mode)?;
         self.rows
             .surface_cylinders
-            .apply_inner_shared(&mut topology.surface_cylinders, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.surface_cylinders, mode)?;
         self.rows
             .surface_planes
-            .apply_inner_shared(&mut topology.surface_planes, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.surface_planes, mode)?;
         self.rows
             .surface_cones
-            .apply_inner_shared(&mut topology.surface_cones, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.surface_cones, mode)?;
         self.rows
             .surface_axes
-            .apply_inner_shared(&mut topology.surface_axes, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.surface_axes, mode)?;
         self.rows
             .curve_axes
-            .apply_inner_shared(&mut topology.curve_axes, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.curve_axes, mode)?;
         self.rows
             .body_regions
-            .apply_inner_shared(&mut topology.body_regions, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.body_regions, mode)?;
         self.rows
             .region_shells
-            .apply_inner_shared(&mut topology.region_shells, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.region_shells, mode)?;
         self.rows
             .shell_faces
-            .apply_inner_shared(&mut topology.shell_faces, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.shell_faces, mode)?;
         self.rows
             .shell_wire_edges
-            .apply_inner_shared(&mut topology.shell_wire_edges, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.shell_wire_edges, mode)?;
         self.rows
             .shell_free_vertices
-            .apply_inner_shared(&mut topology.shell_free_vertices, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.shell_free_vertices, mode)?;
         self.rows
             .body_design_links
-            .apply_inner_shared(&mut topology.body_design_links, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.body_design_links, mode)?;
         if include_envelopes {
             if !self.rows.face_envelopes.is_empty() {
                 self.rows
                     .face_envelopes
-                    .apply_inner_shared(&mut topology.face_envelopes, trusted_sorted)?;
+                    .apply_inner_shared(&mut topology.face_envelopes, mode)?;
             }
             if !self.rows.edge_envelopes.is_empty() {
                 self.rows
                     .edge_envelopes
-                    .apply_inner_shared(&mut topology.edge_envelopes, trusted_sorted)?;
+                    .apply_inner_shared(&mut topology.edge_envelopes, mode)?;
             }
         }
         self.rows
             .face_loops
-            .apply_inner_shared(&mut topology.face_loops, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.face_loops, mode)?;
         self.rows
             .loop_coedges
-            .apply_inner_shared(&mut topology.loop_coedges, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.loop_coedges, mode)?;
         self.rows
             .coedge_topology
-            .apply_inner_shared(&mut topology.coedge_topology, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.coedge_topology, mode)?;
         self.rows
             .edge_vertices
-            .apply_inner_shared(&mut topology.edge_vertices, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.edge_vertices, mode)?;
         self.rows
             .face_surfaces
-            .apply_inner_shared(&mut topology.face_surfaces, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.face_surfaces, mode)?;
         self.rows
             .face_senses
-            .apply_inner_shared(&mut topology.face_senses, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.face_senses, mode)?;
         self.rows
             .vertex_points
-            .apply_inner_shared(&mut topology.vertex_points, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.vertex_points, mode)?;
         self.rows
             .edge_curves
-            .apply_inner_shared(&mut topology.edge_curves, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.edge_curves, mode)?;
         self.rows
             .coedge_pcurves
-            .apply_inner_shared(&mut topology.coedge_pcurves, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.coedge_pcurves, mode)?;
         self.rows
             .point_positions
-            .apply_inner_shared(&mut topology.point_positions, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.point_positions, mode)?;
         self.rows
             .edge_samples
-            .apply_inner_shared(&mut topology.edge_samples, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.edge_samples, mode)?;
         self.rows
             .face_samples
-            .apply_inner_shared(&mut topology.face_samples, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.face_samples, mode)?;
         self.rows
             .pick_tags
-            .apply_inner_shared(&mut topology.pick_tags, trusted_sorted)?;
+            .apply_inner_shared(&mut topology.pick_tags, mode)?;
         let tags = &self.rows.persistent_subentity_tags;
         if !tags.is_empty() {
-            if tags.set.iter().any(|group| {
-                group.tags.is_empty()
-                    || group
-                        .tags
-                        .iter()
-                        .any(|tag| tag.entity_ref != group.entity_ref)
-            }) || !strictly_sorted(tags.set.iter().map(|group| group.entity_ref))
-                || !strictly_sorted(tags.removed.iter().copied())
-                || (!trusted_sorted
+            if mode != ApplyMode::Validated {
+                check_persistent_tags_order(tags)?;
+                if mode == ApplyMode::CheckAll
                     && !topology
                         .persistent_subentity_tags
-                        .is_sorted_by_key(|tag| tag.entity_ref))
-            {
-                return Err(AsmTransitionError::UnsortedFamily);
+                        .is_sorted_by_key(|tag| tag.entity_ref)
+                {
+                    return Err(AsmTransitionError::UnsortedFamily);
+                }
             }
             replace_key_runs_shared(
                 &mut topology.persistent_subentity_tags,
@@ -1905,48 +1944,74 @@ fn check_delta_order(delta: &AsmHistoricalEntityDelta) -> Result<(), AsmTransiti
     Ok(())
 }
 
-fn check_membership_change(
+pub(super) trait EntityMembership {
+    fn updates_match(&self, delta: &AsmHistoricalEntityDelta, updated: &[i64]) -> bool;
+    fn first_present(&self, keys: &[i64]) -> Option<i64>;
+    fn first_absent(&self, keys: &[i64]) -> Option<i64>;
+    fn has_between(&self, low: i64, high: i64) -> bool;
+}
+
+impl EntityMembership for crate::history_records::PagedSlots {
+    fn updates_match(&self, delta: &AsmHistoricalEntityDelta, updated_records: &[i64]) -> bool {
+        if updated_records.is_empty() {
+            delta.updated.is_empty()
+        } else if updated_records.len() < self.len() / 4
+            && strictly_sorted(updated_records.iter().copied())
+        {
+            let mut deleted = delta.deleted.iter().peekable();
+            let mut cursor = PagedSlotCursor::new(self);
+            let expected_updates = updated_records.iter().copied().filter(|slot| {
+                while deleted.peek().is_some_and(|&&key| key < *slot) {
+                    deleted.next();
+                }
+                if deleted.peek().is_some_and(|&&key| key == *slot) {
+                    return false;
+                }
+                cursor.contains_from(*slot)
+            });
+            expected_updates.eq(delta.updated.iter().copied())
+        } else {
+            let mut revisions = updated_records.iter().peekable();
+            let mut deleted = delta.deleted.iter().peekable();
+            let mut previous = None;
+            let expected_updates = self.iter().copied().filter(|&slot| {
+                if previous.replace(slot) == Some(slot) {
+                    return false;
+                }
+                while revisions.peek().is_some_and(|&&key| key < slot) {
+                    revisions.next();
+                }
+                while deleted.peek().is_some_and(|&&key| key < slot) {
+                    deleted.next();
+                }
+                revisions.peek().is_some_and(|&&key| key == slot)
+                    && deleted.peek().is_none_or(|&&key| key != slot)
+            });
+            expected_updates.eq(delta.updated.iter().copied())
+        }
+    }
+
+    fn first_present(&self, keys: &[i64]) -> Option<i64> {
+        let mut held = PagedSlotCursor::new(self);
+        keys.iter().copied().find(|&slot| held.contains_from(slot))
+    }
+
+    fn first_absent(&self, keys: &[i64]) -> Option<i64> {
+        let mut held = PagedSlotCursor::new(self);
+        keys.iter().copied().find(|&slot| !held.contains_from(slot))
+    }
+
+    fn has_between(&self, low: i64, high: i64) -> bool {
+        paged_follows(self, low, high)
+    }
+}
+
+pub(super) fn check_entity_membership<M: EntityMembership>(
     delta: &AsmHistoricalEntityDelta,
-    family: &crate::history_records::PagedSlots,
+    family: &M,
     updated_records: &[i64],
 ) -> Result<(), AsmTransitionError> {
-    let updates_match = if updated_records.is_empty() {
-        delta.updated.is_empty()
-    } else if updated_records.len() < family.len() / 4
-        && strictly_sorted(updated_records.iter().copied())
-    {
-        let mut deleted = delta.deleted.iter().peekable();
-        let mut cursor = PagedSlotCursor::new(family);
-        let expected_updates = updated_records.iter().copied().filter(|slot| {
-            while deleted.peek().is_some_and(|&&key| key < *slot) {
-                deleted.next();
-            }
-            if deleted.peek().is_some_and(|&&key| key == *slot) {
-                return false;
-            }
-            cursor.contains_from(*slot)
-        });
-        expected_updates.eq(delta.updated.iter().copied())
-    } else {
-        let mut revisions = updated_records.iter().peekable();
-        let mut deleted = delta.deleted.iter().peekable();
-        let mut previous = None;
-        let expected_updates = family.iter().copied().filter(|&slot| {
-            if previous.replace(slot) == Some(slot) {
-                return false;
-            }
-            while revisions.peek().is_some_and(|&&key| key < slot) {
-                revisions.next();
-            }
-            while deleted.peek().is_some_and(|&&key| key < slot) {
-                deleted.next();
-            }
-            revisions.peek().is_some_and(|&&key| key == slot)
-                && deleted.peek().is_none_or(|&&key| key != slot)
-        });
-        expected_updates.eq(delta.updated.iter().copied())
-    };
-    if !updates_match {
+    if !family.updates_match(delta, updated_records) {
         return Err(AsmTransitionError::InvalidUpdate);
     }
     if delta.inserted.is_empty() && delta.deleted.is_empty() {
@@ -1955,12 +2020,8 @@ fn check_membership_change(
     if intersects(&delta.inserted, &delta.deleted) {
         return Err(AsmTransitionError::InsertedPresent);
     }
-    let mut held = PagedSlotCursor::new(family);
-    let mut inserted = delta.inserted.iter().copied();
-    let inserted_present = inserted.find(|&slot| held.contains_from(slot));
-    let mut held = PagedSlotCursor::new(family);
-    let mut deleted = delta.deleted.iter().copied();
-    let deleted_absent = deleted.find(|&slot| !held.contains_from(slot));
+    let inserted_present = family.first_present(&delta.inserted);
+    let deleted_absent = family.first_absent(&delta.deleted);
     let follows = |keys: &[i64], low: i64, high: i64| {
         keys.get(keys.partition_point(|&key| key <= low))
             .is_some_and(|&key| key < high)
@@ -1968,7 +2029,7 @@ fn check_membership_change(
     match (inserted_present, deleted_absent) {
         (Some(inserted), Some(absent))
             if absent < inserted
-                && (paged_follows(family, absent, inserted)
+                && (family.has_between(absent, inserted)
                     || follows(&delta.inserted, absent, inserted)) =>
         {
             Err(AsmTransitionError::DeletedAbsent)
@@ -1986,7 +2047,7 @@ fn apply_membership(
     updated_records: &[i64],
 ) -> Result<(), AsmTransitionError> {
     let mut paged = crate::history_records::PagedSlots::from(std::mem::take(family));
-    let res = apply_membership_paged(delta, &mut paged, updated_records, false);
+    let res = apply_membership_paged(delta, &mut paged, updated_records, ApplyMode::CheckAll);
     *family = paged.to_vec();
     res
 }
@@ -1995,16 +2056,18 @@ fn apply_membership_paged(
     delta: &AsmHistoricalEntityDelta,
     family: &mut crate::history_records::PagedSlots,
     updated_records: &[i64],
-    trusted_sorted: bool,
+    mode: ApplyMode,
 ) -> Result<(), AsmTransitionError> {
     if delta.inserted.is_empty() && delta.deleted.is_empty() && delta.updated.is_empty() {
         return Ok(());
     }
-    check_delta_order(delta)?;
-    if !trusted_sorted && !family.is_strictly_sorted() {
-        return Err(AsmTransitionError::UnsortedFamily);
+    if mode != ApplyMode::Validated {
+        check_delta_order(delta)?;
+        if mode == ApplyMode::CheckAll && !family.is_strictly_sorted() {
+            return Err(AsmTransitionError::UnsortedFamily);
+        }
+        check_entity_membership(delta, family, updated_records)?;
     }
-    check_membership_change(delta, family, updated_records)?;
     replace_key_runs_shared(
         family,
         |slot| *slot,
@@ -2041,15 +2104,7 @@ impl AsmHistoricalRowsDelta {
 
 impl AsmHistoricalTopology {
     pub fn has_retained_rows(&self) -> bool {
-        !self.face_surfaces.is_empty()
-            || !self.surface_planes.is_empty()
-            || !self.surface_cylinders.is_empty()
-            || !self.loop_coedges.is_empty()
-            || !self.coedge_topology.is_empty()
-            || !self.face_loops.is_empty()
-            || !self.edge_curves.is_empty()
-            || !self.coedge_pcurves.is_empty()
-            || !self.curve_axes.is_empty()
+        any_retained_row_nonempty!(self)
     }
     pub fn families(&self) -> [&crate::history_records::PagedSlots; 12] {
         [
@@ -2622,13 +2677,15 @@ impl AsmHistory {
         }
         let mut materialized = Arc::try_unwrap(base).unwrap_or_else(|shared| (*shared).clone());
         let slice = &order[position..older];
-        reserve_topology_prefix(&self.states, slice, &mut materialized);
-        let advanced = slice.iter().rev().try_for_each(|&ordinal| {
-            let transition = self.states.get(ordinal)?.transition.as_ref()?;
-            transition
-                .apply_topology_without_envelopes(&mut materialized)
-                .ok()
-        });
+        let advanced = replay_slice(
+            &self.states,
+            slice,
+            None,
+            &mut materialized,
+            false,
+            true,
+            |_, _, _| {},
+        );
         match advanced {
             Some(()) => cache.keep(index, &Arc::new(materialized)),
             None => cache.failed[index] = true,
@@ -2706,26 +2763,29 @@ impl AsmHistory {
             let mut materialized =
                 base.map_or_else(AsmHistoricalTopology::default, |base| base.as_ref().clone());
             let slice = order.get(position..older)?;
-            reserve_topology_prefix(&self.states, slice, &mut materialized);
-            for (offset, &ordinal) in slice.iter().enumerate().rev() {
-                let transition = self.states.get(ordinal)?.transition.as_ref()?;
-                transition
-                    .apply_topology_without_envelopes(&mut materialized)
-                    .ok()?;
-                let at = position + offset;
-                if offset != 0 && checkpointed(at) {
-                    checkpoints.push((
-                        ordinal,
-                        order.len() - 1 - at,
-                        Arc::new(materialized.clone()),
-                    ));
-                    reserve_topology_prefix(
-                        &self.states,
-                        &slice[offset - offset.min(spacing)..offset],
-                        &mut materialized,
-                    );
-                }
-            }
+            replay_slice(
+                &self.states,
+                slice,
+                None,
+                &mut materialized,
+                false,
+                true,
+                |offset, ordinal, materialized| {
+                    let at = position + offset;
+                    if offset != 0 && checkpointed(at) {
+                        checkpoints.push((
+                            ordinal,
+                            order.len() - 1 - at,
+                            Arc::new(materialized.clone()),
+                        ));
+                        reserve_topology_prefix(
+                            &self.states,
+                            &slice[offset - offset.min(spacing)..offset],
+                            materialized,
+                        );
+                    }
+                },
+            )?;
             Some(Arc::new(materialized))
         })();
         let mut cache = lock();
@@ -2848,47 +2908,38 @@ impl AsmHistory {
             base.map_or_else(AsmHistoricalTopology::default, |arc| arc.as_ref().clone());
         let target_pos = order.len() - 1 - target_rank;
         let start_pos = order.len() - 1 - start_rank;
-        if let Some(slice) = order.get(target_pos..=start_pos) {
-            reserve_topology_prefix(&self.states, slice, &mut materialized);
-        }
         let validity = self.transition_validity(order);
-        for rank in start_rank..=target_rank {
-            let pos = order.len() - 1 - rank;
-            let ordinal = order[pos];
-            if !validity.get(ordinal).copied().unwrap_or(false) {
-                break;
-            }
-            let Some(transition) = self
-                .states
-                .get(ordinal)
-                .and_then(|state| state.transition.as_ref())
-            else {
-                break;
-            };
-            if transition
-                .apply_topology_without_envelopes(&mut materialized)
-                .is_err()
-            {
-                break;
-            }
-            if rank.is_multiple_of(spacing) {
-                let arc = Arc::new(materialized.clone());
-                let mut cache_guard = self
-                    .materialized
-                    .states
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner);
-                let cache = cache_guard.sized(history_len);
-                cache.checkpoint(ordinal, rank, &arc);
-                drop(cache_guard);
-                (guard.notify)(rank / spacing);
-                let next = order.len()
-                    - 1
-                    - rank
-                        .checked_add(spacing)
-                        .map_or(target_rank, |next| next.min(target_rank));
-                reserve_topology_prefix(&self.states, &order[next..pos], &mut materialized);
-            }
+        if let Some(slice) = order.get(target_pos..=start_pos) {
+            replay_slice(
+                &self.states,
+                slice,
+                Some(validity),
+                &mut materialized,
+                false,
+                true,
+                |offset, ordinal, materialized| {
+                    let pos = target_pos + offset;
+                    let rank = order.len() - 1 - pos;
+                    if rank.is_multiple_of(spacing) {
+                        let arc = Arc::new(materialized.clone());
+                        let mut cache_guard = self
+                            .materialized
+                            .states
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner);
+                        let cache = cache_guard.sized(history_len);
+                        cache.checkpoint(ordinal, rank, &arc);
+                        drop(cache_guard);
+                        (guard.notify)(rank / spacing);
+                        let next = order.len()
+                            - 1
+                            - rank
+                                .checked_add(spacing)
+                                .map_or(target_rank, |next| next.min(target_rank));
+                        reserve_topology_prefix(&self.states, &order[next..pos], materialized);
+                    }
+                },
+            );
         }
         drop(guard);
     }
@@ -2916,7 +2967,7 @@ impl AsmHistory {
                 &transition.topology.bodies,
                 &mut bodies,
                 &transition.records.updated,
-                true,
+                ApplyMode::Validated,
             )
             .ok()?;
         }
@@ -3119,25 +3170,16 @@ impl AsmHistory {
             let Some(slice) = order.get(target_pos..current_pos) else {
                 break;
             };
-            let mut failed = false;
-            for &ordinal in slice.iter().rev() {
-                let Some(transition) = self
-                    .states
-                    .get(ordinal)
-                    .and_then(|state| state.transition.as_ref())
-                else {
-                    failed = true;
-                    break;
-                };
-                if transition
-                    .apply_topology_without_envelopes(&mut materialized)
-                    .is_err()
-                {
-                    failed = true;
-                    break;
-                }
-            }
-            if failed {
+            let replayed = replay_slice(
+                &self.states,
+                slice,
+                None,
+                &mut materialized,
+                false,
+                false,
+                |_, _, _| {},
+            );
+            if replayed.is_none() {
                 let mut cache = self
                     .materialized
                     .states
@@ -3164,31 +3206,27 @@ impl AsmHistory {
         if let Ok(Some(order)) = self.materialized.order.get_or_init(|| self.bound_chain()) {
             let validity = self.transition_validity(order);
             let newest = order.iter().position(|ordinal| wanted.contains(ordinal));
-            let mut materialized = Some(AsmHistoricalTopology::default());
-            for &ordinal in newest
-                .map_or(&[][..], |newest| &order[newest..])
-                .iter()
-                .rev()
-            {
-                materialized = materialized
-                    .filter(|_| validity.get(ordinal) == Some(&true))
-                    .and_then(|mut topology| {
-                        let transition = self.states.get(ordinal)?.transition.as_ref()?;
-                        transition.apply_topology_sorted(&mut topology).ok()?;
-                        Some(topology)
-                    });
-                let Some(topology) = &materialized else {
-                    break;
-                };
-                if pending.remove(&ordinal) {
-                    visit(
-                        ordinal,
-                        Some(topology).filter(|topology| {
-                            self.topology_scope != AsmTopologyScope::Retained
-                                || topology.has_retained_rows()
-                        }),
-                    );
-                }
+            let mut materialized = AsmHistoricalTopology::default();
+            if let Some(slice) = newest.map(|newest| &order[newest..]) {
+                replay_slice(
+                    &self.states,
+                    slice,
+                    Some(validity),
+                    &mut materialized,
+                    true,
+                    true,
+                    |_, ordinal, topology| {
+                        if pending.remove(&ordinal) {
+                            visit(
+                                ordinal,
+                                Some(&*topology).filter(|topology| {
+                                    self.topology_scope != AsmTopologyScope::Retained
+                                        || topology.has_retained_rows()
+                                }),
+                            );
+                        }
+                    },
+                );
             }
         }
         for ordinal in pending {

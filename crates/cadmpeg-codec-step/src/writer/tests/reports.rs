@@ -1168,6 +1168,11 @@ fn unsupported_nested_and_polygonal_carriers_are_skipped_without_panicking() {
 fn procedural_surface_outside_the_writable_set_is_reported_not_panicked() {
     let mut ir = CadIr::empty();
     let surface_id = SurfaceId::mint("step:test:surface#unsupported").expect("identity grammar");
+    let component_id = SurfaceId::mint("step:test:surface#component").expect("identity grammar");
+    ir.geometry.surfaces.push(Surface::new(
+        component_id.clone(),
+        SurfaceGeometry::Solved(cadmpeg_test_support::model::xy_plane()),
+    ));
     let construction_id =
         cadmpeg_ir::ids::ProceduralSurfaceId::mint("step:test:construction-surface#unsupported")
             .expect("identity grammar");
@@ -1184,7 +1189,10 @@ fn procedural_surface_outside_the_writable_set_is_reported_not_panicked() {
             construction_id,
             cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Compound(
                 cadmpeg_ir::geometry::surface_payloads::CompoundSurfacePayload::try_new(
-                    Vec::new(),
+                    vec![cadmpeg_ir::geometry::procedural_curves::CompoundComponent {
+                        parameter: 0.0,
+                        component: component_id,
+                    }],
                     None,
                 )
                 .unwrap(),
@@ -1402,7 +1410,10 @@ fn a_face_on_a_cone_cache_outside_wr2_of_an_unwritable_construction_is_left_out(
                 .expect("identity grammar"),
                 cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Compound(
                     cadmpeg_ir::geometry::surface_payloads::CompoundSurfacePayload::try_new(
-                        Vec::new(),
+                        vec![cadmpeg_ir::geometry::procedural_curves::CompoundComponent {
+                            parameter: 0.0,
+                            component: ir.geometry.surfaces[1].id.clone(),
+                        }],
                         None,
                     )
                     .unwrap(),

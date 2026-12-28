@@ -21,6 +21,7 @@ use crate::design::face_resolve::{
     extrude_profile_group_operand_indices, extrude_profile_group_roots,
 };
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::design::scope_members::{OperandPlaces, ScopeGroups};
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::history_records::chain::interval::StateInterval;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
@@ -47,12 +48,14 @@ pub(crate) fn bind(
     input: &mut Inputs<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
+    let groups = ScopeGroups::of(input.groups);
+    let places = OperandPlaces::of(input.operands);
     for extrusion in extrusions {
         let ProfileRef::Planar(PlanarProfileRef::Native(native)) = &extrusion.profile else {
             continue;
         };
         let scope = extrusion.scope;
-        let Some(roots) = extrude_profile_group_roots(ctx, scope, input.groups)? else {
+        let Some(roots) = extrude_profile_group_roots(ctx, scope, &groups)? else {
             continue;
         };
         let [root] = roots.as_slice() else {
@@ -61,8 +64,12 @@ pub(crate) fn bind(
         if root.id != *native {
             continue;
         }
-        let Some(members) =
-            extrude_profile_group_operand_indices(ctx, root, input.groups, input.operands)?
+        let Some(members) = extrude_profile_group_operand_indices(
+            ctx,
+            root,
+            &groups,
+            &places.list(input.operands),
+        )?
         else {
             continue;
         };

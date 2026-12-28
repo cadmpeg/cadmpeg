@@ -1735,6 +1735,71 @@ fn face_carrier_walker_matches_full_topology_identity_faces() {
     }
 }
 
+fn empty_transition() -> AsmHistoricalTransition {
+    AsmHistoricalTransition {
+        geometry_unchanged: false,
+        previous_state_id: None,
+        records: AsmHistoricalEntityDelta::default(),
+        topology: AsmHistoricalTopologyDelta {
+            bodies: AsmHistoricalEntityDelta::default(),
+            regions: AsmHistoricalEntityDelta::default(),
+            shells: AsmHistoricalEntityDelta::default(),
+            faces: AsmHistoricalEntityDelta::default(),
+            loops: AsmHistoricalEntityDelta::default(),
+            coedges: AsmHistoricalEntityDelta::default(),
+            edges: AsmHistoricalEntityDelta::default(),
+            vertices: AsmHistoricalEntityDelta::default(),
+            points: AsmHistoricalEntityDelta::default(),
+            surfaces: AsmHistoricalEntityDelta::default(),
+            curves: AsmHistoricalEntityDelta::default(),
+            pcurves: AsmHistoricalEntityDelta::default(),
+        },
+        record_revisions: Vec::new(),
+        rows: AsmHistoricalRowsDelta::default(),
+    }
+}
+
+#[test]
+fn memberships_apply_rejects_invalid_body_design_links() {
+    let mut absent = empty_transition();
+    absent.rows.body_design_links.removed.push(42);
+    let mut membership = membership::Memberships::default();
+    let mut topo = AsmHistoricalTopology::default();
+    assert_eq!(
+        absent.apply_topology_sorted(&mut topo),
+        Err(AsmTransitionError::RemovedRowAbsent)
+    );
+    assert_eq!(
+        membership.apply(&absent),
+        Err(AsmTransitionError::RemovedRowAbsent)
+    );
+
+    let mut unsorted = empty_transition();
+    unsorted.rows.body_design_links.set = vec![
+        AsmHistoricalBodyDesignLink {
+            body: 2,
+            design_id: "d2".to_owned(),
+            design_reference: 20,
+            length_assumed: false,
+        },
+        AsmHistoricalBodyDesignLink {
+            body: 1,
+            design_id: "d1".to_owned(),
+            design_reference: 10,
+            length_assumed: false,
+        },
+    ];
+    let mut topo = AsmHistoricalTopology::default();
+    assert_eq!(
+        unsorted.apply_topology_sorted(&mut topo),
+        Err(AsmTransitionError::UnsortedFamily)
+    );
+    assert_eq!(
+        membership.apply(&unsorted),
+        Err(AsmTransitionError::UnsortedFamily)
+    );
+}
+
 #[test]
 fn a_first_state_is_bodiless_only_where_its_bodies_are_read() {
     let oldest = |history: &mut AsmHistory, alter: fn(&mut AsmDeltaState)| {
@@ -1751,4 +1816,39 @@ fn a_first_state_is_bodiless_only_where_its_bodies_are_read() {
     assert_eq!(history.bodiless_start(), Some("state-0"));
     oldest(&mut history, |state| state.transition = None);
     assert_eq!(history.bodiless_start(), None);
+}
+
+#[test]
+fn memberships_and_paged_slots_share_error_precedence() {
+    let mut seed = empty_transition();
+    seed.topology.bodies.inserted = vec![2, 4];
+    let mut membership = membership::Memberships::default();
+    membership.apply(&seed).unwrap();
+    let mut family = vec![2, 4];
+
+    // Deleting absent 1 precedes inserting present 4 with live key 2 in between.
+    let mut bad = empty_transition();
+    bad.topology.bodies.deleted = vec![1];
+    bad.topology.bodies.inserted = vec![4];
+    assert_eq!(
+        apply_membership(&bad.topology.bodies, &mut family, &[]),
+        Err(AsmTransitionError::DeletedAbsent)
+    );
+    assert_eq!(
+        membership.apply(&bad),
+        Err(AsmTransitionError::DeletedAbsent)
+    );
+
+    // Deleting absent 5 follows inserting present 4.
+    let mut bad = empty_transition();
+    bad.topology.bodies.deleted = vec![5];
+    bad.topology.bodies.inserted = vec![4];
+    assert_eq!(
+        apply_membership(&bad.topology.bodies, &mut family, &[]),
+        Err(AsmTransitionError::InsertedPresent)
+    );
+    assert_eq!(
+        membership.apply(&bad),
+        Err(AsmTransitionError::InsertedPresent)
+    );
 }

@@ -389,7 +389,8 @@ fn offset_search(
         reach: allowance,
     };
     let foot = surface_foot(&search, point, start.coordinates(), |[u, v], _| {
-        let partials = finite_or_refusal(nurbs_surface_partials(ctx, support, u.get(), v.get()))?;
+        let partials =
+            finite_or_refusal(nurbs_surface_partials(ctx, support, u.get(), v.get(), None))?;
         Ok::<_, ResourceLimit>(partials.and_then(|partials| {
             let normal = UnitVector3::normalized_by_largest_component(
                 partials.du.get().cross(partials.dv.get()),
@@ -497,7 +498,7 @@ mod tests {
         crate::test_support::with_service_context(|ctx| {
             for sheet in 0..sheets {
                 let u = f64::from(sheet) + 0.3;
-                let on = nurbs_surface_partials(ctx, &folded, u, 0.4).expect("partials");
+                let on = nurbs_surface_partials(ctx, &folded, u, 0.4, None).expect("partials");
                 let distance = nurbs_distance(ctx, &sampled, on.point.get(), None)
                     .expect("search")
                     .expect("distance");
@@ -557,7 +558,7 @@ mod tests {
         crate::test_support::with_service_context(|ctx| {
             for span in 0..spans {
                 let u = f64::from(span) + 0.3;
-                let on = nurbs_surface_partials(ctx, &support, u, 0.4).expect("partials");
+                let on = nurbs_surface_partials(ctx, &support, u, 0.4, None).expect("partials");
                 let normal =
                     UnitVector3::normalized_by_largest_component(on.du.get().cross(on.dv.get()))
                         .expect("normal");

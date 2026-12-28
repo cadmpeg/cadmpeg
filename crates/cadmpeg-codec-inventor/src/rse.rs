@@ -263,6 +263,16 @@ pub(crate) struct SegmentMeta<'a> {
     pub(crate) tables: MetaTables<'a>,
 }
 
+impl SegmentMeta<'_> {
+    pub(crate) fn version_major(&self) -> u8 {
+        meta_version_major(&self.header_values)
+    }
+}
+
+pub(crate) fn meta_version_major(header_values: &[u16; 8]) -> u8 {
+    header_values[5].to_le_bytes()[0]
+}
+
 #[derive(Debug)]
 pub(crate) enum SegmentMetaState<'a> {
     Parsed(Box<SegmentMeta<'a>>),
@@ -310,7 +320,13 @@ impl<'a> SegmentDescriptor<'a> {
     }
 
     pub(crate) fn version_major(&self) -> Option<u8> {
-        self.registry.map(|join| join.version_major)
+        self.registry.map(|join| join.version_major).or_else(|| {
+            if let SegmentMetaState::Parsed(meta) = &self.meta {
+                Some(meta.version_major())
+            } else {
+                None
+            }
+        })
     }
 
     pub(crate) fn readable_version(&self) -> Option<u8> {
@@ -876,28 +892,31 @@ fn frame_segment_records<'a>(
                 SegmentBulkState::Malformed(detail) => SegmentBulkState::Malformed(detail),
                 SegmentBulkState::Framed(bulk) => {
                     let token = Some(segment.pair.token.as_str());
-                    let records = match (&segment.meta, segment.registry) {
-                        (SegmentMetaState::Parsed(meta), Some(registry)) => {
+                    let records = match &segment.meta {
+                        SegmentMetaState::Parsed(meta) => {
+                            let version = segment
+                                .registry
+                                .map_or_else(|| meta.version_major(), |join| join.version_major);
                             let tables = &meta.tables;
                             if tables.block_table.failure().is_some() || tables.type_table.failure().is_some() {
                                 RecordFrameState::Unavailable(
                                     "malformed container: RSe record framing requires the admitted metadata block and type tables".into(),
                                 )
                             } else {
-                                match frame_bulk_records(bulk.expanded, tables, registry.version_major, token) {
+                                match frame_bulk_records(bulk.expanded, tables, version, token) {
                                     Ok((mut records, trailer)) => {
                                         streams.add([trailer]);
                                         if matches!(
                                             segment.kind,
                                             SegmentKind::PmDc | SegmentKind::PmBRep | SegmentKind::AmDc
                                         ) {
-                                            number_by_reference(&mut records, registry.version_major)?;
+                                            number_by_reference(&mut records, version)?;
                                         }
                                         if matches!(
                                             segment.kind,
                                             SegmentKind::PmDc | SegmentKind::PmBRep
                                         ) {
-                                            remove_class_offsets(ctx, &mut records, registry.version_major)?;
+                                            remove_class_offsets(ctx, &mut records, version)?;
                                         }
                                         RecordFrameState::Framed(records)
                                     },
@@ -911,10 +930,7 @@ fn frame_segment_records<'a>(
                                 }
                             }
                         }
-                        (SegmentMetaState::Parsed(_), None) => RecordFrameState::Unavailable(
-                            "malformed container: RSe record framing requires the segment registry version".into()
-                        ),
-                        _ => RecordFrameState::Unavailable(
+                        SegmentMetaState::Malformed { .. } => RecordFrameState::Unavailable(
                             "malformed container: RSe record framing requires parsed segment metadata".into()
                         ),
                     };
@@ -1007,7 +1023,7 @@ fn parse_meta_stream_v8<'a>(
     let compressed = cursor.rest("metadata body")?;
     let body = expand_rse_body(ctx, compressed, body_form)?;
     let mut tables = parse_meta_tables(body, token)?;
-    if header_values[5] & 0xff == 10 && tables.references[0].count.is_none() {
+    if meta_version_major(&header_values) == 10 && tables.references[0].count.is_none() {
         let section = &tables.sections[6];
         if let Ok(entries) = crate::records::long_references::read(ctx, section, 10) {
             tables.long_references = entries;
@@ -1334,9 +1350,9 @@ fn select_carrier<'a>(
             "{name} contains {carrier_count} typed kernel-carrier records; expected one"
         ));
     };
-    let Some(version) = segment.registry.map(|join| join.version_major) else {
+    let Some(version) = segment.version_major() else {
         return ActiveCarrierState::Unavailable(format!(
-            "{name} segment version is unavailable from the registry"
+            "{name} segment version is unavailable from the registry or metadata"
         ));
     };
     match parse_carrier(
@@ -1381,9 +1397,9 @@ pub(crate) fn take_derived_issues(
         .segments
         .iter()
         .filter(|segment| {
-            segment.registry.is_some_and(|join| {
-                crate::pmdc::class_offsets::stores_class_offsets(join.version_major)
-            })
+            segment
+                .version_major()
+                .is_some_and(crate::pmdc::class_offsets::stores_class_offsets)
         })
         .map(|segment| segment.pair.token.key())
         .collect::<Vec<_>>();

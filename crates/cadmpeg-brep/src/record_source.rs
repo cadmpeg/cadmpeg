@@ -10,12 +10,12 @@ use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector3};
 
 use super::{TextOrientation, TextShapeKind};
 
+// resource-cap: MAX_BSPLINE_DEGREE = 2
+pub(super) const MAX_BSPLINE_DEGREE: u32 = 64;
+
 pub(super) trait RecordSource {
     /// The name of the form in error texts.
     const FORM: &'static str;
-    /// The longest knot vector that a parameter curve keeps when its poles
-    /// and degree ask for a shorter one.
-    const KEPT_PCURVE_KNOTS: usize;
 
     /// A count of elements that each store `reals` real and `integers` integer
     /// values. An element that stores no value takes at least one place.
@@ -28,13 +28,17 @@ pub(super) trait RecordSource {
     fn flag(&mut self, label: &str) -> Result<bool, CodecError>;
     /// A code that selects the kind of a record.
     fn code(&mut self, label: &str) -> Result<u8, CodecError>;
+    /// A non-negative code that selects a curve or surface family.
+    fn family_code(&mut self, label: &str) -> Result<u64, CodecError> {
+        self.code(label).map(u64::from)
+    }
     /// The one-based index of one of `rows`, or zero.
     fn optional_index(&mut self, label: &str, rows: usize) -> Result<usize, CodecError>;
     /// The one-based index of one of `rows`.
     fn index(&mut self, label: &str, rows: usize) -> Result<usize, CodecError>;
     fn degree(&mut self, label: &str) -> Result<u32, CodecError>;
-    /// A knot of a B-spline of `degree` with its multiplicity.
-    fn knot(&mut self, degree: u32) -> Result<(FiniteReal, usize), CodecError>;
+    /// A knot of a B-spline with its multiplicity.
+    fn knot(&mut self) -> Result<(FiniteReal, usize), CodecError>;
     fn location_power(&mut self) -> Result<i64, CodecError>;
     fn normal(&mut self, label: &str) -> Result<FiniteVector3, CodecError>;
     /// The marker between the nodes and the deflection of an indexed polygon.
@@ -393,7 +397,6 @@ impl<'a> BinaryCursor<'a> {
 
 impl RecordSource for TextLexer<'_> {
     const FORM: &'static str = "text B-rep";
-    const KEPT_PCURVE_KNOTS: usize = 2_000_000;
 
     fn elements(
         &mut self,
@@ -426,6 +429,11 @@ impl RecordSource for TextLexer<'_> {
             .map_err(|_| CodecError::malformed(format_args!("invalid {label}")))
     }
 
+    fn family_code(&mut self, label: &str) -> Result<u64, CodecError> {
+        u64::try_from(self.integer(label)?)
+            .map_err(|_| CodecError::malformed(format_args!("invalid {label}")))
+    }
+
     fn optional_index(&mut self, label: &str, rows: usize) -> Result<usize, CodecError> {
         self.count(label, rows)
     }
@@ -438,18 +446,15 @@ impl RecordSource for TextLexer<'_> {
     }
 
     fn degree(&mut self, label: &str) -> Result<u32, CodecError> {
-        u32::try_from(self.count(label, 64)?)
+        let cap = usize::try_from(MAX_BSPLINE_DEGREE)
+            .map_err(|_| CodecError::Malformed("B-rep degree exceeds usize".into()))?;
+        u32::try_from(self.count(label, cap)?)
             .map_err(|_| CodecError::Malformed("B-rep integer exceeds u32".into()))
     }
 
-    fn knot(&mut self, degree: u32) -> Result<(FiniteReal, usize), CodecError> {
+    fn knot(&mut self) -> Result<(FiniteReal, usize), CodecError> {
         let knot = self.finite_real("B-spline knot")?;
         let multiplicity = self.integer("B-spline knot multiplicity")?;
-        if multiplicity > i64::from(degree) + 1 {
-            return Err(CodecError::Malformed(
-                "B-spline knot multiplicity limit exceeded".into(),
-            ));
-        }
         let multiplicity = usize::try_from(multiplicity)
             .map_err(|_| CodecError::Malformed("negative B-spline knot multiplicity".into()))?;
         Ok((knot, multiplicity))
@@ -597,7 +602,6 @@ pub(super) fn binary_orientation(value: i32) -> Result<TextOrientation, CodecErr
 
 impl RecordSource for BinaryCursor<'_> {
     const FORM: &'static str = "binary";
-    const KEPT_PCURVE_KNOTS: usize = 1_000_000;
 
     fn elements(
         &mut self,
@@ -641,14 +645,20 @@ impl RecordSource for BinaryCursor<'_> {
     }
 
     fn degree(&mut self, label: &str) -> Result<u32, CodecError> {
-        let degree = self
-            .view
-            .u16_le()
-            .ok_or_else(|| Self::truncated(format_args!("binary {label}")))?;
-        Ok(u32::from(degree))
+        let degree = u32::from(
+            self.view
+                .u16_le()
+                .ok_or_else(|| Self::truncated(format_args!("binary {label}")))?,
+        );
+        if degree > MAX_BSPLINE_DEGREE {
+            return Err(CodecError::malformed(format_args!(
+                "binary {label} exceeds {MAX_BSPLINE_DEGREE}"
+            )));
+        }
+        Ok(degree)
     }
 
-    fn knot(&mut self, _degree: u32) -> Result<(FiniteReal, usize), CodecError> {
+    fn knot(&mut self) -> Result<(FiniteReal, usize), CodecError> {
         Ok((
             self.finite_f64("binary B-spline knot")?,
             self.non_negative("binary B-spline knot multiplicity")?,

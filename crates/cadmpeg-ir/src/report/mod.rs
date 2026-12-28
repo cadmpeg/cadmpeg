@@ -8,11 +8,15 @@ use cadmpeg_derive::DeserializeName;
 use schemars::JsonSchema;
 use serde::Serialize;
 
+mod census;
 pub mod check;
 pub mod decode;
 pub mod export;
 pub mod loss;
+pub(crate) mod read;
 pub mod strictness;
+
+pub use census::CensusKey;
 
 /// Severity of a loss note or validation finding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, DeserializeName)]

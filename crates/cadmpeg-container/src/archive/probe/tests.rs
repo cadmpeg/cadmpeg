@@ -435,3 +435,53 @@ fn a_source_without_a_directory_has_no_members() {
             .expect("no members")
     );
 }
+
+/// An archive that ends at `held` of the bytes that its size promises.
+struct ShortSource {
+    archive: Cursor<Vec<u8>>,
+    held: u64,
+    failure: Option<std::io::ErrorKind>,
+}
+
+impl std::io::Read for ShortSource {
+    fn read(&mut self, output: &mut [u8]) -> std::io::Result<usize> {
+        let left = self.held.saturating_sub(self.archive.position());
+        if left == 0 {
+            return self.failure.map_or(Ok(0), |kind| Err(kind.into()));
+        }
+        let length = usize::try_from(left).map_or(output.len(), |left| left.min(output.len()));
+        self.archive.read(&mut output[..length])
+    }
+}
+
+impl std::io::Seek for ShortSource {
+    fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.archive.seek(to)
+    }
+}
+
+#[test]
+fn a_short_archive_is_damage_and_a_failed_read_is_an_error() {
+    use cadmpeg_core::{error::readable, CodecError};
+    use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
+    let bytes = archive(&[RawEntry::stored("stored.txt", b"stored text")]);
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(b"", &arena, &policy).expect("context");
+    let source = |held: usize, failure| ShortSource {
+        archive: Cursor::new(bytes.clone()),
+        held: cadmpeg_core::decode::u64_from_index(held),
+        failure,
+    };
+    for held in [0, bytes.len() / 2, bytes.len() - 1] {
+        let image = ArchiveSnapshot::detection_image(&ctx, &mut source(held, None));
+        assert_eq!(readable(image).expect("damage").flatten(), None, "{held}");
+        let member = ArchiveSnapshot::source_has_member(&ctx, &mut source(held, None), |_, _| true);
+        assert_ne!(readable(member).expect("damage"), Some(true), "{held}");
+        let failed = ArchiveSnapshot::detection_image(
+            &ctx,
+            &mut source(held, Some(std::io::ErrorKind::PermissionDenied)),
+        );
+        assert!(matches!(failed, Err(CodecError::Io(_))), "{held}");
+    }
+}

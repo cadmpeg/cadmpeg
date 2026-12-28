@@ -253,7 +253,7 @@ pub(crate) fn uncarried_digest(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
 ) -> Result<Sha256Digest, CodecError> {
-    let digest = cadmpeg_ir::hash::document_local_sha256_without_carried(
+    let digest = cadmpeg_ir::document_digest::document_local_sha256_without_carried(
         ctx,
         ir,
         ir.source.as_ref(),

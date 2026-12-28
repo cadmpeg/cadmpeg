@@ -30,12 +30,7 @@ pub(super) fn terminal_edge_recipe_reference_faces(
     let mut selected = Vec::new();
     let mut append =
         |reference: &cadmpeg_f3d_native::records::dimensions::DesignRecipeReference| {
-            let faces = if reference.candidate_faces.is_empty() {
-                &reference.alternate_selector_faces
-            } else {
-                &reference.candidate_faces
-            };
-            let faces = faces.clone();
+            let faces = crate::design::face_resolve::effective_faces(reference).to_vec();
 
             selected.push(faces);
             Ok::<(), cadmpeg_core::CodecError>(())

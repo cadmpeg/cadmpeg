@@ -4,7 +4,7 @@ Read-only decoder for SketchUp model files (`.skp`, `.skb`) into `cadmpeg-ir`.
 
 <!-- generated: capability skp -->
 
-Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#sketchup-skp)).
+Support: L3 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#sketchup-skp)).
 
 <!-- /generated: capability skp -->
 

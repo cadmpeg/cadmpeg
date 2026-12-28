@@ -5535,7 +5535,7 @@ impl<'a, 'w> Binder<'a, 'w> {
             };
             match res {
                 Ok(Some(part)) => Some(part),
-                Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => return Err(error),
+                Err(error) if error.is_fatal() => return Err(error),
                 Ok(None) | Err(_) => {
                     *stats.fallbacks.entry("container-decode").or_default() += 1;
                     return self.replace_full(ctx, previous, bytes, stats);

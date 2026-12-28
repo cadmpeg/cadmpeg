@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_core::parallelism::WorkerLease;
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::report::loss::LossNote;
 
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use cadmpeg_parasolid::xt::emitted::project::ApproximationEvent;
-use cadmpeg_parasolid::xt::emitted::replay_solves::{ReplaySolves, SupportStamp};
+use cadmpeg_parasolid::xt::emitted::replay_solves::{CompactInputKey, ReplaySolves};
 
 use crate::loss::SldprtLossCode;
 
@@ -110,7 +111,7 @@ struct ModelLookups<'a> {
     records: TopologyRecords<'a>,
     surface_stamps: std::collections::HashMap<
         &'a cadmpeg_ir::ids::SurfaceId,
-        Option<SupportStamp>,
+        Option<CompactInputKey>,
         cadmpeg_ir::identity_hash::FastBuildHasher,
     >,
 }
@@ -158,10 +159,10 @@ impl ApproximationCounts {
 
         type SupportCheck<'a> = (
             &'a CurveGeometry,
-            Option<SupportStamp>,
+            Option<CompactInputKey>,
             [Option<(
                 &'a cadmpeg_ir::geometry::SurfaceGeometry,
-                Option<SupportStamp>,
+                Option<CompactInputKey>,
             )>; 2],
             Option<f64>,
         );
@@ -226,13 +227,7 @@ impl ApproximationCounts {
         };
         let requested = cadmpeg_core::parallelism().min(checks.len());
         let permit = solves.map(|solves| solves.fit_workers(requested));
-        let workers = permit
-            .as_ref()
-            .map_or(
-                requested,
-                cadmpeg_parasolid::xt::emitted::replay_solves::FitWorkers::count,
-            )
-            .max(1);
+        let workers = permit.as_ref().map_or(requested, WorkerLease::count).max(1);
         let schedule = check_schedule(checks.len(), workers);
         let checked = schedule.map(checks.len(), |index| check_one(checks[index]));
         drop(permit);
@@ -287,7 +282,6 @@ impl ApproximationCounts {
         use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
         use cadmpeg_ir::identity_hash::FastBuildHasher;
         use cadmpeg_ir::topology::ParameterInterval;
-        use cadmpeg_parasolid::xt::emitted::replay_solves::FitWorkers;
 
         #[derive(Default)]
         struct Lane {
@@ -305,7 +299,7 @@ impl ApproximationCounts {
             support: &'a IntcurveSupportSide,
             surface: &'a SurfaceGeometry,
             solved: ParameterInterval,
-            stamps: [Option<SupportStamp>; 3],
+            stamps: [Option<CompactInputKey>; 3],
             stated: Option<f64>,
         }
 
@@ -375,7 +369,7 @@ impl ApproximationCounts {
         }
         let requested = requested_workers.min(checks.len());
         let permit = solves.map(|solves| solves.fit_workers(requested));
-        let workers = permit.as_ref().map_or(requested, FitWorkers::count).max(1);
+        let workers = permit.as_ref().map_or(requested, WorkerLease::count).max(1);
         let check_one = |check: &Check<'_>| {
             let run = || {
                 side_pcurve_departure(

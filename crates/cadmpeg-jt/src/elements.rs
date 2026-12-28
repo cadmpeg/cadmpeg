@@ -724,7 +724,7 @@ pub struct ParsedJtPartitionNode {
 }
 
 fn parse_partition_tail(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     group_version: u16,
     child_object_ids: Vec<u32>,
     family: &[u8],
@@ -737,12 +737,11 @@ fn parse_partition_tail(
         }
         let name_count = usize::try_from(view.u32_le()?).ok()?;
         let name_bytes = view.take(name_count.checked_mul(2)?)?;
-        let file_name =
-            match ctx.utf16le_text(name_bytes, name_count, false, "retain JT partition name") {
-                Ok(value) => value,
-                Err(CodecError::Malformed(_)) => return None,
-                Err(error) => return Some(Err(error)),
-            };
+        let file_name = match cadmpeg_core::decode::utf16le_text(name_bytes, name_count, false) {
+            Ok(value) => value,
+            Err(CodecError::Malformed(_)) => return None,
+            Err(error) => return Some(Err(error)),
+        };
         if file_name.is_empty() || file_name.chars().any(char::is_control) {
             return None;
         }
@@ -1084,7 +1083,7 @@ pub fn parse_jt8_material_body(body: &[u8]) -> Option<ParsedJt9Material> {
 
 /// Parses a JT 9 string property atom body (`01 00 00 00 00 40 01 00`, `count:u32`, UTF-16LE).
 pub fn parse_jt9_string_property_atom_body(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     body: &[u8],
 ) -> Result<Option<String>, CodecError> {
     const PREFIX: [u8; 8] = [1, 0, 0, 0, 0, 0x40, 1, 0];
@@ -1107,7 +1106,7 @@ pub fn parse_jt9_string_property_atom_body(
     let Some(raw) = body.get(view.position()..) else {
         return Ok(None);
     };
-    match ctx.utf16le_text(raw, count, false, "retain JT string property") {
+    match cadmpeg_core::decode::utf16le_text(raw, count, false) {
         Ok(value) => Ok(Some(value)),
         Err(CodecError::Malformed(_)) => Ok(None),
         Err(error) => Err(error),
@@ -1116,7 +1115,7 @@ pub fn parse_jt9_string_property_atom_body(
 
 /// Parses a JT 8 string property atom body (`state_flags:u32`, `count:u32`, UTF-16LE).
 pub fn parse_jt8_string_property_atom_body(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     body: &[u8],
 ) -> Result<Option<String>, CodecError> {
     let mut view = View::over_retained(body);
@@ -1135,7 +1134,7 @@ pub fn parse_jt8_string_property_atom_body(
     let Some(raw) = body.get(view.position()..) else {
         return Ok(None);
     };
-    match ctx.utf16le_text(raw, count, false, "retain JT 8 string property") {
+    match cadmpeg_core::decode::utf16le_text(raw, count, false) {
         Ok(value) => Ok(Some(value)),
         Err(CodecError::Malformed(_)) => Ok(None),
         Err(error) => Err(error),
@@ -1191,7 +1190,7 @@ pub fn parse_jt_string_property_atom_any_flags(
     let Some(raw) = body.get(view.position()..) else {
         return Ok(None);
     };
-    match ctx.utf16le_text(raw, count, false, "retain JT string property") {
+    match cadmpeg_core::decode::utf16le_text(raw, count, false) {
         Ok(value) => Ok(Some(value)),
         Err(CodecError::Malformed(_)) => Ok(None),
         Err(error) => Err(error),
