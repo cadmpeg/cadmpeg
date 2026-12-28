@@ -223,6 +223,7 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
                     expression: Expression::Neutral(Neutral(Node::Reference(value.clone()))),
                     inputs: vec![input.clone()],
                     checked,
+                    is_check: false,
                     records: [Some(record.entity), None, None],
                 },
             );
@@ -243,6 +244,10 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
         }
         transfer.untransferred_formula_count += 1;
         count_external(record, transfer);
+        let result = self.named.target(record, "result");
+        if let Some(result) = result {
+            drivers.drive(result.entity);
+        }
         let Some((expression, text)) = self.text(record) else {
             return Ok(());
         };
@@ -251,7 +256,7 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
             return Ok(());
         };
         let inputs = self.operands(record, "paramin", &signature.inputs, candidates)?;
-        let (Some(inputs), Some(result)) = (inputs, self.named.target(record, "result")) else {
+        let (Some(inputs), Some(result)) = (inputs, result) else {
             return Ok(());
         };
         let Some(Operand::Parameter(output, kind)) =
@@ -292,8 +297,6 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
                 options.extend(native_text("check_message", message));
             }
         }
-        transfer.check_count += 1;
-        drivers.drive(result.entity);
         drivers.relations.insert(record.entity.id.as_str());
         drivers.definitions.insert(
             output.clone(),
@@ -301,6 +304,7 @@ impl<'n, 'a> Knowledge<'_, '_, 'n, 'a> {
                 expression: reading.expression,
                 inputs: reading.inputs,
                 checked,
+                is_check: true,
                 records: [Some(record.entity), Some(expression), None],
             },
         );

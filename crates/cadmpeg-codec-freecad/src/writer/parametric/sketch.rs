@@ -19,8 +19,8 @@ use cadmpeg_ir::design::selection::{Anchor, Picks, PrincipalEntity, SketchRegion
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::{FinitePoint2, UnitVector2, UnitVector3};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint2, UnitVector2, UnitVector3};
 
 use self::constraints::{Constraint, Selector};
 use super::parameters::Parameters;

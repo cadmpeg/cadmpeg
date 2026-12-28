@@ -19,8 +19,8 @@ use cadmpeg_ir::design::selection::{
     MemberOrder, Members, NativeOwner, PickTarget, Picked, Picks, PrincipalEntity, Selection,
     SetSelection,
 };
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{Angle, Length, NonZeroReal};
-use cadmpeg_ir::units::UnitVector3;
 
 use super::super::names::body_copies;
 use super::super::operation::principal;
@@ -148,14 +148,22 @@ pub(super) fn combine(mut reader: Reader<'_>) -> FeatureOperation {
     let tools = tools
         .or_else(|| reader.body(&stored?.tools))
         .unwrap_or_else(|| reader.unread_picks("the tool bodies of a combine"));
-    let op = match super::swept::source_boolean(reader.record) {
+    let source_op = super::swept::source_boolean(reader.record);
+    let lane_op = match reader.context.read.combine_word(reader.record) {
+        Some(0) => Some(BooleanOp::Join),
+        Some(1) => Some(BooleanOp::Cut),
+        _ => None,
+    };
+    if let (Some(source), Some(lane)) = (&source_op, &lane_op) {
+        let agrees = matches!(source, super::swept::SourceBoolean::Apply(op) if op == lane);
+        if !agrees {
+            reader.configuration_conflict();
+        }
+    }
+    let op = match source_op {
         Some(super::swept::SourceBoolean::Apply(op)) => Some(op),
         Some(super::swept::SourceBoolean::NewBody) => None,
-        None => match reader.context.read.combine_word(reader.record) {
-            Some(0) => Some(BooleanOp::Join),
-            Some(1) => Some(BooleanOp::Cut),
-            _ => None,
-        },
+        None => lane_op,
     };
     if op.is_none() {
         reader.unread("the combination of a combine");

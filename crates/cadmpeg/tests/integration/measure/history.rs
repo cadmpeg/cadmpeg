@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use crate::binary_support::assert_refused;
 use crate::support::bare_feature;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::configuration::{
     DesignConfiguration, FeatureStateOverride, OccurrenceOverride, Overrides,
 };
@@ -22,7 +23,6 @@ use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, EvaluationId, Featur
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -30,8 +30,8 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::EdgeCarrier;
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::assembly::translation;
 use serde_json::Value;

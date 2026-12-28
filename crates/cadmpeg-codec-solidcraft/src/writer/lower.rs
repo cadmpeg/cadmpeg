@@ -8,7 +8,7 @@ use cadmpeg_core::decode::{u64_from_index, ResourceLimits};
 use cadmpeg_core::graph::dependency_order;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::taken_names::TakenNames;
-use cadmpeg_ir::codec::write::{dependency_cycle_broken, parameter_flattened, parameter_renamed};
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::expr_eval::cache_value;
@@ -17,13 +17,13 @@ use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId, SketchId}
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::refs::{Evaluated, Position};
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::design::timeline::{ScopeTimeline, Timelines};
 use cadmpeg_ir::design::units::{UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::queries::configured::{ConfiguredFeature, ConfiguredParameter};
 use cadmpeg_ir::queries::history::{DependencyEdgeKind, DependencyNode};
 use cadmpeg_ir::queries::state_view::ResolvedState;
+use cadmpeg_ir::queries::timeline::{ScopeTimeline, Timelines};
 use cadmpeg_lower::parameter_table::{parameter_table, NoExpression};
 
 use super::expr::{self, Names, Rendered};
@@ -37,9 +37,9 @@ pub(super) struct PlaneFrame {
 
 impl PlaneFrame {
     pub(super) fn from_axes(
-        origin: cadmpeg_ir::units::FinitePoint3,
-        x_axis: cadmpeg_ir::units::UnitVector3,
-        normal: cadmpeg_ir::units::UnitVector3,
+        origin: cadmpeg_ir::scalar::FinitePoint3,
+        x_axis: cadmpeg_ir::scalar::UnitVector3,
+        normal: cadmpeg_ir::scalar::UnitVector3,
     ) -> Self {
         let origin = origin.get();
         let x_axis = cadmpeg_ir::math::Vector3::from(x_axis);
@@ -83,10 +83,20 @@ pub(super) struct SplitFaceMeta {
     pub faces: Vec<String>,
 }
 
+/// The bodies that the writer counts.
+#[derive(Clone, Copy)]
+pub(super) struct BodyTotal {
+    pub count: usize,
+    /// Whether a pattern or a move made copies, which `count` leaves out.
+    pub has_copies: bool,
+}
+
 #[derive(Default)]
 pub(super) struct Lineage {
     pub body_counter: crate::body_counter::BodyCounter<FeatureId>,
     pub active_bodies: Vec<String>,
+    /// [`Self::body_total`] before the first rolled-back feature.
+    pub live_total: Option<BodyTotal>,
     pub feature_bodies: BTreeMap<FeatureId, String>,
     pub body_ids: BTreeMap<BodyId, String>,
     pub datum_planes: BTreeMap<FeatureId, u64>,
@@ -226,6 +236,13 @@ impl Lineage {
             )
             .collect();
         self.unavailable_features.extend(marked);
+    }
+
+    pub(super) fn body_total(&self) -> BodyTotal {
+        BodyTotal {
+            count: self.active_bodies.len(),
+            has_copies: self.body_counter.is_uncounted(),
+        }
     }
 
     pub(super) fn sole_active_body(&self) -> Result<Option<&String>, CodecError> {
@@ -405,14 +422,16 @@ pub(super) fn lower_parameters(
             })
         },
     );
-    losses.extend(dependency_cycle_broken(
-        "SolidCraft",
-        "does not write the expressions of these parameters, each of which closes a cycle of \
+    losses.extend(
+        ListedExportLoss::DependencyCycleBroken.note(
+            "SolidCraft",
+            "does not write the expressions of these parameters, each of which closes a cycle of \
          parameter references",
-        table
-            .cycle_breaks()
-            .map(|index| parameters[index].id.to_string()),
-    ));
+            table
+                .cycle_breaks()
+                .map(|index| parameters[index].id.to_string()),
+        ),
+    );
     let entry = |index: usize, reason: &NoExpression<String>| {
         let id = &parameters[index].id;
         match reason {
@@ -421,7 +440,7 @@ pub(super) fn lower_parameters(
             NoExpression::ClosesCycle => format!("{id} (closes a cycle of references)"),
         }
     };
-    losses.extend(parameter_flattened(
+    losses.extend(ListedExportLoss::ParameterFlattened.note(
         "SolidCraft",
         "writes cached values for parameters",
         table.rows.iter().filter_map(|row| match &row.instead {
@@ -429,14 +448,16 @@ pub(super) fn lower_parameters(
             Some(reason) => Some(entry(row.index, reason)),
         }),
     ));
-    losses.extend(parameter_flattened(
-        "SolidCraft",
-        "omits parameters without a writable expression or usable cache",
-        table
-            .omitted
-            .iter()
-            .map(|(index, reason)| entry(*index, reason)),
-    ));
+    losses.extend(
+        ListedExportLoss::ParameterFlattened.note(
+            "SolidCraft",
+            "omits parameters without a writable expression or usable cache",
+            table
+                .omitted
+                .iter()
+                .map(|(index, reason)| entry(*index, reason)),
+        ),
+    );
     table.rows.sort_unstable_by_key(|row| row.index);
     let mut measures = Vec::new();
     let mut renamed = Vec::new();
@@ -464,12 +485,12 @@ pub(super) fn lower_parameters(
             unit: super::parameter_unit(parameter).map(UnitSymbol::name),
         });
     }
-    losses.extend(parameter_flattened(
+    losses.extend(ListedExportLoss::ParameterFlattened.note(
         "SolidCraft",
         "replaces measures with cached literals in parameters",
         measures,
     ));
-    losses.extend(parameter_renamed(
+    losses.extend(ListedExportLoss::ParameterRenamed.note(
         "SolidCraft",
         "renames parameters",
         renamed,
@@ -689,11 +710,14 @@ pub(super) fn lower(ir: &CadIr) -> Result<LoweredDesign, CodecError> {
         if let Some(Dimension::Parameter(parameter) | Dimension::Negated(parameter)) =
             &feature.suppressed
         {
-            lineage.losses.get_mut().extend(parameter_flattened(
-                "SolidCraft",
-                "writes fixed suppression for parameter and feature",
-                [format!("{parameter} -> {id}")],
-            ));
+            lineage
+                .losses
+                .get_mut()
+                .extend(ListedExportLoss::ParameterFlattened.note(
+                    "SolidCraft",
+                    "writes fixed suppression for parameter and feature",
+                    [format!("{parameter} -> {id}")],
+                ));
         }
         let target = u64_from_index(features.len()) + 1;
         lineage.features.insert(id, target);

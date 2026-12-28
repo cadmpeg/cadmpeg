@@ -10,7 +10,7 @@
 //!
 //! The comparison covers fragment, tolerances, up axis, scope, omitted products, every geometry,
 //! model, design, process, and native arena, and
-//! [`crate::document::SourceMeta`] — the source format id, all dialect layers,
+//! [`crate::provenance::SourceMeta`] — the source format id, all dialect layers,
 //! and its attributes, where a codec records the program version, the object
 //! count, and the rest of what it read out of the container.
 //!
@@ -553,11 +553,11 @@ fn diff_source(left: &CadIr, right: &CadIr) -> SourceDiff {
     let left_format = left
         .source
         .as_ref()
-        .map(crate::document::SourceMeta::format);
+        .map(crate::provenance::SourceMeta::format);
     let right_format = right
         .source
         .as_ref()
-        .map(crate::document::SourceMeta::format);
+        .map(crate::provenance::SourceMeta::format);
     let left_dialects = left.source.as_ref().and_then(|source| source.dialects());
     let right_dialects = right.source.as_ref().and_then(|source| source.dialects());
     let left_attributes = left
@@ -660,7 +660,7 @@ mod tests {
         let mut right = left.clone();
         let moved = right.geometry.points[0].position().get();
         right.geometry.points[0].set_position(
-            crate::units::FinitePoint3::new(crate::math::Point3::new(
+            crate::scalar::FinitePoint3::new(crate::math::Point3::new(
                 moved.x + 1.0,
                 moved.y,
                 moved.z,
@@ -740,7 +740,7 @@ mod tests {
         );
         let moved = right.geometry.points[index].position().get();
         right.geometry.points[index].set_position(
-            crate::units::FinitePoint3::new(crate::math::Point3::new(after, moved.y, moved.z))
+            crate::scalar::FinitePoint3::new(crate::math::Point3::new(after, moved.y, moved.z))
                 .expect("a finite position is a point"),
         );
 
@@ -800,7 +800,7 @@ mod tests {
         let index = scaled_point(&left);
         let point = right.geometry.points[index].position().get();
         right.geometry.points[index].set_position(
-            crate::units::FinitePoint3::new(crate::math::Point3::new(
+            crate::scalar::FinitePoint3::new(crate::math::Point3::new(
                 point.x.mul_add(1.0e-6, point.x),
                 point.y,
                 point.z,
@@ -894,7 +894,7 @@ mod tests {
 
     fn with_source(attributes: &[(&str, &str)]) -> crate::CadIr {
         let mut ir = unit_cube().expect("valid unit cube fixture");
-        ir.source = Some(crate::document::SourceMeta::classified(
+        ir.source = Some(crate::provenance::SourceMeta::classified(
             cadmpeg_core::dialect::DialectLayers::of(
                 cadmpeg_core::dialect::DialectMatch::admitted(cadmpeg_core::dialect_id!(
                     "rhino:archive-80"
@@ -916,7 +916,7 @@ mod tests {
             .source
             .take()
             .expect("the test document has source metadata");
-        ir.source = Some(crate::document::SourceMeta::classified(
+        ir.source = Some(crate::provenance::SourceMeta::classified(
             cadmpeg_core::dialect::DialectLayers::of(dialect),
             source.attributes,
         ));
@@ -1079,7 +1079,7 @@ mod tests {
         assert!(!diff(&left, &right).is_empty());
 
         let source = right.source.take().expect("test fixture invariant");
-        right.source = Some(crate::document::SourceMeta::classified(
+        right.source = Some(crate::provenance::SourceMeta::classified(
             DialectLayers::of(DialectMatch::admitted(cadmpeg_core::dialect_id!(
                 "rhino:archive-80",
             )))

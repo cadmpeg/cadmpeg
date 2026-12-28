@@ -14,8 +14,8 @@ use cadmpeg_ir::geometry::analytic::LineCurve;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::export::{ExportReport, WritePath};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{CadIr, RetainedSourceRecord, SourceFidelity};
 use cadmpeg_test_support::design::millimetres;
 
@@ -532,7 +532,7 @@ fn compacted_saved_cadir_round_trips_neutral_edit_and_restores_native_arenas() {
 
     let orig = restored_ir.geometry.points[0].position().get();
     restored_ir.geometry.points[0].set_position(
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             orig.x + 1.0,
             orig.y,
             orig.z,

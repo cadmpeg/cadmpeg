@@ -11,6 +11,7 @@ use cadmpeg_ir::design::ops::shared::{
 use cadmpeg_ir::design::selection::{
     Anchor, OccurrencePath, OrderedSelection, PickTarget, Picked, Selection, StepRef,
 };
+use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::products::JointId;
@@ -132,20 +133,68 @@ fn bounds<Q: PartialOrd>(
     Bounds::literal(min, max).ok().flatten()
 }
 
-fn rotation(axis: FrameAxis, limits: [Option<f64>; 2]) -> Option<AxisLimits> {
-    bounds(limits, Angle::new).map(|limits| AxisLimits::Rotation {
-        axis,
-        limits: Some(limits),
-        rest: None,
-    })
+pub(crate) struct DriveFactors {
+    pub(crate) position: f64,
+    pub(crate) response: f64,
+    pub(crate) limit: f64,
 }
 
-fn translation(axis: FrameAxis, limits: [Option<f64>; 2]) -> Option<AxisLimits> {
-    bounds(limits, Length::new).map(|limits| AxisLimits::Translation {
-        axis,
-        limits: Some(limits),
-        rest: None,
-    })
+impl DriveFactors {
+    pub(crate) fn for_axis(axis: DriveAxis, millimetres: f64, kilograms: f64) -> Self {
+        let radians = std::f64::consts::PI / 180.0;
+        let [position, response, limit] = match axis {
+            DriveAxis::Rotation { .. } => [
+                Quantity::of(0, 0, 1, 0),
+                Quantity::of(2, 1, -1, 0),
+                Quantity::of(2, 1, 0, 0),
+            ],
+            DriveAxis::Translation { .. } => [
+                Quantity::of(1, 0, 0, 0),
+                Quantity::of(0, 1, 0, 0),
+                Quantity::of(1, 1, 0, 0),
+            ],
+        }
+        .map(|q| q.factor(millimetres, kilograms, radians, 1.0));
+        Self {
+            position,
+            response,
+            limit,
+        }
+    }
+}
+
+pub(crate) fn real_option_factor(name: &str, millimetres: f64, kilograms: f64) -> Option<f64> {
+    let quantity = match name {
+        "physics:breakForce" => Quantity::of(1, 1, 0, 0),
+        "physics:breakTorque" => Quantity::of(2, 1, 0, 0),
+        "physics:coneAngle0Limit" | "physics:coneAngle1Limit" => Quantity::of(0, 0, 1, 0),
+        _ => return None,
+    };
+    Some(quantity.factor(millimetres, kilograms, std::f64::consts::PI / 180.0, 1.0))
+}
+
+pub(crate) fn to_scene(ir_value: f64, factor: f64) -> Option<f64> {
+    let scene = ir_value / factor;
+    scene.is_finite().then_some(scene)
+}
+
+fn axis_limits(freedom: DriveAxis, limits: [Option<f64>; 2], scale: f64) -> Option<AxisLimits> {
+    let scaled = |factor: f64| limits.map(|bound| bound.map(|v| v * factor));
+    match freedom {
+        DriveAxis::Rotation { axis } => bounds(scaled(std::f64::consts::PI / 180.0), Angle::new)
+            .map(|limits| AxisLimits::Rotation {
+                axis,
+                limits: Some(limits),
+                rest: None,
+            }),
+        DriveAxis::Translation { axis } => {
+            bounds(scaled(scale), Length::new).map(|limits| AxisLimits::Translation {
+                axis,
+                limits: Some(limits),
+                rest: None,
+            })
+        }
+    }
 }
 
 fn coupled(
@@ -181,20 +230,21 @@ pub(crate) fn from_source(
 ) -> Option<Joint> {
     use crate::schema::physics::JointType;
     let axis = source_axis(data.axis);
-    let limits = |factor: f64| data.limit.range().map(|end| end.map(|v| v * factor));
     let world = sides.iter().any(|side| side.body.is_none());
     let kind = match data.kind {
         JointType::Fixed => motion(JointMotion::Rigid, Vec::new(), drives),
         JointType::Revolute => motion(
             JointMotion::Revolute { axis },
-            rotation(axis, limits(std::f64::consts::PI / 180.0))
+            axis_limits(DriveAxis::Rotation { axis }, data.limit.range(), scale)
                 .into_iter()
                 .collect(),
             drives,
         ),
         JointType::Prismatic => motion(
             JointMotion::Slider { axis },
-            translation(axis, limits(scale)).into_iter().collect(),
+            axis_limits(DriveAxis::Translation { axis }, data.limit.range(), scale)
+                .into_iter()
+                .collect(),
             drives,
         ),
         JointType::Spherical => motion(JointMotion::Ball, Vec::new(), drives),
@@ -219,13 +269,7 @@ pub(crate) fn from_source(
                     } else {
                         return None;
                     };
-                    let scaled = |factor: f64| range.map(|bound| bound.map(|v| v * factor));
-                    match freedom {
-                        DriveAxis::Rotation { axis } => {
-                            rotation(axis, scaled(std::f64::consts::PI / 180.0))
-                        }
-                        DriveAxis::Translation { axis } => translation(axis, scaled(scale)),
-                    }
+                    axis_limits(freedom, range, scale)
                 })
                 .collect();
             motion(kind, limits, drives)

@@ -13,16 +13,19 @@ use cadmpeg_core::CodecError;
 
 use super::admission::EvaluationAdmission;
 use super::{decode, finite_or_refusal, model_curve_parameter_near_point_in_index_with_tolerance};
+use crate::geometry::nurbs::nurbs_curve_parameter_domain;
 use crate::geometry::procedural_curves::ProceduralCurveDefinition;
 use crate::geometry::surface_curves::SurfaceCurveFamily;
 use crate::geometry::{Curve, SolvedCurveGeometry};
 use crate::ids::CurveId;
 use crate::index::{ModelIndex, StandardIndex};
 use crate::math::portable::Portable;
-use crate::math::{wrap_parameter, Point3, Vector3};
+use crate::math::{Point3, Vector3};
+use crate::scalar::wrap_parameter;
+use crate::scalar::FinitePoint3;
 use crate::scalar::FiniteReal;
-use crate::topology::{IncreasingParameterInterval, Sense};
-use crate::units::FinitePoint3;
+use crate::scalar::IncreasingParameterInterval;
+use crate::topology::Sense;
 
 const TAU: f64 = std::f64::consts::TAU;
 
@@ -306,17 +309,23 @@ pub fn conic_angle_within(
     }
 }
 
-pub fn bounded_domain(curve: &Curve) -> Option<[f64; 2]> {
-    curve
-        .parameter_range
+fn curve_parameter_interval(
+    index: Option<&ModelIndex<'_>>,
+    curve: &Curve,
+    allow_periodic: bool,
+) -> Option<IncreasingParameterInterval> {
+    index
+        .and_then(|index| trim_interval(index, &curve.id))
+        .or(curve.parameter_range)
         .or_else(|| {
             let solved = curve.geometry.solved()?;
-            match solved.period() {
-                Some(_) => None,
-                None => solved.closed_traversal_range(),
-            }
+            (allow_periodic || solved.period().is_none())
+                .then(|| solved.closed_traversal_range())?
         })
-        .map(IncreasingParameterInterval::endpoints)
+}
+
+pub fn bounded_domain(curve: &Curve) -> Option<[f64; 2]> {
+    curve_parameter_interval(None, curve, false).map(IncreasingParameterInterval::endpoints)
 }
 
 fn trim_interval(index: &ModelIndex<'_>, curve: &CurveId) -> Option<IncreasingParameterInterval> {
@@ -348,27 +357,76 @@ pub fn model_curve_period(
         .period()
 }
 
+/// The parameters of one turn of a `curve` that closes: its
+/// [period](SolvedCurveGeometry::period), or the knot domain of a B-spline
+/// whose ends meet and that states no period.
+///
+/// # Errors
+///
+/// Returns the resource limit that an evaluation reaches.
+pub fn closed_turn<'ctx, 'arena: 'ctx>(
+    admission: impl Into<EvaluationAdmission<'ctx, 'arena>>,
+    curve: &SolvedCurveGeometry,
+) -> Result<Option<[f64; 2]>, ResourceLimit> {
+    if let Some(period) = curve.period() {
+        return Ok(Some(period.endpoints()));
+    }
+    let SolvedCurveGeometry::Nurbs(nurbs) = curve else {
+        return Ok(None);
+    };
+    let Some(domain) = nurbs_curve_parameter_domain(nurbs) else {
+        return Ok(None);
+    };
+    let domain = domain.endpoints();
+    let gap = closure(admission, curve, domain)?;
+    Ok(gap
+        .is_some_and(|(start, gap)| closes_within_rounding(start.get(), gap))
+        .then_some(domain))
+}
+
+/// The parameter in the knot domain of the B-spline `curve` that has the same
+/// place as `parameter` on the [closed turn](closed_turn). It is `parameter`
+/// itself within the domain, on an open curve and on another curve.
+///
+/// # Errors
+///
+/// Returns the resource limit that an evaluation reaches.
+pub fn parameter_in_closed_turn<'ctx, 'arena: 'ctx>(
+    admission: impl Into<EvaluationAdmission<'ctx, 'arena>>,
+    curve: &SolvedCurveGeometry,
+    parameter: f64,
+) -> Result<f64, ResourceLimit> {
+    let SolvedCurveGeometry::Nurbs(nurbs) = curve else {
+        return Ok(parameter);
+    };
+    if nurbs_curve_parameter_domain(nurbs).is_none_or(|domain| {
+        let [low, high] = domain.endpoints();
+        (low..=high).contains(&parameter)
+    }) {
+        return Ok(parameter);
+    }
+    Ok(
+        closed_turn(admission, curve)?.map_or(parameter, |[first, last]| {
+            first + (parameter - first).rem_euclid(last - first)
+        }),
+    )
+}
+
 /// The range of an edge that covers the whole of `curve`: the parameters of a
 /// trimmed curve, the interval that the curve states, or the
 /// [closed traversal](SolvedCurveGeometry::closed_traversal_range) of its
 /// solved form.
 #[must_use]
 pub fn whole_range(index: &ModelIndex<'_>, curve: &Curve) -> Option<[f64; 2]> {
-    trim_interval(index, &curve.id)
-        .or(curve.parameter_range)
-        .or_else(|| curve.geometry.solved()?.closed_traversal_range())
-        .map(IncreasingParameterInterval::endpoints)
+    curve_parameter_interval(Some(index), curve, true).map(IncreasingParameterInterval::endpoints)
 }
 
 pub fn seed_domain(index: &ModelIndex<'_>, curve: &Curve) -> Option<[f64; 2]> {
     let mut curve = curve;
     let mut visited = HashSet::new();
     while visited.insert(curve.id.as_str()) {
-        let stated = trim_interval(index, &curve.id)
-            .map(IncreasingParameterInterval::endpoints)
-            .or_else(|| bounded_domain(curve));
-        if stated.is_some() {
-            return stated;
+        if let Some(stated) = curve_parameter_interval(Some(index), curve, false) {
+            return Some(stated.endpoints());
         }
         let construction = index
             .procedural_curves_for_curve(curve.id.as_str(), StandardIndex)
@@ -472,8 +530,7 @@ pub fn closure<'ctx, 'arena: 'ctx>(
     [start, end]: [f64; 2],
 ) -> Result<Option<(FinitePoint3, f64)>, ResourceLimit> {
     let admission = admission.into();
-    let point =
-        |parameter| finite_or_refusal(decode::curve_point_solved(admission, curve, parameter));
+    let point = |parameter| finite_or_refusal(decode::curve_point(admission, curve, parameter));
     let (Some(first), Some(last)) = (point(start)?, point(end)?) else {
         return Ok(None);
     };

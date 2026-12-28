@@ -192,7 +192,7 @@ pub(super) fn summarize(scan: &Scan) -> Result<ContainerSummary, CodecError> {
     let container_kind = classification.container_kind();
     let (dialects, mut losses) = classification.into_report_parts();
     losses.extend(scan.container.deviation_losses());
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         dialects,
         container_kind,
         entries,
@@ -240,6 +240,7 @@ mod tests {
                         cadmpeg_parasolid::test_support::owned_deltas::body_stream(36),
                     ),
                 )],
+                losses: Vec::new(),
             };
             let summary = super::summarize(&scan).unwrap();
             let attributes = &summary.entries.last().unwrap().attributes;

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::{dependency_cycle_broken, parameter_flattened};
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef};
 use cadmpeg_ir::design::expr::{
     AddOp, BinaryOp, Constant, Expression, Function, MulOp, Node, UnaryOp, WriterExpression,
@@ -428,13 +428,13 @@ impl Parameters {
             .iter()
             .map(|(index, reason)| (parameters[*index].id.clone(), text(reason)))
             .collect::<BTreeMap<_, _>>();
-        losses.extend(parameter_flattened(
+        losses.extend(ListedExportLoss::ParameterFlattened.note(
             "FCStd",
             "writes these parameters as their stored values: a spreadsheet cell has no form for \
              their expressions",
             flattened,
         ));
-        losses.extend(parameter_flattened(
+        losses.extend(ListedExportLoss::ParameterFlattened.note(
             "FCStd",
             "omits these parameters: they have no expression that a spreadsheet cell can hold and \
              no usable stored value",
@@ -442,7 +442,7 @@ impl Parameters {
                 .iter()
                 .map(|(id, reason)| format!("{id} ({reason})")),
         ));
-        losses.extend(dependency_cycle_broken(
+        losses.extend(ListedExportLoss::DependencyCycleBroken.note(
             "FCStd",
             "writes these parameters as their stored values, each on the edge that closes a \
              cycle of parameter references, which a spreadsheet cannot hold",

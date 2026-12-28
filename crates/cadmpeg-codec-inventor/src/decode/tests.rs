@@ -362,7 +362,7 @@ fn design_records_project_from_design_depth() {
     );
     assert_eq!(
         container.ir().geometry,
-        cadmpeg_ir::document::Topology::default(),
+        cadmpeg_ir::brep::Topology::default(),
         "a container decode holds no geometry record"
     );
     assert_eq!(
@@ -680,7 +680,11 @@ fn an_undecoded_kernel_carrier_is_given_up_as_untyped_model_content() {
     };
     let sphere = acis_sphere_kernel_stream(21_800);
     assert!(marks(&sphere).is_empty());
-    let given_up = marks(&sphere[..sphere.len() / 2]);
+    let start = cadmpeg_asm::acis_header::parse(&sphere)
+        .unwrap()
+        .record_stream_start(&sphere)
+        .unwrap();
+    let given_up = marks(&sphere[..start + 4]);
     assert_eq!(given_up.len(), 1);
     assert!(given_up[0].0.starts_with("inventor:source:part#"));
     assert_eq!(given_up[0].1, [cadmpeg_core::decode::ArenaClass::Model]);
@@ -742,29 +746,36 @@ fn kernel_stats_report_reduced_surfaces_and_unread_records() {
 
 #[test]
 fn each_kind_of_retained_kernel_record_has_its_own_loss() {
+    use cadmpeg_asm::brep::loss::RetainedKind;
     let mut brep = cadmpeg_asm::brep::AsmBrep::default();
     let cases = [
         (
             "inventor:brep:tvertex#1",
+            RetainedKind::Vertex,
             InventorLossCode::GeometryVertexToleranceUnresolved,
         ),
         (
             "inventor:brep:tedge#2",
+            RetainedKind::Edge,
             InventorLossCode::GeometryEdgeToleranceUnresolved,
         ),
         (
             "inventor:brep:shell#3",
+            RetainedKind::Shell,
             InventorLossCode::TopologyShellUnprojected,
         ),
         (
             "inventor:brep:untyped-record#4",
+            RetainedKind::Unnamed,
             InventorLossCode::KernelRecordNameUnresolved,
         ),
     ];
-    for (id, _) in &cases {
+    for (id, kind, _) in &cases {
+        let id = cadmpeg_ir::ids::UnknownId::try_from(*id).unwrap();
+        brep.retained_kinds.insert(id.clone(), *kind);
         brep.unknowns
-            .push(cadmpeg_ir::unknown::UnknownRecord::retained(
-                cadmpeg_ir::ids::UnknownId::try_from(*id).unwrap(),
+            .push(cadmpeg_ir::native::unknown::UnknownRecord::retained(
+                id,
                 0,
                 Vec::new(),
                 Vec::new(),
@@ -774,7 +785,7 @@ fn each_kind_of_retained_kernel_record_has_its_own_loss() {
     assert!(losses
         .iter()
         .map(|loss| &loss.code)
-        .eq(cases.map(|(_, code)| code.kind()).iter()));
+        .eq(cases.map(|(_, _, code)| code.kind()).iter()));
 }
 
 #[test]

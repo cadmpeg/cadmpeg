@@ -16,8 +16,8 @@ use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner, ParameterVa
 use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
-use cadmpeg_ir::units::UnitVector3;
 
 use super::body::{input, Source, MM_PER_CM};
 use super::parameters::OwnerPlace;
@@ -212,8 +212,11 @@ pub(super) fn rectangular(
         });
         let generated = generated.filter(|_| active[axis]);
         if let (Some(generated), Some(record)) = (generated, direction) {
-            if 1.0 - Vector3::from(generated).dot(Vector3::from(record))
-                > EPS_DIRECTION_AGREEMENT
+            if crate::design::face_resolve::parallel_vectors(
+                generated.into(),
+                record.into(),
+                EPS_DIRECTION_AGREEMENT,
+            ) != Some(cadmpeg_ir::topology::Sense::Forward)
             {
                 source.assume(
                     F3dLossCode::FeatureRectangularPatternDirectionRecordDisagrees,
@@ -411,7 +414,12 @@ fn origin_axis(
     .get(axis)
     .copied()?;
     let along = direction.is_some_and(|direction| {
-        1.0 - Vector3::from(direction).dot(unit).abs() <= EPS_DIRECTION_AGREEMENT
+        crate::design::face_resolve::parallel_vectors(
+            direction.into(),
+            unit,
+            EPS_DIRECTION_AGREEMENT,
+        )
+        .is_some()
     });
     if !along {
         source.assume(

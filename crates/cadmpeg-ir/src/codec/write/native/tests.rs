@@ -5,7 +5,7 @@ use crate::codec::write::target::{DialectFree, TargetRequest};
 use crate::codec::write::{
     ArenaCoverage, EditSupport, EncodeInput, Encoder, EncoderBackend, ExportBody,
 };
-use crate::codec::FormatId;
+use crate::ids::FormatId;
 use crate::report::loss::LossNote;
 use crate::CadIr;
 use cadmpeg_core::decode::{DecodeDemand, DecodeDepth};

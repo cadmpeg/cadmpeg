@@ -24,8 +24,7 @@ use super::super::feature_history::revolution::{
     transfer_resolved_revolution_vertex_orbit_curves,
 };
 use super::super::surfaces::brep::{
-    transfer_cap_pair_cylinders, transfer_native_brep, BrepTransferDiagnostics, NativeBrepInputs,
-    NativeBrepTransferSummary,
+    transfer_native_brep, BrepTransferDiagnostics, NativeBrepInputs, NativeBrepTransferSummary,
 };
 use super::super::surfaces::cylinders::{
     report_point_outline_cylinders, report_unresolved_round_carriers,
@@ -34,6 +33,7 @@ use super::super::surfaces::cylinders::{
     transfer_hole_cylinders, transfer_positional_cones, transfer_positional_cylinders,
     transfer_split_outline_cylinders,
 };
+use super::super::surfaces::fc05::transfer_fc05_cap_cylinders;
 use super::super::surfaces::fillet::transfer_fillet_surfaces;
 use super::super::surfaces::positional::{
     transfer_paired_envelope_spheres, transfer_positional_line_extrusion_planes,
@@ -47,7 +47,7 @@ use super::super::surfaces::prototypes::{
 use super::super::surfaces::transfer_curves::{
     transfer_carrier_intersection_curves, transfer_nurbs_boundary_curves,
 };
-use super::super::surfaces::{transfer_fc05_cap_circles, transfer_part_product};
+use super::super::surfaces::transfer_part_product;
 use super::super::sweep::extent::report_extent_conflicts;
 use super::super::sweep::extrusion_brep::transfer_resolved_extrusion_breps;
 use super::super::sweep::revolution_brep::transfer_resolved_revolution_breps;
@@ -147,8 +147,7 @@ pub(super) fn transfer_and_record_scanned_geometry(
     )?;
     let _fillet_surface_count =
         transfer_fillet_surfaces(ctx, scan, ir, annotations, source_carriers)?;
-    transfer_fc05_cap_circles(ctx, scan, ir, annotations, transfer_losses, source_carriers)?;
-    transfer_cap_pair_cylinders(ctx, scan, ir, annotations, transfer_losses, source_carriers)?;
+    transfer_fc05_cap_cylinders(ctx, scan, ir, annotations, transfer_losses, source_carriers)?;
     let saved_spline_curve_count =
         transfer_saved_spline_curves(ctx, scan, ir, annotations, transfer_losses, source_carriers)?;
     let sketch_segment_coverage =
@@ -278,7 +277,7 @@ pub(super) fn transfer_and_record_scanned_geometry(
         source_carriers,
     )?;
     append_borrowed_curve_ids(&mut derived_intersection_curves, &nurbs_boundary_curves.ids);
-    let topology_bound_plane_count = transfer_topology_bound_planes(
+    let (topology_bound_plane_count, cached_solve) = transfer_topology_bound_planes(
         ctx,
         scan,
         ir,
@@ -292,8 +291,15 @@ pub(super) fn transfer_and_record_scanned_geometry(
         scan,
         ir,
         annotations,
-        &nurbs_boundary_curves.endpoint_witnesses,
-        &carrier_state,
+        match cached_solve {
+            Some(cached) => {
+                super::super::analytic::carriers::TopologicalVertexSource::Cached(cached)
+            }
+            None => super::super::analytic::carriers::TopologicalVertexSource::Solve {
+                carrier_state: &carrier_state,
+                nurbs_endpoint_witnesses: &nurbs_boundary_curves.endpoint_witnesses,
+            },
+        },
         source_carriers,
     )?;
     let topology_carriers = transfer_carrier_intersection_curves(
@@ -442,18 +448,18 @@ pub(super) fn transfer_and_record_scanned_geometry(
         &ir.geometry.surfaces,
         &ir.geometry.procedural_surfaces,
     )?;
+    let surface_rows_by_id = crate::uniqueness::UniqueById::new(&scan.surfaces.rows, |row| row.id);
+    let surface_params_by_id =
+        crate::uniqueness::UniqueById::new(&scan.surfaces.parameters, |r| r.surface_id);
     let decoded_type24_round_edge_envelope_count = scan
         .surfaces
         .parameters
         .iter()
         .filter_map(|record| {
-            crate::surface::unique_surface_row(&scan.surfaces.rows, record.surface_id)
+            surface_rows_by_id
+                .get(record.surface_id)
                 .filter(|row| row.kind == crate::surface::SurfaceKind::Cylinder)?;
-            (crate::surface::unique_surface_parameter(
-                &scan.surfaces.parameters,
-                record.surface_id,
-            ) == Some(record))
-            .then_some(())?;
+            (surface_params_by_id.get(record.surface_id) == Some(record)).then_some(())?;
             record.type24_round_edge_envelope()
         })
         .count();
@@ -954,15 +960,13 @@ fn transfer_periodic_twin_surfaces(
     transfer_losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<usize, CodecError> {
+    let mut first_row_offsets = std::collections::BTreeMap::new();
+    for row in &scan.surfaces.rows {
+        first_row_offsets.entry(row.id).or_insert(row.offset);
+    }
     let mut transferred = 0;
     for (twin, partner) in periodic_twin_partners(scan) {
-        let Some(partner_offset) = scan
-            .surfaces
-            .rows
-            .iter()
-            .find(|row| row.id == partner)
-            .map(|row| row.offset)
-        else {
+        let Some(&partner_offset) = first_row_offsets.get(&partner) else {
             continue;
         };
         let Some(geometry) = source_carriers

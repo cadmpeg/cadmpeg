@@ -152,7 +152,7 @@ pub(crate) fn extract_streams(bytes: &[u8]) -> Vec<crate::parasolid::Stream> {
             let root = cadmpeg_core::decode::View::over_retained(bytes);
             let container =
                 crate::container::scan_bytes(bytes.to_vec()).expect("test SPLMSSTR container");
-            crate::parasolid::extract_streams(ctx, root, &container)
+            crate::parasolid::extract_streams(ctx, root, &container, &mut Vec::new())
                 .expect("test Parasolid streams")
         },
     )

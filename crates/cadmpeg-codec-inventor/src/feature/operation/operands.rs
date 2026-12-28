@@ -5,9 +5,9 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::sheet_metal::{CornerRelief, CornerSeamForm};
 use cadmpeg_ir::ids::HistoricalFaceId;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{InteriorAngle, NonNegativeLength, PositiveLength};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
 
 use crate::feature::edge_selection::geometry::EdgeGeometry;
 use crate::feature::edge_selection::historical::EdgeKey;

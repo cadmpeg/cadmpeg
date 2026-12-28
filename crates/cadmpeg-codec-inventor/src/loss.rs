@@ -84,6 +84,8 @@ pub(crate) enum InventorLossCode {
     SketchSpatialConstraintNative,
     SketchSpatialConstraintCurveUnevaluated,
     FeatureProfileBodyUndecoded,
+    /// Splitting a composite loop region exceeded `SPLIT_LOOP_LIMIT`.
+    FeatureProfileSplitLoopLimitReached,
     /// A feature label name stores unpaired UTF-16 surrogates, which the
     /// neutral name replaces.
     FeatureLabelNameReplaced,
@@ -133,6 +135,7 @@ pub(crate) enum InventorLossCode {
     FeatureThreadDefinitionPartial,
     FeatureHoleThreadPartial,
     FeatureThreadDefinitionLayoutNative,
+    FeatureThreadDecimalCommaAssumed,
     FeatureThickenOperandsNative,
     FeatureThickenConstructionNative,
     FeatureThickenControlsNative,
@@ -362,6 +365,7 @@ pub(crate) enum InventorLossCode {
     PmiDatumSystemUnresolved,
     PmiHoleParametersAssumed,
     PmiThreadDiameterAssumed,
+    PmiThreadDecimalCommaAssumed,
     /// A `PmDc` record of a segment major version with class-offset words has
     /// no class-offset layout, or does not parse without its words; its
     /// stored bytes are retained unread.
@@ -444,6 +448,7 @@ impl InventorLossCode {
                 "sketch.spatial-constraint-curve-unevaluated"
             }
             Self::FeatureProfileBodyUndecoded => "feature.profile-body-undecoded",
+            Self::FeatureProfileSplitLoopLimitReached => "feature.profile-split-loop-limit-reached",
             Self::FeatureLabelNameReplaced => "feature.label-name-replaced",
             Self::FeatureRectangularPatternOperandsNative => {
                 "feature.rectangular-pattern-operands-native"
@@ -506,6 +511,7 @@ impl InventorLossCode {
             Self::FeatureThreadDefinitionPartial => "feature.thread-definition-partial",
             Self::FeatureHoleThreadPartial => "feature.hole-thread-partial",
             Self::FeatureThreadDefinitionLayoutNative => "feature.thread-definition-layout-native",
+            Self::FeatureThreadDecimalCommaAssumed => "feature.thread-decimal-comma-assumed",
             Self::FeatureThickenOperandsNative => "feature.thicken-operands-native",
             Self::FeatureThickenAutomaticBlendingNative => {
                 "feature.thicken-automatic-blending-native"
@@ -751,6 +757,7 @@ impl InventorLossCode {
             Self::PmiDatumSystemUnresolved => "pmi.datum-system-unresolved",
             Self::PmiHoleParametersAssumed => "pmi.hole-parameters-assumed",
             Self::PmiThreadDiameterAssumed => "pmi.thread-diameter-assumed",
+            Self::PmiThreadDecimalCommaAssumed => "pmi.thread-decimal-comma-assumed",
             Self::RsePmDcRecordUnread => "rse.pmdc-record-unread",
             Self::RsePmDcVersionUnread => "rse.pmdc-version-unread",
             Self::RseRecordSelectorAssumed => "rse.record-selector-assumed",
@@ -774,9 +781,9 @@ impl InventorLossCode {
             | Self::PmiLeaderNative
             | Self::PmiFrameNative
             | Self::PmiDatumSystemUnresolved => LossTaxonomy::PmiOmitted,
-            Self::PmiHoleParametersAssumed | Self::PmiThreadDiameterAssumed => {
-                LossTaxonomy::DecodeDiagnostic
-            }
+            Self::PmiHoleParametersAssumed
+            | Self::PmiThreadDiameterAssumed
+            | Self::PmiThreadDecimalCommaAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::GeometryKernelCarrierNotTransferred
             | Self::GeometryProceduralSurfaceNotTransferred
             | Self::GeometryPcurveUndecoded
@@ -863,6 +870,7 @@ impl InventorLossCode {
             | Self::FeatureThreadDefinitionPartial
             | Self::FeatureHoleThreadPartial
             | Self::FeatureThreadDefinitionLayoutNative
+            | Self::FeatureThreadDecimalCommaAssumed
             | Self::FeatureThickenOperandsNative
             | Self::FeatureThickenAutomaticBlendingNative
             | Self::FeatureThickenSurfaceOutputNative
@@ -965,6 +973,7 @@ impl InventorLossCode {
             | Self::FeatureSurfaceLoftOperationAssumed
             | Self::FeatureLoftFinalModelContradicts
             | Self::FeatureProfileBodyUndecoded
+            | Self::FeatureProfileSplitLoopLimitReached
             | Self::SketchConstructionUnresolved
             | Self::SketchConstructionCarrierConflict
             | Self::SketchDegenerateLineNative
@@ -1174,6 +1183,7 @@ mod tests {
                 "sketch.spatial-constraint-native",
                 "sketch.spatial-constraint-curve-unevaluated",
                 "feature.profile-body-undecoded",
+                "feature.profile-split-loop-limit-reached",
                 "feature.label-name-replaced",
                 "feature.operation-graph-open",
                 "feature.edge-selection-empty-items-native",
@@ -1216,6 +1226,7 @@ mod tests {
                 "feature.thread-definition-partial",
                 "feature.hole-thread-partial",
                 "feature.thread-definition-layout-native",
+                "feature.thread-decimal-comma-assumed",
                 "feature.thicken-operands-native",
                 "feature.thicken-construction-native",
                 "feature.thicken-controls-native",
@@ -1413,6 +1424,7 @@ mod tests {
                 "pmi.datum-system-unresolved",
                 "pmi.hole-parameters-assumed",
                 "pmi.thread-diameter-assumed",
+                "pmi.thread-decimal-comma-assumed",
                 "rse.pmdc-record-unread",
                 "rse.pmdc-version-unread",
                 "rse.record-selector-assumed",

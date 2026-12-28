@@ -226,7 +226,7 @@ fn spline_trims_share_the_lifted_edges_clamped_chart() {
                 if native_bound.is_none() {
                     assert!(uv.u >= 0.0 && uv.u <= 1.0 && uv.v >= 0.0 && uv.v <= 1.0);
                 }
-                let point = eval::decode::surface_point_solved(
+                let point = eval::decode::surface_point(
                     EvaluationAdmission::Standard,
                     &patch.surface,
                     uv.u,

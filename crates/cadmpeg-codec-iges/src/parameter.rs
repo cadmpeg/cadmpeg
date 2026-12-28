@@ -4,7 +4,7 @@
 pub(crate) mod attribute_table;
 
 use crate::card::{
-    counted_string, right_justified_number, CardScan, CountedString, CountedStringFault,
+    counted_string, right_justified_number, CardScan, CardWidth, CountedString, CountedStringFault,
     FramingDefect, FramingRecoveries, PhysicalLine, Section,
 };
 use pointers::CurveUses;
@@ -160,6 +160,7 @@ pub(crate) struct ParameterRecord {
     tokens: Vec<Token>,
     token_count: usize,
     unreadable_defects: Option<Box<[(usize, ParameterDefect)]>>,
+    recovered_reals: Option<Box<[(usize, u32, u32)]>>,
     parameter_end: usize,
     pub(crate) comment: Vec<u8>,
 }
@@ -427,6 +428,24 @@ impl ParameterRecord {
         Ok(())
     }
 
+    pub(crate) fn for_each_recovered_real(
+        &self,
+        mut visit: impl FnMut(usize, &str) -> Result<(), CodecError>,
+    ) -> Result<(), CodecError> {
+        let Some(recovered) = &self.recovered_reals else {
+            return Ok(());
+        };
+        for &(index, start, end) in recovered {
+            let source = self
+                .bytes
+                .get(usize::try_from(start).unwrap_or(0)..usize::try_from(end).unwrap_or(0))
+                .and_then(|bytes| std::str::from_utf8(bytes).ok())
+                .unwrap_or_default();
+            visit(index, source)?;
+        }
+        Ok(())
+    }
+
     #[cfg(test)]
     pub(crate) fn from_test_tokens(
         directory_sequence: u32,
@@ -444,6 +463,7 @@ impl ParameterRecord {
             tokens,
             token_count,
             unreadable_defects: None,
+            recovered_reals: None,
             parameter_end,
             comment,
         }
@@ -2047,13 +2067,6 @@ fn back_pointer(line: &PhysicalLine<'_>) -> Option<u32> {
     right_justified_number(&field[1..])
 }
 
-fn card_boundary_within(card_boundaries: &[usize], start: usize, end: usize) -> bool {
-    let next = card_boundaries.partition_point(|boundary| *boundary <= start);
-    card_boundaries
-        .get(next)
-        .is_some_and(|boundary| *boundary <= end)
-}
-
 fn string_payload(string: CountedString) -> Result<Range<usize>, ParameterDefect> {
     match string.payload {
         Err(CountedStringFault::Count) => Err(ParameterDefect::HollerithCountUnreadable),
@@ -2065,7 +2078,6 @@ fn string_payload(string: CountedString) -> Result<Range<usize>, ParameterDefect
 
 fn hollerith(
     bytes: &[u8],
-    card_boundaries: &[usize],
     start: usize,
     parameter_delimiter: u8,
     record_delimiter: u8,
@@ -2075,12 +2087,6 @@ fn hollerith(
         return Ok(None);
     };
     let header_end = string.header_end;
-    if card_boundary_within(card_boundaries, start, header_end - 1) {
-        return Err(TokenizeFailure::Defect(
-            ParameterDefect::HollerithHeaderCrossesCard,
-            start,
-        ));
-    }
     let payload = match string_payload(string) {
         Ok(payload) => payload,
         Err(ParameterDefect::HollerithCountZero)
@@ -2089,26 +2095,40 @@ fn hollerith(
                 .copied()
                 .is_some_and(|byte| byte == parameter_delimiter || byte == record_delimiter) =>
         {
+            let defect = if CardWidth::PARAMETER.crosses(start..header_end) {
+                ParameterDefect::HollerithHeaderCrossesCard
+            } else {
+                ParameterDefect::HollerithCountZero
+            };
             return Ok(Some((
-                Token::new(
-                    TokenValue::Unreadable(ParameterDefect::HollerithCountZero),
-                    start..header_end,
-                )?,
+                Token::new(TokenValue::Unreadable(defect), start..header_end)?,
                 header_end,
             )));
         }
         Err(defect) => return Err(TokenizeFailure::Defect(defect, start)),
     };
     let end = payload.end;
+    if CardWidth::PARAMETER.crosses(start..header_end) {
+        return Ok(Some((
+            Token::new(
+                TokenValue::Unreadable(ParameterDefect::HollerithHeaderCrossesCard),
+                start..end,
+            )?,
+            end,
+        )));
+    }
     let payload = &bytes[payload];
     if payload
         .iter()
         .any(|byte| global_table.string_byte_is_forbidden(*byte))
     {
-        return Err(TokenizeFailure::Defect(
-            ParameterDefect::HollerithForbiddenByte,
-            start,
-        ));
+        return Ok(Some((
+            Token::new(
+                TokenValue::Unreadable(ParameterDefect::HollerithForbiddenByte),
+                start..end,
+            )?,
+            end,
+        )));
     }
     Ok(Some((
         Token::new(TokenValue::string(payload.to_vec()), start..end)?,
@@ -2463,7 +2483,7 @@ fn numeric_with_limits(
     bytes: &[u8],
     span: Range<usize>,
     limits: NumericLimits,
-) -> Result<Token, TokenizeFailure> {
+) -> Result<(Token, bool), TokenizeFailure> {
     let start = span.start;
     let raw = &bytes[span.clone()];
     let first = raw
@@ -2471,7 +2491,7 @@ fn numeric_with_limits(
         .position(|byte| *byte != b' ')
         .unwrap_or(raw.len());
     if first == raw.len() {
-        return Token::new(TokenValue::Omitted, span);
+        return Ok((Token::new(TokenValue::Omitted, span)?, false));
     }
     let text_bytes = &raw[first..];
     if text_bytes.contains(&b' ') {
@@ -2486,42 +2506,24 @@ fn numeric_with_limits(
     let real = text
         .bytes()
         .any(|byte| matches!(byte, b'.' | b'E' | b'e' | b'D' | b'd'));
-    let value = if real {
-        let shape = decimal_shape(text_bytes).ok_or_else(not_a_number)?;
+    let (value, recovered) = if real {
+        let (parse_text, recovered) = match decimal_shape(text_bytes) {
+            Some(shape) => (text, (shape, false)),
+            None => {
+                let prefix = crate::global::recovered_real_prefix(text).ok_or_else(not_a_number)?;
+                let shape = decimal_shape(prefix.as_bytes()).ok_or_else(not_a_number)?;
+                (prefix, (shape, true))
+            }
+        };
+        let (shape, recovered) = recovered;
         if !real_within_limits(shape, limits) {
             return Err(TokenizeFailure::Defect(
                 ParameterDefect::NumericOutOfRange,
                 start,
             ));
         }
-        let parsed = if !text_bytes.iter().any(|byte| matches!(byte, b'D' | b'd')) {
-            text.parse::<f64>().ok()
-        } else if text_bytes.len() <= 64 {
-            let mut buffer = [0_u8; 64];
-            for (dst, &src) in buffer[..text_bytes.len()].iter_mut().zip(text_bytes) {
-                *dst = if matches!(src, b'D' | b'd') {
-                    b'E'
-                } else {
-                    src
-                };
-            }
-            std::str::from_utf8(&buffer[..text_bytes.len()])
-                .ok()
-                .and_then(|normalized| normalized.parse::<f64>().ok())
-        } else {
-            let normalized: String = text
-                .bytes()
-                .map(|byte| {
-                    char::from(if matches!(byte, b'D' | b'd') {
-                        b'E'
-                    } else {
-                        byte
-                    })
-                })
-                .collect();
-            normalized.parse::<f64>().ok()
-        };
-        TokenValue::Real(parsed.and_then(FiniteReal::new).ok_or_else(not_a_number)?)
+        let parsed = crate::global::parse_real_text(parse_text).ok_or_else(not_a_number)?;
+        (TokenValue::Real(parsed), recovered)
     } else {
         let value = text.parse::<i64>().map_err(|_| not_a_number())?;
         if limits
@@ -2533,27 +2535,37 @@ fn numeric_with_limits(
                 start,
             ));
         }
-        TokenValue::Integer(value)
+        (TokenValue::Integer(value), false)
     };
-    Token::new(value, span)
+    Ok((Token::new(value, span)?, recovered))
+}
+
+struct Tokenized {
+    tokens: Vec<Token>,
+    end: usize,
+    recovered_reals: Vec<(usize, u32, u32)>,
 }
 
 fn tokenize_with_limits(
     bytes: &[u8],
-    card_boundaries: &[usize],
     parameter_delimiter: u8,
     record_delimiter: u8,
     global_table: GlobalTable,
     limits: NumericLimits,
-) -> Result<(Vec<Token>, usize), TokenizeFailure> {
+) -> Result<Tokenized, TokenizeFailure> {
     let mut tokens = Vec::new();
+    let mut recovered_reals = Vec::new();
     let mut cursor = 0_usize;
     loop {
         while bytes.get(cursor) == Some(&b' ') {
             cursor += 1;
         }
         if bytes.get(cursor) == Some(&record_delimiter) {
-            return Ok((tokens, cursor + 1));
+            return Ok(Tokenized {
+                tokens,
+                end: cursor + 1,
+                recovered_reals,
+            });
         }
         if bytes.get(cursor) == Some(&parameter_delimiter) {
             tokens.push(Token::new(TokenValue::Omitted, cursor..cursor)?);
@@ -2562,7 +2574,6 @@ fn tokenize_with_limits(
         }
         let (token, end) = if let Some(value) = hollerith(
             bytes,
-            card_boundaries,
             cursor,
             parameter_delimiter,
             record_delimiter,
@@ -2592,14 +2603,19 @@ fn tokenize_with_limits(
                     .iter()
                     .position(|byte| !byte.is_ascii_whitespace())
                     .unwrap_or(span.len());
-            if first_value < end && card_boundary_within(card_boundaries, first_value, end) {
+            if first_value < end && CardWidth::PARAMETER.crosses(first_value..end + 1) {
                 return Err(TokenizeFailure::Defect(
                     ParameterDefect::NumericCrossesCard,
                     first_value,
                 ));
             }
             let token = match numeric_with_limits(bytes, span.clone(), limits) {
-                Ok(token) => token,
+                Ok((token, recovered)) => {
+                    if recovered {
+                        recovered_reals.push((tokens.len(), token.span_start, token.span_end));
+                    }
+                    token
+                }
                 Err(TokenizeFailure::Defect(defect, _))
                     if matches!(
                         defect,
@@ -2618,7 +2634,13 @@ fn tokenize_with_limits(
         tokens.push(token);
         match bytes.get(end).copied() {
             Some(value) if value == parameter_delimiter => cursor = end + 1,
-            Some(value) if value == record_delimiter => return Ok((tokens, end + 1)),
+            Some(value) if value == record_delimiter => {
+                return Ok(Tokenized {
+                    tokens,
+                    end: end + 1,
+                    recovered_reals,
+                })
+            }
             _ => {
                 return Err(TokenizeFailure::Defect(
                     ParameterDefect::DelimiterMissing,
@@ -2630,38 +2652,32 @@ fn tokenize_with_limits(
 }
 
 pub(crate) fn reread(bytes: &[u8], global: &ResolvedGlobal) -> Option<Vec<Token>> {
-    let card_boundaries = (64..bytes.len())
-        .step_by(64)
-        .chain(std::iter::once(bytes.len()))
-        .collect::<Vec<_>>();
     tokenize_with_limits(
         bytes,
-        &card_boundaries,
         global.parameter_delimiter,
         global.record_delimiter,
         global.global_table(),
         global.numeric_limits(),
     )
     .ok()
-    .map(|(tokens, _)| tokens)
+    .map(|tokenized| tokenized.tokens)
 }
 
 #[cfg(test)]
 fn tokenize(
     bytes: &[u8],
-    card_boundaries: &[usize],
     parameter_delimiter: u8,
     record_delimiter: u8,
     global_table: GlobalTable,
 ) -> Result<(Vec<Token>, usize), TokenizeFailure> {
     tokenize_with_limits(
         bytes,
-        card_boundaries,
         parameter_delimiter,
         record_delimiter,
         global_table,
         NumericLimits::default(),
     )
+    .map(|tokenized| (tokenized.tokens, tokenized.end))
 }
 
 enum DeclaredRange {
@@ -2795,23 +2811,17 @@ impl<'s, 'a> ParameterCards<'s, 'a> {
 
 struct OwnedParameterBytes {
     bytes: Vec<u8>,
-    card_boundaries: Vec<usize>,
 }
 
 fn owned_bytes(cards: &[u32], lines: &ParameterCards<'_, '_>) -> OwnedParameterBytes {
     let mut bytes = Vec::with_capacity(cards.len().checked_mul(64).unwrap_or(0));
-    let mut card_boundaries = Vec::with_capacity(cards.len());
     for sequence in cards {
         let Some(line) = lines.get(*sequence) else {
             continue;
         };
         bytes.extend(line.payload.get(..64).unwrap_or_default());
-        card_boundaries.push(bytes.len());
     }
-    OwnedParameterBytes {
-        bytes,
-        card_boundaries,
-    }
+    OwnedParameterBytes { bytes }
 }
 
 fn stream_offset(offset: usize, cards: &[u32], lines: &ParameterCards<'_, '_>) -> Option<u64> {
@@ -3060,17 +3070,25 @@ fn assemble_owned(
             global.parameter_delimiter,
             global.record_delimiter,
         )
+        .map(|(tokens, end)| Tokenized {
+            tokens,
+            end,
+            recovered_reals: Vec::new(),
+        })
     } else {
         tokenize_with_limits(
             &owned_bytes.bytes,
-            &owned_bytes.card_boundaries,
             global.parameter_delimiter,
             global.record_delimiter,
             global.global_table(),
             global.numeric_limits(),
         )
     };
-    let (tokens, record_end) = match tokenized {
+    let Tokenized {
+        tokens,
+        end: record_end,
+        recovered_reals,
+    } = match tokenized {
         Ok(value) => value,
         Err(TokenizeFailure::Error(error)) => return Err(error),
         Err(TokenizeFailure::Defect(defect, offset)) => return quarantined(defect, Some(offset)),
@@ -3103,6 +3121,7 @@ fn assemble_owned(
         tokens,
         token_count,
         unreadable_defects: None,
+        recovered_reals: (!recovered_reals.is_empty()).then(|| recovered_reals.into_boxed_slice()),
         parameter_end,
     }))
 }

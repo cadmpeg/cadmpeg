@@ -63,7 +63,6 @@ use crate::SourceRecord;
 
 use cadmpeg_parasolid::xt::encode::{
     writable_model, write_transmit_header, write_transmit_stream, EmitterProfile, PartStructure,
-    SchemaDiscriminant,
 };
 
 use self::body_records::BodyRecords;
@@ -79,35 +78,18 @@ const BASE_11000_MAXIMUM_NODE_TYPE: u16 = 183;
 
 pub(crate) const DERIVED_SEAM_CURVE_PREFIX: &str = "sldprt:brep:curve#sphere-seam-face:";
 
-pub(crate) fn emitter_profile(schema: SchemaDiscriminant) -> EmitterProfile<'static> {
+pub(crate) fn emitter_profile() -> EmitterProfile<'static> {
     EmitterProfile {
-        schema,
         length_scale: IR_TO_NATIVE,
         body_resolution_size: TYPED_BODY_RESOLUTION_SIZE,
         body_linear_resolution: TYPED_BODY_LINEAR_RESOLUTION,
-        first_use_marker: Some(0xff),
-        terminator: None,
         refused_body_kinds: &[BodyKind::Wire, BodyKind::General],
         color_attribute_family: "SDL/TYSA_COLOUR",
         color_attribute_code: 8001,
         inherited_face_colours: false,
         product_label: XT_PRODUCT_LABEL,
-        derived_seam_curve_prefix: Some(DERIVED_SEAM_CURVE_PREFIX),
         line_edge_trims: false,
         exact_edge_pcurves: true,
-    }
-}
-
-fn schema_discriminant(ir: &CadIr) -> SchemaDiscriminant {
-    if ir
-        .geometry
-        .bodies
-        .iter()
-        .any(|body| body.kind == BodyKind::Sheet)
-    {
-        SchemaDiscriminant::SchSw32001
-    } else {
-        SchemaDiscriminant::SchSw33103
     }
 }
 
@@ -308,7 +290,7 @@ pub(crate) fn write_semantic_with_records(
         let (placed, restated) = baked.partitions;
         normalized = placed;
         fit_tolerances = restated.fit_tolerances;
-        content_losses.extend(cadmpeg_ir::codec::write::value_unwritable(
+        content_losses.extend(cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
             "SLDPRT",
             "writes these coedges of placed bodies without their own curve, which has no solved \
              form to place",
@@ -445,12 +427,14 @@ pub(crate) fn write_semantic_with_records(
             linear_resolution,
         ));
     }
-    losses.extend(cadmpeg_ir::codec::write::record_residual_unavailable(
-        "SLDPRT",
-        "writes each of these partitions, which hold no body, as a partition and a deltas \
+    losses.extend(
+        cadmpeg_ir::codec::write::ListedExportLoss::RecordResidualUnavailable.note(
+            "SLDPRT",
+            "writes each of these partitions, which hold no body, as a partition and a deltas \
          stream of the schema header alone; sldprt.md states no form for a partition with no body",
-        bodiless_partitions,
-    ));
+            bodiless_partitions,
+        ),
+    );
     let mut generated_partition_sections = partition_sections
         .iter()
         .map(|(section, _)| section.clone())
@@ -584,14 +568,16 @@ pub(crate) fn write_semantic_with_records(
                         ),
                     ));
                 } else {
-                    losses.extend(cadmpeg_ir::codec::write::value_unwritable(
-                        "SLDPRT",
-                        &format!(
-                            "leaves these tessellations out of the display-list table, which \
+                    losses.extend(
+                        cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+                            "SLDPRT",
+                            &format!(
+                                "leaves these tessellations out of the display-list table, which \
                              cannot hold them ({error})"
+                            ),
+                            ids,
                         ),
-                        ids,
-                    ));
+                    );
                 }
             }
             if !omitted.is_empty() {
@@ -769,11 +755,18 @@ pub(crate) fn write_semantic_with_records(
     }
     losses.extend(stale.losses(&marked));
     if let Some(name) = envelope_configuration {
+        let (xml, dropped) = generated_solidworks_xml(ir, &name);
+        if dropped {
+            losses.push(
+                crate::loss::SldprtLossCode::WriterKeywordsCharactersReplaced
+                    .note("Contents/SolidWorks: characters XML 1.0 cannot hold were left out"),
+            );
+        }
         members.push(
             &mut sections,
             &mut unwritten,
             "Contents/SolidWorks".into(),
-            generated_solidworks_xml(ir, &name),
+            xml,
         );
     }
     for (section, payload) in opaque.blocks {
@@ -811,11 +804,13 @@ pub(crate) fn write_semantic_with_records(
             })
             .map(|record| record.id.as_str()),
     ));
-    losses.extend(cadmpeg_ir::codec::write::value_unwritable(
-        "SLDPRT",
-        "cuts these texts at a character boundary to their field's width",
-        cut,
-    ));
+    losses.extend(
+        cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+            "SLDPRT",
+            "cuts these texts at a character boundary to their field's width",
+            cut,
+        ),
+    );
     losses.extend(cadmpeg_ir::codec::write::native_records_omitted(
         "SLDPRT",
         "because the write generates fewer members of their stream than the source stores",
@@ -872,7 +867,7 @@ fn native_skeleton(
             native::Body::numbered(&name, &numbering, index, body.kind == BodyKind::Sheet)
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let streams = native::skeleton(&native::Facts {
+    let (streams, dropped_streams) = native::skeleton(&native::Facts {
         numbering,
         name: &name,
         active: &plan.configuration,
@@ -889,7 +884,14 @@ fn native_skeleton(
             _ => None,
         })
         .collect::<Vec<_>>();
-    let losses = native_skeleton_losses(!features.is_empty(), &origin_relations, extruded);
+    let mut losses = native_skeleton_losses(!features.is_empty(), &origin_relations, extruded);
+    for stream in dropped_streams {
+        losses.push(
+            crate::loss::SldprtLossCode::WriterKeywordsCharactersReplaced.note(format!(
+                "{stream}: characters XML 1.0 cannot hold were left out"
+            )),
+        );
+    }
     Ok(NativeSkeleton {
         streams,
         stored_bodies: bodies
@@ -1131,18 +1133,18 @@ fn active_configuration_name(ir: &CadIr, configurations: &[Configuration]) -> St
         .unwrap_or_else(|| native::plan::configuration_name(ir))
 }
 
-fn generated_solidworks_xml(ir: &CadIr, active: &str) -> Vec<u8> {
+fn generated_solidworks_xml(ir: &CadIr, active: &str) -> (Vec<u8>, bool) {
     let model = ir
         .source
         .as_ref()
         .and_then(|source| source.attributes.get("sw_name"))
         .map_or("", String::as_str);
     let mut output = String::from("<?xml version=\"1.0\"?><swSolidWorks><swModel swName=\"");
-    push_xml(&mut output, model, XmlPlace::Attribute);
+    let mut dropped = push_xml(&mut output, model, XmlPlace::Attribute);
     output.push_str("\" swConfigurationName=\"");
-    push_xml(&mut output, active, XmlPlace::Attribute);
+    dropped |= push_xml(&mut output, active, XmlPlace::Attribute);
     output.push_str("\"/></swSolidWorks>");
-    output.into_bytes()
+    (output.into_bytes(), dropped)
 }
 
 pub(crate) fn sort_arenas(ir: &mut CadIr) {
@@ -1326,7 +1328,11 @@ fn linear_tolerance_unstated(
             )
         }
     };
-    cadmpeg_ir::codec::write::value_unwritable("SLDPRT", &reason, ["tolerances.linear"])
+    cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
+        "SLDPRT",
+        &reason,
+        ["tolerances.linear"],
+    )
 }
 
 fn generated_partitions(
@@ -1368,19 +1374,19 @@ fn push_partition(
             "SLDPRT has no record for the surface of any face of body {body}"
         )));
     }
-    let mut profile = emitter_profile(schema_discriminant(&writable.ir));
+    let mut profile = emitter_profile();
     profile.body_linear_resolution = linear_resolution;
     let stream = writable.transmit_stream(&profile, &PartStructure::default())?;
     generated
         .losses
         .extend(reduce::restated_carriers(&writable));
-    generated
-        .losses
-        .extend(cadmpeg_ir::codec::write::value_unwritable(
+    generated.losses.extend(
+        cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
             "SLDPRT",
             "states a face colour as red, green and blue and writes each of these faces opaque",
             profile.faces_without_opacity(&writable.ir),
-        ));
+        ),
+    );
     generated
         .sections
         .push((format!("Contents/Config-{index}-Partition"), stream));
@@ -1577,7 +1583,7 @@ fn bodiless_partition(
     bodiless: &mut Vec<String>,
 ) -> Result<(String, Vec<u8>), CodecError> {
     let section = format!("Contents/Config-{index}-Partition");
-    let profile = emitter_profile(SchemaDiscriminant::SchSw33103);
+    let profile = emitter_profile();
     let mut payload = write_transmit_stream(&CadIr::empty(), &profile)?;
     payload.extend(write_transmit_header(
         "deltas body",
@@ -1767,7 +1773,18 @@ fn opaque_blocks(
         if let Some(active_name) = active_name {
             let patched = patch_active_configuration_xml(patches.ctx, &payload, active_name)?;
             let patched = patched.map_err(|why| CodecError::NotImplemented(why.into()))?;
-            payload = patched.unwrap_or(payload);
+            if let Some((bytes, dropped)) = patched {
+                if dropped {
+                    kept_edits.push(
+                        crate::loss::SldprtLossCode::WriterKeywordsCharactersReplaced.note(
+                            format!(
+                                "{section}: characters XML 1.0 cannot hold were left out of the active configuration name"
+                            ),
+                        ),
+                    );
+                }
+                payload = bytes;
+            }
         }
         if !patches.stale.is_empty() {
             if let Some((patched, names)) = stale::mark(patches.ctx, &payload, patches.stale)? {
@@ -2104,11 +2121,13 @@ fn overwrite_bytes(payload: &mut [u8], offset: usize, bytes: &[u8]) -> Result<()
     Ok(())
 }
 
+type PatchedXml = Result<Option<(Vec<u8>, bool)>, &'static str>;
+
 fn patch_active_configuration_xml(
     ctx: &DecodeContext<'_>,
     payload: &[u8],
     name: &str,
-) -> Result<Result<Option<Vec<u8>>, &'static str>, CodecError> {
+) -> Result<PatchedXml, CodecError> {
     let Some(text) = crate::container::xml_text(payload) else {
         return Ok(Ok(None));
     };
@@ -2116,15 +2135,18 @@ fn patch_active_configuration_xml(
     else {
         return Ok(Ok(None));
     };
-    Ok(active_configuration_patched(&document, &text, name)
-        .map(|patched| patched.map(|text| crate::container::xml_bytes(payload, &text))))
+    Ok(
+        active_configuration_patched(&document, &text, name).map(|patched| {
+            patched.map(|(text, dropped)| (crate::container::xml_bytes(payload, &text), dropped))
+        }),
+    )
 }
 
 fn active_configuration_patched(
     document: &XmlDocument<'_>,
     text: &str,
     name: &str,
-) -> Result<Option<String>, &'static str> {
+) -> Result<Option<(String, bool)>, &'static str> {
     if document.root_element().tag_name().name() != "swSolidWorks" {
         return Ok(None);
     }
@@ -2149,10 +2171,10 @@ fn active_configuration_patched(
     let mut output = String::with_capacity(text.len() + name.len());
     output.push_str(&text[..range.start]);
     output.push_str("swConfigurationName=\"");
-    push_xml(&mut output, name, XmlPlace::Attribute);
+    let dropped = push_xml(&mut output, name, XmlPlace::Attribute);
     output.push('"');
     output.push_str(&text[range.end..]);
-    Ok(Some(output))
+    Ok(Some((output, dropped)))
 }
 
 /// A feature-input object name: a `CString` whose u8 count counts UTF-16

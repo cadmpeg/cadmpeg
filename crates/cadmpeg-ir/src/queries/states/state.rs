@@ -12,11 +12,11 @@ use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_core::CodecError;
 
 use super::{records, reserve_arenas, Arena, Located};
+use crate::brep::Topology;
 use crate::design::evaluation::StateDelta;
 use crate::design::names::NameEntry;
 use crate::design::refs::EntityRef;
 use crate::design::selection::OccurrencePath;
-use crate::document::Topology;
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, ProductDefinitionId};
 use crate::transform::Transform;

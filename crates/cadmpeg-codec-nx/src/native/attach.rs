@@ -23,8 +23,8 @@ use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, AttributeId, BodyId, UnknownId};
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::topology::Color;
-use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 mod assembly_occurrences;
@@ -310,7 +310,7 @@ struct GeometryArenas {
 }
 
 impl GeometryArenas {
-    fn take(geometry: &mut cadmpeg_ir::document::Topology) -> Self {
+    fn take(geometry: &mut cadmpeg_ir::brep::Topology) -> Self {
         Self {
             bodies: std::mem::take(&mut geometry.bodies),
             regions: std::mem::take(&mut geometry.regions),
@@ -329,7 +329,7 @@ impl GeometryArenas {
         }
     }
 
-    fn put(self, geometry: &mut cadmpeg_ir::document::Topology) {
+    fn put(self, geometry: &mut cadmpeg_ir::brep::Topology) {
         geometry.bodies = self.bodies;
         geometry.regions = self.regions;
         geometry.shells = self.shells;
@@ -461,6 +461,12 @@ fn attach_records(
         )));
     }
     losses.extend(model.display_jt.unread_documents.losses());
+    for broken in &model.parasolid.broken_group_chains {
+        losses.push(NxLossCode::GroupMembershipUnresolved.note(format!(
+            "Parasolid stream {} GROUP node {} has an ambiguous or broken membership chain.",
+            broken.stream_ordinal, broken.group_node_id
+        )));
+    }
     let has_object_sections = !scan.container.indexed_om_sections().is_empty();
     let annotation_stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
     if model.is_empty() && !has_object_sections {
@@ -727,7 +733,7 @@ fn attach_display_jt_color(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
     annotation_stream: &cadmpeg_ir::annotations::StreamHandle,
-    (tessellation, source_offset): (&cadmpeg_ir::tessellation::TessellationId, u64),
+    (tessellation, source_offset): (&cadmpeg_ir::ids::TessellationId, u64),
     color: Color,
 ) -> Result<(), CodecError> {
     let key = tessellation
@@ -1573,6 +1579,7 @@ fn attach_feature_operations(
             .iter()
             .map(|frame| frame.operation_record.as_str()),
     );
+    let offset_columns = crate::native::segments::offset_store_columns(data_blocks);
     for label in chronological_labels {
         if !projects_neutral_feature(&label.value)
             || hole_packages.internal_operations.contains(&label.id)
@@ -1587,7 +1594,7 @@ fn attach_feature_operations(
             .remove(label.id.as_str())
             .and_then(|edges| picked_edges(edges, &feature_ids_by_operation, &history.operations));
         let boolean_offset_store_resolution = booleans.get(label.id.as_str()).map(|operation| {
-            crate::native::segments::boolean_offset_store_resolution(operation, data_blocks)
+            crate::native::segments::boolean_offset_store_resolution(operation, &offset_columns)
         });
         let boolean_definition = booleans
             .get(label.id.as_str())

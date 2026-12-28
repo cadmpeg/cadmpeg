@@ -210,7 +210,7 @@ pub(crate) fn summary(
     let snapshot = open(ctx, root)?;
     let (mut losses, parts) = reports(StreamLedger::default(), ctx, &snapshot)?;
     losses.extend(parts.iter().map(GivenUpPart::loss));
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         dialect::layers(),
         ContainerKind::Cfb,
         snapshot.container_entries(|entry| match entry {

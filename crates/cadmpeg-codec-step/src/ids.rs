@@ -5,7 +5,7 @@
 //! already hold the identity grammar, so a two-component id such as
 //! `step:signature#0` cannot be produced and no mint path can fail.
 
-use cadmpeg_ir::codec::FormatId;
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::ids::{Identity, IdentityComponent, IdentityKey, IdentityNamespace, UnknownId};
 
 pub(crate) type IdentityKind = IdentityComponent;

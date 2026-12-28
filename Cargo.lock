@@ -383,6 +383,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-dwf"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "roxmltree",
+]
+
+[[package]]
 name = "cadmpeg-codec-dwg"
 version = "0.7.18"
 dependencies = [
@@ -567,6 +579,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "twox-hash",
 ]
 
 [[package]]
@@ -635,7 +648,6 @@ dependencies = [
  "cadmpeg-measure",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
- "crc32fast",
  "roxmltree",
  "serde_json",
 ]
@@ -1073,6 +1085,7 @@ dependencies = [
  "cadmpeg-codec-cgr",
  "cadmpeg-codec-creo",
  "cadmpeg-codec-dgn",
+ "cadmpeg-codec-dwf",
  "cadmpeg-codec-dwg",
  "cadmpeg-codec-dxf",
  "cadmpeg-codec-edrawings",
@@ -1147,6 +1160,7 @@ dependencies = [
  "regex-automata",
  "serde_core",
  "syn 3.0.10",
+ "twox-hash",
  "windows-sys 0.61.2",
 ]
 

@@ -46,11 +46,7 @@ pub struct RegisteredFaceRecipeFrame {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "DesignFaceOperandWire")]
 pub struct DesignFaceOperand {
-    frame: crate::records::frame_chain::RecordFrameChain,
-    /// Distance from the primary record to the recipe record: `3` after a tail
-    /// marker at record `N + 2`, `2` with a separate tail marker, and more when
-    /// the recipe records of the adjacent faces stand before it.
-    recipe_index_delta: u32,
+    frame: super::RecipeOperandFrame,
     registered_recipe_frame: Option<RegisteredFaceRecipeFrame>,
     /// Globally unique deterministic identifier for this native operand.
     pub id: String,
@@ -66,8 +62,6 @@ pub struct DesignFaceOperand {
     paired_byte_offset: u64,
     /// Source per-file dynamic three-digit ASCII paired class tag.
     paired_class_tag: DesignClassTag,
-    /// Byte offset of the recipe record's indexed header.
-    recipe_record_byte_offset: u64,
     /// Native construction-recipe arena id.
     pub recipe_id: String,
     /// Complete recipe-specific prefix before the length-prefixed family name.
@@ -127,8 +121,6 @@ pub struct DesignFaceOperand {
     pub recipe_face_bindings: Option<Vec<i64>>,
     /// Identity of the indexed record following the operand frame.
     pub next_record_index: u32,
-    /// Byte offset of the indexed record following the operand frame.
-    next_byte_offset: u64,
 }
 
 impl Serialize for DesignFaceOperand {
@@ -203,7 +195,7 @@ impl Serialize for DesignFaceOperand {
             paired_byte_offset: self.paired_byte_offset,
             paired_class_tag: self.paired_class_tag.as_str(),
             recipe_record_index: self.recipe_record_index(),
-            recipe_record_byte_offset: self.recipe_record_byte_offset,
+            recipe_record_byte_offset: self.recipe_record_byte_offset(),
             recipe_id: &self.recipe_id,
             recipe_prefix_offset: self.recipe_prefix_offset(),
             recipe_prefix_bytes: (&self.recipe_prefix_bytes).into(),
@@ -228,7 +220,7 @@ impl Serialize for DesignFaceOperand {
             placement_face: self.placement_face,
             recipe_face_bindings: self.recipe_face_bindings.as_ref(),
             next_record_index: self.next_record_index,
-            next_byte_offset: self.next_byte_offset,
+            next_byte_offset: self.next_byte_offset(),
             registered_recipe_frame: self.registered_recipe_frame,
         }
         .serialize(serializer)
@@ -255,15 +247,15 @@ impl DesignFaceOperand {
         else {
             return Err("recipe_record_index disagrees with frame layout".into());
         };
-        let frame = crate::records::frame_chain::RecordFrameChain::try_new(
+        let frame = super::RecipeOperandFrame::try_new(
             draft.record_index,
             draft.byte_offset,
             recipe_index_delta,
-            0,
+            draft.recipe_record_byte_offset,
+            draft.next_byte_offset,
         )?;
         let value = Self {
             frame,
-            recipe_index_delta,
             registered_recipe_frame: None,
             id: draft.id,
             scope_record_index: draft.scope_record_index,
@@ -272,7 +264,6 @@ impl DesignFaceOperand {
             class_tag: draft.class_tag,
             paired_byte_offset: draft.paired_byte_offset,
             paired_class_tag: draft.paired_class_tag,
-            recipe_record_byte_offset: draft.recipe_record_byte_offset,
             recipe_id: draft.recipe_id,
             recipe_prefix_bytes: (draft.recipe_prefix_bytes).into(),
             recipe_references: draft.recipe_references,
@@ -296,7 +287,6 @@ impl DesignFaceOperand {
             placement_face: None,
             recipe_face_bindings: None,
             next_record_index: draft.next_record_index,
-            next_byte_offset: draft.next_byte_offset,
         };
         if value.recipe_prefix_offset() != draft.recipe_prefix_offset {
             return Err("recipe_prefix_offset disagrees with frame layout".into());
@@ -309,9 +299,9 @@ impl DesignFaceOperand {
     ) -> Result<Self, String> {
         if let Some(frame) = proof {
             if frame.record_index != self.recipe_record_index()
-                || frame.primary_offset != self.recipe_record_byte_offset
+                || frame.primary_offset != self.recipe_record_byte_offset()
                 || frame.record_index != self.next_record_index
-                || frame.secondary_offset != self.next_byte_offset
+                || frame.secondary_offset != self.next_byte_offset()
                 || frame.next_primary_index == Some(u64::from(frame.record_index))
                 || frame
                     .secondary_offset
@@ -333,7 +323,9 @@ impl DesignFaceOperand {
         let record_index = self.record_index();
         let byte_offset = self.byte_offset();
         let recipe_record_index = self.recipe_record_index();
+        let recipe_record_byte_offset = self.recipe_record_byte_offset();
         let recipe_prefix_offset = self.recipe_prefix_offset();
+        let next_byte_offset = self.next_byte_offset();
         DesignFaceOperandDraft {
             id: self.id,
             scope_record_index: self.scope_record_index,
@@ -345,7 +337,7 @@ impl DesignFaceOperand {
             paired_byte_offset: self.paired_byte_offset,
             paired_class_tag: self.paired_class_tag,
             recipe_record_index,
-            recipe_record_byte_offset: self.recipe_record_byte_offset,
+            recipe_record_byte_offset,
             recipe_id: self.recipe_id,
             recipe_prefix_offset,
             recipe_prefix_bytes: self.recipe_prefix_bytes.into_inner(),
@@ -363,26 +355,26 @@ impl DesignFaceOperand {
             resolved_face_slots: self.resolved_face_slots,
             resolved_active_face: self.resolved_active_face,
             next_record_index: self.next_record_index,
-            next_byte_offset: self.next_byte_offset,
+            next_byte_offset,
         }
     }
     pub fn record_index(&self) -> u32 {
-        self.frame.index(0)
+        self.frame.record_index()
     }
     pub fn byte_offset(&self) -> u64 {
-        self.frame.offset(0)
+        self.frame.byte_offset()
     }
     pub fn recipe_record_index(&self) -> u32 {
-        self.frame.index(self.recipe_index_delta)
+        self.frame.recipe_record_index()
     }
     pub fn recipe_record_byte_offset(&self) -> u64 {
-        self.recipe_record_byte_offset
+        self.frame.recipe_record_byte_offset()
     }
     pub fn recipe_prefix_offset(&self) -> u64 {
-        self.recipe_record_byte_offset + 11
+        self.frame.recipe_prefix_offset()
     }
     pub fn next_byte_offset(&self) -> u64 {
-        self.next_byte_offset
+        self.frame.next_byte_offset()
     }
 }
 

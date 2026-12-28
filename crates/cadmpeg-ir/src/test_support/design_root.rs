@@ -19,9 +19,9 @@ use crate::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection,
 };
 use crate::math::Point3;
+use crate::scalar::FinitePoint3;
 use crate::scalar::Length;
-use crate::units::FinitePoint3;
-use crate::units::UnitVector3;
+use crate::scalar::UnitVector3;
 use std::collections::BTreeMap;
 use std::fmt::Debug;
 

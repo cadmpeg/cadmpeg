@@ -43,6 +43,7 @@ pub(crate) enum StepLossCode {
     DecodeWarning,
     ByteAccountingUnclassified,
     OpaqueRecordPreserved,
+    AnchorNameNotTransferred,
     MetadataStringInvalid,
     SchemaObjectIdentifierOutOfRange,
     /// The declared Part 21 implementation level has no implemented grammar.
@@ -299,6 +300,8 @@ pub(crate) enum StepLossCode {
     PmiPresentationElementOmitted,
     CalloutVisibilityMixed,
     PmiAngleSelectionUnparsed,
+    PmiPresentationUnchecked,
+    PmiPresentationTextConflict,
 }
 }
 
@@ -320,6 +323,7 @@ impl StepLossCode {
             }
             Self::DecodeWarning => "decode.warning",
             Self::ByteAccountingUnclassified => "decode.byte-accounting-unclassified",
+            Self::AnchorNameNotTransferred => "metadata.anchor-name-not-transferred",
             Self::OpaqueRecordPreserved => "decode.opaque-record-preserved",
             Self::MetadataStringInvalid => "metadata.string-invalid",
             Self::SchemaObjectIdentifierOutOfRange => {
@@ -571,6 +575,8 @@ impl StepLossCode {
             Self::PmiPresentationElementOmitted => "pmi.presentation-element-omitted",
             Self::CalloutVisibilityMixed => "pmi.callout-visibility-mixed",
             Self::PmiAngleSelectionUnparsed => "pmi.angle-selection-unparsed",
+            Self::PmiPresentationUnchecked => "pmi.presentation-unchecked",
+            Self::PmiPresentationTextConflict => "pmi.presentation-text-conflict",
         }
     }
 
@@ -661,7 +667,8 @@ impl StepLossCode {
             Self::ImplementationLevelUnverified
             | Self::SourceDialectUnverified
             | Self::SourceSchemaEditionAssumed => LossTaxonomy::SourceDialectUnverified,
-            Self::MetadataStringInvalid
+            Self::AnchorNameNotTransferred
+            | Self::MetadataStringInvalid
             | Self::UserAttributeUnread
             | Self::UserAttributeCountDiffers
             | Self::UserAttributeCountUnread
@@ -877,7 +884,9 @@ impl StepLossCode {
             | Self::PmiDimensionPathOmitted
             | Self::PmiPresentationElementOmitted
             | Self::CalloutVisibilityMixed
-            | Self::PmiAngleSelectionUnparsed => LossTaxonomy::PmiOmitted,
+            | Self::PmiAngleSelectionUnparsed
+            | Self::PmiPresentationUnchecked
+            | Self::PmiPresentationTextConflict => LossTaxonomy::PmiOmitted,
             Self::DocumentAssetOmitted => LossTaxonomy::AssetNotTransferred,
             Self::OccurrenceExternalProduct | Self::ContainerRootExcluded => {
                 LossTaxonomy::AssemblyComponentsExternal
@@ -981,6 +990,7 @@ mod tests {
                 "decode.warning",
                 "decode.byte-accounting-unclassified",
                 "decode.opaque-record-preserved",
+                "metadata.anchor-name-not-transferred",
                 "metadata.string-invalid",
                 "metadata.schema-object-identifier-out-of-range",
                 "parse.implementation-level-unverified",
@@ -1211,6 +1221,8 @@ mod tests {
                 "pmi.presentation-element-omitted",
                 "pmi.callout-visibility-mixed",
                 "pmi.angle-selection-unparsed",
+                "pmi.presentation-unchecked",
+                "pmi.presentation-text-conflict",
             ]
         );
     }

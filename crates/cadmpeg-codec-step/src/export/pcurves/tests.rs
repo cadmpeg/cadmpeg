@@ -8,12 +8,13 @@ use std::f64::consts::TAU;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, SphereSurface};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveMetadata, PcurveNurbs, PcurveNurbsPoles};
 use cadmpeg_ir::geometry::periods::LoopWalk;
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::{
     CurveGeometry, PlacedSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::topology::{Edge, ParameterInterval};
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::scalar::ParameterInterval;
+use cadmpeg_ir::topology::Edge;
 
 const EPS_KNOT: f64 = 1.0e-12;
 
@@ -589,7 +590,7 @@ fn a_closed_edge_directs_a_use_interval_by_a_point_inside_it() {
         .iter_mut()
         .find(|stored| stored.id == point)
         .unwrap()
-        .set_position(cadmpeg_ir::units::FinitePoint3::new(on_circle).unwrap());
+        .set_position(cadmpeg_ir::scalar::FinitePoint3::new(on_circle).unwrap());
     ir.geometry.edges[0] = edge.clone();
     let builder = super::super::Builder::new(
         &ir,

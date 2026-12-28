@@ -3,7 +3,7 @@
 
 use cadmpeg_core::decode::ResourceLimits;
 use cadmpeg_core::{json, CodecError};
-use cadmpeg_ir::codec::write::{feature_lowered, value_unwritable};
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::names::{NameKind, TopoName};
@@ -19,7 +19,7 @@ use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picked, Picks,
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -185,11 +185,14 @@ pub(super) fn record(
                 extent["start_offset"] = json!(format!("{offset} mm"));
             }
             if !super::planes::fixed(plane) {
-                lineage.losses.borrow_mut().extend(value_unwritable(
-                    "SolidCraft",
-                    "writes a literal start offset in place of a linked start plane",
-                    [feature.id.to_string()],
-                ));
+                lineage
+                    .losses
+                    .borrow_mut()
+                    .extend(ListedExportLoss::ValueUnwritable.note(
+                        "SolidCraft",
+                        "writes a literal start offset in place of a linked start plane",
+                        [feature.id.to_string()],
+                    ));
             }
         }
         _ => return Err(refuse("has an unsupported origin")),
@@ -226,31 +229,37 @@ pub(super) fn record(
     let mut result = json!({"id": id, "name": name, "suppressed": suppressed, "type": "extrude", "sketch": sketch_id, "profiles": profiles, "extent": extent, "operation": operation});
     set_targets(&mut result, lineage, extrude.output.boolean.as_ref())?;
     let mut losses = lineage.losses.borrow_mut();
-    losses.extend(value_unwritable(
-        "SolidCraft",
-        "stores no option for these source options, whose effect is not established",
-        extrude
-            .native_options
-            .keys()
-            .map(|option| format!("{} {option}", feature.id)),
-    ));
-    losses.extend(feature_lowered(
-        "SolidCraft",
-        "writes a solid for the form of the result that these features do not state",
-        extrude
-            .output
-            .body
-            .is_none()
-            .then(|| feature.id.to_string()),
-    ));
-    losses.extend(value_unwritable(
-        "SolidCraft",
-        "writes the sketch normal in place of the unread reference of a direction",
-        extrude
-            .direction_inputs()
-            .iter()
-            .map(|_| feature.id.to_string()),
-    ));
+    losses.extend(
+        ListedExportLoss::ValueUnwritable.note(
+            "SolidCraft",
+            "stores no option for these source options, whose effect is not established",
+            extrude
+                .native_options
+                .keys()
+                .map(|option| format!("{} {option}", feature.id)),
+        ),
+    );
+    losses.extend(
+        ListedExportLoss::FeatureLowered.note(
+            "SolidCraft",
+            "writes a solid for the form of the result that these features do not state",
+            extrude
+                .output
+                .body
+                .is_none()
+                .then(|| feature.id.to_string()),
+        ),
+    );
+    losses.extend(
+        ListedExportLoss::ValueUnwritable.note(
+            "SolidCraft",
+            "writes the sketch normal in place of the unread reference of a direction",
+            extrude
+                .direction_inputs()
+                .iter()
+                .map(|_| feature.id.to_string()),
+        ),
+    );
     drop(losses);
     Ok((result, sketch.id.clone()))
 }
@@ -539,7 +548,7 @@ mod tests {
     use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
     use cadmpeg_ir::design::selection::PrincipalEntity;
     use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::units::FinitePoint3;
+    use cadmpeg_ir::scalar::FinitePoint3;
 
     fn extrude_ir(doc: &Value) -> (CadIr, super::super::lower::LoweredDesign) {
         let ir = crate::test_support::design_ir(doc);

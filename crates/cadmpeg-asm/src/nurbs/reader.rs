@@ -180,8 +180,8 @@ impl<T> Nullable<T> {
     }
 }
 
-pub(super) fn normalized(value: [f64; 3]) -> Option<cadmpeg_ir::units::UnitVector3> {
-    cadmpeg_ir::units::UnitVector3::normalized_nonzero(cadmpeg_ir::units::FiniteVector3::new(
+pub(super) fn normalized(value: [f64; 3]) -> Option<cadmpeg_ir::scalar::UnitVector3> {
+    cadmpeg_ir::scalar::UnitVector3::normalized_nonzero(cadmpeg_ir::scalar::FiniteVector3::new(
         Vector3::from(value),
     )?)
 }
