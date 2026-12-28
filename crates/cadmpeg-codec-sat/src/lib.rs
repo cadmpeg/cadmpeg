@@ -27,7 +27,8 @@ use self::registry_ids::FORMAT;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
+use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded};
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::ContainerSummary;
 
@@ -69,7 +70,7 @@ impl CodecBackend for SatCodec {
                 &cadmpeg_ir::identity_namespace!("sat", "model", "product-definition"),
                 cadmpeg_ir::identity_key!("root"),
             ),
-            cadmpeg_ir::products::ExternalDocument::default(),
+            cadmpeg_ir::ExternalDocument::default(),
         )?;
         Ok(decoded)
     }

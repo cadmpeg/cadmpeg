@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::de::DeserializeOwned;
 
+use crate::brep::Topology;
 use crate::design::construction::Construction;
 use crate::design::container::Container;
 use crate::design::dimension::Dimension;
@@ -20,18 +21,18 @@ use crate::design::options::{Boolean, SymmetricMeasure};
 use crate::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
 use crate::design::scope::DesignScope;
 use crate::design::selection::{NativeOwner, PickTarget, Picks};
-use crate::design::timeline::{ScopeTimeline, TimelineFeature, TimelineProblem, Timelines};
-use crate::document::Topology;
 use crate::geometry::analytic::PlaneSurface;
-use crate::geometry::{parallel, SolvedSurfaceGeometry, SurfaceGeometry};
+use crate::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, FaceId, ProductDefinitionId, RegionId, ShellId};
 use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
 use crate::queries::state_view::StateChains;
+use crate::queries::timeline::{ScopeTimeline, TimelineFeature, TimelineProblem, Timelines};
+use crate::scalar::{FinitePoint3, UnitVector3};
 use crate::topology::owners::BodyOwners;
+use crate::topology::parallel;
 use crate::transform::Transform;
-use crate::units::{FinitePoint3, UnitVector3};
 use crate::CadIr;
 use cadmpeg_core::decode::ResourceLimits;
 

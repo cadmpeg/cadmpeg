@@ -43,10 +43,12 @@ use cadmpeg_core::CodecError;
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::design::ids::SketchEntityId;
-use cadmpeg_ir::math::planar::circle;
-use cadmpeg_ir::math::planar::segment::{on_circle, point_chord_distance, PlanarSegment};
-use cadmpeg_ir::math::planar::{encloses, joined_bounds, points_bounds, ray_crosses, same_circle};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::circle;
+use cadmpeg_ir::numeric::planar::segment::{on_circle, point_chord_distance, PlanarSegment};
+use cadmpeg_ir::numeric::planar::{
+    encloses, joined_bounds, points_bounds, ray_crosses, same_circle,
+};
 use cadmpeg_ir::scalar::PositiveLength;
 
 use super::region_outline::without_shared;
@@ -109,7 +111,7 @@ impl PlaneFrame {
     }
 
     pub(super) fn of_plane(origin: Point3, normal: Vector3) -> Option<Self> {
-        let normal = cadmpeg_ir::units::UnitVector3::normalized(normal)?;
+        let normal = cadmpeg_ir::scalar::UnitVector3::normalized(normal)?;
         let [u, v] = normal.derived_basis().map(Vector3::from);
         Some(Self {
             origin,
@@ -930,7 +932,7 @@ pub(super) fn after_state_selection_with_fallback(
             if selected.is_empty()
                 || selected
                     .iter()
-                    .any(|index| sampled[*index].region.encloses_island)
+                    .any(|index| sampled[*index].region.encloses_island())
             {
                 continue;
             }
@@ -1277,23 +1279,30 @@ fn trimmed_selection(
     let mut out = Vec::new();
     for &index in selected {
         let region = &sampled[index];
-        let holes = region
-            .nested
-            .iter()
-            .map(|nested| {
-                sampled[*nested]
-                    .region
-                    .boundary
-                    .iter()
-                    .rev()
-                    .map(|use_| {
-                        let mut use_ = use_.clone();
-                        use_.reversed = !use_.reversed;
-                        use_
-                    })
-                    .collect()
-            })
-            .collect();
+        let divided = region
+            .region
+            .holes
+            .as_ref()
+            .filter(|holes| !holes.is_empty() && holes.len() < region.nested.len());
+        let holes = divided.cloned().unwrap_or_else(|| {
+            region
+                .nested
+                .iter()
+                .map(|nested| {
+                    sampled[*nested]
+                        .region
+                        .boundary
+                        .iter()
+                        .rev()
+                        .map(|use_| {
+                            let mut use_ = use_.clone();
+                            use_.reversed = !use_.reversed;
+                            use_
+                        })
+                        .collect()
+                })
+                .collect()
+        });
         let Ok(region) = crate::design::profiles::SketchProfileRegion::trimmed(
             region.region.boundary.clone(),
             holes,
@@ -2222,7 +2231,7 @@ fn sample_points(regions: &[AtomicSketchRegion], tolerance: f64) -> Vec<RegionSa
 /// and, where the grid has no clear point, of the scan lines between the
 /// corners, with that clearance. The first ring is the outer one, and the
 /// others are holes in it.
-fn deepest_point<'a>(
+pub(super) fn deepest_point<'a>(
     rings: impl Iterator<Item = (&'a [Point2], Aabb2)>,
     tolerance: f64,
 ) -> Option<(Point2, f64)> {

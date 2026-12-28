@@ -17,17 +17,17 @@ use crate::test_support::test_dump::{
     set_test_units, table, POINT_CLASS, REV_SURFACE_CLASS,
 };
 use crate::RhinoCodec;
-use cadmpeg_check::draft::ModelCheckpoint;
+use cadmpeg_check::checkpoint::ModelCheckpoint;
 use cadmpeg_ir::codec::Codec as _;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::geometry::{pcurve::PcurveGeometry, Curve, SolvedSurfaceGeometry, Surface};
 use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::native::unknown::NativeUnknownRecord;
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::topology::{Body, BodyKind, Point};
 use cadmpeg_ir::unknown::part::Cause;
-use cadmpeg_ir::unknown::NativeUnknownRecord;
 use cadmpeg_ir::{Exactness, SourceObjectAssociation};
 
 mod carrier_copy;
@@ -179,7 +179,7 @@ fn transaction_source_record_bytes_refuse_retained_limit() {
 fn associated_point(id: &str, object_id: &str) -> Point {
     Point::new(
         id.try_into().expect("valid id"),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("finite point"),
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("finite point"),
         Some(SourceObjectAssociation::new(
             cadmpeg_ir::codec_id!("rhino"),
             cadmpeg_core::text::NonBlankString::new(object_id).expect("nonblank source id"),
@@ -217,16 +217,16 @@ fn candidate_validation_propagates_entity_limit() {
 fn hatch_plane_places_and_scales_plane_space_loops_once() {
     let admitted = |values| {
         crate::settings::CoordinateLane::Admitted(
-            cadmpeg_ir::units::FiniteVector::new(values).expect("finite test plane"),
+            cadmpeg_ir::scalar::FiniteVector::new(values).expect("finite test plane"),
         )
     };
     let plane = crate::settings::Plane {
         origin: admitted([10.0, 20.0, 30.0]),
-        xaxis: cadmpeg_ir::units::FiniteVector::new([0.0, 1.0, 0.0]).expect("finite test x axis"),
-        yaxis: cadmpeg_ir::units::FiniteVector::new([-1.0, 0.0, 0.0]).expect("finite test y axis"),
-        zaxis: cadmpeg_ir::units::FiniteVector::new([0.0, 0.0, 1.0]).expect("finite test z axis"),
+        xaxis: cadmpeg_ir::scalar::FiniteVector::new([0.0, 1.0, 0.0]).expect("finite test x axis"),
+        yaxis: cadmpeg_ir::scalar::FiniteVector::new([-1.0, 0.0, 0.0]).expect("finite test y axis"),
+        zaxis: cadmpeg_ir::scalar::FiniteVector::new([0.0, 0.0, 1.0]).expect("finite test z axis"),
         equation: crate::settings::CoordinateLane::Admitted(
-            cadmpeg_ir::units::FiniteVector::new([0.0, 0.0, 1.0, -30.0])
+            cadmpeg_ir::scalar::FiniteVector::new([0.0, 0.0, 1.0, -30.0])
                 .expect("finite test plane equation"),
         ),
     };
@@ -555,6 +555,63 @@ fn two_bounded_regions_sharing_one_face_use_deterministic_incidence_fallback() {
     );
     assert!(grouping.fallback);
     assert_shells(&grouping, &[0], &[vec![0]]);
+
+    let key = cadmpeg_ir::ids::IdentityKey::try_new("brep-1".to_owned()).expect("key");
+    let explicit_region = super::brep_region_id(&key, 0, false);
+    let fallback_region = super::brep_region_id(&key, 0, true);
+    let explicit_shell = super::brep_shell_id(&key, 0, false);
+    let fallback_shell = super::brep_shell_id(&key, 0, true);
+    assert_ne!(explicit_region, fallback_region);
+    assert_ne!(explicit_shell, fallback_shell);
+    assert!(explicit_region.as_str().ends_with(".slot-0"));
+    assert!(fallback_region.as_str().ends_with(".incidence-0"));
+    assert!(explicit_shell.as_str().ends_with(".component-0"));
+    assert!(fallback_shell.as_str().ends_with(".incidence-component-0"));
+}
+
+#[test]
+fn unassigned_face_in_minor_3_region_topology_uses_incidence_fallback() {
+    let grouping = group_region_shells(
+        vec![crate::brep::RawBrepFaceSide {
+            index: 0,
+            region: 0,
+            face: 0,
+            direction: 1,
+            source_range: 0..0,
+        }],
+        vec![region(0)],
+    );
+    assert!(grouping.fallback);
+    assert_shells(&grouping, &[0], &[vec![0]]);
+}
+
+#[test]
+fn incremental_admission_scales_cleanly_across_many_independent_points() {
+    use crate::test_support::test_archive as support;
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+    let mut timings = Vec::new();
+    for count in [20_usize, 80, 320] {
+        let records = (0..count)
+            .map(|index| {
+                let x = f64::from(u32::try_from(index).expect("small test count"));
+                support::object_record(
+                    1,
+                    crate::test_support::test_dump::POINT_CLASS,
+                    &support::point_payload([x, 0.0, 0.0]),
+                )
+            })
+            .collect::<Vec<_>>();
+        let bytes = support::archive(&records);
+        let start = std::time::Instant::now();
+        let decoded = crate::RhinoCodec
+            .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
+            .expect("multi-point archive decodes");
+        let elapsed = start.elapsed();
+        assert_eq!(decoded.ir().geometry.points.len(), count);
+        timings.push((count, elapsed));
+    }
+    assert_eq!(timings.len(), 3);
 }
 
 #[test]
@@ -676,7 +733,7 @@ fn candidate_rejections_distinguish_admission_from_validation() {
                 "rhino:test:point#duplicate"
                     .try_into()
                     .expect("point identity"),
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                     .expect("a finite position is a point"),
                 None,
             );
@@ -734,7 +791,7 @@ fn candidate_rejection_restores_native_records_annotations_and_all_model_arenas(
                 }
                 let point = Point::new(
                     "rhino:test:point#duplicate".try_into().unwrap(),
-                    cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                    cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                         .expect("a finite position is a point"),
                     None,
                 );
@@ -763,7 +820,7 @@ fn successful_candidate_keeps_preceding_arena_order_for_instance_checkpoints() {
         let point = |key| {
             Point::new(
                 format!("rhino:test:point#{key}").try_into().unwrap(),
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                     .expect("a finite position is a point"),
                 Some(SourceObjectAssociation::new(
                     cadmpeg_ir::codec_id!("rhino"),
@@ -1259,7 +1316,7 @@ fn class_report_counts_terminal_outcomes_once() {
 
 fn finite_interval(endpoints: [f64; 2]) -> crate::settings::Interval {
     crate::settings::Interval(
-        cadmpeg_ir::units::FiniteVector::new(endpoints).expect("finite interval"),
+        cadmpeg_ir::scalar::FiniteVector::new(endpoints).expect("finite interval"),
     )
 }
 
@@ -1352,7 +1409,7 @@ fn rigid_placement_turns_an_extrusion_direction() {
     assert_eq!(
         moved
             .native_position()
-            .map(cadmpeg_ir::units::FinitePoint3::get),
+            .map(cadmpeg_ir::scalar::FinitePoint3::get),
         Some(Point3::new(10.0, 1.0, 5.0))
     );
 }

@@ -256,7 +256,7 @@ fn bounded_location_expansion_withholds_only_its_payload_before_topology_mutatio
         .iter()
         .find(|payload| payload.id.contains("Bounded"))
         .unwrap();
-    let tables = crate::brep::Tables::from_payload(bounded).unwrap();
+    let tables = cadmpeg_brep::Tables::from_shape(&bounded.payload).unwrap();
     assert_eq!(tables.locations.len(), 4);
     assert_eq!(tables.tshapes.len(), 5);
     assert_eq!(result.ir().geometry.bodies.len(), 1);
@@ -411,7 +411,7 @@ Fa 0 0.001 1 0 1001000 +2 0 *
             .find(|used| used.pcurve.as_str().contains(pcurve))
             .unwrap_or_else(|| panic!("no coedge uses {pcurve}"))
             .parameter_range
-            .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints)
+            .map(cadmpeg_ir::scalar::DirectedParameterRange::endpoints)
     };
     assert_eq!(range_on("3%3A2%3A1"), None);
     assert_eq!(range_on("4%3A2%3A1"), Some([0.0, 1.0]));

@@ -10,9 +10,9 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::{body as body_ops, dressup as new};
 use cadmpeg_ir::design::options::{Boolean, NativeOption, SheetOutput, Solidify, Thickness};
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3};
 use cadmpeg_ir::scalar::{Length, PositiveLength, SlopeAngle};
-use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
 
 use crate::feature::operation::operands::{
     ChamferSize, EdgeRead, FaceRead, FilletSet, Hole, HoleEnd, HoleHead, UnreadChamfer,
@@ -237,20 +237,11 @@ pub(super) fn thicken(
             },
             None => wall(thickness),
         }),
-        boolean: Some(if controls.is_some_and(|c| c.1 == 1) {
-            cadmpeg_ir::design::options::Boolean::NewBody
-        } else {
-            cadmpeg_ir::design::options::Boolean::Apply {
-                op: if controls.is_some_and(|c| c.1 == 2) {
-                    cadmpeg_ir::design::options::BooleanOp::Cut
-                } else {
-                    cadmpeg_ir::design::options::BooleanOp::Join
-                },
-                targets: Some(cadmpeg_ir::design::options::Targets::unread(
-                    cadmpeg_ir::design::selection::Anchor::Input,
-                )),
-            }
-        }),
+        boolean: Some(super::super::swept::boolean(match controls.map(|c| c.1) {
+            Some(1) => crate::feature::operation::BodyBoolean::NewBody,
+            Some(2) => crate::feature::operation::BodyBoolean::Cut,
+            _ => crate::feature::operation::BodyBoolean::Join,
+        })),
         ..new::Thicken::new(selections::faces(faces)?)
     })))
 }

@@ -237,19 +237,6 @@ impl<'ctx> IdentityMap<'ctx> {
 
     /// Replace an identity once and refuse invalid or colliding targets.
     pub fn identity(&mut self, source: &str) -> Result<String, CodecError> {
-        if let Some(limit) = self.resource_refusal {
-            return Err(CodecError::ResourceLimit(limit));
-        }
-        if let Some(bijective) = &self.bijective {
-            if let Some(target) = bijective.apply(source) {
-                if crate::ids::is_valid_identity(&target) {
-                    return Ok(target);
-                }
-                return self.refuse(format_args!(
-                    "identity {source} rewrites to invalid identity {target:?}"
-                ));
-            }
-        }
         self.identity_value(source)
             .map(|target| target.as_str().to_owned())
     }
@@ -371,6 +358,24 @@ impl RewriteIdentities for crate::ids::Identity {
     }
 }
 
+impl RewriteIdentities for crate::ids::NativeId {
+    fn visit_identity_references(
+        &self,
+        _ctx: &DecodeContext<'_>,
+        _visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
+    ) -> Result<(), CodecError> {
+        Ok(())
+    }
+
+    fn rewrite_identities(
+        self,
+        ctx: &DecodeContext<'_>,
+        map: &mut IdentityMap<'_>,
+    ) -> Result<Self, CodecError> {
+        self.0.rewrite_identities(ctx, map).map(Self)
+    }
+}
+
 macro_rules! rewrite_scalars {
     ($($type:ty),* $(,)?) => {$(
         impl RewriteIdentities for $type {
@@ -401,6 +406,9 @@ rewrite_scalars!(
     f64,
     ()
 );
+
+rewrite_scalar!([const N: usize] crate::scalar::FiniteVector<N>);
+rewrite_scalar!([const N: usize] crate::scalar::NonzeroVector<N>);
 
 impl RewriteIdentities for String {
     fn visit_identity_references(
@@ -528,6 +536,19 @@ impl<T: RewriteIdentities, const N: usize> RewriteIdentities for [T; N] {
             .try_into()
             .map_err(|_| CodecError::malformed("identity rewrite changed array length"))
     }
+}
+
+/// Rewrites the values of source options. Their keys name no identity.
+pub(crate) fn rewrite_options<K: Ord, V: RewriteIdentities>(
+    options: BTreeMap<K, V>,
+    ctx: &DecodeContext<'_>,
+    map: &mut IdentityMap<'_>,
+) -> Result<BTreeMap<K, V>, CodecError> {
+    let _depth = ctx.enter_nested("native option values")?;
+    options
+        .into_iter()
+        .map(|(key, value)| Ok((key, value.rewrite_identities(ctx, map)?)))
+        .collect()
 }
 
 impl<K: RewriteIdentities + Ord, V: RewriteIdentities> RewriteIdentities for BTreeMap<K, V> {

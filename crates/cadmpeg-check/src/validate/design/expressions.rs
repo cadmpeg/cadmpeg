@@ -117,7 +117,7 @@ pub(super) fn check_expressions(
             kind: None,
             feature_owned: false,
             variables: ExpressionSite::BendAllowance,
-            scope: None,
+            scope: Some(rule.scope.as_str()),
             parameter_value: false,
         };
         let mut walked = Expressions::default();
@@ -682,8 +682,11 @@ pub(super) fn check_process_parameters(index: &DesignRecords<'_>, findings: &mut
                 check_typed_tree(site, &neutral.0, &type_of, findings);
                 neutral.0.references()
             }
-            Expression::Source { tokens, .. } => {
+            Expression::Source {
+                tokens, unplaced, ..
+            } => {
                 check_tokens(entity, tokens, findings);
+                check_unplaced(entity, tokens, unplaced, findings);
                 expression.references()
             }
         };

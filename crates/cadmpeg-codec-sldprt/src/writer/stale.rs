@@ -10,7 +10,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 
-use cadmpeg_ir::codec::write::evaluation_stale;
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
@@ -117,7 +117,11 @@ impl StaleStates {
                          no named configuration row to mark"
                     .to_owned(),
             };
-            losses.extend(evaluation_stale("SLDPRT", &reason, edits.iter().cloned()));
+            losses.extend(ListedExportLoss::EvaluationStale.note(
+                "SLDPRT",
+                &reason,
+                edits.iter().cloned(),
+            ));
         }
         let unmarked = self
             .evaluations
@@ -125,7 +129,7 @@ impl StaleStates {
             .filter(|(name, _)| name.as_ref().is_none_or(|name| !marked.contains(name)))
             .flat_map(|(_, evaluations)| evaluations.iter().cloned())
             .collect::<Vec<_>>();
-        losses.extend(evaluation_stale(
+        losses.extend(ListedExportLoss::EvaluationStale.note(
             "SLDPRT",
             "writes these Stale or Failed states with no configuration row that takes their \
              stale mark",

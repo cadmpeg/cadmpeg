@@ -8,13 +8,13 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::TessellationId;
 use cadmpeg_ir::ids::{CurveId, OccurrenceId, PointId, SurfaceId};
 use cadmpeg_ir::pmi::PmiTarget;
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::tessellation::TessellationId;
 
-use super::super::source_entities::{topology_entities, SourceEntity};
+use super::super::source_entities::{source_entities, topology_entities, SourceEntity};
 use super::super::topology::TopologyData;
 use super::super::{
     entity_type, named_parameter, source_numeric_id, step_source_id, RecordExt, ValueExt,
@@ -73,15 +73,10 @@ impl Carriers {
     }
 
     fn of_record(&self, id: u64) -> impl Iterator<Item = SourceEntity> + '_ {
-        let points = self.points.get(&id).into_iter().flatten();
-        let curves = self.curves.get(&id).into_iter().flatten();
-        let surfaces = self.surfaces.get(&id).into_iter().flatten();
         let mesh = TessellationId::from(ids::tessellation(kind!("mesh"), id));
-        points
-            .cloned()
-            .map(SourceEntity::Point)
-            .chain(curves.cloned().map(SourceEntity::Curve))
-            .chain(surfaces.cloned().map(SourceEntity::Surface))
+        source_entities(&self.points, id, SourceEntity::Point)
+            .chain(source_entities(&self.curves, id, SourceEntity::Curve))
+            .chain(source_entities(&self.surfaces, id, SourceEntity::Surface))
             .chain(
                 self.meshes
                     .contains(&mesh)

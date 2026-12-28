@@ -22,8 +22,8 @@ use crate::records::FeatureInputLane;
 use crate::sole::{same_ends, sole, unanimous};
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::{PositiveLength, SlopeAngle};
-use cadmpeg_ir::units::FinitePoint2;
 use std::cell::LazyCell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -46,9 +46,7 @@ fn hole_position_sketch_source(
     let source = feature
         .source_value()
         .or_else(|| name.object_id.and_then(ObjectId::value))?;
-    let offset = usize::try_from(name.offset)
-        .ok()?
-        .checked_add(6 + name.value.encode_utf16().count().checked_mul(2)?)?;
+    let offset = name.end()?;
     if lane.native_payload.get(offset..offset + 8)
         != Some(&[0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40])
         || lane.native_payload.get(offset + 8..offset + 12) != Some(&source.to_le_bytes())
@@ -72,8 +70,7 @@ fn hole_position_sketch_source(
             return None;
         }
         let child_source = child.object_id.and_then(ObjectId::value)?;
-        let trailer =
-            child_offset.checked_add(6 + child.value.encode_utf16().count().checked_mul(2)?)?;
+        let trailer = child.end()?;
         if trailer.checked_add(12)? > body_end {
             return None;
         }

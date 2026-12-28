@@ -8,9 +8,14 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::attributes::SourceAttribute;
-use cadmpeg_ir::document::{CadIr, SourceMeta, Topology};
+use cadmpeg_ir::brep::Topology;
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::torus_sheet::state_spindle_sheets;
+use cadmpeg_ir::ids::ProceduralSurfaceId;
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_ir::unknown::part::GivenUpPart;
+use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{AnnotationBuilder, StreamName, UnknownRecord};
 use cadmpeg_parasolid::records::PrimaryRecords;
 use cadmpeg_parasolid::stream::{description_kind, DescriptionKind, TransmitForm};
@@ -43,7 +48,7 @@ pub(crate) struct TransmitGeometry {
     pub(crate) geometry: Topology,
     pub(crate) unknowns: Vec<UnknownRecord>,
     pub(crate) attributes: Vec<SourceAttribute>,
-    pub(crate) losses: Vec<(IronCadLossCode, String)>,
+    pub(crate) losses: Vec<LossNote>,
     pub(crate) given_up: Vec<GivenUpPart>,
 }
 
@@ -160,10 +165,25 @@ fn transmit(
         name,
         &mut Admission(ctx),
     )?;
-    cadmpeg_parasolid::xt::carrier::blend::state_blend_supports_in_rail_order(
+    let cleared =
+        cadmpeg_parasolid::xt::emitted::project::site::clear_off_contract_support_pcurves(
+            ctx,
+            &mut decoded.ir,
+        )?;
+    decoded.state_rail_orders(ctx, None)?;
+    let mut sheets = Vec::new();
+    state_spindle_sheets(
         ctx,
         &mut decoded.ir,
-        &decoded.completed_rail_orders,
+        &mut sheets,
+        |_, ordinal| {
+            ProceduralSurfaceId::compose(
+                &cadmpeg_ir::identity_namespace!("ironcad", "brep", "torus-sheet"),
+                ordinal,
+            )
+        },
+        |message| IronCadLossCode::SurfaceTorusSheetUnresolved.note(message),
+        |message| IronCadLossCode::SurfaceTorusSheetAssumed.note(message),
     )?;
     let mut given_up = std::mem::take(&mut decoded.given_up);
     let mut losses: Vec<String> = decoded
@@ -177,20 +197,13 @@ fn transmit(
         .map(|loss| loss.message)
         .collect();
     let facts = &decoded.losses;
-    losses.extend(
-        facts
-            .primary
-            .iter()
-            .filter(|fact| fact.states_loss())
-            .map(ToString::to_string),
-    );
+    losses.extend(facts.primary.iter().map(ToString::to_string));
     losses.extend(decoded.projection_issues.iter().map(ToString::to_string));
     losses.extend(
         facts
             .native
             .iter()
             .chain(&facts.transfer)
-            .filter(|fact| fact.states_loss())
             .map(ToString::to_string),
     );
     losses.extend(
@@ -201,18 +214,23 @@ fn transmit(
         }),
     );
     losses.extend(completion_messages(completion));
+    if cleared > 0 {
+        losses.push(format!(
+            "{cleared} intersection support pcurve(s) whose ends miss the solved curve are removed"
+        ));
+    }
     let partial = losses
         .into_iter()
-        .map(|text| (IronCadLossCode::ParasolidBodyPartial, text));
-    let unresolved = host.unresolved.iter().map(|fact| {
-        let code = IronCadLossCode::ParasolidAttributeUnresolved;
-        (code, fact.message())
-    });
+        .map(|text| IronCadLossCode::ParasolidBodyPartial.note(text));
+    let unresolved = host
+        .unresolved
+        .iter()
+        .map(|fact| IronCadLossCode::ParasolidAttributeUnresolved.note(fact.message()));
     Ok(TransmitGeometry {
         geometry: decoded.ir.geometry,
         unknowns: decoded.unknowns,
         attributes: decoded.ir.model.attributes,
-        losses: partial.chain(unresolved).collect(),
+        losses: partial.chain(sheets).chain(unresolved).collect(),
         given_up,
     })
 }
@@ -434,3 +452,6 @@ pub(crate) fn identity_prefix(namespace: Option<&str>) -> String {
 pub(crate) fn rewrite_message(message: &str, prefix: &str) -> String {
     message.replace(BUILDER_FORMAT, prefix)
 }
+
+#[cfg(test)]
+mod tests;

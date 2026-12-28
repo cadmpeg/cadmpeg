@@ -9,9 +9,9 @@ use crate::sole::{sole, unanimous_by};
 use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
+use cadmpeg_ir::scalar::FiniteVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
-use cadmpeg_ir::units::FiniteVector3;
-use cadmpeg_ir::units::UnitVector3;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -289,7 +289,7 @@ pub(crate) fn move_body_translations(
 mod tests {
     use super::{block, move_body_translation_record, MoveBodyTranslationRecord};
     use cadmpeg_ir::scalar::FiniteReal;
-    use cadmpeg_ir::units::FiniteVector3;
+    use cadmpeg_ir::scalar::FiniteVector3;
 
     #[test]
     fn move_body_translation_requires_fixed_identity_and_no_copy() {

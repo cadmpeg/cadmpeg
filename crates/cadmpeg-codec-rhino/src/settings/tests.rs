@@ -70,10 +70,10 @@ fn retained_utf16_preserves_surrogates() {
 fn unit_binding_scales_every_unit_but_an_unset_or_missing_one() {
     let physical = settings::UnitsAndTolerances {
         unit: settings::UnitSystem::Standard(settings::StandardUnit::Inches),
-        absolute_tolerance: crate::test_support::positive(0.01),
+        absolute_tolerance: Some(crate::test_support::positive(0.01)),
         absolute_tolerance_millimeters: cadmpeg_ir::scalar::PositiveLength::new(0.01 * 25.4),
-        angular_tolerance: crate::test_support::positive_angle(0.1),
-        relative_tolerance: crate::test_support::positive(0.01),
+        angular_tolerance: Some(crate::test_support::positive_angle(0.1)),
+        relative_tolerance: Some(crate::test_support::positive(0.01)),
         distance_display: None,
     };
     let none = settings::UnitsAndTolerances {
@@ -123,10 +123,14 @@ pub(crate) fn parses_units_with_single_scale_transfer_and_legacy_order() {
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &data,
         &record,
+        &mut Diagnostics::new(),
     )
     .expect("required invariant");
     assert_eq!(units.millimeters_per_unit(), Some(25.4));
-    assert_eq!(units.absolute_tolerance, crate::test_support::positive(0.5));
+    assert_eq!(
+        units.absolute_tolerance,
+        Some(crate::test_support::positive(0.5))
+    );
     assert_eq!(
         units
             .absolute_tolerance_millimeters()
@@ -135,11 +139,11 @@ pub(crate) fn parses_units_with_single_scale_transfer_and_legacy_order() {
     );
     assert_eq!(
         units.angular_tolerance,
-        crate::test_support::positive_angle(0.01)
+        Some(crate::test_support::positive_angle(0.01))
     );
     assert_eq!(
         units.relative_tolerance,
-        crate::test_support::positive(0.001)
+        Some(crate::test_support::positive(0.001))
     );
 
     let mut legacy = Vec::new();
@@ -153,15 +157,16 @@ pub(crate) fn parses_units_with_single_scale_transfer_and_legacy_order() {
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &data,
         &record,
+        &mut Diagnostics::new(),
     )
     .expect("required invariant");
     assert_eq!(
         units.relative_tolerance,
-        crate::test_support::positive(0.002)
+        Some(crate::test_support::positive(0.002))
     );
     assert_eq!(
         units.angular_tolerance,
-        crate::test_support::positive_angle(0.01)
+        Some(crate::test_support::positive_angle(0.01))
     );
 }
 
@@ -183,8 +188,8 @@ fn discarded_page_units_keep_the_standard_scale() {
     let data = custom_units_body();
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let mut reader = BoundedReader::new(&data, 0, data.len()).expect("unit bounds");
-    let units =
-        settings::parse_units_reader(&ctx, &mut reader, false).expect("discarded custom name");
+    let units = settings::parse_units_reader(&ctx, &mut reader, false, None)
+        .expect("discarded custom name");
     assert_eq!(units.millimeters_per_unit(), Some(1.0));
 }
 
@@ -206,6 +211,7 @@ fn rejects_custom_scale_and_tolerance_products_that_overflow() {
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &data,
         &record,
+        &mut Diagnostics::new(),
     )
     .expect_err("overflowing custom unit scale");
     assert!(
@@ -233,6 +239,7 @@ fn rejects_custom_scale_and_tolerance_products_that_overflow() {
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &data,
         &record,
+        &mut Diagnostics::new(),
     )
     .expect_err("overflowing scaled absolute tolerance");
     assert!(
@@ -245,7 +252,7 @@ fn rejects_custom_scale_and_tolerance_products_that_overflow() {
     );
 }
 
-const LAYER_PARENT_DIALECT: &str = "layer parent link and expanded state were not read";
+const LAYER_PARENT_DIALECT: &str = "layer parent link and expanded state were read without";
 
 fn layer_metadata_with_extension(extension: &[u8]) -> settings::DocumentMetadata {
     let (metadata, warnings) = layer_metadata(extension, None);
@@ -311,10 +318,12 @@ fn layer_fixture(
     payload.extend(0.0_f64.to_le_bytes());
     payload.push(0);
     payload.extend(id);
-    if writer_version.is_some() {
-        payload.extend([0x44; 16]);
-        payload.push(1);
-    }
+    payload.extend(if writer_version.is_some() {
+        [0x44; 16]
+    } else {
+        [0; 16]
+    });
+    payload.push(1);
     payload.extend(crc_chunk(
         archive,
         0x4000_8000,
@@ -352,13 +361,13 @@ fn unstamped_layer_charges_the_parent_link_stamp_loss() {
         unstamped_metadata.layers[0]
             .hierarchy
             .map(|hierarchy| hierarchy.parent_id),
-        None
+        Some(Uuid::nil())
     );
     assert_eq!(
         unstamped_metadata.layers[0]
             .hierarchy
             .map(|hierarchy| hierarchy.expanded),
-        None
+        Some(true)
     );
     assert!(
         unstamped_metadata
@@ -400,7 +409,7 @@ fn duplicate_layer_indexes_are_preserved_and_reported() {
     assert!(
         warnings.iter().any(|warning| {
             warning.contains(
-                "duplicate layer index 7 occurs 2 times; raw indexes preserved and object bindings withheld",
+                "duplicate layer index 7 occurs 2 times; raw indexes preserved and references resolve to the first record",
             )
         }),
         "{warnings:?}"
@@ -451,8 +460,9 @@ fn duplicate_layer_parent_uuid_is_reported_as_ambiguous() {
     assert!(
         warnings.iter().any(|warning| {
             warning.code == Some(crate::loss::RhinoLossCode::DuplicateRecordResolved)
-                && warning.contains("ambiguous parent UUID")
+                && warning.contains("repeated parent UUID")
                 && warning.contains("2 layer records")
+                && warning.contains("first record")
         }),
         "{warnings:?}"
     );
@@ -661,3 +671,202 @@ fn anonymous_settings_payload_checksum_mismatch_warns() {
 
 mod embedded_records;
 mod rendering_checksums;
+
+#[test]
+fn units_with_zero_tolerance_preserves_valid_unit_scale() {
+    let mut bytes = Vec::new();
+    bytes.extend(102_i32.to_le_bytes());
+    bytes.extend(2_i32.to_le_bytes()); // millimeters
+    bytes.extend(0.0_f64.to_le_bytes()); // invalid zero absolute tolerance
+    bytes.extend(0.01_f64.to_le_bytes());
+    bytes.extend(0.1_f64.to_le_bytes());
+    bytes.extend(0_i32.to_le_bytes());
+    bytes.extend(2_i32.to_le_bytes());
+    bytes.extend(0.001_f64.to_le_bytes());
+    bytes.extend(utf16_bytes(""));
+    let (data, record) = metadata_record(0x2000_8031, bytes);
+    let mut warnings = Diagnostics::new();
+    let parsed = settings::parse_units(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &data,
+        &record,
+        &mut warnings,
+    );
+    let units = parsed.expect("valid unit millimeters must survive zero tolerance");
+    assert_eq!(units.millimeters_per_unit(), Some(1.0));
+    assert_eq!(units.absolute_tolerance, None);
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.code == Some(crate::loss::RhinoLossCode::RedundantFieldRepaired)),
+        "zero tolerance repair must warn: {warnings:?}"
+    );
+}
+
+#[test]
+fn duplicate_layer_uuid_diagnostic_matches_first_holder_ownership() {
+    let id = [0x44; 16];
+    let (metadata, warnings) = layer_metadata_with_record_count_and_id(&[0], None, 2, id);
+    let msg = warnings
+        .messages()
+        .find(|message| message.contains("duplicate layer UUID"))
+        .expect("duplicate layer UUID warning");
+    assert!(
+        msg.contains("first record owns archive identity"),
+        "diagnostic should match openNURBS first-holder ownership: {msg}"
+    );
+    let keys = crate::presentation::layer_keys(&metadata.layers);
+    assert_eq!(keys.len(), 2);
+    assert_eq!(keys[0].uuid, Some(Uuid::from_canonical(id)));
+    assert_eq!(keys[1].uuid, None);
+    assert!(keys[1].key.starts_with("index-7-offset-"));
+}
+
+#[test]
+fn earth_anchor_applies_legacy_zero_reset_unset_and_finiteness_checks() {
+    use crate::test_support::test_dump as support;
+
+    let chunk_for = |minor: i32, coords: [f64; 3]| {
+        let mut body = Vec::new();
+        for val in coords {
+            body.extend(val.to_le_bytes());
+        }
+        for val in [0.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0] {
+            body.extend(val.to_le_bytes());
+        }
+        if minor >= 1 {
+            body.extend(0_i32.to_le_bytes());
+            body.extend([0_u8; 16]);
+            for _ in 0..4 {
+                body.extend(utf16_bytes(""));
+            }
+        }
+        if minor >= 2 {
+            body.extend(0_i32.to_le_bytes());
+        }
+        support::anonymous_chunk(ArchiveVersion::V8, minor, &body)
+    };
+    let run = |bytes: &[u8], writer_version: Option<i64>| {
+        let mut reader = BoundedReader::new(bytes, 0, bytes.len()).expect("reader");
+        let mut warnings = Diagnostics::new();
+        let result = super::parse_earth_anchor(
+            bytes,
+            &mut reader,
+            ArchiveVersion::V8,
+            writer_version,
+            &mut warnings,
+        );
+        (result, warnings)
+    };
+
+    let zero_v1 = chunk_for(1, [0.0, 0.0, 0.0]);
+    let (res, warn) = run(&zero_v1, Some(2_348_834_428));
+    assert_eq!(res.expect("old writer zero"), None);
+    assert!(warn.is_empty(), "{warn:?}");
+
+    let (res, warn) = run(&zero_v1, Some(2_348_834_429));
+    assert_eq!(
+        res.expect("new writer zero"),
+        Some(super::EarthAnchor {
+            latitude: 0.0,
+            longitude: 0.0,
+            elevation: 0.0,
+        })
+    );
+    assert!(warn.is_empty(), "{warn:?}");
+
+    let (res, warn) = run(&zero_v1, None);
+    assert_eq!(res.expect("unstamped zero"), None);
+    assert!(warn
+        .iter()
+        .any(|w| { w.code == Some(crate::loss::RhinoLossCode::SourceWriterStampUnverified) }));
+
+    let zero_v2 = chunk_for(2, [0.0, 0.0, 0.0]);
+    let (res, _) = run(&zero_v2, Some(2_348_834_428));
+    assert!(res.expect("minor 2 zero").is_some());
+
+    let unset = chunk_for(2, [-1.234_321_012_343_21e308, 0.0, 0.0]);
+    assert_eq!(run(&unset, Some(2_348_834_429)).0.expect("unset"), None);
+
+    for coords in [[f64::NAN, 0.0, 0.0], [0.0, f64::INFINITY, 0.0]] {
+        let (result, warnings) = run(&chunk_for(2, coords), Some(2_348_834_429));
+        assert_eq!(result.expect("the settings record stays readable"), None);
+        assert_eq!(warnings.iter().count(), 1, "{warnings:?}");
+    }
+}
+
+#[test]
+fn settings_mesh_plugin_attributes_and_earth_anchor_are_not_silently_dropped() {
+    use crate::test_support::test_dump as support;
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+    let archive = ArchiveVersion::V8;
+    let mesh_rec = support::crc_chunk(archive, 0x2000_8032, &support::mesh_parameters(archive));
+    let mut plugin_body = vec![0x10];
+    plugin_body.extend(1_i32.to_le_bytes());
+    let mut pref = [0x55; 16].to_vec();
+    pref.extend(1_i32.to_le_bytes());
+    for text in ["PluginA", "Org", "Addr"] {
+        pref.extend(utf16_bytes(text));
+    }
+    plugin_body.extend(support::anonymous_chunk(archive, 0, &pref));
+    let plugin_rec = support::crc_chunk(archive, 0x2000_8135, &plugin_body);
+
+    let mut attrs_body = vec![0x13];
+    attrs_body.extend(1.0_f64.to_le_bytes());
+    attrs_body.extend([0, 0, 0, 0]);
+    attrs_body.extend([0_i32; 3].into_iter().flat_map(i32::to_le_bytes));
+    let mut page_units = 100_i32.to_le_bytes().to_vec();
+    page_units.extend(2_i32.to_le_bytes());
+    page_units.extend(0.01_f64.to_le_bytes());
+    page_units.extend(0.01_f64.to_le_bytes());
+    page_units.extend(0.1_f64.to_le_bytes());
+    attrs_body.extend(support::anonymous_chunk(archive, 0, &page_units));
+    attrs_body.extend([0x66; 16]);
+    for coord in [1.0_f64, 2.0, 3.0] {
+        attrs_body.extend(coord.to_le_bytes());
+    }
+    let mut anchor = Vec::new();
+    for val in [47.6_f64, -122.3, 12.0] {
+        anchor.extend(val.to_le_bytes());
+    }
+    for val in [0.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0] {
+        anchor.extend(val.to_le_bytes());
+    }
+    attrs_body.extend(support::anonymous_chunk(archive, 0, &anchor));
+    let attrs_rec = support::crc_chunk(archive, 0x2000_8134, &attrs_body);
+
+    let settings_table = support::table(archive, 0x1000_0015, &[mesh_rec, plugin_rec, attrs_rec]);
+    let bytes = support::minimal_document(
+        "80",
+        &[
+            support::table(archive, 0x1000_0014, &[]),
+            settings_table,
+            support::table(archive, 0x1000_0013, &[]),
+        ],
+    );
+    let result = crate::RhinoCodec
+        .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode settings document");
+    let losses = &result.report().losses;
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.message.contains("render mesh") || loss.message.contains("0x20008032")),
+        "RENDER_MESH silently dropped: {losses:?}"
+    );
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.message.contains("plugin") || loss.message.contains("0x20008135")),
+        "PLUGIN_LIST silently dropped: {losses:?}"
+    );
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.message.contains("earth anchor")
+                || loss.message.contains("base point")
+                || loss.message.contains("0x20008134")),
+        "ATTRIBUTES base point / earth anchor silently dropped: {losses:?}"
+    );
+}

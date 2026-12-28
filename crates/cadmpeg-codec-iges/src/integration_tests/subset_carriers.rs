@@ -108,7 +108,7 @@ fn trims(ir: &CadIr) -> Vec<[Point3; 2]> {
                         parameter,
                     )
                     .ok()
-                    .map(cadmpeg_ir::units::FinitePoint3::get)
+                    .map(cadmpeg_ir::scalar::FinitePoint3::get)
                 };
                 Some([at(start)?, at(end)?])
             })

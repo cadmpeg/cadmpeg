@@ -66,8 +66,9 @@ use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, UnitSystem, ValueKind};
 use cadmpeg_ir::document::{CadIr, Design};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
+use cadmpeg_ir::products::{ProductDefinition, ProductDefinitionKind};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::container::ContainerScan;
@@ -340,6 +341,7 @@ pub(crate) fn project(
             folders.join(", ")
         )));
     }
+    losses.extend(typed::further_origins(&timeline.further_origins));
     timeline.grouped =
         sketch::owners_outside(&sketch::records::Records::of(read), &timeline.features);
     timeline
@@ -438,6 +440,14 @@ pub(crate) fn project(
     let votes = StreamVotes::new(active);
     let templates = crate::resolved_features::template_dimensions::read(histories, lanes, &votes);
     readings.exact = sheet_metal::exact_lengths(histories, &templates, &timeline, &entries);
+    readings
+        .exact
+        .extend(parameters::helix_pitch::exact_lengths(
+            histories,
+            &timeline,
+            &entries,
+            &readings.manager,
+        ));
     entries.mark_configuration_only(
         configurations.active.as_ref(),
         configuration_samples,
@@ -777,6 +787,7 @@ pub(crate) fn project(
         suppression.project(&mut configurations, members);
     }
     losses.extend(suppression.notes());
+    let mut modifiers_noted = None;
     let (mut containers, current, unproduced, table, states, between) = if listed {
         let id = container_id(cadmpeg_ir::identity_key!("timeline"));
         let members = sheet_metal::folded_members(&timeline);
@@ -864,12 +875,14 @@ pub(crate) fn project(
                 )?,
                 _ => states::between::Between::default(),
             };
-            losses.extend(states::modifiers_unstated(
+            let noted = states::modifiers_unstated(
                 &names,
                 body_modifiers,
                 (&ir.geometry, &bodies, &table),
                 &states.evaluations,
-            ));
+            );
+            losses.extend(noted.clone());
+            modifiers_noted = Some(noted);
             for resolved in between.resolved.drain(..) {
                 let feature = timeline
                     .features
@@ -903,10 +916,14 @@ pub(crate) fn project(
                     .filter_map(|(face, maker)| Some((face, *order.get(maker)?)))
                     .collect::<HashMap<_, _>>()
             };
+            let evaluations = states.evaluations.iter().chain(&between.evaluations);
+            let unstored = states::between::unstored_inputs(&id, &timeline.features, evaluations);
+            let mut startless = between.stored_elsewhere.clone();
+            startless.extend(unstored.cloned());
             losses.extend(states::between::apply_plane_starts(
                 &mut timeline.features,
                 &between.hole_start_carriers,
-                &between.stored_elsewhere,
+                &startless,
                 &states::between::current_faces(names.identities(), &makers, &ir.geometry),
                 &sketches.records,
                 &sketches.entities,
@@ -1129,6 +1146,7 @@ pub(crate) fn project(
         + states.records
         + between.evaluations.len()
         + between.records;
+    let tips = states.evaluations.len();
     let mut design = Design::default();
     let root = root(definition.clone(), length, bodies);
     design.scopes.push(DesignScope {
@@ -1140,6 +1158,7 @@ pub(crate) fn project(
     });
     design.containers.extend(containers);
     design.features.extend(features);
+    sketches.derive_entities();
     design.sketches.extend(sketches.records);
     design.sketch_entities.extend(sketches.entities);
     design.sketch_constraints.extend(sketches.constraints);
@@ -1234,6 +1253,24 @@ pub(crate) fn project(
             .collect::<Vec<_>>(),
     ));
     losses.extend(sketch_notes.finish(&gone));
+    let stated_names = states::name_order::entry_count(&design);
+    let withheld = states::name_order::settle(ctx, &mut design)?;
+    let added = added - stated_names + states::name_order::entry_count(&design);
+    if !withheld.is_empty() {
+        losses.extend(withheld);
+        if let Some(noted) = modifiers_noted {
+            let restated = states::modifiers_unstated(
+                &names,
+                body_modifiers,
+                (&ir.geometry, &root.bodies, design.names.entries()),
+                &design.evaluations[..tips],
+            );
+            if restated != noted {
+                losses.retain(|loss| Some(loss) != noted.as_ref());
+                losses.extend(restated);
+            }
+        }
+    }
     let mut annotations = AnnotationBuilder::resume(between.annotations);
     for (feature, path) in &inferred {
         annotations.field_exactness(feature, *path, Exactness::Inferred)?;
@@ -1248,6 +1285,7 @@ pub(crate) fn project(
             .single_point
             .into_iter()
             .chain(sketches.not_applied)
+            .chain(sketches.projection_rows)
             .collect(),
         annotations: annotations.build(),
     })

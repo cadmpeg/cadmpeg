@@ -6,7 +6,7 @@ use cadmpeg_ir::geometry::analytic::EllipseCurve;
 use cadmpeg_ir::geometry::section::{plane_sphere, CylinderSection};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use crate::decode::analytic::equations::{
     CarrierEquation, ConeEquation, CylinderEquation, SphereEquation, TorusEquation,

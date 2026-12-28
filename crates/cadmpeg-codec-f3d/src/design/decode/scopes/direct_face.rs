@@ -2,8 +2,7 @@
 //! Exact direct-face, move and scale operation scopes.
 
 use cadmpeg_core::decode::u64_from_index;
-use cadmpeg_f3d_native::bytes::empty_prologue_end;
-use cadmpeg_f3d_native::bytes::marked_references;
+use cadmpeg_f3d_native::bytes::{empty_prologue_end, marked_references, Utf16Controls};
 
 use super::parameter_scope::parameter_scope_payload_length;
 use super::point_data::exact_point_data_construction;
@@ -207,6 +206,7 @@ fn scope_matrix_transform(
         bytes,
         start + scope_matrix::LEN,
         36..=36,
+        Utf16Controls::Allow,
     )?;
     let closing = bytes.get(guid_end..table_at)?;
     if !guid.eq_str("00000000-0000-0000-0000-000000000000")
@@ -281,12 +281,11 @@ fn marked_move_transform(
     cursor = cursor.checked_add(4)?;
     let (group, _) = take_reference(bytes, &mut cursor)?.into_local()?;
     let group_record_index = u32::try_from(group).ok()?;
-    let mut members = scope.reference_members().values();
-    let first = *members.clone().next()?;
+    let first = *scope.reference_members().values().next()?;
     if group_record_index == transform_record_index
         || !(first == group_record_index || first == transform_record_index)
-        || !members.clone().any(|index| *index == group_record_index)
-        || !members.any(|index| *index == transform_record_index)
+        || !scope.names_record(group_record_index)
+        || !scope.names_record(transform_record_index)
     {
         return None;
     }
@@ -965,9 +964,7 @@ pub(crate) fn move_operation_links_hold(
                     face && face_offsets.is_some_and(|(_, expected)| group.offset == expected)
                 })
                 && (scope
-                    .reference_members()
-                    .values()
-                    .any(|index| *index == operation.transform_record_index)
+                    .names_record(operation.transform_record_index)
                     || marked_face_link)
                 && header.record_index == operation.transform_record_index
                 && (operation.form != direct_face::DesignMoveForm::Form4
@@ -1050,7 +1047,7 @@ fn matrix_scale(
         .iter()
         .chain([&center_record_index])
         .chain(slots.iter().flatten());
-    if named.into_iter().any(|index| !references.contains(index)) {
+    if named.into_iter().any(|index| !scope.names_record(*index)) {
         return None;
     }
     if u64_from_index(at.checked_add(204)?) > scope.paired_byte_offset() {
@@ -1061,7 +1058,12 @@ fn matrix_scale(
     for value in &mut matrix {
         *value = view.f64_le()?;
     }
-    let (guid, _) = cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(bytes, at + 128, 36..=36)?;
+    let (guid, _) = cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(
+        bytes,
+        at + 128,
+        36..=36,
+        Utf16Controls::Allow,
+    )?;
     if !guid.eq_str("00000000-0000-0000-0000-000000000000")
         || matrix.iter().any(|value| !value.is_finite())
         || matrix[12..] != [0.0, 0.0, 0.0, 1.0]
@@ -1130,7 +1132,12 @@ fn matrix_scale(
 }
 
 fn scale_guid_closes_prefix(bytes: &[u8], guid_at: usize, table_at: u64) -> Option<()> {
-    let (guid, end) = cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(bytes, guid_at, 36..=36)?;
+    let (guid, end) = cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(
+        bytes,
+        guid_at,
+        36..=36,
+        Utf16Controls::Allow,
+    )?;
     (guid.eq_str("00000000-0000-0000-0000-000000000000")
         && end.checked_add(3)? == usize::try_from(table_at).ok()?
         && View::u24_le_at(bytes, end)? == 0)

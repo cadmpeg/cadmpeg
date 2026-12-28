@@ -19,7 +19,7 @@ use crate::container::{self, ContainerScan};
 use super::super::native::annotate;
 use super::super::native::emit_arena;
 use super::super::native::emit_canonical_arena;
-use cadmpeg_ir::unknown::UnknownRecord;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 
 pub(super) fn preserve_passthrough_sections(
     ctx: &DecodeContext<'_>,
@@ -105,7 +105,7 @@ pub(super) fn preserve_passthrough_sections(
                     continue;
                 };
                 let Some(marker_offset) =
-                    cadmpeg_core::bytes::find(&expanded.data, container::JPEG_MAGIC)
+                    cadmpeg_core::bytes::find(&expanded.data, &cadmpeg_ir::assets::JPEG_MAGIC)
                 else {
                     continue;
                 };
@@ -117,7 +117,7 @@ pub(super) fn preserve_passthrough_sections(
                 )
             } else {
                 let Some(marker_offset) =
-                    cadmpeg_core::bytes::find(section_bytes, container::JPEG_MAGIC)
+                    cadmpeg_core::bytes::find(section_bytes, &cadmpeg_ir::assets::JPEG_MAGIC)
                 else {
                     continue;
                 };

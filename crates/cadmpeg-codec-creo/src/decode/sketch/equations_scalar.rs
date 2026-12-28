@@ -114,17 +114,7 @@ fn section_equation_function_ten_axis_alignment(
     }
 
     let auxiliary_is_zero = |row: &crate::feature::definitions::FeatureVariableRow| {
-        reconcile_equation_value(
-            row.value.value(),
-            scalar_equality_values
-                .get(&(row.variable_type, row.key))
-                .copied()
-                .unwrap_or(Ok(None))
-                .ok()
-                .flatten(),
-        )
-        .ok()
-            == Some(Some(0.0))
+        equation_scalar_value(scalar_equality_values, row) == Ok(Some(0.0))
     };
     if !auxiliary_is_zero(first_auxiliary) || !auxiliary_is_zero(second_auxiliary) {
         return None;
@@ -155,12 +145,8 @@ fn section_equation_function_ten_axis_alignment(
     ]
     .into_iter()
     .all(f64::is_finite)
-        || (FiniteReal::new(first_varying))
-            .zip(FiniteReal::new(second_varying))
-            .is_some_and(|(first, second)| approximately_equal(first, second))
-        || !(FiniteReal::new(first_constant))
-            .zip(FiniteReal::new(second_constant))
-            .is_some_and(|(first, second)| approximately_equal(first, second))
+        || approximately_equal(first_varying, second_varying)
+        || !approximately_equal(first_constant, second_constant)
         || target_point[axis.index()].is_none()
         || target_point[constant_axis.index()].is_some()
     {
@@ -283,6 +269,99 @@ pub(super) struct SectionEquationAuxiliaryConstraints {
     pub(super) point_bindings: Vec<SectionEquationPointBinding>,
 }
 
+pub(super) fn equation_scalar_value(
+    scalar_equality_values: &BTreeMap<SectionScalarVariable, Result<Option<f64>, ()>>,
+    row: &crate::feature::definitions::FeatureVariableRow,
+) -> Result<Option<f64>, ()> {
+    let equality_value = scalar_equality_values
+        .get(&(row.variable_type, row.key))
+        .copied()
+        .unwrap_or(Ok(None))?;
+    reconcile_equation_value(row.value.value(), equality_value)
+}
+
+pub(super) fn variable_row_at(
+    variables: &crate::feature::definitions::FeatureVariableTable,
+    ordinal: Option<u32>,
+) -> Option<&crate::feature::definitions::FeatureVariableRow> {
+    usize::try_from(ordinal?)
+        .ok()
+        .and_then(|ordinal| variables.rows.get(ordinal))
+}
+
+fn midpoint_rows<'a>(
+    equation: &crate::feature::definitions::FeatureEquation,
+    variables: &'a crate::feature::definitions::FeatureVariableTable,
+    ambiguous_point_ids: &BTreeSet<u32>,
+) -> Option<(
+    &'a crate::feature::definitions::FeatureVariableRow,
+    &'a crate::feature::definitions::FeatureVariableRow,
+    &'a crate::feature::definitions::FeatureVariableRow,
+    SectionAxis,
+)> {
+    if equation.function_id != 42 {
+        return None;
+    }
+    let [Some(first), Some(second), Some(result)] = equation.arguments.as_slice() else {
+        return None;
+    };
+    let (first, second, result) = (
+        variable_row_at(variables, Some(*first))?,
+        variable_row_at(variables, Some(*second))?,
+        variable_row_at(variables, Some(*result))?,
+    );
+    if first.variable_type != second.variable_type
+        || !matches!(first.variable_type, VariableType::U | VariableType::V)
+        || result.variable_type != VariableType::Result
+        || ambiguous_point_ids.contains(&first.key)
+        || ambiguous_point_ids.contains(&second.key)
+    {
+        return None;
+    }
+    Some((
+        first,
+        second,
+        result,
+        SectionAxis::from_variable(first.variable_type)?,
+    ))
+}
+
+fn point_binding_rows<'a>(
+    equation: &crate::feature::definitions::FeatureEquation,
+    variables: &'a crate::feature::definitions::FeatureVariableTable,
+    ambiguous_point_ids: &BTreeSet<u32>,
+) -> Option<(
+    &'a crate::feature::definitions::FeatureVariableRow,
+    &'a crate::feature::definitions::FeatureVariableRow,
+    &'a crate::feature::definitions::FeatureVariableRow,
+)> {
+    if equation.function_id != 31 {
+        return None;
+    }
+    let [Some(first_u), Some(first_v), Some(second_u), Some(second_v)] =
+        equation.arguments.as_slice()
+    else {
+        return None;
+    };
+    let (first_u, first_v, second_u, second_v) = (
+        variable_row_at(variables, Some(*first_u))?,
+        variable_row_at(variables, Some(*first_v))?,
+        variable_row_at(variables, Some(*second_u))?,
+        variable_row_at(variables, Some(*second_v))?,
+    );
+    if first_u.variable_type != VariableType::U
+        || first_v.variable_type != VariableType::V
+        || first_u.key != first_v.key
+        || second_u.variable_type != VariableType::Result
+        || second_v.variable_type != VariableType::Result
+        || second_u.key == second_v.key
+        || ambiguous_point_ids.contains(&first_u.key)
+    {
+        return None;
+    }
+    Some((first_u, second_u, second_v))
+}
+
 pub(super) fn section_equation_auxiliary_constraints(
     definition: &crate::feature::definitions::FeatureDefinition,
     ambiguous_point_ids: &BTreeSet<u32>,
@@ -291,73 +370,33 @@ pub(super) fn section_equation_auxiliary_constraints(
     let Some((variables, equations)) = complete_section_equations(definition) else {
         return SectionEquationAuxiliaryConstraints::default();
     };
-
-    let row = |ordinal: Option<u32>| {
-        usize::try_from(ordinal?)
-            .ok()
-            .and_then(|ordinal| variables.rows.get(ordinal))
-    };
     let mut constraints = SectionEquationAuxiliaryConstraints::default();
     for equation in equations
         .rows_without_opaque_values(variables)
         .filter(|equation| !incidences.disabled(equation.equation_id))
     {
-        match (equation.function_id, equation.arguments.as_slice()) {
-            (42, [Some(first), Some(second), Some(result)]) => {
-                let (Some(first), Some(second), Some(result)) =
-                    (row(Some(*first)), row(Some(*second)), row(Some(*result)))
-                else {
-                    continue;
-                };
-                if first.variable_type != second.variable_type
-                    || !matches!(first.variable_type, VariableType::U | VariableType::V)
-                    || result.variable_type != VariableType::Result
-                    || ambiguous_point_ids.contains(&first.key)
-                    || ambiguous_point_ids.contains(&second.key)
-                {
-                    continue;
-                }
-                let Some(coordinate) = SectionAxis::from_variable(first.variable_type) else {
-                    continue;
-                };
-                constraints
-                    .midpoints
-                    .push(SectionEquationMidpointConstraint {
-                        first: (first.key, coordinate),
-                        second: (second.key, coordinate),
-                        result: (result.variable_type, result.key),
-                    });
-            }
-            (31, [Some(first_u), Some(first_v), Some(second_u), Some(second_v)]) => {
-                let (Some(first_u), Some(first_v), Some(second_u), Some(second_v)) = (
-                    row(Some(*first_u)),
-                    row(Some(*first_v)),
-                    row(Some(*second_u)),
-                    row(Some(*second_v)),
-                ) else {
-                    continue;
-                };
-                if first_u.variable_type != VariableType::U
-                    || first_v.variable_type != VariableType::V
-                    || first_u.key != first_v.key
-                    || second_u.variable_type != VariableType::Result
-                    || second_v.variable_type != VariableType::Result
-                    || second_u.key == second_v.key
-                    || ambiguous_point_ids.contains(&first_u.key)
-                {
-                    continue;
-                }
-                constraints
-                    .point_bindings
-                    .push(SectionEquationPointBinding {
-                        point: first_u.key,
-                        coordinates: [
-                            (second_u.variable_type, second_u.key),
-                            (second_v.variable_type, second_v.key),
-                        ],
-                    });
-            }
-            _ => {}
+        if let Some((first, second, result, coordinate)) =
+            midpoint_rows(equation, variables, ambiguous_point_ids)
+        {
+            constraints
+                .midpoints
+                .push(SectionEquationMidpointConstraint {
+                    first: (first.key, coordinate),
+                    second: (second.key, coordinate),
+                    result: (result.variable_type, result.key),
+                });
+        } else if let Some((first_u, second_u, second_v)) =
+            point_binding_rows(equation, variables, ambiguous_point_ids)
+        {
+            constraints
+                .point_bindings
+                .push(SectionEquationPointBinding {
+                    point: first_u.key,
+                    coordinates: [
+                        (second_u.variable_type, second_u.key),
+                        (second_v.variable_type, second_v.key),
+                    ],
+                });
         }
     }
     constraints
@@ -393,13 +432,7 @@ pub(super) fn reconcile_equation_value(
         return Err(());
     }
     match (stored, solved) {
-        (Some(stored), Some(solved))
-            if !(FiniteReal::new(stored))
-                .zip(FiniteReal::new(solved))
-                .is_some_and(|(first, second)| approximately_equal(first, second)) =>
-        {
-            Err(())
-        }
+        (Some(stored), Some(solved)) if !approximately_equal(stored, solved) => Err(()),
         (Some(stored), _) => Ok(Some(stored)),
         (_, Some(solved)) => Ok(Some(solved)),
         (None, None) => Ok(None),
@@ -416,34 +449,11 @@ pub(in crate::decode) fn section_equation_function_forty_two_midpoint_coordinate
         return Vec::new();
     };
     let scalar_equality_values = section_equation_scalar_equality_values(definition);
-    let row = |ordinal: Option<u32>| {
-        usize::try_from(ordinal?)
-            .ok()
-            .and_then(|ordinal| variables.rows.get(ordinal))
-    };
     equations
         .rows_without_opaque_values(variables)
         .filter_map(|equation| {
-            let [Some(first), Some(second), Some(result)] = equation.arguments.as_slice() else {
-                return None;
-            };
-            if equation.function_id != 42 {
-                return None;
-            }
-            let (Some(first), Some(second), Some(result)) =
-                (row(Some(*first)), row(Some(*second)), row(Some(*result)))
-            else {
-                return None;
-            };
-            if first.variable_type != second.variable_type
-                || !matches!(first.variable_type, VariableType::U | VariableType::V)
-                || result.variable_type != VariableType::Result
-                || ambiguous_point_ids.contains(&first.key)
-                || ambiguous_point_ids.contains(&second.key)
-            {
-                return None;
-            }
-            let coordinate = SectionAxis::from_variable(first.variable_type)?;
+            let (first, second, result, coordinate) =
+                midpoint_rows(equation, variables, ambiguous_point_ids)?;
             let solved = coordinates
                 .get(&first.key)
                 .and_then(|point| point[coordinate.index()])
@@ -453,13 +463,7 @@ pub(in crate::decode) fn section_equation_function_forty_two_midpoint_coordinate
                         .and_then(|point| point[coordinate.index()]),
                 )
                 .map(|(first, second)| f64::midpoint(first, second));
-            let result_variable = (result.variable_type, result.key);
-            let equality_value = scalar_equality_values
-                .get(&result_variable)
-                .copied()
-                .unwrap_or(Ok(None))
-                .ok()?;
-            let stored = reconcile_equation_value(result.value.value(), equality_value).ok()?;
+            let stored = equation_scalar_value(&scalar_equality_values, result).ok()?;
             let value = reconcile_equation_value(stored, solved).ok()?;
             Some(SectionFunctionFortyTwoMidpointCoordinate {
                 first: first.key,
@@ -484,59 +488,20 @@ pub(in crate::decode) fn section_equation_function_thirty_one_point_coordinate_r
         return Vec::new();
     };
     let scalar_equality_values = section_equation_scalar_equality_values(definition);
-    let row = |ordinal: Option<u32>| {
-        usize::try_from(ordinal?)
-            .ok()
-            .and_then(|ordinal| variables.rows.get(ordinal))
-    };
     equations
         .rows_without_opaque_values(variables)
         .filter_map(|equation| {
-            let [Some(first_u), Some(first_v), Some(second_u), Some(second_v)] =
-                equation.arguments.as_slice()
-            else {
-                return None;
-            };
-            if equation.function_id != 31 {
-                return None;
-            }
-            let (Some(first_u), Some(first_v), Some(second_u), Some(second_v)) = (
-                row(Some(*first_u)),
-                row(Some(*first_v)),
-                row(Some(*second_u)),
-                row(Some(*second_v)),
-            ) else {
-                return None;
-            };
-            if first_u.variable_type != VariableType::U
-                || first_v.variable_type != VariableType::V
-                || first_u.key != first_v.key
-                || second_u.variable_type != VariableType::Result
-                || second_v.variable_type != VariableType::Result
-                || second_u.key == second_v.key
-                || ambiguous_point_ids.contains(&first_u.key)
-            {
-                return None;
-            }
+            let (first_u, second_u, second_v) =
+                point_binding_rows(equation, variables, ambiguous_point_ids)?;
             let point = coordinates.get(&first_u.key).copied().unwrap_or([None; 2]);
-            let u_equality = scalar_equality_values
-                .get(&(second_u.variable_type, second_u.key))
-                .copied()
-                .unwrap_or(Ok(None))
-                .ok()?;
-            let v_equality = scalar_equality_values
-                .get(&(second_v.variable_type, second_v.key))
-                .copied()
-                .unwrap_or(Ok(None))
-                .ok()?;
             let values = [
                 reconcile_equation_value(
-                    reconcile_equation_value(second_u.value.value(), u_equality).ok()?,
+                    equation_scalar_value(&scalar_equality_values, second_u).ok()?,
                     point[0],
                 )
                 .ok()?,
                 reconcile_equation_value(
-                    reconcile_equation_value(second_v.value.value(), v_equality).ok()?,
+                    equation_scalar_value(&scalar_equality_values, second_v).ok()?,
                     point[1],
                 )
                 .ok()?,
@@ -568,10 +533,7 @@ pub(super) fn merge_scalar_value_candidate(
             let Some(stored) = *entry.get() else {
                 return;
             };
-            if !(FiniteReal::new(stored))
-                .zip(FiniteReal::new(value))
-                .is_some_and(|(first, second)| approximately_equal(first, second))
-            {
+            if !approximately_equal(stored, value) {
                 *entry.get_mut() = None;
             }
         }
@@ -595,19 +557,10 @@ pub(super) fn section_relation_radius_scalar_values(
         .filter(|table| feature_relation_table_complete(table))
         .flat_map(|table| &table.rows)
         .filter_map(|relation| {
-            if incidences.disabled(relation.relation_id)
-                || relation.relation_type != 14
-                || relation.sign != 1
-            {
+            if incidences.disabled(relation.relation_id) {
                 return None;
             }
-            let vectors = relation.operand_vectors?;
-            let [Some(radius), Some(0), Some(0), Some(0)] = vectors[0] else {
-                return None;
-            };
-            if vectors[1] != [Some(0); 4] || vectors[2] != [Some(15), Some(0), Some(0), Some(0)] {
-                return None;
-            }
+            let radius = relation.bound_radius()?;
             let dimension = dimensions
                 .rows
                 .get(usize::try_from(relation.dimension_id).ok()?)?;
@@ -710,11 +663,7 @@ pub(super) fn propagate_section_equation_scalar_equality_values(
             };
             match values.get(variable) {
                 Some(Some(value)) if value.is_finite() => {
-                    if variable_value.is_some_and(|stored| {
-                        !(FiniteReal::new(stored))
-                            .zip(FiniteReal::new(*value))
-                            .is_some_and(|(first, second)| approximately_equal(first, second))
-                    }) {
+                    if variable_value.is_some_and(|stored| !approximately_equal(stored, *value)) {
                         conflicting = true;
                         break;
                     }
@@ -727,11 +676,7 @@ pub(super) fn propagate_section_equation_scalar_equality_values(
                 None => {}
             }
             if let Some(value) = variable_value {
-                if component_value.is_some_and(|stored| {
-                    !(FiniteReal::new(stored))
-                        .zip(FiniteReal::new(value))
-                        .is_some_and(|(first, second)| approximately_equal(first, second))
-                }) {
+                if component_value.is_some_and(|stored| !approximately_equal(stored, value)) {
                     conflicting = true;
                     break;
                 }
@@ -771,9 +716,7 @@ pub(super) fn append_section_equation_auxiliary_coordinate_constraints(
             .get(&constraint.first)
             .zip(stored_coordinates.get(&constraint.second))
             .is_some_and(|(first, second)| {
-                !(FiniteReal::new(f64::midpoint(*first, *second)))
-                    .zip(FiniteReal::new(*value))
-                    .is_some_and(|(first, second)| approximately_equal(first, second))
+                !approximately_equal(f64::midpoint(*first, *second), *value)
             })
         {
             continue;
@@ -796,11 +739,7 @@ pub(super) fn append_section_equation_auxiliary_coordinate_constraints(
                 Some(Some(value)) => {
                     if stored_coordinates
                         .get(&(constraint.point, coordinate))
-                        .is_some_and(|stored| {
-                            !(FiniteReal::new(*stored))
-                                .zip(FiniteReal::new(*value))
-                                .is_some_and(|(first, second)| approximately_equal(first, second))
-                        })
+                        .is_some_and(|stored| !approximately_equal(*stored, *value))
                     {
                         invalid = true;
                         break;
@@ -848,11 +787,7 @@ pub(super) fn section_equation_scalar_values_from_coordinates(
     let mut derived = BTreeMap::<SectionScalarVariable, Option<f64>>::new();
     let compatible = |variable: SectionScalarVariable, value: f64| {
         !seed_values.contains_key(&variable)
-            || seed_values[&variable].is_some_and(|stored| {
-                (FiniteReal::new(stored))
-                    .zip(FiniteReal::new(value))
-                    .is_some_and(|(first, second)| approximately_equal(first, second))
-            })
+            || seed_values[&variable].is_some_and(|stored| approximately_equal(stored, value))
     };
     for constraint in constraints.midpoints {
         let (Some(Some(first)), Some(Some(second))) = (
@@ -976,8 +911,7 @@ pub(super) fn section_equation_scalar_equality_components(
     let mut deferred_function_five = Vec::<(
         SectionScalarVariable,
         SectionScalarVariable,
-        SectionScalarVariable,
-        Option<f64>,
+        &crate::feature::definitions::FeatureVariableRow,
     )>::new();
     for equation in equations
         .rows_without_opaque_values(variables)
@@ -991,26 +925,17 @@ pub(super) fn section_equation_scalar_equality_components(
             deferred_function_five.push((
                 (first.variable_type, first.key),
                 (second.variable_type, second.key),
-                (selector.variable_type, selector.key),
-                selector.value.value(),
+                selector,
             ));
             continue;
         }
-        let (2, [Some(first), Some(second)]) =
-            (equation.function_id, equation.arguments.as_slice())
-        else {
+        let (2, [first, second]) = (equation.function_id, equation.arguments.as_slice()) else {
             continue;
         };
-        let Some(first) = usize::try_from(*first)
-            .ok()
-            .and_then(|ordinal| variables.rows.get(ordinal))
-        else {
+        let Some(first) = variable_row_at(variables, *first) else {
             continue;
         };
-        let Some(second) = usize::try_from(*second)
-            .ok()
-            .and_then(|ordinal| variables.rows.get(ordinal))
-        else {
+        let Some(second) = variable_row_at(variables, *second) else {
             continue;
         };
         if first.variable_type != second.variable_type
@@ -1027,13 +952,10 @@ pub(super) fn section_equation_scalar_equality_components(
 
     let base_components = scalar_equality_components(&adjacency);
     let base_values = scalar_equality_values_for_components(&variables.rows, &base_components);
-    for (first, second, selector, stored_selector) in deferred_function_five {
-        let equality_value = base_values.get(&selector).copied().unwrap_or(Ok(None));
+    for (first, second, selector) in deferred_function_five {
         if !matches!(
-            equality_value
-                .ok()
-                .and_then(|value| reconcile_equation_value(stored_selector, value).ok()),
-            Some(Some(value)) if value == 0.0
+            equation_scalar_value(&base_values, selector),
+            Ok(Some(value)) if value == 0.0
         ) {
             continue;
         }
@@ -1239,26 +1161,21 @@ fn section_equation_radial_constraint_rows_with_scalar_values(
         return Vec::new();
     };
     let scalar_equality_values = section_equation_scalar_equality_values(definition);
-    equations.rows_without_opaque_values(variables)
+    equations
+        .rows_without_opaque_values(variables)
         .filter(|equation| equation.function_id == 0 && equation.arguments.len() == 6)
         .filter_map(|equation| {
-            let [
-                Some(first_u),
-                Some(first_v),
-                Some(second_u),
-                Some(second_v),
-                Some(radius),
-                Some(angle),
-            ] = equation.arguments.as_slice()
+            let [first_u, first_v, second_u, second_v, radius, angle] =
+                equation.arguments.as_slice()
             else {
                 return None;
             };
-            let first_u = variables.rows.get(usize::try_from(*first_u).ok()?)?;
-            let first_v = variables.rows.get(usize::try_from(*first_v).ok()?)?;
-            let second_u = variables.rows.get(usize::try_from(*second_u).ok()?)?;
-            let second_v = variables.rows.get(usize::try_from(*second_v).ok()?)?;
-            let radius = variables.rows.get(usize::try_from(*radius).ok()?)?;
-            let angle = variables.rows.get(usize::try_from(*angle).ok()?)?;
+            let first_u = variable_row_at(variables, *first_u)?;
+            let first_v = variable_row_at(variables, *first_v)?;
+            let second_u = variable_row_at(variables, *second_u)?;
+            let second_v = variable_row_at(variables, *second_v)?;
+            let radius = variable_row_at(variables, *radius)?;
+            let angle = variable_row_at(variables, *angle)?;
             if first_u.variable_type != VariableType::U
                 || first_v.variable_type != VariableType::V
                 || second_u.variable_type != VariableType::U
@@ -1266,20 +1183,21 @@ fn section_equation_radial_constraint_rows_with_scalar_values(
                 || first_u.key != first_v.key
                 || second_u.key != second_v.key
                 || first_u.key == second_u.key
-                || !matches!(radius.variable_type, VariableType::Dimension | VariableType::Radius)
-                || !matches!(angle.variable_type, VariableType::Parameter | VariableType::Result)
+                || !matches!(
+                    radius.variable_type,
+                    VariableType::Dimension | VariableType::Radius
+                )
+                || !matches!(
+                    angle.variable_type,
+                    VariableType::Parameter | VariableType::Result
+                )
                 || ambiguous_point_ids.contains(&first_u.key)
                 || ambiguous_point_ids.contains(&second_u.key)
             {
                 return None;
             }
             let scalar_value = |row: &crate::feature::definitions::FeatureVariableRow| {
-                let equality_value = scalar_equality_values
-                    .get(&(row.variable_type, row.key))
-                    .copied()
-                    .unwrap_or(Ok(None))
-                    .ok()?;
-                let resolved = reconcile_equation_value(row.value.value(), equality_value).ok()?;
+                let resolved = equation_scalar_value(&scalar_equality_values, row).ok()?;
                 let Some(scalar_values) = scalar_values else {
                     return Some(resolved);
                 };
@@ -1298,12 +1216,12 @@ fn section_equation_radial_constraint_rows_with_scalar_values(
             };
             let active = incidences.activity(equation.equation_id);
             if active != Some(false) {
-                let first_point = coordinates.get(&first_u.key).and_then(|point| {
-                    Some([point[0]?, point[1]?])
-                });
-                let second_point = coordinates.get(&second_u.key).and_then(|point| {
-                    Some([point[0]?, point[1]?])
-                });
+                let first_point = coordinates
+                    .get(&first_u.key)
+                    .and_then(|point| Some([point[0]?, point[1]?]));
+                let second_point = coordinates
+                    .get(&second_u.key)
+                    .and_then(|point| Some([point[0]?, point[1]?]));
                 if let (Some(first), Some(second)) = (first_point, second_point) {
                     if !first.into_iter().chain(second).all(f64::is_finite) {
                         return None;
@@ -1314,9 +1232,9 @@ fn section_equation_radial_constraint_rows_with_scalar_values(
                         .get()
                         .max(radius_value.map_or(0.0, NonNegativeLength::get))
                         .max(1.0);
-                    if radius_value
-                        .is_some_and(|value| (value.get() - distance.get()).abs() > EPS_RADIAL_VALUE * scale)
-                    {
+                    if radius_value.is_some_and(|value| {
+                        (value.get() - distance.get()).abs() > EPS_RADIAL_VALUE * scale
+                    }) {
                         return None;
                     }
                     radius_value.get_or_insert(distance);
@@ -1325,8 +1243,7 @@ fn section_equation_radial_constraint_rows_with_scalar_values(
                         if angle_value.is_some_and(|value| {
                             let difference =
                                 (value.get() - derived_angle).rem_euclid(std::f64::consts::TAU);
-                            difference.min(std::f64::consts::TAU - difference)
-                                > EPS_RADIAL_ANGLE
+                            difference.min(std::f64::consts::TAU - difference) > EPS_RADIAL_ANGLE
                         }) {
                             return None;
                         }
@@ -1345,7 +1262,8 @@ fn section_equation_radial_constraint_rows_with_scalar_values(
                 offset: equation.offset,
                 active,
             })
-        }).collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>()
 }
 
 #[cfg(test)]
@@ -1473,28 +1391,12 @@ pub(in crate::decode) fn section_equation_function_five_scalar_equality_rows(
                 &equation.arguments,
                 &variables.rows,
             )?;
-            let selector_value = reconcile_equation_value(
-                selector.value.value(),
-                scalar_equality_values
-                    .get(&(selector.variable_type, selector.key))
-                    .copied()
-                    .unwrap_or(Ok(None))
-                    .ok()?,
-            )
-            .ok()?;
+            let selector_value = equation_scalar_value(&scalar_equality_values, selector).ok()?;
             if selector_value != Some(0.0) {
                 return None;
             }
             for scalar in [first, second] {
-                reconcile_equation_value(
-                    scalar.value.value(),
-                    scalar_equality_values
-                        .get(&(scalar.variable_type, scalar.key))
-                        .copied()
-                        .unwrap_or(Ok(None))
-                        .ok()?,
-                )
-                .ok()?;
+                equation_scalar_value(&scalar_equality_values, scalar).ok()?;
             }
             Some(SectionFunctionFiveScalarEquality {
                 first: (first.variable_type, first.key),
@@ -1536,63 +1438,28 @@ pub(in crate::decode) fn section_equation_function_sixteen_angle_difference_rows
         return Vec::new();
     };
     let scalar_equality_values = section_equation_scalar_equality_values(definition);
-    let row = |ordinal: u32| {
-        usize::try_from(ordinal)
-            .ok()
-            .and_then(|ordinal| variables.rows.get(ordinal))
-    };
     equations
         .rows_without_opaque_values(variables)
         .filter_map(|equation| {
             if equation.function_id != 16 || equation.arguments.len() != 4 {
                 return None;
             }
-            let [Some(first), Some(second), Some(difference), Some(selector)] =
-                equation.arguments.as_slice()
-            else {
+            let [first, second, difference, selector] = equation.arguments.as_slice() else {
                 return None;
             };
-            let (Some(first), Some(second), Some(difference), Some(selector)) =
-                (row(*first), row(*second), row(*difference), row(*selector))
-            else {
+            let (Some(first), Some(second), Some(difference), Some(selector)) = (
+                variable_row_at(variables, *first),
+                variable_row_at(variables, *second),
+                variable_row_at(variables, *difference),
+                variable_row_at(variables, *selector),
+            ) else {
                 return None;
             };
-            let first_value = reconcile_equation_value(
-                first.value.value(),
-                scalar_equality_values
-                    .get(&(first.variable_type, first.key))
-                    .copied()
-                    .unwrap_or(Ok(None))
-                    .ok()?,
-            )
-            .ok()?;
-            let second_value = reconcile_equation_value(
-                second.value.value(),
-                scalar_equality_values
-                    .get(&(second.variable_type, second.key))
-                    .copied()
-                    .unwrap_or(Ok(None))
-                    .ok()?,
-            )
-            .ok()?;
-            let difference_value = reconcile_equation_value(
-                difference.value.value(),
-                scalar_equality_values
-                    .get(&(difference.variable_type, difference.key))
-                    .copied()
-                    .unwrap_or(Ok(None))
-                    .ok()?,
-            )
-            .ok()?;
-            let selector_value = reconcile_equation_value(
-                selector.value.value(),
-                scalar_equality_values
-                    .get(&(selector.variable_type, selector.key))
-                    .copied()
-                    .unwrap_or(Ok(None))
-                    .ok()?,
-            )
-            .ok()?;
+            let first_value = equation_scalar_value(&scalar_equality_values, first).ok()?;
+            let second_value = equation_scalar_value(&scalar_equality_values, second).ok()?;
+            let difference_value =
+                equation_scalar_value(&scalar_equality_values, difference).ok()?;
+            let selector_value = equation_scalar_value(&scalar_equality_values, selector).ok()?;
             if first.variable_type != VariableType::Parameter
                 || second.variable_type != VariableType::Parameter
                 || difference.variable_type != VariableType::Dimension
@@ -1612,11 +1479,7 @@ pub(in crate::decode) fn section_equation_function_sixteen_angle_difference_rows
                 return None;
             }
             if difference_value.is_some_and(|stored| {
-                !stored.is_finite()
-                    || stored < 0.0
-                    || !(FiniteReal::new(stored))
-                        .zip(FiniteReal::new(value))
-                        .is_some_and(|(first, second)| approximately_equal(first, second))
+                !stored.is_finite() || stored < 0.0 || !approximately_equal(stored, value)
             }) {
                 return None;
             }
@@ -1671,43 +1534,38 @@ pub(in crate::decode) fn section_equation_function_forty_three_axis_distance_row
         return Vec::new();
     };
     let scalar_equality_values = section_equation_scalar_equality_values(definition);
-    let row = |ordinal: u32| {
-        usize::try_from(ordinal)
-            .ok()
-            .and_then(|ordinal| variables.rows.get(ordinal))
-    };
     equations.rows_without_opaque_values(variables)
         .filter_map(|equation| {
             if equation.function_id != 43 || equation.arguments.len() != 8 {
                 return None;
             }
             let [
-                Some(first_u),
-                Some(first_v),
-                Some(second_u),
-                Some(second_v),
-                Some(first_auxiliary),
-                Some(second_auxiliary),
-                Some(distance),
-                Some(final_auxiliary),
+                first_u,
+                first_v,
+                second_u,
+                second_v,
+                first_auxiliary,
+                second_auxiliary,
+                distance,
+                final_auxiliary,
             ] = equation.arguments.as_slice()
             else {
                 return None;
             };
             let (Some(first_u), Some(first_v), Some(second_u), Some(second_v)) = (
-                row(*first_u),
-                row(*first_v),
-                row(*second_u),
-                row(*second_v),
+                variable_row_at(variables, *first_u),
+                variable_row_at(variables, *first_v),
+                variable_row_at(variables, *second_u),
+                variable_row_at(variables, *second_v),
             ) else {
                 return None;
             };
             let (Some(first_auxiliary), Some(second_auxiliary), Some(distance), Some(final_auxiliary)) =
                 (
-                    row(*first_auxiliary),
-                    row(*second_auxiliary),
-                    row(*distance),
-                    row(*final_auxiliary),
+                    variable_row_at(variables, *first_auxiliary),
+                    variable_row_at(variables, *second_auxiliary),
+                    variable_row_at(variables, *distance),
+                    variable_row_at(variables, *final_auxiliary),
                 )
             else {
                 return None;
@@ -1736,34 +1594,26 @@ pub(in crate::decode) fn section_equation_function_forty_three_axis_distance_row
             {
                 return None;
             }
-            let auxiliary_value = |row: &crate::feature::definitions::FeatureVariableRow| {
-                reconcile_equation_value(
-                    row.value.value(),
-                    scalar_equality_values
-                        .get(&(row.variable_type, row.key))
-                        .copied()
-                        .unwrap_or(Ok(None))
-                        .ok()?,
-                )
-                .ok()
-            };
             let auxiliary_values = [
-                (first_auxiliary, auxiliary_value(first_auxiliary)?),
-                (second_auxiliary, auxiliary_value(second_auxiliary)?),
-                (final_auxiliary, auxiliary_value(final_auxiliary)?),
+                (
+                    first_auxiliary,
+                    equation_scalar_value(&scalar_equality_values, first_auxiliary).ok()?,
+                ),
+                (
+                    second_auxiliary,
+                    equation_scalar_value(&scalar_equality_values, second_auxiliary).ok()?,
+                ),
+                (
+                    final_auxiliary,
+                    equation_scalar_value(&scalar_equality_values, final_auxiliary).ok()?,
+                ),
             ];
             if auxiliary_values.into_iter().any(|(row, value)| {
                 value.is_some_and(|value| row.variable_type == VariableType::Selector && value.abs() > EPS_AXIS_ZERO)
             }) {
                 return None;
             }
-            let distance_equality = scalar_equality_values
-                .get(&(distance.variable_type, distance.key))
-                .copied()
-                .unwrap_or(Ok(None))
-                .ok()?;
-            let distance_value =
-                reconcile_equation_value(distance.value.value(), distance_equality).ok()?;
+            let distance_value = equation_scalar_value(&scalar_equality_values, distance).ok()?;
             let first = coordinates
                 .get(&first_u.key)
                 .and_then(|point| Some([point[0]?, point[1]?]))?;

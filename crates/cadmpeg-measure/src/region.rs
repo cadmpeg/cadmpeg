@@ -18,7 +18,6 @@ mod periodic;
 pub(crate) use finite::FiniteContext;
 pub(crate) use membership::Indicator;
 
-use cadmpeg_ir::math::planar::ray_crosses;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::topology::{Face, FaceLoops};
 
@@ -46,15 +45,16 @@ pub(crate) struct LoopIntegral {
 
 pub(crate) fn winding_number(polyline: &[[f64; 2]], point: [f64; 2]) -> i64 {
     let p = Point2::new(point[0], point[1]);
-    let mut winding = 0_i64;
-    for (index, a) in polyline.iter().enumerate() {
-        let b = polyline[(index + 1) % polyline.len()];
-        let (a, b) = (Point2::new(a[0], a[1]), Point2::new(b[0], b[1]));
-        if ray_crosses(p, a, b) {
-            winding += if b.v > a.v { 1 } else { -1 };
-        }
-    }
-    winding
+    let segments =
+        polyline.windows(2).map(
+            |pair| cadmpeg_ir::numeric::planar::segment::PlanarSegment::Line {
+                start: Point2::new(pair[0][0], pair[0][1]),
+                end: Point2::new(pair[1][0], pair[1][1]),
+            },
+        );
+    i64::from(cadmpeg_ir::numeric::planar::segment::loop_winding(
+        p, segments,
+    ))
 }
 
 pub(crate) fn winding(resolved: &ResolvedLoop<'_>, shape: Option<&LoopShape>) -> Winding {
@@ -230,7 +230,7 @@ fn planar(
         }
         members.push((*index, shape));
     }
-    let outer = &members[nesting(&members, |(_, a), (_, b)| contains_sample(a, b))?].0;
+    let outer = &members[nesting(&members, |(_, a), (_, b)| Ok(contains_sample(a, b)))?].0;
     let mut loops = vec![
         LoopRegion {
             role: LoopRole::Vertex,
@@ -295,7 +295,7 @@ fn loop_sample(points: &[[f64; 2]], closed: bool) -> Option<[f64; 2]> {
         .map(|(a, b)| [a[0].midpoint(b[0]), a[1].midpoint(b[1])])
 }
 
-fn nesting<T>(rings: &[T], contains: impl Fn(&T, &T) -> bool) -> Measure<usize> {
+fn nesting<T>(rings: &[T], contains: impl Fn(&T, &T) -> Measure<bool>) -> Measure<usize> {
     let mut outer = None;
     let mut nested = Vec::new();
     for (i, ring) in rings.iter().enumerate() {
@@ -306,7 +306,7 @@ fn nesting<T>(rings: &[T], contains: impl Fn(&T, &T) -> bool) -> Measure<usize> 
             if i == j {
                 continue;
             }
-            if contains(ring, other) {
+            if contains(ring, other)? {
                 multiple |= first.replace(j).is_some();
             } else {
                 all = false;

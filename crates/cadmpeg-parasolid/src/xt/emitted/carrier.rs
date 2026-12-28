@@ -7,7 +7,7 @@
 use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::BTreeMap;
 
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::CurveId;
@@ -20,7 +20,7 @@ pub const LINEAR_RESOLUTION_MM: f64 = 1.0e-5;
 /// One exact curve carrier and its record extent.
 pub struct CurveCarrier {
     pub(crate) geometry: CurveGeometry,
-    pub(crate) parameter_range: Option<cadmpeg_ir::units::FiniteVector<2>>,
+    pub(crate) parameter_range: Option<cadmpeg_ir::scalar::FiniteVector<2>>,
 }
 
 fn chart_point(nodes: &[(f64, Point3)], parameter: f64) -> Option<Point3> {
@@ -365,7 +365,7 @@ impl IntersectionCarrier {
         Some(Self {
             carrier: CurveCarrier {
                 geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-                parameter_range: Some(cadmpeg_ir::units::FiniteVector::new(range)?),
+                parameter_range: Some(cadmpeg_ir::scalar::FiniteVector::new(range)?),
             },
             support_data: IntersectionSupportData {
                 supports: self.support_data.supports,

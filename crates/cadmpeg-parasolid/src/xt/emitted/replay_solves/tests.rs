@@ -410,7 +410,7 @@ fn support_deviation_and_endpoint_memo_invalidation() {
     assert_ne!(
         solves.support_surface_stamp(&surface_a),
         solves.support_surface_stamp(&surface_neg_zero),
-        "signed zero in surface origin must change SupportStamp"
+        "signed zero in surface origin must change the key"
     );
 
     let calls = Cell::new(0_usize);
@@ -537,7 +537,7 @@ fn support_deviation_and_endpoint_memo_invalidation() {
         }
     });
 
-    let endpoint_key = |doc: &cadmpeg_ir::CadIr, at: &ReplaySolves| -> SupportEndpointKey {
+    let endpoint_key = |doc: &cadmpeg_ir::CadIr| -> CompactInputKey {
         let index = ModelIndex::build(doc);
         let owner = index.curves(int_curve_id.as_str(), StandardIndex).unwrap();
         let proc_curve = &doc.geometry.procedural_curves[proc_slot];
@@ -547,20 +547,35 @@ fn support_deviation_and_endpoint_memo_invalidation() {
             panic!("expected intersection curve");
         };
         let cache_fit = cache.as_ref().map(|c| c.fit_tolerance().get());
-        SupportEndpointKey::from_inputs(at, &index, owner, context, cache_fit).unwrap()
+        CompactInputKey::from_support_endpoints(&index, owner, context, cache_fit).unwrap()
     };
 
     let ok_policy = DecodePolicy::default();
     let ok_ctx = DecodeContext::new(&arena, &ok_policy, DecodeDepth::Design);
-    let key1 = endpoint_key(&ir, &s1);
+    let key1 = endpoint_key(&ir);
     assert_eq!(s1.cached_support_endpoint_check(&ok_ctx, &key1), None);
-    s1.record_support_endpoint_check(&ok_ctx, Some(key1), 0b11);
+    let ((), trace) = ok_ctx.record_trace(|| {
+        ok_ctx.admit_optional(0, 1, "endpoint-check").unwrap();
+    });
+    s1.record_support_endpoint_check(&ok_ctx, key1, 0b11, trace);
     assert_eq!(s1.cached_support_endpoint_check(&ok_ctx, &key1), Some(0b11));
     assert_eq!(s2.cached_support_endpoint_check(&ok_ctx, &key1), Some(0b11));
+    let zero_entity_policy = DecodePolicy {
+        limits: ResourceLimits {
+            max_entities: 0,
+            ..ResourceLimits::default()
+        },
+    };
+    let tight_ctx = DecodeContext::new(&arena, &zero_entity_policy, DecodeDepth::Design);
+    assert_eq!(
+        s2.cached_support_endpoint_check(&tight_ctx, &key1),
+        None,
+        "cached endpoint check must reject when ctx cannot afford its recorded trace"
+    );
 
     let mut ir_tol = ir.clone();
     ir_tol.tolerances.linear = PositiveLength::new(ir.tolerances.linear.get() * 2.0).unwrap();
-    let key_tol = endpoint_key(&ir_tol, &s2);
+    let key_tol = endpoint_key(&ir_tol);
     assert_ne!(key_tol, key1);
     assert_eq!(s2.cached_support_endpoint_check(&ok_ctx, &key_tol), None);
 
@@ -587,7 +602,7 @@ fn support_deviation_and_endpoint_memo_invalidation() {
             .unwrap();
         }
     });
-    let key_pcurve = endpoint_key(&ir_pcurve, &s2);
+    let key_pcurve = endpoint_key(&ir_pcurve);
     assert_ne!(key_pcurve, key1);
     assert_eq!(s2.cached_support_endpoint_check(&ok_ctx, &key_pcurve), None);
 
@@ -607,7 +622,7 @@ fn support_deviation_and_endpoint_memo_invalidation() {
         .find(|s| s.id == target_surface_id)
         .unwrap();
     surface_slot.geometry = surface_b;
-    let key_surface = endpoint_key(&ir_surface, &s2);
+    let key_surface = endpoint_key(&ir_surface);
     assert_ne!(key_surface, key1);
     assert_eq!(
         s2.cached_support_endpoint_check(&ok_ctx, &key_surface),
@@ -617,7 +632,8 @@ fn support_deviation_and_endpoint_memo_invalidation() {
     assert!(refused_ctx.retain_bytes(1, "fuse").is_err());
     assert!(refused_ctx.resource_refusal().is_some());
     assert_eq!(s2.cached_support_endpoint_check(&refused_ctx, &key1), None);
-    s2.record_support_endpoint_check(&refused_ctx, Some(key_tol), 0b01);
+    let ((), refused_trace) = refused_ctx.record_trace(|| {});
+    s2.record_support_endpoint_check(&refused_ctx, key_tol, 0b01, refused_trace);
     assert_eq!(s2.cached_support_endpoint_check(&ok_ctx, &key_tol), None);
 }
 
@@ -719,4 +735,528 @@ fn a_digest_scope_keeps_the_key_of_a_surface_and_restores_the_outer_scope() {
         assert_eq!(digests(), Some(1));
     }
     assert_eq!(digests(), None);
+}
+
+#[test]
+fn a_rolling_fit_is_solved_again_for_other_boundary_samples_only_on_a_closed_spine() {
+    use cadmpeg_ir::geometry::analytic::CircleCurve;
+
+    let solved = |solved| SurfaceGeometry::Solved(solved);
+    let floor = solved(plane());
+    let wall = solved(SolvedSurfaceGeometry::Plane(
+        PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+    ));
+    let straight = line();
+    let round = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+        CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 1.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        )
+        .unwrap(),
+    ));
+    let vertices = [Point3::new(0.0, 1.0, 0.0), Point3::new(1.0, 1.0, 0.0)];
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    for (spine, fits) in [(&straight, 1), (&round, 2)] {
+        let replay = ReplaySolves::default();
+        let spines = blend_fit::SolvedSpines::default();
+        for middle in [0.25, 0.75] {
+            let boundary = [vertices[0], Point3::new(middle, 1.0, 0.0), vertices[1]];
+            let points = FacePoints {
+                vertices: &vertices,
+                boundary: &boundary,
+            };
+            let sides = [Side::Surface(&floor), Side::Surface(&wall)];
+            drop(
+                ReplaySolves::fit_rolling(Some(&replay), &ctx, spine, sides, 1.0, points, &spines)
+                    .unwrap(),
+            );
+        }
+        assert_eq!(read_lock(&replay.shared.rolling).entries.len(), fits);
+    }
+}
+
+#[test]
+fn torus_parameter_frame_reversed_separates_key_sink_and_endpoint_mask() {
+    use cadmpeg_ir::document::CadIr;
+    use cadmpeg_ir::geometry::analytic::{CircleCurve, TorusSurface};
+    use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+    use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry};
+    use cadmpeg_ir::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
+    use cadmpeg_ir::geometry::{
+        Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
+        SurfaceGeometry,
+    };
+    use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, SurfaceId};
+    use cadmpeg_ir::index::{ModelIndex, StandardIndex};
+    use cadmpeg_ir::math::{Point2, Point3, Vector3};
+
+    use crate::xt::emitted::project::site::clear_off_contract_support_pcurves_with_solves;
+
+    let torus_surface = |parameter_frame_reversed: bool| {
+        SolvedSurfaceGeometry::Torus(TorusSurface::with_parameter_frame_reversed(
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            cadmpeg_ir::scalar::OrthonormalFrame3::new(
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+            cadmpeg_ir::scalar::PositiveLength::new(10.0).unwrap(),
+            cadmpeg_ir::scalar::NonZeroLength::from(
+                cadmpeg_ir::scalar::PositiveLength::new(2.0).unwrap(),
+            ),
+            parameter_frame_reversed,
+        ))
+    };
+    let torus_endpoint_ir = |parameter_frame_reversed: bool| {
+        let mut ir = CadIr::empty();
+        let surface_id = SurfaceId::mint("test:torus:surface#1").unwrap();
+        let curve_id = CurveId::mint("test:torus:curve#1").unwrap();
+        let proc_id = ProceduralCurveId::mint("test:torus:proc#1").unwrap();
+        ir.geometry.surfaces.push(Surface::new(
+            surface_id.clone(),
+            SurfaceGeometry::Solved(torus_surface(parameter_frame_reversed)),
+        ));
+        // Circle of radius 12 matches the positive torus at v=0 (major 10 + minor 2 = 12),
+        // and misses the reversed-frame torus at v=0 (which evaluates to (u+pi, pi-v), radius 8).
+        let circle = CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            12.0,
+        )
+        .unwrap();
+        ir.geometry.curves.push(Curve {
+            parameter_range: Some(
+                cadmpeg_ir::scalar::IncreasingParameterInterval::new([0.0, 0.5]).unwrap(),
+            ),
+            ..Curve::new(
+                curve_id,
+                CurveGeometry::Procedural {
+                    construction: proc_id.clone(),
+                    cache: Some(SolvedCurveGeometry::Circle(circle)),
+                },
+            )
+        });
+        let pcurve = SupportPcurve {
+            geometry: PcurveGeometry::Line(
+                LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).unwrap(),
+            ),
+            parameter_range: None,
+        };
+        let context = IntcurveSupportContext::try_new(
+            [
+                IntcurveSupportSide {
+                    surface: Some(surface_id),
+                    pcurve: Some(pcurve),
+                    ..IntcurveSupportSide::new()
+                },
+                IntcurveSupportSide::new(),
+            ],
+            [0.0, 0.5],
+            [Vec::new(), Vec::new(), Vec::new()],
+        )
+        .unwrap();
+        ir.geometry.procedural_curves.push(ProceduralCurve::new(
+            proc_id,
+            ProceduralCurveDefinition::Intersection {
+                context,
+                asm: None,
+                cache: None,
+            },
+        ));
+        ir
+    };
+    let endpoint_key = |ir: &CadIr| {
+        let index = ModelIndex::build(ir);
+        let proc_curve = &ir.geometry.procedural_curves[0];
+        let owner = index
+            .curves(ir.geometry.curves[0].id.as_str(), StandardIndex)
+            .unwrap();
+        let ProceduralCurveDefinition::Intersection { context, .. } = proc_curve.definition()
+        else {
+            panic!("expected intersection curve");
+        };
+        CompactInputKey::from_support_endpoints(&index, owner, context, None).unwrap()
+    };
+
+    let pos_geom = torus_surface(false);
+    let neg_geom = torus_surface(true);
+    let mut pos_key = CompactInputKey::default();
+    let mut neg_key = CompactInputKey::default();
+    pos_key.surface(&pos_geom).unwrap();
+    neg_key.surface(&neg_geom).unwrap();
+    assert_ne!(
+        pos_key, neg_key,
+        "KeySink::surface must distinguish positive and reversed-frame tori"
+    );
+
+    let baseline = Arc::new(StateBaseline::for_test(&[(10, 0), (20, 1)]));
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+
+    let pos_ir = torus_endpoint_ir(false);
+    let neg_ir = torus_endpoint_ir(true);
+
+    // Cold diagnostic control: real geometry answers differ.
+    let mut pos_cold = pos_ir.clone();
+    let mut neg_cold = neg_ir.clone();
+    assert_eq!(
+        clear_off_contract_support_pcurves_with_solves(&ctx, &mut pos_cold, None).unwrap(),
+        0
+    );
+    assert_eq!(
+        clear_off_contract_support_pcurves_with_solves(&ctx, &mut neg_cold, None).unwrap(),
+        1
+    );
+
+    // Stamps and endpoint keys must not collide.
+    let probe = ReplaySolves::default();
+    assert_ne!(
+        probe.support_surface_stamp(&SurfaceGeometry::Solved(pos_geom)),
+        probe.support_surface_stamp(&SurfaceGeometry::Solved(neg_geom))
+    );
+    assert_ne!(endpoint_key(&pos_ir), endpoint_key(&neg_ir));
+
+    // Order A: warming positive must not suppress clearing negative.
+    let solves_pos_first = ReplaySolves::default();
+    let mut a1 = pos_ir.clone();
+    let mut a2 = neg_ir.clone();
+    assert_eq!(
+        clear_off_contract_support_pcurves_with_solves(
+            &ctx,
+            &mut a1,
+            Some(&solves_pos_first.at_mark(&baseline, 10)),
+        )
+        .unwrap(),
+        0
+    );
+    assert_eq!(
+        clear_off_contract_support_pcurves_with_solves(
+            &ctx,
+            &mut a2,
+            Some(&solves_pos_first.at_mark(&baseline, 20)),
+        )
+        .unwrap(),
+        1
+    );
+
+    // Order B: warming negative must not clear positive.
+    let solves_neg_first = ReplaySolves::default();
+    let mut b1 = neg_ir;
+    let mut b2 = pos_ir;
+    assert_eq!(
+        clear_off_contract_support_pcurves_with_solves(
+            &ctx,
+            &mut b1,
+            Some(&solves_neg_first.at_mark(&baseline, 10)),
+        )
+        .unwrap(),
+        1
+    );
+    assert_eq!(
+        clear_off_contract_support_pcurves_with_solves(
+            &ctx,
+            &mut b2,
+            Some(&solves_neg_first.at_mark(&baseline, 20)),
+        )
+        .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn rejected_lookup_point_chart_does_not_update_used_or_steer_eviction() {
+    let key_word = |word: u64| {
+        let mut key = CompactInputKey::default();
+        key.add([word].into_iter()).unwrap();
+        key
+    };
+    let point_chart_bytes_payload = |bytes: usize| -> PointChartSolve {
+        let len = bytes / std::mem::size_of::<f64>();
+        Some(Arc::from(vec![0.0_f64; len]))
+    };
+
+    let arena = DecodeArena::new();
+    let generous = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let tight_policy = DecodePolicy {
+        limits: ResourceLimits {
+            max_entities: 0,
+            ..ResourceLimits::default()
+        },
+    };
+    let tight = DecodeContext::new(&arena, &tight_policy, DecodeDepth::Design);
+    let solves = ReplaySolves::default();
+    let payload = point_chart_bytes_payload(3 * 1024 * 1024);
+
+    let (_, trace_a) = generous.record_trace(|| {
+        generous.charge_entities(1, "point chart A").unwrap();
+    });
+    let (_, trace_b) = generous.record_trace(|| {});
+    let key_a = key_word(1);
+    let key_b = key_word(2);
+    let key_c = key_word(3);
+    solves.store_point_chart(&generous, key_a, payload.clone(), trace_a);
+    solves.store_point_chart(&generous, key_b, payload.clone(), trace_b);
+
+    solves.next_state();
+    assert!(solves.lookup_point_chart(&tight, &key_a).is_none());
+    let used_a = read_lock(&solves.shared.point_charts)
+        .entries
+        .get(&key_a)
+        .unwrap()
+        .used
+        .load(Ordering::Relaxed);
+    let used_b = read_lock(&solves.shared.point_charts)
+        .entries
+        .get(&key_b)
+        .unwrap()
+        .used
+        .load(Ordering::Relaxed);
+    assert_eq!(used_a, 0, "rejected lookup_point_chart must not bump used");
+    assert_eq!(used_b, 0);
+
+    // Accepted lookup bumps used so A survives instead of B.
+    let state_2 = solves
+        .shared
+        .point_chart_budget
+        .state
+        .load(Ordering::Relaxed);
+    assert_eq!(state_2, 1);
+    assert!(solves.lookup_point_chart(&generous, &key_b).is_some());
+    assert_eq!(
+        read_lock(&solves.shared.point_charts)
+            .entries
+            .get(&key_b)
+            .unwrap()
+            .used
+            .load(Ordering::Relaxed),
+        state_2
+    );
+
+    let (_, trace_c) = generous.record_trace(|| {});
+    solves.store_point_chart(&generous, key_c, payload, trace_c);
+    let entries = read_lock(&solves.shared.point_charts);
+    assert!(!entries.entries.contains_key(&key_a));
+    assert!(entries.entries.contains_key(&key_b));
+    assert!(entries.entries.contains_key(&key_c));
+}
+
+#[test]
+fn rejected_lookup_intersection_support_uv_does_not_update_used() {
+    use crate::xt::carrier::intersection::{SupportUv, SupportUvLane};
+    use cadmpeg_ir::scalar::FiniteVector;
+
+    let key_word = |word: u64| {
+        let mut key = CompactInputKey::default();
+        key.add([word].into_iter()).unwrap();
+        key
+    };
+    let support_uv_bytes_payload = |bytes: usize| -> (SupportUv, usize) {
+        let count = bytes / std::mem::size_of::<[f64; 2]>();
+        let lane =
+            SupportUvLane::from_checked(vec![FiniteVector::new([0.0, 0.0]).unwrap(); count], count)
+                .expect("valid lane");
+        ([Some(lane), None], 1)
+    };
+
+    for reject_via_can_charge in [true, false] {
+        let arena = DecodeArena::new();
+        let generous = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+        let tight_policy = DecodePolicy {
+            limits: ResourceLimits {
+                max_entities: 0,
+                ..ResourceLimits::default()
+            },
+        };
+        let tight = DecodeContext::new(&arena, &tight_policy, DecodeDepth::Design);
+        let solves = ReplaySolves::default();
+        let payload = support_uv_bytes_payload(384 * 1024);
+
+        let (_, trace_a) = generous.record_trace(|| {
+            if !reject_via_can_charge {
+                generous.charge_entities(1, "support uv A").unwrap();
+            }
+        });
+        let (_, trace_b) = generous.record_trace(|| {});
+        let key_a = key_word(11);
+        let key_b = key_word(12);
+        let key_c = key_word(13);
+        solves.store_intersection_support_uv(&generous, key_a, payload.clone(), trace_a);
+        solves.store_intersection_support_uv(&generous, key_b, payload.clone(), trace_b);
+
+        solves.next_state();
+        let hit = if reject_via_can_charge {
+            solves.lookup_intersection_support_uv(&generous, &key_a, |_| false)
+        } else {
+            solves.lookup_intersection_support_uv(&tight, &key_a, |_| true)
+        };
+        assert!(hit.is_none());
+        let used_a = read_lock(&solves.shared.intersection_support_uvs)
+            .entries
+            .get(&key_a)
+            .unwrap()
+            .used
+            .load(Ordering::Relaxed);
+        assert_eq!(
+            used_a, 0,
+            "rejected lookup (can_charge_reject={reject_via_can_charge}) must not bump used"
+        );
+
+        // Accepted lookup on B bumps B's used so C evicts rejected-read A.
+        assert!(solves
+            .lookup_intersection_support_uv(&generous, &key_b, |_| true)
+            .is_some());
+        let (_, trace_c) = generous.record_trace(|| {});
+        solves.store_intersection_support_uv(&generous, key_c, payload, trace_c);
+        let entries = read_lock(&solves.shared.intersection_support_uvs);
+        assert!(!entries.entries.contains_key(&key_a));
+        assert!(entries.entries.contains_key(&key_b));
+        assert!(entries.entries.contains_key(&key_c));
+    }
+}
+
+#[test]
+fn rejected_solve_guarded_does_not_update_used() {
+    let key_word = |word: u64| {
+        let mut key = CompactInputKey::default();
+        key.add([word].into_iter()).unwrap();
+        key
+    };
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let solves = ReplaySolves::default();
+    let key = key_word(77);
+    let memo = &solves.shared.point_charts;
+    let budget = &solves.shared.point_chart_budget;
+    let val = budget
+        .solve_guarded(
+            (&ctx, None),
+            (&[memo], memo),
+            Some(key),
+            |_, _| true,
+            || Ok::<_, ()>(Some(Arc::from(vec![1.0_f64]))),
+            |_| Some(8),
+        )
+        .unwrap();
+    assert!(val.is_some());
+
+    solves.next_state();
+    let res = budget
+        .solve_guarded(
+            (&ctx, None),
+            (&[memo], memo),
+            Some(key),
+            |_, _| false,
+            || Ok::<_, ()>(None),
+            |_| Some(0),
+        )
+        .unwrap();
+    assert!(res.is_none());
+    let used = read_lock(memo)
+        .entries
+        .get(&key)
+        .unwrap()
+        .used
+        .load(Ordering::Relaxed);
+    assert_eq!(used, 0, "rejected solve_guarded must not bump used");
+}
+
+#[test]
+fn duplicate_store_point_chart_and_support_uv_do_not_evict_or_latch_exhausted() {
+    use crate::xt::carrier::intersection::{SupportUv, SupportUvLane};
+    use cadmpeg_ir::scalar::FiniteVector;
+
+    let key_word = |word: u64| {
+        let mut key = CompactInputKey::default();
+        key.add([word].into_iter()).unwrap();
+        key
+    };
+    let point_chart_bytes_payload = |bytes: usize| -> PointChartSolve {
+        let len = bytes / std::mem::size_of::<f64>();
+        Some(Arc::from(vec![0.0_f64; len]))
+    };
+    let support_uv_bytes_payload = |bytes: usize| -> (SupportUv, usize) {
+        let count = bytes / std::mem::size_of::<[f64; 2]>();
+        let lane =
+            SupportUvLane::from_checked(vec![FiniteVector::new([0.0, 0.0]).unwrap(); count], count)
+                .expect("valid lane");
+        ([Some(lane), None], 1)
+    };
+
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+
+    // 1. store_point_chart: duplicate publication must not evict older generation.
+    {
+        let solves = ReplaySolves::default();
+        let p4 = point_chart_bytes_payload(4 * 1024 * 1024);
+        let p3 = point_chart_bytes_payload(3 * 1024 * 1024);
+        let (_, t1) = ctx.record_trace(|| {});
+        let (_, t2) = ctx.record_trace(|| {});
+        let (_, t3) = ctx.record_trace(|| {});
+        let key_old = key_word(1);
+        let key_cur = key_word(2);
+        solves.store_point_chart(&ctx, key_old, p4, t1);
+        solves.next_state();
+        solves.store_point_chart(&ctx, key_cur, p3.clone(), t2);
+        solves.store_point_chart(&ctx, key_cur, p3, t3);
+        let entries = read_lock(&solves.shared.point_charts);
+        assert!(entries.entries.contains_key(&key_old));
+        assert!(entries.entries.contains_key(&key_cur));
+    }
+
+    // 2. store_point_chart: duplicate publication in full state must not latch exhausted.
+    {
+        let solves = ReplaySolves::default();
+        let p4 = point_chart_bytes_payload(4 * 1024 * 1024);
+        let p3 = point_chart_bytes_payload(3 * 1024 * 1024);
+        let (_, t1) = ctx.record_trace(|| {});
+        let (_, t2) = ctx.record_trace(|| {});
+        let (_, t3) = ctx.record_trace(|| {});
+        solves.store_point_chart(&ctx, key_word(1), p4, t1);
+        solves.store_point_chart(&ctx, key_word(2), p3.clone(), t2);
+        assert_eq!(lock(&solves.shared.point_chart_budget.held).exhausted, None);
+        solves.store_point_chart(&ctx, key_word(2), p3, t3);
+        assert_eq!(lock(&solves.shared.point_chart_budget.held).exhausted, None);
+    }
+
+    // 3. store_intersection_support_uv: duplicate publication must not evict or latch exhausted.
+    {
+        let solves = ReplaySolves::default();
+        let p512 = support_uv_bytes_payload(512 * 1024);
+        let p384 = support_uv_bytes_payload(384 * 1024);
+        let (_, t1) = ctx.record_trace(|| {});
+        let (_, t2) = ctx.record_trace(|| {});
+        let (_, t3) = ctx.record_trace(|| {});
+        solves.store_intersection_support_uv(&ctx, key_word(1), p512, t1);
+        solves.next_state();
+        solves.store_intersection_support_uv(&ctx, key_word(2), p384.clone(), t2);
+        solves.store_intersection_support_uv(&ctx, key_word(2), p384, t3);
+        assert!(read_lock(&solves.shared.intersection_support_uvs)
+            .entries
+            .contains_key(&key_word(1)));
+    }
+    {
+        let solves = ReplaySolves::default();
+        let p512 = support_uv_bytes_payload(512 * 1024);
+        let p384 = support_uv_bytes_payload(384 * 1024);
+        let (_, t1) = ctx.record_trace(|| {});
+        let (_, t2) = ctx.record_trace(|| {});
+        let (_, t3) = ctx.record_trace(|| {});
+        solves.store_intersection_support_uv(&ctx, key_word(1), p512, t1);
+        solves.store_intersection_support_uv(&ctx, key_word(2), p384.clone(), t2);
+        solves.store_intersection_support_uv(&ctx, key_word(2), p384, t3);
+        assert_eq!(
+            lock(&solves.shared.intersection_support_uv_budget.held).exhausted,
+            None
+        );
+    }
 }

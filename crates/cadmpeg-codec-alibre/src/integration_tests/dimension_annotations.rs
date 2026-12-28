@@ -80,7 +80,7 @@ fn a_box_dimension_is_drawn_in_millimetres_in_its_plane() {
     let anchors: Vec<_> = display.anchors.iter().map(|at| at.get()).collect();
     assert_eq!(anchors, [[0.0, 10.0], [10.0, 10.0]]);
     assert_eq!(
-        display.line_at.map(cadmpeg_ir::units::FiniteVector::get),
+        display.line_at.map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([5.0, 20.0])
     );
     let style = shown.text_style.as_ref().unwrap();

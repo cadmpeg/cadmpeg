@@ -5,9 +5,11 @@ use super::super::reader::{bad, Reader, Res, V};
 use super::feature::dimension::{display_object_at, DISPLAY};
 use super::feature::extrusion_block::EXTRUSION_OVERLAP_VERSION;
 use super::feature::{
-    before_named_string, f64s, fill_rings_at, is76, isclass, list, objat, ver_or, FFFEFF,
+    before_named_string, f64s, fill_rings_at, is76, isclass, list, objat, object_after_zeros,
+    ver_or,
 };
 use super::frame::{frame, frame_end};
+use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::extrusion_start_block as extrusion_block;
 use crate::layout::favourite_drafted_block_lead as drafted_lead;
 pub(crate) fn favblock(reader: &Reader<'_>, pos: usize) -> Option<usize> {
@@ -19,8 +21,9 @@ pub(crate) fn favblock(reader: &Reader<'_>, pos: usize) -> Option<usize> {
         return None;
     }
     let end = frame_end(reader, pos + 84)?;
-    let tail = [0, 1, 0, 0, 0];
-    reader.eq(end, &tail).then_some(end + tail.len() - pos)
+    let tails = [[0, 1, 0, 0, 0], [0; 5]];
+    let tail = tails.iter().find(|tail| reader.eq(end, *tail))?;
+    Some(end + tail.len() - pos)
 }
 
 const FAV_FLAG_BYTES: usize = 4;
@@ -68,7 +71,7 @@ fn led_string_flag(r: &Reader<'_>) -> bool {
         && r.pu32(word).is_ok_and(|flag| flag & 0x80 != 0)
         && r.eq(
             word + FAV_FLAG_WORD + FAV_FLAGGED_TAIL + FAV_STRING_LEAD,
-            &FFFEFF,
+            &STRING_MARKER,
         )
 }
 
@@ -243,7 +246,7 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
     if fl & FAV_VALUES_FLAG != 0
         && fl & 0x80 == 0
         && r.zeros(r.p, FAV_VALUES_AT)
-        && r.eq(name_at, &FFFEFF)
+        && r.eq(name_at, &STRING_MARKER)
     {
         // Zero bytes, five f64, zero bytes and a `CString`, then zero bytes up
         // to the next object.
@@ -251,11 +254,8 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
         let values = f64s(r, FAV_VALUES)?;
         r.p = name_at;
         s.push(V::from(r.cstring()?));
-        let Some(z) = (0..=FAV_TAIL_SHORTEST * 2).find(|&z| r.zeros(r.p, z) && objat(r, r.p + z))
-        else {
-            return Err(bad(format!("favourite handle values tail at +{}", r.p)));
-        };
-        r.skip(z);
+        r.p = object_after_zeros(r, r.p, FAV_TAIL_SHORTEST * 2)
+            .ok_or_else(|| bad(format!("favourite handle values tail at +{}", r.p)))?;
         s.push(V::List(values));
         return Ok(list(s));
     }
@@ -277,7 +277,7 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
             return Ok(list(s));
         }
     }
-    if fl & 0x10080 == 0 && r.zeros(r.p, 6) && r.eq(r.p + 6, &FFFEFF) {
+    if fl & 0x10080 == 0 && r.zeros(r.p, 6) && r.eq(r.p + 6, &STRING_MARKER) {
         let q = r.p;
         r.skip(6);
         s.push(V::from(r.cstring()?));
@@ -285,8 +285,7 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
             r.skip(28);
             return Ok(list(s));
         }
-        let reference = r.pu16(r.p + 28)?;
-        if reference != 0 && reference & 0x8000 == 0 && objat(r, r.p + 30) {
+        if r.back_ref_at(r.p + 28).is_some() && objat(r, r.tag_end(r.p + 28)) {
             r.skip(28);
             r.ptr(None)?;
             return Ok(list(s));
@@ -339,14 +338,10 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
         }
     }
     if fl & 0x80 != 0 {
-        let lead = if r.eq(r.p + FAV_STRING_LEAD, &[0xff, 0xfe, 0xff]) {
-            FAV_STRING_LEAD
-        } else {
-            (FAV_STRING_LEAD..FAV_STRING_REACH)
-                .find(|&n| r.zeros(r.p, n) && r.eq(r.p + n, &[0xff, 0xfe, 0xff]))
-                .unwrap_or(FAV_STRING_LEAD)
-        };
-        r.skip(lead);
+        let shortest = r.p + FAV_STRING_LEAD;
+        r.p = r
+            .string_after_zeros(r.p, FAV_STRING_REACH - 1)
+            .map_or(shortest, |string| string.max(shortest));
         s.push(V::from(r.cstring()?));
         let mut l = if ver_or(r, 0) >= 16000 || r.ver.is_none() {
             18
@@ -447,12 +442,10 @@ fn short_favhandle(r: &mut Reader<'_>) -> Res<Option<V>> {
     };
     // Zero bytes up to the next object, or none before the owner's block
     // tail.
-    let z = (0..=FAV_SHORT_TAIL)
-        .find(|&z| r.zeros(from, z) && objat(r, from + z))
-        .unwrap_or(0);
+    let end = object_after_zeros(r, from, FAV_SHORT_TAIL).unwrap_or(from);
     r.p = flag_at;
     let values = frame(r, "favourite handle frame")?;
-    r.p = from + z;
+    r.p = end;
     Ok(Some(V::map([("frame", V::List(values))])))
 }
 
@@ -500,4 +493,37 @@ pub(crate) fn view_frames_end(r: &Reader<'_>, at: usize) -> Option<usize> {
         q = frame_end(r, q)?;
     }
     Some(q)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::favblock;
+    use crate::test_support::carchive::read_with;
+    use cadmpeg_test_support::bytes::push_fields;
+
+    /// `docs/formats/sldprt.md`, "Dimension display objects": a view block ends with a zero byte
+    /// and u32 `1` or `0`.
+    #[test]
+    fn a_view_block_ends_with_a_word_of_one_or_zero() {
+        let block = |word: u32| {
+            let mut bytes = Vec::new();
+            push_fields(&mut bytes, "00*4");
+            for _ in 0..9 {
+                push_fields(&mut bytes, "f64:-1");
+            }
+            push_fields(&mut bytes, "00*8 01");
+            for _ in 0..12 {
+                push_fields(&mut bytes, "f64:0.5");
+            }
+            push_fields(&mut bytes, &format!("f64:1 00 u32:{word} 00*8"));
+            let len = bytes.len() - 8;
+            let read = read_with(&bytes, Some(12_000), |reader| favblock(reader, 0));
+            (read, len)
+        };
+        for word in [0, 1] {
+            let (read, len) = block(word);
+            assert_eq!(read, Some(len), "{word}");
+        }
+        assert_eq!(block(2).0, None);
+    }
 }

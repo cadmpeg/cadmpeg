@@ -5,7 +5,7 @@
 
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::decode::{curve_point_solved, surface_point_solved};
+use cadmpeg_ir::eval::decode::{curve_point, surface_point};
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::geometry::analytic::ConeSurface;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -80,10 +80,10 @@ fn zero_angle_circular_cone_round_trips_as_its_cylinder() {
         })
         .expect("written cylinder surface");
     for (u, v) in ZERO_ANGLE_CONE_SAMPLES {
-        let source_point = surface_point_solved(EvaluationAdmission::Standard, &source, u, v)
+        let source_point = surface_point(EvaluationAdmission::Standard, &source, u, v)
             .expect("source point")
             .get();
-        let written_point = surface_point_solved(EvaluationAdmission::Standard, written, u, v)
+        let written_point = surface_point(EvaluationAdmission::Standard, written, u, v)
             .expect("written point")
             .get();
         assert!(distance(source_point, written_point) < EPS_ZERO_ANGLE_CONE_POINT);
@@ -117,10 +117,10 @@ fn zero_angle_elliptical_cone_round_trips_as_an_extruded_ellipse() {
     assert!(matches!(section, SolvedCurveGeometry::Ellipse(_)));
     let extrusion = sweep.direction().get();
     for (u, v) in ZERO_ANGLE_CONE_SAMPLES {
-        let source_point = surface_point_solved(EvaluationAdmission::Standard, &source, u, v)
+        let source_point = surface_point(EvaluationAdmission::Standard, &source, u, v)
             .expect("source point")
             .get();
-        let section_point = curve_point_solved(EvaluationAdmission::Standard, section, u)
+        let section_point = curve_point(EvaluationAdmission::Standard, section, u)
             .expect("section point")
             .get();
         let written_point = Point3::new(
@@ -361,10 +361,10 @@ fn a_cone_past_a_right_angle_is_written_with_the_supplementary_semi_angle() {
             < EPS_ZERO_ANGLE_CONE_POINT
     );
     for (u, v) in ZERO_ANGLE_CONE_SAMPLES {
-        let source_point = surface_point_solved(EvaluationAdmission::Standard, &source, u, v)
+        let source_point = surface_point(EvaluationAdmission::Standard, &source, u, v)
             .expect("source point")
             .get();
-        let written_point = surface_point_solved(EvaluationAdmission::Standard, written, -u, -v)
+        let written_point = surface_point(EvaluationAdmission::Standard, written, -u, -v)
             .expect("written point")
             .get();
         assert!(distance(source_point, written_point) < EPS_ZERO_ANGLE_CONE_POINT);

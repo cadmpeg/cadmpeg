@@ -338,28 +338,15 @@ pub(in crate::native) fn feature_point_construction_scalar_lanes(
         if target_ordinal < 2 {
             continue;
         }
-        let Some((expected_section, expected_block)) = expected_target
-            .strip_prefix("nx:om-data-blocks-")
-            .and_then(|tail| tail.split_once(":block#"))
+        let Some((section_ordinal, block_ordinal)) =
+            crate::container::OffsetBlockId::parse_canonical(expected_target)
         else {
             continue;
         };
-        let section_ordinal = expected_section.parse::<usize>().ok();
-        let block_ordinal = expected_block.parse::<usize>().ok();
-        let canonical = section_ordinal.is_some_and(|section| {
-            expected_section.len()
-                == section
-                    .checked_ilog10()
-                    .map_or(1, |digits| cadmpeg_core::decode::index_from_u32(digits) + 1)
-        }) && block_ordinal.is_some_and(|block| {
-            expected_block.len()
-                == block
-                    .checked_ilog10()
-                    .map_or(1, |digits| cadmpeg_core::decode::index_from_u32(digits) + 1)
-        });
-        if !canonical || block_ordinal != Some(target_ordinal) {
+        if block_ordinal != target_ordinal {
             continue;
         }
+        let section_ordinal = Some(section_ordinal);
 
         let mut candidate = None;
         let mut ambiguous = false;
@@ -419,11 +406,9 @@ pub(in crate::native) fn feature_point_construction_scalar_lanes(
         );
         let operation_label = header.operation_label.clone();
         let construction_header = header.id.clone();
-        let first_block = format!(
-            "nx:om-data-blocks-{section_ordinal}:block#{}",
-            target_ordinal - 1
-        );
-        let second_block = format!("nx:om-data-blocks-{section_ordinal}:block#{target_ordinal}");
+        let first_block =
+            crate::container::OffsetBlockId::mint(section_ordinal, target_ordinal - 1);
+        let second_block = crate::container::OffsetBlockId::mint(section_ordinal, target_ordinal);
         let data_blocks = [first_block, second_block];
 
         lanes.push(FeaturePointConstructionScalarLane {
@@ -590,22 +575,33 @@ pub(in crate::native) fn feature_skin_parameter_classes(
     Ok(classes)
 }
 
-/// The operation labels of the `DELETE` records that hold no construction: the
-/// parameter class is `UGS::CM_STUB_PARMS` and every reference slot is null.
-pub(in crate::native) fn feature_empty_delete_stubs(
+/// Whether `record` is the stand-in record of a part: a `DELETE` of the class
+/// `UGS::CM_STUB_PARMS` that names no body and writes none.
+pub(in crate::native) fn is_delete_stand_in(
+    types: &[crate::om::TypeDefinition<'_>],
+    record: crate::om::operation_record::OperationRecord<'_>,
+) -> bool {
+    let class = DeleteReferences::read(record.payload_view())
+        .and_then(|references| std::num::NonZeroU8::new(references.control()))
+        .and_then(|index| class_declared_once(types, index));
+    record.label().value == "DELETE"
+        && class == Some("UGS::CM_STUB_PARMS")
+        && crate::om::operation_body_references(record.body_view()).is_empty()
+        && !crate::om::operation_body_write_frames(record.payload_view())
+            .iter()
+            .any(|write| write.selects_body_image_class(types))
+}
+
+/// The operation labels of the stand-in records.
+pub(in crate::native) fn feature_delete_stand_ins(
     container: &Container,
 ) -> Result<BTreeSet<String>, CodecError> {
-    let mut stubs = BTreeSet::new();
+    let mut stand_ins = BTreeSet::new();
     visit_feature_history_operation_records(
         container,
         |section, section_key, _entry_offset, operation_ordinal, record| {
-            let Some(references) = DeleteReferences::read(record.payload_view()) else {
-                return;
-            };
-            let class = std::num::NonZeroU8::new(references.control())
-                .and_then(|index| class_declared_once(&section.types, index));
-            if class == Some("UGS::CM_STUB_PARMS") && references.names_no_object() {
-                stubs.insert(format_feature_history_id(
+            if is_delete_stand_in(&section.types, record) {
+                stand_ins.insert(format_feature_history_id(
                     "operation-label",
                     section_key,
                     operation_ordinal,
@@ -614,7 +610,7 @@ pub(in crate::native) fn feature_empty_delete_stubs(
             }
         },
     )?;
-    Ok(stubs)
+    Ok(stand_ins)
 }
 
 pub(in crate::native) fn swp104_parameter_class<'a>(
@@ -958,7 +954,9 @@ pub(in crate::native) fn feature_operation_body_operands(
             continue;
         }
         let operand_data_block = member_store
-            .map(|store| format!("{store}:block#{}", member.member.atom.value()))
+            .map(|store| {
+                crate::container::OffsetBlockId::mint_in_store(store, member.member.atom.value())
+            })
             .filter(|id| block_ids.contains(id.as_str()));
         if member_store.is_some() && operand_data_block.is_none() {
             continue;
@@ -1743,7 +1741,8 @@ pub(in crate::native) fn data_block_object_frames(
                 object: LocatedCompactIndex {
                     atom: frame.atom,
                     offset,
-                },
+                }
+                .into(),
             });
         }
     }
@@ -1754,10 +1753,7 @@ pub(super) fn data_block_object_frame_id(
     data_block: &str,
     ordinal: usize,
 ) -> Result<String, cadmpeg_core::CodecError> {
-    let Some((section, block)) = data_block
-        .strip_prefix("nx:om-data-blocks-")
-        .and_then(|rest| rest.split_once(":block#"))
-    else {
+    let Some((section, block)) = crate::container::OffsetBlockId::split_section(data_block) else {
         return Err(cadmpeg_core::CodecError::Malformed(
             "invalid NX data block object frame source".into(),
         ));
@@ -1779,7 +1775,10 @@ pub(super) fn unique_offset_data_block_id(
 }
 
 pub(super) fn format_offset_data_block_id(section_ordinal: usize, object_index: u32) -> String {
-    format!("nx:om-data-blocks-{section_ordinal}:block#{object_index}")
+    crate::container::OffsetBlockId::mint(
+        section_ordinal,
+        cadmpeg_core::decode::index_from_u32(object_index),
+    )
 }
 
 pub(super) fn unique_offset_data_store(

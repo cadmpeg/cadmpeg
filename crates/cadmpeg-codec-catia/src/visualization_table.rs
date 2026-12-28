@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Indexed visualization-point tables and the trim chains they declare.
 
-use cadmpeg_core::decode::{index_from_u32, View, WorkBudget};
+use cadmpeg_core::decode::{bounded_len, index_from_u32, View, WorkBudget};
 
 use crate::layout::indexed_visualization_point_row as point_row;
 use crate::layout::surfacic_face_mesh_marker as mesh_marker;
@@ -274,7 +274,7 @@ fn closed_table(source: &[u8], token: usize, budget: &WorkBudget) -> Option<Visu
         0 => {
             let scalar_count = position.checked_add(control_bytes)?;
             let wide_scalars = source.get(scalar_count) == Some(&0xff);
-            let rows = compressed_rows(source, &mut position, count, budget)?;
+            let rows = compressed_rows(source, &mut position, count, parse_count, budget)?;
             (rows, wide_scalars)
         }
         1 => (
@@ -300,12 +300,15 @@ fn has_prefix(bytes: &[u8], position: usize, prefix: &[u8]) -> bool {
         == Some(prefix)
 }
 
-fn raw_rows(
+/// The rows of a coordinate block that stores each coordinate.
+pub(crate) fn raw_rows(
     source: &[u8],
     position: &mut usize,
     count: usize,
     budget: &WorkBudget,
 ) -> Option<Vec<[f32; 3]>> {
+    let remaining = source.len().checked_sub(*position)?;
+    bounded_len(u64::try_from(count).ok()?, point_row::LEN, remaining)?;
     let mut rows = Vec::new();
     for _ in 0..count {
         let row = [
@@ -322,16 +325,31 @@ fn raw_rows(
     Some(rows)
 }
 
-fn compressed_rows(
+/// The control code of a row that repeats the row before it. The first row
+/// repeats the origin.
+pub(crate) const REPEATED_ROW: u8 = 1;
+
+/// The control code of row `index`: two bits for each row, the lowest first.
+pub(crate) fn row_control(source: &[u8], controls: usize, index: usize) -> Option<u8> {
+    let packed = *source.get(controls.checked_add(index / 4)?)?;
+    Some((packed >> (2 * (index % 4))) & 3)
+}
+
+/// The rows of a coordinate block that stores only the coordinates that differ
+/// from the row before. `scalar_count` reads how many coordinates it stores.
+pub(crate) fn compressed_rows(
     source: &[u8],
     position: &mut usize,
     count: usize,
+    scalar_count: impl FnOnce(&[u8], &mut usize) -> Option<usize>,
     budget: &WorkBudget,
 ) -> Option<Vec<[f32; 3]>> {
     let controls = *position;
     *position = position.checked_add(count.checked_add(3)? / 4)?;
-    let scalar_count = parse_count(source, position)?;
+    let scalar_count = scalar_count(source, position)?;
     let scalars = *position;
+    let remaining = source.len().checked_sub(scalars)?;
+    bounded_len(u64::try_from(scalar_count).ok()?, 4, remaining)?;
     let mut rows = Vec::new();
     let mut previous = [0.0f32; 3];
     let mut used = 0usize;
@@ -339,8 +357,6 @@ fn compressed_rows(
         if !budget.charge() {
             return None;
         }
-        let packed = *source.get(controls.checked_add(index / 4)?)?;
-        let code = (packed >> (2 * (index % 4))) & 3;
         let mut read_scalar = || -> Option<f32> {
             if used >= scalar_count {
                 return None;
@@ -349,9 +365,9 @@ fn compressed_rows(
             used = used.checked_add(1)?;
             View::f32_le_at(source, at).filter(|value| value.is_finite())
         };
-        let row = match code {
+        let row = match row_control(source, controls, index)? {
             0 => [read_scalar()?, read_scalar()?, read_scalar()?],
-            1 => previous,
+            REPEATED_ROW => previous,
             2 => [previous[0], previous[1], read_scalar()?],
             3 => [previous[0], read_scalar()?, read_scalar()?],
             _ => return None,

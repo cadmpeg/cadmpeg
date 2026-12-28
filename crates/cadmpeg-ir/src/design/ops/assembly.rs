@@ -31,8 +31,8 @@ use crate::design::options::{NativeOption, NativeOptions};
 use crate::design::selection::{OccurrencePath, OrderedSelection, SetSelection};
 use crate::ids::OccurrenceId;
 use crate::math::Vector3;
+use crate::scalar::{FiniteVector3, UnitVector3};
 use crate::transform::Transform;
-use crate::units::{FiniteVector3, UnitVector3};
 
 #[cfg(test)]
 mod tests;

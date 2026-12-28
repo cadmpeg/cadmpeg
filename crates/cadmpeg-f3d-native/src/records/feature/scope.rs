@@ -641,6 +641,12 @@ impl DesignFeatureKind {
     pub fn native(name: &str) -> Self {
         Self::Native(DesignNativeFeatureName(name.into()))
     }
+
+    /// Whether only the registered type selects this family. A scope with the
+    /// name of the family and no such type is a native scope.
+    pub fn is_selected_by_type(&self) -> bool {
+        matches!(self, Self::PathPattern | Self::SilhouetteSplit)
+    }
 }
 
 /// Optional payloads can be uninterpreted; a counted collection is decoded even when empty.
@@ -822,12 +828,18 @@ pub struct DesignNamedScopeReferences {
 }
 
 impl DesignNamedScopeReferences {
+    fn reference_bytes(&self, include_closing: bool) -> Option<usize> {
+        use super::scope_layout::NAMED_TAIL_REFERENCE_WIDTH as WIDTH;
+        let optional = usize::from(self.middle.is_some())
+            + usize::from(include_closing && self.closing.is_some());
+        self.associated
+            .len()
+            .checked_mul(WIDTH)?
+            .checked_add((WIDTH - 1) * optional)
+    }
+
     pub fn extra_bytes(&self) -> Option<usize> {
-        let width = named_scope_tail::MIDDLE_REFERENCE - named_scope_tail::FIRST_REFERENCE;
-        self.associated.len().checked_mul(width)?.checked_add(
-            (width - 1)
-                * (usize::from(self.middle.is_some()) + usize::from(self.closing.is_some())),
-        )
+        self.reference_bytes(true)
     }
 
     fn only_middle(&self) -> bool {
@@ -835,11 +847,7 @@ impl DesignNamedScopeReferences {
     }
 
     fn bytes_before_previous_history_state_id(&self) -> Option<usize> {
-        let width = named_scope_tail::MIDDLE_REFERENCE - named_scope_tail::FIRST_REFERENCE;
-        self.associated
-            .len()
-            .checked_mul(width)?
-            .checked_add((width - 1) * usize::from(self.middle.is_some()))
+        self.reference_bytes(false)
     }
 
     fn offsets_valid(&self, label_end: u64, paired_at: u64) -> bool {
@@ -928,6 +936,24 @@ cadmpeg_core::named_optional_field!(
     DesignSurfacePatchSelection,
     "surface_patch_selection"
 );
+
+macro_rules! scope_payload_accessors {
+    ($get:ident, $get_mut:ident, $ty:ty, $($variant:ident)|+) => {
+        pub fn $get(&self) -> Option<&$ty> {
+            match &self.payload {
+                $(DesignScopePayload::$variant(value))|+ => value.as_ref(),
+                _ => None,
+            }
+        }
+
+        pub fn $get_mut(&mut self) -> Option<&mut $ty> {
+            match &mut self.payload {
+                $(DesignScopePayload::$variant(value))|+ => value.as_mut(),
+                _ => None,
+            }
+        }
+    };
+}
 
 macro_rules! design_feature_kinds {
     (data { $($variant:ident => $lit:literal : $payload:ty),+ $(,)? }
@@ -2092,6 +2118,28 @@ struct WorkPlaneFrameWire {
     entity: Option<u32>,
 }
 
+fn frame_from_wire<R, T, E: serde::de::Error>(
+    prefix: &str,
+    (transform, transform_offset): (Option<SketchPlacementMatrix>, Option<u64>),
+    (reference, reference_offset): (Option<u32>, Option<u64>),
+    extras_absent: bool,
+    make_ref: impl FnOnce(Located<u32>) -> R,
+    build: impl FnOnce(SketchPlacementMatrix, u64, Option<R>) -> T,
+) -> Result<Option<T>, E> {
+    let reference = Located::from_wire(reference, reference_offset, &format!("{prefix}_reference"))
+        .map_err(E::custom)?
+        .map(make_ref);
+    match (transform, transform_offset) {
+        (None, None) if reference.is_none() && extras_absent => Ok(None),
+        (Some(transform), Some(transform_offset)) => {
+            Ok(Some(build(transform, transform_offset, reference)))
+        }
+        _ => Err(E::custom(format!(
+            "{prefix}_transform and {prefix}_transform_offset are required for {prefix} frame data"
+        ))),
+    }
+}
+
 fn deserialize_work_plane_frame<'de, D>(
     deserializer: D,
 ) -> Result<Option<DesignWorkPlaneTransform>, D::Error>
@@ -2099,39 +2147,26 @@ where
     D: serde::Deserializer<'de>,
 {
     let wire = WorkPlaneFrameWire::deserialize(deserializer)?;
-    let reference = Located::from_wire(
-        wire.reference,
-        wire.reference_offset,
-        "work_plane_reference",
+    let extras_absent =
+        wire.construction.is_none() && wire.input_selections.is_none() && wire.entity.is_none();
+    frame_from_wire(
+        "work_plane",
+        (wire.transform, wire.transform_offset),
+        (wire.reference, wire.reference_offset),
+        extras_absent,
+        |located| DesignWorkPlaneReference {
+            work_plane_reference: located.value,
+            work_plane_reference_offset: located.offset,
+        },
+        |work_plane_transform, work_plane_transform_offset, reference| DesignWorkPlaneTransform {
+            work_plane_transform,
+            work_plane_transform_offset,
+            reference,
+            work_plane_construction: wire.construction,
+            input_selections: wire.input_selections,
+            work_plane_entity: wire.entity,
+        },
     )
-    .map_err(serde::de::Error::custom)?
-    .map(|located| DesignWorkPlaneReference {
-        work_plane_reference: located.value,
-        work_plane_reference_offset: located.offset,
-    });
-    match (wire.transform, wire.transform_offset) {
-        (None, None)
-            if reference.is_none()
-                && wire.construction.is_none()
-                && wire.input_selections.is_none()
-                && wire.entity.is_none() =>
-        {
-            Ok(None)
-        }
-        (Some(work_plane_transform), Some(work_plane_transform_offset)) => {
-            Ok(Some(DesignWorkPlaneTransform {
-                work_plane_transform,
-                work_plane_transform_offset,
-                reference,
-                work_plane_construction: wire.construction,
-                input_selections: wire.input_selections,
-                work_plane_entity: wire.entity,
-            }))
-        }
-        _ => Err(serde::de::Error::custom(
-            "work_plane_transform and work_plane_transform_offset are required for work_plane frame data",
-        )),
-    }
 }
 
 impl<'de> Deserialize<'de> for DesignWorkPlaneTransform {
@@ -2173,30 +2208,25 @@ where
     D: serde::Deserializer<'de>,
 {
     let wire = JointOriginFrameWire::deserialize(deserializer)?;
-    let reference = Located::from_wire(
-        wire.reference,
-        wire.reference_offset,
-        "joint_origin_reference",
-    )
-    .map_err(serde::de::Error::custom)?
-    .map(|located| DesignJointOriginReference {
-        joint_origin_reference: located.value,
-        joint_origin_reference_offset: located.offset,
-    });
-    match (wire.transform, wire.transform_offset) {
-        (None, None) if reference.is_none() && wire.carrier.is_none() => Ok(None),
-        (Some(joint_origin_transform), Some(joint_origin_transform_offset)) => {
-            Ok(Some(DesignJointOriginTransform {
+    let extras_absent = wire.carrier.is_none();
+    frame_from_wire(
+        "joint_origin",
+        (wire.transform, wire.transform_offset),
+        (wire.reference, wire.reference_offset),
+        extras_absent,
+        |located| DesignJointOriginReference {
+            joint_origin_reference: located.value,
+            joint_origin_reference_offset: located.offset,
+        },
+        |joint_origin_transform, joint_origin_transform_offset, reference| {
+            DesignJointOriginTransform {
                 joint_origin_transform,
                 joint_origin_transform_offset,
                 reference,
                 carrier: wire.carrier,
-            }))
-        }
-        _ => Err(serde::de::Error::custom(
-            "joint_origin_transform and joint_origin_transform_offset are required for joint_origin frame data",
-        )),
-    }
+            }
+        },
+    )
 }
 
 impl<'de> Deserialize<'de> for DesignJointOriginTransform {
@@ -2659,6 +2689,175 @@ cadmpeg_core::named_optional_field!(
     "mesh_face_groups"
 );
 
+impl DesignParameterScopeSerde {
+    /// The payload families that the record states.
+    fn payload_families(&self) -> impl Iterator<Item = &'static str> {
+        [
+            ("bend_operation", self.bend_operation.is_some()),
+            ("convert_operation", self.convert_operation.is_some()),
+            ("rip_operation", self.rip_operation.is_some()),
+            (
+                "corner_closure_operation",
+                self.corner_closure_operation.is_some(),
+            ),
+            ("unfold_operation", self.unfold_operation.is_some()),
+            ("refold_operation", self.refold_operation.is_some()),
+            ("extrude", self.extrude.is_some()),
+            ("coil", self.coil.is_some()),
+            ("base_flange", self.base_flange.is_some()),
+            ("path_feature", self.path_feature.is_some()),
+            ("work_plane_frame", self.work_plane_frame.is_some()),
+            ("joint_origin_frame", self.joint_origin_frame.is_some()),
+            ("sketch_entity", self.sketch_entity.is_some()),
+            ("solid_primitive", self.solid_primitive.is_some()),
+            (
+                "direct_face_operation",
+                self.direct_face_operation.is_some(),
+            ),
+            ("align_envelope", self.align_envelope.is_some()),
+            ("move_operation", self.move_operation.is_some()),
+            ("modify_operation", self.modify_operation.is_some()),
+            ("scale_operation", self.scale_operation.is_some()),
+            ("linked_motions", self.linked_motions.is_some()),
+            (
+                "geometric_relationship",
+                self.geometric_relationship.is_some(),
+            ),
+            (
+                "silhouette_split_operation",
+                self.silhouette_split_operation.is_some(),
+            ),
+            ("rib_operation", self.rib_operation.is_some()),
+            (
+                "reverse_normal_operation",
+                self.reverse_normal_operation.is_some(),
+            ),
+            ("mesh_face_groups", self.mesh_face_groups.is_some()),
+            ("unstitch_operation", self.unstitch_operation.is_some()),
+            (
+                "path_pattern_settings",
+                self.path_pattern_settings.is_some(),
+            ),
+            ("split_tool_extension", self.split_tool_extension.is_some()),
+            (
+                "surface_stitch_operation",
+                self.surface_stitch_operation.is_some(),
+            ),
+            (
+                "surface_extend_operation",
+                self.surface_extend_operation.is_some(),
+            ),
+            (
+                "surface_untrim_operation",
+                self.surface_untrim_operation.is_some(),
+            ),
+            (
+                "surface_offset_operation",
+                self.surface_offset_operation.is_some(),
+            ),
+            (
+                "ruled_surface_operation",
+                self.ruled_surface_operation.is_some(),
+            ),
+            (
+                "surface_patch",
+                !self.surface_patch_boundaries.is_empty()
+                    || self.surface_patch_normal.is_some()
+                    || self.surface_patch_selection.is_some(),
+            ),
+            (
+                "edge_flange_operation",
+                self.edge_flange_operation.is_some(),
+            ),
+            (
+                "edge_flange_construction",
+                self.edge_flange_construction.is_some(),
+            ),
+            ("hem_operation", self.hem_operation.is_some()),
+            (
+                "fixed_fillet_parameters",
+                self.fixed_fillet_parameters.is_some(),
+            ),
+            ("fillet_sets", self.fillet_sets.is_some()),
+            ("fillet_full_rounds", self.fillet_full_rounds.is_some()),
+            (
+                "chamfer",
+                self.fixed_chamfer_parameters.is_some()
+                    || self.chamfer_sets.is_some()
+                    || self.chamfer_specification.is_some(),
+            ),
+            (
+                "combine_operation",
+                self.combine_operation.is_some() || self.combine_named_tail.is_some(),
+            ),
+            ("split_face_operation", self.split_face_operation.is_some()),
+            (
+                "boundary_fill",
+                self.boundary_fill.is_some() || self.boundary_fill_named_tail.is_some(),
+            ),
+            ("emboss_construction", self.emboss_construction.is_some()),
+            ("thread_construction", self.thread_construction.is_some()),
+            ("draft_operation", self.draft_operation.is_some()),
+            (
+                "circular_pattern_construction",
+                self.circular_pattern_construction.is_some(),
+            ),
+            (
+                "rectangular_pattern_construction",
+                self.rectangular_pattern_construction.is_some(),
+            ),
+            ("assembly_alignment", self.assembly_alignment.is_some()),
+            (
+                "component_insert_construction",
+                self.component_insert_construction.is_some(),
+            ),
+            (
+                "component_insert_placement",
+                self.component_insert_placement.is_some(),
+            ),
+            (
+                "derived_instance_construction",
+                self.derived_instance_construction.is_some(),
+            ),
+            (
+                "copy_paste_component_operation",
+                self.copy_paste_component_operation.is_some(),
+            ),
+            (
+                "copy_paste_bodies_operation",
+                self.copy_paste_bodies_operation.is_some(),
+            ),
+            ("mirror_construction", self.mirror_construction.is_some()),
+            (
+                "base_feature_construction",
+                self.base_feature_construction.is_some(),
+            ),
+            (
+                "work_axis_construction",
+                self.work_axis_construction.is_some(),
+            ),
+            (
+                "work_point_construction",
+                self.work_point_construction.is_some(),
+            ),
+            (
+                "hole_construction",
+                self.hole_construction.is_some() || self.hole_extent.is_some(),
+            ),
+            (
+                "contour_flange_operation",
+                self.contour_flange_operation.is_some(),
+            ),
+            (
+                "replace_face_operation",
+                self.replace_face_operation.is_some(),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(family, stated)| stated.then_some(family))
+    }
+}
+
 impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
     type Error = DesignParameterScopePayloadError;
 
@@ -2687,200 +2886,16 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         if path_feature_scope_is_absent(wire.path_feature.as_ref()) {
             wire.path_feature = None;
         }
-        let mut present = Vec::new();
-        if wire.bend_operation.is_some() {
-            present.push("bend_operation");
-        }
-        if wire.convert_operation.is_some() {
-            present.push("convert_operation");
-        }
-        if wire.rip_operation.is_some() {
-            present.push("rip_operation");
-        }
-        if wire.corner_closure_operation.is_some() {
-            present.push("corner_closure_operation");
-        }
-        if wire.unfold_operation.is_some() {
-            present.push("unfold_operation");
-        }
-        if wire.refold_operation.is_some() {
-            present.push("refold_operation");
-        }
-        if wire.extrude.is_some() {
-            present.push("extrude");
-        }
-        if wire.coil.is_some() {
-            present.push("coil");
-        }
-        if wire.base_flange.is_some() {
-            present.push("base_flange");
-        }
-        if wire.path_feature.is_some() {
-            present.push("path_feature");
-        }
-        if wire.work_plane_frame.is_some() {
-            present.push("work_plane_frame");
-        }
-        if wire.joint_origin_frame.is_some() {
-            present.push("joint_origin_frame");
-        }
-        if wire.sketch_entity.is_some() {
-            present.push("sketch_entity");
-        }
-        if wire.solid_primitive.is_some() {
-            present.push("solid_primitive");
-        }
-        if wire.direct_face_operation.is_some() {
-            present.push("direct_face_operation");
-        }
-        if wire.align_envelope.is_some() {
-            present.push("align_envelope");
-        }
-        if wire.move_operation.is_some() {
-            present.push("move_operation");
-        }
-        if wire.modify_operation.is_some() {
-            present.push("modify_operation");
-        }
-        if wire.scale_operation.is_some() {
-            present.push("scale_operation");
-        }
-        if wire.linked_motions.is_some() {
-            present.push("linked_motions");
-        }
-        if wire.geometric_relationship.is_some() {
-            present.push("geometric_relationship");
-        }
-        if wire.silhouette_split_operation.is_some() {
-            present.push("silhouette_split_operation");
-        }
-        if wire.rib_operation.is_some() {
-            present.push("rib_operation");
-        }
-        if wire.reverse_normal_operation.is_some() {
-            present.push("reverse_normal_operation");
-        }
-        if wire.mesh_face_groups.is_some() {
-            present.push("mesh_face_groups");
-        }
-        if wire.unstitch_operation.is_some() {
-            present.push("unstitch_operation");
-        }
-        if wire.path_pattern_settings.is_some() {
-            present.push("path_pattern_settings");
-        }
-        if wire.split_tool_extension.is_some() {
-            present.push("split_tool_extension");
-        }
-        if wire.surface_stitch_operation.is_some() {
-            present.push("surface_stitch_operation");
-        }
-        if wire.surface_extend_operation.is_some() {
-            present.push("surface_extend_operation");
-        }
-        if wire.surface_untrim_operation.is_some() {
-            present.push("surface_untrim_operation");
-        }
-        if wire.surface_offset_operation.is_some() {
-            present.push("surface_offset_operation");
-        }
-        if wire.ruled_surface_operation.is_some() {
-            present.push("ruled_surface_operation");
-        }
-        if !wire.surface_patch_boundaries.is_empty()
-            || wire.surface_patch_normal.is_some()
-            || wire.surface_patch_selection.is_some()
-        {
-            present.push("surface_patch");
-        }
-        if wire.edge_flange_operation.is_some() {
-            present.push("edge_flange_operation");
-        }
-        if wire.edge_flange_construction.is_some() {
-            present.push("edge_flange_construction");
-        }
-        if wire.hem_operation.is_some() {
-            present.push("hem_operation");
-        }
-        if wire.fixed_fillet_parameters.is_some() {
-            present.push("fixed_fillet_parameters");
-        }
-        if wire.fillet_sets.is_some() {
-            present.push("fillet_sets");
-        }
-        if wire.fillet_full_rounds.is_some() {
-            present.push("fillet_full_rounds");
-        }
-        if wire.fixed_chamfer_parameters.is_some()
-            || wire.chamfer_sets.is_some()
-            || wire.chamfer_specification.is_some()
-        {
-            present.push("chamfer");
-        }
-        if wire.combine_operation.is_some() || wire.combine_named_tail.is_some() {
-            present.push("combine_operation");
-        }
-        if wire.split_face_operation.is_some() {
-            present.push("split_face_operation");
-        }
-        if wire.boundary_fill.is_some() || wire.boundary_fill_named_tail.is_some() {
-            present.push("boundary_fill");
-        }
-        if wire.emboss_construction.is_some() {
-            present.push("emboss_construction");
-        }
-        if wire.thread_construction.is_some() {
-            present.push("thread_construction");
-        }
-        if wire.draft_operation.is_some() {
-            present.push("draft_operation");
-        }
-        if wire.circular_pattern_construction.is_some() {
-            present.push("circular_pattern_construction");
-        }
-        if wire.rectangular_pattern_construction.is_some() {
-            present.push("rectangular_pattern_construction");
-        }
-        if wire.assembly_alignment.is_some() {
-            present.push("assembly_alignment");
-        }
-        if wire.component_insert_construction.is_some() {
-            present.push("component_insert_construction");
-        }
-        if wire.component_insert_placement.is_some() {
-            present.push("component_insert_placement");
-        }
-        if wire.derived_instance_construction.is_some() {
-            present.push("derived_instance_construction");
-        }
-        if wire.copy_paste_component_operation.is_some() {
-            present.push("copy_paste_component_operation");
-        }
-        if wire.copy_paste_bodies_operation.is_some() {
-            present.push("copy_paste_bodies_operation");
-        }
-        if wire.mirror_construction.is_some() {
-            present.push("mirror_construction");
-        }
-        if wire.base_feature_construction.is_some() {
-            present.push("base_feature_construction");
-        }
-        if wire.work_axis_construction.is_some() {
-            present.push("work_axis_construction");
-        }
-        if wire.work_point_construction.is_some() {
-            present.push("work_point_construction");
-        }
-        if wire.hole_construction.is_some() || wire.hole_extent.is_some() {
-            present.push("hole_construction");
-        }
-        if present.len() > 1 {
+        if wire.payload_families().nth(1).is_some() {
             return Err(DesignParameterScopePayloadError(format!(
                 "design parameter scope carries more than one payload family: {}",
-                present.join(", ")
+                wire.payload_families().collect::<Vec<_>>().join(", ")
             )));
         }
-        if wire.kind == DesignFeatureKind::PathPattern && wire.source_kind.is_none() {
+        if wire.kind.is_selected_by_type()
+            && wire.source_kind.is_none()
+            && wire.payload_families().next().is_none()
+        {
             wire.kind = DesignFeatureKind::native(wire.kind.as_str());
         }
         let payload = match &wire.kind {
@@ -3101,13 +3116,6 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
                 DesignScopePayload::BaseFlange(wire.base_flange.take())
             }
             DesignFeatureKind::ComponentInsert => {
-                if wire.component_insert_construction.is_some()
-                    && wire.component_insert_placement.is_some()
-                {
-                    return Err(DesignParameterScopePayloadError(
-                        "component insert has both a complete construction and an unresolved placement".into(),
-                    ));
-                }
                 DesignScopePayload::ComponentInsert(DesignComponentInsertScope {
                     construction: wire.component_insert_construction.take(),
                     unresolved_placement: wire.component_insert_placement.take(),
@@ -3223,75 +3231,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             }
             DesignFeatureKind::Native(name) => DesignScopePayload::Native(name.clone()),
         };
-        if wire.extrude.is_some()
-            || wire.coil.is_some()
-            || wire.base_flange.is_some()
-            || wire.path_feature.is_some()
-            || wire.work_plane_frame.is_some()
-            || wire.joint_origin_frame.is_some()
-            || wire.sketch_entity.is_some()
-            || wire.solid_primitive.is_some()
-            || wire.direct_face_operation.is_some()
-            || wire.align_envelope.is_some()
-            || wire.move_operation.is_some()
-            || wire.modify_operation.is_some()
-            || wire.scale_operation.is_some()
-            || wire.linked_motions.is_some()
-            || wire.geometric_relationship.is_some()
-            || wire.silhouette_split_operation.is_some()
-            || wire.rib_operation.is_some()
-            || wire.reverse_normal_operation.is_some()
-            || wire.path_pattern_settings.is_some()
-            || wire.contour_flange_operation.is_some()
-            || wire.bend_operation.is_some()
-            || wire.convert_operation.is_some()
-            || wire.rip_operation.is_some()
-            || wire.corner_closure_operation.is_some()
-            || wire.unfold_operation.is_some()
-            || wire.refold_operation.is_some()
-            || wire.mesh_face_groups.is_some()
-            || wire.unstitch_operation.is_some()
-            || wire.split_tool_extension.is_some()
-            || wire.surface_stitch_operation.is_some()
-            || wire.surface_extend_operation.is_some()
-            || wire.surface_untrim_operation.is_some()
-            || wire.surface_offset_operation.is_some()
-            || wire.ruled_surface_operation.is_some()
-            || !wire.surface_patch_boundaries.is_empty()
-            || wire.surface_patch_normal.is_some()
-            || wire.surface_patch_selection.is_some()
-            || wire.edge_flange_operation.is_some()
-            || wire.edge_flange_construction.is_some()
-            || wire.hem_operation.is_some()
-            || wire.fixed_fillet_parameters.is_some()
-            || wire.fillet_sets.is_some()
-            || wire.fillet_full_rounds.is_some()
-            || wire.fixed_chamfer_parameters.is_some()
-            || wire.chamfer_sets.is_some()
-            || wire.chamfer_specification.is_some()
-            || wire.combine_operation.is_some()
-            || wire.combine_named_tail.is_some()
-            || wire.split_face_operation.is_some()
-            || wire.boundary_fill.is_some()
-            || wire.boundary_fill_named_tail.is_some()
-            || wire.emboss_construction.is_some()
-            || wire.thread_construction.is_some()
-            || wire.draft_operation.is_some()
-            || wire.circular_pattern_construction.is_some()
-            || wire.rectangular_pattern_construction.is_some()
-            || wire.assembly_alignment.is_some()
-            || wire.component_insert_construction.is_some()
-            || wire.component_insert_placement.is_some()
-            || wire.derived_instance_construction.is_some()
-            || wire.copy_paste_component_operation.is_some()
-            || wire.copy_paste_bodies_operation.is_some()
-            || wire.mirror_construction.is_some()
-            || wire.base_feature_construction.is_some()
-            || wire.work_axis_construction.is_some()
-            || wire.work_point_construction.is_some()
-            || wire.hole_construction.is_some()
-            || wire.hole_extent.is_some()
-        {
+        if wire.payload_families().next().is_some() {
             return Err(DesignParameterScopePayloadError(format!(
                 "design parameter scope payload disagrees with kind {}",
                 wire.kind
@@ -3420,11 +3360,8 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             ));
         }
         if let Some(name) = wire.display_name.as_deref() {
-            let units = name.encode_utf16().count();
             if wire.kind != DesignFeatureKind::WorkPlane
-                || name.trim().is_empty()
-                || !(1..=256).contains(&units)
-                || name.chars().any(char::is_control)
+                || !crate::records::identity::validate_display_name(name)
                 || admitted
                     .label
                     .as_ref()
@@ -4064,24 +4001,26 @@ impl DesignParameterScope {
             return Err(fail("named_tail/label"));
         }
         // The reference-table stride shows the reference spelling: 11-byte
-        // plain references or 51-byte typed references.
-        // A table that fits neither width falls through to the plain checks.
-        let stride = reference_table_stride(&draft).unwrap_or(11);
-        let typed = stride == crate::bytes::TYPED_LOCAL_REFERENCE_LEN
-            || (draft.reference_members.is_empty()
-                && (kind == "As-built"
-                    && tail == crate::layout::typed_reference_parameter_scope_tail::LEN
-                    || kind == "Position"
-                        && draft
-                            .label
-                            .as_ref()
-                            .map_or(0, |label| label.value.encode_utf16().count())
-                            .checked_mul(2)
-                            .and_then(|label| {
-                                crate::layout::typed_reference_parameter_scope_tail::LEN
-                                    .checked_add(label)
-                            })
-                            == Some(tail)));
+        // plain references or 51-byte typed references. Where no table shows
+        // it, the length of the tail does.
+        // A table that fits neither width fails the offset checks below.
+        let stride = reference_table_stride(&draft);
+        let typed = stride.map_or_else(
+            || {
+                let label = draft
+                    .label
+                    .as_ref()
+                    .map_or(0, |label| 2 * label.value.encode_utf16().count());
+                named_tail.is_none()
+                    && tail.checked_sub(label).is_some_and(|unlabeled| {
+                        crate::records::feature::scope_layout::typed_scope_previous_history_offset(
+                            kind, unlabeled,
+                        )
+                        .is_some()
+                    })
+            },
+            |stride| stride == crate::bytes::TYPED_LOCAL_REFERENCE_LEN,
+        );
         let typed_canvas =
             typed && kind == "Canvas" && tail == crate::layout::canvas_scope_typed_tail::LEN;
         let mut named_hole_history = None;
@@ -4266,6 +4205,7 @@ impl DesignParameterScope {
         {
             return Err(fail("reference_count_offset/reference_members"));
         }
+        let stride = stride.unwrap_or(11);
         let mut expected = draft
             .reference_count_offset
             .checked_add(5)
@@ -4521,6 +4461,28 @@ impl DesignParameterScope {
     }
     pub fn reference_members(&self) -> &ReferenceRun<u32> {
         &self.reference_members
+    }
+
+    /// Whether the scope's reference table names `record_index`.
+    pub fn names_record(&self, record_index: u32) -> bool {
+        self.reference_members
+            .values()
+            .any(|member| *member == record_index)
+    }
+
+    /// Whether a field of `width` bytes at `offset` lies between the scope's
+    /// header and its reference table.
+    pub(super) fn holds_field(&self, offset: u64, width: u64) -> bool {
+        offset >= self.byte_offset
+            && offset
+                .checked_add(width)
+                .is_some_and(|end| end <= self.reference_count_offset)
+    }
+
+    /// Whether the scope holds `reference`, eleven bytes from its marker, and
+    /// its reference table names the record.
+    pub(super) fn holds_reference(&self, reference: &Located<u32>) -> bool {
+        self.names_record(reference.value) && self.holds_field(reference.offset, 11)
     }
 
     pub fn unclosed_group_precedes(&self, ordinal: u32) -> bool {
@@ -4916,65 +4878,26 @@ impl DesignParameterScope {
         }
     }
 
-    pub fn circular_pattern_construction(&self) -> Option<&DesignCircularPatternConstruction> {
-        match &self.payload {
-            DesignScopePayload::CPattern(value) | DesignScopePayload::CircularPattern(value) => {
-                value.as_ref()
-            }
-            _ => None,
-        }
-    }
+    scope_payload_accessors!(
+        circular_pattern_construction,
+        circular_pattern_construction_mut,
+        DesignCircularPatternConstruction,
+        CPattern | CircularPattern
+    );
 
-    pub fn circular_pattern_construction_mut(
-        &mut self,
-    ) -> Option<&mut DesignCircularPatternConstruction> {
-        match &mut self.payload {
-            DesignScopePayload::CPattern(value) | DesignScopePayload::CircularPattern(value) => {
-                value.as_mut()
-            }
-            _ => None,
-        }
-    }
+    scope_payload_accessors!(
+        rectangular_pattern_construction,
+        rectangular_pattern_construction_mut,
+        DesignRectangularPatternConstruction,
+        RPattern | RectangularPattern
+    );
 
-    pub fn rectangular_pattern_construction(
-        &self,
-    ) -> Option<&DesignRectangularPatternConstruction> {
-        match &self.payload {
-            DesignScopePayload::RPattern(value) | DesignScopePayload::RectangularPattern(value) => {
-                value.as_ref()
-            }
-            _ => None,
-        }
-    }
-
-    pub fn rectangular_pattern_construction_mut(
-        &mut self,
-    ) -> Option<&mut DesignRectangularPatternConstruction> {
-        match &mut self.payload {
-            DesignScopePayload::RPattern(value) | DesignScopePayload::RectangularPattern(value) => {
-                value.as_mut()
-            }
-            _ => None,
-        }
-    }
-
-    pub fn assembly_alignment(&self) -> Option<&DesignAssemblyAlignment> {
-        match &self.payload {
-            DesignScopePayload::Assemble(value) | DesignScopePayload::AsBuilt(value) => {
-                value.as_ref()
-            }
-            _ => None,
-        }
-    }
-
-    pub fn assembly_alignment_mut(&mut self) -> Option<&mut DesignAssemblyAlignment> {
-        match &mut self.payload {
-            DesignScopePayload::Assemble(value) | DesignScopePayload::AsBuilt(value) => {
-                value.as_mut()
-            }
-            _ => None,
-        }
-    }
+    scope_payload_accessors!(
+        assembly_alignment,
+        assembly_alignment_mut,
+        DesignAssemblyAlignment,
+        Assemble | AsBuilt
+    );
 
     pub fn component_insert_construction(&self) -> Option<&DesignComponentInsertConstruction> {
         match &self.payload {
@@ -5414,7 +5337,7 @@ impl DesignParameterScope {
             byte_offset: 0,
             class_tag,
             record_index,
-            frame_length: 128,
+            frame_length: 130,
             kind_offset: 32,
             feature_ordinal: std::num::NonZeroU32::MIN,
             feature_ordinal_offset: 48,
@@ -5431,7 +5354,7 @@ impl DesignParameterScope {
             unclosed_construction_operand_groups: Vec::new(),
             deleted_members: None,
             paired_class_tag,
-            paired_byte_offset: 128,
+            paired_byte_offset: 130,
         })
     }
 }
@@ -5477,7 +5400,7 @@ impl DesignParameterScopeDraft {
         let (tail_length, previous_delta) =
             match (self.payload.kind(), self.previous_history_state_id) {
                 (DesignFeatureKind::CopyPasteBodies, Some(_)) => (110, 53),
-                (DesignFeatureKind::CopyPasteBodies, None) => (80, 0),
+                (DesignFeatureKind::CopyPasteBodies, None) => (78, 0),
                 _ => (72, 30),
             };
         self.feature_ordinal_offset = self.paired_byte_offset - tail_length;
