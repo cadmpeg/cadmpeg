@@ -307,6 +307,22 @@ pub(crate) enum InventorLossCode {
     /// A `UFRxDoc` model state stores an occurrence-pattern count that is not
     /// zero, and the stream is read without a pattern table (AS-03).
     AssemblyOccurrencePatternCountAssumed,
+    /// A retained occurrence pattern names a source or a copy that the read
+    /// occurrence table does not have exactly once (AS-03).
+    AssemblyOccurrencePatternIdUnlinked,
+    /// The copies of a retained occurrence pattern do not fill the grid of its
+    /// extents, the pattern has no source, or it names an occurrence more than
+    /// once (AS-03).
+    AssemblyOccurrencePatternGridUnmatched,
+    /// A source of a retained occurrence pattern and its copies instantiate
+    /// more than one external reference (AS-03).
+    AssemblyOccurrencePatternPrototypeMismatch,
+    /// Occurrence patterns are read in the layout of section-version entry 2
+    /// of 17, and the entry has another value (AS-03).
+    AssemblyOccurrencePatternVersionAssumed,
+    /// A copy of a retained occurrence pattern stores a state word other than
+    /// 1, whose meaning is unknown (AS-03).
+    AssemblyOccurrencePatternStateUnattributed,
     /// An occurrence is read as suppressed from the occurrence state record's
     /// suppression bit, which no stored state of the document confirms.
     AssemblySuppressionAssumed,
@@ -719,6 +735,19 @@ impl InventorLossCode {
             Self::AssemblyOccurrencePatternCountAssumed => {
                 "assembly.occurrence-pattern-count-assumed"
             }
+            Self::AssemblyOccurrencePatternIdUnlinked => "assembly.occurrence-pattern-id-unlinked",
+            Self::AssemblyOccurrencePatternGridUnmatched => {
+                "assembly.occurrence-pattern-grid-unmatched"
+            }
+            Self::AssemblyOccurrencePatternPrototypeMismatch => {
+                "assembly.occurrence-pattern-prototype-mismatch"
+            }
+            Self::AssemblyOccurrencePatternVersionAssumed => {
+                "assembly.occurrence-pattern-version-assumed"
+            }
+            Self::AssemblyOccurrencePatternStateUnattributed => {
+                "assembly.occurrence-pattern-state-unattributed"
+            }
             Self::AssemblyOccurrenceRecordUnread => "assembly.occurrence-record-unread",
             Self::AssemblyOccurrenceNameBlockUnattributed => {
                 "assembly.occurrence-name-block-unattributed"
@@ -818,6 +847,7 @@ impl InventorLossCode {
             | Self::RseAuxiliarySectionUntyped
             | Self::AssemblyLodTableUnattributed
             | Self::AssemblyOccurrenceNameBlockUnattributed
+            | Self::AssemblyOccurrencePatternStateUnattributed
             | Self::RsePmDcRecordUnread
             | Self::RsePmDcVersionUnread => LossTaxonomy::RecordNotTyped,
             Self::FeatureRecordMalformed
@@ -1085,9 +1115,12 @@ impl InventorLossCode {
             | Self::AssemblySketchFaceNative => LossTaxonomy::FeatureHistoryRetained,
             Self::AssemblyConstraintGeometryNative => LossTaxonomy::RecordNotTyped,
             Self::AssemblyConstraintNotSatisfied => LossTaxonomy::DecodeDiagnostic,
-            Self::AssemblySuppressionAssumed | Self::AssemblyOccurrencePatternCountAssumed => {
-                LossTaxonomy::DecodeDiagnostic
-            }
+            Self::AssemblySuppressionAssumed
+            | Self::AssemblyOccurrencePatternCountAssumed
+            | Self::AssemblyOccurrencePatternIdUnlinked
+            | Self::AssemblyOccurrencePatternPrototypeMismatch
+            | Self::AssemblyOccurrencePatternVersionAssumed
+            | Self::AssemblyOccurrencePatternGridUnmatched => LossTaxonomy::DecodeDiagnostic,
             Self::AssemblyPlacementNotTransferred => LossTaxonomy::AssemblyPlacementsNotTransferred,
             Self::SourceDialectUnverified | Self::KernelDialectUnverified => {
                 LossTaxonomy::SourceDialectUnverified
@@ -1395,6 +1428,11 @@ mod tests {
                 "assembly.lod-table-unattributed",
                 "assembly.occurrence-pattern-native",
                 "assembly.occurrence-pattern-count-assumed",
+                "assembly.occurrence-pattern-id-unlinked",
+                "assembly.occurrence-pattern-grid-unmatched",
+                "assembly.occurrence-pattern-prototype-mismatch",
+                "assembly.occurrence-pattern-version-assumed",
+                "assembly.occurrence-pattern-state-unattributed",
                 "assembly.suppression-assumed",
                 "assembly.occurrence-without-block",
                 "assembly.constraint-kind-native",

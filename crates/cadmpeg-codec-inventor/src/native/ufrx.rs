@@ -15,6 +15,7 @@ use cadmpeg_ir::hash::digest::Sha256Digest;
 
 use cadmpeg_ir::native::{NativeConvertError, NativeNamespace};
 use serde::{de::Error as _, ser::SerializeStruct, Deserialize, Serialize};
+use std::collections::HashSet;
 use std::num::NonZeroU64;
 
 fn is_blank(value: &str) -> bool {
@@ -308,11 +309,107 @@ pub(crate) struct UfrxOccurrencePatternRecord {
     pub(crate) sources: Vec<UfrxOccurrencePatternSourceRecord>,
 }
 
+impl UfrxOccurrencePatternRecord {
+    /// Whether the pattern has a source, each source has one copy at each grid
+    /// position other than (0, 0), and no occurrence is named twice.
+    fn fills_its_grid(&self) -> bool {
+        let [first, second] = self.extents;
+        let positions = u64::from(first) * u64::from(second);
+        let mut named = HashSet::new();
+        !self.sources.is_empty()
+            && self
+                .sources
+                .iter()
+                .flat_map(UfrxOccurrencePatternSourceRecord::occurrence_ids)
+                .all(|id| named.insert(id))
+            && self.sources.iter().all(|source| {
+                let mut taken = HashSet::from([[0, 0]]);
+                source.copies.iter().all(|copy| {
+                    let [row, column] = copy.position;
+                    row < first && column < second && taken.insert(copy.position)
+                }) && u64::try_from(taken.len()).is_ok_and(|taken| taken == positions)
+            })
+    }
+}
+
+/// How the occurrence patterns of the model states agree with the rest of the
+/// document.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct OccurrencePatternAgreement {
+    pub(crate) patterns: usize,
+    /// The different ids that the occurrence table does not have once. The
+    /// entry of the document itself is no occurrence.
+    pub(crate) unlinked_ids: usize,
+    /// The patterns that do not fill their grid.
+    pub(crate) unmatched_grids: usize,
+    /// The patterns with a source and copies that instantiate more than one
+    /// external reference.
+    pub(crate) unlike_prototypes: usize,
+    /// The copies with a state word other than the known one.
+    pub(crate) other_states: usize,
+}
+
+impl OccurrencePatternAgreement {
+    pub(crate) fn new(
+        states: &[UfrxModelStateRecord],
+        occurrences: &[UfrxOccurrenceRecord],
+        references: &[ExternalReferenceRecord],
+    ) -> Self {
+        let resolve = occurrence_resolver(references);
+        let table = cadmpeg_core::decode::unique_index(
+            occurrences
+                .iter()
+                .filter(|occurrence| !occurrence.is_document_entry())
+                .map(|occurrence| (occurrence.occurrence_id, occurrence)),
+        );
+        let occurrence = |id: u32| table.get(&id).copied().flatten();
+        let mut unlinked = HashSet::new();
+        let mut agreement = Self::default();
+        for pattern in states
+            .iter()
+            .flat_map(UfrxModelStateRecord::occurrence_patterns)
+        {
+            agreement.patterns += 1;
+            agreement.unmatched_grids += usize::from(!pattern.fills_its_grid());
+            let mut alike = true;
+            for source in &pattern.sources {
+                unlinked.extend(
+                    source
+                        .occurrence_ids()
+                        .filter(|&id| occurrence(id).is_none()),
+                );
+                let mut prototypes = source
+                    .occurrence_ids()
+                    .filter_map(|id| resolve(occurrence(id)?))
+                    .map(ExternalReferenceRecord::ordinal);
+                let first = prototypes.next();
+                alike &= prototypes.all(|other| Some(other) == first);
+                agreement.other_states += source
+                    .copies
+                    .iter()
+                    .filter(|copy| copy.state != UfrxOccurrencePatternCopyRecord::KNOWN_STATE)
+                    .count();
+            }
+            agreement.unlike_prototypes += usize::from(!alike);
+        }
+        agreement.unlinked_ids = unlinked.len();
+        agreement
+    }
+}
+
 /// An occurrence that a pattern repeats.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct UfrxOccurrencePatternSourceRecord {
     pub(crate) occurrence_id: u32,
     pub(crate) copies: Vec<UfrxOccurrencePatternCopyRecord>,
+}
+
+impl UfrxOccurrencePatternSourceRecord {
+    /// The occurrence ids of the source and of its copies.
+    fn occurrence_ids(&self) -> impl Iterator<Item = u32> + '_ {
+        let copies = self.copies.iter().map(|copy| copy.occurrence_id);
+        std::iter::once(self.occurrence_id).chain(copies)
+    }
 }
 
 /// An occurrence that a pattern makes of a source.
@@ -321,6 +418,11 @@ pub(crate) struct UfrxOccurrencePatternCopyRecord {
     pub(crate) state: u32,
     pub(crate) position: [u32; 2],
     pub(crate) occurrence_id: u32,
+}
+
+impl UfrxOccurrencePatternCopyRecord {
+    /// The state word that known copies store.
+    const KNOWN_STATE: u32 = 1;
 }
 
 /// A pre-schema-15 level-of-detail record, kept inline in its `UFRx` record.
