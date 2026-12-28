@@ -5,7 +5,7 @@
 //! about a line of its profile sketch after the shared rows of
 //! [`super::item`], and the names of its result.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::design::construction::{
@@ -90,13 +90,14 @@ pub(super) fn add_missing_axes(
         .get()
         .max(super::MIN_LINEAR_TOLERANCE);
     let angular = target.tolerances.angular.get();
+    let by_id = target
+        .design
+        .features
+        .iter()
+        .map(|feature| (&feature.id, feature))
+        .collect::<BTreeMap<_, _>>();
     for &feature_id in features {
-        let Some(feature) = target
-            .design
-            .features
-            .iter()
-            .find(|feature| &feature.id == feature_id)
-        else {
+        let Some(&feature) = by_id.get(feature_id) else {
             continue;
         };
         let FeatureOperation::Revolve(revolve) = &feature.definition.operation else {

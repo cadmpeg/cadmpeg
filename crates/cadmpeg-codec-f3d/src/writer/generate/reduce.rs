@@ -996,30 +996,36 @@ impl<'a> Reduction<'a> {
         if !matches!(self.sketch_shapes, SketchShapes::Undecided) || !self.writes_neutral_design() {
             return Ok(());
         }
-        let pairs = stored_sketch_shapes(&self.ir, &self.fallback);
-        let shapes: Vec<_> = pairs.iter().map(|(body, _)| body.clone()).collect();
+        let shapes = stored_sketch_shapes(&self.ir, &self.fallback);
+        if shapes.is_empty() || shapes.len() == self.ir.geometry.bodies.len() {
+            return Ok(());
+        }
+        self.omit_sketch_shapes(shapes)
+    }
+
+    /// Leave out the bodies of `shapes`, pairs of a body and its sketch, and
+    /// keep the state before for [`Self::restore_sketch_shapes`].
+    fn omit_sketch_shapes(&mut self, shapes: Vec<(String, String)>) -> Result<(), CodecError> {
+        let omitted = shapes
+            .iter()
+            .map(|(body, _)| body.clone())
+            .collect::<Vec<_>>();
+        let omitted_ids = omitted.iter().map(String::as_str).collect::<HashSet<_>>();
         let bodies = self
             .ir
             .geometry
             .bodies
             .iter()
             .map(|body| body.id.to_string())
+            .filter(|body| !omitted_ids.contains(body.as_str()))
             .collect::<Vec<_>>();
-        if shapes.is_empty() || shapes.len() == bodies.len() {
-            return Ok(());
-        }
         self.sketch_shapes = SketchShapes::Omitted {
             before: Box::new(self.clone()),
-            shapes: pairs,
+            shapes,
         };
-        let kept = bodies
-            .iter()
-            .filter(|body| !shapes.contains(body))
-            .map(String::as_str)
-            .collect();
         self.retain_reporting_bodies(
-            &kept,
-            &shapes,
+            &bodies.iter().map(String::as_str).collect(),
+            &omitted,
             "it is the stored shape of a sketch, and the Sketch item holds its curves",
         )
     }
@@ -1050,31 +1056,7 @@ impl<'a> Reduction<'a> {
             };
         }
         if !still_omitted.is_empty() {
-            let omitted = still_omitted
-                .iter()
-                .map(|(body, _)| body.clone())
-                .collect::<Vec<_>>();
-            let bodies = self
-                .ir
-                .geometry
-                .bodies
-                .iter()
-                .map(|body| body.id.to_string())
-                .collect::<Vec<_>>();
-            let kept = bodies
-                .iter()
-                .filter(|body| !omitted.contains(body))
-                .map(String::as_str)
-                .collect();
-            self.sketch_shapes = SketchShapes::Omitted {
-                before: Box::new(self.clone()),
-                shapes: still_omitted,
-            };
-            self.retain_reporting_bodies(
-                &kept,
-                &omitted,
-                "it is the stored shape of a sketch, and the Sketch item holds its curves",
-            )?;
+            self.omit_sketch_shapes(still_omitted)?;
         }
         self.prepare()
     }

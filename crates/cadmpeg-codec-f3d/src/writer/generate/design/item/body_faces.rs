@@ -6,13 +6,14 @@ use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::HashMap;
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+use cadmpeg_ir::eval::edge_range::conic_angle_within;
+use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId};
+use cadmpeg_ir::math::planar::segment::angle_in_sweep;
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::Face;
 
 use super::super::extrude::point;
-
-const MIN_ARC_RADIUS: f64 = 1e-12;
 
 pub(in super::super) struct BodyFaces<'a> {
     records: TopologyRecords<'a>,
@@ -107,42 +108,42 @@ impl<'a> BodyFaces<'a> {
         else {
             return true;
         };
-        let cadmpeg_ir::geometry::SolvedCurveGeometry::Circle(circle) = curve else {
+        let SolvedCurveGeometry::Circle(circle) = curve else {
             return true;
         };
-        let center = point(circle.center().get());
-        let axis = circle.frame().axis().as_raw();
-        let u = circle.frame().reference().as_raw();
-        let v = [
-            axis.y * u.z - axis.z * u.y,
-            axis.z * u.x - axis.x * u.z,
-            axis.x * u.y - axis.y * u.x,
-        ];
-        let offset = [
-            target[0] - center[0],
-            target[1] - center[1],
-            target[2] - center[2],
-        ];
-        let along_axis = offset[0] * axis.x + offset[1] * axis.y + offset[2] * axis.z;
-        if along_axis.abs() > linear {
-            return false;
+        let [x, y, z] = target;
+        conic_angle_within(curve, Point3::new(x, y, z), linear)
+            .is_some_and(|angle| angle_in_sweep(angle, lo, hi, linear / circle.radius().get()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use cadmpeg_ir::math::portable::Portable;
+    use cadmpeg_ir::topology::ParameterInterval;
+    use cadmpeg_test_support::solids::{solid_cylinder, CYLINDER_RADIUS};
+
+    use super::BodyFaces;
+
+    #[test]
+    fn a_half_circle_covers_its_middle_wherever_its_range_starts() {
+        for start in [0.0, -1.0e6, 1.0e12] {
+            let mut ir = solid_cylinder();
+            let edge = &mut ir.geometry.edges[0];
+            edge.set_param_range(Some(
+                ParameterInterval::new([start, start + 3.0]).expect("ordered range"),
+            ));
+            let edge = edge.id.clone();
+            let bodies = BodyFaces::new(&ir);
+            let at = |angle: f64| {
+                [
+                    CYLINDER_RADIUS * angle.portable_cos(),
+                    CYLINDER_RADIUS * angle.portable_sin(),
+                    0.0,
+                ]
+            };
+            assert!(bodies.edge_covers_point(&edge, at(start + 1.5), 1e-6));
+            assert!(!bodies.edge_covers_point(&edge, at(start - 1.5), 1e-6));
         }
-        let x = offset[0] * u.x + offset[1] * u.y + offset[2] * u.z;
-        let y = offset[0] * v[0] + offset[1] * v[1] + offset[2] * v[2];
-        let radius = circle.radius().get();
-        if (x.hypot(y) - radius).abs() > linear {
-            return false;
-        }
-        let tau = std::f64::consts::TAU;
-        let tol = linear / radius.max(MIN_ARC_RADIUS);
-        let (lo, hi) = if lo <= hi { (lo, hi) } else { (hi, lo) };
-        let mut theta = y.atan2(x);
-        while theta < lo - tol {
-            theta += tau;
-        }
-        while theta > hi + tol {
-            theta -= tau;
-        }
-        theta >= lo - tol && theta <= hi + tol
     }
 }

@@ -86,6 +86,7 @@ impl<'a> Columns<'a> {
         let records_by_parameter = records
             .parameters
             .iter()
+            .rev()
             .filter_map(|record| Some((parameters.get(record.id.as_str())?.clone(), record)))
             .collect();
         Self {

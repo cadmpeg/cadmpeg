@@ -906,7 +906,6 @@ pub(crate) enum F3dLossCode {
     XrefPlacementLeadingTargetDiffersAssumed,
     XrefPlacementOrdinalPrefixOneAssumed,
     XrefPlacementPoseUnstated,
-    XrefOccurrenceUnplaced,
     XrefPlacementIdentityAssumed,
     XrefPlacementMetadataNative,
     XrefPlacementRoleUnbound,
@@ -2107,7 +2106,6 @@ impl F3dLossCode {
             }
             Self::XrefPlacementUndecoded => "xref.placement-undecoded",
             Self::XrefPlacementPoseUnstated => "xref.placement-pose-unstated",
-            Self::XrefOccurrenceUnplaced => "xref.occurrence-unplaced",
             Self::XrefPlacementIdentityAssumed => "xref.placement-identity-assumed",
             Self::XrefPlacementMetadataNative => "xref.placement-metadata-native",
             Self::XrefPlacementRoleUnbound => "xref.placement-role-unbound",
@@ -3056,7 +3054,6 @@ impl F3dLossCode {
             | Self::XrefPlacementOrdinalPrefixOneAssumed
             | Self::XrefPlacementUndecoded
             | Self::XrefPlacementPoseUnstated
-            | Self::XrefOccurrenceUnplaced
             | Self::XrefPlacementIdentityAssumed
             | Self::XrefPlacementRoleUnbound
             | Self::XrefCurrentPoseAmbiguous
@@ -3334,7 +3331,6 @@ impl F3dLossCode {
             | Self::XrefPlacementOrdinalPrefixOneAssumed
             | Self::XrefPlacementUndecoded
             | Self::XrefPlacementPoseUnstated
-            | Self::XrefOccurrenceUnplaced
             | Self::XrefPlacementIdentityAssumed
             | Self::XrefPlacementRoleUnbound
             | Self::XrefPlacementMetadataMissing
@@ -4881,7 +4877,6 @@ mod tests {
                 "xref.placement-leading-target-differs-assumed",
                 "xref.placement-ordinal-prefix-one-assumed",
                 "xref.placement-pose-unstated",
-                "xref.occurrence-unplaced",
                 "xref.placement-identity-assumed",
                 "xref.placement-metadata-native",
                 "xref.placement-role-unbound",

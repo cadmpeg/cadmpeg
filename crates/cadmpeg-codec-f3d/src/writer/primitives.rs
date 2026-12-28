@@ -235,8 +235,6 @@ pub(super) fn native_bool(value: bool) -> u8 {
     }
 }
 
-/// The twelve stored doubles of a sketch line or arc (f3d.md §3.1): a line as
-/// start, extent, direction and normal, an arc as center, normal, reference
 pub(super) fn sketch_line_scalars(
     start: [f64; 3],
     delta: [f64; 3],
@@ -283,6 +281,8 @@ pub(super) fn sketch_arc_scalars(
     ]
 }
 
+/// The twelve stored doubles of a sketch line or arc (f3d.md §3.1): a line as
+/// start, extent, direction and normal, an arc as center, normal, reference
 /// direction, radius and angles.
 pub(super) fn sketch_curve_scalars(geometry: &SketchCurveGeometry) -> Option<[f64; 12]> {
     match geometry {

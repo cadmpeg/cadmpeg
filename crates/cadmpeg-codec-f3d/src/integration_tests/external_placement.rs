@@ -52,15 +52,6 @@ fn placement_admission_preserves_existing_identity_with_or_without_derived_rows(
             .unwrap();
         assert_eq!(reference.placement_source.is_some(), admitted);
         assert!(reference.transform.is_none());
-        assert_eq!(
-            result
-                .report()
-                .losses
-                .iter()
-                .filter(|loss| { loss.code == F3dLossCode::XrefOccurrenceUnplaced.kind() })
-                .count(),
-            0
-        );
         assert!(result.ir().model.occurrences.iter().all(|occurrence| {
             occurrence.transform == Some(cadmpeg_ir::transform::Transform::identity())
         }));
