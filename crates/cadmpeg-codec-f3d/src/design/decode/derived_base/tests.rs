@@ -207,6 +207,10 @@ fn a_body_run_names_a_derive_record_as_the_owner_of_its_scope() {
         scope.derived_base_owner = repeated;
         let derive = super::mark_run(&mut scope, &mixed_frame(bodies, typed), 0, owners);
         let run = scope.derived_base_run;
+        assert_eq!(
+            run.as_ref().is_some_and(|run| run.owner_assumed),
+            derive.is_some()
+        );
         (
             derive,
             run.map(|run| run.results.iter().map(|body| body.value).collect()),

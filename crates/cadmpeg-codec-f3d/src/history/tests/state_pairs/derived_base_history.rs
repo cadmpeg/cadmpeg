@@ -2,7 +2,7 @@
 //! Scope history binding through the saved result bodies of a derived base
 //! scope.
 
-use crate::history::scope_histories::bind_scope_histories;
+use crate::history::scope_histories::{bind_scope_histories, read_scope_histories};
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use cadmpeg_f3d_native::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
@@ -155,6 +155,7 @@ fn a_mirrored_component_with_several_bodies_reads_the_one_history_of_them_all() 
             scope.derived_base_run = Some(DesignDerivedBaseRun {
                 owner: located(50),
                 results: results.iter().copied().map(located).collect(),
+                owner_assumed: false,
             });
         })
     };
@@ -162,6 +163,57 @@ fn a_mirrored_component_with_several_bodies_reads_the_one_history_of_them_all() 
     assert_eq!(bound(&[run(&[89, 90])], &bindings), [Some('b')]);
     assert_eq!(bound(&[run(&[89, 92])], &bindings), [None]);
     assert_eq!(bound(&[run(&[89, 91])], &bindings), [None]);
+}
+
+#[test]
+fn assumed_result_bodies_select_a_history_only_where_nothing_else_does() {
+    let run = |owner_assumed| {
+        scope(70, |scope| {
+            scope.derived_base_run = Some(DesignDerivedBaseRun {
+                owner: located(50),
+                results: vec![located(89)],
+                owner_assumed,
+            });
+        })
+    };
+    let bindings = [binding(89, "b"), binding(92, "a")];
+    let read = |sources: &[char], scopes: &[DesignParameterScope]| {
+        let histories = sources
+            .iter()
+            .map(|source| history(&source.to_string()))
+            .collect::<Vec<_>>();
+        let read = read_scope_histories(
+            scopes,
+            &bindings,
+            &[],
+            Default::default(),
+            &histories,
+            &[],
+            &mut Vec::new(),
+        );
+        let id = &scopes[0].id;
+        let at = histories
+            .iter()
+            .position(|history| read.bound.get(id) == Some(&history.id));
+        (at.map(|at| sources[at]), read.inferred.contains(id))
+    };
+    assert_eq!(read(&['a', 'b'], &[run(false)]), (Some('b'), false));
+    assert_eq!(read(&['a', 'b'], &[run(true)]), (Some('b'), true));
+    let taken = [run(true), mirrored(80, 89)];
+    assert_eq!(
+        read(&['a', 'b'], &taken),
+        (Some('a'), true),
+        "the one history that no other scope takes"
+    );
+    assert_eq!(
+        bound_among(&['a'], &[run(false)], &bindings),
+        (vec![Some('a')], 1)
+    );
+    assert_eq!(
+        bound_among(&['a'], &[run(true)], &bindings),
+        (vec![Some('a')], 0),
+        "the body map names another blob for a body that is only assumed"
+    );
 }
 
 #[test]

@@ -614,6 +614,7 @@ fn a_mirror_item_owns_the_state_of_a_scope_whose_body_run_names_it() {
         scope.derived_base_run = Some(DesignDerivedBaseRun {
             owner: located(owner),
             results: vec![located(8), located(9)],
+            owner_assumed: false,
         });
         scope
     };
@@ -679,54 +680,63 @@ fn a_scope_that_a_derive_is_assumed_to_own_takes_no_state_from_its_item() {
     assert_eq!(parts, [part(0, 3, 2)]);
 }
 
+fn run_of(record: u32, states: (i64, i64), owner_assumed: bool) -> DesignParameterScope {
+    let mut run = mirror(record, states, 0, false);
+    run.derived_base_source = None;
+    let located = |value| Located { value, offset: 0 };
+    run.derived_base_run = Some(DesignDerivedBaseRun {
+        owner: located(50),
+        results: vec![located(8)],
+        owner_assumed,
+    });
+    run
+}
+
 #[test]
-fn the_type_table_tells_the_scopes_that_a_derive_is_assumed_to_own() {
-    use cadmpeg_f3d_native::records::feature::derived_base::CONTEXT_TYPE_GUID;
+fn an_item_reads_the_scopes_that_it_is_assumed_to_own_as_such() {
     let bindings = HashMap::new();
-    for (guid, module, expected) in [
-        (CONTEXT_TYPE_GUID, "Fusion", true),
-        (
-            crate::design::decode::external_derive::EXTERNAL_DERIVE_TYPE,
-            "Fusion",
-            true,
-        ),
-        (CONTEXT_TYPE_GUID, "Geometry", false),
-        ("71BBEDD5-81F8-4585-816B-05908C207204", "Fusion", false),
-    ] {
-        let mut run = mirror(72, (2, 3), 0, false);
-        run.derived_base_source = None;
-        let located = |value| Located { value, offset: 0 };
-        run.derived_base_run = Some(DesignDerivedBaseRun {
-            owner: located(50),
-            results: vec![located(8)],
-        });
+    for assumed in [true, false] {
         let mut other = mirror(75, (2, 4), 0, false);
         other.derived_base_source = None;
         other.component_unread = true;
-        let mut records = document(vec![run, mirror(73, (2, 4), 50, false), other], &[50]);
-        records.design_types = vec![crate::test_support::design_type_row(guid, 2, module, &[50])];
+        let scopes = vec![
+            run_of(72, (2, 3), assumed),
+            mirror(73, (2, 4), 50, false),
+            other,
+        ];
+        let mut records = document(scopes, &[50]);
         let items = Items::new(&records, &bindings);
-        let assumed = items
+        let read = items
             .get(STREAM, 50)
             .expect("the item owns states")
             .iter()
             .map(|owned| (owned.assumed, owned.unread))
             .collect::<Vec<_>>();
-        assert_eq!(assumed, [(expected, false), (false, false), (false, true)]);
+        assert_eq!(read, [(assumed, false), (false, false), (false, true)]);
         records.design_parameter_scopes.remove(1);
         let items = Items::new(&records, &bindings);
         let owned = items.get(STREAM, 50).expect("the item owns a state");
-        assert_eq!(owned.iter().any(|owned| owned.unread), !expected);
-        records.design_types = vec![crate::design::test_support::segment_type(
-            "f3d:Other/MetaStream.dat:design-type#0".to_owned(),
-            0,
-            guid,
-            2,
-            vec![50],
-        )];
+        assert_eq!(owned.iter().any(|owned| owned.unread), !assumed);
+    }
+}
+
+#[test]
+fn a_derive_that_is_assumed_to_own_a_scope_gives_way_to_the_other_items_of_the_scope() {
+    let bindings = HashMap::new();
+    for assumed in [true, false] {
+        let mut created = run_of(72, (2, 3), assumed);
+        created.component_item = component(80, (2, 3), 51, 40).component_item;
+        let records = document(vec![created], &[50, 51]);
         let items = Items::new(&records, &bindings);
-        let owned = items.get(STREAM, 50).expect("the item owns a state");
-        assert!(owned.iter().all(|owned| !owned.assumed));
+        let read = [50, 51].map(|item| states(&items, item).len());
+        assert_eq!(read, if assumed { [0, 1] } else { [1, 0] });
+
+        let mut linking = scope(DesignFeatureKind::Extrude, 90, (7, 9));
+        linking.linked_scopes = vec![72];
+        let records = document(vec![run_of(72, (2, 3), assumed), linking], &[50, 90]);
+        let items = Items::new(&records, &bindings);
+        assert!(states(&items, 50).is_empty());
+        assert_eq!(items.leaves(STREAM, 72), !assumed);
     }
 }
 

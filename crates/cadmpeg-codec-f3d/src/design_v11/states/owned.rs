@@ -8,12 +8,12 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 
 use super::{before, scope_history, History, Kind, Part, Tail};
-use crate::design::decode::derived_base::registers_derives;
 use crate::design_v11::records::Records;
-use cadmpeg_f3d_native::ids::{are_paired_streams, native_stream, DEFAULT_STREAM};
+use cadmpeg_f3d_native::ids::{native_stream, DEFAULT_STREAM};
 use cadmpeg_f3d_native::records::feature::component_item::can_change_bodies;
 use cadmpeg_f3d_native::records::feature::derived_base::{
-    derived_base_groups, is_derived_base, linked_scopes, named_owner, timeline_items,
+    derived_base_groups, is_derived_base, linked_scopes, named_owner, owner_is_assumed,
+    timeline_items,
 };
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
@@ -83,30 +83,6 @@ impl<'a> Items<'a> {
             .map(|scope| (stream_of(scope), u64::from(scope.record_index)))
             .collect::<HashSet<_>>();
         let linked = linked_scopes(scopes, &items);
-        let mut derives = HashMap::<&str, HashSet<u64>>::new();
-        for stream in scopes
-            .iter()
-            .filter(|scope| scope.derived_base_run.is_some())
-            .map(stream_of)
-        {
-            derives.entry(stream).or_insert_with(|| {
-                records
-                    .design_types
-                    .iter()
-                    .filter(|row| {
-                        are_paired_streams(row.table_position().0, stream) && registers_derives(row)
-                    })
-                    .flat_map(|row| row.entities.values().copied())
-                    .collect()
-            });
-        }
-        let assumed = |scope: &'a DesignParameterScope| {
-            scope.derived_base_run.as_ref().is_some_and(|run| {
-                derives
-                    .get(stream_of(scope))
-                    .is_some_and(|found| found.contains(&u64::from(run.owner.value)))
-            })
-        };
         let mut components =
             BTreeMap::<(&str, u64), BTreeMap<Component, Vec<&DesignParameterScope>>>::new();
         let mut unread = HashSet::<(&'a str, bool)>::new();
@@ -140,7 +116,9 @@ impl<'a> Items<'a> {
             let key = (stream, u64::from(item));
             if can_change_bodies(scope) && items.contains(&key) && !recorded.contains(&key) {
                 if is_linked {
-                    left.insert(own);
+                    if !owner_is_assumed(scope) {
+                        left.insert(own);
+                    }
                     continue;
                 }
                 components
@@ -155,7 +133,7 @@ impl<'a> Items<'a> {
             |stream: &'a str, parts: &BTreeMap<Component, Vec<&'a DesignParameterScope>>| {
                 parts.iter().any(|(part, scopes)| {
                     unread.contains(&(stream, matches!(part, Component::Derived(_))))
-                        && !scopes.iter().any(|&scope| assumed(scope))
+                        && !scopes.iter().any(|scope| owner_is_assumed(scope))
                 })
             };
         let mut owned = HashMap::new();
@@ -175,7 +153,7 @@ impl<'a> Items<'a> {
                             .any(|scope| **component == Component::Derived(scope.record_index))
                     })
                     .map(|(component, scopes)| {
-                        let assumed = scopes.iter().any(|&scope| assumed(scope));
+                        let assumed = scopes.iter().any(|scope| owner_is_assumed(scope));
                         state((*component, assumed), scopes, histories)
                     })
                     .collect::<Vec<_>>();
@@ -192,7 +170,7 @@ impl<'a> Items<'a> {
             let mut parts = parts
                 .into_iter()
                 .map(|(component, scopes)| {
-                    let assumed = scopes.iter().any(|&scope| assumed(scope));
+                    let assumed = scopes.iter().any(|scope| owner_is_assumed(scope));
                     state((component, assumed), &scopes, histories)
                 })
                 .collect::<Vec<_>>();

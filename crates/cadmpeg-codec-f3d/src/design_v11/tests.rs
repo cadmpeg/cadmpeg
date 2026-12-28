@@ -633,18 +633,6 @@ pub(super) fn parameter(
     }
 }
 
-#[test]
-fn the_state_reading_keeps_the_type_rows_of_derive_records() {
-    use cadmpeg_f3d_native::records::feature::derived_base::CONTEXT_TYPE_GUID;
-    let derive = record_type(CONTEXT_TYPE_GUID, vec![40]);
-    let mut records = super::records::Records {
-        design_types: vec![record_type(GROUND, vec![41]), derive.clone()],
-        ..Default::default()
-    };
-    super::drop_pre_state_records(&mut records);
-    assert_eq!(records.design_types, [derive]);
-}
-
 fn number(value: f64, unit: Option<cadmpeg_ir::design::units::UnitSymbol>) -> Expression {
     use cadmpeg_ir::design::units::{Unit, UnitFactor};
     Expression::Neutral(Neutral(Node::Number {

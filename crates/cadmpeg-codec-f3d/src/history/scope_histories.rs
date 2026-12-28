@@ -89,7 +89,9 @@ pub(crate) fn read_scope_histories(
         }
         let occurrence = cadmpeg_f3d_native::ids::member_key(&scope.id);
         if let Some(history_id) = stored_result_history(scope, group, candidates)
-            .or_else(|| derived_result_history(scope, group, candidates))
+            .or_else(|| {
+                derived_result_history(scope, group, candidates).filter(|_| !results_assumed(scope))
+            })
             .or_else(|| combine_body_node_history(scope, group, candidates))
         {
             insert_scope_history_binding(&mut resolved, &scope.id, history_id);
@@ -143,7 +145,22 @@ pub(crate) fn read_scope_histories(
             &mut inferred_scopes,
             losses,
         );
-        if !grouped && !consumed {
+        if grouped || consumed {
+            continue;
+        }
+        let mut read = false;
+        for (scope, candidates) in candidates
+            .iter()
+            .filter(|(scope, _)| results_assumed(scope) && !resolved.contains_key(&scope.id))
+            .collect::<Vec<_>>()
+        {
+            if let Some(history) = derived_result_history(scope, bodies.group(scope), candidates) {
+                insert_scope_history_binding(&mut resolved, &scope.id, history);
+                inferred_scopes.insert(scope.id.clone());
+                read = true;
+            }
+        }
+        if !read {
             break;
         }
     }
@@ -464,13 +481,22 @@ fn bind_producers_of_consumed_states(
     bound
 }
 
+/// Whether the result bodies of the scope are read with the assumed owner of its
+/// body run. They select a history only where nothing else does.
+fn results_assumed(scope: &DesignParameterScope) -> bool {
+    scope
+        .derived_base_run
+        .as_ref()
+        .is_some_and(|run| run.owner_assumed)
+}
+
 fn confirms_results(
     scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
     body_bindings: &[&cadmpeg_f3d_native::records::bodies::DesignBodyBinding],
     candidates: &[&AsmHistory],
 ) -> bool {
     let results = derived_base_results(scope);
-    if results.is_empty() {
+    if results.is_empty() || results_assumed(scope) {
         return true;
     }
     let [sole] = candidates else {

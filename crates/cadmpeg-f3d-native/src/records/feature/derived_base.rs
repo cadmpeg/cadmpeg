@@ -66,15 +66,26 @@ pub fn derived_base_owner(scope: &super::scope::DesignParameterScope) -> Option<
         })
 }
 
+/// The owner that the scope states. A derive that is only assumed to own the
+/// scope gives way to the item that creates the component of the scope.
 pub fn named_owner(scope: &super::scope::DesignParameterScope) -> Option<u32> {
     if let Some(owner) = &scope.derived_base_owner {
         return Some(owner.record_index.value);
     }
     if let Some(run) = &scope.derived_base_run {
-        return Some(run.owner.value);
+        return (!run.owner_assumed || scope.component_item.is_none()).then_some(run.owner.value);
     }
     let source = scope.derived_base_source.as_ref()?;
     u32::try_from(source.owner_record.value).ok()
+}
+
+/// Whether only the reference after its body run names the owner of the scope.
+pub fn owner_is_assumed(scope: &super::scope::DesignParameterScope) -> bool {
+    scope
+        .derived_base_run
+        .as_ref()
+        .is_some_and(|run| run.owner_assumed)
+        && named_owner(scope).is_some()
 }
 
 /// The scopes that a scope in the timeline `items` links.
@@ -221,6 +232,9 @@ pub struct DesignDerivedBaseRun {
     pub owner: Located<u32>,
     /// The saved result bodies, the second half of the run.
     pub results: Vec<Located<u32>>,
+    /// The owner is a derive record, and the scope does not repeat it (DR-122).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub owner_assumed: bool,
 }
 
 const BODY_ELEMENT: u64 = 15;

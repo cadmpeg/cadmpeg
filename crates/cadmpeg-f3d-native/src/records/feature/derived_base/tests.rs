@@ -6,6 +6,7 @@ use super::{
     DesignDerivedBaseSource,
 };
 use crate::records::entity_header::DesignFeatureTimeline;
+use crate::records::feature::component_item::DesignComponentItem;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::Located;
 
@@ -259,9 +260,21 @@ fn the_results_of_an_owner_need_a_read_result_of_each_of_its_scopes() {
         scope.derived_base_run = Some(super::DesignDerivedBaseRun {
             owner: located(owner),
             results: results.iter().copied().map(located).collect(),
+            owner_assumed: true,
         });
         scope
     };
+    let mut created = run(22, 50, &[6]);
+    created.component_item = Some(DesignComponentItem {
+        item: Located {
+            value: 55,
+            offset: 0,
+        },
+        collection: Located {
+            value: 40,
+            offset: 0,
+        },
+    });
     let mut linking = scope(DesignFeatureKind::Extrude, 21, 1, 2, None);
     linking.linked_scopes = vec![20];
     let scopes = [
@@ -276,6 +289,7 @@ fn the_results_of_an_owner_need_a_read_result_of_each_of_its_scopes() {
         run(19, 53, &[9]),
         run(20, 54, &[8]),
         linking,
+        created,
     ];
     let owned = super::owned_results(&scopes, &[timeline(&[18, 21])]);
     assert_eq!(owned.len(), 4);

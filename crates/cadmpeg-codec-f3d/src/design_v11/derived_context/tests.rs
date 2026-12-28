@@ -422,6 +422,7 @@ fn run_scope(record: u32, owner: u32, results: &[u32]) -> DesignParameterScope {
     scope.derived_base_run = Some(DesignDerivedBaseRun {
         owner: located(owner),
         results: results.iter().copied().map(located).collect(),
+        owner_assumed: true,
     });
     scope
 }
