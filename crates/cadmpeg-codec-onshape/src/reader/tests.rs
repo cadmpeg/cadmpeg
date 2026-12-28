@@ -86,7 +86,7 @@ fn part_studio_flattening_keeps_occurrences_referenced_in_design() {
                 });
             }
             "pick_context.in_context.own" | "pick_context.in_context.target" => {
-                let (own, target) = if case.ends_with(".own") {
+                let (own, target) = if case == "pick_context.in_context.own" {
                     (Some(path), None)
                 } else {
                     (None, Some(path))
@@ -134,7 +134,7 @@ fn part_studio_flattening_keeps_occurrences_referenced_in_design() {
                 let feature = make_feature(op);
                 model.ir.design.features.push(feature);
             }
-            _ => unreachable!(),
+            other => panic!("unexpected case: {other}"),
         }
         let before = model.ir.clone();
         part_studio_bodies(&mut model);
