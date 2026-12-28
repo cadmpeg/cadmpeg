@@ -98,8 +98,8 @@ fn inserted(
                 scope.id
             )));
             return Some(DesignPlacedOccurrences {
-                occurrences: Vec::new(),
                 unjoined: vec![u64::from(scope.record_index)],
+                ..DesignPlacedOccurrences::default()
             });
         }
     };
