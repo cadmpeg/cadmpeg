@@ -270,7 +270,7 @@ fn an_object_listed_twice_keeps_the_name_of_its_first_entry() {
 #[test]
 fn an_unknown_collection_form_reads_as_form_three_with_an_assumption() {
     let result = decode(assembly_document_with_names(
-        2,
+        4,
         &[(20, Some(b"a.par:1"))],
         &[OccurrenceSpec::at_identity(20, SITE)],
         &[site()],

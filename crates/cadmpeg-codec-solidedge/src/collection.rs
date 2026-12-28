@@ -2,7 +2,8 @@
 //! The entries of a collection object (`docs/formats/solidedge.md` §9.1).
 //!
 //! The form byte selects the grammar. Form 1 stores a counted text and then an
-//! object identifier for each entry. Form 3 stores a bitmap with one bit for
+//! object identifier for each entry. Form 2 is an empty list and stores no
+//! count. Form 3 stores a bitmap with one bit for
 //! each entry, then the entries: an object identifier, followed by a counted
 //! text where the bit of the entry is clear. The count is one byte that holds
 //! the length times four. Another form reads as form 3.
@@ -13,6 +14,8 @@ use crate::layout::references_collection as header;
 
 /// The form that stores counted texts before the identifiers (§9.1).
 const FORM_COUNTED: u8 = 1;
+/// The form of an empty list, which stores no count (§9.1).
+pub(super) const FORM_EMPTY: u8 = 2;
 /// The form that stores a bitmap before the entries (§9.1).
 const FORM_FLAGGED: u8 = 3;
 /// The bits of the count byte of form 3 below the length (§9.1). A count byte
@@ -33,10 +36,11 @@ pub(super) struct Listing<'a> {
 }
 
 pub(super) fn listing(bytes: &[u8]) -> Listing<'_> {
+    let form = bytes.get(header::FORM).copied();
     let declared = View::u32_le_at(bytes, header::COUNT)
+        .filter(|_| form != Some(FORM_EMPTY))
         .and_then(|count| usize::try_from(count).ok())
         .unwrap_or(0);
-    let form = bytes.get(header::FORM).copied();
     let entries = if form == Some(FORM_COUNTED) {
         collect_entries(declared, header::LEN, |_, at| counted_entry(bytes, at))
     } else if let Some(start) = header::LEN.checked_add(declared.div_ceil(8)) {
@@ -114,6 +118,19 @@ mod tests {
 
     fn entry(object: u32, text: &[u8]) -> Entry<'_> {
         Entry { object, text }
+    }
+
+    #[test]
+    fn an_empty_list_takes_no_count_from_the_bytes_after_its_form() {
+        for tail in [&[][..], &[0x60, 0x96, 0xdd, 0x92, 0xb4, 0x37]] {
+            let mut bytes = head(2, 0);
+            bytes.truncate(16);
+            bytes.extend_from_slice(tail);
+            let found = listing(&bytes);
+            assert_eq!(found.declared, 0);
+            assert!(found.entries.is_empty());
+            assert_eq!(found.assumed_form, None);
+        }
     }
 
     #[test]
