@@ -227,10 +227,11 @@ fn a_stated_state_holds_the_several_bodies_of_an_earlier_feature_beside_an_exter
     assert_refused(&after_boss(&[first, second_box(), third_box()]));
 }
 
-/// The writer does not know the names of the bodies behind a feature that
-/// makes several, so no record there can name one.
+/// A record that names a body behind a feature that makes several stays as in
+/// the part without the external document, and the loss states that the name
+/// can be that of another body.
 #[test]
-fn no_feature_names_a_body_behind_several_bodies_beside_an_external_document() {
+fn a_record_names_a_body_behind_several_bodies_beside_an_external_document() {
     let boss = two_rectangles();
     let mut ir = with_later(boss.clone(), Some(Boolean::NewBody));
     append_body(&mut ir, third_box());
@@ -247,8 +248,19 @@ fn no_feature_names_a_body_behind_several_bodies_beside_an_external_document() {
         index: None,
     };
     attach_sketch(&mut on_face, "Small", top, [31.0, 1.0, 10.0]);
-    assert!(build(&on_face).is_ok());
-    assert_refused(&with_source(&on_face));
+    assert_part_with_assumed_bodies(&on_face);
+}
+
+/// Asserts that an external document leaves the part `ir` as it is, with the
+/// loss of the bodies that the writer does not count.
+fn assert_part_with_assumed_bodies(ir: &CadIr) {
+    let expected = build(ir).unwrap();
+    let built = build(&with_source(ir)).unwrap();
+    assert_eq!(built.frozen_imports, 0);
+    assert_eq!(part(&built), part(&expected));
+    let code = SolidcraftLossCode::WriterFeatureBodiesAssumed.kind();
+    let assumed = built.losses.iter().filter(|loss| loss.code == code);
+    assert_eq!(assumed.count(), 1);
 }
 
 /// A feature without a serializer that makes the first body, and an extrusion
@@ -339,11 +351,11 @@ fn a_feature_that_makes_no_further_body_keeps_the_body_count_beside_an_external_
     assert_refused(&with_source(&state_current(stored)));
 }
 
-/// The writer knows one name for the bodies of the last feature. A later record
-/// that names a body, or that can make or change one, also of a suppressed or a
-/// rolled-back feature, can be wrong.
+/// A later record that can make or change a body, also of a suppressed or a
+/// rolled-back feature, makes the count uncertain. One that names a body does
+/// not.
 #[test]
-fn no_later_record_depends_on_several_bodies_beside_an_external_document() {
+fn no_later_record_changes_the_body_count_of_a_part_beside_an_external_document() {
     let boss = || design::feature_id("Boss");
     let sketch = with_later(two_rectangles(), None);
     let current = state_after(sketch.clone(), boss(), EvaluationStatus::Current);
@@ -364,7 +376,7 @@ fn no_later_record_depends_on_several_bodies_beside_an_external_document() {
     attach_sketch(&mut on_face, "Small", top, [31.0, 1.0, 10.0]);
     let plain = build(&on_face).unwrap();
     assert_eq!(plain.document["features"][2]["plane"]["type"], "face");
-    assert_refused(&with_source(&on_face));
+    assert_part_with_assumed_bodies(&on_face);
 }
 
 /// The stated states of the design do not hold the body that no feature makes.

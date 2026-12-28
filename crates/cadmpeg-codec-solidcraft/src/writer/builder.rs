@@ -727,20 +727,15 @@ struct BodyCount {
     /// Whether the feature is of a kind that the writer lets make more bodies
     /// than it counts.
     several: bool,
-    /// Whether a record from this feature on names a body that an earlier
-    /// feature makes.
-    names_body: bool,
-    /// Whether a later record names a body, or states a feature that can make
-    /// or change one.
+    /// Whether a later record states a feature that can make or change a body.
     followed: bool,
 }
 
 impl BodyCount {
-    fn after(feature: &Feature, bodies: usize, names_body: bool) -> Self {
+    fn after(feature: &Feature, bodies: usize) -> Self {
         Self {
             feature: feature.id.clone(),
             bodies,
-            names_body,
             several: matches!(
                 feature.definition.operation,
                 FeatureOperation::Extrude(_)
@@ -921,8 +916,7 @@ fn serialize_features(
                 return None;
             }
             let source = item.feature.id.clone();
-            let earlier = lowered.lineage.body_counter.clone();
-            let before = earlier.last();
+            let before = lowered.lineage.body_counter.last();
             let result = (|| -> Result<Value, CodecError> {
             write.failed_at.set(index);
             if item.in_placed_container {
@@ -1364,13 +1358,10 @@ fn serialize_features(
                     }
                 }
                 let lineage = &lowered.lineage;
-                let named = strings_in(&record).iter().any(|name| earlier.has_made(name));
                 if changes_bodies(item) {
-                    let bodies = lineage.active_bodies.len();
-                    body_counts.push(BodyCount::after(&item.feature, bodies, named));
+                    body_counts.push(BodyCount::after(&item.feature, lineage.active_bodies.len()));
                 } else if let Some(last) = body_counts.last_mut() {
-                    last.names_body |= named;
-                    last.followed |= named || !makes_no_body(&item.feature.definition.operation);
+                    last.followed |= !makes_no_body(&item.feature.definition.operation);
                 }
                 sources.push(source);
                 record
@@ -1491,11 +1482,9 @@ fn assembly_body_groups<'a>(
 }
 
 /// Whether the features of `counts` can make more bodies than the writer
-/// counts. The target names each of these bodies, and the writer knows one
-/// name. So the design is one part, the stated state after each earlier feature
+/// counts. The design is one part, the stated state after each earlier feature
 /// holds the bodies that the writer counts and those that such a feature adds,
-/// no later record names a body, and the current state after the last feature
-/// holds each body.
+/// and the current state after the last feature holds each body.
 fn features_make_several_bodies(
     ir: &CadIr,
     assembly: &AssemblyPlan,
@@ -1541,8 +1530,8 @@ fn features_make_several_bodies(
         let state = ir.usable_state_at(definition, configuration, &[after(count)], limits);
         let (_, state) = state.ok().flatten()?;
         let more = state.records().bodies.len().checked_sub(count.bodies)?;
-        let named = count.followed || (before > 0 && count.names_body);
-        (more == 0 && before == 0 || !named && (more == before || (more > before && count.several)))
+        (more == 0 && before == 0
+            || !count.followed && (more == before || (more > before && count.several)))
             .then_some(more)
     });
     let Some(uncounted) = uncounted else {
@@ -1553,7 +1542,6 @@ fn features_make_several_bodies(
     let stated = super::lower::identity_state(ir, definition, configuration, &after(last), limits);
     (known == bodies.len() || (last.several && known < bodies.len()))
         && !last.followed
-        && !(uncounted > 0 && last.names_body)
         && in_one_container
         && assembly.is_part(ir)
         && bodies.iter().all(|body| current.bodies.contains(&body.id))
@@ -2642,7 +2630,7 @@ fn require_owned_bodies(
             )));
         }
         loss = Some(SolidcraftLossCode::WriterFeatureBodiesAssumed.note(format!(
-            "The writer counts {count} of the {owned} bodies of component {id}. It assumes that the features that can make several bodies make the others. A look of one of them can be on another one."
+            "The writer counts {count} of the {owned} bodies of component {id}. It assumes that the features that can make several bodies make the others. A record or a look that names a body can name another one."
         )));
     }
     Ok(loss)
