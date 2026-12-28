@@ -2,7 +2,7 @@
 //! Pcurve ends mapped through their face support before orientation.
 
 use super::super::records::TopologyIndex;
-use super::super::{PcurveOrientationContext, UseDirection};
+use super::super::{validate_brep_pcurve_uses, PcurveOrientationContext, UseDirection};
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::PcurveId;
