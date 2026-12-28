@@ -215,4 +215,26 @@ mod tests {
         let mut ir = component_regions(&[cube(0.0, 9.0, false), cube(5.0, 6.0, true)]);
         assert_eq!(nested(&mut ir), (vec![vec![0], vec![1]], 2));
     }
+
+    #[test]
+    fn bind_and_orient_reports_shell_without_triangles() {
+        let mut ir = component_regions(&[cube(0.0, 9.0, false), cube(5.0, 6.0, true)]);
+        let mut losses = Vec::new();
+        crate::test_support::with_service_context(|ctx| {
+            crate::mesh_owner::bind_and_orient(
+                ctx,
+                &mut ir,
+                &mut Annotations::default(),
+                &mut losses,
+            )
+        })
+        .expect("bind and orient");
+        let loss = losses
+            .iter()
+            .find(|loss| {
+                loss.code == crate::loss::CatiaLossCode::TopologyShellSideUnresolved.kind()
+            })
+            .expect("unresolved shell-side loss");
+        assert_eq!(loss.count, Some(2));
+    }
 }
