@@ -11,27 +11,18 @@
 //! of normal indices equal to the position indices. The mesh types are absent
 //! from base 13006, so the stream declares them at their first use.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::sampled::PolygonalSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-use cadmpeg_ir::ids::{FaceId, SurfaceId};
+use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::tessellation::{Tessellation, TessellationId, TessellationMesh};
 
 use super::super::EmitterProfile;
-use super::declaration::{declare, pointer, value, variable, Descriptor};
-use super::{metres, node, node_with_count, Sink, Sources};
-
-const MESH: u16 = 201;
-const PSM_MESH: u16 = 189;
-const INTEGER_TOOTH: u16 = 190;
-const INTEGER_COMB: u16 = 191;
-const VECTOR_TOOTH: u16 = 192;
-const VECTOR_COMB: u16 = 193;
-
-pub(super) const MAXIMUM_NODE_TYPE: u16 = MESH;
+use super::{kind, metres, node, node_with_count, Sink, Sources};
 
 const COMB_SHIFT: u32 = 10;
 const COMB_ENCODING: u8 = 1;
@@ -40,67 +31,6 @@ const NO_NORMALS: u8 = 1;
 const VERTEX_NORMALS: u8 = 2;
 const INDEX_BITS: u32 = 32;
 const POSITION_COMPONENTS: usize = 3;
-
-const MESH_FIELDS: [Descriptor; 13] = [
-    value("node_id", "d"),
-    pointer("attributes_features", 1019),
-    pointer("owner", 1007),
-    pointer("next", 1006),
-    pointer("previous", 1006),
-    pointer("geometric_owner", 141),
-    value("sense", "c"),
-    value("mesh_box", "b"),
-    pointer("transform", 100),
-    pointer("rcv_key", 1041),
-    value("rcv_index", "d"),
-    pointer("psm_imesh", 189),
-    pointer("pff_imesh", 188),
-];
-
-const PSM_MESH_FIELDS: [Descriptor; 8] = [
-    value("precision", "u"),
-    pointer("owner", 201),
-    pointer("position_pool", 193),
-    pointer("normal_pool", 193),
-    pointer("position_indices", 191),
-    value("normal_type", "u"),
-    pointer("normal_indices", 191),
-    variable("combs", 1042, ""),
-];
-
-const VECTOR_COMB_FIELDS: [Descriptor; 5] = [
-    value("encoding", "u"),
-    value("n_vectors", "d"),
-    value("n_max_vectors", "d"),
-    value("shift", "d"),
-    variable("teeth", 192, ""),
-];
-
-const INTEGER_COMB_FIELDS: [Descriptor; 6] = [
-    value("encoding", "u"),
-    value("n_integers", "d"),
-    value("n_max_integers", "d"),
-    value("n_bits_per_integer", "d"),
-    value("shift", "d"),
-    variable("teeth", 190, ""),
-];
-
-const VECTOR_TOOTH_FIELDS: [Descriptor; 1] = [variable("values", 0, "f")];
-
-const INTEGER_TOOTH_FIELDS: [Descriptor; 1] = [variable("values", 0, "d")];
-
-pub(super) fn declaration(kind: u16) -> Option<Vec<u8>> {
-    let (name, description, fields): (&str, &str, &[Descriptor]) = match kind {
-        MESH => ("MESH", "Mesh", &MESH_FIELDS),
-        PSM_MESH => ("PSM_MESH", "PSM Mesh", &PSM_MESH_FIELDS),
-        VECTOR_COMB => ("VECTOR_COMB", "Vector Comb", &VECTOR_COMB_FIELDS),
-        INTEGER_COMB => ("INTEGER_COMB", "Integer Comb", &INTEGER_COMB_FIELDS),
-        VECTOR_TOOTH => ("VECTOR_TOOTH", "Vector Tooth", &VECTOR_TOOTH_FIELDS),
-        INTEGER_TOOTH => ("INTEGER_TOOTH", "Integer Tooth", &INTEGER_TOOTH_FIELDS),
-        _ => return None,
-    };
-    declare(name, description, fields)
-}
 
 #[derive(Clone)]
 pub(super) struct MeshPlan {
@@ -140,12 +70,7 @@ fn comb_plan(sources: &mut Sources<'_>, count: usize) -> Result<CombPlan, CodecE
 }
 
 pub(super) fn stated(ir: &CadIr) -> BTreeMap<&TessellationId, &SurfaceId> {
-    let surfaces: BTreeMap<&FaceId, &SurfaceId> = ir
-        .geometry
-        .faces
-        .iter()
-        .map(|face| (&face.id, &face.surface))
-        .collect();
+    let records = TopologyRecords::new(&ir.geometry);
     let polygonal: BTreeMap<&SurfaceId, &PolygonalSurface> = ir
         .geometry
         .surfaces
@@ -164,7 +89,9 @@ pub(super) fn stated(ir: &CadIr) -> BTreeMap<&TessellationId, &SurfaceId> {
             cadmpeg_ir::tessellation::Meshed::Body { faces, .. } => faces.as_slice(),
             _ => &[],
         };
-        let mut supports = faces.iter().map(|face| surfaces.get(face).copied());
+        let mut supports = faces
+            .iter()
+            .map(|face| records.faces(face.as_str()).map(|face| &face.surface));
         let Some(Some(surface)) = supports.next() else {
             continue;
         };
@@ -282,7 +209,7 @@ pub(super) fn write(
             bounds[2 * axis + 1] = bounds[2 * axis + 1].max(*value);
         }
     }
-    node(out, MESH, xmt, |f| {
+    node(out, kind::MESH, xmt, |f| {
         f.u32(xmt);
         f.ptr(1)?;
         f.carrier(owner)?;
@@ -296,7 +223,7 @@ pub(super) fn write(
         f.ptr(plan.psm)?;
         f.ptr(1)
     })?;
-    node_with_count(out, PSM_MESH, Some(0), plan.psm, |f| {
+    node_with_count(out, kind::PSM_MESH, Some(0), plan.psm, |f| {
         f.byte(DOUBLE_PRECISION);
         f.ptr(xmt)?;
         f.ptr(plan.positions.comb)?;
@@ -326,7 +253,7 @@ pub(super) fn write(
 fn vector_comb(out: &mut Sink, plan: &CombPlan, values: &[f64]) -> Result<(), CodecError> {
     let count = u32::try_from(values.len() / POSITION_COMPONENTS)
         .map_err(|_| CodecError::malformed("XT mesh vector count does not fit u32"))?;
-    comb(out, VECTOR_COMB, plan.comb, &plan.teeth, |f| {
+    comb(out, kind::VECTOR_COMB, plan.comb, &plan.teeth, |f| {
         f.byte(COMB_ENCODING);
         f.u32(count);
         f.u32(capacity(&plan.teeth)?);
@@ -337,7 +264,7 @@ fn vector_comb(out: &mut Sink, plan: &CombPlan, values: &[f64]) -> Result<(), Co
     let length = u32::try_from(tooth_reals)
         .map_err(|_| CodecError::malformed("XT mesh tooth length does not fit u32"))?;
     for (tooth, chunk) in plan.teeth.iter().zip(values.chunks(tooth_reals)) {
-        node_with_count(out, VECTOR_TOOTH, Some(length), *tooth, |f| {
+        node_with_count(out, kind::VECTOR_TOOTH, Some(length), *tooth, |f| {
             for index in 0..tooth_reals {
                 f.real(chunk.get(index).copied().unwrap_or(0.0));
             }
@@ -350,7 +277,7 @@ fn vector_comb(out: &mut Sink, plan: &CombPlan, values: &[f64]) -> Result<(), Co
 fn integer_comb(out: &mut Sink, plan: &CombPlan, values: &[u32]) -> Result<(), CodecError> {
     let count = u32::try_from(values.len())
         .map_err(|_| CodecError::malformed("XT mesh index count does not fit u32"))?;
-    comb(out, INTEGER_COMB, plan.comb, &plan.teeth, |f| {
+    comb(out, kind::INTEGER_COMB, plan.comb, &plan.teeth, |f| {
         f.byte(COMB_ENCODING);
         f.u32(count);
         f.u32(capacity(&plan.teeth)?);
@@ -361,7 +288,7 @@ fn integer_comb(out: &mut Sink, plan: &CombPlan, values: &[u32]) -> Result<(), C
     let length = u32::try_from(tooth_len())
         .map_err(|_| CodecError::malformed("XT mesh tooth length does not fit u32"))?;
     for (tooth, chunk) in plan.teeth.iter().zip(values.chunks(tooth_len())) {
-        node_with_count(out, INTEGER_TOOTH, Some(length), *tooth, |f| {
+        node_with_count(out, kind::INTEGER_TOOTH, Some(length), *tooth, |f| {
             for index in 0..tooth_len() {
                 f.u32(chunk.get(index).copied().unwrap_or(0));
             }

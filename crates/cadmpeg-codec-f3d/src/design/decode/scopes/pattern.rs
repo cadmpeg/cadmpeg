@@ -3,11 +3,13 @@
 
 use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_u32};
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_f3d_native::records::identity::{located_references, located_references_at, Located};
 
+use super::point_direction::sole_start;
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
 use super::shared_frames::rigid_transform_at;
-use super::shared_frames::zeros_in;
+use super::shared_frames::MARKED_REFERENCE_LEN;
 use crate::design::decode::operands::entity_selections::{
     parse_compact_three_record_entity_selection_frame, parse_entity_selection_frame,
 };
@@ -17,17 +19,17 @@ use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
 use crate::metastream::next_indexed_record_offset;
 use crate::metastream::IndexedRecordOffsets;
-use cadmpeg_core::decode::{bounded_len, View, WorkBudget};
+use cadmpeg_core::decode::{View, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::finite_reals_at;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::records::feature::patterns;
 use cadmpeg_f3d_native::records::feature::patterns::DesignCircularPatternConstruction;
 use cadmpeg_f3d_native::records::feature::patterns::DesignRectangularPatternConstruction;
 use cadmpeg_f3d_native::records::feature::patterns::DesignRectangularPatternInstances;
 use cadmpeg_f3d_native::records::feature::patterns::RectangularPatternSearchCap;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
-use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 use cadmpeg_ir::scalar::FiniteReal;
 
@@ -305,7 +307,7 @@ fn selection_identity(
     {
         return None;
     }
-    let start = *records.offsets(record).first()?;
+    let start = sole_start(bytes, records, record)?;
     let (class_tag, _) = lp_ascii_filtered_view(bytes, start, 3..=3, u8::is_ascii_digit)?;
     let frame = parse_entity_selection_frame(bytes, record, u64::try_from(start).ok()?, class_tag)?;
     frame.secondary.is_none().then_some(Located {
@@ -734,11 +736,7 @@ fn payload_suffix(
         return None;
     }
     let seed_group = named(suffix::SEED_GROUP)?;
-    if !scope
-        .reference_members()
-        .values()
-        .any(|index| *index == seed_group)
-    {
+    if !scope.names_record(seed_group) {
         return None;
     }
     suppressed_keys(bytes, count_at).map(|(keys, _)| keys)
@@ -906,7 +904,7 @@ fn exact_rectangular_pattern_secondary_direction(
 fn instance_references_omit_only_the_seed(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    payload: u32,
+    (payload, form): (u32, PayloadForm),
     references: &[u32],
     counts: [u32; 2],
 ) -> bool {
@@ -917,9 +915,9 @@ fn instance_references_omit_only_the_seed(
             return None;
         };
         if !zeros_in(bytes, start + instance::ZERO_RUN..start + instance::KEY)
-            || marked_record_reference(bytes, start + instance::PAYLOAD) != Some(payload)
+            || form.reference(bytes, start + instance::PAYLOAD) != Some(payload)
             || next_indexed_record_offset(bytes, start + instance::ZERO_RUN)
-                != Some(start + instance::LEN)
+                != Some(start + form.widened(instance::LEN, &[instance::PAYLOAD]))
         {
             return None;
         }
@@ -982,31 +980,27 @@ fn exact_rectangular_pattern_distribution(
         }
         _ => return None,
     };
-    let references_at = head + layout::ZERO_RUN;
-    let bodies = bounded_len(
-        u64::from(View::u32_le_at(bytes, head + layout::BODY_COUNT)?),
-        reference_len,
-        end.checked_sub(references_at)?,
-    )?;
-    let eight_zero_at = head.checked_add(bodies.checked_mul(reference_len)?)?;
+    let (bodies, bodies_end) =
+        located_references_at(bytes.get(..end)?, head + layout::BODY_COUNT, form.typed)?;
+    let eight_zero_at = bodies_end.checked_sub(layout::ZERO_RUN)?;
     if eight_zero_at.checked_add(form.block(layout::LEN))? > end {
         return None;
     }
     let mut untyped_body_references = 0_u32;
-    for body in 0..bodies {
-        let target = form.reference(bytes, references_at + body * reference_len)?;
-        let is_browser_node = stream_types
-            .get(u64::from(target))
-            .is_some_and(|(type_guid, _)| {
-                type_guid.eq_ignore_ascii_case(
-                    cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID,
-                )
-            });
+    for body in &bodies {
+        let is_browser_node =
+            stream_types
+                .get(u64::from(body.value))
+                .is_some_and(|(type_guid, _)| {
+                    type_guid.eq_ignore_ascii_case(
+                        cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID,
+                    )
+                });
         if !is_browser_node {
             untyped_body_references = untyped_body_references.checked_add(1)?;
         }
     }
-    let zero_runs: &[usize] = if !form.older && head == after_prefix + 1 && bodies == 1 {
+    let zero_runs: &[usize] = if !form.older && head == after_prefix + 1 && bodies.len() == 1 {
         &[0, FOUR_ZERO_SHIFT]
     } else {
         &[0]
@@ -1026,7 +1020,7 @@ fn exact_rectangular_pattern_distribution(
         if !instance_references_omit_only_the_seed(
             bytes,
             records,
-            record_index,
+            (record_index, form),
             &references,
             counts,
         ) {
@@ -1065,7 +1059,7 @@ fn exact_rectangular_pattern_distribution(
         compute_option: block.compute_option,
         seed_kind: block.seed_kind,
         body_references: Located {
-            value: u32::try_from(bodies).ok()?,
+            value: u32::try_from(bodies.len()).ok()?,
             offset: u64::try_from(head + layout::BODY_COUNT).ok()?,
         },
         untyped_body_references,
@@ -1477,7 +1471,7 @@ fn exact_axis_entity(
     records: &IndexedRecordOffsets,
     record: u32,
 ) -> Option<patterns::DesignPatternAxisEntity> {
-    let start = *records.offsets(record).first()?;
+    let start = sole_start(bytes, records, record)?;
     let (class_tag, _) = lp_ascii_filtered_view(bytes, start, 3..=3, u8::is_ascii_digit)?;
     let at = u64::try_from(start).ok()?;
     let frame = parse_entity_selection_frame(bytes, record, at, class_tag).or_else(|| {
@@ -1549,7 +1543,7 @@ fn select_circular_pattern_axis(candidates: &[CircularPatternAxisCandidate]) -> 
     }
 }
 
-const LEGACY_AXIS_LIST_LIMIT: u32 = 64;
+const LEGACY_AXIS_LIST_LIMIT: usize = 64;
 const LEGACY_AXIS_TAIL_LEN: usize = 52;
 
 fn exact_legacy_circular_pattern_axis(
@@ -1573,52 +1567,30 @@ fn exact_legacy_circular_pattern_axis(
         {
             return None;
         }
-        let marked_at = |at: usize| -> Option<u32> {
-            let index = marked_record_reference(bytes, at)?;
-            (bytes.get(at + 5..at + 11) == Some(&[0; 6])).then_some(index)
+        let mut view = View::over_retained(bytes);
+        view.seek(start + 21)?;
+        let wrapper_run = |view: &mut View<'_>| {
+            located_references(view, false).filter(|run| run.len() <= LEGACY_AXIS_LIST_LIMIT)
         };
-        let mut at = start + 21;
-        let mut identity_offsets = Vec::new();
-        let leading_wrappers = View::u32_le_at(bytes, at)?;
-        if leading_wrappers > LEGACY_AXIS_LIST_LIMIT {
+        let mut wrappers = wrapper_run(&mut view)?;
+        let leads_with_wrappers = !wrappers.is_empty();
+        let selection_count = usize::try_from(view.u32_le()?).ok()?;
+        if selection_count > LEGACY_AXIS_LIST_LIMIT {
             return None;
         }
-        at += 4;
-        for _ in 0..leading_wrappers {
-            marked_at(at)?;
-            identity_offsets.push(at + 1);
-            at += 11;
-        }
-        let selection_count = View::u32_le_at(bytes, at)?;
-        if selection_count == 0 || selection_count > LEGACY_AXIS_LIST_LIMIT {
-            return None;
-        }
-        at += 4;
         let mut selection_record_index = None;
         for _ in 0..selection_count {
-            let selection = marked_at(at)?;
-            if !scope
-                .reference_members()
-                .values()
-                .any(|value| value == &selection)
-            {
+            let selection = marked_record_reference(bytes, view.position())?;
+            if !scope.names_record(selection) {
                 return None;
             }
             selection_record_index.get_or_insert(selection);
-            at += 11;
-            let wrapper_count = View::u32_le_at(bytes, at)?;
-            if wrapper_count == 0 || wrapper_count > LEGACY_AXIS_LIST_LIMIT {
-                return None;
-            }
-            at += 4;
-            for _ in 0..wrapper_count {
-                marked_at(at)?;
-                identity_offsets.push(at + 1);
-                at += 11;
-            }
+            view.skip(MARKED_REFERENCE_LEN)?;
+            wrappers.extend(wrapper_run(&mut view).filter(|run| !run.is_empty())?);
         }
         let selection_record_index = selection_record_index?;
-        if marked_at(at) != Some(scope.record_index) {
+        let at = view.position();
+        if marked_record_reference(bytes, at) != Some(scope.record_index) {
             return None;
         }
         let tail_at = at + 11;
@@ -1627,7 +1599,7 @@ fn exact_legacy_circular_pattern_axis(
         // plus one, where the other forms store two zero bytes.
         let separator_flag_at = match paired_at.checked_sub(tail_at)? {
             LEGACY_AXIS_TAIL_LEN => None,
-            len if len == LEGACY_AXIS_TAIL_LEN + 1 && leading_wrappers > 0 => Some(tail_at + 27),
+            len if len == LEGACY_AXIS_TAIL_LEN + 1 && leads_with_wrappers => Some(tail_at + 27),
             _ => return None,
         };
         let shift = usize::from(separator_flag_at.is_some());
@@ -1664,8 +1636,8 @@ fn exact_legacy_circular_pattern_axis(
         }
         let mut persistent_identity = None;
         let mut retained_wrappers = Vec::new();
-        for offset in identity_offsets {
-            let record_index = View::u32_le_at(bytes, offset)?;
+        for wrapper in wrappers {
+            let record_index = wrapper.value;
             let (identity, identity_offset) =
                 exact_pattern_identity_wrapper(bytes, records, record_index)?;
             if *persistent_identity.get_or_insert(identity) != identity {

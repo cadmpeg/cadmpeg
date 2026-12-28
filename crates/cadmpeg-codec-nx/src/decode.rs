@@ -54,6 +54,7 @@ pub(crate) fn decode<'a>(
         .body
         .losses
         .extend(scan.container.deviation_losses());
+    decoded.body.losses.extend(scan.losses.iter().cloned());
     give_up_bounded_om_entries(ctx, &scan, &mut decoded)?;
     Ok(decoded)
 }
@@ -211,12 +212,13 @@ fn decoded(
     let mut source_fidelity =
         cadmpeg_ir::SourceFidelity::with_annotations(annotations, decode_digest);
     source_fidelity.attach_native_unknown_records(&mut ir, "nx", unknowns, ctx)?;
-    body.losses.extend(GivenUpPart::commit_all(
+    GivenUpPart::commit_all(
         given_up,
         ctx,
         &mut ir,
         &mut source_fidelity,
-    )?);
+        &mut body.losses,
+    )?;
     Ok(Decoded {
         ir,
         body,
@@ -243,6 +245,9 @@ fn give_up_bounded_om_entries(
                 .push(NxLossCode::SourceScanBounded.note(why));
             continue;
         };
+        let end = offset
+            .checked_add(cadmpeg_core::decode::u64_from_index(bytes.len()))
+            .ok_or_else(|| CodecError::malformed("NX bounded OM entry span overflows"))?;
         let part = Part::at(
             "nx",
             "om-entry",
@@ -252,11 +257,13 @@ fn give_up_bounded_om_entries(
         )
         .named(entry.name.clone())
         .in_stream(cadmpeg_ir::stream_name!("nx:container"));
-        let part = ctx.give_up_part(
-            container::within_retained_ceiling(ctx, part, bytes.len()),
-            Cause::Undecoded,
-            CodecError::NotImplemented(why),
-        )?;
+        let part =
+            if container::is_span_retained(&decoded.source_fidelity, "nx:container", offset, end) {
+                part.digest_only()
+            } else {
+                container::within_retained_ceiling(ctx, part, bytes.len())
+            };
+        let part = ctx.give_up_part(part, Cause::Undecoded, CodecError::NotImplemented(why))?;
         let loss = part.commit(ctx, &mut decoded.ir, &mut decoded.source_fidelity)?;
         decoded.body.losses.push(loss);
     }
@@ -343,6 +350,7 @@ fn build_metadata_ir(
             scan,
             &mut annotations,
             &mut unknowns,
+            &mut losses,
             TypedNative::ContainerOnly,
         )?;
     } else {

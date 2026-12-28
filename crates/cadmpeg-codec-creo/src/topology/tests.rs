@@ -28,7 +28,7 @@ fn row(id: u32, next: u32) -> CurveTopologyRow {
 }
 
 fn build(rows: &[CurveTopologyRow]) -> (Vec<HalfEdge>, Vec<super::Loop>) {
-    super::build(rows).expect("derived topology")
+    super::build(rows)
 }
 
 fn orphan_edge() -> HalfEdge {
@@ -344,44 +344,6 @@ fn faces_withheld_by_the_component_gate_are_given_up() {
     CreoCodec
         .decode(&mut Cursor::new(data), &options)
         .expect("a pinned decode accepts the undecoded faces");
-}
-
-#[test]
-fn closed_ring_constructor_rejects_empty_repeated_disconnected_and_mixed_faces() {
-    let a = HalfEdgeId {
-        curve_id: 1,
-        side: crate::topology::Side::Zero,
-    };
-    let b = HalfEdgeId {
-        curve_id: 2,
-        side: crate::topology::Side::Zero,
-    };
-    let face = std::num::NonZeroU32::new(10);
-    let graph = [
-        HalfEdge {
-            id: a,
-            face_id: face,
-            next: Some(b),
-        },
-        HalfEdge {
-            id: b,
-            face_id: face,
-            next: Some(a),
-        },
-    ];
-    {
-        for ring in [vec![], vec![a, a], vec![a], vec![b]] {
-            assert!(super::Loop::new(face, ring, &graph).is_none());
-        }
-        let ring = super::Loop::new(face, vec![a, b], &graph).expect("ring validation");
-        assert_eq!(ring.half_edges(), [a, b]);
-        let mut mixed = graph.clone();
-        mixed[1].face_id = std::num::NonZeroU32::new(11);
-        assert!(super::Loop::new(face, vec![a, b], &mixed).is_none());
-        let mut duplicate = graph.to_vec();
-        duplicate.insert(0, graph[0].clone());
-        assert!(super::Loop::new(face, vec![a, b], &duplicate).is_none());
-    };
 }
 
 #[test]

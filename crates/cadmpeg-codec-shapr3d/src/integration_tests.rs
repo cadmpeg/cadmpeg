@@ -229,6 +229,35 @@ fn emits_workspace_unreadable_when_expansion_exceeds_per_expand_allowance() {
 }
 
 #[test]
+fn a_workspace_that_expands_past_its_declared_size_and_the_allowance_is_charged() {
+    use cadmpeg_test_support::zip_fixture::{archive, RawEntry, DEFLATE};
+
+    // One stored DEFLATE block (RFC 1951 §3.2.4) of one 4096-byte page.
+    let plain = sqlite_db(&[], &[], false);
+    assert_eq!(plain.len(), 4096);
+    let mut stored = vec![0x01, 0x00, 0x10, 0xff, 0xef];
+    stored.extend_from_slice(&plain);
+    let mut workspace = RawEntry::compressed("workspace", DEFLATE, &stored, &plain);
+    workspace.uncompressed_size = 512;
+    let bytes = archive(&[workspace]);
+    let mut policy = DecodePolicy::default();
+    policy.limits.max_decompressed_bytes_per_expand = 512;
+    let options = DecodeOptions {
+        demand: DecodeDepth::Design.into(),
+        policy,
+        ..DecodeOptions::default()
+    };
+    let decoded = Shapr3dCodec
+        .decode(&mut Cursor::new(&bytes), &options)
+        .expect("the damaged workspace gives up itself");
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| Shapr3dLossCode::WorkspaceUnreadable.matches(loss)));
+}
+
+#[test]
 fn emits_workspace_scan_capped_when_btree_exceeds_depth_limit() {
     let page_size = 512_usize;
     let page_count = 35_u32;
@@ -798,7 +827,7 @@ fn decodes_body_and_sketch_under_one_root_product_definition() {
         .find(|scope| scope.definition == root.id)
         .unwrap();
     assert!(!scope.roots.is_empty());
-    let findings = cadmpeg_ir::validate_neutral(ir).unwrap();
+    let findings = cadmpeg_check::validate::validate_neutral(ir).unwrap();
     let errors: Vec<_> = findings
         .findings
         .iter()
@@ -1360,7 +1389,7 @@ fn decodes_variable_expression_sketch_link_and_extrude_layouts() {
     let FeatureOperation::Sketch(sk_id) = &ir.design.features[0].definition.operation else {
         panic!("expected sketch link feature");
     };
-    assert_eq!(sk_id, &crate::history::ids::sketch_id_for_controller(77));
+    assert_eq!(sk_id, &crate::ids::sketch_id("77"));
 
     let FeatureOperation::Extrude(ext_expr) = &ir.design.features[1].definition.operation else {
         panic!("expected extrude 1");

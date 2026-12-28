@@ -118,30 +118,25 @@ where
     T: Serialize + Sync + RecordWeight,
     S: Serializer,
 {
-    if T::HEAVY {
-        heavy_records(records, serializer)
-    } else {
-        records_with_config(
-            records.as_ref(),
-            serializer,
-            effective_workers(),
-            &STANDARD_ARENA,
-            T::weight,
-        )
-    }
+    records_by_weight(records, serializer, T::HEAVY)
 }
 
-pub(crate) fn heavy_records<V, T, S>(records: &V, serializer: S) -> Result<S::Ok, S::Error>
+pub(crate) fn records_by_weight<V, T, S>(
+    records: &V,
+    serializer: S,
+    heavy: bool,
+) -> Result<S::Ok, S::Error>
 where
     V: AsRef<[T]> + ?Sized,
     T: Serialize + Sync + RecordWeight,
     S: Serializer,
 {
+    let config = if heavy { &HEAVY_ARENA } else { &STANDARD_ARENA };
     records_with_config(
         records.as_ref(),
         serializer,
         effective_workers(),
-        &HEAVY_ARENA,
+        config,
         T::weight,
     )
 }
@@ -159,11 +154,7 @@ where
 
     impl<K: Serialize, V: Serialize> Serialize for Pair<'_, K, V> {
         fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-            use serde::ser::SerializeTuple;
-            let mut tuple = s.serialize_tuple(2)?;
-            tuple.serialize_element(self.0)?;
-            tuple.serialize_element(self.1)?;
-            tuple.end()
+            (self.0, self.1).serialize(s)
         }
     }
 
@@ -253,23 +244,11 @@ fn build_chunks<T>(
     let target = (total_weight / (CHUNKS_PER_WORKER * workers))
         .max(cfg.min_chunk)
         .min(cfg.max_chunk_weight);
-    let mut chunks = Vec::new();
-    let (mut first, mut acc) = (0usize, 0usize);
-    for (at, record) in records.iter().enumerate() {
-        let w = weight_of(record).max(1);
-        let overflowed = acc.checked_add(w).is_none_or(|sum| sum > target);
-        if at > first && (at - first >= cfg.chunk || overflowed) {
-            chunks.push(first..at);
-            first = at;
-            acc = w;
-        } else {
-            acc = acc.checked_add(w).unwrap_or(target);
-        }
-    }
-    if first < records.len() {
-        chunks.push(first..records.len());
-    }
-    chunks
+    cadmpeg_core::parallelism::weighted_runs(
+        records.iter().map(|record| weight_of(record).max(1)),
+        cfg.chunk,
+        target,
+    )
 }
 
 fn emit_stream<T, Q>(

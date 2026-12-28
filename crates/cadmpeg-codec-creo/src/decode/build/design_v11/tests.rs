@@ -51,7 +51,7 @@ fn part(bodies: &[&str]) -> (CadIr, ProductDefinitionId) {
 fn feature_carriers(records: Vec<FeatureRecord>) -> SourceUnitCarriers {
     let mut carriers = SourceUnitCarriers::default();
     for record in records {
-        carriers.admit_feature(record).expect("feature");
+        carriers.admit_feature(record);
     }
     carriers
 }
@@ -77,7 +77,7 @@ fn project_model(
         )
     })
     .expect("projection");
-    let findings = cadmpeg_ir::validate::validate_neutral(&ir)
+    let findings = cadmpeg_check::validate::validate_neutral(&ir)
         .expect("validation")
         .findings
         .into_iter()
@@ -204,7 +204,7 @@ fn fixture_decodes_state_a_scope_that_passes_the_design_checks() {
                 sketch.id
             );
         }
-        let findings = cadmpeg_ir::validate::validate_neutral(ir)
+        let findings = cadmpeg_check::validate::validate_neutral(ir)
             .expect("validation")
             .findings
             .into_iter()
@@ -270,13 +270,14 @@ fn the_boolean_the_decoder_infers_and_the_order_it_infers_are_marked() {
         let mut annotations = AnnotationBuilder::new();
         mark_inferred(scan, &carriers, &ir, &mut annotations).expect("marks");
         let annotations = annotations.build();
-        let unresolved = cadmpeg_ir::validate::validate_neutral_with_annotations(&ir, &annotations)
-            .expect("validation")
-            .findings
-            .into_iter()
-            .filter(|finding| finding.check == Check::Annotations)
-            .map(|finding| finding.message)
-            .collect::<Vec<_>>();
+        let unresolved =
+            cadmpeg_check::validate::validate_neutral_with_annotations(&ir, &annotations)
+                .expect("validation")
+                .findings
+                .into_iter()
+                .filter(|finding| finding.check == Check::Annotations)
+                .map(|finding| finding.message)
+                .collect::<Vec<_>>();
         assert!(unresolved.is_empty(), "{unresolved:?}");
         annotations
             .exactness()

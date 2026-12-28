@@ -150,6 +150,91 @@ fn a_surface_curve_whose_support_never_resolves_drops_its_pcurve() {
 }
 
 #[test]
+fn a_trim_before_its_surface_curve_binds_while_other_curves_lose_their_pcurves() {
+    use cadmpeg_ir::geometry::{Surface, SurfaceGeometry};
+
+    let (mut ir, mut view, mut pcurves) = surface_curve_fixture();
+    let pcurve = ir.geometry.pcurves[0].clone();
+    for (curve, named) in [(539, 545), (540, 546)] {
+        let id =
+            cadmpeg_ir::ids::PcurveId::mint(format!("xt:s0:pcurve#{named}")).expect("a pcurve id");
+        ir.geometry
+            .pcurves
+            .push(cadmpeg_ir::geometry::pcurve::Pcurve {
+                id: id.clone(),
+                ..pcurve.clone()
+            });
+        pcurves.insert(named, id);
+        let state = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+            "surface_xmt": 900, "pcurve_xmt": named, "tolerance_to_original": 0.0,
+            "original_curve_xmt": 1,
+        }))
+        .expect("a surface-curve state");
+        view.surface_curves.push(crate::xt::topology::SurfaceCurve {
+            xmt: curve,
+            state,
+            pos: 0,
+        });
+    }
+    view.trimmed_curves.push(crate::xt::topology::TrimmedCurve {
+        xmt: 537,
+        state: cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+            "basis_xmt": 538, "points": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]], "parameters": [0.0, 1.0],
+        }))
+        .expect("a trim state"),
+        pos: 0,
+    });
+    let surface = cadmpeg_ir::ids::SurfaceId::mint("xt:s0:surface#226").expect("a surface id");
+    ir.geometry.surfaces.push(Surface::new(
+        surface.clone(),
+        SurfaceGeometry::Solved(cadmpeg_test_support::model::xy_plane()),
+    ));
+    let mut maps = BindingMaps {
+        pcurves,
+        surfaces: BTreeMap::from([(226, surface.clone())]),
+        ..BindingMaps::default()
+    };
+    maps.bind(&mut ir, &view, super::SupportPass::Final);
+    assert_eq!(maps.invalid.len(), 2);
+    assert_eq!(maps.pcurves.get(&537), maps.pcurves.get(&538));
+    assert_eq!(maps.supports.get(&537), Some(&surface));
+    assert!(maps.trim_ranges.contains_key(&537));
+}
+
+#[test]
+fn a_trim_that_an_earlier_pass_bound_releases_a_pcurve_that_becomes_invalid() {
+    let (mut ir, mut view, pcurves) = surface_curve_fixture();
+    view.trimmed_curves.push(crate::xt::topology::TrimmedCurve {
+        xmt: 537,
+        state: cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+            "basis_xmt": 544, "points": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]], "parameters": [0.0, 1.0],
+        }))
+        .expect("a trim state"),
+        pos: 0,
+    });
+    let mut maps = BindingMaps {
+        pcurves,
+        ..BindingMaps::default()
+    };
+    maps.bind(&mut ir, &view, super::SupportPass::Defer);
+    assert_eq!(maps.pcurves.get(&537), maps.pcurves.get(&544));
+    assert!(maps.trim_ranges.contains_key(&537));
+    maps.bind(&mut ir, &view, super::SupportPass::Final);
+    assert_eq!(maps.invalid.len(), 1);
+    assert!(maps.pcurves.is_empty());
+    assert!(maps.trim_ranges.is_empty());
+}
+
+#[test]
+fn a_record_comes_after_the_records_that_it_names_and_a_cycle_comes_last() {
+    let records = [(10_u32, 11), (11, 12), (20, 21), (21, 20), (12, 1)];
+    let order = super::referenced_first(records.iter().map(|&(xmt, _)| xmt), |index| {
+        [Some(records[index].1)]
+    });
+    assert_eq!(order, [4, 1, 0, 2, 3]);
+}
+
+#[test]
 fn a_late_procedural_support_other_than_a_linear_sweep_drops_its_pcurve() {
     use cadmpeg_ir::geometry::{Surface, SurfaceGeometry};
     let (mut ir, view, pcurves) = surface_curve_fixture();
@@ -326,7 +411,7 @@ fn blend_boundaries_extract_both_exact_rational_cache_rows() {
             Some(&cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(curve))
         );
         assert_eq!(decoded.stats.counts.nurbs_curves, 1);
-        let report = cadmpeg_ir::validate::validate_neutral(&decoded.ir).unwrap();
+        let report = cadmpeg_check::validate::validate_neutral(&decoded.ir).unwrap();
         assert!(!report.findings.iter().any(|finding| {
             finding.rule.as_str() == "carriers_parameterization.orphan-carrier"
                 && matches!(
@@ -656,4 +741,127 @@ fn a_trimmed_curve_on_a_turned_chart_with_chord_parameters_is_its_own_curve() {
     };
     assert_eq!(bounded(BTreeSet::new()), 0);
     assert_eq!(bounded(BTreeSet::from([basis.clone()])), 1);
+}
+
+#[test]
+fn torus_parameter_frame_reversed_separates_support_uv_validation_memo_key() {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+    use cadmpeg_ir::document::CadIr;
+    use cadmpeg_ir::geometry::analytic::TorusSurface;
+    use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+    use cadmpeg_ir::ids::SurfaceId;
+    use cadmpeg_ir::index::ModelIndex;
+    use cadmpeg_ir::math::Vector3;
+    use cadmpeg_ir::scalar::{NonZeroLength, PositiveLength};
+    use cadmpeg_ir::units::{FinitePoint3, FiniteVector, OrthonormalFrame3};
+
+    use super::super::carrier::geometry_work::GeometryWorkBudget;
+    use super::super::carrier::intersection::{IntersectionCurve, SupportUvLane};
+    use super::super::carrier::support_uv::{
+        validate_serialized_support_uv_with_index, SerializedSupportUvFit,
+    };
+    use crate::xmt::NonNullXmt;
+
+    let torus_surface = |parameter_frame_reversed: bool| {
+        SolvedSurfaceGeometry::Torus(TorusSurface::with_parameter_frame_reversed(
+            FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            OrthonormalFrame3::new(Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0))
+                .unwrap(),
+            PositiveLength::new(10.0).unwrap(),
+            NonZeroLength::from(PositiveLength::new(2.0).unwrap()),
+            parameter_frame_reversed,
+        ))
+    };
+
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let support_id = SurfaceId::mint("test:suv_torus:s#2").unwrap();
+    let surfaces_by_xmt = BTreeMap::from([(2_u32, support_id.clone())]);
+    let points = vec![
+        Point3::new(12.0, 0.0, 0.0),
+        Point3::new(12.0 * 0.25_f64.cos(), 12.0 * 0.25_f64.sin(), 0.0),
+        Point3::new(12.0 * 0.5_f64.cos(), 12.0 * 0.5_f64.sin(), 0.0),
+    ];
+    let lane = SupportUvLane::from_checked(
+        vec![
+            FiniteVector::new([0.0, 0.0]).unwrap(),
+            FiniteVector::new([0.25, 0.0]).unwrap(),
+            FiniteVector::new([0.5, 0.0]).unwrap(),
+        ],
+        3,
+    )
+    .unwrap();
+    let charted = IntersectionCurve {
+        references: [None; 6],
+        xmt: 10,
+        primary_support: NonNullXmt::try_from(2).unwrap(),
+        secondary_support: None,
+        pos: 0,
+        samples: ChartSamples::from_test_values(points.clone(), vec![0.0, 0.25, 0.5]).unwrap(),
+        point_chart: None,
+        fit_tolerance: Some(FitTolerance::try_new(1.0e-3).unwrap()),
+        support_uv: [Some(lane), None],
+        ext_support_uv: [None, None],
+        terminator_extended: [false, false],
+        limit_absent: false,
+        rows_after_chart: false,
+    };
+    let build_ir = |reversed: bool| {
+        let mut ir = CadIr::empty();
+        ir.geometry.surfaces.push(Surface::new(
+            support_id.clone(),
+            SurfaceGeometry::Solved(torus_surface(reversed)),
+        ));
+        ir
+    };
+    let pos_ir = build_ir(false);
+    let neg_ir = build_ir(true);
+    let pos_index = ModelIndex::new_model_only(&pos_ir);
+    let neg_index = ModelIndex::new_model_only(&neg_ir);
+
+    let key_pos = super::support_uv_validation_memo_key(
+        &pos_index,
+        &surfaces_by_xmt,
+        &charted,
+        1.0e-3,
+        pos_ir.tolerances.linear.get(),
+    )
+    .expect("pos key");
+    let key_neg = super::support_uv_validation_memo_key(
+        &neg_index,
+        &surfaces_by_xmt,
+        &charted,
+        1.0e-3,
+        neg_ir.tolerances.linear.get(),
+    )
+    .expect("neg key");
+    assert_ne!(
+        key_pos, key_neg,
+        "support_uv_validation_memo_key must distinguish positive and reversed-frame tori"
+    );
+
+    let validate = |index: &ModelIndex<'_>| {
+        let budget = GeometryWorkBudget::from_context(&ctx, 1024);
+        validate_serialized_support_uv_with_index(
+            index,
+            &SerializedSupportUvFit {
+                surfaces_by_xmt: &surfaces_by_xmt,
+                supports: [Some(charted.primary_support), None],
+                points: &points,
+                fit_tolerance: 1.0e-3,
+                lanes: &charted.support_uv,
+            },
+            &budget,
+        )
+        .unwrap()
+    };
+    assert!(
+        validate(&pos_index)[0].is_some(),
+        "positive torus validates serialized UV lane"
+    );
+    assert!(
+        validate(&neg_index)[0].is_none(),
+        "reversed-frame torus rejects serialized UV lane"
+    );
 }

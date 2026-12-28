@@ -30,7 +30,6 @@ use crate::design::selection::OccurrencePath;
 use crate::document::{CadIr, Design, Model, Process};
 use crate::ids::ProductDefinitionId;
 use crate::physics::solver::SolverValue;
-use crate::pmi::{PmiDefinition, PmiDimensionKind, PmiTarget};
 use crate::presentation::{PresentationItem, PresentationLayer};
 use crate::process::state::ProcessBase;
 use crate::queries::effective::PathResolver;
@@ -39,7 +38,7 @@ use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use crate::tessellation::Tessellation;
 
 #[derive(Debug, Default)]
-pub(crate) struct States {
+pub struct States {
     rollbacks: BTreeMap<String, Position>,
     scopes: BTreeMap<Member, String>,
     current: BTreeMap<String, (Option<ConfigurationId>, Vec<Position>)>,
@@ -50,11 +49,10 @@ pub(crate) struct States {
 /// targets of appearance bindings, attributes, PMI, presentation layers,
 /// physics and solver records, and what a view or a projection group shows.
 /// `$visit` takes the id of the record that holds the target and the target,
-/// borrowed with `$mutability`; `$definition_targets` lists the targets of a
-/// PMI definition, and `$layer_items` visits the items of a layer, with the
-/// same borrow.
+/// borrowed with `$mutability`; `$targets` names the `PmiDefinition` accessor,
+/// and `$layer_items` visits the items of a layer, with the same borrow.
 macro_rules! instance_targets {
-    ($model:expr, $visit:ident, $definition_targets:ident, $layer_items:ident $(, $mutability:tt)?) => {{
+    ($model:expr, $visit:ident, $targets:ident, $layer_items:ident $(, $mutability:tt)?) => {{
         let model = $model;
         for record in & $($mutability)? model.appearance_bindings {
             $visit.visit(record.id.as_str(), & $($mutability)? record.target);
@@ -67,7 +65,7 @@ macro_rules! instance_targets {
             for target in & $($mutability)? annotation.targets {
                 $visit.visit(owner, target);
             }
-            for target in $definition_targets(& $($mutability)? annotation.definition) {
+            for target in annotation.definition.$targets() {
                 $visit.visit(owner, target);
             }
         }
@@ -116,12 +114,12 @@ macro_rules! instance_targets {
     }};
 }
 
-pub(crate) fn each_target(
+pub fn each_target(
     model: &Model,
     visit: impl FnMut(&str, Option<&OccurrencePath>, &Option<StateRef>),
 ) {
     let mut visit = TargetReader(visit);
-    instance_targets!(model, visit, definition_targets, layer_items);
+    instance_targets!(model, visit, instance_targets, layer_items);
 }
 
 pub(crate) fn each_target_state_mut(
@@ -129,7 +127,7 @@ pub(crate) fn each_target_state_mut(
     visit: impl FnMut(&str, Option<&OccurrencePath>, &mut Option<StateRef>),
 ) {
     let mut visit = TargetWriter(visit);
-    instance_targets!(model, visit, definition_targets_mut, layer_items_mut, mut);
+    instance_targets!(model, visit, instance_targets_mut, layer_items_mut, mut);
 }
 
 struct TargetReader<F>(F);
@@ -164,12 +162,12 @@ impl<F: FnMut(&str, &serde_json::Value, Option<&OccurrencePath>, &Option<StateRe
     }
 }
 
-pub(crate) fn each_target_entity(
+pub fn each_target_entity(
     model: &Model,
     visit: impl FnMut(&str, &serde_json::Value, Option<&OccurrencePath>, &Option<StateRef>),
 ) -> Result<(), serde_json::Error> {
     let mut visit = TargetEntityReader { visit, error: None };
-    instance_targets!(model, visit, definition_targets, layer_items);
+    instance_targets!(model, visit, instance_targets, layer_items);
     match visit.error {
         Some(error) => Err(error),
         None => Ok(()),
@@ -256,7 +254,7 @@ pub(crate) fn place_in_states<'s>(
         };
         mesh = rename(&ctx, mesh, |id| held(None, id))?;
         mesh.state = Some(state.clone());
-        meshes.insert(mesh.id.as_str().to_owned(), InState { state, id: None });
+        meshes.insert(mesh.id.as_str().to_owned(), InState::new(state));
         Ok(mesh)
     };
     model.tessellations = std::mem::take(&mut model.tessellations)
@@ -273,7 +271,7 @@ pub(crate) fn place_in_states<'s>(
         },
         result: Ok(()),
     };
-    instance_targets!(model, visit, definition_targets_mut, layer_items_mut, mut);
+    instance_targets!(model, visit, instance_targets_mut, layer_items_mut, mut);
     visit.result
 }
 
@@ -298,44 +296,6 @@ impl CadIr {
     }
 }
 
-fn definition_targets(definition: &PmiDefinition) -> Vec<&InstanceTarget<PmiTarget>> {
-    match definition {
-        PmiDefinition::DatumTarget { basis, .. } => basis.iter().collect(),
-        PmiDefinition::GeometricTolerance { zones, .. } => zones
-            .iter()
-            .flat_map(|zone| &zone.projections)
-            .flat_map(crate::pmi::zones::ToleranceProjection::targets)
-            .collect(),
-        PmiDefinition::Dimension(dimension) => match &dimension.dimension {
-            PmiDimensionKind::CurveLength { path } => path.iter().collect(),
-            _ => Vec::new(),
-        },
-        PmiDefinition::Datum { .. }
-        | PmiDefinition::DatumSystem { .. }
-        | PmiDefinition::Note { .. }
-        | PmiDefinition::Presentation(_) => Vec::new(),
-    }
-}
-
-fn definition_targets_mut(definition: &mut PmiDefinition) -> Vec<&mut InstanceTarget<PmiTarget>> {
-    match definition {
-        PmiDefinition::DatumTarget { basis, .. } => basis.iter_mut().collect(),
-        PmiDefinition::GeometricTolerance { zones, .. } => zones
-            .iter_mut()
-            .flat_map(|zone| &mut zone.projections)
-            .flat_map(|projection| projection.boundaries.iter_mut().chain(&mut projection.end))
-            .collect(),
-        PmiDefinition::Dimension(dimension) => match &mut dimension.dimension {
-            PmiDimensionKind::CurveLength { path } => path.iter_mut().collect(),
-            _ => Vec::new(),
-        },
-        PmiDefinition::Datum { .. }
-        | PmiDefinition::DatumSystem { .. }
-        | PmiDefinition::Note { .. }
-        | PmiDefinition::Presentation(_) => Vec::new(),
-    }
-}
-
 fn layer_items(
     layer: &PresentationLayer,
     mut visit: impl FnMut(&str, &InstanceTarget<PresentationItem>),
@@ -353,7 +313,7 @@ fn layer_items_mut(
     layer.each_item_mut(|item| visit(owner.as_str(), item));
 }
 
-pub(crate) struct Reach<'a> {
+pub struct Reach<'a> {
     states: &'a States,
     ir: &'a CadIr,
     resolver: PathResolver<'a>,
@@ -363,7 +323,7 @@ pub(crate) struct Reach<'a> {
 }
 
 impl<'a> Reach<'a> {
-    pub(crate) fn new(states: &'a States, ir: &'a CadIr) -> Self {
+    pub fn new(states: &'a States, ir: &'a CadIr) -> Self {
         Self {
             states,
             ir,
@@ -378,7 +338,7 @@ impl<'a> Reach<'a> {
     /// (where it states none, the scope's active one) is the configuration
     /// that applies there: the scope's active one with no path, else the one
     /// that the path's instance selects (see [`Reach::shown`]).
-    pub(crate) fn reached(&self, path: Option<&OccurrencePath>, state: &StateRef) -> bool {
+    pub fn reached(&self, path: Option<&OccurrencePath>, state: &StateRef) -> bool {
         let Evaluated::State(position) = &state.of else {
             return false;
         };
@@ -438,7 +398,7 @@ impl<'a> Reach<'a> {
 }
 
 impl States {
-    pub(crate) fn new(design: &Design) -> Self {
+    pub fn new(design: &Design) -> Self {
         let containers: BTreeMap<&str, &Container> = design
             .containers
             .iter()
@@ -536,7 +496,7 @@ impl States {
         }
     }
 
-    pub(crate) fn state_ref(&self, state: &mut StateRef) {
+    pub fn state_ref(&self, state: &mut StateRef) {
         if let Evaluated::State(position) = &mut state.of {
             self.position(position);
         }

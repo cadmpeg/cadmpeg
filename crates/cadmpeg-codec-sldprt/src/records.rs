@@ -951,17 +951,8 @@ pub(crate) struct FeatureInputRelationInstanceWire {
 
 impl FeatureInputRelationInstanceWire {
     pub(crate) fn admit(self) -> Result<FeatureInputRelationInstance, cadmpeg_core::CodecError> {
-        Ok(FeatureInputRelationInstance {
-            id: self.id,
-            parent: self.parent,
-            ordinal: self.ordinal,
-            offset: self.offset,
-            family: self.family,
-            class_ref: self.class_ref,
-            feature_ref: self.feature_ref,
-            scalars: self.scalars.admit()?,
-            operands: self.operands,
-        })
+        self.try_into()
+            .map_err(|error: String| cadmpeg_core::CodecError::malformed(error))
     }
 }
 
@@ -976,7 +967,10 @@ impl TryFrom<FeatureInputRelationInstanceWire> for FeatureInputRelationInstance 
             family: wire.family,
             class_ref: wire.class_ref,
             feature_ref: wire.feature_ref,
-            scalars: wire.scalars.into_checked()?,
+            scalars: wire
+                .scalars
+                .into_checked()
+                .map_err(|error| format!("relation instance: {error}"))?,
             operands: wire.operands,
         })
     }
@@ -1048,6 +1042,19 @@ pub(crate) struct FeatureInputName {
     pub(crate) object_id: Option<ObjectId>,
     /// Decoded object name.
     pub(crate) value: String,
+}
+
+impl FeatureInputName {
+    /// Where the name ends in its stream: behind the class token, the string marker, the count byte
+    /// and the UTF-16 code units.
+    pub(crate) fn end(&self) -> Option<usize> {
+        const HEAD: usize = 6;
+        let text = self.value.encode_utf16().count().checked_mul(2)?;
+        usize::try_from(self.offset)
+            .ok()?
+            .checked_add(HEAD)?
+            .checked_add(text)
+    }
 }
 
 /// The native object identifier trailing a serialized object name.
@@ -1200,6 +1207,18 @@ impl FeatureInputScalar {
     }
 }
 
+/// Refuse a stated value of a field that the other fields derive.
+fn refuse_other<T: PartialEq, E: serde::de::Error>(
+    stated: Option<T>,
+    derived: impl FnOnce() -> T,
+    message: &'static str,
+) -> Result<(), E> {
+    match stated {
+        Some(stated) if stated != derived() => Err(E::custom(message)),
+        _ => Ok(()),
+    }
+}
+
 mod scalar_operands_wire {
     use super::{FeatureInputOperand, FeatureInputOperandKind};
     use serde::{ser::SerializeMap, Deserialize, Deserializer, Serializer};
@@ -1254,14 +1273,11 @@ mod scalar_operands_wire {
         deserializer: D,
     ) -> Result<Vec<FeatureInputOperand>, D::Error> {
         let wire = Wire::deserialize(deserializer)?;
-        if wire
-            .entity_indices
-            .is_some_and(|indices| indices != entity_indices(&wire.operands))
-        {
-            return Err(serde::de::Error::custom(
-                "entity_indices must match the D6 operands",
-            ));
-        }
+        super::refuse_other(
+            wire.entity_indices,
+            || entity_indices(&wire.operands),
+            "entity_indices must match the D6 operands",
+        )?;
         Ok(wire.operands)
     }
 
@@ -1357,14 +1373,11 @@ mod feature_class_wire {
         deserializer: D,
     ) -> Result<String, D::Error> {
         let wire = Wire::deserialize(deserializer)?;
-        if wire
-            .role
-            .is_some_and(|role| role != native_object_class(&wire.name).role())
-        {
-            return Err(serde::de::Error::custom(
-                "role must match the native class name",
-            ));
-        }
+        super::refuse_other(
+            wire.role,
+            || native_object_class(&wire.name).role(),
+            "role must match the native class name",
+        )?;
         Ok(wire.name)
     }
 

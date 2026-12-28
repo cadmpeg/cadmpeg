@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Rules that bound a dimension's value (part 10, Bounded values). A rule is
+//! an Error where every value it reads is literal. A bound dimension stores
+//! no value: its value in a configuration is the cache of its parameter there
+//! (§5.13), so the rule is a Warning in each configuration in which the
+//! operation's definition is in force and the caches it reads are stated.
+
+use std::cell::Cell;
+
+use super::super::parameters::cache_in;
+use super::{error, warning, Site};
+use cadmpeg_ir::design::configuration::DesignConfiguration;
+use cadmpeg_ir::design::dimension::{Bound, Dimension};
+use cadmpeg_ir::queries::design::DesignRecords;
+use cadmpeg_ir::report::check::Finding;
+
+pub(super) struct Values<'v, 'a> {
+    configuration: Option<(&'v DesignRecords<'a>, &'v [&'a DesignConfiguration])>,
+    bound: Cell<bool>,
+}
+
+impl<'v, 'a> Values<'v, 'a> {
+    fn new(configuration: Option<(&'v DesignRecords<'a>, &'v [&'a DesignConfiguration])>) -> Self {
+        Self {
+            configuration,
+            bound: Cell::new(false),
+        }
+    }
+
+    pub(super) fn get<T: Bound + Clone>(&self, dimension: &Dimension<T>) -> Option<T> {
+        super::super::dimensions::resolve_dimension(dimension, |parameter| {
+            self.bound.set(true);
+            let (index, chain) = self.configuration?;
+            cache_in(index, chain, parameter)
+        })
+    }
+}
+
+impl<'a> Site<'_, 'a> {
+    pub(super) fn bound(
+        self,
+        findings: &mut Vec<Finding>,
+        breach: impl Fn(&Values<'_, 'a>) -> Option<String>,
+    ) {
+        let literal = Values::new(None);
+        if let Some(message) = breach(&literal) {
+            error(
+                findings,
+                self.entity,
+                cadmpeg_ir::rule!("design.bounded-value", "{message}"),
+            );
+            return;
+        }
+        if !literal.bound.get() {
+            return;
+        }
+        let Some(index) = self.index else {
+            return;
+        };
+        for configuration in self.configurations() {
+            let Some(chain) = index.configuration_chain(self.scope, configuration) else {
+                continue;
+            };
+            let values = Values::new(Some((index, &chain)));
+            if let Some(message) = breach(&values) {
+                let at = configuration.map_or_else(
+                    || "the base".to_owned(),
+                    |configuration| format!("configuration {configuration}"),
+                );
+                warning(
+                    findings,
+                    self.entity,
+                    cadmpeg_ir::rule!("design.cached-values-parameters-dimensions-bind", 
+                        "{message}, in {at}, by the cached values of the parameters its dimensions bind"
+                    ),
+                );
+            }
+        }
+    }
+
+    fn configurations(self) -> Vec<Option<&'a str>> {
+        let (Some(index), Some(scope)) = (self.index, self.scope) else {
+            return Vec::new();
+        };
+        let configurations = index
+            .scope_configurations
+            .get(scope)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+            .iter()
+            .map(|configuration| configuration.id.as_str());
+        let Some(definition) = self.definition else {
+            return if configurations.len() == 0 {
+                vec![None]
+            } else {
+                configurations.map(Some).collect()
+            };
+        };
+        let Some(feature) = index.features.get(self.feature).copied() else {
+            return Vec::new();
+        };
+        let arranged = index.ir.design.arrangements.iter().any(|arrangement| {
+            arrangement
+                .overrides
+                .features
+                .get(&feature.id)
+                .is_some_and(|state| state.definition.is_some())
+        });
+        if arranged {
+            return Vec::new();
+        }
+        let in_force = |configuration: Option<&str>| {
+            index
+                .definition_in(feature, configuration, None)
+                .is_some_and(|stated| std::ptr::eq(stated, definition))
+        };
+        if configurations.len() == 0 {
+            return if in_force(None) {
+                vec![None]
+            } else {
+                Vec::new()
+            };
+        }
+        configurations
+            .filter(|configuration| in_force(Some(configuration)))
+            .map(Some)
+            .collect()
+    }
+}

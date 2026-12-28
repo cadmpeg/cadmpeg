@@ -97,7 +97,7 @@ fn insert_state(source: &Source<'_>, native_options: &mut NativeOptions) {
 pub(super) struct Places<'a> {
     pub(super) occurrences: &'a [Occurrence],
     pub(super) parents: BTreeMap<OccurrenceId, OccurrenceId>,
-    pub(super) owners: HashMap<&'a OccurrenceId, &'a ProductDefinitionId>,
+    placements: cadmpeg_ir::products::Placements<'a>,
     by_parent: KeyedOccurrences<'a>,
     by_definition: KeyedChildren<&'a ProductDefinitionId, usize>,
 }
@@ -136,15 +136,7 @@ impl<'a> Places<'a> {
         keys: &OperandKeys<'_>,
     ) -> Self {
         let parents = crate::tree::parent_ids(definitions, occurrences);
-        let owners = definitions
-            .iter()
-            .flat_map(|definition| {
-                definition
-                    .occurrences
-                    .iter()
-                    .map(move |occurrence| (occurrence, &definition.id))
-            })
-            .collect::<HashMap<_, _>>();
+        let placements = cadmpeg_ir::products::Placements::new(definitions, occurrences);
         Self {
             occurrences,
             by_parent: keys.children(occurrences, &parents),
@@ -152,10 +144,31 @@ impl<'a> Places<'a> {
                 occurrences
                     .iter()
                     .enumerate()
-                    .filter_map(|(at, child)| Some((*owners.get(&child.id)?, at, child))),
+                    .filter_map(|(at, child)| Some((&placements.owner(&child.id)?.id, at, child))),
             ),
             parents,
-            owners,
+            placements,
+        }
+    }
+
+    pub(super) fn owner(&self, occurrence: &OccurrenceId) -> Option<&'a ProductDefinitionId> {
+        self.placements.owner(occurrence).map(|def| &def.id)
+    }
+
+    pub(super) fn pick_context(
+        &self,
+        owner: &ProductDefinitionId,
+        context_owner: Option<&ProductDefinitionId>,
+        path: Option<OccurrencePath>,
+    ) -> Option<PickContext> {
+        if let Some(component) = context_owner {
+            Some(PickContext::InContext {
+                assembly: DefinitionRef::new(owner.clone()),
+                own: self.placement(component, owner).ok().flatten(),
+                target: path,
+            })
+        } else {
+            path.map(PickContext::Occurrence)
         }
     }
 
@@ -166,7 +179,7 @@ impl<'a> Places<'a> {
     ) -> Option<OccurrencePath> {
         let mut chain = vec![occurrence.clone()];
         let mut at = occurrence;
-        while self.owners.get(at) != Some(&owner) {
+        while self.owner(at) != Some(owner) {
             if chain.len() > self.occurrences.len() {
                 return None;
             }
@@ -174,6 +187,41 @@ impl<'a> Places<'a> {
             chain.push(at.clone());
         }
         Some(chain.into_iter().rev().collect())
+    }
+
+    /// Each path from `owner` to `occurrence`, through every placement of the
+    /// definitions between them. `None` where there are more than `limit`.
+    pub(super) fn every_path(
+        &self,
+        occurrence: &'a OccurrenceId,
+        owner: &ProductDefinitionId,
+        limit: usize,
+    ) -> Option<Vec<OccurrencePath>> {
+        let mut paths = Vec::new();
+        let mut open = vec![vec![occurrence]];
+        while let Some(chain) = open.pop() {
+            let holder = self.owner(chain.last()?)?;
+            if holder == owner {
+                paths.push(chain.into_iter().rev().cloned().collect::<OccurrencePath>());
+            } else {
+                for placement in self
+                    .occurrences
+                    .iter()
+                    .filter(|placement| placement.prototype == *holder)
+                {
+                    if !chain.contains(&&placement.id) {
+                        let mut longer = chain.clone();
+                        longer.push(&placement.id);
+                        open.push(longer);
+                    }
+                }
+            }
+            if paths.len().checked_add(open.len())? > limit {
+                return None;
+            }
+        }
+        paths.sort();
+        Some(paths)
     }
 
     pub(super) fn named(
@@ -262,9 +310,9 @@ impl<'a> Places<'a> {
             return Ok(None);
         }
         let mut paths = self
-            .occurrences
+            .placements
+            .of(home)
             .iter()
-            .filter(|occurrence| &occurrence.prototype == home)
             .filter_map(|occurrence| self.path(&occurrence.id, owner));
         match (paths.next(), paths.next()) {
             (Some(path), None) => Ok(Some(path)),
@@ -384,7 +432,7 @@ impl<'a> Places<'a> {
         chain.extend(named);
         let listed = chain
             .iter()
-            .rposition(|occurrence| self.owners.get(&occurrence.id) == Some(&owner));
+            .rposition(|occurrence| self.owner(&occurrence.id) == Some(owner));
         let mut path = match listed {
             Some(_) => OccurrencePath(Vec::new()),
             None => self.path(start, owner)?,
@@ -950,20 +998,9 @@ impl<'a> Site<'_, 'a> {
     }
 
     fn through(&self, path: Option<OccurrencePath>) -> Option<PickContext> {
-        if let Some(owner) = self.context_owner {
-            Some(PickContext::InContext {
-                assembly: DefinitionRef::new(self.owner.clone()),
-                own: self
-                    .inputs
-                    .places
-                    .placement(owner, self.owner)
-                    .ok()
-                    .flatten(),
-                target: path,
-            })
-        } else {
-            path.map(PickContext::Occurrence)
-        }
+        self.inputs
+            .places
+            .pick_context(self.owner, self.context_owner, path)
     }
 
     fn root<'r>(&'r self, member: Option<&'r ProductDefinitionId>) -> &'r ProductDefinitionId {
@@ -1132,15 +1169,7 @@ impl<'a> Site<'_, 'a> {
                         .map_or(joint.as_str(), |joint| joint.scope.as_str());
                     format!("its coupled joint {named} has no design feature")
                 })?;
-                Ok::<_, String>(Picked {
-                    target: PickTarget::Feature(feature.clone()),
-                    context: None,
-                    native: None,
-                    domain: None,
-                    witness: None,
-                    resolved: None,
-                    resolution: None,
-                })
+                Ok::<_, String>(Picked::new(PickTarget::Feature(feature.clone())))
             })
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Selection::new(

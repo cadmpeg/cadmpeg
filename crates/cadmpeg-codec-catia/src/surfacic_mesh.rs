@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Display tessellation from a visualization table and trim chain.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -151,7 +152,7 @@ pub(crate) fn read_e5(
             ),
         },
         E5Mesh::Absent => None,
-        E5Mesh::Unread(note) => Some(note),
+        E5Mesh::Unread(note) => Some(*note),
     };
     let BodyMeshes {
         meshes,
@@ -262,7 +263,7 @@ fn read_e5_chains(tables: &[VisualizationTable], face_count: usize) -> E5Chains 
 
 enum E5Mesh<'a> {
     Absent,
-    Unread(LossNote),
+    Unread(Box<LossNote>),
     Read(Box<Tessellation>, Vec<&'a Face>),
 }
 
@@ -274,11 +275,11 @@ fn read_e5_mesh<'a>(
     stored: Option<[f64; 6]>,
 ) -> Result<E5Mesh<'a>, cadmpeg_core::decode::ResourceLimit> {
     let unread = |text: &str, count| {
-        E5Mesh::Unread(
+        E5Mesh::Unread(Box::new(
             CatiaLossCode::GeometryDisplayMeshSurfacicUnreadable
                 .note(text.to_owned())
                 .with_count(count),
-        )
+        ))
     };
     let (tessellation, groups) = match chains {
         E5Chains::Absent => return Ok(E5Mesh::Absent),
@@ -967,15 +968,18 @@ impl VertexBoxes {
 
 pub(crate) fn vertex_boxes(ir: &CadIr) -> VertexBoxes {
     let geometry = &ir.geometry;
-    let points: HashMap<_, _> = geometry
-        .points
-        .iter()
-        .map(|point| (&point.id, point.position().get()))
-        .collect();
+    let records = TopologyRecords::new(geometry);
     let positions: HashMap<_, _> = geometry
         .vertices
         .iter()
-        .filter_map(|vertex| Some((&vertex.id, *points.get(&vertex.point)?)))
+        .filter_map(|vertex| {
+            Some((
+                &vertex.id,
+                records
+                    .points(vertex.point.as_str())
+                    .map(|point| point.position().get())?,
+            ))
+        })
         .collect();
     let all: Vec<Point3> = positions.values().copied().collect();
     let model = point_box(&all);

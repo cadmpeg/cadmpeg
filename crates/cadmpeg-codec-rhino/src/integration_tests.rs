@@ -54,7 +54,8 @@ fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
     )
 }
 fn assert_valid(result: &EditableDecodeResult) {
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
     assert!(result.ir().native.namespace_any("rhino").is_some());
 }
@@ -337,7 +338,7 @@ fn registered_future_object_major_is_retained_without_known_prefix() {
         .expect("future-major object record is retained");
     assert_eq!(retained.data(), Some(future_record.as_slice()));
     assert!(result.report().losses.iter().any(|loss| {
-        loss.message.contains("simple geometry retained")
+        loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
             && loss.message.contains("unsupported version")
     }));
     assert!(result.report().losses.iter().any(|loss| {
@@ -1064,8 +1065,8 @@ fn decode_counts(path: &Path) -> Option<(u64, usize, usize)> {
             eprintln!("  {}: {}", loss.code, loss.message);
         }
     }
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
+    let validation = cadmpeg_check::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model");
     assert!(
         validation.findings.iter().all(|finding| !matches!(
             finding.severity,

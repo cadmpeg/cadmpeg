@@ -18,7 +18,7 @@ use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::UnitVector3;
 use serde_json::Value;
 
-const FACE_ALIGNMENT_TOLERANCE: f64 = 1e-6;
+use super::planes::FRAME_AGREEMENT as FACE_ALIGNMENT_TOLERANCE;
 const FRAME_DEGENERACY_TOLERANCE: f64 = 1e-12;
 const SPLIT_SIDE_SEPARATION: f64 = 1e-6;
 
@@ -34,7 +34,6 @@ pub(super) struct ResolvedEdge {
     pub body: Option<String>,
     pub name: Option<String>,
     pub point: [f64; 3],
-    pub edge_ref: Option<Value>,
 }
 
 pub(super) fn edge_resolver<'a>(
@@ -69,30 +68,26 @@ pub(super) fn edge_resolver<'a>(
         };
         let witness = pick.witness.as_ref();
         let location = witness.and_then(|w| {
-            w.point
-                .map(point)
-                .or_else(|| {
-                    w.curves.first().and_then(|curve| match curve {
-                        InlineCurve::Line(line) => interval.map(|t| {
-                            let origin = point(line.origin());
-                            let direction = vec3(line.direction());
-                            std::array::from_fn(|i| origin[i] + direction[i] * t)
-                        }),
-                        InlineCurve::Circle(circle) => {
-                            let angle = interval.unwrap_or(0.0);
-                            let origin = point(circle.center());
-                            let x = vec3(*circle.frame().reference());
-                            let y = cross(vec3(*circle.frame().axis()), x);
-                            Some(std::array::from_fn(|i| {
-                                origin[i]
-                                    + circle.radius().get()
-                                        * (x[i] * angle.cos() + y[i] * angle.sin())
-                            }))
-                        }
-                        _ => None,
-                    })
+            w.point.map(point).or_else(|| {
+                w.curves.iter().find_map(|curve| match curve {
+                    InlineCurve::Line(line) => interval.map(|t| {
+                        let origin = point(line.origin());
+                        let direction = vec3(line.direction());
+                        std::array::from_fn(|i| origin[i] + direction[i] * t)
+                    }),
+                    InlineCurve::Circle(circle) => {
+                        let angle = interval.unwrap_or(0.0);
+                        let origin = point(circle.center());
+                        let x = vec3(*circle.frame().reference());
+                        let y = cross(vec3(*circle.frame().axis()), x);
+                        Some(std::array::from_fn(|i| {
+                            origin[i]
+                                + circle.radius().get() * (x[i] * angle.cos() + y[i] * angle.sin())
+                        }))
+                    }
+                    _ => None,
                 })
-                .or_else(|| w.frame.as_ref().map(|frame| point(frame.origin)))
+            })
         });
         let resolved = || {
             let edge_id = pick.resolved.as_ref()?.iter().find_map(|id| match id {
@@ -141,7 +136,6 @@ pub(super) fn edge_resolver<'a>(
             body: named.map(|(body, _)| body),
             name,
             point,
-            edge_ref: None,
         })
     }
 }
@@ -657,16 +651,6 @@ mod tests {
             },
         );
         let pick = Picked {
-            target: PickTarget::Entity(TopoName::Generated {
-                kind: NameKind::Face,
-                feature,
-                role: None,
-                generator: None,
-                index: None,
-            }),
-            context: None,
-            native: None,
-            domain: None,
             witness: Some(Witness {
                 point: Some(
                     cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
@@ -677,8 +661,13 @@ mod tests {
                 direction: Some(cadmpeg_ir::units::UnitVector3::Z_AXIS),
                 ..Witness::default()
             }),
-            resolved: None,
-            resolution: None,
+            ..Picked::new(PickTarget::Entity(TopoName::Generated {
+                kind: NameKind::Face,
+                feature,
+                role: None,
+                generator: None,
+                index: None,
+            }))
         };
 
         let face = resolve_face_inner(&lineage, &pick, Some(&frame(-1.0)), false).unwrap();
@@ -722,21 +711,13 @@ mod tests {
         use cadmpeg_ir::design::selection::{PickTarget, Picked};
 
         let lineage = Lineage::default();
-        let pick = Picked {
-            target: PickTarget::Entity(TopoName::Generated {
-                kind: NameKind::Face,
-                feature: FeatureId::mint("synthetic:test:feature#Extrude1").unwrap(),
-                role: Some(GenerationRole::End),
-                generator: None,
-                index: None,
-            }),
-            context: None,
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
-        };
+        let pick = Picked::new(PickTarget::Entity(TopoName::Generated {
+            kind: NameKind::Face,
+            feature: FeatureId::mint("synthetic:test:feature#Extrude1").unwrap(),
+            role: Some(GenerationRole::End),
+            generator: None,
+            index: None,
+        }));
         let meta = super::super::lower::SplitFaceMeta {
             target_id: 4,
             body: "Body1".to_owned(),
@@ -792,33 +773,89 @@ mod tests {
             generator: None,
             index: None,
         };
-        let pick = Picked {
-            target: PickTarget::Entity(TopoName::Bounded {
-                faces: BTreeSet::from([
-                    TopoName::Split {
-                        feature: Some(
-                            FeatureId::mint("synthetic:test:feature#SplitFace1").unwrap(),
-                        ),
-                        from: Box::new(generated(GenerationRole::End)),
-                        piece: None,
-                        side: Some(SplitSide::Positive),
-                    },
-                    generated(GenerationRole::Start),
-                ]),
-                ends: BTreeSet::new(),
-                index: None,
-            }),
-            context: None,
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
-        };
+        let pick = Picked::new(PickTarget::Entity(TopoName::Bounded {
+            faces: BTreeSet::from([
+                TopoName::Split {
+                    feature: Some(FeatureId::mint("synthetic:test:feature#SplitFace1").unwrap()),
+                    from: Box::new(generated(GenerationRole::End)),
+                    piece: None,
+                    side: Some(SplitSide::Positive),
+                },
+                generated(GenerationRole::Start),
+            ]),
+            ends: BTreeSet::new(),
+            index: None,
+        }));
         let error = resolve_edge_name(&CadIr::empty(), &lineage, &pick).unwrap_err();
         let CodecError::NotImplemented(reason) = error else {
             panic!("expected a refusal");
         };
         assert!(reason.contains("split"));
+    }
+
+    #[test]
+    fn edge_resolver_skips_unusable_first_curve_and_frame_origin() {
+        use cadmpeg_ir::design::selection::{PickTarget, Picked, Witness};
+        use cadmpeg_ir::geometry::analytic::LineCurve;
+        use cadmpeg_ir::geometry::{Curve, CurveGeometry, InlineCurve, SolvedCurveGeometry};
+        use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, VertexId};
+        use cadmpeg_ir::math::Point3;
+        use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
+        use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+
+        let mut ir = CadIr::empty();
+        let p0 = PointId::mint("test:model:point#0").unwrap();
+        let p1 = PointId::mint("test:model:point#1").unwrap();
+        let v0 = VertexId::mint("test:model:vertex#0").unwrap();
+        let v1 = VertexId::mint("test:model:vertex#1").unwrap();
+        let c0 = CurveId::mint("test:model:curve#0").unwrap();
+        let e0 = EdgeId::mint("test:model:edge#0").unwrap();
+        let line = LineCurve::new(
+            FinitePoint3::new(Point3::new(0.0, 0.0, 10.0)).unwrap(),
+            UnitVector3::X_AXIS,
+        );
+        ir.geometry.points.push(Point::new(
+            p0.clone(),
+            FinitePoint3::new(Point3::new(0.0, 0.0, 10.0)).unwrap(),
+            None,
+        ));
+        ir.geometry.points.push(Point::new(
+            p1.clone(),
+            FinitePoint3::new(Point3::new(4.0, 0.0, 10.0)).unwrap(),
+            None,
+        ));
+        ir.geometry.vertices.push(Vertex::new(v0.clone(), p0));
+        ir.geometry.vertices.push(Vertex::new(v1.clone(), p1));
+        ir.geometry.curves.push(Curve::new(
+            c0.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
+        ));
+        ir.geometry.edges.push(Edge {
+            ends: Some(EdgeEnds::new(v0, v1)),
+            ..Edge::new(e0.clone(), EdgeCarrier::Curve(c0))
+        });
+
+        let pick = Picked {
+            target: PickTarget::Native { within: None },
+            context: None,
+            native: None,
+            domain: None,
+            witness: Some(Witness {
+                point: None,
+                curves: vec![InlineCurve::Line(line)],
+                frame: Some(FrameValue {
+                    origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+                    x_axis: UnitVector3::X_AXIS,
+                    y_axis: UnitVector3::Y_AXIS,
+                    z_axis: UnitVector3::Z_AXIS,
+                }),
+                ..Witness::default()
+            }),
+            resolved: Some(vec![EntityRef::Edge(e0)]),
+            resolution: None,
+        };
+        let lineage = Lineage::default();
+        let resolved = edge_resolver(&ir, &lineage)(&pick).unwrap();
+        assert_eq!(resolved.point, [2.0, 0.0, 10.0]);
     }
 }

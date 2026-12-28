@@ -248,7 +248,7 @@ fn run_cluster_project(
 use cadmpeg_test_support::design::parameter_named as param_named;
 
 fn neutral_errors(ir: &cadmpeg_ir::CadIr) -> Vec<String> {
-    cadmpeg_ir::validate::validate_neutral(ir)
+    cadmpeg_check::validate::validate_neutral(ir)
         .unwrap()
         .findings
         .into_iter()
@@ -633,7 +633,7 @@ fn unread_sel<O: cadmpeg_ir::design::selection::MemberOrder>() -> Selection<O> {
 }
 
 fn feature_stub(oid: u32, operation: FeatureOperation) -> Feature {
-    cadmpeg_test_support::design::bare_feature(crate::feature_list::feature_id(oid), operation)
+    crate::test_support::feature_of(oid, operation)
 }
 
 fn run_link_scenario(
@@ -1630,7 +1630,9 @@ fn named_sketch_dimensions_link_to_parameters_and_diameter_prefers_tail() {
     diam[140..144].copy_from_slice(&77_u32.to_le_bytes());
     diam[190..194].copy_from_slice(&77_u32.to_le_bytes());
     diam[194..202].copy_from_slice(&0.010_f64.to_le_bytes());
-    let without_tail = diam.clone();
+    let diameter_header = diam.clone();
+    diam[15 - 8] = 0x01;
+    let radius_header = diam.clone();
     diam.extend_from_slice(&0.020_f64.to_le_bytes());
     diam.extend_from_slice(&[0x01, 0x00, 0x01, 0x00]);
     diam.extend_from_slice(&2_u32.to_le_bytes());
@@ -1640,16 +1642,18 @@ fn named_sketch_dimensions_link_to_parameters_and_diameter_prefers_tail() {
         (300, "SketchLen", NmOwner::None),
         (301, "SketchDiam", NmOwner::None),
         (302, "MismatchLen", NmOwner::None),
-        (303, "HeaderDiam", NmOwner::None),
-        (304, "LooseDiam", NmOwner::None),
+        (303, "RadiusHeader", NmOwner::None),
+        (304, "DiameterHeader", NmOwner::None),
+        (305, "LooseRadiusHeader", NmOwner::None),
     ]);
     let objects = vec![
         (0, 1, nm),
         (1, 300, jdim_payload(1, 0.050, None, 52)),
         (1, 301, diam),
         (1, 302, jdim_payload(1, 0.050, None, 52)),
-        (1, 303, without_tail.clone()),
-        (1, 304, without_tail),
+        (1, 303, radius_header.clone()),
+        (1, 304, diameter_header),
+        (1, 305, radius_header),
     ];
     let (cluster_bytes, map_bytes, tt_bytes) = build_psm_streams(&classes, &objects);
     let maps = [(0, SpaceMap::parse(&map_bytes).unwrap())];
@@ -1671,15 +1675,19 @@ fn named_sketch_dimensions_link_to_parameters_and_diameter_prefers_tail() {
             .iter()
             .map(|loss| loss.code.local_code())
             .collect::<Vec<_>>(),
-        ["parameters.link-mismatch"]
+        ["parameters.diameter-assumed", "parameters.link-mismatch"]
     );
-    let loose = param_named(&ir, "LooseDiam").value.as_ref();
+    let loose = param_named(&ir, "DiameterHeader").value.as_ref();
     let header = cadmpeg_ir::scalar::FiniteReal::new(10.0).unwrap();
     assert_eq!(loose, Some(&ParameterValue::Number(header)));
     let len_param = param_named(&ir, "SketchLen");
     let diam_param = param_named(&ir, "SketchDiam");
-    let header_param = param_named(&ir, "HeaderDiam");
-    for param in [diam_param, header_param] {
+    let header_param = param_named(&ir, "RadiusHeader");
+    for param in [
+        diam_param,
+        header_param,
+        param_named(&ir, "LooseRadiusHeader"),
+    ] {
         assert_eq!(
             param.value,
             Some(ParameterValue::Number(

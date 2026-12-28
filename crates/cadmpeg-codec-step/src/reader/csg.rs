@@ -8,11 +8,11 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
+use cadmpeg_check::draft::CommitSession;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::graph::{keyed_cycles, Cycles};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::draft::CommitSession;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
@@ -453,7 +453,7 @@ fn plant_orientations(
 ) -> BTreeMap<u64, Frame> {
     let mut frames = BTreeMap::new();
     for (representation, record) in exchange.entities("PLANT_CSG_SHAPE_REPRESENTATION") {
-        let Some(values) = super::topology::representation_item_values(record) else {
+        let Some(values) = super::representation::item_values(record) else {
             continue;
         };
         let members: Vec<u64> = values.iter().filter_map(Value::reference).collect();
@@ -535,7 +535,7 @@ fn representation_members(
 ) -> BTreeMap<u64, Vec<u64>> {
     let mut representations = BTreeMap::new();
     for (&id, record) in exchange.records() {
-        let Some(values) = super::topology::representation_item_values(record) else {
+        let Some(values) = super::representation::item_values(record) else {
             continue;
         };
         let mut members = Vec::new();

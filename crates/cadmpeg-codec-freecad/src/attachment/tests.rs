@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Attachment-frame transfer unit tests.
 
-use crate::test_support::test_archive::{
-    archive, assert_malformed_document, assert_valid_document,
-};
+use crate::test_support::test_archive::{archive, assert_valid_document};
 use crate::FcstdCodec;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
@@ -92,40 +90,6 @@ fn assert_support_attachment_and_offset_frame(support: &str) {
 }
 
 #[test]
-fn rejects_ambiguous_attachment_carriers() {
-    for property in [
-        r#"<Property name="MapMode" type="App::PropertyString"><String value="FlatFace"/><String value="Deformed"/></Property>"#,
-        r#"<Property name="AttachmentSupport" type="App::PropertyLinkSub"><LinkSub value="Support" count="1"><Sub value="Face1"/></LinkSub></Property>"#,
-        r#"<Property name="MapMode" type="App::PropertyEnumeration"><Integer value="55"/></Property>"#,
-    ] {
-        let document = format!(
-            r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="Sketcher::SketchObject" name="Sketch"/></Objects>
-<ObjectData Count="1"><Object name="Sketch"><Properties Count="1">{property}</Properties></Object></ObjectData>
-</Document>"#
-        );
-        assert_malformed_document(&document);
-    }
-}
-
-#[test]
-fn rejects_noncanonical_map_mode_value_grammar() {
-    for property in [
-        r#"<Property name="MapMode" type="App::PropertyEnumeration"><String value="FlatFace"/></Property>"#,
-        r#"<Property name="MapMode" type="App::PropertyEnumeration"><Integer value="5"/><CustomEnumList count="1"><Enum value="FlatFace"/></CustomEnumList></Property>"#,
-        r#"<Property name="MapMode" type="App::PropertyEnumeration"><Integer/></Property>"#,
-    ] {
-        let document = format!(
-            r#"<Document SchemaVersion="4" FileVersion="1">
-<Objects Count="1"><Object type="Sketcher::SketchObject" name="Sketch"/></Objects>
-<ObjectData Count="1"><Object name="Sketch"><Properties Count="1">{property}</Properties></Object></ObjectData>
-</Document>"#
-        );
-        assert_malformed_document(&document);
-    }
-}
-
-#[test]
 fn effective_frame_cancels_large_translations_without_overflow() {
     let frame = |rows| crate::native::frame::FiniteFrame::try_from(rows).expect("rigid frame");
     let record = crate::native::AttachmentRecord::try_new(
@@ -149,4 +113,36 @@ fn effective_frame_cancels_large_translations_without_overflow() {
     .expect("the product is finite");
     let [[_, _, _, x], ..] = record.effective_frame();
     assert!((x / 1.6e306 - 1.0).abs() < 1.0e-10, "got {x}");
+}
+
+#[test]
+fn a_script_object_with_a_string_map_mode_does_not_refuse_the_document() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="2">
+ <Object type="Part::Box" name="Box" id="1"/>
+ <Object type="Part::FeaturePython" name="Script" id="2"/>
+</Objects>
+<ObjectData Count="2">
+ <Object name="Box"><Properties Count="3">
+  <Property name="Length" type="App::PropertyLength"><Float value="10"/></Property>
+  <Property name="Width" type="App::PropertyLength"><Float value="10"/></Property>
+  <Property name="Height" type="App::PropertyLength"><Float value="10"/></Property>
+ </Properties></Object>
+ <Object name="Script"><Properties Count="2">
+  <Property name="MapMode" type="App::PropertyString"><String value="custom"/></Property>
+  <Property name="AttachmentSupport" type="App::PropertyString"><String value="custom"/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let result = FcstdCodec
+        .decode(
+            &mut Cursor::new(archive(document)),
+            &DecodeOptions::default(),
+        )
+        .expect("document must still decode");
+    assert!(result
+        .ir()
+        .design
+        .features
+        .iter()
+        .any(|feature| crate::test_support::of_object(feature, "Box")));
 }

@@ -886,18 +886,23 @@ impl<'r, 'a> Reader<'r, 'a> {
         })
     }
 
+    pub(super) fn settled_plane(&mut self, tool: &Target) -> bool {
+        tool.is_plane()
+            && self
+                .places
+                .of(tool.entity_id)
+                .is_some_and(|position| !position.assumed)
+    }
+
     fn split(&mut self, record: &NamedRecord<'a>) -> Result<Operands, CodecError> {
         let mut operands = self.tool(record, "SplitPlane")?;
         if operands.tool.is_some() {
             operands.kept_against = switch(record, "SplitType");
         }
-        let settled_plane = operands.tool.as_ref().is_some_and(|tool| {
-            tool.is_plane()
-                && self
-                    .places
-                    .of(tool.entity_id)
-                    .is_some_and(|position| !position.assumed)
-        });
+        let settled_plane = operands
+            .tool
+            .as_ref()
+            .is_some_and(|tool| self.settled_plane(tool));
         if operands.kept_against.is_some() && !settled_plane {
             self.open.surface_sides.push(record.object.id.clone());
         }
@@ -1089,7 +1094,12 @@ impl<'r, 'a> Reader<'r, 'a> {
             Some(components) => Some(Heading::Vector(components)),
             None => self.target(along.entity.entity_id)?.map(Heading::Element),
         };
-        if along.is_some() {
+        let settled = reversed.is_some()
+            && matches!(
+                &along,
+                Some(Heading::Element(target)) if self.settled_plane(target)
+            );
+        if along.is_some() && !settled {
             self.open.senses.push(record.object.id.clone());
         }
         Ok((along, reversed))
@@ -1644,7 +1654,7 @@ impl<'r, 'a> Reader<'r, 'a> {
                     if let Some((set, seen)) = before {
                         let new = edges.into_iter().filter(|edge| seen.insert(edge.entity_id));
                         set.edges.extend(new);
-                        if ribbon.class() == VARIABLE_RIBBON {
+                        if ribbon.class() == VARIABLE_RIBBON && set.size.is_none() {
                             self.open.blend_sizes.push(ribbon.object.id.clone());
                         }
                         continue;
@@ -1690,7 +1700,7 @@ impl<'r, 'a> Reader<'r, 'a> {
                     size: size.map(BallRadius::Constant),
                 })
             }
-            VARIABLE_RIBBON if lacks(ribbon, &[RADII]) => Ok(StoredSize::Absent),
+            VARIABLE_RIBBON if lacks(ribbon, &[RADII, "Radius"]) => Ok(StoredSize::Absent),
             VARIABLE_RIBBON => {
                 let mut stations = Vec::new();
                 for stored in self.records(ribbon, RADII) {

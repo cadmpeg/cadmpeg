@@ -23,14 +23,18 @@ use cadmpeg_ir::examples::unit_cube;
 use predicates::prelude::predicate;
 use tempfile::tempdir;
 
+#[cfg(feature = "step")]
+use crate::binary_support::forced_overwrite;
 #[cfg(any(
     feature = "usd",
     feature = "step",
     feature = "iges",
     all(feature = "fcstd", feature = "rhino"),
-    all(feature = "f3d", feature = "sldprt")
+    all(feature = "f3d", any(feature = "sldprt", feature = "xt"))
 ))]
 use crate::binary_support::read_json;
+#[cfg(all(feature = "f3d", feature = "xt"))]
+use crate::binary_support::success_json;
 use crate::binary_support::{assert_refused, cadmpeg};
 #[cfg(feature = "creo")]
 use crate::support::geometryless_creo;
@@ -402,6 +406,48 @@ fn an_edge_on_the_offset_of_a_spline_keeps_its_body_in_every_format() {
             assert_eq!(count(&read, "edges"), 3, "{name} to {extension}");
         }
     }
+}
+
+#[cfg(all(feature = "f3d", feature = "xt"))]
+#[test]
+fn a_cone_with_its_apex_stays_closed_in_a_transmit_file() {
+    let dir = tempdir().unwrap();
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../corpus/f3d/component_reedit_after_later_component.f3d");
+    let written = dir.path().join("cones.x_b");
+    let report = dir.path().join("cones.json");
+    cadmpeg()
+        .arg("convert")
+        .arg(&source)
+        .arg("-o")
+        .arg(&written)
+        .arg("--report")
+        .arg(&report)
+        .assert()
+        .success();
+    let volumes = [&source, &written].map(|path| {
+        let report = success_json(cadmpeg().arg("measure").arg(path).arg("--json"));
+        let bodies = report["measure"]["bodies"].as_array().unwrap();
+        let shells: Vec<_> = bodies
+            .iter()
+            .flat_map(|body| body["shells"].as_array().unwrap())
+            .map(|shell| shell["closed"].as_bool().unwrap())
+            .collect();
+        assert_eq!(shells, [true; 3], "{}", path.display());
+        let volume = &report["measure"]["document"]["closed_volume"];
+        assert_eq!(volume["status"], "measured", "{volume:#}");
+        volume["value"].as_f64().unwrap()
+    });
+    assert!((volumes[0] - volumes[1]).abs() < 1e-6, "{volumes:?}");
+    let report: serde_json::Value = read_json(report);
+    let codes: Vec<_> = report["export"]["losses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|loss| loss["code"]["value"]["code"].as_str().unwrap())
+        .collect();
+    assert!(codes.contains(&"writer.degenerate-curve-omitted"));
+    assert!(!codes.contains(&"writer.unreferenced-carrier-omitted"));
 }
 
 #[cfg(all(feature = "f3d", feature = "step"))]
@@ -952,9 +998,7 @@ fn existing_output_requires_force() {
     let dir = tempdir().unwrap();
     let input = cube_fixture(dir.path(), "cube.cadir.json");
     let output = dir.path().join("cube.step");
-    fs::write(&output, b"keep").unwrap();
-
-    assert_refused(
+    let written = forced_overwrite(
         &[
             "convert",
             input.to_str().unwrap(),
@@ -963,23 +1007,10 @@ fn existing_output_requires_force() {
             "-o",
             output.to_str().unwrap(),
         ],
-        &["pass --force to overwrite"],
+        &output,
+        "pass --force to overwrite",
     );
-    assert_eq!(fs::read(&output).unwrap(), b"keep");
-
-    cadmpeg()
-        .args([
-            "convert",
-            input.to_str().unwrap(),
-            "-f",
-            "step",
-            "-o",
-            output.to_str().unwrap(),
-            "--force",
-        ])
-        .assert()
-        .success();
-    assert!(fs::read(&output).unwrap().starts_with(b"ISO-10303-21"));
+    assert!(written.starts_with(b"ISO-10303-21"));
 }
 
 #[cfg(all(feature = "iges", feature = "step"))]

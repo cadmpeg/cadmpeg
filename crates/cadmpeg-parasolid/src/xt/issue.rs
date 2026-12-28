@@ -271,6 +271,25 @@ pub enum XtLoss {
         /// Edge count.
         count: usize,
     },
+    /// Edges of one stream without a vertex whose trimmed curve states two
+    /// points that are not the one point where the edge closes: they are two
+    /// points, or the curve starts elsewhere.
+    RingEdgeStartConflict {
+        /// Ordinal of the stream in the caller's stream list.
+        stream: usize,
+        /// Edge count.
+        count: usize,
+        /// Largest distance between two of the points, in millimetres.
+        gap: f64,
+    },
+    /// FINs of one stream whose trimmed curve states an interval that their
+    /// pcurve does not cover, or one without a length.
+    PcurveIntervalDropped {
+        /// Ordinal of the stream in the caller's stream list.
+        stream: usize,
+        /// FIN count.
+        count: usize,
+    },
     /// Degree-1 pcurves of one stream whose trim intervals leave the knot
     /// domain extend linearly to cover those intervals.
     PcurveDomainExtended {
@@ -841,7 +860,7 @@ fn lane_support_class(
     }
 }
 
-pub(crate) fn open_intersection_lanes(
+pub(crate) fn intersection_lanes(
     ir: &CadIr,
 ) -> impl Iterator<
     Item = (
@@ -866,7 +885,18 @@ pub(crate) fn open_intersection_lanes(
                 .enumerate()
                 .map(move |(side, support)| (id, side, support))
         })
-        .filter(|(_, _, support)| support.pcurve.is_none())
+}
+
+pub(crate) fn open_intersection_lanes(
+    ir: &CadIr,
+) -> impl Iterator<
+    Item = (
+        &cadmpeg_ir::ids::ProceduralCurveId,
+        usize,
+        &cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide,
+    ),
+> {
+    intersection_lanes(ir).filter(|(_, _, support)| support.pcurve.is_none())
 }
 
 /// Collect the facts of each bounded model-wide geometry phase and of the
@@ -1003,6 +1033,8 @@ impl XtLoss {
             | Self::EdgeIntervalReanchored { stream, .. }
             | Self::EdgeIntervalOffChart { stream, .. }
             | Self::EdgeIntervalDropped { stream, .. }
+            | Self::RingEdgeStartConflict { stream, .. }
+            | Self::PcurveIntervalDropped { stream, .. }
             | Self::PcurveDomainExtended { stream, .. }
             | Self::ChartParametersAssumed { stream, .. }
             | Self::ChartTrimBounded { stream, .. }
@@ -1017,22 +1049,6 @@ impl XtLoss {
             | Self::BodyResolutionInvalid { .. }
             | Self::BodyResolutionUnread { .. } => None,
         }
-    }
-
-    /// Whether the fact names content that the decode does not transfer or
-    /// transfers by assumption. A wire-topology fact with zero counts names
-    /// none.
-    #[must_use]
-    pub fn states_loss(&self) -> bool {
-        !matches!(
-            self,
-            Self::WireTopologyNotTransferred {
-                bodies: 0,
-                edges: 0,
-                vertices: 0,
-                ..
-            }
-        )
     }
 }
 
@@ -1205,6 +1221,17 @@ impl std::fmt::Display for XtLoss {
                 f,
                 "{count} edge(s) state trim limits that bind to no range of their curve; each \
                  edge keeps its curve without a parameter range"
+            ),
+            Self::RingEdgeStartConflict { count, gap, .. } => write!(
+                f,
+                "{count} edge(s) without a vertex have a trimmed curve whose two points are not \
+                 the one point where the edge closes, by up to {gap:.6} mm; each edge starts \
+                 where its curve does"
+            ),
+            Self::PcurveIntervalDropped { count, .. } => write!(
+                f,
+                "{count} FIN(s) have a trimmed curve whose interval has no length or is not \
+                 covered by their pcurve; each coedge keeps the pcurve without that interval"
             ),
             Self::PcurveDomainExtended { count, .. } => write!(
                 f,
@@ -1415,9 +1442,24 @@ pub fn completion_losses(ir: &CadIr, stats: &XtStats) -> impl Iterator<Item = Xt
             .unresolved_message()
             .map(XtCompletionLoss::LanesUnresolved),
         rejected.map(XtCompletionLoss::IntersectionsRejected),
+        unconfirmed_pcurves_message(stats).map(XtCompletionLoss::PhasesBounded),
     ]
     .into_iter()
     .flatten()
+}
+
+/// The loss text of the pcurves on reordered blends that no measurement places
+/// within the bound of their completion, when there are any.
+#[must_use]
+pub fn unconfirmed_pcurves_message(stats: &XtStats) -> Option<String> {
+    let count = stats.unconfirmed_pcurves;
+    (count > 0).then(|| {
+        format!(
+            "{count} pcurve(s) on blends whose supports changed their order have no measured \
+             distance from their edge within the bound of their completion; each states its \
+             measured distance, or that bound if there is none"
+        )
+    })
 }
 
 /// The loss text of the surface-intersection constructions that did not

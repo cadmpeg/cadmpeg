@@ -679,7 +679,7 @@ fn decode_projects_legacy_single_parent_plane_holes_in_v4_and_v5_profiles() {
                 || !loss.message.contains("IGES entity type 402 form 9")
         }));
         assert!(
-            cadmpeg_ir::validate_neutral(result.ir())
+            cadmpeg_check::validate::validate_neutral(result.ir())
                 .expect("validate the neutral model")
                 .is_ok(),
             "IGES {version} legacy hole topology is invalid"
@@ -759,7 +759,7 @@ fn legacy_face_with_a_lost_hole(
         "{}",
         charge.message
     );
-    assert!(cadmpeg_ir::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
     (roles, charge.message.clone())
@@ -891,4 +891,24 @@ fn type402_form1_and_form14_without_member_back_pointers_are_retained_with_nonca
         "{:#?}",
         dangling.report().losses
     );
+}
+
+#[test]
+fn valid_arrays_report_unprojected_loss_for_each_entity() {
+    let result = decode(crate::test_support::test_solids_and_structure::patterned_instance_file());
+    let array_losses = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| {
+            loss.code == IgesLossCode::EntityRetainedUnprojected.kind()
+                && matches!(
+                    loss.provenance
+                        .as_ref()
+                        .and_then(|provenance| provenance.tag.as_deref()),
+                    Some("directory_entry:D3" | "directory_entry:D5")
+                )
+        })
+        .count();
+    assert_eq!(array_losses, 2, "losses={:#?}", result.report().losses);
 }

@@ -40,7 +40,7 @@ use super::body::{names_bodies, output, Source, TARGET_BODIES};
 use super::pattern::has_role;
 use super::read::{sketch_operands, ProfileFrame, Read};
 use crate::design::decode::body_consumers::EXTRUDE_TYPE_GUID;
-use crate::design::decode::meta::bulk_stream_types;
+use crate::design::decode::meta::scope_record_version;
 use crate::design::decode::scopes::extrude::walls::stores_wall_block;
 use crate::design::extrude_travel::{
     Held, LimitGroups, Numbers, Sides, Stored, StoredEnd, StoredExtent, StoredSides,
@@ -193,7 +193,8 @@ pub(super) fn extrude(
     unused(prologue, &measures, &faces, source);
     at_target::state(stored, last, at_body, &mut span, &faces, source, losses);
     if let Some(span) = &mut span {
-        if ends_at_geometry(span) {
+        let at_point = |group: &&Group| limit_point::read(group, source).is_some();
+        if ends_at_geometry(span) || faces.ends.iter().any(at_point) {
             match extent_word(prologue) {
                 Some(word)
                     if face_extend::state(prologue, word, faces.end(), span, source, losses) => {}
@@ -302,10 +303,11 @@ fn walls_behind_opaque_word(
     source: &Source<'_>,
     losses: &mut Vec<LossNote>,
 ) {
-    let typed = source.scope.has_typed_references();
-    if prologue.opaque_distance_word().is_none()
-        || !stores_wall_block(&prologue, typed, type_version(source))
-    {
+    let scope = source.scope;
+    let typed = scope.has_typed_references();
+    let types = source.read.index.design_types;
+    let version = scope_record_version(types, scope, scope.record_index, EXTRUDE_TYPE_GUID);
+    if prologue.opaque_distance_word().is_none() || !stores_wall_block(&prologue, typed, version) {
         return;
     }
     let feature = &source.feature;
@@ -320,18 +322,6 @@ fn walls_behind_opaque_word(
             "Extrude {feature} stores an opaque distance word, and its thin-wall block does not read (DR-819)."
         ))),
     }
-}
-
-fn type_version(source: &Source<'_>) -> Option<u32> {
-    let scope = source.scope;
-    let entry = cadmpeg_f3d_native::ids::stream_entry_name(
-        cadmpeg_f3d_native::ids::native_stream(&scope.id)?,
-    )?;
-    let record = u64::from(scope.record_index);
-    let row = bulk_stream_types(source.read.index.design_types, &entry).find(|row| {
-        row.is_type(EXTRUDE_TYPE_GUID) && row.entities.values().any(|entity| *entity == record)
-    })?;
-    Some(row.version)
 }
 
 fn walled_body(
@@ -743,21 +733,9 @@ fn ends_at_geometry(span: &Span<Length>) -> bool {
 }
 
 fn extent_word(prologue: DesignExtrudePrologue) -> Option<u32> {
-    match prologue {
-        DesignExtrudePrologue::ReferenceAware {
-            direction_face_extend_values,
-            ..
-        }
-        | DesignExtrudePrologue::ShiftedReferenceAware {
-            direction_face_extend_values,
-            ..
-        }
-        | DesignExtrudePrologue::LegacyShifted {
-            direction_face_extend_values,
-            ..
-        } => Some(direction_face_extend_values[1]),
-        DesignExtrudePrologue::LegacyDistance { .. } => None,
-    }
+    prologue
+        .direction_face_extend_values()
+        .map(|values| values[1])
 }
 
 fn unstated_measure_message(feature: &cadmpeg_ir::design::ids::FeatureId) -> String {
@@ -903,6 +881,10 @@ fn to_group(
     }
     if let Some(point) = limit_point::read(group, source) {
         if let Some(offset) = offset {
+            let plane = point.offset_plane(offset, source);
+            if let Some(plane) = plane.filter(|_| in_profile_frame(group, source)) {
+                return Limit::ToPlane(plane);
+            }
             keep_offset(side, offset, native_options, source);
         }
         return Limit::ToPoint(point.construction());
@@ -1446,8 +1428,8 @@ pub(super) fn resolve_symmetric_measures(
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::ops::shared::Span;
     use cadmpeg_ir::design::refs::Member;
-    use cadmpeg_ir::edit::SymmetricStartPolicy;
     use cadmpeg_ir::identity_hash::FastBuildHasher;
+    use cadmpeg_ir::queries::symmetric::SymmetricStartPolicy;
     use cadmpeg_ir::Exactness;
 
     let empty_start_features: std::collections::BTreeSet<_> = records

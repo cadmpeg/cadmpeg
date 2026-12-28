@@ -36,14 +36,18 @@ pub(crate) fn unique_placement<'a>(
         .flatten()
 }
 
+/// Placement `refType` of a `WorkPlane` whose sketches with a scope placement
+/// frame measure their coordinates from the foot of the perpendicular from the
+/// design origin to the plane instead of from the plane entity's origin.
 const FOOT_ORIGIN_REF_TYPE: u32 = 5;
 
 /// The ids of the sketch placements whose coordinates are measured from the
 /// foot of the perpendicular from the design origin to the sketch plane: a
-/// placement whose matrix equals the matrix of a `WorkPlane` placement of its
-/// document of the foot-origin `refType`, and a 329-byte explicit scope
+/// scope placement whose matrix equals the matrix of a `WorkPlane` placement of
+/// its document of the foot-origin `refType`, and a 329-byte explicit scope
 /// placement whose origin is the origin of a `WorkPlane` placement of its
-/// document with a parallel normal.
+/// document with a parallel normal. A member-run head stores the sketch's own
+/// frame, so it is never in the set.
 pub(crate) fn foot_origin_placements(
     sketches: &[cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement],
     scopes: &[DesignParameterScope],
@@ -65,6 +69,7 @@ pub(crate) fn foot_origin_placements(
     let close = |a: f64, b: f64| (a - b).abs() <= EPS_FRAME_MATCH;
     sketches
         .iter()
+        .filter(|sketch| !sketch.member_run_head())
         .filter(|sketch| {
             let matrix = sketch.transform();
             let document = native_stream(&sketch.id).map(document_prefix);
@@ -197,10 +202,14 @@ pub(crate) fn is_plane_entity(
     registrations: &crate::design::decode::operands::work_constructions::Registrations<'_>,
     entity: u32,
 ) -> bool {
-    matches!(
-        registrations.get(&u64::from(entity)).map(Vec::as_slice),
-        Some([(guid, PLANE_ENTITY_VERSION_WITHOUT_ID | WORK_PLANE_FEATURE_NAME_VERSION)])
-            if guid.eq_ignore_ascii_case(WORK_PLANE_FEATURE_NAME_TYPE_GUID)
+    crate::design::decode::operands::work_constructions::registered_only_as(
+        registrations,
+        entity,
+        WORK_PLANE_FEATURE_NAME_TYPE_GUID,
+        &[
+            PLANE_ENTITY_VERSION_WITHOUT_ID,
+            WORK_PLANE_FEATURE_NAME_VERSION,
+        ],
     )
 }
 
@@ -319,14 +328,17 @@ fn decode_constructed_plane_entities(
         let Some(meta) = metadata_for_bulk_stream(scan, &entry.name)? else {
             continue;
         };
-        let frames = scan_typed_primary_frames(
+        let typed = scan_typed_primary_frames(
             scan,
             &entry.name,
             &meta,
             WORK_PLANE_FEATURE_NAME_TYPE_GUID,
             "work-plane",
         )?;
-        for frame in frames {
+        for (entity, _) in typed.refused {
+            unread.push(&format!("record {entity} of {}", entry.name));
+        }
+        for frame in typed.frames {
             if frame.design_type.module != DESIGN_MODULE_GEOMETRY
                 || !frame
                     .design_type

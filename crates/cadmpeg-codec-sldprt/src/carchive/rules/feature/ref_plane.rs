@@ -8,14 +8,14 @@ use super::component_transform::{
 use super::{
     bodyhead, end_point_handle_len, f64s, feature, geo_end_found, geo_frame, isblob, isclass,
     isver, list, next_named_object, next_object_tag, next_object_within, objat, oldgeo,
-    two_handle_at, ver, ver_or, zff_twelve, BLOB_ZLIB_HEADER_AT, LINE_REFERENCE_VALUES, M12345,
-    TWO_HANDLE_RUN, ZLIB_HEADER,
+    two_handle_at, ver, ver_or, BLOB_ZLIB_HEADER_AT, LINE_REFERENCE_VALUES, M12345, TWO_HANDLE_RUN,
+    ZLIB_HEADER,
 };
 use crate::carchive::reader::{
     bad, PlaneRelation, Ptr, Reader, Res, WalkedPlane, WalkedPlaneReference, V,
 };
 use crate::carchive::rules::frame::{frame, frame_end};
-use crate::carchive::rules::refs::{handle_only, handle_only_at};
+use crate::carchive::rules::refs::{handle_only, handle_only_at, handle_run};
 use crate::carchive::rules::{contact, sketch};
 use crate::layout::plane_geometry_handle_short as short_handle;
 /// The tail of a plane by references whose last reference is a `moCompReferenceCurve_c`: four zero bytes, u32 `1` and
@@ -74,6 +74,13 @@ const PLANE_DATA: &[&str] = &[
     "moAbsoluteRefPlnData_c",
     "moFixedRefPlnData_c",
 ];
+
+/// Whether `class` is that of the data object of a reference plane.
+pub(crate) fn is_plane_data(class: &str) -> bool {
+    [PLANE_DATA, CONSTRAINTPLN, REFPLN]
+        .iter()
+        .any(|names| names.contains(&class))
+}
 
 pub(crate) fn plndata_at(reader: &Reader<'_>, at: usize) -> Res<bool> {
     for names in [PLANE_DATA, CONSTRAINTPLN, REFPLN] {
@@ -296,7 +303,7 @@ pub(crate) fn refplndata(r: &mut Reader<'_>) -> Res<V> {
                     next
                 };
                 done.set("tail", V::Bytes(r.slice(r.p, next - r.p).to_vec()));
-                r.p = next;
+                r.jump(next)?;
                 done.set("frame", list(values));
                 return Ok(done);
             }
@@ -363,7 +370,7 @@ pub(crate) fn refplndata(r: &mut Reader<'_>) -> Res<V> {
             // `0`, values and u16 `0`, before the next object.
             let mut done = done;
             done.set("tail", V::Bytes(r.slice(r.p, next - r.p).to_vec()));
-            r.p = next;
+            r.jump(next)?;
             return Ok(done);
         } else {
             return Err(bad(format!("plane by references: tail at {}", r.p)));
@@ -386,10 +393,7 @@ pub(crate) fn refplndata(r: &mut Reader<'_>) -> Res<V> {
             ("transforms", transforms),
         ]));
     }
-    let mut zz = 0;
-    while zz < 8 && r.byte(r.p + zz)? == 0 {
-        zz += 1;
-    }
+    let zz = r.zero_run(r.p, 8);
     if face && r.eq(r.p, &[0, 0, 1, 0]) && isclass(r, r.p + 4, &["moContextChainComponent_c"])? {
         r.skip(4);
         r.ptr(Some(&["moContextChainComponent_c"]))?;
@@ -401,7 +405,7 @@ pub(crate) fn refplndata(r: &mut Reader<'_>) -> Res<V> {
             let Some(next) = next_object_tag(r, r.p)? else {
                 return Err(bad("face geometry: no trailer"));
             };
-            r.p = next;
+            r.jump(next)?;
         }
     } else if face
         && r.eq(r.p + zz, &[1, 0, 0, 0])
@@ -410,7 +414,7 @@ pub(crate) fn refplndata(r: &mut Reader<'_>) -> Res<V> {
         if geo_end_found(r, r.p, r.p + 700) {
             geo_frame(r, 700)?;
         } else {
-            oldgeo(r)?;
+            oldgeo(r);
         }
     }
     Ok(V::map([
@@ -653,8 +657,14 @@ pub(crate) fn planeiface(r: &mut Reader<'_>) -> Res<V> {
     }
     let mut planes = r.trace.iter().rev().filter(|object| object.at < start);
     let plane = planes.find(|object| &*object.class == "moRefPlane_c");
-    if let Some(name) = plane.and_then(|plane| r.names.get(&plane.at).cloned()) {
-        r.plane_references.push(WalkedPlane { name, references });
+    let named = plane.and_then(|plane| Some((plane.at, r.names.get(&plane.at)?.clone())));
+    if let Some((at, name)) = named {
+        let number = r.feature_numbers.get(&at).copied();
+        r.plane_references.push(WalkedPlane {
+            name,
+            number,
+            references,
+        });
     }
     Ok(V::List(slots))
 }
@@ -749,15 +759,12 @@ pub(crate) fn planegeom(r: &mut Reader<'_>) -> Res<V> {
             let Some(next) = next_object_tag(r, r.p)? else {
                 return Err(bad("plane geometry: no trailer"));
             };
-            r.p = next;
+            r.jump(next)?;
         }
         return Ok(V::map([("ref", V::from(rf)), ("v", V::None)]));
     }
     let one0 = [1, 0, 0, 0, 0, 0, 0, 0];
-    let mut z0 = 0;
-    while z0 < PLANE_GEOM_LEAD && r.byte(r.p + z0)? == 0 {
-        z0 += 1;
-    }
+    let mut z0 = r.zero_run(r.p, PLANE_GEOM_LEAD);
     if !r.eq(r.p + z0, &one0) {
         z0 = 0;
     }
@@ -773,10 +780,7 @@ pub(crate) fn planegeom(r: &mut Reader<'_>) -> Res<V> {
         r.skip(z0);
         r.skip(8);
         r.u32()?;
-        let mut z = 0;
-        while r.byte(r.p + z)? == 0 && z < 32 {
-            z += 1;
-        }
+        let z = r.zero_run(r.p, 32);
         r.skip(z);
         if r.pu32(r.p).is_ok_and(|w| w != 0) && r.zeros(r.p + 4, 4) && r.eq(r.p + 8, &M12345) {
             // A u32 and u32 `0` before the three i32 `-12345`.
@@ -806,16 +810,7 @@ pub(crate) fn planegeom(r: &mut Reader<'_>) -> Res<V> {
             // The shorter handle block: two i32 `-12345`, u32 `0`, the version word and eight zero bytes.
             r.skip(short_handle::LEN);
         } else {
-            let mut m = M12345.to_vec();
-            m.extend_from_slice(&[0; 4]);
-            r.expect_bytes(&m, "plane geom -12345")?;
-            r.u32()?;
-            if r.zeros(r.p, 12) && !r.ffs(r.p + 12, 4) {
-                // Twelve zero bytes and no i32 `-1`.
-                r.skip(12);
-            } else {
-                r.expect_bytes(&zff_twelve(4, 0), "plane geom -1")?;
-            }
+            handle_run(r)?;
         }
         let flag_at = r.p + PLANE_GEOM_FRAMED_LEAD + PLANE_GEOM_FRAME_FLAG;
         if plane_geom_point_at(r, r.p) {
@@ -839,7 +834,7 @@ pub(crate) fn planegeom(r: &mut Reader<'_>) -> Res<V> {
                 return Err(bad(format!("plane geom curve tail at +{}", r.p)));
             };
             let tail = r.slice(r.p, next - r.p).to_vec();
-            r.p = next;
+            r.jump(next)?;
             return Ok(V::map([
                 ("ref", V::from(rf)),
                 ("values", V::Bytes(values)),
@@ -946,7 +941,7 @@ pub(crate) fn plndata(r: &mut Reader<'_>) -> Res<V> {
         return Err(bad(format!("plane data values at +{}", r.p)));
     };
     let values = r.slice(r.p, next - r.p).to_vec();
-    r.p = next;
+    r.jump(next)?;
     Ok(V::Bytes(values))
 }
 
@@ -1005,7 +1000,7 @@ pub(crate) fn planeinteraxis(r: &mut Reader<'_>) -> Res<V> {
             else {
                 break;
             };
-            r.p = next;
+            r.jump(next)?;
         }
         let plane = r.ptr(None)?;
         if objat(r, r.p) {
@@ -1036,7 +1031,7 @@ pub(crate) fn planeinteraxis(r: &mut Reader<'_>) -> Res<V> {
                 let Some(next) = next_object_tag(r, r.p)? else {
                     return Err(bad("plane axis geometry: no trailer"));
                 };
-                r.p = next;
+                r.jump(next)?;
             }
             planes.push(V::from(plane));
             continue;
@@ -1047,10 +1042,7 @@ pub(crate) fn planeinteraxis(r: &mut Reader<'_>) -> Res<V> {
         let Some(at) = (back..r.p + PLANE_AXIS_FRAME_REACH)
             .find(|&at| sketch::box_plane_at(r, at).unwrap_or(false))
         else {
-            let mut z = 0;
-            while z < PLANE_AXIS_FRAME_REACH && r.zeros(r.p + z, 1) {
-                z += 1;
-            }
+            let mut z = r.zero_run(r.p, PLANE_AXIS_FRAME_REACH);
             if z > 0 && !objat(r, r.p + z) && objat(r, r.p + z - 1) {
                 // The next object's tag opens with a zero byte.
                 z -= 1;
@@ -1066,22 +1058,19 @@ pub(crate) fn planeinteraxis(r: &mut Reader<'_>) -> Res<V> {
             .find(|&q| isclass(r, q, &["moPlaneRef_w"]).unwrap_or(false))
             .filter(|_| planes.is_empty())
         {
-            r.p = next;
+            r.jump(next)?;
             planes.push(V::from(plane));
             continue;
         }
         while let Some(chain) =
             (r.p..at).find(|&q| isclass(r, q, &["moContextChainComponent_c"]).unwrap_or(false))
         {
-            r.p = chain;
+            r.jump(chain)?;
             r.ptr(None)?;
         }
         r.p = at;
         planes.push(sketch::box_plane(r)?);
-        let mut z = 0;
-        while z < PLANE_AXIS_FRAME_REACH && r.zeros(r.p + z, 1) {
-            z += 1;
-        }
+        let z = r.zero_run(r.p, PLANE_AXIS_FRAME_REACH);
         r.skip(z);
     }
     Ok(V::map([("values", list(v)), ("planes", list(planes))]))

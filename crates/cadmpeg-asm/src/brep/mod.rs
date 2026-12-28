@@ -19,9 +19,11 @@
 
 pub mod annotations;
 pub mod attributes;
+mod carrier_order;
 pub mod carriers;
 mod dense;
 pub mod emit;
+mod entity;
 pub mod geometry;
 pub mod given_up;
 pub mod incremental;
@@ -1037,7 +1039,10 @@ fn decode_graph_with_workers(
         &mut carriers,
         &mut reach_bits,
         &mut id_cache,
-        format,
+        emit::SurfaceEmitContext {
+            format,
+            token_table,
+        },
     )?;
     emit_pcurves_dense(
         &mut out,
@@ -1075,6 +1080,7 @@ fn decode_graph_with_workers(
             &mut out,
             records,
             CoedgeDecodeInputs {
+                ctx,
                 token_table,
                 save_format_major,
             },

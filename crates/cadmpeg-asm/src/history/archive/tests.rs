@@ -4,14 +4,18 @@
 use super::*;
 use crate::brep::attributes::{attribute_next, attribute_owner};
 use crate::brep::carriers::StreamCarriers;
+use crate::brep::incremental::{materialize_slot_changes, AsmSlotChange};
 use crate::history::{
-    archived_active_record_count, dense_record_archive, frame_state_records, inserted_record_count,
-    snapshot_revision_ids, DeltaStateView, EntityChange, StateRecordView, ACTIVE_DATA_END,
-    HISTORY_SECTION_END,
+    archived_active_record_count, dense_record_archive, frame_history_chain, frame_state_records,
+    inserted_record_count, snapshot_revision_ids, ChainFraming, DeltaStateView, EntityChange,
+    StateRecordView,
 };
-use crate::kernel_header::RefWidth;
+use crate::kernel_header::{KernelFamily, RefWidth};
 use crate::nurbs::toks::{ReferenceReach as TokenReferenceReach, SubtypeTable};
-use crate::sab::{Record, RecordScan, RecordScanner, RecordSink, ScanToken, Token};
+use crate::sab::{
+    AttributeBase, Boundary, Extent, Record, RecordScan, RecordScanner, RecordSink, ScanToken,
+    Token,
+};
 use crate::stream_error::StreamFailure;
 use crate::test_support::carrier::{
     put_double, put_fields, put_header, put_int, put_name, put_plain, put_state, INT, REF,
@@ -41,7 +45,7 @@ fn put_str_short(out: &mut Vec<u8>, text: &str) {
 }
 
 fn put_end_data(out: &mut Vec<u8>) {
-    put_name(out, ACTIVE_DATA_END);
+    put_name(out, KernelFamily::Asm.end_record());
     out.push(0x11);
 }
 
@@ -194,45 +198,57 @@ fn t1_linear_indexing_insert_only_and_snapshot_edge_cases() {
         records: Vec::new(),
     };
     // Unordered 1..=4 succeeds and returns active count 5.
-    let unordered = [view(vec![
+    let unordered = [
         EntityChange::Insert { new: 4 },
         EntityChange::Insert { new: 2 },
         EntityChange::Insert { new: 1 },
         EntityChange::Insert { new: 3 },
-    ])];
-    assert_eq!(inserted_record_count(&unordered), Some(5));
+    ];
+    assert_eq!(inserted_record_count(unordered.into_iter()), Some(5));
 
     // Gap (missing 2), duplicate (1, 1), zero/negative (0, -1), update present -> None.
     assert_eq!(
-        inserted_record_count(&[view(vec![
-            EntityChange::Insert { new: 1 },
-            EntityChange::Insert { new: 3 },
-        ])]),
+        inserted_record_count(
+            [
+                EntityChange::Insert { new: 1 },
+                EntityChange::Insert { new: 3 },
+            ]
+            .into_iter()
+        ),
         None
     );
     assert_eq!(
-        inserted_record_count(&[view(vec![
-            EntityChange::Insert { new: 1 },
-            EntityChange::Insert { new: 1 },
-        ])]),
+        inserted_record_count(
+            [
+                EntityChange::Insert { new: 1 },
+                EntityChange::Insert { new: 1 },
+            ]
+            .into_iter()
+        ),
         None
     );
     assert_eq!(
-        inserted_record_count(&[view(vec![
-            EntityChange::Insert { new: 0 },
-            EntityChange::Insert { new: 1 },
-        ])]),
+        inserted_record_count(
+            [
+                EntityChange::Insert { new: 0 },
+                EntityChange::Insert { new: 1 },
+            ]
+            .into_iter()
+        ),
         None
     );
     assert_eq!(
-        inserted_record_count(&[view(vec![EntityChange::Insert { new: -1 }])]),
+        inserted_record_count([EntityChange::Insert { new: -1 }].into_iter()),
         None
     );
     assert_eq!(
-        inserted_record_count(&[view(vec![
-            EntityChange::Insert { new: 1 },
-            EntityChange::Update { old: 2, new: 1 },
-        ])]),
+        inserted_record_count(
+            [
+                EntityChange::Insert { new: 1 },
+                EntityChange::Update { old: 2, new: 1 },
+            ]
+            .into_iter()
+        ),
         None
     );
 
@@ -405,7 +421,7 @@ fn t1_slots_keyed_earlier_matches_baseline_strictly_for_nonneg_long() {
 fn t2_open_boundary_and_delta_state_boundary_framing() {
     struct CountSink(usize);
     impl<'b> RecordSink<'b> for CountSink {
-        fn begin_payload(&mut self, _parts: &[&'b str]) {}
+        type Refusal = StreamFailure;
         fn token(&mut self, _token: ScanToken<'b>) {
             self.0 += 1;
         }
@@ -415,13 +431,14 @@ fn t2_open_boundary_and_delta_state_boundary_framing() {
     }
 
     let width = RefWidth::Eight;
-    // Open-boundary unterminated record: RecordScanner(open_end=true) matches frame_history.
+    // Open-boundary unterminated record: RecordScanner(Extent::OpenEnd) matches frame_history.
     let mut open_bytes = Vec::new();
     put_plain(&mut open_bytes, width, "point", &[(REF, -1)]);
     let second_start = open_bytes.len();
     put_fields(&mut open_bytes, width, "vertex", &[(REF, -1), (INT, 7)]);
     // No trailing 0x11 terminator!
-    let mut scanner = RecordScanner::new(&open_bytes, open_bytes.len(), width, true).unwrap();
+    let mut scanner =
+        RecordScanner::new(&open_bytes, 0..open_bytes.len(), width, Extent::OpenEnd).unwrap();
     let mut sink1 = CountSink(0);
     let RecordScan::Record { end: end1 } = scanner.scan(0, &mut sink1).unwrap() else {
         panic!("expected first record");
@@ -437,7 +454,8 @@ fn t2_open_boundary_and_delta_state_boundary_framing() {
     assert_eq!(sink2.0, 2);
 
     // Exact extent rejects the unterminated record.
-    let mut exact = RecordScanner::new(&open_bytes, open_bytes.len(), width, false).unwrap();
+    let mut exact =
+        RecordScanner::new(&open_bytes, 0..open_bytes.len(), width, Extent::Exact).unwrap();
     assert!(exact.scan(second_start, &mut CountSink(0)).is_err());
 
     // delta_state boundary stops RecordScanner cleanly.
@@ -445,14 +463,18 @@ fn t2_open_boundary_and_delta_state_boundary_framing() {
     put_plain(&mut ds_bytes, width, "point", &[(REF, -1)]);
     let ds_start = ds_bytes.len();
     put_state(&mut ds_bytes, width, (2, -1, -1, 0), &[]);
-    let mut ds_scanner = RecordScanner::new(&ds_bytes, ds_bytes.len(), width, false).unwrap();
+    let mut ds_scanner =
+        RecordScanner::new(&ds_bytes, 0..ds_bytes.len(), width, Extent::Exact).unwrap();
     let RecordScan::Record { end } = ds_scanner.scan(0, &mut CountSink(0)).unwrap() else {
         panic!("expected point");
     };
     assert_eq!(end, ds_start);
     assert_eq!(
         ds_scanner.scan(ds_start, &mut CountSink(0)).unwrap(),
-        RecordScan::HistoryBoundary
+        RecordScan::Boundary {
+            boundary: Boundary::History,
+            next: ds_start
+        }
     );
 
     // Unterminated final snapshot record is rejected by RawSabArchive::build identically
@@ -915,7 +937,7 @@ fn t4_integer_tags_negative_refs_attributes_raw_token8_and_dual_subtypes() {
         ],
     );
     // Wrapped attribute record rev 9: End-of-ASM-History-Section + name-attrib (Legacy: Ref(-1), Ref(4), Ref(-1), Ref(1))
-    put_name(&mut bytes, HISTORY_SECTION_END);
+    put_name(&mut bytes, KernelFamily::Asm.history_section_end());
     put_name(&mut bytes, "name-attrib");
     put_int(&mut bytes, width, REF, -1);
     put_int(&mut bytes, width, REF, 4);
@@ -1130,7 +1152,12 @@ fn review_discarded_boundary_records_do_not_leak_unmapped_refs() {
     put_history_preamble(&mut bytes_a);
     put_state(&mut bytes_a, width, (2, -1, -1, 0), &[(2, 1)]);
     put_plain(&mut bytes_a, width, "point", &[(REF, -1)]);
-    put_plain(&mut bytes_a, width, ACTIVE_DATA_END, &[(REF, 999)]);
+    put_plain(
+        &mut bytes_a,
+        width,
+        KernelFamily::Asm.end_record(),
+        &[(REF, 999)],
+    );
     let archive_a = build_archive(&bytes_a, width, 510);
     assert_eq!(archive_a.revision_count(), 3);
 
@@ -1141,9 +1168,59 @@ fn review_discarded_boundary_records_do_not_leak_unmapped_refs() {
     put_plain(&mut bytes_b, width, "point", &[(REF, -1)]);
     put_history_preamble(&mut bytes_b);
     put_state(&mut bytes_b, width, (2, -1, -1, 0), &[(-1, 1)]);
-    put_plain(&mut bytes_b, width, HISTORY_SECTION_END, &[(REF, 999)]);
+    put_plain(
+        &mut bytes_b,
+        width,
+        KernelFamily::Asm.history_section_end(),
+        &[(REF, 999)],
+    );
     let archive_b = build_archive(&bytes_b, width, 511);
     assert_eq!(archive_b.revision_count(), 2);
+}
+
+/// The snapshot of a history whose section and end records have the names of
+/// either kernel family (`asm.md` §3.2).
+#[test]
+fn the_records_around_a_snapshot_have_the_names_of_either_family() {
+    let width = RefWidth::Eight;
+    for family in ["ASM", "ACIS"] {
+        let history = |changes: &[(i64, i64)], snapshot: &[&str]| {
+            let mut bytes = Vec::new();
+            put_history_header(&mut bytes, width);
+            put_plain(&mut bytes, width, "asmheader", &[]);
+            put_plain(&mut bytes, width, "point", &[(REF, -1)]);
+            put_plain(
+                &mut bytes,
+                width,
+                &format!("Begin-of-{family}-History-Data"),
+                &[],
+            );
+            put_state(&mut bytes, width, (2, -1, -1, 0), changes);
+            for name in snapshot {
+                put_plain(&mut bytes, width, name, &[(REF, -1)]);
+            }
+            bytes
+        };
+        let revisions = |bytes: &[u8]| {
+            let framing = with_ctx(bytes, |ctx| frame_history_chain(ctx, bytes, width));
+            let ChainFraming::Framed(chain) = framing.expect("no operation error") else {
+                panic!("{family}: the chain frames");
+            };
+            let records = chain.states.iter().flat_map(|state| &state.records);
+            records.map(|record| record.revision_id).collect::<Vec<_>>()
+        };
+        let end = format!("End-of-{family}-data");
+        let section = format!("End-of-{family}-History-Section");
+
+        let archived = history(&[(2, 1)], &["point", &end]);
+        assert_eq!(revisions(&archived), [Some(2), None], "{family}");
+        let archive = build_archive(&archived, width, 530);
+        assert_eq!(archive.archived_ids(), 2..3, "{family}");
+
+        let insert_only = history(&[(-1, 1)], &[&section]);
+        let archive = build_archive(&insert_only, width, 531);
+        assert_eq!(archive.active_count(), 2, "{family}");
+    }
 }
 
 #[test]
@@ -1422,5 +1499,107 @@ fn chunk0_non_summary_heads_and_batch_materialization_match_single_record() {
             Err(MaterializeError::ReservationDenied { .. })
         ));
         assert_eq!(tight.live_bytes(), 0);
+
+        // One shared slab gives each record that single-record materialization
+        // gives, under either authority and with or without ledger room.
+        let keys: Vec<_> = (0..=5_i64)
+            .map(|rev| archive.record_key(rev).unwrap())
+            .collect();
+        let shape = |id: ArchiveRecordId, rec: &Record| {
+            (
+                id,
+                rec.index,
+                rec.name.clone(),
+                rec.offset,
+                rec.len,
+                rec.tokens.as_slice().to_vec(),
+                rec.tokens.flags(),
+            )
+        };
+        for authority in [
+            ExecutionAuthority::SpeculativeWorker,
+            ExecutionAuthority::GlobalCoordinator,
+        ] {
+            for budget in [&ledger, &tight] {
+                let slab = lease.materialize_untracked(&keys, budget, authority);
+                assert_eq!(slab.len(), keys.len());
+                for (&key, got) in keys.iter().zip(&slab) {
+                    let single = lease.materialize_as(key, budget, authority).ok();
+                    assert_eq!(
+                        got.as_ref().map(|(id, rec)| shape(*id, rec)),
+                        single.map(|rec| shape(rec.id(), rec.as_record())),
+                        "width={width:?} authority={authority:?} key={key:?}"
+                    );
+                }
+                drop(slab);
+                assert_eq!(budget.live_bytes(), 0);
+            }
+        }
+
+        // Slot changes keep pair order on one thread and on many: a pair
+        // without a revision removes its slot, a revision of another slot or
+        // outside the archive leaves it unresolved.
+        let pairs: Vec<(i64, Option<i64>)> = [
+            (0, Some(0)),
+            (1, Some(1)),
+            (2, None),
+            (3, Some(4)),
+            (9, Some(9)),
+            (5, Some(5)),
+        ]
+        .into_iter()
+        .cycle()
+        .take(5_000)
+        .collect();
+        let expected: Vec<_> = pairs
+            .iter()
+            .map(|&(slot, revision)| match revision {
+                None => (slot, "remove", None),
+                Some(rev) => match archive.key_at_slot(rev, slot) {
+                    Some(key) => {
+                        let rec = lease.materialize(key, &ledger).unwrap();
+                        (slot, "upsert", Some(shape(rec.id(), rec.as_record())))
+                    }
+                    None => (slot, "unresolved", None),
+                },
+            })
+            .collect();
+        assert_eq!(expected[2].1, "remove");
+        assert_eq!(expected[3].1, "unresolved");
+        assert_eq!(expected[4].1, "unresolved");
+        assert_eq!(expected[5].1, "upsert");
+        let max_single = keys
+            .iter()
+            .map(|&key| archive.meta(key).unwrap().materialization_bytes())
+            .max()
+            .unwrap();
+        let tight_one = MemoryLedger::with_budget(max_single);
+        for (authority, budget) in [
+            (ExecutionAuthority::GlobalCoordinator, &ledger),
+            (ExecutionAuthority::SpeculativeWorker, &ledger),
+            (ExecutionAuthority::SpeculativeWorker, &tight_one),
+        ] {
+            for workers in [1, 4] {
+                let changes = materialize_slot_changes(&lease, &pairs, budget, authority, workers);
+                let got: Vec<_> = changes
+                    .iter()
+                    .map(|change| match change {
+                        AsmSlotChange::Remove { slot } => (*slot, "remove", None),
+                        AsmSlotChange::Unresolved { slot } => (*slot, "unresolved", None),
+                        AsmSlotChange::Upsert { slot, record } => (
+                            *slot,
+                            "upsert",
+                            Some(shape(record.archive_id().unwrap(), record.as_record())),
+                        ),
+                    })
+                    .collect();
+                assert_eq!(
+                    got, expected,
+                    "width={width:?} authority={authority:?} workers={workers}"
+                );
+                drop(changes);
+                assert_eq!(budget.live_bytes(), 0);
+            }
+        }
     }
 }

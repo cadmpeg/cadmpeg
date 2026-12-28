@@ -16,6 +16,7 @@ use cadmpeg_core::text::{number_length, NonBlankString};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{CanonicalText, Expression, ExpressionDialect, Neutral, Node};
+use cadmpeg_ir::design::expr_eval::parameter_expression_matches;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{Planar, RadialMeasure, SketchConstraint, SketchRelation};
 use cadmpeg_ir::design::parameter::{
@@ -24,12 +25,11 @@ use cadmpeg_ir::design::parameter::{
 use cadmpeg_ir::design::timeline::Timelines;
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, UnitSystem, ValueKind};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::edit::parameter_expression_matches;
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
-use crate::dimension::parse_jdim_tail;
+use crate::dimension::{diameter, parse_jdim_tail};
 use crate::feature_list::feature_id;
 use crate::layout::{
     assoc_relation_header, assoc_relation_port, double_value_object, jdim_kind_header,
@@ -38,12 +38,12 @@ use crate::layout::{
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
 use crate::sketches::{constraint_id, sketch_profile_ids};
+use crate::slots::DOUBLE_CLASSES;
 use crate::units::MM_PER_M;
 use crate::{counted_rows, counted_span, counted_words};
 
 const NAME_MANAGER_CLASSES: [&str; 2] = ["Name Manager object", "CLSID_JNameMgr"];
 const ASSOC_RELATION_CLASS: &str = "Assoc subsystem Standard Relation implementation";
-const DOUBLE_CLASSES: [&str; 2] = ["Double Value Object", "CLSID_JDoubleValue"];
 const DIMENSION_CLASSES: [&str; 2] = ["CLSID_JDim", "JDim Object"];
 
 const NM_TAG_NONE: u32 = 0;
@@ -314,6 +314,7 @@ fn filter_entries(
 ) -> Vec<KeptEntry> {
     let mut seen_names = BTreeSet::new();
     let mut kept = Vec::new();
+    let mut assumed = Vec::new();
     for (index, entry) in entries.into_iter().enumerate() {
         let Ok(ordinal) = u32::try_from(index) else {
             break;
@@ -400,7 +401,13 @@ fn filter_entries(
         let read = if is_double {
             read_double_value(object.bytes)
         } else {
-            read_dimension_value(ctx, object.bytes, diameters.get(&entry.object_id))
+            let circle = diameters.get(&entry.object_id);
+            read_dimension_value(ctx, object.bytes, circle).map(|(read, by_form)| {
+                if by_form {
+                    assumed.push(trimmed.to_owned());
+                }
+                read
+            })
         };
         if read.is_none() {
             losses.push(SolidEdgeLossCode::ParameterValueUnread.note(format!(
@@ -414,6 +421,13 @@ fn filter_entries(
             entry,
             read,
         });
+    }
+    if !assumed.is_empty() {
+        losses.push(SolidEdgeLossCode::ParameterDiameterAssumed.note(format!(
+            "a diameter dimension without a trailing value and without a sketch circle is read \
+             as its diameter form states, which no other value confirms: {}",
+            assumed.join(", ")
+        )));
     }
     kept
 }
@@ -440,25 +454,24 @@ fn read_double_value(bytes: &[u8]) -> Option<ReadValue> {
     })
 }
 
-/// The value of a `CLSID_JDim` object. The header value of a diameter can be
-/// the radius, so without a trailing value the object has the `diameter` in
-/// millimetres that its sketch dimension agrees on with the circle, and only
-/// without that one its header value.
+/// The value of a `CLSID_JDim` object, where `circle` is the diameter in
+/// millimetres that its sketch dimension states, and whether only the diameter
+/// form states it.
 fn read_dimension_value(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
-    diameter: Option<&f64>,
-) -> Option<ReadValue> {
+    circle: Option<&f64>,
+) -> Option<(ReadValue, bool)> {
     let kind_byte = *bytes.get(jdim_kind_header::KIND)?;
     let primary = crate::dimension::value(bytes);
     let tail = parse_jdim_tail(ctx, bytes);
-    let raw = match kind_byte {
-        4 | 5 => tail
-            .as_ref()
-            .map(|(value, _)| *value)
-            .or_else(|| diameter.map(|diameter| diameter / MM_PER_M))
-            .or(primary)?,
-        _ => primary.or_else(|| tail.as_ref().map(|(value, _)| *value))?,
+    let trailing = tail.as_ref().map(|(value, _)| *value);
+    let (raw, by_form) = match kind_byte {
+        4 | 5 => {
+            let circle = circle.map(|circle| circle / MM_PER_M);
+            diameter(bytes, primary, trailing, circle)?
+        }
+        _ => (primary.or(trailing)?, false),
     };
     if !raw.is_finite() {
         return None;
@@ -469,14 +482,15 @@ fn read_dimension_value(
         3 | 7 => (Some(ValueKind::Quantity(Quantity::ANGLE)), raw),
         _ => (None, raw),
     };
-    Some(ReadValue {
+    let read = ReadValue {
         kind,
         value,
         comment,
-    })
+    };
+    Some((read, by_form))
 }
 
-fn parse_name_manager(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Vec<NameEntry>, String> {
+fn parse_name_manager(_ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Vec<NameEntry>, String> {
     if bytes.len() < name_manager_header::LEN {
         return Err("the object is shorter than its 12-byte header".to_owned());
     }
@@ -498,13 +512,7 @@ fn parse_name_manager(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Vec<NameE
             .ok_or_else(|| {
                 format!("entry {ordinal} has no name of at most {MAX_NM_NAME_UNITS} units")
             })?;
-        let name = ctx
-            .utf16le_text(
-                raw_name,
-                raw_name.len() / 2,
-                false,
-                "Solid Edge variable name",
-            )
+        let name = cadmpeg_core::decode::utf16le_text(raw_name, raw_name.len() / 2, false)
             .map_err(|_| format!("entry {ordinal} name is not valid UTF-16LE"))?;
         at = name_end;
         let tag = View::u32_le_at(bytes, at)
@@ -633,7 +641,7 @@ fn collect_formulas(
     (out, external_links)
 }
 
-fn parse_assoc_relation(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<RelationFormula, ()> {
+fn parse_assoc_relation(_ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<RelationFormula, ()> {
     let (sig, sig_end) = counted_rows(
         bytes,
         assoc_relation_header::SIG_LEN,
@@ -685,9 +693,7 @@ fn parse_assoc_relation(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Relatio
         text_units
     };
     let text_bytes = raw.get(..units.checked_mul(2).ok_or(())?).ok_or(())?;
-    let text = ctx
-        .utf16le_text(text_bytes, units, false, "Solid Edge relation formula")
-        .map_err(|_| ())?;
+    let text = cadmpeg_core::decode::utf16le_text(text_bytes, units, false).map_err(|_| ())?;
     if !text.starts_with("0E") && !text.starts_with("1E") && !text.starts_with("0M") {
         return Err(());
     }

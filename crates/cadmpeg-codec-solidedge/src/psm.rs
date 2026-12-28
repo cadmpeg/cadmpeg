@@ -293,7 +293,7 @@ fn cluster_zero_ids(bytes: &[u8]) -> Option<Vec<u32>> {
         if name_len % 2 != 0 || name_raw.get(name_len.checked_sub(2)?..) != Some(&[0, 0]) {
             return None;
         }
-        let name = crate::utf16le(&name_raw[..name_len - 2])?;
+        let name = cadmpeg_core::decode::utf16le(&name_raw[..name_len - 2])?;
         if name.contains('\0') {
             return None;
         }
@@ -459,17 +459,13 @@ impl TypeTable {
         }
         let compact = section_count(bytes, at)?;
         let first = at.checked_add(section_header::LEN)?;
-        let end = first.checked_add(compact.checked_mul(type_compact_record::LEN)?)?;
+        let (rows, end) = crate::rows_at(bytes, first, compact, type_compact_record::LEN)?;
         if end != bytes.len() {
             return None;
         }
-        let mut links = Vec::new();
-        for index in 0..compact {
-            let record = first.checked_add(index.checked_mul(type_compact_record::LEN)?)?;
-            links.push(View::u16_le_at(
-                bytes,
-                record.checked_add(type_compact_record::LINK)?,
-            )?);
+        let mut links = Vec::with_capacity(compact);
+        for record in rows.chunks_exact(type_compact_record::LEN) {
+            links.push(View::u16_le_at(record, type_compact_record::LINK)?);
         }
         Some(Self {
             names,

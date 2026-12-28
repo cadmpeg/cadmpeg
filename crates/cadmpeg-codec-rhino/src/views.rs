@@ -15,10 +15,10 @@ use cadmpeg_ir::SourceProvenance;
 use serde::Serialize;
 
 use crate::chunks::{
-    checksum_note, chunk_at, direct_checksum_note, ArchiveVersion, BoundedReader, FramingError,
-    TCODE_CLASS_END, TCODE_ENDOFTABLE,
+    checksum_note, chunk_at, direct_checksum_note, kept, ArchiveVersion, BoundedReader,
+    FramingError, TCODE_CLASS_END, TCODE_ENDOFTABLE,
 };
-use crate::class_wrapper::parse_userdata;
+use crate::class_wrapper::{parse_userdata, require_long, require_short_zero};
 use crate::container::{
     give_up_retained, give_up_table_record, NativeInstall, Scan, TABLE_RECORD_PART,
     VIEW_RECORD_PART,
@@ -1076,12 +1076,7 @@ fn scan_viewport_userdata(
         reader.skip(child.next_offset() - start)?;
         match child.typecode {
             CLASS_USERDATA => {
-                if child.short() {
-                    return Err(FramingError::structural(
-                        child.header_start,
-                        "view viewport userdata item must be a long chunk",
-                    ));
-                }
+                require_long(&child, CLASS_USERDATA)?;
                 let mut warnings = Diagnostics::new();
                 let parsed = parse_userdata(data, &child, archive, &mut warnings);
                 for warning in warnings {
@@ -1103,12 +1098,13 @@ fn scan_viewport_userdata(
                 has_untyped_content = true;
             }
             TCODE_CLASS_END => {
-                if !child.short() || child.value()? != 0 {
-                    return Err(FramingError::structural(
+                require_short_zero(&child, TCODE_CLASS_END).map_err(|error| match error {
+                    FramingError::Structural { .. } => FramingError::structural(
                         child.header_start,
                         "view viewport userdata class end must be a short zero chunk",
-                    ));
-                }
+                    ),
+                    other => other,
+                })?;
                 return Ok(ViewportUserdataScan {
                     children,
                     has_untyped_content,
@@ -1569,7 +1565,7 @@ fn parse_list(
             break;
         }
         let mut view_losses = Vec::new();
-        match parse_view(
+        let parsed = parse_view(
             ctx,
             data,
             &view,
@@ -1580,24 +1576,22 @@ fn parse_list(
                 index,
             },
             &mut view_losses,
-        ) {
-            Ok(value) => {
-                losses.append(&mut view_losses);
-                views.push(value);
-            }
-            Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
-            Err(error) => {
-                let part = give_up_view(
-                    ctx,
-                    data,
-                    &view,
-                    error.cause(),
-                    format_args!(
-                        "{kind} view record at offset {child_offset} was omitted after child parsing failed: {error}"
-                    ),
-                )?;
-                given_up.push(part);
-            }
+        );
+        let value = kept(parsed, |error| {
+            given_up.push(give_up_view(
+                ctx,
+                data,
+                &view,
+                error.cause(),
+                format_args!(
+                    "{kind} view record at offset {child_offset} was omitted after child parsing failed: {error}"
+                ),
+            )?);
+            Ok(())
+        })?;
+        if let Some(value) = value {
+            losses.append(&mut view_losses);
+            views.push(value);
         }
     }
     Ok((views, losses, given_up))
@@ -1786,34 +1780,31 @@ pub(crate) fn read(
                         )?;
                         continue;
                     };
-                    match parse_named_cplanes(ctx, scan.data, record, scan.archive, scale) {
-                        Ok((values, mut losses)) => {
-                            cplanes.extend(values);
-                            if !losses.is_empty() {
-                                installed.losses.append(&mut losses);
-                                installed.opaque_records.push(OpaqueRecord {
-                                    table_typecode: table.typecode,
-                                    record: record.clone(),
-                                });
-                            }
-                        }
-                        Err(FramingError::Resource(limit)) => {
-                            return Err(CodecError::ResourceLimit(limit));
-                        }
-                        Err(error) => {
-                            give_up_settings_record(
-                                ctx,
-                                scan.data,
-                                &mut installed,
-                                table.typecode,
-                                record,
-                                error.cause(),
-                                format_args!(
-                                    "named construction-plane list at offset {} was omitted after parsing failed: {error}",
-                                    record.range.start
-                                ),
-                            )?;
-                        }
+                    let parsed = parse_named_cplanes(ctx, scan.data, record, scan.archive, scale);
+                    let Some((values, mut losses)) = kept(parsed, |error| {
+                        give_up_settings_record(
+                            ctx,
+                            scan.data,
+                            &mut installed,
+                            table.typecode,
+                            record,
+                            error.cause(),
+                            format_args!(
+                                "named construction-plane list at offset {} was omitted after parsing failed: {error}",
+                                record.range.start
+                            ),
+                        )
+                    })?
+                    else {
+                        continue;
+                    };
+                    cplanes.extend(values);
+                    if !losses.is_empty() {
+                        installed.losses.append(&mut losses);
+                        installed.opaque_records.push(OpaqueRecord {
+                            table_typecode: table.typecode,
+                            record: record.clone(),
+                        });
                     }
                     continue;
                 }

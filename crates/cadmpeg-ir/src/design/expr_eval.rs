@@ -164,6 +164,14 @@ fn power(base: f64, exponent: f64) -> Result<f64, EvalError> {
     }
 }
 
+/// The quantity of a `^` over a base of the quantity `base`.
+pub fn power_quantity<R>(base: Quantity, exponent: &Node<R>) -> Option<Quantity> {
+    if base == DIMENSIONLESS {
+        return Some(base);
+    }
+    raised_quantity(base, literal_exponent(exponent)?).ok()
+}
+
 fn raised_quantity(quantity: Quantity, exponent: f64) -> Result<Quantity, EvalError> {
     let scale = |base: i8| -> Result<i8, EvalError> {
         let product = f64::from(base) * exponent;
@@ -582,9 +590,10 @@ pub fn evaluate<R>(
     pop(&mut values)
 }
 
+#[doc(hidden)]
 /// The type of an expression node (§5.13).
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum Type {
+pub enum Type {
     Number(Quantity),
     Boolean,
     Text,
@@ -594,7 +603,8 @@ pub(crate) enum Type {
 impl Type {
     /// The type of a parameter of a kind, `None` for a `Native` kind, which
     /// has no §5.13 type.
-    pub(crate) const fn of_kind(kind: &ValueKind) -> Option<Self> {
+    #[doc(hidden)]
+    pub const fn of_kind(kind: &ValueKind) -> Option<Self> {
         match kind {
             ValueKind::Quantity(quantity) => Some(Self::Number(*quantity)),
             ValueKind::Integer => Some(Self::Number(DIMENSIONLESS)),
@@ -799,8 +809,9 @@ enum Check<'a, R = ParameterRef> {
     If(usize),
 }
 
+#[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ExpressionSite {
+pub enum ExpressionSite {
     Parameter,
     BendAllowance,
     Law,
@@ -822,7 +833,8 @@ const fn bend_quantity(variable: BendVariable) -> Quantity {
 /// # Errors
 ///
 /// Returns why a node does not type-check.
-pub(crate) fn check_types<R>(
+#[doc(hidden)]
+pub fn check_types<R>(
     root: &Node<R>,
     site: ExpressionSite,
     reference: &dyn Fn(&R) -> Result<Type, String>,
@@ -921,12 +933,97 @@ pub(crate) fn check_types<R>(
     Ok(pop(&mut types)?)
 }
 
-pub(crate) fn kind_type(kind: &ValueKind, found: Type) -> Result<(), String> {
+#[doc(hidden)]
+pub fn kind_type(kind: &ValueKind, found: Type) -> Result<(), String> {
     match (kind, found) {
         (ValueKind::Native(name), _) => Err(format!("the kind {name} has no neutral value")),
         (_, Type::Unknown) => Ok(()),
         (kind, found) if Type::of_kind(kind) == Some(found) => Ok(()),
         (kind, found) => Err(format!("{found:?} is not a value of the kind {kind:?}")),
+    }
+}
+
+/// Whether a decoded parameter expression type-checks against its declared
+/// kind (§5.13). Each reference must have a known neutral kind. No cache is
+/// required, and this check does not evaluate the expression.
+#[must_use]
+pub fn parameter_expression_matches<'a, R>(
+    node: &Node<R>,
+    kind: &ValueKind,
+    kind_of: &dyn Fn(&R) -> Option<&'a ValueKind>,
+) -> bool {
+    check_types(node, ExpressionSite::Parameter, &|reference| {
+        kind_of(reference)
+            .and_then(Type::of_kind)
+            .ok_or_else(|| "the reference has no neutral kind".to_owned())
+    })
+    .and_then(|found| kind_type(kind, found))
+    .is_ok()
+}
+
+/// A parameter's Boolean value in `chain`: its cache if one holds (a
+/// non-Boolean cache returns `None` without falling back to the expression),
+/// else its nearest expression evaluated when neutral and measure-free.
+#[must_use]
+pub fn boolean_parameter_value<'a>(
+    chain: &[&'a crate::design::configuration::DesignConfiguration],
+    parameter: &crate::design::ids::ParameterId,
+    record: &dyn Fn(
+        &crate::design::ids::ParameterId,
+    ) -> Option<&'a crate::design::parameter::DesignParameter>,
+    program: &dyn Fn(
+        &crate::design::ids::ParameterProgramId,
+    ) -> Option<&'a crate::design::program::ParameterProgram>,
+) -> Option<bool> {
+    use crate::design::configuration::{ParameterCaches, Stated};
+    use crate::design::dimension::RefTarget;
+    use crate::design::expr::{Expression, Neutral};
+    use crate::design::parameter::ParameterDefinition;
+    let over = |target: &crate::design::ids::ParameterId| {
+        chain
+            .iter()
+            .find_map(|level| level.overrides.parameters.get(target))
+    };
+    let mut caches = ParameterCaches::new(Stated::of(chain), &over, record, program);
+    let target = record(parameter)?;
+    if let Some(value) = caches.of(target) {
+        return match value {
+            ParameterValue::Boolean(value) => Some(*value),
+            _ => None,
+        };
+    }
+    let expr = match over(parameter) {
+        Some(stated) => stated.expression.as_ref()?,
+        None => match &target.definition {
+            ParameterDefinition::Expression(expression) => expression,
+            _ => return None,
+        },
+    };
+    let Expression::Neutral(Neutral(root)) = expr else {
+        return None;
+    };
+    if !root
+        .picked(|n| {
+            if let Node::Measure(m) = n {
+                Some(&**m)
+            } else {
+                None
+            }
+        })
+        .is_empty()
+    {
+        return None;
+    }
+    let ok = evaluate(root, &mut |r| match &r.target {
+        RefTarget::Parameter(id) if r.through.is_none() => {
+            let p = record(id)?;
+            cache_value(p.kind.as_ref()?, caches.of(p)?)
+        }
+        _ => None,
+    });
+    match ok {
+        Ok(Value::Boolean(value)) => Some(value),
+        _ => None,
     }
 }
 

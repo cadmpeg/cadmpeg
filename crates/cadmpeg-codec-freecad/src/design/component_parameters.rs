@@ -14,7 +14,7 @@ use super::cell_content::formula::{self, Reference};
 use super::cell_content::{self, CellContent};
 use super::names::Names;
 use super::stored::{StoredParameter, StoredValue};
-use super::{design_identity_text, feature_id, is_feature_object};
+use super::{feature_id, is_feature_object, parameter_id, ParameterPlace};
 use crate::native::property;
 use crate::native::{ObjectRecord, PropertyBody, PropertyRecord};
 
@@ -76,7 +76,7 @@ fn component<'a>(
             let value = Length::new(matrix()?[row][3])?;
             (StoredValue::Length(value), value.get().to_string())
         }
-        ["AttachmentOffset", "Rotation", part] => {
+        ["Placement" | "AttachmentOffset", "Rotation", part] => {
             let (yaw, pitch, roll) = crate::placement::yaw_pitch_roll(matrix()?);
             let value = Angle::new(match *part {
                 "Yaw" => yaw,
@@ -99,7 +99,7 @@ fn component<'a>(
     })
 }
 
-fn dynamic_component(source: &PropertyRecord) -> Option<(StoredValue, String)> {
+pub(super) fn dynamic_component(source: &PropertyRecord) -> Option<(StoredValue, String)> {
     match source.type_name.as_str() {
         "App::PropertyLength" | "App::PropertyDistance" => {
             let text = crate::facts::attribute(source, "Float")?;
@@ -131,6 +131,11 @@ fn dynamic_component(source: &PropertyRecord) -> Option<(StoredValue, String)> {
             let text = crate::facts::attribute(source, "Integer")?;
             let value = text.parse::<i64>().ok()?;
             Some((StoredValue::Integer(value), text.to_owned()))
+        }
+        "App::PropertyBool" => {
+            let flag = source.sole_flag()?;
+            let text = if flag { "True" } else { "False" };
+            Some((StoredValue::Boolean(flag), text.to_owned()))
         }
         "App::PropertyString" => {
             let text = crate::facts::attribute(source, "String")?;
@@ -225,12 +230,14 @@ pub(super) fn append<'a>(
             .map_or(&[][..], Vec::as_slice)
     };
     let is_feature = |object: &ObjectRecord| is_feature_object(object, properties_by_owner);
-    let is_legacy_draft_array = |object: &ObjectRecord| {
-        object.type_name == "Part::FeaturePython"
-            && owned(object)
+    let is_array_without_feature = |object: &ObjectRecord| {
+        let owned = owned(object);
+        (object.type_name == "Part::FeaturePython"
+            && owned
                 .iter()
                 .filter(|property| property.name == "Proxy")
-                .any(|proxy| proxy.is_python_class("Draft", "_Array"))
+                .any(|proxy| proxy.is_python_class("Draft", "_Array")))
+            || crate::product::copies::is_draft_path_array(object, owned)
     };
     let mut existing = HashSet::<ParameterId>::new();
     let mut existing_owned = HashSet::<(FeatureId, String)>::new();
@@ -249,7 +256,7 @@ pub(super) fn append<'a>(
     for object in objects.iter().filter(|object| {
         is_feature(object)
             || body_members.contains_key(object.id().as_str())
-            || is_legacy_draft_array(object)
+            || is_array_without_feature(object)
     }) {
         if super::is_spreadsheet(&object.type_name) {
             for text in cells.get(&feature_id(object)?).into_iter().flatten() {
@@ -288,12 +295,7 @@ pub(super) fn append<'a>(
             .then(|| feature_id(need.object))
             .transpose()?;
         let name = path.join(".");
-        let id = ParameterId::mint(design_identity_text(
-            "parameter",
-            need.object,
-            format_args!(":{}", cadmpeg_ir::ids::IdentityKey::encode_segment(&name)),
-        ))
-        .map_err(CodecError::malformed)?;
+        let id = parameter_id(need.object, ParameterPlace::Property(&name))?;
         if !existing.insert(id.clone()) {
             continue;
         }

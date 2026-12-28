@@ -21,8 +21,8 @@ use cadmpeg_ir::geometry::nurbs::crossings::{Bend, PlanarSpans, MAX_PAIR_EVALS};
 use cadmpeg_ir::geometry::pcurve::evaluator::PcurveEvaluatorLanes;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::planar::segment::{
-    chord_distance, chords_meet, directed_angle_parameter, loop_winding, point_chord_distance,
-    PlanarSegment,
+    chord_distance, chords_meet, directed_angle_parameter, loop_winding, on_circle,
+    point_chord_distance, PlanarSegment,
 };
 use cadmpeg_ir::math::planar::{
     boxes_overlap, ellipse, encloses, joined_bounds, merged_bounds, point_in_box, points_bounds,
@@ -179,8 +179,10 @@ struct SharedArrangements {
     trimmed: OnceLock<TrimmedRegions>,
 }
 
-type RefinedSamples = Arc<Vec<(Point2, Vec<usize>)>>;
-type RefinedSamplesMap = FastMap<ArrangementKey, Option<RefinedSamples>>;
+/// A point well inside a region, where it has one, and the regions nested in it.
+pub(super) type RegionSample = (Option<Point2>, Vec<usize>);
+type RegionSamples = Arc<[RegionSample]>;
+type RefinedSamplesMap = FastMap<ArrangementKey, RegionSamples>;
 
 /// The box of a curve and of the points within `tolerance` of it.
 fn padded_bounds(geometry: &SketchGeometry, tolerance: f64) -> Option<[Point2; 2]> {
@@ -222,12 +224,10 @@ fn arrangement_key(
     )
 }
 
-type CachedRegionSamples = Arc<[(Point2, Vec<usize>)]>;
-
 struct RegionSampleEntry {
     tolerance: u64,
     polylines: Vec<Vec<Point2>>,
-    samples: Option<CachedRegionSamples>,
+    samples: RegionSamples,
 }
 
 pub(super) struct ProfileForks {
@@ -294,6 +294,50 @@ impl ProfileForks {
 }
 
 impl ProfileGeometryWork {
+    /// Run `run` on a leading prefix of `items` in parallel, merging the work
+    /// of each committed item in order.
+    pub(super) fn fork_prefix<I: Sync, T: Send>(
+        &self,
+        ctx: &DecodeContext<'_>,
+        items: &[I],
+        run: impl Fn(&DecodeContext<'_>, &Self, &I) -> Option<T> + Sync,
+    ) -> Vec<T> {
+        let workers = cadmpeg_core::parallelism().min(items.len());
+        if workers < 2 {
+            return Vec::new();
+        }
+        let Some(forks) = self.forks(workers) else {
+            return Vec::new();
+        };
+        let results = ctx.fork_prefix(workers, items, |local_ctx, item| {
+            let local = forks.local();
+            let value = run(local_ctx, &local, item)?;
+            Some((value, local.completed(&forks)?))
+        });
+        results
+            .into_iter()
+            .map(|(value, used)| {
+                self.merge(&used);
+                value
+            })
+            .collect()
+    }
+
+    /// Commit one completed fork and merge its spent work into `self`.
+    pub(super) fn commit_fork<T>(
+        &self,
+        ctx: &DecodeContext<'_>,
+        result: Option<cadmpeg_core::decode::Forked<(T, SelectionWork)>>,
+    ) -> Option<T> {
+        let result = result?;
+        if !ctx.commit_fork(&result) {
+            return None;
+        }
+        let (value, used) = result.value;
+        self.merge(&used);
+        Some(value)
+    }
+
     pub(super) fn forks(&self, workers: usize) -> Option<ProfileForks> {
         if self.notes.get() != ProfileNotes::NONE {
             return None;
@@ -689,8 +733,8 @@ impl ProfileGeometryWork {
         sketch: &crate::design::sketches::Sketch,
         entities: &[crate::design::sketches::SketchEntity],
         tolerance: f64,
-        compute: impl FnOnce() -> Option<Vec<(Point2, Vec<usize>)>>,
-    ) -> Option<RefinedSamples> {
+        compute: impl FnOnce() -> Vec<RegionSample>,
+    ) -> RegionSamples {
         let key = arrangement_key(sketch, entities, tolerance);
         let shared = self
             .shared_arrangements
@@ -699,7 +743,7 @@ impl ProfileGeometryWork {
             .filter(|shared| shared.holds(key))
             .cloned();
         let Some(shared) = shared else {
-            return compute().map(Arc::new);
+            return compute().into();
         };
         if let Some(hit) = shared
             .refined_samples
@@ -728,15 +772,16 @@ impl ProfileGeometryWork {
         {
             return hit;
         }
-        let built = compute().map(Arc::new);
-        let result = shared
-            .refined_samples
-            .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .entry(key)
-            .or_insert_with(|| built.clone())
-            .clone();
-        result
+        let built = compute().into();
+        let samples = Arc::clone(
+            shared
+                .refined_samples
+                .write()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry(key)
+                .or_insert(built),
+        );
+        samples
     }
 
     fn arrangement_faces(
@@ -824,8 +869,8 @@ impl ProfileGeometryWork {
         &self,
         regions: &[AtomicSketchRegion],
         tolerance: f64,
-        sample: impl FnOnce() -> Option<Vec<(Point2, Vec<usize>)>>,
-    ) -> Option<CachedRegionSamples> {
+        sample: impl FnOnce() -> Vec<RegionSample>,
+    ) -> RegionSamples {
         use std::hash::{BuildHasher, Hasher};
 
         let same_points = |left: &[Point2], right: &[Point2]| {
@@ -866,7 +911,7 @@ impl ProfileGeometryWork {
         if let Some(samples) = hit {
             return samples;
         }
-        let samples: Option<CachedRegionSamples> = sample().map(Arc::from);
+        let samples: RegionSamples = sample().into();
         self.sampled_regions
             .borrow_mut()
             .entry(hash)
@@ -2813,8 +2858,16 @@ fn sketch_arrangement_faces(
 pub(super) struct AtomicSketchRegion {
     pub(super) boundary: Vec<crate::design::profiles::SketchProfileBoundaryUse>,
     pub(super) polyline: Vec<Point2>,
-    pub(super) encloses_island: bool,
+    /// The outlines directly inside, each in hole direction. `None` when one
+    /// is not read.
+    pub(super) holes: Option<Vec<Vec<crate::design::profiles::SketchProfileBoundaryUse>>>,
     pub(super) island_absence_assumed: bool,
+}
+
+impl AtomicSketchRegion {
+    pub(super) fn encloses_island(&self) -> bool {
+        self.holes.as_ref().is_none_or(|holes| !holes.is_empty())
+    }
 }
 
 pub(super) fn atomic_sketch_regions(
@@ -2884,8 +2937,10 @@ pub(super) fn atomic_sketch_regions(
                 .map(|face| AtomicSketchRegion {
                     boundary: face.ring.boundary,
                     polyline: face.polyline,
-                    encloses_island: face.holes.as_ref().is_none_or(|holes| !holes.is_empty())
-                        || face.excluded_island == ExcludedIsland::Present,
+                    holes: face
+                        .holes
+                        .filter(|_| face.excluded_island != ExcludedIsland::Present)
+                        .map(|holes| holes.into_iter().map(|hole| hole.boundary).collect()),
                     island_absence_assumed: face.excluded_island == ExcludedIsland::Possible,
                 })
                 .collect(),
@@ -3273,11 +3328,13 @@ pub(super) fn arrangement_regions_holding_named_curves(
         }
     }
     let mut selected = Vec::new();
+    let mut island_absence_assumed = false;
     for (named, index) in rings.iter().zip(chosen) {
         let face = &faces[index];
-        if face.encloses_island || face.island_absence_assumed || selected.contains(&index) {
+        if face.encloses_island() || selected.contains(&index) {
             return Ok(None);
         }
+        island_absence_assumed |= face.island_absence_assumed;
         let mut group = vec![index];
         let mut at = 0;
         while at < group.len() {
@@ -3302,11 +3359,11 @@ pub(super) fn arrangement_regions_holding_named_curves(
                                 || later.contains(*curve)
                                 || ignored.contains(*curve)
                         })
-                        && !faces[other].encloses_island
-                        && !faces[other].island_absence_assumed;
+                        && !faces[other].encloses_island();
                     if !joins {
                         return Ok(None);
                     }
+                    island_absence_assumed |= faces[other].island_absence_assumed;
                     group.push(other);
                 }
             }
@@ -3333,6 +3390,9 @@ pub(super) fn arrangement_regions_holding_named_curves(
     }
     if chosen_side.is_some() {
         work.note(ProfileNotes::REVOLVE_AXIS_SIDE);
+    }
+    if island_absence_assumed {
+        work.note(ProfileNotes::ISLAND_ABSENCE);
     }
     Ok(Some(regions))
 }
@@ -3388,7 +3448,7 @@ pub(super) fn arrangement_regions_of_crossing_loop(
         if curves.len() > 1 && curves.first() == curves.last() {
             curves.pop();
         }
-        if !region.encloses_island && curves.iter().all(|curve| wanted.contains_key(curve)) {
+        if !region.encloses_island() && curves.iter().all(|curve| wanted.contains_key(curve)) {
             candidates.push(curves);
             candidate_regions.push(region);
         }
@@ -3556,10 +3616,7 @@ fn sketch_arrangement_faces_with_nodes(
             };
             for angle in additional.into_iter().flatten() {
                 let count = nodes.points().len();
-                let index = nodes.weld(Point2::new(
-                    center.u + radius.get() * angle.cos(),
-                    center.v + radius.get() * angle.sin(),
-                ));
+                let index = nodes.weld(on_circle(center, radius.get(), angle));
                 if nodes.points().len() > count {
                     synthetic_nodes.push(index);
                 }
@@ -5096,7 +5153,7 @@ fn analytic_segment_for_entity(
 }
 
 /// The part of a line, a circle or an arc between two of its parameters.
-fn curve_part(geometry: &SketchGeometry, [from, to]: [f64; 2]) -> Option<PlanarSegment> {
+pub(super) fn curve_part(geometry: &SketchGeometry, [from, to]: [f64; 2]) -> Option<PlanarSegment> {
     match geometry.curve()? {
         line @ PlanarCurve::Line { .. } => Some(PlanarSegment::Line {
             start: line_or_arc_point(line, from)?,
@@ -5202,12 +5259,9 @@ pub(super) fn line_or_arc_point(curve: &PlanarCurve, parameter: f64) -> Option<P
             start.u + parameter * (end.u - start.u),
             start.v + parameter * (end.v - start.v),
         )),
-        PlanarCurve::Circle { center, radius } | PlanarCurve::Arc { center, radius, .. } => {
-            Some(Point2::new(
-                center.u + radius.get() * parameter.cos(),
-                center.v + radius.get() * parameter.sin(),
-            ))
-        }
+        PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. } => curve
+            .conic_point(parameter)
+            .map(cadmpeg_ir::units::FinitePoint2::get),
         _ => None,
     }
 }
@@ -5333,7 +5387,7 @@ pub(super) fn curve_overlaps_boundary_use(
     }
 }
 
-fn signed_polygon_area(vertices: &[Point2]) -> f64 {
+pub(super) fn signed_polygon_area(vertices: &[Point2]) -> f64 {
     cadmpeg_ir::math::planar::polygon_area_twice(vertices)
         .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get)
         * 0.5

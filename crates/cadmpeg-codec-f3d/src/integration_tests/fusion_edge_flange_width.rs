@@ -7,7 +7,7 @@ use serde_json::Value;
 use crate::test_support::design_facts::{feature, operation, picks, wire};
 
 fn flange(result: &DecodeResult) -> (Value, bool) {
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     let ir = wire(result.ir());
     let sheet = operation(feature(&ir, "EdgeFlange1"), "sheet_metal").clone();

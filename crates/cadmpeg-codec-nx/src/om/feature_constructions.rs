@@ -14,7 +14,7 @@ use cadmpeg_ir::units::{FinitePoint3, Tolerances, UnitVector3};
 
 use super::model_objects::{
     parse_axis_object, parse_datum_plane, parse_direction_vector, parse_section_sketch_refs,
-    read_om_scalar, ExpressionObjectTable, ExtLinkTable, ModelObjectTable,
+    read_om_scalar, resolve_unique_model, ExpressionObjectTable, ExtLinkTable, ModelObjectTable,
 };
 use super::reference_index::PayloadIndexToken;
 use super::scalar::ShiftedBinary64;
@@ -198,26 +198,6 @@ pub(crate) struct ResolvedThicken {
 fn class_name<'a>(types: &[TypeDefinition<'a>], ordinal: u8) -> Option<&'a str> {
     let idx = usize::from(ordinal).checked_sub(1)?;
     types.get(idx).map(|def| def.name)
-}
-
-fn resolve_unique_model<T>(
-    tables: &[ModelObjectTable<'_>],
-    oid: u32,
-    mut decode: impl FnMut(&ModelObjectTable<'_>, usize) -> Option<T>,
-) -> Option<T> {
-    let mut found = None;
-    for table in tables {
-        let Some(index) = table.index_by_oid(oid) else {
-            continue;
-        };
-        if let Some(value) = decode(table, index) {
-            if found.is_some() {
-                return None;
-            }
-            found = Some(value);
-        }
-    }
-    found
 }
 
 fn resolve_expression_name<'a>(
@@ -513,6 +493,7 @@ pub(crate) fn parse_revolve_construction(
     model_tables: &[ModelObjectTable<'_>],
     exp_tables: &[ExpressionObjectTable<'_>],
     curve_oid_to_sketch: &BTreeMap<u32, u64>,
+    length_scale: f64,
 ) -> ResolvedRevolve {
     let mut out = ResolvedRevolve::default();
     if payload.get(1..5) != Some(&STD_FEATURE_HEADER) {
@@ -545,7 +526,7 @@ pub(crate) fn parse_revolve_construction(
                         let axis = ext_links.get(axis_tok.value()).and_then(|link| {
                             resolve_unique_model(model_tables, link.object_id, |table, idx| {
                                 let (bytes, _) = table.object(idx)?;
-                                parse_axis_object(bytes)
+                                parse_axis_object(bytes, length_scale)
                             })
                         });
                         let start_exp =
@@ -846,6 +827,7 @@ pub(crate) fn parse_draft_construction(
     ext_links: &ExtLinkTable,
     model_tables: &[ModelObjectTable<'_>],
     exp_tables: &[ExpressionObjectTable<'_>],
+    length_scale: f64,
     tolerances: &Tolerances,
 ) -> ResolvedDraft {
     let mut out = ResolvedDraft::default();
@@ -871,7 +853,7 @@ pub(crate) fn parse_draft_construction(
             }
         }
         if let Some(plane) = resolve_unique_model(model_tables, link.object_id, |table, idx| {
-            parse_datum_plane(table, idx, tolerances)
+            parse_datum_plane(table, idx, length_scale, tolerances)
         }) {
             if !planes.contains(&plane) {
                 planes.push(plane);
@@ -909,7 +891,7 @@ pub(crate) fn parse_mirror_construction(
             continue;
         };
         if let Some(plane) = resolve_unique_model(model_tables, link.object_id, |table, idx| {
-            parse_datum_plane(table, idx, tolerances)
+            parse_datum_plane(table, idx, length_scale, tolerances)
         }) {
             if !planes.contains(&plane) {
                 planes.push(plane);

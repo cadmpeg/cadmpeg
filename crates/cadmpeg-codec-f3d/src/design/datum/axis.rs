@@ -1,4 +1,3 @@
-use crate::design::decode::scopes::point_data::POINT_DATA_TYPE_GUID;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::bytes::reference_fields::ReadField;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
@@ -7,6 +6,7 @@ use cadmpeg_f3d_native::records::feature::work_axes::{
     DesignWorkAxisSource,
 };
 use cadmpeg_f3d_native::records::feature::work_geometry::PointDirectionVersion;
+use cadmpeg_f3d_native::records::feature::work_geometry::POINT_DATA_TYPE_GUID;
 use cadmpeg_ir::design::construction::{
     AxisValue, ConstructionInput, InputReference, InputRole, Relation, Subject,
 };
@@ -71,19 +71,15 @@ fn native_input(
     position: Option<FinitePoint3>,
 ) -> Option<ConstructionInput> {
     let pick = Picked {
-        target: PickTarget::Native { within: None },
-        context: None,
         native: Some(NativeName {
             codec: cadmpeg_ir::codec_id!("f3d"),
             value: name,
         }),
-        domain: None,
         witness: position.map(|point| Witness {
             point: Some(point),
             ..Witness::new()
         }),
-        resolved: None,
-        resolution: None,
+        ..Picked::new(PickTarget::Native { within: None })
     };
     Some(ConstructionInput {
         reference: Some(InputReference::Picks(OrderedSelection {
@@ -123,14 +119,11 @@ fn inputs(
     let mut positions = HashMap::new();
     for evidence in candidate.endpoints.iter().filter(|v| v.unique_frame) {
         let position = endpoint(&evidence.readings);
-        positions
-            .entry(evidence.record_index)
-            .and_modify(|known| {
-                if *known != position {
-                    *known = None;
-                }
-            })
-            .or_insert(position);
+        cadmpeg_core::collections::insert_consistent_option(
+            &mut positions,
+            evidence.record_index,
+            position,
+        );
     }
     let mut points = Vec::new();
     let inputs = run

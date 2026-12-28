@@ -183,13 +183,14 @@ fn generated_revision_rot_surface_round_trips() {
     assert_revision_surface_round_trip(smbh, "revolution");
 }
 
-#[test]
-fn generated_revision_t_spline_surface_round_trips() {
-    let smbh = synthetic_revision_surface_smbh("t_spl_sur", |surface| {
+fn revision_t_spline_smbh(bounds: [Option<f64>; 4]) -> Vec<u8> {
+    synthetic_revision_surface_smbh("t_spl_sur", |surface| {
         push_revision_surface_tail(surface);
-        for value in [0.0, 1.0, 0.0, 1.0] {
-            surface.push(0x0a);
-            t_dbl(surface, value);
+        for value in bounds {
+            surface.push(if value.is_some() { 0x0a } else { 0x0b });
+            if let Some(value) = value {
+                t_dbl(surface, value);
+            }
         }
         push_tagged_i64(surface, 0x15, 0);
         surface.push(0x0f);
@@ -202,8 +203,26 @@ fn generated_revision_t_spline_surface_round_trips() {
         t_u16_string(surface, "100verts 1 2\n");
         surface.push(0x10);
         t_long(surface, 2);
-    });
+    })
+}
+
+#[test]
+fn generated_revision_t_spline_surface_round_trips() {
+    let smbh = revision_t_spline_smbh([0.0, 1.0, 0.0, 1.0].map(Some));
     assert_revision_surface_round_trip(smbh, "t_spline");
+}
+
+/// `asm.md` §6.4: the descending pair `(1.0, 0.0)` states no recorded range.
+#[test]
+fn a_revision_t_spline_without_a_recorded_range_keeps_its_construction() {
+    for bounds in [
+        [1.0, 0.0, 0.0, 1.0].map(Some),
+        [1.0, 0.0, 1.0, 0.0].map(Some),
+        [None, Some(-1.0), Some(0.0), Some(1.0)],
+        [None; 4],
+    ] {
+        assert_revision_surface_round_trip(revision_t_spline_smbh(bounds), "t_spline");
+    }
 }
 
 /// A parameterized revision surface round-trips as its kind, states no cache
@@ -765,7 +784,7 @@ fn decode_retains_generated_translational_extrusion_and_fit_contract() {
     };
     assert_eq!(*direction, cadmpeg_ir::math::Vector3::new(0.0, 0.0, 20.0));
     assert_eq!(
-        parameter_interval.map(cadmpeg_ir::units::FiniteVector::get),
+        parameter_interval.map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
         Some([0.25, 0.75])
     );
     assert_eq!(
@@ -809,7 +828,7 @@ fn decode_retains_versioned_nested_translational_extrusion() {
     let parameter_interval = definition_payload.parameter_interval();
     let native_position = definition_payload.native_position();
     assert_eq!(
-        parameter_interval.map(cadmpeg_ir::units::FiniteVector::get),
+        parameter_interval.map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
         Some([0.25, 0.75])
     );
     assert_eq!(*direction, cadmpeg_ir::math::Vector3::new(0.0, 0.0, 20.0));
@@ -858,7 +877,7 @@ fn generated_f3d_rewrites_translational_extrusion_header() {
         };
         let mut parameter_interval_value = definition_payload
             .parameter_interval()
-            .map(cadmpeg_ir::units::FiniteVector::get);
+            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints);
         let parameter_interval = &mut parameter_interval_value;
         let mut direction_value = definition_payload.direction().get();
         let direction = &mut direction_value;
@@ -905,7 +924,7 @@ fn generated_f3d_rewrites_translational_extrusion_header() {
     let direction = definition_payload.direction();
     let native_position = definition_payload.native_position();
     assert_eq!(
-        parameter_interval.map(cadmpeg_ir::units::FiniteVector::get),
+        parameter_interval.map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
         Some([-0.5, 1.25])
     );
     assert_eq!(*direction, cadmpeg_ir::math::Vector3::new(5.0, -10.0, 30.0));
@@ -1342,7 +1361,7 @@ fn generated_revision_offset_over_an_uncached_helix_surface_round_trips() {
     let (distance, helix) = offset_over_helix(decoded.ir());
     assert!((distance - 0.2).abs() < EPS_SAME_DISTANCE);
     assert_eq!(helix.angle_range().get(), [-0.5, 0.5]);
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir()).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(decoded.ir()).unwrap();
     assert!(
         !validation.findings.iter().any(|finding| finding
             .entity
@@ -1607,7 +1626,7 @@ fn a_decoded_offset_over_a_helix_surface_evaluates_onto_its_solved_cache() {
         .iter()
         .find(|surface| surface.geometry.procedural_construction() == Some(&construction.id))
         .expect("offset carrier");
-    let validation = cadmpeg_ir::validate_neutral(ir).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(ir).unwrap();
     assert!(
         !validation.findings.iter().any(|finding| {
             finding.entity.as_deref().is_some_and(|entity| {

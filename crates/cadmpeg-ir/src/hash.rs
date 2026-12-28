@@ -65,17 +65,12 @@ pub fn content_digest(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
 ) -> Result<digest::Sha256Digest, DigestError> {
-    let bytes = cadmpeg_core::finite_json::canonical_json_sha256_erased(
-        Some((ctx, "walk document digest")),
-        &|serializer| {
-            ir.serialize_pretty_erased(
-                serializer,
-                finite_json::admission::CanonicalAdmission::limited(ctx, "walk document digest"),
-            )
-        },
-    )
-    .map_err(digest_error_from_finite)?;
-    Ok(digest::Sha256Digest::from_bytes(bytes))
+    canonical_json_digest_erased(ctx, &|serializer| {
+        ir.serialize_pretty_erased(
+            serializer,
+            finite_json::admission::CanonicalAdmission::limited(ctx, "walk document digest"),
+        )
+    })
 }
 
 /// Returns the [`Rendering`] of [`content_digest`], and the records of `ir`
@@ -138,10 +133,13 @@ fn measured_rendering(
         batch: Vec::new(),
     };
     let mut measure = crate::bounds::Measure::new(&mut rendered);
-    let written =
-        finite_json::write_canonical_json_erased(admission, &mut measure, &|serializer| {
-            ir.serialize_pretty_erased(serializer, admission)
-        });
+    let written = finite_json::write_json_erased(
+        admission,
+        finite_json::JsonFloats::Canonical,
+        None,
+        &mut measure,
+        &|serializer| ir.serialize_pretty_erased(serializer, admission),
+    );
     let measured = measure.finish();
     rendered.flush();
     (
@@ -272,9 +270,13 @@ pub(crate) fn write_canonical_json_stream(
     writer: &mut dyn std::io::Write,
 ) -> Result<(), CanonicalJsonError> {
     let admission = finite_json::admission::CanonicalAdmission::unlimited();
-    finite_json::write_canonical_json_erased(admission, writer, &|serializer| {
-        ir.serialize_pretty_erased(serializer, admission)
-    })
+    finite_json::write_json_erased(
+        admission,
+        finite_json::JsonFloats::Canonical,
+        None,
+        writer,
+        &|serializer| ir.serialize_pretty_erased(serializer, admission),
+    )
 }
 
 /// Measures every record and outside value of `ir` past a bound of §2.5 in a
@@ -284,9 +286,13 @@ pub(crate) fn measure_document_bounds(
 ) -> Result<crate::bounds::Measured, CanonicalJsonError> {
     let mut measure = crate::bounds::Measure::new(std::io::sink());
     let admission = finite_json::admission::CanonicalAdmission::unlimited();
-    let written = finite_json::write_serde_json_erased(admission, &mut measure, &|serializer| {
-        ir.serialize_pretty_erased(serializer, admission)
-    });
+    let written = finite_json::write_json_erased(
+        admission,
+        finite_json::JsonFloats::SerdeJson,
+        None,
+        &mut measure,
+        &|serializer| ir.serialize_pretty_erased(serializer, admission),
+    );
     let measured = measure.finish();
     written?;
     Ok(measured)
@@ -299,8 +305,10 @@ pub(crate) fn measured_canonical_json(
 ) -> Result<(Vec<u8>, crate::bounds::Measured), CanonicalJsonError> {
     let mut bytes = Vec::new();
     let mut measure = crate::bounds::Measure::new(&mut bytes);
-    let written = finite_json::write_canonical_json_erased(
+    let written = finite_json::write_json_erased(
         finite_json::admission::CanonicalAdmission::unlimited(),
+        finite_json::JsonFloats::Canonical,
+        None,
         &mut measure,
         &|serializer| {
             ir.serialize_pretty_erased(
@@ -315,8 +323,10 @@ pub(crate) fn measured_canonical_json(
 }
 
 pub(crate) fn canonical_refusal<T: Serialize + ?Sized>(value: &T) -> Option<CanonicalJsonError> {
-    let refusal = finite_json::write_canonical_json(
+    let refusal = finite_json::write_json(
         finite_json::admission::CanonicalAdmission::unlimited(),
+        finite_json::JsonFloats::Canonical,
+        None,
         &mut std::io::sink(),
         value,
     )
@@ -329,9 +339,16 @@ fn canonical_json_digest<T: Serialize + ?Sized>(
     ctx: &DecodeContext<'_>,
     value: &T,
 ) -> Result<digest::Sha256Digest, DigestError> {
+    canonical_json_digest_erased(ctx, &|serializer| value.serialize(serializer))
+}
+
+fn canonical_json_digest_erased(
+    ctx: &DecodeContext<'_>,
+    write: finite_json::ErasedSerialize<'_>,
+) -> Result<digest::Sha256Digest, DigestError> {
     let bytes = cadmpeg_core::finite_json::canonical_json_sha256_erased(
         Some((ctx, "walk document digest")),
-        &|serializer| value.serialize(serializer),
+        write,
     )
     .map_err(digest_error_from_finite)?;
     Ok(digest::Sha256Digest::from_bytes(bytes))
@@ -552,17 +569,11 @@ impl PrettyRecords<'_, '_> {
             serial(&mut seq, records)?;
             return seq.end();
         }
-        let mut chunks = Vec::new();
-        let (mut first, mut bytes) = (0, 0);
-        for (at, record) in records.iter().enumerate() {
-            let size = record.borrow().text_len();
-            if at > first && (at - first == CHUNK_RECORDS || bytes + size > CHUNK_BYTES) {
-                chunks.push(first..at);
-                (first, bytes) = (at, 0);
-            }
-            bytes += size;
-        }
-        chunks.push(first..records.len());
+        let chunks = cadmpeg_core::parallelism::weighted_runs(
+            records.iter().map(|record| record.borrow().text_len()),
+            CHUNK_RECORDS,
+            CHUNK_BYTES,
+        );
         let workers = workers.min(chunks.len());
         let pool = std::sync::Mutex::new(Vec::<String>::with_capacity(workers));
         let mut written = Ok(());
@@ -1112,7 +1123,7 @@ mod tests {
         use crate::design::configuration::Publication;
         use crate::design::program::{ParameterProgram, ProgramBody};
         use crate::design::selection::{PickTarget, Picked};
-        use crate::validate::design::fixture as design;
+        use crate::test_support::design;
 
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
@@ -1121,7 +1132,7 @@ mod tests {
             document_local_sha256(&ctx, ir, None, "test", "test:file:source#0").unwrap()
         };
         let content = |ir: &CadIr| super::content_digest(&ctx, ir).unwrap().to_string();
-        let base = crate::validate::process::fixture::document();
+        let base = crate::test_support::process::document();
         let base_local = local(&base);
         let base_content = content(&base);
 
@@ -1131,23 +1142,22 @@ mod tests {
         assert_ne!(content(&process), base_content);
 
         let mut programs = base.clone();
-        programs.design.programs.push(ParameterProgram {
-            id: design::id("program", "relations"),
-            scope: design::id("definition", "part"),
-            owner: None,
-            stage: None,
-            name: None,
-            body: ProgramBody::Neutral(Vec::new()),
-        });
+        programs.design.programs.push(ParameterProgram::new(
+            design::id("program", "relations"),
+            design::id("definition", "part"),
+            ProgramBody::Neutral(Vec::new()),
+        ));
         assert_ne!(local(&programs), base_local);
         assert_ne!(content(&programs), base_content);
 
         let mut publications = base.clone();
         publications.design.publications.push(Publication {
-            id: design::id("publication", "entry"),
-            scope: design::id("definition", "part"),
-            name: NonBlankString::new("entry").unwrap(),
             target: Some(Picked::new(PickTarget::Native { within: None })),
+            ..Publication::new(
+                design::id("publication", "entry"),
+                design::id("definition", "part"),
+                NonBlankString::new("entry").unwrap(),
+            )
         });
         assert_ne!(local(&publications), base_local);
         assert_ne!(content(&publications), base_content);
@@ -1306,11 +1316,11 @@ mod tests {
 
     fn pinned_unknown(id: &str, links: &[&str]) -> NativeRecord {
         NativeRecord::from(&crate::NativeUnknownRecord {
-            id: UnknownId::mint(id).expect("valid fixture identity"),
             links: links
                 .iter()
                 .map(|link| crate::ids::Identity::new(*link).expect("valid fixture link"))
                 .collect(),
+            ..crate::NativeUnknownRecord::new(UnknownId::mint(id).expect("valid fixture identity"))
         })
     }
 
@@ -1732,15 +1742,13 @@ mod tests {
         for index in 0..4096 {
             let construction =
                 ProceduralCurveId::mint(format!("test:model:construction#{index:04}")).unwrap();
-            ir.geometry.curves.push(Curve {
-                parameter_range: None,
-                id: CurveId::mint(format!("test:model:curve#{index:04}")).unwrap(),
-                geometry: CurveGeometry::Procedural {
+            ir.geometry.curves.push(Curve::new(
+                CurveId::mint(format!("test:model:curve#{index:04}")).unwrap(),
+                CurveGeometry::Procedural {
                     construction: construction.clone(),
                     cache: None,
                 },
-                source_object: None,
-            });
+            ));
             ir.geometry.procedural_curves.push(ProceduralCurve::new(
                 construction,
                 ProceduralCurveDefinition::Exact { cache: None },
@@ -1776,15 +1784,13 @@ mod tests {
                 ProceduralCurveDefinition::Exact { cache: None },
             ));
             for index in 0..count {
-                ir.geometry.curves.push(Curve {
-                    parameter_range: None,
-                    id: CurveId::mint(format!("test:model:curve#{index}")).unwrap(),
-                    geometry: CurveGeometry::Procedural {
+                ir.geometry.curves.push(Curve::new(
+                    CurveId::mint(format!("test:model:curve#{index}")).unwrap(),
+                    CurveGeometry::Procedural {
                         construction: construction.clone(),
                         cache: None,
                     },
-                    source_object: None,
-                });
+                ));
             }
             let arena = DecodeArena::new();
             let (ctx, _) =
@@ -1853,8 +1859,10 @@ mod tests {
     fn parsed_canonical_json(ir: &CadIr) -> (Vec<u8>, crate::bounds::Measured) {
         let mut bytes = Vec::new();
         let mut measure = crate::bounds::Measure::new(&mut bytes);
-        super::finite_json::write_canonical_json_erased(
+        super::finite_json::write_json_erased(
             super::finite_json::admission::CanonicalAdmission::unlimited(),
+            super::finite_json::JsonFloats::Canonical,
+            None,
             &mut measure,
             &|serializer| ir.serialize_erased(serializer),
         )
@@ -1918,11 +1926,13 @@ mod tests {
                 DecodeContext::from_root_bytes(&[], &parsed_arena, &policy).unwrap();
             let mut bytes = Vec::new();
             let mut measure = crate::bounds::Measure::new(&mut bytes);
-            let written = super::finite_json::write_canonical_json_erased(
+            let written = super::finite_json::write_json_erased(
                 super::finite_json::admission::CanonicalAdmission::limited(
                     &parsed_ctx,
                     "walk document digest",
                 ),
+                super::finite_json::JsonFloats::Canonical,
+                None,
                 &mut measure,
                 &|serializer| ir.serialize_erased(serializer),
             );
@@ -2042,8 +2052,10 @@ mod tests {
                 },
                 workers,
             );
-            let result = super::finite_json::write_canonical_json_erased(
+            let result = super::finite_json::write_json_erased(
                 CanonicalAdmission::limited(&ctx, "walk document digest"),
+                super::finite_json::JsonFloats::Canonical,
+                None,
                 &mut out,
                 &|serializer| serde::Serialize::serialize(&[[[&records]]], serializer),
             );
@@ -2208,8 +2220,10 @@ mod tests {
         ir.finalize();
 
         let mut serial_bytes = Vec::new();
-        super::finite_json::write_canonical_json_erased(
+        super::finite_json::write_json_erased(
             super::finite_json::admission::CanonicalAdmission::limited(&ctx, "serial reference"),
+            super::finite_json::JsonFloats::Canonical,
+            None,
             &mut serial_bytes,
             &|serializer| {
                 ir.serialize_pretty_erased(

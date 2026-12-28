@@ -10,6 +10,7 @@
 //! face set gives a reader. An edge on such a curve states no curve, as an
 //! edge on a degenerate curve does, and keeps its vertices and fins.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -20,11 +21,11 @@ use cadmpeg_ir::geometry::{
     SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
-    BodyId, CurveId, EdgeId, Identity, IdentityKeyTail, PcurveId, ProceduralCurveId,
+    BodyId, CurveId, EdgeId, Identity, IdentityKeyTail, PcurveId, PointId, ProceduralCurveId,
     ProceduralSurfaceId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::topology::shell_components::{Join, ShellArenas};
-use cadmpeg_ir::topology::{BodyKind, Coedge, Edge, EdgeCarrier, Loop, Shell};
+use cadmpeg_ir::topology::{BodyKind, Coedge, Edge, EdgeCarrier, Loop, Shell, Vertex};
 
 use super::super::construction::{
     curve_has_record, surface_has_record, CarrierId, SurfaceCurveRecord, SurfaceRecord,
@@ -94,16 +95,7 @@ impl<'a> OpaqueCarriers<'a> {
             })
             .map(|curve| &curve.id)
             .collect();
-        let surface_definitions: BTreeMap<_, _> = model
-            .procedural_surfaces
-            .iter()
-            .map(|procedural| (&procedural.id, procedural.definition()))
-            .collect();
-        let curve_definitions: BTreeMap<_, _> = model
-            .procedural_curves
-            .iter()
-            .map(|procedural| (&procedural.id, procedural.definition()))
-            .collect();
+        let records = TopologyRecords::new(model);
         let mut surface_constructions = BTreeSet::new();
         let mut curve_constructions = BTreeSet::new();
         let mut unstated: BTreeSet<CarrierId<'_>> = model
@@ -135,7 +127,10 @@ impl<'a> OpaqueCarriers<'a> {
                 else {
                     continue;
                 };
-                let Some(definition) = surface_definitions.get(construction) else {
+                let Some(definition) = records
+                    .procedural_surfaces(construction.as_str())
+                    .map(cadmpeg_ir::geometry::ProceduralSurface::definition)
+                else {
                     continue;
                 };
                 if SurfaceRecord::of(definition).map_or(true, |record| {
@@ -154,7 +149,10 @@ impl<'a> OpaqueCarriers<'a> {
                 else {
                     continue;
                 };
-                let Some(definition) = curve_definitions.get(construction) else {
+                let Some(definition) = records
+                    .procedural_curves(construction.as_str())
+                    .map(cadmpeg_ir::geometry::ProceduralCurve::definition)
+                else {
                     continue;
                 };
                 if SurfaceCurveRecord::of(definition)
@@ -497,10 +495,20 @@ fn omit_faces(ir: &mut CadIr, surfaces: &BTreeSet<SurfaceId>) -> OpaqueOmission 
         .chain(edges.iter().flat_map(Edge::vertices))
         .filter(|vertex| !used_vertices.contains(vertex))
         .collect();
-    let vertices = model.vertices.len();
-    model
+    let removed_vertices: Vec<Vertex> = model
         .vertices
-        .retain(|vertex| !omitted_vertices.contains(&vertex.id));
+        .extract_if(.., |vertex| omitted_vertices.contains(&vertex.id))
+        .collect();
+    let used_points: BTreeSet<&PointId> =
+        model.vertices.iter().map(|vertex| &vertex.point).collect();
+    let omitted_points: BTreeSet<&PointId> = removed_vertices
+        .iter()
+        .map(|vertex| &vertex.point)
+        .filter(|point| !used_points.contains(point))
+        .collect();
+    model
+        .points
+        .retain(|point| !omitted_points.contains(&point.id));
     let used_pcurves: BTreeSet<&PcurveId> = pcurves(&model.coedges, &model.loops).collect();
     let omitted_pcurves: BTreeSet<&PcurveId> = pcurves(&left_out.coedges, &left_out.loops)
         .filter(|pcurve| !used_pcurves.contains(pcurve))
@@ -516,7 +524,7 @@ fn omit_faces(ir: &mut CadIr, surfaces: &BTreeSet<SurfaceId>) -> OpaqueOmission 
             .map(|body| body.id.to_string())
             .collect(),
         omitted_edges: edges.len(),
-        omitted_vertices: vertices - model.vertices.len(),
+        omitted_vertices: removed_vertices.len(),
         omitted_pcurve_uses: left_out
             .coedges
             .iter()

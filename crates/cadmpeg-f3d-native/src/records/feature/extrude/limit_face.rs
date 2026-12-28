@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The face in another occurrence that starts an Extrude or ends a side of it.
+//! The face or the vertex in another occurrence that limits an Extrude.
 
+use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::FinitePoint3;
 use serde::{Deserialize, Serialize};
 
 use crate::records::feature::input_state::DesignInputEntity;
@@ -69,4 +71,31 @@ pub struct DesignExtrudeLimitFace {
     /// the Extrude confirms it alone.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub by_own_name: bool,
+}
+
+/// The vertex of a body in another occurrence that a termination group selects,
+/// where a new face of the Extrude lies at the stored offset from it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DesignExtrudeLimitVertex {
+    /// The termination group.
+    pub group_record_index: u32,
+    /// The member of the group.
+    pub record_index: u32,
+    /// The component that the Extrude works in.
+    pub own: DesignOccurrencePlace,
+    /// The component that holds the vertex.
+    pub target: DesignOccurrencePlace,
+    /// The BREP stream whose history holds the vertex, without its `BREP.`
+    /// prefix.
+    pub brep_source: String,
+    /// The state of that history that the Extrude enters.
+    pub state_id: i64,
+    /// The vertex in that state.
+    pub slot: i64,
+    /// The position of the vertex in the frame of its component, in millimetres.
+    pub position: FinitePoint3,
+    /// The distance of the new face from the vertex along the profile normal,
+    /// in millimetres.
+    pub height: FiniteReal,
 }

@@ -3,12 +3,13 @@
 //! and transforms.
 
 use crate::ids::{brep_id, IdFormat};
-use crate::sab::{Record, Token};
+use crate::sab::{AttributeBase, Record, Token};
 use crate::units::LEN_TO_MM;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::ids::{AttributeId, IdentityComponent, UnknownId};
 use cadmpeg_ir::topology::Color;
 use std::collections::HashMap;
+use std::ops::ControlFlow;
 
 pub(super) fn collect_attributes<'r>(
     first: i64,
@@ -53,97 +54,30 @@ pub(crate) fn attribute_chain<'r>(
     })
 }
 
-fn is_integer(token: Option<&Token>) -> bool {
-    matches!(
-        token,
-        Some(Token::Char(_) | Token::Short(_) | Token::Long(_) | Token::Enum(_) | Token::Int64(_))
-    )
-}
-
-#[derive(Clone, Copy)]
-enum AttributeBase {
-    Current,
-    Legacy,
-    Compact,
-}
-
-impl AttributeBase {
-    fn next(self) -> usize {
-        match self {
-            Self::Current => 2,
-            Self::Legacy => 1,
-            Self::Compact => 0,
-        }
-    }
-
-    fn owner(self) -> Option<usize> {
-        match self {
-            Self::Current => Some(4),
-            Self::Legacy => Some(3),
-            Self::Compact => None,
-        }
-    }
-
-    fn payload(self) -> usize {
-        match self {
-            Self::Current => 5,
-            Self::Legacy => 4,
-            Self::Compact => 1,
-        }
-    }
-}
-
-fn attribute_base(record: &Record) -> Option<AttributeBase> {
-    let current = matches!(
-        (
-            record.chunk(0),
-            record.chunk(2),
-            record.chunk(3),
-            record.chunk(4),
-        ),
-        (
-            Some(Token::Ref(_)),
-            Some(Token::Ref(_)),
-            Some(Token::Ref(_)),
-            Some(Token::Ref(_)),
-        )
-    ) && is_integer(record.chunk(1));
-    if current {
-        return Some(AttributeBase::Current);
-    }
-    let legacy = matches!(
-        (
-            record.chunk(0),
-            record.chunk(1),
-            record.chunk(2),
-            record.chunk(3),
-        ),
-        (
-            Some(Token::Ref(_)),
-            Some(Token::Ref(_)),
-            Some(Token::Ref(_)),
-            Some(Token::Ref(_)),
-        )
-    );
-    if legacy {
-        return Some(AttributeBase::Legacy);
-    }
-    matches!(record.chunk(0), Some(Token::Ref(_))).then_some(AttributeBase::Compact)
-}
-
 /// The next record in an attribute chain.
-///
-/// A current ASM attribute starts with `reserved, marker, next, previous,
-/// owner`; a legacy attribute omits `marker`. Source-less streams written by
-/// older cadmpeg versions used a compact record whose first field was `next`;
-/// retain read compatibility with all three forms.
 pub fn attribute_next(record: &Record) -> Option<i64> {
-    record.ref_at(attribute_base(record)?.next())
+    record.ref_at(AttributeBase::of(record)?.next_chunk())
 }
 
 /// The topology or parent-attribute owner of a current or legacy attribute.
 pub fn attribute_owner(record: &Record) -> Option<i64> {
-    record.ref_at(attribute_base(record)?.owner()?)
+    record.ref_at(AttributeBase::of(record)?.owner_chunk()?)
+}
+
+/// One link of the chain from an attribute to the entity that it describes.
+/// `host` is the answer for the record where the record is such an entity, and
+/// a parent attribute leads on to its own owner.
+pub(super) fn host_or_parent<T>(
+    host: Option<T>,
+    record: Option<&Record>,
+) -> ControlFlow<Option<T>, i64> {
+    if host.is_some() {
+        return ControlFlow::Break(host);
+    }
+    record
+        .filter(|record| record.is_attribute())
+        .and_then(attribute_owner)
+        .map_or(ControlFlow::Break(None), ControlFlow::Continue)
 }
 
 /// The numeric record-index key of an attribute id
@@ -163,15 +97,30 @@ pub fn attribute_key(attribute: &SourceAttribute) -> &str {
     s
 }
 
+/// [`scoped_source_attribute`] with the identities of a whole record table.
 pub(super) fn source_attribute(
     record: &Record,
     target: AttributeTarget,
     id_cache: &mut super::dense::IdCache,
     format: IdFormat,
 ) -> Result<SourceAttribute, cadmpeg_core::CodecError> {
+    let id = brep_id!(format, AttributeId, "attribute", record.index);
+    scoped_source_attribute(record, id, target, |index| {
+        id_cache.for_raw_index(index).as_str().to_owned()
+    })
+}
+
+/// The neutral attribute of an attribute record. `reference` gives the identity
+/// that a record reference names.
+pub(super) fn scoped_source_attribute(
+    record: &Record,
+    id: AttributeId,
+    target: AttributeTarget,
+    mut reference: impl FnMut(i64) -> String,
+) -> Result<SourceAttribute, cadmpeg_core::CodecError> {
     let mut values = Vec::with_capacity(record.tokens.len());
     for token in record.chunks() {
-        let value = attribute_value(token, id_cache).ok_or_else(|| {
+        let value = attribute_value(token, &mut reference).ok_or_else(|| {
             cadmpeg_core::CodecError::malformed(format_args!(
                 "attribute record {} ({}) holds a non-finite number",
                 record.index, record.name
@@ -181,15 +130,11 @@ pub(super) fn source_attribute(
     }
     Ok(SourceAttribute {
         values,
-        ..SourceAttribute::new(
-            brep_id!(format, AttributeId, "attribute", record.index),
-            target.into(),
-            record.name.clone(),
-        )
+        ..SourceAttribute::new(id, target.into(), record.name.clone())
     })
 }
 
-pub(crate) fn attribute_value_with(
+fn attribute_value(
     token: &Token,
     mut format_ref: impl FnMut(i64) -> String,
 ) -> Option<AttributeValue> {
@@ -212,12 +157,6 @@ pub(crate) fn attribute_value_with(
         Token::Ident(value) | Token::SubIdent(value) => {
             AttributeValue::String(value.as_str().to_owned())
         }
-    })
-}
-
-fn attribute_value(token: &Token, id_cache: &mut super::dense::IdCache) -> Option<AttributeValue> {
-    attribute_value_with(token, |value| {
-        id_cache.for_raw_index(value).as_str().to_owned()
     })
 }
 
@@ -313,7 +252,7 @@ fn packed_rgb(packed: u32) -> Option<Color> {
 }
 
 fn direct_attribute_color(record: &Record) -> Option<DirectAttributeColor> {
-    let payload = attribute_base(record)?.payload();
+    let payload = AttributeBase::of(record)?.payload_chunk();
     match record.name.as_str() {
         "rgb_color-st-attrib" => {
             let mut channels = record.chunks().enumerate().skip(payload).filter_map(
@@ -443,6 +382,22 @@ pub(super) fn attribute_chain_name_with<'a>(
 
 pub(super) const UNNAMED_RECORD: &str = "untyped-record";
 
+/// The kind that a preserved record has in its identity.
+pub(super) fn unknown_record_kind(
+    rec: &Record,
+) -> Result<IdentityComponent, cadmpeg_core::CodecError> {
+    let head = if rec.head().is_empty() {
+        UNNAMED_RECORD
+    } else {
+        rec.head()
+    };
+    IdentityComponent::try_new(head.to_owned()).map_err(|error| {
+        cadmpeg_core::CodecError::malformed(format_args!(
+            "invalid ASM source identity component: {error}"
+        ))
+    })
+}
+
 /// The `UnknownId` for a preserved carrier record. Shared by the passthrough
 /// `UnknownRecord` and any `SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown)` that links to it, so the
 /// reference resolves under validation.
@@ -450,17 +405,7 @@ pub fn unknown_record_id(
     rec: &Record,
     format: IdFormat,
 ) -> Result<UnknownId, cadmpeg_core::CodecError> {
-    let head = if rec.head().is_empty() {
-        UNNAMED_RECORD
-    } else {
-        rec.head()
-    };
-    let name = head.to_owned();
-    let kind = IdentityComponent::try_new(name).map_err(|error| {
-        cadmpeg_core::CodecError::malformed(format_args!(
-            "invalid ASM source identity component: {error}"
-        ))
-    })?;
+    let kind = unknown_record_kind(rec)?;
     Ok(UnknownId::from(format.try_brep_identity(&kind, rec.index)?))
 }
 

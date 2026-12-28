@@ -322,7 +322,10 @@ fn exact_and_compound_payloads_reject_nonfinite_nested_parameters() {
     let mut invalid = wire;
     invalid["parameter_ranges"][0] = cadmpeg_core::json!([2.0, 1.0]);
     assert!(json::from_value::<ProceduralSurfaceDefinition>(invalid).is_err());
-    assert!(CompoundSurfacePayload::try_new(Vec::new(), None).is_ok());
+    assert!(matches!(
+        CompoundSurfacePayload::try_new(Vec::new(), None),
+        Err(crate::geometry::legacy_cache::ProceduralGeometryError::Payload(_))
+    ));
     for parameter in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         assert!(CompoundSurfacePayload::try_new(
             vec![CompoundComponent {
@@ -343,19 +346,10 @@ fn loft_payload_admits_only_finite_entries_and_bridge_doubles() {
     let sections = |parameter| {
         [
             LoftSection {
-                entries: vec![LoftSectionEntry {
-                    parameter,
-                    profile: Vec::new(),
-                    path: LoftPath {
-                        path: None,
-                        auxiliaries: Vec::new(),
-                        flag: 0,
-                    },
-                }],
+                entries: vec![LoftSectionEntry::new(parameter, LoftPath::new(0))],
+                ..LoftSection::new()
             },
-            LoftSection {
-                entries: Vec::new(),
-            },
+            LoftSection::new(),
         ]
     };
     let loft = |parameter, bridge| {
@@ -402,20 +396,19 @@ fn a_compound_loft_scale_member_direction_is_refused_by_the_payload_admission() 
                     type_code: 0,
                     curve: "test:model:curve#member".try_into().unwrap(),
                     data: ClassicLoftProfileData {
-                        surface: support(),
-                        pcurve: None,
-                        first_flag: false,
-                        asm_extension: 0,
-                        subdata: LoftSubdata::Type211 {
-                            dimensions: [1, 0],
-                            row: [0.0, 1.0],
-                        },
                         direction,
+                        ..ClassicLoftProfileData::new(
+                            support(),
+                            false,
+                            0,
+                            LoftSubdata::Type211 {
+                                dimensions: [1, 0],
+                                row: [0.0, 1.0],
+                            },
+                        )
                     },
                 }],
-                path: "test:model:curve#path".try_into().unwrap(),
-                auxiliaries: Vec::new(),
-                tail: [0, 0],
+                ..CompoundLoftScale::new("test:model:curve#path".try_into().unwrap(), [0, 0])
             }])
             .unwrap(),
             flags: [false; 2],
@@ -471,17 +464,13 @@ fn a_loft_member_form_direction_is_refused_by_the_loft_and_net_payload_admission
         row: [0.0, 1.0],
     };
     let member = |form| LoftProfileMember {
-        profile: LoftPathCurve {
-            id: CurveId::mint("synthetic:test:curve#profile").unwrap(),
-            endpoints: None,
-        },
+        profile: LoftPathCurve::new(CurveId::mint("synthetic:test:curve#profile").unwrap()),
         form,
     };
     let sections = |support_direction, pair_direction| {
         [
             LoftSection {
                 entries: vec![LoftSectionEntry {
-                    parameter: 0.0,
                     profile: vec![
                         member(LoftMemberForm::Support {
                             type_code: 1,
@@ -501,16 +490,11 @@ fn a_loft_member_form_direction_is_refused_by_the_loft_and_net_payload_admission
                             direction: pair_direction,
                         }),
                     ],
-                    path: LoftPath {
-                        path: None,
-                        auxiliaries: Vec::new(),
-                        flag: 0,
-                    },
+                    ..LoftSectionEntry::new(0.0, LoftPath::new(0))
                 }],
+                ..LoftSection::new()
             },
-            LoftSection {
-                entries: Vec::new(),
-            },
+            LoftSection::new(),
         ]
     };
     let legacy = || LoftLayout::Legacy {
@@ -627,11 +611,10 @@ fn the_loft_and_net_admissions_refuse_a_non_finite_section_or_cache_scalar() {
         [
             LoftSection {
                 entries: vec![LoftSectionEntry {
-                    parameter: 0.0,
                     profile: vec![LoftProfileMember {
                         profile: LoftPathCurve {
-                            id: curve(),
                             endpoints: fields.profile_endpoints,
+                            ..LoftPathCurve::new(curve())
                         },
                         form: LoftMemberForm::Support {
                             type_code: 1,
@@ -643,28 +626,28 @@ fn the_loft_and_net_admissions_refuse_a_non_finite_section_or_cache_scalar() {
                             subdata: LoftSubdata::table(
                                 3,
                                 vec![LoftSubdataRow {
-                                    parameters: [0.0, 1.0],
-                                    columns: Vec::new(),
                                     extra: fields.extra,
+                                    ..LoftSubdataRow::new([0.0, 1.0])
                                 }],
                             )
                             .unwrap(),
                             direction: None,
                         },
                     }],
-                    path: LoftPath {
-                        path: Some(LoftPathCurve {
-                            id: curve(),
-                            endpoints: fields.path_endpoints,
-                        }),
-                        auxiliaries: Vec::new(),
-                        flag: 0,
-                    },
+                    ..LoftSectionEntry::new(
+                        0.0,
+                        LoftPath {
+                            path: Some(LoftPathCurve {
+                                endpoints: fields.path_endpoints,
+                                ..LoftPathCurve::new(curve())
+                            }),
+                            ..LoftPath::new(0)
+                        },
+                    )
                 }],
+                ..LoftSection::new()
             },
-            LoftSection {
-                entries: Vec::new(),
-            },
+            LoftSection::new(),
         ]
     };
     let form = |fields: Fields| LoftRevisionForm {
@@ -994,14 +977,16 @@ fn the_revision_gated_surface_admissions_refuse_every_non_finite_form_scalar() {
     };
     let deformable_construction = |fields: Fields| {
         Box::new(DeformableSurfaceConstruction {
-            support: support(),
-            data: DeformableSurfaceData::Minimal {
-                vectors: [Vector3::new(0.0, 0.0, 1.0); 4],
-                selector: 0,
-            },
             cache: cache(fields),
-            discontinuities: Default::default(),
-            discontinuity_flag: false,
+            ..DeformableSurfaceConstruction::new(
+                support(),
+                DeformableSurfaceData::Minimal {
+                    vectors: [Vector3::new(0.0, 0.0, 1.0); 4],
+                    selector: 0,
+                },
+                Default::default(),
+                false,
+            )
         })
     };
     let deformable =
@@ -1150,7 +1135,6 @@ fn the_sweep_and_vertex_blend_admissions_refuse_their_remaining_optional_scalars
 
     let sweep_construction = |fields: Fields| {
         Box::new(SweepSurfaceConstruction {
-            primary_kind: 0,
             cache: CacheContract::from_form(Some(SweepRevisionForm {
                 revision: crate::scalar::PositiveI64::new(1).expect("positive revision"),
                 primary_flag: false,
@@ -1165,17 +1149,20 @@ fn the_sweep_and_vertex_blend_admissions_refuse_their_remaining_optional_scalars
                     v_singularity: 0,
                 }),
             })),
-            layout: SweepSurfaceLayout::ProfileFirst {
-                secondary_kind: 0,
-                directions: [Vector3::new(0.0, 0.0, 1.0); 5],
-                origin: crate::math::Point3::new(0.0, 0.0, 0.0),
-                parameters: [0.0; 4],
-                formulas: Box::new(std::array::from_fn(|_| {
-                    crate::geometry::laws::LawFormula::Null {}
-                })),
-            },
-            discontinuities: Default::default(),
-            discontinuity_flag: false,
+            ..SweepSurfaceConstruction::new(
+                0,
+                SweepSurfaceLayout::ProfileFirst {
+                    secondary_kind: 0,
+                    directions: [Vector3::new(0.0, 0.0, 1.0); 5],
+                    origin: crate::math::Point3::new(0.0, 0.0, 0.0),
+                    parameters: [0.0; 4],
+                    formulas: Box::new(std::array::from_fn(|_| {
+                        crate::geometry::laws::LawFormula::Null {}
+                    })),
+                },
+                Default::default(),
+                false,
+            )
         })
     };
     let sweep = |fields: Fields| {
@@ -1235,8 +1222,7 @@ fn the_sweep_and_vertex_blend_admissions_refuse_their_remaining_optional_scalars
                     },
                 },
             ],
-            grid_size: 0,
-            fit_tolerance: FitTolerance::try_new(0.0).unwrap(),
+            ..VertexBlendConstruction::new(0, FitTolerance::try_new(0.0).unwrap())
         })
     };
     let vertex = |fields: Fields| VertexBlendSurfacePayload::try_new(*vertex_construction(fields));
@@ -1453,9 +1439,7 @@ fn a_loft_closure_states_only_what_its_own_record_holds() {
     use super::{LoftClosure, LoftLayout, LoftSurfacePayload};
     use crate::geometry::lofts::{LoftRevisionForm, LoftSection};
 
-    let section = || LoftSection {
-        entries: Vec::new(),
-    };
+    let section = || LoftSection::new();
     let closed = LoftClosure::Closed { interval: None };
     let wrapped = |interval| LoftClosure::Closed {
         interval: Some(interval),
@@ -1493,4 +1477,50 @@ fn a_loft_closure_states_only_what_its_own_record_holds() {
     assert!(!admits(revision(wrapped([Some(1.0), Some(0.0)]))));
     assert!(!admits(revision(closed)));
     assert!(!admits(revision(LoftClosure::Periodic {})));
+}
+
+#[test]
+fn an_extrusion_states_a_rising_directrix_interval() {
+    use super::{ExtrusionSurfaceConstruction, ProceduralGeometryError};
+    use crate::ids::CurveId;
+    use crate::math::Vector3;
+
+    let extrusion = |interval| {
+        ExtrusionSurfaceConstruction::try_new(
+            CurveId::mint("test:model:curve#directrix").unwrap(),
+            Some(interval),
+            Vector3::new(0.0, 0.0, 1.0),
+            None,
+            None,
+        )
+    };
+    assert!(extrusion([0.0, 1.0]).is_ok());
+    for refused in [[1.0, 0.0], [1.0, 1.0]] {
+        assert_eq!(
+            extrusion(refused).unwrap_err(),
+            ProceduralGeometryError::Payload(
+                "Extrusion.parameter_interval must be finite and strictly increasing"
+            )
+        );
+    }
+}
+
+#[test]
+fn extrusion_refuses_zero_direction_and_compound_surface_refuses_empty_components() {
+    use super::{CompoundSurfacePayload, ExtrusionSurfaceConstruction};
+    use crate::ids::CurveId;
+    use crate::math::Vector3;
+
+    assert!(ExtrusionSurfaceConstruction::try_new(
+        CurveId::mint("test:model:curve#directrix").unwrap(),
+        None,
+        Vector3::new(0.0, 0.0, 0.0),
+        None,
+        None,
+    )
+    .is_err());
+    assert!(matches!(
+        CompoundSurfacePayload::try_new(Vec::new(), None),
+        Err(crate::geometry::legacy_cache::ProceduralGeometryError::Payload(_))
+    ));
 }

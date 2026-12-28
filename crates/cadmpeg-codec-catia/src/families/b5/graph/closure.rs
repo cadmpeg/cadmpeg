@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use super::B5Record;
 use crate::families::object_frames::{
-    insert_frame, object_stream_frames, object_stream_run_ranges, ObjectFrame,
+    insert_frame, object_stream_frames, object_stream_run_ranges,
 };
 
 pub(in crate::families) struct SurfaceClosure {
@@ -27,7 +27,7 @@ pub(in crate::families) fn surface_closure(
             if frame.family == 0xb5 && frame.class == 0x5f && tags.contains(&frame.object_id) {
                 faces.push(frame);
             }
-            if is_surface_geometry(frame) {
+            if super::is_targeted_geometry_class(frame.family, frame.class) {
                 insert_frame(&mut frames, stream, frame);
             }
         }
@@ -61,11 +61,6 @@ pub(in crate::families) fn surface_closure(
         bytes.extend_from_slice(&stream[start..end]);
     }
     (!bindings.is_empty()).then_some(SurfaceClosure { bindings, bytes })
-}
-
-fn is_surface_geometry(frame: ObjectFrame) -> bool {
-    super::is_targeted_geometry_class(frame.family, frame.class)
-        || frame.family == 0xb5 && frame.class == 0x3d
 }
 
 fn references(record: &B5Record) -> Vec<u32> {

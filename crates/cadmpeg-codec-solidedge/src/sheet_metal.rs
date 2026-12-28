@@ -13,13 +13,16 @@ use crate::container::DocStreams;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::expr::{AddOp, BendVariable, Expression, MulOp, Neutral, Node};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::{FeatureId, SheetMetalRuleId};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::sheet_metal::{
-    BendAllowance, BendSpec, NormalSide, Relief, SheetMetal, SheetMetalKind, SheetMetalRule,
+    AngleRange, BendAllowance, BendEquations, BendQuantity, BendSpec, BendTableAngle, NormalSide,
+    Relief, SheetMetal, SheetMetalKind, SheetMetalRule,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::design::units::{Unit, UnitSymbol};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
@@ -32,7 +35,7 @@ use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
 use crate::sketches::{tab_profiles, BASE_TAB_FUNCTION, INSERT_BEND_FUNCTION, TAB_FUNCTION};
 use crate::slots::ScalarSlot::{Double, Measure};
-use crate::slots::{is, SIDE_AGAINST, SIDE_ALONG};
+use crate::slots::{is, single_side};
 use crate::units::MM_PER_M;
 use cadmpeg_ir::design::ops::sheet_metal::RadiusSide;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
@@ -196,6 +199,49 @@ fn option_key(name: &str) -> Option<CodecName> {
     CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), name)
 }
 
+/// How the bend method `method` finds the flat length of a bend from the stored
+/// `value` that it selects (§15.1). `None` for another method.
+fn allowance(method: f64, value: f64) -> Option<BendAllowance> {
+    if is(method, METHOD_NEUTRAL_FACTOR) {
+        return FiniteReal::new(value)
+            .map(|factor| BendAllowance::KFactor(Dimension::Literal(factor)));
+    }
+    let length = Node::stored(value * MM_PER_M, UnitSymbol::Mm.into())?;
+    let zone = if is(method, METHOD_BEND_DEDUCTION) {
+        let sharp = Node::add(
+            Node::Bend(BendVariable::InsideRadius),
+            AddOp::Add,
+            Node::Bend(BendVariable::Thickness),
+        );
+        let faces = Node::mul(Node::literal(2.0, Unit::default())?, MulOp::Multiply, sharp);
+        Node::add(faces, AddOp::Subtract, length)
+    } else if is(method, METHOD_BEND_ALLOWANCE) {
+        length
+    } else {
+        return None;
+    };
+    let range = AngleRange {
+        from: Angle::new(0.0)?,
+        from_inclusive: false,
+        to: Angle::new(std::f64::consts::TAU)?,
+        to_inclusive: true,
+        value: Expression::Neutral(Neutral(zone)),
+    };
+    Some(BendAllowance::Equations(BendEquations {
+        ranges: vec![range],
+        ..BendEquations::new(BendQuantity::Allowance, BendTableAngle::Deflection)
+    }))
+}
+
+/// The rule that a feature without an own value follows.
+fn governing_rule(ir: &CadIr) -> Option<&SheetMetalRule> {
+    ir.design.sheet_metal_rules.first()
+}
+
+fn governing_rule_id(ir: &CadIr) -> Option<SheetMetalRuleId> {
+    governing_rule(ir).map(|rule| rule.id.clone())
+}
+
 fn rule(
     values: &Variables,
     scope: &ProductDefinitionId,
@@ -237,49 +283,45 @@ fn rule(
         ..Relief::new()
     });
     let method = values[BEND_METHOD];
-    let allowance = match (method, values[NEUTRAL_FACTOR]) {
-        (Some(code), Some(factor)) if is(code, METHOD_NEUTRAL_FACTOR) => {
-            FiniteReal::new(factor).map(|factor| BendAllowance::KFactor(Dimension::Literal(factor)))
+    let selected = match method {
+        // A table that lists only the neutral factor uses it.
+        None if values[BEND_DEDUCTION].is_none() && values[BEND_ALLOWANCE].is_none() => {
+            Some((METHOD_NEUTRAL_FACTOR, NEUTRAL_FACTOR))
         }
-        (Some(code), None) if is(code, METHOD_NEUTRAL_FACTOR) => {
-            losses.push(SolidEdgeLossCode::SheetMetalBendMethodUnread.note(
-                "the bend method is the neutral factor and the table lists no neutral factor; the \
-                 rule states no bend allowance",
-            ));
-            None
-        }
-        (Some(code), _) if is(code, METHOD_BEND_DEDUCTION) || is(code, METHOD_BEND_ALLOWANCE) => {
-            let (method, option) = if is(code, METHOD_BEND_DEDUCTION) {
-                ("bend deduction", "bend_deduction")
-            } else {
-                ("bend allowance", "bend_allowance")
-            };
-            losses.push(SolidEdgeLossCode::SheetMetalBendValueUnstated.note(format!(
-                "the bend method is the {method}, which the rule states only as the native option \
-                 {option}; the rule states no bend allowance"
-            )));
-            None
-        }
-        (Some(code), _) => {
-            losses.push(SolidEdgeLossCode::SheetMetalBendMethodUnread.note(format!(
-                "the bend method {code} is not a method of §15.1; the rule states no bend \
-                 allowance"
-            )));
-            None
-        }
-        (None, Some(factor))
-            if values[BEND_DEDUCTION].is_none() && values[BEND_ALLOWANCE].is_none() =>
-        {
-            FiniteReal::new(factor).map(|factor| BendAllowance::KFactor(Dimension::Literal(factor)))
-        }
-        (None, _) => {
-            losses.push(
-                SolidEdgeLossCode::SheetMetalBendMethodUnread
-                    .note("the table lists no bend method; the rule states no bend allowance"),
-            );
-            None
-        }
+        None => None,
+        Some(code) => [
+            (METHOD_NEUTRAL_FACTOR, NEUTRAL_FACTOR),
+            (METHOD_BEND_DEDUCTION, BEND_DEDUCTION),
+            (METHOD_BEND_ALLOWANCE, BEND_ALLOWANCE),
+        ]
+        .into_iter()
+        .find(|(known, _)| is(code, *known)),
     };
+    let value = selected.and_then(|(_, index)| values[index]);
+    let allowance = selected
+        .zip(value)
+        .and_then(|((method, _), value)| allowance(method, value));
+    if allowance.is_none() {
+        let (loss, reason) = match (method, selected, value) {
+            (_, Some(_), Some(value)) => (
+                SolidEdgeLossCode::SheetMetalBendValueUnstated,
+                format!("the bend value {value} gives no length in millimetres"),
+            ),
+            (Some(code), Some(_), None) => (
+                SolidEdgeLossCode::SheetMetalBendMethodUnread,
+                format!("the table lists no value of the bend method {code}"),
+            ),
+            (Some(code), None, _) => (
+                SolidEdgeLossCode::SheetMetalBendMethodUnread,
+                format!("the bend method {code} is not a method of §15.1"),
+            ),
+            (None, ..) => (
+                SolidEdgeLossCode::SheetMetalBendMethodUnread,
+                "the table lists no bend method".to_owned(),
+            ),
+        };
+        losses.push(loss.note(format!("{reason}; the rule states no bend allowance")));
+    }
     let mut source_settings = NativeOptions::new();
     if let Some(code) = method
         .and_then(code_of)
@@ -396,12 +438,12 @@ fn wall(
             native_options.insert(key, NativeOption::Real(Dimension::Literal(value)));
         }
         None
-    } else if is(side_raw, SIDE_ALONG) {
-        Some(NormalSide::Along)
-    } else if is(side_raw, SIDE_AGAINST) {
-        Some(NormalSide::Against)
     } else {
-        return Err(format!("the side value {side_raw} is not 1 or 2"));
+        Some(if single_side(side_raw)? {
+            NormalSide::Against
+        } else {
+            NormalSide::Along
+        })
     };
     Ok(FeatureOperation::SheetMetal(Box::new(SheetMetal {
         native_options,
@@ -409,11 +451,7 @@ fn wall(
             profile: selection,
             thickness: Some(thickness),
             side,
-            rule: ir
-                .design
-                .sheet_metal_rules
-                .first()
-                .map(|rule| rule.id.clone()),
+            rule: governing_rule_id(ir),
         })
     })))
 }

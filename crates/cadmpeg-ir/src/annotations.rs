@@ -19,7 +19,8 @@ mod key;
 mod named;
 mod sparse;
 pub use key::{AnnotationKey, AnnotationTarget, Qualifier};
-pub(crate) use named::{delta_records_map, deltas, design_and_process_records_set, Removed};
+#[doc(hidden)]
+pub use named::{delta_records_map, deltas, design_and_process_records_set, Removed};
 pub use sparse::{PreparedAnnotationDelta, SparseAnnotationTransaction};
 
 /// Document-wide provenance and exactness tables keyed by annotation key.
@@ -52,13 +53,13 @@ pub struct Annotations {
 /// Candidate annotation tables held until a transaction commits or is discarded.
 #[derive(Debug)]
 pub struct AnnotationTransaction {
-    annotations: Annotations,
+    builder: AnnotationBuilder<TransactionStorage>,
 }
 
 impl AnnotationTransaction {
     /// Read the candidate annotation tables.
     pub fn annotations(&self) -> &Annotations {
-        &self.annotations
+        self.builder.annotations()
     }
 
     /// Apply mutations to the candidate tables. A failed mutation discards them.
@@ -66,16 +67,12 @@ impl AnnotationTransaction {
         mut self,
         apply: impl FnOnce(&mut Annotations) -> Result<T, E>,
     ) -> Result<(T, Self), E> {
-        let result = apply(&mut self.annotations);
-        if result.is_err() {
-            self.annotations = Annotations::default();
-        }
-        Ok((result?, self))
+        apply(&mut self.builder.state.annotations).map(|value| (value, self))
     }
 
     /// Transfer the candidate tables to the document.
     pub fn into_retained(self) -> Annotations {
-        self.annotations
+        self.builder.into_retained().build()
     }
 }
 
@@ -289,13 +286,12 @@ impl JsonSchema for NonEmptyMap {
     }
 
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        let mut schema = BTreeMap::<FieldName, Exactness>::json_schema(generator);
-        schema.insert(
-            "description".into(),
-            "Field exactness overrides, at least one.".into(),
-        );
-        schema.insert("minProperties".into(), 1.into());
-        schema
+        crate::constrained_json_schema::<BTreeMap<FieldName, Exactness>>(
+            generator,
+            "Field exactness overrides, at least one.",
+            "minProperties",
+            1,
+        )
     }
 }
 
@@ -567,8 +563,7 @@ impl<Storage: AnnotationStorage> AnnotationBuilder<Storage> {
 
     /// Remove annotations for an entity.
     pub fn remove_entity(&mut self, id: &str) {
-        self.state.annotations.provenance.remove(id);
-        self.state.annotations.exactness.remove(id);
+        self.state.annotations.remove_record(id);
     }
 }
 
@@ -712,7 +707,10 @@ impl Annotations {
     /// Copy the annotation tables into a transaction.
     pub fn copy_transaction(&self) -> AnnotationTransaction {
         AnnotationTransaction {
-            annotations: self.clone(),
+            builder: AnnotationBuilder {
+                state: AnnotationState::resume(self.clone()),
+                storage: std::marker::PhantomData,
+            },
         }
     }
 

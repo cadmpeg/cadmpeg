@@ -594,8 +594,26 @@ fn a_pattern_key_is_the_step_of_each_direction() {
     assert_eq!(pattern(rows().one("i", 42), "2-0"), None);
     let turn = NamedEntity::new(PATTERN, "CircPattern").one("Direction", 4);
     assert_eq!(pattern(turn, "1-3"), Some(vec![3, 1]));
-    let points = NamedEntity::new(PATTERN, "UserPattern");
-    assert_eq!(pattern(points, "2-0"), None);
+    let points = NamedEntity::new(PATTERN, "UserPattern")
+        .list("VertexList", &[10, 11, 12])
+        .property("InstanceNumberList", Property::Integers(vec![1, 2, 4]));
+    assert_eq!(pattern(points.clone(), "1-0"), Some(vec![1]));
+    assert_eq!(pattern(points.clone(), "2-0"), Some(vec![2]));
+    assert_eq!(pattern(points.clone(), "4-0"), Some(vec![3]));
+    assert_eq!(pattern(points.clone(), "0-0"), None);
+    assert_eq!(pattern(points.clone(), "2-1"), None);
+    assert_eq!(pattern(points.clone(), "3-0"), None);
+    assert_eq!(pattern(points, "-1-0"), None);
+    let duplicate = NamedEntity::new(PATTERN, "UserPattern")
+        .list("VertexList", &[10, 11, 12])
+        .property("InstanceNumberList", Property::Integers(vec![1, 2, 2]));
+    assert_eq!(pattern(duplicate, "2-0"), None);
+    let mismatched = NamedEntity::new(PATTERN, "UserPattern")
+        .list("VertexList", &[10, 11])
+        .property("InstanceNumberList", Property::Integers(vec![1, 2, 4]));
+    assert_eq!(pattern(mismatched, "2-0"), None);
+    let unlisted = NamedEntity::new(PATTERN, "UserPattern").list("VertexList", &[10, 11, 12]);
+    assert_eq!(pattern(unlisted, "2-0"), None);
 }
 
 #[test]

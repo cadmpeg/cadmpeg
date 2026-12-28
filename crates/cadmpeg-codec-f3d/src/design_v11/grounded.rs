@@ -200,7 +200,7 @@ fn pins(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote>) -> Pins {
                 if target.linked && !released {
                     linked.push(feature_id.clone());
                 } else if !released {
-                    let nested = places.owners.get(&target.occurrence).copied() != scope;
+                    let nested = places.owner(&target.occurrence) != scope;
                     pins.fixed
                         .entry(target.occurrence)
                         .or_default()
@@ -322,13 +322,8 @@ fn selection(mut path: OccurrencePath, below: &[String]) -> Option<NativeOption>
     SetSelection::named(
         Anchor::Input,
         vec![Picked {
-            target: PickTarget::Component,
             context: Some(PickContext::Occurrence(path)),
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
+            ..Picked::new(PickTarget::Component)
         }],
     )
     .ok()

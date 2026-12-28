@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse typed Design body-presentation and browser-node records.
 
-use crate::design::decode::scopes::shared_frames::zeros_in;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
+use cadmpeg_f3d_native::bytes::zeros_in;
 
 use std::collections::HashMap;
 
@@ -579,11 +579,10 @@ fn valid_body_scene_node(
 }
 
 fn entity_types(meta: &crate::metastream::MetaStream) -> HashMap<u64, (&str, u32)> {
-    cadmpeg_core::decode::unique_entries(meta.types.iter().flat_map(|row| {
-        row.entities
-            .values()
-            .map(move |entity| (*entity, (row.type_guid.as_str(), row.version)))
-    }))
+    crate::metastream::sole_types(&meta.types)
+        .into_iter()
+        .map(|(entity, row)| (entity, (row.type_guid.as_str(), row.version)))
+        .collect()
 }
 
 /// The marker strings of the material libraries that an envelope names.
@@ -935,13 +934,8 @@ fn record_tail_visual_offset(
             continue;
         };
         let gap = bytes.get(name_end..marker_at)?;
-        let zeros_only = gap.iter().all(|byte| *byte == 0);
-        let opacity_tail = gap.len() >= OPACITY_ONE.len()
-            && gap[gap.len() - OPACITY_ONE.len()..] == OPACITY_ONE
-            && gap[..gap.len() - OPACITY_ONE.len()]
-                .iter()
-                .all(|byte| *byte == 0);
-        if zeros_only || opacity_tail {
+        let gap = gap.strip_suffix(&OPACITY_ONE).unwrap_or(gap);
+        if zeros_in(gap, 0..gap.len()) {
             return skip_zeros_capped(bytes, marker_at + len, end, 12);
         }
     }

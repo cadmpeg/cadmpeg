@@ -58,12 +58,7 @@ fn inspect_parses_alternate_delimiters_and_cross_card_hollerith() {
     );
     let bytes = fixed_ascii_with_global(global.as_bytes());
 
-    let summary = IgesCodec
-        .inspect(
-            &mut Cursor::new(bytes),
-            &cadmpeg_core::decode::InspectOptions::default(),
-        )
-        .unwrap();
+    let summary = crate::test_support::inspect_default(&bytes);
 
     assert!(summary.notes.contains(&"parameter_delimiter=^".into()));
     assert!(summary.notes.contains(&"record_delimiter=!".into()));
@@ -338,7 +333,7 @@ fn unreadable_global_metadata_suffix_keeps_geometry_and_exact_source() {
                         .any(|loss| loss.code == IgesLossCode::GlobalNoncanonicalFraming.kind()),
                     "field {field}: {value}"
                 );
-                assert!(cadmpeg_ir::validate_neutral(recovered.ir())
+                assert!(cadmpeg_check::validate::validate_neutral(recovered.ir())
                     .unwrap()
                     .is_ok());
             }

@@ -89,7 +89,7 @@ fn checked_vertex_lanes_pair_without_retesting_coordinates() {
         .map(|point| FinitePoint3::new(point).unwrap())
         .collect::<Vec<_>>();
     let normals = vec![FiniteVector3::from(UnitVector3::Z_AXIS); positions.len()];
-    let mesh = TessellationMesh::from_checked_list_lanes(
+    let mesh = TessellationMesh::from_list_lanes(
         positions.clone(),
         vec![[0, 1, 2]],
         Some(normals.clone()),
@@ -106,11 +106,8 @@ fn checked_vertex_lanes_pair_without_retesting_coordinates() {
         tessellation.vertex_normals(),
         vec![Vector3::new(0.0, 0.0, 1.0); 4]
     );
-    let refusal = TessellationMesh::from_checked_list_lanes(
-        positions,
-        vec![[0, 1, 2]],
-        Some(normals[..3].to_vec()),
-    );
+    let refusal =
+        TessellationMesh::from_list_lanes(positions, vec![[0, 1, 2]], Some(normals[..3].to_vec()));
     assert_eq!(
         refusal.unwrap_err().to_string(),
         "4 vertex/vertices against 3 vertex normal(s)"
@@ -124,8 +121,8 @@ fn group(source_id: Option<&str>, triangles: Vec<u32>) -> TessellationTriangleGr
 fn assignment(source_id: Option<&str>, triangles: Vec<u32>) -> TessellationTextureAssignment {
     TessellationTextureAssignment {
         source_id: source_id.map(str::to_owned),
-        texture: "test:mesh:asset#0".try_into().unwrap(),
         triangles,
+        ..TessellationTextureAssignment::new("test:mesh:asset#0".try_into().unwrap())
     }
 }
 
@@ -519,11 +516,11 @@ fn the_wire_spells_the_shading_by_name() {
     assert!(TessellationMesh::from_list_lanes(
         base.mesh().clone().into_raw().vertices(),
         base.triangles(),
-        Some(Vec::new()),
+        Some(Vec::<Vector3>::new()),
     )
     .is_err());
     assert!(matches!(
-        TessellationMesh::from_list_lanes(
+        TessellationMesh::<_, Vector3>::from_list_lanes(
             base.mesh().clone().into_raw().vertices(),
             base.triangles(),
             None
@@ -746,8 +743,6 @@ fn coordinates(
     count: usize,
 ) -> TextureCoordinates {
     TextureCoordinates {
-        name: cadmpeg_core::text::NonBlankString::new(name.to_owned()).unwrap(),
-        addressing,
         values: (0..count)
             .map(|index| {
                 FinitePoint2::new(crate::math::Point2::new(
@@ -757,6 +752,10 @@ fn coordinates(
                 .unwrap()
             })
             .collect(),
+        ..TextureCoordinates::new(
+            cadmpeg_core::text::NonBlankString::new(name.to_owned()).unwrap(),
+            addressing,
+        )
     }
 }
 
@@ -781,8 +780,8 @@ fn texture_coordinates_hold_one_value_per_vertex_or_corner_under_unique_names() 
 fn colors(addressing: ColorAddressing, count: usize) -> MeshColors {
     let red = crate::topology::Color::new(1.0, 0.0, 0.0, 1.0).unwrap();
     MeshColors {
-        addressing,
         values: vec![red; count],
+        ..MeshColors::new(addressing)
     }
 }
 
@@ -822,19 +821,33 @@ fn colors_hold_one_value_per_element_of_their_addressing() {
         .clone()
         .with_colors(Some(colors(Triangle, 2)))
         .is_err());
-    assert!(strips.with_colors(Some(colors(Corner, 6))).is_err());
+    assert!(strips.clone().with_colors(Some(colors(Corner, 6))).is_err());
+    assert!(strips
+        .clone()
+        .with_texture_coordinates(vec![coordinates(
+            "uv",
+            TextureCoordinateAddressing::Vertex,
+            4
+        )])
+        .is_ok());
+    assert!(strips
+        .with_texture_coordinates(vec![coordinates(
+            "uv",
+            TextureCoordinateAddressing::Corner,
+            6
+        )])
+        .is_err());
 }
 
 #[test]
 fn a_tessellation_writes_the_state_it_names_and_refuses_a_null_one() {
     let mut value = mesh();
     assert!(json::to_value(&value).unwrap().get("state").is_none());
-    value.state = Some(crate::design::refs::StateRef {
-        configuration: None,
-        of: crate::design::refs::Evaluated::Tool(
+    value.state = Some(crate::design::refs::StateRef::new(
+        crate::design::refs::Evaluated::Tool(
             crate::design::ids::FeatureId::mint("test:design:feature#3").unwrap(),
         ),
-    });
+    ));
     let wire = json::to_value(&value).unwrap();
     assert_eq!(
         wire["state"],

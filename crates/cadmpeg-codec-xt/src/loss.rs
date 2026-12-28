@@ -37,6 +37,8 @@ pub(crate) enum XtLossCode {
     TopologyEdgeIntervalReanchored,
     TopologyEdgeIntervalOffChart,
     TopologyEdgeIntervalDropped,
+    TopologyRingEdgeStartConflict,
+    TopologyPcurveIntervalDropped,
     KernelSchemaBaseUnestablished,
     KernelSchemaFieldsAssumed,
     SourceKernelDialectUnverified,
@@ -75,6 +77,7 @@ pub(crate) enum XtLossCode {
     WriterFaceOmitted,
     WriterEdgeCurveOmitted,
     WriterPcurveFitted,
+    WriterCurveFitted,
     WriterEdgeIntervalFromVertices,
 }
 
@@ -97,6 +100,8 @@ impl XtLossCode {
         Self::TopologyEdgeIntervalReanchored,
         Self::TopologyEdgeIntervalOffChart,
         Self::TopologyEdgeIntervalDropped,
+        Self::TopologyRingEdgeStartConflict,
+        Self::TopologyPcurveIntervalDropped,
         Self::KernelSchemaBaseUnestablished,
         Self::KernelSchemaFieldsAssumed,
         Self::SourceKernelDialectUnverified,
@@ -135,6 +140,7 @@ impl XtLossCode {
         Self::WriterFaceOmitted,
         Self::WriterEdgeCurveOmitted,
         Self::WriterPcurveFitted,
+        Self::WriterCurveFitted,
         Self::WriterEdgeIntervalFromVertices,
     ];
 
@@ -156,6 +162,8 @@ impl XtLossCode {
             Self::TopologyEdgeIntervalReanchored => "topology.edge-interval-reanchored",
             Self::TopologyEdgeIntervalOffChart => "topology.edge-interval-off-chart",
             Self::TopologyEdgeIntervalDropped => "topology.edge-interval-dropped",
+            Self::TopologyRingEdgeStartConflict => "topology.ring-edge-start-conflict",
+            Self::TopologyPcurveIntervalDropped => "topology.pcurve-interval-dropped",
             Self::KernelSchemaBaseUnestablished => "kernel.schema-base-unestablished",
             Self::KernelSchemaFieldsAssumed => "kernel.schema-fields-assumed",
             Self::SourceKernelDialectUnverified => "source.kernel-dialect-unverified",
@@ -194,6 +202,7 @@ impl XtLossCode {
             Self::WriterFaceOmitted => "writer.face-omitted",
             Self::WriterEdgeCurveOmitted => "writer.edge-curve-omitted",
             Self::WriterPcurveFitted => "writer.pcurve-fitted",
+            Self::WriterCurveFitted => "writer.curve-fitted",
             Self::WriterEdgeIntervalFromVertices => "writer.edge-interval-from-vertices",
         }
     }
@@ -216,6 +225,8 @@ impl XtLossCode {
             | Self::TopologyEdgeIntervalReanchored
             | Self::TopologyEdgeIntervalOffChart
             | Self::TopologyEdgeIntervalDropped
+            | Self::TopologyRingEdgeStartConflict
+            | Self::TopologyPcurveIntervalDropped
             | Self::KernelSchemaBaseUnestablished
             | Self::KernelSchemaFieldsAssumed
             | Self::SourceKernelDialectUnverified
@@ -254,6 +265,7 @@ impl XtLossCode {
             | Self::WriterFaceOmitted
             | Self::WriterEdgeCurveOmitted
             | Self::WriterPcurveFitted
+            | Self::WriterCurveFitted
             | Self::WriterEdgeIntervalFromVertices => Severity::Warning,
         }
     }
@@ -280,6 +292,8 @@ impl XtLossCode {
             | Self::TopologyEdgeIntervalReanchored
             | Self::TopologyEdgeIntervalOffChart
             | Self::TopologyEdgeIntervalDropped
+            | Self::TopologyRingEdgeStartConflict
+            | Self::TopologyPcurveIntervalDropped
             | Self::KernelSchemaBaseUnestablished
             | Self::SourceTextStreamStopped
             | Self::SourceBareStreamUnframed
@@ -296,6 +310,7 @@ impl XtLossCode {
             | Self::WriterFaceOmitted
             | Self::WriterEdgeCurveOmitted
             | Self::WriterPcurveFitted
+            | Self::WriterCurveFitted
             | Self::WriterEdgeIntervalFromVertices => LossTaxonomy::GeometryNotTransferred,
             Self::AssemblyInstanceUnplaced
             | Self::AssemblyPlacementAssumed
@@ -338,9 +353,6 @@ pub(crate) fn give_up_note(fact: &XtLoss) -> LossNote {
 
 pub(crate) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
     use XtLossCode as Code;
-    if !fact.states_loss() {
-        return None;
-    }
     let code = match fact {
         XtLoss::PrimaryFamilyUnread { kind, .. } if TRANSFERRED_FAMILIES.contains(kind) => {
             return None
@@ -387,6 +399,8 @@ pub(crate) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
         XtLoss::EdgeIntervalReanchored { .. } => Code::TopologyEdgeIntervalReanchored,
         XtLoss::EdgeIntervalOffChart { .. } => Code::TopologyEdgeIntervalOffChart,
         XtLoss::EdgeIntervalDropped { .. } => Code::TopologyEdgeIntervalDropped,
+        XtLoss::RingEdgeStartConflict { .. } => Code::TopologyRingEdgeStartConflict,
+        XtLoss::PcurveIntervalDropped { .. } => Code::TopologyPcurveIntervalDropped,
     };
     Some(code.note(fact.to_string()))
 }

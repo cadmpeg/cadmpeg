@@ -68,7 +68,7 @@ pub(crate) fn refdim(r: &mut Reader<'_>) -> Res<V> {
             return Err(bad(format!("reference dimension label values at +{}", r.p)));
         };
         let values = r.slice(r.p, end - r.p).to_vec();
-        r.p = end;
+        r.jump(end)?;
         return Ok(V::map([
             ("kind", V::from(kind)),
             ("id", V::from(id)),

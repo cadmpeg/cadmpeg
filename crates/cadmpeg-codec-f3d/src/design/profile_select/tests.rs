@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::scope_members::Operands;
 use crate::test_support::stream_sketch_curve;
 
 use super::{
@@ -16,7 +17,7 @@ use crate::design::sketches::{
     SpatialSketchEntityUse, SpatialSketchGeometry, SpatialSketchProfile,
 };
 use crate::record_ids::{neutral_sketch_id, neutral_spatial_sketch_id};
-use cadmpeg_f3d_native::ids::{neutral_sketch_curve_id, neutral_spatial_sketch_curve_id};
+use cadmpeg_f3d_native::ids::neutral_sketch_curve_id;
 use cadmpeg_f3d_native::records::{
     sketch_geometry::SketchCurveIdentity,
     sketch_placement::DesignSketchPlacement,
@@ -51,6 +52,7 @@ mod native_profile_picks;
 mod only_profile;
 pub(super) mod resolution_rules;
 mod revolve_rings;
+mod section_bindings;
 pub(super) mod selection_fixtures;
 mod spatial_transition;
 mod typed_regions;
@@ -168,19 +170,21 @@ fn planar_resolution<'a>(
     sketch_entities: &'a [SketchEntity],
 ) -> SketchProfileResolution<'a> {
     SketchProfileResolution {
-        profile_curves: &[],
         entities: &[],
-        entity_selection_operands: operands,
-        placements,
-        curve_identities,
-        sketches,
-        sketch_entities,
-        spatial_sketches: &[],
-        spatial_sketch_entities: &[],
         histories: &[],
         scope_histories: no_scope_histories(),
         linear_tolerance: 1.0e-7,
         angular_tolerance: 1.0e-9,
+        paths: EntitySelectionPathResolution {
+            profile_curves: &[],
+            operands: Operands::held(operands),
+            placements,
+            curve_identities,
+            sketches,
+            sketch_entities,
+            spatial_sketches: &[],
+            spatial_sketch_entities: &[],
+        },
     }
 }
 
@@ -206,7 +210,7 @@ fn spatial_line(
     end: Point3,
 ) -> SpatialSketchEntity {
     SpatialSketchEntity::new(
-        neutral_spatial_sketch_curve_id(sketch, primary_id, 0),
+        neutral_sketch_curve_id(sketch, primary_id, 0),
         sketch.clone(),
         SpatialSketchGeometry::line(start, end).unwrap(),
     )
@@ -223,7 +227,7 @@ fn spatial_profile(
         primary_ids
             .iter()
             .map(|primary_id| SpatialSketchEntityUse {
-                entity: neutral_spatial_sketch_curve_id(sketch, *primary_id, 0),
+                entity: neutral_sketch_curve_id(sketch, *primary_id, 0),
                 reversed: false,
             })
             .collect(),
@@ -410,7 +414,7 @@ fn loft_spatial_profile_regions_collapse_coincident_curve_revisions() {
         stream_sketch_curve(31, 200, 0),
         stream_sketch_curve(32, 201, 0),
     ];
-    let entity_id = |primary| neutral_spatial_sketch_curve_id(&sketch_id, primary, 0);
+    let entity_id = |primary| neutral_sketch_curve_id(&sketch_id, primary, 0);
     let circle = |primary, radius, normal| {
         SpatialSketchEntity::new(
             entity_id(primary),
@@ -512,19 +516,21 @@ fn loft_spatial_profile_regions_collapse_coincident_curve_revisions() {
     .unwrap();
     let placements = [placement];
     let resolution = SketchProfileResolution {
-        profile_curves: &[],
         entities: &[],
-        entity_selection_operands: &[],
-        placements: &placements,
-        curve_identities: &curves,
-        sketches: &[],
-        sketch_entities: &[],
-        spatial_sketches: &spatial_sketches,
-        spatial_sketch_entities: &spatial_entities,
         histories: &[],
         scope_histories: &HashMap::new(),
         linear_tolerance: 1.0e-7,
         angular_tolerance: 1.0e-9,
+        paths: EntitySelectionPathResolution {
+            profile_curves: &[],
+            operands: Operands::held(&[]),
+            placements: &placements,
+            curve_identities: &curves,
+            sketches: &[],
+            sketch_entities: &[],
+            spatial_sketches: &spatial_sketches,
+            spatial_sketch_entities: &spatial_entities,
+        },
     };
 
     assert_eq!(
@@ -606,7 +612,10 @@ fn loft_spatial_profile_regions_collapse_coincident_curve_revisions() {
     })
     .unwrap();
     let noncoincident_resolution = SketchProfileResolution {
-        spatial_sketch_entities: &noncoincident_entities,
+        paths: EntitySelectionPathResolution {
+            spatial_sketch_entities: &noncoincident_entities,
+            ..resolution.paths
+        },
         ..resolution
     };
     assert_eq!(
@@ -660,7 +669,7 @@ fn loft_multi_member_planar_entity_path_preserves_order_and_requires_complete_pr
         &sketch_entities,
     );
     assert_eq!(
-        resolve_entity_selection_path(&group, &resolution.path_resolution()),
+        resolve_entity_selection_path(&group, &resolution.paths),
         Some(
             PathCurves::sketch(
                 sketch.clone(),
@@ -682,7 +691,7 @@ fn loft_multi_member_planar_entity_path_preserves_order_and_requires_complete_pr
         &sketches,
         &sketch_entities,
     );
-    assert!(resolve_entity_selection_path(&group, &mixed_resolution.path_resolution()).is_none());
+    assert!(resolve_entity_selection_path(&group, &mixed_resolution.paths).is_none());
 
     let incomplete_resolution = planar_resolution(
         &operands,
@@ -691,9 +700,7 @@ fn loft_multi_member_planar_entity_path_preserves_order_and_requires_complete_pr
         &sketches,
         &sketch_entities,
     );
-    assert!(
-        resolve_entity_selection_path(&group, &incomplete_resolution.path_resolution()).is_none()
-    );
+    assert!(resolve_entity_selection_path(&group, &incomplete_resolution.paths).is_none());
 }
 
 #[test]
@@ -756,7 +763,7 @@ fn entity_selection_profile_requires_unique_profile_membership() {
     let operands = [operand(10, 0, 100), operand(11, 1, 200)];
     let resolution = EntitySelectionPathResolution {
         profile_curves: &[],
-        operands: &operands,
+        operands: Operands::held(&operands),
         placements: std::slice::from_ref(&placement),
         curve_identities: &curves,
         sketches: &sketches,
@@ -778,7 +785,7 @@ fn entity_selection_profile_requires_unique_profile_membership() {
     });
     let ambiguous_resolution = EntitySelectionPathResolution {
         profile_curves: &[],
-        operands: &operands,
+        operands: Operands::held(&operands),
         placements: std::slice::from_ref(&placement),
         curve_identities: &curves,
         sketches: &sketches,

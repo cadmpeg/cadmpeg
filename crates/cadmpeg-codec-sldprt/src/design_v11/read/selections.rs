@@ -27,6 +27,7 @@ use crate::resolved_features::side_generators::LaneTagClasses;
 use crate::resolved_features::stream_votes::StreamVotes;
 use crate::resolved_features::terminations::{compact_surface_selection_value, WalkedFace};
 use crate::sole;
+use crate::word::{is_class_token, CLASS_TAG_BIT};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -163,6 +164,14 @@ impl Read<'_> {
         active
             .filter(|lane| stored(lane))
             .or_else(|| self.lanes.iter().find(|lane| stored(lane)))
+    }
+
+    /// What the object of the flex `record` holds.
+    pub(in crate::design_v11) fn flex(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&crate::carchive::flex::WalkedFlex> {
+        self.held(record, |exact, lane, span| exact.flex(&lane.id, span))
     }
 
     pub(in crate::design_v11) fn body_retention(
@@ -403,6 +412,20 @@ impl Read<'_> {
         exact.mirror_plane(&lane.id, &record.name)
     }
 
+    /// The references that place the plane object that the mirror `record` names.
+    pub(in crate::design_v11) fn mirror_plane_references(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&[crate::carchive::reader::WalkedPlaneReference]> {
+        let crate::carchive::reader::WalkedEntity::Datum(number) = self.mirror_plane(record)?
+        else {
+            return None;
+        };
+        let exact = self.objects.witnessed.exact_profiles;
+        let lane = self.lane(|lane| exact.mirror_plane(&lane.id, &record.name).is_some())?;
+        exact.numbered_plane(&lane.id, *number)
+    }
+
     pub(in crate::design_v11) fn flat_face(&self, record: &records::Feature) -> Option<&Vec<u32>> {
         let exact = self.objects.witnessed.exact_profiles;
         let lane = self.lane(|lane| exact.flat_face(&lane.id, &record.name).is_some())?;
@@ -521,6 +544,17 @@ impl Read<'_> {
             exact.entities_in(&lane.id, span)
         })?;
         faces.iter().all(|face| face.names_face()).then_some(faces)
+    }
+
+    /// The faces that the object of the deform or freeform `record` names. It
+    /// names curves and points too.
+    pub(in crate::design_v11) fn deformed_faces(
+        &self,
+        record: &records::Feature,
+    ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
+        let (lane, span) = self.object_span(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        exact.faces_among(&lane.id, &span)
     }
 
     /// The faces that the object of the face deletion `record` names. The edges
@@ -1078,12 +1112,12 @@ fn post_stop_plane_face_markers(
         let tag_before = (h >= start + 2)
             .then(|| cadmpeg_core::decode::View::u16_le_at(payload, h - 2))
             .flatten()
-            .filter(|&tag| tag != 0xffff && (tag & 0x8000) != 0);
+            .filter(|&tag| is_class_token(tag));
         if !inline_face_ref && tag_before.is_none() {
             continue;
         }
         if let (Some(classes), Some(tag)) = (classes, tag_before) {
-            if let Some(known_name) = classes.get(&(tag & 0x7fff)) {
+            if let Some(known_name) = classes.get(&(tag & !CLASS_TAG_BIT)) {
                 if known_name != "moFaceRef_c" {
                     continue;
                 }
@@ -1102,8 +1136,8 @@ fn post_stop_plane_face_markers(
         }) || classes.is_some_and(|classes| {
             (lookback_start..tag_end).any(|pos| {
                 cadmpeg_core::decode::View::u16_le_at(payload, pos)
-                    .filter(|&tag| tag != 0xffff && (tag & 0x8000) != 0)
-                    .and_then(|tag| classes.get(&(tag & 0x7fff)))
+                    .filter(|&tag| is_class_token(tag))
+                    .and_then(|tag| classes.get(&(tag & !CLASS_TAG_BIT)))
                     .is_some_and(|name| {
                         matches!(name.as_str(), "moCompRefPlane_c" | "moFaceRefPlnData_c")
                     })

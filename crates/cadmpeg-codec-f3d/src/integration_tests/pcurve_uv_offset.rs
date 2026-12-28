@@ -85,7 +85,7 @@ fn pcurve_uv_offset_plane_endpoints_reach_edge_vertices() {
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .expect("plane offset decode");
     let report =
-        cadmpeg_ir::validate::validate_neutral(decoded.ir()).expect("plane offset validation");
+        cadmpeg_check::validate::validate_neutral(decoded.ir()).expect("plane offset validation");
     assert!(report.is_ok(), "{:?}", report.findings);
 }
 
@@ -127,10 +127,10 @@ fn pcurve_uv_offset_one_native_period_keeps_cylinder_points() {
     {
         assert!((b.u - a.u - std::f64::consts::TAU).abs() <= UV_TOLERANCE);
         assert_eq!(a.v, b.v);
-        let point_a = cadmpeg_ir::eval::decode::surface_point_solved(&ctx, support, a.u, a.v)
+        let point_a = cadmpeg_ir::eval::decode::surface_point(&ctx, support, a.u, a.v)
             .expect("cylinder point")
             .get();
-        let point_b = cadmpeg_ir::eval::decode::surface_point_solved(&ctx, support, b.u, b.v)
+        let point_b = cadmpeg_ir::eval::decode::surface_point(&ctx, support, b.u, b.v)
             .expect("periodic cylinder point")
             .get();
         assert!(point_a.distance(point_b) <= POINT_TOLERANCE_MM);

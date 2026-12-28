@@ -4,8 +4,8 @@
 use super::blends::RollingBallJetStations;
 use super::helix::HelixSurfaceConstruction;
 use super::legacy_cache::{
-    clear_revision_form_tolerance, write_contract_tolerance, CacheContractError, FitTolerance,
-    LegacyCache, LegacyCacheSlot, RevisionCacheWrite, ToleranceWrite, NO_LEGACY_SLOT,
+    write_revision_form_tolerance, CacheContractError, FitTolerance, LegacyCache, LegacyCacheSlot,
+    RevisionCacheWrite, ToleranceWrite, NO_LEGACY_SLOT,
 };
 use super::revision_forms::{
     RevisionCacheForm, RevisionCompoundLoftConstruction, RevisionG2BlendConstruction,
@@ -13,14 +13,13 @@ use super::revision_forms::{
 };
 use super::skin_surfaces::RevisionSkinConstruction;
 use super::tsplines::TSplineSurfaceConstruction;
-use super::OffsetAsm;
 use crate::ids::{CurveId, PcurveId, SurfaceId, UnknownId};
 use crate::math::Vector3;
 use crate::scalar::FiniteReal;
 use crate::transform::Transform;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 /// Mutually exclusive legacy and revision-gated exact-spline layouts.
 #[derive(
@@ -62,9 +61,16 @@ pub enum ExactSpline<R = f64> {
 }
 
 /// Neutral semantics for a procedural surface.
-#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    cadmpeg_derive::DeserializeTagged,
+    cadmpeg_derive::StructuralOrd,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[derive(cadmpeg_derive::Identities)]
 pub enum ProceduralSurfaceDefinition {
     /// Exact native NURBS surface with retained parameter fields.
@@ -173,7 +179,11 @@ pub enum ProceduralSurfaceDefinition {
         /// Second bounding curve of the ruled surface.
         second: CurveId,
         /// Solved-cache fit contract this construction states itself.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_cache"
+        )]
         cache: Option<LegacyCache>,
     },
     /// Rolling-ball or law-driven blend between two support surfaces.
@@ -183,87 +193,6 @@ pub enum ProceduralSurfaceDefinition {
     /// Preserved construction without a neutral interpretation.
     Unknown {
         /// Reference to the preserved raw source record, when retained.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        record: Option<UnknownId>,
-        /// Solved-cache fit contract this construction states itself.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        cache: Option<LegacyCache>,
-    },
-}
-
-#[derive(Deserialize)]
-#[serde(
-    remote = "ProceduralSurfaceDefinition",
-    tag = "kind",
-    rename_all = "snake_case",
-    deny_unknown_fields
-)]
-pub(super) enum ProceduralSurfaceDefinitionWire {
-    Exact(super::surface_payloads::ExactSurfacePayload),
-    Compound(super::surface_payloads::CompoundSurfacePayload),
-    SubSurface(super::surface_payloads::SubSurfaceConstruction),
-    Taper(super::surface_payloads::TaperSurfaceConstruction),
-    Loft(super::surface_payloads::LoftSurfacePayload),
-    CompoundLoft(super::surface_payloads::CompoundLoftSurfacePayload),
-    RevisionCompoundLoft {
-        construction: Box<RevisionCompoundLoftConstruction>,
-    },
-    ScaledCompoundLoft(super::surface_payloads::ScaledCompoundLoftSurfacePayload),
-    Skin(super::surface_payloads::SkinSurfacePayload),
-    RevisionSkin {
-        construction: Box<RevisionSkinConstruction>,
-    },
-    Law(super::surface_payloads::LawSurfacePayload),
-    Net(super::surface_payloads::NetSurfacePayload),
-    G2Blend(super::surface_payloads::G2BlendSurfacePayload),
-    RevisionG2Blend {
-        construction: Box<RevisionG2BlendConstruction>,
-    },
-    VariableBlend(super::surface_payloads::VariableBlendSurfacePayload),
-    VertexBlend(super::surface_payloads::VertexBlendSurfacePayload),
-    Extrusion(super::surface_payloads::ExtrusionSurfaceConstruction),
-    LinearSweep(super::surface_payloads::LinearSweepSurfaceConstruction),
-    Revolution(super::surface_payloads::RevolutionSurfaceConstruction),
-    AxisRevolution(super::surface_payloads::AxisRevolutionSurfaceConstruction),
-    Sum(super::surface_payloads::SumSurfaceConstruction),
-    Sweep(super::surface_payloads::SweepSurfacePayload),
-    TSpline {
-        construction: Box<TSplineSurfaceConstruction>,
-    },
-    Helix {
-        construction: Box<HelixSurfaceConstruction>,
-    },
-    Deformable(super::surface_payloads::DeformableSurfacePayload),
-    Offset(super::surface_payloads::OffsetSurfaceConstruction),
-    Subset(super::surface_payloads::SubsetSurfaceConstruction),
-    Replica {
-        source: SurfaceId,
-        transform: Transform,
-    },
-    ParallelOffset(super::surface_payloads::ParallelOffsetSurfaceConstruction),
-    DegenerateTorus {
-        select_outer: bool,
-    },
-    CurveBounded {
-        support: SurfaceId,
-        boundaries: Vec<CurveId>,
-        boundary_pcurves: Vec<PcurveId>,
-        implicit_outer: bool,
-    },
-    Ruled {
-        first: CurveId,
-        second: CurveId,
-        /// Solved-cache fit contract this construction states itself.
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "deserialize_cache"
-        )]
-        cache: Option<LegacyCache>,
-    },
-    Blend(super::surface_payloads::BlendSurfacePayload),
-    RollingBallJet(RollingBallJetStations),
-    Unknown {
         #[serde(
             default,
             skip_serializing_if = "Option::is_none",
@@ -280,116 +209,50 @@ pub(super) enum ProceduralSurfaceDefinitionWire {
     },
 }
 
-impl<'de> Deserialize<'de> for ProceduralSurfaceDefinition {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        ProceduralSurfaceDefinitionWire::deserialize(deserializer)
-    }
+macro_rules! dispatch_revision_cache {
+    ($self:expr, $cache_fn:ident, $form_fn:ident, $as_ref:ident $(, $m:ident)?) => {
+        match $self {
+            Self::Exact(payload) => payload.$cache_fn(),
+            Self::Taper(payload) => payload.$cache_fn(),
+            Self::Extrusion(payload) => payload.$cache_fn(),
+            Self::Revolution(payload) => payload.$cache_fn(),
+            Self::Sum(payload) => payload.$cache_fn(),
+            Self::Offset(payload) => payload.$cache_fn(),
+            Self::Loft(payload) => payload.$cache_fn(),
+            Self::RevisionCompoundLoft { construction } => Some(&$($m)? construction.cache),
+            Self::RevisionSkin { construction } => Some(&$($m)? construction.cache),
+            Self::RevisionG2Blend { construction } => Some(&$($m)? construction.cache),
+            Self::Sweep(payload) => payload.$cache_fn(),
+            Self::TSpline { construction } => construction
+                .cache
+                .$as_ref()
+                .and_then(super::legacy_cache::CacheContract::$form_fn)
+                .map(|form| &$($m)? form.cache),
+            Self::Deformable(payload) => payload.$cache_fn(),
+            Self::Blend(payload) => payload.$cache_fn(),
+            _ => None,
+        }
+    };
 }
 
 impl ProceduralSurfaceDefinition {
     pub(super) fn revision_cache(
         &self,
     ) -> Option<&RevisionCacheForm<RevisionSurfaceParameterization<FiniteReal>>> {
-        match self {
-            Self::Exact(payload) => payload.revision_cache(),
-            Self::Taper(definition_payload) => {
-                let revision_form = definition_payload.revision_form();
-                revision_form.as_ref().map(|form| &form.cache)
-            }
-            Self::Extrusion(definition_payload) => {
-                let revision_form = definition_payload.revision_form();
-                revision_form.as_ref().map(|form| &form.cache)
-            }
-            Self::Revolution(definition_payload) => {
-                let revision_form = definition_payload.revision_form();
-                revision_form.as_ref().map(|form| &form.cache)
-            }
-            Self::Sum(payload) => payload.revision_form().map(|form| &form.cache),
-            Self::Offset(payload) => match payload.asm() {
-                Some(OffsetAsm::Revision { form }) => Some(&form.cache),
-                _ => None,
-            },
-            Self::Loft(payload) => payload.revision_cache(),
-            Self::RevisionCompoundLoft { construction } => Some(&construction.cache),
-            Self::RevisionSkin { construction } => Some(&construction.cache),
-            Self::RevisionG2Blend { construction } => Some(&construction.cache),
-            Self::Sweep(payload) => payload.revision_cache(),
-            Self::TSpline { construction } => construction
-                .cache
-                .as_ref()
-                .and_then(super::legacy_cache::CacheContract::form)
-                .map(|form| &form.cache),
-            Self::Deformable(payload) => payload.revision_cache(),
-            Self::Blend(payload) => payload.revision_cache(),
-            Self::Compound(_)
-            | Self::SubSurface(_)
-            | Self::CompoundLoft(_)
-            | Self::ScaledCompoundLoft(_)
-            | Self::Skin(_)
-            | Self::Law(_)
-            | Self::Net(_)
-            | Self::G2Blend(_)
-            | Self::VariableBlend(_)
-            | Self::VertexBlend(_)
-            | Self::LinearSweep(_)
-            | Self::AxisRevolution(_)
-            | Self::Helix { .. }
-            | Self::Subset(_)
-            | Self::Replica { .. }
-            | Self::ParallelOffset(_)
-            | Self::DegenerateTorus { .. }
-            | Self::CurveBounded { .. }
-            | Self::Ruled { .. }
-            | Self::RollingBallJet(_)
-            | Self::Unknown { .. } => None,
-        }
+        dispatch_revision_cache!(self, revision_cache, form, as_ref)
+    }
+
+    pub(super) fn revision_cache_mut(
+        &mut self,
+    ) -> Option<&mut RevisionCacheForm<RevisionSurfaceParameterization<FiniteReal>>> {
+        dispatch_revision_cache!(self, revision_cache_mut, form_mut, as_mut, mut)
     }
 
     pub(super) fn write_revision_fit_tolerance(
         &mut self,
         write: ToleranceWrite,
     ) -> RevisionCacheWrite {
-        match self {
-            Self::Exact(payload) => payload.write_revision_fit_tolerance(write),
-            Self::Taper(payload) => payload.write_revision_fit_tolerance(write),
-            Self::Extrusion(payload) => payload.write_revision_fit_tolerance(write),
-            Self::Revolution(payload) => payload.write_revision_fit_tolerance(write),
-            Self::Sum(payload) => payload.write_revision_fit_tolerance(write),
-            Self::Offset(payload) => payload.write_revision_fit_tolerance(write),
-            Self::Loft(payload) => payload.write_revision_fit_tolerance(write),
-            Self::RevisionCompoundLoft { construction } => {
-                construction.cache.write_fit_tolerance(write)
-            }
-            Self::RevisionSkin { construction } => construction.cache.write_fit_tolerance(write),
-            Self::RevisionG2Blend { construction } => construction.cache.write_fit_tolerance(write),
-            Self::Sweep(payload) => payload.write_revision_fit_tolerance(write),
-            Self::TSpline { construction } => {
-                write_contract_tolerance(construction.cache.as_mut(), |form| &mut form.cache, write)
-            }
-            Self::Deformable(payload) => payload.write_revision_fit_tolerance(write),
-            Self::Blend(payload) => payload.write_revision_fit_tolerance(write),
-            Self::Compound(_)
-            | Self::SubSurface(_)
-            | Self::CompoundLoft(_)
-            | Self::ScaledCompoundLoft(_)
-            | Self::Skin(_)
-            | Self::Law(_)
-            | Self::Net(_)
-            | Self::G2Blend(_)
-            | Self::VariableBlend(_)
-            | Self::VertexBlend(_)
-            | Self::LinearSweep(_)
-            | Self::AxisRevolution(_)
-            | Self::Helix { .. }
-            | Self::Subset(_)
-            | Self::Replica { .. }
-            | Self::ParallelOffset(_)
-            | Self::DegenerateTorus { .. }
-            | Self::CurveBounded { .. }
-            | Self::Ruled { .. }
-            | Self::RollingBallJet(_)
-            | Self::Unknown { .. } => RevisionCacheWrite::NoForm,
-        }
+        write_revision_form_tolerance(self.revision_cache_mut(), write)
     }
 
     /// The support and signed distance of a uniform offset. The offset runs
@@ -457,24 +320,46 @@ impl ProceduralSurfaceDefinition {
     pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
         match self {
             Self::Exact(payload) => payload.legacy_cache_slot_mut(),
-            Self::Compound(payload) => Some(payload.legacy_cache_slot_mut()),
-            Self::Taper(payload) => payload.legacy_cache_slot_mut(),
+            Self::Compound(payload) => {
+                Some(LegacyCacheSlot::Optional(payload.legacy_cache_slot_mut()))
+            }
+            Self::Taper(payload) => payload
+                .legacy_cache_slot_mut()
+                .map(LegacyCacheSlot::Optional),
             Self::Loft(payload) => payload.legacy_cache_slot_mut(),
-            Self::CompoundLoft(payload) => Some(payload.legacy_cache_slot_mut()),
-            Self::ScaledCompoundLoft(payload) => Some(payload.legacy_cache_slot_mut()),
-            Self::Skin(payload) => Some(payload.legacy_cache_slot_mut()),
+            Self::CompoundLoft(payload) => {
+                Some(LegacyCacheSlot::Optional(payload.legacy_cache_slot_mut()))
+            }
+            Self::ScaledCompoundLoft(payload) => {
+                Some(LegacyCacheSlot::Optional(payload.legacy_cache_slot_mut()))
+            }
+            Self::Skin(payload) => Some(LegacyCacheSlot::Optional(payload.legacy_cache_slot_mut())),
             Self::Law(payload) => payload.legacy_cache_slot_mut(),
-            Self::Net(payload) => Some(payload.legacy_cache_slot_mut()),
-            Self::G2Blend(payload) => Some(payload.legacy_cache_slot_mut()),
-            Self::Extrusion(payload) => payload.legacy_cache_slot_mut(),
-            Self::Revolution(payload) => payload.legacy_cache_slot_mut(),
-            Self::Sum(payload) => payload.legacy_cache_slot_mut(),
+            Self::Net(payload) => Some(LegacyCacheSlot::Optional(payload.legacy_cache_slot_mut())),
+            Self::G2Blend(payload) => {
+                Some(LegacyCacheSlot::Optional(payload.legacy_cache_slot_mut()))
+            }
+            Self::Extrusion(payload) => payload
+                .legacy_cache_slot_mut()
+                .map(LegacyCacheSlot::Optional),
+            Self::Revolution(payload) => payload
+                .legacy_cache_slot_mut()
+                .map(LegacyCacheSlot::Optional),
+            Self::Sum(payload) => payload
+                .legacy_cache_slot_mut()
+                .map(LegacyCacheSlot::Optional),
             Self::Sweep(payload) => payload.legacy_cache_slot_mut(),
-            Self::TSpline { construction } => construction.legacy_cache_slot_mut(),
+            Self::TSpline { construction } => construction
+                .legacy_cache_slot_mut()
+                .map(LegacyCacheSlot::Optional),
             Self::Deformable(payload) => payload.legacy_cache_slot_mut(),
             Self::Offset(payload) => payload.legacy_cache_slot_mut(),
-            Self::Subset(payload) => Some(payload.legacy_cache_slot_mut()),
-            Self::Blend(payload) => payload.legacy_cache_slot_mut(),
+            Self::Subset(payload) => {
+                Some(LegacyCacheSlot::Optional(payload.legacy_cache_slot_mut()))
+            }
+            Self::Blend(payload) => payload
+                .legacy_cache_slot_mut()
+                .map(LegacyCacheSlot::Optional),
             Self::Ruled { cache, .. } | Self::Unknown { cache, .. } => {
                 Some(LegacyCacheSlot::Optional(cache))
             }
@@ -518,11 +403,10 @@ impl ProceduralSurfaceDefinition {
         if let Self::VariableBlend(payload) = self {
             return payload.construction().cache.fit_tolerance();
         }
-        match self.revision_cache() {
-            Some(RevisionCacheForm::SolvedCache { fit_tolerance }) => Some(*fit_tolerance),
-            Some(RevisionCacheForm::Parameterization(_)) => None,
-            None => self.legacy_cache().map(|cache| cache.fit_tolerance()),
-        }
+        self.revision_cache().map_or_else(
+            || self.legacy_cache().map(|cache| cache.fit_tolerance()),
+            RevisionCacheForm::fit_tolerance,
+        )
     }
 
     /// Change the effective fit tolerance without permitting a parameterized
@@ -534,15 +418,10 @@ impl ProceduralSurfaceDefinition {
         if let Self::VariableBlend(payload) = self {
             return payload.write_cache_fit_tolerance(value);
         }
-        if self.owns_revision_cache() {
-            return match value {
-                Some(value) => self
-                    .write_revision_fit_tolerance(ToleranceWrite::State(value))
-                    .into_set_result(),
-                None => clear_revision_form_tolerance(self.revision_cache()),
-            };
-        }
-        self.set_legacy_cache(value.map(LegacyCache::new))
+        self.write_revision_fit_tolerance(ToleranceWrite::State(value))
+            .or_legacy(value.is_some(), || {
+                self.set_legacy_cache(value.map(LegacyCache::new))
+            })
     }
 
     pub(super) fn scale_cache_fit_tolerance(
@@ -552,15 +431,11 @@ impl ProceduralSurfaceDefinition {
         if let Self::VariableBlend(payload) = self {
             return payload.scale_cache_fit_tolerance(scale);
         }
-        match self.write_revision_fit_tolerance(ToleranceWrite::Scale(scale)) {
-            RevisionCacheWrite::Written | RevisionCacheWrite::Parameterized => Ok(()),
-            RevisionCacheWrite::NoForm => self
-                .legacy_cache_slot_mut()
-                .map_or(Ok(()), |mut slot| slot.scale_fit_tolerance(scale)),
-            RevisionCacheWrite::InvalidValue(value) => {
-                Err(CacheContractError::InvalidValue { value })
-            }
-        }
+        self.write_revision_fit_tolerance(ToleranceWrite::Scale(scale))
+            .or_legacy(false, || {
+                self.legacy_cache_slot_mut()
+                    .map_or(Ok(()), |mut slot| slot.scale_fit_tolerance(scale))
+            })
     }
 }
 

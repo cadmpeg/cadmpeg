@@ -17,6 +17,7 @@ mod relation_text_functions;
 mod relations;
 mod rows;
 mod scan;
+mod whole_rows;
 
 fn single_unknown_block(left: &str, right: &str, dependency: &str) -> CurveExpressionSolveBlock {
     CurveExpressionSolveBlock {
@@ -54,7 +55,13 @@ fn evaluate_expression_program_details(
     external_symbols: &ExternalRelationSymbols,
 ) -> CurveExpressionEvaluation {
     crate::decode::with_service_context(|ctx| {
-        crate::curve::evaluate_expression_program_details(ctx, lines, model_name, external_symbols)
+        crate::curve::evaluate_expression_program_details(
+            ctx,
+            lines,
+            model_name,
+            None,
+            external_symbols,
+        )
     })
     .expect("test curve expression evaluation")
 }

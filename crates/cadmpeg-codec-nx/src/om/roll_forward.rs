@@ -164,18 +164,29 @@ fn operation_state_group_row_at(
     }
 }
 
+fn scan_operation_state_group(
+    bytes: &[u8],
+    at: usize,
+    end: usize,
+    base_offset: usize,
+    mut emit: impl FnMut(OperationStateGroupRow),
+) -> Option<(OperationStateGroupOpener, OperationStateGroupCount, usize)> {
+    let (opener, count, mut cursor) = operation_state_group_header_at(bytes, at)?;
+    for _ in 0..count.member_row_count() {
+        let (row, row_end) = operation_state_group_row_at(bytes, cursor, base_offset)?;
+        emit(row);
+        cursor = row_end;
+    }
+    (cursor <= end).then_some((opener, count, cursor))
+}
+
 pub(super) fn operation_state_group_end_at(
     bytes: &[u8],
     at: usize,
     end: usize,
     base_offset: usize,
 ) -> Option<usize> {
-    let (_, count, mut cursor) = operation_state_group_header_at(bytes, at)?;
-    let member_count = count.member_row_count();
-    for _ in 0..member_count {
-        cursor = operation_state_group_row_at(bytes, cursor, base_offset)?.1;
-    }
-    (cursor <= end).then_some(cursor)
+    scan_operation_state_group(bytes, at, end, base_offset, |_| {}).map(|(_, _, end)| end)
 }
 
 pub(super) fn operation_state_group_at(
@@ -184,19 +195,11 @@ pub(super) fn operation_state_group_at(
     end: usize,
     base_offset: usize,
 ) -> Option<OperationStateGroup> {
-    let (opener, count, mut cursor) = operation_state_group_header_at(bytes, at)?;
-    let group_end = operation_state_group_end_at(bytes, at, end, base_offset)?;
+    let mut rows = Vec::new();
+    let (opener, count, group_end) =
+        scan_operation_state_group(bytes, at, end, base_offset, |row| rows.push(row))?;
     let offset = base_offset.checked_add(at)?;
     base_offset.checked_add(group_end)?;
-    let mut rows = Vec::new();
-    for _ in 0..count.member_row_count() {
-        let (row, row_end) = operation_state_group_row_at(bytes, cursor, base_offset)?;
-        rows.push(row);
-        cursor = row_end;
-    }
-    if cursor != group_end {
-        return None;
-    }
     let members = StateGroupMembers::new(count, rows).ok()?;
     Some(OperationStateGroup {
         offset,

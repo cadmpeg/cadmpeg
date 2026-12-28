@@ -80,7 +80,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | Shapr3D `.shapr`                                   | L4    |
 | Vectorworks `.vwx`                                 | L2    |
 | 3DXML (`.3dxml`)                                   | L0    |
-| SketchUp `.skp`                                    | L0    |
+| SketchUp `.skp`                                    | L3    |
 | PRC and 3D PDF `.prc` and `.pdf`                   | L0    |
 | Autodesk Revit `.rvt` and `.rfa`                   | L0    |
 | Siemens JT `.jt`                                   | L1    |
@@ -88,12 +88,15 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | ZW3D `.z3`, `.z3prt`, and `.z3asm`                 | L0    |
 | Bentley MicroStation `.dgn`                        | L0    |
 | Plasticity `.plasticity`                           | L0    |
+| CATIA Graphical Representation (`.cgr`)            | L0    |
 | CATIA V4 `.model` and `.exp`                       | L0    |
 | Autodesk Alias `.wire`                             | L0    |
 | Ansys SpaceClaim and Discovery                     | L0    |
 | AutoCAD `.dxf`                                     | L0    |
 | Graphisoft ArchiCAD `.pln` and `.pla`              | L0    |
 | SolveSpace `.slvs`                                 | L0    |
+| Industry Foundation Classes `.ifc` and `.ifczip`   | L0    |
+| Open CASCADE BRep `.brep` and `.brp`               | L3    |
 
 <!-- /generated: ladder-table -->
 
@@ -188,7 +191,7 @@ The cumulative gate reaches L5. Schema 4 / file 1 is the primary dialect; schema
   - **In-place patching:** Patches retained `Document.xml` via `ir.native["fcstd"]` and repacks retained side entries deterministically with `Document.xml` first. Unedited XML records and side entries remain intact; checked leaf property edits and side-entry replacements update in place while preserving the retained schema (including schemas 2 and 3).
   - **Fidelity and error reporting:** `Encoder::plan` reads the codec digest and untyped retained records from `SourceFidelity` (`NotConsumed`, reporting `export:source.carried` / `export:source.unchecked`). A document of schema 4 with an edit that a patch does not write is constructed only where the new file holds its complete design history or, without a history, each of its bodies; otherwise the file keeps the stored content and reports `export:edit.dropped`. Missing or unreadable side entries report `export:native.records-omitted` and mark owning objects `Touched` in schemas 3 and 4 (or report `export:evaluation.stale` in schema 2).
   - **Target selection:** Target requests differing from the retained schema report `target.request-displaced`. New documents use `fcstd:schema-4`. For a geometry-only decode with bodies, or a model with neither history nor retained entries, the writer builds `Part::Feature` shapes from neutral topology.
-  - **Parametric synthesis:** In a new document, design history takes precedence over stored bodies. The writer maps supported parameters, planar sketches, constraints, and blind new-body or cut extrusions in one scope to a spreadsheet, Sketcher objects, and PartDesign pads or pockets. It writes no shape cache and reports the feature mappings in `export.lowering`. A parameter whose expression has no FreeCAD form is written as its stored value, or left out where it has none, and reports `export:parameter.flattened`. A driven sketch dimension becomes a reference constraint. Where one feature has no FreeCAD form and the document stores the solid behind it with flat faces only, the file holds that solid as the base of the PartDesign Body, keeps the later features live, and reports `fcstd/writer.history-frozen`. For other unsupported history, including assemblies, configurations, and suppressed features without such a solid, it writes the stored bodies as `Part::Feature` shapes and reports `fcstd/writer.history-omitted`; without a body to write, it refuses. The CLI edit tier remains `unverified_history`.
+  - **Parametric synthesis:** In a new document, design history takes precedence over stored bodies. The writer maps supported parameters, planar sketches, constraints, and blind new-body or cut extrusions in one scope to a spreadsheet, Sketcher objects, and PartDesign pads or pockets. It writes no shape cache and reports the feature mappings in `export.lowering`. A parameter whose expression has no FreeCAD form is written as its stored value, or left out where it has none, and reports `export:parameter.flattened`. A driven sketch dimension becomes a reference constraint. Where one feature has no FreeCAD form and the document stores the solid behind it with flat faces only, the file holds that solid as the base of the PartDesign Body, keeps the later features live, and reports `fcstd/writer.history-frozen`. For other unsupported history, including assemblies, configurations, and suppressed features without such a solid, it writes the stored bodies as `Part::Feature` shapes and reports `fcstd/writer.history-omitted`; without a body to write, it writes an empty document and reports `export:output.empty`. The CLI edit tier remains `unverified_history`.
 - **Round trip (Verified):** Public fixtures write deterministically, re-decode to the same semantic fingerprint, accept typed property edits, and preserve named entries by identity and digest. Optional FreeCAD interop verification runs via [`tools/validate_fcstd_interop.py`](../tools/validate_fcstd_interop.py).
 - **Parametric verification:** [`scripts/verify-freecad-parametric.py`](../scripts/verify-freecad-parametric.py) uses FreeCAD to recompute cache-free output. Edit cases change a spreadsheet cell, recompute, and save. They check expressions and geometry on reopen with and without cached shapes. Conversion does not run FreeCAD.
 
@@ -489,7 +492,7 @@ See [`formats/creo_prt.md`](formats/creo_prt.md), [`formats/creo_prt-coverage.md
 
 <!-- /generated: dialects pvz -->
 
-Connected B-rep from `.ol` exact-geometry streams establishes L3. Absence of feature history blocks L4. `pvz:pvs-0302` has no recorded evaluation and is a listed gap under scoring rule 2.
+Connected B-rep from `.ol` exact-geometry streams establishes L3. L4 and L6 are inapplicable to Creo View packages; open carrier and face-appearance gaps block L5. `pvz:pvs-0302` has no recorded evaluation and is a listed gap under scoring rule 2.
 
 ### Read profile
 
@@ -518,7 +521,7 @@ See [`formats/creo_view_pvz.md`](formats/creo_view_pvz.md) and [`formats/creo_vi
 
 <!-- /generated: dialects edrawings -->
 
-Placed faceted bodies reconstructed from HSF display meshes establish L2 (`edrawings:hsf-19-10`, `edrawings:hsf-20-90`, and `18-00`/`19-00` for SolidWorks direct exports).
+Placed faceted bodies reconstructed from HSF display meshes establish L2 (`edrawings:hsf-19-10`, `edrawings:hsf-20-90`, and `18-00`/`19-00` for SolidWorks direct exports). L4 and L6 are inapplicable to eDrawings files.
 
 ### Read profile
 
@@ -592,7 +595,7 @@ See [`formats/alibre.md`](formats/alibre.md) and [`formats/alibre-open-items.md`
 
 <!-- /generated: dialects usd -->
 
-Placed meshes, NURBS geometry, intrinsic primitives, and `BrepArray` bodies scaled to millimeters establish L2.
+Placed meshes, NURBS geometry, intrinsic primitives, and `BrepArray` bodies scaled to millimeters establish L2. L4 and L6 are inapplicable to OpenUSD layers.
 
 ### Read profile
 
@@ -684,8 +687,8 @@ See [`formats/solidcraft.md`](formats/solidcraft.md), [`formats/solidcraft-cover
 | `step:ap242-e3`               | L3                     | verified |
 | `step:ap242-e4`               | detected               | none     |
 | `step:part28-xml`             | refused                | none     |
-| `step:ap242-bo-model-xml`     | detected               | none     |
-| `step:ap242-domain-model-xml` | detected               | none     |
+| `step:ap242-bo-model-xml`     | detected               | emitted  |
+| `step:ap242-domain-model-xml` | detected               | emitted  |
 | `step:part26-hdf5`            | refused                | none     |
 | `step:unknown`                | unclassified-recovered | none     |
 
@@ -794,6 +797,8 @@ See [`formats/onshape.md`](formats/onshape.md) and [`formats/onshape-open-items.
 
 <!-- /generated: dialects xt -->
 
+Feature history (L4), design completeness (L6), and assemblies (L7) are inapplicable to bare transmit streams.
+
 ### Read profile
 
 - **Preamble and streams (Partial):**
@@ -815,6 +820,8 @@ See [`formats/onshape.md`](formats/onshape.md) and [`formats/onshape-open-items.
 | `xt:topology.edge-interval-reanchored` | Edge trim limits miss vertices; interval reanchored to the vertex range on the curve. |
 | `xt:topology.edge-interval-off-chart` | Intersection-chart edge trim limits use closest chart points to off-chart vertices on both supports, with edge tolerance covering vertex distance. |
 | `xt:topology.edge-interval-dropped` | Edge trim limits fail to bind under any reading; curve retained without a parameter range. |
+| `xt:topology.ring-edge-start-conflict` | Vertexless edge has a trim whose two points are not the one point where its curve closes. |
+| `xt:topology.pcurve-interval-dropped` | FIN trim interval has no length, or lies outside a pcurve that does not continue as a line; coedge keeps the pcurve without the interval. |
 | `xt:topology.not-transferred` | Stream lacks a readable transmit header. |
 | `xt:topology.faces-not-emitted` | Stream holds `FACE` records and emits no face; the loss gives their count and the reason. |
 | `xt:kernel.schema-fields-assumed` | Stream schema lacks field lists and frames with a nearby schema's field lists. |
@@ -844,14 +851,15 @@ See [`formats/onshape.md`](formats/onshape.md) and [`formats/onshape-open-items.
 | --- | --- |
 | `xt:writer.occurrence-assumed` | Placement or definition written under an assumption (including a root part naming one body twice). |
 | `xt:writer.pcurve-ends-unreached` | Parameter-space use misses its edge vertices beyond endpoint allowance; pcurve omitted. |
+| `xt:writer.curve-fitted` | Edge curve that states only a construction lacking an XT record, such as the offset of an ellipse, written as a curve fitted to it within the model tolerance. |
 | `xt:writer.pcurve-fitted` | Polar harmonic or polar NURBS pcurve fitted as a non-rational B-curve (`<= 1e-11` residual). |
-| `xt:writer.pcurve-omitted` | Polar pcurve without 3D curves on all edge uses omitted. |
+| `xt:writer.pcurve-omitted` | Polar pcurve without 3D curves on all edge uses omitted, or pcurve on an edge that states a 3D curve and no tolerance omitted. |
 | `xt:writer.procedural-reduced-to-carrier` | Procedural carrier written as its solved cache. |
 | `xt:writer.unreferenced-carrier-omitted` | Unreferenced carrier lacking an XT record family, or unreferenced cacheless surface curve (`SP_CURVE` on `EDGE`/`FIN` only), omitted. |
 | `xt:writer.edge-interval-dropped` | Edge interval dropped by the solved cache of a reduced non-blend-intersection carrier. |
 | `xt:writer.edge-interval-from-vertices` | Degree-1 B-curve edge without interval reads back bounded by control-polyline points nearest vertices. |
 | `xt:writer.blend-radius-sign-restated` | Blend radius sign restated to match first support's offset side. |
-| `xt:writer.degenerate-curve-omitted` | Edge on a degenerate curve written without a curve. |
+| `xt:writer.degenerate-curve-omitted` | Edge on a degenerate curve written without a curve, or as its vertex where it starts and ends at one. |
 | `xt:writer.polyline-parameter-assumed` | Unparameterized polyline assigned parameter `i` at position `i`. |
 | `xt:writer.sweep-vector-restated` | Non-unit sweep vector normalized to `D/L` with `L * v` parameter scaling. |
 | `xt:writer.offset-extension-restated` | B-spline offset written as `OFFSET_SURF` continuing linearly outside knot rectangle. |
@@ -957,11 +965,11 @@ See [`formats/3dxml.md`](formats/3dxml.md) and [`formats/3dxml-open-items.md`](f
 
 ## SketchUp `.skp`
 
-**Container:** Classic flat MFC binary stream (`skp:classic`, versions through 20) or VFF-prefixed embedded ZIP archive (`skp:vff`, versions 21 and later) holding `meta/meta.dat`, `model.dat`, XML materials and styles, and optional PNG preview thumbnails.
+**Container:** Classic flat MFC binary stream (`skp:classic`, versions through 20) or VFF-prefixed embedded ZIP archive (`skp:vff`, versions 21 and later) holding `meta/meta.dat`, `model.dat`, XML materials and styles, and optional preview thumbnails (PNG, JPEG, BMP, WebP, GIF, or TIFF in `meta/*_thumbnail.png` or classic `CDib`).
 
 <!-- generated: dialects skp -->
 
-**Ladder: L0.**
+**Ladder: L3.**
 
 | Dialect       | Read     | Write |
 | ------------- | -------- | ----- |
@@ -971,12 +979,12 @@ See [`formats/3dxml.md`](formats/3dxml.md) and [`formats/3dxml-open-items.md`](f
 
 <!-- /generated: dialects skp -->
 
-Content detection, container inspection, header/metadata extraction, and PNG preview embedding establish L0 across both `skp:classic` and `skp:vff`. Model geometry and material decoding remain pending.
+Content detection, container inspection, header/metadata extraction, preview image embedding, and connected planar B-rep decoding with definitions, occurrences, affine inch-to-millimetre transforms, tags, attributes, materials, textures, styles, cameras, scenes, texts, dimensions, guides, and section planes establish **L3** across both `skp:classic` and `skp:vff`. Open gaps (`skp:model.polyline3d-skipped`, `skp:appearance.back-face-material`, `skp:appearance.face-uv-mapping`, and `skp:model.record-unsupported`) and the absence of parametric feature history keep the format below L4. Recorded evaluations in [`docs/evaluations.toml`](evaluations.toml) back L3 for both dialects. Code-built synthetic golden snapshots cover inspect and decode without committed binary fixtures, so `skp:classic` and `skp:vff` remain `detected`.
 
 ### Read profile
 
-- **Container and metadata (Partial):** Detects and classifies `skp:classic` and `skp:vff` from the UTF-16LE `SketchUp Model` preamble, version string, and framing marker (`CVersionMap` or `VFF` + embedded ZIP). Extracts version, model GUID, saved path, save timestamp, `CVersionMap` entry count, VFF schema versions, units name, save history client, `model.dat` top-level section count, and embedded PNG preview thumbnails (`CDib` or `meta/*_thumbnail.png`) into `SourceMeta` and `ir.model.assets`.
-- **Geometry and appearances (None):** Reports `skp:geometry.decode-pending` and `skp:appearance.decode-pending`.
+- **Container and metadata (Partial):** Detects and classifies `skp:classic` and `skp:vff` from the UTF-16LE `SketchUp Model` preamble, version string, and framing marker (`CVersionMap` or `VFF` + embedded ZIP). Extracts version, model GUID, length units, saved path, save timestamp, `CVersionMap` entry count, VFF schema versions, save history client, `model.dat` top-level section count, and embedded preview thumbnails (`CDib` or `meta/*_thumbnail.png`) into `SourceMeta` and `ir.model.assets`.
+- **Geometry, structure, appearances, and annotations (Partial):** Decodes planar faces, loops, edges, curves/arcs, reusable component/group/image definitions with affine inch-to-millimetre transforms, tags and tag folders, typed attribute dictionaries, materials with textures and PBR properties, face/edge/occurrence bindings, viewport styles, texts, dimensions, construction guides, section planes, and scenes across both families with precise loss notes for unmapped fields.
 - **Write:** None.
 
 See [`formats/skp.md`](formats/skp.md) and [`formats/skp-open-items.md`](formats/skp-open-items.md).
@@ -1051,7 +1059,7 @@ See [`formats/rvt.md`](formats/rvt.md) and [`formats/rvt-open-items.md`](formats
 
 <!-- /generated: dialects jt -->
 
-Content detection, container inspection, bounded ZLIB and LZMA segment decompression, LSG scene-graph traversal, transforms, materials, external partition links (`Storage::External`), Range-LOD finest-branch selection, and JT 9 topologically compressed `Int32CDP2` tri-strip mesh decoding through the shared `cadmpeg-jt` crate establish L1. Embedded XT B-Rep (type-17 Parasolid) decoding, JT 8 and JT 10 tri-strip shape-LOD decoders, and semantic PMI segments block L2 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml). Code-built synthetic golden snapshots cover inspect and decode without committed binary fixtures, so the admitted dialect rows remain `detected`.
+Content detection, container inspection, bounded ZLIB and LZMA segment decompression, LSG scene-graph traversal, transforms, materials, external partition links (`Storage::External`), Range-LOD finest-branch selection, and JT 9 topologically compressed `Int32CDP2` tri-strip mesh decoding through the shared `cadmpeg-jt` crate establish L1. Embedded XT B-Rep (type-17 Parasolid) decoding, JT 8 and JT 10 tri-strip shape-LOD decoders, and semantic PMI segments block L2 and above. L4 and L6 are inapplicable to JT files. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml). Code-built synthetic golden snapshots cover inspect and decode without committed binary fixtures, so the admitted dialect rows remain `detected`.
 
 ### Read profile
 
@@ -1174,6 +1182,32 @@ Content detection, chunked container framing, JSON manifest metadata, scene hier
 - **Write:** None.
 
 See [`formats/plasticity.md`](formats/plasticity.md) and [`formats/plasticity-open-items.md`](formats/plasticity-open-items.md).
+## CATIA Graphical Representation (`.cgr`)
+
+**Container and kernel:** Standalone CATIA V5 Graphical Representation cache stored in a `V5_CFV2` compound container whose outer `CATIA_V5 CB0001` stream directory catalogues `SceneGraph` without `Data` or `MainDataStream`.
+
+<!-- generated: dialects cgr -->
+
+**Ladder: L0.**
+
+| Dialect              | Read                   | Write |
+| -------------------- | ---------------------- | ----- |
+| `cgr:v5-cfv2`        | detected               | none  |
+| `cgr:v5-cfv2-nested` | detected               | none  |
+| `cgr:v5-cfv2-bagrep` | detected               | none  |
+| `cgr:unknown`        | unclassified-recovered | none  |
+
+<!-- /generated: dialects cgr -->
+
+Content detection for standalone `V5_CFV2` `.cgr` containers, outer stream directory reconstruction, `CATPropertySets` and `CATPreview` metadata extraction, `FINJPL` storage-property scanning, nested `V5_CFV2` store inventory, bounded `A3 FF` `BagRep`/`3DRep` scene-tree walking, and explicit pending losses establish L0. Packed/compressed `SceneGraph` primitive decoding, standalone `Header` bounding boxes, embedded `.3dxml` `format="CGR"` framing, and graphic-attribute decoding block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and streams:** Detects `V5_CFV2\0` containers whose outer `CATIA_V5 CB0001\0` directory lies within the detection window and catalogues `SceneGraph` without `Data` or `MainDataStream`. Validates extent tiling and descriptor names (standard length-framed and legacy `ds+0x10`), records `extent_words`, and reports noncanonical fill bytes, missing `CB__END`, trailing bytes, or unrecognized extent words as `cgr/container.noncanonical`.
+- **Metadata and scene graph:** Extracts `CATPropertySets` summary fields (`LastSaveVersion`, `FirstStreamed`, `MinimalVersionToRead`, `CATBuildLevel`, `Author`, `OMBDocument_0001`, `CATUserProperties`), `CATPreview` JPEG dimensions, and `FINJPL` `CATStorageProperty` save-time document names and external reference counts. Inventories nested `V5_CFV2` stores (`cgr:v5-cfv2-nested`), walks `A3 FF` `BagRep`/`3DRep` scene trees (`cgr:v5-cfv2-bagrep`) under fixed depth and child caps (`cgr/body.scan-capped`), records opaque `SceneGraph` header hex and zlib-header hint (`cgr:v5-cfv2`), and emits `cgr/scene-graph.decode-pending`, `cgr/mesh.decode-pending`, and `cgr/material.decode-pending`.
+- **Write:** None.
+
+See [`formats/cgr.md`](formats/cgr.md) and [`formats/cgr-open-items.md`](formats/cgr-open-items.md).
 
 ## CATIA V4 `.model` and `.exp`
 
@@ -1339,6 +1373,68 @@ Header detection for `SolveSpaceREVa`, bounded framing of all eight record famil
 - **Write:** None.
 
 See [`formats/slvs.md`](formats/slvs.md) and [`formats/slvs-open-items.md`](formats/slvs-open-items.md).
+
+## Industry Foundation Classes `.ifc` and `.ifczip`
+
+**Container and kernel:** ISO 16739 Industry Foundation Classes exchange files encoded as ISO 10303-21 Part 21 clear text (`.ifc`) or wrapped in a ZIP archive (`.ifczip`). Both STEP AP exchanges and IFC exchanges share the `ISO-10303-21;` magic; detection separates them using the declared `FILE_SCHEMA` identifier.
+
+<!-- generated: dialects ifc -->
+
+**Ladder: L0.**
+
+| Dialect       | Read                   | Write |
+| ------------- | ---------------------- | ----- |
+| `ifc:ifc2x3`  | detected               | none  |
+| `ifc:ifc4`    | detected               | none  |
+| `ifc:ifc4x1`  | detected               | none  |
+| `ifc:ifc4x2`  | detected               | none  |
+| `ifc:ifc4x3`  | detected               | none  |
+| `ifc:ifcxml`  | refused                | none  |
+| `ifc:unknown` | unclassified-recovered | none  |
+
+<!-- /generated: dialects ifc -->
+
+Content detection separating IFC from STEP AP schemas, `.ifczip` package opening, `ifcXML` refusal, Part 21 header extraction (`FILE_DESCRIPTION`, `FILE_NAME`, `FILE_SCHEMA`), spatial/unit/application/entity inventory, and explicit pending losses establish L0. Spatial-hierarchy projection, 3D geometry transfer, and property/material transfer block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and detection:** Detects Part 21 streams declaring an `IFC*` schema (skipping comments and print controls), bare `ifcXML` documents (refused as `ifc:ifcxml`), and `.ifczip` packages holding `.ifc` or `.ifcxml` members. Validates archive entry paths against traversal, refuses multi-root `.ifczip` packages as not implemented, and refuses `.ifcxml`-only `.ifczip` packages as `ifc:ifcxml`.
+- **Header and inventory:** Reuses `cadmpeg_ir::part21` lexing and string escape decoding to extract `FILE_DESCRIPTION`, `FILE_NAME`, and `FILE_SCHEMA` metadata into `SourceMeta` attributes, then performs one `WorkBudget`-bounded pass over `DATA;` to count entity types, `IFCPROJECT` metadata, spatial entities, `IFCSIUNIT` / `IFCCONVERSIONBASEDUNIT` assignments, `IFCAPPLICATION` entries, and product/geometry/property counts. Reports malformed headers (`ifc/header.noncanonical`), skipped entity statements (`ifc/syntax.skipped`), unrecognized schemas (`ifc/schema.unknown`), work caps (`ifc/data.scan-capped`), pending geometry (`ifc/geometry.decode-pending`), pending properties/materials (`ifc/properties.decode-pending`), and pending spatial projection (`ifc/spatial.decode-pending`).
+- **Write:** None.
+
+See [`formats/ifc.md`](formats/ifc.md) and [`formats/ifc-open-items.md`](formats/ifc-open-items.md).
+
+## Open CASCADE BRep `.brep` and `.brp`
+
+**Container and kernel:** Standalone Open CASCADE Technology (OCCT) boundary-representation streams in either ASCII text form (`CASCADE Topology V1..V3`, optionally preceded by `DBRep_DrawableShape`) or binary form (`Open CASCADE Topology V1..V4`). Shared framing, table parsing, location identity normalization, and CADIR transfer live in `cadmpeg-brep`.
+
+<!-- generated: dialects brep -->
+
+**Ladder: L3.**
+
+| Dialect          | Read     | Write   |
+| ---------------- | -------- | ------- |
+| `brep:text-v1`   | detected | none    |
+| `brep:text-v2`   | detected | none    |
+| `brep:text-v3`   | detected | emitted |
+| `brep:binary-v1` | detected | none    |
+| `brep:binary-v2` | detected | none    |
+| `brep:binary-v3` | detected | none    |
+| `brep:binary-v4` | detected | none    |
+| `brep:unknown`   | refused  | none    |
+
+<!-- /generated: dialects brep -->
+
+Exact B-rep topology, analytic/NURBS/procedural curves and surfaces, parameter-space curves, locations, and triangulations decode through the shared `cadmpeg-brep` crate, establishing L3. Because OCCT BRep streams carry no unit header, lengths are assumed to be millimeters (`brep/document.units-assumed`). Feature history (L4), design completeness (L6), and assemblies (L7) are inapplicable to bare BRep streams; materials and colors are also absent from the format. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and headers:** Detects text V1–V3 (with or without `DBRep_DrawableShape`) and binary V1–V4 headers from stream bytes regardless of whether the filename extension is `.brep` or `.brp`, and reports section table and family counts during `inspect`.
+- **Geometry and topology (Partial):** Transfers solids, shells, faces, loops, coedges, edges, vertices, points, pcurves, analytic/NURBS/procedural curves and surfaces, composed locations, and triangulations via `cadmpeg-brep`, emitting explicit `brep/*` losses for repeated records, unstated surfaces or boundaries, zero-area seam faces, ambiguous or untransferred pcurves, redundant free vertices or wire owners, empty streams, and assumed millimeter units.
+- **Native write (Partial):** Writes `CASCADE Topology V3` text files (`brep:text-v3`) with every shown placed body through the `cadmpeg-codec-freecad` shape writer supplied by `cadmpeg-registry`.
+
+See [`formats/brep.md`](formats/brep.md) and [`formats/brep-open-items.md`](formats/brep-open-items.md).
+
 
 ## Maintaining these profiles
 

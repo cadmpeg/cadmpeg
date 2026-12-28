@@ -11,7 +11,9 @@ use cadmpeg_ir::design::selection::{PickContext, Picks};
 use cadmpeg_ir::products::Storage;
 use cadmpeg_ir::{Codec, DecodeOptions, DecodeResult};
 
-use crate::design::decode::derived_context::tests::component_operation_body;
+use crate::design::decode::derived_context::tests::{
+    component_operation_body, older_component_operation_body, OLDER_COMPONENT_URN,
+};
 use crate::design::decode::derived_context::CONTEXT_TYPE;
 use crate::design::decode::external_derive::EXTERNAL_DERIVE_TYPE;
 use crate::loss::F3dLossCode;
@@ -110,7 +112,7 @@ fn decode(bytes: &[u8], demand: DecodeDemand) -> DecodeResult {
         ..DecodeOptions::default()
     };
     let result = F3dCodec.decode(&mut Cursor::new(bytes), &options).unwrap();
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     result
 }
@@ -152,7 +154,8 @@ fn assumed(result: &DecodeResult) -> (usize, Vec<&str>) {
 /// Whether each other loss of `result` names the derive source that keeps its
 /// own definition, and whether it names an archive.
 fn apart(result: &DecodeResult) -> Vec<bool> {
-    let start = format!("no other definition is read as the derive source `{NAME}`, which stays ");
+    let start =
+        format!("no other definition is read as the derive source \"{NAME}\", which stays ");
     let (_, others) = assumed(result);
     others
         .iter()
@@ -297,7 +300,7 @@ fn the_two_derive_records_of_one_source_version_link_one_external_document() {
             assert_eq!(linked, if shared { 3 } else { 1 });
             let (_, others) = assumed(&result);
             let united = format!(
-                "the derive links the external document Bracket.f3d as the source `{NAME}` by its stored version URN alone (DR-4509)."
+                "the derive links the external document \"Bracket.f3d\" as the source \"{NAME}\" by its stored version URN alone (DR-4509)."
             );
             let losses = &result.report().losses;
             assert!(losses
@@ -392,7 +395,7 @@ fn a_derive_links_the_external_document_that_its_design_references_at_its_versio
                 assert_eq!(
                     assumed(&result).1,
                     [format!(
-                        "the derive links the external document child.f3d as the source `{NAME}` by its stored version URN alone (DR-4509)."
+                        "the derive links the external document \"child.f3d\" as the source \"{NAME}\" by its stored version URN alone (DR-4509)."
                     )]
                 );
             } else {
@@ -425,9 +428,12 @@ fn a_derive_of_components_of_version_3_links_its_document_and_names_what_it_leav
         panic!("one layout loss");
     };
     assert!(layout.contains("design-derived-context#"), "{layout}");
+    assert!(layout.contains("DR-4548"), "{layout}");
     let sources = messages(F3dLossCode::FeatureDerivedSourceAssumed);
     assert!(
-        sources.iter().any(|loss| loss.contains("DR-4548")),
+        sources
+            .iter()
+            .any(|loss| loss.contains("history.external-derive-layout-assumed")),
         "{sources:?}"
     );
     let omitted = messages(F3dLossCode::FeatureDesignOperandOmitted);
@@ -440,4 +446,58 @@ fn a_derive_of_components_of_version_3_links_its_document_and_names_what_it_leav
             "{omitted:?}"
         );
     }
+}
+
+#[test]
+fn a_derive_of_components_of_version_1_links_its_document_at_the_stored_version() {
+    let mut records = RecordArchive::new();
+    records.class("A2052F46-21B4-4AAA-9AF1-C371F0AB6CAB", 4, &[]);
+    records.append_unpaired(
+        (EXTERNAL_DERIVE_TYPE, 1),
+        RECORD,
+        &older_component_operation_body(),
+    );
+    let design = records.finish(&super::synthetic_geometry_smbh(), RECORD);
+    let result = decode(&design, DecodeDemand::everything());
+    assert_eq!(linked(&result), [NAME]);
+    let definitions = result.ir().model.product_definitions.iter();
+    let versions = definitions
+        .filter_map(|definition| match &definition.storage {
+            Storage::External(external) => external.version.as_ref(),
+            _ => None,
+        })
+        .map(cadmpeg_core::text::NonBlankString::as_str)
+        .collect::<Vec<_>>();
+    assert_eq!(versions, [OLDER_COMPONENT_URN]);
+    let losses = result.report().losses.iter();
+    let layout = losses
+        .filter(|loss| loss.code == F3dLossCode::HistoryExternalDeriveLayoutAssumed.kind())
+        .collect::<Vec<_>>();
+    assert_eq!(layout.len(), 1);
+    assert!(layout[0].message.contains("DR-4764"), "{layout:?}");
+    assert_eq!(assumed(&result).0, 1);
+    let feature = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| {
+            matches!(
+                feature.definition.operation,
+                FeatureOperation::Stored { .. }
+            )
+        })
+        .expect("a stored feature");
+    let inferred = result
+        .source_fidelity()
+        .annotations
+        .exactness()
+        .iter()
+        .find(|(key, _)| key.owner() == feature.id.as_str())
+        .is_some_and(|(_, note)| {
+            note.fields()
+                .iter()
+                .any(|(_, exactness)| *exactness == cadmpeg_ir::Exactness::Inferred)
+        });
+    assert!(inferred);
 }

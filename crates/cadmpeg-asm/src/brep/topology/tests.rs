@@ -183,14 +183,8 @@ fn faces_sharing_one_loop_walk_and_list_its_ring_once() {
         .pos_of(as_ref(first_coedge))
         .expect("first coedge is present in record table");
     assert!(reach_bits.has(first_coedge_pos, R_COEDGE));
-    assert_eq!(
-        view.ref_at(borrowed_pos, &records[borrowed_pos], 4),
-        Some(as_ref(first_coedge))
-    );
-    assert_ne!(
-        view.ref_at(first_coedge_pos, &records[first_coedge_pos], 8),
-        Some(as_ref(borrowed))
-    );
+    assert_eq!(records[borrowed_pos].ref_at(4), Some(as_ref(first_coedge)));
+    assert_ne!(records[first_coedge_pos].ref_at(8), Some(as_ref(borrowed)));
     assert!(super::ring_coedges_dense(
         borrowed_pos,
         &records[borrowed_pos],
@@ -699,6 +693,7 @@ fn history_pcurve_use_has_no_invented_parameter_interval() {
         &mut out,
         &records,
         crate::brep::emit::CoedgeDecodeInputs {
+            ctx: &cadmpeg_core::decode::test_support::service_decode_context(),
             token_table: &table,
             save_format_major: None,
         },
@@ -1350,10 +1345,9 @@ fn cacheless_plane_cylinder_intcurve_recovers_exact_circle_ellipse_and_line() {
     else {
         panic!("expected solved NURBS curve for plane-cylinder circle");
     };
-    let mid =
-        cadmpeg_ir::eval::decode::curve_point_solved(adm, solved, std::f64::consts::FRAC_PI_4)
-            .unwrap()
-            .get();
+    let mid = cadmpeg_ir::eval::decode::curve_point(adm, solved, std::f64::consts::FRAC_PI_4)
+        .unwrap()
+        .get();
     let s = std::f64::consts::FRAC_1_SQRT_2 * 10.0;
     assert!((mid.x - s).abs() < 1e-6 && (mid.y - s).abs() < 1e-6 && (mid.z - 20.0).abs() < 1e-6);
 
@@ -1377,10 +1371,9 @@ fn cacheless_plane_cylinder_intcurve_recovers_exact_circle_ellipse_and_line() {
     else {
         panic!("expected solved NURBS ellipse");
     };
-    let mid =
-        cadmpeg_ir::eval::decode::curve_point_solved(adm, solved, std::f64::consts::FRAC_PI_4)
-            .unwrap()
-            .get();
+    let mid = cadmpeg_ir::eval::decode::curve_point(adm, solved, std::f64::consts::FRAC_PI_4)
+        .unwrap()
+        .get();
     assert!((mid.x - s).abs() < 1e-6 && (mid.y - s).abs() < 1e-6 && (mid.z + s).abs() < 1e-6);
 
     let (out, carriers, reach) = two_face_shared_edge_walk(
@@ -1397,7 +1390,7 @@ fn cacheless_plane_cylinder_intcurve_recovers_exact_circle_ellipse_and_line() {
     else {
         panic!("expected solved NURBS ruling line");
     };
-    let mid = cadmpeg_ir::eval::decode::curve_point_solved(adm, solved, 1.0)
+    let mid = cadmpeg_ir::eval::decode::curve_point(adm, solved, 1.0)
         .unwrap()
         .get();
     assert!((mid.x).abs() < 1e-6 && (mid.y - 10.0).abs() < 1e-6 && (mid.z - 10.0).abs() < 1e-6);
@@ -1480,14 +1473,36 @@ fn cacheless_par_int_cur_on_analytic_cylinder_recovers_exact_isoline() {
 
 #[test]
 fn cacheless_two_cylinder_intcurve_fits_approximation_and_names_edge() {
-    let (out, carriers, reach) = two_face_shared_edge_walk(
-        cylinder_record(8, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
-        cylinder_record(9, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 2.0, 0.0]),
-        cacheless_int_int_cur_record(7, 0.0, 1.0),
-        [1.0, 0.0, 2.0],
-        [0.0, 1.0, 3.0_f64.sqrt()],
-        [0.0, 1.0],
-    );
+    let quarter = |range: f64| {
+        two_face_shared_edge_walk(
+            cylinder_record(8, [0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+            cylinder_record(9, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 2.0, 0.0]),
+            cacheless_int_int_cur_record(7, 0.0, range),
+            [1.0, 0.0, 2.0],
+            [0.0, 1.0, 3.0_f64.sqrt()],
+            [0.0, range],
+        )
+    };
+    let ways_assumed = |out: &AsmBrep| {
+        out.losses()
+            .iter()
+            .filter_map(|loss| match loss {
+                crate::brep::loss::AsmLoss::IntersectionWayAssumed { curves } => Some(*curves),
+                _ => None,
+            })
+            .sum::<usize>()
+    };
+    let (out, _, reach) = quarter(1.0);
+    assert!(reach.curves.contains(&7));
+    assert_eq!(ways_assumed(&out), 1);
+
+    let on = |step: u32| {
+        let (sine, cosine) = (std::f64::consts::FRAC_PI_2 * f64::from(step) / 1000.0).sin_cos();
+        cadmpeg_ir::math::Point3::new(cosine, sine, (4.0 - sine * sine).sqrt())
+    };
+    let length: f64 = (0..1000).map(|step| on(step).distance(on(step + 1))).sum();
+    let (out, carriers, reach) = quarter(length);
+    assert_eq!(ways_assumed(&out), 0);
     assert!(reach.curves.contains(&7));
     assert!(reach.undecoded_carriers.is_empty());
     assert_eq!(out.approximated_procedural_curve_edges.len(), 1);
@@ -1508,9 +1523,10 @@ fn cacheless_two_cylinder_intcurve_fits_approximation_and_names_edge() {
     )
     .unwrap();
     let adm: cadmpeg_ir::eval::admission::EvaluationAdmission<'_, '_> = (&ctx).into();
-    let mid = cadmpeg_ir::eval::decode::curve_point_solved(adm, solved, 0.5)
+    let mid = cadmpeg_ir::eval::decode::curve_point(adm, solved, 0.5 * length)
         .unwrap()
         .get();
+    assert!(mid.x > 0.0 && mid.y > 0.0);
     let r1 = (mid.x * mid.x + mid.y * mid.y).sqrt();
     let r2 = (mid.y * mid.y + mid.z * mid.z).sqrt();
     assert!((r1 - 10.0).abs() < 1e-2 && (r2 - 20.0).abs() < 1e-2);
@@ -1598,9 +1614,11 @@ fn a_fit_without_a_surface_pair_states_its_distance_from_the_parameter_curve() {
         panic!("expected one fitted edge");
     };
     let interval = turn / 32.0;
-    let distance = 100.0 * interval * interval / 16.0;
+    // The slope of a parabola through three points of the circle is off by
+    // R h² / 3 at an end and by R h² / 6 at an inner point.
+    let distance = 100.0 * interval.powi(3) / 16.0;
     assert!(
-        (approximated.max_residual - distance).abs() < 1e-3,
+        (approximated.max_residual - distance).abs() < 1e-5,
         "{} is not {distance}",
         approximated.max_residual
     );

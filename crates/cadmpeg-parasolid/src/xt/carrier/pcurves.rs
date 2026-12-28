@@ -3691,7 +3691,7 @@ fn decoded_solved_surface_point_with_budget(
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
     direct_or_model_surface_point(index, surface, u, v, depth, geometry_budget, |admission| {
-        cadmpeg_ir::eval::decode::surface_point_solved(admission, geometry, u, v)
+        cadmpeg_ir::eval::decode::surface_point(admission, geometry, u, v)
     })
 }
 
@@ -4518,7 +4518,7 @@ pub(crate) fn attach_tolerant_edge_intersections_with_budget(
     profiles: XtProfiles<'_>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let mut procedural_admission =
-        cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
+        cadmpeg_ir::document::procedural::ProceduralIndex::new(&ir.geometry);
 
     let candidates = {
         struct Probe<'a> {
@@ -4811,7 +4811,7 @@ pub(crate) fn attach_tolerant_edge_intersections_with_budget(
             },
         ));
 
-        let _attached = procedural_admission.add_curve(&mut ir.geometry, &curve_id, procedural)?;
+        let _attached = procedural_admission.add(&mut ir.geometry, &curve_id, procedural)?;
     }
     Ok(())
 }
@@ -4984,8 +4984,14 @@ pub(super) fn pcurve_matches_edge_endpoint_contract(
         .into_iter()
         .flatten()
         .fold(0.0_f64, f64::max);
+    let coord_scale = coincident_surface
+        .into_iter()
+        .chain(edge_endpoints)
+        .flat_map(|point| [point.x.abs(), point.y.abs(), point.z.abs()])
+        .fold(0.0_f64, f64::max);
+    let rounding = (64.0 * f64::EPSILON * coord_scale.max(allowance)).min(LINEAR_RESOLUTION_MM);
     EndMisses::new(coincident_surface, edge_endpoints)
-        .within(allowance)
+        .within(allowance + rounding)
         .is_some()
 }
 
@@ -5044,6 +5050,8 @@ pub(crate) struct DeferredFinPcurve {
     pub(crate) pcurve: PcurveId,
     pub(crate) witness_range: Option<[f64; 2]>,
     pub(crate) use_range: Option<[f64; 2]>,
+    /// The FIN states an interval that the pcurve does not cover.
+    pub(crate) drops_interval: bool,
     pub(crate) missed_before_completion: bool,
 }
 
@@ -5051,6 +5059,7 @@ pub(crate) struct DeferredFinPcurve {
 pub(crate) struct DeferredFinAttachment {
     pub(crate) assumed: usize,
     pub(crate) rejected: usize,
+    pub(crate) dropped_intervals: usize,
 }
 
 #[cfg(test)]
@@ -5308,6 +5317,7 @@ pub(crate) fn attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
             .transpose()
             .map_err(cadmpeg_core::CodecError::malformed)?;
         if let Some(uses) = coedges.get_mut(&candidate.coedge).and_then(Vec::pop) {
+            outcome.dropped_intervals += usize::from(candidate.drops_interval);
             uses.push(cadmpeg_ir::topology::PcurveUse {
                 parameter_range,
                 ..cadmpeg_ir::topology::PcurveUse::new(candidate.pcurve.clone())

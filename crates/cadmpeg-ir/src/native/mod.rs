@@ -26,8 +26,11 @@ mod copy;
 /// Native enum classification for privacy projection.
 #[doc(hidden)]
 pub mod privacy;
-pub(crate) mod replay;
-pub(crate) mod view;
+#[doc(hidden)]
+pub mod replay;
+#[doc(hidden)]
+pub mod view;
+pub mod writer;
 
 /// The `native_ref` that names the native record `id`, or `None` where `id`
 /// does not have the form of an id and so names no record.
@@ -223,7 +226,8 @@ pub enum NativeConvertError {
     NamespaceNotCodecId(String),
 }
 
-pub(crate) fn namespace_codec(format: &str) -> Result<CodecId, NativeConvertError> {
+#[doc(hidden)]
+pub fn namespace_codec(format: &str) -> Result<CodecId, NativeConvertError> {
     CodecId::new(format).ok_or_else(|| NativeConvertError::NamespaceNotCodecId(format.to_owned()))
 }
 
@@ -253,17 +257,15 @@ impl NativeConvertError {
         if let Some(limit) = self.resource_limit() {
             return Err(cadmpeg_core::CodecError::ResourceLimit(limit));
         }
-        Ok(Finding {
-            check: Check::NativeLinks,
+        Ok(Finding::new(
+            Check::NativeLinks,
             rule,
-            severity: Severity::Error,
-            message: format!("{summary}: {self}"),
-            entity: None,
-            related: Vec::new(),
-        })
+            Severity::Error,
+            format!("{summary}: {self}"),
+        ))
     }
 
-    fn resource_limit(&self) -> Option<cadmpeg_core::decode::ResourceLimit> {
+    pub(crate) fn resource_limit(&self) -> Option<cadmpeg_core::decode::ResourceLimit> {
         match self {
             Self::Resource(cadmpeg_core::CodecError::ResourceLimit(limit)) => Some(*limit),
             Self::WriteRecord { source, .. } | Self::Arena { source, .. } => {
@@ -788,7 +790,7 @@ impl NativeRecord {
         Ok(Self::stored(id, json.into_boxed_str(), depth, nesting))
     }
 
-    fn to_typed<T: DeserializeOwned>(
+    pub(crate) fn to_typed<T: DeserializeOwned>(
         &self,
         ctx: &DecodeContext<'_>,
     ) -> Result<T, NativeConvertError> {
@@ -875,19 +877,22 @@ fn check_depth(ctx: &DecodeContext<'_>, depth: usize) -> Result<(), NativeConver
 /// Append `text` as a quoted JSON string literal to `out`.
 #[inline]
 pub fn push_json_str(out: &mut String, text: &str) {
+    out.push('"');
+    push_json_str_body(out, text);
+    out.push('"');
+}
+
+pub(super) fn push_json_str_body(out: &mut String, text: &str) {
     if !needs_escape(text) {
-        out.push('"');
         out.push_str(text);
-        out.push('"');
         return;
     }
-    push_json_str_escaped(out, text);
+    push_json_str_escaped_body(out, text);
 }
 
 #[cold]
 #[inline(never)]
-fn push_json_str_escaped(out: &mut String, text: &str) {
-    out.push('"');
+fn push_json_str_escaped_body(out: &mut String, text: &str) {
     let bytes = text.as_bytes();
     let mut start = 0;
     for (i, &b) in bytes.iter().enumerate() {
@@ -917,7 +922,6 @@ fn push_json_str_escaped(out: &mut String, text: &str) {
         start = i + 1;
     }
     out.push_str(&text[start..]);
-    out.push('"');
 }
 
 fn in_arena<T>(arena: &str, read: Result<T, NativeConvertError>) -> Result<T, NativeConvertError> {
@@ -1135,11 +1139,7 @@ where
             .map(|record| record.borrow().text.len())
             .sum::<usize>()
             >= NATIVE_HEAVY_ARENA_BYTES;
-    if heavy {
-        crate::document::records::heavy_records(&arena, serializer)
-    } else {
-        crate::document::records::records(&arena, serializer)
-    }
+    crate::document::records::records_by_weight(&arena, serializer, heavy)
 }
 
 /// Source-format arena collection.
@@ -1257,6 +1257,45 @@ impl NativeNamespace {
         Ok(())
     }
 
+    /// Replace an arena with records built from pre-formatted canonical JSON
+    /// text, wrapping non-resource errors with arena and input ordinal context.
+    pub fn set_canonical_arena<I>(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        name: impl AsRef<str>,
+        records: I,
+    ) -> Result<(), NativeConvertError>
+    where
+        I: IntoIterator<Item = Result<(crate::ids::Identity, String, usize), NativeConvertError>>,
+    {
+        let arena = name.as_ref();
+        let name = arena_name(arena)?;
+        let mut stored = Vec::new();
+        for (ordinal, item) in records.into_iter().enumerate() {
+            let record = item.and_then(|(id, json, depth)| {
+                NativeRecord::from_canonical_identity(ctx, id, json, depth)
+            });
+            match record {
+                Ok(record) => stored.push(record),
+                Err(source) if source.resource_limit().is_some() => {
+                    return Err(source);
+                }
+                Err(source) => {
+                    return Err(NativeConvertError::Arena {
+                        arena: arena.to_owned(),
+                        source: Box::new(NativeConvertError::WriteRecord {
+                            ordinal,
+                            source: Box::new(source),
+                        }),
+                    });
+                }
+            }
+        }
+        sort_records(&mut stored);
+        self.arenas.insert(name, stored);
+        Ok(())
+    }
+
     /// Replace an arena with pre-built canonical [`NativeRecord`]s, sorted in
     /// canonical identity order (preserving input order for equal identities).
     pub fn set_arena_records(
@@ -1276,10 +1315,7 @@ impl NativeNamespace {
         T: DeserializeOwned,
         C: TryFrom<Vec<T>, Error = NativeConvertError>,
     {
-        let arena = cadmpeg_core::decode::DecodeArena::new();
-        let policy = cadmpeg_core::decode::DecodePolicy::default();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)?;
-        self.arena_as_collection_for_decode(&ctx, name)
+        C::try_from(self.arena_as(name)?)
     }
 
     /// Admits a typed collection under the caller's decode session limits.
@@ -1347,19 +1383,11 @@ impl NativeNamespace {
             return self.arena_as_for_decode(ctx, name);
         }
 
-        let mut chunks = Vec::new();
-        let mut start = 0;
-        let mut bytes = 0;
-        for (at, record) in records.iter().enumerate() {
-            let size = record.text_len();
-            if at > start && (at - start == ROWS || bytes + size > BYTES) {
-                chunks.push((&records[start..at], bytes));
-                start = at;
-                bytes = 0;
-            }
-            bytes += size;
-        }
-        chunks.push((&records[start..], bytes));
+        let chunks = cadmpeg_core::parallelism::weighted_runs(
+            records.iter().map(NativeRecord::text_len),
+            ROWS,
+            BYTES,
+        );
         let checkpoint = ctx.checkpoint();
         let workers = workers.min(chunks.len());
         let mut typed = Vec::new();
@@ -1371,7 +1399,8 @@ impl NativeNamespace {
                 weight: 32 << 20,
             },
             |at| {
-                let (rows, bytes) = chunks[at];
+                let rows = &records[chunks[at].clone()];
+                let bytes = rows.iter().map(NativeRecord::text_len).sum::<usize>();
                 let arena = cadmpeg_core::decode::DecodeArena::new();
                 let local = checkpoint.resume(&arena);
                 let values = rows
@@ -1429,14 +1458,7 @@ impl NativeNamespace {
         ctx: &'a DecodeContext<'_>,
         name: &str,
     ) -> impl Iterator<Item = Result<T, NativeConvertError>> + 'a {
-        self.arenas
-            .get_key_value(name)
-            .into_iter()
-            .flat_map(move |(arena, records)| {
-                records
-                    .iter()
-                    .map(move |record| read_record(ctx, arena.as_str(), record))
-            })
+        self.arena_iter_as_for_decode_fast(ctx, name, |_| None)
     }
 
     /// Reads typed records lazily under the caller's decode session limits,
@@ -1775,7 +1797,8 @@ impl Native {
         removed
     }
 
-    pub(crate) fn finalize(&mut self) {
+    #[doc(hidden)]
+    pub fn finalize(&mut self) {
         for namespace in self.0.values_mut() {
             for records in namespace.arenas.values_mut() {
                 sort_records(records);

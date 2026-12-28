@@ -2,15 +2,16 @@
 //! The points of the length dimensions of a feature (`docs/formats/sldprt.md` §2): the parameter
 //! objects of a `ResolvedFeatures` stream and of its `Config-N` stream write them after the value.
 
+use crate::framed_string::MARKER as STRING_MARKER;
 use crate::sole::unanimous_by;
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{utf16le, View};
 
 use super::terminations::dimension_points;
 
 const HEADER: [u8; 22] = [
     0, 0, 0, 0, 0, 0, 0, 0x40, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0xff, 0xfe, 0xff, 0, 0, 0,
 ];
-const STRING: [u8; 3] = [0xff, 0xfe, 0xff];
+const STRING: [u8; 3] = STRING_MARKER;
 const NAME_MAX: usize = 64;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -56,11 +57,7 @@ fn name_before(payload: &[u8], end: usize) -> Option<String> {
         if !counted {
             return None;
         }
-        let units = (0..units).map(|unit| View::u16_le_at(payload, text + 2 * unit));
-        let units = units.collect::<Option<Vec<_>>>()?;
-        char::decode_utf16(units)
-            .collect::<Result<String, _>>()
-            .ok()
+        utf16le(payload.get(text..end)?)
     })
 }
 

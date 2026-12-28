@@ -818,10 +818,11 @@ mod tests {
     use std::collections::BTreeMap;
 
     use cadmpeg_core::text::NonBlankString;
+    use cadmpeg_ir::changes::Literal;
     use cadmpeg_ir::design::container::{Container, OrderedKind};
     use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
-    use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+    use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::ids::ContainerId;
     use cadmpeg_ir::design::ops::body::{
         ScaleFactors, TransformBodies, TransformStep, Transformation,
@@ -842,7 +843,6 @@ mod tests {
     use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
     use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
     use cadmpeg_ir::document::CadIr;
-    use cadmpeg_ir::edit::Literal;
     use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
     use cadmpeg_ir::report::strictness::Strictness;
     use cadmpeg_ir::scalar::{
@@ -1235,11 +1235,12 @@ mod tests {
         ));
         let mut members = Vec::new();
         for (idx, operation) in ops.into_iter().enumerate() {
-            let fid = crate::feature_list::feature_id(u32::try_from(idx + 100).unwrap());
-            members.push(Member::Feature(fid.clone()));
+            let object = u32::try_from(idx + 100).unwrap();
+            let fid = crate::feature_list::feature_id(object);
+            members.push(Member::Feature(fid));
             ir.design
                 .features
-                .push(Feature::new(fid, FeatureDefinition::new(operation)));
+                .push(crate::test_support::feature_of(object, operation));
         }
         ir.design.containers.push(Container::Ordered {
             id: container_id.clone(),
@@ -1252,7 +1253,7 @@ mod tests {
         });
         ir.scope_entry(&def).roots.push(container_id);
 
-        let mut editor = ir.edit(&Strictness::default()).unwrap();
+        let mut editor = cadmpeg_check::edit::Editor::new(&mut ir, &Strictness::default()).unwrap();
         for &(oid, _, _, unit, _, updated) in specs {
             editor
                 .set_dimension(

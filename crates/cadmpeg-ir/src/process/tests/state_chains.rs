@@ -31,15 +31,15 @@ fn key(at: u64) -> u32 {
 
 fn state(at: u64, base: ProcessBase) -> ProcessState {
     ProcessState {
-        id: state_id(key(at)),
-        of: ProcessStateOf::Stock(setup_id(1)),
-        configuration: None,
-        status: EvaluationStatus::Current,
         content: Some(ProcessContent {
             base,
             delta: StateDelta::default(),
         }),
-        feature: None,
+        ..ProcessState::new(
+            state_id(key(at)),
+            ProcessStateOf::Stock(setup_id(1)),
+            EvaluationStatus::Current,
+        )
     }
 }
 
@@ -71,11 +71,6 @@ fn chain(depth: u64) -> Vec<ProcessState> {
 fn evaluations(depth: u64) -> Vec<Evaluation> {
     (1..=depth)
         .map(|at| Evaluation {
-            id: id("evaluation", key(at)),
-            scope: id("product-definition", 1),
-            configuration: None,
-            of: Evaluated::State(Position::After(Member::Feature(id("feature", key(at))))),
-            status: EvaluationStatus::Current,
             content: Some(StateContent {
                 base: if at == 1 {
                     StateBase::Empty
@@ -84,7 +79,12 @@ fn evaluations(depth: u64) -> Vec<Evaluation> {
                 },
                 delta: StateDelta::default(),
             }),
-            native_ref: None,
+            ..Evaluation::new(
+                id("evaluation", key(at)),
+                id("product-definition", 1),
+                Evaluated::State(Position::After(Member::Feature(id("feature", key(at))))),
+                EvaluationStatus::Current,
+            )
         })
         .collect()
 }
@@ -250,6 +250,7 @@ fn codec_boundaries_refuse_state_chains_past_caller_limit() {
         decoded,
         crate::format_id!("test"),
         &Strictness::default(),
+        crate::codec::ContentDigest::Record,
     );
     let decode_refused = matches!(&result, Err(DecodeFailure::Codec(CodecError::ResourceLimit(limit))) if limit.scope == LimitScope::Session);
     let decode_result = format!("{result:?}");

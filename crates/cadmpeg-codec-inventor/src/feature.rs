@@ -235,6 +235,7 @@ pub(crate) struct FeatureInventory {
     pub(crate) entity_style_links: Vec<PmDcEntityStyleLink>,
     pub(crate) kernel_entity_links: Vec<PmDcKernelEntityLink>,
     pub(crate) work_planes: Vec<PmDcWorkPlane>,
+    pub(crate) boundary_patch_loops: HashMap<(String, u32), boundary_patch::EdgeLoop>,
     pub(crate) issues: Vec<RecordIssue>,
 }
 
@@ -388,6 +389,17 @@ pub(crate) enum PmDcFeaturePropertyKind {
         map_value: u32,
         source_value: u32,
         option: crate::pmdc::PmDcReference,
+    },
+    LoftFaceLoopParticipant {
+        face_item: crate::pmdc::PmDcReference,
+        edge_items: crate::pmdc::PmDcReferenceList,
+        group: crate::pmdc::PmDcReference,
+        value: u32,
+    },
+    LoftFaceLoopGroup {
+        state: i32,
+        items: crate::pmdc::PmDcReferenceList,
+        owner: crate::pmdc::PmDcReference,
     },
     /// One mapped point of a loft point map: the sketch curve reference and
     /// the endpoint selector, 0 for the curve start and 1 for the curve end.
@@ -642,6 +654,11 @@ pub(crate) fn inventory(
             .records
             .iter()
             .any(|record| record.type_id == CIRCULAR_PATTERN_FEATURE_TYPE);
+        let has_boundary_patch_loop = segment.kind == SegmentKind::PmDc
+            && table
+                .records
+                .iter()
+                .any(|record| record.type_id == boundary_patch::LOOP_SET_TYPE);
         for record in &table.records {
             cadmpeg_core::decode::insert_unique_with(record_types, record.ordinal, || {
                 Some(type_id_string(record.type_id))
@@ -899,6 +916,14 @@ pub(crate) fn inventory(
                 }
             }
         }
+        if has_boundary_patch_loop {
+            boundary_patch::collect_loops(
+                segment.pair.token.as_str(),
+                version,
+                table,
+                &mut inventory.boundary_patch_loops,
+            );
+        }
         if has_circular_pattern || has_rectangular_pattern {
             for record in table
                 .records
@@ -1135,6 +1160,8 @@ fn feature_property_parser(type_id: [u8; 16]) -> Option<PropertyParser> {
     match type_id {
         loft_sweep::SECTION_LIST_TYPE => Some(loft_sweep::parse_sections),
         loft_sweep::SECTION_TYPE => Some(loft_sweep::parse_section),
+        loft_sweep::FACE_LOOP_PARTICIPANT_TYPE => Some(loft_sweep::parse_face_loop_participant),
+        loft_sweep::FACE_LOOP_GROUP_TYPE => Some(loft_sweep::parse_face_loop_group),
         loft_sweep::POINT_MAP_TYPE => Some(loft_sweep::parse_point_map),
         loft_sweep::MAPPED_POINT_TYPE => Some(loft_sweep::parse_mapped_point),
         loft_sweep::LOFT_MODE_TYPE
@@ -2571,9 +2598,13 @@ pub(crate) fn project(
                             );
                         })
                         .ok(),
-                    FeatureFamily::BoundaryPatch => {
-                        boundary_patch::project(ctx, feature, label, &index)
-                    }
+                    FeatureFamily::BoundaryPatch => boundary_patch::project(
+                        ctx,
+                        feature,
+                        label,
+                        &index,
+                        &inventory.boundary_patch_loops,
+                    ),
                     FeatureFamily::FaceDraft => face_draft::project(ctx, feature, &index),
                 }
                 .transpose()?
@@ -5646,6 +5677,7 @@ pub(crate) mod tests {
             ParameterValue::Length(value) => (PmDcUnitDimension::Length, value.get()),
             ParameterValue::Angle(value) => (PmDcUnitDimension::Angle, value.get()),
             ParameterValue::Real(value) => (PmDcUnitDimension::Dimensionless, value.get()),
+            ParameterValue::Force(value) => (PmDcUnitDimension::Force, value.get()),
         };
         parameter.dimension = dimension;
         parameter.number = cadmpeg_ir::scalar::FiniteReal::new(number);

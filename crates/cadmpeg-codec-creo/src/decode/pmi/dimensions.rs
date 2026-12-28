@@ -139,7 +139,7 @@ pub(super) fn transfer(
 ) -> Result<Vec<(usize, usize)>, CodecError> {
     let mut ownerless = Vec::new();
     let mut fields_by_owner = BTreeMap::<(u32, u32), DimensionFields<'_>>::new();
-    let mut unresolved = 0usize;
+    let mut unresolved = Vec::new();
     let mut unformed = Vec::new();
     for attribute in attributes.iter().flatten() {
         if !dimension_field(attribute.name) {
@@ -169,13 +169,13 @@ pub(super) fn transfer(
 
     let mut projected = Vec::new();
     let mut length_dimensions = 0usize;
-    let mut assumed_length_kinds = 0usize;
-    let mut surface_targets = 0usize;
-    let mut edge_targets = 0usize;
-    let mut conflicting = 0usize;
-    let mut assumed_angular_units = 0usize;
-    let mut assumed_deviation_limits = 0usize;
-    let mut assumed_absolute_limits = 0usize;
+    let mut assumed_length_kinds = Vec::new();
+    let mut surface_targets = Vec::new();
+    let mut edge_targets = Vec::new();
+    let mut conflicting = Vec::new();
+    let mut assumed_angular_units = Vec::new();
+    let mut assumed_deviation_limits = Vec::new();
+    let mut assumed_absolute_limits = Vec::new();
     for (owner, fields) in fields_by_owner {
         let record = super::pmi_record(format_args!("{}:{}", owner.1, owner.0));
         let Some(kind) = fields.kind else {
@@ -186,15 +186,18 @@ pub(super) fn transfer(
             unformed.push(record);
             continue;
         };
-        if candidates.len() != 1 {
+        let Some(&(section, element)) = candidates.first() else {
+            unformed.push(record);
+            continue;
+        };
+        if !candidates.iter().all(|(_, other)| *other == element) {
             unformed.push(record);
             continue;
         }
         if fields.duplicate {
-            conflicting += 1;
+            conflicting.push(record.clone());
         }
         let mut partial = fields.invalid;
-        let (section, element) = candidates[0];
         let Some(kind_text) = std::str::from_utf8(kind)
             .ok()
             .filter(|text| !text.is_empty())
@@ -214,7 +217,7 @@ pub(super) fn transfer(
                 Some(unit) if unit == b"Degrees" || unit == b"Radians"
             )
         {
-            assumed_angular_units += 1;
+            assumed_angular_units.push(record.clone());
         }
         let length_scale = source.length_scale_mm.unwrap_or(1.0);
         let nominal = match fields.nominal {
@@ -247,8 +250,8 @@ pub(super) fn transfer(
             Ok(definition) => {
                 if assumed_form {
                     match form {
-                        LimitForm::Deviation => assumed_deviation_limits += 1,
-                        LimitForm::Absolute => assumed_absolute_limits += 1,
+                        LimitForm::Deviation => assumed_deviation_limits.push(record.clone()),
+                        LimitForm::Absolute => assumed_absolute_limits.push(record.clone()),
                     }
                 }
                 definition
@@ -272,12 +275,20 @@ pub(super) fn transfer(
         let target = element
             .annotation
             .and_then(|slot| index.dimension_targets.get(&(section, slot)));
-        surface_targets += usize::from(target.is_some_and(|target| !target.from_edges));
-        edge_targets += usize::from(target.is_some_and(|target| target.from_edges));
+        match target {
+            Some(target) if target.from_edges => edge_targets.push(record.clone()),
+            Some(_) => surface_targets.push(record.clone()),
+            None => {}
+        }
         let targets = target
             .map(|target| target.faces.clone())
             .unwrap_or_default();
-        unresolved += usize::from(partial);
+        if partial {
+            unresolved.push(record.clone());
+        }
+        if is_unknown_kind {
+            assumed_length_kinds.push(record.clone());
+        }
         projected.push(ProjectedDimension {
             owner: element.owner,
             owner_type: element.owner_type,
@@ -285,9 +296,6 @@ pub(super) fn transfer(
             definition,
             targets,
         });
-        if is_unknown_kind {
-            assumed_length_kinds += 1;
-        }
     }
 
     for dimension in &projected {
@@ -319,11 +327,10 @@ pub(super) fn transfer(
         ir.model.pmi.push(annotation);
     }
 
-    if unresolved != 0 {
-        losses.push(CreoLossCode::PmiRecordUnresolved.note(format!(
-            "{unresolved} transferred dimension(s) have an invalid attribute value or an unresolved tolerance mode."
-        )));
-    }
+    losses.extend(CreoLossCode::PmiRecordUnresolved.notes_naming(
+        "Transferred dimensions have an invalid attribute value or an unresolved tolerance mode",
+        &unresolved,
+    ));
     let code = CreoLossCode::PmiRecordUnresolved.kind();
     for record in &unformed {
         losses.push(
@@ -335,19 +342,26 @@ pub(super) fn transfer(
             .loss(),
         );
     }
-    if conflicting != 0 {
-        losses.push(CreoLossCode::PmiFirstAttributeAssumed.note(format!(
-            "{conflicting} dimension(s) use the first value of conflicting attributes."
-        )));
-    }
     let untargeted = projected
         .iter()
         .filter(|dimension| dimension.targets.is_empty())
-        .count();
-    if untargeted != 0 {
-        losses.push(CreoLossCode::PmiAssociationsUnresolved.note(format!(
-            "{untargeted} dimensional annotation(s) have unresolved geometric targets."
-        )));
+        .map(|dimension| {
+            super::pmi_record(format_args!("{}:{}", dimension.owner_type, dimension.owner))
+        })
+        .collect::<Vec<_>>();
+    for (code, text, names) in [
+        (
+            CreoLossCode::PmiFirstAttributeAssumed,
+            "Dimensions use the first value of conflicting attributes",
+            conflicting,
+        ),
+        (
+            CreoLossCode::PmiAssociationsUnresolved,
+            "Dimensional annotations have unresolved geometric targets",
+            untargeted,
+        ),
+    ] {
+        losses.extend(code.notes_naming(text, &names));
     }
     if !projected.is_empty() {
         losses.push(CreoLossCode::PmiAssociationsUnresolved.note(format!(
@@ -359,30 +373,42 @@ pub(super) fn transfer(
             projected.len()
         )));
     }
-    if surface_targets != 0 {
-        losses.push(CreoLossCode::PmiDimensionTargetInferred.note(format!(
-            "{surface_targets} dimension(s) use the faces of their referenced surfaces, or the visible faces on a referenced datum cylinder, as targets."
-        )));
-    }
-    if edge_targets != 0 {
-        losses.push(CreoLossCode::PmiDimensionTargetInferred.note(format!(
-            "{edge_targets} dimension(s) referencing two edges use, for each edge, its face that the other edge does not bound."
-        )));
-    }
-    if assumed_length_kinds != 0 {
-        losses.push(CreoLossCode::PmiDimensionKindInferred.note(format!(
-            "{assumed_length_kinds} dimension(s) with an unknown kind use length values by assumption."
-        )));
-    }
-    if assumed_deviation_limits + assumed_absolute_limits != 0 {
-        losses.push(CreoLossCode::PmiDimensionLimitFormAssumed.note(format!(
-            "{assumed_deviation_limits} dimension(s) read their limit attributes as deviations from the nominal and {assumed_absolute_limits} as absolute bounds; deviations are read when both values lie nearer zero than the nominal, or when only that form gives a valid tolerance."
-        )));
-    }
-    if assumed_angular_units != 0 {
-        losses.push(CreoLossCode::PmiAngularUnitAssumed.note(format!(
-            "{assumed_angular_units} angular dimension(s) use stored radians by assumption."
-        )));
+    for (code, text, names) in [
+        (
+            CreoLossCode::PmiDimensionTargetInferred,
+            "Dimensions use the faces of their referenced surfaces, or the visible faces on a \
+             referenced datum cylinder, as targets",
+            surface_targets,
+        ),
+        (
+            CreoLossCode::PmiDimensionTargetInferred,
+            "Dimensions that reference two edges use, for each edge, its face that the other edge \
+             does not bound",
+            edge_targets,
+        ),
+        (
+            CreoLossCode::PmiDimensionKindInferred,
+            "Dimensions with an unknown kind use length values by assumption",
+            assumed_length_kinds,
+        ),
+        (
+            CreoLossCode::PmiDimensionLimitFormAssumed,
+            "Dimensions read their limit attributes as deviations from the nominal, because both \
+             values lie nearer zero than the nominal or only that form gives a valid tolerance",
+            assumed_deviation_limits,
+        ),
+        (
+            CreoLossCode::PmiDimensionLimitFormAssumed,
+            "Dimensions read their limit attributes as absolute bounds by assumption",
+            assumed_absolute_limits,
+        ),
+        (
+            CreoLossCode::PmiAngularUnitAssumed,
+            "Angular dimensions use stored radians by assumption",
+            assumed_angular_units,
+        ),
+    ] {
+        losses.extend(code.notes_naming(text, &names));
     }
     if length_dimensions != 0 {
         if let Some(conflict) = &source.length_unit_conflict {

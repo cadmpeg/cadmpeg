@@ -13,6 +13,7 @@ use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, PointId, SurfaceId};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::topology::Point;
 use cadmpeg_ir::Annotations;
 use cadmpeg_lower::record_edits::{edited_records, EditedRecords};
@@ -318,19 +319,12 @@ fn named_site(block: &crate::container::Block) -> String {
 }
 
 fn same_pcurves(ir: &CadIr, native: &crate::brep::site::Brep) -> bool {
-    let current = ir
-        .geometry
-        .pcurves
-        .iter()
-        .map(|pcurve| (&pcurve.id, pcurve))
-        .collect::<HashMap<_, _>>();
-    current.len() == ir.geometry.pcurves.len()
-        && current.len() == native.pcurves.len()
-        && native.pcurves.iter().all(|pcurve| {
-            current
-                .get(&pcurve.id)
-                .is_some_and(|current| *current == pcurve)
-        })
+    let records = TopologyRecords::new(&ir.geometry);
+    ir.geometry.pcurves.len() == native.pcurves.len()
+        && native
+            .pcurves
+            .iter()
+            .all(|pcurve| records.pcurves(pcurve.id.as_str()) == Some(pcurve))
 }
 
 fn same_surface_record(edited: &SurfaceGeometry, stored: &SurfaceGeometry) -> bool {
@@ -396,7 +390,7 @@ fn patch_surface(
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(new)),
         ) => crate::brep::patch::patch_nurbs_surface(payload, offset, old, new),
         (_, geometry @ SurfaceGeometry::Solved(solved)) => {
-            let (_, values) = cadmpeg_parasolid::xt::encode::surface_values(
+            let values = cadmpeg_parasolid::xt::encode::surface_values(
                 geometry,
                 cadmpeg_parasolid::xt::encode::surface_reference(solved),
                 IR_TO_NATIVE,
@@ -421,8 +415,7 @@ fn patch_curve(
     {
         return crate::brep::patch::patch_nurbs_curve(payload, offset, old, new);
     }
-    let (_, values) =
-        cadmpeg_parasolid::xt::encode::curve_values(new, IR_TO_NATIVE, XT_PRODUCT_LABEL)?;
+    let values = cadmpeg_parasolid::xt::encode::curve_values(new, IR_TO_NATIVE, XT_PRODUCT_LABEL)?;
     Ok(patch_record_values(payload, record_ends, offset, &values))
 }
 

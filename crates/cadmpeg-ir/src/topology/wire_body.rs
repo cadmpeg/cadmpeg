@@ -40,15 +40,7 @@ impl Topology {
         ));
         self.regions
             .push(Region::new(ids.region, ids.body.clone(), vec![ids.shell]));
-        self.bodies.push(Body {
-            id: ids.body,
-            kind: BodyKind::Wire,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        });
+        self.bodies.push(Body::new(ids.body, BodyKind::Wire));
         self.bodies.last_mut()
     }
 

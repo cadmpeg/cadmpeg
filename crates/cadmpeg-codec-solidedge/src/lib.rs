@@ -48,6 +48,7 @@ mod partition;
 mod parts_lite;
 mod patterns;
 mod placement;
+mod polyline;
 mod proxy;
 mod psm;
 mod reference_planes;
@@ -65,7 +66,7 @@ mod trace;
 mod units;
 mod variables;
 
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::{utf16le, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
 use cadmpeg_ir::native::NativeToken;
@@ -106,6 +107,18 @@ impl CodecBackend for SolidEdgeCodec {
 
 mod scale;
 
+/// The rows from `start` for `count` items of `stride` bytes, and the offset
+/// after them.
+pub(crate) fn rows_at(
+    bytes: &[u8],
+    start: usize,
+    count: usize,
+    stride: usize,
+) -> Option<(&[u8], usize)> {
+    let end = start.checked_add(count.checked_mul(stride)?)?;
+    Some((bytes.get(start..end)?, end))
+}
+
 /// The rows from `start` that the `u32` at `count_at` counts, each `stride`
 /// bytes long, and the offset after them.
 pub(crate) fn counted_rows(
@@ -115,8 +128,7 @@ pub(crate) fn counted_rows(
     stride: usize,
 ) -> Option<(&[u8], usize)> {
     let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
-    let end = start.checked_add(count.checked_mul(stride)?)?;
-    Some((bytes.get(start..end)?, end))
+    rows_at(bytes, start, count, stride)
 }
 
 /// The [`counted_rows`] that follow their count at `at`.
@@ -138,14 +150,6 @@ pub(crate) fn counted_words<C: FromIterator<u32>>(bytes: &[u8], at: usize) -> Op
 pub(crate) fn counted_utf16(bytes: &[u8], at: usize) -> Option<(String, usize)> {
     let (raw, end) = counted_span(bytes, at, 2)?;
     Some((utf16le(raw)?, end))
-}
-
-pub(crate) fn utf16le(bytes: &[u8]) -> Option<String> {
-    let units = bytes
-        .chunks_exact(2)
-        .map(|unit| View::u16_le_at(unit, 0))
-        .collect::<Option<Vec<_>>>()?;
-    String::from_utf16(&units).ok()
 }
 
 #[cfg(test)]

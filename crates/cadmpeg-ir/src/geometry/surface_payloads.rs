@@ -154,18 +154,46 @@ struct TaperSurfaceConstructionWire {
     cache: Option<CacheContract<RevisionSurfaceForm>>,
 }
 
-impl TaperSurfaceConstruction {
-    pub(super) fn write_revision_fit_tolerance(
-        &mut self,
-        write: super::legacy_cache::ToleranceWrite,
-    ) -> super::legacy_cache::RevisionCacheWrite {
-        super::legacy_cache::write_contract_tolerance(
-            self.cache.as_mut(),
-            |form| &mut form.cache,
-            write,
-        )
-    }
+macro_rules! impl_revision_cache_access {
+    ($ty:ty, |$self:ident| $access:expr, |$self_mut:ident| $access_mut:expr) => {
+        impl $ty {
+            pub(super) fn revision_cache(
+                &$self,
+            ) -> Option<
+                &super::revision_forms::RevisionCacheForm<
+                    super::revision_forms::RevisionSurfaceParameterization<FiniteReal>,
+                >,
+            > {
+                $access
+            }
+            pub(super) fn revision_cache_mut(
+                &mut $self_mut,
+            ) -> Option<
+                &mut super::revision_forms::RevisionCacheForm<
+                    super::revision_forms::RevisionSurfaceParameterization<FiniteReal>,
+                >,
+            > {
+                $access_mut
+            }
+        }
+    };
+}
 
+impl_revision_cache_access!(
+    TaperSurfaceConstruction,
+    |self| self
+        .cache
+        .as_ref()
+        .and_then(CacheContract::form)
+        .map(|form| &form.cache),
+    |self| self
+        .cache
+        .as_mut()
+        .and_then(CacheContract::form_mut)
+        .map(|form| &mut form.cache)
+);
+
+impl TaperSurfaceConstruction {
     /// Admit the construction parameters.
     pub fn try_new(
         support: SurfaceId,
@@ -249,7 +277,7 @@ pub struct ExtrusionSurfaceConstruction {
     /// source. The neutral surface-carrier interval is in
     /// `ProceduralSurface::record_bounds`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    parameter_interval: Option<FiniteVector<2>>,
+    parameter_interval: Option<IncreasingParameterInterval>,
     /// Length-bearing sweep direction, in document length units.
     direction: FiniteVector3,
     /// Native model-space position following the sweep direction, when carried.
@@ -303,18 +331,21 @@ struct ExtrusionSurfaceConstructionWire {
     cache: Option<CacheContract<RevisionSurfaceForm>>,
 }
 
-impl ExtrusionSurfaceConstruction {
-    pub(super) fn write_revision_fit_tolerance(
-        &mut self,
-        write: super::legacy_cache::ToleranceWrite,
-    ) -> super::legacy_cache::RevisionCacheWrite {
-        super::legacy_cache::write_contract_tolerance(
-            self.cache.as_mut(),
-            |form| &mut form.cache,
-            write,
-        )
-    }
+impl_revision_cache_access!(
+    ExtrusionSurfaceConstruction,
+    |self| self
+        .cache
+        .as_ref()
+        .and_then(CacheContract::form)
+        .map(|form| &form.cache),
+    |self| self
+        .cache
+        .as_mut()
+        .and_then(CacheContract::form_mut)
+        .map(|form| &mut form.cache)
+);
 
+impl ExtrusionSurfaceConstruction {
     /// Admit the construction parameters.
     pub fn try_new(
         directrix: CurveId,
@@ -334,14 +365,17 @@ impl ExtrusionSurfaceConstruction {
             directrix,
             parameter_interval: parameter_interval
                 .map(|range| {
-                    FiniteVector::new(range).ok_or(ProceduralGeometryError::Payload(
-                        "Extrusion.parameter_interval is not finite",
-                    ))
+                    admit_increasing_interval(
+                        range,
+                        "Extrusion.parameter_interval must be finite and strictly increasing",
+                    )
                 })
                 .transpose()?,
-            direction: FiniteVector3::new(direction).ok_or(ProceduralGeometryError::Payload(
-                "Extrusion.direction is not finite",
-            ))?,
+            direction: *admit_sweep_direction(
+                direction,
+                "Extrusion.direction must be finite and nonzero",
+            )?
+            .finite(),
             native_position: native_position
                 .map(|point| {
                     FinitePoint3::new(point).ok_or(ProceduralGeometryError::Payload(
@@ -353,13 +387,13 @@ impl ExtrusionSurfaceConstruction {
         })
     }
     /// Build the construction with a legacy cache contract from admitted
-    /// parts. The interval, direction and position types state finiteness,
+    /// parts. The interval, direction and position types state their contracts,
     /// and a legacy cache contract has no condition of its own, so nothing is
     /// checked.
     #[must_use]
     pub fn legacy(
         directrix: CurveId,
-        parameter_interval: Option<FiniteVector<2>>,
+        parameter_interval: Option<IncreasingParameterInterval>,
         direction: FiniteVector3,
         native_position: Option<FinitePoint3>,
         cache: Option<LegacyCache>,
@@ -381,11 +415,14 @@ impl ExtrusionSurfaceConstruction {
         self.directrix = directrix;
     }
     /// Return the parameter interval.
-    pub fn parameter_interval(&self) -> Option<FiniteVector<2>> {
+    pub const fn parameter_interval(&self) -> Option<IncreasingParameterInterval> {
         self.parameter_interval
     }
     /// Replace the parameter interval while preserving every other admitted field.
-    pub fn set_parameter_interval(&mut self, parameter_interval: Option<FiniteVector<2>>) {
+    pub fn set_parameter_interval(
+        &mut self,
+        parameter_interval: Option<IncreasingParameterInterval>,
+    ) {
         self.parameter_interval = parameter_interval;
     }
     /// Return the direction.
@@ -434,11 +471,9 @@ pub(crate) fn admit_revolution_axis(
     origin: Point3,
     direction: Vector3,
 ) -> Result<(FinitePoint3, UnitVector3), ProceduralGeometryError> {
-    let direction = UnitVector3::new(direction).ok_or(INVALID_REVOLUTION_AXIS)?;
-    Ok((
-        FinitePoint3::new(origin).ok_or(INVALID_REVOLUTION_AXIS)?,
-        direction,
-    ))
+    let origin = FinitePoint3::new(origin).ok_or(INVALID_REVOLUTION_AXIS)?;
+    let direction = FiniteVector3::new(direction).ok_or(INVALID_REVOLUTION_AXIS)?;
+    admit_revolution_axis_from_parts(origin, direction)
 }
 
 /// Admit a revolution axis from a source point and direction whose
@@ -451,7 +486,7 @@ pub fn admit_revolution_axis_from_parts(
     Ok((origin, direction))
 }
 
-fn admit_revolution_interval(
+fn admit_increasing_interval(
     range: [f64; 2],
     message: &'static str,
 ) -> Result<IncreasingParameterInterval, ProceduralGeometryError> {
@@ -548,18 +583,21 @@ struct RevolutionSurfaceConstructionWire {
     cache: Option<CacheContract<RevisionSurfaceForm>>,
 }
 
-impl RevolutionSurfaceConstruction {
-    pub(super) fn write_revision_fit_tolerance(
-        &mut self,
-        write: super::legacy_cache::ToleranceWrite,
-    ) -> super::legacy_cache::RevisionCacheWrite {
-        super::legacy_cache::write_contract_tolerance(
-            self.cache.as_mut(),
-            |form| &mut form.cache,
-            write,
-        )
-    }
+impl_revision_cache_access!(
+    RevolutionSurfaceConstruction,
+    |self| self
+        .cache
+        .as_ref()
+        .and_then(CacheContract::form)
+        .map(|form| &form.cache),
+    |self| self
+        .cache
+        .as_mut()
+        .and_then(CacheContract::form_mut)
+        .map(|form| &mut form.cache)
+);
 
+impl RevolutionSurfaceConstruction {
     /// Admit the construction parameters from raw intervals. The axis types
     /// state the axis contract. A refused cache form is reported first, then
     /// each refused interval with a refusal that names it.
@@ -579,13 +617,13 @@ impl RevolutionSurfaceConstruction {
                 )
             })
             .transpose()?;
-        let angular_interval = admit_revolution_interval(
+        let angular_interval = admit_increasing_interval(
             angular_interval,
             "revolution angular_interval must be finite and strictly increasing",
         )?;
         let angular_parameter_interval = angular_parameter_interval
             .map(|range| {
-                admit_revolution_interval(
+                admit_increasing_interval(
                     range,
                     "revolution angular_parameter_interval must be finite and strictly increasing",
                 )
@@ -593,7 +631,7 @@ impl RevolutionSurfaceConstruction {
             .transpose()?;
         let parameter_interval = parameter_interval
             .map(|range| {
-                admit_revolution_interval(
+                admit_increasing_interval(
                     range,
                     "revolution parameter_interval must be finite and strictly increasing",
                 )
@@ -787,22 +825,22 @@ struct OffsetSurfaceConstructionWire {
     asm: Option<OffsetAsm>,
 }
 
+impl_revision_cache_access!(
+    OffsetSurfaceConstruction,
+    |self| match &self.asm {
+        Some(OffsetAsm::Revision { form }) => Some(&form.cache),
+        _ => None,
+    },
+    |self| match &mut self.asm {
+        Some(OffsetAsm::Revision { form }) => Some(&mut form.cache),
+        _ => None,
+    }
+);
+
 impl OffsetSurfaceConstruction {
     /// Replace the support identity.
     pub fn set_support(&mut self, support: SurfaceId) {
         self.support = support;
-    }
-    pub(super) fn write_revision_fit_tolerance(
-        &mut self,
-        write: super::legacy_cache::ToleranceWrite,
-    ) -> super::legacy_cache::RevisionCacheWrite {
-        super::legacy_cache::write_revision_form_tolerance(
-            match &mut self.asm {
-                Some(OffsetAsm::Revision { form }) => Some(&mut form.cache),
-                _ => None,
-            },
-            write,
-        )
     }
 
     /// Admit an offset that states an ASM record.
@@ -1152,15 +1190,20 @@ struct LinearSweepSurfaceConstructionWire {
     direction: Vector3,
 }
 
+fn admit_sweep_direction(
+    direction: Vector3,
+    message: &'static str,
+) -> Result<DirectionAboveEpsilon, ProceduralGeometryError> {
+    DirectionAboveEpsilon::new(direction).ok_or(ProceduralGeometryError::Payload(message))
+}
+
 impl LinearSweepSurfaceConstruction {
     /// Admit the construction parameters.
     pub fn try_new(
         directrix: CurveId,
         direction: Vector3,
     ) -> Result<Self, ProceduralGeometryError> {
-        let direction = DirectionAboveEpsilon::new(direction).ok_or(
-            ProceduralGeometryError::Payload("invalid linear-sweep direction"),
-        )?;
+        let direction = admit_sweep_direction(direction, "invalid linear-sweep direction")?;
         Ok(Self {
             directrix,
             direction,
@@ -1325,18 +1368,21 @@ struct SumSurfaceConstructionWire {
     cache: Option<CacheContract<RevisionSurfaceForm>>,
 }
 
-impl SumSurfaceConstruction {
-    pub(super) fn write_revision_fit_tolerance(
-        &mut self,
-        write: super::legacy_cache::ToleranceWrite,
-    ) -> super::legacy_cache::RevisionCacheWrite {
-        super::legacy_cache::write_contract_tolerance(
-            self.cache.as_mut(),
-            |form| &mut form.cache,
-            write,
-        )
-    }
+impl_revision_cache_access!(
+    SumSurfaceConstruction,
+    |self| self
+        .cache
+        .as_ref()
+        .and_then(CacheContract::form)
+        .map(|form| &form.cache),
+    |self| self
+        .cache
+        .as_mut()
+        .and_then(CacheContract::form_mut)
+        .map(|form| &mut form.cache)
+);
 
+impl SumSurfaceConstruction {
     /// Admit the construction parameters.
     pub fn try_new(
         first: CurveId,
@@ -1458,7 +1504,7 @@ impl ExactSurfacePayload {
         let revision = matches!(asm, Some(ExactSpline::Revision { .. }));
         let parameter_ranges = match parameter_ranges {
             Some(ranges) if !revision => Some(
-                FiniteReal::grid(ranges)
+                FiniteReal::admit(ranges)
                     .filter(|ranges| ranges.iter().all(ordered))
                     .ok_or(INVALID)?,
             ),
@@ -1539,6 +1585,11 @@ impl CompoundSurfacePayload {
         components: Vec<CompoundComponent<SurfaceId>>,
         cache: Option<LegacyCache>,
     ) -> Result<Self, ProceduralGeometryError> {
+        if components.is_empty() {
+            return Err(ProceduralGeometryError::Payload(
+                "compound surface components must not be empty",
+            ));
+        }
         let components = components
             .into_iter()
             .map(CompoundComponent::admit)
@@ -1857,18 +1908,27 @@ struct LawSurfacePayloadWire {
     /// Law surface construction.
     construction: Box<LawSurfaceConstruction>,
 }
+fn admit_boxed<W, A>(
+    raw: W,
+    admit: impl FnOnce(W) -> Option<A>,
+    message: &'static str,
+) -> Result<Box<A>, ProceduralGeometryError> {
+    admit(raw)
+        .map(Box::new)
+        .ok_or(ProceduralGeometryError::Payload(message))
+}
+
 impl LawSurfacePayload {
     /// Admit the construction parameters.
     pub fn try_new(
         construction: Box<LawSurfaceConstruction>,
     ) -> Result<Self, ProceduralGeometryError> {
-        let construction = (*construction)
-            .admit()
-            .ok_or(ProceduralGeometryError::Payload(
-                "law surface construction payload is invalid",
-            ))?;
         Ok(Self {
-            construction: Box::new(construction),
+            construction: admit_boxed(
+                *construction,
+                LawSurfaceConstruction::admit,
+                "law surface construction payload is invalid",
+            )?,
         })
     }
     /// Return the construction.
@@ -1915,13 +1975,12 @@ impl SkinSurfacePayload {
         construction: Box<SkinSurfaceConstruction>,
         cache: Option<LegacyCache>,
     ) -> Result<Self, ProceduralGeometryError> {
-        let construction = (*construction)
-            .admit()
-            .ok_or(ProceduralGeometryError::Payload(
-                "skin surface construction payload is invalid",
-            ))?;
         Ok(Self {
-            construction: Box::new(construction),
+            construction: admit_boxed(
+                *construction,
+                SkinSurfaceConstruction::admit,
+                "skin surface construction payload is invalid",
+            )?,
             cache,
         })
     }
@@ -1971,13 +2030,12 @@ impl NetSurfacePayload {
         construction: Box<NetSurfaceConstruction>,
         cache: Option<LegacyCache>,
     ) -> Result<Self, ProceduralGeometryError> {
-        let construction = (*construction)
-            .admit()
-            .ok_or(ProceduralGeometryError::Payload(
-                "net surface construction payload is invalid",
-            ))?;
         Ok(Self {
-            construction: Box::new(construction),
+            construction: admit_boxed(
+                *construction,
+                NetSurfaceConstruction::admit,
+                "net surface construction payload is invalid",
+            )?,
             cache,
         })
     }
@@ -2087,13 +2145,12 @@ impl DeformableSurfacePayload {
     pub fn try_new(
         construction: Box<DeformableSurfaceConstruction>,
     ) -> Result<Self, ProceduralGeometryError> {
-        let construction = (*construction)
-            .admit()
-            .ok_or(ProceduralGeometryError::Payload(
-                "deformable surface construction payload is invalid",
-            ))?;
         Ok(Self {
-            construction: Box::new(construction),
+            construction: admit_boxed(
+                *construction,
+                DeformableSurfaceConstruction::admit,
+                "deformable surface construction payload is invalid",
+            )?,
         })
     }
     /// Return the construction.
@@ -2142,14 +2199,12 @@ impl G2BlendSurfacePayload {
         construction: Box<G2BlendConstruction>,
         cache: Option<LegacyCache>,
     ) -> Result<Self, ProceduralGeometryError> {
-        let construction = (*construction)
-            .admit()
-            .filter(|construction| construction.parameter_ranges.iter().all(ordered))
-            .ok_or(ProceduralGeometryError::Payload(
-                "G2 blend construction payload is invalid",
-            ))?;
         Ok(Self {
-            construction: Box::new(construction),
+            construction: admit_boxed(
+                *construction,
+                |c| c.admit().filter(|c| c.parameter_ranges.iter().all(ordered)),
+                "G2 blend construction payload is invalid",
+            )?,
             cache,
         })
     }
@@ -2443,137 +2498,76 @@ impl TryFrom<BlendSurfacePayloadWire> for BlendSurfacePayload {
     }
 }
 
-impl ExactSurfacePayload {
-    pub(super) fn revision_cache(
-        &self,
-    ) -> Option<
-        &super::revision_forms::RevisionCacheForm<
-            super::revision_forms::RevisionSurfaceParameterization<FiniteReal>,
-        >,
-    > {
-        match &self.asm {
-            Some(ExactSpline::Revision { form, .. }) => Some(&form.cache),
-            Some(ExactSpline::Legacy { .. }) | None => None,
-        }
+impl_revision_cache_access!(
+    ExactSurfacePayload,
+    |self| match &self.asm {
+        Some(ExactSpline::Revision { form, .. }) => Some(&form.cache),
+        Some(ExactSpline::Legacy { .. }) | None => None,
+    },
+    |self| match &mut self.asm {
+        Some(ExactSpline::Revision { form, .. }) => Some(&mut form.cache),
+        Some(ExactSpline::Legacy { .. }) | None => None,
     }
-    pub(super) fn write_revision_fit_tolerance(
-        &mut self,
-        write: super::legacy_cache::ToleranceWrite,
-    ) -> super::legacy_cache::RevisionCacheWrite {
-        super::legacy_cache::write_revision_form_tolerance(
-            match &mut self.asm {
-                Some(ExactSpline::Revision { form, .. }) => Some(&mut form.cache),
-                Some(ExactSpline::Legacy { .. }) | None => None,
-            },
-            write,
-        )
-    }
-}
+);
 
-impl LoftSurfacePayload {
-    pub(super) fn revision_cache(
-        &self,
-    ) -> Option<
-        &super::revision_forms::RevisionCacheForm<
-            super::revision_forms::RevisionSurfaceParameterization<FiniteReal>,
-        >,
-    > {
-        match &self.layout {
-            LoftLayout::Revision { form, .. } => Some(&form.cache),
-            LoftLayout::Legacy { .. } => None,
-        }
+impl_revision_cache_access!(
+    LoftSurfacePayload,
+    |self| match &self.layout {
+        LoftLayout::Revision { form, .. } => Some(&form.cache),
+        LoftLayout::Legacy { .. } => None,
+    },
+    |self| match &mut self.layout {
+        LoftLayout::Revision { form, .. } => Some(&mut form.cache),
+        LoftLayout::Legacy { .. } => None,
     }
-    pub(super) fn write_revision_fit_tolerance(
-        &mut self,
-        write: super::legacy_cache::ToleranceWrite,
-    ) -> super::legacy_cache::RevisionCacheWrite {
-        super::legacy_cache::write_revision_form_tolerance(
-            match &mut self.layout {
-                LoftLayout::Revision { form, .. } => Some(&mut form.cache),
-                LoftLayout::Legacy { .. } => None,
-            },
-            write,
-        )
-    }
-}
+);
 
-impl SweepSurfacePayload {
-    pub(super) fn revision_cache(
-        &self,
-    ) -> Option<
-        &super::revision_forms::RevisionCacheForm<
-            super::revision_forms::RevisionSurfaceParameterization<FiniteReal>,
-        >,
-    > {
-        self.native
-            .as_ref()
-            .and_then(|construction| construction.cache.as_ref().and_then(CacheContract::form))
-            .map(|form| &form.cache)
-    }
-    pub(super) fn write_revision_fit_tolerance(
-        &mut self,
-        write: super::legacy_cache::ToleranceWrite,
-    ) -> super::legacy_cache::RevisionCacheWrite {
-        super::legacy_cache::write_contract_tolerance(
-            self.native
-                .as_mut()
-                .and_then(|construction| construction.cache.as_mut()),
-            |form| &mut form.cache,
-            write,
-        )
-    }
-}
-
-impl DeformableSurfacePayload {
-    pub(super) fn revision_cache(
-        &self,
-    ) -> Option<
-        &super::revision_forms::RevisionCacheForm<
-            super::revision_forms::RevisionSurfaceParameterization<FiniteReal>,
-        >,
-    > {
-        self.construction
+impl_revision_cache_access!(
+    SweepSurfacePayload,
+    |self| self
+        .native
+        .as_ref()
+        .and_then(|construction| construction.cache.as_ref().and_then(CacheContract::form))
+        .map(|form| &form.cache),
+    |self| self
+        .native
+        .as_mut()
+        .and_then(|construction| construction
             .cache
-            .as_ref()
-            .and_then(CacheContract::form)
-            .map(|form| &form.cache)
-    }
-    pub(super) fn write_revision_fit_tolerance(
-        &mut self,
-        write: super::legacy_cache::ToleranceWrite,
-    ) -> super::legacy_cache::RevisionCacheWrite {
-        super::legacy_cache::write_contract_tolerance(
-            self.construction.cache.as_mut(),
-            |form| &mut form.cache,
-            write,
-        )
-    }
-}
+            .as_mut()
+            .and_then(CacheContract::form_mut))
+        .map(|form| &mut form.cache)
+);
 
-impl BlendSurfacePayload {
-    pub(super) fn revision_cache(
-        &self,
-    ) -> Option<
-        &super::revision_forms::RevisionCacheForm<
-            super::revision_forms::RevisionSurfaceParameterization<FiniteReal>,
-        >,
-    > {
-        self.cache
-            .as_ref()
-            .and_then(CacheContract::form)
-            .map(|construction| &construction.cache)
-    }
-    pub(super) fn write_revision_fit_tolerance(
-        &mut self,
-        write: super::legacy_cache::ToleranceWrite,
-    ) -> super::legacy_cache::RevisionCacheWrite {
-        super::legacy_cache::write_contract_tolerance(
-            self.cache.as_mut(),
-            |construction| &mut construction.cache,
-            write,
-        )
-    }
-}
+impl_revision_cache_access!(
+    DeformableSurfacePayload,
+    |self| self
+        .construction
+        .cache
+        .as_ref()
+        .and_then(CacheContract::form)
+        .map(|form| &form.cache),
+    |self| self
+        .construction
+        .cache
+        .as_mut()
+        .and_then(CacheContract::form_mut)
+        .map(|form| &mut form.cache)
+);
+
+impl_revision_cache_access!(
+    BlendSurfacePayload,
+    |self| self
+        .cache
+        .as_ref()
+        .and_then(CacheContract::form)
+        .map(|construction| &construction.cache),
+    |self| self
+        .cache
+        .as_mut()
+        .and_then(CacheContract::form_mut)
+        .map(|construction| &mut construction.cache)
+);
 
 impl VariableBlendSurfacePayload {
     pub(super) fn write_cache_fit_tolerance(
@@ -2617,53 +2611,8 @@ fn optional_ordered(range: &[Option<FiniteReal>; 2]) -> bool {
     }
 }
 
-impl CompoundSurfacePayload {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache
-    }
-
-    pub(super) const fn legacy_cache_slot_mut(&mut self) -> LegacyCacheSlot<'_> {
-        LegacyCacheSlot::Optional(&mut self.cache)
-    }
-}
-
-impl CompoundLoftSurfacePayload {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache
-    }
-
-    pub(super) const fn legacy_cache_slot_mut(&mut self) -> LegacyCacheSlot<'_> {
-        LegacyCacheSlot::Optional(&mut self.cache)
-    }
-}
-
-impl ScaledCompoundLoftSurfacePayload {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache
-    }
-
-    pub(super) const fn legacy_cache_slot_mut(&mut self) -> LegacyCacheSlot<'_> {
-        LegacyCacheSlot::Optional(&mut self.cache)
-    }
-}
-
-impl SkinSurfacePayload {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache
-    }
-
-    pub(super) const fn legacy_cache_slot_mut(&mut self) -> LegacyCacheSlot<'_> {
-        LegacyCacheSlot::Optional(&mut self.cache)
-    }
-}
+super::legacy_cache::owns_legacy_cache!(optional: CompoundSurfacePayload, CompoundLoftSurfacePayload, ScaledCompoundLoftSurfacePayload, SkinSurfacePayload, NetSurfacePayload, G2BlendSurfacePayload, SubsetSurfaceConstruction);
+super::legacy_cache::owns_legacy_cache!(contract: TaperSurfaceConstruction, ExtrusionSurfaceConstruction, RevolutionSurfaceConstruction, SumSurfaceConstruction, BlendSurfacePayload);
 
 impl LawSurfacePayload {
     /// Solved-cache fit contract the full tail states.
@@ -2682,94 +2631,6 @@ impl LawSurfacePayload {
             }
             _ => None,
         }
-    }
-}
-
-impl NetSurfacePayload {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache
-    }
-
-    pub(super) const fn legacy_cache_slot_mut(&mut self) -> LegacyCacheSlot<'_> {
-        LegacyCacheSlot::Optional(&mut self.cache)
-    }
-}
-
-impl G2BlendSurfacePayload {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache
-    }
-
-    pub(super) const fn legacy_cache_slot_mut(&mut self) -> LegacyCacheSlot<'_> {
-        LegacyCacheSlot::Optional(&mut self.cache)
-    }
-}
-
-impl SubsetSurfaceConstruction {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache
-    }
-
-    pub(super) const fn legacy_cache_slot_mut(&mut self) -> LegacyCacheSlot<'_> {
-        LegacyCacheSlot::Optional(&mut self.cache)
-    }
-}
-
-impl TaperSurfaceConstruction {
-    /// Solved-cache fit contract this construction states, absent when a
-    /// revision-gated form states it instead.
-    #[must_use]
-    pub fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache.as_ref().and_then(CacheContract::legacy_cache)
-    }
-
-    pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
-        CacheContract::legacy_cache_home(&mut self.cache).map(LegacyCacheSlot::Optional)
-    }
-}
-
-impl ExtrusionSurfaceConstruction {
-    /// Solved-cache fit contract this construction states, absent when a
-    /// revision-gated form states it instead.
-    #[must_use]
-    pub fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache.as_ref().and_then(CacheContract::legacy_cache)
-    }
-
-    pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
-        CacheContract::legacy_cache_home(&mut self.cache).map(LegacyCacheSlot::Optional)
-    }
-}
-
-impl RevolutionSurfaceConstruction {
-    /// Solved-cache fit contract this construction states, absent when a
-    /// revision-gated form states it instead.
-    #[must_use]
-    pub fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache.as_ref().and_then(CacheContract::legacy_cache)
-    }
-
-    pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
-        CacheContract::legacy_cache_home(&mut self.cache).map(LegacyCacheSlot::Optional)
-    }
-}
-
-impl SumSurfaceConstruction {
-    /// Solved-cache fit contract this construction states, absent when a
-    /// revision-gated form states it instead.
-    #[must_use]
-    pub fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache.as_ref().and_then(CacheContract::legacy_cache)
-    }
-
-    pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
-        CacheContract::legacy_cache_home(&mut self.cache).map(LegacyCacheSlot::Optional)
     }
 }
 
@@ -2871,18 +2732,6 @@ impl SweepSurfacePayload {
             .as_mut()
             .and_then(|construction| CacheContract::legacy_cache_home(&mut construction.cache))
             .map(LegacyCacheSlot::Optional)
-    }
-}
-
-impl BlendSurfacePayload {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache.as_ref().and_then(CacheContract::legacy_cache)
-    }
-
-    pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
-        CacheContract::legacy_cache_home(&mut self.cache).map(LegacyCacheSlot::Optional)
     }
 }
 

@@ -121,7 +121,7 @@ fn concatenated_sat_tables_preserve_each_independent_sphere() {
                 .data(),
             Some(source.as_bytes())
         );
-        let report = cadmpeg_ir::validate_neutral(editable.ir()).unwrap();
+        let report = cadmpeg_check::validate::validate_neutral(editable.ir()).unwrap();
         assert!(report.is_ok(), "{report:?}");
     }
 }
@@ -144,7 +144,9 @@ fn concatenated_sat_streams_use_their_own_length_unit() {
         })
         .collect();
     assert_eq!(radii, [2.0, 30.0]);
-    assert!(cadmpeg_ir::validate_neutral(decoded.ir()).unwrap().is_ok());
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
+        .unwrap()
+        .is_ok());
 }
 
 #[test]
@@ -275,7 +277,9 @@ End-of-ACIS-data\n";
     assert!(geometry.vertices.is_empty());
     assert!(geometry.points.is_empty());
     assert!(geometry.curves.is_empty());
-    assert!(cadmpeg_ir::validate_neutral(result.ir()).unwrap().is_ok());
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
+        .unwrap()
+        .is_ok());
     assert!(result.report().losses.iter().any(|loss| {
         loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
             && loss.message.starts_with("part face ")

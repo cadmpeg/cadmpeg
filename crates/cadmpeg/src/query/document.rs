@@ -5,12 +5,14 @@
 //! each neutral home and `native.<codec>`. Identity lookup is exact string
 //! match against each record's top-level `id`.
 
-use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeMap;
+use std::fmt;
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 use cadmpeg_ir::ArenaHome;
+use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::Deserializer;
 use serde_json::Value;
 
 use super::item::{unknown_arena_message, ArenaTarget, ParsedArena};
@@ -160,53 +162,25 @@ impl CadirDocument {
         view: &str,
     ) -> Result<Self, crate::application::refusal::ApplicationError> {
         let bytes = super::load::load_cadir_bytes(inputs, path, decode, view)?;
-        let root: Value = json::from_slice(&bytes)
-            .with_context(|| format!("parsing the CADIR document {}", path.display()))?;
-        Ok(Self::from_value(root))
-    }
-
-    pub(super) fn from_value(mut root: Value) -> Self {
+        let text = std::str::from_utf8(&bytes)
+            .with_context(|| format!("{} is not valid UTF-8", path.display()))?;
         let mut arenas = Vec::new();
-        for home in ArenaHome::ALL {
-            let Some(arenas_in_home) = root.get_mut(home.as_str()).and_then(Value::as_object_mut)
-            else {
-                continue;
-            };
-            for (name, value) in arenas_in_home {
-                if let Some(arr) = value.as_array_mut() {
-                    arenas.push(Arena {
-                        target: ArenaTarget::Neutral {
-                            home,
-                            arena: name.clone(),
-                        },
-                        records: std::mem::take(arr),
-                    });
-                }
-            }
-        }
-        if let Some(native) = root.get_mut("native").and_then(Value::as_object_mut) {
-            for (codec, namespace) in native {
-                let Some(native_arenas) = namespace.as_object_mut() else {
-                    continue;
-                };
-                for (name, value) in native_arenas {
-                    if let Some(arr) = value.as_array_mut() {
-                        arenas.push(Arena {
-                            target: ArenaTarget::Native {
-                                codec: codec.clone(),
-                                arena: name.clone(),
-                            },
-                            records: std::mem::take(arr),
-                        });
-                    }
-                }
-            }
-        }
-
-        Self {
+        visit_arenas(&mut serde_json::Deserializer::from_str(text), &mut arenas)
+            .with_context(|| format!("parsing the CADIR document {}", path.display()))?;
+        Ok(Self {
             arenas,
             by_id: BTreeMap::new(),
-        }
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn from_value(root: Value) -> Result<Self> {
+        let mut arenas = Vec::new();
+        visit_arenas(root, &mut arenas)?;
+        Ok(Self {
+            arenas,
+            by_id: BTreeMap::new(),
+        })
     }
 
     pub(super) fn index_ids(&mut self) {
@@ -343,6 +317,172 @@ fn record_id(record: &Value) -> Option<&str> {
     record.get("id").and_then(Value::as_str)
 }
 
+pub(super) trait ArenaSink<'de> {
+    fn visit_arena<A: SeqAccess<'de>>(
+        &mut self,
+        arena: ArenaTarget,
+        seq: A,
+    ) -> Result<(), A::Error>;
+}
+
+impl<'de> ArenaSink<'de> for Vec<Arena> {
+    fn visit_arena<A: SeqAccess<'de>>(
+        &mut self,
+        arena: ArenaTarget,
+        mut seq: A,
+    ) -> Result<(), A::Error> {
+        let mut records = Vec::new();
+        while let Some(value) = seq.next_element::<Value>()? {
+            records.push(value);
+        }
+        self.push(Arena {
+            target: arena,
+            records,
+        });
+        Ok(())
+    }
+}
+
+pub(super) fn visit_arenas<'de, D, S>(deserializer: D, sink: &mut S) -> Result<(), D::Error>
+where
+    D: Deserializer<'de>,
+    S: ArenaSink<'de>,
+{
+    ArenaMap {
+        level: Level::Document,
+        sink,
+    }
+    .deserialize(deserializer)
+}
+
+enum Level {
+    Document,
+    Native,
+    Home(ArenaHome),
+    Codec(String),
+}
+
+struct ArenaMap<'a, S> {
+    level: Level,
+    sink: &'a mut S,
+}
+
+impl<'de, S: ArenaSink<'de>> DeserializeSeed<'de> for ArenaMap<'_, S> {
+    type Value = ();
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+        deserializer.deserialize_map(self)
+    }
+}
+
+impl<'de, S: ArenaSink<'de>> Visitor<'de> for ArenaMap<'_, S> {
+    type Value = ();
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a CADIR document, namespace or arena map")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+        while let Some(key) = map.next_key::<String>()? {
+            let arena = match &self.level {
+                Level::Document => {
+                    let level = match ArenaHome::parse(&key) {
+                        Some(home) => Level::Home(home),
+                        None if key == "native" => Level::Native,
+                        None => {
+                            map.next_value::<IgnoredAny>()?;
+                            continue;
+                        }
+                    };
+                    map.next_value_seed(ArenaMap {
+                        level,
+                        sink: self.sink,
+                    })?;
+                    continue;
+                }
+                Level::Native => {
+                    map.next_value_seed(ArenaMap {
+                        level: Level::Codec(key),
+                        sink: self.sink,
+                    })?;
+                    continue;
+                }
+                Level::Home(home) => ArenaTarget::Neutral {
+                    home: *home,
+                    arena: key,
+                },
+                Level::Codec(codec) => ArenaTarget::Native {
+                    codec: codec.clone(),
+                    arena: key,
+                },
+            };
+            map.next_value_seed(ArenaValue {
+                arena,
+                sink: self.sink,
+            })?;
+        }
+        Ok(())
+    }
+}
+
+struct ArenaValue<'a, S> {
+    arena: ArenaTarget,
+    sink: &'a mut S,
+}
+
+impl<'de, S: ArenaSink<'de>> DeserializeSeed<'de> for ArenaValue<'_, S> {
+    type Value = ();
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+        deserializer.deserialize_any(self)
+    }
+}
+
+impl<'de, S: ArenaSink<'de>> Visitor<'de> for ArenaValue<'_, S> {
+    type Value = ();
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("an arena array")
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<(), A::Error> {
+        self.sink.visit_arena(self.arena, seq)
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+        while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+        Ok(())
+    }
+
+    fn visit_unit<E: serde::de::Error>(self) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_none<E: serde::de::Error>(self) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_str<E: serde::de::Error>(self, _: &str) -> Result<(), E> {
+        Ok(())
+    }
+}
+
 pub(super) fn reject_non_cadir(bytes: &[u8], path: &Path, view: &str) -> Result<()> {
     match sniff_kind(bytes, path)? {
         ArtifactKind::Cadir => Ok(()),
@@ -373,7 +513,8 @@ mod tests {
                 "a": [{"id": "dup"}],
                 "b": [{"id": "dup"}]
             }
-        }));
+        }))
+        .unwrap();
         doc.index_ids();
         assert_eq!(doc.by_id["dup"].len(), 2);
     }

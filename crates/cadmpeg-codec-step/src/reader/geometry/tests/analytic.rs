@@ -18,10 +18,10 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 use crate::ids;
 use crate::loss::StepLossCode;
-use crate::test_support::exchange::decode_inline;
-use crate::test_support::exchange::{decode_source, written_step};
+use crate::test_support::exchange::{decode_inline, decode_patched, decode_source, written_step};
 use crate::test_support::{
-    assert_carrier_reachable, assert_valid, reports_loss, retains_record, retains_record_number,
+    assert_carrier_reachable, assert_curve_source, assert_surface_source, assert_valid,
+    reports_loss, retains_record, retains_record_number,
 };
 use crate::StepSchema;
 
@@ -96,16 +96,20 @@ pub(crate) fn procedural_step_geometry_round_trips_as_native_entities() {
 
 #[test]
 fn complex_swept_surfaces_decode_named_partials() {
-    let source = include_str!("../../../../tests/fixtures/ap242_geometry.p21")
-        .replace(
-            "#23=SURFACE_OF_LINEAR_EXTRUSION('linear sweep',#8,#5);",
-            "#23=(SURFACE() SURFACE_OF_LINEAR_EXTRUSION('linear sweep',#8,#5) SWEPT_SURFACE());",
-        )
-        .replace(
-            "#25=SURFACE_OF_REVOLUTION('full revolution',#8,#24);",
-            "#25=(SURFACE() SURFACE_OF_REVOLUTION('full revolution',#8,#24) SWEPT_SURFACE());",
-        );
-    let decoded = decode_source(source);
+    let decoded = decode_patched(
+        include_str!("../../../../tests/fixtures/ap242_geometry.p21"),
+        &[
+            (
+                "#23=SURFACE_OF_LINEAR_EXTRUSION('linear sweep',#8,#5);",
+                "#23=(SURFACE() SURFACE_OF_LINEAR_EXTRUSION('linear sweep',#8,#5) SWEPT_SURFACE());",
+            ),
+            (
+                "#25=SURFACE_OF_REVOLUTION('full revolution',#8,#24);",
+                "#25=(SURFACE() SURFACE_OF_REVOLUTION('full revolution',#8,#24) SWEPT_SURFACE());",
+            ),
+        ],
+        "",
+    );
 
     assert!(decoded
         .ir()
@@ -486,26 +490,12 @@ fn ellipse_witness_preserves_source_axes_through_canonical_carriers() {
 
 #[test]
 fn annotation_plane_keeps_its_neutral_plane_reachable() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
-            "ENDSEC;\nEND-ISO-10303-21;",
-            "#69=AXIS2_PLACEMENT_3D('',#3,#9,#10);\n#70=PLANE('',#69);\n#71=ANNOTATION_PLANE('',(),#70,());\nENDSEC;\nEND-ISO-10303-21;",
-        );
-    let decoded = decode_source(source);
-    let plane = decoded
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "step:data:surface#70")
-        .expect("annotation plane surface");
-    assert_eq!(
-        plane
-            .source_object
-            .as_ref()
-            .map(|association| association.object_id.as_str()),
-        Some("#71")
+    let decoded = decode_patched(
+        include_str!("../../../../tests/fixtures/ap214_sheet.p21"),
+        &[],
+        "#69=AXIS2_PLACEMENT_3D('',#3,#9,#10);\n#70=PLANE('',#69);\n#71=ANNOTATION_PLANE('',(),#70,());",
     );
+    assert_surface_source(decoded.ir(), "step:data:surface#70", "#71");
     assert_carrier_reachable(decoded.ir(), "step:data:surface#70");
 }
 
@@ -564,7 +554,7 @@ fn a_bare_cone_in_a_geometric_set_is_a_partial_face_with_no_loop() {
                 .any(|token| token == face_id)
     }));
     let validation =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(
         validation.findings.iter().all(|finding| !finding
             .rule
@@ -668,12 +658,7 @@ fn geometric_set_owns_catias_composite_trimmed_curve_chain() {
         .iter()
         .find(|curve| curve.id.as_str() == "step:data:curve#9")
         .expect("composite curve");
-    let source = composite
-        .source_object
-        .as_ref()
-        .expect("geometric-set owner");
-    assert_eq!(source.format, cadmpeg_ir::codec_id!("step"));
-    assert_eq!(source.object_id, "#9");
+    assert_curve_source(result.ir(), composite.id.as_str(), "#9");
     assert_eq!(
         crate::test_support::carrier_name(result.ir(), composite.id.as_str()),
         None
@@ -684,12 +669,14 @@ fn geometric_set_owns_catias_composite_trimmed_curve_chain() {
 
 #[test]
 fn geometric_surface_representation_salvages_valid_sibling_sets() {
-    let source = include_str!("../../../../tests/fixtures/ap242_geometric_set.p21")
-    .replace(
-        "#13=GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION('',(#12),#2);",
-        "#13=GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION('',(#12,#99),#2);\n#99=UNSUPPORTED_SET('',());",
+    let decoded = decode_patched(
+        include_str!("../../../../tests/fixtures/ap242_geometric_set.p21"),
+        &[(
+            "#13=GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION('',(#12),#2);",
+            "#13=GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION('',(#12,#99),#2);\n#99=UNSUPPORTED_SET('',());",
+        )],
+        "",
     );
-    let decoded = decode_source(source);
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.faces.len(), 1);
@@ -733,20 +720,7 @@ fn unreferenced_curve_is_associated_as_free_geometry() {
 #13=AXIS2_PLACEMENT_3D('',#10,#11,#12);
 #14=CIRCLE('',#13,2.);",
     );
-    let curve = decoded
-        .ir()
-        .geometry
-        .curves
-        .iter()
-        .find(|curve| curve.id.as_str() == "step:data:curve#14")
-        .expect("unreferenced circle");
-    assert_eq!(
-        curve
-            .source_object
-            .as_ref()
-            .map(|source| source.object_id.as_str()),
-        Some("#14")
-    );
+    assert_curve_source(decoded.ir(), "step:data:curve#14", "#14");
     assert_valid(decoded.ir());
 }
 
@@ -825,10 +799,6 @@ fn apll_leader_points_transfer_coordinates_and_keep_source_records() {
         crate::test_support::carrier_name(decoded.ir(), complex_point.id.as_str()),
         Some("complex leader")
     );
-    let unknowns = decoded
-        .ir()
-        .native_unknowns("step")
-        .expect("STEP unknown arena");
     for (id, kind) in [
         (1, "apll_point"),
         (2, "apll_point_with_surface"),
@@ -838,13 +808,24 @@ fn apll_leader_points_transfer_coordinates_and_keep_source_records() {
         (6, "annotation_to_annotation_leader_line"),
         (7, "auxiliary_leader_line"),
     ] {
-        assert!(
-            unknowns.iter().any(|record| {
-                (id == 3 && record.id.as_str().ends_with("#3") && record.id.as_str().contains(kind))
-                    || (id != 3 && record.id.as_str() == format!("step:data:{kind}#{id}"))
-            }),
-            "missing retained source record #{id}"
-        );
+        if id == 3 {
+            assert!(
+                retains_record_number(decoded.ir(), 3)
+                    && decoded
+                        .ir()
+                        .native_unknowns("step")
+                        .expect("STEP unknown arena")
+                        .iter()
+                        .any(|record| record.id.as_str().ends_with("#3")
+                            && record.id.as_str().contains(kind)),
+                "missing retained source record #{id}"
+            );
+        } else {
+            assert!(
+                retains_record(decoded.ir(), &format!("step:data:{kind}#{id}")),
+                "missing retained source record #{id}"
+            );
+        }
     }
     assert_valid(decoded.ir());
 }
@@ -898,27 +879,14 @@ fn tessellated_curve_set_transfers_each_line_strip_as_a_polyline() {
     );
     assert_tessellated_curve_polyline(second, &[(20.0, 10.0, 0.0), (30.0, 10.0, 0.0)]);
     assert_tessellated_curve_polyline(complex, &[(30.0, 10.0, 0.0), (10.0, 0.0, 0.0)]);
-    assert_eq!(
-        first
-            .source_object
-            .as_ref()
-            .map(|source| source.object_id.as_str()),
-        Some("#4")
-    );
+    assert_curve_source(decoded.ir(), first.id.as_str(), "#4");
     assert_eq!(
         crate::test_support::carrier_name(decoded.ir(), first.id.as_str()),
         Some("display curve")
     );
-    assert!(!decoded
-        .ir()
-        .native_unknowns("step")
-        .expect("STEP unknown arena")
-        .iter()
-        .any(|record| {
-            record.id.as_str().ends_with("#3")
-                || record.id.as_str().ends_with("#4")
-                || record.id.as_str().ends_with("#5")
-        }));
+    for id in [3, 4, 5] {
+        assert!(!retains_record_number(decoded.ir(), id), "#{id}");
+    }
     assert_valid(decoded.ir());
 }
 

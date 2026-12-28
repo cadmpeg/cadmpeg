@@ -18,19 +18,18 @@ use cadmpeg_ir::design::options::SymmetricMeasure;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions, Thickness};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
+use cadmpeg_ir::scalar::FiniteReal;
 
-use super::millimetres;
-use super::option_key;
+use super::{governing_rule, governing_rule_id, millimetres, option_key};
 use crate::extents::{
-    finite_depth, nonnegative_length, positive_depth, positive_length, profile_side, FeatureSlots,
+    finite_depth, nonnegative_length, positive_depth, positive_length, FeatureSlots,
 };
 use crate::feature_list::{native, project_part_functions, Listed};
 use crate::layout::contour_slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
-use crate::slots::is;
 use crate::slots::ScalarSlot::Double;
+use crate::slots::{is, profile_side};
 
 mod side;
 
@@ -51,13 +50,6 @@ fn unread(losses: &mut Vec<LossNote>, object: u32, reason: &str) {
             "the contour flange of feature object {object:#x} does not state a field: {reason}"
         )),
     );
-}
-
-fn rule_thickness(ir: &CadIr) -> Option<Dimension<PositiveLength>> {
-    ir.design
-        .sheet_metal_rules
-        .first()
-        .and_then(|rule| rule.thickness.clone())
 }
 
 pub(crate) fn project(
@@ -200,7 +192,9 @@ pub(crate) fn project(
                     Some(thickness)
                 }
                 Err(reason) => {
-                    let rule = rule_thickness(ir).filter(|_| typed);
+                    let rule = governing_rule(ir)
+                        .filter(|_| typed)
+                        .and_then(|rule| rule.thickness.clone());
                     if rule.is_some() {
                         assumed.push(SolidEdgeLossCode::SheetMetalContourThicknessAssumed.note(
                             format!(
@@ -295,11 +289,7 @@ pub(crate) fn project(
                             ..BendSpec::new()
                         },
                         vertex_bends: Vec::new(),
-                        rule: ir
-                            .design
-                            .sheet_metal_rules
-                            .first()
-                            .map(|rule| rule.id.clone()),
+                        rule: governing_rule_id(ir),
                     })
                 }))
             } else {

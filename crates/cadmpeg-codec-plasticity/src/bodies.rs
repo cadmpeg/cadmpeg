@@ -338,7 +338,7 @@ pub(crate) fn decode_items(
         )?;
     }
     if !given_up.is_empty() {
-        losses.extend(GivenUpPart::commit_all(given_up, ctx, ir, source_fidelity)?);
+        GivenUpPart::commit_all(given_up, ctx, ir, source_fidelity, losses)?;
     }
 
     outcome.transferred = !ir.geometry.bodies.is_empty()
@@ -498,11 +498,12 @@ fn decode_one_item(
         &name,
         &mut Admission(ctx),
     )?;
-    cadmpeg_parasolid::xt::carrier::blend::state_blend_supports_in_rail_order(
+    let orders = cadmpeg_parasolid::xt::carrier::blend::state_blend_supports_in_rail_order(
         ctx,
         &mut decoded.ir,
         &decoded.completed_rail_orders,
     )?;
+    decoded.stats.unconfirmed_pcurves = orders.unconfirmed_pcurves;
     cadmpeg_parasolid::xt::project::retain_live_annotations(
         &decoded.ir,
         &decoded.unknowns,
@@ -524,7 +525,6 @@ fn decode_one_item(
         .iter()
         .chain(&facts.native)
         .chain(&facts.transfer)
-        .filter(|fact| fact.states_loss())
     {
         losses.push(PlasticityLossCode::BodyPartial.note(format!("item {item_idx}: {fact}")));
     }

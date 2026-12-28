@@ -87,15 +87,7 @@ fn resolve_symmetric_measures_upgrades_from_states_and_keeps_unproven_unstated()
         });
         ext.profile.picks = Picks::Named(
             cadmpeg_ir::design::selection::Members::try_from(vec![
-                cadmpeg_ir::design::selection::Picked {
-                    target: PickTarget::Sketch(sk_id),
-                    context: None,
-                    native: None,
-                    domain: None,
-                    witness: None,
-                    resolved: None,
-                    resolution: None,
-                },
+                cadmpeg_ir::design::selection::Picked::new(PickTarget::Sketch(sk_id)),
             ])
             .unwrap(),
         );
@@ -220,11 +212,20 @@ fn the_legacy_shifted_measurement_word_sets_the_measure_and_charges_an_opaque_wo
         let mut record = stored(to(DesignExtrudeExtent::SymmetricDistance));
         record.extrude_prologue = Some(DesignExtrudePrologue::LegacyShifted {
             operation_prefix_marker_offset: None,
-            operation: DesignExtrudeOperation::NewBody,
-            operation_offset: 27,
-            direction_face_extend_values: [3, 2],
-            side_extent_discriminators: [1, 0],
-            side_extent_discriminator_offsets: [116, 130],
+            common: cadmpeg_f3d_native::records::feature::extrude::ExtrudeShiftedCommon {
+                operation: DesignExtrudeOperation::NewBody,
+                operation_offset: 27,
+                direction_face_extend_values: [3, 2],
+                side_extent_discriminators: [1, 0],
+                side_extent_discriminator_offsets: [116, 130],
+                direction_face_extend_offsets: [31, 35],
+                direction_reversed: false,
+                direction_reversed_offset: 39,
+                solid_operation: true,
+                solid_operation_offset: 40,
+                start: DesignExtrudeStart::ProfilePlane,
+                start_offset: 41,
+            },
             extent: Some(DesignExtrudeExtent::SymmetricDistance),
             distance_tail: Some(DesignExtrudeDistanceTail {
                 target_option,
@@ -232,13 +233,6 @@ fn the_legacy_shifted_measurement_word_sets_the_measure_and_charges_an_opaque_wo
                 measurement,
                 measurement_offset: 151,
             }),
-            direction_face_extend_offsets: [31, 35],
-            direction_reversed: false,
-            direction_reversed_offset: 39,
-            solid_operation: true,
-            solid_operation_offset: 40,
-            start: DesignExtrudeStart::ProfilePlane,
-            start_offset: 41,
         });
         let stated = length(with(extrusion(record)), "AlongDistance", 8.0).stated();
         assert_eq!(

@@ -28,6 +28,7 @@ use crate::families::b2::records::{
     b2_circles_from_records, b2_cone_charts, b2_spheres_from_records, owned_edge_nodes,
     owned_torus_charts,
 };
+use crate::families::b5::graph::surface_copy::CopyTail;
 use crate::families::chamfer::{ChamferParameters, ChamferResultKind};
 use crate::families::chart_curve::LineRecord;
 use crate::families::offset_record::OffsetRecord;
@@ -71,7 +72,6 @@ const ROLLING_TRANSVERSE_CHART_SLACK: f64 = 5.0e-5;
 const TRIM_STEPS: u32 = 64;
 // resource-cap: MAX_CARRIER_DEPTH = 2
 const MAX_CARRIER_DEPTH: usize = 32;
-const ORTHOGONALITY_TOLERANCE: f64 = 1.0e-9;
 
 struct CarrierState<'s> {
     carriers: &'s BTreeMap<usize, usize>,
@@ -540,10 +540,8 @@ where
         let directrix_rec = self.records.get(directrix_idx)?;
         let (curve_idx, curve_rec, wrapper_range) = if matches!(directrix_rec.class(), 0x23..=0x25)
         {
-            let (pcurve_ref, range) = extrusion::DirectExtrusion::wrapper_curve_ref(
-                directrix_rec.family(),
-                payload(self.bytes, directrix_rec)?,
-            )?;
+            let (pcurve_ref, range) =
+                extrusion::DirectExtrusion::wrapper_curve_ref(payload(self.bytes, directrix_rec)?)?;
             let pcurve_idx = (self.resolve)(directrix_idx, pcurve_ref)?;
             let pcurve_rec = self.records.get(pcurve_idx)?;
             (pcurve_idx, pcurve_rec, range)
@@ -689,7 +687,8 @@ where
                     });
             Ok::<_, std::convert::Infallible>(point.map(<[f64; 3]>::from))
         };
-        let Ok(fitted) = fit_profile(range, evaluate, PROFILE_FIT_TOLERANCE_MM);
+        let seeds = crate::families::freeform::rolling_ball_patch::pcurve_seed_knots(&pcurve);
+        let Ok(fitted) = fit_profile(range, seeds, evaluate, PROFILE_FIT_TOLERANCE_MM);
         let (curve, max_err_mm) = fitted?;
         let kind = match &support_carrier {
             Carrier::Plane(_) => "plane",
@@ -725,48 +724,11 @@ where
     ) -> Option<Carrier<'a>> {
         let mut at = 0;
         let base_ref = allocation_reference(bytes, &mut at)?;
-        let mut view = View::over_retained(bytes.get(at..)?);
-        let u0 = view.f64_le()?;
-        let v0 = view.f64_le()?;
-        let u1 = view.f64_le()?;
-        let v1 = view.f64_le()?;
-        let ords = [
-            view.u32_le()?,
-            view.u32_le()?,
-            view.u32_le()?,
-            view.u32_le()?,
-        ];
-        let mut read_vec = || -> Option<[f64; 3]> {
-            let v = [view.f64_le()?, view.f64_le()?, view.f64_le()?];
-            v.iter().all(|c| c.is_finite()).then_some(v)
-        };
-        let img0 = read_vec()?;
-        let img1 = read_vec()?;
-        let img2 = read_vec()?;
-        let tr = read_vec()?;
-        if !view.is_empty()
-            || !u0.is_finite()
-            || !v0.is_finite()
-            || !u1.is_finite()
-            || !v1.is_finite()
-            || u0 >= u1
-            || v0 >= v1
-            || ords.contains(&0)
-        {
-            return None;
-        }
-        let [Some(u0_vec), Some(u1_vec), Some(u2_vec)] = [img0, img1, img2].map(|v| {
-            cadmpeg_ir::units::FiniteVector3::new(cadmpeg_ir::math::Vector3::from(v))
-                .and_then(cadmpeg_ir::units::FiniteVector3::unit_nonzero)
-        }) else {
-            return None;
-        };
-        cadmpeg_ir::transform::Transform::from_columns([u0_vec, u1_vec, u2_vec])?
-            .rigid_mirrored(ORTHOGONALITY_TOLERANCE)?;
-        let transform = cadmpeg_ir::transform::Transform::from_columns(
-            [img0, img1, img2].map(cadmpeg_ir::math::Vector3::from),
-        )?
-        .with_translation(cadmpeg_ir::units::FiniteVector3::new(tr.into())?);
+        let map = CopyTail::read_rigid_3d(bytes.get(at..)?, |bytes, at| {
+            let value = View::u32_le_at(bytes, *at)?;
+            *at += size_of::<u32>();
+            Some(value)
+        })?;
         let base_idx = (self.resolve)(support, base_ref)?;
         let base_rec = self.records.get(base_idx)?;
         if base_idx == support || base_rec.class() == 0x3d {
@@ -774,7 +736,7 @@ where
         }
         let base = self.carrier_inner(ir, base_idx, carriers, refusal, visiting)?;
         let position = self.records[support].byte_offset();
-        let Some(moved) = base.moved(&transform) else {
+        let Some(moved) = base.moved(&map) else {
             refusal.push_surface_copy_unresolved(position);
             return None;
         };
@@ -2010,8 +1972,12 @@ impl DecodedFace<'_> {
         Some(patch)
     }
 
-    pub(super) fn recover_from_shell_edges(&self, edges: &BTreeMap<usize, &Use>) -> Option<Patch> {
-        shell_edges::recover(self, edges)
+    pub(super) fn recover_from_shell_edges(
+        &self,
+        edges: &BTreeMap<usize, &Use>,
+        refusal: &mut crate::nurbs::LaneRefusals,
+    ) -> Option<Patch> {
+        shell_edges::recover(self, edges, refusal)
     }
 
     fn trims(&self) -> impl Iterator<Item = &Trim> {
@@ -3004,22 +2970,19 @@ fn fit_ring(
                         }) {
                             return None;
                         }
-                        joint_recovery::world_join(sides, stations, site)
+                        joint_recovery::world_join(sides, stations, site, false)
                     })
                     .or_else(|| join(&trims[i], &trims[j], ends[i], ends[j]))
                     .or_else(|| pole_join(carrier, [ends[i], ends[j]], [&trims[i], &trims[j]]))
                     .or_else(|| joint_recovery::anchored([&trims[i], &trims[j]], stations))
                     .or_else(|| joint_recovery::crossing([&trims[i], &trims[j]], stations))
                     .or_else(|| {
-                        if carrier.has_cropped_rolling_result() {
-                            joint_recovery::bounded_world_join(
-                                [&trims[i], &trims[j]],
-                                stations,
-                                site,
-                            )
-                        } else {
-                            joint_recovery::world_join([&trims[i], &trims[j]], stations, site)
-                        }
+                        joint_recovery::world_join(
+                            [&trims[i], &trims[j]],
+                            stations,
+                            site,
+                            carrier.has_cropped_rolling_result(),
+                        )
                     })
                     .or_else(|| {
                         let pair = joint_recovery::extended_join(
@@ -3184,10 +3147,9 @@ fn fit_ring(
     for (index, trim) in trims.iter().enumerate() {
         let evaluate = |t| {
             let [u, v] = chart(trim.uv(t)?)?;
-            let p =
-                eval::decode::surface_point_solved(EvaluationAdmission::Standard, &solved, u, v)
-                    .ok()?
-                    .get();
+            let p = eval::decode::surface_point(EvaluationAdmission::Standard, &solved, u, v)
+                .ok()?
+                .get();
             Some([p.x, p.y, p.z])
         };
         let curve_within_gap = |curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve| {

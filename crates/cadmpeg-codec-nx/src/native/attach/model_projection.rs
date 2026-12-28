@@ -23,8 +23,8 @@ use crate::om::feature_constructions::{
 use crate::om::model_objects::{
     common_frame_datum_reference_index, extract_datum_reference_index, parse_datum_axis,
     parse_datum_csys_object, parse_datum_plane, parse_model_point, parse_sketch_from_tol_csys,
-    point_feature_reference_index, scan_om_sections, ExpressionObjectTable, ExtLinkTable,
-    ModelObjectTable, OmSectionSpan, ResolvedSketch,
+    point_feature_reference_index, resolve_unique_model, scan_om_sections, ExpressionObjectTable,
+    ExtLinkTable, ModelObjectTable, OmSectionSpan, ResolvedSketch,
 };
 
 use super::feature_projection::DatumProjection;
@@ -135,7 +135,7 @@ impl ModelProjection {
                     continue;
                 };
                 if let Some((tol_csys_oid, sketch)) =
-                    resolve_sketch(record, &ext_links, tables, tolerances)
+                    resolve_sketch(record, &ext_links, tables, length_scale, tolerances)
                 {
                     let mut note_owner = |oid: u32| {
                         curve_oid_to_sketch
@@ -169,7 +169,7 @@ impl ModelProjection {
                 match record.label().value {
                     "DATUM_CSYS" => {
                         if let Some(frame) =
-                            resolve_datum_csys(record, &ext_links, tables, tolerances)
+                            resolve_datum_csys(record, &ext_links, tables, length_scale, tolerances)
                         {
                             projection.datum_frames.insert(label_offset, frame);
                         }
@@ -177,18 +177,26 @@ impl ModelProjection {
                     "DATUM_PLANE" => {
                         if let Some(ref_idx) = common_frame_datum_reference_index(record.payload())
                         {
-                            if let Some(plane) =
-                                resolve_datum_plane(ref_idx, &ext_links, tables, tolerances)
-                            {
+                            if let Some(plane) = resolve_datum_plane(
+                                ref_idx,
+                                &ext_links,
+                                tables,
+                                length_scale,
+                                tolerances,
+                            ) {
                                 projection.datum_planes.insert(label_offset, plane);
                             }
                         }
                     }
                     "EXTRACT_DATUM_PLANE" => {
                         if let Some(ref_idx) = extract_datum_reference_index(record.payload()) {
-                            if let Some(plane) =
-                                resolve_datum_plane(ref_idx, &ext_links, tables, tolerances)
-                            {
+                            if let Some(plane) = resolve_datum_plane(
+                                ref_idx,
+                                &ext_links,
+                                tables,
+                                length_scale,
+                                tolerances,
+                            ) {
                                 projection.datum_planes.insert(label_offset, plane);
                             }
                         }
@@ -196,25 +204,35 @@ impl ModelProjection {
                     "DATUM_AXIS" => {
                         if let Some(ref_idx) = common_frame_datum_reference_index(record.payload())
                         {
-                            if let Some(axis) =
-                                resolve_datum_axis(ref_idx, &ext_links, tables, tolerances)
-                            {
+                            if let Some(axis) = resolve_datum_axis(
+                                ref_idx,
+                                &ext_links,
+                                tables,
+                                length_scale,
+                                tolerances,
+                            ) {
                                 projection.datum_axes.insert(label_offset, axis);
                             }
                         }
                     }
                     "EXTRACT_DATUM_AXIS" => {
                         if let Some(ref_idx) = extract_datum_reference_index(record.payload()) {
-                            if let Some(axis) =
-                                resolve_datum_axis(ref_idx, &ext_links, tables, tolerances)
-                            {
+                            if let Some(axis) = resolve_datum_axis(
+                                ref_idx,
+                                &ext_links,
+                                tables,
+                                length_scale,
+                                tolerances,
+                            ) {
                                 projection.datum_axes.insert(label_offset, axis);
                             }
                         }
                     }
                     "POINT" => {
                         if let Some(ref_idx) = point_feature_reference_index(record.payload()) {
-                            if let Some(point) = resolve_point(ref_idx, &ext_links, tables) {
+                            if let Some(point) =
+                                resolve_point(ref_idx, &ext_links, tables, length_scale)
+                            {
                                 projection.datum_points.insert(label_offset, point);
                             }
                         }
@@ -247,6 +265,7 @@ impl ModelProjection {
                                 tables,
                                 exp_tables,
                                 &unique_curve_owners,
+                                length_scale,
                             );
                             if !resolved.is_empty() {
                                 projection.revolves.insert(label_offset, resolved);
@@ -280,6 +299,7 @@ impl ModelProjection {
                             &ext_links,
                             tables,
                             exp_tables,
+                            length_scale,
                             tolerances,
                         );
                         if !draft.is_empty() {
@@ -372,38 +392,40 @@ impl ModelProjection {
     }
 }
 
-/// Resolves a unique match across candidate `ModelObjectTable`s for `oid`.
-fn resolve_unique<T>(
+fn resolve_linked<T>(
+    ref_index: u32,
+    ext_links: &ExtLinkTable,
     tables: &[ModelObjectTable<'_>],
-    oid: u32,
-    mut decode: impl FnMut(&ModelObjectTable<'_>, usize) -> Option<T>,
+    decode: impl FnMut(&ModelObjectTable<'_>, usize) -> Option<T>,
 ) -> Option<T> {
-    let mut found = None;
-    for table in tables {
-        let Some(index) = table.index_by_oid(oid) else {
-            continue;
-        };
-        if let Some(value) = decode(table, index) {
-            if found.is_some() {
-                return None;
-            }
-            found = Some(value);
-        }
-    }
-    found
+    let link = ext_links.get(ref_index)?;
+    resolve_unique_model(tables, link.object_id, decode)
+}
+
+fn resolve_linked_bytes<T>(
+    ref_index: u32,
+    ext_links: &ExtLinkTable,
+    tables: &[ModelObjectTable<'_>],
+    mut decode: impl FnMut(&[u8]) -> Option<T>,
+) -> Option<T> {
+    resolve_linked(ref_index, ext_links, tables, |table, idx| {
+        let (bytes, _) = table.object(idx)?;
+        decode(bytes)
+    })
 }
 
 fn resolve_sketch(
     record: crate::om::operation_record::OperationRecord<'_>,
     ext_links: &ExtLinkTable,
     tables: &[ModelObjectTable<'_>],
+    length_scale: f64,
     tolerances: &Tolerances,
 ) -> Option<(u32, ResolvedSketch)> {
     let field = crate::om::sketch_payload_references(record.payload_view())?;
     let (_, terminal) = field.into_positioned().last()?;
     let link = ext_links.get(terminal.token.value())?;
-    let sketch = resolve_unique(tables, link.object_id, |table, idx| {
-        parse_sketch_from_tol_csys(table, idx, tolerances)
+    let sketch = resolve_unique_model(tables, link.object_id, |table, idx| {
+        parse_sketch_from_tol_csys(table, idx, length_scale, tolerances)
     })?;
     Some((link.object_id, sketch))
 }
@@ -412,12 +434,11 @@ fn resolve_datum_axis(
     ref_index: u32,
     ext_links: &ExtLinkTable,
     tables: &[ModelObjectTable<'_>],
+    length_scale: f64,
     tolerances: &Tolerances,
 ) -> Option<AxisValue> {
-    let link = ext_links.get(ref_index)?;
-    resolve_unique(tables, link.object_id, |table, idx| {
-        let (bytes, _) = table.object(idx)?;
-        parse_datum_axis(bytes, tolerances)
+    resolve_linked_bytes(ref_index, ext_links, tables, |bytes| {
+        parse_datum_axis(bytes, length_scale, tolerances)
     })
 }
 
@@ -425,11 +446,11 @@ fn resolve_datum_plane(
     ref_index: u32,
     ext_links: &ExtLinkTable,
     tables: &[ModelObjectTable<'_>],
+    length_scale: f64,
     tolerances: &Tolerances,
 ) -> Option<PlaneValue> {
-    let link = ext_links.get(ref_index)?;
-    resolve_unique(tables, link.object_id, |table, idx| {
-        parse_datum_plane(table, idx, tolerances)
+    resolve_linked(ref_index, ext_links, tables, |table, idx| {
+        parse_datum_plane(table, idx, length_scale, tolerances)
     })
 }
 
@@ -437,11 +458,10 @@ fn resolve_point(
     ref_index: u32,
     ext_links: &ExtLinkTable,
     tables: &[ModelObjectTable<'_>],
+    length_scale: f64,
 ) -> Option<FinitePoint3> {
-    let link = ext_links.get(ref_index)?;
-    resolve_unique(tables, link.object_id, |table, idx| {
-        let (bytes, _) = table.object(idx)?;
-        parse_model_point(bytes)
+    resolve_linked_bytes(ref_index, ext_links, tables, |bytes| {
+        parse_model_point(bytes, length_scale)
     })
 }
 
@@ -449,11 +469,11 @@ fn resolve_csys_object(
     ref_index: u32,
     ext_links: &ExtLinkTable,
     tables: &[ModelObjectTable<'_>],
+    length_scale: f64,
     tolerances: &Tolerances,
 ) -> Option<FrameValue> {
-    let link = ext_links.get(ref_index)?;
-    resolve_unique(tables, link.object_id, |table, idx| {
-        parse_datum_csys_object(table, idx, tolerances)
+    resolve_linked(ref_index, ext_links, tables, |table, idx| {
+        parse_datum_csys_object(table, idx, length_scale, tolerances)
     })
 }
 
@@ -461,20 +481,52 @@ fn resolve_datum_csys(
     record: crate::om::operation_record::OperationRecord<'_>,
     ext_links: &ExtLinkTable,
     tables: &[ModelObjectTable<'_>],
+    length_scale: f64,
     tolerances: &Tolerances,
 ) -> Option<FrameValue> {
     let frame_refs = datum_csys_references(record.payload_view())?;
     let members = frame_refs.members();
     // Prefer the double-precision `UGS::CSYS` object in slot 0 or slot 1 when
     // present; fall back to the three axis objects in slots 2, 3, and 4.
-    if let Some(frame) = resolve_csys_object(members[0].0.value(), ext_links, tables, tolerances)
-        .or_else(|| resolve_csys_object(members[1].0.value(), ext_links, tables, tolerances))
-    {
+    if let Some(frame) = resolve_csys_object(
+        members[0].0.value(),
+        ext_links,
+        tables,
+        length_scale,
+        tolerances,
+    )
+    .or_else(|| {
+        resolve_csys_object(
+            members[1].0.value(),
+            ext_links,
+            tables,
+            length_scale,
+            tolerances,
+        )
+    }) {
         return Some(frame);
     }
-    let x_axis = resolve_datum_axis(members[2].0.value(), ext_links, tables, tolerances)?;
-    let y_axis = resolve_datum_axis(members[3].0.value(), ext_links, tables, tolerances)?;
-    let z_axis = resolve_datum_axis(members[4].0.value(), ext_links, tables, tolerances)?;
+    let x_axis = resolve_datum_axis(
+        members[2].0.value(),
+        ext_links,
+        tables,
+        length_scale,
+        tolerances,
+    )?;
+    let y_axis = resolve_datum_axis(
+        members[3].0.value(),
+        ext_links,
+        tables,
+        length_scale,
+        tolerances,
+    )?;
+    let z_axis = resolve_datum_axis(
+        members[4].0.value(),
+        ext_links,
+        tables,
+        length_scale,
+        tolerances,
+    )?;
     let origin = x_axis.origin.get();
     let y_orig = y_axis.origin.get();
     let z_orig = z_axis.origin.get();

@@ -483,6 +483,7 @@ pub(crate) enum F3dLossCode {
     /// Decoded parameters set the uninterpreted header flag at offset 21.
     ParameterHeaderFlagUninterpreted,
     ParameterDrivenFlagAssumed,
+    ParameterRoleAssumed,
     ParameterCompanionPayloadAssumed,
     DimensionFrameIntervalAssumed,
     DimensionFrameUnread,
@@ -504,6 +505,7 @@ pub(crate) enum F3dLossCode {
     BodyAppearanceUnread,
     BodyPresentationVersionAssumed,
     BodyAppearanceOwnerAssumed,
+    SnapshotBodyMapOwnerAssumed,
     ParameterExpressionUnbound,
     ParameterReferencedDesignUnscoped,
     ParameterOwnerOutsideTimeline,
@@ -955,6 +957,7 @@ pub(crate) enum F3dLossCode {
     PcurveUndecoded,
     BlendSupportPartial,
     HelixAxisAssumed,
+    IntersectionWayAssumed,
     BodyMapSelectorsOrdinalAssumed,
     BodyLinkLengthAssumed,
     SolvedRecordUntyped,
@@ -974,6 +977,7 @@ pub(crate) enum F3dLossCode {
     SourceDialectUnverified,
     WriterAppearancePropertiesOmitted,
     WriterProceduralReduced,
+    WriterEdgeCurvesFitted,
     WriterPcurveOmitted,
     WriterSubdOmitted,
     WriterAssetOmitted,
@@ -995,6 +999,8 @@ pub(crate) enum F3dLossCode {
     WriterAppearanceGuidAllocated,
     KernelDialectUnverified,
     KernelCarrierUnparseable,
+    KernelRecordsUnread,
+    GeometrySharedPcurveUnitConflict,
     DialectLayerCollision,
     TextHeaderNoncanonical,
     KernelHeaderToleranceUnresolved,
@@ -1555,6 +1561,7 @@ impl F3dLossCode {
             Self::ParameterTrailerFlagUninterpreted => "parameter.trailer-flag-uninterpreted",
             Self::ParameterHeaderFlagUninterpreted => "parameter.header-flag-uninterpreted",
             Self::ParameterDrivenFlagAssumed => "parameter.driven-flag-assumed",
+            Self::ParameterRoleAssumed => "parameter.role-assumed",
             Self::ParameterCompanionPayloadAssumed => "parameter.companion-payload-assumed",
             Self::DimensionFrameIntervalAssumed => "dimension.frame-interval-assumed",
             Self::DimensionFrameUnread => "dimension.frame-unread",
@@ -1578,6 +1585,7 @@ impl F3dLossCode {
             Self::BodyAppearanceUnread => "material.body-appearance-unread",
             Self::BodyPresentationVersionAssumed => "material.body-presentation-version-assumed",
             Self::BodyAppearanceOwnerAssumed => "material.body-appearance-owner-assumed",
+            Self::SnapshotBodyMapOwnerAssumed => "material.snapshot-body-map-owner-assumed",
             Self::ParameterExpressionUnbound => "parameter.expression-unbound",
             Self::ParameterReferencedDesignUnscoped => "parameter.referenced-design-unscoped",
             Self::ParameterOwnerOutsideTimeline => "parameter.owner-outside-timeline",
@@ -2173,6 +2181,7 @@ impl F3dLossCode {
             Self::PcurveUndecoded => "geometry.pcurve-undecoded",
             Self::BlendSupportPartial => "geometry.blend-support-partial",
             Self::HelixAxisAssumed => "geometry.helix-axis-assumed",
+            Self::IntersectionWayAssumed => "geometry.intersection-way-assumed",
             Self::BodyMapSelectorsOrdinalAssumed => "geometry.body-map-selectors-ordinal-assumed",
             Self::BodyLinkLengthAssumed => "geometry.body-link-length-assumed",
             Self::SolvedRecordUntyped => "geometry.solved-record-untyped",
@@ -2192,6 +2201,7 @@ impl F3dLossCode {
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::WriterAppearancePropertiesOmitted => "writer.appearance-properties-omitted",
             Self::WriterProceduralReduced => "writer.procedural-reduced",
+            Self::WriterEdgeCurvesFitted => "writer.edge-curves-fitted",
             Self::WriterPcurveOmitted => "writer.pcurve-omitted",
             Self::WriterSubdOmitted => "writer.subd-omitted",
             Self::WriterAssetOmitted => "writer.asset-omitted",
@@ -2215,6 +2225,8 @@ impl F3dLossCode {
             Self::WriterAppearanceGuidAllocated => "writer.appearance-guid-allocated",
             Self::KernelDialectUnverified => "source.kernel-dialect-unverified",
             Self::KernelCarrierUnparseable => "source.kernel-carrier-unparseable",
+            Self::KernelRecordsUnread => "source.kernel-records-unread",
+            Self::GeometrySharedPcurveUnitConflict => "geometry.shared-pcurve-unit-conflict",
             Self::DialectLayerCollision => "source.dialect-layer-collision",
             Self::TextHeaderNoncanonical => "brep.text-header-noncanonical",
             Self::KernelHeaderToleranceUnresolved => "brep.header-tolerance-unresolved",
@@ -2331,6 +2343,7 @@ impl F3dLossCode {
             Self::ScopeOutputOwnerMismatch | Self::ScopeSketchOwnerMismatch => Severity::Warning,
             Self::WriterAppearancePropertiesOmitted => Severity::Warning,
             Self::WriterProceduralReduced => Severity::Warning,
+            Self::WriterEdgeCurvesFitted => Severity::Warning,
             Self::WriterPcurveOmitted => Severity::Info,
             Self::WriterSubdOmitted => Severity::Warning,
             Self::WriterAssetOmitted => Severity::Warning,
@@ -2692,6 +2705,7 @@ impl F3dLossCode {
             | Self::ParameterTrailerFlagUninterpreted
             | Self::ParameterHeaderFlagUninterpreted
             | Self::ParameterDrivenFlagAssumed
+            | Self::ParameterRoleAssumed
             | Self::ParameterCompanionPayloadAssumed
             | Self::DimensionFrameIntervalAssumed
             | Self::DimensionFrameUnread
@@ -2713,6 +2727,7 @@ impl F3dLossCode {
             | Self::BodyAppearanceUnread
             | Self::BodyPresentationVersionAssumed
             | Self::BodyAppearanceOwnerAssumed
+            | Self::SnapshotBodyMapOwnerAssumed
             | Self::BodyOverridePrecedenceAssumed
             | Self::OccurrenceAppearanceNative
             | Self::OccurrenceAppearanceAssumed
@@ -3075,6 +3090,7 @@ impl F3dLossCode {
             | Self::PcurveUndecoded
             | Self::BlendSupportPartial
             | Self::HelixAxisAssumed
+            | Self::IntersectionWayAssumed
             | Self::BodyMapSelectorsOrdinalAssumed
             | Self::BodyLinkLengthAssumed
             | Self::SolvedRecordUntyped
@@ -3086,6 +3102,8 @@ impl F3dLossCode {
             | Self::SourceDialectUnverified
             | Self::KernelDialectUnverified
             | Self::KernelCarrierUnparseable
+            | Self::KernelRecordsUnread
+            | Self::GeometrySharedPcurveUnitConflict
             | Self::DialectLayerCollision
             | Self::TextHeaderNoncanonical
             | Self::KernelHeaderToleranceUnresolved
@@ -3198,6 +3216,7 @@ impl F3dLossCode {
             | Self::ScopeSketchOwnerMismatch => LossTaxonomy::FeatureHistoryRetained,
             Self::WriterAppearancePropertiesOmitted => LossTaxonomy::AppearanceReduced,
             Self::WriterProceduralReduced => LossTaxonomy::ProceduralReduced,
+            Self::WriterEdgeCurvesFitted => LossTaxonomy::GeometryNotTransferred,
             Self::WriterPcurveOmitted => LossTaxonomy::PcurveOmitted,
             Self::WriterSubdOmitted => LossTaxonomy::SubdOmitted,
             Self::WriterAssetOmitted => LossTaxonomy::AssetNotTransferred,
@@ -3228,6 +3247,9 @@ impl F3dLossCode {
             | Self::SolvedRecordUntyped
             | Self::KernelCarrierUnparseable
             | Self::TsplineRecordUntyped => LossTaxonomy::RecordNotTyped,
+            Self::KernelRecordsUnread | Self::GeometrySharedPcurveUnitConflict => {
+                LossTaxonomy::GeometryNotTransferred
+            }
             Self::ScopeOwnerUnresolved
             | Self::ScopeOwnerPositionAssumed
             | Self::ConstructionClosingFlagAssumed
@@ -3491,6 +3513,7 @@ impl F3dLossCode {
             | Self::ParameterTrailerFlagUninterpreted
             | Self::ParameterHeaderFlagUninterpreted
             | Self::ParameterDrivenFlagAssumed
+            | Self::ParameterRoleAssumed
             | Self::ParameterCompanionPayloadAssumed
             | Self::DimensionFrameIntervalAssumed
             | Self::DimensionFrameUnread
@@ -3862,6 +3885,7 @@ impl F3dLossCode {
             | Self::BodyAppearanceUnread
             | Self::BodyPresentationVersionAssumed
             | Self::BodyAppearanceOwnerAssumed
+            | Self::SnapshotBodyMapOwnerAssumed
             | Self::BodyOverridePrecedenceAssumed
             | Self::OccurrenceAppearanceNative
             | Self::OccurrenceAppearanceAssumed
@@ -3981,6 +4005,7 @@ impl F3dLossCode {
             | Self::MeshSurfaceSentinel => LossTaxonomy::CarrierSummary,
             Self::VertexToleranceWidened
             | Self::HelixAxisAssumed
+            | Self::IntersectionWayAssumed
             | Self::TsplineSharpListAssumed
             | Self::BodyMapSelectorsOrdinalAssumed
             | Self::BodyLinkLengthAssumed
@@ -4489,6 +4514,7 @@ mod tests {
                 "parameter.trailer-flag-uninterpreted",
                 "parameter.header-flag-uninterpreted",
                 "parameter.driven-flag-assumed",
+                "parameter.role-assumed",
                 "parameter.companion-payload-assumed",
                 "dimension.frame-interval-assumed",
                 "dimension.frame-unread",
@@ -4510,6 +4536,7 @@ mod tests {
                 "material.body-appearance-unread",
                 "material.body-presentation-version-assumed",
                 "material.body-appearance-owner-assumed",
+                "material.snapshot-body-map-owner-assumed",
                 "parameter.expression-unbound",
                 "parameter.referenced-design-unscoped",
                 "parameter.owner-outside-timeline",
@@ -4910,6 +4937,7 @@ mod tests {
                 "geometry.pcurve-undecoded",
                 "geometry.blend-support-partial",
                 "geometry.helix-axis-assumed",
+                "geometry.intersection-way-assumed",
                 "geometry.body-map-selectors-ordinal-assumed",
                 "geometry.body-link-length-assumed",
                 "geometry.solved-record-untyped",
@@ -4929,6 +4957,7 @@ mod tests {
                 "source.dialect-unverified",
                 "writer.appearance-properties-omitted",
                 "writer.procedural-reduced",
+                "writer.edge-curves-fitted",
                 "writer.pcurve-omitted",
                 "writer.subd-omitted",
                 "writer.asset-omitted",
@@ -4950,6 +4979,8 @@ mod tests {
                 "writer.appearance-guid-allocated",
                 "source.kernel-dialect-unverified",
                 "source.kernel-carrier-unparseable",
+                "source.kernel-records-unread",
+                "geometry.shared-pcurve-unit-conflict",
                 "source.dialect-layer-collision",
                 "brep.text-header-noncanonical",
                 "brep.header-tolerance-unresolved",

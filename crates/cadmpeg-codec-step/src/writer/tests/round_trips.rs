@@ -439,7 +439,7 @@ fn negative_cone_round_trip_preserves_point_set_and_face_sense() {
         .expect("written cone face");
     assert_eq!(written_face.sense, source_face_sense);
     for (u, v) in [(0.0, 0.0), (0.3, 0.7), (-1.2, 1.1), (2.5, -0.4)] {
-        let source_point = cadmpeg_ir::eval::decode::surface_point_solved(
+        let source_point = cadmpeg_ir::eval::decode::surface_point(
             cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
             &source,
             u,
@@ -447,7 +447,7 @@ fn negative_cone_round_trip_preserves_point_set_and_face_sense() {
         )
         .expect("source point")
         .get();
-        let written_point = cadmpeg_ir::eval::decode::surface_point_solved(
+        let written_point = cadmpeg_ir::eval::decode::surface_point(
             cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
             &written,
             -u,
@@ -1353,7 +1353,7 @@ fn disconnected_wire_edges_export_in_separate_connected_sets() {
     ir.geometry.shells[0].add_wire_edge(second.id.clone());
     ir.geometry.edges.push(second);
     cadmpeg_ir::examples::add_document_root(&mut ir);
-    assert!(cadmpeg_ir::validate_neutral(&ir)
+    assert!(cadmpeg_check::validate::validate_neutral(&ir)
         .expect("neutral validation")
         .is_ok());
     let output = written_step(&ir, StepSchema::Ap242Edition3).0;
@@ -1363,7 +1363,7 @@ fn disconnected_wire_edges_export_in_separate_connected_sets() {
     assert_eq!(exchange.entities("CONNECTED_EDGE_SET").count(), 2);
     let decoded = decode_source(output);
     assert_eq!(decoded.ir().geometry.edges.len(), 2);
-    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
         .expect("validation")
         .is_ok());
 }
