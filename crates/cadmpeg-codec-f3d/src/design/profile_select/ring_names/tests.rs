@@ -30,7 +30,7 @@ fn a_hole_ring_around_a_picked_exterior_ring_bounds_a_picked_region() {
         hole_rings(&[around, beside], |(name, _)| name != 60)
     };
     let hole = BTreeSet::from([(41, 0), (44, 0), (47, 0)]);
-    assert_eq!(holes(Vec::new(), &[41, 44, 52]), [hole.clone()]);
+    assert_eq!(holes(Vec::new(), &[41, 44, 52]), std::slice::from_ref(&hole));
     assert_eq!(holes(vec![vec![ring(false, &[41])]], &[52]), [hole]);
     // The Sketch no longer holds curve 60.
     for picked in [&[44, 41, 47][..], &[44, 41, 60], &[41, 44]] {
@@ -53,7 +53,7 @@ fn the_rings_of_the_parts_stand_for_the_first_region() {
         };
         rings_of_parts(&[region]).cloned().collect::<Vec<_>>()
     };
-    assert_eq!(rings(Vec::new()), [own.clone()]);
+    assert_eq!(rings(Vec::new()), std::slice::from_ref(&own));
     let further = vec![vec![part.clone(), hole.clone()], vec![part.clone()]];
     assert_eq!(rings(further), [part.clone(), hole, part]);
 }
