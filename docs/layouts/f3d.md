@@ -937,7 +937,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | A fillet set is one indexed record |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | A fillet set that names an edge group is one indexed record |
 | 11 | 11 | `zero_run_11_at_11` | `bytes[11]` | little | spec | Every byte that the form does not name is zero |
 | 22 | 1 | `form_marker` | `u8` | little | spec | `+22: u8 1`; `+24: u8 flag` · value `1` |
 | 23 | 1 | `zero_run_1_at_23` | `bytes[1]` | little | spec | Every byte that the form does not name is zero |
@@ -960,86 +960,86 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | A fillet set is one indexed record |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | A fillet set that names an edge group is one indexed record |
 | 11 | 11 | `zero_run_at_11` | `bytes[11]` | little | spec | Every byte that the form does not name is zero |
 | 22 | 1 | `form_marker` | `u8` | little | spec | `+22: u8 1` · value `1` |
-| 23 | 1 | `flag` | `u8` | little | derived | Assumed for a set type version below 9 (DR-390). |
+| 23 | 1 | `flag` | `u8` | little | derived | Assumed for set type versions 3, 4, 6, and 7 (DR-390). |
 | 24 | 2 | `zero_run_at_24` | `bytes[2]` | little | spec | Every byte that the form does not name is zero |
 | 26 | 11 | `edge_group_reference` | `bytes[11]` | little | spec | `+26: edge-group reference` |
 | 37 | 20 | `zero_run_at_37` | `bytes[20]` | little | spec | Every byte that the form does not name is zero |
 | 57 | 11 | `radius_owner_reference` | `bytes[11]` | little | spec | `+57: Radius owner reference` |
-| 68 | 4 | `radius_owner_padding` | `bytes[4]` | little | derived | Assumed for a set type version below 9 (DR-390). |
-| 72 | 4 | `set_ordinal` | `u32` | little | derived | Assumed for a set type version below 9 (DR-390). |
-| 76 | 4 | `end_padding` | `bytes[4]` | little | derived | Assumed for a set type version below 9 (DR-390). |
+| 68 | 4 | `radius_owner_padding` | `bytes[4]` | little | derived | Assumed for set type versions 3, 4, 6, and 7 (DR-390). |
+| 72 | 4 | `set_ordinal` | `u32` | little | derived | Assumed for set type versions 3, 4, 6, and 7 (DR-390). |
+| 76 | 4 | `end_padding` | `bytes[4]` | little | derived | Assumed for set type versions 3, 4, 6, and 7 (DR-390). |
 
 ## `fillet_set_constant_version_3`
 
 Spec §3.1 · layout: byte offsets · size: 68 B
 
-Assumed for a set type version below 9 (DR-390).
+Assumed for set type versions 3, 4, 6, and 7 (DR-390).
 
 Parsed by:
 - `crates/cadmpeg-f3d-native/src/records/feature/fillet_set.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 11 | `indexed_header` | `bytes[11]` | little | derived | Assumed for a set type version below 9 (DR-390). |
-| 11 | 11 | `zero_run_at_11` | `bytes[11]` | little | derived | Assumed for a set type version below 9 (DR-390). |
-| 22 | 1 | `form_marker` | `u8` | little | derived | Assumed for a set type version below 9 (DR-390). |
-| 23 | 1 | `flag` | `u8` | little | derived | Assumed for a set type version below 9 (DR-390). |
-| 24 | 1 | `zero_run_at_24` | `bytes[1]` | little | derived | Assumed for a set type version below 9 (DR-390). |
-| 25 | 11 | `edge_group_reference` | `bytes[11]` | little | derived | Assumed for a set type version below 9 (DR-390). |
-| 36 | 17 | `zero_run_at_36` | `bytes[17]` | little | derived | Assumed for a set type version below 9 (DR-390). |
-| 53 | 11 | `radius_owner_reference` | `bytes[11]` | little | derived | Assumed for a set type version below 9 (DR-390). |
-| 64 | 4 | `set_ordinal` | `u32` | little | derived | Assumed for a set type version below 9 (DR-390). |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | derived | Assumed for set type versions 3, 4, 6, and 7 (DR-390). |
+| 11 | 11 | `zero_run_at_11` | `bytes[11]` | little | derived | Assumed for set type versions 3, 4, 6, and 7 (DR-390). |
+| 22 | 1 | `form_marker` | `u8` | little | derived | Assumed for set type versions 3, 4, 6, and 7 (DR-390). |
+| 23 | 1 | `flag` | `u8` | little | derived | Assumed for set type versions 3, 4, 6, and 7 (DR-390). |
+| 24 | 1 | `zero_run_at_24` | `bytes[1]` | little | derived | Assumed for set type versions 3, 4, 6, and 7 (DR-390). |
+| 25 | 11 | `edge_group_reference` | `bytes[11]` | little | derived | Assumed for set type versions 3, 4, 6, and 7 (DR-390). |
+| 36 | 17 | `zero_run_at_36` | `bytes[17]` | little | derived | Assumed for set type versions 3, 4, 6, and 7 (DR-390). |
+| 53 | 11 | `radius_owner_reference` | `bytes[11]` | little | derived | Assumed for set type versions 3, 4, 6, and 7 (DR-390). |
+| 64 | 4 | `set_ordinal` | `u32` | little | derived | Assumed for set type versions 3, 4, 6, and 7 (DR-390). |
 
 ## `fillet_set_constant_version_6`
 
 Spec §3.1 · layout: byte offsets · size: 91 B
 
-Assumed for a set type version below 9 (DR-390).
+Assumed for set type versions 3, 4, 6, and 7 (DR-390).
 
 Parsed by:
 - `crates/cadmpeg-f3d-native/src/records/feature/fillet_set.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 11 | `indexed_header` | `bytes[11]` | little | derived | Assumed for a set type version below 9 (DR-390). |
-| 11 | 11 | `zero_run_at_11` | `bytes[11]` | little | derived | Assumed for a set type version below 9 (DR-390). |
-| 22 | 1 | `form_marker` | `u8` | little | derived | Assumed for a set type version below 9 (DR-390). |
-| 23 | 1 | `flag` | `u8` | little | derived | Assumed for a set type version below 9 (DR-390). |
-| 24 | 2 | `zero_run_at_24` | `bytes[2]` | little | derived | Assumed for a set type version below 9 (DR-390). |
-| 26 | 11 | `edge_group_reference` | `bytes[11]` | little | derived | Assumed for a set type version below 9 (DR-390). |
-| 37 | 20 | `zero_run_at_37` | `bytes[20]` | little | derived | Assumed for a set type version below 9 (DR-390). |
-| 57 | 11 | `radius_owner_reference` | `bytes[11]` | little | derived | Assumed for a set type version below 9 (DR-390). |
-| 68 | 4 | `radius_owner_padding` | `bytes[4]` | little | derived | Assumed for a set type version below 9 (DR-390). |
-| 72 | 4 | `set_ordinal` | `u32` | little | derived | Assumed for a set type version below 9 (DR-390). |
-| 76 | 11 | `tangency_weight_owner_reference` | `bytes[11]` | little | derived | Assumed for a set type version below 9 (DR-390). |
-| 87 | 4 | `tangency_weight_owner_padding` | `bytes[4]` | little | derived | Assumed for a set type version below 9 (DR-390). |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | derived | Assumed for set type versions 3, 4, 6, and 7 (DR-390). |
+| 11 | 11 | `zero_run_at_11` | `bytes[11]` | little | derived | Assumed for set type versions 3, 4, 6, and 7 (DR-390). |
+| 22 | 1 | `form_marker` | `u8` | little | derived | Assumed for set type versions 3, 4, 6, and 7 (DR-390). |
+| 23 | 1 | `flag` | `u8` | little | derived | Assumed for set type versions 3, 4, 6, and 7 (DR-390). |
+| 24 | 2 | `zero_run_at_24` | `bytes[2]` | little | derived | Assumed for set type versions 3, 4, 6, and 7 (DR-390). |
+| 26 | 11 | `edge_group_reference` | `bytes[11]` | little | derived | Assumed for set type versions 3, 4, 6, and 7 (DR-390). |
+| 37 | 20 | `zero_run_at_37` | `bytes[20]` | little | derived | Assumed for set type versions 3, 4, 6, and 7 (DR-390). |
+| 57 | 11 | `radius_owner_reference` | `bytes[11]` | little | derived | Assumed for set type versions 3, 4, 6, and 7 (DR-390). |
+| 68 | 4 | `radius_owner_padding` | `bytes[4]` | little | derived | Assumed for set type versions 3, 4, 6, and 7 (DR-390). |
+| 72 | 4 | `set_ordinal` | `u32` | little | derived | Assumed for set type versions 3, 4, 6, and 7 (DR-390). |
+| 76 | 11 | `tangency_weight_owner_reference` | `bytes[11]` | little | derived | Assumed for set type versions 3, 4, 6, and 7 (DR-390). |
+| 87 | 4 | `tangency_weight_owner_padding` | `bytes[4]` | little | derived | Assumed for set type versions 3, 4, 6, and 7 (DR-390). |
 
 ## `fillet_set_constant_version_7`
 
 Spec §3.1 · layout: byte offsets · size: 92 B
 
-Assumed for a set type version below 9 (DR-390).
+Assumed for set type versions 3, 4, 6, and 7 (DR-390).
 
 Parsed by:
 - `crates/cadmpeg-f3d-native/src/records/feature/fillet_set.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 11 | `indexed_header` | `bytes[11]` | little | derived | Assumed for a set type version below 9 (DR-390). |
-| 11 | 11 | `zero_run_at_11` | `bytes[11]` | little | derived | Assumed for a set type version below 9 (DR-390). |
-| 22 | 1 | `form_marker` | `u8` | little | derived | Assumed for a set type version below 9 (DR-390). |
-| 23 | 1 | `flag` | `u8` | little | derived | Assumed for a set type version below 9 (DR-390). |
-| 24 | 2 | `zero_run_at_24` | `bytes[2]` | little | derived | Assumed for a set type version below 9 (DR-390). |
-| 26 | 11 | `edge_group_reference` | `bytes[11]` | little | derived | Assumed for a set type version below 9 (DR-390). |
-| 37 | 21 | `zero_run_at_37` | `bytes[21]` | little | derived | Assumed for a set type version below 9 (DR-390). |
-| 58 | 11 | `radius_owner_reference` | `bytes[11]` | little | derived | Assumed for a set type version below 9 (DR-390). |
-| 69 | 4 | `radius_owner_padding` | `bytes[4]` | little | derived | Assumed for a set type version below 9 (DR-390). |
-| 73 | 4 | `set_ordinal` | `u32` | little | derived | Assumed for a set type version below 9 (DR-390). |
-| 77 | 11 | `tangency_weight_owner_reference` | `bytes[11]` | little | derived | Assumed for a set type version below 9 (DR-390). |
-| 88 | 4 | `tangency_weight_owner_padding` | `bytes[4]` | little | derived | Assumed for a set type version below 9 (DR-390). |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | derived | Assumed for set type versions 3, 4, 6, and 7 (DR-390). |
+| 11 | 11 | `zero_run_at_11` | `bytes[11]` | little | derived | Assumed for set type versions 3, 4, 6, and 7 (DR-390). |
+| 22 | 1 | `form_marker` | `u8` | little | derived | Assumed for set type versions 3, 4, 6, and 7 (DR-390). |
+| 23 | 1 | `flag` | `u8` | little | derived | Assumed for set type versions 3, 4, 6, and 7 (DR-390). |
+| 24 | 2 | `zero_run_at_24` | `bytes[2]` | little | derived | Assumed for set type versions 3, 4, 6, and 7 (DR-390). |
+| 26 | 11 | `edge_group_reference` | `bytes[11]` | little | derived | Assumed for set type versions 3, 4, 6, and 7 (DR-390). |
+| 37 | 21 | `zero_run_at_37` | `bytes[21]` | little | derived | Assumed for set type versions 3, 4, 6, and 7 (DR-390). |
+| 58 | 11 | `radius_owner_reference` | `bytes[11]` | little | derived | Assumed for set type versions 3, 4, 6, and 7 (DR-390). |
+| 69 | 4 | `radius_owner_padding` | `bytes[4]` | little | derived | Assumed for set type versions 3, 4, 6, and 7 (DR-390). |
+| 73 | 4 | `set_ordinal` | `u32` | little | derived | Assumed for set type versions 3, 4, 6, and 7 (DR-390). |
+| 77 | 11 | `tangency_weight_owner_reference` | `bytes[11]` | little | derived | Assumed for set type versions 3, 4, 6, and 7 (DR-390). |
+| 88 | 4 | `tangency_weight_owner_padding` | `bytes[4]` | little | derived | Assumed for set type versions 3, 4, 6, and 7 (DR-390). |
 
 ## `fillet_set_full_round`
 
@@ -1169,7 +1169,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | A fillet set is one indexed record |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | A fillet set that names an edge group is one indexed record |
 | 11 | 10 | `zero_run_10_at_11` | `bytes[10]` | little | spec | Every byte that the form does not name is zero |
 | 21 | 1 | `form_marker` | `u8` | little | spec | `+21: u8 1` · value `1` |
 | 22 | 5 | `zero_run_5_at_22` | `bytes[5]` | little | spec | Every byte that the form does not name is zero |

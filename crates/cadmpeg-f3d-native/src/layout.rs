@@ -213,7 +213,7 @@ pub(crate) mod fillet_set_short_constant {
 /// Spec §3.1. Record length 68 B.
 ///
 /// ```text
-/// Assumed for a set type version below 9 (DR-390).
+/// Assumed for set type versions 3, 4, 6, and 7 (DR-390).
 /// ```
 pub(crate) mod fillet_set_constant_version_3 {
     /// Offset of `flag` (`u8`). Spec §3.1.
@@ -229,7 +229,7 @@ pub(crate) mod fillet_set_constant_version_3 {
 /// Spec §3.1. Record length 91 B.
 ///
 /// ```text
-/// Assumed for a set type version below 9 (DR-390).
+/// Assumed for set type versions 3, 4, 6, and 7 (DR-390).
 /// ```
 pub(crate) mod fillet_set_constant_version_6 {
     /// Offset of `flag` (`u8`). Spec §3.1.
@@ -245,7 +245,7 @@ pub(crate) mod fillet_set_constant_version_6 {
 /// Spec §3.1. Record length 92 B.
 ///
 /// ```text
-/// Assumed for a set type version below 9 (DR-390).
+/// Assumed for set type versions 3, 4, 6, and 7 (DR-390).
 /// ```
 pub(crate) mod fillet_set_constant_version_7 {
     /// Offset of `flag` (`u8`). Spec §3.1.
