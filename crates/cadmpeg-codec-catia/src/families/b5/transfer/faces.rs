@@ -489,7 +489,7 @@ mod tests {
     }
 
     fn sphere() -> B5Surface {
-        let b5 = crate::test_support::test_b5;
+        use crate::test_support::test_b5 as b5;
         B5Surface::Sphere {
             center: b5::point([0.0, 0.0, 0.0]),
             frame: b5::frame([0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
@@ -506,7 +506,7 @@ mod tests {
     }
 
     fn torus() -> B5Surface {
-        let b5 = crate::test_support::test_b5;
+        use crate::test_support::test_b5 as b5;
         B5Surface::Torus {
             center: b5::point([0.0, 0.0, 0.0]),
             frame: b5::frame([0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
