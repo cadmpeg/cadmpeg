@@ -826,6 +826,15 @@ impl std::hash::Hash for IdentityKey {
 
 rewrite_scalar!(IdentityKey);
 
+macro_rules! no_numbers {
+    ($($type:ty),*) => {$(
+        impl crate::one_zero::OneZero for $type {
+            fn one_zero(&mut self) {}
+        }
+    )*};
+}
+no_numbers!(Identity, IdentityKey, NativeId);
+
 impl IdentityKey {
     fn from_u64_inline(value: u64) -> Self {
         Self::decimal_inline(false, value)
@@ -1048,6 +1057,63 @@ impl StaticIdentityNamespace {
     }
 }
 
+/// The stable registry format namespace of one codec, as a typed value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FormatId(cadmpeg_core::text::StaticCodecId);
+
+impl FormatId {
+    /// Builds the format id for a registry namespace word, which is a codec
+    /// id (§2.2), returning `None` for any other text.
+    #[must_use]
+    pub const fn parse_static(namespace: &'static str) -> Option<Self> {
+        match cadmpeg_core::text::StaticCodecId::new(namespace) {
+            Some(id) => Some(Self(id)),
+            None => None,
+        }
+    }
+
+    /// The registry namespace word.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        self.0.as_str()
+    }
+
+    /// The namespace used to select native records for this format.
+    #[must_use]
+    pub const fn static_codec_id(self) -> cadmpeg_core::text::StaticCodecId {
+        self.0
+    }
+
+    /// The registry namespace word as a codec id.
+    #[must_use]
+    pub const fn codec(self) -> cadmpeg_core::text::CodecId {
+        cadmpeg_core::text::CodecId::from_static(self.0)
+    }
+}
+
+impl std::fmt::Display for FormatId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.pad(self.0.as_str())
+    }
+}
+
+/// Build a checked [`FormatId`] from a constant.
+///
+/// ```compile_fail
+/// let _ = cadmpeg_ir::format_id!("Step");
+/// ```
+#[macro_export]
+macro_rules! format_id {
+    ($id:expr) => {{
+        const STATIC_FORMAT_ID: $crate::ids::FormatId =
+            match $crate::ids::FormatId::parse_static($id) {
+                Some(id) => id,
+                None => panic!("a format id is a codec id"),
+            };
+        STATIC_FORMAT_ID
+    }};
+}
+
 /// The three typed components before an identity's `#` key.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct IdentityNamespace {
@@ -1096,7 +1162,7 @@ impl IdentityNamespace {
     /// Combine a codec's format id with two admitted runtime components.
     #[must_use]
     pub fn from_components(
-        format: crate::codec::FormatId,
+        format: crate::ids::FormatId,
         scope: &IdentityComponent,
         kind: &IdentityComponent,
     ) -> Self {
@@ -1615,14 +1681,7 @@ macro_rules! id_type {
 
         $crate::ids::id_wrapper_common!($name);
 
-        impl $crate::schema::rewrite::typed::RewriteIdentities for $name {
-            fn visit_identity_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
-                $crate::schema::rewrite::typed::RewriteIdentities::visit_identity_references(&self.0, ctx, visitor)
-            }
-            fn rewrite_identities(self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, map: &mut $crate::schema::rewrite::typed::IdentityMap<'_>) -> Result<Self, cadmpeg_core::CodecError> {
-                $crate::schema::rewrite::typed::RewriteIdentities::rewrite_identities(self.0, ctx, map).map(Self)
-            }
-        }
+        rewrite_identity_wrapper!($name);
 
         impl serde::Serialize for $name {
             fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
@@ -1652,14 +1711,6 @@ macro_rules! id_type {
 
         impl From<&$name> for $crate::ids::Identity {
             fn from(value: &$name) -> Self { value.0.clone() }
-        }
-
-        impl From<$name> for $crate::annotations::AnnotationKey {
-            fn from(value: $name) -> Self { Self::from(value.0) }
-        }
-
-        impl From<&$name> for $crate::annotations::AnnotationKey {
-            fn from(value: &$name) -> Self { Self::from(&value.0) }
         }
 
         impl From<$crate::ids::Identity> for $name {
@@ -1708,18 +1759,7 @@ macro_rules! local_id_type {
 
         $crate::ids::id_wrapper_common!($name);
 
-        impl $crate::schema::rewrite::typed::RewriteIdentities for $name {
-            fn visit_identity_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
-                $crate::schema::rewrite::typed::RewriteIdentities::visit_identity_references(&self.0, ctx, visitor)
-            }
-            fn visit_local_members(&self, _ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
-                visitor(&self.0)
-            }
-            fn rewrite_identities(self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, map: &mut $crate::schema::rewrite::typed::IdentityMap<'_>) -> Result<Self, cadmpeg_core::CodecError> {
-                let _depth = ctx.enter_nested("typed rewrite tuple")?;
-                $crate::schema::rewrite::typed::RewriteIdentities::rewrite_identities(self.0, ctx, map).map(Self)
-            }
-        }
+        rewrite_local_wrapper!($name);
 
         #[cfg(feature = "schema")]
         impl schemars::JsonSchema for $name {
@@ -1851,7 +1891,7 @@ id_type!(
     PointId, compose, key
 );
 id_type!(
-    /// Identifies a passthrough [`crate::unknown::UnknownRecord`].
+    /// Identifies a passthrough [`crate::native::unknown::UnknownRecord`].
     UnknownId, compose
 );
 
@@ -1861,7 +1901,7 @@ id_type!(
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(transparent)]
 #[doc = "Checked native provenance identity that rewrites independently of neutral arena references."]
-pub struct NativeId(Identity);
+pub struct NativeId(pub(crate) Identity);
 
 impl NativeId {
     #[doc = "Admit a native identity with the document identity grammar."]
@@ -1873,25 +1913,6 @@ impl NativeId {
     #[must_use]
     pub fn as_str(&self) -> &str {
         self.0.as_str()
-    }
-}
-
-impl crate::schema::rewrite::typed::RewriteIdentities for NativeId {
-    fn visit_identity_references(
-        &self,
-        _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        _visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>,
-    ) -> Result<(), cadmpeg_core::CodecError> {
-        Ok(())
-    }
-
-    fn rewrite_identities(
-        self,
-        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-        map: &mut crate::schema::rewrite::typed::IdentityMap<'_>,
-    ) -> Result<Self, cadmpeg_core::CodecError> {
-        crate::schema::rewrite::typed::RewriteIdentities::rewrite_identities(self.0, ctx, map)
-            .map(Self)
     }
 }
 
@@ -1964,6 +1985,16 @@ id_type!(
 id_type!(
     /// Identifies a [`crate::presentation::PresentationLayer`].
     LayerId
+);
+
+id_type!(
+    /// Stable tessellation identity.
+    TessellationId, compose
+);
+
+id_type!(
+    /// Stable identity of one neutral drawing record.
+    DrawingId, compose
 );
 
 #[cfg(test)]

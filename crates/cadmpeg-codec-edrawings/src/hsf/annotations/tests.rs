@@ -12,7 +12,8 @@ use cadmpeg_ir::pmi::{
     MeasuredAlong, MeasuredIn, Placement, PmiDefinition, PmiDimensionKind, PmiQuantity, PmiTarget,
     PresentationForm,
 };
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
+use cadmpeg_ir::products::{ProductDefinition, ProductDefinitionKind};
+use cadmpeg_ir::ExternalDocument;
 
 use crate::dialect::Grammar;
 use crate::hsf::structure::Structure;

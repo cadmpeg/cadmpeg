@@ -267,13 +267,19 @@ fn wire_merge_preserves_standard_records_and_charges_one_unlinked_note() {
     );
     crate::test_support::with_service_context(|ctx| {
         let scan = crate::families::scan::FamilyScan::read(ctx, bytes).expect("complete container");
-        let fallback = crate::families::try_decode_wire_fallback(
+        let mut fallback = crate::families::try_decode_wire_fallback(
             ctx,
             &scan,
             &mut crate::nurbs::LaneRefusals::new(),
         )
         .expect("wire decode")
         .expect("wire result");
+        let vertex = fallback.ir.geometry.vertices[0].id.clone();
+        let cause = cadmpeg_ir::unknown::part::Cause::Undecoded;
+        fallback.report.losses.push(
+            cadmpeg_ir::unknown::part::GivenUpRecord::new(vertex.clone(), cause, "no reading")
+                .loss(),
+        );
         let mut ir = fallback.ir.clone();
         ir.geometry.edges.clear();
         let shell = &ir.geometry.shells[0];
@@ -327,6 +333,14 @@ fn wire_merge_preserves_standard_records_and_charges_one_unlinked_note() {
                 note.code == crate::loss::CatiaLossCode::TopologyStandardPointsUnlinked.kind()
             })
             .collect();
+        let given_up = output
+            .report
+            .losses
+            .iter()
+            .find(|loss| cadmpeg_ir::unknown::part::gives_up(&loss.code))
+            .expect("the loss of the wire part");
+        let moved = vertex.as_str().replacen('#', "#wire-merge-1/", 1);
+        assert!(given_up.message.contains(&moved), "{}", given_up.message);
         assert_eq!(notes.len(), 1);
         assert_eq!(
             notes[0].message,

@@ -10,10 +10,10 @@ use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::geometry::pcurve::{
     CirclePcurve, HarmonicPcurve, LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata,
 };
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::PcurveUse;
 use cadmpeg_ir::transform::Transform;
@@ -222,7 +222,7 @@ fn cacheless_procedural_surfaces_place_directly_and_preserve_points() {
     use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::scalar::FiniteReal;
-    use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, UnitVector3};
 
     let transforms = [
         Transform::affine([

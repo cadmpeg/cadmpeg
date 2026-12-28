@@ -10,8 +10,8 @@ use cadmpeg_ir::eval::decode::{pcurve_uv, surface_point as solved_surface_point}
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::shell_volume::{mean_chart_point, ShellVolume};
-use cadmpeg_ir::units::FinitePoint3;
 
 use super::super::{curve_point, interval_parameter, Patch, Use, GAP_MM};
 use crate::closed_shell::{ClosedShell, Triangle};
@@ -35,7 +35,7 @@ pub(super) fn shells_around(shells: &[&[&Patch]]) -> Result<Vec<Vec<usize>>, Cod
         .iter()
         .map(|mesh| {
             mesh.as_ref()
-                .map_or_else(Vec::new, |mesh| mesh.shells_around(known()))
+                .map_or_else(Vec::new, |mesh| mesh.shells_around(known()).collect())
         })
         .collect())
 }
@@ -72,13 +72,13 @@ fn side_sample(side: &Use, step: u32, steps: u32) -> Option<(f64, Point3)> {
     } else {
         1.0 - fraction
     };
-    let at = interval_parameter(side.curve.full_knot_endpoints().endpoints(), fraction);
+    let at = interval_parameter(side.curve.full_knot_endpoints(), fraction);
     Some((at, curve_point(&side.curve, at)?))
 }
 
 fn chart_point(side: &Use, at: f64) -> Result<Option<Point2>, CodecError> {
     let uv = pcurve_uv(EvaluationAdmission::Standard, &side.pcurve, at);
-    Ok(finite_or_refusal(uv)?.map(cadmpeg_ir::units::FinitePoint2::get))
+    Ok(finite_or_refusal(uv)?.map(cadmpeg_ir::scalar::FinitePoint2::get))
 }
 
 fn surface_point(patch: &Patch, uv: Point2) -> Result<Option<Point3>, CodecError> {
@@ -89,7 +89,7 @@ fn surface_point(patch: &Patch, uv: Point2) -> Result<Option<Point3>, CodecError
 fn chart_middle(patch: &Patch) -> Result<Option<Point2>, CodecError> {
     let mut middles = Vec::new();
     for side in &patch.sides {
-        let range = side.curve.full_knot_endpoints().endpoints();
+        let range = side.curve.full_knot_endpoints();
         let Some(uv) = chart_point(side, interval_parameter(range, 0.5))? else {
             return Ok(None);
         };

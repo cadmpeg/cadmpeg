@@ -19,11 +19,11 @@ use cadmpeg_ir::ids::{
     ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point,
     Sense, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
 
 const RADIUS: f64 = 2.0;
 
@@ -184,6 +184,85 @@ fn a_blend_whose_first_rail_is_on_its_first_support_keeps_its_order() {
         assert_eq!(reordered.reordered, 0);
         assert_eq!(blend(&ir), &before);
     });
+}
+
+/// The first support of a blend between the planes after the reorder. Its spine
+/// runs along `z` and turns back in the last chord, so that its sections
+/// disagree. With `rails`, the model has the curves in which it meets the planes.
+fn first_support_beside_a_coarse_spine(z: f64, rails: bool, tolerance: f64) -> SurfaceId {
+    let mut ir = blend_between_planes(Vector3::new(0.0, 0.0, z));
+    ir.tolerances.linear = cadmpeg_ir::scalar::PositiveLength::new(tolerance).unwrap();
+    let end = Point3::new(5.0, 5.0, 9.8 * z);
+    let spine = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+        1,
+        vec![0.0, 0.0, 10.0, 14.0, 14.0],
+        vec![
+            Point3::new(RADIUS, RADIUS, 0.0),
+            Point3::new(RADIUS, RADIUS, 10.0 * z),
+            end,
+        ],
+        None,
+        false,
+    )
+    .unwrap();
+    ir.geometry.curves[0].geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(spine));
+    let contacts = [Point3::new(0.0, RADIUS, 0.0), Point3::new(RADIUS, 0.0, 0.0)];
+    let vertices = [Point3::new(0.0, RADIUS, z), end];
+    for (name, position) in ["first-contact", "second-contact"]
+        .into_iter()
+        .zip(vertices)
+    {
+        let id = id!(PointId, name);
+        let mut points = ir.geometry.points.iter_mut();
+        let point = points.find(|point| point.id == id).unwrap();
+        *point = Point::new(id, FinitePoint3::new(position).unwrap(), None);
+    }
+    let planes = ["first-plane", "second-plane"].into_iter().zip(contacts);
+    for (plane, contact) in planes.filter(|_| rails) {
+        let rail = id!(CurveId, format!("{plane}-rail"));
+        let line = LineCurve::try_new(contact, Vector3::new(0.0, 0.0, z)).unwrap();
+        ir.geometry.curves.push(Curve::new(
+            rail.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
+        ));
+        let sides = [plane, "blend"].map(|surface| IntcurveSupportSide {
+            surface: Some(id!(SurfaceId, surface)),
+            ..IntcurveSupportSide::new()
+        });
+        let context = IntcurveSupportContext::try_new(
+            sides,
+            [0.0, 8.0],
+            [Vec::new(), Vec::new(), Vec::new()],
+        );
+        let construction = ProceduralCurve::new(
+            id!(ProceduralCurveId, format!("{plane}-rail-construction")),
+            ProceduralCurveDefinition::Intersection {
+                context: context.unwrap(),
+                asm: None,
+                cache: None,
+            },
+        );
+        ir.geometry
+            .add_procedural_curve(&rail, construction)
+            .unwrap();
+    }
+    crate::test_support::with_decode_context(|ctx| {
+        let completed = super::super::CompletedRailOrders::default();
+        super::super::state_blend_supports_in_rail_order(ctx, &mut ir, &completed).unwrap();
+    });
+    blend(&ir).supports()[0].as_ref().unwrap().surface.clone()
+}
+
+#[test]
+fn the_curves_on_the_supports_decide_the_rail_order_where_the_sections_disagree() {
+    let [first, second] = ["first-plane", "second-plane"].map(|name| id!(SurfaceId, name));
+    let after = first_support_beside_a_coarse_spine;
+    assert_eq!(after(1.0, true, 1.0e-6), second);
+    assert_eq!(after(-1.0, true, 1.0e-6), first);
+    // Without the curves, or where the rails are nearer than the tolerance, the
+    // serialized order stays.
+    assert_eq!(after(1.0, false, 1.0e-6), first);
+    assert_eq!(after(1.0, true, 5.0), first);
 }
 
 #[test]
@@ -456,7 +535,7 @@ fn row_pcurve([first, last]: [f64; 2]) -> cadmpeg_ir::geometry::pcurve::PcurveGe
     use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
     let points = [[0.0, first], [1.0, last]]
         .map(|[u, v]| {
-            cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(u, v)).unwrap()
+            cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(u, v)).unwrap()
         })
         .to_vec();
     PcurveGeometry::Nurbs {
@@ -815,6 +894,201 @@ fn a_lane_that_the_source_states_stays_on_its_rail() {
     let stated = std::collections::BTreeSet::from([(0, 1)]);
     let ir = reorder_with_a_lane_on_the_first_plane(0.0, &stated);
     assert_lanes_on_rail(&ir, 0.0);
+}
+
+/// The lane on the blend of [`blend_with_a_completed_lane`]`(s)`, with its
+/// supports in rail order, after the repair of lanes that miss the vertices of
+/// their edge. The curve lies on the second rail.
+fn repaired_lane(s: f64) -> cadmpeg_ir::geometry::pcurve::PcurveGeometry {
+    use crate::xt::carrier::{geometry_work, pcurves, support_uv::CompletionLedger};
+    crate::test_support::with_decode_context(|ctx| {
+        let mut ir = blend_with_a_completed_lane(s);
+        let orders = super::super::state_blend_supports_in_rail_order(
+            ctx,
+            &mut ir,
+            &super::super::CompletedRailOrders::default(),
+        )
+        .unwrap();
+        assert_eq!(orders.reordered, 1);
+        ir.geometry.procedural_curves[0].edit_definition(|definition| {
+            let ProceduralCurveDefinition::Intersection { context, .. } = definition else {
+                panic!("the fixture's curve is an intersection");
+            };
+            context.set_unmapped_pcurve(0, Some(rail_pcurve(-RADIUS)));
+        });
+        ir.geometry.surfaces.push(Surface::new(
+            id!(SurfaceId, "first-offset"),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                PlaneSurface::try_new(
+                    Point3::new(RADIUS, 0.0, 0.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                )
+                .unwrap(),
+            )),
+        ));
+        ir.geometry
+            .add_procedural_curve(
+                &id!(CurveId, "spine"),
+                ProceduralCurve::new(
+                    id!(ProceduralCurveId, "spine-construction"),
+                    ProceduralCurveDefinition::Intersection {
+                        context: IntcurveSupportContext::try_new(
+                            [
+                                IntcurveSupportSide {
+                                    surface: Some(id!(SurfaceId, "first-offset")),
+                                    pcurve: Some(rail_pcurve(-RADIUS).into()),
+                                    ..IntcurveSupportSide::new()
+                                },
+                                IntcurveSupportSide::new(),
+                            ],
+                            [0.0, 1.0],
+                            [Vec::new(), Vec::new(), Vec::new()],
+                        )
+                        .unwrap(),
+                        asm: None,
+                        cache: None,
+                    },
+                ),
+            )
+            .unwrap();
+        ir.geometry.points.push(Point::new(
+            id!(PointId, "rail-start"),
+            FinitePoint3::new(Point3::new(0.0, RADIUS, 0.0)).unwrap(),
+            None,
+        ));
+        ir.geometry.vertices.push(Vertex::new(
+            id!(VertexId, "rail-start"),
+            id!(PointId, "rail-start"),
+        ));
+        ir.geometry.edges.push(Edge {
+            ends: Some(EdgeEnds::new(
+                id!(VertexId, "rail-start"),
+                id!(VertexId, "first-contact"),
+            )),
+            tolerance: cadmpeg_ir::scalar::PositiveLength::new(1.0e-3),
+            ..Edge::new(
+                id!(EdgeId, "rail"),
+                EdgeCarrier::new(Some(id!(CurveId, "first-rail")), Some([0.0, 1.0])).unwrap(),
+            )
+        });
+        let ledger = CompletionLedger::default();
+        ledger.note_chart_completed(&id!(ProceduralCurveId, "first-rail-construction"), 1);
+        let budget = geometry_work::GeometryWorkBudget::from_context(ctx, 1 << 24);
+        let transfers = pcurves::TransferBudget::new(1 << 20);
+        pcurves::complete_intersection_pcurves_from_opposite_charts_with_budget(
+            &mut ir,
+            (0, &ledger),
+            &transfers,
+            &budget,
+        )
+        .unwrap();
+        lane(&ir).expect("a lane on the blend").clone()
+    })
+}
+
+#[test]
+fn a_lane_on_the_other_rail_of_its_blend_is_not_repaired() {
+    assert_eq!(repaired_lane(0.0), rail_pcurve(0.0));
+    assert_eq!(repaired_lane(0.5), rail_pcurve(1.0));
+}
+
+/// The cache tolerance of the curve of [`blend_with_a_completed_lane`]`(s)`
+/// after completion and after the reorder of its blend. The source states 0.1,
+/// and completion admits its lanes within 1. Also the raised caches that the
+/// reorder counts.
+fn cache_tolerances(
+    s: f64,
+    stated: &std::collections::BTreeSet<(usize, usize)>,
+) -> ([Option<f64>; 2], usize) {
+    use crate::xt::carrier::pcurves::raise_cache_tolerances_for_completed_lanes_with_workers;
+    use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
+    crate::test_support::with_decode_context(|ctx| {
+        let mut ir = blend_with_a_completed_lane(s);
+        let tolerance = |ir: &CadIr| {
+            ir.geometry.procedural_curves[0]
+                .cache_fit_tolerance()
+                .map(FitTolerance::get)
+        };
+        ir.geometry.procedural_curves[0]
+            .set_cache_fit_tolerance(Some(0.1))
+            .unwrap();
+        let ledger = crate::xt::carrier::support_uv::CompletionLedger::default();
+        ledger.require(
+            &id!(ProceduralCurveId, "first-rail-construction"),
+            FitTolerance::try_new(1.0).unwrap(),
+        );
+        let budget = super::super::GeometryWorkBudget::from_context(ctx, 1 << 24);
+        raise_cache_tolerances_for_completed_lanes_with_workers(&mut ir, &ledger, &budget, 1)
+            .unwrap();
+        let completed_with = tolerance(&ir);
+        let mut completed = super::super::CompletedRailOrders::default();
+        completed.record(
+            &ir,
+            (0, stated, 0),
+            &std::collections::BTreeSet::new(),
+            &std::collections::BTreeMap::new(),
+        );
+        completed.hold_cache_checks(ledger.take_cache_checks());
+        let orders =
+            super::super::state_blend_supports_in_rail_order(ctx, &mut ir, &completed).unwrap();
+        assert_eq!(orders.reordered, 1);
+        assert_eq!(orders.cache_raises.unverified, 0);
+        let caches = [completed_with, tolerance(&ir)];
+        (caches, orders.cache_raises.missed)
+    })
+}
+
+#[test]
+fn a_cache_tolerance_follows_the_lanes_that_a_reordered_blend_moves() {
+    let derived = std::collections::BTreeSet::new();
+    let stated = std::collections::BTreeSet::from([(0, 1)]);
+    assert_eq!(cache_tolerances(1.0, &derived), ([Some(1.0), Some(0.1)], 0));
+    assert_eq!(cache_tolerances(0.0, &derived), ([Some(0.1), Some(0.1)], 0));
+    assert_eq!(cache_tolerances(0.0, &stated), ([Some(0.1), Some(1.0)], 1));
+}
+
+/// The work that the raise of cache tolerances takes from its budget for a lane
+/// 0.157 beside its curve, where the source states `tolerance`.
+fn raise_work(tolerance: f64) -> usize {
+    use crate::xt::carrier::pcurves::raise_cache_tolerances_for_completed_lanes_with_workers;
+    use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
+    crate::test_support::with_decode_context(|ctx| {
+        let mut ir = blend_with_a_completed_lane(-0.05);
+        ir.geometry.procedural_curves[0]
+            .set_cache_fit_tolerance(Some(tolerance))
+            .unwrap();
+        let ledger = crate::xt::carrier::support_uv::CompletionLedger::default();
+        ledger.require(
+            &id!(ProceduralCurveId, "first-rail-construction"),
+            FitTolerance::try_new(1.0).unwrap(),
+        );
+        let budget = super::super::GeometryWorkBudget::from_context(ctx, 1 << 24);
+        let raises =
+            raise_cache_tolerances_for_completed_lanes_with_workers(&mut ir, &ledger, &budget, 1)
+                .unwrap();
+        assert_eq!(raises.missed, usize::from(tolerance < 0.157));
+        budget.consumed()
+    })
+}
+
+#[test]
+fn the_measurement_of_a_raised_tolerance_leaves_the_work_of_the_next_checks() {
+    let reached = raise_work(0.2);
+    assert!(reached > 0);
+    assert_eq!(raise_work(0.1), reached);
+}
+
+#[test]
+fn a_cache_tolerance_measures_a_lane_that_goes_past_the_section() {
+    let past = 0.05;
+    let distance = 2.0 * RADIUS * (past * std::f64::consts::FRAC_PI_4).sin();
+    let (stated, missed) = cache_tolerances(-past, &std::collections::BTreeSet::new());
+    assert_eq!(missed, 1);
+    for tolerance in stated {
+        let tolerance = tolerance.expect("a cache tolerance");
+        assert!((tolerance - distance).abs() < 1.0e-9, "{tolerance}");
+    }
 }
 
 /// Reorders the blend of [`blend_with_a_completed_lane`]`(0.0)`, whose

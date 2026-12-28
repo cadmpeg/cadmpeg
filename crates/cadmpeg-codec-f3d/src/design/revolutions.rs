@@ -7,8 +7,8 @@ use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::geometry::Surface;
 use cadmpeg_ir::math::{Point3, Vector3};
 
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::topology::Face;
-use cadmpeg_ir::units::UnitVector3;
 
 use crate::design::feature_project::revolve::{
     face_axis, leans_against, record_axis, runs_against, AxisSources,

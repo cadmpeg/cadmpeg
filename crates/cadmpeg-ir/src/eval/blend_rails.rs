@@ -27,11 +27,12 @@ use self::profile::{Measured, Profile, Rail, Rails};
 use super::admission::EvaluationAdmission;
 use super::decode::curve_point;
 use super::finite_or_refusal;
+use crate::brep::Topology;
 use crate::design::ops::shared::Interpolation;
-use crate::document::Topology;
 use crate::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use crate::ids::{CurveId, EdgeId, FaceId};
-use crate::math::{interpolate, Point3};
+use crate::math::Point3;
+use crate::scalar::interpolate;
 use crate::topology::EdgeCarrier;
 
 const STEPS: u8 = 16;

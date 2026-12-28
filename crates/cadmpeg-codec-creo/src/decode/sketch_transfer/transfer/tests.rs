@@ -164,7 +164,9 @@ fn equation_scan() -> (crate::container::ContainerScan<'static>, usize) {
 fn native_equation_row_uses_definition_source_base() {
     let (scan, row_start) = equation_scan();
     crate::decode::with_service_context(|ctx| {
-        let records = crate::decode::records::sketch_records(ctx, &scan).expect("records");
+        let mut carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+        let records =
+            crate::decode::records::sketch_records(ctx, &scan, &mut carriers).expect("records");
         let record = json::to_value(&records[0]).expect("native record");
         assert_eq!(record["equations"].as_array().expect("equations").len(), 1);
         assert_eq!(record["equations"][0]["offset"], 1000 + row_start);

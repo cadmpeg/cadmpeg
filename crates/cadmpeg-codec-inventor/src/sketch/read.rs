@@ -24,8 +24,8 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::transform::Transform2;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use crate::design::PmDcUnitDimension;
 use crate::loss::InventorLossCode;
@@ -647,7 +647,7 @@ mod tests {
     #[test]
     fn angle_states_the_verified_sector_and_keeps_an_unverified_one_native() {
         use cadmpeg_ir::math::Point2;
-        use cadmpeg_ir::units::FinitePoint2;
+        use cadmpeg_ir::scalar::FinitePoint2;
 
         let sketch = sketch();
         let line = |name: &str, end: (f64, f64)| {
@@ -824,7 +824,7 @@ mod tests {
             entity
         };
         let at = |u, v| {
-            cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(u, v))
+            cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(u, v))
                 .expect("finite")
         };
         let circle = PlanarCurve::Circle {

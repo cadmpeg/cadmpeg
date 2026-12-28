@@ -7,7 +7,7 @@ mod unit_variants;
 use crate::design::ops::shared::tests::fixtures::lit;
 use crate::design::options::{NativeOption, NativeOptions};
 use crate::math::Point2;
-use crate::units::FinitePoint2;
+use crate::scalar::FinitePoint2;
 
 fn point2(u: f64, v: f64) -> FinitePoint2 {
     FinitePoint2::new(Point2::new(u, v)).unwrap()

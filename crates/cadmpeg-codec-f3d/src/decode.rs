@@ -38,13 +38,13 @@ use cadmpeg_ir::annotations::AnnotationBuilder;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::UnknownId;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::report::{
     loss::{LossCategory, LossTaxonomy},
     Severity,
 };
 use cadmpeg_ir::units::Tolerances;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, GivenUpRecord, Part};
-use cadmpeg_ir::unknown::UnknownRecord;
 
 use crate::brep::{self, Brep};
 use crate::container::{self, BrepFacts, ContainerScan, KernelFraming};
@@ -3375,7 +3375,7 @@ fn project_document(
         history_owners: &decoded.history_owners,
         fidelity: &decoded.source_fidelity,
     };
-    let projected = cadmpeg_ir::design::projection::project_layer(
+    let projected = cadmpeg_ir::changes::projection::project_layer(
         ctx,
         &cadmpeg_ir::codec_id!("f3d"),
         &mut decoded.ir,
@@ -3905,7 +3905,7 @@ fn project_inline_meshes(
             CodecError::malformed(format_args!("inline mesh record {}: {error}", record.id))
         })?;
         let tessellation = cadmpeg_ir::tessellation::Tessellation::from_parts(
-            cadmpeg_ir::tessellation::TessellationId::mint(record.tessellation_id.clone())
+            cadmpeg_ir::ids::TessellationId::mint(record.tessellation_id.clone())
                 .map_err(|error| CodecError::Malformed(error.to_string()))?,
             mesh,
             Vec::new(),

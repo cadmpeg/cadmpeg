@@ -27,9 +27,9 @@ use cadmpeg_f3d_native::records::feature::datum_input::{
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
-use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::topology::parallel;
 use std::collections::{BTreeMap, HashMap};
 
 const EPS_DATUM_INPUT_MM: f64 = 1.0e-6;

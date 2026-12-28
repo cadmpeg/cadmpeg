@@ -9,6 +9,7 @@ use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_ir::assets::{Asset, AssetContent};
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::construction::PlaneValue;
 use cadmpeg_ir::design::construction::{AxisValue, FrameValue};
 use cadmpeg_ir::design::container::Container;
@@ -28,17 +29,16 @@ use cadmpeg_ir::design::selection::{
     PickContext, PickDomain, PickResolution, PickTarget, Picked, Picks, PrincipalEntity, RuleTerm,
     Selection, SelectionRule, UnresolvedPick, Witness,
 };
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::{InlineCurve, InlineSurface, ProceduralSurface};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId, SubdId};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::subd::SubdSurface;
 use cadmpeg_ir::topology::{Body, BodyKind};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
 
 use super::combine_tools::{self, Inserted};
@@ -3679,7 +3679,7 @@ mod tests {
         use cadmpeg_ir::design::evaluation::EvaluationStatus;
         use cadmpeg_ir::design::ops::sketch::{Sketch, SketchSolve};
         use cadmpeg_ir::math::Point2;
-        use cadmpeg_ir::units::FinitePoint2;
+        use cadmpeg_ir::scalar::FinitePoint2;
 
         let sketch = SketchId::mint("f3d:model:sketch#1").unwrap();
         let line = SketchEntityId::mint("f3d:model:sketch-entity#1").unwrap();

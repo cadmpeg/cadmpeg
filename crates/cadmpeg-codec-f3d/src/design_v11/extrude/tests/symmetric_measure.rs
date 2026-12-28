@@ -6,18 +6,18 @@ use super::*;
 fn resolve_symmetric_measures_upgrades_from_states_and_keeps_unproven_unstated() {
     use std::collections::BTreeMap;
 
+    use cadmpeg_ir::brep::Topology;
     use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
     use cadmpeg_ir::design::evaluation::{Evaluation, StateBase, StateContent, StateDelta};
     use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
     use cadmpeg_ir::design::ops::sketch::SolveState;
     use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
     use cadmpeg_ir::design::scope::DesignScope;
-    use cadmpeg_ir::document::Topology;
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
     use cadmpeg_ir::ids::{BodyId, FaceId, RegionId, ShellId, SurfaceId};
     use cadmpeg_ir::math::Vector3;
+    use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
     use cadmpeg_ir::topology::{Body, BodyKind, Face, FaceLoops, Region, Sense, Shell};
-    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
     let doc_builder = length(
         document(to(DesignExtrudeExtent::SymmetricDistance)),

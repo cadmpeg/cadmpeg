@@ -52,10 +52,9 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::topology::{
-    BodyKind, Color, Face, IncreasingParameterInterval, LoopBoundary, PcurveUse, Sense,
-};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::topology::{BodyKind, Color, Face, LoopBoundary, PcurveUse, Sense};
 use cadmpeg_lower::use_intervals::UseIntervals;
 
 pub(super) const TRANSMIT_DESCRIPTION: &str = ": TRANSMIT FILE (partition)";
@@ -123,7 +122,7 @@ enum SurfacePlan {
     Spun {
         profile: CurveId,
         base: cadmpeg_ir::math::Point3,
-        axis: cadmpeg_ir::units::UnitVector3,
+        axis: cadmpeg_ir::scalar::UnitVector3,
         profile_range: Option<[f64; 2]>,
         profile_points: [Option<Point3>; 2],
     },
@@ -529,7 +528,7 @@ pub fn write_transmit_stream(
 /// MESH record of a polygonal face: vertices, triangles, and per-vertex
 /// normals.
 #[must_use]
-pub fn stated_tessellations(ir: &CadIr) -> BTreeSet<cadmpeg_ir::tessellation::TessellationId> {
+pub fn stated_tessellations(ir: &CadIr) -> BTreeSet<cadmpeg_ir::ids::TessellationId> {
     mesh::stated(ir).into_keys().cloned().collect()
 }
 
@@ -2522,7 +2521,7 @@ fn states_curve(sources: &Sources<'_>, id: &CurveId) -> bool {
 }
 
 pub(super) fn restated_sweep_length(sweep: &LinearSweepSurfaceConstruction) -> Option<f64> {
-    cadmpeg_ir::units::SumSquaresUnitVector3::new(sweep.direction().get())
+    cadmpeg_ir::scalar::SumSquaresUnitVector3::new(sweep.direction().get())
         .is_none()
         .then(|| sweep.direction().norm())
 }

@@ -23,8 +23,8 @@ use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, AttributeId, BodyId, UnknownId};
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::topology::Color;
-use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 mod assembly_occurrences;
@@ -313,7 +313,7 @@ struct GeometryArenas {
 }
 
 impl GeometryArenas {
-    fn take(geometry: &mut cadmpeg_ir::document::Topology) -> Self {
+    fn take(geometry: &mut cadmpeg_ir::brep::Topology) -> Self {
         Self {
             bodies: std::mem::take(&mut geometry.bodies),
             regions: std::mem::take(&mut geometry.regions),
@@ -332,7 +332,7 @@ impl GeometryArenas {
         }
     }
 
-    fn put(self, geometry: &mut cadmpeg_ir::document::Topology) {
+    fn put(self, geometry: &mut cadmpeg_ir::brep::Topology) {
         geometry.bodies = self.bodies;
         geometry.regions = self.regions;
         geometry.shells = self.shells;
@@ -736,7 +736,7 @@ fn attach_display_jt_color(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
     annotation_stream: &cadmpeg_ir::annotations::StreamHandle,
-    (tessellation, source_offset): (&cadmpeg_ir::tessellation::TessellationId, u64),
+    (tessellation, source_offset): (&cadmpeg_ir::ids::TessellationId, u64),
     color: Color,
 ) -> Result<(), CodecError> {
     let key = tessellation

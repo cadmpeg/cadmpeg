@@ -4,7 +4,8 @@
 use super::*;
 use crate::test_support::recipe;
 use crate::test_support::test_archive::rewrite_entry;
-use cadmpeg_ir::appearance::{AppearanceBinding, AppearancePrecedence, AppearanceTarget};
+use cadmpeg_ir::appearance::{AppearanceBinding, AppearanceTarget};
+use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::topology::Color;
 
 const OVERRIDE_LOSS: &str = "appearance.link-override-not-transferred";
