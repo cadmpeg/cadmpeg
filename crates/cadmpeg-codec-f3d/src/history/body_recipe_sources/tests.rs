@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::bind;
+use crate::design::scope_members::Operands;
 use crate::history::body_recipe_operands::bind_body_recipe_operand_history_candidates;
 use crate::loss::F3dLossCode;
 use crate::test_support::history::{component_context, delta_state, history, history_scope};
@@ -270,7 +271,7 @@ fn a_body_of_another_stream_gives_no_faces_of_the_state_of_its_feature() {
         operand.resolved_body_face_slots = vec![11, 12];
         operand.resolved_brep_source = source.map(str::to_owned);
         let scope = scope(100, Some((9, 2)));
-        crate::design::face_resolve::body_recipe_faces(&scope, &group, &[operand])
+        crate::design::face_resolve::body_recipe_faces(&scope, &group, &Operands::of(&[operand]))
     };
     assert_eq!(faces(None), Some((2, vec![11, 12])));
     assert_eq!(faces(Some(SECOND)), None);
