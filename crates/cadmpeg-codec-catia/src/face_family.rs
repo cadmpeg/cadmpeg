@@ -269,17 +269,17 @@ mod tests {
             .expect("a row");
         families.record_copied(standard.clone());
         families
-            .rescope_standard_population(2, |id| format!("scoped:{id}"))
+            .rescope_standard_population(2, |id| id.replacen(':', ":population-2/", 1))
             .expect("the ids hold");
         assert!(
             families.has_copied_surface(&point_run),
             "a face that is not standard keeps its copied mark"
         );
         assert!(
-            !families.has_copied_surface(&face("scoped:catia:point-run:face#1")),
+            !families.has_copied_surface(&face("catia:population-2/point-run:face#1")),
             "the mark does not move onto a new id"
         );
-        assert!(families.has_copied_surface(&face("scoped:catia:standard:face#3")));
+        assert!(families.has_copied_surface(&face("catia:population-2/standard:face#3")));
         assert!(!families.has_copied_surface(&standard));
         assert_eq!(
             families.get(&point_run),
