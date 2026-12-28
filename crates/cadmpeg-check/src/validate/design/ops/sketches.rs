@@ -1585,7 +1585,11 @@ fn check_region(
     findings: &mut Vec<Finding>,
 ) {
     let at = sketch.as_str();
-    if region.outer.is_empty() {
+    let reported = findings.iter().any(|finding| {
+        finding.entity.as_deref() == Some(at)
+            && finding.rule.as_str() == "design.sketchregion-outer-boundary-empty"
+    });
+    if region.outer.is_empty() && !reported {
         error(
             findings,
             at,

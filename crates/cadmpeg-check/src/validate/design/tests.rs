@@ -1073,6 +1073,25 @@ fn a_limit_of_a_publication_target_is_a_pick_of_the_design() {
 }
 
 #[test]
+fn two_picks_of_one_empty_region_are_one_finding() {
+    let region = || PickTarget::SketchRegion {
+        sketch: id("sketch", "profile"),
+        region: SketchRegion::new(),
+    };
+    let mut target = current_pick(PickTarget::Entity(generated("face", "a")));
+    target.domain = Some(PickDomain::Limits {
+        start: Some(Box::new(current_pick(region()))),
+        end: Some(Box::new(current_pick(region()))),
+    });
+    let ir = publishing(Some(target));
+    let found: Vec<_> = findings(&ir)
+        .into_iter()
+        .filter(|finding| finding.rule.as_str() == "design.sketchregion-outer-boundary-empty")
+        .collect();
+    assert_eq!(found.len(), 1, "{found:#?}");
+}
+
+#[test]
 fn a_publication_without_a_target_omits_the_member() {
     let ir = publishing(None);
     let mut wire = json::to_value(&ir.design.publications[0]).unwrap();
