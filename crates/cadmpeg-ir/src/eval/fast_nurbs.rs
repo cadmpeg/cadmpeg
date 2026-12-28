@@ -666,16 +666,14 @@ pub(super) struct FastPointCache {
 }
 
 pub(super) struct WideBasisLevels {
-    pub(super) u_levels: [[f64; INLINE_SUPPORT]; 3],
-    pub(super) v_levels: [[f64; INLINE_SUPPORT]; 3],
+    pub(super) levels: [[[f64; INLINE_SUPPORT]; 3]; 2],
 }
 
 pub(super) struct FastBasisPair {
     pub(super) degrees: [usize; 2],
     pub(super) spans: [usize; 2],
     pub(super) curvature_work: usize,
-    u_cubic: [[f64; CUBIC_SUPPORT]; 3],
-    v_cubic: [[f64; CUBIC_SUPPORT]; 3],
+    cubic: [[[f64; CUBIC_SUPPORT]; 3]; 2],
     wide: Option<Box<WideBasisLevels>>,
 }
 
@@ -684,36 +682,29 @@ impl FastBasisPair {
         let [u, v] = bases;
         let curvature_work = u.curvature_work() + v.curvature_work();
         let copy_levels = LEVELS.min(3);
-        if N == CUBIC_SUPPORT {
-            let mut u_cubic = [[0.0; CUBIC_SUPPORT]; 3];
-            let mut v_cubic = [[0.0; CUBIC_SUPPORT]; 3];
-            for level in 0..copy_levels {
-                u_cubic[level][..=u.degree].copy_from_slice(&u.levels[level][..=u.degree]);
-                v_cubic[level][..=v.degree].copy_from_slice(&v.levels[level][..=v.degree]);
+        let mut cubic = [[[0.0; CUBIC_SUPPORT]; 3]; 2];
+        let wide = if N == CUBIC_SUPPORT {
+            for (dst, axis) in cubic.iter_mut().zip(bases) {
+                for (dst_row, src_row) in dst.iter_mut().zip(&axis.levels).take(copy_levels) {
+                    dst_row[..=axis.degree].copy_from_slice(&src_row[..=axis.degree]);
+                }
             }
-            Self {
-                degrees: [u.degree, v.degree],
-                spans: [u.span, v.span],
-                curvature_work,
-                u_cubic,
-                v_cubic,
-                wide: None,
-            }
+            None
         } else {
-            let mut u_levels = [[0.0; INLINE_SUPPORT]; 3];
-            let mut v_levels = [[0.0; INLINE_SUPPORT]; 3];
-            for level in 0..copy_levels {
-                u_levels[level][..=u.degree].copy_from_slice(&u.levels[level][..=u.degree]);
-                v_levels[level][..=v.degree].copy_from_slice(&v.levels[level][..=v.degree]);
+            let mut levels = [[[0.0; INLINE_SUPPORT]; 3]; 2];
+            for (dst, axis) in levels.iter_mut().zip(bases) {
+                for (dst_row, src_row) in dst.iter_mut().zip(&axis.levels).take(copy_levels) {
+                    dst_row[..=axis.degree].copy_from_slice(&src_row[..=axis.degree]);
+                }
             }
-            Self {
-                degrees: [u.degree, v.degree],
-                spans: [u.span, v.span],
-                curvature_work,
-                u_cubic: [[0.0; CUBIC_SUPPORT]; 3],
-                v_cubic: [[0.0; CUBIC_SUPPORT]; 3],
-                wide: Some(Box::new(WideBasisLevels { u_levels, v_levels })),
-            }
+            Some(Box::new(WideBasisLevels { levels }))
+        };
+        Self {
+            degrees: [u.degree, v.degree],
+            spans: [u.span, v.span],
+            curvature_work,
+            cubic,
+            wide,
         }
     }
 
@@ -733,111 +724,22 @@ impl FastBasisPair {
     }
 
     #[inline]
-    pub(super) fn u_level(&self, level: usize) -> &[f64] {
+    pub(super) fn level(&self, axis: usize, level: usize) -> &[f64] {
+        let end = self.degrees[axis];
         match self.wide.as_deref() {
-            None => &self.u_cubic[level][..=self.degrees[0]],
-            Some(wide) => &wide.u_levels[level][..=self.degrees[0]],
-        }
-    }
-
-    #[inline]
-    pub(super) fn v_level(&self, level: usize) -> &[f64] {
-        match self.wide.as_deref() {
-            None => &self.v_cubic[level][..=self.degrees[1]],
-            Some(wide) => &wide.v_levels[level][..=self.degrees[1]],
+            None => &self.cubic[axis][level][..=end],
+            Some(wide) => &wide.levels[axis][level][..=end],
         }
     }
 }
 
-pub(super) struct SurfacePointLanes {
-    pub(super) spans: [usize; 2],
-    pub(super) point: [FiniteReal; 3],
-    pub(super) point_work: usize,
-    pub(super) point_cache: Option<FastPointCache>,
-}
-
-pub(super) struct SurfaceFirstLanes {
-    pub(super) spans: [usize; 2],
-    pub(super) point: [FiniteReal; 3],
-    pub(super) point_work: usize,
-    pub(super) first: Option<([[FiniteReal; 3]; 2], usize)>,
-}
-
-pub(super) struct SurfaceJetLanes {
+pub(super) struct SurfaceLanes {
     pub(super) spans: [usize; 2],
     pub(super) point: [FiniteReal; 3],
     pub(super) point_work: usize,
     pub(super) first: Option<([[FiniteReal; 3]; 2], usize)>,
     pub(super) second: Option<([[FiniteReal; 3]; 3], usize)>,
-}
-
-trait GridOutput: Sized {
-    fn build(
-        spans: [usize; 2],
-        point: [FiniteReal; 3],
-        point_work: usize,
-        first: Option<([[FiniteReal; 3]; 2], usize)>,
-        second: Option<([[FiniteReal; 3]; 3], usize)>,
-        point_cache: Option<FastPointCache>,
-    ) -> Self;
-}
-
-impl GridOutput for SurfacePointLanes {
-    #[inline]
-    fn build(
-        spans: [usize; 2],
-        point: [FiniteReal; 3],
-        point_work: usize,
-        _first: Option<([[FiniteReal; 3]; 2], usize)>,
-        _second: Option<([[FiniteReal; 3]; 3], usize)>,
-        point_cache: Option<FastPointCache>,
-    ) -> Self {
-        Self {
-            spans,
-            point,
-            point_work,
-            point_cache,
-        }
-    }
-}
-
-impl GridOutput for SurfaceFirstLanes {
-    #[inline]
-    fn build(
-        spans: [usize; 2],
-        point: [FiniteReal; 3],
-        point_work: usize,
-        first: Option<([[FiniteReal; 3]; 2], usize)>,
-        _second: Option<([[FiniteReal; 3]; 3], usize)>,
-        _point_cache: Option<FastPointCache>,
-    ) -> Self {
-        Self {
-            spans,
-            point,
-            point_work,
-            first,
-        }
-    }
-}
-
-impl GridOutput for SurfaceJetLanes {
-    #[inline]
-    fn build(
-        spans: [usize; 2],
-        point: [FiniteReal; 3],
-        point_work: usize,
-        first: Option<([[FiniteReal; 3]; 2], usize)>,
-        second: Option<([[FiniteReal; 3]; 3], usize)>,
-        _point_cache: Option<FastPointCache>,
-    ) -> Self {
-        Self {
-            spans,
-            point,
-            point_work,
-            first,
-            second,
-        }
-    }
+    pub(super) point_cache: Option<FastPointCache>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -913,11 +815,15 @@ fn contract_kernel<
     v_basis: &AxisBasis<N, M>,
     u_sup: usize,
     v_sup: usize,
+    reference_in: Option<[f64; 3]>,
     pole_at: impl Fn(usize, usize) -> ([f64; 3], f64),
 ) -> Option<([Lanes; S], [f64; 3])> {
     // A nested `const` item cannot see the const parameters of this function.
     let point_fast: bool = !ABS && S == 1 && L == 1;
-    let (reference, _) = pole_at(u_basis.largest(), v_basis.largest());
+    let reference = match reference_in {
+        Some(reference) => reference,
+        None => pole_at(u_basis.largest(), v_basis.largest()).0,
+    };
     let mut v_lv = [[0.0_f64; CAP_V]; L];
     let mut v_ab = [[0.0_f64; CAP_V]; L];
     for level in 0..L {
@@ -1002,7 +908,12 @@ fn contract_kernel<
                     u_lv[level] = val;
                     u_ab[level] = val.abs();
                 }
-                for (sum, [u_level, v_level]) in sums.iter_mut().zip(LEVELS) {
+                let pairs = if S == 2 && L == 2 {
+                    [[1, 0], [0, 1]].as_slice()
+                } else {
+                    LEVELS.as_slice()
+                };
+                for (sum, &[u_level, v_level]) in sums.iter_mut().zip(pairs) {
                     sum.add_with_mag::<true>(u_lv[u_level], u_ab[u_level], &along[v_level]);
                 }
             }
@@ -1103,7 +1014,12 @@ fn contract_kernel<
                     u_lv[level] = val;
                     u_ab[level] = val.abs();
                 }
-                for (sum, [u_level, v_level]) in sums.iter_mut().zip(LEVELS) {
+                let pairs = if S == 2 && L == 2 {
+                    [[1, 0], [0, 1]].as_slice()
+                } else {
+                    LEVELS.as_slice()
+                };
+                for (sum, &[u_level, v_level]) in sums.iter_mut().zip(pairs) {
                     sum.add_polynomial(
                         u_lv[u_level],
                         u_ab[u_level],
@@ -1153,6 +1069,7 @@ fn contract_fixed<
         v_basis,
         U_SUP,
         V_SUP,
+        None,
         |a, b| read_pole::<P, RATIONAL>(rows[a][v_first + b]),
     )
 }
@@ -1263,6 +1180,7 @@ fn contract_from_patch_fixed<
             v_basis,
             U_SUP,
             V_SUP,
+            None,
             |a, b| {
                 let weight = if RATIONAL { patch.weights[a][b] } else { 1.0 };
                 (patch.poles[a][b], weight)
@@ -1274,6 +1192,7 @@ fn contract_from_patch_fixed<
             v_basis,
             U_SUP,
             V_SUP,
+            None,
             |a, b| {
                 let weight = if RATIONAL { patch.weights[a][b] } else { 1.0 };
                 (patch.poles[a][b], weight)
@@ -1399,98 +1318,82 @@ fn contract_generic<
         v_basis,
         u_sup,
         v_sup,
+        None,
         |a, b| read_pole::<P, RATIONAL>(window[a][v_first + b]),
     )
 }
 
 #[inline]
-pub(super) fn surface_point_only_hinted(
-    surface: &NurbsSurface,
-    at: [f64; 2],
-    span_hints: Option<[usize; 2]>,
-    charged: bool,
-) -> Option<([FiniteReal; 3], usize, [usize; 2])> {
-    let lanes = if surface.u_degree() <= 3 && surface.v_degree() <= 3 {
-        surface_point_with_support::<CUBIC_SUPPORT, 1, false>(surface, at, span_hints, charged)?
-    } else if surface.u_degree() <= 5 && surface.v_degree() <= 5 {
-        surface_point_with_support::<QUINTIC_SUPPORT, 1, false>(surface, at, span_hints, charged)?
-    } else {
-        surface_point_with_support::<INLINE_SUPPORT, 1, false>(surface, at, span_hints, charged)?
-    };
-    Some((lanes.point, lanes.point_work, lanes.spans))
-}
-
-#[inline]
-pub(super) fn surface_point_lanes(
-    surface: &NurbsSurface,
-    at: [f64; 2],
-    charged: bool,
-) -> Option<SurfacePointLanes> {
-    if surface.u_degree() <= 3 && surface.v_degree() <= 3 {
-        surface_point_with_support::<CUBIC_SUPPORT, 2, true>(surface, at, None, charged)
-    } else if surface.u_degree() <= 5 && surface.v_degree() <= 5 {
-        surface_point_with_support::<QUINTIC_SUPPORT, 2, true>(surface, at, None, charged)
-    } else {
-        surface_point_with_support::<INLINE_SUPPORT, 2, true>(surface, at, None, charged)
-    }
-}
-
-#[inline]
-pub(super) fn surface_first_lanes_hinted(
-    surface: &NurbsSurface,
-    at: [f64; 2],
-    span_hints: Option<[usize; 2]>,
-    charged: bool,
-) -> Option<SurfaceFirstLanes> {
-    surface_first_lanes_patched(surface, at, span_hints, None, charged)
-}
-
-#[inline]
-pub(super) fn surface_first_lanes_patched(
+pub(super) fn surface_eval_hinted<
+    const ORDER: usize,
+    const S: usize,
+    const L: usize,
+    const LEVELS: usize,
+    const WANT_CACHE: bool,
+    const RELAXED_SECOND: bool,
+>(
     surface: &NurbsSurface,
     at: [f64; 2],
     span_hints: Option<[usize; 2]>,
     patch: Option<&mut Option<LocalSpanPatch>>,
     charged: bool,
-) -> Option<SurfaceFirstLanes> {
+    basis_out: Option<&mut Option<FastBasisPair>>,
+) -> Option<SurfaceLanes> {
     if surface.u_degree() <= 3 && surface.v_degree() <= 3 {
-        if let Some(patch_slot) = patch {
-            return surface_first_cubic_patched(surface, at, span_hints, patch_slot, charged);
+        if ORDER >= 1 {
+            if let Some(patch_slot) = patch {
+                return surface_cubic_patched::<ORDER, S, L, RELAXED_SECOND>(
+                    surface, at, span_hints, patch_slot, charged,
+                );
+            }
         }
-        surface_first_with_support::<CUBIC_SUPPORT>(surface, at, span_hints, charged)
+        surface_eval_with_support::<ORDER, S, L, CUBIC_SUPPORT, LEVELS, WANT_CACHE, RELAXED_SECOND>(
+            surface, at, span_hints, charged, basis_out,
+        )
     } else if surface.u_degree() <= 5 && surface.v_degree() <= 5 {
-        surface_first_with_support::<QUINTIC_SUPPORT>(surface, at, span_hints, charged)
+        surface_eval_with_support::<ORDER, S, L, QUINTIC_SUPPORT, LEVELS, WANT_CACHE, RELAXED_SECOND>(
+            surface, at, span_hints, charged, basis_out,
+        )
     } else {
-        surface_first_with_support::<INLINE_SUPPORT>(surface, at, span_hints, charged)
+        surface_eval_with_support::<ORDER, S, L, INLINE_SUPPORT, LEVELS, WANT_CACHE, RELAXED_SECOND>(
+            surface, at, span_hints, charged, basis_out,
+        )
     }
 }
 
-fn surface_first_cubic_patched(
+fn surface_cubic_patched<
+    const ORDER: usize,
+    const S: usize,
+    const L: usize,
+    const RELAXED_SECOND: bool,
+>(
     surface: &NurbsSurface,
     at: [f64; 2],
     span_hints: Option<[usize; 2]>,
     patch_slot: &mut Option<LocalSpanPatch>,
     charged: bool,
-) -> Option<SurfaceFirstLanes> {
-    let mut bases = [AxisBasis::<CUBIC_SUPPORT, 2>::EMPTY; 2];
-    surface_bases_fast::<1, CUBIC_SUPPORT, 2, false>(surface, at, &mut bases, span_hints, charged)?;
+) -> Option<SurfaceLanes> {
+    let mut bases = [AxisBasis::<CUBIC_SUPPORT, L>::EMPTY; 2];
+    surface_bases_fast::<ORDER, CUBIC_SUPPORT, L, false>(
+        surface, at, &mut bases, span_hints, charged,
+    )?;
     let spans = [bases[0].span, bases[1].span];
     let degrees = [bases[0].degree, bases[1].degree];
     if degrees[0] == 0 || degrees[1] == 0 {
         return match surface.pole_grid() {
             NurbsPoleGrid::Polynomial { rows } => {
-                grid_lanes::<_, false, 1, 3, 2, CUBIC_SUPPORT, 2, false, SurfaceFirstLanes>(
+                grid_lanes_with::<_, false, ORDER, S, L, CUBIC_SUPPORT, L, false, RELAXED_SECOND>(
                     rows, &bases, charged, None,
                 )
             }
             NurbsPoleGrid::Rational { rows } => {
-                grid_lanes::<_, true, 1, 3, 2, CUBIC_SUPPORT, 2, false, SurfaceFirstLanes>(
+                grid_lanes_with::<_, true, ORDER, S, L, CUBIC_SUPPORT, L, false, RELAXED_SECOND>(
                     rows, &bases, charged, None,
                 )
             }
         };
     }
-    let (sums, reference) = match surface.pole_grid() {
+    match surface.pole_grid() {
         NurbsPoleGrid::Polynomial { rows } => {
             let patch = if patch_slot
                 .as_ref()
@@ -1500,7 +1403,22 @@ fn surface_first_cubic_patched(
             } else {
                 LocalSpanPatch::populate_into::<_, false>(patch_slot, rows, spans, degrees)?
             };
-            contract_from_patch::<false, 3, 2, 2>(patch, &bases)?
+            let (sums, reference) = contract_from_patch::<false, S, L, L>(patch, &bases)?;
+            finish_surface_lanes::<false, ORDER, S, CUBIC_SUPPORT, L, false, RELAXED_SECOND>(
+                sums,
+                reference,
+                &bases,
+                charged,
+                None,
+                || {
+                    quad_twist_is_zero(
+                        patch.poles[0][0],
+                        patch.poles[0][1],
+                        patch.poles[1][0],
+                        patch.poles[1][1],
+                    )
+                },
+            )
         }
         NurbsPoleGrid::Rational { rows } => {
             let patch = if patch_slot
@@ -1511,230 +1429,16 @@ fn surface_first_cubic_patched(
             } else {
                 LocalSpanPatch::populate_into::<_, true>(patch_slot, rows, spans, degrees)?
             };
-            contract_from_patch::<true, 3, 2, 2>(patch, &bases)?
+            let (sums, reference) = contract_from_patch::<true, S, L, L>(patch, &bases)?;
+            finish_surface_lanes::<true, ORDER, S, CUBIC_SUPPORT, L, false, RELAXED_SECOND>(
+                sums,
+                reference,
+                &bases,
+                charged,
+                None,
+                || false,
+            )
         }
-    };
-    let rational = matches!(surface.pole_grid(), NurbsPoleGrid::Rational { .. });
-    if rational {
-        finish_first_lanes::<true>(sums, reference, &bases, charged)
-    } else {
-        finish_first_lanes::<false>(sums, reference, &bases, charged)
-    }
-}
-
-#[inline]
-fn finish_first_lanes<const RATIONAL: bool>(
-    sums: [Lanes; 3],
-    reference: [f64; 3],
-    bases: &[AxisBasis<CUBIC_SUPPORT, 2>; 2],
-    charged: bool,
-) -> Option<SurfaceFirstLanes> {
-    if !sums[POINT].sum[3].is_normal() {
-        return None;
-    }
-    let [u_basis, v_basis] = bases;
-    let terms = (u_basis.degree + 1) * (v_basis.degree + 1);
-    let acceptance = acceptance_for(u_basis.degree, v_basis.degree)?;
-    let sum_work = terms * TERM_WORK;
-    let partials = Partials::of::<RATIONAL, 1>(&sums);
-    let point = accepted_point(reference, &partials, acceptance)?;
-    let point_work = if charged {
-        u_basis.value_work() + v_basis.value_work() + sum_work
-    } else {
-        0
-    };
-    let first = partials
-        .accepted([DU], acceptance)
-        .zip(partials.accepted([DV], acceptance))
-        .map(|([du], [dv])| {
-            let work = if charged {
-                u_basis.slope_work() + v_basis.slope_work() + 2 * sum_work
-            } else {
-                0
-            };
-            ([du, dv], work)
-        });
-    Some(SurfaceFirstLanes {
-        spans: [u_basis.span, v_basis.span],
-        point,
-        point_work,
-        first,
-    })
-}
-
-#[inline]
-pub(super) fn surface_first_lanes(
-    surface: &NurbsSurface,
-    at: [f64; 2],
-    charged: bool,
-) -> Option<SurfaceFirstLanes> {
-    surface_first_lanes_hinted(surface, at, None, charged)
-}
-
-#[inline]
-pub(super) fn surface_foot_jet_lanes_patched(
-    surface: &NurbsSurface,
-    at: [f64; 2],
-    span_hints: Option<[usize; 2]>,
-    patch: Option<&mut Option<LocalSpanPatch>>,
-    charged: bool,
-) -> Option<SurfaceJetLanes> {
-    if surface.u_degree() <= 3 && surface.v_degree() <= 3 {
-        if let Some(patch_slot) = patch {
-            return surface_foot_jet_cubic_patched(surface, at, span_hints, patch_slot, charged);
-        }
-        surface_foot_jet_with_support::<CUBIC_SUPPORT>(surface, at, span_hints, charged)
-    } else if surface.u_degree() <= 5 && surface.v_degree() <= 5 {
-        surface_foot_jet_with_support::<QUINTIC_SUPPORT>(surface, at, span_hints, charged)
-    } else {
-        surface_foot_jet_with_support::<INLINE_SUPPORT>(surface, at, span_hints, charged)
-    }
-}
-
-fn surface_foot_jet_cubic_patched(
-    surface: &NurbsSurface,
-    at: [f64; 2],
-    span_hints: Option<[usize; 2]>,
-    patch_slot: &mut Option<LocalSpanPatch>,
-    charged: bool,
-) -> Option<SurfaceJetLanes> {
-    let mut bases = [AxisBasis::<CUBIC_SUPPORT, 3>::EMPTY; 2];
-    surface_bases_fast::<2, CUBIC_SUPPORT, 3, false>(surface, at, &mut bases, span_hints, charged)?;
-    let spans = [bases[0].span, bases[1].span];
-    let degrees = [bases[0].degree, bases[1].degree];
-    if degrees[0] == 0 || degrees[1] == 0 {
-        return match surface.pole_grid() {
-            NurbsPoleGrid::Polynomial { rows } => {
-                grid_lanes_with::<_, false, 2, 6, 3, CUBIC_SUPPORT, 3, false, true, SurfaceJetLanes>(
-                    rows, &bases, charged, None,
-                )
-            }
-            NurbsPoleGrid::Rational { rows } => {
-                grid_lanes_with::<_, true, 2, 6, 3, CUBIC_SUPPORT, 3, false, true, SurfaceJetLanes>(
-                    rows, &bases, charged, None,
-                )
-            }
-        };
-    }
-    let (sums, reference, rational) = match surface.pole_grid() {
-        NurbsPoleGrid::Polynomial { rows } => {
-            let patch = if patch_slot
-                .as_ref()
-                .is_some_and(|p| p.matches(spans, degrees, false))
-            {
-                patch_slot.as_ref()?
-            } else {
-                LocalSpanPatch::populate_into::<_, false>(patch_slot, rows, spans, degrees)?
-            };
-            let (sums, reference) = contract_from_patch::<false, 6, 3, 3>(patch, &bases)?;
-            (sums, reference, false)
-        }
-        NurbsPoleGrid::Rational { rows } => {
-            let patch = if patch_slot
-                .as_ref()
-                .is_some_and(|p| p.matches(spans, degrees, true))
-            {
-                patch_slot.as_ref()?
-            } else {
-                LocalSpanPatch::populate_into::<_, true>(patch_slot, rows, spans, degrees)?
-            };
-            let (sums, reference) = contract_from_patch::<true, 6, 3, 3>(patch, &bases)?;
-            (sums, reference, true)
-        }
-    };
-    if !sums[POINT].sum[3].is_normal() {
-        return None;
-    }
-    let [u_basis, v_basis] = &bases;
-    let terms = (u_basis.degree + 1) * (v_basis.degree + 1);
-    let acceptance = acceptance_for(u_basis.degree, v_basis.degree)?;
-    let sum_work = terms * TERM_WORK;
-    let mut partials = if rational {
-        Partials::of::<true, 2>(&sums)
-    } else {
-        Partials::of::<false, 2>(&sums)
-    };
-    if !rational {
-        let zero_u_slopes = u_basis.degree == 0
-            || (u_basis.degree == 1 && u_basis.levels[1][0] == -u_basis.levels[1][1]);
-        if zero_u_slopes {
-            partials.values[DUU] = [0.0; 3];
-            partials.scales[DUU] = [0.0; 3];
-        }
-        let zero_v_slopes = v_basis.degree == 0
-            || (v_basis.degree == 1 && v_basis.levels[1][0] == -v_basis.levels[1][1]);
-        if zero_v_slopes {
-            partials.values[DVV] = [0.0; 3];
-            partials.scales[DVV] = [0.0; 3];
-        }
-        if u_basis.degree == 1 && v_basis.degree == 1 && zero_u_slopes && zero_v_slopes {
-            let patch = patch_slot.as_ref()?;
-            if quad_twist_is_zero(
-                patch.poles[0][0],
-                patch.poles[0][1],
-                patch.poles[1][0],
-                patch.poles[1][1],
-            ) {
-                partials.values[DUV] = [0.0; 3];
-                partials.scales[DUV] = [0.0; 3];
-            }
-        }
-    }
-    let point = accepted_point(reference, &partials, acceptance)?;
-    let point_work = if charged {
-        u_basis.value_work() + v_basis.value_work() + sum_work
-    } else {
-        0
-    };
-    let first = partials
-        .accepted([DU], acceptance)
-        .zip(partials.accepted([DV], acceptance))
-        .map(|([du], [dv])| {
-            let work = if charged {
-                u_basis.slope_work() + v_basis.slope_work() + 2 * sum_work
-            } else {
-                0
-            };
-            ([du, dv], work)
-        });
-    let second = first.as_ref().and_then(|_| {
-        let accepted = if rational {
-            partials.accepted([DUU, DUV, DVV], acceptance * SECOND_SANITY_FACTOR)
-        } else {
-            partials.accepted_relaxed([DUU, DUV, DVV])
-        };
-        accepted.map(|lanes| {
-            let work = if charged {
-                u_basis.curvature_work() + v_basis.curvature_work() + 3 * sum_work
-            } else {
-                0
-            };
-            (lanes, work)
-        })
-    });
-    Some(SurfaceJetLanes {
-        spans,
-        point,
-        point_work,
-        first,
-        second,
-    })
-}
-
-#[inline]
-pub(super) fn surface_jet_lanes_hinted(
-    surface: &NurbsSurface,
-    at: [f64; 2],
-    span_hints: Option<[usize; 2]>,
-    charged: bool,
-    basis_out: &mut Option<FastBasisPair>,
-) -> Option<SurfaceJetLanes> {
-    if surface.u_degree() <= 3 && surface.v_degree() <= 3 {
-        surface_jet_with_support::<CUBIC_SUPPORT>(surface, at, span_hints, charged, basis_out)
-    } else if surface.u_degree() <= 5 && surface.v_degree() <= 5 {
-        surface_jet_with_support::<QUINTIC_SUPPORT>(surface, at, span_hints, charged, basis_out)
-    } else {
-        surface_jet_with_support::<INLINE_SUPPORT>(surface, at, span_hints, charged, basis_out)
     }
 }
 
@@ -1796,96 +1500,34 @@ fn surface_bases<const ORDER: usize, const N: usize>(
     )
 }
 
-fn surface_point_with_support<const N: usize, const LEVELS: usize, const WANT_CACHE: bool>(
+fn surface_eval_with_support<
+    const ORDER: usize,
+    const S: usize,
+    const L: usize,
+    const N: usize,
+    const LEVELS: usize,
+    const WANT_CACHE: bool,
+    const RELAXED_SECOND: bool,
+>(
     surface: &NurbsSurface,
     at: [f64; 2],
     span_hints: Option<[usize; 2]>,
     charged: bool,
-) -> Option<SurfacePointLanes> {
+    basis_out: Option<&mut Option<FastBasisPair>>,
+) -> Option<SurfaceLanes> {
     let mut bases = [AxisBasis::<N, LEVELS>::EMPTY; 2];
-    surface_bases_fast::<0, N, LEVELS, WANT_CACHE>(surface, at, &mut bases, span_hints, charged)?;
+    surface_bases_fast::<ORDER, N, LEVELS, WANT_CACHE>(
+        surface, at, &mut bases, span_hints, charged,
+    )?;
     match surface.pole_grid() {
         NurbsPoleGrid::Polynomial { rows } => {
-            grid_lanes::<_, false, 0, 1, 1, N, LEVELS, WANT_CACHE, SurfacePointLanes>(
-                rows, &bases, charged, None,
+            grid_lanes_with::<_, false, ORDER, S, L, N, LEVELS, WANT_CACHE, RELAXED_SECOND>(
+                rows, &bases, charged, basis_out,
             )
         }
         NurbsPoleGrid::Rational { rows } => {
-            grid_lanes::<_, true, 0, 1, 1, N, LEVELS, WANT_CACHE, SurfacePointLanes>(
-                rows, &bases, charged, None,
-            )
-        }
-    }
-}
-
-fn surface_first_with_support<const N: usize>(
-    surface: &NurbsSurface,
-    at: [f64; 2],
-    span_hints: Option<[usize; 2]>,
-    charged: bool,
-) -> Option<SurfaceFirstLanes> {
-    let mut bases = [AxisBasis::<N, 2>::EMPTY; 2];
-    surface_bases_fast::<1, N, 2, false>(surface, at, &mut bases, span_hints, charged)?;
-    match surface.pole_grid() {
-        NurbsPoleGrid::Polynomial { rows } => {
-            grid_lanes::<_, false, 1, 3, 2, N, 2, false, SurfaceFirstLanes>(
-                rows, &bases, charged, None,
-            )
-        }
-        NurbsPoleGrid::Rational { rows } => {
-            grid_lanes::<_, true, 1, 3, 2, N, 2, false, SurfaceFirstLanes>(
-                rows, &bases, charged, None,
-            )
-        }
-    }
-}
-
-fn surface_foot_jet_with_support<const N: usize>(
-    surface: &NurbsSurface,
-    at: [f64; 2],
-    span_hints: Option<[usize; 2]>,
-    charged: bool,
-) -> Option<SurfaceJetLanes> {
-    let mut bases = [AxisBasis::<N, 3>::EMPTY; 2];
-    surface_bases_fast::<2, N, 3, false>(surface, at, &mut bases, span_hints, charged)?;
-    match surface.pole_grid() {
-        NurbsPoleGrid::Polynomial { rows } => {
-            grid_lanes_with::<_, false, 2, 6, 3, N, 3, false, true, SurfaceJetLanes>(
-                rows, &bases, charged, None,
-            )
-        }
-        NurbsPoleGrid::Rational { rows } => {
-            grid_lanes_with::<_, true, 2, 6, 3, N, 3, false, true, SurfaceJetLanes>(
-                rows, &bases, charged, None,
-            )
-        }
-    }
-}
-
-fn surface_jet_with_support<const N: usize>(
-    surface: &NurbsSurface,
-    at: [f64; 2],
-    span_hints: Option<[usize; 2]>,
-    charged: bool,
-    basis_out: &mut Option<FastBasisPair>,
-) -> Option<SurfaceJetLanes> {
-    let mut bases = [AxisBasis::<N, 3>::EMPTY; 2];
-    surface_bases_fast::<2, N, 3, false>(surface, at, &mut bases, span_hints, charged)?;
-    match surface.pole_grid() {
-        NurbsPoleGrid::Polynomial { rows } => {
-            grid_lanes::<_, false, 2, 6, 3, N, 3, false, SurfaceJetLanes>(
-                rows,
-                &bases,
-                charged,
-                Some(basis_out),
-            )
-        }
-        NurbsPoleGrid::Rational { rows } => {
-            grid_lanes::<_, true, 2, 6, 3, N, 3, false, SurfaceJetLanes>(
-                rows,
-                &bases,
-                charged,
-                Some(basis_out),
+            grid_lanes_with::<_, true, ORDER, S, L, N, LEVELS, WANT_CACHE, RELAXED_SECOND>(
+                rows, &bases, charged, basis_out,
             )
         }
     }
@@ -1898,131 +1540,264 @@ struct Partials<const S: usize> {
 
 impl<const S: usize> Partials<S> {
     #[inline]
+    #[allow(clippy::too_many_arguments)]
+    fn quotient(
+        &mut self,
+        unit: bool,
+        weight: f64,
+        abs_weight: f64,
+        w0_scale: f64,
+        sum: usize,
+        axis: usize,
+        numerator: f64,
+        scale: f64,
+    ) -> (f64, f64) {
+        let value = if unit { numerator } else { numerator / weight };
+        self.values[sum][axis] = value;
+        let bound = scale + value.abs() * w0_scale;
+        let out_scale = if unit { bound } else { bound / abs_weight };
+        self.scales[sum][axis] = out_scale;
+        (value, out_scale)
+    }
+
+    #[inline]
     fn of<const RATIONAL: bool, const ORDER: usize>(sums: &[Lanes; S]) -> Self {
         let weight = sums[POINT].sum[3];
         let abs_weight = weight.abs();
         let w0_scale = sums[POINT].magnitude[3];
         let unit = !RATIONAL && weight == 1.0 && sums[1..].iter().all(|lanes| lanes.sum[3] == 0.0);
-        let mut values = [[0.0; 3]; S];
-        let mut scales = [[0.0; 3]; S];
-        let mut quotient = |sum: usize, axis: usize, numerator: f64, scale: f64| {
-            let value = if unit { numerator } else { numerator / weight };
-            values[sum][axis] = value;
-            let bound = scale + value.abs() * w0_scale;
-            let out_scale = if unit { bound } else { bound / abs_weight };
-            scales[sum][axis] = out_scale;
-            (value, out_scale)
+        let mut out = Self {
+            values: [[0.0; 3]; S],
+            scales: [[0.0; 3]; S],
         };
         if ORDER == 0 {
             for axis in 0..3 {
-                quotient(
+                out.quotient(
+                    unit,
+                    weight,
+                    abs_weight,
+                    w0_scale,
                     POINT,
                     axis,
                     sums[POINT].sum[axis],
                     sums[POINT].magnitude[axis],
                 );
             }
-            return Self { values, scales };
+            return out;
         }
-        let w_du = sums[DU].sum[3];
-        let aw_du = w_du.abs();
-        let ws_du = sums[DU].magnitude[3];
-        let w_dv = sums[DV].sum[3];
-        let aw_dv = w_dv.abs();
-        let ws_dv = sums[DV].magnitude[3];
+        let (w_du, aw_du, ws_du) = (
+            sums[DU].sum[3],
+            sums[DU].sum[3].abs(),
+            sums[DU].magnitude[3],
+        );
+        let (w_dv, aw_dv, ws_dv) = (
+            sums[DV].sum[3],
+            sums[DV].sum[3].abs(),
+            sums[DV].magnitude[3],
+        );
         if ORDER == 1 {
             for axis in 0..3 {
-                let point = quotient(
+                let p = out.quotient(
+                    unit,
+                    weight,
+                    abs_weight,
+                    w0_scale,
                     POINT,
                     axis,
                     sums[POINT].sum[axis],
                     sums[POINT].magnitude[axis],
                 );
-                let ap0 = point.0.abs();
-                quotient(
+                let ap0 = p.0.abs();
+                out.quotient(
+                    unit,
+                    weight,
+                    abs_weight,
+                    w0_scale,
                     DU,
                     axis,
-                    sums[DU].sum[axis] - w_du * point.0,
-                    sums[DU].magnitude[axis] + aw_du * point.1 + ws_du * ap0,
+                    sums[DU].sum[axis] - w_du * p.0,
+                    sums[DU].magnitude[axis] + aw_du * p.1 + ws_du * ap0,
                 );
-                quotient(
+                out.quotient(
+                    unit,
+                    weight,
+                    abs_weight,
+                    w0_scale,
                     DV,
                     axis,
-                    sums[DV].sum[axis] - w_dv * point.0,
-                    sums[DV].magnitude[axis] + aw_dv * point.1 + ws_dv * ap0,
+                    sums[DV].sum[axis] - w_dv * p.0,
+                    sums[DV].magnitude[axis] + aw_dv * p.1 + ws_dv * ap0,
                 );
             }
-            return Self { values, scales };
+            return out;
         }
-        let w_duu = sums[DUU].sum[3];
-        let aw_duu = w_duu.abs();
-        let ws_duu = sums[DUU].magnitude[3];
-        let w_duv = sums[DUV].sum[3];
-        let aw_duv = w_duv.abs();
-        let ws_duv = sums[DUV].magnitude[3];
-        let w_dvv = sums[DVV].sum[3];
-        let aw_dvv = w_dvv.abs();
-        let ws_dvv = sums[DVV].magnitude[3];
+        let (w_duu, aw_duu, ws_duu) = (
+            sums[DUU].sum[3],
+            sums[DUU].sum[3].abs(),
+            sums[DUU].magnitude[3],
+        );
+        let (w_duv, aw_duv, ws_duv) = (
+            sums[DUV].sum[3],
+            sums[DUV].sum[3].abs(),
+            sums[DUV].magnitude[3],
+        );
+        let (w_dvv, aw_dvv, ws_dvv) = (
+            sums[DVV].sum[3],
+            sums[DVV].sum[3].abs(),
+            sums[DVV].magnitude[3],
+        );
         for axis in 0..3 {
-            let point = quotient(
+            let p = out.quotient(
+                unit,
+                weight,
+                abs_weight,
+                w0_scale,
                 POINT,
                 axis,
                 sums[POINT].sum[axis],
                 sums[POINT].magnitude[axis],
             );
-            let ap0 = point.0.abs();
-            let first_du = quotient(
+            let ap0 = p.0.abs();
+            let f_du = out.quotient(
+                unit,
+                weight,
+                abs_weight,
+                w0_scale,
                 DU,
                 axis,
-                sums[DU].sum[axis] - w_du * point.0,
-                sums[DU].magnitude[axis] + aw_du * point.1 + ws_du * ap0,
+                sums[DU].sum[axis] - w_du * p.0,
+                sums[DU].magnitude[axis] + aw_du * p.1 + ws_du * ap0,
             );
-            let first_dv = quotient(
+            let f_dv = out.quotient(
+                unit,
+                weight,
+                abs_weight,
+                w0_scale,
                 DV,
                 axis,
-                sums[DV].sum[axis] - w_dv * point.0,
-                sums[DV].magnitude[axis] + aw_dv * point.1 + ws_dv * ap0,
+                sums[DV].sum[axis] - w_dv * p.0,
+                sums[DV].magnitude[axis] + aw_dv * p.1 + ws_dv * ap0,
             );
-            let adu0 = first_du.0.abs();
-            let adv0 = first_dv.0.abs();
-            quotient(
+            let (adu0, adv0) = (f_du.0.abs(), f_dv.0.abs());
+            out.quotient(
+                unit,
+                weight,
+                abs_weight,
+                w0_scale,
                 DUU,
                 axis,
-                sums[DUU].sum[axis] - w_duu * point.0 - w_du * first_du.0 - w_du * first_du.0,
+                sums[DUU].sum[axis] - w_duu * p.0 - w_du * f_du.0 - w_du * f_du.0,
                 sums[DUU].magnitude[axis]
-                    + aw_duu * point.1
+                    + aw_duu * p.1
                     + ws_duu * ap0
-                    + aw_du * first_du.1
+                    + aw_du * f_du.1
                     + ws_du * adu0
-                    + aw_du * first_du.1
+                    + aw_du * f_du.1
                     + ws_du * adu0,
             );
-            quotient(
+            out.quotient(
+                unit,
+                weight,
+                abs_weight,
+                w0_scale,
                 DUV,
                 axis,
-                sums[DUV].sum[axis] - w_duv * point.0 - w_du * first_dv.0 - w_dv * first_du.0,
+                sums[DUV].sum[axis] - w_duv * p.0 - w_du * f_dv.0 - w_dv * f_du.0,
                 sums[DUV].magnitude[axis]
-                    + aw_duv * point.1
+                    + aw_duv * p.1
                     + ws_duv * ap0
-                    + aw_du * first_dv.1
+                    + aw_du * f_dv.1
                     + ws_du * adv0
-                    + aw_dv * first_du.1
+                    + aw_dv * f_du.1
                     + ws_dv * adu0,
             );
-            quotient(
+            out.quotient(
+                unit,
+                weight,
+                abs_weight,
+                w0_scale,
                 DVV,
                 axis,
-                sums[DVV].sum[axis] - w_dvv * point.0 - w_dv * first_dv.0 - w_dv * first_dv.0,
+                sums[DVV].sum[axis] - w_dvv * p.0 - w_dv * f_dv.0 - w_dv * f_dv.0,
                 sums[DVV].magnitude[axis]
-                    + aw_dvv * point.1
+                    + aw_dvv * p.1
                     + ws_dvv * ap0
-                    + aw_dv * first_dv.1
+                    + aw_dv * f_dv.1
                     + ws_dv * adv0
-                    + aw_dv * first_dv.1
+                    + aw_dv * f_dv.1
                     + ws_dv * adv0,
             );
         }
-        Self { values, scales }
+        out
+    }
+
+    #[inline]
+    fn of_1d<const RATIONAL: bool, const ORDER: usize, const AXES: usize>(
+        sums: &[Lanes; S],
+    ) -> Self {
+        let weight = sums[0].sum[3];
+        let abs_weight = weight.abs();
+        let w0_scale = sums[0].magnitude[3];
+        let unit = !RATIONAL && weight == 1.0 && sums[1..].iter().all(|lanes| lanes.sum[3] == 0.0);
+        let mut out = Self {
+            values: [[0.0; 3]; S],
+            scales: [[0.0; 3]; S],
+        };
+        let (w1, aw1, ws1) = if ORDER >= 1 {
+            (sums[1].sum[3], sums[1].sum[3].abs(), sums[1].magnitude[3])
+        } else {
+            (0.0, 0.0, 0.0)
+        };
+        let (w2, aw2, ws2) = if ORDER >= 2 {
+            (sums[2].sum[3], sums[2].sum[3].abs(), sums[2].magnitude[3])
+        } else {
+            (0.0, 0.0, 0.0)
+        };
+        for axis in 0..AXES {
+            let p = out.quotient(
+                unit,
+                weight,
+                abs_weight,
+                w0_scale,
+                0,
+                axis,
+                sums[0].sum[axis],
+                sums[0].magnitude[axis],
+            );
+            if ORDER >= 1 {
+                let ap0 = p.0.abs();
+                let d1 = out.quotient(
+                    unit,
+                    weight,
+                    abs_weight,
+                    w0_scale,
+                    1,
+                    axis,
+                    sums[1].sum[axis] - w1 * p.0,
+                    sums[1].magnitude[axis] + aw1 * p.1 + ws1 * ap0,
+                );
+                if ORDER >= 2 {
+                    let ad1 = d1.0.abs();
+                    out.quotient(
+                        unit,
+                        weight,
+                        abs_weight,
+                        w0_scale,
+                        2,
+                        axis,
+                        sums[2].sum[axis] - w2 * p.0 - w1 * d1.0 - w1 * d1.0,
+                        sums[2].magnitude[axis]
+                            + aw2 * p.1
+                            + ws2 * ap0
+                            + aw1 * d1.1
+                            + ws1 * ad1
+                            + aw1 * d1.1
+                            + ws1 * ad1,
+                    );
+                }
+            }
+        }
+        out
     }
 
     fn accepted<const N: usize>(
@@ -2115,28 +1890,6 @@ fn accepted_point<const S: usize>(
 }
 
 #[inline]
-fn grid_lanes<
-    P: GridPole,
-    const RATIONAL: bool,
-    const ORDER: usize,
-    const S: usize,
-    const L: usize,
-    const N: usize,
-    const LEVELS: usize,
-    const WANT_CACHE: bool,
-    Out: GridOutput,
->(
-    rows: &[Vec<P>],
-    bases: &[AxisBasis<N, LEVELS>; 2],
-    charged: bool,
-    basis_out: Option<&mut Option<FastBasisPair>>,
-) -> Option<Out> {
-    grid_lanes_with::<P, RATIONAL, ORDER, S, L, N, LEVELS, WANT_CACHE, false, Out>(
-        rows, bases, charged, basis_out,
-    )
-}
-
-#[inline]
 fn grid_lanes_with<
     P: GridPole,
     const RATIONAL: bool,
@@ -2147,21 +1900,47 @@ fn grid_lanes_with<
     const LEVELS: usize,
     const WANT_CACHE: bool,
     const RELAXED_SECOND: bool,
-    Out: GridOutput,
 >(
     rows: &[Vec<P>],
     bases: &[AxisBasis<N, LEVELS>; 2],
     charged: bool,
     basis_out: Option<&mut Option<FastBasisPair>>,
-) -> Option<Out> {
+) -> Option<SurfaceLanes> {
     let (sums, reference) = contract::<P, RATIONAL, S, L, N, LEVELS>(rows, bases)?;
+    let first_pole = [bases[0].first(), bases[1].first()];
+    finish_surface_lanes::<RATIONAL, ORDER, S, N, LEVELS, WANT_CACHE, RELAXED_SECOND>(
+        sums,
+        reference,
+        bases,
+        charged,
+        basis_out,
+        || bilinear_twist_is_zero(rows, first_pole),
+    )
+}
+
+#[inline]
+fn finish_surface_lanes<
+    const RATIONAL: bool,
+    const ORDER: usize,
+    const S: usize,
+    const N: usize,
+    const LEVELS: usize,
+    const WANT_CACHE: bool,
+    const RELAXED_SECOND: bool,
+>(
+    sums: [Lanes; S],
+    reference: [f64; 3],
+    bases: &[AxisBasis<N, LEVELS>; 2],
+    charged: bool,
+    basis_out: Option<&mut Option<FastBasisPair>>,
+    is_twist_zero: impl FnOnce() -> bool,
+) -> Option<SurfaceLanes> {
     if !sums[POINT].sum[3].is_normal() {
         return None;
     }
     let [u_basis, v_basis] = bases;
     let terms = (u_basis.degree + 1) * (v_basis.degree + 1);
     let acceptance = acceptance_for(u_basis.degree, v_basis.degree)?;
-    let first_pole = [u_basis.first(), v_basis.first()];
     let sum_work = terms * TERM_WORK;
     let mut partials = Partials::of::<RATIONAL, ORDER>(&sums);
     if !RATIONAL && ORDER >= 2 {
@@ -2181,7 +1960,7 @@ fn grid_lanes_with<
             && v_basis.degree == 1
             && zero_u_slopes
             && zero_v_slopes
-            && bilinear_twist_is_zero(rows, first_pole)
+            && is_twist_zero()
         {
             partials.values[DUV] = [0.0; 3];
             partials.scales[DUV] = [0.0; 3];
@@ -2255,14 +2034,14 @@ fn grid_lanes_with<
             *out = Some(FastBasisPair::from_bases(bases));
         }
     }
-    Some(Out::build(
-        [u_basis.span, v_basis.span],
+    Some(SurfaceLanes {
+        spans: [u_basis.span, v_basis.span],
         point,
         point_work,
         first,
         second,
         point_cache,
-    ))
+    })
 }
 
 #[inline]
@@ -2376,108 +2155,45 @@ fn grid_first_from_cached<P: GridPole, const RATIONAL: bool>(
 ) -> Option<([[FiniteReal; 3]; 2], usize)> {
     let [u_deg, v_deg] = cache.degrees;
     let [u_span, v_span] = cache.spans;
+    let u_sup = u_deg + 1;
+    let v_sup = v_deg + 1;
     let u_first = u_span - u_deg;
     let v_first = v_span - v_deg;
-    let columns = v_first..v_first + v_deg + 1;
-    let support_rows = rows.get(u_first..u_first + u_deg + 1)?;
-    let mut sums = [cache.point_sum, Lanes::default(), Lanes::default()];
-    if RATIONAL {
-        for (a, row) in support_rows.iter().enumerate() {
-            let mut along = [Lanes::default(); 2];
-            for (b, pole) in row.get(columns.clone())?.iter().enumerate() {
-                let point = pole.point();
-                let weight = pole.weight();
-                let sx = (point.x - cache.reference[0]) * weight;
-                let sy = (point.y - cache.reference[1]) * weight;
-                let sz = (point.z - cache.reference[2]) * weight;
-                let mx = sx.abs();
-                let my = sy.abs();
-                let mz = sz.abs();
-                for (level, &blend) in [&cache.v_values[b], &v_slopes[b]].into_iter().enumerate() {
-                    let mag = blend.abs();
-                    along[level].sum[0] += blend * sx;
-                    along[level].sum[1] += blend * sy;
-                    along[level].sum[2] += blend * sz;
-                    along[level].sum[3] += blend * weight;
-                    along[level].magnitude[0] += mag * mx;
-                    along[level].magnitude[1] += mag * my;
-                    along[level].magnitude[2] += mag * mz;
-                    along[level].magnitude[3] += mag * weight;
-                }
-            }
-            sums[DU].add::<true>(u_slopes[a], &along[0]);
-            sums[DV].add::<true>(cache.u_values[a], &along[1]);
-        }
-    } else {
-        let mut unit_sum_0 = 0.0_f64;
-        let mut unit_mag_0 = 0.0_f64;
-        for &val in &cache.v_values[..=v_deg] {
-            unit_sum_0 += val;
-            unit_mag_0 += val.abs();
-        }
-        let mut unit_sum_1 = 0.0_f64;
-        let mut unit_mag_1 = 0.0_f64;
-        for &val in &v_slopes[..=v_deg] {
-            unit_sum_1 += val;
-            unit_mag_1 += val.abs();
-        }
-        for (a, row) in support_rows.iter().enumerate() {
-            let mut along_sum = [[0.0_f64; 3]; 2];
-            let mut along_mag = [[0.0_f64; 3]; 2];
-            for (b, pole) in row.get(columns.clone())?.iter().enumerate() {
-                let point = pole.point();
-                let dx = point.x - cache.reference[0];
-                let dy = point.y - cache.reference[1];
-                let dz = point.z - cache.reference[2];
-                let adx = dx.abs();
-                let ady = dy.abs();
-                let adz = dz.abs();
-                let bv0 = cache.v_values[b];
-                let av0 = bv0.abs();
-                along_sum[0][0] += bv0 * dx;
-                along_sum[0][1] += bv0 * dy;
-                along_sum[0][2] += bv0 * dz;
-                along_mag[0][0] += av0 * adx;
-                along_mag[0][1] += av0 * ady;
-                along_mag[0][2] += av0 * adz;
-                let bv1 = v_slopes[b];
-                let av1 = bv1.abs();
-                along_sum[1][0] += bv1 * dx;
-                along_sum[1][1] += bv1 * dy;
-                along_sum[1][2] += bv1 * dz;
-                along_mag[1][0] += av1 * adx;
-                along_mag[1][1] += av1 * ady;
-                along_mag[1][2] += av1 * adz;
-            }
-            let u_s = u_slopes[a];
-            let u_sm = u_s.abs();
-            sums[DU].add_polynomial(
-                u_s,
-                u_sm,
-                &along_sum[0],
-                &along_mag[0],
-                unit_sum_0,
-                unit_mag_0,
-            );
-            let u_v = cache.u_values[a];
-            let u_vm = u_v.abs();
-            sums[DV].add_polynomial(
-                u_v,
-                u_vm,
-                &along_sum[1],
-                &along_mag[1],
-                unit_sum_1,
-                unit_mag_1,
-            );
+    let support_rows = rows.get(u_first..u_first + u_sup)?;
+    for row in support_rows {
+        if row.len() < v_first + v_sup {
+            return None;
         }
     }
+    let u_basis = AxisBasis::<CUBIC_SUPPORT, 2> {
+        span: u_span,
+        degree: u_deg,
+        steps: 0,
+        levels: [cache.u_values, *u_slopes],
+    };
+    let v_basis = AxisBasis::<CUBIC_SUPPORT, 2> {
+        span: v_span,
+        degree: v_deg,
+        steps: 0,
+        levels: [cache.v_values, *v_slopes],
+    };
+    let ([du_sum, dv_sum], _) =
+        contract_kernel::<false, true, false, RATIONAL, 2, 2, CUBIC_SUPPORT, 2, CUBIC_SUPPORT>(
+            &u_basis,
+            &v_basis,
+            u_sup,
+            v_sup,
+            Some(cache.reference),
+            |a, b| read_pole::<P, RATIONAL>(support_rows[a][v_first + b]),
+        )?;
+    let sums = [cache.point_sum, du_sum, dv_sum];
     let acceptance = acceptance_for(u_deg, v_deg)?;
     let partials = Partials::of::<RATIONAL, 1>(&sums);
     accepted_point(cache.reference, &partials, acceptance)?;
     let [du] = partials.accepted([DU], acceptance)?;
     let [dv] = partials.accepted([DV], acceptance)?;
     let work = if charged {
-        slope_work(u_deg) + slope_work(v_deg) + 2 * (u_deg + 1) * (v_deg + 1) * TERM_WORK
+        slope_work(u_deg) + slope_work(v_deg) + 2 * u_sup * v_sup * TERM_WORK
     } else {
         0
     };
@@ -2514,6 +2230,109 @@ pub(super) fn curve_second_derivative_fast<const RATIONAL: bool>(
     }
 }
 
+#[inline]
+fn load_curve_support<const ORDER: usize, const N: usize, const RATIONAL: bool, const S: usize>(
+    degree: usize,
+    knots: &[f64],
+    count: usize,
+    pole: impl Fn(usize) -> Option<[f64; 3]>,
+    weight: impl Fn(usize) -> Option<f64>,
+    t: f64,
+    charged: bool,
+) -> Option<(AxisBasis<N, S>, [[f64; 3]; N], [f64; N])> {
+    let mut basis = AxisBasis::<N, S>::EMPTY;
+    basis.fill_fast::<ORDER, false>(knots, degree, count, t, None, charged)?;
+    let support = degree + 1;
+    let mut points = [[0.0; 3]; N];
+    let mut weights = [1.0; N];
+    let mut admitted = true;
+    for local in 0..support {
+        let pt = pole(basis.first() + local)?;
+        points[local] = pt;
+        admitted &= in_coord_range_or_zero(pt[0])
+            & in_coord_range_or_zero(pt[1])
+            & in_coord_range_or_zero(pt[2]);
+        if RATIONAL {
+            let w = weight(basis.first() + local).unwrap_or(1.0);
+            admitted &= w > 0.0 && in_weight_range(w);
+            weights[local] = w;
+        }
+    }
+    admitted.then_some((basis, points, weights))
+}
+
+#[inline(always)]
+fn contract_curve<const RATIONAL: bool, const S: usize, const N: usize, const SECOND_ONLY: bool>(
+    basis_levels: &[[f64; N]; S],
+    support: usize,
+    largest: usize,
+    point_at: impl Fn(usize) -> [f64; 3],
+    weight_at: impl Fn(usize) -> f64,
+) -> ([Lanes; S], [f64; 3]) {
+    let reference = point_at(largest);
+    let mut sums = [Lanes::default(); S];
+    for local in 0..support {
+        let pt = point_at(local);
+        let w = if RATIONAL { weight_at(local) } else { 1.0 };
+        let sx = (pt[0] - reference[0]) * w;
+        let sy = (pt[1] - reference[1]) * w;
+        let sz = (pt[2] - reference[2]) * w;
+        let mx = sx.abs();
+        let my = sy.abs();
+        let mz = sz.abs();
+        let start = if SECOND_ONLY && S >= 3 { 2 } else { 0 };
+        for level in start..S {
+            let blend = basis_levels[level][local];
+            let ab = if !RATIONAL && level == 0 {
+                blend
+            } else {
+                blend.abs()
+            };
+            let dst = &mut sums[level];
+            dst.sum[0] += blend * sx;
+            dst.sum[1] += blend * sy;
+            dst.sum[2] += blend * sz;
+            dst.sum[3] += blend * w;
+            dst.magnitude[0] += ab * mx;
+            dst.magnitude[1] += ab * my;
+            dst.magnitude[2] += ab * mz;
+            dst.magnitude[3] += ab * w;
+        }
+    }
+    (sums, reference)
+}
+
+#[inline]
+fn finish_curve_lanes<const ORDER: usize, const RATIONAL: bool, const S: usize, const N: usize>(
+    basis: &AxisBasis<N, S>,
+    sums: &[Lanes; S],
+    reference: [f64; 3],
+    degree: usize,
+) -> Option<CurveLanes> {
+    if !sums[POINT].sum[3].is_normal() {
+        return None;
+    }
+    let acceptance = acceptance_for(degree, 0)?;
+    let support = degree + 1;
+    let sized = if support > 2 { support } else { 0 };
+    let sum_work = sized * TERM_WORK;
+    let partials = Partials::of_1d::<RATIONAL, ORDER, 3>(sums);
+    let point = accepted_point(reference, &partials, acceptance)?;
+    let point_work = basis.value_work() + sum_work;
+    let tangent = if ORDER >= 1 {
+        partials
+            .accepted([1], acceptance)
+            .map(|[tangent]| (tangent, basis.slope_work() + sized + sum_work))
+    } else {
+        None
+    };
+    Some(CurveLanes {
+        point,
+        point_work,
+        tangent,
+    })
+}
+
 fn curve_second_with_support<const N: usize, const RATIONAL: bool>(
     degree: usize,
     knots: &[f64],
@@ -2523,27 +2342,15 @@ fn curve_second_with_support<const N: usize, const RATIONAL: bool>(
     t: f64,
     charged: bool,
 ) -> Option<([FiniteReal; 3], usize)> {
-    let mut basis = AxisBasis::<N>::EMPTY;
-    basis.fill_fast::<2, false>(knots, degree, count, t, None, charged)?;
-    let support = degree + 1;
-    let mut points = [[0.0; 3]; N];
-    let mut weights = [1.0; N];
-    let mut admitted = true;
-    for local in 0..support {
-        let point = pole(basis.first() + local)?;
-        points[local] = [point.x, point.y, point.z];
-        admitted &= in_coord_range_or_zero(point.x)
-            & in_coord_range_or_zero(point.y)
-            & in_coord_range_or_zero(point.z);
-        if RATIONAL {
-            let w = weight(basis.first() + local).unwrap_or(1.0);
-            admitted &= w > 0.0 && in_weight_range(w);
-            weights[local] = w;
-        }
-    }
-    if !admitted {
-        return None;
-    }
+    let (basis, points, weights) = load_curve_support::<2, N, RATIONAL, 3>(
+        degree,
+        knots,
+        count,
+        |i| pole(i).map(|p| [p.x, p.y, p.z]),
+        weight,
+        t,
+        charged,
+    )?;
     if !RATIONAL && degree <= 1 {
         let work = if charged {
             basis.value_work() + basis.slope_work() + basis.curvature_work()
@@ -2552,105 +2359,31 @@ fn curve_second_with_support<const N: usize, const RATIONAL: bool>(
         };
         return Some(([FiniteReal::ZERO; 3], work));
     }
-    let reference = points[basis.largest()];
-    let mut sums = [Lanes::default(); 3];
-    for local in 0..support {
-        if RATIONAL {
-            let w = weights[local];
-            let sx = (points[local][0] - reference[0]) * w;
-            let sy = (points[local][1] - reference[1]) * w;
-            let sz = (points[local][2] - reference[2]) * w;
-            let mx = sx.abs();
-            let my = sy.abs();
-            let mz = sz.abs();
-            for (level, sum) in sums.iter_mut().enumerate() {
-                let blend = basis.levels[level][local];
-                let ab = blend.abs();
-                sum.sum[0] += blend * sx;
-                sum.sum[1] += blend * sy;
-                sum.sum[2] += blend * sz;
-                sum.sum[3] += blend * w;
-                sum.magnitude[0] += ab * mx;
-                sum.magnitude[1] += ab * my;
-                sum.magnitude[2] += ab * mz;
-                sum.magnitude[3] += ab * w;
-            }
-        } else {
-            let dx = points[local][0] - reference[0];
-            let dy = points[local][1] - reference[1];
-            let dz = points[local][2] - reference[2];
-            let adx = dx.abs();
-            let ady = dy.abs();
-            let adz = dz.abs();
-            let blend = basis.levels[2][local];
-            let ab = blend.abs();
-            sums[2].sum[0] += blend * dx;
-            sums[2].sum[1] += blend * dy;
-            sums[2].sum[2] += blend * dz;
-            sums[2].magnitude[0] += ab * adx;
-            sums[2].magnitude[1] += ab * ady;
-            sums[2].magnitude[2] += ab * adz;
-        }
-    }
-    let acceptance = ACCEPTANCE_LUT
-        .get(degree)
-        .copied()
-        .or_else(|| Some(f64_from_index(2 * degree + 30)? * ACCEPTANCE_UNIT))?;
+    let support = degree + 1;
+    let acceptance = acceptance_for(degree, 0)?;
     let d2_vals = if RATIONAL {
-        let w0 = sums[0].sum[3];
-        if !w0.is_normal() {
+        let (sums, reference) = contract_curve::<true, 3, N, false>(
+            &basis.levels,
+            support,
+            basis.largest(),
+            |i| points[i],
+            |i| weights[i],
+        );
+        if !sums[0].sum[3].is_normal() {
             return None;
         }
-        let ws0 = sums[0].magnitude[3];
-        let w1 = sums[1].sum[3];
-        let ws1 = sums[1].magnitude[3];
-        let w2 = sums[2].sum[3];
-        let ws2 = sums[2].magnitude[3];
-        let w0_abs = w0.abs();
-        let mut p_vals = [0.0; 3];
-        let mut p_scales = [0.0; 3];
-        let mut d1_vals = [0.0; 3];
-        let mut d1_scales = [0.0; 3];
-        let mut d2_vals = [0.0; 3];
-        let mut d2_scales = [0.0; 3];
-        for axis in 0..3 {
-            let p_val = sums[0].sum[axis] / w0;
-            let p_scale = (sums[0].magnitude[axis] + p_val.abs() * ws0) / w0_abs;
-            p_vals[axis] = reference[axis] + p_val;
-            p_scales[axis] = p_scale;
-
-            let d1_num = sums[1].sum[axis] - w1 * p_val;
-            let d1_val = d1_num / w0;
-            let d1_scale = (sums[1].magnitude[axis]
-                + w1.abs() * p_scale
-                + ws1 * p_val.abs()
-                + d1_val.abs() * ws0)
-                / w0_abs;
-            d1_vals[axis] = d1_val;
-            d1_scales[axis] = d1_scale;
-
-            let d2_num = sums[2].sum[axis] - w2 * p_val - w1 * d1_val - w1 * d1_val;
-            let d2_val = d2_num / w0;
-            let d2_scale = (sums[2].magnitude[axis]
-                + w2.abs() * p_scale
-                + ws2 * p_val.abs()
-                + w1.abs() * d1_scale
-                + ws1 * d1_val.abs()
-                + w1.abs() * d1_scale
-                + ws1 * d1_val.abs()
-                + d2_val.abs() * ws0)
-                / w0_abs;
-            d2_vals[axis] = d2_val;
-            d2_scales[axis] = d2_scale;
-        }
-        if !accepted(&[p_vals], &[p_scales], acceptance)
-            || !accepted(&[d1_vals], &[d1_scales], acceptance)
-            || !accepted(&[d2_vals], &[d2_scales], acceptance)
-        {
-            return None;
-        }
-        d2_vals
+        let partials = Partials::of_1d::<true, 2, 3>(&sums);
+        accepted_point(reference, &partials, acceptance)?;
+        partials.accepted([1], acceptance)?;
+        partials.values[2]
     } else {
+        let (sums, _) = contract_curve::<false, 3, N, true>(
+            &basis.levels,
+            support,
+            basis.largest(),
+            |i| points[i],
+            |_| 1.0,
+        );
         let d2_vals = [sums[2].sum[0], sums[2].sum[1], sums[2].sum[2]];
         let d2_scales = [
             sums[2].magnitude[0],
@@ -2688,130 +2421,81 @@ pub(super) fn curve_point_fast(
     use crate::geometry::nurbs::NurbsPoles3;
     let degree = usize::try_from(curve.degree()).ok()?;
     let knots = curve.knots();
-    match curve.pole_rows() {
+    let lanes = match curve.pole_rows() {
         NurbsPoles3::Polynomial { points } => match degree {
-            1 => curve_point_slice_fixed::<_, 2, false>(points, knots, 1, t, charged),
-            2 => curve_point_slice_fixed::<_, 3, false>(points, knots, 2, t, charged),
-            3 => curve_point_slice_fixed::<_, 4, false>(points, knots, 3, t, charged),
-            _ => {
-                let lanes = curve_with_support::<0, INLINE_SUPPORT, false, 1>(
-                    degree,
-                    knots,
-                    points.len(),
-                    |i| points.get(i).copied(),
-                    |_| None,
-                    t,
-                    charged,
-                )?;
-                Some((lanes.point, lanes.point_work))
-            }
+            1 => curve_slice_fixed::<_, 0, 1, 2, false>(points, knots, 1, t, charged),
+            2 => curve_slice_fixed::<_, 0, 1, 3, false>(points, knots, 2, t, charged),
+            3 => curve_slice_fixed::<_, 0, 1, 4, false>(points, knots, 3, t, charged),
+            _ => curve_with_support::<0, INLINE_SUPPORT, false, 1>(
+                degree,
+                knots,
+                points.len(),
+                |i| points.get(i).copied(),
+                |_| None,
+                t,
+                charged,
+            ),
         },
         NurbsPoles3::Rational { points } => match degree {
-            1 => curve_point_slice_fixed::<_, 2, true>(points, knots, 1, t, charged),
-            2 => curve_point_slice_fixed::<_, 3, true>(points, knots, 2, t, charged),
-            3 => curve_point_slice_fixed::<_, 4, true>(points, knots, 3, t, charged),
-            _ => {
-                let lanes = curve_with_support::<0, INLINE_SUPPORT, true, 1>(
-                    degree,
-                    knots,
-                    points.len(),
-                    |i| points.get(i).map(|p| p.point),
-                    |i| points.get(i).map(|p| p.weight.get()),
-                    t,
-                    charged,
-                )?;
-                Some((lanes.point, lanes.point_work))
-            }
+            1 => curve_slice_fixed::<_, 0, 1, 2, true>(points, knots, 1, t, charged),
+            2 => curve_slice_fixed::<_, 0, 1, 3, true>(points, knots, 2, t, charged),
+            3 => curve_slice_fixed::<_, 0, 1, 4, true>(points, knots, 3, t, charged),
+            _ => curve_with_support::<0, INLINE_SUPPORT, true, 1>(
+                degree,
+                knots,
+                points.len(),
+                |i| points.get(i).map(|p| p.point),
+                |i| points.get(i).map(|p| p.weight.get()),
+                t,
+                charged,
+            ),
         },
-    }
+    }?;
+    Some((lanes.point, lanes.point_work))
 }
 
 #[inline]
-fn curve_point_slice_fixed<P: GridPole, const SUP: usize, const RATIONAL: bool>(
+fn curve_slice_fixed<
+    P: GridPole,
+    const ORDER: usize,
+    const S: usize,
+    const SUP: usize,
+    const RATIONAL: bool,
+>(
     points: &[P],
     knots: &[f64],
     degree: usize,
     t: f64,
     charged: bool,
-) -> Option<([FiniteReal; 3], usize)> {
-    let mut basis = AxisBasis::<CUBIC_SUPPORT, 1>::EMPTY;
-    basis.fill_fast::<0, false>(knots, degree, points.len(), t, None, charged)?;
+) -> Option<CurveLanes> {
+    let mut basis = AxisBasis::<CUBIC_SUPPORT, S>::EMPTY;
+    basis.fill_fast::<ORDER, false>(knots, degree, points.len(), t, None, charged)?;
     let first = basis.first();
     let cols = points.get(first..first + SUP)?;
     let mut admitted = true;
-    let reference = cols[basis.largest()].point();
-    let reference = [reference.x, reference.y, reference.z];
-    let mut sum = Lanes::default();
-    for (local, &pole) in cols.iter().enumerate().take(SUP) {
-        let point = pole.point();
-        let b0 = basis.levels[0][local];
+    for &pole in cols.iter().take(SUP) {
+        let (pt, w) = read_pole::<P, RATIONAL>(pole);
+        admitted &= in_coord_range_or_zero(pt[0])
+            & in_coord_range_or_zero(pt[1])
+            & in_coord_range_or_zero(pt[2]);
         if RATIONAL {
-            let w = pole.weight();
-            admitted &= (w > 0.0)
-                & in_weight_range(w)
-                & in_coord_range_or_zero(point.x)
-                & in_coord_range_or_zero(point.y)
-                & in_coord_range_or_zero(point.z);
-            let sx = (point.x - reference[0]) * w;
-            let sy = (point.y - reference[1]) * w;
-            let sz = (point.z - reference[2]) * w;
-            let ab0 = b0.abs();
-            sum.sum[0] += b0 * sx;
-            sum.sum[1] += b0 * sy;
-            sum.sum[2] += b0 * sz;
-            sum.sum[3] += b0 * w;
-            sum.magnitude[0] += ab0 * sx.abs();
-            sum.magnitude[1] += ab0 * sy.abs();
-            sum.magnitude[2] += ab0 * sz.abs();
-            sum.magnitude[3] += ab0 * w;
-        } else {
-            admitted &= in_coord_range_or_zero(point.x)
-                & in_coord_range_or_zero(point.y)
-                & in_coord_range_or_zero(point.z);
-            let dx = point.x - reference[0];
-            let dy = point.y - reference[1];
-            let dz = point.z - reference[2];
-            sum.sum[0] += b0 * dx;
-            sum.sum[1] += b0 * dy;
-            sum.sum[2] += b0 * dz;
-            sum.sum[3] += b0;
-            sum.magnitude[0] += b0 * dx.abs();
-            sum.magnitude[1] += b0 * dy.abs();
-            sum.magnitude[2] += b0 * dz.abs();
-            sum.magnitude[3] += b0;
+            admitted &= (w > 0.0) & in_weight_range(w);
         }
     }
-    if !admitted || !sum.sum[3].is_normal() {
+    if !admitted {
         return None;
     }
-    let acceptance = acceptance_for(degree, 0)?;
-    let weight = sum.sum[3];
-    let weight_scale = sum.magnitude[3];
-    let unit = !RATIONAL && weight == 1.0;
-    let mut point_values = [0.0; 3];
-    let mut point_scales = [0.0; 3];
-    for axis in 0..3 {
-        let p_num = sum.sum[axis];
-        let p_val = if unit { p_num } else { p_num / weight };
-        let p_bound = sum.magnitude[axis] + p_val.abs() * weight_scale;
-        point_values[axis] = reference[axis] + p_val;
-        point_scales[axis] = if unit {
-            p_bound
-        } else {
-            p_bound / weight.abs()
-        };
-    }
-    if !accepted(&[point_values], &[point_scales], acceptance) {
-        return None;
-    }
-    let point = FiniteReal::admit(point_values)?;
-    let sized = if SUP > 2 { SUP } else { 0 };
-    let point_work = if charged {
-        basis.value_work() + sized * TERM_WORK
-    } else {
-        0
-    };
-    Some((point, point_work))
+    let (sums, reference) = contract_curve::<RATIONAL, S, CUBIC_SUPPORT, false>(
+        &basis.levels,
+        SUP,
+        basis.largest(),
+        |local| {
+            let p = cols[local].point();
+            [p.x, p.y, p.z]
+        },
+        |local| cols[local].weight(),
+    );
+    finish_curve_lanes::<ORDER, RATIONAL, S, CUBIC_SUPPORT>(&basis, &sums, reference, degree)
 }
 
 pub(super) struct PcurveDifferentialFast {
@@ -2887,24 +2571,19 @@ fn pcurve_lanes<const ORDER: usize, const S: usize>(
 }
 
 #[inline]
-pub(super) fn pcurve_point_fast(
+pub(super) fn pcurve_fast(
     nurbs: &crate::geometry::pcurve::PcurveNurbs,
     t: f64,
     charged: bool,
-) -> Option<([FiniteReal; 2], usize)> {
-    let fast = pcurve_lanes::<0, 1>(nurbs, t, charged)?;
-    Some((fast.point, fast.work))
-}
-
-#[inline]
-pub(super) fn pcurve_differential_fast(
-    nurbs: &crate::geometry::pcurve::PcurveNurbs,
-    t: f64,
-    charged: bool,
+    point_only: bool,
 ) -> Option<PcurveDifferentialFast> {
-    let fast = pcurve_lanes::<2, 3>(nurbs, t, charged)?;
-    fast.tangent?;
-    Some(fast)
+    if point_only {
+        pcurve_lanes::<0, 1>(nurbs, t, charged)
+    } else {
+        let fast = pcurve_lanes::<2, 3>(nurbs, t, charged)?;
+        fast.tangent?;
+        Some(fast)
+    }
 }
 
 fn pcurve_with_support<const ORDER: usize, const N: usize, const RATIONAL: bool, const S: usize>(
@@ -2916,70 +2595,34 @@ fn pcurve_with_support<const ORDER: usize, const N: usize, const RATIONAL: bool,
     t: f64,
     charged: bool,
 ) -> Option<PcurveDifferentialFast> {
-    let mut basis = AxisBasis::<N, S>::EMPTY;
-    basis.fill_fast::<ORDER, false>(knots, degree, count, t, None, charged)?;
+    let (basis, points, weights) = load_curve_support::<ORDER, N, RATIONAL, S>(
+        degree,
+        knots,
+        count,
+        |i| pole(i).map(|[x, y]| [x, y, 0.0]),
+        weight,
+        t,
+        charged,
+    )?;
     let support = degree + 1;
-    let mut points = [[0.0; 2]; N];
-    let mut weights = [1.0; N];
-    let mut admitted = true;
-    for local in 0..support {
-        let pt = pole(basis.first() + local)?;
-        points[local] = pt;
-        admitted &= in_coord_range_or_zero(pt[0]) & in_coord_range_or_zero(pt[1]);
-        if RATIONAL {
-            let w = weight(basis.first() + local).unwrap_or(1.0);
-            admitted &= w > 0.0 && in_weight_range(w);
-            weights[local] = w;
-        }
-    }
-    if !admitted {
+    let (sums, reference) = contract_curve::<RATIONAL, S, N, false>(
+        &basis.levels,
+        support,
+        basis.largest(),
+        |i| points[i],
+        |i| weights[i],
+    );
+    if !sums[0].sum[3].is_normal() {
         return None;
     }
-    let reference = points[basis.largest()];
-    let mut sums = [Lanes::default(); S];
-    for local in 0..support {
-        let w = if RATIONAL { weights[local] } else { 1.0 };
-        let sx = (points[local][0] - reference[0]) * w;
-        let sy = (points[local][1] - reference[1]) * w;
-        let mx = sx.abs();
-        let my = sy.abs();
-        for (level, sum) in sums.iter_mut().enumerate() {
-            let blend = basis.levels[level][local];
-            let ab = blend.abs();
-            sum.sum[0] += blend * sx;
-            sum.sum[1] += blend * sy;
-            sum.sum[3] += blend * w;
-            sum.magnitude[0] += ab * mx;
-            sum.magnitude[1] += ab * my;
-            sum.magnitude[3] += ab * w;
-        }
-    }
-    let w0 = sums[0].sum[3];
-    if !w0.is_normal() {
-        return None;
-    }
-    let ws0 = sums[0].magnitude[3];
-    let w0_abs = w0.abs();
-    let unit = !RATIONAL && w0 == 1.0;
-    let mut p_off = [0.0; 2];
-    let mut p_vals = [0.0; 3];
-    let mut p_scales = [0.0; 3];
-    for axis in 0..2 {
-        let val = if unit {
-            sums[0].sum[axis]
-        } else {
-            sums[0].sum[axis] / w0
-        };
-        let bound = sums[0].magnitude[axis] + val.abs() * ws0;
-        p_off[axis] = val;
-        p_vals[axis] = reference[axis] + val;
-        p_scales[axis] = if unit { bound } else { bound / w0_abs };
-    }
-    let acceptance = ACCEPTANCE_LUT
-        .get(degree)
-        .copied()
-        .or_else(|| Some(f64_from_index(2 * degree + 30)? * ACCEPTANCE_UNIT))?;
-    if !accepted(&[p_vals], &[p_scales], acceptance) {
+    let partials = Partials::of_1d::<RATIONAL, ORDER, 2>(&sums);
+    let p_vals = [
+        reference[0] + partials.values[0][0],
+        reference[1] + partials.values[0][1],
+        0.0,
+    ];
+    let acceptance = acceptance_for(degree, 0)?;
+    if !accepted(&[p_vals], &[partials.scales[0]], acceptance) {
         return None;
     }
     let point = [FiniteReal::new(p_vals[0])?, FiniteReal::new(p_vals[1])?];
@@ -2998,32 +2641,13 @@ fn pcurve_with_support<const ORDER: usize, const N: usize, const RATIONAL: bool,
             work,
         });
     }
-    let w1 = sums[1].sum[3];
-    let ws1 = sums[1].magnitude[3];
-    let (d1_vals, d1_scales) = if RATIONAL {
-        let mut vals = [0.0; 3];
-        let mut scales = [0.0; 3];
-        for axis in 0..2 {
-            let num = sums[1].sum[axis] - w1 * p_off[axis];
-            let val = num / w0;
-            let bound = sums[1].magnitude[axis]
-                + w1.abs() * p_scales[axis]
-                + ws1 * p_off[axis].abs()
-                + val.abs() * ws0;
-            vals[axis] = val;
-            scales[axis] = bound / w0_abs;
-        }
-        (vals, scales)
-    } else {
-        (
-            [sums[1].sum[0], sums[1].sum[1], 0.0],
-            [sums[1].magnitude[0], sums[1].magnitude[1], 0.0],
-        )
-    };
-    if !accepted(&[d1_vals], &[d1_scales], acceptance) {
+    if !accepted(&[partials.values[1]], &[partials.scales[1]], acceptance) {
         return None;
     }
-    let tangent = [FiniteReal::new(d1_vals[0])?, FiniteReal::new(d1_vals[1])?];
+    let tangent = [
+        FiniteReal::new(partials.values[1][0])?,
+        FiniteReal::new(partials.values[1][1])?,
+    ];
     if charged {
         work += basis.slope_work() + sized + sum_work;
     }
@@ -3032,44 +2656,15 @@ fn pcurve_with_support<const ORDER: usize, const N: usize, const RATIONAL: bool,
             work += basis.curvature_work() + sized;
         }
         Some([FiniteReal::ZERO; 2])
-    } else if ORDER >= 2 {
-        let (d2_vals, d2_scales) = if RATIONAL {
-            let w2 = sums[2].sum[3];
-            let ws2 = sums[2].magnitude[3];
-            let mut vals = [0.0; 3];
-            let mut scales = [0.0; 3];
-            for axis in 0..2 {
-                let num =
-                    sums[2].sum[axis] - w2 * p_off[axis] - w1 * d1_vals[axis] - w1 * d1_vals[axis];
-                let val = num / w0;
-                let bound = sums[2].magnitude[axis]
-                    + w2.abs() * p_scales[axis]
-                    + ws2 * p_off[axis].abs()
-                    + w1.abs() * d1_scales[axis]
-                    + ws1 * d1_vals[axis].abs()
-                    + w1.abs() * d1_scales[axis]
-                    + ws1 * d1_vals[axis].abs()
-                    + val.abs() * ws0;
-                vals[axis] = val;
-                scales[axis] = bound / w0_abs;
+    } else if ORDER >= 2 && accepted(&[partials.values[2]], &[partials.scales[2]], acceptance) {
+        if let (Some(au), Some(av)) = (
+            FiniteReal::new(partials.values[2][0]),
+            FiniteReal::new(partials.values[2][1]),
+        ) {
+            if charged {
+                work += basis.curvature_work() + sized + sum_work;
             }
-            (vals, scales)
-        } else {
-            (
-                [sums[2].sum[0], sums[2].sum[1], 0.0],
-                [sums[2].magnitude[0], sums[2].magnitude[1], 0.0],
-            )
-        };
-        if accepted(&[d2_vals], &[d2_scales], acceptance) {
-            if let (Some(au), Some(av)) = (FiniteReal::new(d2_vals[0]), FiniteReal::new(d2_vals[1]))
-            {
-                if charged {
-                    work += basis.curvature_work() + sized + sum_work;
-                }
-                Some([au, av])
-            } else {
-                None
-            }
+            Some([au, av])
         } else {
             None
         }
@@ -3081,146 +2676,6 @@ fn pcurve_with_support<const ORDER: usize, const N: usize, const RATIONAL: bool,
         tangent: Some(tangent),
         accel,
         work,
-    })
-}
-
-/// Fast slice-direct point + tangent evaluation over a contiguous pole slice
-/// for degrees `1..=3`.
-#[inline]
-fn curve_first_slice_fixed<P: GridPole, const SUP: usize, const RATIONAL: bool>(
-    points: &[P],
-    knots: &[f64],
-    degree: usize,
-    t: f64,
-    charged: bool,
-) -> Option<CurveLanes> {
-    let mut basis = AxisBasis::<CUBIC_SUPPORT, 2>::EMPTY;
-    basis.fill_fast::<1, false>(knots, degree, points.len(), t, None, charged)?;
-    let first = basis.first();
-    let cols = points.get(first..first + SUP)?;
-    let mut admitted = true;
-    let reference = cols[basis.largest()].point();
-    let reference = [reference.x, reference.y, reference.z];
-    let mut sums = [Lanes::default(); 2];
-    for (local, &pole) in cols.iter().enumerate().take(SUP) {
-        let point = pole.point();
-        let b0 = basis.levels[0][local];
-        let b1 = basis.levels[1][local];
-        let ab1 = b1.abs();
-        if RATIONAL {
-            let w = pole.weight();
-            admitted &= (w > 0.0)
-                & in_weight_range(w)
-                & in_coord_range_or_zero(point.x)
-                & in_coord_range_or_zero(point.y)
-                & in_coord_range_or_zero(point.z);
-            let sx = (point.x - reference[0]) * w;
-            let sy = (point.y - reference[1]) * w;
-            let sz = (point.z - reference[2]) * w;
-            let mx = sx.abs();
-            let my = sy.abs();
-            let mz = sz.abs();
-            let ab0 = b0.abs();
-            sums[POINT].sum[0] += b0 * sx;
-            sums[POINT].sum[1] += b0 * sy;
-            sums[POINT].sum[2] += b0 * sz;
-            sums[POINT].sum[3] += b0 * w;
-            sums[POINT].magnitude[0] += ab0 * mx;
-            sums[POINT].magnitude[1] += ab0 * my;
-            sums[POINT].magnitude[2] += ab0 * mz;
-            sums[POINT].magnitude[3] += ab0 * w;
-            sums[DU].sum[0] += b1 * sx;
-            sums[DU].sum[1] += b1 * sy;
-            sums[DU].sum[2] += b1 * sz;
-            sums[DU].sum[3] += b1 * w;
-            sums[DU].magnitude[0] += ab1 * mx;
-            sums[DU].magnitude[1] += ab1 * my;
-            sums[DU].magnitude[2] += ab1 * mz;
-            sums[DU].magnitude[3] += ab1 * w;
-        } else {
-            admitted &= in_coord_range_or_zero(point.x)
-                & in_coord_range_or_zero(point.y)
-                & in_coord_range_or_zero(point.z);
-            let dx = point.x - reference[0];
-            let dy = point.y - reference[1];
-            let dz = point.z - reference[2];
-            let adx = dx.abs();
-            let ady = dy.abs();
-            let adz = dz.abs();
-            sums[POINT].sum[0] += b0 * dx;
-            sums[POINT].sum[1] += b0 * dy;
-            sums[POINT].sum[2] += b0 * dz;
-            sums[POINT].sum[3] += b0;
-            sums[POINT].magnitude[0] += b0 * adx;
-            sums[POINT].magnitude[1] += b0 * ady;
-            sums[POINT].magnitude[2] += b0 * adz;
-            sums[POINT].magnitude[3] += b0;
-            sums[DU].sum[0] += b1 * dx;
-            sums[DU].sum[1] += b1 * dy;
-            sums[DU].sum[2] += b1 * dz;
-            sums[DU].sum[3] += b1;
-            sums[DU].magnitude[0] += ab1 * adx;
-            sums[DU].magnitude[1] += ab1 * ady;
-            sums[DU].magnitude[2] += ab1 * adz;
-            sums[DU].magnitude[3] += ab1;
-        }
-    }
-    if !admitted || !sums[POINT].sum[3].is_normal() {
-        return None;
-    }
-    let acceptance = ACCEPTANCE_LUT
-        .get(degree)
-        .copied()
-        .or_else(|| Some(f64_from_index(2 * degree + 30)? * ACCEPTANCE_UNIT))?;
-    let sized = if SUP > 2 { SUP } else { 0 };
-    let sum_work = sized * TERM_WORK;
-    let weight = sums[POINT].sum[3];
-    let weight_scale = sums[POINT].magnitude[3];
-    let du_weight = sums[DU].sum[3];
-    let du_weight_scale = sums[DU].magnitude[3];
-    let unit = !RATIONAL && weight == 1.0 && du_weight == 0.0;
-    let mut point_values = [0.0; 3];
-    let mut point_scales = [0.0; 3];
-    let mut du_values = [0.0; 3];
-    let mut du_scales = [0.0; 3];
-    for axis in 0..3 {
-        let p_num = sums[POINT].sum[axis];
-        let p_val = if unit { p_num } else { p_num / weight };
-        let p_bound = sums[POINT].magnitude[axis] + p_val.abs() * weight_scale;
-        let p_scale = if unit {
-            p_bound
-        } else {
-            p_bound / weight.abs()
-        };
-        point_values[axis] = reference[axis] + p_val;
-        point_scales[axis] = p_scale;
-        let d_num = sums[DU].sum[axis] - du_weight * p_val;
-        let d_val = if unit { d_num } else { d_num / weight };
-        let d_bound = sums[DU].magnitude[axis]
-            + du_weight.abs() * p_scale
-            + du_weight_scale * p_val.abs()
-            + d_val.abs() * weight_scale;
-        du_values[axis] = d_val;
-        du_scales[axis] = if unit {
-            d_bound
-        } else {
-            d_bound / weight.abs()
-        };
-    }
-    if !accepted(&[point_values], &[point_scales], acceptance) {
-        return None;
-    }
-    let point = FiniteReal::admit(point_values)?;
-    let point_work = basis.value_work() + sum_work;
-    let tangent = if accepted(&[du_values], &[du_scales], acceptance) {
-        FiniteReal::admit(du_values).map(|tangent| (tangent, basis.slope_work() + sized + sum_work))
-    } else {
-        None
-    };
-    Some(CurveLanes {
-        point,
-        point_work,
-        tangent,
     })
 }
 
@@ -3236,24 +2691,13 @@ pub(super) fn curve_first_rows_fast(
 ) -> Option<CurveLanes> {
     use crate::geometry::nurbs::NurbsPoles3;
     match rows {
-        NurbsPoles3::Polynomial { points } => match degree {
-            1 => curve_first_slice_fixed::<_, 2, false>(points, knots, 1, t, charged),
-            2 => curve_first_slice_fixed::<_, 3, false>(points, knots, 2, t, charged),
-            3 => curve_first_slice_fixed::<_, 4, false>(points, knots, 3, t, charged),
-            _ => curve_with_support::<1, INLINE_SUPPORT, false, 2>(
-                degree,
-                knots,
-                points.len(),
-                |i| points.get(i).copied(),
-                |_| None,
-                t,
-                charged,
-            ),
-        },
+        NurbsPoles3::Polynomial { points } => {
+            curve_first_poly_slice_fast(degree, knots, points, t, charged)
+        }
         NurbsPoles3::Rational { points } => match degree {
-            1 => curve_first_slice_fixed::<_, 2, true>(points, knots, 1, t, charged),
-            2 => curve_first_slice_fixed::<_, 3, true>(points, knots, 2, t, charged),
-            3 => curve_first_slice_fixed::<_, 4, true>(points, knots, 3, t, charged),
+            1 => curve_slice_fixed::<_, 1, 2, 2, true>(points, knots, 1, t, charged),
+            2 => curve_slice_fixed::<_, 1, 2, 3, true>(points, knots, 2, t, charged),
+            3 => curve_slice_fixed::<_, 1, 2, 4, true>(points, knots, 3, t, charged),
             _ => curve_with_support::<1, INLINE_SUPPORT, true, 2>(
                 degree,
                 knots,
@@ -3278,9 +2722,9 @@ pub(super) fn curve_first_poly_slice_fast(
     charged: bool,
 ) -> Option<CurveLanes> {
     match degree {
-        1 => curve_first_slice_fixed::<_, 2, false>(points, knots, 1, t, charged),
-        2 => curve_first_slice_fixed::<_, 3, false>(points, knots, 2, t, charged),
-        3 => curve_first_slice_fixed::<_, 4, false>(points, knots, 3, t, charged),
+        1 => curve_slice_fixed::<_, 1, 2, 2, false>(points, knots, 1, t, charged),
+        2 => curve_slice_fixed::<_, 1, 2, 3, false>(points, knots, 2, t, charged),
+        3 => curve_slice_fixed::<_, 1, 2, 4, false>(points, knots, 3, t, charged),
         _ => curve_with_support::<1, INLINE_SUPPORT, false, 2>(
             degree,
             knots,
@@ -3333,152 +2777,23 @@ fn curve_with_support<const ORDER: usize, const N: usize, const RATIONAL: bool, 
     t: f64,
     charged: bool,
 ) -> Option<CurveLanes> {
-    let mut basis = AxisBasis::<N, S>::EMPTY;
-    basis.fill_fast::<ORDER, false>(knots, degree, count, t, None, charged)?;
-    let support = degree + 1;
-    let mut points = [[0.0; 3]; N];
-    let mut weights = [1.0; N];
-    let mut admitted = true;
-    for local in 0..support {
-        let point = pole(basis.first() + local)?;
-        points[local] = [point.x, point.y, point.z];
-        admitted &= in_coord_range_or_zero(point.x)
-            & in_coord_range_or_zero(point.y)
-            & in_coord_range_or_zero(point.z);
-        if RATIONAL {
-            let w = weight(basis.first() + local).unwrap_or(1.0);
-            admitted &= w > 0.0 && in_weight_range(w);
-            weights[local] = w;
-        }
-    }
-    if !admitted {
-        return None;
-    }
-    let reference = points[basis.largest()];
-    let mut sums = [Lanes::default(); S];
-    for local in 0..support {
-        let b0 = basis.levels[0][local];
-        if RATIONAL {
-            let w = weights[local];
-            let sx = (points[local][0] - reference[0]) * w;
-            let sy = (points[local][1] - reference[1]) * w;
-            let sz = (points[local][2] - reference[2]) * w;
-            let mx = sx.abs();
-            let my = sy.abs();
-            let mz = sz.abs();
-            let ab0 = b0.abs();
-            sums[POINT].sum[0] += b0 * sx;
-            sums[POINT].sum[1] += b0 * sy;
-            sums[POINT].sum[2] += b0 * sz;
-            sums[POINT].sum[3] += b0 * w;
-            sums[POINT].magnitude[0] += ab0 * mx;
-            sums[POINT].magnitude[1] += ab0 * my;
-            sums[POINT].magnitude[2] += ab0 * mz;
-            sums[POINT].magnitude[3] += ab0 * w;
-            if ORDER >= 1 {
-                let b1 = basis.levels[1][local];
-                let ab1 = b1.abs();
-                sums[DU].sum[0] += b1 * sx;
-                sums[DU].sum[1] += b1 * sy;
-                sums[DU].sum[2] += b1 * sz;
-                sums[DU].sum[3] += b1 * w;
-                sums[DU].magnitude[0] += ab1 * mx;
-                sums[DU].magnitude[1] += ab1 * my;
-                sums[DU].magnitude[2] += ab1 * mz;
-                sums[DU].magnitude[3] += ab1 * w;
-            }
-        } else {
-            let dx = points[local][0] - reference[0];
-            let dy = points[local][1] - reference[1];
-            let dz = points[local][2] - reference[2];
-            let adx = dx.abs();
-            let ady = dy.abs();
-            let adz = dz.abs();
-            sums[POINT].sum[0] += b0 * dx;
-            sums[POINT].sum[1] += b0 * dy;
-            sums[POINT].sum[2] += b0 * dz;
-            sums[POINT].sum[3] += b0;
-            sums[POINT].magnitude[0] += b0 * adx;
-            sums[POINT].magnitude[1] += b0 * ady;
-            sums[POINT].magnitude[2] += b0 * adz;
-            sums[POINT].magnitude[3] += b0;
-            if ORDER >= 1 {
-                let b1 = basis.levels[1][local];
-                let ab1 = b1.abs();
-                sums[DU].sum[0] += b1 * dx;
-                sums[DU].sum[1] += b1 * dy;
-                sums[DU].sum[2] += b1 * dz;
-                sums[DU].sum[3] += b1;
-                sums[DU].magnitude[0] += ab1 * adx;
-                sums[DU].magnitude[1] += ab1 * ady;
-                sums[DU].magnitude[2] += ab1 * adz;
-                sums[DU].magnitude[3] += ab1;
-            }
-        }
-    }
-    if !sums[POINT].sum[3].is_normal() {
-        return None;
-    }
-    let acceptance = ACCEPTANCE_LUT
-        .get(degree)
-        .copied()
-        .or_else(|| Some(f64_from_index(2 * degree + 30)? * ACCEPTANCE_UNIT))?;
-    let sized = if support > 2 { support } else { 0 };
-    let sum_work = sized * TERM_WORK;
-    let weight = sums[POINT].sum[3];
-    let weight_scale = sums[POINT].magnitude[3];
-    let du_weight = if ORDER >= 1 { sums[DU].sum[3] } else { 0.0 };
-    let du_weight_scale = if ORDER >= 1 {
-        sums[DU].magnitude[3]
-    } else {
-        0.0
-    };
-    let unit = !RATIONAL && weight == 1.0 && (ORDER == 0 || du_weight == 0.0);
-    let mut point_values = [0.0; 3];
-    let mut point_scales = [0.0; 3];
-    let mut du_values = [0.0; 3];
-    let mut du_scales = [0.0; 3];
-    for axis in 0..3 {
-        let p_num = sums[POINT].sum[axis];
-        let p_val = if unit { p_num } else { p_num / weight };
-        let p_bound = sums[POINT].magnitude[axis] + p_val.abs() * weight_scale;
-        let p_scale = if unit {
-            p_bound
-        } else {
-            p_bound / weight.abs()
-        };
-        point_values[axis] = reference[axis] + p_val;
-        point_scales[axis] = p_scale;
-        if ORDER >= 1 {
-            let d_num = sums[DU].sum[axis] - du_weight * p_val;
-            let d_val = if unit { d_num } else { d_num / weight };
-            let d_bound = sums[DU].magnitude[axis]
-                + du_weight.abs() * p_scale
-                + du_weight_scale * p_val.abs()
-                + d_val.abs() * weight_scale;
-            du_values[axis] = d_val;
-            du_scales[axis] = if unit {
-                d_bound
-            } else {
-                d_bound / weight.abs()
-            };
-        }
-    }
-    if !accepted(&[point_values], &[point_scales], acceptance) {
-        return None;
-    }
-    let point = FiniteReal::admit(point_values)?;
-    let point_work = basis.value_work() + sum_work;
-    let tangent = if ORDER >= 1 && accepted(&[du_values], &[du_scales], acceptance) {
-        FiniteReal::admit(du_values).map(|tangent| (tangent, basis.slope_work() + sized + sum_work))
-    } else {
-        None
-    };
-    Some(CurveLanes {
-        point,
-        point_work,
-        tangent,
-    })
+    let (basis, points, weights) = load_curve_support::<ORDER, N, RATIONAL, S>(
+        degree,
+        knots,
+        count,
+        |i| pole(i).map(|p| [p.x, p.y, p.z]),
+        weight,
+        t,
+        charged,
+    )?;
+    let (sums, reference) = contract_curve::<RATIONAL, S, N, false>(
+        &basis.levels,
+        degree + 1,
+        basis.largest(),
+        |i| points[i],
+        |i| weights[i],
+    );
+    finish_curve_lanes::<ORDER, RATIONAL, S, N>(&basis, &sums, reference, degree)
 }
 
 #[cfg(test)]
@@ -3539,7 +2854,7 @@ mod h15c_tests {
 
     type LaneBits = ([[u64; 3]; 1], Option<[[u64; 3]; 2]>, [usize; 2]);
 
-    fn lanes_bits(l: &SurfaceFirstLanes) -> LaneBits {
+    fn lanes_bits(l: &SurfaceLanes) -> LaneBits {
         (
             [l.point.map(|x| x.get().to_bits())],
             l.first
@@ -3580,13 +2895,21 @@ mod h15c_tests {
                         [0.7, 0.65],
                         [0.85, 0.9],
                     ] {
-                        let unpatched = surface_first_lanes_hinted(&surface, [u, v], None, true);
-                        let patched = surface_first_lanes_patched(
+                        let unpatched = surface_eval_hinted::<1, 3, 2, 2, false, false>(
+                            &surface,
+                            [u, v],
+                            None,
+                            None,
+                            true,
+                            None,
+                        );
+                        let patched = surface_eval_hinted::<1, 3, 2, 2, false, false>(
                             &surface,
                             [u, v],
                             span_hint,
                             Some(&mut patch),
                             true,
+                            None,
                         );
                         assert_eq!(
                             unpatched.as_ref().map(lanes_bits),
@@ -3919,22 +3242,24 @@ mod h15c_tests {
                     // Verify WorkBudget and jet output parity between QUINTIC_SUPPORT and INLINE_SUPPORT.
                     let mut basis6 = None;
                     let mut basis16 = None;
-                    let jet6 = surface_jet_with_support::<QUINTIC_SUPPORT>(
-                        &surface,
-                        at,
-                        None,
-                        true,
-                        &mut basis6,
-                    )
-                    .unwrap();
-                    let jet16 = surface_jet_with_support::<INLINE_SUPPORT>(
-                        &surface,
-                        at,
-                        None,
-                        true,
-                        &mut basis16,
-                    )
-                    .unwrap();
+                    let jet6 =
+                        surface_eval_with_support::<2, 6, 3, QUINTIC_SUPPORT, 3, false, false>(
+                            &surface,
+                            at,
+                            None,
+                            true,
+                            Some(&mut basis6),
+                        )
+                        .unwrap();
+                    let jet16 =
+                        surface_eval_with_support::<2, 6, 3, INLINE_SUPPORT, 3, false, false>(
+                            &surface,
+                            at,
+                            None,
+                            true,
+                            Some(&mut basis16),
+                        )
+                        .unwrap();
                     assert_eq!(jet6.point_work, jet16.point_work);
                     assert_eq!(
                         jet6.point.map(|x| x.get().to_bits()),

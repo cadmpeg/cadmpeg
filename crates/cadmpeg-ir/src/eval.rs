@@ -8163,16 +8163,15 @@ fn offset_pcurve_evaluation(
         basis_point.u - distance * unit.v,
         basis_point.v + distance * unit.u,
     );
-    let tangent = basis.acceleration.map(|acceleration| {
-        let tangential_acceleration = unit.u * acceleration.u + unit.v * acceleration.v;
-        let unit_derivative = Point2::new(
-            (acceleration.u - tangential_acceleration * unit.u) / speed,
-            (acceleration.v - tangential_acceleration * unit.v) / speed,
-        );
-        Point2::new(
-            tangent.u - distance * unit_derivative.v,
-            tangent.v + distance * unit_derivative.u,
-        )
+    let tangent = basis.acceleration.and_then(|acceleration| {
+        let lifted_tangent = FiniteVector3::new(Vector3::new(tangent.u, tangent.v, 0.0))?;
+        let lifted_accel = admit_derivative(Vector3::new(acceleration.u, acceleration.v, 0.0));
+        let (_, unit_derivative) = unit_vector_with_derivative(lifted_tangent, lifted_accel)?;
+        let unit_derivative = unit_derivative.ok()?;
+        Some(Point2::new(
+            tangent.u - distance * unit_derivative.y,
+            tangent.v + distance * unit_derivative.x,
+        ))
     });
     let tangent = match tangent {
         Some(tangent) => admit_parameter_point(tangent),
@@ -8648,31 +8647,26 @@ fn pcurve_uv_unsettled(
             )?;
             if fast_nurbs::enabled() {
                 let charged = scratch.admission.counted_work().is_some();
-                if point_only {
-                    if let Some(([u, v], work)) =
-                        fast_nurbs::pcurve_point_fast(nurbs, parameter.get(), charged)
-                    {
-                        if pay_at_once(scratch, work).is_some() {
-                            return Some(PcurveEvaluation::from(PcurveDifferential {
-                                point: FinitePoint2::from_coordinates(u, v),
-                                tangent: Err(EvaluationFailure::NoValue),
-                                acceleration: None,
-                            }));
-                        }
-                    }
-                } else if let Some(fast) =
-                    fast_nurbs::pcurve_differential_fast(nurbs, parameter.get(), charged)
+                if let Some(fast) =
+                    fast_nurbs::pcurve_fast(nurbs, parameter.get(), charged, point_only)
                 {
-                    if let (Some([du, dv]), Some(())) =
-                        (fast.tangent, pay_at_once(scratch, fast.work))
-                    {
+                    if pay_at_once(scratch, fast.work).is_some() {
                         let [u, v] = fast.point;
+                        let tangent = if point_only {
+                            Err(EvaluationFailure::NoValue)
+                        } else {
+                            let [du, dv] = fast.tangent?;
+                            Ok(FinitePoint2::from_coordinates(du, dv))
+                        };
                         return Some(PcurveEvaluation::from(PcurveDifferential {
                             point: FinitePoint2::from_coordinates(u, v),
-                            tangent: Ok(FinitePoint2::from_coordinates(du, dv)),
-                            acceleration: fast
-                                .accel
-                                .map(|[au, av]| FinitePoint2::from_coordinates(au, av)),
+                            tangent,
+                            acceleration: if point_only {
+                                None
+                            } else {
+                                fast.accel
+                                    .map(|[au, av]| FinitePoint2::from_coordinates(au, av))
+                            },
                         }));
                     }
                 }
