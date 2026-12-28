@@ -38,8 +38,8 @@ fn construction_mapping_refuses_nonfinite_widths_and_derivatives() {
             &index,
             &id,
             5e-301,
-            crate::scalar::FiniteReal::array([0.0, 1e308]),
-            crate::scalar::FiniteReal::array([0.0, 1e-300]),
+            crate::scalar::FiniteReal::admit([0.0, 1e308]),
+            crate::scalar::FiniteReal::admit([0.0, 1e-300]),
             false,
         ),
         Err(crate::eval::EvaluationFailure::NonFinite(()))
@@ -50,7 +50,7 @@ fn construction_mapping_refuses_nonfinite_widths_and_derivatives() {
             &index,
             &id,
             0.0,
-            crate::scalar::FiniteReal::array([-1e308, 1e308]),
+            crate::scalar::FiniteReal::admit([-1e308, 1e308]),
             None,
             false,
         ),
@@ -70,7 +70,7 @@ fn extrusion_partials_preserve_zero_acceleration_at_large_parameter_scale() {
         crate::eval::admission::EvaluationAdmission::Standard,
         &index,
         &extrusion(direction).unwrap(),
-        crate::scalar::FiniteReal::array([0.0, 1.0]),
+        crate::scalar::FiniteReal::admit([0.0, 1.0]),
         0.5,
         0.0,
     )

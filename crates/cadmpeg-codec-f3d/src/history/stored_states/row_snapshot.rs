@@ -46,25 +46,180 @@ pub(crate) enum RowOrderKey {
 const TREE_MIN_DEGREE: usize = 16;
 const TREE_MAX_KEYS: usize = 2 * TREE_MIN_DEGREE - 1;
 const TREE_MIN_KEYS: usize = TREE_MIN_DEGREE - 1;
+const TREE_MAX_CHILDREN: usize = TREE_MAX_KEYS + 1;
+
+/// Fixed-capacity safe inline buffer eliminating per-node secondary heap `Vec`
+/// allocations inside [`CowNode`].
+#[derive(Clone, Debug)]
+struct InlineBuf<T, const N: usize> {
+    len: u8,
+    data: [Option<T>; N],
+}
+
+impl<T, const N: usize> InlineBuf<T, N> {
+    #[inline]
+    fn new() -> Self {
+        Self {
+            len: 0,
+            data: std::array::from_fn(|_| None),
+        }
+    }
+
+    #[inline]
+    fn one(val: T) -> Self {
+        let mut buf = Self::new();
+        buf.push(val);
+        buf
+    }
+
+    #[inline]
+    fn two(a: T, b: T) -> Self {
+        let mut buf = Self::new();
+        buf.push(a);
+        buf.push(b);
+        buf
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        usize::from(self.len)
+    }
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    #[inline]
+    fn get(&self, idx: usize) -> Option<&T> {
+        if idx < self.len() {
+            self.data[idx].as_ref()
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    fn get_mut(&mut self, idx: usize) -> Option<&mut T> {
+        if idx < self.len() {
+            self.data[idx].as_mut()
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    fn last(&self) -> Option<&T> {
+        self.len().checked_sub(1).and_then(|idx| self.get(idx))
+    }
+
+    #[inline]
+    fn push(&mut self, val: T) {
+        let idx = self.len();
+        self.data[idx] = Some(val);
+        self.len += 1;
+    }
+
+    #[inline]
+    fn pop(&mut self) -> Option<T> {
+        if self.len == 0 {
+            return None;
+        }
+        self.len -= 1;
+        self.data[self.len()].take()
+    }
+
+    #[inline]
+    fn insert(&mut self, idx: usize, val: T) {
+        let len = self.len();
+        self.data[idx..=len].rotate_right(1);
+        self.data[idx] = Some(val);
+        self.len += 1;
+    }
+
+    #[inline]
+    fn remove(&mut self, idx: usize) -> Option<T> {
+        let len = self.len();
+        if idx >= len {
+            return None;
+        }
+        let val = self.data[idx].take()?;
+        self.data[idx..len].rotate_left(1);
+        self.len -= 1;
+        Some(val)
+    }
+
+    #[inline]
+    fn replace(&mut self, idx: usize, val: T) -> Option<T> {
+        self.get_mut(idx).map(|slot| std::mem::replace(slot, val))
+    }
+
+    #[inline]
+    fn split_off(&mut self, at: usize) -> Self {
+        let mut right = Self::new();
+        let len = self.len();
+        for slot in &mut self.data[at.min(len)..len] {
+            if let Some(val) = slot.take() {
+                right.push(val);
+            }
+        }
+        if let Ok(new_len) = u8::try_from(at.min(len)) {
+            self.len = new_len;
+        }
+        right
+    }
+
+    #[inline]
+    fn extend(&mut self, other: Self) {
+        for val in other
+            .data
+            .into_iter()
+            .take(usize::from(other.len))
+            .flatten()
+        {
+            self.push(val);
+        }
+    }
+}
+
+impl<K: Copy + Ord, const N: usize> InlineBuf<K, N> {
+    #[inline]
+    fn binary_search(&self, target: &K) -> Result<usize, usize> {
+        let mut low = 0_usize;
+        let mut high = self.len();
+        while low < high {
+            let mid = low + (high - low) / 2;
+            let Some(key) = self.data[mid].as_ref() else {
+                break;
+            };
+            match key.cmp(target) {
+                std::cmp::Ordering::Less => low = mid + 1,
+                std::cmp::Ordering::Greater => high = mid,
+                std::cmp::Ordering::Equal => return Ok(mid),
+            }
+        }
+        Err(low)
+    }
+}
 
 #[derive(Clone, Debug)]
 enum CowNode<K: Copy + Ord, V: Clone> {
     Leaf {
-        keys: Vec<K>,
-        vals: Vec<V>,
+        keys: InlineBuf<K, TREE_MAX_KEYS>,
+        vals: InlineBuf<V, TREE_MAX_KEYS>,
     },
     Internal {
-        keys: Vec<K>,
-        vals: Vec<V>,
-        children: Vec<Arc<Self>>,
+        keys: InlineBuf<K, TREE_MAX_KEYS>,
+        vals: InlineBuf<V, TREE_MAX_KEYS>,
+        children: Box<InlineBuf<Arc<Self>, TREE_MAX_CHILDREN>>,
     },
 }
 
 impl<K: Copy + Ord, V: Clone> CowNode<K, V> {
     fn new_leaf() -> Self {
         Self::Leaf {
-            keys: Vec::new(),
-            vals: Vec::new(),
+            keys: InlineBuf::new(),
+            vals: InlineBuf::new(),
         }
     }
 
@@ -72,7 +227,7 @@ impl<K: Copy + Ord, V: Clone> CowNode<K, V> {
         self.keys().len() >= TREE_MAX_KEYS
     }
 
-    fn keys(&self) -> &[K] {
+    fn keys(&self) -> &InlineBuf<K, TREE_MAX_KEYS> {
         match self {
             Self::Leaf { keys, .. } | Self::Internal { keys, .. } => keys,
         }
@@ -83,15 +238,15 @@ impl<K: Copy + Ord, V: Clone> CowNode<K, V> {
         loop {
             match node {
                 Self::Leaf { keys, vals } => {
-                    return keys.binary_search(&key).ok().map(|idx| &vals[idx]);
+                    return keys.binary_search(&key).ok().and_then(|idx| vals.get(idx));
                 }
                 Self::Internal {
                     keys,
                     vals,
                     children,
                 } => match keys.binary_search(&key) {
-                    Ok(idx) => return Some(&vals[idx]),
-                    Err(idx) => node = &children[idx],
+                    Ok(idx) => return vals.get(idx),
+                    Err(idx) => node = children.get(idx)?,
                 },
             }
         }
@@ -129,7 +284,7 @@ impl<K: Copy + Ord, V: Clone> CowNode<K, V> {
                     Self::Internal {
                         keys: right_keys,
                         vals: right_vals,
-                        children: right_children,
+                        children: Box::new(right_children),
                     },
                 ))
             }
@@ -139,7 +294,7 @@ impl<K: Copy + Ord, V: Clone> CowNode<K, V> {
     fn insert_non_full(&mut self, key: K, val: V) -> Option<V> {
         match self {
             Self::Leaf { keys, vals } => match keys.binary_search(&key) {
-                Ok(idx) => Some(std::mem::replace(&mut vals[idx], val)),
+                Ok(idx) => vals.replace(idx, val),
                 Err(idx) => {
                     keys.insert(idx, key);
                     vals.insert(idx, val);
@@ -151,25 +306,29 @@ impl<K: Copy + Ord, V: Clone> CowNode<K, V> {
                 vals,
                 children,
             } => match keys.binary_search(&key) {
-                Ok(idx) => Some(std::mem::replace(&mut vals[idx], val)),
+                Ok(idx) => vals.replace(idx, val),
                 Err(mut idx) => {
-                    if children[idx].is_full() {
+                    if children.get(idx).is_some_and(|c| c.is_full()) {
                         if let Some((mid_k, mid_v, right)) =
-                            Arc::make_mut(&mut children[idx]).split()
+                            children.get_mut(idx).and_then(|c| Arc::make_mut(c).split())
                         {
                             keys.insert(idx, mid_k);
                             vals.insert(idx, mid_v);
                             children.insert(idx + 1, Arc::new(right));
-                            match key.cmp(&keys[idx]) {
-                                std::cmp::Ordering::Equal => {
-                                    return Some(std::mem::replace(&mut vals[idx], val));
+                            if let Some(inserted_key) = keys.get(idx) {
+                                match key.cmp(inserted_key) {
+                                    std::cmp::Ordering::Equal => {
+                                        return vals.replace(idx, val);
+                                    }
+                                    std::cmp::Ordering::Greater => idx += 1,
+                                    std::cmp::Ordering::Less => {}
                                 }
-                                std::cmp::Ordering::Greater => idx += 1,
-                                std::cmp::Ordering::Less => {}
                             }
                         }
                     }
-                    Arc::make_mut(&mut children[idx]).insert_non_full(key, val)
+                    children
+                        .get_mut(idx)
+                        .and_then(|c| Arc::make_mut(c).insert_non_full(key, val))
                 }
             },
         }
@@ -181,19 +340,24 @@ impl<K: Copy + Ord, V: Clone> CowNode<K, V> {
                 if keys.is_empty() {
                     return None;
                 }
-                Some((keys.remove(0), vals.remove(0)))
+                Some((keys.remove(0)?, vals.remove(0)?))
             }
             Self::Internal { children, .. } => {
-                if children[0].keys().len() <= TREE_MIN_KEYS {
+                if children
+                    .get(0)
+                    .is_some_and(|c| c.keys().len() <= TREE_MIN_KEYS)
+                {
                     self.ensure_child_can_remove(0);
                 }
                 match self {
-                    Self::Internal { children, .. } => Arc::make_mut(&mut children[0]).remove_min(),
+                    Self::Internal { children, .. } => {
+                        Arc::make_mut(children.get_mut(0)?).remove_min()
+                    }
                     Self::Leaf { keys, vals } => {
                         if keys.is_empty() {
                             return None;
                         }
-                        Some((keys.remove(0), vals.remove(0)))
+                        Some((keys.remove(0)?, vals.remove(0)?))
                     }
                 }
             }
@@ -204,14 +368,17 @@ impl<K: Copy + Ord, V: Clone> CowNode<K, V> {
         match self {
             Self::Leaf { keys, vals } => Some((keys.pop()?, vals.pop()?)),
             Self::Internal { children, .. } => {
-                let last = children.len() - 1;
-                if children[last].keys().len() <= TREE_MIN_KEYS {
+                let last = children.len().checked_sub(1)?;
+                if children
+                    .get(last)
+                    .is_some_and(|c| c.keys().len() <= TREE_MIN_KEYS)
+                {
                     self.ensure_child_can_remove(last);
                 }
                 match self {
                     Self::Internal { children, .. } => {
-                        let last = children.len() - 1;
-                        Arc::make_mut(&mut children[last]).remove_max()
+                        let last = children.len().checked_sub(1)?;
+                        Arc::make_mut(children.get_mut(last)?).remove_max()
                     }
                     Self::Leaf { keys, vals } => Some((keys.pop()?, vals.pop()?)),
                 }
@@ -228,10 +395,15 @@ impl<K: Copy + Ord, V: Clone> CowNode<K, V> {
         else {
             return;
         };
-        let sep_k = keys.remove(idx);
-        let sep_v = vals.remove(idx);
-        let right = children.remove(idx + 1);
-        let left = Arc::make_mut(&mut children[idx]);
+        let (Some(sep_k), Some(sep_v), Some(right)) =
+            (keys.remove(idx), vals.remove(idx), children.remove(idx + 1))
+        else {
+            return;
+        };
+        let Some(left_arc) = children.get_mut(idx) else {
+            return;
+        };
+        let left = Arc::make_mut(left_arc);
         match (left, (*right).clone()) {
             (Self::Leaf { keys: lk, vals: lv }, Self::Leaf { keys: rk, vals: rv }) => {
                 lk.push(sep_k);
@@ -255,7 +427,7 @@ impl<K: Copy + Ord, V: Clone> CowNode<K, V> {
                 lv.push(sep_v);
                 lk.extend(rk);
                 lv.extend(rv);
-                lc.extend(rc);
+                lc.extend(*rc);
             }
             _ => {}
         }
@@ -271,71 +443,92 @@ impl<K: Copy + Ord, V: Clone> CowNode<K, V> {
             return idx;
         };
         // Try borrowing from left sibling.
-        if idx > 0 && children[idx - 1].keys().len() > TREE_MIN_KEYS {
-            let borrowed = match Arc::make_mut(&mut children[idx - 1]) {
-                Self::Leaf { keys: lk, vals: lv } => {
-                    lk.pop().zip(lv.pop()).map(|(k, v)| (k, v, None))
-                }
-                Self::Internal {
-                    keys: lk,
-                    vals: lv,
-                    children: lc,
-                } => lk.pop().zip(lv.pop()).map(|(k, v)| (k, v, lc.pop())),
-            };
-            if let Some((borrowed_k, borrowed_v, borrowed_child)) = borrowed {
-                let down_k = std::mem::replace(&mut keys[idx - 1], borrowed_k);
-                let down_v = std::mem::replace(&mut vals[idx - 1], borrowed_v);
-                match Arc::make_mut(&mut children[idx]) {
-                    Self::Leaf { keys: ck, vals: cv } => {
-                        ck.insert(0, down_k);
-                        cv.insert(0, down_v);
+        if idx > 0
+            && children
+                .get(idx - 1)
+                .is_some_and(|c| c.keys().len() > TREE_MIN_KEYS)
+        {
+            let borrowed = children
+                .get_mut(idx - 1)
+                .and_then(|c| match Arc::make_mut(c) {
+                    Self::Leaf { keys: lk, vals: lv } => {
+                        lk.pop().zip(lv.pop()).map(|(k, v)| (k, v, None))
                     }
                     Self::Internal {
-                        keys: ck,
-                        vals: cv,
-                        children: cc,
-                    } => {
-                        ck.insert(0, down_k);
-                        cv.insert(0, down_v);
-                        if let Some(child) = borrowed_child {
-                            cc.insert(0, child);
+                        keys: lk,
+                        vals: lv,
+                        children: lc,
+                    } => lk.pop().zip(lv.pop()).map(|(k, v)| (k, v, lc.pop())),
+                });
+            if let Some((borrowed_k, borrowed_v, borrowed_child)) = borrowed {
+                if let (Some(down_k), Some(down_v), Some(child_arc)) = (
+                    keys.replace(idx - 1, borrowed_k),
+                    vals.replace(idx - 1, borrowed_v),
+                    children.get_mut(idx),
+                ) {
+                    match Arc::make_mut(child_arc) {
+                        Self::Leaf { keys: ck, vals: cv } => {
+                            ck.insert(0, down_k);
+                            cv.insert(0, down_v);
+                        }
+                        Self::Internal {
+                            keys: ck,
+                            vals: cv,
+                            children: cc,
+                        } => {
+                            ck.insert(0, down_k);
+                            cv.insert(0, down_v);
+                            if let Some(child) = borrowed_child {
+                                cc.insert(0, child);
+                            }
                         }
                     }
+                    return idx;
                 }
-                return idx;
             }
         }
         // Try borrowing from right sibling.
-        if idx + 1 < children.len() && children[idx + 1].keys().len() > TREE_MIN_KEYS {
-            let (borrowed_k, borrowed_v, borrowed_child) =
-                match Arc::make_mut(&mut children[idx + 1]) {
-                    Self::Leaf { keys: rk, vals: rv } => (rk.remove(0), rv.remove(0), None),
+        if idx + 1 < children.len()
+            && children
+                .get(idx + 1)
+                .is_some_and(|c| c.keys().len() > TREE_MIN_KEYS)
+        {
+            let borrowed = children
+                .get_mut(idx + 1)
+                .and_then(|c| match Arc::make_mut(c) {
+                    Self::Leaf { keys: rk, vals: rv } => Some((rk.remove(0)?, rv.remove(0)?, None)),
                     Self::Internal {
                         keys: rk,
                         vals: rv,
                         children: rc,
-                    } => (rk.remove(0), rv.remove(0), Some(rc.remove(0))),
-                };
-            let down_k = std::mem::replace(&mut keys[idx], borrowed_k);
-            let down_v = std::mem::replace(&mut vals[idx], borrowed_v);
-            match Arc::make_mut(&mut children[idx]) {
-                Self::Leaf { keys: ck, vals: cv } => {
-                    ck.push(down_k);
-                    cv.push(down_v);
-                }
-                Self::Internal {
-                    keys: ck,
-                    vals: cv,
-                    children: cc,
-                } => {
-                    ck.push(down_k);
-                    cv.push(down_v);
-                    if let Some(child) = borrowed_child {
-                        cc.push(child);
+                    } => Some((rk.remove(0)?, rv.remove(0)?, Some(rc.remove(0)?))),
+                });
+            if let Some((borrowed_k, borrowed_v, borrowed_child)) = borrowed {
+                if let (Some(down_k), Some(down_v), Some(child_arc)) = (
+                    keys.replace(idx, borrowed_k),
+                    vals.replace(idx, borrowed_v),
+                    children.get_mut(idx),
+                ) {
+                    match Arc::make_mut(child_arc) {
+                        Self::Leaf { keys: ck, vals: cv } => {
+                            ck.push(down_k);
+                            cv.push(down_v);
+                        }
+                        Self::Internal {
+                            keys: ck,
+                            vals: cv,
+                            children: cc,
+                        } => {
+                            ck.push(down_k);
+                            cv.push(down_v);
+                            if let Some(child) = borrowed_child {
+                                cc.push(child);
+                            }
+                        }
                     }
+                    return idx;
                 }
             }
-            return idx;
         }
         // Merge with a sibling.
         if idx + 1 < children.len() {
@@ -351,8 +544,8 @@ impl<K: Copy + Ord, V: Clone> CowNode<K, V> {
         match self {
             Self::Leaf { keys, vals } => {
                 let idx = keys.binary_search(&key).ok()?;
-                keys.remove(idx);
-                Some(vals.remove(idx))
+                keys.remove(idx)?;
+                vals.remove(idx)
             }
             Self::Internal {
                 keys,
@@ -360,34 +553,44 @@ impl<K: Copy + Ord, V: Clone> CowNode<K, V> {
                 children,
             } => match keys.binary_search(&key) {
                 Ok(idx) => {
-                    if children[idx].keys().len() > TREE_MIN_KEYS {
-                        let (pred_k, pred_v) = Arc::make_mut(&mut children[idx]).remove_max()?;
-                        keys[idx] = pred_k;
-                        Some(std::mem::replace(&mut vals[idx], pred_v))
-                    } else if children[idx + 1].keys().len() > TREE_MIN_KEYS {
+                    if children
+                        .get(idx)
+                        .is_some_and(|c| c.keys().len() > TREE_MIN_KEYS)
+                    {
+                        let (pred_k, pred_v) =
+                            Arc::make_mut(children.get_mut(idx)?).remove_max()?;
+                        keys.replace(idx, pred_k)?;
+                        vals.replace(idx, pred_v)
+                    } else if children
+                        .get(idx + 1)
+                        .is_some_and(|c| c.keys().len() > TREE_MIN_KEYS)
+                    {
                         let (succ_k, succ_v) =
-                            Arc::make_mut(&mut children[idx + 1]).remove_min()?;
-                        keys[idx] = succ_k;
-                        Some(std::mem::replace(&mut vals[idx], succ_v))
+                            Arc::make_mut(children.get_mut(idx + 1)?).remove_min()?;
+                        keys.replace(idx, succ_k)?;
+                        vals.replace(idx, succ_v)
                     } else {
                         self.merge_children(idx);
                         match self {
                             Self::Internal { children, .. } => {
-                                Arc::make_mut(&mut children[idx]).remove(key)
+                                Arc::make_mut(children.get_mut(idx)?).remove(key)
                             }
                             Self::Leaf { .. } => None,
                         }
                     }
                 }
                 Err(idx) => {
-                    let target = if children[idx].keys().len() <= TREE_MIN_KEYS {
+                    let target = if children
+                        .get(idx)
+                        .is_some_and(|c| c.keys().len() <= TREE_MIN_KEYS)
+                    {
                         self.ensure_child_can_remove(idx)
                     } else {
                         idx
                     };
                     match self {
                         Self::Internal { children, .. } => {
-                            Arc::make_mut(&mut children[target]).remove(key)
+                            Arc::make_mut(children.get_mut(target)?).remove(key)
                         }
                         Self::Leaf { .. } => None,
                     }
@@ -399,8 +602,10 @@ impl<K: Copy + Ord, V: Clone> CowNode<K, V> {
     fn visit_all<'a>(&'a self, f: &mut impl FnMut(K, &'a V)) {
         match self {
             Self::Leaf { keys, vals } => {
-                for (&k, v) in keys.iter().zip(vals) {
-                    f(k, v);
+                for i in 0..keys.len() {
+                    if let (Some(&k), Some(v)) = (keys.get(i), vals.get(i)) {
+                        f(k, v);
+                    }
                 }
             }
             Self::Internal {
@@ -409,8 +614,12 @@ impl<K: Copy + Ord, V: Clone> CowNode<K, V> {
                 children,
             } => {
                 for i in 0..keys.len() {
-                    children[i].visit_all(f);
-                    f(keys[i], &vals[i]);
+                    if let Some(child) = children.get(i) {
+                        child.visit_all(f);
+                    }
+                    if let (Some(&k), Some(v)) = (keys.get(i), vals.get(i)) {
+                        f(k, v);
+                    }
                 }
                 if let Some(last) = children.last() {
                     last.visit_all(f);
@@ -467,9 +676,9 @@ impl<K: Copy + Ord, V: Clone> CowTree<K, V> {
             if let Some(mut old_root) = self.root.take() {
                 if let Some((mid_k, mid_v, right)) = Arc::make_mut(&mut old_root).split() {
                     let new_root = CowNode::Internal {
-                        keys: vec![mid_k],
-                        vals: vec![mid_v],
-                        children: vec![old_root, Arc::new(right)],
+                        keys: InlineBuf::one(mid_k),
+                        vals: InlineBuf::one(mid_v),
+                        children: Box::new(InlineBuf::two(old_root, Arc::new(right))),
                     };
                     self.root = Some(Arc::new(new_root));
                     if let Some(next_h) = self.height.checked_add(1) {
@@ -507,7 +716,7 @@ impl<K: Copy + Ord, V: Clone> CowTree<K, V> {
                     self.height = 0;
                 }
                 CowNode::Internal { keys, children, .. } if keys.is_empty() => {
-                    let only_child = children.first().cloned();
+                    let only_child = children.get(0).cloned();
                     self.root = only_child;
                     if let Some(next_h) = self.height.checked_sub(1) {
                         self.height = next_h;
@@ -640,7 +849,7 @@ impl<'a, K: Copy + Ord, V: Clone> CowTreeIter<'a, K, V> {
             match node {
                 CowNode::Leaf { .. } => break,
                 CowNode::Internal { children, .. } => {
-                    if let Some(first) = children.first() {
+                    if let Some(first) = children.get(0) {
                         node = first;
                     } else {
                         break;
@@ -662,7 +871,7 @@ impl<'a, K: Copy + Ord, V: Clone> Iterator for CowTreeIter<'a, K, V> {
                     if frame.idx < keys.len() {
                         let idx = frame.idx;
                         frame.idx += 1;
-                        return Some((keys[idx], &vals[idx]));
+                        return keys.get(idx).copied().zip(vals.get(idx));
                     }
                     self.stack.pop();
                 }
@@ -674,11 +883,11 @@ impl<'a, K: Copy + Ord, V: Clone> Iterator for CowTreeIter<'a, K, V> {
                     if frame.idx < keys.len() {
                         let idx = frame.idx;
                         frame.idx += 1;
-                        let item = (keys[idx], &vals[idx]);
+                        let item = keys.get(idx).copied().zip(vals.get(idx));
                         if let Some(right_child) = children.get(idx + 1) {
                             self.push_left(right_child);
                         }
-                        return Some(item);
+                        return item;
                     }
                     self.stack.pop();
                 }
@@ -730,7 +939,10 @@ impl<'a, K: Copy + Ord, V: Clone> DiffCursor<'a, K, V> {
                         self.stack.pop();
                     } else if top.pos % 2 == 0 {
                         let child_idx = top.pos / 2;
-                        let child = &children[child_idx];
+                        let Some(child) = children.get(child_idx) else {
+                            self.stack.pop();
+                            continue;
+                        };
                         let child_height = top.height.checked_sub(1).unwrap_or(1);
                         top.pos += 1;
                         self.pending = Some((child, child_height));
@@ -767,10 +979,10 @@ impl<'a, K: Copy + Ord, V: Clone> DiffCursor<'a, K, V> {
         self.normalize();
         let top = self.stack.last()?;
         match top.arc.as_ref() {
-            CowNode::Leaf { keys, vals } => Some((keys[top.pos], &vals[top.pos])),
+            CowNode::Leaf { keys, vals } => keys.get(top.pos).copied().zip(vals.get(top.pos)),
             CowNode::Internal { keys, vals, .. } => {
                 let key_idx = top.pos / 2;
-                Some((keys[key_idx], &vals[key_idx]))
+                keys.get(key_idx).copied().zip(vals.get(key_idx))
             }
         }
     }

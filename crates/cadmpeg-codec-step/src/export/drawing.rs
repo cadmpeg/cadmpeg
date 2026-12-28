@@ -745,7 +745,7 @@ impl<'a> Writer<'_, 'a> {
 
     fn finish(mut self, placements: &[Placement<'a>]) {
         if let Some(limit) = self.extents.refusal.take() {
-            self.b.edge_split_error.get_or_insert(limit.into());
+            self.b.fatal_error.get_or_insert(limit.into());
         }
         // ISO 10303-101 draughting_model UR1 makes the name unique in the file.
         let cameras = std::mem::take(&mut self.cameras);
