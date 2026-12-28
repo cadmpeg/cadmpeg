@@ -235,6 +235,7 @@ mod own_rings;
 mod picked_loops;
 mod region_members;
 mod region_outline;
+pub(crate) mod separate_operands;
 mod spatial_regions;
 mod stored_loop_cap;
 mod stored_rings;
