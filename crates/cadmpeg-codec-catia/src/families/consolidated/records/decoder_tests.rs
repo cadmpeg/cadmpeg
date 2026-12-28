@@ -735,7 +735,7 @@ fn consolidated_analytic_circle_run_binds_adjacent_carrier() {
 
     let mut inconsistent = native.clone();
     inconsistent.consolidated_circles[0].range =
-        cadmpeg_ir::topology::IncreasingParameterInterval::new([-1.0, 10.0])
+        cadmpeg_ir::scalar::IncreasingParameterInterval::new([-1.0, 10.0])
             .expect("increasing contradictory circle interval");
     crate::test_support::assert_native_load_refuses(&inconsistent);
 
@@ -781,7 +781,7 @@ fn decode_routes_a_line_profile_only_nested_stream_to_a_wire() {
     assert_eq!(
         decoded.ir().geometry.edges[0]
             .param_range()
-            .map(cadmpeg_ir::units::FiniteVector::get),
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([-4.0, 9.0])
     );
     assert_eq!(
@@ -819,7 +819,7 @@ fn decode_routes_a_resolved_revolution_only_nested_stream_to_freeform() {
         ) => matches!(
             (&matched_payload
                 .parameter_interval()
-                .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),),
+                .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints),),
             (Some([-4.0, 9.0]),)
         ),
         _ => false,

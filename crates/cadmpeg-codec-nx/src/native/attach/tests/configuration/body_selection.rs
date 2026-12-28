@@ -262,7 +262,8 @@ fn nx_boolean_offset_store_resolution_requires_one_unique_store() {
     };
     let resolution = |operation: &crate::native::features::FeatureBooleanOperation,
                       blocks: &[DataBlock]| {
-        crate::native::segments::boolean_offset_store_resolution(operation, blocks)
+        let columns = crate::native::segments::offset_store_columns(blocks);
+        crate::native::segments::boolean_offset_store_resolution(operation, &columns)
     };
     let same_store = vec![block(3, 401), block(3, 402), block(3, 403)];
     assert_eq!(

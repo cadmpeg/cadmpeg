@@ -6,11 +6,12 @@ use std::collections::BTreeMap;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::GivenUpPart;
-use cadmpeg_ir::unknown::UnknownRecord;
+use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{AnnotationBuilder, SourceFidelity, StreamName};
 use cadmpeg_parasolid::records::PrimaryRecords;
 use cadmpeg_parasolid::stream;
@@ -498,11 +499,7 @@ fn decode_one_item(
         &name,
         &mut Admission(ctx),
     )?;
-    cadmpeg_parasolid::xt::carrier::blend::state_blend_supports_in_rail_order(
-        ctx,
-        &mut decoded.ir,
-        &decoded.completed_rail_orders,
-    )?;
+    decoded.state_rail_orders(ctx, None)?;
     cadmpeg_parasolid::xt::project::retain_live_annotations(
         &decoded.ir,
         &decoded.unknowns,
@@ -524,7 +521,6 @@ fn decode_one_item(
         .iter()
         .chain(&facts.native)
         .chain(&facts.transfer)
-        .filter(|fact| fact.states_loss())
     {
         losses.push(PlasticityLossCode::BodyPartial.note(format!("item {item_idx}: {fact}")));
     }

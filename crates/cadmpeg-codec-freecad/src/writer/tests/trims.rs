@@ -4,8 +4,8 @@
 use std::f64::consts::PI;
 use std::fs;
 
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::eval::admission::EvaluationAdmission::Standard;
 use cadmpeg_ir::eval::decode::pcurve_uv;
 use cadmpeg_ir::eval::model_surface_point_by_id;
@@ -20,12 +20,12 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{LoopId, PcurveId, VertexId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{
     BodyKind, Edge, EdgeCarrier, EdgeEnds, FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse,
     Point, Sense, ShellMember, Vertex,
 };
 use cadmpeg_ir::transform::{Transform, Transform2};
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::solids::{solid_cylinder, CYLINDER_HEIGHT, CYLINDER_RADIUS};
 

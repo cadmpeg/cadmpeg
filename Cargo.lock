@@ -383,6 +383,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-dwf"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "roxmltree",
+]
+
+[[package]]
 name = "cadmpeg-codec-dwg"
 version = "0.7.18"
 dependencies = [
@@ -635,7 +647,6 @@ dependencies = [
  "cadmpeg-measure",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
- "crc32fast",
  "roxmltree",
  "serde_json",
 ]
@@ -724,6 +735,9 @@ dependencies = [
  "cadmpeg-ir",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
+ "libm",
+ "roxmltree",
+ "serde_json",
  "zip",
 ]
 
@@ -1070,6 +1084,7 @@ dependencies = [
  "cadmpeg-codec-cgr",
  "cadmpeg-codec-creo",
  "cadmpeg-codec-dgn",
+ "cadmpeg-codec-dwf",
  "cadmpeg-codec-dwg",
  "cadmpeg-codec-dxf",
  "cadmpeg-codec-edrawings",

@@ -1024,3 +1024,59 @@ fn a_curve_endpoint_does_not_resolve_to_the_curve() {
         assert_eq!(sources.resolve(id), None, "{id}");
     }
 }
+
+#[test]
+fn binding_drop_reports_both_precedence_and_different_colour() {
+    let mut ir = IgesCodec
+        .decode(
+            &mut Cursor::new(NAMED_BODY.as_bytes()),
+            &DecodeOptions::default(),
+        )
+        .unwrap()
+        .ir()
+        .clone();
+    ir.native = cadmpeg_ir::native::Native::default();
+    let base_appearance = ir.model.appearances[0].clone();
+    let red_id =
+        cadmpeg_ir::ids::AppearanceId::try_from("test:model:appearance#red".to_owned()).unwrap();
+    let blue_id =
+        cadmpeg_ir::ids::AppearanceId::try_from("test:model:appearance#blue".to_owned()).unwrap();
+    let red = cadmpeg_ir::appearance::Appearance {
+        id: red_id.clone(),
+        base_color: cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, 1.0),
+        ..base_appearance.clone()
+    };
+    let blue = cadmpeg_ir::appearance::Appearance {
+        id: blue_id.clone(),
+        base_color: cadmpeg_ir::topology::Color::new(0.0, 0.0, 1.0, 1.0),
+        ..base_appearance
+    };
+    ir.model.appearances = vec![red, blue];
+    let target = ir.model.appearance_bindings[0].target.clone();
+    let mut red_binding = ir.model.appearance_bindings[0].clone();
+    red_binding.id =
+        cadmpeg_ir::ids::AppearanceBindingId::try_from("test:model:binding#red-prec".to_owned())
+            .unwrap();
+    red_binding.appearance = red_id;
+    red_binding.precedence = Some(cadmpeg_ir::design::configuration::AppearancePrecedence::Outer);
+    let mut blue_binding = ir.model.appearance_bindings[0].clone();
+    blue_binding.id =
+        cadmpeg_ir::ids::AppearanceBindingId::try_from("test:model:binding#blue".to_owned())
+            .unwrap();
+    blue_binding.appearance = blue_id;
+    blue_binding.target = target;
+    ir.model.appearance_bindings = vec![blue_binding, red_binding];
+    let (synthesis, _) =
+        crate::writer::tests::synthesis_and_dispositions(&ir, crate::IgesVersion::V5_3)
+            .ok()
+            .unwrap();
+    let drops = appearances::AppearanceDrops::of(&ir, &synthesis);
+    let reason = drops
+        .bindings
+        .get("test:model:binding#red-prec")
+        .expect("precedence+colour binding dropped");
+    assert!(
+        reason.contains("precedence") && reason.contains("colour other than"),
+        "reason={reason:?}"
+    );
+}

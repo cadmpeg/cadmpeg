@@ -23,7 +23,7 @@ use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picked, Picks};
 
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::eval::decode::curve_point_solved;
+use cadmpeg_ir::eval::decode::curve_point;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::ids::{EdgeId, FaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -358,17 +358,14 @@ fn edge_samples(
     let Some([start, end]) = interval.or_else(|| {
         solved
             .closed_traversal_range()
-            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
     }) else {
         return Ok((!points.is_empty()).then_some(points));
     };
     for sample in 1..=EDGE_SAMPLES {
         let at = start + (end - start) * f64::from(sample) / f64::from(EDGE_SAMPLES + 1);
-        let Some(point) = finite_or_refusal(curve_point_solved(
-            EvaluationAdmission::Standard,
-            solved,
-            at,
-        ))?
+        let Some(point) =
+            finite_or_refusal(curve_point(EvaluationAdmission::Standard, solved, at))?
         else {
             return Ok(None);
         };

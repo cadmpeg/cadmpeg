@@ -98,10 +98,10 @@ use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::UnresolvedPickReason;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{CadIr, SourceFidelity};
 
 use self::records::Records;
@@ -208,18 +208,6 @@ pub(crate) fn restate_incomplete(
 }
 
 pub(crate) fn project(
-    ctx: &DecodeContext<'_>,
-    token: NativeToken,
-    ir: &mut CadIr,
-    depth: DecodeDepth,
-    linear_tolerances: &HashMap<String, f64>,
-    reads: Reads<'_>,
-    losses: &mut Vec<LossNote>,
-) -> Result<Projected, CodecError> {
-    project_with_states(ctx, token, ir, depth, linear_tolerances, reads, losses)
-}
-
-pub(crate) fn project_with_states(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
     ir: &mut CadIr,
@@ -418,7 +406,9 @@ pub(crate) fn project_with_states(
             .or_else(|| walk.and_then(|walk| walk.scope_histories.get(id)))
             .map(String::as_str)
     };
-    let tails = StateTailsIndex::new(records).tails(history_of);
+    let tails_index = StateTailsIndex::new(records);
+    losses.extend(tails_index.assumed_results(ctx, history_of));
+    let tails = tails_index.tails(history_of);
     let listing = documents.keys().cloned().collect::<BTreeSet<_>>();
     let mut scopes = BTreeMap::new();
     let mut hosted = Vec::new();
@@ -1214,6 +1204,41 @@ impl<'a> StateTailsIndex<'a> {
         }
     }
 
+    /// The loss that names holes whose state is that of their thread by an
+    /// assumption: no result body of the two is current, and no linked-scope
+    /// entry that is read names the thread. A hole without a result has no such
+    /// state.
+    fn assumed_results<'h>(
+        &self,
+        ctx: &DecodeContext<'_>,
+        history_of: impl Fn(&str) -> Option<&'h str>,
+    ) -> Option<LossNote> {
+        if !ctx.wants(Product::StoredStates) {
+            return None;
+        }
+        let linked = self.entries.iter().flat_map(|(stream, _, scope)| {
+            let records = scope.linked_scopes.iter();
+            records.map(move |record| (*stream, *record))
+        });
+        let linked = linked.collect::<HashSet<_>>();
+        let assumed = self.entries.iter().filter_map(|&(stream, record, scope)| {
+            let thread = self.thread_results.get(&(stream, record))?;
+            let history = history_of(&scope.id)?;
+            let is_assumed = scope.output_bodies.is_empty()
+                && scope.tail_flags.is_none_or(|flags| !flags.no_result)
+                && !linked.contains(&(stream, thread.record_index))
+                && history_of(&thread.id) == Some(history);
+            is_assumed.then_some(scope.id.as_str())
+        });
+        let holes = assumed.collect::<crate::loss::named_records::NamedRecords>();
+        (!holes.is_empty()).then(|| {
+            F3dLossCode::HistoryHoleThreadStateAssumed.note_records(
+                &holes,
+                "Hole scope(s) have no current result body, and no linked-scope entry that the decoder reads names their Thread. The state after such a Hole is assumed to be the state after its Thread.",
+            )
+        })
+    }
+
     pub(crate) fn tails<'h: 'a>(
         &self,
         history_of: impl Fn(&str) -> Option<&'h str>,
@@ -1804,22 +1829,8 @@ fn restrict_group_spans(
             continue;
         };
         let mut previous = assigned.definitions.clone();
-        for record in &ir.model.product_definitions {
-            let own = scopes
-                .iter()
-                .find(|(_, (scoped, _))| scoped == &record.id)
-                .map(|(prefix, _)| prefix.clone());
-            let candidate = match &record.storage {
-                _ if own.is_some() => own,
-                Storage::Embedded => placers.nearest(
-                    cadmpeg_f3d_native::ids::document_prefix(record.id.as_str()),
-                    scopes,
-                ),
-                Storage::File { .. } | Storage::External(_) => None,
-            };
-            if candidate.as_ref() == Some(prefix) {
-                previous.insert(record.id.clone());
-            }
+        if let Some(held) = held.get(prefix) {
+            previous.extend(held.iter().cloned());
         }
         assigned.bodies.clear();
         for record in &ir.model.product_definitions {

@@ -13,7 +13,7 @@ use crate::layout::{
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_f3d_native::bytes::zeros_in;
+use cadmpeg_f3d_native::bytes::{zeros_in, Utf16Controls};
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::ids::{self, native_stream};
 use cadmpeg_f3d_native::records::feature::form_evidence as native;
@@ -1905,7 +1905,7 @@ impl FormFacts {
         losses: &mut Vec<LossNote>,
     ) -> Result<(), CodecError> {
         for &group in source.scope.reference_members().values() {
-            if types.selection_groups.get(&group) != Some(&0) {
+            if types.selection_groups.get(&group) != Some(&Some(0)) {
                 continue;
             }
             if let Some(run) = form_tracking_members(ctx, source.bytes, source.records, group)? {
@@ -3043,7 +3043,7 @@ fn declares_no_tracking_member(
             }
             return Ok(false);
         };
-        if version != 0
+        if version != Some(0)
             || !types.reference_matches(
                 u64::from(group),
                 Some(FORM_SELECTION_GROUP_TYPE_GUID),
@@ -3304,7 +3304,7 @@ struct FormRecordTypes {
     result_owners: FastSet<u64>,
     other_result_owners: FastSet<u64>,
     surfaces: FastSet<u64>,
-    selection_groups: FastMap<u32, u32>,
+    selection_groups: FastMap<u32, Option<u32>>,
     body_containers: FastSet<u64>,
     scene_nodes: FastSet<u64>,
     registered: FastMap<u64, Option<usize>>,
@@ -3317,27 +3317,22 @@ impl FormRecordTypes {
             BODY_SCENE_NODE_TYPE_GUID, BREP_CONTAINER_TYPE_GUID,
         };
         let mut types = Self {
+            selection_groups: meta
+                .typed_versions(FORM_SELECTION_GROUP_TYPE_GUID)
+                .into_iter()
+                .filter_map(|(entity, version)| Some((u32::try_from(entity).ok()?, version)))
+                .collect(),
             type_guids: meta
                 .types
                 .iter()
                 .map(|kind| kind.type_guid.as_str().to_owned())
                 .collect(),
+            registered: meta.registrations(),
             ..Self::default()
         };
-        for (index, design_type) in meta.types.iter().enumerate() {
+        for design_type in &meta.types {
             let guid = design_type.type_guid.as_str();
             let version = design_type.version;
-            for entity in design_type.entities.values().copied() {
-                types
-                    .registered
-                    .entry(entity)
-                    .and_modify(|old| {
-                        if old.is_some_and(|previous| !meta.types[previous].is_type(guid)) {
-                            *old = None;
-                        }
-                    })
-                    .or_insert(Some(index));
-            }
             let entities = design_type.entities.values().copied();
             if guid.eq_ignore_ascii_case(FORM_BODY_TYPE_GUID) {
                 if FORM_BODY_TYPE_VERSIONS.contains(&version)
@@ -3369,14 +3364,6 @@ impl FormRecordTypes {
                 }
             } else if guid.eq_ignore_ascii_case(FORM_SURFACE_TYPE_GUID) {
                 types.surfaces.extend(entities);
-            } else if guid.eq_ignore_ascii_case(FORM_SELECTION_GROUP_TYPE_GUID) {
-                for entity in entities.filter_map(|entity| u32::try_from(entity).ok()) {
-                    types
-                        .selection_groups
-                        .entry(entity)
-                        .and_modify(|observed| *observed = (*observed).max(version))
-                        .or_insert(version);
-                }
             } else if guid.eq_ignore_ascii_case(BREP_CONTAINER_TYPE_GUID) {
                 types.body_containers.extend(entities);
             } else if guid.eq_ignore_ascii_case(BODY_SCENE_NODE_TYPE_GUID) {
@@ -3463,24 +3450,36 @@ fn form_body_references(
         else {
             continue;
         };
-        let Some((_, after_asset)) =
-            cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(frame, at, 36..=36)
-        else {
+        let Some((_, after_asset)) = cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(
+            frame,
+            at,
+            36..=36,
+            Utf16Controls::Allow,
+        ) else {
             continue;
         };
-        let Some((_, after_library)) =
-            cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(frame, after_asset, 0..=36)
-        else {
+        let Some((_, after_library)) = cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(
+            frame,
+            after_asset,
+            0..=36,
+            Utf16Controls::Allow,
+        ) else {
             continue;
         };
-        let Some((_, after_label)) =
-            cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(frame, after_library, 0..=256)
-        else {
+        let Some((_, after_label)) = cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(
+            frame,
+            after_library,
+            0..=256,
+            Utf16Controls::Allow,
+        ) else {
             continue;
         };
-        let Some((token, _)) =
-            cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(frame, after_label, 1..=256)
-        else {
+        let Some((token, _)) = cadmpeg_f3d_native::bytes::lp_utf16_bounded_view(
+            frame,
+            after_label,
+            1..=256,
+            Utf16Controls::Allow,
+        ) else {
             continue;
         };
         if token.to_string().contains("_physmat_aspects") {
@@ -4527,12 +4526,7 @@ fn form_serializer_entry(
     let Some(raw_name) = bytes.get(name_at + 4..after_name) else {
         return Ok(None);
     };
-    let entry_name = match ctx.utf16le_text(
-        raw_name,
-        name_units,
-        false,
-        "f3d form serializer name materialization",
-    ) {
+    let entry_name = match cadmpeg_core::decode::utf16le_text(raw_name, name_units, false) {
         Ok(text) => text,
         Err(CodecError::Malformed(_)) => return Ok(None),
         Err(error) => return Err(error),

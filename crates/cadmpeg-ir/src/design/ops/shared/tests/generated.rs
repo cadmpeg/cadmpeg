@@ -12,7 +12,7 @@ use crate::design::construction::{
 use crate::design::names::{NameKind, TopoName};
 use crate::design::ops::shared::{InstanceOrientation, PathReference};
 use crate::design::selection::{MemberOrder, PickTarget, Picked, Selection};
-use crate::units::UnitVector3;
+use crate::scalar::UnitVector3;
 
 fn picked(kind: NameKind, key: u32) -> Picked {
     Picked::new(PickTarget::Entity(TopoName::Generated {

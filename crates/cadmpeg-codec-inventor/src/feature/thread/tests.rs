@@ -274,3 +274,71 @@ fn thread_definition_with_control_text_parses_and_transfers_tapped_hole_fields()
     assert!(!fields.is_partial());
     Ok(())
 }
+
+#[test]
+fn unified_tapped_hole_converts_minor_diameter_from_inches_to_mm() -> TestResult {
+    use crate::feature::tests::{test_feature_at, test_label};
+    use crate::record_identity::RecordTypeId;
+    let bytes = definition_bytes_with_control_text(
+        1,
+        2,
+        "1/4",
+        "1/4-20 UNC",
+        "ANSI Unified Screw Threads",
+        0x18f2,
+        "",
+        "20",
+    );
+    let arena = DecodeArena::new();
+    let (ctx, view) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())?;
+    let mut payload = parse(&ctx, view, 25)?;
+    payload.values[5] = "0.196".to_owned();
+    let source = test_feature_at(25, 0, 9, &[]);
+    let mut label = test_label(0, 1, crate::feature::HOLE_CLASS_ID, &[]);
+    label.edit(|value| value.save_version_major = 25);
+    let definition = Located::new(
+        payload,
+        RecordTypeId::from_bytes(TYPE),
+        source.identity.segment_token.clone(),
+        2,
+    );
+    let bore = PositiveLength::new(0.196 * MILLIMETRES_PER_INCH).ok_or("bore diameter")?;
+    let fields = hole_fields(&source, &label, std::slice::from_ref(&definition), bore)
+        .ok_or("missing hole thread fields")?;
+    assert_eq!(
+        fields.minor_diameter.map(PositiveLength::get),
+        Some(0.196 * MILLIMETRES_PER_INCH)
+    );
+    assert!(!fields.is_partial());
+    Ok(())
+}
+
+#[test]
+fn parse_decimal_accepts_comma_and_flags_three_digit_comma_fraction() {
+    assert_eq!(
+        parse_decimal("1,25"),
+        Some(Decimal {
+            value: 1.25,
+            ambiguous_comma: false,
+        })
+    );
+    assert_eq!(
+        parse_decimal("1,250"),
+        Some(Decimal {
+            value: 1.25,
+            ambiguous_comma: true,
+        })
+    );
+    assert_eq!(
+        parse_decimal("1.250"),
+        Some(Decimal {
+            value: 1.25,
+            ambiguous_comma: false,
+        })
+    );
+    let loss = decimal_comma_loss(1).expect("decimal comma loss");
+    assert_eq!(
+        loss.code.local_code(),
+        "feature.thread-decimal-comma-assumed"
+    );
+}

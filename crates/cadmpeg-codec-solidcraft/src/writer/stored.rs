@@ -6,14 +6,15 @@ use std::collections::HashMap;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimits};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::refs::{Member, Position};
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
+use cadmpeg_ir::queries::body_reach::BodyIndex;
 use cadmpeg_ir::queries::carrier_use::reach_bodies;
 use cadmpeg_ir::queries::state_view::CurrentResult;
-use cadmpeg_ir::topology::body_reach::BodyIndex;
 use cadmpeg_ir::topology::BodyKind;
 use serde_json::Value;
 
@@ -36,7 +37,7 @@ pub(super) struct StoredRequest<'a> {
     pub suppressed: bool,
     pub id: u64,
     pub bodies: &'a [BodyId],
-    pub tessellations: &'a [cadmpeg_ir::tessellation::TessellationId],
+    pub tessellations: &'a [cadmpeg_ir::ids::TessellationId],
     pub native_options: &'a cadmpeg_ir::design::options::NativeOptions,
     pub has_later_features: bool,
     pub body_counter: &'a crate::body_counter::BodyCounter<FeatureId>,

@@ -5,6 +5,7 @@
 //! Every lookup keeps the first record of an identity; a repeated identity is
 //! reported by the scope-and-linkage rules and does not stop the others.
 
+use crate::document::Design;
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, ProductDefinitionId};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -819,6 +820,35 @@ impl CadIr {
                 (definition.to_owned(), span)
             })
             .collect()
+    }
+}
+
+impl Design {
+    #[doc(hidden)]
+    pub fn feature_definitions(&self) -> impl Iterator<Item = (&str, &str, &FeatureDefinition)> {
+        let overrides = self
+            .configurations
+            .iter()
+            .map(|configuration| (configuration.id.as_str(), &configuration.overrides))
+            .chain(
+                self.arrangements
+                    .iter()
+                    .map(|arrangement| (arrangement.id.as_str(), &arrangement.overrides)),
+            );
+        self.features
+            .iter()
+            .map(|feature| {
+                let id = feature.id.as_str();
+                (id, id, &feature.definition)
+            })
+            .chain(overrides.flat_map(|(holder, overrides)| {
+                overrides
+                    .features
+                    .iter()
+                    .filter_map(move |(feature, state)| {
+                        Some((holder, feature.as_str(), state.definition.as_ref()?))
+                    })
+            }))
     }
 }
 

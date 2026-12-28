@@ -76,7 +76,7 @@ fn close(found: f64, expected: f64) -> bool {
     (found - expected).abs() <= TOLERANCE * expected.abs().max(1.0)
 }
 
-fn point(point: cadmpeg_ir::units::FinitePoint3) -> [f64; 3] {
+fn point(point: cadmpeg_ir::scalar::FinitePoint3) -> [f64; 3] {
     let point = point.get();
     [point.x, point.y, point.z]
 }

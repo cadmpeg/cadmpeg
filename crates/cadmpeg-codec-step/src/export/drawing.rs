@@ -6,10 +6,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use cadmpeg_check::validate::PmiContexts;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::drawings::{
-    Drawing, DrawingDefinition, DrawingId, DrawingSet, Placed, ProjectionGroup, Sheet, SheetSize,
-    Template, View,
+    Drawing, DrawingDefinition, DrawingSet, Placed, ProjectionGroup, Sheet, SheetSize, Template,
+    View,
 };
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::ids::DrawingId;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::pmi::PmiTarget;
@@ -774,7 +775,7 @@ impl<'a> Writer<'_, 'a> {
 
     fn finish(mut self, placements: &[Placement<'a>]) {
         if let Some(limit) = self.extents.refusal.take() {
-            self.b.edge_split_error.get_or_insert(limit.into());
+            self.b.fatal_error.get_or_insert(limit.into());
         }
         // ISO 10303-101 draughting_model UR1 makes the name unique in the file.
         let cameras = std::mem::take(&mut self.cameras);

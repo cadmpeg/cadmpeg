@@ -2,7 +2,7 @@
 use super::*;
 use crate::feature::maps::{BodyDecision, BodyOperand};
 use crate::feature::node::{Node, NodeKind, Nodes};
-use crate::feature::operation::{CombineOp, Operation, SplitTool, TrimSide};
+use crate::feature::operation::{Operation, SplitTool, TrimSide};
 use crate::feature::result::FeatureResult;
 use crate::test_support::design_node;
 use cadmpeg_core::text::NonBlankString;
@@ -27,7 +27,7 @@ fn read_combine(tools: BodyOperand) -> Operation {
     Operation::Combine {
         target: BodyOperand::one("target".into()),
         tools,
-        op: CombineOp::Cut,
+        op: cadmpeg_ir::design::options::BooleanOp::Cut,
         keep_tools: false,
     }
 }

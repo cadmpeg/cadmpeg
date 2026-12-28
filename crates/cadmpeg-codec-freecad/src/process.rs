@@ -17,9 +17,8 @@ use std::num::NonZeroU32;
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec_id;
 use cadmpeg_ir::design::ids::{ProgramId, SetupId};
-use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::NativeName;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::native_record_id;
@@ -64,6 +63,7 @@ fn is_job(class: &str) -> bool {
 
 pub(crate) fn project(
     ir: &mut CadIr,
+    schema: crate::persistence::Vocabulary,
     objects: &[ObjectRecord],
     properties: &[PropertyRecord],
     entries: &[EntryRecord],
@@ -72,7 +72,7 @@ pub(crate) fn project(
     if !holds_manufacturing(objects, properties) {
         return Ok(HashSet::new());
     }
-    let mut parameters = Parameters::new(Graph::new(ir, objects, properties, entries), ir);
+    let mut parameters = Parameters::new(Graph::new(ir, schema, objects, properties, entries), ir);
     let scope = crate::native::document_definition_id()?;
     let scoped = ir.design.scopes.iter().any(|item| item.definition == scope);
     let mut bits = BTreeMap::new();
@@ -596,13 +596,7 @@ fn chosen<T>(value: T) -> Choice<T> {
 }
 
 fn native_name(value: &str) -> Result<NativeName, CodecError> {
-    Ok(NativeName {
-        codec: codec_id!("fcstd"),
-        value: NativeNameValue::Text(
-            NonBlankString::new(value)
-                .ok_or_else(|| CodecError::malformed("empty process text"))?,
-        ),
-    })
+    crate::facts::native_name(value).ok_or_else(|| CodecError::malformed("empty process text"))
 }
 
 fn split_output(path: &str) -> ProgramOutput {

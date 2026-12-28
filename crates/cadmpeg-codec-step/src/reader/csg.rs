@@ -453,7 +453,7 @@ fn plant_orientations(
 ) -> BTreeMap<u64, Frame> {
     let mut frames = BTreeMap::new();
     for (representation, record) in exchange.entities("PLANT_CSG_SHAPE_REPRESENTATION") {
-        let Some(values) = super::topology::representation_item_values(record) else {
+        let Some(values) = super::representation::item_values(record) else {
             continue;
         };
         let members: Vec<u64> = values.iter().filter_map(Value::reference).collect();
@@ -535,7 +535,7 @@ fn representation_members(
 ) -> BTreeMap<u64, Vec<u64>> {
     let mut representations = BTreeMap::new();
     for (&id, record) in exchange.records() {
-        let Some(values) = super::topology::representation_item_values(record) else {
+        let Some(values) = super::representation::item_values(record) else {
             continue;
         };
         let mut members = Vec::new();

@@ -25,14 +25,16 @@ use cadmpeg_core::bytes::{find, find_from};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::image::JpegFrame;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use crate::layout::extent_struct as extent;
 use crate::layout::fbb_face_row as fbb_row;
 use crate::layout::outer_header as outer_hdr;
 use crate::layout::stream_descriptor_header as stream_desc;
 use crate::wire::bytes::parse_count;
-use crate::wire::records::{LogicalExtents, SourceExtent};
+use crate::wire::records::{
+    vertex_table, LogicalExtents, SourceExtent, VERTEX_ROW, VERTEX_ROW_BYTES, VERTEX_TABLE,
+};
 
 mod declared_contents;
 pub(crate) mod nested_store;
@@ -120,13 +122,6 @@ impl<'a> BodyExtent<'a> {
 
     fn before_directory(image: &'a [u8], directory: &Range<usize>) -> Option<Self> {
         Self::bounded(image, directory.len(), directory.start)
-    }
-
-    fn tail_from(image: &'a [u8], start: usize) -> Option<Self> {
-        (start <= image.len()).then_some(Self {
-            image,
-            range: start..image.len(),
-        })
     }
 
     fn bounded(image: &'a [u8], start: usize, end: usize) -> Option<Self> {
@@ -538,7 +533,7 @@ pub(crate) fn outer_preamble_range(data: &[u8]) -> Option<Range<usize>> {
         (data.starts_with(OUTER_MAGIC)
             && View::u32_be_at(data, outer_hdr::DIRECTORY_OFFSET) == Some(0)
             && View::u32_be_at(data, outer_hdr::DIRECTORY_LENGTH) == Some(0))
-        .then(|| BodyExtent::tail_from(data, outer_hdr::FILL_FF))
+        .then(|| BodyExtent::bounded(data, outer_hdr::FILL_FF, data.len()))
         .flatten()
     })?;
     let range = body.range();
@@ -722,15 +717,14 @@ fn e5_marker_at(data: &[u8], position: usize) -> bool {
 }
 
 fn vertex_row_at(data: &[u8], position: usize) -> bool {
-    let Some(row_end) = position.checked_add(15) else {
+    let Some(row_end) = position.checked_add(VERTEX_ROW_BYTES) else {
         return false;
     };
     data.get(position..row_end)
-        .is_some_and(|row| row[..3] == [0x05, 0x08, 0x01])
+        .is_some_and(|row| row.starts_with(&VERTEX_ROW))
 }
 
 const EDGE_DELIMITER: &[u8; 8] = &[0x10, 0x24, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00];
-const VERTEX_MARKER: &[u8; 3] = &[0x05, 0x08, 0x01];
 pub(crate) const E5_MARKER: &[u8; 3] = &[0xe5, 0x0d, 0x03];
 
 #[derive(Debug, Clone)]
@@ -901,6 +895,14 @@ pub(crate) fn consolidated_record_sources(scan: &ContainerScan<'_>) -> Vec<Vec<S
             .filter_map(|extent| extent.range(directory.inner))
             .filter_map(|range| SourceExtent::within(&scan.data, range.start, range.end))
             .collect::<Vec<_>>();
+        // An extent list that repeats stored bytes can state a stream far
+        // longer than the file.
+        let len = source
+            .iter()
+            .try_fold(0usize, |len, extent| len.checked_add(extent.range().len()));
+        if len.is_none_or(|len| len > scan.data.len()) {
+            continue;
+        }
         if !source.is_empty() && distinct.insert(source.clone()) {
             sources.push(source);
         }
@@ -1100,18 +1102,13 @@ impl<'a> V5OuterStreamView<'a> {
             return None;
         }
         let outer = parse_outer_stream_directory(data);
-        let inventory = outer
-            .as_ref()
-            .map(|dir| outer_container_inventory(data, dir))
-            .unwrap_or_default();
-        let kind = if outer.is_some() {
+        let inventory = container_inventory(data, outer.as_ref());
+        let kind =
             classify_v5_with_outer(data, outer.as_ref(), &inventory.declared_classes, || {
-                nested_store_holds_part(data, outer.as_ref())
-            })
-        } else {
-            let classes = parse_framed_declaration_classes(data);
-            classify_v5_with_outer(data, None, &classes, || nested_store_holds_part(data, None))
-        };
+                nested_store::select(data, outer.as_ref())
+                    .as_ref()
+                    .is_some_and(catalogs_part_stream)
+            });
         Some(Self {
             data,
             outer,
@@ -1193,19 +1190,7 @@ fn stream_bytes_from_outer<'a>(
 /// (no in-tree caller; detection admits every `V5_CFV2` container).
 #[must_use]
 pub fn classify_v5_document(data: &[u8]) -> V5DocumentKind {
-    if !data.starts_with(OUTER_MAGIC) {
-        return V5DocumentKind::NotV5;
-    }
-    let outer = parse_outer_stream_directory(data);
-    if let Some(dir) = outer.as_ref() {
-        let inventory = outer_container_inventory(data, dir);
-        classify_v5_with_outer(data, Some(dir), &inventory.declared_classes, || {
-            nested_store_holds_part(data, Some(dir))
-        })
-    } else {
-        let classes = parse_framed_declaration_classes(data);
-        classify_v5_with_outer(data, None, &classes, || nested_store_holds_part(data, None))
-    }
+    V5OuterStreamView::parse(data).map_or(V5DocumentKind::NotV5, |view| view.kind)
 }
 
 fn catalogs_part_stream(directory: &InnerDir) -> bool {
@@ -1213,12 +1198,6 @@ fn catalogs_part_stream(directory: &InnerDir) -> bool {
         .descriptors
         .iter()
         .any(|stream| matches!(stream.name.as_str(), "MainDataStream" | "SurfacicReps"))
-}
-
-fn nested_store_holds_part(data: &[u8], outer: Option<&InnerDir>) -> bool {
-    nested_store::select(data, outer)
-        .as_ref()
-        .is_some_and(catalogs_part_stream)
 }
 
 fn contains_unprefixed_marker(data: &[u8], marker: &[u8], forbidden_prefix: u8) -> bool {
@@ -1350,8 +1329,6 @@ pub(crate) fn is_fbb_row(bytes: &[u8]) -> bool {
 }
 
 const ANALYTIC_MARKER_KINDS: [u8; 8] = [0x30, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38];
-const VERTEX_TABLE_HEADER: [u8; 2] = [0x01, 0x06];
-const VERTEX_RECORD_BYTES: usize = 15;
 const UTF16_MAIN_DATA_STREAM: &[u8] = b"M\0a\0i\0n\0D\0a\0t\0a\0S\0t\0r\0e\0a\0m\0";
 
 pub(crate) fn has_fbb_face_run(data: &[u8]) -> bool {
@@ -1361,25 +1338,11 @@ pub(crate) fn has_fbb_face_run(data: &[u8]) -> bool {
 }
 
 pub(crate) fn has_counted_vertex_table(data: &[u8]) -> bool {
-    let mut search = 0;
-    while search + VERTEX_TABLE_HEADER.len() <= data.len() {
-        let Some(relative) = find(&data[search..], &VERTEX_TABLE_HEADER) else {
-            return false;
-        };
-        let header = search + relative;
-        let mut position = header + VERTEX_TABLE_HEADER.len();
-        if parse_count(data, &mut position).is_some_and(|count| {
-            count >= 1
-                && data
-                    .get(position..position + 3)
-                    .is_some_and(|marker| marker == VERTEX_MARKER)
-                && position + VERTEX_RECORD_BYTES <= data.len()
-        }) {
-            return true;
-        }
-        search = header + 1;
-    }
-    false
+    memchr::memmem::find_iter(data, &VERTEX_TABLE).any(|header| {
+        let mut position = header + VERTEX_TABLE.len();
+        parse_count(data, &mut position).is_some_and(|count| count >= 1)
+            && vertex_row_at(data, position)
+    })
 }
 
 pub(crate) fn has_framed_analytic_marker(data: &[u8]) -> bool {
@@ -1409,33 +1372,15 @@ pub(crate) fn counted_vertex_tables(data: &[u8]) -> Vec<Vec<FinitePoint3>> {
     let mut search = 0;
     while let Some(relative) = data
         .get(search..)
-        .and_then(|rest| memchr::memmem::find(rest, &VERTEX_TABLE_HEADER))
+        .and_then(|rest| memchr::memmem::find(rest, &VERTEX_TABLE))
     {
         let header = search + relative;
         search = header + 1;
-        let mut position = header + VERTEX_TABLE_HEADER.len();
-        let Some(rows) = parse_count(data, &mut position)
-            .filter(|count| *count > 0)
-            .and_then(|count| {
-                let end = count
-                    .checked_mul(VERTEX_RECORD_BYTES)?
-                    .checked_add(position)?;
-                Some((count, data.get(position..end)?))
-            })
-        else {
-            continue;
-        };
-        let (count, rows) = rows;
-        if !rows
-            .chunks_exact(VERTEX_RECORD_BYTES)
-            .all(|row| row.starts_with(VERTEX_MARKER))
-        {
-            continue;
-        }
-        let points: Vec<FinitePoint3> = crate::wire::records::scan_vertex_records(rows).collect();
-        if points.len() == count {
-            search = position + rows.len();
-            tables.push(points);
+        if let Some((points, end)) = vertex_table(data, header) {
+            if !points.is_empty() {
+                search = end;
+                tables.push(points);
+            }
         }
     }
     tables
@@ -1670,6 +1615,18 @@ pub(crate) fn outer_container_declarations(
     outer_container_inventory(data, outer).resolved
 }
 
+/// The containers that a file declares. A file without an outer directory has
+/// no stream that a declaration could name, so it keeps the classes alone.
+fn container_inventory(data: &[u8], outer: Option<&InnerDir>) -> OuterContainerInventory {
+    match outer {
+        Some(outer) => outer_container_inventory(data, outer),
+        None => OuterContainerInventory {
+            declared_classes: parse_outer_container_declarations(data, |_| None).declared_classes,
+            ..OuterContainerInventory::default()
+        },
+    }
+}
+
 fn outer_container_inventory(data: &[u8], outer: &InnerDir) -> OuterContainerInventory {
     let mut data_descriptors = outer
         .descriptors
@@ -1878,10 +1835,6 @@ fn declaration_names(data: &[u8]) -> Option<(&str, &str, usize)> {
     ))
 }
 
-fn parse_framed_declaration_classes(data: &[u8]) -> Vec<String> {
-    parse_outer_container_declarations(data, |_| None).declared_classes
-}
-
 /// Reconstruct the logical BREP buffer: the uniquely largest canonical
 /// `MainDataStream` followed by the uniquely largest canonical `SurfacicReps`
 /// ([spec §3.4](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/catia.md#34-nested-container-stream-directory)). The BREP view requires both. A directory that
@@ -1987,10 +1940,7 @@ pub(crate) fn scan_bytes<'a>(
     };
     let preview = preview_image_in_outer(&data, outer.as_ref());
     let summary = summary_information(&data, outer.as_ref());
-    let outer_container_inventory = match outer.as_ref() {
-        Some(directory) => outer_container_inventory(&data, directory),
-        None => OuterContainerInventory::default(),
-    };
+    let outer_container_inventory = container_inventory(&data, outer.as_ref());
 
     let mut census = Census {
         e5_markers: outer_body
@@ -2006,7 +1956,7 @@ pub(crate) fn scan_bytes<'a>(
             .map(|range| (range.end - range.start) / fbb_row::LEN)
             .sum();
         census.edge_delimiters = count_subslice(b, EDGE_DELIMITER);
-        census.vertex_markers = count_subslice(b, VERTEX_MARKER);
+        census.vertex_markers = count_subslice(b, &VERTEX_ROW);
     }
 
     let document_kind = classify_v5_with_outer(

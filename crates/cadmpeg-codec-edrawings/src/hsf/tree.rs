@@ -23,8 +23,6 @@ use crate::dialect::Grammar;
 
 const FONT_SIZE_UNIT_OBJECT: u8 = 0;
 const FONT_SIZE_UNIT_OBJECT_METRES: u8 = 6;
-const JPEG_MAGIC: [u8; 3] = [0xff, 0xd8, 0xff];
-const PNG_MAGIC: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
 
 #[derive(Debug, Default)]
 pub(super) struct ClaimedSide {
@@ -307,16 +305,6 @@ pub(super) fn apply_text_font(
         if font.mask & bit != 0 && view.take(ext_len).is_none() {
             return;
         }
-    }
-}
-
-pub(super) fn image_media_type(bytes: &[u8]) -> Option<&'static str> {
-    if bytes.starts_with(&JPEG_MAGIC) {
-        Some("image/jpeg")
-    } else if bytes.starts_with(&PNG_MAGIC) {
-        Some("image/png")
-    } else {
-        None
     }
 }
 

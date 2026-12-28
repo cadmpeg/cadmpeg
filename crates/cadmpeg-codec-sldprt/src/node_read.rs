@@ -20,7 +20,7 @@ use crate::resolved_features::terminations::sweep_reference_paths;
 use crate::sole::sole;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::units::OrthogonalPlaneFrame;
+use cadmpeg_ir::scalar::OrthogonalPlaneFrame;
 use std::collections::HashMap;
 
 pub(crate) fn read(

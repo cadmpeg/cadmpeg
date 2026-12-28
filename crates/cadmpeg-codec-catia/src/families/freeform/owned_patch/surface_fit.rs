@@ -9,7 +9,7 @@ use cadmpeg_ir::geometry::nurbs::bezier::cubic_through;
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use super::super::bezier::{quintic_poles, segment_knots, BezierPatch};
 use super::interval_parameter as parameter;
@@ -37,7 +37,7 @@ pub(super) fn offset_point(
     v: f64,
 ) -> Option<Point3> {
     let partials =
-        eval::nurbs_surface_partials(EvaluationAdmission::Standard, surface, u, v).ok()?;
+        eval::nurbs_surface_partials(EvaluationAdmission::Standard, surface, u, v, None).ok()?;
     let normal =
         UnitVector3::normalized_by_largest_component(partials.du.get().cross(partials.dv.get()))?;
     Some(partials.point.get().translated(*normal.as_raw(), distance))
@@ -372,7 +372,7 @@ fn rolling_sections(
                 section
                     .point(v)
                     .ok()
-                    .map(cadmpeg_ir::units::FinitePoint3::get)
+                    .map(cadmpeg_ir::scalar::FinitePoint3::get)
             }
         })
     };
@@ -505,7 +505,7 @@ mod tests {
         use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
         use cadmpeg_ir::math::Point3;
         use cadmpeg_ir::scalar::FiniteReal;
-        use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+        use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
         let finite = |value| FiniteReal::new(value).expect("finite");
         let point = |x, y, z| FinitePoint3::new(Point3::new(x, y, z)).expect("finite");
@@ -633,7 +633,7 @@ mod tests {
             offset(&source, 1.0, [[one_ulp_below, 40.0], [0.0, 1.0]]).expect("sliver is snapped");
         let expected = offset_point(&source, 1.0, 39.5, 0.5).expect("offset midpoint");
         let actual =
-            eval::nurbs_surface_partials(EvaluationAdmission::Standard, &fitted, 39.5, 0.5)
+            eval::nurbs_surface_partials(EvaluationAdmission::Standard, &fitted, 39.5, 0.5, None)
                 .expect("evaluated fitted surface")
                 .point
                 .get();

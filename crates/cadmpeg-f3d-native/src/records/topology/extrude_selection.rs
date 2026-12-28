@@ -452,18 +452,8 @@ impl Serialize for DesignExtrudeSelectionMember {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         #[derive(Serialize)]
         struct WireRef<'a> {
-            id: &'a str,
-            group_record_index: u32,
-            group_member_ordinal: u32,
-            record_index: u32,
-            byte_offset: u64,
-            class_tag: &'a str,
-            local_id: u64,
-            local_id_offset: u64,
-            asset_id: &'a str,
-            asset_id_offset: u64,
-            context_id: &'a str,
-            context_id_offset: u64,
+            #[serde(flatten)]
+            common: super::LocalIdentityWireRef<'a>,
             tail_slot_present: bool,
             tail_slot_offset: u64,
             #[serde(skip_serializing_if = "Option::is_none")]
@@ -472,30 +462,30 @@ impl Serialize for DesignExtrudeSelectionMember {
             resolved_geometry: Option<&'a SketchRelationOperand>,
             #[serde(skip_serializing_if = "<[String]>::is_empty")]
             operand_identity_ids: &'a [String],
-            #[serde(flatten, skip_serializing_if = "Option::is_none")]
-            historical: Option<&'a HistoricalBinding>,
             next_record_index: u32,
             next_byte_offset: u64,
         }
         WireRef {
-            id: &self.id,
-            group_record_index: self.group_record_index,
-            group_member_ordinal: self.group_member_ordinal,
-            record_index: self.record_index(),
-            byte_offset: self.byte_offset(),
-            class_tag: self.class_tag.as_str(),
-            local_id: self.local_id,
-            local_id_offset: self.local_id_offset(),
-            asset_id: self.asset_id.as_str(),
-            asset_id_offset: self.asset_id_offset(),
-            context_id: self.context_id.as_str(),
-            context_id_offset: self.context_id_offset,
+            common: super::LocalIdentityWireRef {
+                id: &self.id,
+                group_record_index: self.group_record_index,
+                group_member_ordinal: self.group_member_ordinal,
+                record_index: self.record_index(),
+                byte_offset: self.byte_offset(),
+                class_tag: self.class_tag.as_str(),
+                local_id: self.local_id,
+                local_id_offset: self.local_id_offset(),
+                asset_id: self.asset_id.as_str(),
+                asset_id_offset: self.asset_id_offset(),
+                context_id: self.context_id.as_str(),
+                context_id_offset: self.context_id_offset,
+                historical: self.historical.as_ref(),
+            },
             tail_slot_present: self.tail_slot_present,
             tail_slot_offset: self.tail_slot_offset,
             scope_tail: self.scope_tail.as_ref(),
             resolved_geometry: self.resolved_geometry.as_ref(),
             operand_identity_ids: &self.operand_identity_ids,
-            historical: self.historical.as_ref(),
             next_record_index: self.next_record_index,
             next_byte_offset: self.next_byte_offset(),
         }

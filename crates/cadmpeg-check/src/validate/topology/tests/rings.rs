@@ -10,7 +10,7 @@ fn coedge_use_curve_requires_a_resolved_carrier() {
     let mut ir = unit_cube().expect("valid unit cube fixture");
     ir.geometry.coedges[0].use_curve = Some(cadmpeg_ir::topology::CoedgeUseCurve {
         curve: CurveId::mint("missing:model:use-curve#0").expect("valid identity"),
-        parameter_range: cadmpeg_ir::topology::ParameterInterval::new([0.0, 1.0]).unwrap(),
+        parameter_range: cadmpeg_ir::scalar::ParameterInterval::new([0.0, 1.0]).unwrap(),
     });
     let report = validate_neutral(&ir).expect("validate the neutral model");
     assert!(report.findings.iter().any(|finding| {

@@ -235,7 +235,7 @@ fn prove(
                 .names
                 .iter()
                 .enumerate()
-                .map(|(at, name)| (*name, path.curves.get(at).copied()))
+                .map(|(at, name)| (*name, path.spans.get(at).map(|span| span.curve)))
                 .collect::<Vec<_>>(),
             path.endpoints,
         )

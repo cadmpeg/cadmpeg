@@ -9,11 +9,13 @@ use std::collections::BTreeSet;
 use cadmpeg_core::decode::{ArenaClass, ContentScope, DecodeContext};
 use cadmpeg_core::CodecError;
 
-use super::loss::{value_unwritable, ExportLossCode};
+use super::loss::{ExportLossCode, ListedExportLoss};
 use super::{CadirEncoder, EncoderBackend};
+use crate::arenas::DifferingCopies;
+use crate::arenas::{Arena, Seed};
+use crate::brep::Topology;
 use crate::design::evaluation::StateDelta;
-use crate::document::{ArenaName, CadIr, DifferingCopies, ScopeViolation, Topology};
-use crate::give_up::{Arena, Seed};
+use crate::document::{ArenaName, CadIr, ScopeViolation};
 use crate::report::loss::LossNote;
 
 pub(super) fn canonical_form(
@@ -128,32 +130,15 @@ fn stored_state(field: &'static str, id: &str) -> Seed {
 }
 
 fn stored_deltas(ir: &CadIr) -> Vec<(Seed, &StateDelta)> {
-    let evaluations = ir.design.evaluations.iter().filter_map(|evaluation| {
-        let content = evaluation.content.as_ref()?;
-        Some((
-            stored_state("evaluations", evaluation.id.as_str()),
-            &content.delta,
-        ))
-    });
-    let states = ir.process.states.iter().filter_map(|stored| {
-        let content = stored.content.as_ref()?;
-        Some((stored_state("states", stored.id.as_str()), &content.delta))
-    });
-    evaluations.chain(states).collect()
+    crate::document::stored_deltas(ir)
+        .map(|(field, id, delta)| (stored_state(field, id), delta))
+        .collect()
 }
 
 fn stored_deltas_mut(ir: &mut CadIr) -> Vec<(Seed, &mut Topology)> {
-    let evaluations = ir.design.evaluations.iter_mut().filter_map(|evaluation| {
-        let state = stored_state("evaluations", evaluation.id.as_str());
-        let content = evaluation.content.as_mut()?;
-        Some((state, &mut content.delta.records))
-    });
-    let states = ir.process.states.iter_mut().filter_map(|stored| {
-        let state = stored_state("states", stored.id.as_str());
-        let content = stored.content.as_mut()?;
-        Some((state, &mut content.delta.records))
-    });
-    evaluations.chain(states).collect()
+    crate::document::stored_deltas_mut(ir)
+        .map(|(field, id, delta)| (stored_state(field, id), &mut delta.records))
+        .collect()
 }
 
 /// Copies into the delta of each stored state, for each procedural
@@ -362,7 +347,8 @@ fn without_unowned_constructions(
         if unowned.is_empty() {
             break;
         }
-        let removed = crate::give_up::drop_records(ctx, ir, unowned)?;
+        let removed =
+            crate::give_up::release_records(ctx, ir, unowned, crate::give_up::ReleaseMode::Drop)?;
         if removed.is_empty() {
             break;
         }
@@ -465,7 +451,7 @@ fn out_of_scope(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Vec<LossNote>
         )));
         dropped.extend(omitted.into_iter().map(str::to_owned));
     }
-    losses.extend(value_unwritable(
+    losses.extend(ListedExportLoss::ValueUnwritable.note(
         format,
         "writes without its reference to a record out of the document's scope each record \
          that held one",
@@ -492,7 +478,9 @@ fn drop_excluded(
             .filter(|class| !held.holds(*class))
             .flat_map(|class| ir.arenas().seeds_of(class)),
     );
-    for (_, released) in crate::give_up::drop_records(ctx, ir, seeds)? {
+    for (_, released) in
+        crate::give_up::release_records(ctx, ir, seeds, crate::give_up::ReleaseMode::Drop)?
+    {
         marked.extend(released.marked);
     }
     Ok(marked)

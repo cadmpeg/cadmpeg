@@ -246,7 +246,7 @@ fn text_plane_pcurves_reach_their_vertices_in_the_stream_unit() {
             };
             for uv in nurbs.control_points() {
                 let uv = uv.get();
-                let point = cadmpeg_ir::eval::decode::surface_point_solved(&ctx, plane, uv.u, uv.v)
+                let point = cadmpeg_ir::eval::decode::surface_point(&ctx, plane, uv.u, uv.v)
                     .expect("finite plane point")
                     .get();
                 let miss = vertices
@@ -285,22 +285,11 @@ fn unrepresentable_text_length_is_not_implemented() {
 }
 
 #[test]
-fn text_decode_preflights_header_entities_and_counts_actual_records() {
+fn text_decode_counts_actual_records() {
     use cadmpeg_core::decode::ResourceDimension;
 
     let bytes = text_sphere_stream(1.0);
     let mut options = cadmpeg_ir::codec::DecodeOptions::default();
-    options.policy.limits.max_entities = 1;
-    let error = SatCodec
-        .decode(&mut Cursor::new(&bytes), &options)
-        .expect_err("header entity count exceeds one");
-    assert!(matches!(
-        error,
-        cadmpeg_ir::DecodeFailure::Codec(CodecError::ResourceLimit(limit))
-            if limit.dimension == ResourceDimension::Entities
-                && limit.operation == "preflight SAT header entities"
-    ));
-
     options.policy.limits.max_entities = 5;
     let error = SatCodec
         .decode(&mut Cursor::new(&bytes), &options)
@@ -538,7 +527,7 @@ fn a_non_stream_input_is_refused() {
 }
 
 #[test]
-fn sat_encodings_admit_declared_and_actual_entities_once() {
+fn sat_encodings_admit_actual_entities_once() {
     let mut options = cadmpeg_ir::codec::DecodeOptions::default();
     options.policy.limits.max_entities = 12;
     for bytes in [
@@ -548,9 +537,31 @@ fn sat_encodings_admit_declared_and_actual_entities_once() {
     ] {
         let decoded = SatCodec
             .decode(&mut Cursor::new(bytes), &options)
-            .expect("declared records share the actual population admission");
+            .expect("the records and their entities fit the limit");
         assert_eq!(decoded.ir().geometry.bodies.len(), 1);
         assert_eq!(decoded.ir().geometry.surfaces.len(), 1);
+    }
+}
+
+/// The entity count of a header is a statement of the file: the session charges
+/// the records that the decode builds.
+#[test]
+fn a_false_entity_count_in_a_header_does_not_refuse_the_stream() {
+    const FALSE_COUNT: u32 = 0x7fff_ffff;
+    let text = String::from_utf8(text_sphere_stream(1.0)).expect("ASCII sphere stream");
+    let mut streams = vec![text
+        .replacen(" 0 2 2 ", &format!(" 0 {FALSE_COUNT} 2 "), 1)
+        .into_bytes()];
+    for (kind, count_at) in [(BinaryFixtureKind::Asm, 31), (BinaryFixtureKind::Acis, 23)] {
+        let mut bytes = binary_sphere_stream(kind);
+        assert_eq!(bytes[count_at..count_at + 4], 2_u32.to_le_bytes());
+        bytes[count_at..count_at + 4].copy_from_slice(&FALSE_COUNT.to_le_bytes());
+        streams.push(bytes);
+    }
+    for bytes in streams {
+        let decoded = decode_bytes(&bytes);
+        assert_eq!(decoded.ir().geometry.bodies.len(), 1);
+        assert!((sphere_radius(&decoded) - 25.0).abs() < 1.0e-9);
     }
 }
 
@@ -1246,4 +1257,18 @@ fn sphere_losses_with(
     .unwrap()
     .body
     .losses
+}
+
+#[test]
+fn binary_truncated_tail_keeps_records_and_reports_unread_loss() {
+    let mut source = binary_sphere_stream(BinaryFixtureKind::Acis);
+    source.extend_from_slice(b"\x0d\x05point\x06\x00\x01\x02");
+    let result = decode_bytes(&source);
+    let loss = result
+        .report()
+        .losses
+        .iter()
+        .find(|loss| loss.code == SatLossCode::FramingRecordsUnread.kind())
+        .expect("unread tail loss must be reported");
+    assert!(loss.message.contains("truncated"), "{}", loss.message);
 }
