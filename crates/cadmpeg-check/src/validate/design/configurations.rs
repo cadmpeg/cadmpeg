@@ -106,7 +106,7 @@ pub(super) fn check_configurations(index: &DesignRecords<'_>, findings: &mut Vec
                 .map(cadmpeg_ir::design::ids::ArrangementId::as_str),
             Some(scope),
             id,
-            &ACTIVE_ARRANGEMENT_RULES,
+            false,
             findings,
         );
         let untargeted = configuration
@@ -211,7 +211,7 @@ fn check_scope(index: &DesignRecords<'_>, scope: &DesignScope, findings: &mut Ve
             .map(cadmpeg_ir::design::ids::ArrangementId::as_str),
         Some(id),
         id,
-        &ACTIVE_ARRANGEMENT_RULES,
+        false,
         findings,
     );
     for (occurrence, design) in &scope.occurrences {
@@ -236,14 +236,7 @@ fn check_scope(index: &DesignRecords<'_>, scope: &DesignScope, findings: &mut Ve
             ArrangementRef::Local(local) => Some(local.as_str()),
             ArrangementRef::Named(_) => None,
         });
-        check_scope_arrangements(
-            index,
-            ids,
-            prototype,
-            id,
-            &OCCURRENCE_ARRANGEMENT_RULES,
-            findings,
-        );
+        check_scope_arrangements(index, ids, prototype, id, true, findings);
         if !design.parameters.is_empty() && !prototype.is_some_and(|p| index.scopes.contains_key(p))
         {
             super::error(
@@ -320,44 +313,12 @@ pub(in crate::validate) fn check_configuration_ref(
     }
 }
 
-struct ArrangementRules {
-    duplicate: &'static cadmpeg_ir::report::check::RuleName,
-    duplicate_message: &'static str,
-    missing: &'static cadmpeg_ir::report::check::RuleName,
-    missing_message: &'static str,
-}
-
-use cadmpeg_ir::report::check::RuleName;
-
-const OCC_ARR_DUP: RuleName =
-    cadmpeg_ir::rule_name!("design.occurrence-names-two-arrangements-one-kind");
-const OCC_ARR_MISS: RuleName =
-    cadmpeg_ir::rule_name!("design.arrangement-reference-names-no-arrangement-prototype");
-const ACT_ARR_DUP: RuleName =
-    cadmpeg_ir::rule_name!("design.active-arrangements-name-two-arrangements-one");
-const ACT_ARR_MISS: RuleName =
-    cadmpeg_ir::rule_name!("design.active-arrangement-no-arrangement-scope");
-
-const OCCURRENCE_ARRANGEMENT_RULES: ArrangementRules = ArrangementRules {
-    duplicate: &OCC_ARR_DUP,
-    duplicate_message: "occurrence names two arrangements of one kind",
-    missing: &OCC_ARR_MISS,
-    missing_message: "names no arrangement of the prototype's scope",
-};
-
-const ACTIVE_ARRANGEMENT_RULES: ArrangementRules = ArrangementRules {
-    duplicate: &ACT_ARR_DUP,
-    duplicate_message: "active arrangements name two arrangements of one kind",
-    missing: &ACT_ARR_MISS,
-    missing_message: "is no arrangement of the scope",
-};
-
 fn check_scope_arrangements<'a>(
     index: &DesignRecords<'_>,
     ids: impl Iterator<Item = &'a str>,
     scope: Option<&str>,
     entity: &str,
-    rules: &ArrangementRules,
+    occurrence: bool,
     findings: &mut Vec<Finding>,
 ) {
     let mut kinds: Vec<&ArrangementKind> = Vec::new();
@@ -368,28 +329,43 @@ fn check_scope_arrangements<'a>(
                     continue;
                 };
                 if kinds.contains(&kind) {
-                    crate::validate::record_finding(
-                        findings,
-                        cadmpeg_ir::report::check::Check::Design,
-                        cadmpeg_ir::report::Severity::Error,
-                        Some(entity),
-                        cadmpeg_ir::report::check::Ruled {
-                            rule: rules.duplicate,
-                            message: format_args!("{}", rules.duplicate_message),
-                        },
-                    );
+                    if occurrence {
+                        super::error(
+                            findings,
+                            entity,
+                            cadmpeg_ir::rule!(
+                                "design.occurrence-names-two-arrangements-one-kind",
+                                "occurrence names two arrangements of one kind"
+                            ),
+                        );
+                    } else {
+                        super::error(
+                            findings,
+                            entity,
+                            cadmpeg_ir::rule!(
+                                "design.active-arrangements-name-two-arrangements-one",
+                                "active arrangements name two arrangements of one kind"
+                            ),
+                        );
+                    }
                 }
                 kinds.push(kind);
             }
-            _ => crate::validate::record_finding(
+            _ if occurrence => super::error(
                 findings,
-                cadmpeg_ir::report::check::Check::Design,
-                cadmpeg_ir::report::Severity::Error,
-                Some(entity),
-                cadmpeg_ir::report::check::Ruled {
-                    rule: rules.missing,
-                    message: format_args!("arrangement {id} {}", rules.missing_message),
-                },
+                entity,
+                cadmpeg_ir::rule!(
+                    "design.arrangement-reference-names-no-arrangement-prototype",
+                    "arrangement {id} names no arrangement of the prototype's scope"
+                ),
+            ),
+            _ => super::error(
+                findings,
+                entity,
+                cadmpeg_ir::rule!(
+                    "design.active-arrangement-no-arrangement-scope",
+                    "arrangement {id} is no arrangement of the scope"
+                ),
             ),
         }
     }

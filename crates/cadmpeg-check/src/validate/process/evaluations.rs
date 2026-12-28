@@ -346,36 +346,59 @@ fn check_base(
             Some(_) => {}
         },
         ProcessBase::Design(base) => {
-            use cadmpeg_ir::report::check::RuleName;
-            const ROLLBACK: RuleName =
-                cadmpeg_ir::rule_name!("process.state-base-names-stated-rollback-position");
-            const NOT_CURRENT: RuleName =
-                cadmpeg_ir::rule_name!("process.state-base-names-position-no-current");
-            const FRAGMENT: RuleName =
-                cadmpeg_ir::rule_name!("process.fragment-does-not-hold-process-state");
-            const MISSING: RuleName =
-                cadmpeg_ir::rule_name!("process.state-base-no-evaluation-design");
-            const EMPTY: RuleName =
-                cadmpeg_ir::rule_name!("process.state-base-evaluation-no-content");
-            const PROCESS_STATE_BASE_RULES: crate::validate::design::evaluations::StateBaseRules =
-                crate::validate::design::evaluations::StateBaseRules {
-                    check: cadmpeg_ir::report::check::Check::Process,
-                    owner: "setup",
-                    stated_rollback: &ROLLBACK,
-                    not_current: &NOT_CURRENT,
-                    fragment_missing: &FRAGMENT,
-                    missing_evaluation: &MISSING,
-                    empty_evaluation: &EMPTY,
-                };
-            crate::validate::design::evaluations::check_design_state_base(
+            use crate::validate::design::evaluations as eval;
+            eval::check_design_state_base(
                 &records.design,
-                id,
-                scope,
+                (id, scope, "setup"),
                 base,
-                &PROCESS_STATE_BASE_RULES,
+                |position, findings| {
+                    super::as_process(findings, |findings| {
+                        eval::check_position(&records.design, position, id, findings)
+                            && eval::check_resulting_position(
+                                &records.design,
+                                position,
+                                id,
+                                findings,
+                            )
+                    })
+                },
+                process_state_base_rule,
                 findings,
             );
         }
+    }
+}
+
+fn process_state_base_rule(
+    issue: crate::validate::design::evaluations::StateBaseIssue,
+) -> (
+    cadmpeg_ir::report::check::Check,
+    cadmpeg_ir::report::check::RuleName,
+) {
+    use crate::validate::design::evaluations::StateBaseIssue::*;
+    use cadmpeg_ir::report::check::Check;
+    use cadmpeg_ir::rule_name;
+    match issue {
+        Rollback => (
+            Check::Process,
+            rule_name!("process.state-base-names-stated-rollback-position"),
+        ),
+        Current => (
+            Check::Process,
+            rule_name!("process.state-base-names-position-no-current"),
+        ),
+        Fragment => (
+            Check::Process,
+            rule_name!("process.fragment-does-not-hold-process-state"),
+        ),
+        Missing => (
+            Check::Process,
+            rule_name!("process.state-base-no-evaluation-design"),
+        ),
+        Empty => (
+            Check::Process,
+            rule_name!("process.state-base-evaluation-no-content"),
+        ),
     }
 }
 

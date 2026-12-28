@@ -5,48 +5,14 @@
 
 use std::collections::BTreeMap;
 
-use crate::validate::tolerances::{
-    check_tolerance, GeneralLookup, ToleranceRules, ToleranceSubject,
-};
+use crate::validate::tolerances::{check_tolerance, ToleranceIssue, ToleranceSubject};
 use cadmpeg_ir::design::parameter::{DesignParameter, Deviations, ParameterValue, Tolerance};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::pmi::PmiQuantity;
 use cadmpeg_ir::products::{AngularGeneral, GeneralTolerance, LinearGeneral};
 use cadmpeg_ir::queries::design::DesignRecords;
-use cadmpeg_ir::report::check::{Check, Finding, RuleName};
-
-const PARAM_TOLERANCE_QTY: RuleName =
-    cadmpeg_ir::rule_name!("design.parameter-states-tolerance-kind-no-quantity");
-const PARAM_FIT_QTY: RuleName =
-    cadmpeg_ir::rule_name!("design.parameter-states-fit-kind-no-length");
-const PARAM_MATE_ZONE: RuleName =
-    cadmpeg_ir::rule_name!("design.parameter-fit-mate-state-same-zone");
-const PARAM_DESIG_CAPS: RuleName =
-    cadmpeg_ir::rule_name!("design.parameter-designation-not-capital-letters-only");
-const PARAM_DEV_ORDER: RuleName =
-    cadmpeg_ir::rule_name!("design.parameter-lower-deviation-not-below-upper");
-const PARAM_SINGLE_LIMIT: RuleName =
-    cadmpeg_ir::rule_name!("design.single-limit-tolerance-without-value");
-const PARAM_DECIMALS_QTY: RuleName =
-    cadmpeg_ir::rule_name!("design.parameter-states-decimals-no-length");
-const PARAM_GENERAL_ENTRY: RuleName =
-    cadmpeg_ir::rule_name!("design.parameter-tolerance-general-general-tolerance-states");
-const PARAM_GENERAL_RULE: RuleName =
-    cadmpeg_ir::rule_name!("design.parameter-tolerance-general-states-no-general");
-
-const PARAMETER_RULES: ToleranceRules = ToleranceRules {
-    tolerance_quantity: &PARAM_TOLERANCE_QTY,
-    tolerance_quantity_reason: "its kind is no quantity",
-    fit_quantity: &PARAM_FIT_QTY,
-    mate_zone: &PARAM_MATE_ZONE,
-    designation_caps: &PARAM_DESIG_CAPS,
-    deviations_order: &PARAM_DEV_ORDER,
-    single_limit_no_value: &PARAM_SINGLE_LIMIT,
-    single_limit_noun: "value",
-    decimals_quantity: &PARAM_DECIMALS_QTY,
-    general_no_entry: &PARAM_GENERAL_ENTRY,
-    general_no_rule: &PARAM_GENERAL_RULE,
-};
+use cadmpeg_ir::report::check::{Check, Finding};
+use cadmpeg_ir::rule_name;
 
 pub(super) fn check_tolerances(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     for parameter in &index.ir.design.parameters {
@@ -59,9 +25,7 @@ pub(super) fn check_tolerances(index: &DesignRecords<'_>, findings: &mut Vec<Fin
         };
         check_tolerance(
             ToleranceSubject {
-                check: Check::Design,
                 entity: parameter.id.as_str(),
-                noun: "parameter",
                 quantity,
                 tolerance_allowed: matches!(parameter.kind, Some(ValueKind::Quantity(_))),
                 fit_allowed: matches!(parameter.kind, Some(ValueKind::Quantity(Quantity::LENGTH))),
@@ -70,17 +34,62 @@ pub(super) fn check_tolerances(index: &DesignRecords<'_>, findings: &mut Vec<Fin
                 decimals: parameter.decimals,
                 general,
             },
-            &PARAMETER_RULES,
+            "parameter",
+            "its kind is no quantity",
+            "value",
+            parameter_rule,
             findings,
         );
     }
     check_definition_general_tolerances(index.ir, findings);
 }
 
+fn parameter_rule(issue: ToleranceIssue) -> (Check, cadmpeg_ir::report::check::RuleName) {
+    use ToleranceIssue::*;
+    match issue {
+        Qty => (
+            Check::Design,
+            rule_name!("design.parameter-states-tolerance-kind-no-quantity"),
+        ),
+        Fit => (
+            Check::Design,
+            rule_name!("design.parameter-states-fit-kind-no-length"),
+        ),
+        Mate => (
+            Check::Design,
+            rule_name!("design.parameter-fit-mate-state-same-zone"),
+        ),
+        Caps => (
+            Check::Design,
+            rule_name!("design.parameter-designation-not-capital-letters-only"),
+        ),
+        Order => (
+            Check::Design,
+            rule_name!("design.parameter-lower-deviation-not-below-upper"),
+        ),
+        Limit => (
+            Check::Design,
+            rule_name!("design.single-limit-tolerance-without-value"),
+        ),
+        Dec => (
+            Check::Design,
+            rule_name!("design.parameter-states-decimals-no-length"),
+        ),
+        NoEntry => (
+            Check::Design,
+            rule_name!("design.parameter-tolerance-general-general-tolerance-states"),
+        ),
+        NoRule => (
+            Check::Design,
+            rule_name!("design.parameter-tolerance-general-states-no-general"),
+        ),
+    }
+}
+
 fn general_lookup<'a>(
     index: &DesignRecords<'a>,
     parameter: &'a DesignParameter,
-) -> GeneralLookup<'a> {
+) -> (&'a str, Option<&'a GeneralTolerance>, Option<f64>) {
     let definition = parameter.scope.as_str();
     let general = index
         .definitions
@@ -90,11 +99,7 @@ fn general_lookup<'a>(
         Some(ParameterValue::Number(size)) => Some(size.get()),
         _ => None,
     };
-    GeneralLookup {
-        definition,
-        general,
-        size,
-    }
+    (definition, general, size)
 }
 
 pub(super) fn check_definition_general_tolerances(

@@ -50,6 +50,7 @@ enum Locus {
     Line(Vector3, Vector3),
     Plane(Vector3, Vector3),
     Round(Vector3, Vector3),
+    Axis(Vector3, Vector3),
     Frame(Vector3, [Vector3; 3]),
 }
 
@@ -173,6 +174,7 @@ fn placed(placement: Placement, locus: Locus) -> Option<Locus> {
         Locus::Line(origin, direction) => Locus::Line(at(origin)?, along(direction)?),
         Locus::Plane(origin, normal) => Locus::Plane(at(origin)?, along(normal)?),
         Locus::Round(center, axis) => Locus::Round(at(center)?, along(axis)?),
+        Locus::Axis(origin, axis) => Locus::Axis(at(origin)?, along(axis)?),
         Locus::Frame(origin, [x, y, z]) => {
             Locus::Frame(at(origin)?, [along(x)?, along(y)?, along(z)?])
         }
@@ -257,7 +259,8 @@ fn direction(locus: Locus) -> Option<Vector3> {
         Locus::Direction(direction)
         | Locus::Line(_, direction)
         | Locus::Plane(_, direction)
-        | Locus::Round(_, direction) => Some(direction),
+        | Locus::Round(_, direction)
+        | Locus::Axis(_, direction) => Some(direction),
         Locus::Frame(_, axes) => Some(axes[2]),
         Locus::Point(_) => None,
     }
@@ -414,7 +417,7 @@ impl Reader<'_, '_> {
                         Locus::Round(point(cylinder.origin()), unit(*cylinder.frame().axis()))
                     }
                     SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)) => {
-                        Locus::Round(point(cone.origin()), unit(*cone.frame().axis()))
+                        Locus::Axis(point(cone.origin()), unit(*cone.frame().axis()))
                     }
                     SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus)) => {
                         Locus::Round(point(torus.center()), unit(*torus.frame().axis()))
@@ -552,7 +555,9 @@ impl Reader<'_, '_> {
                 length((at - center).norm())
             }
             Relation::AxisOf => {
-                let [Locus::Round(center, axis)] = self.references(input)?[..] else {
+                let [Locus::Round(center, axis) | Locus::Axis(center, axis)] =
+                    self.references(input)?[..]
+                else {
                     return None;
                 };
                 let Locus::Line(origin, direction) = subject else {

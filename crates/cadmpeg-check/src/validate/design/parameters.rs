@@ -5,9 +5,9 @@
 use cadmpeg_ir::design::configuration::{
     DesignConfiguration, ParameterCaches, ParameterOverride, Stated,
 };
-use cadmpeg_ir::design::expr_eval::{boolean_expression_value, cache_value};
+use cadmpeg_ir::design::expr_eval::boolean_parameter_value;
 use cadmpeg_ir::design::ids::ParameterId;
-use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
+use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::queries::design::DesignRecords;
 
 pub(super) fn boolean_in<'a>(
@@ -15,27 +15,19 @@ pub(super) fn boolean_in<'a>(
     chain: &[&'a DesignConfiguration],
     parameter: &ParameterId,
 ) -> Option<bool> {
-    if let Some(value) = cache_in(index, chain, parameter) {
-        return match value {
-            ParameterValue::Boolean(value) => Some(*value),
-            ParameterValue::Number(_) | ParameterValue::Integer(_) | ParameterValue::Text(_) => {
-                None
-            }
-        };
-    }
-    let expression = match nearest_override(chain, parameter) {
-        Some(stated) => stated.expression.as_ref()?,
-        None => match &index.parameters.get(parameter.as_str())?.definition {
-            ParameterDefinition::Expression(expression) => expression,
-            ParameterDefinition::Driven
-            | ParameterDefinition::Assigned(_)
-            | ParameterDefinition::Unset => return None,
+    boolean_parameter_value(
+        chain,
+        parameter,
+        &|target| index.parameters.get(target.as_str()).copied(),
+        &|program| {
+            index
+                .ir
+                .design
+                .programs
+                .iter()
+                .find(|candidate| &candidate.id == program)
         },
-    };
-    boolean_expression_value(expression, &mut |target| {
-        let kind = index.parameters.get(target.as_str())?.kind.as_ref()?;
-        cache_value(kind, cache_in(index, chain, target)?)
-    })
+    )
 }
 
 pub(super) fn cache_in<'a>(

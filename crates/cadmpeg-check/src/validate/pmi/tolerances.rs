@@ -7,47 +7,15 @@
 use super::context::{Agreement, Context};
 use super::error;
 use super::nominals::{nominal_quantity, BoundParameters};
-use crate::validate::tolerances::{
-    check_tolerance, GeneralLookup, ToleranceRules, ToleranceSubject,
-};
+use crate::validate::tolerances::{check_tolerance, ToleranceIssue, ToleranceSubject};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::parameter::{
     Deviations, FitDeviations, LimitSide, ParameterValue, Tolerance,
 };
 use cadmpeg_ir::pmi::{PmiAnnotation, PmiDimension, PmiQuantity};
-use cadmpeg_ir::report::check::{Check, Finding, RuleName, Ruled};
+use cadmpeg_ir::report::check::{Check, Finding, Ruled};
+use cadmpeg_ir::rule_name;
 use cadmpeg_ir::scalar::FiniteReal;
-
-const DIM_TOLERANCE_QTY: RuleName =
-    cadmpeg_ir::rule_name!("pmi.dimension-states-tolerance-quantity-no-length");
-const DIM_FIT_QTY: RuleName = cadmpeg_ir::rule_name!("pmi.dimension-states-fit-quantity-no-length");
-const DIM_MATE_ZONE: RuleName = cadmpeg_ir::rule_name!("pmi.dimension-fit-mate-state-same-zone");
-const DIM_DESIG_CAPS: RuleName =
-    cadmpeg_ir::rule_name!("pmi.dimension-designation-not-capital-letters-only");
-const DIM_DEV_ORDER: RuleName =
-    cadmpeg_ir::rule_name!("pmi.dimension-lower-deviation-not-below-upper");
-const DIM_SINGLE_LIMIT: RuleName =
-    cadmpeg_ir::rule_name!("pmi.single-limit-tolerance-without-nominal");
-const DIM_DECIMALS_QTY: RuleName =
-    cadmpeg_ir::rule_name!("pmi.dimension-states-decimals-no-nominal-length");
-const DIM_GENERAL_ENTRY: RuleName =
-    cadmpeg_ir::rule_name!("pmi.dimension-tolerance-general-general-tolerance-states");
-const DIM_GENERAL_RULE: RuleName =
-    cadmpeg_ir::rule_name!("pmi.dimension-tolerance-general-states-no-general");
-
-const DIMENSION_RULES: ToleranceRules = ToleranceRules {
-    tolerance_quantity: &DIM_TOLERANCE_QTY,
-    tolerance_quantity_reason: "its quantity is a ratio",
-    fit_quantity: &DIM_FIT_QTY,
-    mate_zone: &DIM_MATE_ZONE,
-    designation_caps: &DIM_DESIG_CAPS,
-    deviations_order: &DIM_DEV_ORDER,
-    single_limit_no_value: &DIM_SINGLE_LIMIT,
-    single_limit_noun: "nominal",
-    decimals_quantity: &DIM_DECIMALS_QTY,
-    general_no_entry: &DIM_GENERAL_ENTRY,
-    general_no_rule: &DIM_GENERAL_RULE,
-};
 
 pub(super) fn check_dimension_statements(
     context: Option<&Context<'_>>,
@@ -62,14 +30,13 @@ pub(super) fn check_dimension_statements(
     let quantity = dimension.dimension.quantity().or(nominal);
     let general = if matches!(dimension.tolerance, Some(Tolerance::General)) {
         general_lookup(context, parameters, record, dimension, findings)
+            .map(|g| (g.definition, g.general, g.size))
     } else {
         None
     };
     check_tolerance(
         ToleranceSubject {
-            check: Check::Pmi,
             entity: annotation,
-            noun: "dimension",
             quantity,
             tolerance_allowed: quantity != Some(PmiQuantity::Ratio),
             fit_allowed: quantity.is_none_or(|quantity| quantity == PmiQuantity::Length),
@@ -78,7 +45,10 @@ pub(super) fn check_dimension_statements(
             decimals: dimension.decimals,
             general,
         },
-        &DIMENSION_RULES,
+        "dimension",
+        "its quantity is a ratio",
+        "nominal",
+        dimension_rule,
         findings,
     );
     let bound = match &dimension.nominal {
@@ -114,6 +84,48 @@ pub(super) fn check_dimension_statements(
                 ),
             );
         }
+    }
+}
+
+fn dimension_rule(issue: ToleranceIssue) -> (Check, cadmpeg_ir::report::check::RuleName) {
+    use ToleranceIssue::*;
+    match issue {
+        Qty => (
+            Check::Pmi,
+            rule_name!("pmi.dimension-states-tolerance-quantity-no-length"),
+        ),
+        Fit => (
+            Check::Pmi,
+            rule_name!("pmi.dimension-states-fit-quantity-no-length"),
+        ),
+        Mate => (
+            Check::Pmi,
+            rule_name!("pmi.dimension-fit-mate-state-same-zone"),
+        ),
+        Caps => (
+            Check::Pmi,
+            rule_name!("pmi.dimension-designation-not-capital-letters-only"),
+        ),
+        Order => (
+            Check::Pmi,
+            rule_name!("pmi.dimension-lower-deviation-not-below-upper"),
+        ),
+        Limit => (
+            Check::Pmi,
+            rule_name!("pmi.single-limit-tolerance-without-nominal"),
+        ),
+        Dec => (
+            Check::Pmi,
+            rule_name!("pmi.dimension-states-decimals-no-nominal-length"),
+        ),
+        NoEntry => (
+            Check::Pmi,
+            rule_name!("pmi.dimension-tolerance-general-general-tolerance-states"),
+        ),
+        NoRule => (
+            Check::Pmi,
+            rule_name!("pmi.dimension-tolerance-general-states-no-general"),
+        ),
     }
 }
 

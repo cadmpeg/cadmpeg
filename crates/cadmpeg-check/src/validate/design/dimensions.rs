@@ -2,10 +2,10 @@
 //! Dimensions that bind design parameters (§5.12, §5.14).
 //!
 //! The typed walk of a design record ([`super::walk`]) gives each parameter its
-//! dimensions bind and the value type of the dimension. A PMI annotation and
-//! the process model have no such walk: there a bound dimension is `{"kind":
-//! "parameter" | "negated", "value": <id>}` on the wire, and the only other
-//! value of that form is a parameter reference's `target`.
+//! dimensions bind and the value type of the dimension. PMI dimension nominals
+//! are read directly from `PmiDefinition::Dimension`; the process model has no
+//! typed walk yet, so it is scanned record by record as wire JSON for
+//! `{"kind": "parameter" | "negated", "value": <id>}`.
 
 use std::collections::BTreeSet;
 

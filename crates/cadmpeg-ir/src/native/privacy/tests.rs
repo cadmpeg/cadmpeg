@@ -198,3 +198,106 @@ fn repro_native_privacy_counts_second_guid_probe() {
         .get("synthetic:s:record#1")
         .is_some_and(|record| record.tokens.contains("/source_asset")));
 }
+
+#[test]
+fn repro_native_privacy_probes_paths_and_never_keeps_them_as_tokens() {
+    #[derive(serde::Deserialize)]
+    struct Wire {
+        source_file: String,
+        external_ref: String,
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(try_from = "Wire")]
+    struct ExactPath;
+    impl TryFrom<Wire> for ExactPath {
+        type Error = &'static str;
+        fn try_from(wire: Wire) -> Result<Self, Self::Error> {
+            if wire.source_file != "/private/secret/model.f3d" || wire.external_ref != "part.stp" {
+                return Err("expected exact secret paths");
+            }
+            Ok(Self)
+        }
+    }
+    let json = r#"{"source_file":"/private/secret/model.f3d","external_ref":"part.stp"}"#;
+    // Two strings x two probes each = 4 probes total.
+    assert!(collect(3, || {
+        observe::<ExactPath>("synthetic:s:record#1", json);
+        Ok(())
+    })
+    .is_err());
+    let fields = collect(4, || {
+        observe::<ExactPath>("synthetic:s:record#1", json);
+        Ok(())
+    })
+    .unwrap();
+    let tokens = fields
+        .get("synthetic:s:record#1")
+        .map(|record| &record.tokens);
+    assert!(
+        tokens.is_none_or(|t| !t.contains("/source_file") && !t.contains("/external_ref")),
+        "{tokens:?}"
+    );
+}
+
+#[test]
+fn repro_native_privacy_probes_guid_variants() {
+    #[derive(serde::Deserialize)]
+    struct Wire {
+        braced: String,
+        prefixed: String,
+        suffixed: String,
+        upper: String,
+        constant: String,
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(try_from = "Wire")]
+    struct GuidVariants;
+    fn is_v4_upper(guid: &str) -> bool {
+        cadmpeg_core::text::is_guid_hyphenated(guid)
+            && guid.as_bytes()[14] == b'4'
+            && matches!(guid.as_bytes()[19], b'8' | b'9' | b'A' | b'B')
+            && !guid.bytes().any(|b| b.is_ascii_lowercase())
+    }
+    impl TryFrom<Wire> for GuidVariants {
+        type Error = &'static str;
+        fn try_from(wire: Wire) -> Result<Self, Self::Error> {
+            let braced = wire
+                .braced
+                .strip_prefix('{')
+                .and_then(|s| s.strip_suffix('}'))
+                .ok_or("braced")?;
+            if !cadmpeg_core::text::is_guid_hyphenated(braced) {
+                return Err("braced guid");
+            }
+            let prefixed = wire.prefixed.strip_prefix("urn:uuid:").ok_or("prefix")?;
+            if !cadmpeg_core::text::is_guid_hyphenated(prefixed) {
+                return Err("prefixed guid");
+            }
+            let suffixed = wire.suffixed.strip_suffix(":0").ok_or("suffix")?;
+            if !cadmpeg_core::text::is_guid_hyphenated(suffixed) {
+                return Err("suffixed guid");
+            }
+            if !is_v4_upper(&wire.upper) {
+                return Err("upper v4 guid");
+            }
+            if wire.constant != "{AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE}" {
+                return Err("constant guid");
+            }
+            Ok(Self)
+        }
+    }
+    let json = r#"{"braced":"{11111111-2222-4333-8444-55555555555a}","prefixed":"urn:uuid:11111111-2222-4333-8444-55555555555a","suffixed":"11111111-2222-4333-8444-55555555555a:0","upper":"11111111-2222-4333-8444-55555555555A","constant":"{AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE}"}"#;
+    // 5 fields x 2 probes each = 10 probes total.
+    assert!(collect(9, || {
+        observe::<GuidVariants>("synthetic:s:record#1", json);
+        Ok(())
+    })
+    .is_err());
+    let fields = collect(10, || {
+        observe::<GuidVariants>("synthetic:s:record#1", json);
+        Ok(())
+    })
+    .unwrap();
+    let rec = &fields["synthetic:s:record#1"];
+    assert_eq!(rec.tokens, BTreeSet::from(["/constant".into()]));
+}

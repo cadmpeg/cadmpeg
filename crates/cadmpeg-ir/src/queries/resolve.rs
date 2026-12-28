@@ -349,7 +349,6 @@ impl CadIr {
         &self,
         feature: &Feature,
         chain: &[&DesignConfiguration],
-        configuration: Option<&ConfigurationId>,
     ) -> Result<bool, EditError> {
         if let Some(own) = chain.iter().find_map(|level| {
             level
@@ -366,44 +365,19 @@ impl CadIr {
             Some(Dimension::Parameter(parameter)) => (parameter, false),
             Some(Dimension::Negated(parameter)) => (parameter, true),
         };
-        if let Some(ParameterValue::Boolean(value)) =
-            self.parameter_cache(parameter, configuration)?
-        {
-            return Ok(*value != negated);
-        }
-        let expression = match chain
-            .iter()
-            .find_map(|level| level.overrides.parameters.get(parameter))
-        {
-            Some(stated) => stated.expression.as_ref(),
-            None => self
-                .design
-                .parameters
-                .iter()
-                .find(|candidate| &candidate.id == parameter)
-                .and_then(|record| match &record.definition {
-                    crate::design::parameter::ParameterDefinition::Expression(expression) => {
-                        Some(expression)
-                    }
-                    _ => None,
-                }),
-        };
-        let Some(expression) = expression else {
-            return Ok(false);
-        };
-        let resolved =
-            crate::design::expr_eval::boolean_expression_value(expression, &mut |target| {
-                let kind = self
-                    .design
-                    .parameters
+        self.design_parameter(parameter)?;
+        Ok(crate::design::expr_eval::boolean_parameter_value(
+            chain,
+            parameter,
+            &|target| self.design_parameter(target).ok(),
+            &|program| {
+                self.design
+                    .programs
                     .iter()
-                    .find(|candidate| &candidate.id == target)?
-                    .kind
-                    .as_ref()?;
-                let cache = self.parameter_cache(target, configuration).ok()??;
-                crate::design::expr_eval::cache_value(kind, cache)
-            });
-        Ok(resolved.is_some_and(|value| value != negated))
+                    .find(|candidate| &candidate.id == program)
+            },
+        )
+        .is_some_and(|value| value != negated))
     }
 
     /// The definition of a feature that applies in a configuration: the
@@ -462,7 +436,7 @@ impl CadIr {
             Some(configuration) => self.design.configuration_chain(configuration)?,
             None => Vec::new(),
         };
-        if self.feature_suppressed_in(record, &chain, configuration)? {
+        if self.feature_suppressed_in(record, &chain)? {
             return Ok(true);
         }
         let definition = self.feature_definition_in(feature, configuration)?;

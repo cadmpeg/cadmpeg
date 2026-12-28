@@ -123,10 +123,19 @@ pub(super) fn check_place(
     }
     for constraint in &place.constraints {
         check_joint(index, site, constraint, findings);
-        let picks_into = constraint
-            .connectors
-            .iter()
-            .any(|connector| connector_picks_occurrence(connector, occurrence));
+        let picks_into = constraint.connectors.iter().any(|connector| {
+            connector_picks(connector, &|pick| match &pick.context {
+                Some(PickContext::Occurrence(path)) => path_names_occurrence(path, occurrence),
+                Some(PickContext::InContext { own, target, .. }) => {
+                    own.as_ref()
+                        .is_some_and(|path| path_names_occurrence(path, occurrence))
+                        || target
+                            .as_ref()
+                            .is_some_and(|path| path_names_occurrence(path, occurrence))
+                }
+                Some(PickContext::Definition(_)) | None => false,
+            })
+        });
         if !picks_into {
             error(
                 findings,
@@ -151,59 +160,43 @@ fn path_names_occurrence(
     })
 }
 
-fn selection_picks_occurrence<O: cadmpeg_ir::design::selection::MemberOrder>(
+fn selection_picks<O: cadmpeg_ir::design::selection::MemberOrder>(
     selection: &cadmpeg_ir::design::selection::Selection<O>,
-    occurrence: &str,
+    matches: &dyn Fn(&Picked) -> bool,
 ) -> bool {
-    let check_pick = |pick: &Picked| match &pick.context {
-        Some(PickContext::Occurrence(path)) => path_names_occurrence(path, occurrence),
-        Some(PickContext::InContext { own, target, .. }) => {
-            own.as_ref()
-                .is_some_and(|path| path_names_occurrence(path, occurrence))
-                || target
-                    .as_ref()
-                    .is_some_and(|path| path_names_occurrence(path, occurrence))
-        }
-        Some(PickContext::Definition(_)) | None => false,
-    };
     match &selection.picks {
-        Picks::Named(members) => members.as_slice().iter().any(check_pick),
-        Picks::Rule { terms, .. } => terms.iter().any(|term| {
-            matches!(
-                term.rule,
-                cadmpeg_ir::design::selection::SelectionRule::Explicit
-            ) && term.seeds.as_slice().iter().any(check_pick)
-        }),
+        Picks::Named(members) => members.as_slice().iter().any(matches),
+        Picks::Rule { terms, .. } => terms
+            .iter()
+            .any(|term| term.seeds.as_slice().iter().any(matches)),
         Picks::Unread => false,
     }
 }
 
-fn construction_picks_occurrence(
+fn construction_picks(
     inputs: &[cadmpeg_ir::design::construction::ConstructionInput],
-    occurrence: &str,
+    matches: &dyn Fn(&Picked) -> bool,
 ) -> bool {
     use cadmpeg_ir::design::construction::InputReference;
     inputs.iter().any(|input| match &input.reference {
-        Some(InputReference::Picks(selection)) => selection_picks_occurrence(selection, occurrence),
-        Some(InputReference::Built(built)) => {
-            construction_picks_occurrence(built.view().inputs(), occurrence)
-        }
+        Some(InputReference::Picks(selection)) => selection_picks(selection, matches),
+        Some(InputReference::Built(built)) => construction_picks(built.view().inputs(), matches),
         None => false,
     })
 }
 
-fn connector_picks_occurrence(
+pub(super) fn connector_picks(
     connector: &cadmpeg_ir::design::ops::shared::JointConnector,
-    occurrence: &str,
+    matches: &dyn Fn(&Picked) -> bool,
 ) -> bool {
     use cadmpeg_ir::design::ops::shared::JointConnector;
     match connector {
-        JointConnector::Frame(c) => construction_picks_occurrence(&c.inputs, occurrence),
-        JointConnector::Plane(c) => construction_picks_occurrence(&c.inputs, occurrence),
-        JointConnector::Axis(c) => construction_picks_occurrence(&c.inputs, occurrence),
-        JointConnector::Direction(c) => construction_picks_occurrence(&c.inputs, occurrence),
-        JointConnector::Point(c) => construction_picks_occurrence(&c.inputs, occurrence),
-        JointConnector::Entity(selection) => selection_picks_occurrence(selection, occurrence),
+        JointConnector::Frame(c) => construction_picks(&c.inputs, matches),
+        JointConnector::Plane(c) => construction_picks(&c.inputs, matches),
+        JointConnector::Axis(c) => construction_picks(&c.inputs, matches),
+        JointConnector::Direction(c) => construction_picks(&c.inputs, matches),
+        JointConnector::Point(c) => construction_picks(&c.inputs, matches),
+        JointConnector::Entity(selection) => selection_picks(selection, matches),
     }
 }
 

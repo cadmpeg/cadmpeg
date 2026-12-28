@@ -961,34 +961,65 @@ pub fn parameter_expression_matches<'a, R>(
     .is_ok()
 }
 
-/// Evaluates a measure-free neutral Boolean expression using `lookup` for
-/// direct parameter references. Returns `None` for source expressions,
-/// expressions holding a measure, or values that do not evaluate to a Boolean.
+/// A parameter's Boolean value in `chain`: its cache if one holds (a
+/// non-Boolean cache returns `None` without falling back to the expression),
+/// else its nearest expression evaluated when neutral and measure-free.
 #[must_use]
-pub fn boolean_expression_value(
-    expression: &crate::design::expr::Expression,
-    lookup: &mut dyn FnMut(&crate::design::ids::ParameterId) -> Option<Value>,
+pub fn boolean_parameter_value<'a>(
+    chain: &[&'a crate::design::configuration::DesignConfiguration],
+    parameter: &crate::design::ids::ParameterId,
+    record: &dyn Fn(
+        &crate::design::ids::ParameterId,
+    ) -> Option<&'a crate::design::parameter::DesignParameter>,
+    program: &dyn Fn(&crate::design::ids::ProgramId) -> Option<&'a crate::design::program::Program>,
 ) -> Option<bool> {
-    let crate::design::expr::Expression::Neutral(crate::design::expr::Neutral(root)) = expression
-    else {
+    use crate::design::configuration::{ParameterCaches, Stated};
+    use crate::design::dimension::RefTarget;
+    use crate::design::expr::{Expression, Neutral};
+    use crate::design::parameter::ParameterDefinition;
+    let over = |target: &crate::design::ids::ParameterId| {
+        chain
+            .iter()
+            .find_map(|level| level.overrides.parameters.get(target))
+    };
+    let caches = ParameterCaches::new(Stated::of(chain), &over, record, program);
+    let target = record(parameter)?;
+    if let Some(value) = caches.of(target) {
+        return match value {
+            ParameterValue::Boolean(value) => Some(*value),
+            _ => None,
+        };
+    }
+    let expr = match over(parameter) {
+        Some(stated) => stated.expression.as_ref()?,
+        None => match &target.definition {
+            ParameterDefinition::Expression(expression) => expression,
+            _ => return None,
+        },
+    };
+    let Expression::Neutral(Neutral(root)) = expr else {
         return None;
     };
     if !root
-        .picked(|node| match node {
-            Node::Measure(measure) => Some(&**measure),
-            _ => None,
+        .picked(|n| {
+            if let Node::Measure(m) = n {
+                Some(&**m)
+            } else {
+                None
+            }
         })
         .is_empty()
     {
         return None;
     }
-    match evaluate(root, &mut |reference| match &reference.target {
-        crate::design::dimension::RefTarget::Parameter(target) if reference.through.is_none() => {
-            lookup(target)
+    let ok = evaluate(root, &mut |r| match &r.target {
+        RefTarget::Parameter(id) if r.through.is_none() => {
+            let p = record(id)?;
+            cache_value(p.kind.as_ref()?, caches.of(p)?)
         }
-        crate::design::dimension::RefTarget::Parameter(_)
-        | crate::design::dimension::RefTarget::External { .. } => None,
-    }) {
+        _ => None,
+    });
+    match ok {
         Ok(Value::Boolean(value)) => Some(value),
         _ => None,
     }

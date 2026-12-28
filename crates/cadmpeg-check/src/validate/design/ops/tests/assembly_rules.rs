@@ -320,3 +320,78 @@ fn a_place_constraint_does_not_match_occurrence_id_in_native_option() {
     }
     assert_finding(&ir, "design.place-constraint-no-connector-picks");
 }
+
+#[test]
+fn a_place_constraint_follows_seeds_of_non_explicit_rules() {
+    use cadmpeg_ir::design::selection::{
+        OccurrencePath, PathStep, PickContext, RuleTerm, SelectionRule, StepRef,
+    };
+    for rule in [
+        SelectionRule::Of {
+            kind: NameKind::Edge,
+        },
+        SelectionRule::LoopEdges,
+        SelectionRule::Boundary,
+    ] {
+        let mut ir = with(place("a", PlacementBase::Parent));
+        own_occurrences(&mut ir, &["a"]);
+        let mut seed = entity(NameKind::Face, 1);
+        seed.context = Some(PickContext::Occurrence(OccurrencePath(vec![
+            PathStep::new(StepRef::Occurrence(id("occurrence", "a"))),
+        ])));
+        let selection = Selection::new(
+            Anchor::Current,
+            Picks::Rule {
+                terms: vec![RuleTerm::new(rule, Members::new(vec![seed]).unwrap())],
+                minus: Vec::new(),
+            },
+        );
+        let constraint = cadmpeg_ir::design::ops::shared::Joint::new(
+            [
+                JointConnector::Entity(selection.clone()),
+                JointConnector::Entity(selection),
+            ],
+            JointKind::Concentric,
+        );
+        if let FeatureOperation::Place(placed) = &mut ir.design.features[0].definition.operation {
+            placed.constraints.push(constraint);
+        }
+        assert!(
+            !errors(&ir)
+                .iter()
+                .any(|f| f.rule.as_str() == "design.place-constraint-no-connector-picks"),
+            "rule seed should satisfy place constraint"
+        );
+    }
+}
+
+#[test]
+fn a_toolform_constraint_does_not_match_tool_definition_in_native_option() {
+    use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
+    use cadmpeg_ir::design::options::NativeOption;
+    use cadmpeg_ir::design::selection::DefinitionRef;
+    let mut ir = document();
+    let tool_def =
+        cadmpeg_ir::ids::ProductDefinitionId::mint("test:model:definition#tool").unwrap();
+    let mut constraint = cadmpeg_ir::design::ops::shared::Joint::new(
+        [
+            JointConnector::Entity(named(vec![entity(NameKind::Face, 1)])),
+            JointConnector::Entity(named(vec![entity(NameKind::Face, 2)])),
+        ],
+        JointKind::Concentric,
+    );
+    constraint.native_options.insert(
+        cadmpeg_ir::codec_name!("test:note"),
+        NativeOption::Text(cadmpeg_ir::design::dimension::Dimension::Literal(
+            cadmpeg_core::text::NonBlankString::new(tool_def.as_str()).unwrap(),
+        )),
+    );
+    ir.design.features[0].definition.operation =
+        FeatureOperation::SheetMetal(Box::new(SheetMetalKind::ToolForm {
+            tool: DefinitionRef::new(tool_def),
+            placement: None,
+            constraints: vec![constraint],
+            rule: None,
+        }));
+    assert_finding(&ir, "design.toolform-constraint-no-connector-picks-carry");
+}
