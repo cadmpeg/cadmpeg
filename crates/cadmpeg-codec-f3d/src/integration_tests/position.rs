@@ -25,6 +25,16 @@ fn position_member_along(
     keys: &[&str],
     lists: &[&[&str]],
 ) -> Vec<u8> {
+    position_member_ending(version, base, change, (keys, lists), |_| {})
+}
+
+fn position_member_ending(
+    version: u32,
+    base: u32,
+    change: Change,
+    (keys, lists): (&[&str], &[&[&str]]),
+    end: fn(&mut Vec<u8>),
+) -> Vec<u8> {
     const PLACEMENT: &str = "CE2913AA-CFE0-4F04-9102-24424ED3BCFA";
     const POSITION: &str = "8EE00B00-76BB-49AB-8C25-E837FEC5BDA5";
     const LOCATOR: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
@@ -55,6 +65,7 @@ fn position_member_along(
     push_reference_u64(&mut bulk, 500);
     bulk.extend_from_slice(&1_u32.to_le_bytes());
     push_reference_u64(&mut bulk, 500);
+    end(&mut bulk);
     let meta = crate::test_support::streams_fixture::design_metastream_with_records(
         &[
             (PLACEMENT, "", 2, "Component", &[10]),
@@ -195,6 +206,47 @@ fn position_reports_an_unread_record_an_unread_envelope_another_version_and_each
         );
         super::assert_valid(&decoded);
     }
+}
+
+#[test]
+fn a_decode_reports_the_locator_path_that_it_sets_aside() {
+    let keys: &[&str] = &[PLACED_KEY];
+    let read = |end| {
+        let member = position_member_ending(6, 4, |_, _| {}, (keys, &[]), end);
+        let decoded = super::decode(member);
+        let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
+        let scopes = native.design_parameter_scopes;
+        let positions = scopes
+            .iter()
+            .find_map(|scope| scope.captured_positions.clone())
+            .unwrap();
+        let assumed = crate::loss::F3dLossCode::PositionFrameAssumed.kind();
+        let losses = decoded.report().losses.iter();
+        let reported = losses.filter(|loss| loss.code == assumed).any(|loss| {
+            loss.message
+                .contains("has priority over another complete path")
+        });
+        (positions, reported)
+    };
+    let (alone, reported) = read(|_| {});
+    assert!(alone.rows[0].path_index.is_some());
+    assert!(!reported);
+    let beside = read(|bulk| {
+        let mut types = [].into_iter().collect();
+        crate::test_support::position::append_identity_locator_path(
+            bulk,
+            &mut types,
+            6,
+            &[PLACED_KEY],
+        );
+        bulk.truncate(bulk.len() - 11);
+        let mut tag = Vec::new();
+        lp_ascii(&mut tag, "261");
+        let wrapper = bulk.windows(tag.len()).rposition(|bytes| bytes == tag);
+        let wrapper = wrapper.unwrap();
+        bulk[wrapper + crate::layout::assembly_operand_path_wrapper::CONSTANT_ONE_BYTE] = 1;
+    });
+    assert_eq!(beside, (alone, true));
 }
 
 #[test]

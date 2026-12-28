@@ -486,3 +486,30 @@ fn the_paths_that_each_scope_can_have_take_the_budget_before_the_other_paths() {
     let read = readings(&bytes, &scope, &types);
     assert_eq!(read[..2], [None, Some((vec![Some(0)], false))]);
 }
+
+#[test]
+fn a_third_path_of_a_row_takes_no_budget() {
+    let least = |count: usize| {
+        let (mut bytes, scope, mut types) = fixture(&[Some(MOVED)]);
+        for _ in 0..count {
+            crate::test_support::position::append_identity_locator_path(
+                &mut bytes,
+                &mut types,
+                6,
+                &[OCCURRENCE_KEY; 64],
+            );
+        }
+        let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+        (0..512 * 1024).step_by(1024).find(|limit| {
+            let mut policy = cadmpeg_core::decode::DecodePolicy::service();
+            policy.limits.max_retained_bytes = *limit;
+            crate::test_support::with_decode_policy(&policy, |ctx| {
+                decode(ctx, &bytes, &records, &scope, &types, None)
+                    .unwrap()
+                    .is_some_and(|(positions, _)| positions.rows[0].path_index.is_none())
+            })
+        })
+    };
+    assert!(least(2).is_some());
+    assert_eq!(least(3), least(2));
+}

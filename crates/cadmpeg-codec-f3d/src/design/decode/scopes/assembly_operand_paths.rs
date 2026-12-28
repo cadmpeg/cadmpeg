@@ -214,7 +214,8 @@ pub(super) fn exact_rigid_group_member_paths(
     separate_envelopes(bytes, leading.iter().chain(&paths)).then_some(paths)
 }
 
-/// The locator paths of a Position row that have `form`.
+/// The locator paths of a Position row that have `form`. Two common paths give
+/// the row none, so no more than two are read.
 pub(super) fn position_operand_paths(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
@@ -265,7 +266,11 @@ pub(super) fn position_operand_paths(
         )
         .filter(DesignAssemblyOperandPath::admitted_by_type)
     });
-    let paths = paths.collect();
+    let most = match form {
+        PathForm::Common => 2,
+        PathForm::Position => usize::MAX,
+    };
+    let paths = paths.take(most).collect();
     refused.map_or(Ok(paths), Err)
 }
 
