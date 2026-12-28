@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Construction surface operations.
 
-use crate::extents::{extrusion, finite_depth, profile_side, slot, FeatureSlots};
+use crate::extents::{extrusion, finite_depth, slot, FeatureSlots};
 use crate::feature_list::{
     apply, construction_function, feature_id, Kind, Listed, EXTRUDE_FUNCTION, INTERSECTION_FUNCTION,
 };
@@ -14,7 +14,7 @@ use crate::proxy::{counted_name_end, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::profiles_selection;
 use crate::slots::ScalarSlot::{Double, Measure};
-use crate::slots::{is, named, SIDE_AGAINST, SIDE_ALONG};
+use crate::slots::{named, profile_side, single_side};
 use crate::units::MM_PER_M;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -49,13 +49,7 @@ struct ReadOffset {
 /// The sign of the distance along the outward face normals (§12.1).
 fn offset_sign(slots: &FeatureSlots<'_, '_>) -> Result<f64, String> {
     let side = slots.scalar(construction_offset_slots::SIDE, "offset side", Double)?;
-    if is(side, SIDE_ALONG) {
-        Ok(1.0)
-    } else if is(side, SIDE_AGAINST) {
-        Ok(-1.0)
-    } else {
-        Err(format!("the offset side {side} is not 1 or 2"))
-    }
+    Ok(if single_side(side)? { -1.0 } else { 1.0 })
 }
 
 fn read_offset(
@@ -291,32 +285,37 @@ pub(crate) fn project(
         else {
             continue;
         };
-        feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
-        let read = match read_offset(cluster, types, &object, end) {
-            Ok(read) => read,
-            Err(reason) => {
-                losses.push(
-                    SolidEdgeLossCode::FeatureConstructionOffsetUnread
-                        .note(format!("feature object {:#x}: {reason}", entry.object)),
+        let projected = match read_offset(cluster, types, &object, end) {
+            Ok(read) => {
+                let unresolved = if read.faces_read {
+                    "the output closure is"
+                } else {
+                    losses.push(SolidEdgeLossCode::FeatureSelectionUnread.note(format!(
+                        "feature object {:#x}: the faces that the offset selects are not all read: a record states no plane, cylinder or spline surface, or the record count differs from the stored count",
+                        entry.object
+                    )));
+                    "face membership and output closure are"
+                };
+                let direction = read.side_unread.map_or_else(
+                    || {
+                        "side 1 is read against the outward face normals and side 2 along them"
+                            .to_owned()
+                    },
+                    |reason| {
+                        format!("{reason}, so the offset is stated along the outward face normals")
+                    },
                 );
-                continue;
+                losses.push(SolidEdgeLossCode::FeatureConstructionOffsetAssumed.note(format!(
+                    "feature object {:#x}: the counted offset-surface function is read as a copy offset; {direction}; {unresolved} not resolved",
+                    entry.object
+                )));
+                Ok((read.operation, !read.faces_read))
             }
+            Err(reason) => Err((
+                SolidEdgeLossCode::FeatureConstructionOffsetUnread,
+                format!("feature object {:#x}: {reason}", entry.object),
+            )),
         };
-        feature.definition.operation = read.operation;
-        let unresolved = if read.faces_read {
-            feature.unstated = None;
-            "the output closure is"
-        } else {
-            losses.push(SolidEdgeLossCode::FeatureSelectionUnread.note(format!(
-                "feature object {:#x}: the faces that the offset selects are not all read: a record states no plane, cylinder or spline surface, or the record count differs from the stored count",
-                entry.object
-            )));
-            "face membership and output closure are"
-        };
-        let direction = read.side_unread.map_or_else(
-            || "side 1 is read against the outward face normals and side 2 along them".to_owned(),
-            |reason| format!("{reason}, so the offset is stated along the outward face normals"),
-        );
-        losses.push(SolidEdgeLossCode::FeatureConstructionOffsetAssumed.note(format!("feature object {:#x}: the counted offset-surface function is read as a copy offset; {direction}; {unresolved} not resolved", entry.object)));
+        apply(feature, projected, losses);
     }
 }

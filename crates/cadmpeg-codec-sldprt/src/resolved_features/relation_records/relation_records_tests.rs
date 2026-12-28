@@ -5,6 +5,7 @@ use super::{
     relation_signature, relation_uses_dynamic_operands, CircleHandleDrivers, UNKNOWN_FEATURE_SPAN,
 };
 use crate::classification::FeatureInputRelationFamily;
+use crate::framed_string::MARKER as STRING_MARKER;
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::FeatureInputOperand;
 use crate::records::FeatureInputOperandKind;
@@ -460,7 +461,7 @@ fn token_form_lane_opening(opening: &[u8], relation: u16, parameter: u16) -> Fea
     };
     let name = |bytes: &mut Vec<u8>, name: &str| {
         bytes.extend_from_slice(&(0x8000 | NAME_CLASS).to_le_bytes());
-        bytes.extend_from_slice(&[0xff, 0xfe, 0xff]);
+        bytes.extend_from_slice(&STRING_MARKER);
         bytes.push(u8::try_from(name.encode_utf16().count()).unwrap());
         for unit in name.encode_utf16() {
             bytes.extend_from_slice(&unit.to_le_bytes());
