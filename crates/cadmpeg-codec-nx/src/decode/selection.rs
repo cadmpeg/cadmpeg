@@ -9,7 +9,7 @@
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::BodyId;
-use cadmpeg_ir::topology::body_reach::{BodyIndex, ReachedIds, UsedRecord};
+use cadmpeg_ir::queries::body_reach::{BodyIndex, ReachedIds, UsedRecord};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::current_bodies::{exported_streams, stated_colors, RecordSelection, StatedColors};
@@ -98,6 +98,7 @@ pub(super) fn bodies_of_streams(ir: &CadIr, streams: &BTreeSet<usize>) -> BTreeS
 }
 
 pub(super) const RMFASTLOAD_MEMBERSHIP_SELECTOR: &str = "rmfastload_object_id_membership";
+pub(super) const TERMINAL_FEATURE_BODY_LINEAGE_SELECTOR: &str = "terminal_feature_body_lineage";
 
 use crate::parasolid::body_stream_index;
 
@@ -198,7 +199,7 @@ pub(super) fn apply_preselected_active_body_selection(
                 Some(cadmpeg_core::nonblank_literal!("rmfastload_hits")),
                 cadmpeg_core::nonblank_literal!("rmfastload_active_body_count"),
             ),
-            "terminal_feature_body_lineage" => (
+            TERMINAL_FEATURE_BODY_LINEAGE_SELECTOR => (
                 None,
                 cadmpeg_core::nonblank_literal!("feature_terminal_body_count"),
             ),
@@ -262,7 +263,12 @@ pub(super) fn select_terminal_feature_bodies(
     else {
         return false;
     };
-    apply_preselected_active_body_selection(ir, &selected, "terminal_feature_body_lineage", None)
+    apply_preselected_active_body_selection(
+        ir,
+        &selected,
+        TERMINAL_FEATURE_BODY_LINEAGE_SELECTOR,
+        None,
+    )
 }
 
 fn prune_inactive_topology(ir: &mut CadIr, selected: &BTreeSet<BodyId>) {

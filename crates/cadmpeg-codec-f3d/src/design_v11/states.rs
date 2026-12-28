@@ -102,6 +102,7 @@ use cadmpeg_core::decode::{
 };
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::evaluation::{
     BaseChain, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
@@ -112,7 +113,7 @@ use cadmpeg_ir::design::names::NameEntry;
 use cadmpeg_ir::design::ops::shared::JointKind;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::design::selection::Picks;
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
@@ -120,12 +121,12 @@ use cadmpeg_ir::geometry::{
     SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId, UnknownId};
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::native::{native_record_id, NativeToken};
 #[cfg(test)]
 use cadmpeg_ir::queries::state_view::ResolvedStateView;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::{ArenaRecord, EntitySchema};
-use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{RetainedSourceRecord, SourceFidelity};
 use std::rc::Rc;
 use std::sync::{
@@ -5272,24 +5273,35 @@ impl<'r> Reader<'r, '_> {
                     merged.sort_unstable();
                     let mut batch = Vec::with_capacity(wave_cap.min(merged.len()));
                     let mut heavy_in_wave = held_heavy.len();
+                    let mut heavy_raw_bytes: u64 = held_heavy
+                        .keys()
+                        .map(|&i| u64_from_index(histories[i].blob.len()))
+                        .sum();
                     for candidate in merged {
                         if batch.len() >= wave_cap {
                             break;
                         }
                         let is_heavy_candidate = remaining_heavy.contains(&candidate);
                         if is_heavy_candidate {
-                            if heavy_in_wave >= heavy_wave_cap && !batch.is_empty() {
-                                break;
+                            let blob_bytes = u64_from_index(histories[candidate].blob.len());
+                            let Some(next_raw) = heavy_raw_bytes.checked_add(blob_bytes) else {
+                                continue;
+                            };
+                            if heavy_in_wave >= heavy_wave_cap
+                                || (heavy_in_wave > 0 && next_raw > HEAVY_WAVE_RAW_BYTES_CAP)
+                            {
+                                continue;
                             }
                             heavy_in_wave += 1;
+                            heavy_raw_bytes = next_raw;
                         }
                         batch.push(candidate);
                     }
-                    for &i in &batch {
-                        remaining_normal.remove(&i);
-                        remaining_heavy.remove(&i);
-                    }
-                    if batch.len() > 1 {
+                    if batch.len() > 1 && batch.contains(&index) {
+                        for &i in &batch {
+                            remaining_normal.remove(&i);
+                            remaining_heavy.remove(&i);
+                        }
                         let (forks, complete) = speculate_batch(
                             &batch,
                             reach.0,
@@ -7291,8 +7303,8 @@ fn bind(histories: &[History<'_>], tail: &Tail<'_>, state: i64) -> Kind {
     }
 }
 
-const HEAVY_WS_BUDGET: u64 = 512 << 20;
-const MASSIVE_HEAVY_BLOB_BYTES: usize = 16 << 20;
+const HEAVY_WS_BUDGET: u64 = 640 << 20;
+const HEAVY_WAVE_RAW_BYTES_CAP: u64 = 72 << 20;
 const LARGE_HEAVY_BLOB_BYTES: usize = 32 << 20;
 const EXTREME_HEAVY_BLOB_BYTES: usize = 128 << 20;
 
@@ -7313,22 +7325,18 @@ fn heavy_concurrency_plan(
             (2, 8)
         };
         u64_from_index(max_heavy_blob)
-            .checked_mul(6)
-            .map(|ws| ws.max(64 << 20))
+            .checked_mul(7)
+            .map(|ws| (ws / 2).max(64 << 20))
             .and_then(|est_ws| usize::try_from(HEAVY_WS_BUDGET / est_ws).ok())
             .map_or(1, |n| n.clamp(min_cap, max_cap))
     };
-    let heavy_concurrent = (workers / 2).clamp(2, 8).min(workers).min(ws_cap);
-    let heavy_wave_cap = heavy_concurrent.min(if max_heavy_blob >= MASSIVE_HEAVY_BLOB_BYTES {
-        2
-    } else {
-        4
-    });
+    let heavy_concurrent = (workers / 2).clamp(2, 4).min(workers).min(ws_cap);
+    let heavy_wave_cap = heavy_concurrent;
     (heavy_concurrent, heavy_wave_cap)
 }
 
 fn heavy_inner_workers_for(outer_workers: usize, active_heavy: usize) -> usize {
-    (outer_workers / active_heavy.max(1)).clamp(1, 8)
+    (outer_workers / active_heavy.max(1)).clamp(1, 6)
 }
 
 fn release_unpinned_history_raw(source: HistorySource<'_>) {

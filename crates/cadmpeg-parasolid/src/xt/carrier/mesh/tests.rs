@@ -50,18 +50,32 @@ fn a_mirrored_placement_turns_the_corners_with_the_normal() {
         (mirror, 1.0, true),
         (mirror, -2.0, false),
     ] {
-        let placement = Placement {
-            rotation,
-            translation: [3.0, 4.0, 5.0],
-            scale,
-        };
+        let placement = Placement::new(rotation, [3.0, 4.0, 5.0], scale).unwrap();
         assert_eq!(placement.turns_triangles(), turns);
         let mut corners = [[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
         if turns {
             corners.swap(1, 2);
         }
         let [a, b, c] = corners.map(|corner| Vector3::from(placement.apply(corner)));
-        let normal = Vector3::from(placement.orient([0.0, 0.0, 1.0]));
+        let normal = Vector3::from(placement.orient([0.0, 0.0, 1.0]).unwrap());
         assert!((b - a).cross(c - a).dot(normal) > 0.0);
     }
+}
+
+#[test]
+fn non_uniform_scale_transforms_normals_by_normalized_cofactors() {
+    let placement =
+        Placement::new([2.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], [0.0; 3], 1.0).unwrap();
+    let s = std::f64::consts::FRAC_1_SQRT_2;
+    let out = placement.orient([s, s, 0.0]).unwrap();
+    let inv_sqrt_5 = 5.0_f64.sqrt().recip();
+    let expected = [inv_sqrt_5, 2.0 * inv_sqrt_5, 0.0];
+    for (got, want) in out.into_iter().zip(expected) {
+        assert!(
+            (got - want).abs() <= 1.0e-12,
+            "got {out:?}, want {expected:?}"
+        );
+    }
+    assert_eq!(placement.orient([0.0; 3]), Some([0.0; 3]));
+    assert!(Placement::new([0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], [0.0; 3], 1.0).is_err());
 }

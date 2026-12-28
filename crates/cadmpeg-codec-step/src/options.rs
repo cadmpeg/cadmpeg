@@ -7,6 +7,115 @@
 
 use cadmpeg_ir::ids::{RegionId, ShellId};
 
+use crate::dialect::StepSchema;
+
+/// Published AP242 XML schema version for BO-Model (ISO/TS 10303-3001) and
+/// Domain Model (ISO/TS 10303-4442) output documents.
+///
+/// The XML schema version is independent of both the application protocol
+/// edition and the schema edition of any linked Part 21 geometry member.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Ap242XmlSchemaVersion {
+    /// ISO/TS 10303-3001 edition 1 (`bo_model`).
+    BoModelEd1,
+    /// ISO/TS 10303-3001 edition 2 (`bo_model`).
+    BoModelEd2,
+    /// ISO/TS 10303-4442 edition 1/2 (`domain_model`).
+    DomainModelEd1,
+    /// ISO/TS 10303-4442 edition 3 (`domain_model`).
+    DomainModelEd3,
+    /// ISO/TS 10303-4442 edition 4 (`domain_model`).
+    DomainModelEd4,
+    /// ISO/TS 10303-4442 edition 5 (`domain_model`).
+    DomainModelEd5,
+}
+
+impl Ap242XmlSchemaVersion {
+    /// The canonical version label recorded in `xml_schema_version`.
+    #[must_use]
+    pub const fn version_id(self) -> &'static str {
+        match self {
+            Self::BoModelEd1 => "10303-3001-ed-1",
+            Self::BoModelEd2 => "10303-3001-ed-2",
+            Self::DomainModelEd1 => "10303-4442-ed-1",
+            Self::DomainModelEd3 => "10303-4442-ed-3",
+            Self::DomainModelEd4 => "10303-4442-ed-4",
+            Self::DomainModelEd5 => "10303-4442-ed-5",
+        }
+    }
+
+    /// The published XML target namespace URI for this schema version.
+    #[must_use]
+    pub const fn namespace(self) -> &'static str {
+        match self {
+            Self::BoModelEd1 => crate::encodings::BO_MODEL_ED1_NS,
+            Self::BoModelEd2 => crate::encodings::BO_MODEL_ED2_NS,
+            Self::DomainModelEd1 => crate::encodings::DOMAIN_MODEL_ED1_NS,
+            Self::DomainModelEd3 => crate::encodings::DOMAIN_MODEL_ED3_NS,
+            Self::DomainModelEd4 => crate::encodings::DOMAIN_MODEL_ED4_NS,
+            Self::DomainModelEd5 => crate::encodings::DOMAIN_MODEL_ED5_NS,
+        }
+    }
+
+    /// Returns `true` for ISO/TS 10303-3001 BO-Model schema versions.
+    #[must_use]
+    pub const fn is_bo_model(self) -> bool {
+        matches!(self, Self::BoModelEd1 | Self::BoModelEd2)
+    }
+
+    /// Returns `true` for ISO/TS 10303-4442 Domain Model schema versions.
+    #[must_use]
+    pub const fn is_domain_model(self) -> bool {
+        !self.is_bo_model()
+    }
+
+    /// Parses a `xml_schema_version` string recorded during decode.
+    #[must_use]
+    pub fn from_version_id(version_id: &str) -> Option<Self> {
+        match version_id {
+            "10303-3001-ed-1" => Some(Self::BoModelEd1),
+            "10303-3001-ed-2" => Some(Self::BoModelEd2),
+            "10303-4442-ed-1" => Some(Self::DomainModelEd1),
+            "10303-4442-ed-3" => Some(Self::DomainModelEd3),
+            "10303-4442-ed-4" => Some(Self::DomainModelEd4),
+            "10303-4442-ed-5" => Some(Self::DomainModelEd5),
+            _ => None,
+        }
+    }
+}
+
+/// Options controlling AP242 BO-Model XML (`step:ap242-bo-model-xml`) and
+/// Domain Model XML (`step:ap242-domain-model-xml`) package exports.
+///
+/// The XML schema version, application protocol edition, and linked Part 21
+/// member edition are configured independently.
+#[derive(Debug, Clone, Default)]
+pub struct StepXmlWriteOptions {
+    /// Explicit XML schema version to declare on the root `<Uos>` element.
+    ///
+    /// When `None`, preserves the source `xml_schema_version` when it matches
+    /// the requested target family, or defaults to
+    /// [`Ap242XmlSchemaVersion::BoModelEd2`] for BO-Model XML and
+    /// [`Ap242XmlSchemaVersion::DomainModelEd5`] for Domain Model XML.
+    pub schema_version: Option<Ap242XmlSchemaVersion>,
+    /// Application protocol edition label recorded independently of the XML
+    /// schema version and linked Part 21 member edition.
+    pub application_protocol_edition: Option<String>,
+    /// Explicit Part 21 schema edition used when writing linked `.stp` geometry
+    /// members inside the package.
+    ///
+    /// When `None`, preserves each part's declared source Part 21 edition
+    /// when writable, or defaults to [`StepSchema::Ap242Edition3`].
+    pub part21_schema: Option<StepSchema>,
+    /// Archive member path for the root XML document (e.g. `"assembly.stpx"`).
+    ///
+    /// When `None`, defaults to `"<sanitized_product_name>.stpx"`.
+    pub root_member_name: Option<String>,
+    /// When `true`, emit standalone XML bytes instead of a ZIP package
+    /// containing `stpa.ini`, the root XML document, and linked `.stp` parts.
+    pub standalone_xml: bool,
+}
+
 /// Metadata written to the STEP `FILE_NAME` and `FILE_DESCRIPTION` header records.
 ///
 /// Default values produce deterministic output. They identify the file as
@@ -60,6 +169,8 @@ pub struct StepWriteOptions {
     /// additional loops on the face remain inner bounds. Spheres are left as
     /// stated.
     pub add_periodic_seams: bool,
+    /// Options for AP242 BO-Model XML and Domain Model XML package exports.
+    pub xml: StepXmlWriteOptions,
 }
 
 /// The roles of the shells of one solid region.
@@ -103,6 +214,7 @@ impl Default for StepWriteOptions {
             preserve_source_product_ids: false,
             region_shells: Vec::new(),
             add_periodic_seams: false,
+            xml: StepXmlWriteOptions::default(),
         }
     }
 }

@@ -17,7 +17,7 @@ use cadmpeg_ir::design::stated_relation::{
 };
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::scalar::FinitePoint2;
 
 use super::Incidence;
 use crate::design::sketches::{runs_clockwise, SketchEntity as Stored};

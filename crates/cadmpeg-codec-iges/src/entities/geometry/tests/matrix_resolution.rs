@@ -173,7 +173,7 @@ fn spline_range_roundoff_below_minimum_resolution_near_zero_knot_is_clamped() {
     assert_eq!(
         clamped.ir().geometry.edges[0]
             .param_range()
-            .map(cadmpeg_ir::units::FiniteVector::get),
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([0.0, 10.0])
     );
 

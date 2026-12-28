@@ -5,7 +5,7 @@
 use super::*;
 use cadmpeg_ir::design::ops::sketch::SketchLoop;
 use cadmpeg_ir::design::selection::{BoundaryUse, Fragment};
-use cadmpeg_ir::document::read::ReadOptions;
+use cadmpeg_ir::read::ReadOptions;
 
 const LOOP_REGION: &str = "design.sketchloopregion";
 

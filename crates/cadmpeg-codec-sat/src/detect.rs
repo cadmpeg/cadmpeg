@@ -185,7 +185,7 @@ pub(crate) fn inspect(
     if let Some(loss) = crate::dialect::dialect_loss(&kernel) {
         losses.push(loss);
     }
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         cadmpeg_core::dialect::DialectLayers::of(matched).with(kernel)?,
         cadmpeg_ir::ContainerKind::Stream,
         vec![ContainerEntry {

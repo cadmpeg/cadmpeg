@@ -8,15 +8,13 @@ use cadmpeg_ir::eval::edge_range::{canonical_conic_range, seam_allowance, snap_t
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::analytic::DegenerateCurve;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{CurveId, PcurveId, VertexId};
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::{
-    CoedgeUseCurve, Edge, EdgeCarrier, IncreasingParameterInterval, ParameterInterval, PcurveUse,
-    Point, Sense,
-};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector};
+use cadmpeg_ir::scalar::{IncreasingParameterInterval, ParameterInterval};
+use cadmpeg_ir::topology::{CoedgeUseCurve, Edge, EdgeCarrier, PcurveUse, Point, Sense};
 
 use super::dense::{ReachableBits, RecordKind, RecordTableView};
 use super::emit::{clamp_to_knot_domain, CoedgeDecodeInputs};
@@ -153,8 +151,8 @@ const EDGE_DOMAIN_ROUNDING: f64 = 1.0e-9;
 
 pub(super) fn nurbs_domain(curve: &Curve) -> Option<IncreasingParameterInterval> {
     match &curve.geometry {
-        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
-            cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) if !nurbs.periodic() => {
+            cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
         }
         _ => None,
     }
@@ -198,11 +196,11 @@ pub(super) fn is_collapsed(edge: &Record, kind_of: impl FnOnce(i64) -> Option<Re
         }
 }
 
-/// Whether a record is a plain `edge` without a curve that starts and ends at
-/// one vertex ([spec §6.3](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/asm.md#63-analytic-curve-byte-layouts)).
+/// Whether a record is an `edge` or `tedge` without a curve that starts and
+/// ends at one vertex ([spec §6.3](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/asm.md#63-analytic-curve-byte-layouts)).
 pub(super) fn is_point_edge(kind: RecordKind, record: &Record) -> bool {
-    kind == RecordKind::Edge
-        && matches!(record.tokens.get(8), Some(Token::Ref(curve)) if *curve < 0)
+    kind.is_edge()
+        && matches!(record.chunk(8), Some(Token::Ref(curve)) if *curve < 0)
         && record.ref_at(3).is_some()
         && record.ref_at(3) == record.ref_at(5)
 }

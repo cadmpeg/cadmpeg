@@ -270,32 +270,36 @@ impl<'ctx, 'arena> EvaluationAdmission<'ctx, 'arena> {
     }
 
     #[inline]
-    pub(super) fn work(self, count: usize) -> Result<(), EvaluationRefusal> {
+    fn counted_work_slice(self) -> Option<&'ctx WorkBudget> {
         match self {
             Self::WorkSlice(EvaluationWorkSlice {
                 policy: WorkSlicePolicy::Session { work, .. } | WorkSlicePolicy::Standalone(work),
-            }) if !work.charge_by(count) => Err(self.exhausted()),
-            _ => Ok(()),
-        }
-    }
-
-    #[inline]
-    pub(super) fn counted_work(self) -> Option<usize> {
-        match self {
-            Self::WorkSlice(EvaluationWorkSlice {
-                policy: WorkSlicePolicy::Session { work, .. } | WorkSlicePolicy::Standalone(work),
-            }) => Some(work.consumed()),
+            }) => Some(work),
             _ => None,
         }
     }
 
     #[inline]
+    pub(super) fn work(self, count: usize) -> Result<(), EvaluationRefusal> {
+        if self
+            .counted_work_slice()
+            .is_some_and(|work| !work.charge_by(count))
+        {
+            return Err(self.exhausted());
+        }
+        Ok(())
+    }
+
+    #[inline]
+    pub(super) fn counted_work(self) -> Option<usize> {
+        self.counted_work_slice().map(WorkBudget::consumed)
+    }
+
+    #[inline]
     pub(super) fn work_allowance(self) -> usize {
-        match self {
-            Self::WorkSlice(EvaluationWorkSlice {
-                policy: WorkSlicePolicy::Session { work, .. } | WorkSlicePolicy::Standalone(work),
-            }) => work.remaining(),
-            _ => usize::MAX,
+        match self.counted_work_slice() {
+            Some(work) => work.remaining(),
+            None => usize::MAX,
         }
     }
 
@@ -304,11 +308,10 @@ impl<'ctx, 'arena> EvaluationAdmission<'ctx, 'arena> {
             .context()
             .and_then(DecodeContext::resource_refusal)
             .map(EvaluationRefusal::ResourceLimit);
-        match self {
-            Self::WorkSlice(EvaluationWorkSlice {
-                policy: WorkSlicePolicy::Session { work, .. } | WorkSlicePolicy::Standalone(work),
-            }) if work.exhausted() => refusal.or(Some(EvaluationRefusal::WorkExhausted)),
-            _ => refusal,
+        if self.counted_work_slice().is_some_and(WorkBudget::exhausted) {
+            refusal.or(Some(EvaluationRefusal::WorkExhausted))
+        } else {
+            refusal
         }
     }
 
@@ -653,7 +656,7 @@ mod tests {
         admission: EvaluationAdmission<'_, '_>,
         levels: usize,
         work: &WorkBudget,
-    ) -> Result<crate::units::FinitePoint3, EvaluationFailure<crate::math::Point3>> {
+    ) -> Result<crate::scalar::FinitePoint3, EvaluationFailure<crate::math::Point3>> {
         let (ir, curve) = doubling_model(levels);
         let index = crate::index::ModelIndex::build(&ir);
         admission.within_model_work(work, |admission| {

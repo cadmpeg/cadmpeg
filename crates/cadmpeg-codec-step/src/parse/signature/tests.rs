@@ -1,7 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::default_trait_access)]
-use super::validate_detached_cms;
+use super::{validate_detached_cms, SigErr};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
+
+fn check_cms(cms: &[u8]) -> Result<(), &'static str> {
+    crate::test_support::with_service_context(cms, |bytes, ctx| {
+        validate_detached_cms(bytes, ctx).map_err(|err| match err {
+            SigErr::Syntax(message) => message,
+            SigErr::Resource(_) => "resource limit",
+        })
+    })
+}
 
 struct SignatureView {
     span: std::ops::Range<usize>,
@@ -62,7 +71,7 @@ const BER_CMS_INDEFINITE: &[u8] = &[
 
 #[test]
 fn accepts_cms_ber_indefinite_lengths() {
-    assert_eq!(validate_detached_cms(BER_CMS_INDEFINITE), Ok(()));
+    assert_eq!(check_cms(BER_CMS_INDEFINITE), Ok(()));
 }
 
 #[test]
@@ -90,10 +99,7 @@ fn rejects_embedded_content() {
         0x03, 0x04, 0x02, 0x01, 0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01,
         0x01, 0x01, 0x05, 0x00, 0x04, 0x00,
     ];
-    assert_eq!(
-        validate_detached_cms(&cms),
-        Err("CMS SignedData is not detached")
-    );
+    assert_eq!(check_cms(&cms), Err("CMS SignedData is not detached"));
 }
 
 #[test]
@@ -183,7 +189,35 @@ fn real_detached_cms_witness_remains_structural_after_source_tampering() {
         b'X',
     );
     assert_eq!(cms.len(), 1324);
-    assert_eq!(super::validate_detached_cms(&cms), Ok(()));
+    assert_eq!(check_cms(&cms), Ok(()));
+}
+
+#[test]
+fn deeply_nested_indefinite_ber_hits_recursion_limit() {
+    let depth = 128;
+    let mut cms = vec![
+        0x30, 0x80, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x02, 0xa0, 0x80,
+        0x30, 0x80, 0x02, 0x01, 0x01, 0x31, 0x80, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01,
+        0x65, 0x03, 0x04, 0x02, 0x01, 0x00, 0x00, 0x30, 0x80, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86,
+        0xf7, 0x0d, 0x01, 0x07, 0x01, 0x00, 0x00, 0xa0, 0x80,
+    ];
+    for _ in 0..depth {
+        cms.extend_from_slice(&[0x30, 0x80]);
+    }
+    for _ in 0..depth {
+        cms.extend_from_slice(&[0x00, 0x00]);
+    }
+    cms.extend_from_slice(&[0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+    let mut policy = cadmpeg_core::decode::DecodePolicy::service();
+    policy.limits.max_recursion_depth = 16;
+    let result = crate::test_support::with_policy_context(&cms, &policy, |bytes, ctx| {
+        validate_detached_cms(bytes, ctx)
+    });
+    assert!(matches!(
+        result,
+        Err(SigErr::Resource(cadmpeg_core::CodecError::ResourceLimit(limit)))
+            if limit.dimension == cadmpeg_core::decode::ResourceDimension::RecursionDepth
+    ));
 }
 
 #[test]

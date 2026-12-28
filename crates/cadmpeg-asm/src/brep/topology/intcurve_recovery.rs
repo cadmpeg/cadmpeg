@@ -458,7 +458,7 @@ impl<'a> LiftedPcurve<'a> {
         negate: bool,
         domain: [f64; 2],
     ) -> Option<Self> {
-        let knots = cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
+        let knots = cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain(
             pcurve.degree(),
             pcurve.knots(),
             pcurve.pole_rows().count(),
@@ -484,12 +484,7 @@ impl<'a> LiftedPcurve<'a> {
     fn at(&self, ctx: &DecodeContext<'_>, t: f64) -> Result<Option<Point3>, CodecError> {
         let sign = if self.negate { -1.0 } else { 1.0 };
         let u = (sign * t).clamp(self.knots[0], self.knots[1]);
-        let Some(uv) = settled(cadmpeg_ir::eval::decode::pcurve_uv(ctx, &self.geometry, u))? else {
-            return Ok(None);
-        };
-        let uv = uv.get();
-        let point = cadmpeg_ir::eval::decode::surface_point(ctx, self.surface, uv.u, uv.v);
-        Ok(settled(point)?.map(cadmpeg_ir::units::FinitePoint3::get))
+        crate::brep::line_pcurves::eval_pcurve_on_surface(ctx, &self.geometry, self.surface, u)
     }
 }
 
@@ -1127,7 +1122,7 @@ fn span_residuals(
         let mut residual = 0.0_f64;
         for fraction in [0.25, 0.5, 0.75] {
             let t = pair[0] + (pair[1] - pair[0]) * fraction;
-            let point = cadmpeg_ir::eval::decode::curve_point_solved(ctx, &solved, t);
+            let point = cadmpeg_ir::eval::decode::curve_point(ctx, &solved, t);
             let Some(point) = settled(point)? else {
                 return Ok(None);
             };
@@ -1176,8 +1171,8 @@ fn verify_candidate(
             Sense::Reversed => &solved_rev,
         };
         let eval_pt = |t: f64| -> Result<Option<Point3>, CodecError> {
-            let point = cadmpeg_ir::eval::decode::curve_point_solved(ctx, solved, t);
-            Ok(settled(point)?.map(cadmpeg_ir::units::FinitePoint3::get))
+            let point = cadmpeg_ir::eval::decode::curve_point(ctx, solved, t);
+            Ok(settled(point)?.map(cadmpeg_ir::scalar::FinitePoint3::get))
         };
         let (Some(at_start), Some(at_end)) = (eval_pt(range[0])?, eval_pt(range[1])?) else {
             return Ok(false);
@@ -1291,7 +1286,7 @@ mod tests {
             .map(|span| {
                 fractions.iter().fold(0.0_f64, |worst, fraction| {
                     let at = span[0] + (span[1] - span[0]) * fraction;
-                    let p = cadmpeg_ir::eval::decode::curve_point_solved(ctx, &solved, at)
+                    let p = cadmpeg_ir::eval::decode::curve_point(ctx, &solved, at)
                         .unwrap()
                         .get();
                     worst
@@ -1379,7 +1374,8 @@ mod tests {
             .map(|&angle| {
                 let p = crossing(angle, radii);
                 let u = (-p.x).atan2(p.y);
-                cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(u, p.z)).unwrap()
+                cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(u, p.z))
+                    .unwrap()
             })
             .collect::<Vec<_>>();
         let mut knots = vec![angles[0]];
@@ -1487,7 +1483,7 @@ mod tests {
             let solved = SolvedCurveGeometry::Nurbs(curve);
             let at = |step: u32| {
                 let parameter = range * f64::from(step) / 400.0;
-                cadmpeg_ir::eval::decode::curve_point_solved(ctx, &solved, parameter)
+                cadmpeg_ir::eval::decode::curve_point(ctx, &solved, parameter)
                     .unwrap()
                     .get()
             };
@@ -1603,7 +1599,7 @@ mod tests {
             assert_eq!(found, way, "{turn} {range}");
             let solved = SolvedCurveGeometry::Nurbs(curve);
             let at = with_context(|ctx| {
-                cadmpeg_ir::eval::decode::curve_point_solved(ctx, &solved, 0.5 * range)
+                cadmpeg_ir::eval::decode::curve_point(ctx, &solved, 0.5 * range)
                     .unwrap()
                     .get()
             });

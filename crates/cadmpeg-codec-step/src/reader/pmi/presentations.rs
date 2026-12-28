@@ -991,9 +991,9 @@ impl Reader<'_, '_> {
     fn tip_first(
         &self,
         leader: u64,
-        mut path: Vec<cadmpeg_ir::units::FiniteVector<2>>,
+        mut path: Vec<cadmpeg_ir::scalar::FiniteVector<2>>,
         placement: Option<&Placement>,
-    ) -> Vec<cadmpeg_ir::units::FiniteVector<2>> {
+    ) -> Vec<cadmpeg_ir::scalar::FiniteVector<2>> {
         let exchange = self.source.exchange;
         let terminators = exchange.entities_any(&["LEADER_TERMINATOR", "TERMINATOR_SYMBOL"]);
         for (_, record) in terminators {

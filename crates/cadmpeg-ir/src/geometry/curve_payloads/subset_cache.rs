@@ -11,7 +11,7 @@ use crate::geometry::analytic::{
 use crate::geometry::{PlacedCurve, SolvedCurveGeometry};
 use crate::math::{Point3, Vector3};
 use crate::scalar::FiniteReal;
-use crate::units::OrthonormalFrame3;
+use crate::scalar::OrthonormalFrame3;
 
 impl SubsetCurveConstruction {
     /// The source geometry reparameterized onto this subset's local

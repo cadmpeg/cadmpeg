@@ -100,8 +100,13 @@ pub(super) fn project<'a>(
         let Some((object, end, source)) = source_and_object else {
             apply(
                 &mut ir.design.features[index],
-                Err((SolidEdgeLossCode::FeatureKindUnknown,
-                    "part-copy first source slot does not name a readable CLSID_JMPartReference; the operation stays native".to_owned())),
+                Err((
+                    SolidEdgeLossCode::FeatureKindUnknown,
+                    format!(
+                        "part-copy feature object {:#x}: first source slot does not name a readable CLSID_JMPartReference; the operation stays native",
+                        entry.object
+                    ),
+                )),
                 losses,
             );
             continue;

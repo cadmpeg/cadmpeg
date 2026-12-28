@@ -273,3 +273,21 @@ fn a_big_endian_wide_reference_selects_its_entry() {
         [(2, Some(("Pad", true))), (3, Some(("Pad", false)))]
     );
 }
+
+#[test]
+fn a_truncated_real_list_becomes_other_instead_of_a_partial_list() {
+    let mut run = Run::new(&[]);
+    run.identity(1).head("Pad", 10);
+    run.identity(2)
+        .name("Values")
+        .selector(7)
+        .raw(&[0xe8, 0xe0, 0x07, 0x01, 0x84, 0xe6])
+        .raw(&2.5_f64.to_le_bytes())
+        .raw(&[0xfe]);
+    let bytes = run.closed();
+    let records = read(&bytes);
+    assert_eq!(
+        value(&records.records[1], "Values"),
+        Some(&FieldValue::Other)
+    );
+}

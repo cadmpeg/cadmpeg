@@ -27,8 +27,11 @@ impl ZipBytes for SeekBytes<'_, '_, '_> {
         let mut bytes = self
             .ctx
             .alloc_filled(length, 0_u8, "ZIP detection metadata bytes")?;
-        self.source.seek(SeekFrom::Start(start))?;
-        self.source.read_exact(&mut bytes)?;
+        if read_up_to(self.source, start, &mut bytes)? < length {
+            return Err(CodecError::malformed(
+                "ZIP source ends before its last record",
+            ));
+        }
         Ok(Cow::Owned(bytes))
     }
 }
@@ -149,22 +152,22 @@ fn read_inner(
         usize::try_from(length).map_or(FOOTER_WINDOW, |length| length.min(FOOTER_WINDOW));
     let tail_start = length - u64_from_index(tail_len);
     let (candidates, mut records) = candidates(&bytes.read(tail_start, tail_len)?, tail_start);
-    let directory = sole(&candidates, |candidate| {
-        let Some(claim) = candidate.claim(&mut bytes, &mut records)? else {
-            return Ok(Err(CodecError::malformed("ZIP64 end record is absent")));
-        };
-        let Some(extent) = frame_directory(&mut bytes, &claim, |_, _, _, _| Ok(()))? else {
-            return Ok(Err(CodecError::malformed("ZIP directory is not framed")));
-        };
+    let mut directory_of = |candidate: &Candidate| -> Result<Directory, CodecError> {
+        let claim = candidate
+            .claim(&mut bytes, &mut records)?
+            .ok_or_else(|| CodecError::malformed("ZIP64 end record is absent"))?;
+        let extent = frame_directory(&mut bytes, &claim, |_, _, _, _| Ok(()))?
+            .ok_or_else(|| CodecError::malformed("ZIP directory is not framed"))?;
         let image = directory_image(&mut bytes, candidate, extent.start, claim.end)?;
-        match preflight_central_directory(ctx, &image) {
-            Ok(_) => Ok(Ok(Directory {
-                image,
-                archive_offset: extent.archive_offset,
-            })),
-            Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-            Err(error) => Ok(Err(error)),
-        }
+        preflight_central_directory(ctx, &image)?;
+        Ok(Directory {
+            image,
+            archive_offset: extent.archive_offset,
+        })
+    };
+    let directory = sole(&candidates, |candidate| match directory_of(candidate) {
+        Err(error) if error.is_fatal() => Err(error),
+        directory => Ok(directory),
     })?;
     Ok(match directory {
         Sole::One(directory) => Some(directory),

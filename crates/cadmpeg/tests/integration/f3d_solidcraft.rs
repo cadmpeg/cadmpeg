@@ -35,9 +35,9 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+use cadmpeg_ir::scalar::ParameterInterval;
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
-use cadmpeg_ir::topology::ParameterInterval;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use cadmpeg_test_support::design;
 
 fn scaled(p: FinitePoint3) -> FinitePoint3 {

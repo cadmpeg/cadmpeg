@@ -168,8 +168,13 @@ fn described_levels<'a>(
             entry.entity_type == 406 && entry.form == 3 && sources.admitted.contains(sequence)
         })
         .filter_map(|(sequence, entry)| {
-            let text = sources.records.get(sequence)?.string(3)?;
-            (!text.is_empty()).then_some((*entry, text))
+            let record = sources.records.get(sequence)?;
+            match crate::entities::properties::property_value(3, record)? {
+                crate::entities::properties::PropertyValue::LevelFunction(text) => {
+                    Some((*entry, text))
+                }
+                _ => None,
+            }
         })
 }
 

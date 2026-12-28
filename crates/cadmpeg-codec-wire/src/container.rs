@@ -182,7 +182,7 @@ pub(crate) fn summary(
         header.dialect.product().label(),
         header.version_text
     )];
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         dialect::layers(header.dialect, declared_entries(header)),
         ContainerKind::Binary,
         entries,

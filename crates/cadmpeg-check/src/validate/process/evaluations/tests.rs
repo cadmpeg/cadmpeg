@@ -335,3 +335,21 @@ fn a_removal_states_feature_is_a_material_removal_feature() {
     );
     assert_no_process_finding(&removal(FeatureOperation::MaterialRemoval));
 }
+
+#[test]
+fn a_process_state_base_in_an_unstated_scope_skips_missing_current() {
+    let mut ir = document();
+    ir.design.scopes[0].unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+    if let Some(content) = &mut ir.process.states[1].content {
+        content.base = ProcessBase::Design(StateBase::Current(
+            cadmpeg_ir::test_support::design::after("extrude"),
+        ));
+    }
+    assert!(
+        !process_findings(&ir)
+            .iter()
+            .any(|finding| finding.rule.as_str() == "process.state-base-names-position-no-current"),
+        "{:#?}",
+        process_findings(&ir)
+    );
+}

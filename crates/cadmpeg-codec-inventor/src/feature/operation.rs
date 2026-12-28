@@ -11,24 +11,17 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{
     Angle, Length, NonNegativeLength, NonZeroLength, PositiveAngle, PositiveLength, SlopeAngle,
 };
-use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, NonzeroVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, NonzeroVector3};
 
 use super::maps::{BodyOperand, ProfileRead};
 
 pub(crate) mod operands;
 
 use operands::{Bend, ChamferSize, EdgeRead, FaceRead, FilletSet, Hole, PlateSide};
-
-#[derive(Clone, Copy)]
-pub(crate) enum CombineOp {
-    Cut,
-    Join,
-    Intersect,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BodyBoolean {
@@ -47,6 +40,16 @@ impl BodyBoolean {
             4 => Self::Intersect,
             _ => return None,
         })
+    }
+
+    pub(crate) fn boolean_op(self) -> Option<cadmpeg_ir::design::options::BooleanOp> {
+        use cadmpeg_ir::design::options::BooleanOp;
+        match self {
+            Self::NewBody => None,
+            Self::Cut => Some(BooleanOp::Cut),
+            Self::Join => Some(BooleanOp::Join),
+            Self::Intersect => Some(BooleanOp::Intersect),
+        }
     }
 }
 
@@ -236,7 +239,7 @@ pub(crate) enum Operation {
     Combine {
         target: BodyOperand,
         tools: BodyOperand,
-        op: CombineOp,
+        op: cadmpeg_ir::design::options::BooleanOp,
         keep_tools: bool,
     },
     Trim {
@@ -371,6 +374,7 @@ pub(crate) enum Operation {
         pitch: Option<PositiveLength>,
         standard: Option<NonBlankString>,
         designation: Option<NonBlankString>,
+        decimal_comma_assumed: bool,
     },
     MirrorBodies {
         source: BodyOperand,

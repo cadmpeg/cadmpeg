@@ -16,10 +16,10 @@ use cadmpeg_ir::pmi::{
     PmiValue, PresentationForm,
 };
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::NonzeroVector;
+use cadmpeg_ir::scalar::NonzeroVector;
 
 use super::general_tolerance::{supports_general_tolerance_rule, GeneralScope};
-use super::{ValueFormat, Writer, SHAPE_ASPECT};
+use super::{ValueFormat, Writer, DATUM_FEATURE, SHAPE_ASPECT};
 use crate::geometry;
 use crate::pmi_words;
 use crate::reader::pmi::dimensions::number_format;
@@ -75,7 +75,7 @@ impl<'a> Writer<'_, 'a> {
                         .reduced(annotation, "a part of the path that a length follows");
                 }
                 self.charge_named(annotation, &path);
-                self.semantic_aspect(&path)
+                self.aspect(&path, &[DATUM_FEATURE, SHAPE_ASPECT])
             });
             Ok((shape, path, ends))
         });
@@ -85,6 +85,13 @@ impl<'a> Writer<'_, 'a> {
         };
         let characteristic = self.characteristic(annotation, dimension, &ends, path);
         self.record(annotation, characteristic, shape);
+        self.dimensions.insert(
+            annotation.id.as_str(),
+            super::presentation_check::WrittenDimension {
+                kind: dimension.dimension.clone(),
+                nominal: dimension.literal_nominal(),
+            },
+        );
         let general = if matches!(dimension.tolerance, Some(Tolerance::General)) {
             self.resolve_general_tolerance(annotation, dimension, quantity)
         } else {
@@ -228,8 +235,8 @@ impl<'a> Writer<'_, 'a> {
             for side in [&first, &second] {
                 self.charge_side(annotation, side);
             }
-            let first = self.semantic_aspect(&first);
-            let mut other = self.semantic_aspect(&second);
+            let first = self.aspect(&first, &[DATUM_FEATURE, SHAPE_ASPECT]);
+            let mut other = self.aspect(&second, &[DATUM_FEATURE, SHAPE_ASPECT]);
             if other == first {
                 other = self.new_aspect(SHAPE_ASPECT, &second);
             }
@@ -603,7 +610,7 @@ impl<'a> Writer<'_, 'a> {
     fn orientation(&mut self, direction: &NonzeroVector<3>) -> Option<Ref> {
         let [x, y, z] = *direction.as_raw();
         let along =
-            cadmpeg_ir::units::UnitVector3::normalized(cadmpeg_ir::math::Vector3::new(x, y, z))?;
+            cadmpeg_ir::scalar::UnitVector3::normalized(cadmpeg_ir::math::Vector3::new(x, y, z))?;
         let axis = along.derived_reference();
         let emitter = &mut self.b.emitter;
         let origin = geometry::point(emitter, cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0));

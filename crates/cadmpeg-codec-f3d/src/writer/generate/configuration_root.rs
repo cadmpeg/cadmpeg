@@ -8,7 +8,7 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::{record_residual_unavailable, value_unwritable};
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_lower::capacity::{TextCapacity, TextUnit};
@@ -158,17 +158,17 @@ pub(super) fn plan(
         })
         .cloned()
         .collect::<BTreeSet<_>>();
-    losses.extend(value_unwritable(
+    losses.extend(ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "writes no active row for these active configurations: the document holds no such configuration",
         unmatched,
     ));
-    losses.extend(value_unwritable(
+    losses.extend(ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "writes these configurations inactive, which the stored configuration table names active: a design scope states another row of their table active",
         overridden,
     ));
-    losses.extend(value_unwritable(
+    losses.extend(ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "writes these active configurations inactive: the Design stream holds one DesignConfigurationRoot record, which names another row",
         inactive,
@@ -251,7 +251,7 @@ fn stated_root(
             unread,
         ),
     ] {
-        losses.extend(value_unwritable(
+        losses.extend(ListedExportLoss::ValueUnwritable.note(
             "F3D",
             &format!("writes no DesignConfigurationRoot record that names the row these configuration table documents state active: {reason}"),
             entries,
@@ -275,7 +275,7 @@ fn root(
     let table_id = TABLE_ID.fit(&row.table.id);
     let row_id = ROW_ID.fit(row.row);
     if table_id.text.is_empty() || row_id.text.is_empty() {
-        losses.extend(value_unwritable(
+        losses.extend(ListedExportLoss::ValueUnwritable.note(
             "F3D",
             &format!("writes no DesignConfigurationRoot record for this active configuration: the record stores its table id and row id as UTF-16 text of 1 to {ID_WIDTH} units, and an id is empty"),
             [format!(
@@ -310,7 +310,7 @@ fn root(
                 .map(|(_, table)| table.id.as_str())
                 .collect::<BTreeSet<_>>();
             let unique = unique(&row.table.id, &taken);
-            losses.extend(value_unwritable(
+            losses.extend(ListedExportLoss::ValueUnwritable.note(
                 "F3D",
                 "writes the table id of this active configuration renamed, in the DesignConfigurationRoot record and in its configuration table document: another configuration table document holds the id, and the record names its table by id alone",
                 [format!(
@@ -331,7 +331,7 @@ fn root(
         .collect::<BTreeSet<_>>();
     let written_row_id = if taken.contains(row_id.text) {
         let unique = unique(row.row, &taken);
-        losses.extend(value_unwritable(
+        losses.extend(ListedExportLoss::ValueUnwritable.note(
             "F3D",
             &format!("writes the row id of this active configuration renamed, in the DesignConfigurationRoot record and in its configuration table document: its cut to {ID_WIDTH} UTF-16 units names another row of its table"),
             [format!(
@@ -343,7 +343,7 @@ fn root(
     } else {
         row_id.text.to_owned()
     };
-    losses.extend(value_unwritable(
+    losses.extend(ListedExportLoss::ValueUnwritable.note(
         "F3D",
         &format!("writes the ids of this active configuration cut at a character boundary to {ID_WIDTH} UTF-16 units, in the DesignConfigurationRoot record and in its configuration table document"),
         [
@@ -460,7 +460,7 @@ impl Plan {
         let class_tag = match stated {
             Some(class_tag) => class_tag,
             None => {
-                losses.extend(record_residual_unavailable(
+                losses.extend(ListedExportLoss::RecordResidualUnavailable.note(
                     "F3D",
                     &format!(
                         "writes the MetaStream type row of the DesignConfigurationRoot record that names the active row of these configurations or configuration table documents as the type {} the writer generates, with base type {}, version {} and add-in {}: f3d-open-items.md DR-1063 leaves that type row open",
