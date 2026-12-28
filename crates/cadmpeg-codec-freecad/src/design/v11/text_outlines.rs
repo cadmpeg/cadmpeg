@@ -7,7 +7,7 @@
 //! and one loop region per face. The font file of a text is not read.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::f64::consts::TAU;
+use std::f64::consts::{FRAC_PI_2, TAU};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
@@ -28,6 +28,7 @@ use cadmpeg_ir::ids::{BodyId, EdgeId, LoopId, VertexId};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::{encloses, point_segment_distance, polygon_area_twice};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3};
@@ -47,8 +48,6 @@ use crate::native::id_key;
 const MAX_TEXT_FACES: usize = 4096;
 // resource-cap: MAX_TEXT_CURVES = 4
 const MAX_TEXT_CURVES: usize = 65_536;
-
-const ROUND: f64 = 1e-9;
 
 type Reason = &'static str;
 
@@ -288,8 +287,9 @@ struct Shape {
 struct Ring {
     uses: Vec<Use>,
     corners: Vec<Point2>,
-    low: Point2,
-    high: Point2,
+    samples: Vec<Point2>,
+    area: f64,
+    tolerance: f64,
 }
 
 struct Use {
@@ -298,13 +298,41 @@ struct Use {
 }
 
 impl Ring {
-    fn leaves_out(&self, other: &Self) -> bool {
-        other.corners.iter().any(|corner| {
-            corner.u < self.low.u
-                || corner.u > self.high.u
-                || corner.v < self.low.v
-                || corner.v > self.high.v
-        })
+    fn contains(&self, other: &Self) -> bool {
+        if self.area <= other.area {
+            return false;
+        }
+        let segments = || self.samples.iter().zip(self.samples.iter().cycle().skip(1));
+        let mut any_strictly_inside = false;
+        let mut on_or_inside = |point: Point2| {
+            let on_edge = FinitePoint2::new(point).is_some_and(|p| {
+                segments().any(|(&start, &end)| {
+                    matches!(
+                        [start, end].map(FinitePoint2::new),
+                        [Some(a), Some(b)] if point_segment_distance(p, a, b) <= self.tolerance
+                    )
+                })
+            });
+            if on_edge {
+                return true;
+            }
+            if encloses(self.samples.iter().copied(), point) {
+                any_strictly_inside = true;
+                return true;
+            }
+            false
+        };
+        for (&a, &b) in other
+            .samples
+            .iter()
+            .zip(other.samples.iter().cycle().skip(1))
+        {
+            let mid = Point2::new(a.u.midpoint(b.u), a.v.midpoint(b.v));
+            if !on_or_inside(a) || !on_or_inside(mid) {
+                return false;
+            }
+        }
+        any_strictly_inside
     }
 }
 
@@ -405,7 +433,7 @@ fn rings<'a>(
 
 fn outer(rings: &[Ring]) -> Result<usize, Reason> {
     Nesting::new(rings.len(), |outer, inner| {
-        !rings[outer].leaves_out(&rings[inner])
+        rings[outer].contains(&rings[inner])
     })
     .outermost()
     .ok_or("the outer loop of a face of its stored shape is not certain")
@@ -425,8 +453,9 @@ fn ring<'a>(
     let mut ring = Ring {
         uses: Vec::new(),
         corners: Vec::new(),
-        low: Point2::new(f64::INFINITY, f64::INFINITY),
-        high: Point2::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
+        samples: Vec::new(),
+        area: 0.0,
+        tolerance: 0.0,
     };
     let mut joint = None;
     let mut start = None;
@@ -455,14 +484,19 @@ fn ring<'a>(
         let corners = [flat(from.0)?, flat(to.0)?];
         let Drawing {
             curve,
-            hull,
+            mut hull,
             against,
         } = curve(records, edge, [from.0, to.0], corners, tolerance, flat)?;
-        for point in &hull {
-            ring.low = Point2::new(ring.low.u.min(point.u), ring.low.v.min(point.v));
-            ring.high = Point2::new(ring.high.u.max(point.u), ring.high.v.max(point.v));
-        }
         let reversed = coedge.sense == Sense::Reversed;
+        if reversed {
+            hull.reverse();
+        }
+        for point in hull.into_iter().map(FinitePoint2::get) {
+            if ring.samples.last() != Some(&point) {
+                ring.samples.push(point);
+            }
+        }
+        ring.tolerance = ring.tolerance.max(tolerance);
         let (enters, leaves) = if reversed { (to, from) } else { (from, to) };
         if joint.is_some_and(|before| !joined(records, before, enters)) {
             return Err(OPEN);
@@ -475,6 +509,10 @@ fn ring<'a>(
             reversed: reversed != against,
         });
     }
+    if ring.samples.len() > 1 && ring.samples.last() == ring.samples.first() {
+        ring.samples.pop();
+    }
+    ring.area = polygon_area_twice(&ring.samples).map_or(0.0, |area| area.get().abs());
     match (joint, start) {
         (Some(end), Some(start)) if joined(records, end, start) => Ok(ring),
         _ => Err(OPEN),
@@ -556,19 +594,11 @@ fn curve(
             })) {
                 return Err(APART);
             }
-            let hull = [-1.0, 1.0]
-                .map(|side| {
-                    let reach = side * radius.get();
-                    FinitePoint2::new(Point2::new(center.u + reach, center.v + reach))
-                        .ok_or(OUT_OF_PLANE)
-                })
-                .into_iter()
-                .collect::<Result<Vec<_>, _>>()?;
             let against = circle.frame().axis().as_raw().z < 0.0;
             let [first, last] = range;
             let turn = last - first;
             let whole = ends[0].distance(ends[1].get()) <= tolerance;
-            let curve = if whole && (turn - TAU).abs() <= ROUND {
+            let curve = if whole && (turn - TAU).abs() <= crate::native::FULL_TURN_RAD {
                 PlanarCurve::Circle { center, radius }
             } else if whole || !(0.0..TAU).contains(&turn) {
                 return Err("an arc of its stored shape has no certain length");
@@ -586,6 +616,15 @@ fn curve(
                     end: Angle::new(end).ok_or(OUT_OF_PLANE)?,
                 }
             };
+            let hull = arc_samples(
+                center,
+                radius,
+                x,
+                y,
+                range,
+                matches!(curve, PlanarCurve::Circle { .. }),
+                against,
+            )?;
             Ok(Drawing {
                 curve,
                 hull,
@@ -604,6 +643,49 @@ fn curve(
         }
         _ => Err("a curve of its stored shape is not a line, a circle, or a spline"),
     }
+}
+
+fn arc_samples(
+    center: FinitePoint2,
+    radius: PositiveLength,
+    x: Vector3,
+    y: Vector3,
+    [first, last]: [f64; 2],
+    whole: bool,
+    against: bool,
+) -> Result<Vec<FinitePoint2>, Reason> {
+    let zero = x.y.portable_atan2(x.x);
+    let turn = last - first;
+    let mut params = vec![first];
+    if whole {
+        for step in 1..16 {
+            params.push(first + TAU * f64::from(step) / 16.0);
+        }
+    } else {
+        params.push(first.midpoint(last));
+        params.push(last);
+    }
+    for cardinal in 0..4 {
+        let angle = f64::from(cardinal) * FRAC_PI_2;
+        let raw = if against { zero - angle } else { angle - zero };
+        let offset = (raw - first).rem_euclid(TAU);
+        if offset > 0.0 && offset < turn {
+            params.push(first + offset);
+        }
+    }
+    params.sort_by(f64::total_cmp);
+    params.dedup();
+    params
+        .into_iter()
+        .map(|parameter| {
+            let (sin, cos) = parameter.portable_sin_cos();
+            let point = Point2::new(
+                center.u + radius.get() * (cos * x.x + sin * y.x),
+                center.v + radius.get() * (cos * x.y + sin * y.y),
+            );
+            FinitePoint2::new(point).ok_or(OUT_OF_PLANE)
+        })
+        .collect()
 }
 
 fn is_whole(spline: &NurbsCurve, range: [f64; 2]) -> bool {
