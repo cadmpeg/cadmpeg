@@ -63,6 +63,7 @@ default = [
   "solidcraft",
   "solidedge",
   "step",
+  "svg",
   "u3d",
   "usd",
   "vda",
@@ -117,6 +118,7 @@ slvs = ["cadmpeg-registry/slvs"]
 solidcraft = ["cadmpeg-registry/solidcraft"]
 solidedge = ["cadmpeg-registry/solidedge"]
 step = ["cadmpeg-registry/step", "dep:cadmpeg-codec-step"]
+svg = ["cadmpeg-registry/svg"]
 u3d = ["cadmpeg-registry/u3d"]
 usd = ["cadmpeg-registry/usd"]
 vda = ["cadmpeg-registry/vda"]

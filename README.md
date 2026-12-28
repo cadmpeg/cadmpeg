@@ -79,6 +79,7 @@ See the [CLI guide](crates/cadmpeg/README.md) for all subcommands and options.
 | [Creo View](docs/format-support.md#creo-view-pvz) `.pvz`                                            |   L3  |       ●       |                |
 | [USD](docs/format-support.md#openusd-layers) `.usd` `.usda` `.usdc` `.usdz`                         |   L2  |       ◐       |       ◐        |
 | [eDrawings](docs/format-support.md#solidworks-edrawings-eprt-easm-and-edrw) `.easm` `.edrw` `.eprt` |   L2  |       ◐       |                |
+| [SVG](docs/format-support.md#scalable-vector-graphics-svg) `.svg`                                   |   L2  |       ◐       |                |
 | [JT](docs/format-support.md#siemens-jt-jt) `.jt`                                                    |   L1  |       ◐       |                |
 | [Parasolid](docs/format-support.md#parasolid-transmit-files) `.x_b` `.x_t`                          |   L0  |       ◐       |       ◐        |
 

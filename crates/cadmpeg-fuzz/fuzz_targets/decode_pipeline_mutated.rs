@@ -92,6 +92,9 @@ use cadmpeg_codec_solidedge::SolidEdgeCodec;
 use cadmpeg_codec_step::StepCodec;
 #[cfg(feature = "u3d")]
 use cadmpeg_codec_u3d::U3dCodec;
+
+#[cfg(feature = "svg")]
+use cadmpeg_codec_svg::SvgCodec;
 #[cfg(feature = "usd")]
 use cadmpeg_codec_usd::UsdCodec;
 #[cfg(feature = "vda")]
@@ -226,6 +229,8 @@ fuzz_target!(|data: &[u8]| {
         Box::new(IdxCodec),
         #[cfg(feature = "openscad")]
         Box::new(OpenScadCodec),
+        #[cfg(feature = "svg")]
+        Box::new(SvgCodec),
         #[cfg(feature = "cgr")]
         Box::new(CgrCodec),
         #[cfg(feature = "brep")]

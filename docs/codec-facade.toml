@@ -308,3 +308,10 @@ id = "vda"
 names = ["VdaCodec"]
 fuzz = "absent"
 fuzz_reason = "the codec target calls VdaCodec directly"
+
+
+[[crate]]
+id = "svg"
+names = ["SvgCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls SvgCodec directly"
