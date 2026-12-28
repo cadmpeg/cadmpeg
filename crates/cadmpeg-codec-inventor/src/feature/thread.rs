@@ -138,7 +138,12 @@ pub(crate) fn hole_fields(
     hole_diameter: PositiveLength,
 ) -> Option<HoleThreadFields> {
     let definition = definition(source, label, definitions, super::HOLE_CLASS_ID)?;
+    let scale = match Designation::read(&definition.designation) {
+        Some(Designation::Unified { .. }) => MILLIMETRES_PER_INCH,
+        _ => 1.0,
+    };
     let minor_diameter = decimal(&definition.values[5]).and_then(|value| {
+        let value = value * scale;
         let tolerance = MINOR_DIAMETER_TOLERANCE * hole_diameter.get().max(1.0);
         if (value - hole_diameter.get()).abs() <= tolerance {
             PositiveLength::new(value)

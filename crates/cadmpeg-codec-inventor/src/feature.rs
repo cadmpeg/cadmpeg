@@ -1237,6 +1237,26 @@ fn parse_property(
     Ok(property(version, header, kind))
 }
 
+fn parse_state_property(
+    source: View<'_>,
+    version: u8,
+    record: &str,
+    kind: impl FnOnce(&mut Cursor<'_>) -> Result<PmDcFeaturePropertyKind, CodecError>,
+) -> Result<PmDcFeaturePropertyPayload, CodecError> {
+    let mut cursor = Cursor::new(source);
+    let header = state_content_header(&mut cursor, version)?;
+    let kind = kind(&mut cursor)?;
+    cursor.finish(record)?;
+    Ok(property(version, header, kind))
+}
+
+fn enumeration_fields(
+    cursor: &mut Cursor<'_>,
+    field: &'static str,
+) -> Result<(i16, u16), CodecError> {
+    Ok((cursor.i16(field)?, cursor.u16(field)?))
+}
+
 fn parse_shell_direction(
     _: &DecodeContext<'_>,
     source: View<'_>,
@@ -1251,8 +1271,7 @@ fn parse_enumeration(
     family: PmDcFeatureEnumFamily,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
     parse_property(source, version, "feature enumeration", |cursor| {
-        let type_value = cursor.i16("feature enumeration type value")?;
-        let value = cursor.u16("feature enumeration value")?;
+        let (type_value, value) = enumeration_fields(cursor, "feature enumeration")?;
         Ok(PmDcFeaturePropertyKind::Enumeration {
             family,
             type_value,
@@ -1280,14 +1299,35 @@ enum_parser!(parse_fillet, Fillet);
 enum_parser!(parse_auxiliary_enum, Auxiliary);
 enum_parser!(parse_plate_side, PlateSide);
 
+fn parse_terminated_enumeration(
+    source: View<'_>,
+    version: u8,
+    record: &'static str,
+    family: PmDcFeatureEnumFamily,
+) -> Result<PmDcFeaturePropertyPayload, CodecError> {
+    parse_property(source, version, record, |cursor| {
+        let (type_value, value) = enumeration_fields(cursor, record)?;
+        let terminal = cursor.u32(record)?;
+        if terminal != 0 {
+            return Err(CodecError::malformed(format_args!(
+                "Inventor PmDc {record} terminal value is {terminal}"
+            )));
+        }
+        Ok(PmDcFeaturePropertyKind::Enumeration {
+            family,
+            type_value,
+            value,
+        })
+    })
+}
+
 fn parse_circular_pattern_mode(
     _: &DecodeContext<'_>,
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
     parse_property(source, version, "circular-pattern mode", |cursor| {
-        let type_value = cursor.i16("circular-pattern mode type value")?;
-        let value = cursor.u16("circular-pattern mode value")?;
+        let (type_value, value) = enumeration_fields(cursor, "circular-pattern mode")?;
         let mut values = Vec::new();
         for _ in 0..cursor.remaining() / 4 {
             values.push(cursor.u32("circular-pattern mode extension value")?);
@@ -1305,21 +1345,12 @@ fn parse_chamfer(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    parse_property(source, version, "chamfer enumeration", |cursor| {
-        let type_value = cursor.i16("chamfer enumeration type value")?;
-        let value = cursor.u16("chamfer enumeration value")?;
-        let terminal = cursor.u32("chamfer enumeration terminal")?;
-        if terminal != 0 {
-            return Err(CodecError::malformed(format_args!(
-                "Inventor PmDc chamfer enumeration terminal value is {terminal}"
-            )));
-        }
-        Ok(PmDcFeaturePropertyKind::Enumeration {
-            family: PmDcFeatureEnumFamily::Chamfer,
-            type_value,
-            value,
-        })
-    })
+    parse_terminated_enumeration(
+        source,
+        version,
+        "chamfer enumeration",
+        PmDcFeatureEnumFamily::Chamfer,
+    )
 }
 
 fn parse_wide_enumeration(

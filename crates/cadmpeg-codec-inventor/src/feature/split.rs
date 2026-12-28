@@ -17,8 +17,8 @@ use super::result::FeatureResult;
 use super::{
     parse_enumeration, parse_property, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
     PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload, PmDcFeatureReferenceFamily,
-    ProjectionIndex, PropertyParser, BOUNDARY_PATCH_TYPE, FEATURE_TYPE, PROFILE_SELECTION_TYPE,
-    SURFACE_BODY_TYPE,
+    ProjectionIndex, PropertyParser, BOUNDARY_PATCH_TYPE, FEATURE_TYPE, OBJECT_COLLECTION_TYPE,
+    PROFILE_SELECTION_TYPE, SURFACE_BODY_TYPE,
 };
 use crate::label::{ClassId, PmDcFeatureLabel};
 
@@ -190,16 +190,10 @@ pub(crate) fn noted<'a>(
     else {
         return Err(NativeReason::Slots);
     };
-    let enumeration =
-        |reference: &PmDcReference, type_value: i16| match resolve(reference.index())?.kind {
-            PmDcFeaturePropertyKind::Enumeration {
-                family: PmDcFeatureEnumFamily::Auxiliary,
-                type_value: actual,
-                value,
-            } if actual == type_value => Some(value),
-            _ => None,
-        };
-    let mode = enumeration(mode, 3).ok_or(NativeReason::Control(0))?;
+    let records = Operands(&resolve);
+    let mode = records
+        .enumeration(*mode, SPLIT_ENUM_TYPE, 3)
+        .ok_or(NativeReason::Control(0))?;
     if mode == 1 {
         return trim::definition(source, &resolve, &plane, &sketch).ok_or(NativeReason::Mode(1));
     }
@@ -224,50 +218,35 @@ pub(crate) fn noted<'a>(
     ) {
         return Err(NativeReason::Control(6));
     }
-    let tool_value = enumeration(tool_kind, 4);
-    let PmDcFeaturePropertyKind::References {
-        family: PmDcFeatureReferenceFamily::BoundaryPatch,
-        items: patch_items,
-    } = &resolve(patches.index())
-        .ok_or(NativeReason::Selection(4))?
-        .kind
-    else {
-        return Err(NativeReason::Selection(4));
-    };
-    if !patch_items.references().is_empty() && tool_value != Some(TOOL_SKETCH) {
+    let tool_value = records.enumeration(*tool_kind, TOOL_ENUM_TYPE, 4);
+    let patch_items = records
+        .references(
+            *patches,
+            BOUNDARY_PATCH_TYPE,
+            PmDcFeatureReferenceFamily::BoundaryPatch,
+        )
+        .ok_or(NativeReason::Selection(4))?;
+    if !patch_items.is_empty() && tool_value != Some(TOOL_SKETCH) {
         return Err(NativeReason::Selection(4));
     }
     let body = |reference: PmDcReference| {
         let property = resolve(reference.index())?;
         matches!(property.kind, PmDcFeaturePropertyKind::SurfaceBody { .. }).then(|| property.id())
     };
-    let PmDcFeaturePropertyKind::References {
-        family: PmDcFeatureReferenceFamily::BodySelection,
-        items: targets,
-    } = &resolve(inputs.index())
-        .ok_or(NativeReason::Selection(7))?
-        .kind
-    else {
-        return Err(NativeReason::Selection(7));
-    };
-    let [target] = targets.references() else {
-        return Err(NativeReason::Selection(7));
-    };
-    let target = body(*target).ok_or(NativeReason::Selection(7))?;
-    let PmDcFeaturePropertyKind::References {
-        family: PmDcFeatureReferenceFamily::ObjectCollection,
-        items: outputs,
-    } = &resolve(results.index())
-        .ok_or(NativeReason::Selection(9))?
-        .kind
-    else {
-        return Err(NativeReason::Selection(9));
-    };
-    if outputs.references().len() < 2 {
+    let target = body(records.target(*inputs).ok_or(NativeReason::Selection(7))?)
+        .ok_or(NativeReason::Selection(7))?;
+    let outputs = records
+        .references(
+            *results,
+            OBJECT_COLLECTION_TYPE,
+            PmDcFeatureReferenceFamily::ObjectCollection,
+        )
+        .ok_or(NativeReason::Selection(9))?;
+    if outputs.len() < 2 {
         return Err(NativeReason::Selection(9));
     }
     let mut distinct = HashSet::new();
-    for output in outputs.references() {
+    for output in outputs {
         if !distinct.insert(body(*output).ok_or(NativeReason::Selection(9))?) {
             return Err(NativeReason::Selection(9));
         }

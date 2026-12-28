@@ -634,7 +634,7 @@ fn combine_of_an_empty_tool_collection_states_no_tool() {
     let mut recorded = operation::Operation::Combine {
         target: body_name(SELECTION),
         tools: maps::BodyOperand::set(Vec::new()),
-        op: operation::CombineOp::Join,
+        op: cadmpeg_ir::design::options::BooleanOp::Join,
         keep_tools: false,
     };
     recorded.resolve(

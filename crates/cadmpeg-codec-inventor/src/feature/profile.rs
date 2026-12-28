@@ -1066,12 +1066,21 @@ fn nest_marked(nesting: &Nesting, inner: &[bool]) -> Option<Vec<(usize, Vec<usiz
 
 fn ring_nesting(rings: &[Vec<LoopCurve>]) -> Option<Nesting> {
     Nesting::try_new(rings.len(), |outer, inner| {
-        rings[inner]
-            .iter()
-            .map(|curve| curve.middle())
-            .find(|point| !rings[outer].iter().any(|curve| curve.touches(*point)))
-            .map(|point| encloses(&rings[outer], point))
-            .ok_or(())
+        let mut contained = None;
+        for curve in &rings[inner] {
+            for t in [0.25, 0.5, 0.75] {
+                let point = curve.sample(t);
+                if rings[outer].iter().any(|other| other.touches(point)) {
+                    continue;
+                }
+                let inside = encloses(&rings[outer], point);
+                if contained.is_some_and(|prev| prev != inside) {
+                    return Err(());
+                }
+                contained = Some(inside);
+            }
+        }
+        contained.ok_or(())
     })
     .ok()
 }
@@ -1483,17 +1492,22 @@ impl LoopCurve {
     }
 
     fn middle(self) -> Point2 {
+        self.sample(0.5)
+    }
+
+    fn sample(self, t: f64) -> Point2 {
         match self {
-            Self::Line { start, end } => {
-                Point2::new(start.u.midpoint(end.u), start.v.midpoint(end.v))
-            }
+            Self::Line { start, end } => Point2::new(
+                t.mul_add(end.u - start.u, start.u),
+                t.mul_add(end.v - start.v, start.v),
+            ),
             Self::Arc {
                 center,
                 radius,
                 start_angle,
                 sweep,
-            } => polar(center, radius, sweep.mul_add(0.5, start_angle)),
-            Self::Circle { center, radius } => polar(center, radius, 0.0),
+            } => polar(center, radius, sweep.mul_add(t, start_angle)),
+            Self::Circle { center, radius } => polar(center, radius, TAU * t),
         }
     }
 

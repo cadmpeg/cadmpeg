@@ -14,8 +14,15 @@ use crate::feature::history_states::{Closed, History, Read};
 use crate::kernel::ActiveCarrierState;
 use crate::rse::SegmentKind;
 
+pub(super) fn same_live_owner<G: PartialEq>(
+    previous: &(Option<i64>, G),
+    current: &(Option<i64>, G),
+) -> bool {
+    previous == current
+}
+
 pub(super) struct OpenHistory<'h, 'a> {
-    pub(super) selectors: HashMap<&'h str, Vec<historical::StoredSelector>>,
+    pub(super) selectors: &'h HashMap<String, Vec<historical::StoredSelector>>,
     pub(super) schema: u32,
     pub(super) chain: &'h Closed<'a>,
 }
@@ -31,7 +38,7 @@ pub(super) fn read<'h, 'a>(
     if !historical::supported_schema(carrier.schema) {
         return Ok(None);
     }
-    let selectors = selectors_by_token(ctx, document)?;
+    let selectors = history.selectors_or_init(|| selectors_by_token(ctx, document))?;
     if selectors.len() != 1 {
         return Ok(None);
     }
@@ -45,10 +52,10 @@ pub(super) fn read<'h, 'a>(
     }))
 }
 
-fn selectors_by_token<'a>(
+fn selectors_by_token(
     ctx: &DecodeContext<'_>,
-    document: &'a crate::rse::RseInventory<'_>,
-) -> Result<HashMap<&'a str, Vec<historical::StoredSelector>>, CodecError> {
+    document: &crate::rse::RseInventory<'_>,
+) -> Result<HashMap<String, Vec<historical::StoredSelector>>, CodecError> {
     let mut selectors = HashMap::new();
     for (segment, version, table) in document.readable_tables(&[SegmentKind::PmDc]) {
         let targets = SelectorTargets::of(table, version);
@@ -70,7 +77,7 @@ fn selectors_by_token<'a>(
                 parsed.push(selector);
             }
         }
-        selectors.insert(segment.pair.token.key().as_str(), parsed);
+        selectors.insert(segment.pair.token.key().as_str().to_owned(), parsed);
     }
     Ok(selectors)
 }

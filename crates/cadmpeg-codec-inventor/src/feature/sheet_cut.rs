@@ -51,6 +51,33 @@ pub(super) fn extent(source: &PmDcFeature, index: &ProjectionIndex<'_>) -> Optio
     }
 }
 
+pub(super) fn control_losses(
+    source: &PmDcFeature,
+    index: &ProjectionIndex<'_>,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    let [across, normal] = control_slots(source);
+    let mut losses = Vec::new();
+    let unread: Vec<_> = [(across, "cut_across_bends"), (normal, "cut_normal_to_flat")]
+        .into_iter()
+        .filter_map(|(slot, name)| {
+            let value = super::boolean(source, slot, index);
+            if value == Some(true) && losses.is_empty() {
+                losses.push(self::losses()[1].clone());
+            }
+            value.is_none().then_some(name)
+        })
+        .collect();
+    if !unread.is_empty() {
+        losses.push(
+            crate::loss::InventorLossCode::FeatureSheetMetalCutControlsNative.note(format!(
+                "Sheet-metal Cut control slot(s) for {} do not select a Boolean record and stay unread.",
+                unread.join(", ")
+            )),
+        );
+    }
+    losses
+}
+
 pub(super) fn controls(
     source: &PmDcFeature,
     index: &ProjectionIndex<'_>,

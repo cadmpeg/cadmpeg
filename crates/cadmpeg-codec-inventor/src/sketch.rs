@@ -52,7 +52,7 @@ use point_tail::PointPairedAssociation;
 
 const EPS_SKETCH_LINE_CARRIER_MATCHES_E10: f64 = 1.0e-10;
 const EPS_SKETCH_LINE_ON_CARRIER_CM: f64 = 1.0e-6;
-const EPS_SKETCH_PROJECT_PLACEMENT_E10: f64 = 1.0e-10;
+const EPS_SKETCH_PROJECT_PLACEMENT_E10: f64 = crate::units::EPS_FRAME_TIGHT;
 const EPS_SKETCH_ARC_END_ON_CIRCLE_CM: f64 = 1.0e-6;
 const EPS_SKETCH_ELLIPSE_END_ON_CURVE: f64 = 1.0e-6;
 const MIDPOINT_VALUE_VERSION: u8 = 20;
@@ -4004,7 +4004,10 @@ fn placement_axes(
     let [u_axis, _, normal] = placement.linear_columns();
     let u_axis = u_axis.get().unit()?;
     let normal = normal.get().unit()?;
-    if normal.dot(*direction.unit()?.as_raw()) < 1.0 - EPS_SKETCH_PROJECT_PLACEMENT_E10 {
+    let direction_unit = *direction.unit()?.as_raw();
+    if normal.dot(direction_unit) <= 0.0
+        || normal.cross(direction_unit).norm() > EPS_SKETCH_PROJECT_PLACEMENT_E10
+    {
         return None;
     }
     let origin = placement.translation().get();
@@ -4025,9 +4028,17 @@ pub(crate) fn project_placement(
 }
 
 fn build_profiles(entities: &[&read::ReadEntity]) -> Vec<Vec<read::CurveUse>> {
+    use cadmpeg_ir::math::point_grid::PointGrid;
+    #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+    enum End<'a> {
+        Ref(&'a str),
+        Pos(usize),
+    }
     let mut profiles = Vec::new();
     let mut curves = Vec::new();
-    let mut ends = Vec::new();
+    let mut ref_ends = Vec::new();
+    let mut pt_keys = Vec::new();
+    let mut grid = PointGrid::<_, 2>::new(crate::units::EPS_POINT_MM);
     for (position, entity) in entities.iter().enumerate() {
         if entity.is_construction() || entity.is_point() {
             continue;
@@ -4037,16 +4048,22 @@ fn build_profiles(entities: &[&read::ReadEntity]) -> Vec<Vec<read::CurveUse>> {
             Some(PlanarCurve::Circle { .. } | PlanarCurve::Ellipse { range: None, .. })
         ) || spline::is_closed(&entity.curve);
         if closed {
-            let whole = read::CurveUse {
-                entity: entity.id.clone(),
-                reversed: false,
-            };
-            profiles.push((position, vec![whole]));
-        } else if let (Some(_), [start, end]) =
+            profiles.push((
+                position,
+                vec![read::CurveUse {
+                    entity: entity.id.clone(),
+                    reversed: false,
+                }],
+            ));
+        } else if let (Some(planar), [start, end]) =
             (&entity.curve.planar, entity.endpoint_refs.as_slice())
         {
             curves.push(position);
-            ends.push([start.as_str(), end.as_str()]);
+            ref_ends.push([start.as_str(), end.as_str()]);
+            pt_keys.push(match planar.ends() {
+                Some([a, b]) => [End::Pos(grid.weld(a.get())), End::Pos(grid.weld(b.get()))],
+                None => [End::Ref(start.as_str()), End::Ref(end.as_str())],
+            });
         }
     }
     let is_line = |curve: usize| {
@@ -4055,14 +4072,23 @@ fn build_profiles(entities: &[&read::ReadEntity]) -> Vec<Vec<read::CurveUse>> {
             Some(PlanarCurve::Line { .. })
         )
     };
-    for links in loops(&ends).closed {
-        if links.len() > 1 && bounds_area(&links, is_line) {
-            let uses = links.iter().map(|link| read::CurveUse {
-                entity: entities[curves[link.curve]].id.clone(),
-                reversed: link.reversed,
-            });
-            profiles.push((curves[links[0].curve], uses.collect()));
+    let push = |profiles: &mut Vec<_>,
+                found: Vec<Vec<cadmpeg_ir::design::regions::chains::Link>>| {
+        for links in found {
+            if links.len() > 1 && bounds_area(&links, is_line) {
+                let uses = links.iter().map(|link| read::CurveUse {
+                    entity: entities[curves[link.curve]].id.clone(),
+                    reversed: link.reversed,
+                });
+                profiles.push((curves[links[0].curve], uses.collect()));
+            }
         }
+    };
+    let by_ref = loops(&ref_ends).closed;
+    if by_ref.is_empty() {
+        push(&mut profiles, loops(&pt_keys).closed);
+    } else {
+        push(&mut profiles, by_ref);
     }
     profiles.sort_by_key(|(first, _)| *first);
     profiles.into_iter().map(|(_, uses)| uses).collect()

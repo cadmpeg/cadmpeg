@@ -501,6 +501,7 @@ impl UfrxRecordWire {
         let has_parsed_fields = wire.original_file_name.is_some()
             || wire.caption.is_some()
             || wire.representation.is_some()
+            || wire.legacy_active_design_view.is_some()
             || has_children;
         let has_tail = wire.tail_len != 0 || wire.tail_sha256.is_some();
         let invalid = match wire.state {
@@ -1249,6 +1250,24 @@ mod tests {
             .set_arena(&crate::native::test_ctx(), "ufrx", &[absent])
             .expect("valid test fixture");
         assert!(UfrxRecord::read(&crate::native::test_ctx(), &namespace).is_err());
+
+        let bad_absent = cadmpeg_core::json!({
+            "id": "inventor:ufrx:state#root",
+            "state": "absent",
+            "legacy_active_design_view": "Master",
+            "model_state_count": 0,
+            "reference_count": 0,
+            "embedded_reference_count": 0,
+            "occurrence_count": 0,
+            "tail_len": 0,
+        });
+        namespace
+            .set_arena(&crate::native::test_ctx(), "ufrx", &[bad_absent])
+            .expect("valid test fixture");
+        assert!(
+            UfrxRecord::read(&crate::native::test_ctx(), &namespace).is_err(),
+            "absent UFRx record carrying legacy_active_design_view must fail"
+        );
     }
 }
 

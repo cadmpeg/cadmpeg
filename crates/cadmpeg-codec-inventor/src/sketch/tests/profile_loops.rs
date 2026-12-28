@@ -94,6 +94,39 @@ fn a_curve_with_a_free_end_leaves_the_loop_that_it_hangs_on() {
         loops_of(&square.map(|ends| (test_line(), ends))),
         [[(0, false), (1, true), (2, false), (3, false)]]
     );
-    let divided = [["a", "b"], ["b", "c"], ["c", "d"], ["d", "a"], ["a", "c"]];
-    assert!(loops_of(&divided.map(|ends| (test_line(), ends))).is_empty());
+    let seg = |a: (f64, f64), b: (f64, f64)| PlanarCurve::Line {
+        start: finite_point(a.0, a.1),
+        end: finite_point(b.0, b.1),
+    };
+    let divided = [
+        (seg((0.0, 0.0), (1.0, 0.0)), ["a", "b"]),
+        (seg((1.0, 0.0), (1.0, 1.0)), ["b", "c"]),
+        (seg((1.0, 1.0), (0.0, 1.0)), ["c", "d"]),
+        (seg((0.0, 1.0), (0.0, 0.0)), ["d", "a"]),
+        (seg((0.0, 0.0), (1.0, 1.0)), ["a", "c"]),
+    ];
+    assert!(loops_of(&divided).is_empty());
+}
+
+#[test]
+fn coincident_curves_with_distinct_point_records_close_into_a_profile() {
+    let corners = [(0.0, 0.0), (10.0, 0.0), (10.0, 5.0), (0.0, 5.0)];
+    let entities = (0..4_u32)
+        .map(|i| {
+            let a = corners[i as usize];
+            let b = corners[((i + 1) % 4) as usize];
+            let mut line = test_entity(
+                i,
+                PlanarCurve::Line {
+                    start: finite_point(a.0, a.1),
+                    end: finite_point(b.0, b.1),
+                },
+            );
+            line.endpoint_refs = vec![format!("s{i}"), format!("e{i}")];
+            line
+        })
+        .collect::<Vec<_>>();
+    let profiles = build_profiles(&entities.iter().collect::<Vec<_>>());
+    assert_eq!(profiles.len(), 1);
+    assert_eq!(profiles[0].len(), 4);
 }

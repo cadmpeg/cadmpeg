@@ -691,7 +691,9 @@ fn direction(
             resolve_property(token, geometry.index(), index)?,
             source.save_version_major,
         )?;
-        if vector != axis {
+        if vector.as_raw().dot(*axis.as_raw()) <= 0.0
+            || vector.as_raw().cross(*axis.as_raw()).norm() > EPS_CHAIN_PARALLEL
+        {
             return None;
         }
     }

@@ -58,7 +58,7 @@ pub(super) fn read(
     };
     let properties = crate::record_identity::record_index(&inventory.properties);
     let work = WorkBudget::new(MAX_ATTACHMENT_WORK);
-    let mut signatures = HashMap::new();
+    let mut signatures = HashMap::<_, Vec<(i64, _)>>::new();
     let mut ambiguous = HashSet::new();
     let walked = chain.walk_back_to(0, |state| {
         if !work.charge_by(work_units(plates.len())) {
@@ -124,10 +124,12 @@ pub(super) fn read(
             let Some(signature) = signature else {
                 continue;
             };
-            if signatures
-                .get(&key)
-                .is_some_and(|previous| previous != &signature)
-            {
+            if signatures.get(&key).is_some_and(|previous: &Vec<_>| {
+                previous.len() != signature.len()
+                    || previous.iter().zip(&signature).any(|(a, b)| {
+                        !open_history::same_live_owner(&(Some(a.0), &a.1), &(Some(b.0), &b.1))
+                    })
+            }) {
                 resolved.remove(&key);
                 ambiguous.insert(key);
                 continue;
@@ -156,5 +158,17 @@ pub(super) fn selected_owner(edge: &historical::SelectedEdge) -> Option<i64> {
 }
 
 fn candidate(first_output: Option<u32>, ordinal: u32) -> bool {
-    first_output.is_none_or(|after| after.checked_sub(1) == Some(ordinal))
+    first_output.and_then(|after| after.checked_sub(1)) == Some(ordinal)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_first_output_skips_state_instead_of_scanning_all() {
+        assert!(!candidate(None, 0));
+        assert!(candidate(Some(2), 1));
+        assert!(!candidate(Some(2), 0));
+    }
 }

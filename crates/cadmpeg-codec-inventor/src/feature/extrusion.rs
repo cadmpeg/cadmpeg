@@ -37,14 +37,9 @@ pub(super) fn project(
     }
     let projected = super::project_extrusion(ctx, source, label, index, losses);
     if sheet_cut && matches!(projected, Some(Ok(_))) {
-        let [layout, controls] = super::sheet_cut::losses();
+        let [layout, _] = super::sheet_cut::losses();
         losses.push(layout);
-        if super::sheet_cut::control_slots(source)
-            .into_iter()
-            .any(|slot| boolean(source, slot, index) == Some(true))
-        {
-            losses.push(controls);
-        }
+        losses.extend(super::sheet_cut::control_losses(source, index));
     }
     if projected.is_none() {
         losses.push(operand_loss());

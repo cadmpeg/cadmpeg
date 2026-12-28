@@ -234,8 +234,15 @@ fn prove(
             &path
                 .names
                 .iter()
-                .enumerate()
-                .map(|(at, name)| (*name, path.curves.get(at).copied()))
+                .map(|name| {
+                    (
+                        *name,
+                        path.spans
+                            .iter()
+                            .find(|span| span.name == *name)
+                            .map(|span| span.curve),
+                    )
+                })
                 .collect::<Vec<_>>(),
             path.endpoints,
         )
