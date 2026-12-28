@@ -447,19 +447,21 @@ pub(crate) fn offset_store_named_point<'a>(
             return candidate;
         }
         let old_len = bytes.len();
-        let from = if old_len > NAMED_POINT_JOIN_OVERLAP {
-            old_len - NAMED_POINT_JOIN_OVERLAP
+        let from = if let Some(start) = old_len.checked_sub(NAMED_POINT_JOIN_OVERLAP) {
+            names.retain(|name| name.offset() < start);
+            scalars.retain(|scalar: &ConstructionPayloadScalarField| scalar.offset < start);
+            start
         } else {
+            names.clear();
+            scalars.clear();
             0
         };
-        names.retain(|name| name.offset() < from);
         bytes.extend_from_slice(block);
         names.extend(
             name_field::scan_from(&bytes, from)
                 .into_iter()
                 .map(name_field::NameField::into_owned),
         );
-        scalars.retain(|scalar: &ConstructionPayloadScalarField| scalar.offset < from);
         scalars.extend(construction_payload_scalar_fields_from(&bytes, from));
         let name = names.first()?;
         if name.code().is_some() || parse_positive_decimal_suffix(name.value(), "Point").is_none() {
