@@ -15,6 +15,9 @@ mod registry_golden_admissions;
 #[cfg(all(feature = "rhino", feature = "inventor", feature = "step"))]
 mod container_summaries;
 
+#[cfg(all(feature = "inventor", feature = "sldprt", feature = "solidedge"))]
+mod inventor_companion;
+
 mod repro;
 
 #[cfg(feature = "brep")]

@@ -652,11 +652,11 @@ A 34-property Cut with both sheet Booleans false and a distance extent can omit 
 
 ### EN-02. Presentation documents
 
-**Question.** Which segment families and records define IPN document semantics?
+**Question.** Which record layouts and graph joins define IPN exploded-view tweaks, tweak trails, camera paths, and storyboard timelines?
 
-**Known.** Property metadata can name presentation documents.
+**Known.** The decoder detects and classifies `.ipn` containers as `inventor:ipn` from presentation RSe segment registry types (`Dx*`/`Ipn*`/`Presentation*`), root CLSID `{76283A80-50DD-11D3-A7E3-00C04F79D7BC}`, `Design Tracking Properties` subtype/type metadata, or `Presentation`/`IPN` stream markers, extracts container summary, OLE2 metadata, and external model references, and reports `presentation.tweaks-not-transferred` (and `presentation.models-external` when models are referenced).
 
-**Need.** Presentation records require exact layouts and graph joins.
+**Need.** Presentation tweak, trail, camera, and storyboard records require exact layouts and graph joins before semantic animation or exploded-view transfer.
 
 ## 6. Drawing documents
 

@@ -1,0 +1,97 @@
+<!-- SPDX-License-Identifier: CC-BY-4.0 -->
+
+# BRL-CAD `.g` format specification
+
+## 1. Database generations
+
+BRL-CAD geometry databases (`.g`) exist in two binary generations:
+
+1. **BRL-CAD v5 (`brlcad:v5`).** Big-endian, 8-byte-aligned object records framed by `Magic1 = 0x76` (`'v'`) and `Magic2 = 0x35` (`'5'`). The file opens with an 8-byte Database Layer Header Object (`DLI = 1`, `Major_Type = 0`, `Object_Length = 1` chunk) followed by `_GLOBAL` (an attribute-only metadata object) and application data objects.
+2. **BRL-CAD v4 (`brlcad:v4`).** Legacy sequence of fixed 128-byte big-endian granules opening with an `ID_IDENT` (`'I'`) header granule carrying unit code `0..=9`, version `"v4\0\0\0\0"`, and a 72-byte NUL-terminated database title.
+
+Internal coordinate values in both v5 and v4 are stored in **millimeters**; declared database units (`_GLOBAL` `units` in v5, `i_units` in v4) record the user's preferred local editing/display unit (`local2base` millimeters per local unit).
+
+## 2. BRL-CAD v5 external object framing
+
+Every v5 object record is a contiguous multiple of 8 bytes (`Object_Length * 8`):
+
+| Offset | Type | Field | Meaning |
+| --- | --- | --- | --- |
+| 0 | `u8` | `Magic1` | Opening magic byte (`0x76` = `'v'`). |
+| 1 | `u8` | `HFlags` | Bits `7..6` = `Object_Wid`, bit `5` = `Name_Present`, bits `4..3` = `Name_Wid`, bit `2` = reserved, bits `1..0` = `DLI` (`0` Application Data, `1` Header Object, `2` Free Storage, `3` Reserved). |
+| 2 | `u8` | `AFlags` | Bits `7..6` = `Attr_Wid`, bit `5` = `Attr_Present`, bits `4..3` = reserved, bits `2..0` = `ZZZ` compression (`0` uncompressed, `1` gzip, `2` bzip2). |
+| 3 | `u8` | `BFlags` | Bits `7..6` = `Body_Wid`, bit `5` = `Body_Present`, bits `4..3` = reserved, bits `2..0` = `ZZZ` compression (`0` uncompressed, `1` gzip, `2` bzip2). |
+| 4 | `u8` | `Major_Type` | `0` Reserved, `1` BRL-CAD (`DB5_MAJORTYPE_BRLCAD`), `2` Attribute-Only (`_GLOBAL`), `8` Binary Experimental, `9` Binary Uniform, `10` Binary MIME. |
+| 5 | `u8` | `Minor_Type` | Minor type within `Major_Type`. |
+| 6 | var-uint | `Object_Length` | Total record length in 8-byte chunks (`Object_Wid`: `0` = `u8`, `1` = `u16`, `2` = `u32`, `3` = `u64` big-endian). |
+| ... | optional | `Name` | If `Name_Present`: `Name_Length` (var-uint per `Name_Wid`) + NUL-terminated object name bytes. |
+| ... | optional | `Attributes` | If `Attr_Present`: `Attributes_Length` (var-uint per `Attr_Wid`) + AVS payload. |
+| ... | optional | `Body` | If `Body_Present`: `Body_Length` (var-uint per `Body_Wid`) + object body payload. |
+| ... | `[u8; 0..7]` | `Padding` | Zero padding to `Object_Length * 8 - 1`. |
+| `len - 1` | `u8` | `Magic2` | Closing magic byte (`0x35` = `'5'`). |
+
+### 2.1 Attribute-Value Sets (AVS)
+
+Uncompressed `Attributes` payloads store NUL-terminated key/value strings (`key1\0val1\0key2\0val2\0...\0`) terminated by an empty key (`\0`).
+
+The reserved `_GLOBAL` object (`Major_Type = 2`, `Minor_Type = 0`, `Name = "_GLOBAL"`) carries database-wide keys:
+
+- `title` — human-readable database title.
+- `units` — positive floating-point `local2base` factor (millimeters per local unit, e.g., `1.0` = mm, `25.4` = in, `1000.0` = m).
+- `regionid_colortable` — optional region-ID range color table (`{low high r g b}` entries).
+
+### 2.2 Selected `DB5_MAJORTYPE_BRLCAD` minor types
+
+| Minor | Name | Meaning |
+| --- | --- | --- |
+| `1` | `ID_TOR` | Torus primitive. |
+| `2` | `ID_TGC` | Truncated general cone primitive. |
+| `3` | `ID_ELL` | Ellipsoid primitive. |
+| `4` | `ID_ARB8` | Arbitrary 8-vertex polyhedron. |
+| `6` | `ID_HALF` | Half-space primitive. |
+| `10` | `ID_SPH` | Sphere primitive. |
+| `14` | `ID_ARBN` | Arbitrary N-face convex polyhedron. |
+| `15` | `ID_PIPE` | Pipe / bent tube primitive. |
+| `26` | `ID_SKETCH` | 2D sketch profile. |
+| `27` | `ID_EXTRUDE` | Extrusion of a 2D sketch. |
+| `30` | `ID_BOT` | Bag of Triangles mesh primitive. |
+| `31` | `ID_COMBINATION` | Combination / region / assembly boolean DAG node. |
+| `37` | `ID_BREP` | OpenNURBS B-rep object. |
+| `41` | `ID_PNTS` | Point cloud primitive. |
+
+### 2.3 `ID_BOT` (`Minor_Type = 30`) binary body
+
+| Offset | Type | Field | Meaning |
+| --- | --- | --- | --- |
+| 0 | `u32` BE | `num_vertices` | Number of 3D vertices. |
+| 4 | `u32` BE | `num_faces` | Number of triangular faces. |
+| 8 | `u8` | `orientation` | `1` unoriented, `2` CCW (right-hand rule), `3` CW (left-hand rule; corners `[1]` and `[2]` swapped on CADIR lowering). |
+| 9 | `u8` | `mode` | `1` surface, `2` solid, `3` plate, `4` plate-nocos. |
+| 10 | `u16` BE | `bot_flags` | `0x0001` surface normals present, `0x0004` `f32` coordinates instead of `f64`, `0x0008` texture UVs present. |
+| 12 | `[f64/f32; num_vertices * 3]` | `vertices` | Vertex positions in millimeters. |
+| ... | `[u32; num_faces * 3]` | `faces` | Zero-based vertex index triples. |
+| ... | optional | `plate` | When `mode` is `3` or `4`: `num_faces` thicknesses (`f64`/`f32`) + `ceil(num_faces / 8)` face-mode bitvector bytes. |
+| ... | optional | `normals` | When `bot_flags & 0x0001 != 0`: `num_normals: u32`, `num_face_normals: u32`, normal vectors, and per-face normal index triples. |
+
+### 2.4 `ID_COMBINATION` (`Minor_Type = 31`) binary body
+
+Non-empty combination bodies encode:
+
+1. `wid: u8` (`0..=3`) specifying the byte width (`1, 2, 4, 8`) of the four following big-endian counts: `nmat`, `nleaf`, `leaf_bytes`, `rpn_len`.
+2. `matrices`: `nmat` row-major 4x4 `f64` matrices (`16 * 8 = 128` bytes each) acting on column vectors `v' = M * v`, where `M[15]` is the homogeneous inverse scale factor.
+3. `leaves` (`leaf_bytes` bytes): `nleaf` NUL-terminated member names, each followed by a `wid`-sized matrix index when `nmat > 0` (all-ones sentinel denotes the identity matrix).
+4. `rpn` (`rpn_len` bytes): Reverse Polish Notation expression tokens (`1` leaf, `2` union, `3` intersect, `4` subtract, `5` xor, `6` not). When `rpn_len == 0`, all leaves are implicitly unioned.
+
+## 3. BRL-CAD v4 granule layout
+
+A BRL-CAD v4 database consists of 128-byte big-endian granules. Granule 0 is `ID_IDENT`:
+
+| Offset | Length | Field | Meaning |
+| --- | --- | --- | --- |
+| 0 | 1 | `i_id` | `'I'` (`0x49`, `ID_IDENT`). |
+| 1 | 1 | `i_units` | Unit code: `0` none, `1` mm, `2` cm, `3` m, `4` in, `5` ft, `6` um, `7` km, `8` yd, `9` mi. |
+| 2 | 6 | `i_version` | NUL-padded ASCII `"v4\0\0\0\0"`. |
+| 8 | 72 | `i_title` | NUL-terminated ASCII title string. |
+| 80 | 48 | padding | Reserved filler bytes to 128-byte granule boundary. |
+
+Subsequent granules start with a 1-byte record type (`'S'` solid, `'C'` combination, `'M'` member, `'A'`/`'B'` ARS, `'P'`/`'Q'` polysolid, `'b'`/`'D'` B-spline, `'a'` ARBN, `'p'` pipe, `'K'` sketch, `'X'` extrude, `'F'` free).
