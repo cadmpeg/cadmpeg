@@ -174,16 +174,14 @@ pub(crate) fn decode_fillet_radius_groups(
             continue;
         };
         let mut scope_groups = groups.of_scope(scope).to_vec();
-        if scope.fillet_sets().is_some_and(|sets| {
+        let sets_give_the_laws = scope.fillet_sets().is_some_and(|sets| {
             sets.projects_unweighted_sets(
                 scope_groups
                     .iter()
                     .filter(|group| !group.members().is_empty())
                     .map(|group| group.record_index),
             )
-        }) {
-            continue;
-        }
+        });
         scope_groups.sort_by_key(|group| group.scope_reference_ordinal);
         let scope_owners = scope.referenced_owners(owners).collect::<Vec<_>>();
         let named_owners = scope_owners
@@ -214,6 +212,9 @@ pub(crate) fn decode_fillet_radius_groups(
                 }
                 continue;
             }
+        }
+        if sets_give_the_laws {
+            continue;
         }
         let mut owned_parameters = named_owners
             .iter()

@@ -11,7 +11,7 @@ use crate::loss::F3dLossCode;
 use crate::test_support::design_facts::{rows, scalar, wire};
 use crate::test_support::fillet_set_fixture::{
     f3d_with_clear_run_flag, f3d_with_earlier_fillet, f3d_with_fillet,
-    f3d_with_fillet_edge_past_a_position, Law, Set,
+    f3d_with_fillet_edge_past_a_position, f3d_with_paired_fillet_weights, Law, Set,
 };
 use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::F3dCodec;
@@ -218,6 +218,28 @@ fn an_earlier_set_version_is_charged_as_assumed() {
             "version {version}, corner {corner}"
         );
         assert_eq!(count(F3dLossCode::FeatureFilletSetListNative), 0);
+    }
+}
+
+#[test]
+fn the_reference_table_gives_a_set_the_weight_that_it_does_not_name() {
+    for (layouts, weights) in [
+        ([4, 4], [None, Some(1.1)]),
+        ([4, 4], [Some(0.9), None]),
+        ([4, 4], [Some(0.9), Some(1.1)]),
+        ([9, 4], [Some(0.9), Some(1.1)]),
+    ] {
+        let bytes = f3d_with_paired_fillet_weights(&synthetic_geometry_smbh(), layouts, weights);
+        let (ir, sets, losses) = read(&bytes);
+        let native = F3dLossCode::FeatureFilletSetListNative.kind();
+        assert!(losses.iter().all(|loss| loss.code != native));
+        assert_eq!(sets.len(), 2);
+        for ((set, radius), expected) in sets.iter().zip([1.0, 2.0]).zip(weights) {
+            assert_set(&ir, set, "radius", &[radius], None);
+            let weight = &set["section"]["weight"];
+            let stated = (!weight.is_null()).then(|| scalar(&ir, weight));
+            assert_eq!(stated, expected, "{layouts:?} {weights:?}");
+        }
     }
 }
 

@@ -39,8 +39,8 @@ pub(crate) const SCOPE_TYPE_GUID: &str = "A07D5F17-68CB-464D-9935-BF68E98A865F";
 pub(crate) const SET_TYPE_GUID: &str = "4A557CE2-375C-4F69-AA76-2403109F1493";
 /// Scope type version that stores the compact flag run.
 const COMPACT_SCOPE_VERSION: u32 = 2;
-/// Set type version of the current form.
-const CURRENT_SET_VERSION: u32 = 10;
+/// Scope type version that stores the current flag run.
+const CURRENT_SCOPE_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct FilletSetNotes {
@@ -115,7 +115,11 @@ pub(super) fn fillet_scope_prefix(
                     || set_list_len != plain_list_len(set_references.len())
                     || match form {
                         DesignFilletSetListForm::Compact => rolling_ball == 0,
-                        DesignFilletSetListForm::Current => compact_version,
+                        DesignFilletSetListForm::Current => states_another_type(
+                            types,
+                            scope.record_index,
+                            (SCOPE_TYPE_GUID, CURRENT_SCOPE_VERSION),
+                        ),
                     },
             },
             set_references,
@@ -384,23 +388,38 @@ fn type_version(types: &StreamTypes<'_>, record_index: u32, guid: &str) -> Optio
         .map(|(_, version)| version)
 }
 
+/// Whether the type table gives a record another type or type version. A record
+/// without a row states none.
+fn states_another_type(
+    types: &StreamTypes<'_>,
+    record_index: u32,
+    (guid, version): (&str, u32),
+) -> bool {
+    types
+        .get(u64::from(record_index))
+        .is_some_and(|(registered, stated)| {
+            stated != version || !registered.eq_ignore_ascii_case(guid)
+        })
+}
+
 /// The set at `start`, and whether its layout is assumed. The layout that the
 /// type version names is tried first, then the current form, then the one
 /// earlier layout that fits.
 fn stored_set(
     bytes: &[u8],
     start: usize,
-    version: Option<u32>,
+    record_index: u32,
     types: &StreamTypes<'_>,
 ) -> Option<(StoredSet, bool)> {
     let earlier = |layout: &EarlierConstantLayout| {
         Some((earlier_constant_set(layout, bytes, start, types)?, true))
     };
-    version
+    type_version(types, record_index, SET_TYPE_GUID)
         .and_then(EarlierConstantLayout::of_version)
         .and_then(|layout| earlier(&layout))
         .or_else(|| {
-            let assumed = version.is_some_and(|version| version != CURRENT_SET_VERSION);
+            let current = (SET_TYPE_GUID, DesignFilletSet::CURRENT_FORM_VERSION);
+            let assumed = states_another_type(types, record_index, current);
             Some((current_set(bytes, start)?, assumed))
         })
         .or_else(|| {
@@ -482,38 +501,33 @@ fn fillet_set(
         return None;
     };
     let start = *start;
-    let stored = stored_set(
-        bytes,
-        start,
-        type_version(types, record_index, SET_TYPE_GUID),
-        types,
-    )
-    .filter(|(set, _)| {
-        set.ordinal < count
-            && owners_hold(
-                &set.law,
-                set.tangency_weight_owner_record_index,
-                scope,
-                parameters,
-                parameter_owners,
-            )
-    })
-    .and_then(|(set, assumed)| {
-        Some((
-            DesignFilletSet {
-                record_index,
-                byte_offset: u64::try_from(start).ok()?,
-                frame_length: u64::try_from(set.len).ok()?,
-                group_record_index: set.group_record_index,
-                law: set.law,
-                tangency_weight_owner_record_index: set.tangency_weight_owner_record_index,
-                tangent_chain: Some(set.tangent_chain),
-                curvature_continuity: set.curvature_continuity,
-            },
-            set.ordinal,
-            assumed,
-        ))
-    });
+    let stored = stored_set(bytes, start, record_index, types)
+        .filter(|(set, _)| {
+            set.ordinal < count
+                && owners_hold(
+                    &set.law,
+                    set.tangency_weight_owner_record_index,
+                    scope,
+                    parameters,
+                    parameter_owners,
+                )
+        })
+        .and_then(|(set, assumed)| {
+            Some((
+                DesignFilletSet {
+                    record_index,
+                    byte_offset: u64::try_from(start).ok()?,
+                    frame_length: u64::try_from(set.len).ok()?,
+                    group_record_index: set.group_record_index,
+                    law: set.law,
+                    tangency_weight_owner_record_index: set.tangency_weight_owner_record_index,
+                    tangent_chain: Some(set.tangent_chain),
+                    curvature_continuity: set.curvature_continuity,
+                },
+                set.ordinal,
+                assumed,
+            ))
+        });
     let unweighted = (count == 1)
         .then(|| {
             unweighted_offsets_set(

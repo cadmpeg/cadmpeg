@@ -236,14 +236,12 @@ fn read_in(
 }
 
 fn read_scope(
-    (mut bytes, scope): (Vec<u8>, DesignParameterScope),
+    scope: (Vec<u8>, DesignParameterScope),
     scope_version: u32,
     version: Option<u32>,
     sets: &[Vec<u8>],
-    (parameters, owners): (Vec<DesignParameter>, Vec<DesignParameterOwner>),
+    parameters: (Vec<DesignParameter>, Vec<DesignParameterOwner>),
 ) -> Option<(DesignFilletSetList, FilletSetNotes)> {
-    bytes.extend(sets.concat());
-    indexed_header(&mut bytes, *b"257", 500);
     let types = std::iter::once((u64::from(SCOPE), (SCOPE_TYPE, scope_version)))
         .chain(
             version
@@ -251,8 +249,19 @@ fn read_scope(
                 .flat_map(|version| SETS.map(|set| (u64::from(set), (SET_TYPE, version)))),
         )
         .collect::<StreamTypes<'_>>();
+    read_typed(scope, &types, sets, parameters)
+}
+
+fn read_typed(
+    (mut bytes, scope): (Vec<u8>, DesignParameterScope),
+    types: &StreamTypes<'_>,
+    sets: &[Vec<u8>],
+    (parameters, owners): (Vec<DesignParameter>, Vec<DesignParameterOwner>),
+) -> Option<(DesignFilletSetList, FilletSetNotes)> {
+    bytes.extend(sets.concat());
+    indexed_header(&mut bytes, *b"257", 500);
     let records = indexed_record_offsets_for_test(&bytes);
-    fillet_set_list(&bytes, &records, &scope, &parameters, &owners, &types)
+    fillet_set_list(&bytes, &records, &scope, &parameters, &owners, types)
 }
 
 const RUN: [u8; 11] = [1, 1, 0, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a];
@@ -535,7 +544,7 @@ fn only_the_current_run_and_the_current_form_of_version_10_are_read_without_a_ch
         (&RUN[..], DesignFilletSetListForm::Compact),
     ];
     for (run, form) in runs {
-        for scope_version in [2, 3] {
+        for scope_version in [1, 2, 3, 4] {
             for version in [None, Some(10)]
                 .into_iter()
                 .chain([3, 4, 5, 6, 7, 8, 9].map(Some))
@@ -558,5 +567,23 @@ fn only_the_current_run_and_the_current_form_of_version_10_are_read_without_a_ch
                 }
             }
         }
+    }
+}
+
+#[test]
+fn a_scope_or_a_set_of_another_registered_type_is_charged() {
+    for (scope_type, set_type, assumed) in [
+        (SCOPE_TYPE, SET_TYPE, false),
+        (OTHER_TYPE, SET_TYPE, true),
+        (SCOPE_TYPE, OTHER_TYPE, true),
+    ] {
+        let types = std::iter::once((u64::from(SCOPE), (scope_type, 3)))
+            .chain(SETS.map(|set| (u64::from(set), (set_type, 10))))
+            .collect::<StreamTypes<'_>>();
+        let sets = [current_set(0), current_set(1)];
+        let (list, notes) = read_typed(scope(&CURRENT_RUN), &types, &sets, parameters())
+            .expect("a list of two sets");
+        assert_eq!(notes.earlier_form_assumed, assumed);
+        assert_eq!(list.sets.len(), 2);
     }
 }

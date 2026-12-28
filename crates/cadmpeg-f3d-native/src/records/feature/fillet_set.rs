@@ -266,6 +266,9 @@ impl EarlierConstantLayout {
 }
 
 impl DesignFilletSet {
+    /// Type version of a set record in the current form.
+    pub const CURRENT_FORM_VERSION: u32 = 10;
+
     /// Whether the set is a constant set that names no `TangencyWeight` owner.
     pub fn is_unweighted_constant(&self) -> bool {
         matches!(self.law, DesignFilletSetLaw::Constant { .. })

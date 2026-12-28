@@ -90,10 +90,17 @@ pub(crate) fn rounds<'a>(
             stored: Some(set),
         })
         .collect::<Vec<_>>();
+    let assignments = records.radius_groups();
+    for round in &mut rounds {
+        if let Some(set) = round.stored.filter(|set| set.is_unweighted_constant()) {
+            round.weight = paired_weight(set, &assignments, records);
+        }
+    }
     if rounds.iter().all(|round| {
-        round
-            .stored
-            .is_some_and(DesignFilletSet::is_unweighted_constant)
+        round.weight.is_none()
+            && round
+                .stored
+                .is_some_and(DesignFilletSet::is_unweighted_constant)
     }) {
         let weights = records.ordered(&["TangencyWeight"], Quantity::REAL);
         if weights.len() == rounds.len() {
@@ -108,7 +115,7 @@ pub(crate) fn rounds<'a>(
             }
         }
     }
-    for assignment in records.radius_groups() {
+    for assignment in assignments {
         let group = groups
             .iter()
             .copied()
@@ -137,6 +144,32 @@ pub(crate) fn rounds<'a>(
         }
     }
     rounds
+}
+
+/// The weight that the reference table pairs with the edge group and the radius
+/// of a set that names none.
+fn paired_weight<'a>(
+    set: &DesignFilletSet,
+    assignments: &[&DesignFilletRadiusGroup],
+    records: &impl Records<'a>,
+) -> Option<Scalar<'a>> {
+    let owned = |owner: u32, parameter: u32| records.owner(parameter) == Some(owner);
+    assignments
+        .iter()
+        .find(|assignment| assignment.group_record_index == set.group_record_index)
+        .filter(|assignment| match (&set.law, &assignment.law) {
+            (
+                DesignFilletSetLaw::Constant {
+                    radius_owner_record_index,
+                },
+                DesignFilletRadiusLaw::Constant {
+                    radius_parameter_record_index,
+                },
+            ) => owned(*radius_owner_record_index, *radius_parameter_record_index),
+            _ => false,
+        })
+        .and_then(|assignment| records.owner(assignment.tangency_weight_parameter_record_index?))
+        .map(Scalar::Owner)
 }
 
 fn held(rounds: &[Round<'_>], group: Option<&Group>) -> bool {

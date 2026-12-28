@@ -79,6 +79,15 @@ impl Set {
 struct Earlier {
     version: u32,
     corner: u8,
+    paired: Option<PairedWeights>,
+}
+
+/// Two constant sets with their weights before their radii in the reference
+/// table.
+#[derive(Clone, Copy)]
+struct PairedWeights {
+    layouts: [u32; 2],
+    weights: [Option<f64>; 2],
 }
 
 struct Stream {
@@ -182,16 +191,41 @@ impl Stream {
         indexed_header(&mut self.bytes, edge_class, edge + 80);
     }
 
-    /// A constant set of version 7 or 9 at `ordinal`, its edge group and its
+    /// A constant set of version 4, 7, or 9 at `ordinal`, its edge group and its
     /// owners, in the layouts of DR-390 and `docs/formats/f3d.md` §3.1.
     fn earlier_constant(&mut self, ordinal: u32, radius: f64, version: u32) {
-        let [set_record, group, edge] = set_records(ordinal);
+        let [_, group, edge] = set_records(ordinal);
         self.references.extend([u64::from(group), u64::from(edge)]);
         self.owner(group + 10, "Radius", radius);
         self.owner(group + 13, "TangencyWeight", 1.0);
+        self.earlier_set(ordinal, version);
+    }
+
+    /// The owner-local order of the weights is the reverse of the set order.
+    fn paired_weights(&mut self, PairedWeights { layouts, weights }: PairedWeights) {
+        let sets = [(0, 0.1), (1, 0.2)];
+        for ((ordinal, _), weight) in sets.into_iter().zip(weights).rev() {
+            if let Some(weight) = weight {
+                self.owner(set_records(ordinal)[1] + 13, "TangencyWeight", weight);
+            }
+        }
+        self.references.clear();
+        for (((ordinal, radius), weight), layout) in sets.into_iter().zip(weights).zip(layouts) {
+            let [_, group, edge] = set_records(ordinal);
+            self.references.extend([u64::from(group), u64::from(edge)]);
+            self.references
+                .extend(weight.map(|_| u64::from(group + 13)));
+            self.owner(group + 10, "Radius", radius);
+            self.earlier_set(ordinal, layout);
+        }
+    }
+
+    fn earlier_set(&mut self, ordinal: u32, version: u32) {
+        let [set_record, group, edge] = set_records(ordinal);
         let (flag, group_at, radius_at, ordinal_at, weight_at, length) = match version {
-            7 => (23, 26, 58, 73, 77, 92),
-            9 => (24, 27, 59, 74, 78, 93),
+            4 => (23, 26, 57, 72, None, 80),
+            7 => (23, 26, 58, 73, Some(77), 92),
+            9 => (24, 27, 59, 74, Some(78), 93),
             _ => panic!("no fixture for version {version}"),
         };
         let mut body = vec![0; length - 11];
@@ -201,11 +235,10 @@ impl Stream {
         put(22, &[1]);
         put(flag, &[1]);
         put(ordinal_at, &ordinal.to_le_bytes());
-        for (at, record) in [
-            (group_at, group),
-            (radius_at, group + 10),
-            (weight_at, group + 13),
-        ] {
+        for (at, record) in [(group_at, group), (radius_at, group + 10)]
+            .into_iter()
+            .chain(weight_at.map(|at| (at, group + 13)))
+        {
             let mut reference = Vec::new();
             push_reference_u64(&mut reference, u64::from(record));
             put(at, &reference);
@@ -361,7 +394,28 @@ pub(crate) fn f3d_with_fillet_edge_past_a_position(smbh: &[u8], sets: &[Set]) ->
 /// One constant set of `version` under the compact flag run `corner 01`.
 pub(crate) fn f3d_with_earlier_fillet(smbh: &[u8], version: u32, corner: u8) -> Vec<u8> {
     let sets = [Set::new(Law::Radius(0.1))];
-    archive(smbh, &sets, true, false, Some(Earlier { version, corner }))
+    let earlier = Earlier {
+        version,
+        corner,
+        paired: None,
+    };
+    archive(smbh, &sets, true, false, Some(earlier))
+}
+
+/// Two sets of type version 4 in the given layouts, each weight paired with its
+/// set by the reference table alone.
+pub(crate) fn f3d_with_paired_fillet_weights(
+    smbh: &[u8],
+    layouts: [u32; 2],
+    weights: [Option<f64>; 2],
+) -> Vec<u8> {
+    let sets = [0.1, 0.2].map(|radius| Set::new(Law::Radius(radius)));
+    let earlier = Earlier {
+        version: 4,
+        corner: 1,
+        paired: Some(PairedWeights { layouts, weights }),
+    };
+    archive(smbh, &sets, true, false, Some(earlier))
 }
 
 fn archive(
@@ -382,7 +436,12 @@ fn archive(
         references: Vec::new(),
         local_ordinal: 0,
     };
-    for (ordinal, set) in (0..).zip(sets) {
+    let paired = earlier.and_then(|earlier| earlier.paired);
+    if let Some(paired) = paired {
+        stream.paired_weights(paired);
+    }
+    let unpaired = if paired.is_some() { &[] } else { sets };
+    for (ordinal, set) in (0..).zip(unpaired) {
         match (earlier, &set.law) {
             (Some(earlier), Law::Radius(radius)) => {
                 stream.earlier_constant(ordinal, *radius, earlier.version);
@@ -408,11 +467,11 @@ fn archive(
     let scope = scope(count, &stream.references, *b"268", flag_run);
     stream.bytes.extend_from_slice(&scope);
     for (place, (guid, entities)) in TYPES.into_iter().zip(&stream.entities).enumerate() {
-        let (guid, version) = match earlier {
-            Some(earlier) if place == Kind::Set.place() => {
-                ("4A557CE2-375C-4F69-AA76-2403109F1493", earlier.version)
-            }
-            _ => (guid, 1),
+        let (guid, version) = if place == Kind::Set.place() {
+            let version = earlier.map_or(10, |earlier| earlier.version);
+            ("4A557CE2-375C-4F69-AA76-2403109F1493", version)
+        } else {
+            (guid, 1)
         };
         types.push((guid, BASE_TYPE, version, "Fusion", entities));
     }
@@ -423,19 +482,17 @@ fn archive(
         u64::from(SCOPE),
     );
     types.push(TIMELINE_TYPE);
-    if earlier.is_some() {
-        let row = types
-            .iter_mut()
-            .find(|(.., entities)| *entities == [SCOPE_ENTITY])
-            .expect("the type row of the scope");
-        *row = (
-            "A07D5F17-68CB-464D-9935-BF68E98A865F",
-            BASE_TYPE,
-            2,
-            "Fusion",
-            &[SCOPE_ENTITY],
-        );
-    }
+    let row = types
+        .iter_mut()
+        .find(|(.., entities)| *entities == [SCOPE_ENTITY])
+        .expect("the type row of the scope");
+    *row = (
+        "A07D5F17-68CB-464D-9935-BF68E98A865F",
+        BASE_TYPE,
+        if earlier.is_some() { 2 } else { 3 },
+        "Fusion",
+        &[SCOPE_ENTITY],
+    );
     if edge_past_a_position {
         types.push((
             "00000000-0000-0000-0000-000000001505",
