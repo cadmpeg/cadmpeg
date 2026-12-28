@@ -388,13 +388,18 @@ const SHIFTED_BINARY64_SCALAR_FRAME_LEN: usize = 13;
 pub(crate) fn construction_payload_scalar_fields(
     bytes: &[u8],
 ) -> Vec<ConstructionPayloadScalarField> {
+    construction_payload_scalar_fields_from(bytes, 0)
+}
+
+fn construction_payload_scalar_fields_from(
+    bytes: &[u8],
+    from: usize,
+) -> Vec<ConstructionPayloadScalarField> {
     let mut fields = Vec::new();
-    for start in bytes
-        .len()
-        .checked_sub(12)
-        .into_iter()
-        .flat_map(|last| 0..last)
-    {
+    let Some(last) = bytes.len().checked_sub(12) else {
+        return fields;
+    };
+    for start in from..last {
         if bytes.get(start..start + 3) != Some(b"PYf") || bytes.get(start + 4) != Some(&0x00) {
             continue;
         }
@@ -420,10 +425,17 @@ pub(crate) struct OffsetStoreNamedPoint {
     pub(crate) block_count: usize,
 }
 
+/// A typed name is `0x66`, a 1- or 2-byte index, `0x03`, a length, at most 253
+/// graphic bytes, and a NUL. A frame that long can start this many bytes before
+/// the next block and still finish inside it. A scalar frame is 13 bytes.
+const NAMED_POINT_JOIN_OVERLAP: usize = 1 + 2 + 1 + 1 + 253 + 1 - 1;
+
 pub(crate) fn offset_store_named_point<'a>(
     blocks: impl IntoIterator<Item = &'a [u8]>,
 ) -> Option<OffsetStoreNamedPoint> {
     let mut bytes = Vec::new();
+    let mut names = Vec::new();
+    let mut scalars = Vec::new();
     let mut candidate = None;
     for (block_ordinal, block) in blocks.into_iter().enumerate() {
         if !bytes.is_empty()
@@ -433,8 +445,13 @@ pub(crate) fn offset_store_named_point<'a>(
         {
             return candidate;
         }
+        let old_len = bytes.len();
         bytes.extend_from_slice(block);
-        let names = name_field::scan(&bytes);
+        let from = old_len.saturating_sub(NAMED_POINT_JOIN_OVERLAP);
+        names.retain(|name: &name_field::NameField<&str, usize, ()>| name.offset() < from);
+        names.extend(name_field::scan_from(&bytes, from));
+        scalars.retain(|scalar: &ConstructionPayloadScalarField| scalar.offset < from);
+        scalars.extend(construction_payload_scalar_fields_from(&bytes, from));
         let name = names.first()?;
         if name.code().is_some() || parse_positive_decimal_suffix(name.value(), "Point").is_none() {
             return None;
@@ -443,21 +460,19 @@ pub(crate) fn offset_store_named_point<'a>(
             .iter()
             .find(|next| next.code().is_some() && next.offset() > name.offset());
         let interval_end = next_name.map_or(bytes.len(), name_field::NameField::offset);
-        let mut scalars = construction_payload_scalar_fields(&bytes)
-            .into_iter()
-            .filter(|scalar| {
-                scalar.offset > name.offset()
-                    && scalar
-                        .offset
-                        .checked_add(SHIFTED_BINARY64_SCALAR_FRAME_LEN)
-                        .is_some_and(|end| end <= interval_end)
-            });
-        match (scalars.next(), scalars.next(), scalars.next()) {
+        let mut matched = scalars.iter().filter(|scalar| {
+            scalar.offset > name.offset()
+                && scalar
+                    .offset
+                    .checked_add(SHIFTED_BINARY64_SCALAR_FRAME_LEN)
+                    .is_some_and(|end| end <= interval_end)
+        });
+        match (matched.next(), matched.next(), matched.next()) {
             (Some(first_scalar), Some(second_scalar), None) => {
                 if candidate.is_none() {
                     candidate = Some(OffsetStoreNamedPoint {
                         name: name.value().to_owned(),
-                        values: [first_scalar, second_scalar].map(|field| LocatedBinary64 {
+                        values: [*first_scalar, *second_scalar].map(|field| LocatedBinary64 {
                             scalar: field.scalar,
                             offset: field.offset,
                         }),
