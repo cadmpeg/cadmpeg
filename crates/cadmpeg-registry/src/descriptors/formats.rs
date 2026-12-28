@@ -44,6 +44,10 @@ reader!(
 reader!(DGN, cadmpeg_ir::format_id!("dgn"), &["dgn"], || Box::new(
     cadmpeg_codec_dgn::DgnCodec
 ));
+#[cfg(feature = "dwf")]
+reader!(DWF, cadmpeg_ir::format_id!("dwf"), &["dwf", "dwfx"], || {
+    Box::new(cadmpeg_codec_dwf::DwfCodec)
+});
 #[cfg(feature = "dwg")]
 reader!(DWG, cadmpeg_ir::format_id!("dwg"), &["dwg"], || Box::new(
     cadmpeg_codec_dwg::DwgCodec
@@ -81,6 +85,14 @@ writable!(
     super::OutputPhysics::Binary,
     || Box::new(cadmpeg_codec_freecad::FcstdCodec)
 );
+#[cfg(feature = "idf")]
+reader!(IDF, cadmpeg_ir::format_id!("idf"), &["emn", "emp"], || {
+    Box::new(cadmpeg_codec_idf::IdfCodec)
+});
+#[cfg(feature = "idx")]
+reader!(IDX, cadmpeg_ir::format_id!("idx"), &["idx"], || Box::new(
+    cadmpeg_codec_idx::IdxCodec
+));
 #[cfg(feature = "ifc")]
 reader!(
     IFC,
@@ -118,6 +130,13 @@ reader!(JT, cadmpeg_ir::format_id!("jt"), &["jt"], || Box::new(
 reader!(NX, cadmpeg_ir::format_id!("nx"), &["prt"], || Box::new(
     cadmpeg_codec_nx::NxCodec
 ));
+#[cfg(feature = "openscad")]
+reader!(
+    OPENSCAD,
+    cadmpeg_ir::format_id!("openscad"),
+    &["csg", "scad"],
+    || Box::new(cadmpeg_codec_openscad::OpenScadCodec)
+);
 #[cfg(feature = "plasticity")]
 reader!(
     PLASTICITY,
@@ -136,6 +155,10 @@ reader!(PRC, cadmpeg_ir::format_id!("prc"), &["prc", "pdf"], || {
 #[cfg(feature = "pvz")]
 reader!(PVZ, cadmpeg_ir::format_id!("pvz"), &["pvz"], || Box::new(
     cadmpeg_codec_pvz::PvzCodec
+));
+#[cfg(feature = "qif")]
+reader!(QIF, cadmpeg_ir::format_id!("qif"), &["qif"], || Box::new(
+    cadmpeg_codec_qif::QifCodec
 ));
 #[cfg(feature = "rhino")]
 writable!(
@@ -202,6 +225,18 @@ reader!(
     &["par", "psm", "asm", "dft"],
     || Box::new(cadmpeg_codec_solidedge::SolidEdgeCodec)
 );
+#[cfg(feature = "svg")]
+reader!(SVG, cadmpeg_ir::format_id!("svg"), &["svg"], || Box::new(
+    cadmpeg_codec_svg::SvgCodec
+));
+#[cfg(feature = "u3d")]
+reader!(U3D, cadmpeg_ir::format_id!("u3d"), &["u3d", "pdf"], || {
+    Box::new(cadmpeg_codec_u3d::U3dCodec)
+});
+#[cfg(feature = "vda")]
+reader!(VDA, cadmpeg_ir::format_id!("vda"), &["vda"], || Box::new(
+    cadmpeg_codec_vda::VdaCodec
+));
 #[cfg(feature = "vwx")]
 reader!(VWX, cadmpeg_ir::format_id!("vwx"), &["vwx"], || Box::new(
     cadmpeg_codec_vwx::VwxCodec
@@ -250,6 +285,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &CREO,
     #[cfg(feature = "dgn")]
     &DGN,
+    #[cfg(feature = "dwf")]
+    &DWF,
     #[cfg(feature = "dwg")]
     &DWG,
     #[cfg(feature = "dxf")]
@@ -260,6 +297,10 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &F3D,
     #[cfg(feature = "fcstd")]
     &FCSTD,
+    #[cfg(feature = "idf")]
+    &IDF,
+    #[cfg(feature = "idx")]
+    &IDX,
     #[cfg(feature = "ifc")]
     &IFC,
     #[cfg(feature = "iges")]
@@ -274,6 +315,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &NX,
     #[cfg(feature = "onshape")]
     &super::ONSHAPE,
+    #[cfg(feature = "openscad")]
+    &OPENSCAD,
     #[cfg(feature = "plasticity")]
     &PLASTICITY,
     #[cfg(feature = "pln")]
@@ -282,6 +325,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &PRC,
     #[cfg(feature = "pvz")]
     &PVZ,
+    #[cfg(feature = "qif")]
+    &QIF,
     #[cfg(feature = "rhino")]
     &RHINO,
     #[cfg(feature = "rvt")]
@@ -304,8 +349,14 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &SOLIDEDGE,
     #[cfg(feature = "step")]
     &super::STEP,
+    #[cfg(feature = "svg")]
+    &SVG,
+    #[cfg(feature = "u3d")]
+    &U3D,
     #[cfg(feature = "usd")]
     &super::USD,
+    #[cfg(feature = "vda")]
+    &VDA,
     #[cfg(feature = "vwx")]
     &VWX,
     #[cfg(feature = "wire")]

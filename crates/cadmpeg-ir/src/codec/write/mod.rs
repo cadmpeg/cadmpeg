@@ -12,13 +12,14 @@ use std::collections::BTreeMap;
 use std::io::Write;
 
 use crate::design::container::Container;
+use crate::design::nested_override::RepresentationRef;
 use crate::document::CadIr;
 use crate::document_digest::Rendering;
 use crate::hash::digest::Sha256Digest;
 use crate::ids::FormatId;
 use crate::ids::ProductDefinitionId;
 use crate::native::NativeToken;
-use crate::products::{ProductDefinition, RepresentationRef, Storage};
+use crate::products::{ProductDefinition, Storage};
 use crate::report::{
     check::{Finding, ValidationReport},
     export::{
@@ -623,7 +624,7 @@ fn unhomed_members<E: EncoderBackend>(ir: &CadIr) -> Vec<LossNote> {
         .filter(|feature| feature.driven_by.is_some())
         .map(|feature| feature.id.as_str());
     let mut named = Vec::new();
-    crate::design::configuration::visit_occurrence_representations(ir, |id, _, _| {
+    visit_occurrence_representations(ir, |id, _, _| {
         named.push(id);
     });
     [
@@ -652,6 +653,44 @@ fn unhomed_members<E: EncoderBackend>(ir: &CadIr) -> Vec<LossNote> {
     .into_iter()
     .flatten()
     .collect()
+}
+
+/// Visits every occurrence representation override across model occurrences,
+/// their nested overrides, and configuration/arrangement occurrence overrides.
+fn visit_occurrence_representations<'a>(
+    ir: &'a CadIr,
+    mut visit: impl FnMut(
+        &'a str,
+        Option<&'a crate::design::selection::OccurrencePath>,
+        &'a crate::design::nested_override::RepresentationRef,
+    ),
+) {
+    for occurrence in &ir.model.occurrences {
+        if let Some(shown) = &occurrence.representation {
+            visit(occurrence.id.as_str(), None, shown);
+        }
+        for nested in &occurrence.overrides {
+            if let Some(shown) = &nested.representation {
+                visit(occurrence.id.as_str(), Some(&nested.path), shown);
+            }
+        }
+    }
+    for overrides in ir
+        .design
+        .configurations
+        .iter()
+        .map(|configuration| &configuration.overrides)
+        .chain(
+            ir.design
+                .arrangements
+                .iter()
+                .map(|arrangement| &arrangement.overrides),
+        )
+    {
+        for (id, value) in &overrides.occurrences {
+            value.visit_representations(|path, shown| visit(id.as_str(), path, shown));
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -963,7 +1002,7 @@ fn placed_definition_loss(ir: &CadIr, coverage: &ArenaCoverage, format: &str) ->
         format,
         "holds no product definition and writes the contents of each definition that no \
          occurrence places at the top of the output",
-        crate::products::unplaced_definitions(&ir.model)
+        crate::queries::placed::unplaced_definitions(&ir.model)
             .filter(|definition| {
                 definition.listed_bodies().next().is_some()
                     || !definition.occurrences.is_empty()
@@ -1107,7 +1146,7 @@ pub struct PlannedOutput {
 /// first in that order of preference, then in arena order.
 fn output_definitions(ir: &CadIr, per_file: bool) -> Vec<Option<&ProductDefinition>> {
     let model = &ir.model;
-    let placed = crate::products::placed_definitions(model);
+    let placed = crate::queries::placed::placed_definitions(model);
     let files = || {
         model
             .product_definitions

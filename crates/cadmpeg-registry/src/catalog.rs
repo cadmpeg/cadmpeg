@@ -540,6 +540,9 @@ mod tests {
         if cfg!(feature = "ifc") {
             expected.push("ifc");
         }
+        if cfg!(feature = "dwf") {
+            expected.push("dwf");
+        }
         expected.sort_unstable();
         assert_eq!(
             tie.candidates()
@@ -644,6 +647,120 @@ mod tests {
             b"<?xml version=\"1.0\"?><Model_3dxml xmlns=\"http://www.3ds.com/xsd/3DXML\"/>",
             "3dxml",
         );
+    }
+
+    #[cfg(feature = "dwf")]
+    #[test]
+    fn dwf_sources_resolve_and_disambiguate_against_other_zip_codecs() {
+        use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
+
+        let catalog = InputCatalog::with_builtins();
+        registered_descriptor(&catalog, "dwf", &["dwf", "dwfx"]);
+        assert!(crate::Format::from_name("dwf")
+            .expect("registry loads")
+            .is_none());
+        assert!(crate::Format::from_name("dwfx")
+            .expect("registry loads")
+            .is_none());
+
+        assert_detected_as(&catalog, b"(DWF V00.55)(Title 'Plan')(EndOfDWF)", "dwf");
+
+        let v6_unprefixed = archive(&[
+            RawEntry::stored(
+                "manifest.xml",
+                br#"<?xml version="1.0"?><dwf:Manifest version="6.0" xmlns:dwf="http://schemas.autodesk.com/dwf/2003/manifest"><dwf:Sections/></dwf:Manifest>"#,
+            ),
+            RawEntry::stored(
+                "com.autodesk.dwf.eModel_01/model.w3d",
+                b";; HSF V10.00 \nZpayload",
+            ),
+        ]);
+        assert_detected_as(&catalog, &v6_unprefixed, "dwf");
+
+        let mut v6_prefixed = b"(DWF V06.00)".to_vec();
+        v6_prefixed.extend_from_slice(&v6_unprefixed);
+        assert_detected_as(&catalog, &v6_prefixed, "dwf");
+
+        let dwfx = archive(&[
+            RawEntry::stored(
+                "[Content_Types].xml",
+                br#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="w3d" ContentType="application/x-w3d"/></Types>"#,
+            ),
+            RawEntry::stored(
+                "_rels/.rels",
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.autodesk.com/dwfx/2007/relationships/documentsequence" Target="/dwf/documents/1/documentSequence.ds"/></Relationships>"#,
+            ),
+            RawEntry::stored(
+                "dwf/documents/1/manifest.xml",
+                br#"<dwf:Manifest version="6.01" xmlns:dwf="http://schemas.autodesk.com/dwf/2003/manifest"/>"#,
+            ),
+        ]);
+        assert_detected_as(&catalog, &dwfx, "dwf");
+    }
+
+    #[cfg(feature = "qif")]
+    #[test]
+    fn a_qif_source_resolves_to_the_read_only_qif_codec() {
+        let catalog = InputCatalog::with_builtins();
+        registered_descriptor(&catalog, "qif", &["qif"]);
+        assert!(crate::Format::from_name("qif")
+            .expect("registry loads")
+            .is_none());
+
+        assert_detected_as(
+            &catalog,
+            b"<?xml version=\"1.0\" encoding=\"UTF-8\"?><QIFDocument xmlns=\"http://qifstandards.org/xsd/qif3\" versionQIF=\"3.0.0\"/>",
+            "qif",
+        );
+        assert_detected_as(
+            &catalog,
+            b"\xef\xbb\xbf<!-- qif --><qif:QIFDocument xmlns:qif=\"http://qifstandards.org/xsd/qif3\" versionQIF=\"3.0.0\"/>",
+            "qif",
+        );
+        assert!(matches!(
+            resolve(
+                &catalog,
+                b"<?xml version=\"1.0\"?><widget xmlns=\"http://example.com/ns\"/>",
+                None
+            )
+            .expect("non-qif xml"),
+            ResolvedSource::Unrecognized
+        ));
+    }
+
+    #[cfg(feature = "vda")]
+    #[test]
+    fn vda_sources_resolve_and_disambiguate_against_other_ascii_codecs() {
+        let catalog = InputCatalog::with_builtins();
+        registered_descriptor(&catalog, "vda", &["vda"]);
+        assert!(crate::Format::from_name("vda")
+            .expect("registry loads")
+            .is_none());
+        assert!(crate::Format::from_name("vdafs")
+            .expect("registry loads")
+            .is_none());
+
+        let vda_v1 = b"\
+H1      = HEADER / 2                                                    00000010\n\
+VDA-FS 1.0 REGISTRY TEST                                                00000020\n\
+AUTHOR = TEST                                                           00000030\n\
+P1      = POINT / 0.0, 0.0, 0.0                                         00000040\n\
+END                                                                     00000050\n";
+        assert_detected_as(&catalog, vda_v1, "vda");
+
+        #[cfg(feature = "iges")]
+        {
+            let iges = concat!(
+                "                                                                        S      1\n",
+                "1H,,1H;,4Htest,8Htest.igs,4Hnone,4Hnone,32,38,6,308,15,,1.0,2,2HMM,1,   G      1\n",
+                "0.01,100.0,4Hnone,4Hnone,11,0,15H20260101.000000;                       G      2\n",
+                "     116       1       0       0       0       0       0       000000000D      1\n",
+                "     116       0       0       1       0                               0D      2\n",
+                "116,0.0,0.0,0.0,0;                                                     1P      1\n",
+                "S      1G      2D      2P      1                                        T      1\n",
+            );
+            assert_detected_as(&catalog, iges.as_bytes(), "iges");
+        }
     }
 
     #[cfg(feature = "skp")]
@@ -833,6 +950,22 @@ synthetic",
         assert_detected_as(&catalog, &rvt_cfb, "rvt");
     }
 
+    #[cfg(feature = "idx")]
+    #[test]
+    fn an_idx_document_resolves_to_the_read_only_idx_codec() {
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "idx", &["idx"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("idx")
+            .expect("registry loads")
+            .is_none());
+        assert_detected_as(
+            &catalog,
+            b"<?xml version=\"1.0\"?><foundation:EDMDDataSet xmlns:foundation=\"http://www.prostep.org/EDMD/Foundation\"><foundation:Header><foundation:Version>4.5</foundation:Version></foundation:Header></foundation:EDMDDataSet>",
+            "idx",
+        );
+    }
+
     #[cfg(feature = "usd")]
     #[test]
     fn a_usda_layer_resolves_to_the_usd_codec() {
@@ -843,6 +976,30 @@ synthetic",
             Some(crate::Format::Usd)
         );
         assert_detected_as(&catalog, b"#usda 1.0\ndef Xform \"A\"\n{\n}\n", "usd");
+    }
+
+    #[cfg(feature = "svg")]
+    #[test]
+    fn an_svg_document_resolves_to_the_read_only_svg_codec() {
+        let catalog = InputCatalog::with_builtins();
+        registered_descriptor(&catalog, "svg", &["svg"]);
+        assert!(crate::Format::from_name("svg")
+            .expect("embedded registry loads")
+            .is_none());
+        assert_detected_as(
+            &catalog,
+            b"<?xml version=\"1.0\"?><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10mm\" height=\"10mm\"/>",
+            "svg",
+        );
+        assert!(matches!(
+            resolve(
+                &catalog,
+                b"<?xml version=\"1.0\"?><QIFDocument xmlns=\"http://qifstandards.org/xsd/qif3\"/>",
+                None
+            )
+            .expect("qif xml must not match svg"),
+            ResolvedSource::Unrecognized
+        ));
     }
 
     #[test]

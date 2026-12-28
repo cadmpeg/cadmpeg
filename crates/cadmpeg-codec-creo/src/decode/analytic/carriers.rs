@@ -12,10 +12,10 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, SurfaceId, UnknownId};
 use cadmpeg_ir::math::period::nearest_turn;
-use cadmpeg_ir::math::planar::encloses;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::numeric::planar::encloses;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::transform::Turn;
-use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::container::ContainerScan;
@@ -210,7 +210,7 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
         let Ok(plane_surface) = cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
             Point3::from(plane.origin),
             normal,
-            cadmpeg_ir::geometry::derive_reference_direction(normal),
+            cadmpeg_ir::scalar::reference::derive_reference_direction(normal),
         ) else {
             continue;
         };
@@ -1116,11 +1116,9 @@ fn projected_loop_polygon(
 }
 
 pub(in crate::decode) fn polygon_strictly_contains(polygon: &[[f64; 2]], point: [f64; 2]) -> bool {
-    use cadmpeg_ir::math::{
-        planar::{point_segment_distance, ray_crosses},
-        Point2,
-    };
-    use cadmpeg_ir::units::FinitePoint2;
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::numeric::planar::{point_segment_distance, ray_crosses};
+    use cadmpeg_ir::scalar::FinitePoint2;
     if polygon.len() < 3 {
         return false;
     }
@@ -1162,7 +1160,7 @@ fn segments_intersect(first: [[f64; 2]; 2], second: [[f64; 2]; 2]) -> bool {
         })
         .fold(0.0_f64, f64::max);
     let [a, b, c, d] = points.map(|point| Point2::new(point[0], point[1]));
-    cadmpeg_ir::math::planar::segments_intersect(a, b, c, d, EPS_AGREE * scale)
+    cadmpeg_ir::numeric::planar::segments_intersect(a, b, c, d, EPS_AGREE * scale)
 }
 
 pub(in crate::decode) fn polygon_strictly_contains_polygon(
@@ -1206,7 +1204,7 @@ pub(in crate::decode) fn valid_parameter_polygon(polygon: &[[f64; 2]]) -> bool {
             (point[1] - origin[1]) / scale,
         ));
     }
-    cadmpeg_ir::math::planar::polygon_area_twice(&local)
+    cadmpeg_ir::numeric::planar::polygon_area_twice(&local)
         .is_some_and(|area| area.get().abs() > EPS_NEAR_ZERO)
 }
 
@@ -1236,7 +1234,7 @@ pub(in crate::decode) fn place_on_containing_turn(
     polygons: &mut [Vec<[f64; 2]>],
     periods: [Option<f64>; 2],
 ) {
-    use cadmpeg_ir::math::planar::bounds;
+    use cadmpeg_ir::numeric::planar::bounds;
     if periods == [None; 2] || polygons.len() < 2 || polygons.iter().any(Vec::is_empty) {
         return;
     }

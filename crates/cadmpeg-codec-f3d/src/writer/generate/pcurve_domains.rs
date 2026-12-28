@@ -16,7 +16,7 @@ use std::sync::Arc;
 use cadmpeg_asm::brep::records::TolerantCoedgeParameters;
 use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::{curve_point, pcurve_uv, surface_point};
 use cadmpeg_ir::eval::{

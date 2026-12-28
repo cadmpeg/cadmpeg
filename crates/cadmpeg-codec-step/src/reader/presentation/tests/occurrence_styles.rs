@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Occurrence-scoped `PRESENTATION_STYLE_BY_CONTEXT` and override suppression.
 
-use cadmpeg_ir::appearance::{AppearancePrecedence, AppearanceTarget};
+use cadmpeg_ir::appearance::AppearanceTarget;
+use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::references::InstanceTarget;

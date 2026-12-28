@@ -392,7 +392,7 @@ fn generated_f3d_rewrites_edge_parameter_range() {
     assert_eq!(
         round_trip.ir().geometry.edges[0]
             .param_range()
-            .map(cadmpeg_ir::units::FiniteVector::get),
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([-2.5, 4.75])
     );
 }
@@ -556,7 +556,7 @@ fn straight_curve_nonunit_direction_preserves_scale_on_range_and_origin_edits() 
         .find(|p| p.id == end_point)
         .unwrap()
         .set_position(
-            cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(new_end, 0.0, 0.0))
+            cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(new_end, 0.0, 0.0))
                 .unwrap(),
         );
     let range_round_trip =

@@ -25,6 +25,7 @@ use std::rc::Rc;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::codec::write::{
     leave_out, output_empty, partial_topology_omitted, record_invalid, MissingStateForm,
     NativeDisposition, NativeDispositions,
@@ -32,7 +33,7 @@ use cadmpeg_ir::codec::write::{
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::edge_range::closure;
 use cadmpeg_ir::geometry::{
@@ -44,17 +45,17 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::queries::body_reach::BodyIndex;
 use cadmpeg_ir::queries::carrier_use::reach_bodies;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::schema::EntityKind;
 use cadmpeg_ir::string_values::{string_values, strings_in};
-use cadmpeg_ir::topology::body_reach::BodyIndex;
 use cadmpeg_ir::topology::shell_components::{Join, ShellArenas};
 use cadmpeg_ir::topology::{
     BodyKind, Color, EdgeCarrier, EdgeEnds, FaceLoops, LoopBoundary, Point, ShellMember, Vertex,
 };
 use cadmpeg_ir::units::binding_allowance;
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_lower::curve_fits::{with_fitted_curves, FittedCurves};
 use cadmpeg_lower::edge_ranges::{unstated_edge_ranges, vertex_positions};
 use cadmpeg_lower::solved_form_pcurves::{redrawn_pcurves, undrawn_message};
@@ -2868,8 +2869,8 @@ mod tests {
         };
         use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId};
         use cadmpeg_ir::math::{Point3, Vector3};
+        use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
         use cadmpeg_ir::topology::{Body, BodyKind};
-        use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
         let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture");
         let wire_a = BodyId::mint("test:brep:body#wire-a").unwrap();

@@ -184,6 +184,67 @@ fn a_curve_without_speed_at_an_end_leaves_it_along_its_first_control_leg() {
     }
 }
 
+/// The parameters next to one half.
+const BESIDE_HALF: [f64; 2] = [0.5 - f64::EPSILON / 4.0, 0.5 + f64::EPSILON / 2.0];
+
+#[test]
+fn a_curve_leaves_a_point_beside_a_knot_as_it_leaves_the_knot() {
+    let knots = [0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0];
+    let poles = [(1.0, 7.0), (3.0, 2.0), (8.0, 1.0), (9.0, 6.0)];
+    for weights in [None, Some(&[1.0, 2.0, 0.5, 1.0][..])] {
+        let bent = curve(2, &knots, &poles, weights);
+        let [below, above] = BESIDE_HALF;
+        for (beside, at_knot, ascending) in [
+            ([below, 1.0], [0.5, 1.0], true),
+            ([0.0, above], [0.0, 0.5], false),
+        ] {
+            let (angle, bend) = bent.departure(beside, ascending).expect("departure");
+            let (knot_angle, knot_bend) = bent.departure(at_knot, ascending).expect("departure");
+            assert_near(angle, knot_angle);
+            assert_near(bend.side(), knot_bend.side());
+            let (Bend::Curvature(curvature), Bend::Curvature(knot_curvature)) = (bend, knot_bend)
+            else {
+                panic!("curvatures: {bend:?} {knot_bend:?}");
+            };
+            assert_near(curvature, knot_curvature);
+        }
+    }
+}
+
+#[test]
+fn the_side_that_is_asked_for_gives_the_direction_beside_a_corner() {
+    let corner = curve(
+        1,
+        &[0.0, 0.0, 0.5, 1.0, 1.0],
+        &[(2.0, 3.0), (5.0, 3.0), (5.0, 7.0)],
+        None,
+    );
+    let [below, above] = BESIDE_HALF;
+    let (angle, _) = corner.departure([below, 1.0], true).expect("departure");
+    assert_near(angle, FRAC_PI_2);
+    let (angle, _) = corner.departure([0.0, above], false).expect("departure");
+    assert_near(angle.abs(), PI);
+}
+
+#[test]
+fn a_curve_has_no_direction_from_beyond_the_interval() {
+    let corner = curve(
+        1,
+        &[0.0, 0.0, 0.5, 1.0, 1.0],
+        &[(2.0, 3.0), (5.0, 3.0), (5.0, 7.0)],
+        None,
+    );
+    let [below, above] = BESIDE_HALF;
+    assert_eq!(corner.departure([below, 0.5], true), None);
+    assert_eq!(corner.departure([0.5, above], false), None);
+    assert_eq!(
+        corner.departure([1.0 - f64::EPSILON / 2.0, 1.0], true),
+        None
+    );
+    assert_eq!(corner.departure([-0.5, 0.5], true), None);
+    assert_eq!(corner.departure([0.5, 1.5], false), None);
+}
+
 #[test]
 fn chords_follow_a_curve_within_the_error_and_stop_at_the_limit() {
     let parabola = parabola();

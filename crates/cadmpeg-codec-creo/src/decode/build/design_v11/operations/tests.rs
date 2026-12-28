@@ -10,7 +10,7 @@ use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Angle, Length, NonZeroLength, PositiveLength, PositiveReal};
-use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3, UnitVector3};
 use cadmpeg_test_support::ids::mint;
 
 use super::*;

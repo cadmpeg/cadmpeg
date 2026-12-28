@@ -216,12 +216,12 @@ fn coincident_distinct_endpoint_markers_are_rejected() {
     curve.feature_ref = Some("feat".into());
     let mut p1 = SketchInputEntity::new("p1", "lane", 1, 1, SketchInputKind::Point);
     p1.feature_ref = Some("feat".into());
-    p1.coordinates_m = cadmpeg_ir::units::FiniteVector::new([1.0, 2.0]);
+    p1.coordinates_m = cadmpeg_ir::scalar::FiniteVector::new([1.0, 2.0]);
     let mut p2_same = SketchInputEntity::new("p2", "lane", 2, 2, SketchInputKind::Point);
     p2_same.feature_ref = Some("feat".into());
-    p2_same.coordinates_m = cadmpeg_ir::units::FiniteVector::new([1.0, 2.0]);
+    p2_same.coordinates_m = cadmpeg_ir::scalar::FiniteVector::new([1.0, 2.0]);
     let mut p2_diff = p2_same.clone();
-    p2_diff.coordinates_m = cadmpeg_ir::units::FiniteVector::new([3.0, 2.0]);
+    p2_diff.coordinates_m = cadmpeg_ir::scalar::FiniteVector::new([3.0, 2.0]);
 
     assert_eq!(super::distinct_endpoints([&p1, &p2_same]), None);
     assert_eq!(

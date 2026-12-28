@@ -581,7 +581,7 @@ fn nurbs_surface_local_inverse_answers_alike_whether_or_not_it_is_charged() {
                         .expect("an ample slice is not exhausted")
                         .expect("a sliced inverse is not refused");
                     consumed += budget.consumed();
-                    let bits = |parameters: Option<crate::units::FinitePoint2>| {
+                    let bits = |parameters: Option<crate::scalar::FinitePoint2>| {
                         parameters
                             .map(|parameters| [parameters.u.to_bits(), parameters.v.to_bits()])
                     };

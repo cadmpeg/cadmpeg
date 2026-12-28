@@ -73,6 +73,7 @@ mod selections;
 mod sheet_metal;
 mod sketch;
 pub(crate) mod state_picks;
+pub(crate) mod state_poses;
 pub(crate) mod states;
 mod stored;
 mod surfaces;
@@ -179,6 +180,9 @@ pub(crate) struct Projected {
     pub(crate) absent_limits: BTreeMap<FeatureId, AbsentLimit>,
     pub(crate) states_omitted: bool,
     pub(crate) modeling_history_omitted: bool,
+    /// The root scope whose states were read, with the items that its
+    /// operation tables can state the poses of.
+    pub(crate) pose_gap: Option<(states::Scope, states::PoseGap)>,
     pub(crate) incomplete: BTreeSet<FeatureId>,
     pub(crate) native_incomplete: BTreeSet<FeatureId>,
     /// The features whose changed bodies the stored states give.
@@ -406,7 +410,9 @@ pub(crate) fn project(
             .or_else(|| walk.and_then(|walk| walk.scope_histories.get(id)))
             .map(String::as_str)
     };
-    let tails = StateTailsIndex::new(records).tails(history_of);
+    let tails_index = StateTailsIndex::new(records);
+    losses.extend(tails_index.assumed_results(ctx, history_of));
+    let tails = tails_index.tails(history_of);
     let listing = documents.keys().cloned().collect::<BTreeSet<_>>();
     let mut scopes = BTreeMap::new();
     let mut hosted = Vec::new();
@@ -636,7 +642,7 @@ pub(crate) fn project(
             ),
         losses,
     );
-    let sketch_records = sketch::Records::new(sketches, stated, losses);
+    let sketch_records = sketch::Records::new(sketches, stated, &places, losses);
     let mut sketches = sketch::Sketches::default();
     let placed = stored
         .iter()
@@ -796,10 +802,22 @@ pub(crate) fn project(
                 .filter(|entity| read.unordered_sketches.contains(&entity.sketch))
                 .map(|entity| entity.id.clone()),
         );
+        read.member_owners = projected
+            .features
+            .iter()
+            .filter(|feature| is_of_member(feature))
+            .filter_map(|feature| Some((feature.id.clone(), owners.get(&feature.id)?.clone())))
+            .collect();
         let components = projected
             .features
             .iter()
-            .filter_map(|feature| Some((&feature.id, feature.component.as_ref()?)))
+            .filter_map(|feature| {
+                let component = feature.component.as_ref();
+                Some((
+                    &feature.id,
+                    component.or_else(|| read.member_owners.get(&feature.id))?,
+                ))
+            })
             .collect::<HashMap<_, _>>();
         read.sketch_components
             .extend(scope_sketches.records.iter().filter_map(|sketch| {
@@ -953,6 +971,7 @@ pub(crate) fn project(
     let mut carried = Vec::new();
     let mut projected_ends = 0;
     let mut states_omitted = false;
+    let mut pose_gap = None;
     let mut stated_outputs = StatedOutputs::default();
     match (root, walk) {
         (Some(_), _) if !ctx.wants(Product::StoredStates) => {
@@ -1022,6 +1041,7 @@ pub(crate) fn project(
                 &mut marks,
                 losses,
             );
+            pose_gap = projection.pose_gap.map(|gap| (root, gap));
         }
         (Some(root), None) if records.stored_histories => {
             losses.push(F3dLossCode::HistoryStatesUnread.note(format!(
@@ -1044,6 +1064,7 @@ pub(crate) fn project(
         absent_limits,
         states_omitted,
         modeling_history_omitted,
+        pose_gap,
         incomplete,
         native_incomplete,
         stated_outputs,
@@ -1200,6 +1221,41 @@ impl<'a> StateTailsIndex<'a> {
             contexts: unlinked_derive_tails(&records.design_feature_timelines).collect(),
             timelines: &records.design_feature_timelines,
         }
+    }
+
+    /// The loss that names holes whose state is that of their thread by an
+    /// assumption: no result body of the two is current, and no linked-scope
+    /// entry that is read names the thread. A hole without a result has no such
+    /// state.
+    fn assumed_results<'h>(
+        &self,
+        ctx: &DecodeContext<'_>,
+        history_of: impl Fn(&str) -> Option<&'h str>,
+    ) -> Option<LossNote> {
+        if !ctx.wants(Product::StoredStates) {
+            return None;
+        }
+        let linked = self.entries.iter().flat_map(|(stream, _, scope)| {
+            let records = scope.linked_scopes.iter();
+            records.map(move |record| (*stream, *record))
+        });
+        let linked = linked.collect::<HashSet<_>>();
+        let assumed = self.entries.iter().filter_map(|&(stream, record, scope)| {
+            let thread = self.thread_results.get(&(stream, record))?;
+            let history = history_of(&scope.id)?;
+            let is_assumed = scope.output_bodies.is_empty()
+                && scope.tail_flags.is_none_or(|flags| !flags.no_result)
+                && !linked.contains(&(stream, thread.record_index))
+                && history_of(&thread.id) == Some(history);
+            is_assumed.then_some(scope.id.as_str())
+        });
+        let holes = assumed.collect::<crate::loss::named_records::NamedRecords>();
+        (!holes.is_empty()).then(|| {
+            F3dLossCode::HistoryHoleThreadStateAssumed.note_records(
+                &holes,
+                "Hole scope(s) have no current result body, and no linked-scope entry that the decoder reads names their Thread. The state after such a Hole is assumed to be the state after its Thread.",
+            )
+        })
     }
 
     pub(crate) fn tails<'h: 'a>(
@@ -1411,6 +1467,15 @@ fn joint_inputs<'a>(
 }
 
 const SETTLE_ROUNDS: usize = 4;
+
+fn is_of_member(feature: &cadmpeg_ir::design::feature::Feature) -> bool {
+    feature
+        .native_ref
+        .as_ref()
+        .map(cadmpeg_ir::ids::Identity::as_str)
+        .and_then(cadmpeg_f3d_native::ids::native_stream)
+        .is_some_and(|stream| !cadmpeg_f3d_native::ids::document_prefix(stream).is_empty())
+}
 
 fn member_component(
     feature: &cadmpeg_ir::design::feature::Feature,

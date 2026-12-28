@@ -3,8 +3,8 @@
 
 use std::collections::BTreeMap;
 
+use cadmpeg_ir::ids::TessellationId;
 use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, FaceId, PointId, SurfaceId, VertexId};
-use cadmpeg_ir::tessellation::TessellationId;
 
 use super::topology::TopologyData;
 use crate::ids::{self, kind};

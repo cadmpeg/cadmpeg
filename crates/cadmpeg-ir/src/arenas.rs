@@ -4,6 +4,8 @@
 use crate::schema::ArenaRecord;
 use serde::Serialize;
 
+pub mod home;
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Arena {
     Home {

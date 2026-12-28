@@ -11,9 +11,9 @@ use crate::geometry::nurbs::NurbsCurve;
 use crate::geometry::pcurve::PcurveGeometry;
 use crate::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::math::{Point2, Point3};
+use crate::scalar::FinitePoint2;
 use crate::scalar::FiniteReal;
-use crate::units::FinitePoint2;
-use crate::units::{FinitePoint3, FiniteVector3};
+use crate::scalar::{FinitePoint3, FiniteVector3};
 
 pub(super) const INLINE_SUPPORT: usize = 16;
 

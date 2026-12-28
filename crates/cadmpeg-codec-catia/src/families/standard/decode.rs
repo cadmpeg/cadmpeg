@@ -29,29 +29,30 @@ use edge_geometry::{
 };
 use face_carriers::{
     bind_owned_carriers, boundary_witnesses, unknown_faces, write_carriers, CarrierOwner,
-    UnknownFace,
+    StatedBounds, UnknownFace,
 };
 use object_streams::ObjectStreams;
 use stored_boundaries::{BoundaryAssumptions, StoredBoundaries};
 
 use crate::boundary_roles::{outer_boundary, OuterBoundary};
 use crate::families::standard::fbb::EdgeTableForm;
-use crate::families::standard::records::{AnalyticSurfaceKind, StandardSurfaceRecord};
+use crate::families::standard::records::{
+    axis_from_xy, AnalyticSurfaceKind, StandardSurfaceRecord,
+};
 use crate::families::standard::topology::StandardTopology;
 use crate::nurbs::LaneRefusals;
 use cadmpeg_core::decode::{BudgetExhausted, DecodeContext, WorkBudget};
 use cadmpeg_core::matching::complete_within;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::{CadIr, EntityRewrite};
+use cadmpeg_ir::arenas::home::EntityRewrite;
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::arc_chart::ArcChart;
 use cadmpeg_ir::eval::foot::rounding_at;
 use cadmpeg_ir::eval::pole_box::PoleBox;
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
-use cadmpeg_ir::geometry::procedural_curves::{
-    DirectedParameterRange, ProceduralCurveDefinition, SupportPcurve,
-};
+use cadmpeg_ir::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction;
@@ -63,15 +64,16 @@ use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ProceduralCurveId,
     ProceduralSurfaceId, RegionId, ShellId, SurfaceId, UnknownId, VertexId,
 };
-use cadmpeg_ir::math::planar::{circle_intersections, circle_touch};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::{circle_intersections, circle_touch};
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
+use cadmpeg_ir::scalar::{FiniteVector, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::topology::{
     radial_rings, Body, BodyKind, Coedge, Edge, Face, Loop, LoopBoundaryRole, PcurveUse, Point,
     Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
-use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::Exactness;
 use cadmpeg_ir::{AnnotationBuilder, Annotations};
 use std::borrow::Cow;
@@ -99,7 +101,7 @@ use crate::families::scan::FamilyScan;
 use crate::families::standard::fbb;
 use crate::families::FamilyOutput;
 use crate::loss::CatiaLossCode;
-use crate::math::unit_vector;
+use crate::math::{unit_vector, value_bits};
 use crate::nurbs::nurbs_surface_parameter_domain;
 use crate::places::Places;
 use crate::surface_distance::on_nurbs_surface;
@@ -411,7 +413,7 @@ mod consolidated_revolution_binding_tests {
                 .expect("identity grammar");
             ir.geometry.points.push(Point::new(
                 point_id.clone(),
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(7.0, 0.0, 0.0))
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(7.0, 0.0, 0.0))
                     .expect("finite endpoint"),
                 None,
             ));
@@ -518,7 +520,7 @@ mod consolidated_revolution_binding_tests {
                     .expect("identity grammar");
                 ir.geometry.points.push(Point::new(
                     point.clone(),
-                    cadmpeg_ir::units::FinitePoint3::new(position)
+                    cadmpeg_ir::scalar::FinitePoint3::new(position)
                         .expect("a finite position is a point"),
                     None,
                 ));
@@ -637,158 +639,165 @@ mod consolidated_revolution_binding_tests {
             assert_eq!(
                 ir.geometry.edges[0]
                     .param_range()
-                    .map(cadmpeg_ir::units::FiniteVector::get),
+                    .map(cadmpeg_ir::scalar::FiniteVector::get),
                 Some([0.0, 0.5])
             );
         }
     }
 }
 
+/// The scalars that state an analytic surface. A cone has its apex as position.
+#[derive(Debug, Clone, Copy)]
+struct AnalyticScalars {
+    form: std::mem::Discriminant<SolvedSurfaceGeometry>,
+    position: [f64; 3],
+    axis: [f64; 3],
+    reference: [f64; 3],
+    sizes: [f64; 2],
+    /// Whether a standard surface states the axis. A sphere does not.
+    keeps_axis: bool,
+}
+
+type AnalyticKey = (
+    std::mem::Discriminant<SolvedSurfaceGeometry>,
+    [[u64; 3]; 2],
+    [u64; 2],
+);
+
+impl AnalyticScalars {
+    fn of(surface: &SurfaceGeometry) -> Option<Self> {
+        let SurfaceGeometry::Solved(solved) = surface else {
+            return None;
+        };
+        let (position, frame, sizes) = match solved {
+            SolvedSurfaceGeometry::Cylinder(cylinder) => (
+                cylinder.origin().get(),
+                cylinder.frame(),
+                [cylinder.radius().get(), 0.0],
+            ),
+            SolvedSurfaceGeometry::Cone(cone)
+                if cone.radius().get() == 0.0 && cone.ratio().get() == 1.0 =>
+            {
+                let half_angle = cone.half_angle().get();
+                (cone.origin().get(), cone.frame(), [half_angle, 0.0])
+            }
+            SolvedSurfaceGeometry::Sphere(sphere) => (
+                sphere.center().get(),
+                sphere.frame(),
+                [sphere.radius().get(), 0.0],
+            ),
+            SolvedSurfaceGeometry::Torus(torus) => (
+                torus.center().get(),
+                torus.frame(),
+                [torus.major_radius().get(), torus.minor_radius().get()],
+            ),
+            _ => return None,
+        };
+        Some(Self {
+            form: std::mem::discriminant(solved),
+            position: position.into(),
+            axis: (*frame.axis().as_raw()).into(),
+            reference: (*frame.reference().as_raw()).into(),
+            sizes,
+            keeps_axis: !matches!(solved, SolvedSurfaceGeometry::Sphere(_)),
+        })
+    }
+
+    /// The scalars as a standard surface record states them, in binary32.
+    fn narrowed(self) -> Option<Self> {
+        let narrow = |value| f32_from_f64(value).map(f64::from);
+        let [x, y, z] = self.position;
+        let [first, second] = self.sizes;
+        let axis = axis_from_xy(
+            f32_from_f64(self.axis[0])?,
+            f32_from_f64(self.axis[1])?,
+            self.axis[2],
+        )?;
+        Some(Self {
+            position: [narrow(x)?, narrow(y)?, narrow(z)?],
+            axis: (*axis.as_raw()).into(),
+            sizes: [narrow(first)?, narrow(second)?],
+            ..self
+        })
+    }
+
+    /// What a standard surface has in common with its record.
+    fn key(&self) -> AnalyticKey {
+        let axis = if self.keeps_axis { self.axis } else { [0.0; 3] };
+        (
+            self.form,
+            [self.position, axis].map(value_bits),
+            self.sizes.map(f64::to_bits),
+        )
+    }
+
+    /// Whether `other` states the same surface up to the rounding of binary64.
+    fn agrees(&self, other: &Self) -> bool {
+        const ROUNDING: f64 = 1.0e-12;
+        let scalars = |of: &Self| {
+            let (position, axis, reference) = (of.position, of.axis, of.reference);
+            position
+                .into_iter()
+                .chain(axis)
+                .chain(reference)
+                .chain(of.sizes)
+        };
+        let near = |(left, right): (f64, f64)| {
+            (left - right).abs() <= ROUNDING * left.abs().max(right.abs()).max(1.0)
+        };
+        self.form == other.form && scalars(self).zip(scalars(other)).all(near)
+    }
+}
+
+/// Give each standard analytic surface the geometry of its exact record. The
+/// map holds the place of the record for each surface that changed. Records
+/// that state one surface count as one; a surface with two different records
+/// stays as it is.
 fn refine_consolidated_analytic_surfaces(
     bytes: &[u8],
     records: &[ConsolidatedRecord],
     surfaces: &mut [Option<SurfaceGeometry>],
 ) -> HashMap<usize, usize> {
-    fn unique_by_key<K: Eq + std::hash::Hash, T>(
-        candidates: impl Iterator<Item = T>,
-        key: impl Fn(&T) -> Option<K>,
-    ) -> HashMap<K, Option<T>> {
-        cadmpeg_core::decode::unique_index(
-            candidates.filter_map(|candidate| Some((key(&candidate)?, candidate))),
-        )
-    }
-    fn exactly_one<'a, K: Eq + std::hash::Hash, T>(
-        unique: &'a HashMap<K, Option<T>>,
-        key: &K,
-    ) -> Option<&'a T> {
-        unique.get(key)?.as_ref()
-    }
+    use crate::families::b2::records as b2;
 
-    let bits = |vector: Vector3| [vector.x.to_bits(), vector.y.to_bits(), vector.z.to_bits()];
-    let point_bits = |point: Point3| [point.x.to_bits(), point.y.to_bits(), point.z.to_bits()];
-    let quantized = |value: f64| f32_from_f64(value).map(|value| f64::from(value).to_bits());
-    let quantized_point = |stored: [f64; 3]| {
-        Some([
-            quantized(stored[0])?,
-            quantized(stored[1])?,
-            quantized(stored[2])?,
-        ])
-    };
-    let quantized_axis = |stored: [f64; 3]| {
-        let x = f32_from_f64(stored[0])?;
-        let y = f32_from_f64(stored[1])?;
-        let z = (1.0 - f64::from(x * x + y * y))
-            .max(0.0)
-            .sqrt()
-            .copysign(stored[2]);
-        unit_vector(Vector3::new(f64::from(x), f64::from(y), z))
-            .map(|reconstructed| bits(*reconstructed.as_raw()))
-    };
-    let cylinders = unique_by_key(
-        crate::families::b2::records::b2_cylinders_from_records(bytes, records),
-        |cylinder| {
-            Some((
-                quantized_point(cylinder.origin.get().into())?,
-                quantized_axis(cylinder.frame.axis().get())?,
-                quantized(cylinder.radius.get())?,
-            ))
-        },
-    );
-    let cones = unique_by_key(
-        crate::families::b2::records::b2_cones_from_records(bytes, records),
-        |cone| {
-            let surface = cone.surface_from_apex()?;
-            Some((
-                quantized_point(surface.origin().get().into())?,
-                quantized_axis(cone.frame.axis().get())?,
-                quantized(surface.half_angle().get())?,
-            ))
-        },
-    );
-    let spheres = unique_by_key(
-        crate::families::b2::records::b2_spheres_from_records(bytes, records),
-        |sphere| {
-            Some((
-                quantized_point(sphere.center.get().into())?,
-                quantized(sphere.radius.get())?,
-            ))
-        },
-    );
-    let tori = unique_by_key(
-        crate::families::b2::records::b2_tori_from_records(bytes, records),
-        |torus| {
-            Some((
-                quantized_point(torus.center.get().into())?,
-                quantized_axis(torus.frame.axis().get())?,
-                quantized(torus.major_radius.get())?,
-                quantized(torus.minor_radius.get())?,
-            ))
-        },
-    );
-    let mut refined = HashMap::new();
-    for (index, surface) in surfaces.iter_mut().enumerate() {
-        let replacement = match surface.as_ref() {
-            Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface))) => {
-                let key = (
-                    point_bits(cylinder_surface.origin().get()),
-                    bits(*cylinder_surface.frame().axis().as_raw()),
-                    cylinder_surface.radius().get().to_bits(),
-                );
-                exactly_one(&cylinders, &key)
-                    .map(|cylinder| (cylinder.surface_geometry(), cylinder.pos))
-            }
-            Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)))
-                if {
-                    let radius = cone_surface.radius().get();
-                    let ratio = cone_surface.ratio().get();
-                    radius == 0.0 && ratio == 1.0
-                } =>
-            {
-                let key = (
-                    point_bits(cone_surface.origin().get()),
-                    bits(*cone_surface.frame().axis().as_raw()),
-                    cone_surface.half_angle().get().to_bits(),
-                );
-                exactly_one(&cones, &key)
-                    .and_then(|cone| Some((cone.surface_from_apex()?, cone.pos)))
-                    .map(|(cone, pos)| {
-                        (
-                            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone)),
-                            pos,
-                        )
-                    })
-            }
-            Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface))) => {
-                let key = (
-                    point_bits(sphere_surface.center().get()),
-                    sphere_surface.radius().get().to_bits(),
-                );
-                exactly_one(&spheres, &key).map(|sphere| {
-                    (
-                        crate::families::b2::records::b2_sphere_geometry(sphere),
-                        sphere.pos,
-                    )
-                })
-            }
-            Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface))) => {
-                let key = (
-                    point_bits(torus_surface.center().get()),
-                    bits(*torus_surface.frame().axis().as_raw()),
-                    torus_surface.major_radius().get().to_bits(),
-                    torus_surface.minor_radius().get().to_bits(),
-                );
-                exactly_one(&tori, &key).map(|torus| {
-                    (
-                        crate::families::b2::records::b2_torus_geometry(torus),
-                        torus.pos,
-                    )
-                })
-            }
-            _ => None,
+    let cylinders = b2::b2_cylinders_from_records(bytes, records)
+        .map(|cylinder| (cylinder.surface_geometry(), cylinder.pos));
+    let cones = b2::b2_cones_from_records(bytes, records).filter_map(|cone| {
+        let surface = SolvedSurfaceGeometry::Cone(cone.surface_from_apex()?);
+        Some((SurfaceGeometry::Solved(surface), cone.pos))
+    });
+    let spheres = b2::b2_spheres_from_records(bytes, records)
+        .map(|sphere| (b2::b2_sphere_geometry(&sphere), sphere.pos));
+    let tori = b2::b2_tori_from_records(bytes, records)
+        .map(|torus| (b2::b2_torus_geometry(&torus), torus.pos));
+    let mut exact =
+        HashMap::<AnalyticKey, Option<(AnalyticScalars, SurfaceGeometry, usize)>>::new();
+    for (surface, pos) in cylinders.chain(cones).chain(spheres).chain(tori) {
+        let Some(stated) = AnalyticScalars::of(&surface) else {
+            continue;
         };
-        if let Some((geometry, source_pos)) = replacement {
-            *surface = Some(geometry);
-            refined.insert(index, source_pos);
+        let Some(narrowed) = stated.narrowed() else {
+            continue;
+        };
+        let known = exact
+            .entry(narrowed.key())
+            .or_insert_with(|| Some((stated, surface, pos)));
+        if known
+            .as_ref()
+            .is_some_and(|(known, ..)| !known.agrees(&stated))
+        {
+            *known = None;
+        }
+    }
+    let mut refined = HashMap::new();
+    for (index, slot) in surfaces.iter_mut().enumerate() {
+        let Some(surface) = slot else { continue };
+        let Some(coarse) = AnalyticScalars::of(surface) else {
+            continue;
+        };
+        if let Some(Some((_, geometry, pos))) = exact.get(&coarse.key()) {
+            *surface = geometry.clone();
+            refined.insert(index, *pos);
         }
     }
     refined
@@ -860,14 +869,130 @@ mod consolidated_analytic_refinement_tests {
             })
         );
 
-        bytes.extend_from_slice(&bytes.clone());
-        let mut ambiguous = vec![Some(coarse)];
+        // A second record of the same surface changes nothing.
+        let one = bytes.clone();
+        bytes.extend_from_slice(&one);
+        let mut repeated = vec![Some(coarse.clone())];
+        assert_eq!(
+            refine_consolidated_analytic_surfaces(
+                &bytes,
+                &crate::wire::records::consolidated_records(&bytes),
+                &mut repeated,
+            ),
+            [(0, 0)].into()
+        );
+        assert_eq!(repeated, unique);
+
+        // Another center with the same binary32 value is another surface.
+        let mut other = one;
+        other[5..13].copy_from_slice(&(exact_x + 1.0e-9).to_le_bytes());
+        bytes.extend_from_slice(&other);
+        let mut ambiguous = vec![Some(coarse.clone())];
         assert!(refine_consolidated_analytic_surfaces(
             &bytes,
             &crate::wire::records::consolidated_records(&bytes),
             &mut ambiguous,
         )
         .is_empty());
+        assert_eq!(ambiguous, [Some(coarse)]);
+    }
+
+    #[test]
+    fn a_cylinder_is_refined_whatever_the_direction_of_its_axis() {
+        let turn = std::f64::consts::TAU * 2.0;
+        let (sine, cosine) = 0.35_f64.sin_cos();
+        let along_z = Vector3::new(0.0, 0.0, 1.0);
+        let along_x = Vector3::new(1.0, 0.0, 0.0);
+        // The zero mask of the record, the scalars that it does not omit, and a
+        // direction across the axis for the standard surface.
+        for (mask, frame, across) in [
+            (0x19, [1.0, 0.0, 1.0], along_z),
+            (0x19, [-1.0, 0.0, 1.0], along_z),
+            (0x23, [1.0, cosine, sine], along_z),
+            (0x0e, [-1.0, 0.0, 1.0], along_x),
+            (0x0e, [-1.0, sine, cosine], along_x),
+            (0x0e, [1.0, -sine, cosine], along_x),
+        ] {
+            let mut scalars = frame.to_vec();
+            scalars.extend([2.0, 0.0, turn, -4.0, 5.0]);
+            let bytes = crate::test_support::test_b2::b2_cylinder_record(
+                [1.0, 2.0, 3.0],
+                mask,
+                &scalars,
+                &[0x07],
+            );
+            let records = crate::wire::records::consolidated_records(&bytes);
+            let exact = crate::families::b2::records::b2_cylinders_from_records(&bytes, &records)
+                .next()
+                .unwrap_or_else(|| panic!("no cylinder record for {mask:#04x} with {frame:?}"))
+                .carrier
+                .surface;
+            let axis = *exact.frame().axis().as_raw();
+            let narrow =
+                |value| cadmpeg_core::convert::f32_from_f64(value).expect("fixture value fits f32");
+            // The standard record states the axis by two binary32 components and
+            // a sign.
+            let coarse = super::axis_from_xy(narrow(axis.x), narrow(axis.y), axis.z)
+                .expect("the standard axis");
+            let mut surfaces = [Some(cylinder_surface(
+                Point3::new(1.0, 2.0, 3.0),
+                // A stored zero is a positive zero.
+                Vector3::from(<[f64; 3]>::from(*coarse.as_raw()).map(|value| value + 0.0)),
+                across,
+                2.0,
+            ))];
+            assert_eq!(
+                refine_consolidated_analytic_surfaces(&bytes, &records, &mut surfaces),
+                [(0, 0)].into(),
+                "zero mask {mask:#04x} with {frame:?}"
+            );
+            assert_eq!(
+                surfaces,
+                [Some(SurfaceGeometry::Solved(
+                    SolvedSurfaceGeometry::Cylinder(exact)
+                ))]
+            );
+        }
+    }
+
+    #[test]
+    fn two_cylinder_records_that_differ_by_rounding_are_one_cylinder() {
+        let height = 204.742_192_348_499_3_f64;
+        let turn = std::f64::consts::TAU * 2.0;
+        let record = |height: f64, mask: u8, frame: &[f64]| {
+            let mut scalars = frame.to_vec();
+            scalars.extend([2.0, 0.0, turn, -4.0, 5.0]);
+            crate::test_support::test_b2::b2_cylinder_record(
+                [1.0, height, 3.0],
+                mask,
+                &scalars,
+                &[0x07],
+            )
+        };
+        let coarse_height =
+            f64::from(cadmpeg_core::convert::f32_from_f64(height).expect("fixture value fits f32"));
+        let coarse = Some(cylinder_surface(
+            Point3::new(1.0, coarse_height, 3.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            2.0,
+        ));
+        let refined = |second: Vec<u8>| {
+            let mut bytes = record(height, 0x19, &[1.0, 0.0, 1.0]);
+            bytes.extend(second);
+            let records = crate::wire::records::consolidated_records(&bytes);
+            assert_eq!(
+                crate::families::b2::records::b2_cylinders_from_records(&bytes, &records).count(),
+                2
+            );
+            refine_consolidated_analytic_surfaces(&bytes, &records, &mut [coarse.clone()])
+        };
+        assert_eq!(
+            refined(record(height.next_down(), 0x19, &[1.0, 0.0, 1.0])),
+            [(0, 0)].into()
+        );
+        // The same cylinder with another reference direction has another chart.
+        assert!(refined(record(height, 0x09, &[0.6, 0.8, -0.8, 0.6])).is_empty());
     }
 
     #[test]
@@ -1919,16 +2044,13 @@ fn merge_standard_population_outputs(
             .map_err(|_| CodecError::malformed("standard population index does not fit in u32"))?;
         output
             .face_families
-            .rescope_standard_population(population_index, |id| {
-                FaceId::mint(rescope_standard_id(id.as_str(), &scope))
-                    .map_err(CodecError::malformed)
-            })?;
+            .rescope_standard_population(population_index, |id| rescope_standard_id(id, &scope))?;
         let mut rewriter = StandardPopulationMergeScope {
             scope: &scope,
             remap: &remap,
             ctx,
         };
-        let mut staged_geometry = cadmpeg_ir::document::Topology::default();
+        let mut staged_geometry = cadmpeg_ir::brep::Topology::default();
         let mut staged_model = cadmpeg_ir::document::Model::default();
         let rewritten = staged_geometry
             .extend_rewritten(population.geometry, &mut rewriter)
@@ -2875,6 +2997,10 @@ fn try_decode_standard_population<'a>(
         &mut admission,
     ));
     drop(shared_pool_ref);
+    let stated_bounds = StatedBounds {
+        families: &face_families,
+        of_rows: &face_bounds,
+    };
     let owner_binding_budget =
         cadmpeg_core::decode::WorkBudget::new(MAX_BINDING_OPERATIONS);
     consolidated_curve_bindings.standard_face_surfaces += try_pass!(bind_standard_a5_owner_surfaces(
@@ -2885,7 +3011,7 @@ fn try_decode_standard_population<'a>(
             data: &scan.data,
             records: consolidated_records,
         },
-        &face_bounds,
+        &stated_bounds,
         &owner_binding_budget,
         a5_carriers,
     ));
@@ -2914,13 +3040,13 @@ fn try_decode_standard_population<'a>(
                 data: &scan.data,
                 records: consolidated_records,
             },
-            &face_bounds,
+            &stated_bounds,
             &owner_binding_budget,
             a5_carriers,
         ));
     let owner_binding_exhausted = owner_binding_budget.exhausted();
     let withheld_spline_surfaces =
-        disjoint_splines::withhold_disjoint_spline_surfaces(&mut ir, &face_bounds);
+        disjoint_splines::withhold_disjoint_spline_surfaces(&mut ir, &stated_bounds);
     shared.ensure_owners(&scan.data);
     let shared_owners_ref = shared.owners.borrow();
     let shared_owners = shared_owners_ref.as_ref()?;
@@ -2949,7 +3075,7 @@ fn try_decode_standard_population<'a>(
         ctx,
         &mut ir,
         &places,
-        &face_bounds,
+        &stated_bounds,
         &attached.sampled_edges,
         &mut annotations,
         refusal,
@@ -3254,7 +3380,7 @@ pub(super) enum StandardSurfaceProcedure {
         support_object_id: u32,
         support: ResolvedOffsetSupport,
         distance: FiniteReal,
-        parameter_bounds: [cadmpeg_ir::topology::IncreasingParameterInterval; 2],
+        parameter_bounds: [cadmpeg_ir::scalar::IncreasingParameterInterval; 2],
     },
     Extrusion(Box<crate::families::b5::transfer::ResolvedExtrusionSurface>),
     Revolution(Box<crate::families::b5::transfer::ResolvedRevolutionSurface>),
@@ -3828,6 +3954,7 @@ fn attach_standard_faces(
     )?;
     annotations.derived(&body_id, "kind")?;
     admission.charge()?;
+    families.record_standard_body(body_id.clone(), 0);
     ir.geometry
         .bodies
         .push(Body::new(body_id.clone(), BodyKind::Sheet));
@@ -4161,7 +4288,7 @@ impl LimitCurvePointSearch {
         {
             return None;
         }
-        let domain = cadmpeg_ir::eval::nurbs_curve_parameter_domain(curve)?;
+        let domain = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(curve)?;
         let [parameter_start, parameter_end] = domain.endpoints();
         let parameter_span = parameter_end - parameter_start;
         let control_polygon_length = points
@@ -4503,10 +4630,10 @@ fn select_journal_or_trim_plane(
     let aligned = if axis_dot < 0.0 {
         let u = *jp.frame().reference().as_raw();
         let v = jp_axis.cross(u);
-        let neg_v = cadmpeg_ir::units::UnitVector3::new(Vector3::new(-v.x, -v.y, -v.z));
+        let neg_v = cadmpeg_ir::scalar::UnitVector3::new(Vector3::new(-v.x, -v.y, -v.z));
         neg_v
             .and_then(|nv| {
-                cadmpeg_ir::units::OrthonormalFrame3::completing(*jp.frame().reference(), nv)
+                cadmpeg_ir::scalar::OrthonormalFrame3::completing(*jp.frame().reference(), nv)
             })
             .map_or(*jp, |frame| {
                 cadmpeg_ir::geometry::analytic::PlaneSurface::new(jp.origin(), frame)
@@ -5070,7 +5197,7 @@ fn emit_standard_topology(
 
     let mut edge_reversed = Vec::new();
     let mut sampled = Vec::with_capacity(supports.len());
-    let mut procedures = cadmpeg_ir::document::procedural::ProceduralIndex::new(&ir.geometry);
+    let mut procedures = cadmpeg_ir::brep::procedural::ProceduralIndex::new(&ir.geometry);
     let mut native_surfaces = edge_geometry::NativeSurfaceIndex::new(&ir.geometry.surfaces);
     let mut deferred_conics = Vec::<(usize, edge_geometry::DeferredConicFallback)>::new();
 
@@ -5392,7 +5519,7 @@ fn emit_standard_topology(
                         metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
                             None,
                             Some(
-                                cadmpeg_ir::units::FiniteVector::new(range)
+                                cadmpeg_ir::scalar::FiniteVector::new(range)
                                     .ok_or(cadmpeg_ir::geometry::pcurve::PcurveMetadata::NON_FINITE_PARAMETER_RANGE)
                                     .map_err(cadmpeg_core::CodecError::malformed)?,
                             ),
@@ -5810,7 +5937,7 @@ fn bind_standard_a5_owner_surfaces(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
     source: StandardConsolidatedSource<'_>,
-    face_bounds: &[Option<crate::families::standard::records::StandardFaceBounds>],
+    face_bounds: &StatedBounds<'_>,
     budget: &WorkBudget,
     carriers: &[crate::families::a5a8::records::FreeformSurface],
 ) -> Result<usize, cadmpeg_core::CodecError> {
@@ -5888,7 +6015,7 @@ mod circle_axis_tests {
     };
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_ir::scalar::UnitVector3;
 
     fn unit(value: Vector3) -> UnitVector3 {
         UnitVector3::new(value).expect("unit fixture")

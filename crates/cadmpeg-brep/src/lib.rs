@@ -28,10 +28,10 @@ use cadmpeg_ir::scalar::{
     Angle, FiniteReal, NonNegativeLength, NonNegativeReal, NonZeroLength, PositiveLength,
     PositiveReal,
 };
-use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{
+use cadmpeg_ir::scalar::{
     FinitePoint2, FinitePoint3, FiniteVector3, OrthonormalFrame3, UnitVector3,
 };
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::SourceObjectAssociation;
 use geometry_records::{read_curve, read_curve2d, read_surface, read_table};
 use record_source::{binary_index, binary_orientation, BinaryCursor, RecordSource, TextLexer};

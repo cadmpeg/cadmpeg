@@ -944,7 +944,7 @@ complete = false
 # `looks_like_nx` (crates/cadmpeg-codec-nx/src/container.rs:912-915), hard
 # check at container.rs:952-956. Two further structural markers are required:
 # ASCII `HEADER` at offset 25 (layout.rs:83-86) and ASCII `FOOTER` at the
-# 48-bit footer offset (container.rs:975-982).
+# 64-bit footer offset (container.rs).
 # Fixture verified: nx_topology_part.prt is `SPLMSSTR` at byte 0, version tag
 # 0x06 at byte 8, footer offset 340, `HEADER` at 25, `FOOTER` at 340. Its one
 # entry is `/Root/UG_PART/UG_PART` with a zlib payload, so no `SCH_` or `NX `
@@ -2744,3 +2744,332 @@ unknown_kind = "detect-unreachable"
 title = "Input outside the Open CASCADE BRep text V1..V3 or binary V1..V4 identity"
 discriminants = { header = "any other input" }
 witness = "code:crates/cadmpeg-codec-brep/src/detect.rs"
+
+# --------------------------------------------------------------------------
+# Autodesk DWF and DWFx (.dwf, .dwfx)
+# --------------------------------------------------------------------------
+# Autodesk Design Web Format uses three container generations:
+#   - Legacy DWF (`dwf:legacy`): ASCII/binary Whip! stream starting with
+#     `(DWF VMM.mm)` where major version `MM < 6` (typically `V00.xx`).
+#   - DWF v6 (`dwf:v6`): ZIP package (optionally prefixed with 12-byte
+#     `(DWF V06.xx)`) carrying `manifest.xml` (`<dwf:Manifest>`), section
+#     `descriptor.xml` metadata, and `.w2d`/`.w3d` resources.
+#   - DWFx (`dwf:dwfx`): ECMA-376 OPC / XPS ZIP package carrying
+#     `[Content_Types].xml`, `_rels/.rels`, `dwf/documents/.../manifest.xml`
+#     or DWFx relationships, and XPS/W2D/W3D section streams.
+[format.dwf]
+complete = false
+aliases = ["dwfx"]
+
+[[dialect]]
+id = "dwf:legacy"
+title = "Autodesk Legacy DWF stream (<v6)"
+discriminants = { container = "stream", header = "(DWF VMM.mm) with MM < 6" }
+witness = "spec:docs/formats/dwf.md"
+
+[[dialect]]
+id = "dwf:v6"
+title = "Autodesk DWF v6 ZIP package (.dwf)"
+discriminants = { container = "zip", header = "optional (DWF V06.xx) prefix and manifest.xml (<dwf:Manifest>)" }
+witness = "spec:docs/formats/dwf.md"
+
+[[dialect]]
+id = "dwf:dwfx"
+title = "Autodesk DWFx OPC/XPS ZIP package (.dwfx)"
+discriminants = { container = "zip-opc", marker = "[Content_Types].xml with DWFx relationships or dwf/ manifest" }
+witness = "spec:docs/formats/dwf.md"
+
+[[dialect]]
+# Detection yields `Confidence::No` (and `open()` refuses) for inputs that
+# match none of `dwf:legacy`, `dwf:v6`, or `dwf:dwfx`.
+id = "dwf:unknown"
+title = "Unrecognized DWF input"
+unknown_kind = "detect-unreachable"
+discriminants = { container = "unmatched" }
+witness = "code:crates/cadmpeg-codec-dwf/src/container.rs"
+
+# --------------------------------------------------------------------------
+# ECAD-MCAD IDF (.emn, .emp)
+# --------------------------------------------------------------------------
+# Intermediate Data Format (IDF 2.0, 3.0, and 4.0) plain-text ECAD-MCAD
+# board (`.emn`), panel (`.emn`), and library (`.emp`) exchange files open
+# with `.HEADER` followed by `BOARD_FILE`, `PANEL_FILE`, or `LIBRARY_FILE`
+# and a numeric specification version (`2.0`, `3.0`, or `4.0`).
+[format.idf]
+complete = false
+
+[[dialect]]
+id = "idf:board-2.0"
+title = "IDF 2.0 board exchange file (.emn)"
+discriminants = { header = ".HEADER", file_type = "BOARD_FILE", version = "2.0" }
+witness = "spec:docs/formats/idf.md"
+
+[[dialect]]
+id = "idf:board-3.0"
+title = "IDF 3.0 board exchange file (.emn)"
+discriminants = { header = ".HEADER", file_type = "BOARD_FILE", version = "3.0" }
+witness = "spec:docs/formats/idf.md"
+
+[[dialect]]
+id = "idf:board-4.0"
+title = "IDF 4.0 board exchange file (.emn)"
+discriminants = { header = ".HEADER", file_type = "BOARD_FILE", version = "4.0" }
+witness = "spec:docs/formats/idf.md"
+
+[[dialect]]
+id = "idf:panel-3.0"
+title = "IDF 3.0 panel exchange file (.emn)"
+discriminants = { header = ".HEADER", file_type = "PANEL_FILE", version = "3.0" }
+witness = "spec:docs/formats/idf.md"
+
+[[dialect]]
+id = "idf:library-2.0"
+title = "IDF 2.0 library exchange file (.emp)"
+discriminants = { header = ".HEADER", file_type = "LIBRARY_FILE", version = "2.0" }
+witness = "spec:docs/formats/idf.md"
+
+[[dialect]]
+id = "idf:library-3.0"
+title = "IDF 3.0 library exchange file (.emp)"
+discriminants = { header = ".HEADER", file_type = "LIBRARY_FILE", version = "3.0" }
+witness = "spec:docs/formats/idf.md"
+
+[[dialect]]
+id = "idf:library-4.0"
+title = "IDF 4.0 library exchange file (.emp)"
+discriminants = { header = ".HEADER", file_type = "LIBRARY_FILE", version = "4.0" }
+witness = "spec:docs/formats/idf.md"
+
+[[dialect]]
+# `.HEADER`-framed IDF files whose version token is outside 2.0, 3.0, and 4.0
+# (or panel files outside 3.0) recover under idf:unknown with an explicit
+# `idf/header.unknown-version` loss. Non-IDF inputs return Confidence::No and
+# CodecError::WrongFormat.
+id = "idf:unknown"
+unknown_kind = "recovered-residual"
+title = "IDF file with an unrecognized version or panel-version combination"
+discriminants = { header = ".HEADER", version = "unrecognized" }
+witness = "code:crates/cadmpeg-codec-idf/src/dialect.rs"
+
+# --------------------------------------------------------------------------
+# ProSTEP iViP EDMD / IDX (.idx)
+# --------------------------------------------------------------------------
+# XML documents rooted at `<EDMDDataSet>` (with optional XML namespace prefix
+# such as `foundation:EDMDDataSet` or default `http://www.prostep.org/EDMD`).
+# Schema revisions are identified by `<Header>/<Version>` across PSI 5 v2, v3,
+# v4.0, and v4.5.
+[format.idx]
+complete = false
+
+[[dialect]]
+id = "idx:v2"
+title = "ProSTEP iViP EDMD / IDX v2.x XML exchange"
+discriminants = { root_element = "EDMDDataSet", version = "2 or 2.*" }
+witness = "spec:docs/formats/idx.md"
+
+[[dialect]]
+id = "idx:v3"
+title = "ProSTEP iViP EDMD / IDX v3.x XML exchange"
+discriminants = { root_element = "EDMDDataSet", version = "3 or 3.*" }
+witness = "spec:docs/formats/idx.md"
+
+[[dialect]]
+id = "idx:v4"
+title = "ProSTEP iViP EDMD / IDX v4.0 XML exchange"
+discriminants = { root_element = "EDMDDataSet", version = "4 or 4.0..4.4" }
+witness = "spec:docs/formats/idx.md"
+
+[[dialect]]
+id = "idx:v4.5"
+title = "ProSTEP iViP EDMD / IDX v4.5 XML exchange"
+discriminants = { root_element = "EDMDDataSet", version = "4.5 or 4.5.*" }
+witness = "spec:docs/formats/idx.md"
+
+[[dialect]]
+id = "idx:unknown"
+unknown_kind = "recovered-residual"
+title = "ProSTEP iViP EDMD / IDX XML document with missing or unrecognized version"
+discriminants = { root_element = "EDMDDataSet", version = "absent or outside 2.x..4.5" }
+witness = "code:crates/cadmpeg-codec-idx/src/dialect.rs"
+
+
+# --------------------------------------------------------------------------
+# OpenSCAD (.csg, .scad)
+# --------------------------------------------------------------------------
+# An OpenSCAD source file is either an evaluated CSG tree (.csg) of built-in
+# CSG/primitive/matrix calls without script declarations or assignments, or a
+# parametric script (.scad) carrying parameter assignments, module/function
+# declarations, include/use directives, control flow, parametric transforms,
+# or user module invocations.
+[format.openscad]
+complete = false
+aliases = ["csg", "scad"]
+
+[[dialect]]
+id = "openscad:csg"
+title = "OpenSCAD evaluated CSG tree (.csg)"
+discriminants = { form = "evaluated-csg", syntax = "built-in CSG/primitive/multmatrix call tree with no script declarations, assignments, or control flow" }
+witness = "spec:docs/formats/openscad.md"
+
+[[dialect]]
+id = "openscad:scad"
+title = "OpenSCAD parametric script (.scad)"
+discriminants = { form = "parametric-script", syntax = "assignments, module/function declarations, include/use directives, control flow, parametric transforms, or user module calls" }
+witness = "spec:docs/formats/openscad.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# `openscad:csg` and `openscad:scad`.
+id = "openscad:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the OpenSCAD .csg and .scad identities"
+discriminants = { syntax = "any other input" }
+witness = "code:crates/cadmpeg-codec-openscad/src/parser.rs"
+
+
+# --------------------------------------------------------------------------
+# Universal 3D and 3D PDF (.u3d, .pdf)
+# --------------------------------------------------------------------------
+# ECMA-363 Universal 3D streams appear either standalone (opening with the
+# 0x00443355 `U3D\0` File Header Block) or embedded inside a PDF container
+# (`%PDF-`) as a `/Subtype /U3D` 3D stream or embedded-file U3D payload.
+[format.u3d]
+complete = false
+aliases = ["universal3d"]
+
+[[dialect]]
+id = "u3d:stream"
+title = "Standalone ECMA-363 Universal 3D binary stream"
+discriminants = { magic = "U3D\\0 (0x00443355)", header = "valid File Header Block with data_size >= 24, non-negative version, and file_size >= header length" }
+witness = "spec:docs/formats/u3d.md"
+
+[[dialect]]
+id = "u3d:pdf-3d"
+title = "3D PDF container carrying embedded U3D stream(s)"
+discriminants = { container = "PDF (%PDF-)", stream = "/Subtype /U3D or embedded stream opening with a valid U3D File Header Block" }
+seam = "PDF object and stream framing (raw or FlateDecode) wrapping one or more ECMA-363 U3D streams"
+witness = "spec:docs/formats/u3d.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` (including for
+# ordinary 2D PDFs and PRC-only 3D PDFs) and a forced decode or inspect returns
+# `CodecError::WrongFormat` for every input outside `u3d:stream` and
+# `u3d:pdf-3d`.
+id = "u3d:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the U3D stream and 3D PDF U3D identities"
+discriminants = { container = "any other input, including 2D PDFs and non-U3D 3D PDFs" }
+witness = "code:crates/cadmpeg-codec-u3d/src/container.rs"
+
+
+# --------------------------------------------------------------------------
+# ISO 23952 Quality Information Framework (.qif)
+# --------------------------------------------------------------------------
+# A QIF XML document is rooted at `<QIFDocument>` (unprefixed or namespace-
+# prefixed), declaring `versionQIF` and/or a QIF XML namespace
+# (`http://qifstandards.org/xsd/qif3` or `http://qifstandards.org/xsd/qif2`).
+[format.qif]
+complete = false
+
+[[dialect]]
+id = "qif:3.0"
+title = "ISO 23952 / QIF 3.0 XML document"
+discriminants = { root_element = "QIFDocument", version_qif = "3.0 or 3.0.x, or namespace http://qifstandards.org/xsd/qif3 without versionQIF" }
+witness = "spec:docs/formats/qif.md"
+
+[[dialect]]
+id = "qif:2.1"
+title = "ANSI/DMSC QIF 2.1 XML document"
+discriminants = { root_element = "QIFDocument", version_qif = "2.1 or 2.1.x" }
+witness = "spec:docs/formats/qif.md"
+
+[[dialect]]
+id = "qif:2.0"
+title = "ANSI/DMSC QIF 2.0 XML document"
+discriminants = { root_element = "QIFDocument", version_qif = "2.0 or 2.0.x, or namespace http://qifstandards.org/xsd/qif2 without versionQIF" }
+witness = "spec:docs/formats/qif.md"
+
+[[dialect]]
+id = "qif:unknown"
+unknown_kind = "recovered-residual"
+title = "QIF XML document with an unrecognized or absent versionQIF"
+discriminants = { root_element = "QIFDocument", version_qif = "any other or absent without recognized QIF namespace" }
+witness = "code:crates/cadmpeg-codec-qif/src/dialect.rs"
+
+
+# --------------------------------------------------------------------------
+# DIN 66301 VDA-FS 1.0 and 2.0 (.vda)
+# --------------------------------------------------------------------------
+# Fixed 80-column ASCII card format standardized by DIN 66301 for automotive
+# free-form curve and surface exchange:
+#   - VDA-FS 1.0 (`vda:v1`): HEADER, POINT, PSET, MDI, CURVE, SURF, GROUP, END.
+#   - VDA-FS 2.0 (`vda:v2`): adds CIRCLE, CONS, FACE, TOP, SET, TMAT, TLIST,
+#     TRANS, COPY, and BEGINSET/ENDSET scoping (or explicit 2.0 HEADER version).
+[format.vda]
+complete = false
+aliases = ["vdafs"]
+
+[[dialect]]
+id = "vda:v1"
+title = "DIN 66301 VDA-FS 1.0 ASCII"
+discriminants = { container = "fixed-ascii", entities = "HEADER, POINT, PSET, MDI, CURVE, SURF, GROUP, END" }
+witness = "spec:docs/formats/vda.md"
+
+[[dialect]]
+id = "vda:v2"
+title = "DIN 66301 VDA-FS 2.0 ASCII"
+discriminants = { container = "fixed-ascii", entities = "VDA-FS 2.0 header or CIRCLE/CONS/FACE/TOP/SET/TMAT/BEGINSET/ENDSET" }
+witness = "spec:docs/formats/vda.md"
+
+[[dialect]]
+# Detection yields `Confidence::No` (and decode/inspect refuse) for inputs that
+# do not match the DIN 66301 VDA-FS ASCII statement grammar.
+id = "vda:unknown"
+title = "Unrecognized VDA-FS input"
+unknown_kind = "detect-unreachable"
+discriminants = { container = "unmatched" }
+witness = "code:crates/cadmpeg-codec-vda/src/detect.rs"
+
+
+# --------------------------------------------------------------------------
+# W3C Scalable Vector Graphics (.svg)
+# --------------------------------------------------------------------------
+# W3C SVG 1.0, 1.1, Tiny 1.2, and 2.0 XML documents carrying 2D vector and
+# sketch geometry. SVG 2 deprecates the `version` attribute, so versionless
+# `<svg>` documents without an SVG 1.0/1.1 DOCTYPE classify as `svg:2.0`.
+[format.svg]
+complete = false
+
+[[dialect]]
+id = "svg:1.0"
+title = "W3C SVG 1.0"
+discriminants = { root = "<svg>", version = "1.0 or SVG 1.0 DOCTYPE" }
+witness = "spec:docs/formats/svg.md"
+
+[[dialect]]
+id = "svg:1.1"
+title = "W3C SVG 1.1"
+discriminants = { root = "<svg>", version = "1.1 or SVG 1.1 DOCTYPE" }
+witness = "spec:docs/formats/svg.md"
+
+[[dialect]]
+id = "svg:1.2"
+title = "W3C SVG Tiny 1.2"
+discriminants = { root = "<svg>", version = "1.2" }
+witness = "spec:docs/formats/svg.md"
+
+[[dialect]]
+id = "svg:2.0"
+title = "W3C SVG 2.0"
+discriminants = { root = "<svg>", version = "2.0 or omitted without 1.0/1.1 DOCTYPE" }
+witness = "spec:docs/formats/svg.md"
+
+[[dialect]]
+# Mandatory `unknown` row. An `<svg>` root declaring an unrecognized `version`
+# attribute recovers under `svg:unknown` using the `svg:2.0` grammar.
+id = "svg:unknown"
+unknown_kind = "recovered-residual"
+title = "SVG document declaring an unrecognized specification version"
+discriminants = { root = "<svg>", version = "unrecognized attribute value" }
+witness = "code:crates/cadmpeg-codec-svg/src/dialect.rs"

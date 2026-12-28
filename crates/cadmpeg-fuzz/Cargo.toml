@@ -24,10 +24,10 @@ unreachable_pub = "forbid"
 [features]
 default = [
   "alibre", "solidedge", "ironcad", "f3d", "inventor", "freecad", "sldprt", "catia", "creo", "nx",
-  "rhino", "iges", "sat", "pvz", "edrawings", "usd", "step", "solidcraft", "shapr3d", "skp", "vwx", "prc", "rvt", "dwg", "zw3d", "plasticity", "dgn", "catiav4", "wire", "scdoc", "dxf", "pln", "slvs", "ifc", "xt", "3dxml", "jt",
+  "rhino", "iges", "sat", "pvz", "edrawings", "usd", "step", "solidcraft", "shapr3d", "skp", "vwx", "prc", "rvt", "dwg", "dwf", "zw3d", "plasticity", "dgn", "catiav4", "wire", "scdoc", "dxf", "pln", "slvs", "ifc", "idf", "idx", "openscad", "u3d", "vda", "svg", "xt", "3dxml", "jt",
   "onshape",
   "rhino", "iges", "sat", "pvz", "edrawings", "usd", "step", "solidcraft", "shapr3d", "skp", "vwx", "prc", "rvt", "dwg", "cgr", "xt", "3dxml", "jt",
-  "rhino", "iges", "sat", "pvz", "edrawings", "usd", "step", "solidcraft", "shapr3d", "skp", "vwx", "prc", "rvt", "dwg", "brep", "xt", "3dxml", "jt",
+  "rhino", "iges", "sat", "pvz", "edrawings", "usd", "step", "solidcraft", "shapr3d", "skp", "vwx", "prc", "rvt", "dwg", "brep", "qif", "xt", "3dxml", "jt",
 ]
 alibre = ["dep:cadmpeg-codec-alibre"]
 f3d = ["dep:cadmpeg-codec-f3d"]
@@ -53,6 +53,8 @@ skp = ["dep:cadmpeg-codec-skp"]
 prc = ["dep:cadmpeg-codec-prc"]
 rvt = ["dep:cadmpeg-codec-rvt"]
 dwg = ["dep:cadmpeg-codec-dwg"]
+dwf = ["dep:cadmpeg-codec-dwf"]
+vda = ["dep:cadmpeg-codec-vda"]
 zw3d = ["dep:cadmpeg-codec-zw3d"]
 plasticity = ["dep:cadmpeg-codec-plasticity"]
 dgn = ["dep:cadmpeg-codec-dgn"]
@@ -63,8 +65,17 @@ dxf = ["dep:cadmpeg-codec-dxf"]
 pln = ["dep:cadmpeg-codec-pln"]
 slvs = ["dep:cadmpeg-codec-slvs"]
 ifc = ["dep:cadmpeg-codec-ifc"]
+idf = ["dep:cadmpeg-codec-idf"]
+idx = ["dep:cadmpeg-codec-idx"]
+
+openscad = ["dep:cadmpeg-codec-openscad"]
+
+svg = ["dep:cadmpeg-codec-svg"]
 cgr = ["dep:cadmpeg-codec-cgr"]
 brep = ["dep:cadmpeg-codec-brep"]
+u3d = ["dep:cadmpeg-codec-u3d"]
+
+qif = ["dep:cadmpeg-codec-qif"]
 xt = ["dep:cadmpeg-codec-xt"]
 3dxml = ["dep:cadmpeg-codec-3dxml"]
 jt = ["dep:cadmpeg-codec-jt"]
@@ -103,6 +114,8 @@ cadmpeg-codec-skp = { path = "../cadmpeg-codec-skp", optional = true }
 cadmpeg-codec-prc = { path = "../cadmpeg-codec-prc", optional = true }
 cadmpeg-codec-rvt = { path = "../cadmpeg-codec-rvt", optional = true }
 cadmpeg-codec-dwg = { path = "../cadmpeg-codec-dwg", optional = true }
+cadmpeg-codec-dwf = { path = "../cadmpeg-codec-dwf", optional = true }
+cadmpeg-codec-vda = { path = "../cadmpeg-codec-vda", optional = true }
 cadmpeg-codec-zw3d = { path = "../cadmpeg-codec-zw3d", optional = true }
 cadmpeg-codec-plasticity = { path = "../cadmpeg-codec-plasticity", optional = true }
 cadmpeg-codec-dgn = { path = "../cadmpeg-codec-dgn", optional = true }
@@ -113,8 +126,17 @@ cadmpeg-codec-dxf = { path = "../cadmpeg-codec-dxf", optional = true }
 cadmpeg-codec-pln = { path = "../cadmpeg-codec-pln", optional = true }
 cadmpeg-codec-slvs = { path = "../cadmpeg-codec-slvs", optional = true }
 cadmpeg-codec-ifc = { path = "../cadmpeg-codec-ifc", optional = true }
+cadmpeg-codec-idf = { path = "../cadmpeg-codec-idf", optional = true }
+cadmpeg-codec-idx = { path = "../cadmpeg-codec-idx", optional = true }
+
+cadmpeg-codec-openscad = { path = "../cadmpeg-codec-openscad", optional = true }
+
+cadmpeg-codec-svg = { path = "../cadmpeg-codec-svg", optional = true }
 cadmpeg-codec-cgr = { path = "../cadmpeg-codec-cgr", optional = true }
 cadmpeg-codec-brep = { path = "../cadmpeg-codec-brep", optional = true }
+cadmpeg-codec-u3d = { path = "../cadmpeg-codec-u3d", optional = true }
+
+cadmpeg-codec-qif = { path = "../cadmpeg-codec-qif", optional = true }
 cadmpeg-codec-xt = { path = "../cadmpeg-codec-xt", optional = true }
 cadmpeg-codec-3dxml = { path = "../cadmpeg-codec-3dxml", optional = true }
 cadmpeg-codec-jt = { path = "../cadmpeg-codec-jt", optional = true }
@@ -1081,6 +1103,22 @@ bench = false
 required-features = ["ifc"]
 
 [[bin]]
+name = "dwf_codec"
+path = "fuzz_targets/dwf_codec.rs"
+test = false
+doc = false
+bench = false
+required-features = ["dwf"]
+
+[[bin]]
+name = "vda_codec"
+path = "fuzz_targets/vda_codec.rs"
+test = false
+doc = false
+bench = false
+required-features = ["vda"]
+
+[[bin]]
 name = "cgr_codec"
 path = "fuzz_targets/cgr_codec.rs"
 test = false
@@ -1129,6 +1167,45 @@ bench = false
 required-features = ["brep"]
 
 [[bin]]
+name = "idf_codec"
+path = "fuzz_targets/idf_codec.rs"
+test = false
+doc = false
+bench = false
+required-features = ["idf"]
+[[bin]]
+name = "idx_codec"
+path = "fuzz_targets/idx_codec.rs"
+test = false
+doc = false
+bench = false
+required-features = ["idx"]
+
+[[bin]]
+name = "openscad_codec"
+path = "fuzz_targets/openscad_codec.rs"
+test = false
+doc = false
+bench = false
+required-features = ["openscad"]
+
+[[bin]]
+name = "u3d_codec"
+path = "fuzz_targets/u3d_codec.rs"
+test = false
+doc = false
+bench = false
+required-features = ["u3d"]
+
+[[bin]]
+name = "qif_codec"
+path = "fuzz_targets/qif_codec.rs"
+test = false
+doc = false
+bench = false
+required-features = ["qif"]
+
+[[bin]]
 name = "alibre_codec"
 path = "fuzz_targets/alibre_codec.rs"
 test = false
@@ -1173,3 +1250,11 @@ path = "fuzz_targets/parasolid_native.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "svg_codec"
+path = "fuzz_targets/svg_codec.rs"
+test = false
+doc = false
+bench = false
+required-features = ["svg"]

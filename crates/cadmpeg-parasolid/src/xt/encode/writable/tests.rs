@@ -12,9 +12,9 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
 
 use super::writable_model;
 use crate::test_support::derived::{derived_model, linear_sweep};
@@ -908,7 +908,7 @@ fn a_polyline_without_source_parameters_is_named() {
 fn pcurve_uses_stay_only_within_reader_resolution_and_matching_range() {
     use crate::test_support::pcurve::offset_line_pcurve_cube;
     use crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
-    use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+    use cadmpeg_ir::scalar::DirectedParameterRange;
 
     let ir = offset_line_pcurve_cube(0.5 * LINEAR_RESOLUTION_MM).expect("the pcurve fixture");
     let writable = writable_model(&ir).expect("the model is writable");

@@ -2058,14 +2058,21 @@ fn compare_scope_variant_payloads(
     left: &DesignParameterScope,
     right: &DesignParameterScope,
 ) -> Result<EnvelopeComparison, CodecError> {
+    let scales = [left, right].map(DesignParameterScope::scale_operation);
     let (Ok(mut left), Ok(mut right)) = (
         cadmpeg_core::serde_erase::to_json_value(left),
         cadmpeg_core::serde_erase::to_json_value(right),
     ) else {
         return Ok(EnvelopeComparison::Different);
     };
-    strip_scope_variant_provenance(ctx, &mut left, true)?;
-    strip_scope_variant_provenance(ctx, &mut right, true)?;
+    for (value, scale) in [&mut left, &mut right].into_iter().zip(scales) {
+        strip_scope_variant_provenance(ctx, value, true)?;
+        let stored = value.get_mut("scale_operation");
+        if let (Some(scale), Some(serde_json::Value::Object(stored))) = (scale, stored) {
+            let assumed = scale.assumed_beside_plain_group.into();
+            stored.insert("assumed_layout".to_owned(), assumed);
+        }
+    }
     if left == right {
         return Ok(EnvelopeComparison::Equivalent);
     }

@@ -33,8 +33,8 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::units::FinitePoint3;
 
 use super::body::{names_bodies, output, Source, TARGET_BODIES};
 use super::pattern::has_role;
@@ -649,6 +649,7 @@ fn participant_group(
                         | DesignExtrudeExtent::TwoSidedThroughAll
                         | DesignExtrudeExtent::SymmetricThroughAll
                         | DesignExtrudeExtent::TwoSidedDistanceThroughAll
+                        | DesignExtrudeExtent::TwoSidedThroughAllDistance
                         | DesignExtrudeExtent::TwoSidedThroughAllToFace
                 )
             )
@@ -1227,6 +1228,7 @@ fn assumptions(
                 | Form::TwoSidedThroughAll
                 | Form::SymmetricThroughAll
                 | Form::TwoSidedDistanceThroughAll
+                | Form::TwoSidedThroughAllDistance
                 | Form::TwoSidedThroughAllToFace
         )
     ) && source.read.groups(source.scope).iter().any(|group| {
@@ -1300,7 +1302,7 @@ fn unused(
         )
     );
     let against = match extent {
-        Some(Form::TwoSidedDistance) => true,
+        Some(Form::TwoSidedDistance | Form::TwoSidedThroughAllDistance) => true,
         Some(Form::TwoSidedTargetToDistanceOptionZero) => measures.along.is_none(),
         _ => false,
     };

@@ -12,7 +12,7 @@ use crate::design::spreadsheet::{CellAddress, Spreadsheet, SpreadsheetCell};
 use crate::queries::history::query::{DependencyEdge, DependencyImpact, HistoryEntry};
 use crate::queries::history::DependencyEdgeKind::*;
 use crate::queries::history::DependencyNode;
-use crate::units::FinitePoint2;
+use crate::scalar::FinitePoint2;
 
 fn f(key: u32) -> DependencyNode {
     DependencyNode::Feature(feature(key))

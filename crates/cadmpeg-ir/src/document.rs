@@ -1,37 +1,41 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Versioned document structure and canonical arena ordering.
 
+use crate::arenas::home::{
+    declare_home_arenas, declare_home_merge, declare_home_rewrite, declare_home_zero, sorted_rows,
+    ArenaRepeatedScan,
+};
 use crate::arenas::{drop_repeated_copies, Arena, DifferingCopies, RepeatedId};
+use crate::brep::Topology;
+use crate::provenance::SourceMeta;
 use crate::report::check::ValidationCoverage;
 use crate::report::CensusKey;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::serde_erase::json;
 use std::borrow::Borrow;
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
-use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::hash::Hash;
 
+#[cfg(test)]
+use crate::brep::{CurveWire, SurfaceWire};
+#[cfg(test)]
+use crate::ids::{CurveId, SurfaceId};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 #[cfg(test)]
-use serde::ser::{SerializeMap, SerializeSeq};
-use serde::{ser::SerializeStruct, Deserialize, Deserializer, Serialize, Serializer};
+use serde::ser::{SerializeMap, SerializeSeq, SerializeStruct};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use cadmpeg_core::decode::{extend_unique, ArenaClass, ContentScope, DecodeContext, Omissions};
-use cadmpeg_core::dialect::{DialectLayers, DialectMatch, FormatIdentity};
+use cadmpeg_core::decode::{ArenaClass, ContentScope, DecodeContext, Omissions};
 use cadmpeg_core::CodecError;
 
 use crate::appearance::{Appearance, AppearanceBinding};
 use crate::attributes::SourceAttribute;
 use crate::design::state_chain::{ArenaChains, Cycles};
 use crate::drawings::Drawing;
-use crate::geometry::{
-    pcurve::Pcurve, Curve, CurveGeometry, ProceduralCurve, ProceduralCurveRow, ProceduralSurface,
-    ProceduralSurfaceRow, Surface, SurfaceGeometry,
-};
-use crate::identity_hash::FastBuildHasher;
-use crate::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
+use crate::geometry::{pcurve::Pcurve, Curve, ProceduralCurve, ProceduralSurface, Surface};
 use crate::native::unknown::NativeUnknownRecord;
 use crate::native::Native;
 use crate::products::{Occurrence, ProductDefinition};
@@ -40,7 +44,6 @@ use crate::tessellation::Tessellation;
 use crate::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};
 use crate::units::{CanonicalUnitsWire, Tolerances};
 use crate::up_axis::UpAxis;
-use cadmpeg_core::text::NonBlankString;
 
 #[doc(hidden)]
 pub mod census;
@@ -50,8 +53,8 @@ mod design_references;
 pub(crate) mod legacy;
 #[doc(hidden)]
 pub mod native_view;
+mod occurrence_references;
 pub(crate) mod one_zero;
-pub mod procedural;
 
 struct UnknownProjection<T>(T);
 
@@ -88,23 +91,8 @@ macro_rules! classified_arena_registry {
         $crate::document::classified_arena_registry! { @entries [$macro] }
     };
     (@entries [$($target:tt)+] $($prefix:ident)?) => {
-        $($target)+! {
-            $($prefix;)?
-            bodies: Body, model, geometry, "Body arena.", [];
-            regions: Region, model, geometry, "Region arena.", [];
-            shells: Shell, model, geometry, "Shell arena.", [];
-            faces: Face, model, geometry, "Face arena.", [];
-            loops: Loop, model, geometry, "Loop arena.", [];
-            coedges: Coedge, model, geometry, "Coedge arena.", [];
-            edges: Edge, model, geometry, "Edge arena.", [];
-            vertices: Vertex, model, geometry, "Vertex arena.", [];
-            points: Point, model, geometry, "Point arena.", [];
-            surfaces: Surface, model, geometry, "Surface arena.", [], [cfg_attr(feature = "schema", schemars(with = "Vec<Surface>"))];
-            curves: Curve, model, geometry, "Curve arena.", [], [cfg_attr(feature = "schema", schemars(with = "Vec<Curve>"))];
-            subds: SubdSurface, model, geometry, "Subdivision surface arena.", [];
-            pcurves: Pcurve, model, geometry, "Pcurve arena.", [];
-            procedural_surfaces: ProceduralSurface, model, geometry, "Procedural surface arena.", [], [cfg_attr(feature = "schema", schemars(with = "Vec<ProceduralSurface>"))];
-            procedural_curves: ProceduralCurve, model, geometry, "Procedural curve arena.", [], [cfg_attr(feature = "schema", schemars(with = "Vec<ProceduralCurve>"))];
+        $crate::brep::with_geometry_arenas! {
+            [$($target)+] [$($prefix;)?]
             assets: $crate::assets::Asset, model, model, "Embedded and externally referenced document resources.", [];
             product_definitions: ProductDefinition, model, model, "Product definition arena.", [];
             occurrences: Occurrence, model, model, "Product occurrence arena.", [];
@@ -327,339 +315,34 @@ impl fmt::Display for ArenaHome {
     }
 }
 
-struct SolvedGeometryWire<'a, T>(&'a T);
-
-impl<T: Serialize> Serialize for SolvedGeometryWire<'_, T> {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        let mut state = serializer.serialize_struct("Geometry", 2)?;
-        state.serialize_field("kind", "solved")?;
-        state.serialize_field("value", self.0)?;
-        state.end()
-    }
-}
-
-struct SurfaceWire<'a>(&'a Surface);
-
-impl Serialize for SurfaceWire<'_> {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        CarrierWire {
-            name: "Surface",
-            len: 3,
-            id: &self.0.id,
-            geometry: &self.0.geometry,
-            solved_cache: self.0.geometry.solved_cache(),
-            parameter_range: None::<&()>,
-            source_object: self.0.source_object.as_ref(),
-        }
-        .serialize(serializer)
-    }
-}
-
-struct CarrierWire<'a, Id, G, C, R, O> {
-    name: &'static str,
-    len: usize,
-    id: &'a Id,
-    geometry: &'a G,
-    solved_cache: Option<&'a C>,
-    parameter_range: Option<&'a R>,
-    source_object: Option<&'a O>,
-}
-
-impl<Id: Serialize, G: Serialize, C: Serialize, R: Serialize, O: Serialize> Serialize
-    for CarrierWire<'_, Id, G, C, R, O>
-{
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut state = serializer.serialize_struct(self.name, self.len)?;
-        state.serialize_field("id", self.id)?;
-        match self.solved_cache {
-            Some(cache) => state.serialize_field("geometry", &SolvedGeometryWire(cache))?,
-            None => state.serialize_field("geometry", self.geometry)?,
-        }
-        if let Some(range) = self.parameter_range {
-            state.serialize_field("parameter_range", range)?;
-        }
-        if let Some(source_object) = self.source_object {
-            state.serialize_field("source_object", source_object)?;
-        }
-        state.end()
-    }
-}
-
-impl crate::arena_records::RecordWeight for SurfaceWire<'_> {
-    const HEAVY: bool = false;
-
-    fn weight(&self) -> usize {
-        use crate::geometry::SolvedSurfaceGeometry;
-        let n = match &self.0.geometry {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(n))
-            | SurfaceGeometry::Procedural {
-                cache: Some(SolvedSurfaceGeometry::Nurbs(n)),
-                ..
-            } => n
-                .u_count()
-                .checked_mul(n.v_count())
-                .unwrap_or(crate::arena_records::INTRA_PARALLEL_WEIGHT * 32),
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(p))
-            | SurfaceGeometry::Procedural {
-                cache: Some(SolvedSurfaceGeometry::Polygonal(p)),
-                ..
-            } => p
-                .vertices()
-                .len()
-                .checked_add(p.triangles().len())
-                .unwrap_or(crate::arena_records::INTRA_PARALLEL_WEIGHT * 32),
-            _ => 0,
-        };
-        1 + n / 32
-    }
-}
-
-struct CurveWire<'a>(&'a Curve);
-
-impl crate::arena_records::RecordWeight for CurveWire<'_> {
-    const HEAVY: bool = false;
-
-    fn weight(&self) -> usize {
-        use crate::geometry::SolvedCurveGeometry;
-        let n = match &self.0.geometry {
-            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(n))
-            | CurveGeometry::Procedural {
-                cache: Some(SolvedCurveGeometry::Nurbs(n)),
-                ..
-            } => n.pole_count(),
-            CurveGeometry::Solved(SolvedCurveGeometry::Polyline(p))
-            | CurveGeometry::Procedural {
-                cache: Some(SolvedCurveGeometry::Polyline(p)),
-                ..
-            } => p.point_count(),
-            _ => 0,
-        };
-        1 + n / 32
-    }
-}
-
-impl Serialize for CurveWire<'_> {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        CarrierWire {
-            name: "Curve",
-            len: 4,
-            id: &self.0.id,
-            geometry: &self.0.geometry,
-            solved_cache: self.0.geometry.solved_cache(),
-            parameter_range: self.0.parameter_range.as_ref(),
-            source_object: self.0.source_object.as_ref(),
-        }
-        .serialize(serializer)
-    }
-}
-
-trait ProceduralWireCarrier: procedural::ProceduralCarrier {
-    fn serialize_row<S: Serializer>(
-        owner: Self::Id,
-        procedural: &Self::Construction,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error>;
-}
-
-impl ProceduralWireCarrier for Surface {
-    fn serialize_row<S: Serializer>(
-        owner: SurfaceId,
-        procedural: &ProceduralSurface,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        ProceduralSurfaceRow::new(owner, procedural).serialize(serializer)
-    }
-}
-
-impl ProceduralWireCarrier for Curve {
-    fn serialize_row<S: Serializer>(
-        owner: CurveId,
-        procedural: &ProceduralCurve,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        ProceduralCurveRow::new(owner, procedural).serialize(serializer)
-    }
-}
-
-struct ProceduralWire<'a, C: ProceduralWireCarrier> {
-    owner: Option<&'a C::Id>,
-    procedural: &'a C::Construction,
-}
-
-impl<C: ProceduralWireCarrier> crate::arena_records::RecordWeight for ProceduralWire<'_, C> {
-    const HEAVY: bool = false;
-}
-
-impl<C: ProceduralWireCarrier> Serialize for ProceduralWire<'_, C> {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        let owner = self.owner.ok_or_else(|| {
-            <S::Error as serde::ser::Error>::custom(format_args!(
-                "procedural {noun} {id} has no unique owning {noun}",
-                noun = C::NOUN,
-                id = C::construction_id_str(C::construction_id(self.procedural)),
-            ))
-        })?;
-        C::serialize_row(owner.clone(), self.procedural, serializer)
-    }
-}
-
-macro_rules! model_write_type {
-    (surfaces, $ty:ty, $l:lifetime) => { Vec<SurfaceWire<$l>> };
-    (curves, $ty:ty, $l:lifetime) => { Vec<CurveWire<$l>> };
-    (procedural_surfaces, $ty:ty, $l:lifetime) => { Vec<ProceduralWire<$l, Surface>> };
-    (procedural_curves, $ty:ty, $l:lifetime) => { Vec<ProceduralWire<$l, Curve>> };
-    ($field:ident, $ty:ty, $l:lifetime) => { &$l Vec<$ty> };
-}
-
-macro_rules! model_write_value {
-    ($model:expr, surfaces) => {
-        $model.surfaces.iter().map(SurfaceWire).collect()
-    };
-    ($model:expr, curves) => {
-        $model.curves.iter().map(CurveWire).collect()
-    };
-    ($model:expr, procedural_surfaces) => {{
-        if $model.procedural_surfaces.is_empty() {
-            Vec::new()
-        } else {
-            let owners = $model.procedural_surface_owners();
-            $model
-                .procedural_surfaces
-                .iter()
-                .map(|procedural| ProceduralWire::<Surface> {
-                    owner: owners.get(procedural.id.as_str()),
-                    procedural,
-                })
-                .collect()
-        }
-    }};
-    ($model:expr, procedural_curves) => {{
-        if $model.procedural_curves.is_empty() {
-            Vec::new()
-        } else {
-            let owners = $model.procedural_curve_owners();
-            $model
-                .procedural_curves
-                .iter()
-                .map(|procedural| ProceduralWire::<Curve> {
-                    owner: owners.get(procedural.id.as_str()),
-                    procedural,
-                })
-                .collect()
-        }
-    }};
-    ($model:expr, $field:ident) => {
-        &$model.$field
-    };
-}
-
-macro_rules! model_read_type {
-    (procedural_surfaces, $ty:ty) => { Vec<ProceduralSurfaceRow> };
-    (procedural_curves, $ty:ty) => { Vec<ProceduralCurveRow> };
-    ($field:ident, $ty:ty) => { Vec<$ty> };
-}
-
-macro_rules! model_read_value {
-    ($wire:expr, procedural_surfaces) => {
-        Vec::new()
-    };
-    ($wire:expr, procedural_curves) => {
-        Vec::new()
-    };
-    ($wire:expr, $field:ident) => {
-        std::mem::take(&mut $wire.$field)
-    };
-}
-
-macro_rules! sorted_model_type {
-    (surfaces, $ty:ty, $l:lifetime) => { Vec<SurfaceWire<$l>> };
-    (curves, $ty:ty, $l:lifetime) => { Vec<CurveWire<$l>> };
-    (procedural_surfaces, $ty:ty, $l:lifetime) => { Vec<ProceduralWire<$l, Surface>> };
-    (procedural_curves, $ty:ty, $l:lifetime) => { Vec<ProceduralWire<$l, Curve>> };
-    ($field:ident, $ty:ty, $l:lifetime) => { Vec<&$l $ty> };
-}
-
-macro_rules! sorted_model_value {
-    ($model:expr, surfaces) => {
-        sorted_rows(&$model.surfaces, |value| SurfaceWire(value))
-    };
-    ($model:expr, curves) => {
-        sorted_rows(&$model.curves, |value| CurveWire(value))
-    };
-    ($model:expr, procedural_surfaces) => {
-        if $model.procedural_surfaces.is_empty() {
-            Vec::new()
-        } else {
-            let owners = $model.procedural_surface_owners();
-            sorted_rows(&$model.procedural_surfaces, |procedural| ProceduralWire::<
-                Surface,
-            > {
-                owner: owners.get(procedural.id.as_str()),
-                procedural,
-            })
-        }
-    };
-    ($model:expr, procedural_curves) => {
-        if $model.procedural_curves.is_empty() {
-            Vec::new()
-        } else {
-            let owners = $model.procedural_curve_owners();
-            sorted_rows(&$model.procedural_curves, |procedural| ProceduralWire::<
-                Curve,
-            > {
-                owner: owners.get(procedural.id.as_str()),
-                procedural,
-            })
-        }
-    };
-    ($model:expr, $field:ident) => {
-        sorted_rows(&$model.$field, |value| value)
-    };
-}
-
-/// Splits the registry by home token and declares [`Topology`] from the
-/// `geometry` arenas, [`Model`] from the `model` arenas, [`Design`] from the
+/// Splits the registry by home token and declares [`Model`] from the `model` arenas, [`Design`] from the
 /// `design` arenas, and [`Process`] from the `process` arenas.
 macro_rules! declare_homes {
-    (@split [$($geometry:tt)*] [$($model:tt)*] [$($design:tt)*] [$($process:tt)*] $field:ident: $ty:ty, geometry, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?; $($rest:tt)*) => {
-        declare_homes! { @split [$($geometry)* $field: $ty, geometry, $doc, [$($attribute),*] $(, [$($schema_attr),*])?;] [$($model)*] [$($design)*] [$($process)*] $($rest)* }
+    (@split [$($model:tt)*] [$($design:tt)*] [$($process:tt)*] $field:ident: $ty:ty, geometry, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?; $($rest:tt)*) => {
+        declare_homes! { @split [$($model)*] [$($design)*] [$($process)*] $($rest)* }
     };
-    (@split [$($geometry:tt)*] [$($model:tt)*] [$($design:tt)*] [$($process:tt)*] $field:ident: $ty:ty, model, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?; $($rest:tt)*) => {
-        declare_homes! { @split [$($geometry)*] [$($model)* $field: $ty, model, $doc, [$($attribute),*] $(, [$($schema_attr),*])?;] [$($design)*] [$($process)*] $($rest)* }
+    (@split [$($model:tt)*] [$($design:tt)*] [$($process:tt)*] $field:ident: $ty:ty, model, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?; $($rest:tt)*) => {
+        declare_homes! { @split [$($model)* $field: $ty, model, $doc, [$($attribute),*] $(, [$($schema_attr),*])?;] [$($design)*] [$($process)*] $($rest)* }
     };
-    (@split [$($geometry:tt)*] [$($model:tt)*] [$($design:tt)*] [$($process:tt)*] $field:ident: $ty:ty, design, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?; $($rest:tt)*) => {
-        declare_homes! { @split [$($geometry)*] [$($model)*] [$($design)* $field: $ty, design, $doc, [$($attribute),*] $(, [$($schema_attr),*])?;] [$($process)*] $($rest)* }
+    (@split [$($model:tt)*] [$($design:tt)*] [$($process:tt)*] $field:ident: $ty:ty, design, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?; $($rest:tt)*) => {
+        declare_homes! { @split [$($model)*] [$($design)* $field: $ty, design, $doc, [$($attribute),*] $(, [$($schema_attr),*])?;] [$($process)*] $($rest)* }
     };
-    (@split [$($geometry:tt)*] [$($model:tt)*] [$($design:tt)*] [$($process:tt)*] $field:ident: $ty:ty, process, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?; $($rest:tt)*) => {
-        declare_homes! { @split [$($geometry)*] [$($model)*] [$($design)*] [$($process)* $field: $ty, process, $doc, [$($attribute),*] $(, [$($schema_attr),*])?;] $($rest)* }
+    (@split [$($model:tt)*] [$($design:tt)*] [$($process:tt)*] $field:ident: $ty:ty, process, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?; $($rest:tt)*) => {
+        declare_homes! { @split [$($model)*] [$($design)*] [$($process)* $field: $ty, process, $doc, [$($attribute),*] $(, [$($schema_attr),*])?;] $($rest)* }
     };
-    (@split [$($geometry:tt)*] [$($model:tt)*] [$($design:tt)*] [$($process:tt)*]) => {
+    (@split [$($model:tt)*] [$($design:tt)*] [$($process:tt)*]) => {
         impl_record_weights! {
-            $($geometry)*
             $($model)*
             $($design)*
             $($process)*
         }
-        declare_topology! { $($geometry)* }
         declare_model! { $($model)* }
         declare_model_wire! { $($model)* }
         declare_design! { $($design)* }
         declare_process! { $($process)* }
     };
     ($($entries:tt)*) => {
-        declare_homes! { @split [] [] [] [] $($entries)* }
+        declare_homes! { @split [] [] [] $($entries)* }
     };
 }
 
@@ -708,363 +391,6 @@ macro_rules! impl_record_weights {
     };
     ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
         $(impl_record_weights!(@one $field, $ty);)*
-    };
-}
-
-macro_rules! declare_home_merge {
-    ($noun:literal) => {
-        #[doc = concat!("Appends every arena of `other` onto the matching arena of this ", $noun, ", each record as it is.")]
-        pub fn append(&mut self, mut other: Self) {
-            self.append_arenas(&mut other);
-        }
-
-        pub(crate) fn repro_select(&self, ids: &std::collections::BTreeSet<String>) -> Self {
-            self.repro_select_arenas(ids)
-        }
-
-        #[doc = concat!("Append every arena of `other` onto the matching arena of this ", $noun, ", passing each entity through `rewrite`.")]
-        #[doc(hidden)]
-        pub fn extend_rewritten<R: EntityRewrite>(
-            &mut self, mut other: Self, rewrite: &mut R,
-        ) -> Result<(), ModelRewriteError<R::Error>> {
-            self.extend_rewritten_arenas(&mut other, rewrite)
-        }
-    };
-}
-
-macro_rules! declare_home_zero {
-    ($home:ident, {$($field:ident),* $(,)?}) => {
-        impl crate::one_zero::OneZero for $home {
-            fn one_zero(&mut self) {
-                let Self { $($field,)* } = self;
-                $(crate::one_zero::OneZero::one_zero($field);)*
-            }
-        }
-    };
-}
-
-/// Methods every home struct derives from its own arenas.
-macro_rules! declare_home_arenas {
-    ($home:ident, $($field:ident: $ty:ty;)*) => {
-        impl $home {
-            /// Total number of admitted neutral entities across this home's arenas.
-            pub fn entity_count(&self) -> usize {
-                0 $(+ self.$field.len())*
-            }
-
-            pub(crate) fn is_finalized(&self) -> bool {
-                true $(&& arena_is_ordered(&self.$field))*
-            }
-
-            pub(crate) fn unordered_arena(&self) -> Option<&'static str> {
-                $(if !arena_is_strictly_ordered(&self.$field) {
-                    return Some(stringify!($field));
-                })*
-                None
-            }
-
-            pub(crate) fn repeated_ids(&mut self, home: &'static str, differing: DifferingCopies) -> Vec<RepeatedId> {
-                let mut repeated = Vec::new();
-                $(drop_repeated_copies(
-                    &mut self.$field,
-                    crate::schema::ArenaRecord::record_identity,
-                    &crate::arenas::Arena::Home { home, field: stringify!($field) },
-                    differing,
-                    &mut repeated,
-                );)*
-                repeated
-            }
-
-            fn queue_repeated_id_scans<'a>(
-                &'a mut self,
-                home: &'static str,
-                differing: DifferingCopies,
-                jobs: &mut Vec<ArenaRepeatedScan<'a>>,
-            ) {
-                $(if self.$field.len() > 1 {
-                    let rows = &mut self.$field;
-                    jobs.push((
-                        rows.len(),
-                        Box::new(move || {
-                            let mut repeated = Vec::new();
-                            drop_repeated_copies(
-                                rows,
-                                crate::schema::ArenaRecord::record_identity,
-                                &crate::arenas::Arena::Home { home, field: stringify!($field) },
-                                differing,
-                                &mut repeated,
-                            );
-                            repeated
-                        }),
-                    ));
-                })*
-            }
-
-            pub(crate) fn id_at(&self, arena: &str, index: usize) -> Option<String> {
-                $(if arena == stringify!($field) {
-                    return self
-                        .$field
-                        .get(index)
-                        .map(|record| crate::schema::ArenaRecord::record_identity(record).to_owned());
-                })*
-                None
-            }
-
-            /// Sort each arena lexicographically by its entity identity.
-            pub fn finalize(&mut self) {
-                $(sort_arena(&mut self.$field);)*
-            }
-
-            fn queue_sorts<'a>(&'a mut self, jobs: &mut Vec<ArenaSort<'a>>) {
-                $(if self.$field.len() > 1 {
-                    let rows = &mut self.$field;
-                    jobs.push((rows.len(), Box::new(move || sort_arena(rows))));
-                })*
-            }
-
-            fn append_arenas(&mut self, other: &mut Self) {
-                $(self.$field.append(&mut other.$field);)*
-            }
-
-            /// Keeps the records whose identity `keep` accepts.
-            pub fn retain_records(&mut self, keep: &dyn Fn(&str) -> bool) {
-                $(self.$field.retain(|record| {
-                    keep(crate::schema::ArenaRecord::record_identity(record))
-                });)*
-            }
-
-            fn repro_select_arenas(&self, ids: &std::collections::BTreeSet<String>) -> Self {
-                use crate::schema::ArenaRecord;
-                let mut selected = Self::default();
-                $(selected.$field = self.$field.iter()
-                    .filter(|entity| ids.contains(entity.record_identity())).cloned().collect();)*
-                selected
-            }
-        }
-    };
-}
-
-/// The merge of a home whose records rewrite their identities.
-macro_rules! declare_home_rewrite {
-    ($home:ident, $($field:ident: $ty:ty;)*) => {
-        impl $home {
-            fn extend_rewritten_arenas<R: EntityRewrite>(
-                &mut self, other: &mut Self, rewrite: &mut R,
-            ) -> Result<(), ModelRewriteError<R::Error>> {
-                $(
-                    for entity in std::mem::take(&mut other.$field) {
-                        self.$field.push(rewrite.rewrite(entity).map_err(ModelRewriteError::Rewrite)?);
-                    }
-                )*
-                Ok(())
-            }
-        }
-    };
-}
-
-macro_rules! declare_topology {
-    ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
-        /// The current geometry: B-rep topology, its carriers, and
-        /// subdivision surfaces, each arena sorted by identity.
-        #[derive(Debug, Clone, Default, PartialEq, cadmpeg_derive::StructuralOrd)]
-        pub struct Topology {
-            $(
-                #[doc = $doc]
-                pub $field: Vec<$ty>,
-            )*
-        }
-
-        declare_home_arenas!(Topology, $($field: $ty;)*);
-        declare_home_zero!(Topology, {$($field,)*});
-        declare_home_rewrite!(Topology, $($field: $ty;)*);
-
-        impl crate::schema::rewrite::typed::RewriteIdentities for Topology {
-            fn visit_identity_references(&self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>) -> Result<(), cadmpeg_core::CodecError> {
-                let _depth = ctx.enter_nested("nested topology references")?;
-                let mut local = std::collections::HashSet::new();
-                $(for entity in &self.$field {local.insert(entity.id.as_str());})*
-                $(self.$field.visit_identity_references(ctx, &mut |id| if local.contains(id) {Ok(())} else {visitor(id)})?;)*
-                Ok(())
-            }
-            fn rewrite_identities(self, ctx: &cadmpeg_core::decode::DecodeContext<'_>, map: &mut crate::schema::rewrite::typed::IdentityMap<'_>) -> Result<Self,cadmpeg_core::CodecError> {
-                let _depth = ctx.enter_nested("nested topology identities")?;
-                Ok(Self {$($field: self.$field.rewrite_identities(ctx,map)?,)*})
-            }
-        }
-
-        #[cfg(feature = "schema")]
-        impl JsonSchema for Topology {
-            fn schema_name() -> std::borrow::Cow<'static, str> {
-                "Topology".into()
-            }
-
-            fn schema_id() -> std::borrow::Cow<'static, str> {
-                concat!(module_path!(), "::Topology").into()
-            }
-
-            fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-                let mut schema = TopologyReadWire::json_schema(generator);
-                schema.ensure_object().remove("additionalProperties");
-                schema.ensure_object().insert(
-                    "description".into(),
-                    "The current geometry: B-rep topology, its carriers, and subdivision surfaces.".into(),
-                );
-                schema
-            }
-        }
-
-        #[derive(Serialize)]
-        struct TopologyWriteWire<'a> {
-            $(
-                $(#[$attribute])*
-                #[serde(serialize_with = "crate::arena_records::records")]
-                $field: model_write_type!($field, $ty, 'a),
-            )*
-        }
-
-        #[derive(Default, Deserialize)]
-        #[cfg_attr(feature = "schema", derive(JsonSchema))]
-        #[cfg_attr(feature = "schema", schemars(rename = "Topology"))]
-        #[serde(deny_unknown_fields)]
-        pub(crate) struct TopologyReadWire {
-            $(
-                $(#[$attribute])*
-                $($(#[$schema_attr])*)?
-                #[doc = $doc]
-                pub(crate) $field: model_read_type!($field, $ty),
-            )*
-        }
-
-        impl Topology {
-            fn deserialize_direct<'de, D>(deserializer: D) -> Result<Self, D::Error>
-            where
-                D: Deserializer<'de>,
-            {
-                let wire = TopologyReadWire::deserialize(deserializer)?;
-                Self::from_read_wire(wire, &mut |_, _, error| Err(error))
-                    .map_err(serde::de::Error::custom)
-            }
-
-            pub(crate) const READ_FIELDS: &'static [&'static str] = &[$(stringify!($field)),*];
-
-            pub(crate) fn from_read_wire<E>(
-                mut wire: TopologyReadWire,
-                refused: &mut dyn FnMut(&str, &str, String) -> Result<(), E>,
-            ) -> Result<Self, E> {
-                let procedural_surfaces = std::mem::take(&mut wire.procedural_surfaces);
-                let procedural_curves = std::mem::take(&mut wire.procedural_curves);
-                let mut topology = Self {
-                    $($field: model_read_value!(wire, $field),)*
-                };
-                let mut admission = procedural::ProceduralIndex::new(&topology);
-                for wire in procedural_surfaces {
-                    let (owner, procedural) = wire.into_parts();
-                    let id = procedural.id.as_str().to_owned();
-                    let attached = admission.add(&mut topology, &owner, procedural);
-                    if let Some(error) = procedural::refusal(attached) {
-                        refused("procedural_surfaces", &id, error)?;
-                    }
-                }
-                for wire in procedural_curves {
-                    let (owner, procedural) = wire.into_parts();
-                    let id = procedural.id.as_str().to_owned();
-                    let attached = admission.add(&mut topology, &owner, procedural);
-                    if let Some(error) = procedural::refusal(attached) {
-                        refused("procedural_curves", &id, error)?;
-                    }
-                }
-                Ok(topology)
-            }
-        }
-
-        impl Topology {
-            fn serialize_direct<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-            where
-                S: Serializer,
-            {
-                if !self.is_finalized() {
-                    return self.sorted().serialize(serializer);
-                }
-                TopologyWriteWire {
-                    $($field: model_write_value!(self, $field),)*
-                }
-                .serialize(serializer)
-            }
-
-            fn serialize_erased(
-                &self,
-                serializer: cadmpeg_core::serde_erase::SerAdapter<'_>,
-            ) -> Result<(), cadmpeg_core::serde_erase::SerError> {
-                self.serialize_direct(serializer)
-            }
-        }
-
-        impl Serialize for Topology {
-            fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-            where
-                S: Serializer,
-            {
-                cadmpeg_core::serde_erase::serialize_with(serializer, |adapter| {
-                    self.serialize_erased(adapter)
-                })
-            }
-        }
-
-        impl<'de> Deserialize<'de> for Topology {
-            fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-            where
-                D: Deserializer<'de>,
-            {
-                let wire = TopologyReadWire::deserialize(deserializer)?;
-                Topology::from_read_wire(wire, &mut |_, _, error| Err(error))
-                    .map_err(serde::de::Error::custom)
-            }
-        }
-        /// Every topology arena borrowed in canonical identity order.
-        #[derive(Serialize)]
-        pub(crate) struct SortedTopology<'a> {
-            $($(#[$attribute])* #[serde(serialize_with = "crate::arena_records::records")] $field: sorted_model_type!($field, $ty, 'a),)*
-        }
-
-        impl Topology {
-            pub(crate) fn sorted(&self) -> SortedTopology<'_> {
-                SortedTopology { $($field: sorted_model_value!(self, $field),)* }
-            }
-
-            pub(crate) fn identities(&self) -> Vec<&str> {
-                let mut ids = Vec::new();
-                $(ids.extend(self.$field.iter().map(crate::schema::ArenaRecord::record_identity));)*
-                ids
-            }
-
-            #[doc(hidden)]
-            pub fn visit_projected_records<'a>(
-                &'a self,
-                ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-                mut wanted: impl FnMut(&str) -> bool,
-                mut visit: impl FnMut(
-                    &'a str,
-                    Result<serde_json::Value, cadmpeg_core::CodecError>,
-                ) -> Result<(), cadmpeg_core::CodecError>,
-            ) -> Result<(), cadmpeg_core::CodecError> {
-                $(for record in &self.$field {
-                    let id = crate::schema::ArenaRecord::record_identity(record);
-                    if wanted(id) {
-                        visit(
-                            id,
-                            crate::schema::structural::project(
-                                ctx,
-                                record,
-                                "annotated delta record projection",
-                            ),
-                        )?;
-                    }
-                })*
-                Ok(())
-            }
-
-            declare_home_merge!("topology");
-        }
     };
 }
 
@@ -1431,71 +757,6 @@ macro_rules! assert_arena_records {
     };
 }
 
-/// Refusal while rewriting or admitting model storage.
-#[derive(Debug, thiserror::Error)]
-#[doc(hidden)]
-pub enum ModelRewriteError<E> {
-    /// The entity rewriter refused its input.
-    #[error("{0}")]
-    Rewrite(E),
-    /// The destination storage exceeded its resource limit.
-    #[error("resource refusal: {0:?}")]
-    Resource(CodecError),
-}
-
-impl From<ModelRewriteError<CodecError>> for CodecError {
-    fn from(error: ModelRewriteError<CodecError>) -> Self {
-        match error {
-            ModelRewriteError::Rewrite(error) => error,
-            ModelRewriteError::Resource(error) => error,
-        }
-    }
-}
-
-/// Per-entity rewrite applied by [`Model::extend_rewritten`].
-#[doc(hidden)]
-pub trait EntityRewrite {
-    /// Failure raised while rewriting one entity.
-    type Error;
-
-    /// Rewrite one arena entity.
-    fn rewrite<T: crate::schema::rewrite::typed::RewriteIdentities>(
-        &mut self,
-        entity: T,
-    ) -> Result<T, Self::Error>;
-}
-
-type ArenaSort<'a> = (usize, Box<dyn FnOnce() + Send + 'a>);
-type ArenaRepeatedJob<'a> = Box<dyn FnOnce() -> Vec<RepeatedId> + Send + 'a>;
-type ArenaRepeatedScan<'a> = (usize, ArenaRepeatedJob<'a>);
-
-fn sort_arena<T: crate::schema::ArenaRecord>(rows: &mut [T]) {
-    if !arena_is_ordered(rows) {
-        rows.sort_by(|left, right| left.record_identity().cmp(right.record_identity()));
-    }
-}
-
-fn arena_is_ordered<T: crate::schema::ArenaRecord>(values: &[T]) -> bool {
-    values
-        .windows(2)
-        .all(|pair| pair[0].record_identity() <= pair[1].record_identity())
-}
-
-fn arena_is_strictly_ordered<T: crate::schema::ArenaRecord>(values: &[T]) -> bool {
-    values
-        .windows(2)
-        .all(|pair| pair[0].record_identity() < pair[1].record_identity())
-}
-
-fn sorted_rows<'a, T: crate::schema::ArenaRecord, U>(
-    entities: &'a [T],
-    project: impl FnMut(&'a T) -> U,
-) -> Vec<U> {
-    let mut refs = entities.iter().collect::<Vec<_>>();
-    refs.sort_by(|left, right| left.record_identity().cmp(right.record_identity()));
-    refs.into_iter().map(project).collect()
-}
-
 macro_rules! declare_arena_name {
     ($($field:ident: $ty:ty, $class:ident, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
         /// Name of a registered neutral arena.
@@ -1727,7 +988,7 @@ macro_rules! declare_model_wire {
             $(
                 $(#[$attribute])*
                 #[serde(serialize_with = "crate::arena_records::records")]
-                $field: model_write_type!($field, $ty, 'a),
+                $field: &'a Vec<$ty>,
             )*
         }
 
@@ -1740,14 +1001,14 @@ macro_rules! declare_model_wire {
                 $(#[$attribute])*
                 $($(#[$schema_attr])*)?
                 #[doc = $doc]
-                $field: model_read_type!($field, $ty),
+                $field: Vec<$ty>,
             )*
         }
 
         impl ModelReadWire {
-            fn into_model(mut self) -> Model {
+            fn into_model(self) -> Model {
                 Model {
-                    $($field: model_read_value!(self, $field),)*
+                    $($field: self.$field,)*
                 }
             }
         }
@@ -1769,7 +1030,7 @@ macro_rules! declare_model_wire {
                     return self.sorted().serialize(serializer);
                 }
                 ModelWriteWire {
-                    $($field: model_write_value!(self, $field),)*
+                    $($field: &self.$field,)*
                 }
                 .serialize(serializer)
             }
@@ -1811,12 +1072,12 @@ macro_rules! declare_model_wire {
         /// order.
         #[derive(Serialize)]
         pub(crate) struct SortedModel<'a> {
-            $($(#[$attribute])* #[serde(serialize_with = "crate::arena_records::records")] $field: sorted_model_type!($field, $ty, 'a),)*
+            $($(#[$attribute])* #[serde(serialize_with = "crate::arena_records::records")] $field: Vec<&'a $ty>,)*
         }
 
         impl Model {
             pub(crate) fn sorted(&self) -> SortedModel<'_> {
-                SortedModel { $($field: sorted_model_value!(self, $field),)* }
+                SortedModel { $($field: sorted_rows(&self.$field, |value| value),)* }
             }
         }
     };
@@ -1831,42 +1092,6 @@ pub(crate) struct GeometrySnapshot<'a> {
     kind: &'a str,
     curves: ProceduralCurveRows<'a>,
     surfaces: ProceduralSurfaceRows<'a>,
-}
-
-impl Topology {
-    #[must_use]
-    #[cfg(test)]
-    pub(crate) fn geometry_snapshot<'a>(
-        &'a self,
-        model: &'a Model,
-        kind: &'a str,
-    ) -> GeometrySnapshot<'a> {
-        let curves = if self.procedural_curves.is_empty() {
-            Vec::new()
-        } else {
-            let owners = self.procedural_curve_owners();
-            self.procedural_curves
-                .iter()
-                .map(|procedural| (owners.get(procedural.id.as_str()), procedural))
-                .collect()
-        };
-        let surfaces = if self.procedural_surfaces.is_empty() {
-            Vec::new()
-        } else {
-            let owners = self.procedural_surface_owners();
-            self.procedural_surfaces
-                .iter()
-                .map(|procedural| (owners.get(procedural.id.as_str()), procedural))
-                .collect()
-        };
-        GeometrySnapshot {
-            geometry: self,
-            tessellations: &model.tessellations,
-            kind,
-            curves: ProceduralCurveRows(curves),
-            surfaces: ProceduralSurfaceRows(surfaces),
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1991,6 +1216,76 @@ impl Serialize for GeometrySnapshot<'_> {
     }
 }
 
+macro_rules! stored_iter {
+    ($ir:expr, $iter:ident, $as:ident $(, $m:ident)?) => {{
+        let evaluations = $ir.design.evaluations.$iter().filter_map(|evaluation| {
+            let id = evaluation.id.as_str();
+            let content = evaluation.content.$as()?;
+            Some(("evaluations", id, &$($m)? content.delta))
+        });
+        let states = $ir.process.states.$iter().filter_map(|state| {
+            let id = state.id.as_str();
+            let content = state.content.$as()?;
+            Some(("states", id, &$($m)? content.delta))
+        });
+        evaluations.chain(states)
+    }};
+}
+
+pub(crate) fn stored_deltas(
+    ir: &CadIr,
+) -> impl Iterator<Item = (&'static str, &str, &crate::design::evaluation::StateDelta)> {
+    stored_iter!(ir, iter, as_ref)
+}
+
+pub(crate) fn stored_deltas_mut(
+    ir: &mut CadIr,
+) -> impl Iterator<
+    Item = (
+        &'static str,
+        &str,
+        &mut crate::design::evaluation::StateDelta,
+    ),
+> {
+    stored_iter!(ir, iter_mut, as_mut, mut)
+}
+
+impl Topology {
+    #[must_use]
+    #[cfg(test)]
+    pub(crate) fn geometry_snapshot<'a>(
+        &'a self,
+        model: &'a Model,
+        kind: &'a str,
+    ) -> GeometrySnapshot<'a> {
+        let curves = if self.procedural_curves.is_empty() {
+            Vec::new()
+        } else {
+            let owners = self.procedural_curve_owners();
+            self.procedural_curves
+                .iter()
+                .map(|procedural| (owners.get(procedural.id.as_str()), procedural))
+                .collect()
+        };
+        let surfaces = if self.procedural_surfaces.is_empty() {
+            Vec::new()
+        } else {
+            let owners = self.procedural_surface_owners();
+            self.procedural_surfaces
+                .iter()
+                .map(|procedural| (owners.get(procedural.id.as_str()), procedural))
+                .collect()
+        };
+        GeometrySnapshot {
+            geometry: self,
+            tessellations: &model.tessellations,
+            kind,
+            curves: ProceduralCurveRows(curves),
+            surfaces: ProceduralSurfaceRows(surfaces),
+        }
+    }
+}
+
 impl CensusKey {
     /// Key for a registered arena.
     #[must_use]
@@ -2002,211 +1297,6 @@ impl CensusKey {
 impl From<ArenaName> for CensusKey {
     fn from(name: ArenaName) -> Self {
         Self::arena(name)
-    }
-}
-
-/// Failure to attach a procedural construction to its sole carrier.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{message}")]
-pub struct ProceduralCarrierError {
-    message: String,
-}
-
-impl ProceduralCarrierError {
-    fn new(message: impl Into<String>) -> Self {
-        Self {
-            message: message.into(),
-        }
-    }
-}
-
-/// Procedural construction identities mapped to their unique owning carrier.
-pub struct ProceduralOwners<'a, Id> {
-    owners: HashMap<&'a str, Option<&'a Id>, FastBuildHasher>,
-}
-
-impl<'a, Id> ProceduralOwners<'a, Id> {
-    fn collect(carriers: impl Iterator<Item = (&'a str, &'a Id)>) -> Self {
-        let mut owners = HashMap::default();
-        extend_unique(&mut owners, carriers);
-        Self { owners }
-    }
-
-    /// Returns the unique carrier that owns `construction`, absent when more
-    /// than one carrier claims it.
-    #[must_use]
-    pub fn get(&self, construction: &str) -> Option<&'a Id> {
-        self.owners.get(construction).copied().flatten()
-    }
-}
-
-impl<'a, Id> ProceduralOwners<'a, Id> {
-    /// Returns the unique owning carrier of every construction that `carriers`
-    /// names.
-    #[must_use]
-    pub fn of<C: procedural::ProceduralCarrier<Id = Id>>(carriers: &'a [C]) -> Self {
-        Self::collect(carriers.iter().filter_map(|carrier| {
-            let construction = carrier.procedural_construction()?;
-            Some((C::construction_id_str(construction), carrier.id()))
-        }))
-    }
-}
-
-impl Topology {
-    /// Adds `surface`, a cage that the source holds as an object of its own,
-    /// with the body, region, and shell that hold it (§5.6): the shell's
-    /// `members` list the cage and nothing else, and the body is a solid where
-    /// every edge of the cage borders two of its faces and a sheet otherwise.
-    /// Returns the body, for the caller to state the object's display name,
-    /// colour, and visibility.
-    pub fn push_cage_object(
-        &mut self,
-        surface: SubdSurface,
-        body: crate::ids::BodyId,
-        region: crate::ids::RegionId,
-        shell: crate::ids::ShellId,
-    ) -> &mut Body {
-        let kind = if surface.cage.is_closed() {
-            crate::topology::BodyKind::Solid
-        } else {
-            crate::topology::BodyKind::Sheet
-        };
-        let mut cage_shell = Shell::new(shell.clone(), region.clone());
-        cage_shell.members.push(crate::topology::ShellMember::Subd {
-            id: surface.id.clone(),
-        });
-        self.subds.push(surface);
-        self.shells.push(cage_shell);
-        self.regions
-            .push(Region::new(region, body.clone(), vec![shell]));
-        let index = self.bodies.len();
-        self.bodies.push(Body::new(body, kind));
-        &mut self.bodies[index]
-    }
-
-    /// Returns the unique carrier that carries `construction`.
-    #[must_use]
-    pub fn procedural_owner<C: procedural::ProceduralCarrier>(
-        &self,
-        construction: &C::ConstructionId,
-    ) -> Option<&C::Id> {
-        let mut owners = C::carriers(self)
-            .iter()
-            .filter(|carrier| carrier.procedural_construction() == Some(construction));
-        let owner = owners.next()?.id();
-        owners.next().is_none().then_some(owner)
-    }
-
-    /// Returns the unique surface that carries `construction`.
-    #[must_use]
-    pub fn procedural_surface_owner(
-        &self,
-        construction: &ProceduralSurfaceId,
-    ) -> Option<&SurfaceId> {
-        self.procedural_owner::<Surface>(construction)
-    }
-
-    /// Returns the unique curve that carries `construction`.
-    #[must_use]
-    pub fn procedural_curve_owner(&self, construction: &ProceduralCurveId) -> Option<&CurveId> {
-        self.procedural_owner::<Curve>(construction)
-    }
-
-    /// Returns the unique owning surface of every procedural surface construction.
-    ///
-    /// Each lookup equals [`Model::procedural_surface_owner`].
-    #[must_use]
-    pub fn procedural_surface_owners(&self) -> ProceduralOwners<'_, SurfaceId> {
-        ProceduralOwners::of(&self.surfaces)
-    }
-
-    /// Returns the unique owning curve of every procedural curve construction.
-    ///
-    /// Each lookup equals [`Model::procedural_curve_owner`].
-    #[must_use]
-    pub fn procedural_curve_owners(&self) -> ProceduralOwners<'_, CurveId> {
-        ProceduralOwners::of(&self.curves)
-    }
-
-    /// Attach a procedural construction to its owning carrier.
-    pub fn add_procedural<C: procedural::ProceduralCarrier>(
-        &mut self,
-        owner: &C::Id,
-        procedural: C::Construction,
-    ) -> Result<(), ProceduralCarrierError> {
-        let owner_id = C::id_str(owner);
-        let construction_id = C::construction_id_str(C::construction_id(&procedural));
-        let index = procedural::owner_slot(
-            C::NOUN,
-            owner_id,
-            construction_id,
-            C::constructions(self).iter().any(|existing| {
-                C::construction_id_str(C::construction_id(existing)) == construction_id
-            }),
-            || {
-                let mut owner_index = None;
-                for (index, carrier) in C::carriers(self).iter().enumerate() {
-                    let is_owner = C::id_str(carrier.id()) == owner_id;
-                    if owner_index.is_none() && is_owner {
-                        owner_index = Some(index);
-                    }
-                    if !is_owner
-                        && carrier
-                            .procedural_construction()
-                            .is_some_and(|construction| {
-                                C::construction_id_str(construction) == construction_id
-                            })
-                    {
-                        return Err(C::id_str(carrier.id()));
-                    }
-                }
-                Ok(owner_index)
-            },
-        )?;
-        self.attach_procedural::<C>(index, procedural)
-    }
-
-    pub(crate) fn attach_procedural<C: procedural::ProceduralCarrier>(
-        &mut self,
-        index: usize,
-        procedural: C::Construction,
-    ) -> Result<(), ProceduralCarrierError> {
-        let (carriers, constructions) = C::carriers_and_constructions_mut(self);
-        carriers[index].attach(&procedural)?;
-        constructions.push(procedural);
-        Ok(())
-    }
-
-    /// Append a new carrier with the construction that defines it. The model
-    /// holds neither identity yet.
-    pub fn add_constructed<C: procedural::ProceduralCarrier>(
-        &mut self,
-        mut carrier: C,
-        procedural: C::Construction,
-    ) -> Result<(), ProceduralCarrierError> {
-        carrier.attach(&procedural)?;
-        let (carriers, constructions) = C::carriers_and_constructions_mut(self);
-        carriers.push(carrier);
-        constructions.push(procedural);
-        Ok(())
-    }
-
-    /// Attach a procedural surface to its owning carrier.
-    pub fn add_procedural_surface(
-        &mut self,
-        owner: &SurfaceId,
-        procedural: ProceduralSurface,
-    ) -> Result<(), ProceduralCarrierError> {
-        self.add_procedural::<Surface>(owner, procedural)
-    }
-
-    /// Attach a procedural curve to its owning carrier.
-    pub fn add_procedural_curve(
-        &mut self,
-        owner: &CurveId,
-        procedural: ProceduralCurve,
-    ) -> Result<(), ProceduralCarrierError> {
-        self.add_procedural::<Curve>(owner, procedural)
     }
 }
 
@@ -3216,72 +2306,9 @@ impl ValidationCoverage {
     }
 }
 
-/// Source-container metadata preserved for reporting.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::Identities)]
-#[identities(none)]
-pub struct SourceMeta {
-    /// Format identity: classified dialect layers, or a bare known format.
-    identity: FormatIdentity<DialectLayers>,
-    /// Format-specific attributes.
-    #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
-    pub attributes: BTreeMap<NonBlankString, String>,
-}
-
-impl SourceMeta {
-    pub(crate) fn repro_header(&self) -> Self {
-        Self {
-            identity: FormatIdentity::unclassified(self.identity.codec()),
-            attributes: BTreeMap::new(),
-        }
-    }
-    /// Constructs metadata with dialect layers whose primary format is authoritative.
-    #[must_use]
-    pub fn classified(
-        dialects: DialectLayers,
-        attributes: BTreeMap<NonBlankString, String>,
-    ) -> Self {
-        Self {
-            identity: FormatIdentity::classified(dialects),
-            attributes,
-        }
-    }
-
-    #[must_use]
-    pub(crate) const fn classification(&self) -> &FormatIdentity<DialectLayers> {
-        &self.identity
-    }
-
-    /// Registry format namespace of this source's primary layer.
-    #[must_use]
-    pub fn format(&self) -> &str {
-        self.identity.format()
-    }
-
-    /// Returns every source dialect layer when the source was classified.
-    #[must_use]
-    pub const fn dialects(&self) -> Option<&DialectLayers> {
-        self.identity.classified_payload()
-    }
-
-    /// Returns the primary source dialect match when the source was classified.
-    ///
-    /// The match contains the registry dialect id, source declarations,
-    /// admission, and optional instance discriminator. Its format is also the
-    /// source format returned by [`Self::format`].
-    #[must_use]
-    pub fn dialect(&self) -> Option<&DialectMatch> {
-        self.dialects().map(DialectLayers::primary)
-    }
-}
-
 #[cfg(test)]
 mod tests;
 
 cadmpeg_core::named_optional_field!(deserialize_ir_version, serde_json::Value, "ir_version");
 cadmpeg_core::named_optional_field!(deserialize_source, SourceMeta, "source");
 cadmpeg_core::named_optional_field!(deserialize_up_axis, UpAxis, "up_axis");
-
-mod identity_rewrite;

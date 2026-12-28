@@ -1741,6 +1741,24 @@ pub(crate) fn manifest_configuration_name<'a>(
     scan.solidworks.configuration_bindings.name_for(index)
 }
 
+/// The names of the configurations that a document states beside one of them.
+#[derive(Debug, Default)]
+pub(crate) struct OtherConfigurations<'a> {
+    pub(crate) beside: Vec<&'a str>,
+    /// The names without a known index, one of which can be the name of that
+    /// one configuration.
+    pub(crate) unresolved: Vec<&'a str>,
+}
+
+/// The names of the configurations that the document states beside the one with
+/// `index`.
+pub(crate) fn other_configuration_names<'a>(
+    scan: &'a ContainerScan<'_>,
+    index: usize,
+) -> OtherConfigurations<'a> {
+    scan.solidworks.configuration_bindings.names_beside(index)
+}
+
 #[cfg(test)]
 fn manifest_active_configuration(scan: &ContainerScan<'_>) -> Option<(usize, Option<String>)> {
     scan.solidworks.manifest_active_configuration.unique()
@@ -2149,7 +2167,7 @@ pub(crate) fn storage_sw_versions<'a>(scan: &'a ContainerScan<'_>) -> Vec<(&'a s
 }
 
 pub(crate) fn active_configuration_position(
-    source: Option<&cadmpeg_ir::document::SourceMeta>,
+    source: Option<&cadmpeg_ir::SourceMeta>,
     configurations: &[(Option<&str>, Option<u32>)],
 ) -> Option<usize> {
     let attribute = |key: &str| source.and_then(|source| source.attributes.get(key));

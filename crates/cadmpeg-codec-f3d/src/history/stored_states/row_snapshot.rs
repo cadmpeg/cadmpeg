@@ -16,7 +16,7 @@ use cadmpeg_asm::history::{
     ArchiveKey, DeltaStateView, MemoryLedger, MemoryReservation, SlotVersions,
 };
 use cadmpeg_core::decode::u64_from_index;
-use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::schema::ArenaRecord;
@@ -1659,8 +1659,8 @@ mod tests {
     use super::*;
     use cadmpeg_ir::ids::PointId;
     use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::topology::Point;
-    use cadmpeg_ir::units::FinitePoint3;
 
     #[test]
     fn cow_tree_insert_remove_and_arc_skip_diff() {

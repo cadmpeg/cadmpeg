@@ -15,9 +15,9 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::scalar::FinitePoint2;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal, PositiveReal};
-use cadmpeg_ir::units::FinitePoint2;
-use cadmpeg_ir::units::FinitePoint3;
 use std::collections::{HashMap, HashSet};
 use std::num::NonZeroUsize;
 use std::ops::Range;
@@ -1586,7 +1586,11 @@ fn zero_entity_model_curve_construction(
     let [first, second] = points.as_slice() else {
         return None;
     };
-    if first.u == second.u || first.v == second.v {
+    let largest_radius = [first, second]
+        .map(|end| (radius + end.v * half_angle.sin()).abs())
+        .into_iter()
+        .fold(0.0, f64::max);
+    if !crate::math::is_helical(largest_radius, second.u - first.u, second.v - first.v) {
         return None;
     }
     let [start, end] = if first.u < second.u {
@@ -1950,9 +1954,9 @@ fn zero_entity_plane(payload: &[u8]) -> Option<SurfaceGeometry> {
     Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
         cadmpeg_ir::geometry::analytic::PlaneSurface::new(
             origin,
-            cadmpeg_ir::units::OrthonormalFrame3::from_units(
-                cadmpeg_ir::units::UnitVector3::normalized(row0.cross(row1))?,
-                cadmpeg_ir::units::UnitVector3::normalized(row0)?,
+            cadmpeg_ir::scalar::OrthonormalFrame3::from_units(
+                cadmpeg_ir::scalar::UnitVector3::normalized(row0.cross(row1))?,
+                cadmpeg_ir::scalar::UnitVector3::normalized(row0)?,
             )?,
         ),
     )))
@@ -2013,8 +2017,8 @@ mod tests {
     use cadmpeg_ir::geometry::SurfaceGeometry;
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::scalar::FiniteReal;
-    use cadmpeg_ir::units::FinitePoint3;
     use std::num::NonZeroUsize;
 
     fn zero_entity_model_curve(
@@ -2541,6 +2545,33 @@ mod tests {
             super::zero_entity_records_in_range_checked(&stream, 0..stream.len());
         assert!(records.is_empty());
         assert_eq!(truncated_at, Some(0));
+    }
+
+    #[test]
+    fn a_ruling_or_a_circle_up_to_rounding_is_no_helix() {
+        let cylinder =
+            SurfaceGeometry::Solved(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Cylinder(
+                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                    cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                    0.2,
+                )
+                .expect("cylinder"),
+            ));
+        for end in [[1.5_f64.next_up(), 9.0], [2.5, 5.0_f64.next_up()]] {
+            let nurbs = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+                1,
+                vec![0.0, 0.0, 1.0, 1.0],
+                vec![cadmpeg_ir::math::Point2::new(1.5, 5.0), end.into()],
+                None,
+                false,
+            )
+            .expect("pcurve");
+            let construction =
+                zero_entity_model_curve_construction(&cylinder, &PcurveGeometry::Nurbs { nurbs });
+            assert!(construction.is_none(), "{construction:?}");
+        }
     }
 
     #[test]

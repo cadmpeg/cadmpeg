@@ -8,15 +8,15 @@ use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{
     DesignParameter, Deviations, FitDeviations, LimitSide, Tolerance,
 };
+use cadmpeg_ir::design::parameter::{FitStandard, FitZone, LimitsAndFits};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::pmi::display::NumberFormat;
 use cadmpeg_ir::pmi::{
-    AngleSelection, DimensionModifier, FitStandard, FitZone, LimitsAndFits, MeasuredAlong,
-    MeasuredIn, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiQuantity,
-    PmiValue, PresentationForm,
+    AngleSelection, DimensionModifier, MeasuredAlong, MeasuredIn, PmiAnnotation, PmiDefinition,
+    PmiDimension, PmiDimensionKind, PmiQuantity, PmiValue, PresentationForm,
 };
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::NonzeroVector;
+use cadmpeg_ir::scalar::NonzeroVector;
 
 use super::general_tolerance::{supports_general_tolerance_rule, GeneralScope};
 use super::{ValueFormat, Writer, DATUM_FEATURE, SHAPE_ASPECT};
@@ -610,7 +610,7 @@ impl<'a> Writer<'_, 'a> {
     fn orientation(&mut self, direction: &NonzeroVector<3>) -> Option<Ref> {
         let [x, y, z] = *direction.as_raw();
         let along =
-            cadmpeg_ir::units::UnitVector3::normalized(cadmpeg_ir::math::Vector3::new(x, y, z))?;
+            cadmpeg_ir::scalar::UnitVector3::normalized(cadmpeg_ir::math::Vector3::new(x, y, z))?;
         let axis = along.derived_reference();
         let emitter = &mut self.b.emitter;
         let origin = geometry::point(emitter, cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0));

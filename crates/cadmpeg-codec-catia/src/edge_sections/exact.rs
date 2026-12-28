@@ -7,20 +7,22 @@ use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::{
-    finite_or_refusal, nurbs_curve_parameter_domain, nurbs_curve_parameter_near_point,
-    nurbs_pcurve_parameter_domain, nurbs_surface_isocurve,
+    finite_or_refusal, nurbs_curve_parameter_near_point, nurbs_surface_isocurve,
 };
 use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
-use cadmpeg_ir::geometry::nurbs::{NurbsCurve, SurfaceParameterAxis};
+use cadmpeg_ir::geometry::nurbs::{nurbs_curve_parameter_domain, nurbs_pcurve_parameter_domain};
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::section::{plane_cylinder, CylinderSection, CylinderSectionLimits};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
-use cadmpeg_ir::math::point_plane::PointPlane;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::numeric::point_plane::PointPlane;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use super::fit::{SectionPoint, Sides, CONTACT_SINE};
 use cadmpeg_ir::eval::normal_pair::NormalPair;
+
+use crate::support::Foot;
 
 const EXACT_MM: f64 = 1.0e-5;
 const CONTACT_MM: f64 = 1.0e-2;
@@ -132,9 +134,9 @@ fn side_foot(
     side: usize,
     point: Point3,
     parameter: f64,
-    near: Option<crate::support::Foot>,
+    near: Option<Foot>,
     owner: Option<BorderSide>,
-) -> Result<Option<crate::support::Foot>, ResourceLimit> {
+) -> Result<Option<Foot>, ResourceLimit> {
     if let Some(owner) = owner.filter(|owner| owner.side == side) {
         return sides.supports[side].foot_at(sides.ctx, owner.uv(parameter));
     }
@@ -265,7 +267,7 @@ fn interior_contact(
         let Some(point) = finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
             sides.ctx, curve, parameter,
         ))?
-        .map(cadmpeg_ir::units::FinitePoint3::get) else {
+        .map(cadmpeg_ir::scalar::FinitePoint3::get) else {
             return Ok(false);
         };
         let Some(first) = side_foot(sides, 0, point, parameter, near[0], Some(owner))? else {
@@ -648,18 +650,54 @@ fn isoline(
     let Some(SolvedSurfaceGeometry::Nurbs(surface)) = sides.supports[side].solved() else {
         return Ok(None);
     };
+    let feet = track.iter().map(|at| at.feet[side]).collect::<Vec<_>>();
+    let found = isoline_of_feet(sides.ctx, surface, &feet, points)?;
+    if found.is_some() {
+        return Ok(found);
+    }
+    match feet_on_one_side(sides, side, feet, points)? {
+        Some(feet) => isoline_of_feet(sides.ctx, surface, &feet, points),
+        None => Ok(None),
+    }
+}
+
+/// The feet of an edge without a step across a seam. The nearest foot of a
+/// point on a seam can lie at either end of the parameter. Each foot is then
+/// searched from its neighbor, from the middle of the edge to its ends.
+fn feet_on_one_side(
+    sides: &Sides<'_, '_, '_, '_>,
+    side: usize,
+    mut feet: Vec<Foot>,
+    points: &[Point3],
+) -> Result<Option<Vec<Foot>>, ResourceLimit> {
+    let middle = feet.len() / 2;
+    let up = (middle + 1..feet.len()).map(|at| (at, at - 1));
+    let down = (0..middle).rev().map(|at| (at, at + 1));
+    for (at, beside) in up.chain(down) {
+        let near = Some(feet[beside]);
+        let Some(foot) = sides.supports[side].foot_beside(sides.ctx, points[at], near)? else {
+            return Ok(None);
+        };
+        feet[at] = foot;
+    }
+    Ok(Some(feet))
+}
+
+fn isoline_of_feet(
+    ctx: &DecodeContext<'_>,
+    surface: &NurbsSurface,
+    feet: &[Foot],
+    points: &[Point3],
+) -> Result<Option<Arc>, ResourceLimit> {
     let axes: [(SurfaceParameterAxis, Lanes); 2] = [
         (SurfaceParameterAxis::U, |uv| [uv.u, uv.v]),
         (SurfaceParameterAxis::V, |uv| [uv.v, uv.u]),
     ];
     for (axis, (fixed_axis, lanes)) in axes.into_iter().enumerate() {
-        let rows = track
+        let rows = feet.iter().map(|foot| lanes(foot.uv)).collect::<Vec<_>>();
+        let speed = feet
             .iter()
-            .map(|at| lanes(at.feet[side].uv))
-            .collect::<Vec<_>>();
-        let speed = track
-            .iter()
-            .map(|at| at.feet[side].partials[axis].norm())
+            .map(|foot| foot.partials[axis].norm())
             .fold(0.0, f64::max);
         let (low, high) = rows
             .iter()
@@ -686,7 +724,7 @@ fn isoline(
         if !rising && !rows.windows(2).all(|pair| pair[0][1] > pair[1][1]) {
             continue;
         }
-        let Some(mut curve) = nurbs_surface_isocurve(sides.ctx, surface, fixed_axis, fixed)? else {
+        let Some(mut curve) = nurbs_surface_isocurve(ctx, surface, fixed_axis, fixed)? else {
             continue;
         };
         let passes = rows
@@ -694,7 +732,7 @@ fn isoline(
             .zip(points)
             .try_fold(true, |passes, (row, point)| {
                 let found = finite_or_refusal(cadmpeg_ir::eval::decode::nurbs_curve_point_at(
-                    sides.ctx, &curve, row[1],
+                    ctx, &curve, row[1],
                 ))?;
                 Ok::<_, ResourceLimit>(
                     passes && found.is_some_and(|found| found.get().distance(*point) <= PASSED_MM),

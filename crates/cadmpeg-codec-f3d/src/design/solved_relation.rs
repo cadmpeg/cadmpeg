@@ -10,9 +10,9 @@ use crate::design::sketches::{
 use cadmpeg_f3d_native::records::sketch_relations::SketchConstraintKind;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::stated_relation::SketchLocus;
-use cadmpeg_ir::math::planar::segment::PlanarSegment;
-use cadmpeg_ir::math::planar::{circle_touch, line_circle_touch, same_circle};
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
+use cadmpeg_ir::numeric::planar::{circle_touch, line_circle_touch, same_circle};
 
 /// Distance between equal positions, relative to one plus the largest
 /// coordinate or radius.

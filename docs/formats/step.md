@@ -442,11 +442,23 @@ explicit file qualifier that fails to resolve never falls back to searching
 other loaded members, and an ambiguous match in one member is never discarded
 when searching unqualified targets across members. Unrecognized tolerance or
 size subtypes report `step/decode.opaque-record-preserved`, malformed or
-negative magnitudes report `step/pmi.tolerance-magnitude-unread`, unresolved
-datum systems (including invalid explicit precedence ranks rather than falling
+negative magnitudes (as well as incomplete diameter deviation pairs or range
+limits where one bound is supplied and its partner is absent, without
+inventing zero or symmetry) report `step/pmi.tolerance-magnitude-unread`,
+duplicate XML `uid` definitions within the same document scope refuse to
+select any candidate and report `step/container.reference-unresolved` naming
+the conflicting `uid` and affected references while leaving targets unresolved,
+unresolved datum systems (including invalid explicit precedence ranks rather than falling
 back to document order) report `step/pmi.datum-system-unresolved`, and
 unresolved or non-length explicit unit references (without falling back to an
 enclosing unit or document default) report `step/pmi.length-unit-unresolved`.
+For `AxisPlacement` placement pairs, a genuinely omitted `<RefDirection>`
+keeps the deterministic orthogonal basis, while a present but damaged
+`<Position>`, `<Axis>`, or `<RefDirection>` (empty, malformed, non-finite,
+zero/degenerate, or parallel to `<Axis>`) is never collapsed to absence or
+replaced with a silent fallback orientation; it leaves the occurrence placement
+unresolved and reports `step/product.nauo-placement-unresolved` naming the
+occurrence, placement `uid`, and field without altering sibling occurrences.
 The codec does not discover a same-stem XML
 file or infer an association from `FILE_NAME`, filename suffix, XML prefix,
 `Uos`, XML `uid`, XML `Id`, text value, or serialization order. A caller that
@@ -1054,6 +1066,18 @@ an anchor value is circular when the anchor that it names leads back to the
 anchor that holds it; each such reference is `$`, and the other parts of the
 values stay. Resource references in tag values use the same recursive resolution
 rules as anchor values.
+
+CADIR decision: an ANCHOR name on a DATA entity is an external persistent
+identifier. CADIR has no member for a set of these identifiers with their
+scheme. The reader reports `step/metadata.anchor-name-not-transferred` once
+per target entity kind, with the number of names and the first five names in
+ANCHOR order. Separate names on the same entity count separately. A complex
+entity has one kind formed from its partial entity names. The rule applies to
+typed and opaque targets; each anchor name counts once. Resource forwarding
+and literal-valued anchors keep their reference and value treatment. A STEP
+to STEP conversion carries this loss in its decode report. `UUID_ATTRIBUTE`,
+`V4_UUID_ATTRIBUTE`, `V5_UUID_ATTRIBUTE`, and `ID_ATTRIBUTE` keep their named
+opaque record treatment.
 
 CADIR decision: after ANCHOR values and local REFERENCE occurrences resolve,
 the reader salvages a single-partial record only when its entity name is in the
@@ -2410,6 +2434,15 @@ each bound lies on one circle of latitude of some axis through the center, no
 bound has a pcurve, and none of the circles has the sphere's axis. A bound then
 goes round the sphere, and its direction states which side of the circle the
 face covers.
+
+CADIR decision: a circle revolved about its diameter is written as a
+`SPHERICAL_SURFACE`. Its axis is the axis of the first bound that is one full
+circle. Where no bound is one, the axis passes through an opening of the face:
+one bound at least goes round it once, and no bound meets it. A bound at one
+vertex states no opening. A face for which neither gives an axis keeps the
+revolution, with a loss. A pcurve of such a face uses the revolution's chart:
+the writer omits it with `pcurve.on-revolved-sphere`, and the face boundary
+stays exact through the 3D edge curves.
 
 An `ADVANCED_FACE` in an advanced BREP retains the nonempty `FACE.bounds`
 cardinality. A whole spherical face can have a `VERTEX_LOOP` at a pole. A

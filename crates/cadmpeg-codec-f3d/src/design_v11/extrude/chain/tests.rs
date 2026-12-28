@@ -6,7 +6,7 @@ use std::f64::consts::FRAC_PI_2;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::options::WallSide;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::scalar::FinitePoint2;
 
 use super::{is_open, wall_sides};
 
@@ -203,7 +203,7 @@ fn an_open_chain_is_open_in_any_order_and_sense_of_its_curves() {
 
 #[test]
 fn closed_loop_with_ellipse_arc_is_not_open() {
-    let major = cadmpeg_ir::units::UnitVector2::new([1.0, 0.0]).expect("major axis");
+    let major = cadmpeg_ir::scalar::UnitVector2::new([1.0, 0.0]).expect("major axis");
     let ellipse_arc = PlanarCurve::Ellipse {
         center: at(0.0, 0.0),
         major,

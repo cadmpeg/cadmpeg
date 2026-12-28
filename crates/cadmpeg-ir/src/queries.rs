@@ -19,6 +19,8 @@
 //! [`CadIr::design_dependencies`](crate::CadIr::design_dependencies) indexes
 //! the history, dependency edges, and states for read-only queries.
 
+pub mod body_placement;
+pub mod body_reach;
 pub mod carrier_display;
 pub mod carrier_use;
 pub mod configured;
@@ -29,11 +31,15 @@ pub mod entities;
 pub mod formulas;
 pub mod history;
 pub mod listed;
+pub mod outputs;
+pub mod placed;
+pub mod presence;
 pub mod process;
 pub(crate) mod resolve;
 pub mod state_view;
 pub mod states;
 pub mod symmetric;
+pub mod timeline;
 pub(crate) mod wire;
 
 use crate::design::dimension::ParameterRef;

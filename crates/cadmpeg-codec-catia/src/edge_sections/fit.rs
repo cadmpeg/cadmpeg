@@ -17,7 +17,7 @@ use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::periods::lifted;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::scalar::FinitePoint2;
 
 use crate::support::{Foot, Support};
 
@@ -398,7 +398,7 @@ pub(super) fn parameter_curve(
         let Some(point) = at(t)? else {
             return Ok(None);
         };
-        let Some(foot) = support.foot(ctx, point.get(), near)? else {
+        let Some(foot) = support.foot_beside(ctx, point.get(), near)? else {
             return Ok(None);
         };
         let uv = beside.map_or(foot.uv, |beside| lifted(foot.uv, beside, periods));

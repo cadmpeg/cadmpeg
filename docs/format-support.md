@@ -97,6 +97,14 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | SolveSpace `.slvs`                                 | L0    |
 | Industry Foundation Classes `.ifc` and `.ifczip`   | L0    |
 | Open CASCADE BRep `.brep` and `.brp`               | L3    |
+| Autodesk DWF `.dwf` and `.dwfx`                    | L0    |
+| Intermediate Data Format `.emn` and `.emp`         | L0    |
+| ProSTEP iViP EDMD / IDX `.idx`                     | L0    |
+| OpenSCAD `.csg` and `.scad`                        | L0    |
+| Universal 3D and 3D PDF `.u3d` and `.pdf`          | L0    |
+| Quality Information Framework (`.qif`)             | L0    |
+| VDA-FS `.vda`                                      | L0    |
+| Scalable Vector Graphics `.svg`                    | L2    |
 
 <!-- /generated: ladder-table -->
 
@@ -1435,6 +1443,228 @@ Exact B-rep topology, analytic/NURBS/procedural curves and surfaces, parameter-s
 
 See [`formats/brep.md`](formats/brep.md) and [`formats/brep-open-items.md`](formats/brep-open-items.md).
 
+## Autodesk DWF `.dwf` and `.dwfx`
+
+**Container and kernel:** Autodesk Design Web Format across three container forms: legacy Whip! streams opening with `(DWF V00.xx)` (`dwf:legacy`), DWF v6 ZIP packages with an optional 12-byte `(DWF V06.xx)` header prefix and `manifest.xml` (`dwf:v6`), and DWFx OPC/XPS ZIP packages (`dwf:dwfx`).
+
+<!-- generated: dialects dwf -->
+
+**Ladder: L0.**
+
+| Dialect       | Read     | Write |
+| ------------- | -------- | ----- |
+| `dwf:legacy`  | detected | none  |
+| `dwf:v6`      | detected | none  |
+| `dwf:dwfx`    | detected | none  |
+| `dwf:unknown` | refused  | none  |
+
+<!-- /generated: dialects dwf -->
+
+Content detection distinguishing DWF and DWFx packages from `3DXML`, `F3D`, `FCStd`, `Shapr3D`, `SCDOC`, `PVZ`, and ordinary ZIP/OOXML archives, archive member classification, bounded `manifest.xml`, section `descriptor.xml`, and OPC metadata extraction, embedded `.w2d` and `.w3d` (`;; HSF V...`) header probing, and explicit pending losses establish L0. W2D 2D vector decoding, W3D HOOPS Stream Format 3D geometry decoding, XPS fixed-page vector decoding, and object-definition property transfer block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and detection:** Detects legacy `(DWF V00.xx)` streams, DWF v6 ZIP packages (with or without the 12-byte `(DWF V06.xx)` prefix), and DWFx OPC ZIP packages carrying DWFx relationships or `dwf/` manifest/section members, recovering ZIP entries from local headers with `dwf/container.noncanonical` when the central directory is unreadable.
+- **Metadata and stream probes:** Parses legacy ASCII metadata opcodes, `manifest.xml` (`<dwf:Manifest>` version, interfaces, properties, `ePlot`/`eModel` sections, `<dwf:Toc>` resources), section `descriptor.xml` metadata and paper/model units, and DWFx OPC `[Content_Types].xml`, `_rels/.rels`, and `docProps/core.xml` under bounded `DecodeContext::parse_xml` limits. Probes embedded `.w2d` (`(W2D V...)` / `(DWF V...)`) and `.w3d` (`;; HSF V...`) headers and emits explicit pending losses (`dwf/w2d.decode-pending`, `dwf/w3d.decode-pending`, `dwf/xps.decode-pending`, `dwf/object-data.decode-pending`, `dwf/thumbnail.decode-pending`).
+- **Write:** None.
+
+See [`formats/dwf.md`](formats/dwf.md) and [`formats/dwf-open-items.md`](formats/dwf-open-items.md).
+
+## Intermediate Data Format `.emn` and `.emp`
+
+**Container and kernel:** Plain-text ASCII ECAD↔MCAD Intermediate Data Format (IDF 2.0, 3.0, and 4.0) board/panel files (`.emn`) and component library files (`.emp`), organized into `.SECTION` / `.END_SECTION` blocks.
+
+<!-- generated: dialects idf -->
+
+**Ladder: L0.**
+
+| Dialect           | Read                   | Write |
+| ----------------- | ---------------------- | ----- |
+| `idf:board-2.0`   | detected               | none  |
+| `idf:board-3.0`   | detected               | none  |
+| `idf:board-4.0`   | detected               | none  |
+| `idf:panel-3.0`   | detected               | none  |
+| `idf:library-2.0` | detected               | none  |
+| `idf:library-3.0` | detected               | none  |
+| `idf:library-4.0` | detected               | none  |
+| `idf:unknown`     | unclassified-recovered | none  |
+
+<!-- /generated: dialects idf -->
+
+Content detection separating `.HEADER`-framed IDF files from unrelated text formats, header metadata and unit scaling (`MM`, `THOU`, `TNM`), 2D outline/cutout/arc/circle profile lowering into CADIR v11 sketches, drilled-hole circle lowering, 3D component placement occurrences, library footprint lowering, and explicit losses establish L0 with partial design transfer. 3D B-rep solid extrusion synthesis from 2D outlines and heights, companion `.emn`+`.emp` multi-file library resolution, and real-file evaluation block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and headers:** Detects `.HEADER` followed by `BOARD_FILE`, `PANEL_FILE`, or `LIBRARY_FILE` with a numeric version token (`2.0`, `3.0`, `4.0`, or recovered under `idf:unknown`), skipping optional UTF-8 BOM, blank lines, and `#` comments while rejecting binary and unrelated text formats. Extracts source system, timestamp, file version, board name, and linear units (`MM`, `THOU`, `TNM`) into `SourceMeta` attributes.
+- **Design and assembly (Partial):** Lowers `.BOARD_OUTLINE`, `.PANEL_OUTLINE`, `.OTHER_OUTLINE`, `.ROUTE_OUTLINE`, `.PLACE_OUTLINE`, `.ROUTE_KEEPOUT`, `.VIA_KEEPOUT`, `.PLACE_KEEPOUT`, `.PLACE_REGION`, and `.ELECTRICAL`/`.MECHANICAL` multi-loop outlines (straight lines, signed included-angle circular arcs, and 360° full circles) into CADIR v11 planar `Sketch` records with explicit `SketchLoop::Boundary` loops in canonical millimeters. Lowers `.DRILLED_HOLES` as 2D circular sketch profiles and `.PLACEMENT` entries as `Occurrence` transforms (`TOP`/`BOTTOM`, Z offset, rotation, grounded/suppressed status) referencing external package `ProductDefinition`s. Emits explicit `idf/*` losses for pending 3D extrusion (`idf/body.extrusion-pending`), unmodeled ECAD rules (`idf/ecad.constraints-unmodeled`), hole ECAD attributes (`idf/holes.ecad-attributes-unmodeled`), unresolved external `.emp` libraries (`idf/library.external-unresolved`), notes (`idf/notes.decode-pending`), unknown sections (`idf/section.unknown`), unknown versions (`idf/header.unknown-version`), noncanonical syntax (`idf/container.noncanonical`), and scan caps (`idf/body.scan-capped`).
+- **Write:** None.
+
+See [`formats/idf.md`](formats/idf.md) and [`formats/idf-open-items.md`](formats/idf-open-items.md).
+
+## ProSTEP iViP EDMD / IDX `.idx`
+
+**Container and kernel:** Flat UTF-8 XML document rooted at `<EDMDDataSet>` (with optional BOM, XML declaration, comments, DOCTYPE, and ProSTEP EDMD namespace prefixes) for ECAD-MCAD collaboration under ProSTEP iViP PSI 5 v2, v3, v4.0, and v4.5.
+
+<!-- generated: dialects idx -->
+
+**Ladder: L0.**
+
+| Dialect       | Read                   | Write |
+| ------------- | ---------------------- | ----- |
+| `idx:v2`      | detected               | none  |
+| `idx:v3`      | detected               | none  |
+| `idx:v4`      | detected               | none  |
+| `idx:v4.5`    | detected               | none  |
+| `idx:unknown` | unclassified-recovered | none  |
+
+<!-- /generated: dialects idx -->
+
+Content detection, flat container inspection, bounded header/unit/transaction parsing, 2D profile curve (`EDMDPolyLine`, `EDMDCircleCenter`, `EDMDCircle3Point`, `EDMDArc`, `EDMDCompositeCurve`) extrusion into B-rep solids and wire bodies, 2D/3D `EDMDTransformation` occurrence lowering, ECAD attribute attachment, and explicit losses establish L0. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and detection:** Detects `<EDMDDataSet>` XML documents with optional BOM, prologue, and namespace prefixes (`foundation:EDMDDataSet`, default `http://www.prostep.org/EDMD`) while rejecting foreign XML (`3DXML`, `QIF`, `SVG`, `STEP XML`, `ifcXML`) and binary archives.
+- **Header and transactions:** Extracts creator metadata, timestamps, schema version (`idx:v2`, `idx:v3`, `idx:v4`, `idx:v4.5`, or recovered `idx:unknown`), `<GlobalUnitLength>` (`UNIT_MM`, `UNIT_INCH`, `UNIT_MIL`, `UNIT_CM`, `UNIT_M`, `UNIT_UM`, `UNIT_FOOT`), and `<ProcessInstruction>` (`SendInformation`, `SendChanges`, `RequestForInformation`), reporting explicit losses for assumed/unknown units and unmodeled incremental change-negotiation semantics.
+- **Geometry and structure:** Lowers `EDMDItem` assemblies and single parts, `EDMDItemInstance` 2D/3D placements, `EDMDShapeElement` profiles, and `EDMDCurveSet2d` closed/open contours into CADIR v11 product definitions, occurrences, extruded B-rep solids, wire bodies, and `SourceAttribute` records, emitting explicit losses for subtractive cutout booleans, keepout DRC rules, external 3D models, unsupported curves, and degenerate inputs.
+- **Write:** None.
+
+See [`formats/idx.md`](formats/idx.md) and [`formats/idx-open-items.md`](formats/idx-open-items.md).
+
+## OpenSCAD `.csg` and `.scad`
+
+**Container and kernel:** Plain-text UTF-8 constructive solid geometry files in two forms: evaluated CSG call trees (`.csg`) and parametric scripts (`.scad`) with variable assignments, `module`/`function` declarations, `include`/`use` directives, and control flow. Coordinates are dimensionless.
+
+<!-- generated: dialects openscad -->
+
+**Ladder: L0.**
+
+| Dialect            | Read     | Write |
+| ------------------ | -------- | ----- |
+| `openscad:csg`     | detected | none  |
+| `openscad:scad`    | detected | none  |
+| `openscad:unknown` | refused  | none  |
+
+<!-- /generated: dialects openscad -->
+
+Content detection distinguishing OpenSCAD `.csg` and `.scad` streams from competing CAD and markup text formats, bounded recursive-descent parsing, top-level parameter lowering, rigid primitive and boolean feature lowering, `polyhedron` tessellation lowering, external asset recording, native declaration/control-flow retention, and explicit loss reporting establish L0. Procedural script evaluation, 2D-to-sketch extrusion lowering, and non-rigid analytic transforms block higher levels. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Detection and parsing:** Detects `.csg` and `.scad` files from content while rejecting STEP, IFC, IGES, DXF, SVG, XML, JSON, IDF, VDA-FS, USD, PDF, OCCT BRep, STL, OBJ, PLY, and general programming languages. Parses top-level assignments, `module`/`function` declarations, `include <...>`/`use <...>`, control flow, and CSG call trees under token, statement, expression, nesting-depth, and work-budget ceilings (`openscad/body.scan-capped`), reporting syntax faults as `openscad/container.noncanonical`.
+- **Parameters, primitives, booleans, and meshes:** Lowers top-level assignments into CADIR `DesignParameter` records, rigid `cube`/`sphere`/`cylinder` primitives and `union`/`difference`/`intersection` booleans into CADIR `Feature` records, valid `polyhedron` meshes (with composed affine transform and negative-determinant winding reversal) into CADIR `Tessellation` and `Stored` feature records, and external `include`/`use`/`import` paths into external `Asset` entries (`openscad/external.unresolved`). Reports assumed millimeter units (`openscad/document.units-assumed`), unevaluated procedural declarations/control flow (`openscad/procedural.unevaluated`), pending 2D/extrude/CSG/non-rigid operations (`openscad/operation.decode-pending`), and degenerate or invalid polyhedrons (`openscad/mesh.noncanonical`).
+- **Write:** None.
+
+See [`formats/openscad.md`](formats/openscad.md) and [`formats/openscad-open-items.md`](formats/openscad-open-items.md).
+
+
+## Universal 3D and 3D PDF `.u3d` and `.pdf`
+
+**Container and kernel:** Standalone ECMA-363 Universal 3D binary streams (`U3D\0`, block type `0x00443355`) and 3D PDF documents (`%PDF-`) carrying embedded U3D streams (`/Subtype /U3D` 3D annotations or embedded-file U3D payloads stored raw or with `FlateDecode`). Ordinary 2D PDFs and PRC-only 3D PDFs return `Confidence::No` and are refused on forced open.
+
+<!-- generated: dialects u3d -->
+
+**Ladder: L0.**
+
+| Dialect       | Read     | Write |
+| ------------- | -------- | ----- |
+| `u3d:stream`  | detected | none  |
+| `u3d:pdf-3d`  | detected | none  |
+| `u3d:unknown` | refused  | none  |
+
+<!-- /generated: dialects u3d -->
+
+File header parsing, 4-byte-aligned block walking, modifier-chain unpacking, metadata extraction, scene-node hierarchy projection, uncompressed CLOD base mesh decoding, and typed losses for compressed continuations and unsupported blocks establish **L0** across both `u3d:stream` and `u3d:pdf-3d`. Arithmetic-coded base/progressive continuations, point/line sets, and shading resource lowering remain open (`docs/formats/u3d-open-items.md`), and no evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and detection:** Detects standalone ECMA-363 streams (`u3d:stream`) and 3D PDF containers carrying `/Subtype /U3D` or embedded-file U3D streams (`u3d:pdf-3d`), cleanly separated from `prc` on 3D PDFs and returning `Confidence::No` on 2D PDFs. Reports embedded streams, file headers, modifier chains, and block inventories during `inspect`.
+- **Metadata, scene hierarchy, and base meshes (Partial):** Extracts File Header versions, profile flags, character encoding, optional `Units Scaling Factor`, and key-value metadata into `SourceMeta`. Projects `Group Node` and `Model Node` hierarchy with affine transforms into `ProductDefinition` / `Occurrence`, decodes uncompressed `CLOD Base Mesh Continuation` (`0xFFFFFF3B`) triangles and corner normals into `Tessellation`, and emits typed `u3d/*` losses for arithmetic-coded continuations, progressive refinement, point/line sets, shading resources, unspecified units, unsupported modifiers/blocks, and malformed PDF/U3D framing.
+- **Write:** None.
+
+See [`formats/u3d.md`](formats/u3d.md) and [`formats/u3d-open-items.md`](formats/u3d-open-items.md).
+
+## Quality Information Framework (`.qif`)
+
+**Container and kernel:** ISO 23952 Quality Information Framework (`.qif`) standalone UTF-8 XML documents rooted at `<QIFDocument>`.
+
+<!-- generated: dialects qif -->
+
+**Ladder: L0.**
+
+| Dialect       | Read                   | Write |
+| ------------- | ---------------------- | ----- |
+| `qif:3.0`     | detected               | none  |
+| `qif:2.1`     | detected               | none  |
+| `qif:2.0`     | detected               | none  |
+| `qif:unknown` | unclassified-recovered | none  |
+
+<!-- /generated: dialects qif -->
+
+Content detection for `<QIFDocument>` XML documents, QIF 2.0 / 2.1 / 3.0 dialect classification, `<Header>` and `<FileUnits>` extraction with linear and angular unit conversion, `<Product>` hierarchy and transform lowering, ASCII `<SurfaceMesh>` / `<FaceMesh>` tessellation and `<PointCloud>` lowering, PMI/GD&T and metrology inventory reporting, and explicit typed pending losses establish L0. Exact B-rep curve and surface decoding, binary mesh array decoding, semantic PMI/GD&T lowering, and metrology plan/result lowering block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and detection:** Detects UTF-8 `<QIFDocument>` XML documents (with optional BOM, XML declarations, comments, and namespace prefixes) across QIF 2.0, 2.1, and 3.0 while rejecting non-QIF XML documents (`svg`, `3DXML`, `EDMDDataSet`, `uos`, `ifcXML`). Unrecognized or absent `versionQIF` values recover under `qif:unknown` using the `qif:3.0` grammar with `qif/source.dialect-unverified`.
+- **Metadata, units, and product structure:** Extracts `<QPId>`, `<Header>`, `<StandardsDefinitions>`, and `<FileUnits>/<PrimaryUnits>` linear/angular unit conversions into `SourceMeta` attributes and `UnitSystem`. Lowers `<PartSet>`, `<AssemblySet>`, `<ComponentSet>`, and `<TransformSet>` into `ProductDefinition` and `Occurrence` records with millimeter-scaled placements and explicit losses for unresolved references, placement cycles, invalid transforms, and unresolved external definitions.
+- **Meshes, point clouds, and pending domains:** Lowers ASCII `<SurfaceMesh>` / `<FaceMesh>` triangles and `<PointCloud>` records into CADIR `Tessellation` and `PointCloud` arenas bound to their owning product definitions. Emits explicit losses for exact B-rep (`qif/brep.decode-pending`), binary mesh arrays (`qif/mesh.binary-decode-pending`), PMI/GD&T (`qif/pmi.decode-pending`), and metrology plans/results (`qif/metrology.decode-pending`).
+- **Write:** None.
+
+See [`formats/qif.md`](formats/qif.md) and [`formats/qif-open-items.md`](formats/qif-open-items.md).
+
+## VDA-FS `.vda`
+
+**Container and kernel:** DIN 66301 VDA-FS fixed 80-column ASCII card format across VDA-FS 1.0 (`vda:v1`) and VDA-FS 2.0 (`vda:v2`) for automotive free-form curves, tensor-product polynomial surfaces, point clouds, and trimmed faces.
+
+<!-- generated: dialects vda -->
+
+**Ladder: L0.**
+
+| Dialect       | Read     | Write |
+| ------------- | -------- | ----- |
+| `vda:v1`      | detected | none  |
+| `vda:v2`      | detected | none  |
+| `vda:unknown` | refused  | none  |
+
+<!-- /generated: dialects vda -->
+
+Content detection separating VDA-FS ASCII framing from IGES, STEP, DXF, IDF, OpenSCAD, and BRep, bounded 80-column statement parsing, `HEADER / n` metadata and unit extraction, exact power-basis to B-spline/NURBS conversion for `CURVE` and `SURF`, `POINT`/`PSET`/`MDI`/`CIRCLE`/`GROUP`/`SET`/`BEGINSET`/`TMAT` lowering, and explicit typed losses for untrimmed `FACE` boundaries and `TOP` adjacency establish L0. Checked-in real-file evaluation fixtures, `FACE` trimming loop reconstruction (`VDA-01`), and `TOP` adjacency stitching (`VDA-02`) block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and detection:** Detects DIN 66301 VDA-FS ASCII files (`HEADER / n`, VDA entity statements, `$$` comments, and `END`) while rejecting IGES Fixed ASCII (column-73 section tags), STEP Part 21, DXF, IDF, OpenSCAD, BRep, XML, and binary streams.
+- **Geometry and metadata:** Extracts `HEADER / n` metadata (author, sender, system, date, project, part, units, linear tolerance), lowers `POINT` into wire vertices, `PSET`/`MDI` into `PointCloud` records (preserving `MDI` normals), `CIRCLE` into exact `CircleCurve` edges, `CURVE` piecewise polynomials into exact clamped `NurbsCurve` edges, `SURF` tensor-product patches into exact clamped `NurbsSurface` sheet faces, `GROUP`/`SET`/`BEGINSET` into `PresentationLayer` records, and `TMAT`/`TLIST`/`TRANS`/`COPY` into affine `Transform` placements. Emits explicit typed losses for untrimmed `FACE` boundaries (`vda/face.trimming-not-transferred`), standalone `CONS` (`vda/cons.not-transferred`), `TOP` adjacency (`vda/top.adjacency-not-transferred`), standalone transforms (`vda/tmat.standalone-not-transferred`), discontinuities, and invalid/unsupported statements.
+- **Write:** None.
+
+See [`formats/vda.md`](formats/vda.md) and [`formats/vda-open-items.md`](formats/vda-open-items.md).
+
+## Scalable Vector Graphics `.svg`
+
+**Container and kernel:** W3C Scalable Vector Graphics 1.0, 1.1, Tiny 1.2, and 2.0 XML documents (`.svg`) carrying 2D vector and sketch geometry.
+
+<!-- generated: dialects svg -->
+
+**Ladder: L2.**
+
+| Dialect       | Read                   | Write |
+| ------------- | ---------------------- | ----- |
+| `svg:1.0`     | detected               | none  |
+| `svg:1.1`     | detected               | none  |
+| `svg:1.2`     | detected               | none  |
+| `svg:2.0`     | detected               | none  |
+| `svg:unknown` | unclassified-recovered | none  |
+
+<!-- /generated: dialects svg -->
+
+Content detection separating `<svg>` from non-SVG XML formats, physical unit (`mm`, `cm`, `in`, `pt`, `pc`, `px` at 96 DPI) and `viewBox`/`preserveAspectRatio` scaling, nested `<g>` groups with full 2D `transform` lists, cycle- and budget-guarded `<defs>`/`<use>` expansion, basic shapes (`<line>`, `<rect>` with `rx`/`ry`, `<circle>`, `<ellipse>`, `<polyline>`, `<polygon>`), full W3C `<path>` grammar (`M/m`, `L/l`, `H/h`, `V/v`, `C/c`, `S/s`, `Q/q`, `T/t`, `A/a`, `Z/z`), and CADIR XY wire-body and planar sketch/loop lowering establish L2. 3D B-rep (L3), parametric feature history (L4), parametric design completeness (L6), and 3D assemblies (L7) are inapplicable to 2D SVG documents. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Detection and framing:** Detects `<svg>` and `<prefix:svg>` XML documents across optional UTF-8 BOM, XML declarations, comments, and `DOCTYPE` declarations while rejecting non-SVG XML formats (3DXML, QIF, IDX, STEP XML, IFC XML, HTML) and foreign namespaces. Parses XML under the decode session's bounded `roxmltree` limits.
+- **2D geometry and sketch lowering (L2):** Scales physical units (`mm`, `cm`, `in`, `pt`, `pc`, `Q`, `px` at 96 DPI) and `viewBox`/`preserveAspectRatio` into right-handed CADIR XY millimeters, composes nested `<g>` transforms (`matrix`, `translate`, `scale`, `rotate`, `skewX`, `skewY`), expands `<defs>`/`<symbol>`/`<use>` with cycle and expansion-budget guards, and lowers lines, rounded rectangles, circles, ellipses, polylines, polygons, quadratic/cubic Beziers (as exact NURBS), and elliptical arcs into `BodyKind::Wire` topology (at `Geometry` and `Design` depths) and planar `Sketch`/`SketchEntity`/`SketchLoop` records grouped by `<g>` containers (at `Design` depth).
+- **Explicit losses:** Emits typed `svg/*` losses for assumed 96 DPI pixel units, unresolved relative CSS units, malformed transforms/paths/attributes, degenerate curves, `<use>` cycles/missing/external refs/caps, CSS/presentation styling, paint servers (gradients/patterns), filters/clips/masks/markers, `<text>`, raster `<image>`/`<foreignObject>`, and `<script>`/animations.
+- **Write:** None.
+
+See [`formats/svg.md`](formats/svg.md) and [`formats/svg-open-items.md`](formats/svg-open-items.md).
 
 ## Maintaining these profiles
 

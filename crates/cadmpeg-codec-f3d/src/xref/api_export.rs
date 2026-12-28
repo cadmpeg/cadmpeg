@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use cadmpeg_core::decode::{DecodeContext, ParseError, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::products::ExternalDocument;
+use cadmpeg_ir::ExternalDocument;
 
 use super::{message_name, PropertyJson, ReferenceFieldsJson, StringProperty, XrefTable};
 use crate::container::ContainerScan;
