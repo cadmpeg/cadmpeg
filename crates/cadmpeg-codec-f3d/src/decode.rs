@@ -2662,7 +2662,7 @@ impl<'a> F3dDecodeSession<'a> {
             &self.ir.model.product_definitions,
             &self.ir.model.occurrences,
         );
-        let native_visibility = crate::design::decode::hidden_occurrences::apply_hidden_occurrences(
+        let hidden = crate::design::decode::hidden_occurrences::apply_hidden_occurrences(
             &mut self.ir.model.occurrences,
             &parents,
             &prereqs.design_component_occurrences,
@@ -2672,9 +2672,7 @@ impl<'a> F3dDecodeSession<'a> {
             &prereqs.design_hidden_occurrences,
             &local_components,
         );
-        self.report.losses.extend(
-            crate::design::decode::hidden_occurrences::native_visibility_loss(&native_visibility),
-        );
+        self.report.losses.extend(hidden.losses());
         let unstated = materials::occurrences::bind(
             &mut self.ir,
             &parents,
