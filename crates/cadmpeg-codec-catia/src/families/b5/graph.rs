@@ -1065,7 +1065,7 @@ fn parse_from_records_with_class21(
     }
 
     for frame in frames {
-        let Some(surface) = crate::families::a5a8::records::a8_surface(bytes, frame, refusal)?
+        let Some(surface) = crate::families::a5a8::records::a8_surface(ctx, bytes, frame, refusal)?
         else {
             continue;
         };

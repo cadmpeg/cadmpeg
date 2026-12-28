@@ -32,10 +32,13 @@ fn b2_spatial_circle_parser_rejects_nonorthonormal_invalid_charts_and_nonfinite_
 #[test]
 fn offset_support_binding_scales_each_nurbs_parameter_domain() {
     let tiny = 1e-200_f64;
-    let mut carriers = crate::families::a5a8::records::a5_surfaces(
-        &a5_surface_stream(),
-        &mut crate::nurbs::LaneRefusals::new(),
-    )
+    let mut carriers = crate::test_support::with_service_context(|ctx| {
+        crate::families::a5a8::records::a5_surfaces(
+            ctx,
+            &a5_surface_stream(),
+            &mut crate::nurbs::LaneRefusals::new(),
+        )
+    })
     .expect("decode the A5 surfaces");
     let surface = &mut carriers[0].geometry;
     edit::replace(surface, |previous| {

@@ -11,13 +11,12 @@ use cadmpeg_core::decode::u64_from_index;
 use crate::analytic::charts::{ConePayload, CylinderPayload, SpherePayload, TorusPayload};
 use crate::families::a5a8::records::{rolling_ball_jet_site, rolling_ball_site};
 use crate::layout::e5_rolling_ball_tail as d8_tail;
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId};
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength, PositiveReal};
 use cadmpeg_ir::scalar::{OrthonormalFrame3, UnitVector3};
@@ -358,6 +357,7 @@ pub(super) fn e5_edges(data: &[u8]) -> Vec<E5Edge> {
 /// (`0xcc`), and NURBS (`0xe7`) surface records. `file_offset` maps a position
 /// of `data` to the source file.
 pub(in crate::families) fn e5_surfaces(
+    ctx: &DecodeContext<'_>,
     data: &[u8],
     file_offset: &dyn Fn(usize) -> usize,
     refusal: &mut crate::nurbs::LaneRefusals,
@@ -371,12 +371,12 @@ pub(in crate::families) fn e5_surfaces(
             0xca => e5_cone(data, record),
             0xcb => e5_sphere(data, record),
             0xcc => e5_torus(data, record),
-            0xe7 => {
-                e5_nurbs_surface(data, record, file_offset, refusal)?.map(|(geometry, assumed)| {
+            0xe7 => e5_nurbs_surface(ctx, data, record, file_offset, refusal)?.map(
+                |(geometry, assumed)| {
                     assumed_form = assumed;
                     (geometry, [FiniteReal::ONE, FiniteReal::ONE])
-                })
-            }
+                },
+            ),
             _ => None,
         };
         if let Some((geometry, uv_scale)) = decoded {
@@ -619,6 +619,7 @@ const E5_NURBS_SURFACE_PART: &str = "e5-nurbs-surface";
 
 /// The surface of a class-`0xe7` record and whether its form is assumed.
 fn e5_nurbs_surface(
+    ctx: &DecodeContext<'_>,
     data: &[u8],
     record: E5Record,
     file_offset: &dyn Fn(usize) -> usize,
@@ -653,7 +654,7 @@ fn e5_nurbs_surface(
     if !matches!(mode, 0 | 1) {
         return Ok(None);
     }
-    let Some(control_count) = u_count.checked_mul(v_count) else {
+    let Some(control_count) = crate::nurbs_surface_control_count(u_count, v_count) else {
         return Ok(None);
     };
     let control_count_u64 = u64_from_index(control_count);
@@ -662,24 +663,21 @@ fn e5_nurbs_surface(
         return Ok(None);
     }
 
-    let mut control_points = Vec::new();
-
-    for _ in 0..control_count {
-        let Some(point) = (|| Some(Point3::new(view.f64_le()?, view.f64_le()?, view.f64_le()?)))()
+    let Some(control_points) =
+        crate::nurbs::read_surface_poles(ctx, &mut view, control_count, "catia_e5_nurbs_poles")?
+    else {
+        return Ok(None);
+    };
+    let weights = if mode == 1 {
+        let Some(weights) = crate::nurbs::read_surface_weights(
+            ctx,
+            &mut view,
+            control_count,
+            "catia_e5_nurbs_weights",
+        )?
         else {
             return Ok(None);
         };
-        control_points.push(point);
-    }
-    let weights = if mode == 1 {
-        let mut weights = Vec::new();
-
-        for _ in 0..control_count {
-            let Some(weight) = view.f64_le() else {
-                return Ok(None);
-            };
-            weights.push(weight);
-        }
         Some(weights)
     } else {
         None
@@ -725,76 +723,18 @@ fn e5_nurbs_surface(
         offset: file_offset(record.pos),
         bytes,
     };
-    let lanes = crate::nurbs::finite_poles("e5 surface poles", control_points).and_then(|poles| {
-        let weights = weights
-            .map(|weights| crate::nurbs::usable_weights("e5 surface weights", weights))
-            .transpose()?;
-        Ok((poles, weights))
-    });
-    let (control_points, weights) = match lanes {
-        Ok(lanes) => lanes,
-        Err(error) => {
-            return Ok(crate::nurbs::give_up_refused::<(SurfaceGeometry, bool)>(
-                Err(error),
-                refusal,
-                format_args!("e5 NURBS surface record at byte {}", record.pos),
-                frame,
-            ))
-        }
-    };
-    let u_knots = u_expanded_knots;
-    let v_knots = v_expanded_knots;
-    let mut point_rows = Vec::new();
-    for row in control_points.chunks(v_count) {
-        let copied = row.to_vec();
-        point_rows.push(copied);
-    }
-    let weight_rows = if let Some(weights) = weights {
-        let mut rows = Vec::new();
-        for row in weights.chunks(v_count) {
-            let copied = row.to_vec();
-            rows.push(copied);
-        }
-        Some(rows)
-    } else {
-        None
-    };
-    let poles = if let Some(weight_rows) = weight_rows {
-        let mut rows = Vec::new();
-        for (points, weights) in point_rows.into_iter().zip(weight_rows) {
-            let mut row = Vec::new();
-
-            row.extend(points.into_iter().zip(weights).map(|(point, weight)| {
-                cadmpeg_ir::geometry::nurbs::WeightedPole3 { point, weight }
-            }));
-            rows.push(row);
-        }
-        cadmpeg_ir::geometry::nurbs::NurbsPoleGrid::Rational { rows }
-    } else {
-        cadmpeg_ir::geometry::nurbs::NurbsPoleGrid::Polynomial { rows: point_rows }
-    };
-    Ok(crate::nurbs::give_up_refused(
-        NurbsSurface::new(
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
-                u.degree,
-                cadmpeg_ir::geometry::nurbs::KnotVector::new(u_knots)
-                    .map_err(cadmpeg_core::CodecError::malformed)?,
-                false,
-            ),
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
-                v.degree,
-                cadmpeg_ir::geometry::nurbs::KnotVector::new(v_knots)
-                    .map_err(cadmpeg_core::CodecError::malformed)?,
-                false,
-            ),
-            poles,
-            false,
-        ),
+    let surface = crate::nurbs::assemble_nurbs_surface(
+        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(u.degree, u_expanded_knots, false),
+        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(v.degree, v_expanded_knots, false),
+        v_count,
+        control_points,
+        weights.map(crate::nurbs::SurfaceWeights::Raw),
+        "e5 surface",
         refusal,
-        format_args!("e5 NURBS surface record at byte {}", record.pos),
-        frame,
-    )
-    .map(|surface| {
+        &format_args!("e5 NURBS surface record at byte {}", record.pos),
+        Some(frame),
+    )?;
+    Ok(surface.map(|surface| {
         let geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface));
         (geometry, !settled)
     }))
@@ -1064,8 +1004,8 @@ mod tests {
         let payload = cone_payload([0.0, 1.0, 0.0], [0.0, 0.0, 1.0], 2.0);
         let mut bytes = Vec::new();
         append_e5_record(&mut bytes, 0xca, 7, &payload);
-        let surfaces = crate::test_support::with_service_context(|_ctx| {
-            e5_surfaces(&bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
+        let surfaces = crate::test_support::with_service_context(|ctx| {
+            e5_surfaces(ctx, &bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
         })
         .expect("service resource budget");
         assert_eq!(surfaces.len(), 1);
@@ -1081,8 +1021,8 @@ mod tests {
         let payload = cone_payload([0.0, -1.0, 0.0], [0.0, 0.0, 1.0], 0.0);
         let mut bytes = Vec::new();
         append_e5_record(&mut bytes, 0xca, 7, &payload);
-        let surfaces = crate::test_support::with_service_context(|_ctx| {
-            e5_surfaces(&bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
+        let surfaces = crate::test_support::with_service_context(|ctx| {
+            e5_surfaces(ctx, &bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
         })
         .expect("service resource budget");
         assert_eq!(surfaces.len(), 1);
@@ -1109,8 +1049,8 @@ mod tests {
             write_f64(&mut payload, chart::CHART_MAJOR_RADIUS + 8, 2.0);
             let mut bytes = Vec::new();
             append_e5_record(&mut bytes, 0xcc, 7, &payload);
-            let surfaces = crate::test_support::with_service_context(|_ctx| {
-                e5_surfaces(&bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
+            let surfaces = crate::test_support::with_service_context(|ctx| {
+                e5_surfaces(ctx, &bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
             })
             .expect("service resource budget");
             assert_eq!(surfaces.len(), 1);
@@ -1242,8 +1182,10 @@ mod tests {
         for (first_arc, admitted) in [(1, true), (0, false), (2, false), (3, false), (-1, false)] {
             let mut bytes = Vec::new();
             append_e5_record(&mut bytes, 0xe7, 116, &payload(first_arc));
-            let surfaces = e5_surfaces(&bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
-                .expect("decode the E5 surfaces");
+            let surfaces = crate::test_support::with_service_context(|ctx| {
+                e5_surfaces(ctx, &bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
+            })
+            .expect("decode the E5 surfaces");
             assert_eq!(surfaces.len(), usize::from(admitted), "{first_arc}");
             if let Some(surface) = surfaces.first() {
                 let Some(SolvedSurfaceGeometry::Nurbs(nurbs)) = surface.geometry.solved() else {
@@ -1260,8 +1202,10 @@ mod tests {
         let read = |payload: &[u8]| {
             let mut bytes = Vec::new();
             append_e5_record(&mut bytes, 0xe7, 116, payload);
-            let surfaces = e5_surfaces(&bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
-                .expect("decode the E5 surfaces");
+            let surfaces = crate::test_support::with_service_context(|ctx| {
+                e5_surfaces(ctx, &bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
+            })
+            .expect("decode the E5 surfaces");
             <[_; 1]>::try_from(surfaces).expect("one E7 surface")
         };
         assert!(!read(&settled)[0].assumed_form);
@@ -1324,8 +1268,8 @@ mod tests {
             edit(&mut payload);
             let mut bytes = Vec::new();
             append_e5_record(&mut bytes, 0xcb, 7, &payload);
-            crate::test_support::with_service_context(|_ctx| {
-                e5_surfaces(&bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
+            crate::test_support::with_service_context(|ctx| {
+                e5_surfaces(ctx, &bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
             })
             .expect("service resource budget")
         };
@@ -1358,8 +1302,8 @@ mod tests {
         assert_eq!(payload.len(), 153);
         let mut bytes = Vec::new();
         append_e5_record(&mut bytes, 0xcb, 7, &payload);
-        let surfaces = crate::test_support::with_service_context(|_ctx| {
-            e5_surfaces(&bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
+        let surfaces = crate::test_support::with_service_context(|ctx| {
+            e5_surfaces(ctx, &bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
         })
         .expect("service resource budget");
         assert_eq!(surfaces.len(), 1);
@@ -1374,8 +1318,8 @@ mod tests {
         for (length, admitted) in [(145, true), (144, false), (152, false)] {
             let mut bytes = Vec::new();
             append_e5_record(&mut bytes, 0xcb, 7, &payload[..length]);
-            let short = crate::test_support::with_service_context(|_ctx| {
-                e5_surfaces(&bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
+            let short = crate::test_support::with_service_context(|ctx| {
+                e5_surfaces(ctx, &bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
             })
             .expect("service resource budget");
             assert_eq!(short.len(), usize::from(admitted));
@@ -1385,10 +1329,21 @@ mod tests {
         }
         let mut bytes = Vec::new();
         append_e5_record(&mut bytes, 0xcb, 7, &sphere_payload(2.0, true));
-        assert!(crate::test_support::with_service_context(|_ctx| {
-            e5_surfaces(&bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
+        assert!(crate::test_support::with_service_context(|ctx| {
+            e5_surfaces(ctx, &bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
         })
         .expect("service resource budget")
         .is_empty());
+    }
+
+    #[test]
+    fn e7_nurbs_surface_respects_retained_byte_budget() {
+        let mut bytes = Vec::new();
+        append_e5_record(&mut bytes, 0xe7, 116, &nurbs_surface_payload(0));
+        let err = crate::test_support::with_retained_limit(16, |ctx| {
+            e5_surfaces(ctx, &bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
+        })
+        .expect_err("e7 pole grid exceeds 16-byte budget");
+        assert!(matches!(err, cadmpeg_core::CodecError::ResourceLimit(_)));
     }
 }

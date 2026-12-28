@@ -1125,6 +1125,100 @@ pub(crate) fn give_up_refused<T>(
     }
 }
 
+pub(crate) enum SurfaceWeights {
+    Raw(Vec<f64>),
+    Checked(Vec<cadmpeg_ir::scalar::NonZeroReal>),
+}
+
+pub(crate) fn read_surface_poles(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    view: &mut cadmpeg_core::decode::View<'_>,
+    count: usize,
+    tag: &'static str,
+) -> Result<Option<Vec<Point3>>, cadmpeg_core::CodecError> {
+    let mut poles = ctx.alloc_filled(count, Point3::new(0.0, 0.0, 0.0), tag)?;
+    for slot in &mut poles {
+        let (Some(x), Some(y), Some(z)) = (view.f64_le(), view.f64_le(), view.f64_le()) else {
+            return Ok(None);
+        };
+        *slot = Point3::new(x, y, z);
+    }
+    Ok(Some(poles))
+}
+
+pub(crate) fn read_surface_weights(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    view: &mut cadmpeg_core::decode::View<'_>,
+    count: usize,
+    tag: &'static str,
+) -> Result<Option<Vec<f64>>, cadmpeg_core::CodecError> {
+    let mut weights = ctx.alloc_filled(count, 0.0_f64, tag)?;
+    for slot in &mut weights {
+        let Some(weight) = view.f64_le() else {
+            return Ok(None);
+        };
+        *slot = weight;
+    }
+    Ok(Some(weights))
+}
+
+fn grid_rows<T>(values: Vec<T>, row_len: usize) -> Result<Vec<Vec<T>>, cadmpeg_core::CodecError> {
+    if row_len == 0 || !values.len().is_multiple_of(row_len) {
+        return Err(cadmpeg_core::CodecError::malformed(
+            "CATIA NURBS pole grid is ragged",
+        ));
+    }
+    let mut rows = Vec::with_capacity(values.len() / row_len);
+    let mut iter = values.into_iter();
+    while iter.len() > 0 {
+        rows.push(iter.by_ref().take(row_len).collect());
+    }
+    Ok(rows)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn assemble_nurbs_surface(
+    u: cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis,
+    v: cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis,
+    v_count: usize,
+    poles: Vec<Point3>,
+    weights: Option<SurfaceWeights>,
+    field_prefix: &str,
+    refusal: &mut LaneRefusals,
+    record: &dyn std::fmt::Display,
+    give_up: Option<SourceFrame<'_>>,
+) -> Result<Option<NurbsSurface>, cadmpeg_core::CodecError> {
+    let checked = finite_poles(&format!("{field_prefix} poles"), poles).and_then(|poles| {
+        let weights = match weights {
+            Some(SurfaceWeights::Raw(raw)) => {
+                Some(usable_weights(&format!("{field_prefix} weights"), raw)?)
+            }
+            Some(SurfaceWeights::Checked(checked)) => Some(checked),
+            None => None,
+        };
+        Ok((poles, weights))
+    });
+    let result = match checked {
+        Ok((poles, weights)) => {
+            let pole_rows = grid_rows(poles, v_count)?;
+            let weight_rows = weights
+                .map(|weights| grid_rows(weights, v_count))
+                .transpose()?;
+            NurbsSurface::from_checked_lanes(
+                u,
+                v,
+                cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(pole_rows, weight_rows),
+                false,
+            )
+        }
+        Err(error) => Err(error),
+    };
+    Ok(match give_up {
+        Some(frame) => give_up_refused(result, refusal, record, frame),
+        None => note_refusal(result, refusal, record),
+    })
+}
+
 pub(crate) fn finite_poles(
     field: &str,
     poles: Vec<Point3>,

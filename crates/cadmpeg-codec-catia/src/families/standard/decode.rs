@@ -1274,6 +1274,7 @@ fn standard_freeform_e5_carrier_ids(data: &[u8]) -> HashMap<u32, u32> {
 /// also states whether its carrier uses an assumed form. `data` holds the E5
 /// records in logical order, and `file_offset` maps its positions to the file.
 fn associate_standard_freeform_e5_surfaces(
+    ctx: &DecodeContext<'_>,
     records: &[StandardSurfaceRecord],
     data: &[u8],
     file_offset: &dyn Fn(usize) -> usize,
@@ -1282,7 +1283,7 @@ fn associate_standard_freeform_e5_surfaces(
     let carrier_ids = standard_freeform_e5_carrier_ids(data);
 
     let mut surfaces = HashMap::<u32, Option<(SurfaceGeometry, bool)>>::new();
-    for surface in crate::families::e5::records::e5_surfaces(data, file_offset, refusal)? {
+    for surface in crate::families::e5::records::e5_surfaces(ctx, data, file_offset, refusal)? {
         insert_agreeing(
             &mut surfaces,
             surface.record_id,
@@ -1614,11 +1615,13 @@ impl<'a> StandardSharedConsolidated<'a> {
 
     fn ensure_a5_carriers(
         &self,
+        ctx: &DecodeContext<'_>,
         data: &[u8],
         refusal: &mut crate::nurbs::LaneRefusals,
     ) -> Result<(), cadmpeg_core::CodecError> {
         if self.a5_carriers.borrow().is_none() {
             let carriers = crate::families::a5a8::records::a5_surfaces_from_records(
+                ctx,
                 data,
                 self.consolidated_records,
                 refusal,
@@ -1666,7 +1669,7 @@ fn freeform_tag_surfaces(
             .surface_geometries;
     let (e5_stream, file_offset) = scan.e5_stream();
     let carriers =
-        associate_standard_freeform_e5_surfaces(records, e5_stream, &file_offset, refusal)?;
+        associate_standard_freeform_e5_surfaces(ctx, records, e5_stream, &file_offset, refusal)?;
     let assumed = carriers.values().filter(|(_, assumed)| *assumed).count();
     if assumed > 0 {
         refusal.push_e5_nurbs_form_assumed(assumed);
@@ -2442,7 +2445,7 @@ fn try_decode_standard_population<'a>(
     }
     let mut freeform_geometries = std::mem::take(&mut object_evidence.surface_geometries);
     let (e5_stream, file_offset) = scan.e5_stream();
-    let e5_freeform_geometries = match associate_standard_freeform_e5_surfaces(&records, e5_stream, &file_offset, refusal) {
+    let e5_freeform_geometries = match associate_standard_freeform_e5_surfaces(ctx, &records, e5_stream, &file_offset, refusal) {
         Ok(geometries) => geometries,
         Err(error) => return Some(Err(error)),
     };
@@ -2966,7 +2969,7 @@ fn try_decode_standard_population<'a>(
             &mut annotations,
             &consolidated_revolutions,
         ));
-    try_pass!(shared.ensure_a5_carriers(&scan.data, refusal));
+    try_pass!(shared.ensure_a5_carriers(ctx, &scan.data, refusal));
     let a5_carriers_ref = shared.a5_carriers.borrow();
     let a5_carriers = a5_carriers_ref.as_deref().unwrap_or(&[]);
     let built_pool = if shared.shared_freeform_pool.borrow().is_none() {

@@ -103,6 +103,7 @@ pub(in crate::families) fn try_decode_e5(
     };
     let stream = records.bytes(&scan.data);
     let mut surfaces = crate::families::e5::records::e5_surfaces(
+        ctx,
         stream,
         &|at| records.file_offset(at).unwrap_or(at),
         refusal,

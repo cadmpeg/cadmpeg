@@ -625,6 +625,7 @@ pub(crate) fn try_decode_freeform_surfaces(
         let mut scoped_carrier_refusals = ScopedCarrierRefusals::default();
         let mut fallback_surfaces = if b5_graph.is_none() {
             match freeform_surface_carriers_scoped(
+                ctx,
                 &scan.data,
                 &sources,
                 &consolidated_records,
@@ -903,6 +904,7 @@ pub(crate) fn try_decode_freeform_surfaces(
                 Some(surfaces) => surfaces,
                 None => {
                     match freeform_surface_carriers_scoped(
+                        ctx,
                         &scan.data,
                         &sources,
                         &consolidated_records,
@@ -1774,6 +1776,7 @@ fn extend_scoped_a5_refusals(
 }
 
 fn freeform_surface_carriers_scoped(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
     sources: &[Vec<crate::wire::records::SourceExtent>],
     records: &[crate::wire::records::ConsolidatedRecord],
@@ -1781,7 +1784,7 @@ fn freeform_surface_carriers_scoped(
 ) -> Result<Vec<FreeformSurfaceCarrier>, cadmpeg_core::CodecError> {
     let mut a8_refusal = crate::nurbs::LaneRefusals::new();
     let resolved =
-        crate::families::a5a8::records::a8_surfaces_in_sources(data, sources, &mut a8_refusal)?;
+        crate::families::a5a8::records::a8_surfaces_in_sources(ctx, data, sources, &mut a8_refusal)?;
     scoped.unscoped.extend(a8_refusal.take_notes());
     let extents = sources
         .iter()
@@ -1793,6 +1796,7 @@ fn freeform_surface_carriers_scoped(
     }) {
         let mut local = crate::nurbs::LaneRefusals::new();
         let decoded = crate::families::a5a8::records::a5_surfaces_from_records(
+            ctx,
             data,
             std::slice::from_ref(record),
             &mut local,
@@ -2634,12 +2638,21 @@ pub(in crate::families) fn append_shared_freeform_pools(
         sources,
         predecoded_a5,
     } = source;
-    let mut surfaces =
-        crate::families::a5a8::records::a8_surfaces_in_sources(data, sources, refusal)?;
+    let mut surfaces = crate::families::a5a8::records::a8_surfaces_in_sources(
+        admission.context(),
+        data,
+        sources,
+        refusal,
+    )?;
     if let Some(a5) = predecoded_a5 {
         surfaces.extend(a5.iter().cloned());
     } else {
-        let a5 = crate::families::a5a8::records::a5_surfaces_from_records(data, records, refusal)?;
+        let a5 = crate::families::a5a8::records::a5_surfaces_from_records(
+            admission.context(),
+            data,
+            records,
+            refusal,
+        )?;
         surfaces.extend(a5);
     }
     let mut carrier_ids = Vec::new();
@@ -5303,8 +5316,10 @@ mod tests {
             .expect("consolidated records");
 
         let mut scoped = ScopedCarrierRefusals::default();
-        let _carriers = freeform_surface_carriers_scoped(&data, &sources, &records, &mut scoped)
-            .expect("scoped carriers");
+        let _carriers = crate::test_support::with_service_context(|ctx| {
+            freeform_surface_carriers_scoped(ctx, &data, &sources, &records, &mut scoped)
+        })
+        .expect("scoped carriers");
         assert!(scoped.by_a5_offset.contains_key(&selected_a5_phys));
         assert!(scoped.by_a5_offset.contains_key(&excluded_a5_phys));
 

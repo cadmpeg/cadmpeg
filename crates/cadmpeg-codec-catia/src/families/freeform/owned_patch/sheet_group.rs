@@ -1368,6 +1368,7 @@ impl RunTensors {
             }
             let mut local = crate::nurbs::LaneRefusals::new();
             for surface in crate::families::a5a8::records::a5_owned_surfaces_from_records(
+                ctx,
                 bytes,
                 std::slice::from_ref(frame),
                 &mut local,

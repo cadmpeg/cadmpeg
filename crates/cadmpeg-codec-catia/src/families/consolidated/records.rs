@@ -1506,7 +1506,8 @@ impl ResolvedEdgeBlocks {
             record.family() == crate::wire::records::ConsolidatedFamily::A && record.class() == 0x34
         }) {
             let mut local = crate::nurbs::LaneRefusals::new();
-            let decoded = a5_surfaces_from_records(data, std::slice::from_ref(record), &mut local)?;
+            let decoded =
+                a5_surfaces_from_records(ctx, data, std::slice::from_ref(record), &mut local)?;
             let notes = local.take_notes();
             if !notes.is_empty() {
                 surface_refusals
@@ -2428,11 +2429,14 @@ mod tests {
             let bytes =
                 crate::test_support::test_a5_bound::a5_nurbs_edge_stream_with_surfaces(surfaces);
             let records = crate::wire::records::consolidated_records(&bytes);
-            let carriers_found = crate::families::a5a8::records::a5_surfaces_from_records(
-                &bytes,
-                &records,
-                &mut crate::nurbs::LaneRefusals::new(),
-            )
+            let carriers_found = crate::test_support::with_service_context(|ctx| {
+                crate::families::a5a8::records::a5_surfaces_from_records(
+                    ctx,
+                    &bytes,
+                    &records,
+                    &mut crate::nurbs::LaneRefusals::new(),
+                )
+            })
             .expect("decode the test surfaces");
             assert_eq!(carriers_found.len(), surfaces.len());
             let carriers =

@@ -4,7 +4,7 @@ use super::knot_lane::A8KnotLane;
 use crate::families::knot_lane::{surface_limits_resolve, KnotLane, SplineAxis};
 use crate::families::object_frames::{is_child_run, object_stream_frames, ObjectFrame};
 use crate::math::distance;
-use crate::wire::bytes::{compact_int, f64_le, f64_point, read_f64_array};
+use crate::wire::bytes::{compact_int, f64_le, read_f64_array};
 #[cfg(test)]
 use crate::wire::records::consolidated_records;
 use crate::wire::records::{
@@ -12,7 +12,7 @@ use crate::wire::records::{
     LogicalExtents, SourceExtent,
 };
 use crate::wire::tokens::object_ref;
-use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::blends::{RollingBallJetDerivative, RollingBallJetSite};
 use cadmpeg_ir::geometry::nurbs::NurbsError;
@@ -1848,13 +1848,15 @@ fn parse_object_stream_pcurve(data: &[u8], frame: &ObjectFrame) -> Option<A8Pcur
 }
 
 pub(crate) fn a8_surfaces(
+    ctx: &DecodeContext<'_>,
     data: &[u8],
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Vec<FreeformSurface>, CodecError> {
-    a8_surfaces_located(data, &|offset| offset, refusal)
+    a8_surfaces_located(ctx, data, &|offset| offset, refusal)
 }
 
 fn a8_surfaces_located(
+    ctx: &DecodeContext<'_>,
     data: &[u8],
     physical: &dyn Fn(usize) -> usize,
     refusal: &mut crate::nurbs::LaneRefusals,
@@ -1865,7 +1867,7 @@ fn a8_surfaces_located(
             continue;
         };
         if let Some(surface) =
-            a8_surface_from_parsed(data, parsed, refusal, A8Refusal::GiveUp(physical))?
+            a8_surface_from_parsed(ctx, data, parsed, refusal, A8Refusal::GiveUp(physical))?
         {
             surfaces.push(surface);
         }
@@ -1874,6 +1876,7 @@ fn a8_surfaces_located(
 }
 
 pub(in crate::families) fn a8_surfaces_in_sources(
+    ctx: &DecodeContext<'_>,
     data: &[u8],
     sources: &[Vec<SourceExtent>],
     refusal: &mut crate::nurbs::LaneRefusals,
@@ -1885,7 +1888,7 @@ pub(in crate::families) fn a8_surfaces_in_sources(
             .read_all(data)
             .ok_or_else(|| CodecError::malformed("A8 source extent is outside the image"))?;
         let physical = |offset: usize| extents.physical(offset).unwrap_or(offset);
-        let decoded = a8_surfaces_located(&bytes, &physical, refusal)?;
+        let decoded = a8_surfaces_located(ctx, &bytes, &physical, refusal)?;
         for mut surface in decoded {
             surface.pos = physical(surface.pos);
             surfaces.push(surface);
@@ -1907,6 +1910,7 @@ pub(in crate::families) fn a8_surface_header(
 }
 
 pub(in crate::families) fn a8_surface(
+    ctx: &DecodeContext<'_>,
     data: &[u8],
     frame: &ObjectFrame,
     refusal: &mut crate::nurbs::LaneRefusals,
@@ -1914,54 +1918,40 @@ pub(in crate::families) fn a8_surface(
     let Some(parsed) = parse_a8_surface_header(data, frame) else {
         return Ok(None);
     };
-    a8_surface_from_parsed(data, parsed, refusal, A8Refusal::Note)
-}
-
-fn grid_rows<T>(values: Vec<T>, row_len: usize) -> Result<Vec<Vec<T>>, CodecError> {
-    if row_len == 0 {
-        return Err(CodecError::malformed("zero NURBS grid row width"));
-    }
-    let rows = values.len() / row_len;
-
-    let mut result = Vec::new();
-
-    let mut values = values.into_iter();
-    for _ in 0..rows {
-        let mut row = Vec::new();
-
-        row.extend(values.by_ref().take(row_len));
-        result.push(row);
-    }
-    Ok(result)
+    a8_surface_from_parsed(ctx, data, parsed, refusal, A8Refusal::Note)
 }
 
 /// Decode consolidated `a5 03 34` NURBS surface carriers.  This family uses
 /// implicit clamped multiplicities instead of the explicit `a8` vectors.
 pub(crate) fn a5_surfaces(
+    ctx: &DecodeContext<'_>,
     data: &[u8],
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Vec<FreeformSurface>, CodecError> {
     let records = crate::wire::records::consolidated_records_in_image(data)?;
-    a5_surfaces_from_records(data, &records, refusal)
+    a5_surfaces_from_records(ctx, data, &records, refusal)
 }
 
 pub(in crate::families) fn a5_surfaces_from_records(
+    ctx: &DecodeContext<'_>,
     data: &[u8],
     records: &[ConsolidatedRecord],
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Vec<FreeformSurface>, CodecError> {
-    a5_surfaces_in_scope(data, records, refusal, false)
+    a5_surfaces_in_scope(ctx, data, records, refusal, false)
 }
 
 pub(in crate::families) fn a5_owned_surfaces_from_records(
+    ctx: &DecodeContext<'_>,
     data: &[u8],
     records: &[ConsolidatedRecord],
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Vec<FreeformSurface>, CodecError> {
-    a5_surfaces_in_scope(data, records, refusal, true)
+    a5_surfaces_in_scope(ctx, data, records, refusal, true)
 }
 
 pub(in crate::families) fn a5_surface_from_record_in_sources(
+    ctx: &DecodeContext<'_>,
     data: &[u8],
     sources: &[Vec<crate::wire::records::SourceExtent>],
     record: &ConsolidatedRecord,
@@ -1980,13 +1970,15 @@ pub(in crate::families) fn a5_surface_from_record_in_sources(
         end: payload.len(),
         header_token: record.header_token(),
     };
-    if let Some(surface) = a5_surface_with_offset(&payload, frame, source_pos, refusal, false)? {
+    if let Some(surface) = a5_surface_with_offset(ctx, &payload, frame, source_pos, refusal, false)?
+    {
         return Ok(Some(surface));
     }
-    a5_surface_with_offset(&payload, frame, source_pos, refusal, true)
+    a5_surface_with_offset(ctx, &payload, frame, source_pos, refusal, true)
 }
 
 fn a5_surfaces_in_scope(
+    ctx: &DecodeContext<'_>,
     data: &[u8],
     records: &[ConsolidatedRecord],
     refusal: &mut crate::nurbs::LaneRefusals,
@@ -1995,7 +1987,9 @@ fn a5_surfaces_in_scope(
     let mut surfaces = Vec::new();
 
     for frame in family_frames_from_records(records, ConsolidatedFamily::A, 0x34) {
-        if let Some(surface) = a5_surface_with_offset(data, frame, frame.pos, refusal, owned)? {
+        if let Some(surface) =
+            a5_surface_with_offset(ctx, data, frame, frame.pos, refusal, owned)?
+        {
             surfaces.push(surface);
         }
     }
@@ -2004,15 +1998,17 @@ fn a5_surfaces_in_scope(
 
 #[cfg(test)]
 fn a5_surface(
+    ctx: &DecodeContext<'_>,
     data: &[u8],
     frame: ConsolidatedFrame,
     refusal: &mut crate::nurbs::LaneRefusals,
     owned: bool,
 ) -> Result<Option<FreeformSurface>, CodecError> {
-    a5_surface_with_offset(data, frame, frame.pos, refusal, owned)
+    a5_surface_with_offset(ctx, data, frame, frame.pos, refusal, owned)
 }
 
 fn a5_surface_with_offset(
+    ctx: &DecodeContext<'_>,
     data: &[u8],
     frame: ConsolidatedFrame,
     source_offset: usize,
@@ -2082,22 +2078,21 @@ fn a5_surface_with_offset(
     let Some(poles) = crate::nurbs_surface_control_count(u_count, v_count) else {
         return Ok(None);
     };
-    if poles
-        .checked_mul(24)
-        .and_then(|bytes| at.checked_add(bytes))
-        .is_none_or(|end_poles| end_poles > end)
-    {
+    let Some(end_poles) = poles.checked_mul(24).and_then(|bytes| at.checked_add(bytes)) else {
+        return Ok(None);
+    };
+    let Some(mut pole_view) = View::over_retained(data).child(at, end_poles) else {
+        return Ok(None);
+    };
+    if end_poles > end {
         return Ok(None);
     }
-    let mut control_points = Vec::new();
-
-    for _ in 0..poles {
-        let Some(point) = f64_point(data, at) else {
-            return Ok(None);
-        };
-        control_points.push(point);
-        at += 24;
-    }
+    let Some(control_points) =
+        crate::nurbs::read_surface_poles(ctx, &mut pole_view, poles, "catia_a5_nurbs_poles")?
+    else {
+        return Ok(None);
+    };
+    at = end_poles;
     let (weights, inferred_weights, unmarked_weights, tail) = match mode {
         0x01 => {
             let Some(tail) = surface_tail(data, at, end, owner) else {
@@ -2138,28 +2133,24 @@ fn a5_surface_with_offset(
     let parameters = tail.parameters;
     let limits_resolve =
         surface_limits_resolve([&u_axis.lane, &v_axis.lane], tail.patches, &parameters);
-    let control_points = grid_rows(control_points, v_count)?;
-    let weights = weights
-        .map(|values| grid_rows(values, v_count))
-        .transpose()?;
     let Some(frame_bytes) = data.get(pos..end) else {
         return Ok(None);
     };
-    let geometry = crate::nurbs::give_up_refused(
-        NurbsSurface::from_checked_lanes(
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(u_degree, u_axis.knots, false),
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(v_degree, v_axis.knots, false),
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(control_points, weights),
-            false,
-        ),
+    let geometry = crate::nurbs::assemble_nurbs_surface(
+        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(u_degree, u_axis.knots, false),
+        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(v_degree, v_axis.knots, false),
+        v_count,
+        control_points,
+        weights.map(crate::nurbs::SurfaceWeights::Checked),
+        "a5 surface",
         refusal,
-        format_args!("a5 NURBS surface record at byte {source_offset}"),
-        crate::nurbs::SourceFrame {
+        &format_args!("a5 NURBS surface record at byte {source_offset}"),
+        Some(crate::nurbs::SourceFrame {
             kind: A5_NURBS_SURFACE_PART,
             offset: source_offset,
             bytes: frame_bytes,
-        },
-    );
+        }),
+    )?;
     if geometry.is_some() {
         refusal.push_nurbs_interiors_inferred(
             source_offset,
@@ -2342,6 +2333,7 @@ enum A8Refusal<'a> {
 }
 
 fn a8_surface_from_parsed(
+    ctx: &DecodeContext<'_>,
     data: &[u8],
     parsed: ParsedA8SurfaceHeader,
     refusal: &mut crate::nurbs::LaneRefusals,
@@ -2375,110 +2367,95 @@ fn a8_surface_from_parsed(
     let Some(poles) = crate::nurbs_surface_control_count(u_count, v_count) else {
         return Ok(None);
     };
-    let Some(pole_bytes) = poles.checked_mul(24) else {
+    let Some(end_poles) = poles
+        .checked_mul(24)
+        .and_then(|bytes| pole_start.checked_add(bytes))
+    else {
         return Ok(None);
     };
-    if pole_start
-        .checked_add(pole_bytes)
-        .is_none_or(|end_poles| end_poles > end)
-    {
+    if end_poles > end {
         return Ok(None);
     }
-    let mut control_points = Vec::new();
-
-    for _ in 0..poles {
-        let Some(point) = (|| {
-            Some(Point3::new(
-                View::f64_le_at(data, pole_start)?,
-                View::f64_le_at(data, pole_start.checked_add(8)?)?,
-                View::f64_le_at(data, pole_start.checked_add(16)?)?,
-            ))
-        })() else {
-            return Ok(None);
-        };
-        control_points.push(point);
-        pole_start += 24;
-    }
+    let Some(mut pole_view) = View::over_retained(data).child(pole_start, end_poles) else {
+        return Ok(None);
+    };
+    let Some(control_points) =
+        crate::nurbs::read_surface_poles(ctx, &mut pole_view, poles, "catia_a8_nurbs_poles")?
+    else {
+        return Ok(None);
+    };
+    pole_start = end_poles;
     let weights = if rational {
-        if poles
+        let Some(end_weights) = poles
             .checked_mul(8)
             .and_then(|bytes| pole_start.checked_add(bytes))
-            .is_none_or(|end_weights| end_weights > end)
-        {
+        else {
+            return Ok(None);
+        };
+        if end_weights > end {
             return Ok(None);
         }
-        let mut weights = Vec::new();
-
-        for _ in 0..poles {
-            let Some(weight) = View::f64_le_at(data, pole_start) else {
-                return Ok(None);
-            };
-            weights.push(weight);
-            pole_start += 8;
-        }
-        weights
+        let Some(mut weight_view) = View::over_retained(data).child(pole_start, end_weights) else {
+            return Ok(None);
+        };
+        let Some(weights) = crate::nurbs::read_surface_weights(
+            ctx,
+            &mut weight_view,
+            poles,
+            "catia_a8_nurbs_weights",
+        )?
+        else {
+            return Ok(None);
+        };
+        pole_start = end_weights;
+        Some(weights)
     } else {
-        Vec::new()
+        None
     };
     if data.get(pole_start..end).is_none() {
         return Ok(None);
     }
 
+    let note_at = match on_refusal {
+        A8Refusal::GiveUp(physical) => physical(pos),
+        A8Refusal::Note => pos,
+    };
     let Some(tail_end) = a8_surface_suffix_start(data, pole_start, end) else {
         return Ok(None);
     };
     let tail = surface_tail(data, pole_start, tail_end, TailOwner::Object);
     if let Some(tail) = tail.as_ref().filter(|tail| !tail.from_first_patch) {
-        refusal.push_surface_parameters_not_transferred(pos, tail.parameters);
+        refusal.push_surface_parameters_not_transferred(note_at, tail.parameters);
     }
     let alternate_terminal = tail.is_some_and(|tail| tail.alternate_terminal);
     let Some(frame_bytes) = data.get(pos..end) else {
         return Ok(None);
     };
-    let lanes = header.expanded_knots().and_then(|knots| {
-        let poles = crate::nurbs::finite_poles("a8 surface poles", control_points)?;
-        let weights = if rational {
-            Some(crate::nurbs::usable_weights("a8 surface weights", weights)?)
-        } else {
-            None
-        };
-        Ok((knots, poles, weights))
-    });
-    let geometry = match lanes {
-        Ok(((u_knots, v_knots), control_points, weights)) => {
-            let control_points = grid_rows(control_points, v_count)?;
-            let weights = weights
-                .map(|weights| grid_rows(weights, v_count))
-                .transpose()?;
-            NurbsSurface::from_checked_lanes(
-                cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(u_degree, u_knots, false),
-                cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(v_degree, v_knots, false),
-                cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(control_points, weights),
-                false,
-            )
-        }
-        Err(error) => Err(error),
+    let give_up = match on_refusal {
+        A8Refusal::GiveUp(_) => Some(crate::nurbs::SourceFrame {
+            kind: A8_NURBS_SURFACE_PART,
+            offset: note_at,
+            bytes: frame_bytes,
+        }),
+        A8Refusal::Note => None,
     };
-    let geometry = match on_refusal {
-        A8Refusal::GiveUp(physical) => crate::nurbs::give_up_refused(
-            geometry,
+    let record = format_args!("a8 NURBS surface record #{object_id} at byte {pos}");
+    let geometry = match header.expanded_knots() {
+        Ok((u_knots, v_knots)) => crate::nurbs::assemble_nurbs_surface(
+            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(u_degree, u_knots, false),
+            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(v_degree, v_knots, false),
+            v_count,
+            control_points,
+            weights.map(crate::nurbs::SurfaceWeights::Raw),
+            "a8 surface",
             refusal,
-            format_args!("a8 NURBS surface record #{object_id} at byte {pos}"),
-            crate::nurbs::SourceFrame {
-                kind: A8_NURBS_SURFACE_PART,
-                offset: physical(pos),
-                bytes: frame_bytes,
-            },
-        ),
-        A8Refusal::Note => crate::nurbs::note_refusal(
-            geometry,
-            refusal,
-            format_args!("a8 NURBS surface record #{object_id} at byte {pos}"),
-        ),
-    };
-    let note_at = match on_refusal {
-        A8Refusal::GiveUp(physical) => physical(pos),
-        A8Refusal::Note => pos,
+            &record,
+            give_up,
+        )?,
+        Err(error) => match give_up {
+            Some(frame) => crate::nurbs::give_up_refused(Err(error), refusal, record, frame),
+            None => crate::nurbs::note_refusal(Err(error), refusal, record),
+        },
     };
     if geometry.is_some() && alternate_terminal {
         refusal.push_surface_weight_grid_inferred(note_at);

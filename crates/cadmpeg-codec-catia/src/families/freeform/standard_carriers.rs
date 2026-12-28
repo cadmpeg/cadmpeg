@@ -808,6 +808,7 @@ impl StatedCarriers<'_> {
                 }
                 let decoded =
                     match crate::families::a5a8::records::a5_surface_from_record_in_sources(
+                        self.ctx,
                         self.data,
                         self.sources,
                         carrier,
@@ -2720,39 +2721,36 @@ pub(super) fn u32_nurbs_surface(
     {
         return Ok(None);
     }
-    let mut raw_points = ctx.alloc_filled(
-        poles,
-        Point3::new(0.0, 0.0, 0.0),
-        "CATIA u32le A_34 NURBS poles",
-    )?;
-    for slot in &mut raw_points {
-        let (Some(x), Some(y), Some(z)) = (view.f64_le(), view.f64_le(), view.f64_le()) else {
+    let Some(raw_points) =
+        crate::nurbs::read_surface_poles(ctx, &mut view, poles, "CATIA u32le A_34 NURBS poles")?
+    else {
+        return Ok(None);
+    };
+    let raw_weights = if rational {
+        let Some(weights) = crate::nurbs::read_surface_weights(
+            ctx,
+            &mut view,
+            poles,
+            "CATIA u32le A_34 NURBS weights",
+        )?
+        else {
             return Ok(None);
         };
-        if !x.is_finite() || !y.is_finite() || !z.is_finite() {
+        if let Some((index, &weight)) = weights
+            .iter()
+            .enumerate()
+            .find(|(_, weight)| !weight.is_finite() || **weight <= 0.0)
+        {
+            crate::nurbs::note_refusal::<()>(
+                Err(cadmpeg_ir::geometry::nurbs::NurbsError::UnusableWeight {
+                    field: "u32le A_34 surface weights".to_owned(),
+                    index,
+                    weight,
+                }),
+                refusal,
+                format_args!("u32le A_34 NURBS surface record at byte {source_offset}"),
+            );
             return Ok(None);
-        }
-        *slot = Point3::new(x, y, z);
-    }
-    let raw_weights = if rational {
-        let mut weights = ctx.alloc_filled(poles, 0.0_f64, "CATIA u32le A_34 NURBS weights")?;
-        for (index, slot) in weights.iter_mut().enumerate() {
-            let Some(weight) = view.f64_le() else {
-                return Ok(None);
-            };
-            if !weight.is_finite() || weight <= 0.0 {
-                crate::nurbs::note_refusal::<()>(
-                    Err(cadmpeg_ir::geometry::nurbs::NurbsError::UnusableWeight {
-                        field: "u32le A_34 surface weights".to_owned(),
-                        index,
-                        weight,
-                    }),
-                    refusal,
-                    format_args!("u32le A_34 NURBS surface record at byte {source_offset}"),
-                );
-                return Ok(None);
-            }
-            *slot = weight;
         }
         Some(weights)
     } else {
@@ -2792,41 +2790,17 @@ pub(super) fn u32_nurbs_surface(
         [u_lo, u_hi, v_lo, v_hi].map(u32::from),
         &parameters,
     );
-    let grid = if let Some(weights) = raw_weights {
-        let mut rows = Vec::with_capacity(u_count);
-        for u in 0..u_count {
-            let mut row = Vec::with_capacity(v_count);
-            for v in 0..v_count {
-                let idx = u * v_count + v;
-                let Some(weight) = cadmpeg_ir::scalar::NonZeroReal::new(weights[idx]) else {
-                    return Ok(None);
-                };
-                row.push(cadmpeg_ir::geometry::nurbs::WeightedPole3 {
-                    point: raw_points[idx],
-                    weight,
-                });
-            }
-            rows.push(row);
-        }
-        NurbsPoleGrid::Rational { rows }
-    } else {
-        let mut rows = Vec::with_capacity(u_count);
-        for u in 0..u_count {
-            let start = u * v_count;
-            rows.push(raw_points[start..start + v_count].to_vec());
-        }
-        NurbsPoleGrid::Polynomial { rows }
-    };
-    let surface = crate::nurbs::note_refusal(
-        NurbsSurface::new(
-            NurbsSurfaceAxis::new(u_axis.degree, u_axis.knots, u_periodic),
-            NurbsSurfaceAxis::new(v_axis.degree, v_axis.knots, v_periodic),
-            grid,
-            false,
-        ),
+    let surface = crate::nurbs::assemble_nurbs_surface(
+        NurbsSurfaceAxis::new(u_axis.degree, u_axis.knots, u_periodic),
+        NurbsSurfaceAxis::new(v_axis.degree, v_axis.knots, v_periodic),
+        v_count,
+        raw_points,
+        raw_weights.map(crate::nurbs::SurfaceWeights::Raw),
+        "u32le A_34 surface",
         refusal,
-        format_args!("u32le A_34 NURBS surface record at byte {source_offset}"),
-    );
+        &format_args!("u32le A_34 NURBS surface record at byte {source_offset}"),
+        None,
+    )?;
     if surface.is_some() {
         refusal.push_nurbs_interiors_inferred(source_offset, inferred_degrees);
     }

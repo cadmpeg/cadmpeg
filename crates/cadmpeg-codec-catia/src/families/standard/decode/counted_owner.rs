@@ -173,6 +173,7 @@ mod tests {
         let bound = crate::test_support::with_service_context(|ctx| {
             let mut refusal = crate::nurbs::LaneRefusals::new();
             let carriers = crate::families::a5a8::records::a5_surfaces_from_records(
+                ctx,
                 &bytes,
                 &records,
                 &mut refusal,
