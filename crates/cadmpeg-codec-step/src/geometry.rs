@@ -1135,6 +1135,8 @@ mod elliptical_cone_tests;
 mod joined_spline_tests;
 mod parabola;
 #[cfg(test)]
+mod pcurve_record_tests;
+#[cfg(test)]
 mod replica_tests;
 #[cfg(test)]
 mod support_tests;
