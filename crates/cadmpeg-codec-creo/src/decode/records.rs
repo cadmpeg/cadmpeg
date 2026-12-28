@@ -1099,24 +1099,35 @@ pub(super) fn feature_choice_records<'a>(
     records
 }
 
+fn feature_rows<'a>(
+    scan: &'a ContainerScan,
+    rows: &'a [crate::feature::rows::FeatureRow],
+    prefix: &str,
+    header: impl Fn(&crate::feature::rows::FeatureRow) -> [u8; 2],
+) -> Vec<CreoFeatureRowRecord<'a>> {
+    rows.iter()
+        .map(|row| feature_row_record(scan, row, format!("{prefix}#{}", row.offset), header(row)))
+        .collect()
+}
+
 pub(super) fn feature_row_records<'a>(scan: &'a ContainerScan) -> Vec<CreoFeatureRowRecord<'a>> {
-    let mut records = Vec::new();
-    for row in &scan.features.rows {
-        let id = format!("creo:allfeatur:feature_row#{}", row.offset);
-        records.push(feature_row_record(scan, row, id, row.body.header()));
-    }
-    records
+    feature_rows(
+        scan,
+        &scan.features.rows,
+        "creo:allfeatur:feature_row",
+        |row| row.body.header(),
+    )
 }
 
 pub(super) fn depdb_recipe_row_records<'a>(
     scan: &'a ContainerScan,
 ) -> Vec<CreoFeatureRowRecord<'a>> {
-    let mut records = Vec::new();
-    for row in &scan.features.depdb_recipe_rows {
-        let id = format!("creo:depdb:recipe_row#{}", row.offset);
-        records.push(feature_row_record(scan, row, id, [0; 2]));
-    }
-    records
+    feature_rows(
+        scan,
+        &scan.features.depdb_recipe_rows,
+        "creo:depdb:recipe_row",
+        |_| [0; 2],
+    )
 }
 
 fn feature_row_record<'a>(
