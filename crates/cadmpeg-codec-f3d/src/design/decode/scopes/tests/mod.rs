@@ -14,6 +14,7 @@ mod copy_paste_component;
 mod derived_instance;
 mod draft_flags;
 mod extrude_refusals;
+mod fillet_set_versions;
 mod fixed_lanes;
 mod flange;
 mod full_rounds;

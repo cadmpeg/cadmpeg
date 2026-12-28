@@ -1165,11 +1165,24 @@ fn decode_header_chunk(
         {
             let construction =
                 exact_fixed_fillet_parameters(bytes, records, &scope, parameters, parameter_owners);
-            let sets = fillet_set_list(bytes, records, &scope, parameters, parameter_owners)
+            let sets = fillet_set_list(
+                bytes,
+                records,
+                &scope,
+                parameters,
+                parameter_owners,
+                stream_types,
+            )
                 .map(|(sets, notes)| {
                     if notes.run_flag_clear {
                         losses.push(crate::loss::F3dLossCode::FeatureFilletRunFlagUnread.note(format!(
-                            "Fillet {} stores zero in the flag of its current flag run; the meaning of the flag is open (DR-390).",
+                            "Fillet {} stores zero in the flag of its flag run; the meaning of the flag is open (DR-390).",
+                            scope.id
+                        )));
+                    }
+                    if notes.earlier_form_assumed {
+                        losses.push(crate::loss::F3dLossCode::FeatureFilletSetVersionAssumed.note(format!(
+                            "Fillet {} stores a fillet set of a type version below 9, or a compact flag run whose first byte is zero; the decoder assumes the layout of the version and the meaning of the byte (DR-390).",
                             scope.id
                         )));
                     }
@@ -1181,7 +1194,7 @@ fn decode_header_chunk(
                     }
                     sets
                 });
-            let full_rounds = full_round_list(bytes, records, &scope);
+            let full_rounds = full_round_list(bytes, records, &scope, stream_types);
             if full_rounds.is_some() {
                 losses.push(crate::loss::F3dLossCode::FeatureFilletFullRoundFieldsOpen.note(format!(
                     "Fillet {} is a full round; the native record keeps the identity references, the tail reference, the word, and the scalar of its selections, and its stored side faces are read as the automatic sides (DR-4212).",

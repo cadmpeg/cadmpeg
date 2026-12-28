@@ -66,8 +66,10 @@ pub struct DesignFilletSetList {
 }
 
 impl DesignFilletSetList {
-    pub fn projects_short_sets(&self, groups: impl IntoIterator<Item = u32>) -> bool {
-        self.sets.iter().any(DesignFilletSet::is_short_constant)
+    pub fn projects_unweighted_sets(&self, groups: impl IntoIterator<Item = u32>) -> bool {
+        self.sets
+            .iter()
+            .any(DesignFilletSet::is_unweighted_constant)
             && self.supports_set_law_projection()
             && groups
                 .into_iter()
@@ -81,10 +83,11 @@ impl DesignFilletSetList {
                 matches!(
                     set.law,
                     DesignFilletSetLaw::Asymmetric { .. } | DesignFilletSetLaw::Variable { .. }
-                ) || set.is_short_constant()
+                ) || set.is_unweighted_constant()
             }
             sets => sets.iter().all(|set| {
-                matches!(set.law, DesignFilletSetLaw::Chordal { .. }) || set.is_short_constant()
+                matches!(set.law, DesignFilletSetLaw::Chordal { .. })
+                    || set.is_unweighted_constant()
             }),
         }
     }
@@ -124,7 +127,7 @@ impl TryFrom<DesignFilletSetListWire> for DesignFilletSetList {
 pub enum DesignFilletSetListForm {
     /// The rolling-ball byte, `00 01`, and nine padding bytes.
     Current,
-    /// `01 01` and nine padding bytes.
+    /// The rolling-ball byte, a flag byte, and nine padding bytes.
     Compact,
 }
 
@@ -166,22 +169,36 @@ pub struct DesignFilletSet {
 }
 
 impl DesignFilletSet {
-    pub fn is_short_constant(&self) -> bool {
-        usize::try_from(self.frame_length) == Ok(crate::layout::fillet_set_short_constant::LEN)
-            && matches!(self.law, DesignFilletSetLaw::Constant { .. })
+    /// Whether the set is a constant set that names no `TangencyWeight` owner.
+    pub fn is_unweighted_constant(&self) -> bool {
+        matches!(self.law, DesignFilletSetLaw::Constant { .. })
+            && self.tangency_weight_owner_record_index.is_none()
     }
 
     pub fn frame_length_matches_law(&self) -> bool {
+        const EARLIER_UNWEIGHTED: [usize; 2] = [68, crate::layout::fillet_set_short_constant::LEN];
+        const EARLIER_WEIGHTED: [usize; 3] =
+            [91, 92, crate::layout::fillet_set_compact_constant::LEN];
+        /// Bytes that an inline type adds to a reference.
+        const INLINE_TYPE: usize =
+            crate::bytes::TYPED_LOCAL_REFERENCE_LEN - crate::bytes::PLAIN_LOCAL_REFERENCE_LEN;
         const ONE_OWNER: usize = 97;
         const TWO_OFFSETS: usize = 107;
         const VARIABLE: usize = 109;
         const MIDPOINT: usize = 22;
+        let earlier = |lengths: &[usize], references: usize| {
+            lengths.iter().any(|length| {
+                (0..=references).any(|typed| {
+                    usize::try_from(self.frame_length) == Ok(length + INLINE_TYPE * typed)
+                })
+            })
+        };
         let expected = match &self.law {
-            DesignFilletSetLaw::Constant { .. } if self.is_short_constant() => {
-                crate::layout::fillet_set_short_constant::LEN
+            DesignFilletSetLaw::Constant { .. } if self.is_unweighted_constant() => {
+                return earlier(&EARLIER_UNWEIGHTED, 2);
             }
             DesignFilletSetLaw::Constant { .. } if self.curvature_continuity.is_none() => {
-                crate::layout::fillet_set_compact_constant::LEN
+                return earlier(&EARLIER_WEIGHTED, 3);
             }
             DesignFilletSetLaw::Constant { .. } | DesignFilletSetLaw::Chordal { .. } => ONE_OWNER,
             DesignFilletSetLaw::Asymmetric { .. } if self.has_implicit_ordinal() => {
@@ -194,15 +211,16 @@ impl DesignFilletSet {
     }
 
     pub fn options_match_law(&self) -> bool {
-        if self.is_short_constant() {
-            return self.tangency_weight_owner_record_index.is_none()
-                && self.tangent_chain.is_none()
-                && self.curvature_continuity.is_none();
+        if self.is_unweighted_constant() {
+            return self.curvature_continuity.is_none();
         }
         if self.has_implicit_ordinal() {
             return self.tangent_chain.is_none() && self.curvature_continuity.is_none();
         }
-        self.tangency_weight_owner_record_index.is_some() && self.tangent_chain.is_some()
+        self.tangency_weight_owner_record_index.is_some()
+            && self.tangent_chain.is_some()
+            && (self.curvature_continuity.is_some()
+                || matches!(self.law, DesignFilletSetLaw::Constant { .. }))
     }
 
     pub fn has_implicit_ordinal(&self) -> bool {

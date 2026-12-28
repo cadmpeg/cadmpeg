@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::super::fillet_set::fillet_set_list;
 use super::super::full_round::full_round_list;
+use crate::design::decode::meta::StreamTypes;
 use cadmpeg_f3d_native::records::feature::full_round::DesignFullRoundList;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
@@ -194,7 +195,7 @@ fn fixture(count: u32) -> Fixture {
 
 fn read(bytes: &[u8], scope: &DesignParameterScope) -> Option<DesignFullRoundList> {
     let records = crate::design::test_support::indexed_record_offsets_for_test(bytes);
-    full_round_list(bytes, &records, scope)
+    full_round_list(bytes, &records, scope, &StreamTypes::default())
 }
 
 #[test]
@@ -237,7 +238,15 @@ fn a_prefix_with_compatibility_word_two_names_its_full_rounds_in_list_order() {
 fn a_list_of_full_rounds_is_no_list_of_edge_sets() {
     let stored = fixture(1);
     let records = crate::design::test_support::indexed_record_offsets_for_test(&stored.bytes);
-    assert!(fillet_set_list(&stored.bytes, &records, &stored.scope, &[], &[]).is_none());
+    assert!(fillet_set_list(
+        &stored.bytes,
+        &records,
+        &stored.scope,
+        &[],
+        &[],
+        &StreamTypes::default()
+    )
+    .is_none());
 }
 
 #[test]

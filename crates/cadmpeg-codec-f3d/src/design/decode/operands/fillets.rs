@@ -185,7 +185,7 @@ pub(crate) fn decode_fillet_radius_groups(
             })
             .collect::<Vec<_>>();
         if scope.fillet_sets().is_some_and(|sets| {
-            sets.projects_short_sets(
+            sets.projects_unweighted_sets(
                 scope_groups
                     .iter()
                     .filter(|group| !group.members().is_empty())

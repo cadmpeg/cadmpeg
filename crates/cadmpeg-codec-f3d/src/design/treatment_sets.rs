@@ -90,10 +90,11 @@ pub(crate) fn rounds<'a>(
             stored: Some(set),
         })
         .collect::<Vec<_>>();
-    if rounds
-        .iter()
-        .all(|round| round.stored.is_some_and(DesignFilletSet::is_short_constant))
-    {
+    if rounds.iter().all(|round| {
+        round
+            .stored
+            .is_some_and(DesignFilletSet::is_unweighted_constant)
+    }) {
         let weights = records.ordered(&["TangencyWeight"], Quantity::REAL);
         if weights.len() == rounds.len() {
             let mut order = (0..rounds.len()).collect::<Vec<_>>();
