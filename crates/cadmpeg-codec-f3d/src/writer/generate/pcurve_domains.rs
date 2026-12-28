@@ -7,19 +7,23 @@
 //! negated when the pcurve is reversed. A use that states no direction, or one
 //! that its geometry contradicts, takes the direction of the geometry. A pcurve
 //! that lies on its edge at another rate is fitted again at the parameter of the
-//! edge.
+//! edge. A pcurve that is farther from its edge than the edge and the face allow
+//! is written when it stays within its own fit tolerance.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use cadmpeg_asm::brep::records::TolerantCoedgeParameters;
+use cadmpeg_core::decode::ResourceLimit;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::{curve_point, pcurve_uv, surface_point};
 use cadmpeg_ir::eval::{
-    curve_derivative, pcurve_point_and_tangent, surface_partials, CurveDerivative,
+    curve_derivative, finite_or_refusal, pcurve_point_and_tangent, surface_partials,
+    CurveDerivative,
 };
+use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::PcurveId;
@@ -153,7 +157,7 @@ impl<'a> PcurveDomains<'a> {
         geometry: &'a Topology,
         supports: &PcurveSupports<'a>,
         tolerant_coedges: impl IntoIterator<Item = &'n TolerantCoedgeParameters>,
-    ) -> Self {
+    ) -> Result<Self, ResourceLimit> {
         let tolerant = tolerant_coedges
             .into_iter()
             .map(|row| (row.coedge.as_str(), row.parameter_range.get()))
@@ -172,7 +176,8 @@ impl<'a> PcurveDomains<'a> {
                     tolerant.get(coedge.id.as_str()).copied(),
                     use_,
                     pcurve,
-                ) else {
+                )?
+                else {
                     continue;
                 };
                 domains
@@ -189,7 +194,7 @@ impl<'a> PcurveDomains<'a> {
                     .or_insert(domain);
             }
         }
-        Self(domains)
+        Ok(Self(domains))
     }
 
     pub(super) fn of(&self, pcurve: &PcurveId) -> Result<PcurveDomain, CodecError> {
@@ -207,8 +212,10 @@ fn use_domain(
     stated: Option<[f64; 2]>,
     use_: &PcurveUse,
     pcurve: &Pcurve,
-) -> Option<Result<PcurveDomain, String>> {
-    let edge = records.edges(coedge.edge.as_str())?;
+) -> Result<Option<Result<PcurveDomain, String>>, ResourceLimit> {
+    let Some(edge) = records.edges(coedge.edge.as_str()) else {
+        return Ok(None);
+    };
     let edge_range = edge.param_range().and_then(|range| increasing(range.get()));
     let stated_descending = use_
         .parameter_range
@@ -219,9 +226,11 @@ fn use_domain(
         .or_else(|| pcurve.wrapper_reversed());
     let own_range = pcurve.range_of(use_).map(increasing);
     let Some(edge_range) = edge_range else {
-        return Some(Ok(PcurveDomain {
-            descending: stated_descending,
-            ..PcurveDomain::unchanged(own_range??)
+        return Ok(own_range.flatten().map(|range| {
+            Ok(PcurveDomain {
+                descending: stated_descending,
+                ..PcurveDomain::unchanged(range)
+            })
         }));
     };
     let curve = edge
@@ -263,9 +272,11 @@ fn use_domain(
         })
     };
     let first = stated_descending.unwrap_or(coedge.sense == Sense::Reversed);
-    let assumed = domain_of(first)?;
+    let Some(assumed) = domain_of(first) else {
+        return Ok(None);
+    };
     if stated_descending.is_some() && assumed.range == assumed.written {
-        return Some(Ok(assumed));
+        return Ok(Some(Ok(assumed)));
     }
     let allowance = records
         .loops(coedge.owner_loop.as_str())
@@ -289,38 +300,43 @@ fn use_domain(
             [end, start]
         }
     };
-    let fits = |descending: bool| -> Option<(PcurveDomain, bool)> {
-        let domain = domain_of(descending)?;
-        let (surface, curve) = carriers?;
+    let uncompared = PcurveDomain {
+        descending: stated_descending,
+        ..assumed
+    };
+    let Some((surface, curve)) = carriers else {
+        return Ok(Some(Ok(uncompared)));
+    };
+    let mut candidates = Vec::new();
+    for descending in [first, !first] {
+        let Some(domain) = domain_of(descending) else {
+            continue;
+        };
         let on_edge = along_edge(descending);
         let miss = largest_miss(&pcurve.geometry, surface, curve, domain.range, on_edge)?;
-        Some((domain, miss <= allowance))
-    };
-    Some(match (fits(first), fits(!first)) {
-        (Some((domain, true)), _) | (_, Some((domain, true))) => Ok(domain),
-        (Some((domain, _)), other) => [
-            Some((first, domain)),
-            other.map(|(domain, _)| (!first, domain)),
-        ]
-        .into_iter()
-        .flatten()
-        .find_map(|(descending, domain)| {
-            let (surface, curve) = carriers?;
-            fitted_to_edge(
-                &pcurve.geometry,
-                surface,
-                curve,
-                &domain,
-                along_edge(descending),
-                allowance,
-            )
-        })
-        .ok_or_else(|| "it does not lie on its edge".to_owned()),
-        (None, _) => Ok(PcurveDomain {
-            descending: stated_descending,
-            ..assumed
-        }),
-    })
+        candidates.extend(miss.map(|miss| (domain, on_edge, miss)));
+    }
+    if candidates.is_empty() {
+        return Ok(Some(Ok(uncompared)));
+    }
+    let own_tolerance = pcurve
+        .fit_tolerance()
+        .map(FitTolerance::get)
+        .filter(|own| *own > allowance);
+    for tolerance in [allowance].into_iter().chain(own_tolerance) {
+        let stored = candidates.iter().find(|(_, _, miss)| *miss <= tolerance);
+        if let Some((domain, _, _)) = stored {
+            return Ok(Some(Ok(domain.clone())));
+        }
+        for (domain, on_edge, _) in &candidates {
+            let geometry = &pcurve.geometry;
+            let fitted = fitted_to_edge(geometry, surface, curve, domain, *on_edge, tolerance)?;
+            if let Some(fitted) = fitted {
+                return Ok(Some(Ok(fitted)));
+            }
+        }
+    }
+    Ok(Some(Err("it does not lie on its edge".to_owned())))
 }
 
 fn between([first, last]: [f64; 2], share: f64) -> f64 {
@@ -364,19 +380,16 @@ fn largest_miss(
     curve: &SolvedCurveGeometry,
     range: [f64; 2],
     on_edge: [f64; 2],
-) -> Option<f64> {
-    compared_shares(curve, on_edge)
-        .into_iter()
-        .try_fold(0.0_f64, |largest, share| {
-            miss_at(
-                pcurve,
-                surface,
-                curve,
-                between(range, share),
-                between(on_edge, share),
-            )
-            .map(|miss| largest.max(miss))
-        })
+) -> Result<Option<f64>, ResourceLimit> {
+    let mut largest = 0.0_f64;
+    for share in compared_shares(curve, on_edge) {
+        let (on_pcurve, on_edge) = (between(range, share), between(on_edge, share));
+        let Some(miss) = miss_at(pcurve, surface, curve, on_pcurve, on_edge)? else {
+            return Ok(None);
+        };
+        largest = largest.max(miss);
+    }
+    Ok(Some(largest))
 }
 
 fn miss_at(
@@ -385,12 +398,17 @@ fn miss_at(
     curve: &SolvedCurveGeometry,
     on_pcurve: f64,
     on_edge: f64,
-) -> Option<f64> {
+) -> Result<Option<f64>, ResourceLimit> {
     let admission = EvaluationAdmission::Standard;
-    let uv = pcurve_uv(admission, pcurve, on_pcurve).ok()?.get();
-    let image = surface_point(admission, surface, uv.u, uv.v).ok()?.get();
-    let point = curve_point(admission, curve, on_edge).ok()?.get();
-    Some(image.distance(point))
+    let Some(uv) = finite_or_refusal(pcurve_uv(admission, pcurve, on_pcurve))? else {
+        return Ok(None);
+    };
+    let uv = uv.get();
+    let image = finite_or_refusal(surface_point(admission, surface, uv.u, uv.v))?;
+    let point = finite_or_refusal(curve_point(admission, curve, on_edge))?;
+    Ok(image
+        .zip(point)
+        .map(|(image, point)| image.get().distance(point.get())))
 }
 
 /// The pcurve as a cubic spline at the parameter of its edge: `domain.written`
@@ -402,32 +420,39 @@ fn fitted_to_edge(
     domain: &PcurveDomain,
     on_edge: [f64; 2],
     tolerance: f64,
-) -> Option<PcurveDomain> {
+) -> Result<Option<PcurveDomain>, ResourceLimit> {
     let written = domain.written;
     let rate = (on_edge[1] - on_edge[0]) / (written[1] - written[0]);
     let mut nearest: Option<(f64, PcurveGeometry)> = None;
     for spans in FIT_SPANS {
         let share = |node: u8| f64::from(node) / f64::from(spans);
-        let nodes = (0..=spans)
-            .map(|node| {
-                let at_edge = between(on_edge, share(node));
-                let (uv, slope) = foot(pcurve, surface, curve, domain.range, share(node), at_edge)?;
-                Some((
-                    between(written, share(node)),
-                    uv,
-                    slope.map(|part| part * rate),
-                ))
-            })
-            .collect::<Option<Vec<_>>>()?;
-        let fitted = PcurveGeometry::Nurbs {
-            nurbs: cubic_through(&nodes)?,
+        let mut nodes = Vec::new();
+        for node in 0..=spans {
+            let at_edge = between(on_edge, share(node));
+            let Some((uv, slope)) =
+                foot(pcurve, surface, curve, domain.range, share(node), at_edge)?
+            else {
+                return Ok(None);
+            };
+            nodes.push((
+                between(written, share(node)),
+                uv,
+                slope.map(|part| part * rate),
+            ));
+        }
+        let Some(nurbs) = cubic_through(&nodes) else {
+            return Ok(None);
         };
-        let worst = (1..u16::from(spans) * 4).try_fold(0.0_f64, |worst, part| {
+        let fitted = PcurveGeometry::Nurbs { nurbs };
+        let mut worst = 0.0_f64;
+        for part in 1..u16::from(spans) * 4 {
             let share = f64::from(part) / f64::from(u16::from(spans) * 4);
-            let on_pcurve = between(written, share);
-            miss_at(&fitted, surface, curve, on_pcurve, between(on_edge, share))
-                .map(|miss| worst.max(miss))
-        })?;
+            let (on_pcurve, on_edge) = (between(written, share), between(on_edge, share));
+            let Some(miss) = miss_at(&fitted, surface, curve, on_pcurve, on_edge)? else {
+                return Ok(None);
+            };
+            worst = worst.max(miss);
+        }
         if nearest.as_ref().is_none_or(|(held, _)| worst < *held) {
             nearest = Some((worst, fitted));
         }
@@ -435,13 +460,14 @@ fn fitted_to_edge(
             break;
         }
     }
-    let (worst, fitted) = nearest?;
-    (worst <= tolerance).then(|| PcurveDomain {
-        range: written,
-        written,
-        descending: domain.descending,
-        fitted: Some(Arc::new(fitted)),
-    })
+    Ok(nearest
+        .filter(|(worst, _)| *worst <= tolerance)
+        .map(|(_, fitted)| PcurveDomain {
+            range: written,
+            written,
+            descending: domain.descending,
+            fitted: Some(Arc::new(fitted)),
+        }))
 }
 
 /// The point of the pcurve that lies nearest to the curve at `at_edge`, and the
@@ -454,12 +480,14 @@ fn foot(
     range: [f64; 2],
     share: f64,
     at_edge: f64,
-) -> Option<([f64; 2], [f64; 2])> {
+) -> Result<Option<([f64; 2], [f64; 2])>, ResourceLimit> {
     let admission = EvaluationAdmission::Standard;
-    let target = curve_point(admission, curve, at_edge).ok()?.get();
-    let speed = curve_derivative(admission, curve, at_edge, CurveDerivative::First)
-        .ok()?
-        .get();
+    let target = finite_or_refusal(curve_point(admission, curve, at_edge))?;
+    let speed = curve_derivative(admission, curve, at_edge, CurveDerivative::First);
+    let Some((target, speed)) = target.zip(finite_or_refusal(speed)?) else {
+        return Ok(None);
+    };
+    let (target, speed) = (target.get(), speed.get());
     let mut parameter = between(range, share);
     let steps = if share == 0.0 || share == 1.0 {
         0
@@ -468,17 +496,21 @@ fn foot(
     };
     for step in 0..=steps {
         let held = pcurve_point_and_tangent(admission, pcurve, parameter);
-        let (uv, tangent) = (held.point.ok()?.get(), held.tangent.ok()?.get());
-        let partials = surface_partials(admission, surface, uv.u, uv.v)
-            .ok()?
-            .into_raw();
+        let held = finite_or_refusal(held.point)?.zip(finite_or_refusal(held.tangent)?);
+        let Some((uv, tangent)) = held.map(|(uv, tangent)| (uv.get(), tangent.get())) else {
+            return Ok(None);
+        };
+        let partials = finite_or_refusal(surface_partials(admission, surface, uv.u, uv.v))?;
+        let Some(partials) = partials.map(|partials| partials.into_raw()) else {
+            return Ok(None);
+        };
         let (along_u, along_v) = (partials.du, partials.dv);
         if step < steps {
             let moves = along_u.scale(tangent.u) + along_v.scale(tangent.v);
             let gap = target.vector_from(partials.point);
             let next = parameter + gap.dot(moves) / moves.dot(moves);
             if !next.is_finite() {
-                return None;
+                return Ok(None);
             }
             parameter = next.clamp(range[0], range[1]);
             continue;
@@ -494,9 +526,10 @@ fn foot(
             (on_u * vv - on_v * mixed) / area,
             (on_v * uu - on_u * mixed) / area,
         ];
-        return (slope.iter().all(|part| part.is_finite())).then_some(([uv.u, uv.v], slope));
+        let finite = slope.iter().all(|part| part.is_finite());
+        return Ok(finite.then_some(([uv.u, uv.v], slope)));
     }
-    None
+    Ok(None)
 }
 
 /// The cubic spline that takes each value and slope at its parameter.

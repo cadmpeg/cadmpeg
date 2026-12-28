@@ -120,7 +120,7 @@ impl<'a> NativeRecordPlan<'a> {
         let mut ref_pcurve_count = 0usize;
         let mut pcurves = Vec::new();
         let supports = PcurveSupports::new(geometry);
-        let domains = PcurveDomains::new(geometry, &supports, &native.tolerant_coedge_parameters);
+        let domains = PcurveDomains::new(geometry, &supports, &native.tolerant_coedge_parameters)?;
         for pcurve in &geometry.pcurves {
             let domain = domains.of(&pcurve.id)?;
             let form = native_pcurve_form(pcurve, domain.descending(), || {
@@ -221,7 +221,7 @@ fn native_pcurve_form(
 pub(super) fn unwritable_pcurves(
     geometry: &cadmpeg_ir::document::Topology,
     native: Option<&F3dNative>,
-) -> Vec<(cadmpeg_ir::ids::PcurveId, CodecError)> {
+) -> Result<Vec<(cadmpeg_ir::ids::PcurveId, CodecError)>, CodecError> {
     let mut unwritable = Vec::new();
     for coedge in &geometry.coedges {
         if coedge.pcurves.len() > 1 {
@@ -244,7 +244,7 @@ pub(super) fn unwritable_pcurves(
         native
             .into_iter()
             .flat_map(|native| &native.tolerant_coedge_parameters),
-    );
+    )?;
     for pcurve in &geometry.pcurves {
         scratch.clear();
         let written = domains.of(&pcurve.id).and_then(|domain| {
@@ -266,7 +266,7 @@ pub(super) fn unwritable_pcurves(
             unwritable.push((pcurve.id.clone(), error));
         }
     }
-    unwritable
+    Ok(unwritable)
 }
 
 fn wire_offsets(geometry: &cadmpeg_ir::document::Topology) -> Vec<usize> {

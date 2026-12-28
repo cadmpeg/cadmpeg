@@ -1454,12 +1454,15 @@ fn a_pcurve_with_another_rate_than_its_edge_is_written_at_the_parameter_of_its_e
 }
 
 #[test]
-fn a_pcurve_that_leaves_its_edge_is_omitted() {
-    use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
+fn a_pcurve_that_leaves_its_edge_stays_only_within_its_own_fit_tolerance() {
+    use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
+    use cadmpeg_ir::geometry::pcurve::{
+        PcurveGeometry, PcurveMetadata, PcurveNurbs, PcurveNurbsPoles,
+    };
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::topology::Sense;
 
-    let mut model = planar_edge_with_pcurve(
+    let model = planar_edge_with_pcurve(
         Sense::Forward,
         [0.0, 1.0],
         vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
@@ -1481,27 +1484,40 @@ fn a_pcurve_that_leaves_its_edge_is_omitted() {
         .unwrap(),
     };
     let used = model.geometry.coedges[0].pcurves[0].pcurve.clone();
-    model
-        .geometry
-        .pcurves
-        .iter_mut()
-        .find(|held| held.id == used)
-        .expect("pcurve record")
-        .geometry = bowed;
     let written = model.geometry.pcurves.len();
-    let (report, bytes) = round_trip::write_reported(&model, "encode");
-    assert!(
-        report
-            .losses
-            .iter()
-            .any(|loss| loss.code == crate::loss::F3dLossCode::WriterPcurveOmitted.kind()),
-        "{:#?}",
-        report.losses
-    );
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode");
-    assert_eq!(decoded.ir().geometry.pcurves.len(), written - 1);
+    // The bow is 0.5 away from the edge at its middle.
+    for (tolerance, kept) in [(None, false), (Some(0.2), false), (Some(0.6), true)] {
+        let mut model = model.clone();
+        let pcurve = model
+            .geometry
+            .pcurves
+            .iter_mut()
+            .find(|held| held.id == used)
+            .expect("pcurve record");
+        pcurve.geometry = bowed.clone();
+        pcurve.metadata = PcurveMetadata::general(
+            None,
+            None,
+            tolerance.map(|value| FitTolerance::try_new(value).unwrap()),
+        );
+        let (report, bytes) = round_trip::write_reported(&model, "encode");
+        assert_eq!(
+            report
+                .losses
+                .iter()
+                .any(|loss| loss.code == crate::loss::F3dLossCode::WriterPcurveOmitted.kind()),
+            !kept,
+            "{tolerance:?}: {:#?}",
+            report.losses
+        );
+        let decoded = F3dCodec
+            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+            .expect("decode");
+        assert_eq!(
+            decoded.ir().geometry.pcurves.len(),
+            written - usize::from(!kept)
+        );
+    }
 }
 
 #[test]

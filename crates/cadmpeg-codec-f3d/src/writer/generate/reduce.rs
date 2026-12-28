@@ -527,7 +527,7 @@ impl<'a> Reduction<'a> {
         self.reduce_procedural_carriers()?;
         self.fit_cacheless_curves();
         self.open_shells_over_unwritable_carriers()?;
-        self.drop_unwritable_pcurves();
+        self.drop_unwritable_pcurves()?;
         self.allocate_appearance_guids();
         self.drop_unwritable_appearances();
         self.separate_shared_appearance_guids();
@@ -1454,9 +1454,9 @@ impl<'a> Reduction<'a> {
         Ok(())
     }
 
-    fn drop_unwritable_pcurves(&mut self) {
+    fn drop_unwritable_pcurves(&mut self) -> Result<(), CodecError> {
         if self.ir.geometry.pcurves.is_empty() {
-            return;
+            return Ok(());
         }
         let native = self
             .ir
@@ -1465,9 +1465,9 @@ impl<'a> Reduction<'a> {
             .and_then(|namespace| {
                 cadmpeg_f3d_native::native::F3dNative::load_inner(self.ctx, namespace).ok()
             });
-        let unwritable = super::smbh::unwritable_pcurves(&self.ir.geometry, native.as_ref());
+        let unwritable = super::smbh::unwritable_pcurves(&self.ir.geometry, native.as_ref())?;
         if unwritable.is_empty() {
-            return;
+            return Ok(());
         }
         let ids = unwritable
             .iter()
@@ -1496,6 +1496,7 @@ impl<'a> Reduction<'a> {
                 ids.into_iter().collect::<Vec<_>>().join(", ")
             )));
         }
+        Ok(())
     }
 
     fn allocate_appearance_guids(&mut self) {
