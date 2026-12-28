@@ -12,7 +12,8 @@ use crate::eval::{
     admission::EvaluationAdmission, decode::pcurve_uv, exact_blend_cap_point,
     exact_blend_rail_point, exact_intersection_point, finite_or_refusal, model_curve_point_by_id,
     model_surface_point_by_id, nurbs_curve_parameter_domain, procedural_surface_breaks,
-    spine_rolling_ball_domain, EvaluationFailure, SmoothChart,
+    spine_rolling_ball::exact_intersection_point_within, spine_rolling_ball_domain,
+    EvaluationFailure, SmoothChart,
 };
 use crate::geometry::nurbs::{
     bezier::cubic_through, NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
@@ -1074,7 +1075,9 @@ impl Approximator<'_> {
     /// an intersection curve whose stored carrier is a coarse degree-one chart. It
     /// keeps the chart's parameters, so edge ranges and pcurves stay valid. Where
     /// the whole chart has no exact curve, for example because it runs past the
-    /// border of a surface, the curve covers the stretch that the edges use.
+    /// border of a surface, the curve covers the stretch that the edges use. Where
+    /// that has none either, it can pass a border by as much as the chart states
+    /// for its own distance from the surfaces.
     pub fn exact_intersection(&mut self, curve: &str) -> Option<SolvedCurveGeometry> {
         self.resolve_curve(curve, CurveSlot::Exact)
     }
@@ -1411,6 +1414,12 @@ fn fit_exact_intersection(
     let range = nurbs_curve_parameter_domain(chart)
         .map(crate::topology::IncreasingParameterInterval::endpoints)?;
     let stretch = stretch_of_edges(edges.get(owner), range);
+    let stated = cache
+        .filter(|_| matches!(carrier, ExactCarrier::Intersection(_)))
+        .map(|cache| (stretch.unwrap_or(range), Some(cache.fit_tolerance().get())));
+    let passes = std::iter::once((range, None))
+        .chain(stretch.map(|stretch| (stretch, None)))
+        .chain(stated);
     let seeds = &SmoothChart::of(chart)?;
     let attempts: &[(f64, &WorkBudget)] = if free_form {
         &[
@@ -1425,7 +1434,7 @@ fn fit_exact_intersection(
     };
     Arc::<SupportFeet>::default().scope(|| {
         crate::eval::with_section_memo(|| {
-            for range in std::iter::once(range).chain(stretch) {
+            for (range, reach) in passes {
                 for (attempt, &(tolerance, work)) in attempts.iter().enumerate() {
                     let mut evaluate = |u: f64| {
                         let point = keep_refusal(
@@ -1433,9 +1442,14 @@ fn fit_exact_intersection(
                             evaluation.admission().within_work_slice(
                                 work,
                                 |admission| match carrier {
-                                    ExactCarrier::Intersection(supports) => {
-                                        exact_intersection_point(admission, supports, seeds, u)
-                                    }
+                                    ExactCarrier::Intersection(supports) => match reach {
+                                        Some(reach) => exact_intersection_point_within(
+                                            admission, supports, seeds, u, reach,
+                                        ),
+                                        None => {
+                                            exact_intersection_point(admission, supports, seeds, u)
+                                        }
+                                    },
                                     ExactCarrier::BlendRail {
                                         supports,
                                         side,
