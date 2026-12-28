@@ -250,6 +250,7 @@ pub(crate) enum MeasuredMembers {
     Lines(usize),
     Pairs(usize),
     CarrierLines(usize),
+    Circles(usize),
 }
 
 impl std::fmt::Display for MeasuredMembers {
@@ -257,6 +258,7 @@ impl std::fmt::Display for MeasuredMembers {
         match self {
             Self::Lines(count) => write!(f, "{count} lines that are each as long as the value"),
             Self::Pairs(count) => write!(f, "{count} pairs that each measure the value"),
+            Self::Circles(count) => write!(f, "{count} circles or arcs that each have the size"),
             Self::CarrierLines(count) => {
                 write!(
                     f,
@@ -506,12 +508,14 @@ struct TypedFrames<'a> {
     foreign: HashSet<&'a str>,
     /// The frames that lie in no payload of a dimension companion.
     outside: HashSet<&'a str>,
+    /// The locus groups of the dimension companions.
+    groups: HashSet<&'a str>,
 }
 
 impl<'a> TypedFrames<'a> {
     fn of(
         frames: &'a [DesignDimensionAnnotationFrame],
-        inputs: &DimensionConstraintInputs<'_>,
+        inputs: &DimensionConstraintInputs<'a>,
     ) -> Self {
         let ids_where = |holds: &dyn Fn(&DesignDimensionAnnotationFrame) -> bool| {
             frames
@@ -551,6 +555,11 @@ impl<'a> TypedFrames<'a> {
                     .any(|owner| *owner != Some(frame.owner_reference))
             }),
             outside: ids_where(&is_outside_each_payload),
+            groups: inputs
+                .groups
+                .iter()
+                .map(|group| group.id.as_str())
+                .collect(),
         }
     }
 }
@@ -599,12 +608,12 @@ fn repeats_size(definition: &SketchConstraintDefinition) -> bool {
     radial_members(definition).is_some_and(|(_, circles)| circles.len() > 1)
 }
 
-/// The parameters of driven dimensions in `stated` for which `constraints` have
-/// only repeated radii or diameters, all in the sketch of the dimension. A
+/// The parameters of the driven dimensions `reference` for which `constraints`
+/// have only repeated radii or diameters, all in the sketch of the dimension. A
 /// driven dimension gives no size to the members of such a repeat (DR-1285).
 fn driven_repeats(
     constraints: &[crate::design::sketches::SketchConstraint],
-    stated: &[&crate::design::sketches::SketchConstraint],
+    reference: &[&crate::design::sketches::SketchConstraint],
 ) -> HashSet<ParameterId> {
     let mut sketches = HashMap::new();
     for constraint in constraints {
@@ -616,9 +625,8 @@ fn driven_repeats(
             }
         }
     }
-    stated
+    reference
         .iter()
-        .filter(|constraint| constraint.driving == Some(false))
         .filter_map(|constraint| {
             let (parameter, _) = radial_members(&constraint.definition)?;
             (*sketches.get(parameter)? == Some(&constraint.sketch)).then(|| parameter.clone())
@@ -767,22 +775,25 @@ fn add_frames_outside_payloads(
     Vec<crate::design::sketches::SketchConstraint>,
     TypedFrameConflicts,
 ) {
-    let (constraints, TypedFrameConflicts { replaced, .. }) = settled;
+    let (constraints, first) = settled;
     let spatial_parameters = constraints
         .iter()
         .filter(|constraint| spatial.contains(&constraint.sketch))
         .flat_map(|constraint| constraint_parameters(&constraint.definition))
         .cloned()
         .collect::<HashSet<_>>();
+    let mut related = HashMap::<_, Vec<_>>::new();
+    for definition in constraints.iter().map(|constraint| &constraint.definition) {
+        if !matches!(definition, SketchConstraintDefinition::Native { .. }) {
+            for parameter in constraint_parameters(definition) {
+                related.entry(parameter).or_default().push(definition);
+            }
+        }
+    }
     let differs = |stated: &SketchConstraintDefinition| {
-        let mut settled = constraints
-            .iter()
-            .map(|constraint| &constraint.definition)
-            .filter(|definition| !matches!(definition, SketchConstraintDefinition::Native { .. }))
-            .filter(|definition| {
-                constraint_parameters(definition)
-                    .any(|of| constraint_parameters(stated).any(|parameter| parameter == of))
-            })
+        let mut settled = constraint_parameters(stated)
+            .filter_map(|parameter| related.get(parameter))
+            .flatten()
             .peekable();
         settled.peek().is_some() && settled.all(|definition| !same_statement(definition, stated))
     };
@@ -803,9 +814,12 @@ fn add_frames_outside_payloads(
     });
     let (constraints, mut conflicts) =
         merge_typed_frame_constraints(constraints, read, typed, spatial);
+    conflicts.kept.retain(|frame| {
+        typed.outside.contains(frame.as_str()) || first.kept.binary_search(frame).is_ok()
+    });
     conflicts.kept.extend(kept);
     conflicts.kept.sort();
-    conflicts.replaced.extend(replaced);
+    conflicts.replaced.extend(first.replaced);
     conflicts.replaced.sort_by(|a, b| a.frame.cmp(&b.frame));
     (constraints, conflicts)
 }
@@ -835,18 +849,21 @@ fn merge_typed_frame_constraints(
                 && !spatial.contains(&constraint.sketch)
         })
         .collect::<Vec<_>>();
-    let mut groups = own_circle_groups(&constraints, &radial);
-    let outside = radial
-        .into_iter()
-        .filter(|constraint| is_of(constraint, &typed.outside))
-        .collect::<Vec<_>>();
-    for parameter in driven_repeats(&constraints, &outside) {
-        groups.insert(parameter, HashSet::new());
+    let (reference, sizing) = radial.into_iter().partition::<Vec<_>, _>(|constraint| {
+        is_of(constraint, &typed.outside) && constraint.driving == Some(false)
+    });
+    let mut groups = own_circle_groups(&constraints, &sizing);
+    let driven = driven_repeats(&constraints, &reference);
+    for parameter in &driven {
+        groups.insert(parameter.clone(), HashSet::new());
     }
     let mut repeated = HashMap::<_, Vec<_>>::new();
     let mut repeated_sketches = HashMap::<_, HashSet<_>>::new();
     for constraint in &constraints {
-        let Some(members) = repeated_measure_members(&constraint.definition) else {
+        let circles = radial_members(&constraint.definition)
+            .filter(|(parameter, _)| driven.contains(*parameter))
+            .map(|(_, circles)| MeasuredMembers::Circles(circles.len()));
+        let Some(members) = repeated_measure_members(&constraint.definition).or(circles) else {
             continue;
         };
         for parameter in constraint_parameters(&constraint.definition) {
@@ -997,6 +1014,7 @@ fn merge_typed_frame_constraints(
         .collect::<HashSet<_>>();
     constraints.retain(|constraint| {
         !yields_to_typed_frame(constraint, &groups)
+            || !typed.outside.is_empty() && is_of(constraint, &typed.groups)
             || constraint_parameters(&constraint.definition)
                 .all(|parameter| !stated.contains(parameter))
     });

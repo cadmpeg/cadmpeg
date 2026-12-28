@@ -14,11 +14,11 @@ use cadmpeg_ir::scalar::Length;
 use super::frame_fixtures::{class_tag, placement, SKETCH_ENTITY, STREAM};
 use super::{millimetre_parameter, EPS_DIMENSION_PROJECTION_LINEAR};
 use crate::design::dimensions::{
-    add_frames_outside_payloads, frame_readings, DimensionConstraintInputs, TypedFrameConflicts,
-    TypedFrames,
+    add_frames_outside_payloads, frame_readings, merge_typed_frame_constraints,
+    DimensionConstraintInputs, MeasuredMembers, TypedFrameConflicts, TypedFrames,
 };
 use crate::design::sketches::{
-    SketchConstraint, SketchConstraintDefinition, SketchEntity, SketchGeometry,
+    AngleSweep, SketchConstraint, SketchConstraintDefinition, SketchEntity, SketchGeometry,
 };
 use crate::design::test_support::{annotation_frame_of, parameter_owner_wire, AnnotationFrameSpec};
 use crate::layout::sketch_item_dimension_frame_radial as radial;
@@ -80,6 +80,13 @@ impl Diameters {
     /// The circles that each constraint of each dimension sizes, with the
     /// driving state of the constraint.
     fn project(&self, frames: &[DesignDimensionAnnotationFrame]) -> Vec<(u32, SizedCircles)> {
+        self.project_with_conflicts(frames).0
+    }
+
+    fn project_with_conflicts(
+        &self,
+        frames: &[DesignDimensionAnnotationFrame],
+    ) -> (Vec<(u32, SizedCircles)>, TypedFrameConflicts) {
         let placement = placement();
         let sketch = neutral_sketch_id(&placement);
         let curves = self
@@ -104,7 +111,7 @@ impl Diameters {
                 .with_native_ref(Some(curve.id.clone()))
             })
             .collect::<Vec<_>>();
-        let (constraints, _) = crate::design::dimensions::project_dimension_constraints(
+        let (constraints, conflicts) = crate::design::dimensions::project_dimension_constraints(
             &DimensionConstraintInputs {
                 placements: std::slice::from_ref(&placement),
                 parameters: &self.parameters,
@@ -135,7 +142,7 @@ impl Diameters {
             })
             .collect::<Vec<_>>();
         found.sort_by_key(|(record, _)| *record);
-        found
+        (found, conflicts)
     }
 }
 
@@ -227,9 +234,32 @@ fn a_driven_dimension_outside_the_payloads_measures_the_circle_of_its_frame() {
         (1, 102, true, sizes(&[101, 102], Some(false))),
         (1, 103, false, sizes(&[101, 102], None)),
     ] {
-        let read = sketch.project(&[frame(20, member, held, annotation(style, 0.25))]);
+        let frame = frame(20, member, held, annotation(style, 0.25));
+        let (read, conflicts) = sketch.project_with_conflicts(std::slice::from_ref(&frame));
+        let settles = expected == sizes(&[102], Some(false));
         assert_eq!(read, [(20, expected)], "{style} {member} {held}");
+        let replaced = conflicts
+            .replaced
+            .iter()
+            .map(|replaced| (replaced.frame.as_str(), replaced.measures[0].members))
+            .collect::<Vec<_>>();
+        let circles = (frame.id.as_str(), MeasuredMembers::Circles(2));
+        assert_eq!(replaced, settles.then_some(circles).as_slice());
     }
+}
+
+#[test]
+fn a_driven_dimension_outside_the_payloads_completes_no_group_of_own_circles() {
+    let sketch = Diameters::new(&[(20, 5.0), (30, 5.0)], &[(101, 5.0), (102, 5.0)]);
+    let read = sketch.project(&[
+        frame(20, 101, true, annotation(0, 0.25)),
+        frame(30, 102, false, annotation(1, 0.25)),
+    ]);
+    let expected = [
+        (20, sizes(&[101, 102], None)),
+        (30, sizes(&[102], Some(false))),
+    ];
+    assert_eq!(read, expected);
 }
 
 #[test]
@@ -328,4 +358,130 @@ fn a_frame_outside_the_payloads_leaves_a_dimension_of_a_spatial_sketch() {
     assert_eq!(constraints[0].definition, native);
     let stated = stated_in("planar");
     assert_eq!(add(&settled, &stated).0, [stated]);
+}
+
+fn constraint(native_ref: &str, definition: SketchConstraintDefinition) -> SketchConstraint {
+    let id = native_ref.rsplit('#').next().unwrap();
+    SketchConstraint {
+        id: SketchConstraintId::mint(format!("synthetic:test:constraint#{id}")).unwrap(),
+        sketch: SketchId::mint("synthetic:test:sketch#planar").unwrap(),
+        definition,
+        driving: None,
+        native_ref: Some(native_ref.to_owned()),
+    }
+}
+
+#[test]
+fn a_frame_outside_the_payloads_reports_no_conflict_of_the_other_frames() {
+    let frames = [1, 2, 3].map(|id| format!("{STREAM}:design-dimension-annotation-frame#{id}"));
+    let angle = |frame: &str, clockwise| {
+        let definition = SketchConstraintDefinition::Angle {
+            first: circle(1),
+            second: circle(2),
+            sweep: Some(AngleSweep {
+                second_reversed: false,
+                clockwise,
+            }),
+            parameter: ParameterId::mint("synthetic:test:parameter#angle").unwrap(),
+        };
+        SketchConstraint {
+            id: SketchConstraintId::mint("synthetic:test:constraint#angle").unwrap(),
+            ..constraint(frame, definition)
+        }
+    };
+    let held = [angle(&frames[0], false), angle(&frames[1], true)];
+    let diameter = SketchConstraintDefinition::Diameter {
+        entity: circle(101),
+        parameter: ParameterId::mint("synthetic:test:parameter#d20").unwrap(),
+    };
+    let outside = constraint(&frames[2], diameter);
+    let typed = |outside| TypedFrames {
+        ids: frames.iter().map(String::as_str).collect(),
+        outside,
+        ..TypedFrames::default()
+    };
+    let no_sketch = HashSet::new();
+    let settled = merge_typed_frame_constraints(
+        Vec::new(),
+        held.to_vec(),
+        &typed(HashSet::new()),
+        &no_sketch,
+    );
+    assert_eq!(settled.0.len(), 1);
+    assert_eq!(settled.1, TypedFrameConflicts::default());
+    let mut expected = settled.0.clone();
+    expected.push(outside.clone());
+    let read = [held.as_slice(), &[outside]].concat();
+    let typed = typed(HashSet::from([frames[2].as_str()]));
+    let (constraints, conflicts) = add_frames_outside_payloads(settled, read, &typed, &no_sketch);
+    assert_eq!(constraints, expected);
+    assert_eq!(conflicts, TypedFrameConflicts::default());
+}
+
+#[test]
+fn a_frame_outside_the_payloads_leaves_the_native_constraint_of_a_locus_group() {
+    let frame = format!("{STREAM}:design-dimension-annotation-frame#1");
+    let group = format!("{STREAM}:design-dimension-locus-group#2");
+    let companion = format!("{STREAM}:design-parameter-companion#3");
+    let parameter = ParameterId::mint("synthetic:test:parameter#d20").unwrap();
+    let native = |native_ref: &str| {
+        let definition = SketchConstraintDefinition::Native {
+            native_kind: cadmpeg_core::nonblank_literal!("Diameter Dimension"),
+            native_state: None,
+            native_properties: std::collections::BTreeMap::new(),
+            entities: Vec::new(),
+            parameter: Some(parameter.clone()),
+            operands: Vec::new(),
+        };
+        constraint(native_ref, definition)
+    };
+    let stated = constraint(
+        &frame,
+        SketchConstraintDefinition::Diameter {
+            entity: circle(101),
+            parameter: parameter.clone(),
+        },
+    );
+    let typed = TypedFrames {
+        ids: HashSet::from([frame.as_str()]),
+        outside: HashSet::from([frame.as_str()]),
+        groups: HashSet::from([group.as_str()]),
+        ..TypedFrames::default()
+    };
+    let (constraints, _) = add_frames_outside_payloads(
+        (
+            vec![native(&group), native(&companion)],
+            TypedFrameConflicts::default(),
+        ),
+        vec![stated.clone()],
+        &typed,
+        &HashSet::new(),
+    );
+    assert_eq!(constraints, [native(&group), stated]);
+}
+
+#[test]
+fn each_other_record_of_a_dimension_states_its_companion() {
+    let mut annotation = frame(20, 101, true, annotation(0, 0.25));
+    annotation.governing_companion_record_index = 22;
+    let mut presentation = super::presentation_frame(
+        format!("{STREAM}:design-dimension-presentation-frame#60"),
+        [40, 41],
+    );
+    presentation.governing_companion_record_index = 32;
+    let mut pair = super::linear::exact_pair().pair;
+    pair.governing_companion_record_index = 42;
+    let mut null_pair = pair.clone();
+    null_pair.governing_companion_record_index = 52;
+    let stream = cadmpeg_f3d_native::ids::native_stream(&pair.id).unwrap();
+    assert_eq!(stream, STREAM);
+    let stated = crate::design::decode::dimension_frames::typed::companions_of_other_records(
+        std::slice::from_ref(&annotation),
+        std::slice::from_ref(&presentation),
+        [
+            std::slice::from_ref(&pair),
+            std::slice::from_ref(&null_pair),
+        ],
+    );
+    assert_eq!(stated, [22, 32, 42, 52].map(|of| (STREAM, of)).into());
 }

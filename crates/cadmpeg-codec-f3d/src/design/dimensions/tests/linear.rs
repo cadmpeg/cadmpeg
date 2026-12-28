@@ -412,20 +412,20 @@ fn counted_linear_graph_projects_exact_auxiliary_relations() {
     assert!(exact_counted_dimension_relation(&[&outside_arc, &arc]).is_none());
 }
 
-struct ExactPair {
+pub(super) struct ExactPair {
     stream: &'static str,
     placement: DesignSketchPlacement,
     parameter: cadmpeg_f3d_native::records::parameters::DesignParameter,
     owner: cadmpeg_f3d_native::records::parameters::DesignParameterOwner,
     companion: DesignParameterCompanion,
-    pair: DesignDimensionLocusPair,
+    pub(super) pair: DesignDimensionLocusPair,
     group: DesignDimensionLocusGroup,
     points: [SketchPoint; 2],
     sketch: SketchId,
     entities: Vec<SketchEntity>,
 }
 
-fn exact_pair() -> ExactPair {
+pub(super) fn exact_pair() -> ExactPair {
     let stream = "f3d:A";
     let placement = DesignSketchPlacement {
         display_name: None,
