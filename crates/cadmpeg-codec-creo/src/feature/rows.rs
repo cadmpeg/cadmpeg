@@ -323,7 +323,7 @@ pub(crate) fn section_owner_rows(payload: &[u8], stream_offset: usize) -> Vec<Fe
         {
             continue;
         }
-        let Some((class, end)) = psb::complete_compact_int(body, schema_start) else {
+        let Some((class, end)) = psb::compact_int(body, schema_start) else {
             continue;
         };
         if id != 0 && class >= 911 && body.get(end) == Some(&0xe1) {
