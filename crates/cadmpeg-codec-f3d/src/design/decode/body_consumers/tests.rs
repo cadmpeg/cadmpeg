@@ -804,28 +804,3 @@ fn a_listed_removal_scope_and_one_with_two_owners_belong_to_no_other_item() {
         );
     }
 }
-
-#[test]
-fn a_removal_is_read_with_the_listed_item_that_owns_it_and_consumes_its_body() {
-    let combine = (COMBINE_TYPE_GUID, 70, 40);
-    let lists_combine = (FEATURE_TIMELINE_TYPE_GUID, 72, 70);
-    for (items, hidden, read) in [
-        (&[combine, lists_combine][..], true, &[40][..]),
-        (&[combine, lists_combine][..], false, &[][..]),
-        (&[combine][..], true, &[][..]),
-        (&[LISTS_40][..], true, &[][..]),
-        (
-            &[combine, (COMBINE_TYPE_GUID, 71, 40), lists_combine][..],
-            true,
-            &[][..],
-        ),
-    ] {
-        let (mut bytes, mut meta) = source(REMOVE_BODY_TYPE_GUID, hidden, false, false);
-        append_items(&mut bytes, &mut meta, items);
-        assert_eq!(
-            removals_read_with_their_item(View::over_retained(&bytes), &meta).unwrap(),
-            read.iter().copied().collect(),
-            "{items:?} {hidden}"
-        );
-    }
-}

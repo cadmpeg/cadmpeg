@@ -87,7 +87,7 @@ use super::work_geometry::{
 };
 use crate::container::ContainerScan;
 use crate::design::decode::assembly::exact_legacy_as_built_421_operands;
-use crate::design::decode::body_consumers::{removals_read_with_their_item, EXTRUDE_TYPE_GUID};
+use crate::design::decode::body_consumers::EXTRUDE_TYPE_GUID;
 use crate::design::decode::canvas::typed_canvas_reference;
 use crate::design::decode::item_tail::{self, ClosingForm as ItemClosingForm};
 use crate::design::decode::operands::construction_groups::RecordFrame;
@@ -527,21 +527,13 @@ fn read_streams(
         );
         bind_reciprocal_hole_thread_suppression(bytes, &mut out[stream_scope_start..], &mut losses);
         if mode == PrereqMode::FullDesign {
-            let mut unread =
+            let unread =
                 records_without_scope(bytes, &records, &stream_types, &out[stream_scope_start..]);
-            if !unread.is_empty() {
-                let removals =
-                    crate::design::decode::meta::metadata_for_bulk_stream(scan, &entry.name)?
-                        .map(|meta| removals_read_with_their_item(stream_view, &meta))
-                        .transpose()?
-                        .unwrap_or_default();
-                for records in unread.values_mut() {
-                    records.retain(|record| !removals.contains(&u64::from(*record)));
-                }
-                losses.extend(unread.iter().filter_map(|(family, records)| {
+            losses.extend(
+                unread.iter().filter_map(|(family, records)| {
                     unread_records_loss(family, records, &entry.name)
-                }));
-            }
+                }),
+            );
         }
     }
     Ok(DecodedParameterScopes {

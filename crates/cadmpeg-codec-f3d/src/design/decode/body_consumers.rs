@@ -404,23 +404,6 @@ pub(super) fn removals_of_listed_items(
         .collect())
 }
 
-/// The removals that a listed item owns and whose body is read as consumed at
-/// that item. The frame of such a removal scope states nothing more.
-pub(in crate::design::decode) fn removals_read_with_their_item(
-    root: View<'_>,
-    meta: &MetaStream,
-) -> Result<HashSet<u64>, CodecError> {
-    let mut removals = removals_of_listed_items(root.window(), meta)?;
-    if !removals.is_empty() {
-        let read = consumed_nodes(root, meta, |_| false)?
-            .into_iter()
-            .map(|node| node.scope)
-            .collect::<HashSet<_>>();
-        removals.retain(|removal| read.contains(removal));
-    }
-    Ok(removals)
-}
-
 fn linking_items(
     bytes: &[u8],
     meta: &MetaStream,
