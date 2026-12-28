@@ -173,6 +173,60 @@ pub fn sampled<E>(
     Ok(nearest)
 }
 
+/// The least value over `range` split at every distinct interior knot of
+/// `knots` (non-decreasing). When `knots` holds no interior knot, calls
+/// [`sampled`] directly so closed-range seam wrapping applies. Each span uses
+/// `samples_per_span` even samples and `steps` golden-section steps.
+///
+/// # Errors
+///
+/// Propagates the error of `value`.
+pub fn sampled_spans<E>(
+    range: [f64; 2],
+    knots: &[f64],
+    samples_per_span: u32,
+    steps: u32,
+    enough: f64,
+    mut value: impl FnMut(f64) -> Result<f64, E>,
+) -> Result<Option<Minimum>, E> {
+    let [low, high] = if range[0] <= range[1] {
+        range
+    } else {
+        [range[1], range[0]]
+    };
+    let mut best: Option<Minimum> = None;
+    let mut start = low;
+    let mut split = false;
+    for next in knots
+        .iter()
+        .copied()
+        .filter(|knot| *knot > low && *knot < high)
+    {
+        if next <= start {
+            continue;
+        }
+        split = true;
+        if let Some(found) = sampled([start, next], samples_per_span, steps, enough, &mut value)? {
+            if best.is_none_or(|current| found.value < current.value) {
+                best = Some(found);
+                if found.value <= enough {
+                    return Ok(best);
+                }
+            }
+        }
+        start = next;
+    }
+    if !split {
+        return sampled(range, samples_per_span, steps, enough, value);
+    }
+    if let Some(found) = sampled([start, high], samples_per_span, steps, enough, value)? {
+        if best.is_none_or(|current| found.value < current.value) {
+            best = Some(found);
+        }
+    }
+    Ok(best)
+}
+
 /// The parameter at `share` of the way from `low` to `high`, where it lies
 /// between them.
 fn inside(low: f64, high: f64, share: f64) -> Option<f64> {
@@ -298,5 +352,19 @@ mod tests {
             Err::<f64, _>("no parameter lies inside a point")
         });
         assert_eq!(kept, Ok(start));
+    }
+
+    #[test]
+    fn sampled_spans_finds_a_dip_inside_one_of_many_spans() {
+        let knots: Vec<f64> = (0..=100).map(f64::from).collect();
+        let dip = |t: f64| {
+            let d = (t - 50.35).abs();
+            Ok::<_, Infallible>(if d < 0.25 { d } else { 1.0 })
+        };
+        let found = super::sampled_spans([0.0, 100.0], &knots, 8, 48, NEVER, dip)
+            .unwrap()
+            .expect("minimum on span 50");
+        assert!((found.parameter - 50.35).abs() <= 1.0e-10);
+        assert!(found.value <= 1.0e-10);
     }
 }
