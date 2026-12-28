@@ -1294,7 +1294,7 @@ fn try_warm_chart_arc_shared_skips_in_flight_warms_cold_and_propagates_refusal()
             let arena = DecodeArena::new();
             let policy = DecodePolicy::service();
             let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-            solves_ref.chart_arc_shared(&ctx, Some(in_flight_ref.clone()), || {
+            solves_ref.chart_arc_shared(&ctx, Some(*in_flight_ref), || {
                 worker_ran_ref.fetch_add(1, Ordering::Relaxed);
                 started_ref.wait();
                 release_ref.wait();
@@ -1330,7 +1330,7 @@ fn try_warm_chart_arc_shared_skips_in_flight_warms_cold_and_propagates_refusal()
         })
         .unwrap());
     assert!(solves
-        .chart_arc_shared(&ctx, Some(cold_key.clone()), || {
+        .chart_arc_shared(&ctx, Some(cold_key), || {
             calls.fetch_add(1, Ordering::Relaxed);
             Ok(None)
         })
@@ -1353,7 +1353,7 @@ fn try_warm_chart_arc_shared_skips_in_flight_warms_cold_and_propagates_refusal()
         })
         .expect_err("refusal must propagate");
     assert!(matches!(err, CodecError::ResourceLimit(_)));
-    let mut stored_key = refused_key.clone();
+    let mut stored_key = refused_key;
     stored_key.add([1].into_iter()).unwrap();
     assert!(!read_lock(&solves.shared.charts)
         .entries
