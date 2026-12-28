@@ -191,7 +191,7 @@ impl TransitionArchive for &ArchiveLease<'_> {
             .ok()
             .flatten()
             .and_then(ChunkSummary::as_slot)
-            .map(|slot| slot.get())
+            .map(cadmpeg_asm::history::SlotId::get)
     }
 
     fn extend_nonneg_refs(&self, key: Self::Key, out: &mut BTreeSet<i64>) {
@@ -199,7 +199,7 @@ impl TransitionArchive for &ArchiveLease<'_> {
             self.archive()
                 .nonneg_refs(key)
                 .iter()
-                .map(|slot| slot.get()),
+                .map(cadmpeg_asm::history::SlotId::get),
         );
     }
 }
@@ -247,7 +247,7 @@ fn unchanged_with<V: SlotVersions, A: TransitionArchive>(
     transition: &AsmHistoricalTransition,
     older: &V,
     newer: &V,
-    archive: A,
+    archive: &A,
 ) -> bool {
     let topology = &transition.topology;
     let families = [
@@ -274,7 +274,7 @@ fn unchanged_with<V: SlotVersions, A: TransitionArchive>(
             .zip(key_of(newer, slot))
             .is_some_and(|(before, after)| archive.same_content(before, after))
     };
-    let Some(free_edges) = inserted_saved_free_edges_with(transition, newer, &archive) else {
+    let Some(free_edges) = inserted_saved_free_edges_with(transition, newer, archive) else {
         return false;
     };
     transition.previous_state_id.is_some()
@@ -360,7 +360,7 @@ pub(crate) fn unchanged_lease<V: SlotVersions>(
     newer: &V,
     lease: &ArchiveLease<'_>,
 ) -> bool {
-    unchanged_with(transition, older, newer, lease)
+    unchanged_with(transition, older, newer, &lease)
 }
 
 pub(crate) fn unchanged<V: SlotVersions>(
@@ -369,5 +369,5 @@ pub(crate) fn unchanged<V: SlotVersions>(
     newer: &V,
     archive: &HistoricalRecordArchive,
 ) -> bool {
-    unchanged_with(transition, older, newer, archive)
+    unchanged_with(transition, older, newer, &archive)
 }
