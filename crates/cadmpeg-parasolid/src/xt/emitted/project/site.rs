@@ -2730,7 +2730,7 @@ where
             let mut issues = Vec::new();
             for (member, (own_vertices, covered, edge_allowance)) in face_points.iter().enumerate()
             {
-                let allowed = branch.min(edge_allowance + fitted);
+                let allowed = branch.min(edge_allowance + fitted).min(1.0e-4);
                 if ReplaySolves::covers(solves, ctx, &cache, spine, covered, allowed)?
                     != Some(false)
                 {
@@ -4977,7 +4977,7 @@ mod tests {
     }
 
     #[test]
-    fn blend_cache_issue_honors_edge_tolerance_above_1e4_mm() {
+    fn blend_cache_issue_keeps_1e4_mm_miss_report_cap() {
         use cadmpeg_ir::geometry::analytic::{CylinderSurface, LineCurve, PlaneSurface};
         use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSupport};
         use cadmpeg_ir::geometry::legacy_cache::CacheContract;
@@ -5129,11 +5129,11 @@ mod tests {
             complete_blend_surface_caches(&ctx, None, &mut brep, &StoredSpineCharts::new())
                 .unwrap();
         assert!(
-            !caches
-                .issues
-                .iter()
-                .any(|issue| matches!(issue, BlendCacheIssue::Approximate { .. })),
-            "expected no Approximate issue for 2e-4 mm miss within 5e-4 mm edge tolerance, got {:?}",
+            caches.issues.iter().any(|issue| matches!(
+                issue,
+                BlendCacheIssue::Approximate { allowed, .. } if (*allowed - 1.0e-4).abs() <= 1.0e-12
+            )),
+            "expected Approximate issue capped at 1e-4 mm for 2e-4 mm miss, got {:?}",
             caches.issues
         );
     }
