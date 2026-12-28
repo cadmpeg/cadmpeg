@@ -10,15 +10,14 @@ use super::face_operand_history::{
     bind_historical_recipe_reference_candidates, historical_recipe_faces,
 };
 use super::feature_states::{last_states, FeatureStates, StateIndex};
+use super::history_stream;
 use super::recipe_index::{RecipeTopologyCache, ReferenceJoin};
 use super::topology_cache::{endpoint_index, BoundaryEdges, EdgeEndpoints, TopologyQueryCache};
 use super::topology_rows::{outward, plane_of_surface, surface_of_face};
 use super::vertex_recipes::{common_recipe_vertex, input_state};
-use crate::brep::brep_identity_namespace;
 use crate::design::decode::operands::datum_inputs::{
     DatumBody, DatumInputName, DatumInputPick, DatumLocus, DatumRecipe,
 };
-use cadmpeg_core::text::percent_decodes_to;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::face_points::VertexPositions;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
@@ -187,7 +186,7 @@ pub(super) fn finish_datum_inputs(
     picks: Vec<DatumInputPick>,
     results: impl IntoIterator<Item = Result<Found, CodecError>>,
     scopes: &mut [DesignParameterScope],
-    model_blobs: &[String],
+    (histories, model_blobs): (&[AsmHistory], &[String]),
 ) -> Result<(), CodecError> {
     let mut found = BTreeMap::<usize, BTreeMap<usize, _>>::new();
     for result in results {
@@ -204,11 +203,7 @@ pub(super) fn finish_datum_inputs(
         let entity = found
             .remove(&position)
             .filter(|entities| entities.len() == 1)
-            .and_then(|entities| entities.into_values().next());
-        let (entity, position) = match entity {
-            Some((entity, position)) => (Some(entity), position),
-            None => (None, None),
-        };
+            .and_then(|entities| entities.into_iter().next());
         let point_native_id = match pick.name {
             DatumInputName::SketchPoint(id) => Some(id),
             DatumInputName::Unread | DatumInputName::Recipe(_) | DatumInputName::Body(_) => None,
@@ -221,7 +216,16 @@ pub(super) fn finish_datum_inputs(
             DesignFeatureKind::JointOrigin | DesignFeatureKind::CoordinateSystem
         );
         let decal = matches!(scope.kind(), DesignFeatureKind::Decal);
-        let entity = entity.filter(|entity| !decal || in_model(entity, model_blobs));
+        let entity = entity.filter(|(history, _)| {
+            !decal
+                || histories
+                    .get(*history)
+                    .is_some_and(|history| in_model(history, model_blobs))
+        });
+        let (entity, position) = match entity {
+            Some((_, (entity, position))) => (Some(entity), position),
+            None => (None, None),
+        };
         let limit = scope.extrude_prologue().is_some();
         if frame || limit || entity.is_some() || point_native_id.is_some() {
             scope.datum_inputs.push(DesignDatumInput {
@@ -235,18 +239,13 @@ pub(super) fn finish_datum_inputs(
     Ok(())
 }
 
-/// Whether the history of `entity` is of the model. The entities of a design
-/// with one model blob do not name it, so the slot of `entity` from another
-/// blob would select an entity of the model.
-fn in_model(entity: &DesignDatumEntity, model_blobs: &[String]) -> bool {
-    let name = model_blobs
-        .first()
-        .and_then(|blob| brep_identity_namespace(blob));
-    model_blobs.len() > 1
-        || entity
-            .brep_source
-            .as_deref()
-            .is_none_or(|source| name.is_some_and(|name| percent_decodes_to(source, name)))
+/// Whether a slot of `history` can name an entity of the model. The entities of
+/// a design with one model blob do not name it, so a slot of another blob would
+/// select an entity of the model.
+fn in_model(history: &AsmHistory, model_blobs: &[String]) -> bool {
+    let entry = history_stream(&history.id);
+    let blob = entry.as_deref().and_then(|entry| entry.rsplit('/').next());
+    model_blobs.len() > 1 || blob.is_some() && blob == model_blobs.first().map(String::as_str)
 }
 
 #[cfg(test)]
@@ -276,7 +275,12 @@ pub(crate) fn bind(
             );
         },
     );
-    finish_datum_inputs(picks, batches.into_iter().flatten(), scopes, model_blobs)
+    finish_datum_inputs(
+        picks,
+        batches.into_iter().flatten(),
+        scopes,
+        (histories, model_blobs),
+    )
 }
 
 struct Surroundings<'a> {

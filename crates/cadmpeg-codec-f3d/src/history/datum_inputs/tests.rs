@@ -25,6 +25,8 @@ use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use std::collections::HashMap;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
+const HISTORY: &str = "f3d:Breps.BlobParts/model.smbh:asm-history#1";
+const MODEL_BLOB: &str = "model.smbh";
 const RECORD: u32 = 200;
 const CORNER: Point3 = Point3 {
     x: 40.0,
@@ -130,9 +132,9 @@ fn read(
     let states = vec![(4, topology)];
     read_among(
         kind,
-        &[("f3d:history", states)],
+        &[(HISTORY, states)],
         &HashMap::new(),
-        &[],
+        &[MODEL_BLOB],
         recipe_name(recipe, tokens, locus),
     )
 }
@@ -498,9 +500,9 @@ fn body_target(
 ) -> Vec<DesignDatumInput> {
     read_among(
         DesignFeatureKind::Decal,
-        &[("f3d:history", vec![(4, topology)])],
+        &[(HISTORY, vec![(4, topology)])],
         &HashMap::new(),
-        &[],
+        &[MODEL_BLOB],
         DatumInputName::Body(DatumBody {
             design_references: vec![reference],
             locus,
@@ -529,7 +531,7 @@ fn a_whole_body_target_selects_the_face_that_holds_the_centre_with_its_normal() 
 #[test]
 fn a_target_in_a_blob_beside_the_one_model_blob_stays_unresolved() {
     let selects = |kind, blob: &str, model_blobs: &[&str]| {
-        let history = format!("f3d:Breps.BlobParts/BREP.{blob}:asm-history#1");
+        let history = format!("f3d:Breps.BlobParts/{blob}:asm-history#1");
         let name = DatumInputName::Body(DatumBody {
             design_references: vec![301],
             locus: facing(CORNER, Z, true),
@@ -539,17 +541,19 @@ fn a_target_in_a_blob_beside_the_one_model_blob_stays_unresolved() {
         inputs.iter().any(|input| input.entity.is_some())
     };
     let decal = |blob, model_blobs: &[&str]| selects(DesignFeatureKind::Decal, blob, model_blobs);
-    assert!(decal("model.smbh", &["BREP.model.smbh"]));
-    assert!(decal("a%2520b.smbh", &["BREP.a%20b.smbh"]));
-    assert!(!decal("other.smbh", &["BREP.model.smbh"]));
-    assert!(!decal("other.smbh", &["model.smbh"]));
-    assert!(!decal("other.smbh", &[]));
+    assert!(decal("BREP.model.smbh", &["BREP.model.smbh"]));
+    assert!(decal("BREP.a%2520b.smbh", &["BREP.a%20b.smbh"]));
+    for other in ["BREP.other.smbh", "other.smbh"] {
+        assert!(!decal(other, &["BREP.model.smbh"]), "{other}");
+        assert!(!decal(other, &["model.smbh"]), "{other}");
+        assert!(!decal(other, &[]), "{other}");
+    }
     assert!(
-        decal("other.smbh", &["BREP.model.smbh", "BREP.other.smbh"]),
+        decal("BREP.other.smbh", &["BREP.model.smbh", "BREP.other.smbh"]),
         "the faces of several model blobs name their blob"
     );
     let axis = DesignFeatureKind::WorkAxis;
-    assert!(selects(axis, "other.smbh", &["BREP.model.smbh"]));
+    assert!(selects(axis, "BREP.other.smbh", &["BREP.model.smbh"]));
 }
 
 #[test]

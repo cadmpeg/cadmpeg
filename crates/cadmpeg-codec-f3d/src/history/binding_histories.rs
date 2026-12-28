@@ -993,8 +993,12 @@ fn bind_post_related_history_sweep_workers(
     };
     let vertex_losses =
         super::vertex_recipes::finish_vertex_recipe_history(vertex_plan, vertex_outcomes, scopes);
-    let datum_inputs =
-        super::datum_inputs::finish_datum_inputs(datum_picks, datum_outcomes, scopes, model_blobs);
+    let datum_inputs = super::datum_inputs::finish_datum_inputs(
+        datum_picks,
+        datum_outcomes,
+        scopes,
+        (histories, model_blobs),
+    );
     let mirror_losses = super::selection::finish_mirror_selection_planes(
         mirror_plan,
         mirror_outcomes,
