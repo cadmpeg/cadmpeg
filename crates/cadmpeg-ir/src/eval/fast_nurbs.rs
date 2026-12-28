@@ -206,14 +206,14 @@ impl<const N: usize, const LEVELS: usize> AxisBasis<N, LEVELS> {
 
     /// Span search and the knot window of `2 * degree + 2` knots.
     #[inline]
-    fn span_window<'a>(
-        knots: &'a [f64],
+    fn span_window(
+        knots: &[f64],
         degree: usize,
         count: usize,
         t: f64,
         span_hint: Option<usize>,
         charged: bool,
-    ) -> Option<(&'a [f64], usize, usize)> {
+    ) -> Option<(&[f64], usize, usize)> {
         if degree >= N {
             return None;
         }
@@ -757,11 +757,6 @@ impl Lanes {
         }
     }
 
-    #[inline]
-    fn add<const RATIONAL: bool>(&mut self, blend: f64, lanes: &Self) {
-        self.add_with_mag::<RATIONAL>(blend, blend.abs(), lanes);
-    }
-
     /// Sums, then magnitudes, of one polynomial partial.
     #[inline]
     fn add_polynomial(
@@ -784,7 +779,7 @@ impl Lanes {
     }
 }
 
-#[inline(always)]
+#[inline]
 fn read_pole<P: GridPole, const RATIONAL: bool>(pole: P) -> ([f64; 3], f64) {
     let point = pole.point();
     let weight = if RATIONAL { pole.weight() } else { 1.0 };
@@ -799,7 +794,7 @@ fn read_pole<P: GridPole, const RATIONAL: bool>(pole: P) -> ([f64; 3], f64) {
 /// magnitude afterwards. `UNROLL_POLY` writes the six polynomial partials of a
 /// full jet without the `LEVELS` loop. `CAP_V` sizes the v-basis scratch;
 /// `u_sup` and `v_sup` are the live supports.
-#[inline(always)]
+#[inline]
 fn contract_kernel<
     const CHECK: bool,
     const ABS: bool,
@@ -2213,7 +2208,7 @@ fn load_curve_support<const ORDER: usize, const N: usize, const RATIONAL: bool, 
     admitted.then_some((basis, points, weights))
 }
 
-#[inline(always)]
+#[inline]
 fn contract_curve<const RATIONAL: bool, const S: usize, const N: usize, const SECOND_ONLY: bool>(
     basis_levels: &[[f64; N]; S],
     support: usize,
@@ -2223,6 +2218,7 @@ fn contract_curve<const RATIONAL: bool, const S: usize, const N: usize, const SE
 ) -> ([Lanes; S], [f64; 3]) {
     let reference = point_at(largest);
     let mut sums = [Lanes::default(); S];
+    let start = if SECOND_ONLY && S >= 3 { 2 } else { 0 };
     for local in 0..support {
         let pt = point_at(local);
         let w = if RATIONAL { weight_at(local) } else { 1.0 };
@@ -2232,15 +2228,13 @@ fn contract_curve<const RATIONAL: bool, const S: usize, const N: usize, const SE
         let mx = sx.abs();
         let my = sy.abs();
         let mz = sz.abs();
-        let start = if SECOND_ONLY && S >= 3 { 2 } else { 0 };
-        for level in start..S {
-            let blend = basis_levels[level][local];
+        for (level, (dst, row)) in sums.iter_mut().zip(basis_levels).enumerate().skip(start) {
+            let blend = row[local];
             let ab = if !RATIONAL && level == 0 {
                 blend
             } else {
                 blend.abs()
             };
-            let dst = &mut sums[level];
             dst.sum[0] += blend * sx;
             dst.sum[1] += blend * sy;
             dst.sum[2] += blend * sz;

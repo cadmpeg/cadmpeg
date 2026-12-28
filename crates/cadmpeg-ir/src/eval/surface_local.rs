@@ -702,73 +702,6 @@ pub(super) fn exact_second_with_bases(
     let rows = first[0]..first[0].checked_add(u_values.len())?;
     let columns = first[1]..first[1].checked_add(v_values.len())?;
 
-    fn accumulate_first<P>(
-        rows_slice: &[Vec<P>],
-        columns: &std::ops::Range<usize>,
-        u_values: &[f64],
-        u_slopes: &[f64],
-        v_values: &[f64],
-        v_slopes: &[f64],
-        mut add: impl FnMut(&mut LanePass, f64, f64, &P),
-    ) -> (LanePass, LanePass, LanePass) {
-        let mut base_pass = LanePass::default();
-        let mut u_pass = LanePass::default();
-        let mut v_pass = LanePass::default();
-        for (i, row) in rows_slice.iter().enumerate() {
-            let (u_val, u_slp) = (u_values[i], u_slopes[i]);
-            if u_val == 0.0 && u_slp == 0.0 {
-                continue;
-            }
-            for (j, pole) in row[columns.clone()].iter().enumerate() {
-                let (v_val, v_slp) = (v_values[j], v_slopes[j]);
-                if u_val != 0.0 && v_val != 0.0 {
-                    add(&mut base_pass, u_val, v_val, pole);
-                }
-                if u_slp != 0.0 && v_val != 0.0 {
-                    add(&mut u_pass, u_slp, v_val, pole);
-                }
-                if u_val != 0.0 && v_slp != 0.0 {
-                    add(&mut v_pass, u_val, v_slp, pole);
-                }
-            }
-        }
-        (base_pass, u_pass, v_pass)
-    }
-    fn accumulate_second<P>(
-        rows_slice: &[Vec<P>],
-        columns: &std::ops::Range<usize>,
-        u_levels: [&[f64]; 3],
-        v_levels: [&[f64]; 3],
-        need: [bool; 3],
-        mut add: impl FnMut(&mut LanePass, f64, f64, &P),
-    ) -> (LanePass, LanePass, LanePass) {
-        let [u_values, u_slopes, u_curvatures] = u_levels;
-        let [v_values, v_slopes, v_curvatures] = v_levels;
-        let mut uu_pass = LanePass::default();
-        let mut uv_pass = LanePass::default();
-        let mut vv_pass = LanePass::default();
-        if need[0] || need[1] || need[2] {
-            for (i, row) in rows_slice.iter().enumerate() {
-                let (u_val, u_slp, u_crv) = (u_values[i], u_slopes[i], u_curvatures[i]);
-                if u_val == 0.0 && u_slp == 0.0 && u_crv == 0.0 {
-                    continue;
-                }
-                for (j, pole) in row[columns.clone()].iter().enumerate() {
-                    let (v_val, v_slp, v_crv) = (v_values[j], v_slopes[j], v_curvatures[j]);
-                    if need[0] && u_crv != 0.0 && v_val != 0.0 {
-                        add(&mut uu_pass, u_crv, v_val, pole);
-                    }
-                    if need[1] && u_slp != 0.0 && v_slp != 0.0 {
-                        add(&mut uv_pass, u_slp, v_slp, pole);
-                    }
-                    if need[2] && u_val != 0.0 && v_crv != 0.0 {
-                        add(&mut vv_pass, u_val, v_crv, pole);
-                    }
-                }
-            }
-        }
-        (uu_pass, uv_pass, vv_pass)
-    }
     let u_levels = [u_values, u_slopes, u_curvatures];
     let v_levels = [v_values, v_slopes, v_curvatures];
     let (base, point, u, v, du, dv, uu, uv, vv) = match surface.pole_grid() {
@@ -1009,4 +942,73 @@ pub(super) fn exact_second_with_bases(
         ])
     })());
     Some(result)
+}
+
+fn accumulate_first<P>(
+    rows_slice: &[Vec<P>],
+    columns: &std::ops::Range<usize>,
+    u_values: &[f64],
+    u_slopes: &[f64],
+    v_values: &[f64],
+    v_slopes: &[f64],
+    mut add: impl FnMut(&mut LanePass, f64, f64, &P),
+) -> (LanePass, LanePass, LanePass) {
+    let mut base_pass = LanePass::default();
+    let mut u_pass = LanePass::default();
+    let mut v_pass = LanePass::default();
+    for (i, row) in rows_slice.iter().enumerate() {
+        let (u_val, u_slp) = (u_values[i], u_slopes[i]);
+        if u_val == 0.0 && u_slp == 0.0 {
+            continue;
+        }
+        for (j, pole) in row[columns.clone()].iter().enumerate() {
+            let (v_val, v_slp) = (v_values[j], v_slopes[j]);
+            if u_val != 0.0 && v_val != 0.0 {
+                add(&mut base_pass, u_val, v_val, pole);
+            }
+            if u_slp != 0.0 && v_val != 0.0 {
+                add(&mut u_pass, u_slp, v_val, pole);
+            }
+            if u_val != 0.0 && v_slp != 0.0 {
+                add(&mut v_pass, u_val, v_slp, pole);
+            }
+        }
+    }
+    (base_pass, u_pass, v_pass)
+}
+
+fn accumulate_second<P>(
+    rows_slice: &[Vec<P>],
+    columns: &std::ops::Range<usize>,
+    u_levels: [&[f64]; 3],
+    v_levels: [&[f64]; 3],
+    need: [bool; 3],
+    mut add: impl FnMut(&mut LanePass, f64, f64, &P),
+) -> (LanePass, LanePass, LanePass) {
+    let [u_values, u_slopes, u_curvatures] = u_levels;
+    let [v_values, v_slopes, v_curvatures] = v_levels;
+    let mut uu_pass = LanePass::default();
+    let mut uv_pass = LanePass::default();
+    let mut vv_pass = LanePass::default();
+    if need[0] || need[1] || need[2] {
+        for (i, row) in rows_slice.iter().enumerate() {
+            let (u_val, u_slp, u_crv) = (u_values[i], u_slopes[i], u_curvatures[i]);
+            if u_val == 0.0 && u_slp == 0.0 && u_crv == 0.0 {
+                continue;
+            }
+            for (j, pole) in row[columns.clone()].iter().enumerate() {
+                let (v_val, v_slp, v_crv) = (v_values[j], v_slopes[j], v_curvatures[j]);
+                if need[0] && u_crv != 0.0 && v_val != 0.0 {
+                    add(&mut uu_pass, u_crv, v_val, pole);
+                }
+                if need[1] && u_slp != 0.0 && v_slp != 0.0 {
+                    add(&mut uv_pass, u_slp, v_slp, pole);
+                }
+                if need[2] && u_val != 0.0 && v_crv != 0.0 {
+                    add(&mut vv_pass, u_val, v_crv, pole);
+                }
+            }
+        }
+    }
+    (uu_pass, uv_pass, vv_pass)
 }
