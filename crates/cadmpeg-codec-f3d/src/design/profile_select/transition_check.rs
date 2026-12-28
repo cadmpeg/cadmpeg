@@ -189,8 +189,14 @@ impl Stored {
             }
             return Ok(true);
         }
-        if let Some(region) = own_rings::region(rings, sketch, resolution, Coincident::Assumed)? {
-            if !self.coincident.contains(&region) {
+        let work = resolution.profile_work;
+        let ((region, assumed), _) = work.reading(|| {
+            let region = own_rings::region(rings, sketch, resolution, Coincident::Assumed);
+            (region, work.assumed())
+        });
+        if let Some(region) = region? {
+            // The reading also closes rings without an edge of several curves.
+            if assumed.holds(ProfileNotes::COINCIDENT) && !self.coincident.contains(&region) {
                 self.coincident.push(region.clone());
             }
             self.assumed.push(region);
