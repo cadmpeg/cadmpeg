@@ -378,12 +378,18 @@ fn check_replaced_agreements_on(
             cadmpeg_core::decode::ResourceLimit,
         >|
          -> Result<Option<f64>, cadmpeg_core::decode::ResourceLimit> {
-            match cadmpeg_ir::numeric::minimum::sampled([0.0, 1.0], SEARCH_SAMPLES, 40, limit, |f| {
-                eval(f)
-                    .map_err(EvalErr::Limit)?
-                    .map(|pt| pt.get().distance(target))
-                    .ok_or(EvalErr::NonFinite)
-            }) {
+            match cadmpeg_ir::numeric::minimum::sampled(
+                [0.0, 1.0],
+                SEARCH_SAMPLES,
+                40,
+                limit,
+                |f| {
+                    eval(f)
+                        .map_err(EvalErr::Limit)?
+                        .map(|pt| pt.get().distance(target))
+                        .ok_or(EvalErr::NonFinite)
+                },
+            ) {
                 Ok(found) => Ok(found.map(|m| m.value)),
                 Err(EvalErr::NonFinite) => Ok(None),
                 Err(EvalErr::Limit(limit)) => Err(limit),

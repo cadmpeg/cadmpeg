@@ -2527,8 +2527,8 @@ mod tests {
         use cadmpeg_ir::geometry::analytic::SphereSurface;
         use cadmpeg_ir::geometry::{Curve, Surface};
         use cadmpeg_ir::ids::{CurveId, EdgeId, SurfaceId};
-        use cadmpeg_ir::topology::{Edge, EdgeCarrier};
         use cadmpeg_ir::scalar::FinitePoint3;
+        use cadmpeg_ir::topology::{Edge, EdgeCarrier};
 
         let radius = 5.0_f64;
         let p0 = Point3::new(radius, 0.0, 0.0);

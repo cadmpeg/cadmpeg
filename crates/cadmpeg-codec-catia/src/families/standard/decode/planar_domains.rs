@@ -263,11 +263,11 @@ mod tests {
         use cadmpeg_ir::ids::{
             CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, ShellId, SurfaceId, VertexId,
         };
+        use cadmpeg_ir::scalar::FinitePoint3;
         use cadmpeg_ir::topology::{
             Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, Point, Sense,
             Vertex,
         };
-        use cadmpeg_ir::scalar::FinitePoint3;
 
         let radius = 10.0_f64;
         let on_cyl =
