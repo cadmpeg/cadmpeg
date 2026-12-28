@@ -706,7 +706,7 @@ fn parse_numeric_value_packet(
         match code {
             0xe6 => {
                 let end = at.checked_add(9)?;
-                let bits = View::u64_le_at(payload, at + 1)?;
+                let bits = finite_bits_at(payload, at + 1)?;
                 items.push(NumericPacketItem::Binary64 { bits, offset: at });
                 binary64_count += 1;
                 at = end;
@@ -795,14 +795,20 @@ impl EntityRecord {
     }
 }
 
-pub(crate) fn parse_runs(
-    ctx: &DecodeContext<'_>,
-    data: &[u8],
-) -> Result<Vec<Vec<EntityRecord>>, CodecError> {
-    let candidate_runs = parse_candidate_runs(data);
+#[derive(Debug)]
+pub(crate) struct EntityRuns {
+    pub(crate) runs: Vec<Vec<EntityRecord>>,
+    /// The runs before an object graph that have no reading, or more than one.
+    pub(crate) unread: usize,
+}
+
+pub(crate) fn parse_runs(ctx: &DecodeContext<'_>, data: &[u8]) -> Result<EntityRuns, CodecError> {
     let mut runs = Vec::new();
-    for candidates in candidate_runs {
+    let mut unread = 0;
+    for candidates in parse_candidate_runs(data) {
+        let before_graph = graph_root_after(data, &candidates).is_some();
         let Some(identities) = unique_monotone_run(&candidates) else {
+            unread += usize::from(before_graph);
             continue;
         };
         let mut records = Vec::new();
@@ -818,9 +824,18 @@ pub(crate) fn parse_runs(
         }
         if complete {
             runs.push(records);
+        } else {
+            unread += usize::from(before_graph);
         }
     }
-    Ok(runs)
+    Ok(EntityRuns { runs, unread })
+}
+
+/// The offset of the object graph that starts right after a run.
+fn graph_root_after(data: &[u8], run: &[EntityRecordCandidates]) -> Option<usize> {
+    let last = run.last()?;
+    let end = last.pos.checked_add(last.total_len)?;
+    (data.get(end) == Some(&0xde)).then_some(end + 1)
 }
 
 pub(crate) fn paired_object_graph_roots(data: &[u8]) -> std::collections::HashMap<usize, usize> {
@@ -829,14 +844,8 @@ pub(crate) fn paired_object_graph_roots(data: &[u8]) -> std::collections::HashMa
         if unique_monotone_run(&candidates).is_none() {
             continue;
         }
-        let Some(end) = candidates
-            .last()
-            .and_then(|last| last.pos.checked_add(last.total_len))
-        else {
-            continue;
-        };
-        if data.get(end) == Some(&0xde) {
-            roots.insert(end + 1, candidates.len());
+        if let Some(root) = graph_root_after(data, &candidates) {
+            roots.insert(root, candidates.len());
         }
     }
     roots
@@ -1233,7 +1242,7 @@ pub(crate) fn parse_numeric_pair(payload: &[u8]) -> Option<NumericPair> {
         match *payload.get(at)? {
             0xe6 => {
                 let end = at.checked_add(9)?;
-                let bits = View::u64_le_at(payload, at + 1)?;
+                let bits = finite_bits_at(payload, at + 1)?;
                 at = end;
                 Some(NumericPairSlot::Binary64 { bits, offset })
             }
@@ -1252,6 +1261,11 @@ pub(crate) fn parse_numeric_pair(payload: &[u8]) -> Option<NumericPair> {
         prefix_atoms: [prefix0, prefix1],
         slots,
     })
+}
+
+/// The bits of a stored number. No packet states a value that is not finite.
+fn finite_bits_at(payload: &[u8], at: usize) -> Option<u64> {
+    View::u64_le_at(payload, at).filter(|bits| f64::from_bits(*bits).is_finite())
 }
 
 pub(crate) fn parse_reference_signature(payload: &[u8]) -> Option<ReferenceSignature> {
@@ -1384,7 +1398,7 @@ mod tests {
             &cadmpeg_core::decode::DecodePolicy::service(),
         )
         .expect("build the decode context");
-        super::parse_runs(&ctx, data).expect("parse runs")
+        super::parse_runs(&ctx, data).expect("parse runs").runs
     }
 
     #[test]
@@ -1770,6 +1784,16 @@ mod tests {
                 ],
             })
         );
+    }
+
+    #[test]
+    fn a_numeric_pair_has_finite_values() {
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut payload = vec![0x91, 0x84, 0xe8, 0xe4, 0x07, 0x37, 0x83, 0x81, 0xe8, 0xe6];
+            payload.extend_from_slice(&value.to_le_bytes());
+            payload.extend_from_slice(&[0xfe, 0xfe]);
+            assert_eq!(parse_numeric_pair(&payload), None, "{value}");
+        }
     }
 
     #[test]

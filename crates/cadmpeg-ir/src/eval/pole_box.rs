@@ -180,14 +180,11 @@ fn span_pole_range(knots: &[f64], degree: usize, count: usize, span: usize) -> O
 /// The first of the `degree + 1` poles that act on each knot span of an axis
 /// with `count` poles, without the empty spans.
 pub(super) fn first_poles(knots: &[f64], degree: usize, count: usize) -> Option<Vec<usize>> {
-    let active = knots.get(degree..=count)?;
-    let mut poles = Vec::new();
-    for (first, pair) in active.windows(2).enumerate() {
-        if pair[0] < pair[1] {
-            poles.push(first);
-        }
-    }
-    Some(poles)
+    Some(
+        crate::geometry::nurbs::nonzero_knot_spans(knots, degree, count)?
+            .map(|(first, _)| first)
+            .collect(),
+    )
 }
 
 /// The pole box of a surface and that of each pair of its nonzero knot spans.

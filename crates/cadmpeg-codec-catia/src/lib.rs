@@ -68,11 +68,14 @@ mod layout;
 mod legacy_entity;
 mod loss;
 mod math;
+mod mesh_boundary;
+mod mesh_index;
 mod mesh_owner;
 mod naming_report;
 mod native;
 mod nurbs;
 mod object_graph;
+mod offset_nurbs;
 mod operation;
 mod places;
 mod pmi;
@@ -112,7 +115,8 @@ fn nurbs_surface_control_count(u_count: usize, v_count: usize) -> Option<usize> 
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
+use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded};
+use cadmpeg_ir::ids::FormatId;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::ContainerSummary;
 

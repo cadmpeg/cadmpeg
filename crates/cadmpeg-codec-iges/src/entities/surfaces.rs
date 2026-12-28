@@ -2015,15 +2015,11 @@ pub(super) fn project(
             continue;
         };
         let developable_claim = record.integer(4).filter(|value| matches!(value, 0 | 1));
-        if entry.transform != 0 {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Undecoded,
-                format_args!("placed ruled surfaces require transformed child-carrier projection"),
-            );
+        let Some(transform) =
+            super::require_geometry_transform(entry, &entries, &records, global, ctx, &mut losses)?
+        else {
             continue;
-        }
+        };
         let [first_sequence, second_sequence] = [first_sequence, second_sequence]
             .map(|rail| curve_carrier_sequence(rail, &entries, &records).unwrap_or(rail));
         let first_id = crate::ids::curve(&crate::ids::Stem::directory(first_sequence));
@@ -2071,7 +2067,7 @@ pub(super) fn project(
                 continue;
             }
         };
-        let (Some((first, first_interval)), Some((mut second, second_interval))) = rails else {
+        let (Some((mut first, first_interval)), Some((mut second, second_interval))) = rails else {
             super::push_geometry_loss_needing(
                 &mut losses,
                 entry,
@@ -2119,6 +2115,22 @@ pub(super) fn project(
             );
             continue;
         }
+        if entry.transform != 0
+            && (first
+                .try_map_control_points(|_, point| transform.apply_point(point.get()).ok_or(()))
+                .is_err()
+                || second
+                    .try_map_control_points(|_, point| transform.apply_point(point.get()).ok_or(()))
+                    .is_err())
+        {
+            super::push_geometry_loss(
+                &mut losses,
+                entry,
+                Cause::Undecoded,
+                format_args!("ruled-surface placement produces a non-finite rail"),
+            );
+            continue;
+        }
         let carrier = ruled_surface_carrier(&first, &second);
         let surface = match ruled_carrier_or_loss(carrier)? {
             Ok(surface) => surface,
@@ -2132,7 +2144,16 @@ pub(super) fn project(
                 continue;
             }
         };
-        let second_id = if direction_flag == 1 {
+        let first_id = if entry.transform != 0 {
+            let placed = SolvedCurveGeometry::Nurbs(first);
+            push_derived_curve(ir, sequences, ctx, entry, Word::PlacedFirstRail, placed)?
+        } else {
+            first_id
+        };
+        let second_id = if entry.transform != 0 {
+            let placed = SolvedCurveGeometry::Nurbs(second);
+            push_derived_curve(ir, sequences, ctx, entry, Word::PlacedSecondRail, placed)?
+        } else if direction_flag == 1 {
             let reversed = SolvedCurveGeometry::Nurbs(second);
             push_derived_curve(ir, sequences, ctx, entry, Word::ReversedRail, reversed)?
         } else {

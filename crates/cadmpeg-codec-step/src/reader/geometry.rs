@@ -2719,6 +2719,9 @@ fn decode_tessellated_curve_sets(
     Ok(unplaced)
 }
 
+// resource-cap: MAX_REPOSITIONED_PLACEMENTS = 4
+pub(super) const MAX_REPOSITIONED_PLACEMENTS: usize = 64;
+
 struct TessellatedContainers<'a> {
     exchange: &'a Exchange,
     placements: &'a BTreeMap<u64, (FinitePoint3, UnitVector3, UnitVector3)>,
@@ -2780,7 +2783,9 @@ impl<'a> TessellatedContainers<'a> {
                 let placement = outer
                     .zip(local)
                     .and_then(|(outer, local)| outer.compose(local).ok());
-                if placements.len() < 2 && !placements.contains(&placement) {
+                if placements.len() < MAX_REPOSITIONED_PLACEMENTS
+                    && !placements.contains(&placement)
+                {
                     placements.push(placement);
                 }
             }
@@ -3751,6 +3756,9 @@ fn is_presentation_or_style_record(record: &RawRecord) -> bool {
                 | "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION"
                 | "PRESENTATION_AREA"
                 | "PRESENTATION_VIEW"
+                | "DRAWING_SHEET_REVISION"
+                | "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_AREA"
+                | "MECHANICAL_DESIGN_SHADED_PRESENTATION_AREA"
                 | "PRESENTATION_STYLE_ASSIGNMENT"
                 | "PRESENTATION_STYLE_BY_CONTEXT"
         )

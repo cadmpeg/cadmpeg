@@ -18,6 +18,7 @@ use crate::{fast_map_with_capacity, FastMap};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use cadmpeg_ir::ids::{BodyId, OccurrenceId};
+use cadmpeg_ir::products::placed::{PlacementRefusal, MAX_PLACED_INSTANCES};
 use cadmpeg_ir::products::{
     owner, sole, InstanceState, Occurrence, Placements, Presence, ProductDefinition, Storage,
 };
@@ -221,7 +222,7 @@ pub(crate) fn space<'ir>(
         usize,
         Vec<&'ir Occurrence>,
     )> = VecDeque::from([(occurrence, world, 0, path)]);
-    while let Some((parent_occurrence, placement, depth, path)) = pending.pop_front() {
+    'subtree: while let Some((parent_occurrence, placement, depth, path)) = pending.pop_front() {
         let parent = parent_occurrence.id.as_str();
         let children = owned
             .get(parent_occurrence.prototype.as_str())
@@ -237,6 +238,15 @@ pub(crate) fn space<'ir>(
         }
         for &child in children {
             let child_name = child.id.as_str();
+            if members.len() >= MAX_PLACED_INSTANCES {
+                failure.note(
+                    UnavailableReason::EvaluationWorkExhausted,
+                    child_name,
+                    PlacementRefusal::TooMany.message(),
+                );
+                members.clear();
+                break 'subtree;
+            }
             let mut child_path = path.clone();
             child_path.push(child);
             if presence.absence(&child_path).is_some() {

@@ -7,7 +7,6 @@ use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::planar::{bounds, encloses, polygon_area_twice};
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::FiniteReal;
 
 use super::lift::lifted;
@@ -223,8 +222,7 @@ fn trim_loops(patch: &PatchData, range: [Uv; 2]) -> Result<Vec<Vec<Nurbs<2>>>, S
 }
 
 fn area(polygon: &[Uv]) -> f64 {
-    let points: Vec<Point2> = polygon.iter().map(|[u, v]| Point2::new(*u, *v)).collect();
-    polygon_area_twice(&points).map_or(f64::NAN, FiniteReal::get)
+    polygon_area_twice(polygon).map_or(f64::NAN, FiniteReal::get)
 }
 
 fn outside([low, high]: [Uv; 2], point: Uv) -> bool {

@@ -34,7 +34,7 @@ use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::names::{NameKind, NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{Sketch, SketchPlane};
 use cadmpeg_ir::design::ops::swept::{
@@ -133,13 +133,41 @@ fn unread<O: MemberOrder>(native: Option<&str>, anchor: &Anchor) -> Selection<O>
 
 fn name_pick(object: &str, part: Option<&str>) -> Option<Picked> {
     let name = part.map_or_else(|| object.to_owned(), |part| format!("{object}.{part}"));
-    Some(pick(
-        PickTarget::Native { within: None },
-        Some(NativeName {
-            codec: cadmpeg_ir::codec_id!("fcstd"),
-            value: NativeNameValue::Text(NonBlankString::new(name)?),
+    crate::facts::native_pick(None, &name)
+}
+
+fn geometry_limit<Q>(
+    selection: &ReadSelection,
+    offset: Option<Length>,
+    offset_name: &str,
+    stating: &Stating<'_>,
+    on_plane: impl FnOnce(Construction<kinds::Plane>, Length, &str) -> Construction<kinds::Plane>,
+) -> Limit<Q> {
+    let offset = offset.filter(|value| value.get() != 0.0);
+    match stating.end_plane(selection) {
+        Some(plane) => Limit::ToPlane(match offset {
+            Some(value) => on_plane(plane, value, offset_name),
+            None => plane,
         }),
-    ))
+        None => Limit::ToGeometry {
+            target: stating.ordered_selection(selection),
+            offset: offset.map(|value| {
+                LimitOffset::Translated(stating.dimension(offset_name, value, value.get()))
+            }),
+            extend: None,
+            far: None,
+        },
+    }
+}
+
+/// The span of a feature that runs to both sides of its sketch, where the limit
+/// is an amount or the whole part.
+fn symmetric_span<Q: Clone>(limit: &Limit<Q>) -> Option<Span<Q>> {
+    match limit {
+        Limit::Amount(amount) => Some(Span::symmetric(amount.clone(), SymmetricMeasure::Total)),
+        Limit::ThroughAll => Some(Span::each_side(Limit::ThroughAll)),
+        _ => None,
+    }
 }
 
 fn picked(
@@ -211,15 +239,16 @@ fn flag(
     name: &str,
     value: bool,
 ) -> Dimension<bool> {
-    parameters
+    let candidates = parameters
         .get(&(feature, name))
         .into_iter()
         .flatten()
         .copied()
-        .find(|p| matches!(p.value, Some(ParameterValue::Boolean(v)) if v == value))
-        .map_or(Dimension::Literal(value), |p| {
-            Dimension::Parameter(p.id.clone())
-        })
+        .filter_map(|p| match p.value {
+            Some(ParameterValue::Boolean(v)) => Some((&p.id, v)),
+            _ => None,
+        });
+    super::sketches::bind_flag(candidates, value)
 }
 
 pub(super) struct Context<'a> {
@@ -767,11 +796,10 @@ impl Stating<'_> {
             },
         ) = (sketch, &link.line)
         {
-            let native = NativeName {
-                codec: cadmpeg_ir::codec_id!("fcstd"),
-                value: NativeNameValue::Text(NonBlankString::new(name.to_owned())?),
-            };
-            return Some(pick(PickTarget::SketchEntity(entity.clone()), Some(native)));
+            return Some(pick(
+                PickTarget::SketchEntity(entity.clone()),
+                crate::facts::native_name(name),
+            ));
         }
         let frame = match target {
             ReadTarget::Datum(feature) if self.context.is_frame(feature) => Some(feature),

@@ -235,6 +235,52 @@ pub(super) fn native_bool(value: bool) -> u8 {
     }
 }
 
+pub(super) fn sketch_line_scalars(
+    start: [f64; 3],
+    delta: [f64; 3],
+    direction: [f64; 3],
+    normal: [f64; 3],
+) -> [f64; 12] {
+    [
+        start[0],
+        start[1],
+        start[2],
+        delta[0],
+        delta[1],
+        delta[2],
+        direction[0],
+        direction[1],
+        direction[2],
+        normal[0],
+        normal[1],
+        normal[2],
+    ]
+}
+
+pub(super) fn sketch_arc_scalars(
+    center: [f64; 3],
+    normal: [f64; 3],
+    reference: [f64; 3],
+    radius: f64,
+    start_angle: f64,
+    end_angle: f64,
+) -> [f64; 12] {
+    [
+        center[0],
+        center[1],
+        center[2],
+        normal[0],
+        normal[1],
+        normal[2],
+        reference[0],
+        reference[1],
+        reference[2],
+        radius,
+        start_angle,
+        end_angle,
+    ]
+}
+
 /// The twelve stored doubles of a sketch line or arc (f3d.md §3.1): a line as
 /// start, extent, direction and normal, an arc as center, normal, reference
 /// direction, radius and angles.
@@ -248,20 +294,20 @@ pub(super) fn sketch_curve_scalars(geometry: &SketchCurveGeometry) -> Option<[f6
         } => {
             let (start, end) = (start.get(), end.get());
             let (direction, normal) = (direction.as_raw(), normal.as_raw());
-            Some([
-                start.x / LEN_TO_MM,
-                start.y / LEN_TO_MM,
-                start.z / LEN_TO_MM,
-                (end.x - start.x) / LEN_TO_MM,
-                (end.y - start.y) / LEN_TO_MM,
-                (end.z - start.z) / LEN_TO_MM,
-                direction.x,
-                direction.y,
-                direction.z,
-                normal.x,
-                normal.y,
-                normal.z,
-            ])
+            Some(sketch_line_scalars(
+                [
+                    start.x / LEN_TO_MM,
+                    start.y / LEN_TO_MM,
+                    start.z / LEN_TO_MM,
+                ],
+                [
+                    (end.x - start.x) / LEN_TO_MM,
+                    (end.y - start.y) / LEN_TO_MM,
+                    (end.z - start.z) / LEN_TO_MM,
+                ],
+                [direction.x, direction.y, direction.z],
+                [normal.x, normal.y, normal.z],
+            ))
         }
         SketchCurveGeometry::Arc {
             center,
@@ -273,23 +319,110 @@ pub(super) fn sketch_curve_scalars(geometry: &SketchCurveGeometry) -> Option<[f6
         } => {
             let (center, normal) = (center.as_raw(), normal.as_raw());
             let reference = reference_direction.as_raw();
-            Some([
-                center.x / LEN_TO_MM,
-                center.y / LEN_TO_MM,
-                center.z / LEN_TO_MM,
-                normal.x,
-                normal.y,
-                normal.z,
-                reference.x,
-                reference.y,
-                reference.z,
+            Some(sketch_arc_scalars(
+                [
+                    center.x / LEN_TO_MM,
+                    center.y / LEN_TO_MM,
+                    center.z / LEN_TO_MM,
+                ],
+                [normal.x, normal.y, normal.z],
+                [reference.x, reference.y, reference.z],
                 radius.get() / LEN_TO_MM,
                 start_angle.get(),
                 end_angle.get(),
-            ])
+            ))
         }
         _ => None,
     }
+}
+
+pub(super) fn plane_record_fields(
+    origin: [f64; 3],
+    normal: [f64; 3],
+    u_axis: [f64; 3],
+    u_scale: f64,
+) -> ([f64; 3], [f64; 3], [f64; 3]) {
+    (
+        origin.map(|v| v / LEN_TO_MM),
+        normal,
+        u_axis.map(|v| v * u_scale),
+    )
+}
+
+pub(super) fn sphere_record_fields(
+    center: [f64; 3],
+    axis: [f64; 3],
+    ref_direction: [f64; 3],
+    radius: f64,
+) -> ([f64; 3], f64, [f64; 3], [f64; 3]) {
+    (
+        center.map(|v| v / LEN_TO_MM),
+        radius / LEN_TO_MM,
+        ref_direction,
+        axis,
+    )
+}
+
+pub(super) fn torus_record_fields(
+    center: [f64; 3],
+    axis: [f64; 3],
+    ref_direction: [f64; 3],
+    major_radius: f64,
+    minor_radius: f64,
+) -> ([f64; 3], [f64; 3], f64, f64, [f64; 3]) {
+    (
+        center.map(|v| v / LEN_TO_MM),
+        axis,
+        major_radius / LEN_TO_MM,
+        minor_radius / LEN_TO_MM,
+        ref_direction,
+    )
+}
+
+pub(super) fn cone_record_fields(
+    origin: [f64; 3],
+    axis: [f64; 3],
+    ref_direction: [f64; 3],
+    radius: f64,
+    ratio: f64,
+    half_angle: f64,
+    [sine_sign, cosine_sign]: [f64; 2],
+) -> ([f64; 3], [f64; 3], [f64; 3], f64, f64, f64, f64) {
+    let scaled_radius = radius / LEN_TO_MM;
+    let native_axis = if half_angle > 0.0 && sine_sign * cosine_sign < 0.0 {
+        axis.map(|v| -v)
+    } else {
+        axis
+    };
+    (
+        origin.map(|v| v / LEN_TO_MM),
+        native_axis,
+        ref_direction.map(|v| v * scaled_radius),
+        ratio,
+        sine_sign * half_angle.sin(),
+        cosine_sign * half_angle.cos(),
+        scaled_radius,
+    )
+}
+
+pub(super) fn reversed_curve_ids(
+    edges: &[cadmpeg_ir::topology::Edge],
+    edge_sense: impl Fn(&cadmpeg_ir::topology::Edge) -> cadmpeg_ir::topology::Sense,
+) -> std::collections::HashSet<&cadmpeg_ir::ids::CurveId> {
+    let mut reversed = std::collections::HashSet::new();
+    let mut forward = std::collections::HashSet::new();
+    for edge in edges {
+        let Some(curve) = edge.curve() else {
+            continue;
+        };
+        if edge_sense(edge) == cadmpeg_ir::topology::Sense::Reversed {
+            reversed.insert(curve);
+        } else {
+            forward.insert(curve);
+        }
+    }
+    reversed.retain(|curve| !forward.contains(curve));
+    reversed
 }
 
 pub(super) fn unique_knot_count(knots: &[f64]) -> usize {

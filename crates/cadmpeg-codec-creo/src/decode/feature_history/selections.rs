@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature edge selection and generated result-edge identity.
 
-use super::axes::model_feature_ids;
+use super::super::producer_index::ProducerIndex;
+use super::axes::model_feature_order;
 use super::dependencies::{
-    agreed_else_replay, agreed_feature_replay_edge_ids, agreed_feature_replay_geometry_ids,
-    has_named_ids, AffectedSource,
+    agreed_else_replay, agreed_feature_record_ids, has_named_ids, AffectedSource,
 };
 use super::outputs::CommaList;
 use crate::container::ContainerScan;
 use crate::decode::operation::Edges;
 use crate::feature::rows::AffectedIdKind;
-use cadmpeg_core::decode::unique_index;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
+use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::EdgeId;
 use std::collections::{BTreeMap, BTreeSet};
@@ -31,7 +31,14 @@ pub(in super::super) fn feature_edge_selection(
         &scan.features.affected_ids,
         feature_id,
         AffectedIdKind::Edges,
-        || agreed_feature_replay_edge_ids(&scan.features.replay_affected_ids, feature_id),
+        || {
+            agreed_feature_record_ids(
+                &scan.features.replay_affected_ids,
+                feature_id,
+                |record| record.feature_id,
+                |record| record.edge_ids.as_slice(),
+            )
+        },
     );
     let (ids, namespace) = if let Some((ids, source)) = affected {
         let namespace = match source {
@@ -85,9 +92,11 @@ pub(in super::super) fn feature_edge_selection(
     }
     Ok(Some(
         match generated_entity_refs(
+            scan,
+            NameKind::Edge,
+            feature_id,
             ids,
-            &scan.curves.topology_rows,
-            &model_feature_ids(scan)?,
+            &model_feature_order(scan)?,
             &feature_result_edge_ids_by_feature(&scan.curves.topology_rows),
         )? {
             Some(edges) => Edges::generated(edges, native),
@@ -123,9 +132,11 @@ pub(in super::super) fn feature_face_selection(
     let native = native_ids(namespace, feature_id, ids);
     if !ids.is_empty() && ids.iter().all(|id| is_input_surface(scan, feature_id, *id)) {
         if let Some(faces) = generated_entity_refs(
+            scan,
+            NameKind::Surface,
+            feature_id,
             ids,
-            &scan.surfaces.rows,
-            &model_feature_ids(scan)?,
+            &model_feature_order(scan)?,
             &feature_result_surface_ids_by_feature(
                 &scan.features.entity_tables,
                 &scan.surfaces.rows,
@@ -161,26 +172,12 @@ pub(super) fn faces_by_id(
     Faces::Native(native)
 }
 
-pub(in super::super) trait GeneratedRow {
-    fn entity_and_feature(&self) -> (u32, u32);
-}
-
-impl GeneratedRow for crate::surface::SurfaceRow {
-    fn entity_and_feature(&self) -> (u32, u32) {
-        (self.id, self.feature_id)
-    }
-}
-
-impl GeneratedRow for crate::curve::CurveTopologyRow {
-    fn entity_and_feature(&self) -> (u32, u32) {
-        (self.id, self.feature_id)
-    }
-}
-
-pub(in super::super) fn generated_entity_refs<R: GeneratedRow>(
+pub(in super::super) fn generated_entity_refs(
+    scan: &ContainerScan,
+    kind: NameKind,
+    holder_feature_id: u32,
     ids: &[u32],
-    rows: &[R],
-    available_features: &BTreeSet<IrFeatureId>,
+    feature_order: &BTreeMap<IrFeatureId, usize>,
     result_ids: &BTreeMap<u32, Vec<u32>>,
 ) -> Result<Option<Vec<(IrFeatureId, u32)>>, CodecError> {
     let mut wanted = BTreeSet::new();
@@ -189,19 +186,20 @@ pub(in super::super) fn generated_entity_refs<R: GeneratedRow>(
             return Ok(None);
         }
     }
-    let producers = unique_index(
-        rows.iter()
-            .map(GeneratedRow::entity_and_feature)
-            .filter(|(id, _)| wanted.contains(id)),
-    );
+    let holder = IrFeatureId::mint(format!("creo:model:feature#{holder_feature_id}"))
+        .map_err(|_| CodecError::Malformed("constructed Creo feature ID is invalid".into()))?;
+    let holder_position = feature_order.get(&holder).copied();
+    let producers = ProducerIndex::among(scan, |id| wanted.contains(&id));
     let mut generated = Vec::new();
     for &id in ids {
-        let Some(&Some(feature_id)) = producers.get(&id) else {
+        let Some(feature_id) = producers.producer(kind, id) else {
             return Ok(None);
         };
         let feature = IrFeatureId::mint(format!("creo:model:feature#{feature_id}"))
             .map_err(|_| CodecError::Malformed("constructed Creo feature ID is invalid".into()))?;
-        if !available_features.contains(&feature)
+        if feature_order
+            .get(&feature)
+            .is_none_or(|&position| holder_position.is_some_and(|holder| position >= holder))
             || !result_ids
                 .get(&feature_id)
                 .is_some_and(|ids| ids.contains(&id))
@@ -216,41 +214,71 @@ pub(in super::super) fn generated_entity_refs<R: GeneratedRow>(
 pub(super) fn feature_result_edge_ids_by_feature(
     rows: &[crate::curve::CurveTopologyRow],
 ) -> BTreeMap<u32, Vec<u32>> {
-    let mut feature_ids = rows
-        .iter()
-        .map(|row| row.feature_id)
-        .collect::<BTreeSet<_>>();
     let unique = cadmpeg_core::decode::unique_keys(rows.iter().map(|row| row.id));
-    for row in rows {
-        if !unique.contains(&row.id) {
-            feature_ids.remove(&row.feature_id);
-        }
-    }
     let mut by_feature = BTreeMap::<u32, Vec<u32>>::new();
-    for row in rows
-        .iter()
-        .filter(|row| feature_ids.contains(&row.feature_id))
-    {
-        let edge_ids = by_feature.entry(row.feature_id).or_default();
-        edge_ids.push(row.id);
+    for row in rows {
+        if unique.contains(&row.id) {
+            by_feature.entry(row.feature_id).or_default().push(row.id);
+        }
     }
     by_feature
 }
 
-pub(in super::super) fn agreed_feature_geometry_ids<'a>(
-    affected_ids: &'a [crate::feature::rows::FeatureAffectedIds],
-    replay_affected_ids: &'a [crate::feature::rows::FeatureReplayAffectedIds],
-    feature_id: u32,
-) -> Option<&'a [u32]> {
-    affected_geometry(affected_ids, replay_affected_ids, feature_id).map(|(ids, _)| ids)
-}
-
-fn affected_geometry<'a>(
+pub(in super::super) fn affected_geometry<'a>(
     affected_ids: &'a [crate::feature::rows::FeatureAffectedIds],
     replay_affected_ids: &'a [crate::feature::rows::FeatureReplayAffectedIds],
     feature_id: u32,
 ) -> Option<(&'a [u32], AffectedSource)> {
     agreed_else_replay(affected_ids, feature_id, AffectedIdKind::Geometry, || {
-        agreed_feature_replay_geometry_ids(replay_affected_ids, feature_id)
+        agreed_feature_record_ids(
+            replay_affected_ids,
+            feature_id,
+            |record| record.feature_id,
+            |record| record.geometry_ids.as_slice(),
+        )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        feature_result_edge_ids_by_feature, generated_entity_refs, BTreeMap, IrFeatureId, NameKind,
+    };
+    use crate::test_support::curve_topology_row;
+
+    #[test]
+    fn duplicate_edge_id_poisons_only_that_edge_not_whole_feature() {
+        let rows = [
+            curve_topology_row(100, 1, [0, 0]),
+            curve_topology_row(200, 1, [0, 0]),
+            curve_topology_row(200, 2, [0, 0]),
+        ];
+        let by_feature = feature_result_edge_ids_by_feature(&rows);
+        assert_eq!(by_feature.get(&1), Some(&vec![100]));
+        assert_eq!(by_feature.get(&2), None);
+    }
+
+    #[test]
+    fn only_a_feature_before_the_holder_generated_what_the_holder_selects() {
+        let scan = crate::test_support::one_surface_feature_scan(
+            10,
+            crate::feature::schema::SchemaClass::Surface,
+            crate::surface::SurfaceKind::Plane,
+        );
+        let id = |feature: u32| {
+            IrFeatureId::mint(format!("creo:model:feature#{feature}")).expect("feature id")
+        };
+        let results = BTreeMap::from([(10, vec![7])]);
+        for (order, found) in [
+            (vec![10, 20], true),
+            (vec![20, 10], false),
+            (vec![10], true),
+            (vec![20], false),
+        ] {
+            let order = order.into_iter().map(id).zip(0..).collect();
+            let faces = generated_entity_refs(&scan, NameKind::Surface, 20, &[7], &order, &results)
+                .expect("references");
+            assert_eq!(faces, found.then(|| vec![(id(10), 7)]), "{order:?}");
+        }
+    }
 }

@@ -32,6 +32,7 @@ use cadmpeg_ir::ids::{
     ProceduralCurveId, ProceduralSurfaceId, RegionId, ShellId, SurfaceId, UnknownId, VertexId,
 };
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::topology::shell_components::{Join, ShellArenas};
 use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
@@ -40,7 +41,6 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::unknown::part::Cause;
-use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, SourceObjectAssociation};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 

@@ -567,7 +567,7 @@ pub struct CommitSession<'ctx, D: BorrowMut<CadIr>> {
 #[derive(Debug)]
 struct CommitState<'ctx, D: BorrowMut<CadIr>> {
     base: D,
-    unknowns: Vec<cadmpeg_ir::unknown::UnknownRecord>,
+    unknowns: Vec<cadmpeg_ir::native::unknown::UnknownRecord>,
     unknown_namespace: Option<&'ctx str>,
     identities: Option<CommittedIdentityIndex>,
     admission: Option<crate::validate::admit::incremental::AdmittedState>,
@@ -610,7 +610,7 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
     }
 
     /// Release the cache and transfer the document and staged source records.
-    pub fn into_parts(self) -> (D, Vec<cadmpeg_ir::unknown::UnknownRecord>) {
+    pub fn into_parts(self) -> (D, Vec<cadmpeg_ir::native::unknown::UnknownRecord>) {
         let Self { state, ctx: _ } = self;
         let CommitState {
             base,
@@ -628,7 +628,7 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
     }
 
     /// Borrow staged source records without constructing native product records.
-    pub fn unknowns(&self) -> &[cadmpeg_ir::unknown::UnknownRecord] {
+    pub fn unknowns(&self) -> &[cadmpeg_ir::native::unknown::UnknownRecord] {
         &self.state.unknowns
     }
 
@@ -651,7 +651,7 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
             .state
             .unknowns
             .get_mut(index)
-            .map(cadmpeg_ir::unknown::UnknownRecord::id_and_links_mut))
+            .map(cadmpeg_ir::native::unknown::UnknownRecord::id_and_links_mut))
     }
 
     /// Expose model arenas for append-only staging. Existing entities and native
@@ -694,7 +694,7 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
     /// Move an owned source population into the session and invalidate cached positions.
     pub fn replace_unknowns(
         &mut self,
-        records: Vec<cadmpeg_ir::unknown::UnknownRecord>,
+        records: Vec<cadmpeg_ir::native::unknown::UnknownRecord>,
     ) -> Result<(), CodecError> {
         self.state.identities = None;
         self.state.unindexed_start = None;
@@ -707,7 +707,7 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
     /// Admit a moved source record and extend a previously built identity cache.
     pub fn push_unknown(
         &mut self,
-        record: cadmpeg_ir::unknown::UnknownRecord,
+        record: cadmpeg_ir::native::unknown::UnknownRecord,
     ) -> Result<(), CodecError> {
         if let Some(index) = &mut self.state.identities {
             index.insert(
@@ -814,7 +814,7 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
         native: cadmpeg_ir::native::Native,
         admit: impl FnOnce(
             &CadIr,
-            &[cadmpeg_ir::unknown::UnknownRecord],
+            &[cadmpeg_ir::native::unknown::UnknownRecord],
         ) -> Result<Result<T, E>, CodecError>,
     ) -> Result<Result<T, E>, CodecError> {
         self.state.ensure_identities()?;
@@ -1068,7 +1068,7 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
 
 fn index_committed_identities(
     base: &CadIr,
-    unknowns: &[cadmpeg_ir::unknown::UnknownRecord],
+    unknowns: &[cadmpeg_ir::native::unknown::UnknownRecord],
     unknown_namespace: Option<&str>,
 ) -> CommittedIdentityIndex {
     let mut identities =
@@ -1117,7 +1117,7 @@ fn index_committed_identities(
 
 fn committed_identity_contains(
     base: &CadIr,
-    unknowns: &[cadmpeg_ir::unknown::UnknownRecord],
+    unknowns: &[cadmpeg_ir::native::unknown::UnknownRecord],
     identities: &CommittedIdentityIndex,
     identity: &str,
 ) -> bool {
@@ -1132,7 +1132,7 @@ fn committed_identity_contains(
 
 fn committed_hash_contains(
     base: &CadIr,
-    unknowns: &[cadmpeg_ir::unknown::UnknownRecord],
+    unknowns: &[cadmpeg_ir::native::unknown::UnknownRecord],
     identities: &CommittedIdentityIndex,
     hash: u64,
     identity: &str,

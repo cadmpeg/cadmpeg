@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::hash::Hash;
 
+use crate::xref::InsertReferenceMatch;
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::products::Occurrence;
 
@@ -30,15 +31,20 @@ pub(crate) fn insert_key(scope: &DesignParameterScope) -> Option<(&str, &str)> {
 
 /// The record that an occurrence of `scope` names, and the key of that
 /// occurrence: the reference that the insert joins, or the scope. An insert
-/// that joins no reference has no key when a reference has the same key.
+/// that joins no reference has no key when a reference has the same key. An
+/// insert that agrees with several references has no occurrence and no key.
 pub(crate) fn placed_insert_key<'a>(
     references: &'a [XrefReference],
     scope: &'a DesignParameterScope,
 ) -> Option<(&'a str, &'a str)> {
     let (id, key) = insert_key(scope)?;
-    if let Some(reference) = crate::xref::component_insert_scope_reference(references, scope) {
-        let own = reference_key(reference).map(|(_, own)| own);
-        return Some((reference.id.as_str(), own.unwrap_or(key)));
+    match crate::xref::component_insert_scope_reference(references, scope) {
+        InsertReferenceMatch::One(reference) => {
+            let own = reference_key(reference).map(|(_, own)| own);
+            return Some((reference.id.as_str(), own.unwrap_or(key)));
+        }
+        InsertReferenceMatch::Ambiguous(_) => return None,
+        InsertReferenceMatch::None => {}
     }
     let stream = cadmpeg_f3d_native::ids::native_stream(id)?;
     let referenced = references.iter().any(|reference| {

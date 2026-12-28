@@ -49,14 +49,14 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::index::ModelIndex;
 #[cfg(test)]
+use cadmpeg_ir::native::unknown::UnknownRecord;
+#[cfg(test)]
 use cadmpeg_ir::schema::rewrite::typed::IdentityMap;
 use cadmpeg_ir::schema::rewrite::typed::RewriteIdentities;
 use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeCarrier, IncreasingParameterInterval, ParameterInterval, Point, Vertex,
 };
 use cadmpeg_ir::units::Tolerances;
-#[cfg(test)]
-use cadmpeg_ir::unknown::UnknownRecord;
 
 use crate::geometry_admission::{self, Note, Projection};
 

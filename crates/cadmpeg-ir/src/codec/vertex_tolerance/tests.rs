@@ -2,7 +2,6 @@
 
 use super::{settle, widen};
 use crate::annotations::{AnnotationBuilder, Annotations, StreamHandle};
-use crate::codec::loss::DecodeLossCode;
 use crate::codec::{DecodeBody, DecodeResult, Decoded};
 use crate::examples::unit_cube;
 use crate::geometry::pcurve::{
@@ -10,6 +9,7 @@ use crate::geometry::pcurve::{
 };
 use crate::math::{Point3, Vector3};
 use crate::provenance::Exactness;
+use crate::report::loss::decode::DecodeLossCode;
 use crate::source_fidelity::SourceFidelity;
 use crate::test_support::vertex_tolerance::{
     assert_close, assert_widened_in_deltas, chained_corner_points, delta_vertex_tolerance,

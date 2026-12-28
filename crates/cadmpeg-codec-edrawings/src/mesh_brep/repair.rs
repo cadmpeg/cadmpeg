@@ -9,8 +9,9 @@
 
 use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_usize};
 use cadmpeg_ir::math::array::{add, dot, norm, scale, sub};
+use cadmpeg_ir::math::point_grid::{neighbor_cells, CellGrid};
 
-use super::geom::{cell_of, corner, to_usize, Cell, Slot, SpatialGrid, V3};
+use super::geom::{corner, to_usize, Slot, V3};
 use super::{adjacency, weld};
 use super::{
     MeshBrepError, MAX_REPAIR_PROBES, MAX_REPAIR_ROUNDS, REPAIR_PROBES_PER_TRIANGLE,
@@ -105,10 +106,9 @@ fn round(
     lengths.sort_unstable_by(f64::total_cmp);
     let median = lengths.get(lengths.len() / 2).copied().unwrap_or(0.0);
     let cell_size = median.max(REPAIR_SAMPLE_CELL_FACTOR * tolerance);
-    let inverse = 1.0 / cell_size;
-    let mut grid = SpatialGrid::with_capacity(vertices.len());
+    let mut grid = CellGrid::new(cell_size);
     for &v in &vertices {
-        grid.insert(cell_of(*positions.slot(to_usize(v)?)?, inverse)?, v)?;
+        grid.push(*positions.slot(to_usize(v)?)?);
     }
 
     let Some(mut budget) = tris
@@ -119,7 +119,7 @@ fn round(
         return Ok(None);
     };
     let mut splits: Vec<(u32, Vec<OnEdge>)> = Vec::new();
-    let mut cells: Vec<Cell> = Vec::new();
+    let mut cells: Vec<[i64; 3]> = Vec::new();
     let mut gathered: Vec<u32> = Vec::new();
     for &he in open {
         let (start, end) = ends(he)?;
@@ -159,32 +159,19 @@ fn round(
             cells.clear();
             for k in 0..=steps {
                 let k_f = f64_from_index(k).ok_or(MeshBrepError::Internal("step index"))?;
-                let home = cell_of(lerp(pu, pv, k_f / steps_f), inverse)?;
-                for dx in -1_i64..=1 {
-                    for dy in -1_i64..=1 {
-                        for dz in -1_i64..=1 {
-                            let (Some(cx), Some(cy), Some(cz)) = (
-                                home[0].checked_add(dx),
-                                home[1].checked_add(dy),
-                                home[2].checked_add(dz),
-                            ) else {
-                                continue;
-                            };
-                            cells.push([cx, cy, cz]);
-                        }
-                    }
-                }
+                let home = grid.cell_of(lerp(pu, pv, k_f / steps_f));
+                cells.extend(neighbor_cells(home));
             }
             cells.sort_unstable();
             cells.dedup();
             gathered.clear();
             for &cell in &cells {
-                for vertex in grid.iter_cell(cell) {
+                for slot in grid.in_cell(cell) {
                     if budget == 0 {
                         return Ok(None);
                     }
                     budget -= 1;
-                    gathered.push(vertex);
+                    gathered.push(*vertices.slot(slot)?);
                 }
             }
             &gathered

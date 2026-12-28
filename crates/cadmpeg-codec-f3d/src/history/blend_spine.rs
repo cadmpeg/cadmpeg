@@ -5,8 +5,8 @@ use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::keyed_rows::{unique_rows, KeyedRows};
 use cadmpeg_f3d_native::history_records::surface_rows::StateRows;
 use cadmpeg_f3d_native::history_records::{
-    AsmHistoricalCurveAxis, AsmHistoricalEdgeSample, AsmHistoricalOptionalCarrierBinding,
-    AsmHistoricalTopology,
+    AsmHistoricalCurveAxis, AsmHistoricalCylinder, AsmHistoricalEdgeSample,
+    AsmHistoricalOptionalCarrierBinding, AsmHistoricalSurfaceAxis, AsmHistoricalTopology,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
 
@@ -138,43 +138,42 @@ fn finite(point: Point3) -> bool {
     point.x.is_finite() && point.y.is_finite() && point.z.is_finite()
 }
 
-fn unique<V: Copy>(rows: &FastMap<i64, Option<V>>, slot: i64) -> Option<V> {
-    rows.get(&slot).copied().flatten()
+pub(super) fn blend_spine_for_carrier(
+    carrier: i64,
+    cylinders: &KeyedRows<'_, AsmHistoricalCylinder>,
+    axes: &KeyedRows<'_, AsmHistoricalSurfaceAxis>,
+    has_radius: bool,
+) -> Option<BlendSpine> {
+    match cylinders.at_most_one(carrier) {
+        Ok(Some(cylinder)) => cylinder
+            .axis
+            .unit()
+            .map(|direction| BlendSpine::Line { direction }),
+        Ok(None) => axes.sole(carrier).and_then(|axis| {
+            if has_radius && finite(axis.origin) {
+                axis.direction.unit().map(|direction| BlendSpine::Circle {
+                    origin: axis.origin,
+                    direction,
+                })
+            } else {
+                None
+            }
+        }),
+        Err(_) => None,
+    }
 }
 
 pub(super) fn blend_spines(result: &AsmHistoricalTopology) -> FastMap<i64, BlendSpine> {
-    let cylinders = unique_rows(
-        result
-            .surface_cylinders
-            .iter()
-            .map(|row| (row.surface, row.axis)),
-    );
-    let axes = unique_rows(
-        result
-            .surface_axes
-            .iter()
-            .map(|row| (row.surface, (row.origin, row.direction))),
-    );
-    let radii = unique_rows(
-        result
-            .surface_radii
-            .iter()
-            .map(|row| (row.surface, row.radius)),
-    );
+    let cylinders = KeyedRows::new(&result.surface_cylinders);
+    let axes = KeyedRows::new(&result.surface_axes);
+    let radii = KeyedRows::new(&result.surface_radii);
     let mut spines = FastMap::with_capacity_and_hasher(
         result.surfaces.len(),
         std::hash::BuildHasherDefault::default(),
     );
     for &surface in &result.surfaces {
-        let spine = match (cylinders.get(&surface), unique(&axes, surface)) {
-            (Some(Some(axis)), _) => axis.unit().map(|direction| BlendSpine::Line { direction }),
-            (None, Some((origin, axis))) if unique(&radii, surface).is_some() && finite(origin) => {
-                axis.unit()
-                    .map(|direction| BlendSpine::Circle { origin, direction })
-            }
-            _ => None,
-        };
-        if let Some(spine) = spine {
+        let has_radius = radii.sole(surface).is_some();
+        if let Some(spine) = blend_spine_for_carrier(surface, &cylinders, &axes, has_radius) {
             spines.insert(surface, spine);
         }
     }

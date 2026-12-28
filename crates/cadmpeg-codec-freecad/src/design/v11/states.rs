@@ -213,6 +213,7 @@ impl Design {
 }
 
 pub(crate) struct NameSources<'a> {
+    pub(crate) schema: crate::persistence::Vocabulary,
     pub(crate) objects: &'a [ObjectRecord],
     pub(crate) properties: &'a [PropertyRecord],
     pub(crate) element_maps: &'a [crate::native::element_map::ElementMapRecord],
@@ -228,6 +229,7 @@ pub(crate) fn state(
     state_ids: &mut SelectionMap<FeatureId, SelectionMap<String, String>>,
 ) -> Result<(), CodecError> {
     let NameSources {
+        schema,
         objects,
         properties,
         element_maps,
@@ -237,7 +239,7 @@ pub(crate) fn state(
         populate_current_names(ir, element_maps, occurrences)?;
         return Ok(());
     }
-    let source = Source::of(objects, properties);
+    let source = Source::of(objects, properties, schema);
     let types = objects
         .iter()
         .map(|object| (object.id().as_str(), object.type_name.as_str()))
@@ -443,12 +445,27 @@ pub(crate) fn state(
                 let Some((key, payload)) = states.get(&(index, member)) else {
                     continue;
                 };
-                let Some(topology) = drained.remove(*key) else {
-                    continue;
-                };
-                if topology.bodies.is_empty() {
+                let topology = drained.remove(*key);
+                if topology
+                    .as_ref()
+                    .is_none_or(|topology| topology.bodies.is_empty())
+                {
+                    let status = source.status(payload.owner);
+                    if status == cadmpeg_ir::design::evaluation::EvaluationStatus::Stale {
+                        ctx.charge_entities(1, "state a FreeCAD Body state")?;
+                        let id = evaluation_id(key)?;
+                        let of =
+                            Evaluated::State(Position::After(Member::Feature(feature.clone())));
+                        evaluations.push(Evaluation {
+                            native_ref: native_record_id(payload.payload.property.clone()),
+                            ..Evaluation::new(id, design.scope.clone(), of, status)
+                        });
+                    }
                     continue;
                 }
+                let Some(topology) = topology else {
+                    continue;
+                };
                 ctx.charge_entities(1, "state a FreeCAD Body state")?;
                 let id = evaluation_id(key)?;
                 let (mut chain, resolved) = base.take().map_or_else(
@@ -2158,18 +2175,24 @@ fn restate_references(
             continue;
         };
         let mut restated = Vec::new();
+        let mut push_unique = |id: cadmpeg_ir::ids::BodyId| {
+            if !restated.contains(&id) {
+                restated.push(id);
+            }
+        };
         for body in named.iter() {
             if let Some(state) = payload_of(body.as_str(), |key| tip_repeats.contains_key(key))
                 .map(|key| tip_repeats[key])
             {
-                restated.extend(current[state].bodies.iter().cloned());
+                for id in &current[state].bodies {
+                    push_unique(id.clone());
+                }
             } else if let Some((id, _)) = rebound.get(body.as_str()) {
-                restated.push(mint(id.clone())?);
+                push_unique(mint(id.clone())?);
             } else if !dropped(body.as_str()) {
-                restated.push(body.clone());
+                push_unique(body.clone());
             }
         }
-        restated.dedup();
         *named = restated;
     }
     let appearances = ir

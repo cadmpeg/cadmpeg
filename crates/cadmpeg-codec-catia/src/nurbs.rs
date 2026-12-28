@@ -8,14 +8,16 @@ use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::eval;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::edge_range::{self, within_domain};
+use cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext;
 use cadmpeg_ir::geometry::nurbs::arc::{ArcPole, RationalArc};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsError, NurbsSurface, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
-use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
-use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+use cadmpeg_ir::geometry::procedural_curves::{DirectedParameterRange, ProceduralCurveDefinition};
+use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
+use cadmpeg_ir::geometry::{CurveGeometry, ProceduralCurve, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::topology::{IncreasingParameterInterval, ParameterInterval};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
 
@@ -886,6 +888,19 @@ impl LaneRefusals {
         );
     }
 
+    pub(crate) fn push_entity_tables_unread(&mut self, unread: usize) {
+        if unread == 0 {
+            return;
+        }
+        self.notes.push(
+            crate::loss::CatiaLossCode::HistoryEntityTablesUnread.note(format!(
+                "{unread} entity table(s) before an object graph have no single reading of their \
+                 entity identities; the graph keeps its object records without the entities, \
+                 and the features that the entities define are absent.",
+            )),
+        );
+    }
+
     pub(crate) fn push_relation_dependencies_bounded(
         &mut self,
         bounded_relations: usize,
@@ -1324,6 +1339,42 @@ pub(crate) fn canonical_model_curve_range(
         }
         _ => Some(range),
     })()
+}
+
+/// The surfaces beside a curve that its definition states.
+pub(crate) const fn support_context(
+    definition: &ProceduralCurveDefinition,
+) -> Option<&IntcurveSupportContext> {
+    match definition {
+        ProceduralCurveDefinition::Intersection { context, .. } => Some(context),
+        ProceduralCurveDefinition::SurfaceCurve { family, .. } => Some(family.context()),
+        _ => None,
+    }
+}
+
+/// Gives the definition of a curve the range of its solved form. A stored
+/// pcurve keeps the range that it had.
+pub(crate) fn set_support_range(procedure: &mut ProceduralCurve, range: ParameterInterval) {
+    let context = support_context(procedure.definition())
+        .filter(|context| context.parameter_range() != range)
+        .and_then(|context| {
+            let stored = DirectedParameterRange::new(context.parameter_range().endpoints());
+            let mut sides = context.sides().clone();
+            for pcurve in sides.iter_mut().filter_map(|side| side.pcurve.as_mut()) {
+                pcurve.parameter_range = pcurve.parameter_range.or(stored.ok());
+            }
+            IntcurveSupportContext::without_discontinuities(sides, range.endpoints()).ok()
+        });
+    if let Some(context) = context {
+        procedure.edit_definition(|definition| match definition {
+            ProceduralCurveDefinition::Intersection { context: held, .. }
+            | ProceduralCurveDefinition::SurfaceCurve {
+                family: SurfaceCurveFamily::Parametric { context: held, .. },
+                ..
+            } => *held = context,
+            _ => {}
+        });
+    }
 }
 
 pub(crate) fn reverse_procedural_definition(

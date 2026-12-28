@@ -550,6 +550,22 @@ mod tests {
         };
         let referenced = occurrence("f3d:model:occurrence#xref-0-0", "f3d:xref:reference#0");
         let inserted = occurrence("f3d:model:occurrence#insert", &scope.id);
+        let references = [reference(None, 0.0), {
+            let mut second = reference(None, 0.0);
+            second.id = "f3d:xref:reference#1".into();
+            second
+        }];
+        assert_eq!(
+            LocalOccurrencePaths::new(
+                &[],
+                &references,
+                &[],
+                std::slice::from_ref(&inserted),
+                std::slice::from_ref(&scope),
+            )
+            .resolve(stream, &[key.to_owned()]),
+            None
+        );
         for (reference, occurrences) in [
             (reference(None, 0.0), vec![referenced.clone()]),
             (
