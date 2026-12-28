@@ -433,7 +433,7 @@ fn face_witness_at(bytes: &[u8], at: usize) -> Option<Witness> {
     })
 }
 
-/// The `0x01 93 42 02` face moniker bytes of a single-face proxy, when the
+/// The `0x01 vv 42 02` face moniker bytes of a single-face proxy, when the
 /// header frames sequentially and states one record.
 pub(crate) fn single_face_moniker(bytes: &[u8]) -> Option<&[u8]> {
     let first_class_at = geometry_at(bytes)?.checked_sub(GEOMETRY_CLASS_BYTES)?;
@@ -457,7 +457,7 @@ fn framed_monikers<'a>(
 
 /// The faces a proxy selects, one pick for each geometry record, and whether
 /// each of them states its surface and their number is the stored one. Two
-/// faces can share one surface, so each pick carries its `0x01 93 42 02`
+/// faces can share one surface, so each pick carries its `0x01 vv 42 02`
 /// moniker when the header frames cleanly, or its object and record index. A
 /// record of another geometry class stays a witnessless named pick and marks
 /// the selection incomplete.
@@ -500,7 +500,7 @@ fn record_name(proxy: &Object<'_>, index: i64) -> NativeName {
 
 /// The edge selection of a round or chamfer proxy. When every record reads
 /// without a 1-to-1 edge moniker and the header frames cleanly as
-/// `SEGetSmoothEdgeSeq` wrappers over `0x02 93 42 02` start-edge monikers,
+/// `SEGetSmoothEdgeSeq` wrappers over `0x02 vv 42 02` start-edge monikers,
 /// returns a G1 tangent-connected rule selection retaining all geometry
 /// witnesses in `resolved`.
 pub(crate) fn dressup_edge_selection<O: MemberOrder>(proxy: &Object<'_>) -> (Selection<O>, bool) {
@@ -637,7 +637,7 @@ pub(crate) fn curve_path(
 
 /// The distinct edges of the records that read, one named pick for each
 /// other record, and whether the proxy states the same number of records as
-/// were parsed. When the header frames sequentially as `0x02 93 42 02` edge
+/// were parsed. When the header frames sequentially as `0x02 vv 42 02` edge
 /// monikers matching the stated geometry record count, each readable pick
 /// preserves that moniker verbatim in `native`.
 fn edge_picks(proxy: &Object<'_>) -> (Vec<Picked>, Vec<Picked>, bool) {

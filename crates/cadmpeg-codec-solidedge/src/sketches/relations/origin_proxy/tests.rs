@@ -558,3 +558,42 @@ fn resolves_projected_2d_line_and_circle_proxies_and_rejects_malformed() {
     .is_none());
     assert!(super::resolve_projected_line(&cluster, &types, &frame, 206).is_none());
 }
+
+#[test]
+fn ref_plane_origin_proxies_resolve_for_every_variant_with_the_high_bit() {
+    use crate::feature_list::ListedIndex;
+
+    let plane = Object {
+        id: 20,
+        form: 1,
+        flags: 0x2000,
+        body: ref_plane_body([0.0, 0.0, 0.0], [0.0, -1.0, 0.0]),
+    };
+    let variants = [
+        (100, 0x80, true),
+        (101, 0x8F, true),
+        (102, 0x93, true),
+        (103, 0x02, false),
+    ];
+    let mut objects = vec![plane];
+    objects.extend(variants.map(|(id, variant, _)| Object {
+        id,
+        form: 0,
+        flags: 0x2000,
+        body: proxy_body([0xC8, 0x04, variant, 0x48, 0x00], 368, 396, 20),
+    }));
+    let (cluster_bytes, map_bytes) = cluster_and_map(&objects);
+    let maps = [(0, SpaceMap::parse(&map_bytes).unwrap())];
+    let cluster = Cluster::parse_many(&cluster_bytes, &maps).unwrap();
+    let classes = ["CLSID_JMTopologyProxy", "ReferencePlaneObject"];
+    let types = TypeTable::parse(&type_table(&classes, &[])).unwrap();
+    let listed = ListedIndex::from_listed(&[]);
+    let frame = xy_frame([0.0, 0.0, 100.0]);
+    for (id, variant, resolves) in variants {
+        assert_eq!(
+            super::resolve_origin_point(&cluster, &types, &listed, &frame, id, 0x20).is_some(),
+            resolves,
+            "variant {variant:#04x}"
+        );
+    }
+}
