@@ -1477,8 +1477,7 @@ fn parse_plugin_list(
         warnings.push_coded(
             crate::loss::RhinoLossCode::SettingsRecordNotTyped,
             format_args!(
-                "settings plugin list record {:#x} with {count} entry/entries was not transferred",
-                PLUGIN_LIST
+                "settings plugin list record {PLUGIN_LIST:#x} with {count} entry/entries was not transferred"
             ),
         );
     }
@@ -1661,14 +1660,20 @@ pub(crate) fn parse_mesh_parameters<'a>(
     ))
 }
 
+struct ParsedSettingsAttributes {
+    page_units: Option<UnitSystem>,
+    model_basepoint: Option<[f64; 3]>,
+    earth_anchor: Option<EarthAnchor>,
+}
+
 fn parse_settings_attributes(
     ctx: &DecodeContext<'_>,
     data: &[u8],
     record: &Record,
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
-) -> Result<(Option<UnitSystem>, Option<[f64; 3]>, Option<EarthAnchor>), FramingError> {
-    let (page_units, model_basepoint, earth_anchor) = read_record_body(data, record, |reader| {
+) -> Result<ParsedSettingsAttributes, FramingError> {
+    let parsed = read_record_body(data, record, |reader| {
         let version = packed(reader)?;
         if version.0 != 1 {
             return Err(FramingError::unsupported(
@@ -1716,16 +1721,19 @@ fn parse_settings_attributes(
                 uuid(reader)?;
             }
         }
-        Ok((page_units, model_basepoint, earth_anchor))
+        Ok(ParsedSettingsAttributes {
+            page_units,
+            model_basepoint,
+            earth_anchor,
+        })
     })?;
     warnings.push_coded(
         crate::loss::RhinoLossCode::SettingsRecordNotTyped,
         format_args!(
-            "settings attributes record {:#x} fields beyond page units, base point, and earth anchor were not transferred",
-            ATTRIBUTES
+            "settings attributes record {ATTRIBUTES:#x} fields beyond page units, base point, and earth anchor were not transferred"
         ),
     );
-    Ok((page_units, model_basepoint, earth_anchor))
+    Ok(parsed)
 }
 
 fn parse_mesh_record(
@@ -2791,13 +2799,13 @@ fn parse_setting(
         PLUGIN_LIST => parse_plugin_list(data, record, archive, warnings),
         UNITS => parse_units(ctx, data, record, warnings).map(|value| settings.units = Some(value)),
         RENDER_MESH | ANALYSIS_MESH => parse_mesh_record(data, record, archive, warnings),
-        ATTRIBUTES => parse_settings_attributes(ctx, data, record, archive, warnings).map(
-            |(page_units, model_basepoint, earth_anchor)| {
-                settings.page_units = page_units;
-                settings.model_basepoint = model_basepoint;
-                settings.earth_anchor = earth_anchor;
-            },
-        ),
+        ATTRIBUTES => {
+            parse_settings_attributes(ctx, data, record, archive, warnings).map(|parsed| {
+                settings.page_units = parsed.page_units;
+                settings.model_basepoint = parsed.model_basepoint;
+                settings.earth_anchor = parsed.earth_anchor;
+            })
+        }
         CURRENT_LAYER => {
             settings.current_layer = Some(short_index(record, "current layer")?);
             Ok(())

@@ -5991,11 +5991,8 @@ fn full_source_attributes(
     if let Some(url) = &settings.model_url {
         text_attribute!("model_url", url);
     }
-    if let Some(basepoint) = settings.model_basepoint {
-        attribute!(
-            "model_basepoint",
-            format_args!("{},{},{}", basepoint[0], basepoint[1], basepoint[2])
-        );
+    if let Some([x, y, z]) = settings.model_basepoint {
+        attribute!("model_basepoint", format_args!("{x},{y},{z}"));
     }
     if let Some(anchor) = &settings.earth_anchor {
         attribute!(

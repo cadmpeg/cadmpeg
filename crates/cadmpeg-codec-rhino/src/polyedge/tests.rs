@@ -205,12 +205,12 @@ fn polyedge_mismatched_parameter_count_is_rejected() {
     let scan = scan_with_objects(&objects);
     let result = crate::decode::decode_for_test(&scan);
     assert!(
-        !result
+        result
             .ir()
             .native
             .namespace_any("rhino")
             .and_then(|ns| ns.arenas().get("features"))
-            .is_some_and(|features| !features.is_empty()),
+            .is_none_or(|features| features.is_empty()),
         "polyedge with 1 segment and 3 joint parameters must not be admitted: {:?}",
         result.report().losses
     );
@@ -219,10 +219,9 @@ fn polyedge_mismatched_parameter_count_is_rejected() {
 #[test]
 fn polyedge_nested_segment_checksum_warning_is_reported() {
     let mut payload = polyedge_payload();
-    // Flip the last byte of the nested segment class-data chunk's CRC (just before class_end).
-    let class_end_len =
-        crate::test_support::test_dump::short_chunk(ArchiveVersion::V8, 0x8002_7fff, 0).len();
-    let target = payload.len() - class_end_len - 1;
+    // Flip a byte inside the nested segment's CLASS_UUID CRC (checked by scan_class_wrapper):
+    // polyedge header (1+4+4+4+48+4+16 = 81) + OPENNURBS_CLASS header (12) + CLASS_UUID header (12) + UUID (16).
+    let target = 81 + 12 + 12 + 16;
     payload[target] ^= 0x01;
     let objects = vec![object_record_with_payload(
         ArchiveVersion::V5,

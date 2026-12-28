@@ -924,6 +924,8 @@ struct MeshBufferSpec<'a> {
     name: &'a str,
 }
 
+pub(crate) type CompressedBuffer<'a> = (Cow<'a, [u8]>, usize);
+
 pub(crate) fn read_compressed_buffer<'a>(
     expand: MeshExpand<'a>,
     reader: &mut BoundedReader<'_>,
@@ -931,7 +933,7 @@ pub(crate) fn read_compressed_buffer<'a>(
     warnings: &mut Diagnostics,
     document_budget: &mut MeshBudget,
     archive: ArchiveVersion,
-) -> Result<Option<(Cow<'a, [u8]>, usize)>, GeometryError> {
+) -> Result<Option<CompressedBuffer<'a>>, GeometryError> {
     let declared = usize::try_from(reader.u32()?)
         .map_err(|_| GeometryError::unpositioned("mesh count or index exceeds address space"))?;
     if declared == 0 {

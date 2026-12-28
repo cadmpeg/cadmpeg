@@ -62,6 +62,7 @@ pub(crate) const MESH_MODIFIER_PLUGIN: Uuid = Uuid::from_canonical([
     0xf2, 0x93, 0xde, 0x5c, 0xd1, 0xff, 0x46, 0x7a, 0x9b, 0xd1, 0xca, 0xc8, 0xec, 0x4b, 0x2e, 0x6b,
 ]);
 
+#[allow(clippy::ref_option)] // serde(serialize_with) passes &Option<T>.
 fn serialize_option_uuid<S: serde::Serializer>(
     value: &Option<Uuid>,
     serializer: S,

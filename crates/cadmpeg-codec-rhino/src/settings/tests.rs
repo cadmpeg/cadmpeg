@@ -318,7 +318,11 @@ fn layer_fixture(
     payload.extend(0.0_f64.to_le_bytes());
     payload.push(0);
     payload.extend(id);
-    payload.extend([0x44; 16]);
+    payload.extend(if writer_version.is_some() {
+        [0x44; 16]
+    } else {
+        [0; 16]
+    });
     payload.push(1);
     payload.extend(crc_chunk(
         archive,
@@ -357,7 +361,7 @@ fn unstamped_layer_charges_the_parent_link_stamp_loss() {
         unstamped_metadata.layers[0]
             .hierarchy
             .map(|hierarchy| hierarchy.parent_id),
-        Some(Uuid::from_canonical([0x44; 16]))
+        Some(Uuid::nil())
     );
     assert_eq!(
         unstamped_metadata.layers[0]
@@ -753,8 +757,15 @@ fn settings_mesh_plugin_attributes_and_earth_anchor_are_not_silently_dropped() {
     attrs_body.extend(support::anonymous_chunk(archive, 0, &anchor));
     let attrs_rec = support::crc_chunk(archive, 0x2000_8134, &attrs_body);
 
-    let settings_table = support::table(archive, 0x1000_0002, &[mesh_rec, plugin_rec, attrs_rec]);
-    let bytes = support::minimal_document("80", &[settings_table]);
+    let settings_table = support::table(archive, 0x1000_0015, &[mesh_rec, plugin_rec, attrs_rec]);
+    let bytes = support::minimal_document(
+        "80",
+        &[
+            support::table(archive, 0x1000_0014, &[]),
+            settings_table,
+            support::table(archive, 0x1000_0013, &[]),
+        ],
+    );
     let result = crate::RhinoCodec
         .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode settings document");

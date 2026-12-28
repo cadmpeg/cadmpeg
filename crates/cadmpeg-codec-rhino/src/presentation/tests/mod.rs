@@ -1564,25 +1564,24 @@ fn undefined_group_index_member_emits_loss() {
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
     let archive = ArchiveVersion::V8;
-    let mut attrs = support::fixed_attributes(5, 0, Some(true));
-    attrs.extend(support::tagged_attributes(
-        &[(0x02, 99_i32.to_le_bytes().to_vec())], // group index 99
-        0,
-    ));
-    let mut obj_body = support::short_chunk(archive, 0x8000_7fff, 1);
+    let mut group_bytes = 1_i32.to_le_bytes().to_vec();
+    group_bytes.extend(99_i32.to_le_bytes());
+    let attrs = support::tagged_attributes(&[(18, group_bytes)], 0);
+    let mut obj_body = support::short_chunk(archive, 0x0200_0071, 1);
     obj_body.extend(support::class_wrapper(
         archive,
         support::POINT_CLASS,
         &support::point_payload([1.0, 2.0, 3.0]),
     ));
-    obj_body.extend(support::crc_chunk(archive, 0x2000_8071, &attrs));
-    obj_body.extend(support::short_chunk(archive, 0x8002_7fff, 0));
+    obj_body.extend(support::crc_chunk(archive, 0x0200_8072, &attrs));
+    obj_body.extend(support::short_chunk(archive, 0x8200_007f, 0));
     let obj_rec = support::long_chunk(archive, 0x2000_8070, &obj_body);
     let bytes = support::minimal_document(
         "80",
         &[
-            support::table(archive, 0x1000_0002, &[support::units_record(archive, 2)]),
-            support::table(archive, 0x1000_0010, &[obj_rec]),
+            support::table(archive, 0x1000_0014, &[]),
+            support::table(archive, 0x1000_0015, &[support::units_record(archive, 2)]),
+            support::table(archive, 0x1000_0013, &[obj_rec]),
         ],
     );
     let result = crate::RhinoCodec
@@ -1696,10 +1695,18 @@ fn windows_bitmap_corrupted_crc_emits_integrity_failure() {
     .to_wire();
     let rec = support::crc_chunk(
         archive,
-        0x2000_8079,
+        0x2000_8090,
         &support::class_wrapper(archive, windows_bitmap_wire, &payload),
     );
-    let bytes = support::minimal_document("80", &[support::table(archive, 0x1000_0024, &[rec])]);
+    let bytes = support::minimal_document(
+        "80",
+        &[
+            support::table(archive, 0x1000_0014, &[]),
+            support::table(archive, 0x1000_0015, &[]),
+            support::table(archive, 0x1000_0016, &[rec]),
+            support::table(archive, 0x1000_0013, &[]),
+        ],
+    );
     let result = crate::RhinoCodec
         .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode");
@@ -1754,8 +1761,10 @@ fn inch_texture_mapping_scales_primitive_transform_to_millimeters() {
     let bytes = support::minimal_document(
         "80",
         &[
-            support::table(archive, 0x1000_0002, &[support::units_record(archive, 8)]), // inches
+            support::table(archive, 0x1000_0014, &[]),
+            support::table(archive, 0x1000_0015, &[support::units_record(archive, 8)]), // inches
             support::table(archive, 0x1000_0025, &[rec]),
+            support::table(archive, 0x1000_0013, &[]),
         ],
     );
     let result = crate::RhinoCodec

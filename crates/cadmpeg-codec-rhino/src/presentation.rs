@@ -874,6 +874,7 @@ struct LayerHierarchyPresentation {
     expanded: Option<bool>,
 }
 
+#[allow(clippy::ref_option)] // serde(serialize_with) passes &Option<T>.
 fn serialize_layer_plot_color<S: serde::Serializer>(
     value: &Option<settings::LayerPlot>,
     serializer: S,
@@ -3092,17 +3093,29 @@ fn parse_dimstyle_scale_value(
 
 const DIMSTYLE_NO_ARROW_BLOCK_UUIDS_MAX_VERSION: i64 = 2_348_833_437;
 
-fn dimension_style_controls(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    data: &[u8],
-    reader: &mut BoundedReader<'_>,
+struct DimStyleControlsInput<'a> {
+    ctx: &'a cadmpeg_core::decode::DecodeContext<'a>,
+    data: &'a [u8],
     archive: ArchiveVersion,
     writer_version: Option<i64>,
     scale: MillimeterScale,
     minor: i32,
+}
+
+fn dimension_style_controls(
+    input: DimStyleControlsInput<'_>,
+    reader: &mut BoundedReader<'_>,
     child_ranges: &mut Vec<Range<usize>>,
     warnings: &mut Diagnostics,
 ) -> Result<DimensionControlEntries, FramingError> {
+    let DimStyleControlsInput {
+        ctx,
+        data,
+        archive,
+        writer_version,
+        scale,
+        minor,
+    } = input;
     let mut values = DimensionControlEntries::default();
     macro_rules! put {
         ($name:literal, $value:expr) => {{
@@ -3635,13 +3648,15 @@ fn parse_dimension_style(
     let parent = uuid(&mut reader)?;
     let mut child_ranges = vec![component_range];
     let controls = dimension_style_controls(
-        ctx,
-        data,
+        DimStyleControlsInput {
+            ctx,
+            data,
+            archive,
+            writer_version,
+            scale,
+            minor: version.1,
+        },
         &mut reader,
-        archive,
-        writer_version,
-        scale,
-        version.1,
         &mut child_ranges,
         warnings,
     )?;
@@ -3968,16 +3983,26 @@ fn bitmap_buffer(
     Ok((start..reader.position(), uncompressed_byte_len))
 }
 
-fn parse_windows_bitmap(
-    expand: crate::mesh::MeshExpand<'_>,
-    data: &[u8],
+struct WindowsBitmapInput {
     range: Range<usize>,
     class_uuid: Uuid,
     archive: ArchiveVersion,
     source_offset: usize,
+}
+
+fn parse_windows_bitmap(
+    expand: crate::mesh::MeshExpand<'_>,
+    data: &[u8],
+    input: WindowsBitmapInput,
     budget: &mut crate::mesh::MeshBudget,
     warnings: &mut Diagnostics,
 ) -> Result<WindowsBitmapRecord, FramingError> {
+    let WindowsBitmapInput {
+        range,
+        class_uuid,
+        archive,
+        source_offset,
+    } = input;
     let mut reader = BoundedReader::new(data, range.start, range.end)?;
     let file_path = if class_uuid == WINDOWS_BITMAP_EX {
         if reader.u8()? >> 4 != 1 {
@@ -5022,10 +5047,12 @@ pub(crate) fn install(
                             parse_windows_bitmap(
                                 expand,
                                 scan.data,
-                                class.class_data_range,
-                                class.class_uuid,
-                                scan.archive,
-                                record.range.start,
+                                WindowsBitmapInput {
+                                    range: class.class_data_range,
+                                    class_uuid: class.class_uuid,
+                                    archive: scan.archive,
+                                    source_offset: record.range.start,
+                                },
                                 &mut bitmap_budget,
                                 &mut warnings,
                             ),
