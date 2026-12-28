@@ -12,7 +12,6 @@ use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::ids::{CoedgeId, EdgeId, VertexId};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{
     AnchoredVertexUse, Coedge, Edge, Loop, LoopBoundary, LoopRing, PcurveUse,

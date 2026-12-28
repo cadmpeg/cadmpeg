@@ -21,7 +21,6 @@ use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLa
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::FinitePoint2;
 
 pub(super) const DOMAIN_END_SLACK: f64 = 1e-12;
 const CONSTANT_COORDINATE_SPREAD: f64 = 1e-12;

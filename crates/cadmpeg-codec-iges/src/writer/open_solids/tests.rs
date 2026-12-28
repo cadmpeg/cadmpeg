@@ -2,7 +2,8 @@
 
 use cadmpeg_ir::examples::{add_document_root, unit_cube};
 use cadmpeg_ir::ids::CurveId;
-use cadmpeg_ir::topology::{BodyKind, CoedgeUseCurve, ParameterInterval};
+use cadmpeg_ir::scalar::ParameterInterval;
+use cadmpeg_ir::topology::{BodyKind, CoedgeUseCurve};
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::losses::charged;
 
