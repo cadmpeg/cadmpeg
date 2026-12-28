@@ -148,7 +148,8 @@ fn decode_maps_absolute_arc_parameters_to_the_neutral_domain() {
         .find(|edge| edge.id.as_str() == "iges:model:edge#D3")
         .expect("offset arc");
     assert_eq!(
-        edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+        edge.param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([0.0, std::f64::consts::FRAC_PI_2])
     );
     let start = result
@@ -349,5 +350,94 @@ fn an_offset_of_a_source_that_no_pass_projects_keeps_its_own_charge() {
         dropped_ids(&given_up.message).is_empty(),
         "{}",
         given_up.message
+    );
+}
+
+#[test]
+fn uniform_offset_circle_refuses_non_coplanar_tilted_normal() {
+    let tilt = 1.0e-5_f64;
+    let bytes = offset_file_with_source(
+        "100",
+        b"100,0,0,0,1000,0,1000,0;",
+        format!(
+            "130,1,1,0,,,0.5,,,,{},0,{},0,1.5707963267948966;",
+            tilt.sin(),
+            tilt.cos()
+        )
+        .as_bytes(),
+    );
+    let result = decode(bytes);
+    assert!(
+        result
+            .ir()
+            .geometry
+            .curves
+            .iter()
+            .all(|curve| curve.id.as_str() != "iges:model:curve#D3"),
+        "expected tilted circle offset to be refused"
+    );
+}
+
+#[test]
+fn zero_distance_uniform_offset_on_nurbs_keeps_source_curve() {
+    let bytes = offset_file_with_source(
+        "126",
+        b"126,1,1,0,0,1,0,0,0,1,1,1,1,0,0,0,1,0,0,0,1,0,0,1;",
+        b"130,1,1,0,,,0.0,,,,0,0,1,0,1;",
+    );
+    let result = decode(bytes);
+    let source = result
+        .ir()
+        .geometry
+        .curves
+        .iter()
+        .find(|curve| curve.id.as_str() == "iges:model:curve#D1")
+        .expect("source NURBS curve");
+    let offset = result
+        .ir()
+        .geometry
+        .curves
+        .iter()
+        .find(|curve| curve.id.as_str() == "iges:model:curve#D3")
+        .expect("offset NURBS curve");
+    assert_eq!(
+        offset.geometry.solved(),
+        source.geometry.solved(),
+        "expected zero-distance offset to preserve source NURBS geometry, losses={:#?}",
+        result.report().losses
+    );
+}
+
+#[test]
+fn offset_arc_interval_end_accepts_stated_rounding_and_refuses_outside() {
+    let accepted = decode(offset_file_with_source(
+        "100",
+        b"100,0,0,0,10,0,9.993908270191,0.348994967025;",
+        b"130,1,1,0,,,0.5,,,,0,0,1,0,0.0349065850398866;",
+    ));
+    assert!(
+        accepted
+            .ir()
+            .geometry
+            .curves
+            .iter()
+            .any(|curve| curve.id.as_str() == "iges:model:curve#D3"),
+        "losses={:#?}",
+        accepted.report().losses
+    );
+
+    let refused = decode(offset_file_with_source(
+        "100",
+        b"100,0,0,0,10,0,9.993908270191,0.348994967025;",
+        b"130,1,1,0,,,0.5,,,,0,0,1,0,0.05;",
+    ));
+    assert!(
+        refused
+            .ir()
+            .geometry
+            .curves
+            .iter()
+            .all(|curve| curve.id.as_str() != "iges:model:curve#D3"),
+        "expected TT2=0.05 to be refused"
     );
 }

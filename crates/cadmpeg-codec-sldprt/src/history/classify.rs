@@ -166,7 +166,7 @@ fn cut_list_quantity_role(feature: &Feature, history_features: &[Feature]) -> Op
 
 const MATE_REFERENCES_TOKEN: &str = "MateReferences";
 
-const END_TAG_SUFFIX: &str = "___EndTag___";
+pub(crate) const END_TAG_SUFFIX: &str = "___EndTag___";
 
 fn mate_reference_role(feature: &Feature, history_features: &[Feature]) -> Option<TreeNodeRole> {
     if !classless_builtin_node(feature) || !feature.xml_tag.eq_ignore_ascii_case("Feature") {
@@ -532,13 +532,11 @@ impl<'a> PrincipalPlanes<'a> {
 
     pub(crate) fn of(&self, feature: &Feature) -> Option<PrincipalPlane> {
         principal_plane_with_siblings(feature, self.features).or_else(|| {
-            let [front, top, right] = self.legacy?;
-            match feature.id.as_str() {
-                id if id == front.id => Some(PrincipalPlane::Front),
-                id if id == top.id => Some(PrincipalPlane::Top),
-                id if id == right.id => Some(PrincipalPlane::Right),
-                _ => None,
-            }
+            let legacy = self.legacy?;
+            PrincipalPlane::ALL
+                .into_iter()
+                .zip(legacy)
+                .find_map(|(plane, candidate)| (candidate.id == feature.id).then_some(plane))
         })
     }
 }

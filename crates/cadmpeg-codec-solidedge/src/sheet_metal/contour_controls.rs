@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Contour-flange variables and end controls (§15.5 and §15.8).
+//! Contour-flange variables and end controls (§15.5 and §15.9).
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::dimension::Dimension;

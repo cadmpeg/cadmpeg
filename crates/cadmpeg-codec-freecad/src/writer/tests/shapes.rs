@@ -3,8 +3,8 @@
 
 use std::io::Cursor;
 
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::analytic::{ConeSurface, ParabolaCurve, SphereSurface, TorusSurface};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{
@@ -52,7 +52,8 @@ fn a_transparency_is_written_as_a_whole_percentage() {
 #[test]
 fn a_suppressed_component_is_omitted() {
     use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-    use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition};
+    use cadmpeg_ir::products::{Occurrence, ProductDefinition};
+    use cadmpeg_ir::ExternalDocument;
 
     let mut ir = solid_cylinder();
     let bodies = vec![ir.geometry.bodies[0].id.clone()];

@@ -48,8 +48,8 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::report::Severity;
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::scalar::{Length, NonNegativeReal};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use cadmpeg_test_support::design;
 use serde_json::Value;
 

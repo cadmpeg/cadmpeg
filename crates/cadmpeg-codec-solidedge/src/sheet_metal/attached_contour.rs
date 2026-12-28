@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Attached contour flanges (§15.8). Lengths are metres in the record.
+//! Attached contour flanges (§15.9). Lengths are metres in the record.
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;

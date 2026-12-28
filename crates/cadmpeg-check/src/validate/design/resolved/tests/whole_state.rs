@@ -13,9 +13,10 @@ use super::cost::history;
 use crate::validate::design::fixture::{design_findings, family_findings};
 use crate::validate::nested_finding;
 use crate::validate::topology::nested;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::evaluation::{EvaluationStatus, StateBase, StateContent, StateDelta};
 use cadmpeg_ir::design::refs::RecordRef;
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{PointId, VertexId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::Point3;
@@ -24,10 +25,10 @@ use cadmpeg_ir::queries::states::state::{RefGraph, State};
 use cadmpeg_ir::queries::states::walk::Bottom;
 use cadmpeg_ir::queries::states::{records, Arena, Located, Resolver};
 use cadmpeg_ir::report::check::{Check, Finding};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::schema::EntitySchema;
 use cadmpeg_ir::test_support::design::{document, id};
 use cadmpeg_ir::test_support::renamed_topology;
-use cadmpeg_ir::units::FinitePoint3;
 
 fn topology(records: &BTreeMap<&str, Located<'_>>) -> Topology {
     let mut topology = Topology::default();

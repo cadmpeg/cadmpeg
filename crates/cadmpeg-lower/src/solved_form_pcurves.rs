@@ -19,7 +19,6 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::arc_chart::ArcChart;
 use cadmpeg_ir::eval::model_surface_point::subset_intervals;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::SubsetSurfaceConstruction;
 use cadmpeg_ir::geometry::{
@@ -28,7 +27,8 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{PcurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::scalar::FiniteVector;
 
 /// The parameter-space curves on a model in the parameters of the records that
 /// a writer writes for their surfaces.

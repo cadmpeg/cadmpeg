@@ -9,9 +9,9 @@ use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::document::SourceMeta;
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{CadIr, ContainerKind, ContainerSummary, SourceFidelity};
 
 use crate::container::{self, Package};
@@ -57,7 +57,7 @@ pub(crate) fn inspect(
     )];
 
     match &opened.package {
-        Package::Bare => Ok(ContainerSummary::classified(
+        Package::Bare => Ok(ContainerSummary::new(
             layers,
             ContainerKind::Iso10303ClearText,
             logical_entries,
@@ -88,7 +88,7 @@ pub(crate) fn inspect(
                 zip.archive.entries().len(),
                 zip.data_start
             ));
-            Ok(ContainerSummary::classified(
+            Ok(ContainerSummary::new(
                 layers,
                 ContainerKind::Iso10303Zip,
                 entries,

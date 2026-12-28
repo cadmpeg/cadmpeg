@@ -7,7 +7,7 @@
 
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use crate::design::face_resolve::placement_origin;
+use crate::design::face_resolve::placement_basis;
 use cadmpeg_f3d_native::history_records::face_points::VertexPositions;
 use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
@@ -30,13 +30,8 @@ pub(super) struct SketchAxes {
 
 impl SketchAxes {
     pub(super) fn of(placement: &DesignSketchPlacement, foot_origin: bool) -> Self {
-        let matrix = placement.transform();
-        let column =
-            |index: usize| Vector3::new(matrix[0][index], matrix[1][index], matrix[2][index]);
-        Self {
-            origin: placement_origin(placement, foot_origin),
-            axes: [column(0), column(1), column(2)],
-        }
+        let (origin, axes) = placement_basis(placement, foot_origin);
+        Self { origin, axes }
     }
 
     fn direction(&self, vector: Vector3) -> Vector3 {
@@ -120,7 +115,13 @@ impl Projection {
             interior,
             end,
         };
-        if 1.0 - axis.z.abs() <= EPS_DIRECTION {
+        if crate::design::face_resolve::parallel_vectors(
+            axis,
+            Vector3::new(0.0, 0.0, 1.0),
+            EPS_DIRECTION,
+        )
+        .is_some()
+        {
             return Some(Self::Arc(Arc {
                 center: flat(center),
                 axis: Vector3::new(0.0, 0.0, axis.z.signum()),
@@ -178,7 +179,12 @@ impl Projection {
                 .map(at);
                 same(center, arc.center)
                     && (radius - arc.radius()).abs() <= EPS_PROJECTION
-                    && 1.0 - normal.as_raw().z.abs() <= EPS_DIRECTION
+                    && crate::design::face_resolve::parallel_vectors(
+                        *normal.as_raw(),
+                        Vector3::new(0.0, 0.0, 1.0),
+                        EPS_DIRECTION,
+                    )
+                    .is_some()
                     && if arc.closed() {
                         same(first, last) && !same(first, middle)
                     } else {

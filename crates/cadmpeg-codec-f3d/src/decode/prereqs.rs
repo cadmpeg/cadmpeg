@@ -1,7 +1,8 @@
 //! Phase 1 of the Design graph: the Design records that geometry and product
 //! projection read.
 //!
-//! Design-intent decoding reads [`ProductPrereqs`] and never writes it.
+//! Design-intent decoding settles the parameter roles of [`ProductPrereqs`]
+//! once it holds the sketch relations, and writes nothing else of it.
 
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::{decode::DecodeContext, CodecError};
@@ -498,7 +499,7 @@ fn read(
     let (design_feature_timelines_result, timeline_losses) = timelines;
     design_record_losses.extend(timeline_losses);
     let design_feature_timelines = match design_feature_timelines_result {
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(error) if error.is_fatal() => return Err(error),
         Ok(mut timelines) => {
             drop_scope_tails(&mut timelines, &design_parameter_scopes);
             Ok(timelines)
@@ -536,10 +537,7 @@ fn read(
         &design_parameter_scopes,
         &mut xref_unread,
     ) {
-        Err(crate::xref::XrefFailure {
-            error: error @ (CodecError::ResourceLimit(_) | CodecError::NotImplemented(_)),
-            ..
-        }) => {
+        Err(crate::xref::XrefFailure { error, .. }) if crate::xref::refuses(&error) => {
             return Err(error);
         }
         other => other,

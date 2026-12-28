@@ -20,8 +20,8 @@ use cadmpeg_ir::design::ops::sketch::{
     Operand, Planar, PlanarCurve, SketchPattern, SketchPatternAxis, SketchPatternDirection,
     SketchPatternInstance, SketchPatternLayout, SketchRelation,
 };
-use cadmpeg_ir::math::planar::same_circle;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::same_circle;
 use cadmpeg_ir::scalar::FiniteReal;
 
 use super::read::ReadEntity;
@@ -37,7 +37,7 @@ use crate::units::MM_PER_CM;
 pub(crate) const TYPE: [u8; 16] = [
     0x63, 0x7d, 0xc9, 0x72, 0x64, 0x4f, 0x10, 0xae, 0x9b, 0xfa, 0x39, 0x8b, 0xe8, 0x61, 0xdd, 0x47,
 ];
-const TOLERANCE_MM: f64 = 1e-5;
+use crate::units::EPS_POINT_MM;
 
 /// A rectangular pattern whose second direction is absent.
 #[derive(Debug, Clone, PartialEq)]
@@ -191,7 +191,7 @@ fn transfer_one<'a>(
     let (reversed, unit) = direction(pattern, raw(pattern.line)?, line)?;
     let (spacing_parameter, spacing) = parameter(token, pattern.spacing_parameter)?;
     let spacing_mm = pattern.spacing_cm.get() * MM_PER_CM;
-    if spacing_mm <= TOLERANCE_MM || (spacing.get() - spacing_mm).abs() > TOLERANCE_MM {
+    if spacing_mm <= EPS_POINT_MM || (spacing.get() - spacing_mm).abs() > EPS_POINT_MM {
         return None;
     }
 
@@ -316,7 +316,7 @@ fn direction(
 
 fn moved(seed: &ReadEntity, copy: &ReadEntity, by: [f64; 2]) -> bool {
     let near = |from: [f64; 2], to: [f64; 2]| {
-        (from[0] + by[0] - to[0]).hypot(from[1] + by[1] - to[1]) <= TOLERANCE_MM
+        (from[0] + by[0] - to[0]).hypot(from[1] + by[1] - to[1]) <= EPS_POINT_MM
     };
     let (Some(seed), Some(copy)) = (&seed.curve.planar, &copy.curve.planar) else {
         return false;
@@ -358,7 +358,7 @@ fn moved(seed: &ReadEntity, copy: &ReadEntity, by: [f64; 2]) -> bool {
             same_circle(
                 (from, from_radius.get()),
                 (to.get(), to_radius.get()),
-                TOLERANCE_MM,
+                EPS_POINT_MM,
             )
         }
         _ => false,

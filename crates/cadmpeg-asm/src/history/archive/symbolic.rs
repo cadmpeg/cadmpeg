@@ -8,7 +8,7 @@
 //! only the slots the walk has changed, so the walk takes `O(changes)` time
 //! and memory whatever the claimed count.
 
-use super::super::{ArchivedIds, DeltaStateView, StateChain, VersionMap};
+use super::super::{DeltaStateView, EntityVersionWalker, VersionMap};
 use crate::fast_hash::FastMap;
 
 /// Slot-to-revision map that is the identity on `0..active_count` except for
@@ -60,6 +60,10 @@ impl SymbolicVersions {
 }
 
 impl VersionMap for SymbolicVersions {
+    fn identity(active_count: i64) -> Self {
+        Self::new(active_count)
+    }
+
     fn contains_slot(&self, slot: i64) -> bool {
         self.get(slot).is_some()
     }
@@ -99,8 +103,7 @@ pub struct BindingCensus {
     pub changed_slots: Option<u64>,
 }
 
-/// Walk the state chain as `EntityVersionWalker` does over a
-/// [`SymbolicVersions`] map and count what history binding admission counts.
+/// Walk the state chain over a [`SymbolicVersions`] map and count what history binding admission counts.
 /// Memory and time are `O(states + changes)`, independent of `active_count`.
 #[must_use]
 pub fn symbolic_binding_census(
@@ -108,26 +111,21 @@ pub fn symbolic_binding_census(
     active_count: i64,
     archived_ids: &[i64],
 ) -> BindingCensus {
-    let chain = StateChain::new(states, DeltaStateView::links);
-    let archived = ArchivedIds::new(archived_ids);
-    let mut versions = SymbolicVersions::new(active_count);
+    let mut walker: EntityVersionWalker<'_, SymbolicVersions> =
+        EntityVersionWalker::over(states, active_count, archived_ids);
     let mut changed_slots = Some(0_u64);
-    let mut sound = chain.complete;
-    for ordinal in chain.ordinals {
+    while let Some(ordinal) = walker.next_step() {
         let state = &states[ordinal];
         if state.next_ref.is_none() {
-            changed_slots = changed_slots.and_then(|total| total.checked_add(versions.len()));
+            changed_slots =
+                changed_slots.and_then(|total| total.checked_add(walker.versions().len()));
         }
         changed_slots = changed_slots.and_then(|total| {
             total.checked_add(cadmpeg_core::decode::u64_from_index(state.changes.len()))
         });
-        if !archived.rewind(&mut versions, &state.changes) {
-            sound = false;
-            break;
-        }
     }
     BindingCensus {
-        complete: sound && versions.is_origin(),
+        complete: walker.complete(),
         changed_slots,
     }
 }

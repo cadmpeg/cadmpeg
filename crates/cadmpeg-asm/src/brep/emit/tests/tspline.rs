@@ -163,7 +163,7 @@ fn assert_untyped(out: &AsmBrep, form_has_no_cache: bool) {
         assert_eq!(
             out.stats
                 .other_record_kinds
-                .get("cached-procedural-surface-untyped"),
+                .get("cached-procedural-surface-untyped:t_spl_sur"),
             Some(&1)
         );
         assert!(matches!(
@@ -195,12 +195,35 @@ fn a_construction_the_neutral_type_refuses_leaves_the_face_and_its_record() {
     }
 }
 
+fn tspline(out: &AsmBrep) -> &cadmpeg_ir::geometry::tsplines::TSplineSurfaceConstruction {
+    match out.procedural_surfaces[0].1.definition() {
+        cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::TSpline {
+            construction,
+        } => construction,
+        other => panic!("not a T-spline: {other:?}"),
+    }
+}
+
 #[test]
 fn decreasing_tspline_ranges_keep_face_and_native_construction() {
+    for ranges in [[2.0, 0.5, 0.0, 1.0], [0.0, 1.0, 2.0, 0.5]] {
+        let spline = record(false, ranges, inline("program"), 0.25);
+        assert_untyped(&decode_face_on(spline), false);
+    }
+}
+
+/// The pair `(1.0, 0.0)` states that a direction records no range
+/// (`asm.md` §6.2, `t_spl_sur`).
+#[test]
+fn a_tspline_direction_without_a_recorded_range_has_no_interval() {
     for revision in [false, true] {
-        for ranges in [[1.0, 0.0, 0.0, 1.0], [0.0, 1.0, 1.0, 0.0]] {
-            let spline = record(revision, ranges, inline("program"), 0.25);
-            assert_untyped(&decode_face_on(spline), revision);
+        for (ranges, recorded) in [
+            ([1.0, 0.0, 0.0, 1.0], [false, true]),
+            ([0.0, 1.0, 1.0, 0.0], [true, false]),
+        ] {
+            let typed = decode_face_on(record(revision, ranges, inline("program"), 0.25));
+            let stored = tspline(&typed).parameter_ranges();
+            assert_eq!(stored.map(|range| range.is_some()), recorded);
         }
     }
 }

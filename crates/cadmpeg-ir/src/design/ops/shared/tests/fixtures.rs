@@ -18,11 +18,11 @@ use crate::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection,
 };
 use crate::math::Point3;
+use crate::scalar::FinitePoint3;
+use crate::scalar::UnitVector3;
 use crate::scalar::{
     Angle, FiniteReal, Fraction, Length, NonNegativeLength, NonNegativeReal, PositiveLength,
 };
-use crate::units::FinitePoint3;
-use crate::units::UnitVector3;
 
 pub(in crate::design::ops) fn id<T>(kind: &str, key: u32) -> T
 where

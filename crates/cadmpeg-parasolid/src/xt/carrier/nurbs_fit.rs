@@ -9,7 +9,7 @@ use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::scalar::FinitePoint2;
 
 pub(crate) fn fit_nurbs_surface_parameter(
     id: &SurfaceId,
@@ -49,8 +49,13 @@ pub(super) fn search_nurbs_surface_parameter(
         if local.is_some() {
             return Ok(local);
         }
-        cadmpeg_ir::eval::nurbs_surface_parameter_within_tolerance_with_budget(
-            ctx, surface, point, seed, tolerance, work,
+        cadmpeg_ir::eval::nurbs_surface_parameter_within_tolerance(
+            ctx,
+            surface,
+            point,
+            seed,
+            tolerance,
+            Some(work),
         )
     })
 }

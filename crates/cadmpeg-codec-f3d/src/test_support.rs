@@ -49,6 +49,7 @@ pub(crate) mod path_carrier;
 pub(crate) mod placed_carriers;
 pub(crate) mod procedural_support;
 pub(crate) mod producers;
+pub(crate) mod recipe_prefix;
 pub(crate) mod record_archive;
 pub(crate) mod region_selection;
 pub(crate) mod reverse_normal;
@@ -654,6 +655,7 @@ pub(crate) mod body_display_fixture;
 pub(crate) mod occurrence_appearance_fixture;
 pub(crate) mod occurrence_pin;
 pub(crate) mod protein_fixture;
+pub(crate) mod rgba_owner_fixture;
 
 pub(crate) mod empty_attribute_occurrences;
 pub(crate) mod fillet_set_fixture;

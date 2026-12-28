@@ -195,8 +195,8 @@ fn degenerate_torus_with_reversed_parameter_frame_flips_face_sense() {
         let mut ir = unit_cube().expect("unit cube fixture is admitted");
         ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
             TorusSurface::with_parameter_frame_reversed(
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-                cadmpeg_ir::units::OrthonormalFrame3::new(
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+                cadmpeg_ir::scalar::OrthonormalFrame3::new(
                     Vector3::new(0.0, 0.0, 1.0),
                     Vector3::new(1.0, 0.0, 0.0),
                 )

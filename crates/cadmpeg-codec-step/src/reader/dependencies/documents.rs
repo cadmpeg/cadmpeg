@@ -12,12 +12,11 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{AttributeId, IdentityKey, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{
-    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::Meshed;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::ExternalDocument;
 
 use crate::ids::{self, key_word, kind};
 use crate::loss::StepLossCode;
@@ -833,7 +832,11 @@ fn document_name(document: &Document) -> String {
 }
 
 fn document_note(document: &Document, source: Option<&str>) -> String {
-    let mut note = format!("external document {}", document_name(document));
+    let mut note = format!(
+        "{}{}",
+        super::EXTERNAL_DOCUMENT_NOTE_PREFIX,
+        document_name(document)
+    );
     if let Some(source) = source {
         note.push_str(" from ");
         note.push_str(source);

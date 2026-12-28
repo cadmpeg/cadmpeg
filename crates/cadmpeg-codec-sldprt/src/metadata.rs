@@ -68,7 +68,7 @@ pub(crate) fn attributes(
         configuration_manager::append(section, &mut out, annotations, losses)?;
         scan_transformed_reference_plane(section, &mut out, annotations)?;
         if properties.is_none() || !is_saved_property_owner(section) {
-            scan_units_xml(ctx, section, &mut out, annotations)?;
+            scan_units_xml(ctx, section, &mut out, annotations, losses)?;
         }
     }
     if let Some(properties) = properties {
@@ -168,7 +168,7 @@ fn saved_property_projection(
         .sections()
         .filter(|section| is_saved_property_owner(*section))
     {
-        scan_units_xml(ctx, section, rows, annotations)?;
+        scan_units_xml(ctx, section, rows, annotations, losses)?;
     }
     default_properties::append(ctx, scan, rows, annotations, losses, given_up)?;
     configuration_properties::append(ctx, scan, rows, annotations, losses, given_up)?;
@@ -270,11 +270,17 @@ fn scan_units_xml(
     section: Section<'_>,
     out: &mut Vec<SourceAttribute>,
     annotations: &mut Annotations,
+    losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let Some(text) = crate::container::xml_text(section.payload()) else {
+    let Some(decoded) = crate::container::xml_text_checked(section.payload()) else {
         return Ok(());
     };
-    let Some(document) = readable(ctx.parse_xml(text.as_str(), "decode XML tree"))? else {
+    if decoded.utf16_damaged {
+        losses.push(crate::container::utf16_damage_note(
+            section.source_stream().as_str(),
+        ));
+    }
+    let Some(document) = readable(ctx.parse_xml(decoded.text.as_ref(), "decode XML tree"))? else {
         return Ok(());
     };
     for node in document.descendants().filter(roxmltree::Node::is_element) {

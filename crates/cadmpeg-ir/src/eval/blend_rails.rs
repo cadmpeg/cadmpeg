@@ -25,13 +25,14 @@ use self::edge::Section;
 use self::law::Fit;
 use self::profile::{Measured, Profile, Rail, Rails};
 use super::admission::EvaluationAdmission;
-use super::decode::curve_point_solved;
+use super::decode::curve_point;
 use super::finite_or_refusal;
+use crate::brep::Topology;
 use crate::design::ops::shared::Interpolation;
-use crate::document::Topology;
 use crate::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use crate::ids::{CurveId, EdgeId, FaceId};
-use crate::math::{interpolate, Point3};
+use crate::math::Point3;
+use crate::scalar::interpolate;
 use crate::topology::EdgeCarrier;
 
 const STEPS: u8 = 16;
@@ -354,7 +355,7 @@ impl<'a> BlendRails<'a> {
             let Some(parameter) = interpolate(start, end, fraction) else {
                 return Ok(None);
             };
-            let point = finite_or_refusal(curve_point_solved(
+            let point = finite_or_refusal(curve_point(
                 EvaluationAdmission::Standard,
                 curve,
                 parameter.get(),

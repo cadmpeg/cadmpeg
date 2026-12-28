@@ -2,7 +2,9 @@
 
 use super::super::reader::{bad, Reader, Res, Stop, WalkedChamfer, WalkedEntity, V};
 use super::feature::dimension::{displays, DISPLAY};
-use super::feature::{feature, isclass, lists_lead, objat, EF, FILLET_END, PMARK, SUOBLIST};
+use super::feature::{
+    feature, isclass, lists_lead, objat, object_after_zeros, EF, FILLET_END, PMARK, SUOBLIST,
+};
 use crate::layout::chamfer_surface_identity_lead as identity;
 
 /// The bytes before a chamfer's edge: `00 00`, a flag byte and `0a 01`; a zero byte and `0a 01`;
@@ -41,9 +43,7 @@ fn chamfer_edge_lead(r: &Reader<'_>) -> Res<Option<usize>> {
 }
 
 fn zero_run_to_edge(r: &Reader<'_>) -> Res<Option<usize>> {
-    let mut zeros = 0;
-    while zeros < CHAMFER_EDGE_ZEROS_MAX && r.zeros(r.p + zeros, 1) {
-        zeros += 1;
+    for zeros in 1..=r.zero_run(r.p, CHAMFER_EDGE_ZEROS_MAX) {
         if isclass(r, r.p + zeros, EF)? {
             return Ok(Some(zeros));
         }
@@ -261,8 +261,8 @@ fn end(r: &mut Reader<'_>) -> Res<u32> {
         return Err(bad(format!("chamfer u32 {word} at +{}", r.p)));
     }
     if !short {
-        if let Some(z) = (0..FILLET_END.len()).find(|&z| r.zeros(r.p, z) && objat(r, r.p + z)) {
-            r.skip(z);
+        if let Some(next) = object_after_zeros(r, r.p, FILLET_END.len() - 1) {
+            r.p = next;
             return Ok(word);
         }
     }

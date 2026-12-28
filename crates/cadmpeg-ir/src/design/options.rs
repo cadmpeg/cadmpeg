@@ -15,10 +15,9 @@ use super::dimension::Dimension;
 use super::names::CodecName;
 use super::parameter::DesignParameter;
 use super::selection::{Anchor, OrderedSelection, Picks, Selection, SetSelection};
-use super::units::{Quantity, ValueKind};
-use crate::pmi::{PmiQuantity, PmiValue};
+use super::units::{Area, Quantity, ValueKind};
 use crate::scalar::{Angle, FiniteReal, Length, PositiveLength, PositiveReal};
-use crate::units::{FinitePoint3, FiniteVector3};
+use crate::scalar::{FinitePoint3, FiniteVector3};
 
 /// Source options that Rule N leaves native, by key. A key is `codec:name`.
 pub type NativeOptions = BTreeMap<CodecName, NativeOption>;
@@ -34,19 +33,6 @@ pub fn state_option(options: &mut NativeOptions, name: CodecName, value: NativeO
         }
         Entry::Occupied(entry) => *entry.get() == value,
     }
-}
-
-pub(crate) fn rewrite_options(
-    options: NativeOptions,
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    map: &mut crate::schema::rewrite::typed::IdentityMap<'_>,
-) -> Result<NativeOptions, cadmpeg_core::CodecError> {
-    use crate::schema::rewrite::typed::RewriteIdentities;
-    let _depth = ctx.enter_nested("native option values")?;
-    options
-        .into_iter()
-        .map(|(key, value)| Ok((key, value.rewrite_identities(ctx, map)?)))
-        .collect()
 }
 
 /// The value of a native option or a source setting. A value that a
@@ -70,6 +56,8 @@ pub enum NativeOption {
     Length(Dimension<Length>),
     /// An angle.
     Angle(Dimension<Angle>),
+    /// An area.
+    Area(Dimension<Area>),
     /// A text.
     Text(Dimension<NonBlankString>),
     /// A text the source stores with white space only, or empty.
@@ -97,6 +85,7 @@ impl NativeOption {
         Some(match parameter.kind.as_ref()? {
             ValueKind::Quantity(Quantity::LENGTH) => Self::Length(Dimension::Parameter(id)),
             ValueKind::Quantity(Quantity::ANGLE) => Self::Angle(Dimension::Parameter(id)),
+            ValueKind::Quantity(Quantity::AREA) => Self::Area(Dimension::Parameter(id)),
             ValueKind::Quantity(Quantity::REAL) => Self::Real(Dimension::Parameter(id)),
             ValueKind::Integer => Self::Integer(Dimension::Parameter(id)),
             ValueKind::Boolean => Self::Bool(Dimension::Parameter(id)),
@@ -123,20 +112,6 @@ impl NativeOption {
         match i64::try_from(value) {
             Ok(value) => Self::Integer(Dimension::Literal(value)),
             Err(_) => Self::text(value.to_string()),
-        }
-    }
-
-    /// The literal option of a measured value. A ratio and an area are reals.
-    #[must_use]
-    pub fn measured(value: PmiValue) -> Self {
-        match value.quantity {
-            PmiQuantity::Length => {
-                Self::Length(Dimension::Literal(Length::from_assigned_real(value.value)))
-            }
-            PmiQuantity::Angle => {
-                Self::Angle(Dimension::Literal(Angle::from_assigned_real(value.value)))
-            }
-            PmiQuantity::Ratio | PmiQuantity::Area => Self::Real(Dimension::Literal(value.value)),
         }
     }
 }
@@ -185,10 +160,11 @@ impl JsonSchema for BlankText {
     }
 
     fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let pattern = format!("^[{}]*$", cadmpeg_core::text::UNICODE_WHITESPACE_CLASS);
         schemars::json_schema!({
             "description": "A text of white space only, the empty text included.",
             "type": "string",
-            "pattern": "^\\s*$"
+            "pattern": pattern
         })
     }
 }
@@ -747,3 +723,24 @@ cadmpeg_core::named_optional_field!(deserialize_weight, Dimension<PositiveReal>,
 cadmpeg_core::named_optional_field!(deserialize_value<T>, T, "value");
 cadmpeg_core::named_optional_field!(deserialize_outside<T>, T, "outside");
 cadmpeg_core::named_optional_field!(deserialize_inside<T>, T, "inside");
+
+#[cfg(test)]
+mod tests {
+
+    #[cfg(feature = "schema")]
+    #[test]
+    fn blank_text_schema_matches_char_is_whitespace_including_next_line() {
+        assert!(BlankText::new("\u{0085}".to_owned()).is_some());
+        let mut generator = schemars::SchemaGenerator::default();
+        let schema = BlankText::json_schema(&mut generator);
+        let pattern = schema
+            .as_object()
+            .and_then(|obj| obj.get("pattern"))
+            .and_then(serde_json::Value::as_str)
+            .expect("BlankText schema has a pattern");
+        assert!(
+            pattern.contains(r"\u0085"),
+            "pattern does not cover U+0085 NEXT LINE: {pattern}"
+        );
+    }
+}

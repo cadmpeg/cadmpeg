@@ -566,9 +566,6 @@ pub struct DesignConstructionOperandGroupFrameDraft<T = f64, I = u32> {
 impl TryFrom<DesignConstructionOperandGroupFrameDraft> for DesignConstructionOperandGroupFrame {
     type Error = String;
     fn try_from(draft: DesignConstructionOperandGroupFrameDraft) -> Result<Self, Self::Error> {
-        if draft.trailing_records.len() > 1 {
-            return Err("construction frame permits at most one trailing record".into());
-        }
         let opaque_index =
             NonZeroU32::new(draft.opaque_index).ok_or("opaque_index must be nonzero")?;
         let opaque_scalar = cadmpeg_ir::scalar::NonNegativeReal::new(draft.opaque_scalar)
@@ -687,14 +684,12 @@ impl DesignConstructionOperandGroupFrame {
         &mut self,
         records: Vec<DesignConstructionOperandPath>,
     ) -> Result<(), String> {
-        distinct_construction_records(
+        try_set_distinct(
+            &mut self.auxiliary_paths,
             "auxiliary_paths",
-            records
-                .iter()
-                .map(DesignConstructionOperandPath::record_index),
-        )?;
-        self.auxiliary_paths = records;
-        Ok(())
+            records,
+            DesignConstructionOperandPath::record_index,
+        )
     }
     pub fn trailing_transforms(&self) -> &[DesignConstructionOperandTransform] {
         &self.trailing_transforms
@@ -703,14 +698,12 @@ impl DesignConstructionOperandGroupFrame {
         &mut self,
         records: Vec<DesignConstructionOperandTransform>,
     ) -> Result<(), String> {
-        distinct_construction_records(
+        try_set_distinct(
+            &mut self.trailing_transforms,
             "trailing_transforms",
-            records
-                .iter()
-                .map(DesignConstructionOperandTransform::record_index),
-        )?;
-        self.trailing_transforms = records;
-        Ok(())
+            records,
+            DesignConstructionOperandTransform::record_index,
+        )
     }
     pub fn trailing_dual_transforms(&self) -> &[DesignConstructionOperandDualTransform] {
         &self.trailing_dual_transforms
@@ -719,12 +712,12 @@ impl DesignConstructionOperandGroupFrame {
         &mut self,
         records: Vec<DesignConstructionOperandDualTransform>,
     ) -> Result<(), String> {
-        distinct_construction_records(
+        try_set_distinct(
+            &mut self.trailing_dual_transforms,
             "trailing_dual_transforms",
-            records.iter().map(|record| record.record_index),
-        )?;
-        self.trailing_dual_transforms = records;
-        Ok(())
+            records,
+            |record| record.record_index,
+        )
     }
     pub fn trailing_flags(&self) -> &[DesignConstructionOperandFlag] {
         &self.trailing_flags
@@ -733,13 +726,24 @@ impl DesignConstructionOperandGroupFrame {
         &mut self,
         records: Vec<DesignConstructionOperandFlag>,
     ) -> Result<(), String> {
-        distinct_construction_records(
+        try_set_distinct(
+            &mut self.trailing_flags,
             "trailing_flags",
-            records.iter().map(|record| record.record_index),
-        )?;
-        self.trailing_flags = records;
-        Ok(())
+            records,
+            |record| record.record_index,
+        )
     }
+}
+
+fn try_set_distinct<T>(
+    slot: &mut Vec<T>,
+    label: &str,
+    records: Vec<T>,
+    record_index: fn(&T) -> u32,
+) -> Result<(), String> {
+    distinct_construction_records(label, records.iter().map(record_index))?;
+    *slot = records;
+    Ok(())
 }
 
 /// Serialized framing of a construction-operand group.

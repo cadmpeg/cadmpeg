@@ -18,8 +18,8 @@ use cadmpeg_f3d_native::records::feature::sheet_metal::contour::{
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::sheet_metal_settings::SETTINGS_GUID;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::NonzeroVector3;
 use cadmpeg_ir::scalar::PositiveReal;
-use cadmpeg_ir::units::NonzeroVector3;
 
 const CONTOUR_GUID: &str = "7AFA0A65-B53C-472C-ACA4-5C7C0A65001C";
 const CARRIER_GUID: &str = "CAA55628-037B-4D01-9C74-26118F70B63E";
@@ -50,10 +50,7 @@ fn slot(
         if !versions
             .iter()
             .any(|version| typed(types, reference.value, guid, *version))
-            || !scope
-                .reference_members()
-                .values()
-                .any(|value| *value == reference.value)
+            || !scope.names_record(reference.value)
         {
             continue;
         }
@@ -119,12 +116,7 @@ fn travel(
         let Some(owner) = local(&mut owner_view, types, None) else {
             continue;
         };
-        if owner_view.position() > usize::try_from(end).ok()?
-            || !scope
-                .reference_members()
-                .values()
-                .any(|value| *value == owner.value)
-        {
+        if owner_view.position() > usize::try_from(end).ok()? || !scope.names_record(owner.value) {
             continue;
         }
         let Some(owner_role_assumed) =

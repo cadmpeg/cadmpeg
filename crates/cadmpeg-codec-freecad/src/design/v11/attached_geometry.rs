@@ -6,29 +6,31 @@
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::construction::{Relation, ScalarDimension, Subject};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
-use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::eval::decode::curve_point_solved;
-use cadmpeg_ir::eval::{curve_tangent_solved, finite_or_refusal};
+use cadmpeg_ir::eval::decode::curve_point;
+use cadmpeg_ir::eval::{curve_derivative, finite_or_refusal};
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::{interpolate, Point3, Vector3};
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::interpolate;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, Tolerances};
+use cadmpeg_ir::units::Tolerances;
 
 use super::sketches::{support_links, Attached, Scope, Targets};
 use super::Source;
 use crate::attachment::map_mode_name;
-use crate::brep::topology_transfer::TopologyOccurrence;
 use crate::design::resolve::index_occurrences;
 use crate::design::stored::StoredValue;
 use crate::native::PropertyRecord;
+use cadmpeg_brep::topology_transfer::TopologyOccurrence;
 
 const TWO_POINT_LINE: &str = "TwoPointLine";
 const NORMAL_TO_EDGE: &str = "NormalToEdge";
@@ -169,8 +171,13 @@ impl<'a> AttachedGeometry<'a> {
         ) {
             return Ok(());
         }
-        let point = finite_or_refusal(curve_point_solved(ctx, curve, parameter.get()))?;
-        let tangent = finite_or_refusal(curve_tangent_solved(ctx, curve, parameter.get()))?;
+        let point = finite_or_refusal(curve_point(ctx, curve, parameter.get()))?;
+        let tangent = finite_or_refusal(curve_derivative(
+            ctx,
+            curve,
+            parameter.get(),
+            cadmpeg_ir::eval::CurveDerivative::First,
+        ))?;
         if let (Some(point), Some(tangent)) = (point, tangent.and_then(|along| along.get().unit()))
         {
             self.evaluated.insert(

@@ -10,7 +10,8 @@
 use crate::descriptors::ForcedInput;
 use cadmpeg_core::decode::{DecodeContext, View, WholeInput};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::{Codec, Confidence, FormatId};
+use cadmpeg_ir::codec::{Codec, Confidence};
+use cadmpeg_ir::ids::FormatId;
 
 enum InputKind {
     Neutral {
@@ -539,6 +540,9 @@ mod tests {
         if cfg!(feature = "ifc") {
             expected.push("ifc");
         }
+        if cfg!(feature = "dwf") {
+            expected.push("dwf");
+        }
         expected.sort_unstable();
         assert_eq!(
             tie.candidates()
@@ -643,6 +647,55 @@ mod tests {
             b"<?xml version=\"1.0\"?><Model_3dxml xmlns=\"http://www.3ds.com/xsd/3DXML\"/>",
             "3dxml",
         );
+    }
+
+    #[cfg(feature = "dwf")]
+    #[test]
+    fn dwf_sources_resolve_and_disambiguate_against_other_zip_codecs() {
+        use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
+
+        let catalog = InputCatalog::with_builtins();
+        registered_descriptor(&catalog, "dwf", &["dwf", "dwfx"]);
+        assert!(crate::Format::from_name("dwf")
+            .expect("registry loads")
+            .is_none());
+        assert!(crate::Format::from_name("dwfx")
+            .expect("registry loads")
+            .is_none());
+
+        assert_detected_as(&catalog, b"(DWF V00.55)(Title 'Plan')(EndOfDWF)", "dwf");
+
+        let v6_unprefixed = archive(&[
+            RawEntry::stored(
+                "manifest.xml",
+                br#"<?xml version="1.0"?><dwf:Manifest version="6.0" xmlns:dwf="http://schemas.autodesk.com/dwf/2003/manifest"><dwf:Sections/></dwf:Manifest>"#,
+            ),
+            RawEntry::stored(
+                "com.autodesk.dwf.eModel_01/model.w3d",
+                b";; HSF V10.00 \nZpayload",
+            ),
+        ]);
+        assert_detected_as(&catalog, &v6_unprefixed, "dwf");
+
+        let mut v6_prefixed = b"(DWF V06.00)".to_vec();
+        v6_prefixed.extend_from_slice(&v6_unprefixed);
+        assert_detected_as(&catalog, &v6_prefixed, "dwf");
+
+        let dwfx = archive(&[
+            RawEntry::stored(
+                "[Content_Types].xml",
+                br#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="w3d" ContentType="application/x-w3d"/></Types>"#,
+            ),
+            RawEntry::stored(
+                "_rels/.rels",
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.autodesk.com/dwfx/2007/relationships/documentsequence" Target="/dwf/documents/1/documentSequence.ds"/></Relationships>"#,
+            ),
+            RawEntry::stored(
+                "dwf/documents/1/manifest.xml",
+                br#"<dwf:Manifest version="6.01" xmlns:dwf="http://schemas.autodesk.com/dwf/2003/manifest"/>"#,
+            ),
+        ]);
+        assert_detected_as(&catalog, &dwfx, "dwf");
     }
 
     #[cfg(feature = "skp")]

@@ -1,0 +1,148 @@
+//! A run of zero bytes ends where the next field starts, also where that field's first bytes
+//! are zero.
+
+use super::super::{
+    group_curve_end, meshvertex, pgmprofile, sketchextref, synch_group_box_end, versioned_name_at,
+};
+use crate::carchive::reader::V;
+use crate::test_support::carchive::read_with_classes;
+use cadmpeg_test_support::bytes::push_fields;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+fn field_bytes(fields: &str) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    push_fields(&mut bytes, fields);
+    bytes
+}
+
+const HANDLE_RUN: &str = "i32:-12345 i32:-12345 i32:-12345 00*4 u32:14000";
+
+/// The class of the point has a map index whose low byte is zero, or not.
+#[test]
+fn a_mesh_vertex_holds_its_point_whatever_its_class_index() {
+    for index in [0x101_u16, 0x100] {
+        let mut bytes = field_bytes(&format!("01 80 02 00 00 00 00*39 00*16 {HANDLE_RUN} 00*12"));
+        bytes.extend((0x8000 | index).to_le_bytes());
+        push_fields(&mut bytes, "f64:1 f64:2 f64:3 00*4 ff fe ff 01 61 00");
+        let classes = HashMap::from([
+            (1, Arc::from("moUnitComponent_c")),
+            (u32::from(index), "moPointBackedUpData_c".into()),
+        ]);
+        let point = read_with_classes(&bytes, classes, 0x200, Some(10_000), |reader| {
+            let vertex = meshvertex(reader).expect("the vertex");
+            assert_eq!(reader.p, bytes.len());
+            vertex.get("name").as_str().map(str::to_owned)
+        });
+        assert_eq!(point.as_deref(), Some("a"));
+    }
+}
+
+/// The count `256` starts with a zero byte.
+#[test]
+fn an_offset_profile_can_name_256_loops() {
+    for count in [1_u32, 256] {
+        let mut bytes = field_bytes("u16:0 u16:0x245 f64:0.25 00*8");
+        bytes.extend(count.to_le_bytes());
+        for loop_id in 0..count {
+            bytes.extend((7 + loop_id).to_le_bytes());
+        }
+        push_fields(&mut bytes, "u32:1 00*4 f64:0.5");
+        bytes.extend([0; 48]);
+        push_fields(&mut bytes, "u16:2 05 00");
+        let next = read_with_classes(&bytes, HashMap::new(), 9, None, |reader| {
+            reader.objs.insert(5, "sgPGMProfileData_c".into());
+            let profile = pgmprofile(reader).expect("the profile");
+            assert_eq!(reader.p, bytes.len());
+            !matches!(profile.get("next"), V::None)
+        });
+        assert!(next);
+    }
+}
+
+/// The low bytes of the f64 `0.5` are zero.
+#[test]
+fn the_values_after_a_group_box_can_have_zero_low_bytes() {
+    let head = "f64:1 00 ff*8 00*6 u32:1 ff*4 00 00 f64:0.1 f64:0.1 f64:0.1 f64:0.1";
+    for value in ["0.3", "0.5"] {
+        let bytes = field_bytes(&format!(
+            "{HANDLE_RUN} 00*12 ff*4 00*8 {head} 00*24 f64:{value} f64:{value} 01 80 00*8"
+        ));
+        let classes = HashMap::from([(1, "suObList".into())]);
+        read_with_classes(&bytes, classes, 2, None, |reader| {
+            assert_eq!(synch_group_box_end(reader, 0), Some(bytes.len() - 10));
+        });
+    }
+}
+
+#[test]
+fn the_end_points_of_a_group_curve_can_have_zero_low_bytes() {
+    for value in ["0.3", "0.5"] {
+        let points = vec![format!("f64:{value}"); 6].join(" ");
+        let bytes = field_bytes(&format!(
+            "00*16 f64:1 00 ff*8 ff*4 00 00 f64:0 f64:1 f64:-1 f64:-1 00*20 {points} u32:2 01 80 00*8"
+        ));
+        let classes = HashMap::from([(1, "suObList".into())]);
+        read_with_classes(&bytes, classes, 2, None, |reader| {
+            let next = group_curve_end(reader, 0).map(|end| end.next);
+            assert_eq!(next, Some(bytes.len() - 10));
+        });
+    }
+}
+
+/// The f64 `-1` before the next object, and that object, are no end points.
+#[test]
+fn a_group_curve_without_end_points_takes_no_object_for_them() {
+    let head = "00*16 f64:1 00 ff*8 ff*4 00 00 f64:-1 f64:-1 f64:-1 f64:-1";
+    let object = "01 80 07 00 02 00 00*14 02 00*40 u32:2 00*40";
+    let bytes = field_bytes(&format!("{head} 00*64 f64:-1 {object}"));
+    let classes = HashMap::from([(1, "moGeneralCurveRef_w".into())]);
+    read_with_classes(&bytes, classes, 9, None, |reader| {
+        reader.objs.insert(7, "moCompEntGroup_c".into());
+        assert!(group_curve_end(reader, 0).is_none());
+    });
+}
+
+/// `docs/formats/sldprt.md` §2.3: the version of the handle block stands after the context
+/// component, whose rule can take it.
+#[test]
+fn a_name_after_a_context_component_follows_the_version_of_its_handle() {
+    let bytes = field_bytes("00*4 u32:6000 00*12 ff*4 00*10 ff fe ff 00");
+    read_with_classes(&bytes, HashMap::new(), 9, None, |reader| {
+        for end in [4, 8] {
+            assert_eq!(versioned_name_at(reader, end), Some(bytes.len() - 4));
+        }
+        assert_eq!(versioned_name_at(reader, 0), None);
+    });
+}
+
+/// The count of a reference's zero bytes stops where the stream ends.
+#[test]
+fn a_reference_whose_zero_bytes_end_the_stream_is_read() {
+    let bytes = field_bytes("05 00 00*8");
+    read_with_classes(&bytes, HashMap::new(), 9, None, |reader| {
+        reader.objs.insert(5, "moCompEdge_c".into());
+        reader.open.push(("moEndPointRef_w".into(), 0));
+        let entry = sketchextref(reader).expect("the reference");
+        assert!(matches!(entry, V::Ptr(_)));
+        assert_eq!(reader.p, 2);
+    });
+}
+
+/// The count `256` starts with a zero byte.
+#[test]
+fn an_offset_profile_with_bodies_can_name_256_loops() {
+    for count in [1_u32, 256] {
+        let mut bytes = field_bytes("u16:0 u16:0x245 f64:0.25 00*8");
+        bytes.extend(count.to_le_bytes());
+        for loop_id in 0..count {
+            bytes.extend((7 + loop_id).to_le_bytes());
+        }
+        push_fields(&mut bytes, "u32:1 u32:1 01 80 00*24");
+        let classes = HashMap::from([(1, "moPointBackedUpData_c".into())]);
+        read_with_classes(&bytes, classes, 9, None, |reader| {
+            pgmprofile(reader).expect("the profile");
+            assert_eq!(reader.p, bytes.len());
+        });
+    }
+}

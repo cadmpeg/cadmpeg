@@ -22,11 +22,12 @@ use crate::design::dimension::Dimension;
 use crate::design::expr::Expression;
 use crate::design::feature::{Feature, FeatureDefinition};
 use crate::design::ids::{ConfigurationId, FeatureId, ParameterId, ParameterProgramId};
+use crate::design::nested_override::{NestedOverride, RepresentationRef};
 use crate::design::parameter::{ParameterDefinition, ParameterValue};
 use crate::design::refs::{ConfigurationRef, Member};
 use crate::design::selection::OccurrencePath;
 use crate::ids::{OccurrenceId, ProductDefinitionId};
-use crate::products::{NestedOverride, Occurrence, RepresentationRef};
+use crate::products::Occurrence;
 use crate::queries::EditError;
 use crate::transform::Transform;
 use crate::CadIr;
@@ -95,10 +96,19 @@ struct Held<'a> {
     occurrences: BTreeSet<&'a OccurrenceId>,
 }
 
+pub(super) fn occurrence_overrides<'a, 'b>(
+    arrangements: &'b [&'a Arrangement],
+    chain: &'b [&'a DesignConfiguration],
+) -> impl Iterator<Item = &'a Overrides> + 'b {
+    arrangements
+        .iter()
+        .map(|level| &level.overrides)
+        .chain(chain.iter().map(|level| &level.overrides))
+}
+
 impl<'a> Levels<'a> {
     pub(super) fn overrides(&self) -> impl Iterator<Item = &'a Overrides> + '_ {
-        let arranged = self.arrangements.iter().map(|level| &level.overrides);
-        arranged.chain(self.chain.iter().map(|level| &level.overrides))
+        occurrence_overrides(&self.arrangements, &self.chain)
     }
 
     pub(super) fn stated(&self) -> Stated {

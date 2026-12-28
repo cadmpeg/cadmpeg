@@ -68,6 +68,28 @@ fn a_closed_circle_without_a_range_spans_one_period_from_its_vertex() {
 }
 
 #[test]
+fn a_single_vertex_edge_on_a_closed_non_periodic_curve_checks_the_vertex() {
+    let mut builder = Builder::new();
+    let vertex = builder.vertex([100.0, 0.0, 0.0]);
+    builder.closed_polyline(
+        &[
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ],
+        &vertex,
+    );
+    let ir = builder.finish(BodyKind::Wire);
+    let [(interval, length)] = edges(&ir).try_into().ok().unwrap();
+    assert_eq!(
+        interval.unwrap_err().reason,
+        UnavailableReason::BoundaryEdgeRangeUnresolved
+    );
+    assert!(length.is_none());
+}
+
+#[test]
 fn an_open_arc_without_a_range_runs_in_the_increasing_parameter_direction() {
     let mut builder = Builder::new();
     let start = builder.vertex([0.0, -1.0, 0.0]);
@@ -157,7 +179,7 @@ fn an_edge_with_no_vertex_on_a_circle_admits_its_stated_range_only_where_it_clos
         );
         let mut ir = without_vertices(builder.finish(BodyKind::Wire));
         ir.geometry.curves[0].parameter_range =
-            range.and_then(cadmpeg_ir::topology::IncreasingParameterInterval::new);
+            range.and_then(cadmpeg_ir::scalar::IncreasingParameterInterval::new);
         let [(interval, length)] = edges(&ir).try_into().ok().unwrap();
         if closed {
             assert_eq!(interval.unwrap(), [0.0, 2.0 * PI]);

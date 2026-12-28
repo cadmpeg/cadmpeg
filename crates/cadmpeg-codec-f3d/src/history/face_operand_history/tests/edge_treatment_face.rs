@@ -23,16 +23,11 @@ use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossKind;
 
-/// The faces and the loss codes of a member with the recipe of `operand`, whose
-/// Design reference is the last one of its last prefix operand. The operation
-/// updates the faces `updated`.
-fn treated(
-    operand: &DesignFaceOperand,
-    topology: &AsmHistoricalTopology,
-    updated: &[i64],
-) -> (Vec<i64>, Vec<LossKind>) {
+/// The recipe of `operand`, whose Design reference is the last one of its last
+/// prefix operand.
+pub(super) fn recipe_of(operand: &DesignFaceOperand) -> ConstructionRecipe {
     let last = operand.recipe_references.last().unwrap().design_reference;
-    let recipe = ConstructionRecipe {
+    ConstructionRecipe {
         id: operand.recipe_id.clone(),
         byte_offset: 0,
         kind: ConstructionRecipeKind::BoundedFace,
@@ -42,7 +37,17 @@ fn treated(
             value: i32::try_from(last).unwrap(),
             offset: 0,
         }),
-    };
+    }
+}
+
+/// The faces and the loss codes of a member with the recipe of `operand`. The
+/// operation updates the faces `updated`.
+fn treated(
+    operand: &DesignFaceOperand,
+    topology: &AsmHistoricalTopology,
+    updated: &[i64],
+) -> (Vec<i64>, Vec<LossKind>) {
+    let recipe = recipe_of(operand);
     let [fillet, chamfer] = [DesignFeatureKind::Fillet, DesignFeatureKind::Chamfer].map(|kind| {
         bind_recipe_member(
             &operation_scope(kind),
@@ -76,7 +81,10 @@ fn tagged(
 }
 
 /// `topology` with the names of the faces 100 to 103, and the tags `others`.
-fn named(topology: AsmHistoricalTopology, others: &[(i64, &str, i64)]) -> AsmHistoricalTopology {
+pub(super) fn named(
+    topology: AsmHistoricalTopology,
+    others: &[(i64, &str, i64)],
+) -> AsmHistoricalTopology {
     let own = (0..4).map(|face| face_name_tag(100 + face, &format!("face{face}"), &[face]));
     let others = others
         .iter()
