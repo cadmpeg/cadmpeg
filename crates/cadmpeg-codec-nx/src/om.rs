@@ -1004,16 +1004,18 @@ impl<'a> Section<'a> {
         )
     }
 
-    pub(crate) fn operation_state_counter_map(&self) -> Option<StateCounterMap> {
-        let is_feature_history = self
-            .types
+    fn declares_operation_state(&self) -> bool {
+        self.types
             .iter()
             .any(|definition| definition.name == "UGS::FEATURE_RECORD")
             || self
                 .fields
                 .iter()
-                .any(|definition| definition.name == "m_rollForwardStates");
-        if !is_feature_history {
+                .any(|definition| definition.name == "m_rollForwardStates")
+    }
+
+    pub(crate) fn operation_state_counter_map(&self) -> Option<StateCounterMap> {
+        if !self.declares_operation_state() {
             return None;
         }
         let (base_offset, bytes) = self.record_area_parts()?;
@@ -1044,11 +1046,7 @@ impl<'a> Section<'a> {
     }
 
     pub(crate) fn operation_state_journal_groups(&self) -> Option<Vec<JournalGroup<usize>>> {
-        let is_feature_history = self
-            .types
-            .iter()
-            .any(|definition| definition.name == "UGS::FEATURE_RECORD");
-        if !is_feature_history {
+        if !self.declares_operation_state() {
             return None;
         }
         let (base_offset, bytes, start, end) = (|| {
