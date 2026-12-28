@@ -38,8 +38,8 @@ mod track;
 
 use inside::RingedFace;
 use track::{
-    along, count_to_f64, near_chord, nearest_on_segment, EdgeTrack, FaceCarrier, LiftedPart, Place,
-    Polyline, Search, Step,
+    along, count_to_f64, near_chord, nearest_on_segment, point_segment_distance, EdgeTrack,
+    FaceCarrier, LiftedPart, Place, Polyline, Search, Step,
 };
 
 const MIN_SEW_TOLERANCE_MM: f64 = 1.0e-6;
