@@ -381,12 +381,13 @@ fn constraints(
     }
     constraints.extend(dimensions);
     spatial.extend(spatial_dimensions.constraints);
-    let TypedFrameConflicts {
-        mut kept,
-        mut replaced,
-    } = conflicts;
-    kept.retain(|frame| !spatial_dimensions.read_frames.contains(frame));
-    kept.extend(spatial_dimensions.conflicts.kept);
+    let kept = conflicts
+        .kept
+        .into_iter()
+        .filter(|frame| !spatial_dimensions.stated_frames.contains(frame))
+        .chain(spatial_dimensions.conflicts.kept)
+        .collect::<BTreeSet<_>>();
+    let mut replaced = conflicts.replaced;
     replaced.extend(spatial_dimensions.conflicts.replaced);
     crate::design::dimensions::bind_offset_dimension_parameters(
         &mut constraints,
@@ -396,7 +397,10 @@ fn constraints(
     spatial.sort_by(|a, b| a.id.cmp(&b.id));
     out.constraints = constraints;
     out.spatial_constraints = spatial;
-    Ok(TypedFrameConflicts { kept, replaced })
+    Ok(TypedFrameConflicts {
+        kept: kept.into_iter().collect(),
+        replaced,
+    })
 }
 
 #[cfg(test)]

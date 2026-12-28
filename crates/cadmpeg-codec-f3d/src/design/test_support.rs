@@ -422,14 +422,15 @@ pub(crate) struct AnnotationFrameSpec<'a> {
 pub(crate) fn annotation_frame(
     spec: &AnnotationFrameSpec<'_>,
 ) -> cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrame {
-    annotation_frame_of(spec, &[spec.member])
+    annotation_frame_of(spec, &[spec.member], vec![7, 8])
 }
 
-/// The frame of [`annotation_frame`] that measures `members`, given in
-/// ascending order, in place of the member of `spec`.
+/// The frame of [`annotation_frame`] with `annotation_bytes`, that measures
+/// `members`, given in ascending order, in place of the member of `spec`.
 pub(crate) fn annotation_frame_of(
     spec: &AnnotationFrameSpec<'_>,
     members: &[u32],
+    annotation_bytes: Vec<u8>,
 ) -> cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrame {
     use cadmpeg_f3d_native::records::dimensions::{
         DesignDimensionAnnotationFrame, DesignDimensionAnnotationFrameDraft,
@@ -442,7 +443,8 @@ pub(crate) fn annotation_frame_of(
     let operand = |ordinal: u64| base + 24 + ordinal * (reference + 4);
     let annotation_byte_offset = operand(u64_from_index(members.len()) + 1)
         + u64_from_index(crate::layout::dimension_annotation_absent_metadata::LEN);
-    let governing_owner_reference_offset = annotation_byte_offset + 2 + 1;
+    let governing_owner_reference_offset =
+        annotation_byte_offset + u64_from_index(annotation_bytes.len()) + 1;
     let draft = DesignDimensionAnnotationFrameDraft {
         id: format!("{}:design-dimension-annotation-frame#{base}", spec.stream),
         companion_record_index: Some(spec.container),
@@ -465,7 +467,7 @@ pub(crate) fn annotation_frame_of(
             .collect(),
         entity_genesis: None,
         metadata_absent: true,
-        annotation_bytes: vec![7, 8],
+        annotation_bytes,
         annotation_byte_offset,
         governing_owner_record_index: spec.governing_owner,
         governing_owner_reference_offset,

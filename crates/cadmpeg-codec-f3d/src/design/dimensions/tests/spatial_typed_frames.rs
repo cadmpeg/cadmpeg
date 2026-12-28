@@ -13,9 +13,12 @@ use cadmpeg_ir::scalar::{FinitePoint3, PositiveLength, UnitVector3};
 use super::frame_fixtures::{
     class_tag, companion, owner, placement, COMPANION, OWNER, SKETCH_ENTITY, STREAM,
 };
+use super::linear::driven::measured;
 use super::{millimetre_parameter, EPS_DIMENSION_PROJECTION_LINEAR};
 use crate::design::dimensions::{
-    DimensionConstraintInputs, MeasuredMembers, RepeatedMeasure, TypedFrameConflicts,
+    merge_spatial_typed_frames, DimensionConstraintInputs, MeasuredMembers, PlanarRelations,
+    RepeatedMeasure, SpatialDimensions, TypedFrameConflicts, ALIGNED_KIND, HORIZONTAL_KIND,
+    LINEAR_DIAMETER_KIND, VERTICAL_KIND,
 };
 use crate::design::sketches::{
     SpatialSketch, SpatialSketchConstraint, SpatialSketchConstraintDefinition as Definition,
@@ -33,6 +36,26 @@ fn id(record: u32) -> SpatialSketchEntityId {
 }
 
 fn frame(name: &str, members: &[u32]) -> DesignDimensionAnnotationFrame {
+    frame_of(name, members, vec![7, 8])
+}
+
+/// A frame with the driving or driven text `style`, the measured value `cm` and
+/// the kind `mask`.
+fn measured_frame(
+    members: &[u32],
+    (style, cm): (u8, f64),
+    mask: u64,
+) -> DesignDimensionAnnotationFrame {
+    let mut bytes = measured(style, cm);
+    bytes.extend(mask.to_le_bytes());
+    frame_of(FIRST, members, bytes)
+}
+
+fn frame_of(
+    name: &str,
+    members: &[u32],
+    annotation_bytes: Vec<u8>,
+) -> DesignDimensionAnnotationFrame {
     let mut frame = annotation_frame_of(
         &AnnotationFrameSpec {
             stream: STREAM,
@@ -44,6 +67,7 @@ fn frame(name: &str, members: &[u32]) -> DesignDimensionAnnotationFrame {
             member: members[0],
         },
         members,
+        annotation_bytes,
     );
     name.clone_into(&mut frame.id);
     frame
@@ -341,4 +365,151 @@ fn a_typed_frame_types_a_native_dimension_of_a_spatial_sketch() {
         }
     );
     assert_eq!(conflicts, none);
+}
+
+#[test]
+fn the_kind_of_a_typed_frame_selects_the_spatial_distances_that_it_states() {
+    let square = square();
+    let (searched, none) = square.project(&[]);
+    let lines = Definition::ParallelLineDistance {
+        first: id(50),
+        second: id(51),
+        parameter: square.parameter(),
+    };
+    let read = |members: &[u32], mask| square.project(&[measured_frame(members, (0, 1.0), mask)]);
+    assert_eq!(
+        read(&[40, 41], ALIGNED_KIND).0.definition,
+        square.points([40, 41])
+    );
+    for mask in [ALIGNED_KIND, HORIZONTAL_KIND, VERTICAL_KIND] {
+        assert_eq!(read(&[50, 51], mask).0.definition, lines);
+    }
+    for (members, mask) in [
+        ([40, 41], HORIZONTAL_KIND),
+        ([40, 41], VERTICAL_KIND),
+        ([40, 41], LINEAR_DIAMETER_KIND),
+        ([50, 51], LINEAR_DIAMETER_KIND),
+    ] {
+        let (relation, conflicts) = read(&members, mask);
+        assert_eq!(relation, searched, "mask {mask:#x}");
+        assert_eq!(conflicts, none);
+    }
+}
+
+#[test]
+fn a_driven_typed_frame_makes_its_spatial_relation_driven() {
+    let square = square();
+    let driving = |style| {
+        square
+            .project(&[measured_frame(&[40, 41], (style, 1.0), ALIGNED_KIND)])
+            .0
+            .driving
+    };
+    assert_eq!(driving(0), None);
+    assert_eq!(driving(1), Some(false));
+
+    let diagonal = Spatial::new(
+        "Linear Dimension-2",
+        &[(40, [0.0, 0.0, 0.0]), (41, [0.0, 12.0, 16.0])],
+    );
+    let read = |style| {
+        diagonal
+            .project(&[measured_frame(&[40, 41], (style, 2.0), ALIGNED_KIND)])
+            .0
+            .definition
+    };
+    assert!(matches!(read(0), Definition::Native { .. }));
+    assert_eq!(read(1), diagonal.points([40, 41]));
+}
+
+/// The merge of a native relation, the relation of one typed frame and the
+/// `planar` relations of one parameter.
+fn merged(planar: PlanarRelations, foreign: &[&str]) -> SpatialDimensions {
+    let square = square();
+    let relation = |lane: &str, definition, native_ref: &str| SpatialSketchConstraint {
+        id: cadmpeg_f3d_native::ids::neutral_dimension_constraint_id(&square.parameter(), lane),
+        sketch: neutral_spatial_sketch_id(&placement()),
+        definition,
+        driving: None,
+        native_ref: Some(native_ref.to_owned()),
+    };
+    let native = Definition::Native {
+        native_kind: cadmpeg_core::text::NonBlankString::new("Linear Dimension").unwrap(),
+        native_state: None,
+        parameter: Some(square.parameter()),
+        operands: Vec::new(),
+    };
+    merge_spatial_typed_frames(
+        vec![relation("companion-payload", native, "companion")],
+        vec![(
+            square.parameter(),
+            relation("annotation", square.points([40, 41]), FIRST),
+        )],
+        planar,
+        &foreign.iter().copied().collect(),
+        |a, b| a == b,
+    )
+}
+
+fn planar_repeated(sketch: &str) -> PlanarRelations {
+    PlanarRelations {
+        repeated: vec![(
+            square().parameter(),
+            sketch.to_owned(),
+            RepeatedMeasure {
+                constraint: "planar".to_owned(),
+                members: MeasuredMembers::Lines(3),
+            },
+        )],
+        ..PlanarRelations::default()
+    }
+}
+
+#[test]
+fn a_typed_frame_replaces_the_planar_repeated_measure_of_its_spatial_sketch() {
+    let sketch = neutral_spatial_sketch_id(&placement());
+    let read = merged(planar_repeated(sketch.as_str()), &[]);
+    let [relation] = read.constraints.as_slice() else {
+        panic!("one relation: {:#?}", read.constraints);
+    };
+    assert_eq!(relation.definition, square().points([40, 41]));
+    assert!(read.conflicts.kept.is_empty());
+    let [replaced] = read.conflicts.replaced.as_slice() else {
+        panic!("one replaced relation: {:#?}", read.conflicts);
+    };
+    assert_eq!(replaced.frame, FIRST);
+    assert_eq!(replaced.measures[0].constraint, "planar");
+    assert!(read.stated_frames.contains(FIRST));
+}
+
+#[test]
+fn a_spatial_typed_frame_yields_to_the_planar_relations_that_it_cannot_replace() {
+    let sketch = neutral_spatial_sketch_id(&placement());
+    let parameter = square().parameter();
+    let elsewhere = PlanarRelations {
+        elsewhere: [parameter.clone()].into(),
+        ..PlanarRelations::default()
+    };
+    let unprojected = PlanarRelations {
+        unprojected: [parameter].into(),
+        ..PlanarRelations::default()
+    };
+    for (planar, foreign, kept) in [
+        (planar_repeated("another sketch"), &[][..], &[FIRST][..]),
+        (planar_repeated(sketch.as_str()), &[FIRST][..], &[FIRST][..]),
+        (elsewhere, &[][..], &[FIRST][..]),
+        (unprojected, &[][..], &[][..]),
+    ] {
+        let read = merged(planar, foreign);
+        assert!(matches!(
+            read.constraints.as_slice(),
+            [SpatialSketchConstraint {
+                definition: Definition::Native { .. },
+                ..
+            }]
+        ));
+        assert_eq!(read.conflicts.kept, kept);
+        assert!(read.conflicts.replaced.is_empty());
+        assert!(read.stated_frames.is_empty());
+    }
 }

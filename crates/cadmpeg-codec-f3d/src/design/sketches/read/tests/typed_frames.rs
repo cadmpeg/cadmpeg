@@ -301,17 +301,11 @@ fn a_typed_frame_of_lines_of_another_sketch_keeps_the_repeated_length() {
     );
 }
 
-#[test]
-fn a_typed_frame_of_a_spatial_sketch_replaces_the_companion_relation() {
-    let curves = [
-        horizontal(40, 0.0, 2.0),
-        horizontal(41, 2.0, 2.0),
-        horizontal(42, 9.0, 2.0),
-    ];
-    let surface = SketchSurface {
+fn surface(owner: u32) -> SketchSurface {
+    SketchSurface {
         id: format!("{STREAM}:sketch-surface#60"),
         record_index: 60,
-        owner_reference: Some(SKETCH_ENTITY),
+        owner_reference: Some(owner),
         class_tag: class_tag("376"),
         byte_offset: 0,
         entity_genesis: None,
@@ -327,9 +321,18 @@ fn a_typed_frame_of_a_spatial_sketch_replaces_the_companion_relation() {
             ],
         )
         .unwrap(),
-    };
+    }
+}
+
+#[test]
+fn a_typed_frame_of_a_spatial_sketch_replaces_the_companion_relation() {
+    let curves = [
+        horizontal(40, 0.0, 2.0),
+        horizontal(41, 2.0, 2.0),
+        horizontal(42, 9.0, 2.0),
+    ];
     let frame = typed_annotation_of(STREAM, vec![0; 148]);
-    let surfaces = std::slice::from_ref(&surface);
+    let surfaces = &[surface(SKETCH_ENTITY)];
     let (unread, losses) = sketches(&curves, surfaces, &[], &[]);
     assert_eq!(unread.spatial.len(), 1);
     assert_eq!(unread.spatial_constraints.len(), 1);
@@ -348,6 +351,56 @@ fn a_typed_frame_of_a_spatial_sketch_replaces_the_companion_relation() {
         panic!("one loss: {losses:?}");
     };
     assert_eq!(loss.code, F3dLossCode::DimensionFrameRelationAssumed.kind());
+    assert!(loss
+        .message
+        .contains("3 lines that are each as long as the value"));
+    assert_eq!(relation.driving, None);
+
+    let mut annotation = vec![0; 148];
+    annotation[97..105].copy_from_slice(&0.2_f64.to_le_bytes());
+    annotation[129] = 1;
+    annotation[146] = 1;
+    let driven = typed_annotation_of(STREAM, annotation);
+    let (read, _) = sketches(&curves, surfaces, &[driven], &[]);
+    let [relation] = read.spatial_constraints.as_slice() else {
+        panic!("one relation: {:?}", read.spatial_constraints);
+    };
+    assert_eq!(relation.driving, Some(false));
+}
+
+#[test]
+fn a_typed_frame_of_a_spatial_sketch_keeps_the_repeated_length_of_another_sketch() {
+    let other = |record_index, v| SketchCurveIdentity {
+        owner_reference: Some(OTHER_SKETCH_ENTITY),
+        ..horizontal(record_index, v, 4.0)
+    };
+    let curves = [
+        other(40, 0.0),
+        other(41, 2.0),
+        horizontal(42, 0.0, 2.0),
+        horizontal(43, 7.0, 2.0),
+    ];
+    let surfaces = &[surface(OTHER_SKETCH_ENTITY)];
+    let mut frame = typed_annotation_of(STREAM, vec![0; 148]);
+    frame.owner_reference = OTHER_SKETCH_ENTITY;
+    let (unread, _) = sketches(&curves, surfaces, &[], &[]);
+    assert!(matches!(
+        unread.constraints.as_slice(),
+        [SketchConstraint {
+            definition: Definition::RepeatedLength { .. },
+            ..
+        }]
+    ));
+    let (read, losses) = sketches(&curves, surfaces, std::slice::from_ref(&frame), &[]);
+    assert_eq!(read.constraints, unread.constraints);
+    assert!(read.spatial_constraints.is_empty());
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:?}");
+    };
+    assert_eq!(
+        loss.code,
+        F3dLossCode::DimensionCompanionRelationAssumed.kind()
+    );
 }
 
 fn one_line_frame() -> DesignDimensionAnnotationFrame {

@@ -236,8 +236,8 @@ pub(crate) struct TypedFrameConflicts {
 pub(crate) struct SpatialDimensions {
     pub(crate) constraints: Vec<SpatialSketchConstraint>,
     pub(crate) conflicts: TypedFrameConflicts,
-    /// The typed frames that state a relation of spatial entities.
-    pub(crate) read_frames: HashSet<String>,
+    /// The typed frames whose relation is one of `constraints`.
+    pub(crate) stated_frames: HashSet<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -323,39 +323,13 @@ fn project_read_dimension_constraints(
         })
         .map(|frame| frame.id.as_str())
         .collect::<HashSet<_>>();
-    let mut geometry_owners = HashMap::new();
-    for point in inputs.points {
-        geometry_owners.insert(
-            (native_stream(&point.id), point.record_index),
-            point.owner_reference,
-        );
-    }
-    for curve in inputs.curves {
-        geometry_owners.insert(
-            (native_stream(&curve.id), curve.record_index),
-            curve.owner_reference,
-        );
-    }
-    let foreign = inputs
-        .annotation_frames
-        .iter()
-        .filter(|frame| {
-            frame
-                .operands()
-                .iter()
-                .filter_map(|operand| operand.geometry_record_index)
-                .filter_map(|index| geometry_owners.get(&(native_stream(&frame.id), index.get())))
-                .any(|owner| *owner != Some(frame.owner_reference))
-        })
-        .map(|frame| frame.id.as_str())
-        .collect::<HashSet<_>>();
     merge_typed_frame_constraints(
         constraints,
         read,
         &TypedFrames {
             ids: typed,
             searched,
-            foreign,
+            foreign: frames_with_foreign_members(inputs),
         },
         spatial,
     )
@@ -553,6 +527,106 @@ struct TypedFrames<'a> {
     foreign: HashSet<&'a str>,
 }
 
+/// The relations of each parameter before its typed frames state one: repeated
+/// measures, each in a sketch, and relations that a typed frame does not replace.
+struct ParameterRelations<S, D> {
+    repeated: HashMap<ParameterId, (HashSet<S>, Arc<[RepeatedMeasure]>)>,
+    settled: HashMap<ParameterId, Vec<D>>,
+}
+
+impl<S: Eq + std::hash::Hash, D> ParameterRelations<S, D> {
+    fn new(repeated: impl IntoIterator<Item = (ParameterId, S, RepeatedMeasure)>) -> Self {
+        let mut measures = HashMap::<_, (HashSet<S>, Vec<_>)>::new();
+        for (parameter, sketch, measure) in repeated {
+            let (sketches, of_parameter) = measures.entry(parameter).or_default();
+            sketches.insert(sketch);
+            of_parameter.push(measure);
+        }
+        Self {
+            repeated: measures
+                .into_iter()
+                .map(|(parameter, (sketches, measures))| (parameter, (sketches, measures.into())))
+                .collect(),
+            settled: HashMap::new(),
+        }
+    }
+
+    fn settle(&mut self, parameter: &ParameterId, definition: D) {
+        self.settled
+            .entry(parameter.clone())
+            .or_default()
+            .push(definition);
+    }
+
+    /// Whether a settled relation of `parameters` is the same statement. `None`
+    /// where they have no settled relation.
+    fn settled_same<'a>(
+        &self,
+        parameters: impl Iterator<Item = &'a ParameterId>,
+        same: impl Fn(&D) -> bool,
+    ) -> Option<bool> {
+        let mut settled = parameters
+            .filter_map(|parameter| self.settled.get(parameter))
+            .flatten()
+            .peekable();
+        settled.peek()?;
+        Some(settled.any(same))
+    }
+
+    fn measures<'a>(
+        &self,
+        mut parameters: impl Iterator<Item = &'a ParameterId>,
+    ) -> Option<Arc<[RepeatedMeasure]>> {
+        parameters.find_map(|parameter| Some(Arc::clone(&self.repeated.get(parameter)?.1)))
+    }
+
+    /// Whether a relation of `parameters` in `sketch` can take the place of
+    /// their repeated measures. `by_itself` is false for a relation that takes
+    /// no such place without another one.
+    fn yield_to<'a>(
+        &self,
+        parameters: impl Iterator<Item = &'a ParameterId>,
+        sketch: &S,
+        by_itself: bool,
+    ) -> bool {
+        parameters
+            .filter_map(|parameter| self.repeated.get(parameter))
+            .flat_map(|(sketches, _)| sketches)
+            .all(|of_measure| by_itself && of_measure == sketch)
+    }
+}
+
+/// The typed frames of `inputs` that name a member of a sketch other than their
+/// container.
+fn frames_with_foreign_members<'a>(inputs: &DimensionConstraintInputs<'a>) -> HashSet<&'a str> {
+    let mut geometry_owners = HashMap::new();
+    for point in inputs.points {
+        geometry_owners.insert(
+            (native_stream(&point.id), point.record_index),
+            point.owner_reference,
+        );
+    }
+    for curve in inputs.curves {
+        geometry_owners.insert(
+            (native_stream(&curve.id), curve.record_index),
+            curve.owner_reference,
+        );
+    }
+    inputs
+        .annotation_frames
+        .iter()
+        .filter(|frame| {
+            frame
+                .operands()
+                .iter()
+                .filter_map(|operand| operand.geometry_record_index)
+                .filter_map(|index| geometry_owners.get(&(native_stream(&frame.id), index.get())))
+                .any(|owner| *owner != Some(frame.owner_reference))
+        })
+        .map(|frame| frame.id.as_str())
+        .collect()
+}
+
 fn repeated_measure_members(
     definition: &crate::design::sketches::SketchConstraintDefinition,
 ) -> Option<MeasuredMembers> {
@@ -746,26 +820,22 @@ fn merge_typed_frame_constraints(
         })
         .collect::<Vec<_>>();
     let mut groups = own_circle_groups(&constraints, &radial);
-    let mut repeated = HashMap::<_, Vec<_>>::new();
-    let mut repeated_sketches = HashMap::<_, HashSet<_>>::new();
-    for constraint in &constraints {
-        let Some(members) = repeated_measure_members(&constraint.definition) else {
-            continue;
-        };
-        for parameter in constraint_parameters(&constraint.definition) {
-            repeated_sketches
-                .entry(parameter.clone())
-                .or_default()
-                .insert(constraint.sketch.clone());
-            repeated
-                .entry(parameter.clone())
-                .or_default()
-                .push(RepeatedMeasure {
-                    constraint: constraint.id.as_str().to_owned(),
-                    members,
-                });
-        }
-    }
+    let mut relations = ParameterRelations::new(constraints.iter().flat_map(|constraint| {
+        repeated_measure_members(&constraint.definition)
+            .into_iter()
+            .flat_map(move |members| {
+                constraint_parameters(&constraint.definition).map(move |parameter| {
+                    (
+                        parameter.clone(),
+                        constraint.sketch.clone(),
+                        RepeatedMeasure {
+                            constraint: constraint.id.as_str().to_owned(),
+                            members,
+                        },
+                    )
+                })
+            })
+    }));
     let stated = angle_definitions(read.iter().filter(|constraint| {
         constraint
             .native_ref
@@ -773,20 +843,12 @@ fn merge_typed_frame_constraints(
             .is_some_and(|native_ref| typed.ids.contains(native_ref))
     }));
     settle_angle_sectors(&mut constraints, &stated);
-    let repeated = repeated
-        .into_iter()
-        .map(|(parameter, measures)| (parameter, Arc::<[RepeatedMeasure]>::from(measures)))
-        .collect::<HashMap<_, _>>();
-    let mut related = HashMap::<_, Vec<_>>::new();
     for constraint in constraints
         .iter()
         .filter(|constraint| !yields_to_typed_frame(constraint, &groups))
     {
         for parameter in constraint_parameters(&constraint.definition) {
-            related
-                .entry(parameter.clone())
-                .or_default()
-                .push(constraint.definition.clone());
+            relations.settle(parameter, constraint.definition.clone());
         }
     }
     let driving = read
@@ -807,45 +869,38 @@ fn merge_typed_frame_constraints(
         else {
             continue;
         };
-        let mut parameters = constraint_parameters(&constraint.definition).peekable();
-        if parameters.peek().is_none() {
+        if constraint_parameters(&constraint.definition)
+            .next()
+            .is_none()
+        {
             continue;
         }
-        let kept_definitions = parameters
-            .filter_map(|parameter| related.get(parameter))
-            .collect::<Vec<_>>();
-        if kept_definitions.is_empty() {
-            added.push(constraint);
-        } else if !kept_definitions
-            .into_iter()
-            .flatten()
-            .any(|definition| same_statement(definition, &constraint.definition))
-        {
-            kept.insert(frame.to_owned());
+        match relations.settled_same(
+            constraint_parameters(&constraint.definition),
+            |definition| same_statement(definition, &constraint.definition),
+        ) {
+            None => added.push(constraint),
+            Some(false) => {
+                kept.insert(frame.to_owned());
+            }
+            Some(true) => {}
         }
     }
     withhold_opposed_sectors(&mut added);
     let stated = angle_definitions(&added);
     settle_angle_sectors(&mut added, &stated);
-    let measures = |constraint: &SketchConstraint| {
-        constraint_parameters(&constraint.definition)
-            .find_map(|parameter| repeated.get(parameter))
-            .cloned()
-    };
     let is_searched_offset = |constraint: &SketchConstraint| {
         matches!(constraint.definition, Definition::Offset { .. })
             && is_of(constraint, &typed.searched)
     };
     let replaces = |constraint: &SketchConstraint| {
-        let mut sketches = constraint_parameters(&constraint.definition)
-            .filter_map(|parameter| repeated_sketches.get(parameter))
-            .flatten()
-            .peekable();
-        sketches.peek().is_none()
-            || !is_searched_offset(constraint)
+        relations.yield_to(
+            constraint_parameters(&constraint.definition),
+            &constraint.sketch,
+            !is_searched_offset(constraint)
                 && !is_of(constraint, &typed.foreign)
-                && !spatial.contains(&constraint.sketch)
-                && sketches.all(|sketch| *sketch == constraint.sketch)
+                && !spatial.contains(&constraint.sketch),
+        )
     };
     let replacing = added
         .iter()
@@ -879,8 +934,10 @@ fn merge_typed_frame_constraints(
                 .all(|definition| same_statement(definition, &constraint.definition))
         });
         let holds = agrees && replacing.contains(&constraint.id);
-        if let (Some(measures), Some(frame)) = (measures(constraint), constraint.native_ref.clone())
-        {
+        if let (Some(measures), Some(frame)) = (
+            relations.measures(constraint_parameters(&constraint.definition)),
+            constraint.native_ref.clone(),
+        ) {
             if holds {
                 replaced.insert(frame, measures);
             } else {
@@ -1005,14 +1062,7 @@ fn project_all_dimension_constraints(
     }
     let parameters = parameters_by_record;
     let readings = frame_readings(presentation_frames, annotation_frames, owners, &parameters);
-    let driving = |parameter: &DesignParameter| {
-        parameter.driving().or_else(|| {
-            native_stream(&parameter.id)
-                .and_then(|scope| readings.get(&(scope, parameter.record_index)))
-                .is_some_and(|reading| reading.driven)
-                .then_some(false)
-        })
-    };
+    let driving = |parameter: &DesignParameter| stored_driving(parameter, &readings);
     let effective_value = |scope: &str, parameter: &DesignParameter| {
         if driving(parameter) == Some(false) {
             if let Some(measured) = readings
@@ -2233,6 +2283,20 @@ pub(crate) struct FrameReading {
     pub(crate) measured: Option<f64>,
 }
 
+/// Whether `parameter` drives its dimension: its flag, else the driven style of
+/// a frame.
+fn stored_driving(
+    parameter: &DesignParameter,
+    readings: &HashMap<(&str, u32), FrameReading>,
+) -> Option<bool> {
+    parameter.driving().or_else(|| {
+        native_stream(&parameter.id)
+            .and_then(|scope| readings.get(&(scope, parameter.record_index)))
+            .is_some_and(|reading| reading.driven)
+            .then_some(false)
+    })
+}
+
 pub(crate) fn frame_readings<'a>(
     presentation_frames: &'a [cadmpeg_f3d_native::records::dimensions::DesignDimensionPresentationFrame],
     annotation_frames: &'a [DesignDimensionAnnotationFrame],
@@ -3411,6 +3475,46 @@ pub(crate) fn project_spatial_dimension_constraints(
             .flat_map(|constraint| constraint_parameters(&constraint.definition))
             .cloned(),
     );
+    let typed_frames = annotation_frames
+        .iter()
+        .filter(|frame| frame.typed_paired_flag().is_some())
+        .map(|frame| frame.id.as_str())
+        .collect::<HashSet<_>>();
+    let mut planar = PlanarRelations::default();
+    for constraint in &source_constraints {
+        let sketch = spatial_by_planar_id.get(&constraint.sketch);
+        let native = matches!(
+            constraint.definition,
+            SketchConstraintDefinition::Native { .. }
+        );
+        let of_typed_frame = constraint
+            .native_ref
+            .as_deref()
+            .is_some_and(|frame| typed_frames.contains(frame));
+        if sketch.is_some() && (native || of_typed_frame) {
+            continue;
+        }
+        let members = repeated_measure_members(&constraint.definition);
+        for parameter in constraint_parameters(&constraint.definition) {
+            if let Some(members) = members {
+                planar.repeated.push((
+                    parameter.clone(),
+                    sketch.map_or_else(
+                        || constraint.sketch.as_str().to_owned(),
+                        |sketch| sketch.as_str().to_owned(),
+                    ),
+                    RepeatedMeasure {
+                        constraint: constraint.id.as_str().to_owned(),
+                        members,
+                    },
+                ));
+            } else if sketch.is_some() {
+                planar.unprojected.insert(parameter.clone());
+            } else {
+                planar.elsewhere.insert(parameter.clone());
+            }
+        }
+    }
     let mut source_parameters = HashSet::new();
     let mut projected = Vec::new();
     for constraint in source_constraints {
@@ -3710,10 +3814,11 @@ pub(crate) fn project_spatial_dimension_constraints(
             ))
         })
         .collect::<HashMap<_, _>>();
-    let mut relations = BTreeMap::<_, Vec<_>>::new();
+    let readings = frame_readings(&[], annotation_frames, owners, &parameters_by_record);
+    let mut read = Vec::new();
     for frame in annotation_frames
         .iter()
-        .filter(|frame| frame.typed_paired_flag().is_some())
+        .filter(|frame| typed_frames.contains(frame.id.as_str()))
     {
         let relation = (|| {
             let scope = native_stream(&frame.id)?;
@@ -3721,7 +3826,13 @@ pub(crate) fn project_spatial_dimension_constraints(
             let owner = owners_by_record.get(&(scope, frame.governing_owner_record_index))?;
             let parameter = *parameters_by_record.get(&(scope, owner.parameter_record_index()))?;
             let parameter_id = crate::record_ids::neutral_parameter_id(parameter);
-            let expected = *parameter_lengths.get(&parameter_id)?;
+            let driving = stored_driving(parameter, &readings);
+            let expected = readings
+                .get(&(scope, parameter.record_index))
+                .filter(|_| driving == Some(false))
+                .and_then(|reading| reading.measured)
+                .map(f64::abs)
+                .or_else(|| parameter_lengths.get(&parameter_id).copied())?;
             let measured = frame
                 .return_members()
                 .iter()
@@ -3735,13 +3846,16 @@ pub(crate) fn project_spatial_dimension_constraints(
                     expected,
                     &parameter_id,
                 ),
-                _ => spatial_distance_dimension_definition(
-                    &measured,
-                    sketch,
-                    kind.as_str(),
-                    expected,
-                    &parameter_id,
-                ),
+                _ if states_aligned_distance(frame.kind_mask(), &measured) => {
+                    spatial_distance_dimension_definition(
+                        &measured,
+                        sketch,
+                        kind.as_str(),
+                        expected,
+                        &parameter_id,
+                    )
+                }
+                _ => None,
             }?
             .consistent()?;
             Some((
@@ -3753,33 +3867,50 @@ pub(crate) fn project_spatial_dimension_constraints(
                     ),
                     sketch: sketch.clone(),
                     definition,
-                    driving: parameter.driving(),
+                    driving,
                     native_ref: Some(frame.id.clone()),
                 },
             ))
         })();
-        if let Some((parameter, relation)) = relation {
-            relations
-                .entry(parameter.as_str().to_owned())
-                .or_default()
-                .push(relation);
-        }
+        read.extend(relation);
     }
     let entities = spatial_entities
         .iter()
         .map(|entity| (entity.id(), &entity.geometry))
         .collect();
-    let read_frames = relations
-        .values()
-        .flatten()
-        .filter_map(|relation| relation.native_ref.clone())
-        .collect();
-    let conflicts =
-        merge_spatial_typed_frames(&mut projected, relations, &entities, linear_tolerance);
-    SpatialDimensions {
-        constraints: projected,
-        conflicts,
-        read_frames,
+    merge_spatial_typed_frames(
+        projected,
+        read,
+        planar,
+        &frames_with_foreign_members(inputs),
+        |a, b| same_spatial_statement(a, b, &entities, linear_tolerance),
+    )
+}
+
+/// The relations of the planar reading that no spatial relation states.
+#[derive(Default)]
+struct PlanarRelations {
+    /// Repeated measures, each with its planar or spatial sketch.
+    repeated: Vec<(ParameterId, String, RepeatedMeasure)>,
+    /// The parameters with another relation in a planar sketch.
+    elsewhere: BTreeSet<ParameterId>,
+    /// The parameters with another relation of the plane of a spatial sketch,
+    /// which the planar pass compares with their typed frames.
+    unprojected: HashSet<ParameterId>,
+}
+
+/// Whether a linear dimension of `kind_mask` measures the shortest distance of
+/// the `measured` entities, and not a component of it or a diameter.
+fn states_aligned_distance(
+    kind_mask: Option<u64>,
+    measured: &[&crate::design::sketches::SpatialSketchEntity],
+) -> bool {
+    match kind_mask {
+        Some(LINEAR_DIAMETER_KIND) => false,
+        Some(HORIZONTAL_KIND | VERTICAL_KIND) => !measured
+            .iter()
+            .all(|entity| matches!(entity.geometry, SpatialSketchGeometry::Point { .. })),
+        _ => true,
     }
 }
 
@@ -3855,88 +3986,128 @@ fn same_spatial_statement(
     ends(first, second) || ends(second, first)
 }
 
-/// Give a parameter of `projected` that has only native relations and repeated
-/// measures the relation of its typed frames in `relations`, where they agree.
+/// Give a parameter that has only native relations and repeated measures the
+/// relation that its typed frames `read`, under the conditions of the planar
+/// form (DR-1285).
 fn merge_spatial_typed_frames(
-    projected: &mut Vec<SpatialSketchConstraint>,
-    relations: BTreeMap<String, Vec<SpatialSketchConstraint>>,
-    entities: &HashMap<&SpatialSketchEntityId, &SpatialSketchGeometry>,
-    linear_tolerance: f64,
-) -> TypedFrameConflicts {
-    let mut conflicts = TypedFrameConflicts::default();
-    for (parameter, relations) in relations {
-        let states = |constraint: &SpatialSketchConstraint| {
-            spatial_constraint_parameter(&constraint.definition)
-                .is_some_and(|stated| stated.as_str() == parameter)
-        };
-        let same = |a: &SpatialSketchConstraint, b: &SpatialSketchConstraint| {
-            a.sketch == b.sketch
-                && same_spatial_statement(&a.definition, &b.definition, entities, linear_tolerance)
-        };
-        let frames = |relations: &[SpatialSketchConstraint]| {
-            relations
-                .iter()
-                .filter_map(|relation| relation.native_ref.clone())
-                .collect::<Vec<_>>()
-        };
-        let stated = projected.iter().filter(|constraint| states(constraint));
-        let mut repeated = Vec::new();
-        let mut kept = Vec::new();
-        let mut driving = None;
-        for constraint in stated {
-            driving = driving.or(constraint.driving);
-            if let Some(members) = repeated_spatial_measure_members(&constraint.definition) {
-                repeated.push(RepeatedMeasure {
-                    constraint: constraint.id.as_str().to_owned(),
-                    members,
-                });
-            } else if !matches!(
-                constraint.definition,
-                SpatialSketchConstraintDefinition::Native { .. }
-            ) {
-                kept.push(constraint);
-            }
+    mut projected: Vec<SpatialSketchConstraint>,
+    read: Vec<(ParameterId, SpatialSketchConstraint)>,
+    planar: PlanarRelations,
+    foreign: &HashSet<&str>,
+    same: impl Fn(&SpatialSketchConstraintDefinition, &SpatialSketchConstraintDefinition) -> bool,
+) -> SpatialDimensions {
+    let stated = |constraint: &SpatialSketchConstraint| {
+        spatial_constraint_parameter(&constraint.definition).cloned()
+    };
+    let mut relations = ParameterRelations::new(
+        projected
+            .iter()
+            .filter_map(|constraint| {
+                Some((
+                    stated(constraint)?,
+                    constraint.sketch.as_str().to_owned(),
+                    RepeatedMeasure {
+                        constraint: constraint.id.as_str().to_owned(),
+                        members: repeated_spatial_measure_members(&constraint.definition)?,
+                    },
+                ))
+            })
+            .chain(planar.repeated),
+    );
+    for constraint in projected.iter().filter(|constraint| {
+        !matches!(
+            constraint.definition,
+            SpatialSketchConstraintDefinition::Native { .. }
+        ) && repeated_spatial_measure_members(&constraint.definition).is_none()
+    }) {
+        if let Some(parameter) = stated(constraint) {
+            relations.settle(&parameter, Some(constraint.definition.clone()));
         }
-        if !kept.is_empty() {
-            conflicts.kept.extend(frames(
-                &relations
-                    .iter()
-                    .filter(|relation| !kept.iter().any(|kept| same(kept, relation)))
-                    .cloned()
-                    .collect::<Vec<_>>(),
-            ));
-            continue;
-        }
-        let Some(first) = relations.first() else {
-            continue;
-        };
-        if !relations.iter().all(|relation| same(first, relation)) {
-            if !repeated.is_empty() {
-                conflicts.kept.extend(frames(&relations));
-            }
-            continue;
-        }
-        if !repeated.is_empty() {
-            let measures = Arc::<[RepeatedMeasure]>::from(repeated);
-            conflicts
-                .replaced
-                .extend(
-                    frames(&relations)
-                        .into_iter()
-                        .map(|frame| ReplacedMeasures {
-                            frame,
-                            measures: Arc::clone(&measures),
-                        }),
-                );
-        }
-        let relation = SpatialSketchConstraint {
-            driving: driving.or(first.driving),
-            ..first.clone()
-        };
-        projected.retain(|constraint| !states(constraint));
-        projected.push(relation);
     }
-    conflicts
+    for parameter in &planar.elsewhere {
+        relations.settle(parameter, None);
+    }
+    let mut kept = BTreeSet::new();
+    let mut added = Vec::new();
+    for (parameter, relation) in read {
+        let Some(frame) = relation
+            .native_ref
+            .clone()
+            .filter(|_| !planar.unprojected.contains(&parameter))
+        else {
+            continue;
+        };
+        let settled = relations.settled_same(std::iter::once(&parameter), |settled| {
+            settled
+                .as_ref()
+                .is_some_and(|settled| same(settled, &relation.definition))
+        });
+        match settled {
+            None => added.push((parameter, frame, relation)),
+            Some(false) => {
+                kept.insert(frame);
+            }
+            Some(true) => {}
+        }
+    }
+    let takes_place = |parameter: &ParameterId, frame: &str, relation: &SpatialSketchConstraint| {
+        relations.yield_to(
+            std::iter::once(parameter),
+            &relation.sketch.as_str().to_owned(),
+            !foreign.contains(frame),
+        )
+    };
+    let mut first = HashMap::new();
+    let mut contradicted = HashSet::new();
+    let mut placed = HashSet::new();
+    for (parameter, frame, relation) in &added {
+        let first: &SpatialSketchConstraint = first.entry(parameter).or_insert(relation);
+        if first.sketch != relation.sketch || !same(&first.definition, &relation.definition) {
+            contradicted.insert(parameter.clone());
+        }
+        if takes_place(parameter, frame, relation) {
+            placed.insert(parameter.clone());
+        }
+    }
+    let mut replaced = Vec::new();
+    let mut stated_frames = HashSet::new();
+    let mut of_parameter = BTreeMap::new();
+    for (parameter, frame, relation) in added {
+        let measures = relations.measures(std::iter::once(&parameter));
+        if contradicted.contains(&parameter) || !placed.contains(&parameter) {
+            if measures.is_some() {
+                kept.insert(frame);
+            }
+            continue;
+        }
+        let takes_place = takes_place(&parameter, &frame, &relation);
+        stated_frames.insert(frame.clone());
+        if let Some(measures) = measures {
+            replaced.push(ReplacedMeasures { frame, measures });
+        }
+        if takes_place {
+            of_parameter.entry(parameter).or_insert(relation);
+        }
+    }
+    projected.retain(|constraint| {
+        let Some(parameter) = stated(constraint) else {
+            return true;
+        };
+        let Some(relation) = of_parameter.get_mut(&parameter) else {
+            return true;
+        };
+        relation.driving = relation.driving.or(constraint.driving);
+        false
+    });
+    projected.extend(of_parameter.into_values());
+    SpatialDimensions {
+        constraints: projected,
+        conflicts: TypedFrameConflicts {
+            kept: kept.into_iter().collect(),
+            replaced,
+        },
+        stated_frames,
+    }
 }
 
 /// The distance of two points or lines of `sketch` that a linear dimension of
