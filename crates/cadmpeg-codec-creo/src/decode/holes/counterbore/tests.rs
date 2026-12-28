@@ -282,3 +282,66 @@ fn a_counterbore_with_two_circles_per_cylinder_gets_its_entry_direction_and_span
     assert!((placement.direction.z + 1.0).abs() < 1e-12);
     assert!((placement.extent.get() - 10.0).abs() < 1e-12);
 }
+
+#[test]
+fn counterbore_dimensions_scope_class_911_tables_to_owner_feature() {
+    let mut scan = crate::test_support::empty_container_scan();
+    let ir = cadmpeg_ir::document::CadIr::empty();
+    let carriers = SourceUnitCarriers::default();
+    let make_def =
+        |owner, bore, placement, depth, cbore| crate::feature::definitions::FeatureDefinition {
+            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
+                schema_id: std::num::NonZeroU32::new(911),
+                owner_feature_id: Some(owner),
+            },
+            body: Vec::new(),
+            parameter_frames: Vec::new(),
+            outlines: Vec::new(),
+            variables: None,
+            segments: None,
+            trim_entities: None,
+            trim_vertices: None,
+            order_table: None,
+            section_3d: None,
+            dimensions: Some(dimension_table(&[
+                (2, bore, 0),
+                (2, placement, 1),
+                (1, depth, 2),
+                (2, cbore, 3),
+            ])),
+            relations: None,
+            saved_section: None,
+            offset: usize::try_from(owner).expect("owner fits usize"),
+        };
+    scan.features
+        .definitions
+        .push(make_def(10, 4.0, 10.0, 12.0, 8.0));
+    scan.features
+        .definitions
+        .push(make_def(20, 5.0, 10.0, 15.0, 10.0));
+    let entry = |entity_id, source_id| crate::feature::entity::FeatureEntityTableEntry {
+        entity_id,
+        payload: crate::feature::entity::entry_payload(200, Some(source_id), None, None),
+        prefixed: false,
+        offset: usize::try_from(entity_id).expect("id fits usize"),
+        end_offset: usize::try_from(entity_id).expect("id fits usize") + 1,
+    };
+    scan.features.entity_tables.push(
+        feature_entity_table(
+            10,
+            29,
+            vec![entry(1, 100), entry(2, 100), entry(3, 101), entry(4, 101)],
+        )
+        .with_surface_ids([1, 2, 3, 4]),
+    );
+    for id in 1..=4 {
+        scan.surfaces.rows.push(surface_row(
+            id,
+            crate::surface::SurfaceKind::Cylinder,
+            10,
+            usize::try_from(id).expect("id fits usize"),
+        ));
+    }
+    let dims = super::counterbore_dimensions(&scan, &ir, &carriers, 10);
+    assert_eq!(dims, Some((8.0, 16.0, 12.0)));
+}

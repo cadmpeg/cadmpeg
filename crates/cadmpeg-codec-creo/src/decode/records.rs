@@ -3364,5 +3364,29 @@ mod tests {
         assert_eq!(records[0].header, [0, 0]);
         assert_eq!(records[0].body, (&payload[3..]));
     }
+
+    #[test]
+    fn surface_parameter_record_with_repeated_surface_row_is_not_silently_dropped() {
+        let scan = crate::test_support::empty_container_scan();
+        let rows = [
+            crate::test_support::surface_row(7, crate::surface::SurfaceKind::Plane, 1, 0),
+            crate::test_support::surface_row(7, crate::surface::SurfaceKind::Plane, 1, 10),
+        ];
+        let parameters = [crate::surface::SurfaceParameterRecord {
+            surface_id: 7,
+            body: Vec::new(),
+            scalar_tokens: Vec::new(),
+            opaque_spans: Vec::new(),
+            scalar_frames: Vec::new(),
+            carrier: crate::surface::SurfaceParameterCarrier::Unresolved(
+                crate::surface::SurfaceKind::Plane,
+            ),
+            boundary: crate::surface::SurfaceBodyBoundary::CompoundClose,
+            row_offset: 0,
+            offset: 20,
+        }];
+        let records = super::surface_parameter_records(&scan, &rows, &parameters, "visibgeom");
+        assert_eq!(records.len(), 0);
+    }
     mod projection_admission;
 }

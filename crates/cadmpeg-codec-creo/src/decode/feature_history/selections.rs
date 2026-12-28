@@ -258,3 +258,21 @@ fn affected_geometry<'a>(
         agreed_feature_replay_geometry_ids(replay_affected_ids, feature_id)
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::feature_result_edge_ids_by_feature;
+    use crate::test_support::curve_topology_row;
+
+    #[test]
+    fn duplicate_edge_id_poisons_only_that_edge_not_whole_feature() {
+        let rows = [
+            curve_topology_row(100, 1, 0),
+            curve_topology_row(200, 1, 10),
+            curve_topology_row(200, 2, 20),
+        ];
+        let by_feature = feature_result_edge_ids_by_feature(&rows);
+        assert_eq!(by_feature.get(&1), Some(&vec![100]));
+        assert_eq!(by_feature.get(&2), None);
+    }
+}

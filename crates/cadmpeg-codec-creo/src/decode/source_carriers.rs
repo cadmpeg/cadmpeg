@@ -294,7 +294,7 @@ impl SourceUnitCarriers {
         if let (Some(scale), SurfaceGeometry::Solved(geometry)) =
             (self.length_scale_mm, &mut surface.geometry)
         {
-            crate::decode::build::units::scale_surface_geometry(ctx, geometry, scale)
+            crate::decode::build::units::scale_solved_geometry(ctx, geometry, scale)
                 .map_err(Self::unrepresentable_length)?;
         }
         self.surfaces.insert(source_id, source_geometry);
@@ -402,7 +402,7 @@ impl SourceUnitCarriers {
         if let (Some(scale), SurfaceGeometry::Solved(solved)) =
             (self.length_scale_mm, &mut geometry)
         {
-            crate::decode::build::units::scale_surface_geometry(ctx, solved, scale)
+            crate::decode::build::units::scale_solved_geometry(ctx, solved, scale)
                 .map_err(Self::unrepresentable_length)?;
         }
         self.surfaces.insert(source_id, source_geometry);
@@ -423,7 +423,7 @@ impl SourceUnitCarriers {
         if let (Some(scale), CurveGeometry::Solved(geometry)) =
             (self.length_scale_mm, &mut curve.geometry)
         {
-            crate::decode::build::units::scale_curve_geometry(ctx, geometry, scale)
+            crate::decode::build::units::scale_solved_geometry(ctx, geometry, scale)
                 .map_err(Self::unrepresentable_length)?;
         }
         self.curves.insert(source_id, source_geometry);
@@ -446,7 +446,7 @@ impl SourceUnitCarriers {
         let source_geometry = geometry.clone();
         if let (Some(scale), CurveGeometry::Solved(solved)) = (self.length_scale_mm, &mut geometry)
         {
-            crate::decode::build::units::scale_curve_geometry(ctx, solved, scale)
+            crate::decode::build::units::scale_solved_geometry(ctx, solved, scale)
                 .map_err(Self::unrepresentable_length)?;
         }
         self.curves.insert(source_id, source_geometry);
@@ -516,6 +516,20 @@ impl SourceUnitCarriers {
         Ok(())
     }
 
+    pub(super) fn curve_geometry_by_id<'a>(
+        &'a self,
+        ir: &'a CadIr,
+        curve_id: &CurveId,
+    ) -> Option<&'a CurveGeometry> {
+        self.curves.get(curve_id).or_else(|| {
+            ir.geometry
+                .curves
+                .iter()
+                .find(|curve| curve.id == *curve_id)
+                .map(|curve| &curve.geometry)
+        })
+    }
+
     pub(super) fn admit_edge(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -527,14 +541,8 @@ impl SourceUnitCarriers {
         if let (Some(scale), EdgeCarrier::Bounded(curve_id, interval)) =
             (self.length_scale_mm, &mut edge.carrier)
         {
-            let curve = self.curves.get(curve_id).or_else(|| {
-                ir.geometry
-                    .curves
-                    .iter()
-                    .find(|curve| curve.id == *curve_id)
-                    .map(|curve| &curve.geometry)
-            });
-            let parameter_scale = curve
+            let parameter_scale = self
+                .curve_geometry_by_id(ir, curve_id)
                 .and_then(CurveGeometry::solved)
                 .map(|geometry| {
                     crate::decode::build::units::curve_parameter_scale(ctx, geometry, scale)
@@ -574,14 +582,8 @@ impl SourceUnitCarriers {
         mut coedge: Coedge,
     ) -> Result<(), CodecError> {
         if let (Some(scale), Some(use_curve)) = (self.length_scale_mm, &mut coedge.use_curve) {
-            let curve = self.curves.get(&use_curve.curve).or_else(|| {
-                ir.geometry
-                    .curves
-                    .iter()
-                    .find(|curve| curve.id == use_curve.curve)
-                    .map(|curve| &curve.geometry)
-            });
-            let parameter_scale = curve
+            let parameter_scale = self
+                .curve_geometry_by_id(ir, &use_curve.curve)
                 .and_then(CurveGeometry::solved)
                 .map(|geometry| {
                     crate::decode::build::units::curve_parameter_scale(ctx, geometry, scale)
@@ -641,16 +643,13 @@ impl SourceUnitCarriers {
                 .and_then(|position| ir.geometry.surfaces.get(position))
                 .ok_or_else(|| CodecError::malformed("Creo pcurve has no owning surface"))?;
             self.length_scale_mm
-                .and_then(|scale| {
-                    self.surface_geometry(surface).solved().map(|geometry| {
-                        crate::decode::build::units::surface_parameter_scales(
-                            ctx,
-                            geometry,
-                            scale.get(),
-                        )
-                    })
+                .map(|scale| {
+                    crate::decode::build::units::surface_geometry_parameter_scales(
+                        ctx, ir, surface, self, scale,
+                    )
                 })
                 .transpose()?
+                .flatten()
         };
         if let Some(scales) = scales {
             let Ok(geometry) = pcurve.geometry.scaled_coordinates_owned(ctx, scales)? else {

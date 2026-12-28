@@ -46,17 +46,19 @@ pub(super) fn source_section_ref<'a>(scan: &'a ContainerScan<'_>, offset: usize)
         )
 }
 
+const SURFACE_FAMILY_NAMES: [&str; 8] = [
+    "plane",
+    "cylinder",
+    "cone",
+    "torus_or_sphere",
+    "spline",
+    "fillet",
+    "extrusion",
+    "revolution",
+];
+
 pub(super) fn surface_family(kind: crate::surface::SurfaceKind) -> &'static str {
-    match kind {
-        crate::surface::SurfaceKind::Plane => "plane",
-        crate::surface::SurfaceKind::Cylinder => "cylinder",
-        crate::surface::SurfaceKind::Cone => "cone",
-        crate::surface::SurfaceKind::TorusOrSphere => "torus_or_sphere",
-        crate::surface::SurfaceKind::Spline => "spline",
-        crate::surface::SurfaceKind::Fillet => "fillet",
-        crate::surface::SurfaceKind::Revolution => "revolution",
-        crate::surface::SurfaceKind::Extrusion(_) => "extrusion",
-    }
+    SURFACE_FAMILY_NAMES[surface_family_index(kind)]
 }
 
 pub(super) const SURFACE_KINDS: [crate::surface::SurfaceKind; 8] = [

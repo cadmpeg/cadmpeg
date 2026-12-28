@@ -47,12 +47,14 @@ impl Parameter {
         mut stored: Self,
         length_scale_mm: Option<PositiveReal>,
     ) -> Result<Self, CodecError> {
-        if let (Some(scale), Some(ParameterReading::Length(length))) =
-            (length_scale_mm, &mut stored.reading)
-        {
-            *length = Length::new(length.get() * scale.get()).ok_or_else(|| {
-                CodecError::NotImplemented("Creo scaled length must be finite".into())
-            })?;
+        if matches!(stored.source, ParameterSource::Dimension { .. }) {
+            if let (Some(scale), Some(ParameterReading::Length(length))) =
+                (length_scale_mm, &mut stored.reading)
+            {
+                *length = Length::new(length.get() * scale.get()).ok_or_else(|| {
+                    CodecError::NotImplemented("Creo scaled length must be finite".into())
+                })?;
+            }
         }
         Ok(stored)
     }
@@ -162,5 +164,17 @@ mod tests {
             FiniteReal::new(2.0).map(ParameterReading::Real),
         );
         assert_eq!(Parameter::read(real.clone(), inch).expect("real"), real);
+        let assigned_length = assignment(
+            3,
+            "span",
+            "2[inch]",
+            Length::new(50.8).map(ParameterReading::Length),
+        );
+        assert_eq!(
+            Parameter::read(assigned_length, inch)
+                .expect("assigned length already in mm")
+                .reading,
+            Length::new(50.8).map(ParameterReading::Length)
+        );
     }
 }
