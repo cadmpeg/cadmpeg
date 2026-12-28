@@ -418,16 +418,16 @@ fn section_segment_radius_bindings(
 }
 
 fn section_segment_radius_constraint(
-    binding: SectionSegmentRadiusBinding,
+    binding: &SectionSegmentRadiusBinding,
     sketch: &SketchId,
 ) -> Result<Option<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
     let Some(entity) = sketch_entity_id(sketch, &binding.suffix) else {
         return Ok(None);
     };
-    let (definition, kind) = match binding.typed_circle {
-        Some((dimension_type, parameter)) if matches!(dimension_type, 3 | 4) => (
-            circular_dimension_constraint(entity, parameter, dimension_type),
-            if dimension_type == 4 {
+    let (definition, kind) = match &binding.typed_circle {
+        Some((dimension_type, parameter)) if matches!(*dimension_type, 3 | 4) => (
+            circular_dimension_constraint(entity, parameter.clone(), *dimension_type),
+            if *dimension_type == 4 {
                 "diameter"
             } else {
                 "radius"
@@ -454,7 +454,7 @@ pub(in super::super) fn section_segment_radius_constraints(
 ) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
     let mut constraints = Vec::new();
     for binding in section_segment_radius_bindings(definition, sketch)? {
-        if let Some(constraint) = section_segment_radius_constraint(binding, sketch)? {
+        if let Some(constraint) = section_segment_radius_constraint(&binding, sketch)? {
             constraints.push(constraint);
         }
     }
@@ -467,13 +467,12 @@ pub(in super::super) fn section_segment_radius_constraints_for_emitted(
     emitted: &BTreeSet<SketchEntityId>,
     available_parameters: &BTreeSet<ParameterId>,
 ) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
-    let bindings = section_segment_radius_bindings(definition, sketch)?;
     let mut constraints = Vec::new();
-    for ((mut constraint, offset), binding) in
-        section_segment_radius_constraints(definition, sketch)?
-            .into_iter()
-            .zip(bindings)
-    {
+    for binding in section_segment_radius_bindings(definition, sketch)? {
+        let Some((mut constraint, offset)) = section_segment_radius_constraint(&binding, sketch)?
+        else {
+            continue;
+        };
         let reconciled = reconcile_constraint_or_native(
             &mut constraint.kind,
             emitted,
