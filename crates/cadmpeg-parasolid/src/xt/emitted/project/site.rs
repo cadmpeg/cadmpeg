@@ -3556,12 +3556,12 @@ impl<'a> RollingIndex<'a> {
         Some(true)
     }
 
-    fn walk_surface_side<'s>(
+    fn walk_surface_side(
         &self,
         key: &mut CompactInputKey,
         surface_id: &cadmpeg_ir::ids::SurfaceId,
         depth: usize,
-        policy: SideWalkPolicy<'_, 's>,
+        policy: SideWalkPolicy<'_, '_>,
     ) -> Option<()> {
         use cadmpeg_ir::geometry::SurfaceGeometry;
         let allow_uncached = match policy {
@@ -3609,12 +3609,12 @@ impl<'a> RollingIndex<'a> {
         }
     }
 
-    fn walk_blend_inputs<'s>(
+    fn walk_blend_inputs(
         &self,
         key: &mut CompactInputKey,
         id: &cadmpeg_ir::ids::ProceduralSurfaceId,
         depth: usize,
-        policy: SideWalkPolicy<'_, 's>,
+        policy: SideWalkPolicy<'_, '_>,
     ) -> Option<()> {
         use cadmpeg_ir::geometry::blends::BlendRadiusLaw;
         if depth > MAX_BLEND_NESTING {
@@ -4168,6 +4168,7 @@ pub fn derive_boundary_geometry(
     Ok(out)
 }
 
+#[derive(Copy, Clone)]
 enum StageMode {
     /// Leave ranges untouched, drop malformed ranges, and extend `coedge.pcurves`.
     Append,

@@ -4408,18 +4408,20 @@ mod tests {
         let arena = DecodeArena::new();
         let (ctx, _) =
             DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-        // A ball of radius 2.0 rolling inside a cylinder of radius 2.000001
-        // keeps every center within 1e-6 mm of the cylinder axis (well under
-        // SPINE_CACHE_LIMIT_MM = 1e-5 mm), so exact_spine succeeds in one run.
-        // As the straight spine sweeps past x = 0 (at non-dyadic s = 0.3) at
-        // y = 1e-4, the contact point swings across the cylinder by ~4.0 mm,
-        // so exact_track hits MAX_SPINE_CACHE_DEPTH with error far above 1e-5 mm.
+        // A ball of radius 2.0 rolling inside a cylinder of radius 2.0 + 1e-8
+        // keeps every center within 1e-8 mm of the cylinder axis (under
+        // SPINE_CACHE_TOLERANCE_MM = 1e-7 mm), so exact_spine stays one run
+        // with no subdivision at knots [0.0, 0.5, 0.75, 1.0]. As the straight
+        // spine sweeps past x = 0 (at non-dyadic s = 0.3) at y = 1e-5, the
+        // contact point swings across the cylinder, so exact_track hits
+        // MAX_SPINE_CACHE_DEPTH in [0.0, 0.5] with error > 1e-5 mm, flushes
+        // the run before s = 0.3, and starts a new run on [0.75, 1.0].
         let cylinder = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
             cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
                 cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-                2.0 + 1.0e-6,
+                2.0 + 1.0e-8,
             )
             .unwrap(),
         ));
@@ -4427,10 +4429,12 @@ mod tests {
         let spine = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
             cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
                 1,
-                vec![0.0, 0.0, 1.0, 1.0],
+                vec![0.0, 0.0, 0.5, 0.75, 1.0, 1.0],
                 vec![
-                    Point3::new(-0.3, 1.0e-4, 2.0),
-                    Point3::new(0.7, 1.0e-4, 2.0),
+                    Point3::new(-0.3, 1.0e-5, 2.0),
+                    Point3::new(0.2, 1.0e-5, 2.0),
+                    Point3::new(0.45, 1.0e-5, 2.0),
+                    Point3::new(0.7, 1.0e-5, 2.0),
                 ],
                 None,
                 false,
@@ -4452,6 +4456,14 @@ mod tests {
         assert!(
             track.runs.len() >= 2,
             "exact_track must split and flush the run when rejecting a piece at MAX_SPINE_CACHE_DEPTH"
+        );
+        assert!(
+            track.runs[0].nodes.last().unwrap().0 < 0.3,
+            "first run must flush before the rejected interval near s=0.3"
+        );
+        assert!(
+            track.runs[1].nodes.first().unwrap().0 >= 0.5,
+            "second run must start after the rejected interval"
         );
         let mut max_err = 0.0_f64;
         for run in &track.runs {
