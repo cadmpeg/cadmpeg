@@ -452,7 +452,7 @@ pub(crate) enum F3dLossCode {
     FeatureBaseFeatureSuffixRunOrderAssumed,
     FeatureBaseFeatureStateBodyAssumed,
     FeatureFilletPaddingAssumed,
-    /// A Fillet set list has a set form, a type version, a flag run, an inline type, or an order whose reading is assumed.
+    /// A Fillet set list has a set form, a type version, a flag run, an inline type, an order, or a tangency weight whose reading is assumed.
     FeatureFilletSetVersionAssumed,
     FeatureFilletRunFlagUnread,
     /// A full-round Fillet retains identity references, a tail reference, a word, and a scalar whose meaning is open.

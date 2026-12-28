@@ -261,7 +261,7 @@ fn a_weight_that_the_reference_table_does_not_pair_is_charged() {
     for (layouts, is_radius_first, is_crossed, expected, code) in [
         ([4, 4], true, false, [Some(1.1), Some(0.9)], by_order),
         ([9, 4], true, false, [Some(0.9), None], omitted),
-        ([9, 4], false, true, [Some(1.1), None], omitted),
+        ([9, 4], false, true, [Some(1.1), Some(1.1)], omitted),
         ([9, 9], false, true, [Some(1.1), Some(1.1)], omitted),
     ] {
         let paired = PairedWeights {
@@ -308,7 +308,7 @@ fn a_set_that_the_reference_table_does_not_pair_takes_the_remaining_weight() {
 }
 
 #[test]
-fn a_weight_that_the_reference_table_pairs_with_two_sets_is_charged() {
+fn the_reference_table_gives_one_weight_to_the_sets_of_an_edge_and_a_face_group() {
     let paired = PairedWeights {
         layouts: [4, 4],
         weights: [Some(0.9), None],
@@ -324,8 +324,8 @@ fn a_weight_that_the_reference_table_pairs_with_two_sets_is_charged() {
         let weight = &set["section"]["weight"];
         (!weight.is_null()).then(|| scalar(&ir, weight))
     });
-    assert_eq!(weights.collect::<Vec<_>>(), [Some(0.9), None]);
-    let code = F3dLossCode::FeatureDesignOperandOmitted.kind();
+    assert_eq!(weights.collect::<Vec<_>>(), [Some(0.9), Some(0.9)]);
+    let code = F3dLossCode::FeatureFilletSetVersionAssumed.kind();
     assert!(losses.iter().any(|loss| loss.code == code));
 }
 

@@ -73,9 +73,6 @@ pub(crate) struct Round<'a> {
     pub(crate) group: Option<&'a Group>,
     pub(crate) law: Law<Scalar<'a>>,
     pub(crate) weight: Option<Scalar<'a>>,
-    /// Whether the reference table pairs the set with a weight that another set
-    /// has.
-    pub(crate) is_weight_taken: bool,
     pub(crate) stored: Option<&'a DesignFilletSet>,
 }
 
@@ -95,7 +92,6 @@ pub(crate) fn rounds<'a>(
                 .find(|group| group.record_index == set.group_record_index),
             law: set_law(set),
             weight: set.tangency_weight_owner_record_index.map(Scalar::Owner),
-            is_weight_taken: false,
             stored: Some(set),
         })
         .collect::<Vec<_>>();
@@ -108,15 +104,10 @@ pub(crate) fn rounds<'a>(
             .into_iter()
             .filter_map(|(group, radius, weight)| Some(((group.record_index, radius), weight?)))
             .collect::<HashMap<_, _>>();
-        let mut taken = rounds
-            .iter()
-            .filter_map(|round| round.stored?.tangency_weight_owner_record_index)
-            .collect::<HashSet<_>>();
         for round in &mut rounds {
             let set = round.stored.filter(|set| set.is_unweighted_constant());
             if let Some(weight) = set.and_then(|set| paired_weight(set, &table)) {
-                round.is_weight_taken = !taken.insert(weight);
-                round.weight = (!round.is_weight_taken).then_some(Scalar::Owner(weight));
+                round.weight = Some(Scalar::Owner(weight));
             }
         }
     }
@@ -172,7 +163,6 @@ pub(crate) fn rounds<'a>(
                 group: Some(group),
                 law: Law::Unread,
                 weight: None,
-                is_weight_taken: false,
                 stored: None,
             });
         }
@@ -329,7 +319,6 @@ fn assigned<'a>(
         weight: assignment
             .tangency_weight_parameter_record_index
             .and_then(owner),
-        is_weight_taken: false,
         stored: None,
     })
 }
@@ -391,7 +380,6 @@ fn lane_rounds<'a>(
                 },
             },
             weight: stored.tangency_weight().map(lane),
-            is_weight_taken: false,
             stored: None,
         })
         .collect()
@@ -406,7 +394,6 @@ fn by_role<'a>(group: Option<&'a Group>, records: &impl Records<'a>) -> Round<'a
             [weight] => Some(*weight),
             _ => None,
         },
-        is_weight_taken: false,
         stored: None,
     }
 }

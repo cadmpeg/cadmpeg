@@ -280,10 +280,7 @@ fn assume_weights(rounds: &[Round<'_>], source: &mut Source<'_>) {
             record.is_none_or(|record| records.insert(record))
         })
         .count();
-    let is_dropped = rounds
-        .iter()
-        .any(|round| round.is_weight_taken && round.weight.is_none());
-    if is_dropped || source.ordered(&["TangencyWeight"], Quantity::REAL).len() > stated {
+    if source.ordered(&["TangencyWeight"], Quantity::REAL).len() > stated {
         source.unstated("a tangency weight");
     }
 }
