@@ -264,7 +264,10 @@ impl Layout<'_, '_> {
             read.count_name,
             read.offset_name,
             ("Length", suffix),
-            Length::new,
+            |millimetres| {
+                let length = Length::new(millimetres)?;
+                Some((length, length.get()))
+            },
         )?;
         Some(LinearRun {
             direction,
@@ -273,14 +276,16 @@ impl Layout<'_, '_> {
     }
 
     fn polar(&mut self, read: &ReadPolar) -> Option<CircularLayout> {
-        let angle = |degrees: f64| Angle::new(degrees.to_radians());
         let spacing = self.spacing(
             read.spacing.as_ref(),
             read.count,
             read.count_name,
             Some("Offset"),
             ("Angle", ""),
-            angle,
+            |degrees| {
+                let angle = Angle::new(degrees.to_radians())?;
+                Some((angle, angle.get()))
+            },
         )?;
         let mut axis = Construction::<kinds::Axis>::new(
             self.reference(&read.reference, Relation::Coincident),
@@ -307,16 +312,16 @@ impl Layout<'_, '_> {
         count_name: Option<&'static str>,
         offset_name: Option<&'static str>,
         (extent, suffix): (&str, &str),
-        value: impl Fn(f64) -> Option<Q>,
+        value: impl Fn(f64) -> Option<(Q, f64)>,
     ) -> Option<Spacing<Q>> {
         let stated = |layout: &Self| {
             let name = count_name.map_or_else(|| format!("Occurrences{suffix}"), str::to_owned);
             Some(layout.dimension(&name, count, f64::from(count)))
         };
         let gap = |layout: &Self, stored: f64| {
-            let val = value(stored)?;
+            let (val, number) = value(stored)?;
             Some(match offset_name {
-                Some(name) => layout.dimension(name, val, stored),
+                Some(name) => layout.dimension(name, val, number),
                 None => Dimension::Literal(val),
             })
         };
@@ -331,14 +336,13 @@ impl Layout<'_, '_> {
             Some(ReadSpacing::Fit) => Spacing::Fit {
                 count: stated(self),
             },
-            Some(ReadSpacing::Extent(stored)) => Spacing::Span {
-                count: stated(self),
-                span: Some(self.dimension(
-                    &format!("{extent}{suffix}"),
-                    value(stored.get())?,
-                    stored.get(),
-                )),
-            },
+            Some(ReadSpacing::Extent(stored)) => {
+                let (converted, number) = value(stored.get())?;
+                Spacing::Span {
+                    count: stated(self),
+                    span: Some(self.dimension(&format!("{extent}{suffix}"), converted, number)),
+                }
+            }
             Some(ReadSpacing::Gaps(gaps)) if gaps.is_even() => Spacing::Pitch {
                 count: stated(self),
                 pitch: Some(gap(self, gaps.offset.get())?),
@@ -355,7 +359,7 @@ impl Layout<'_, '_> {
                     (0..usize::try_from(count).ok()?.checked_sub(1)?)
                         .map(|index| {
                             Some(Some(match gaps.stored(index) {
-                                Some(stored) => Dimension::Literal(value(stored.get())?),
+                                Some(stored) => Dimension::Literal(value(stored.get())?.0),
                                 None => offset.clone(),
                             }))
                         })
