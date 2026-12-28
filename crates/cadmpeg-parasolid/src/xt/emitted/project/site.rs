@@ -4019,8 +4019,9 @@ fn conic_full_turn_nurbs(
 }
 
 /// A patch of each linear sweep of `brep` that has no solved cache. The sweep
-/// has no bounds along its direction; its patch passes every vertex and every
-/// solved B-spline curve of `brep` by the diameter of the largest ball.
+/// has no bounds along its direction; its patch passes the box round every
+/// vertex and every solved B-spline curve of `brep` by the diagonal of that box
+/// and the diameter of the largest ball.
 fn swept_support_patches(
     brep: &ProjectedBrep,
 ) -> HashMap<cadmpeg_ir::ids::SurfaceId, cadmpeg_ir::geometry::SurfaceGeometry> {
@@ -4076,6 +4077,7 @@ fn swept_support_patches(
     let Some([low, high]) = bounds else {
         return HashMap::default();
     };
+    let margin = low.distance(high) + 2.0 * largest_radius;
     let corners: Vec<_> = [low.x, high.x]
         .into_iter()
         .flat_map(|x| [low.y, high.y].map(|y| (x, y)))
@@ -4096,7 +4098,7 @@ fn swept_support_patches(
                 curves.get(sweep.directrix())?,
                 sweep.direction().get(),
                 &corners,
-                2.0 * largest_radius,
+                margin,
             )?;
             Some((surface.id.clone(), SurfaceGeometry::Solved(patch)))
         })
