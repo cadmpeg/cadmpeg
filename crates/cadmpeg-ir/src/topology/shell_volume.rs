@@ -313,4 +313,16 @@ mod tests {
             Some(Point2::new(2.0, 1.0))
         );
     }
+
+    #[test]
+    fn bbox_encloses_checks_containment_with_and_without_slack() {
+        let outer = [[0.0, 0.0, 0.0], [10.0, 10.0, 10.0]];
+        let inner = [[1.0, 1.0, 1.0], [9.0, 9.0, 9.0]];
+        let touching = [[0.0, 0.0, 0.0], [10.0, 10.0, 10.0]];
+        let slightly_over = [[-0.0005, 0.0, 0.0], [10.0005, 10.0, 10.0]];
+        assert!(super::bbox_encloses(inner, outer, 0.0));
+        assert!(super::bbox_encloses(touching, outer, 0.0));
+        assert!(!super::bbox_encloses(slightly_over, outer, 0.0));
+        assert!(super::bbox_encloses(slightly_over, outer, 0.001));
+    }
 }

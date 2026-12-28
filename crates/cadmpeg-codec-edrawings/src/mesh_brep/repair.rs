@@ -9,7 +9,7 @@
 
 use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_usize};
 use cadmpeg_ir::math::array::{add, dot, norm, scale, sub};
-use cadmpeg_ir::math::point_grid::{neighbor_cells, PointGrid};
+use cadmpeg_ir::math::point_grid::{neighbor_cells, CellGrid};
 
 use super::geom::{corner, to_usize, Slot, V3};
 use super::{adjacency, weld};
@@ -106,7 +106,7 @@ fn round(
     lengths.sort_unstable_by(f64::total_cmp);
     let median = lengths.get(lengths.len() / 2).copied().unwrap_or(0.0);
     let cell_size = median.max(REPAIR_SAMPLE_CELL_FACTOR * tolerance);
-    let mut grid = PointGrid::with_cell_width(cell_size);
+    let mut grid = CellGrid::new(cell_size);
     for &v in &vertices {
         grid.push(*positions.slot(to_usize(v)?)?);
     }

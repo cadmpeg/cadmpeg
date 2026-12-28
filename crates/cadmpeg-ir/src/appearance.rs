@@ -173,10 +173,6 @@ pub struct TextureRef {
     pub bump: Option<BumpMap>,
 }
 
-/// Neutral two-dimensional texture-coordinate mapping.
-///
-/// A texture is read at `offset + R(rotation) · (scale ⊙ (u, v))`, where
-/// `(u, v)` are the texture coordinates and `R` rotates them counterclockwise.
 /// Projects the 2×2 linear map with columns `u_col` and `v_col` onto
 /// `R(rotation) · diag(u_scale, v_scale)` using area-preserving QR
 /// decomposition (`v_scale = det / u_scale`).
@@ -204,6 +200,10 @@ pub fn decompose_uv_linear(
     ([u_scale, v_scale], rotation, exact)
 }
 
+/// Neutral two-dimensional texture-coordinate mapping.
+///
+/// A texture is read at `offset + R(rotation) · (scale ⊙ (u, v))`, where
+/// `(u, v)` are the texture coordinates and `R` rotates them counterclockwise.
 /// A control that is absent is not stated.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
