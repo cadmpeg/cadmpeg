@@ -50,7 +50,7 @@ use cadmpeg_ir::scalar::FinitePoint2;
 use super::assembly::is_supplemental_config_lane;
 use super::markers::{sketch_marker_offsets, sketch_marker_prefix_at};
 use super::measure;
-use super::sketch_lists::{external_pointer, point_array_record};
+use super::sketch_lists::{external_pointer, point_record};
 use super::sketch_projection::is_profile_stream_sketch;
 use super::transforms::sketch_entity_locus_points;
 use crate::carchive::reader::{
@@ -285,7 +285,7 @@ fn record_kind(payload: &[u8], offset: usize) -> Option<ArrayKind> {
         }
         return (View::u16_le_at(payload, offset + 80) == Some(0)).then_some(ArrayKind::Line);
     }
-    point_array_record(payload, offset).then_some(ArrayKind::Point)
+    point_record(payload, offset).then_some(ArrayKind::Point)
 }
 
 fn external(payload: &[u8], offset: usize) -> bool {
