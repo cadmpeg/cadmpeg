@@ -1011,6 +1011,7 @@ impl ReplaySolves {
             &self.shared.parsed_nurbs_budget,
             &self.shared.intersection_support_uv_budget,
             &self.shared.point_chart_budget,
+            self.shared.spines.budget(),
         ] {
             visit(budget);
         }
