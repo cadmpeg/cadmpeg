@@ -696,6 +696,97 @@ fn push_retained_geometry_loss(
     losses.push(geometry_note(entry, reason));
 }
 
+fn require_geometry_record<'a>(
+    records: &BTreeMap<u32, &'a ParameterRecord>,
+    entry: &DirectoryEntry,
+    losses: &mut Vec<LossNote>,
+) -> Option<&'a ParameterRecord> {
+    let record = records.get(&entry.sequence).copied();
+    if record.is_none() {
+        push_geometry_loss(
+            losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("Parameter Data record is missing"),
+        );
+    }
+    record
+}
+
+fn require_entity_finding_record<'a>(
+    records: &BTreeMap<u32, &'a ParameterRecord>,
+    entry: &DirectoryEntry,
+    losses: &mut Vec<LossNote>,
+) -> Option<&'a ParameterRecord> {
+    let record = records.get(&entry.sequence).copied();
+    if record.is_none() {
+        push_entity_finding(
+            losses,
+            entry,
+            format_args!("Parameter Data record is missing"),
+        );
+    }
+    record
+}
+
+fn require_retained_geometry_record<'a>(
+    records: &BTreeMap<u32, &'a ParameterRecord>,
+    entry: &DirectoryEntry,
+    losses: &mut Vec<LossNote>,
+) -> Option<&'a ParameterRecord> {
+    let record = records.get(&entry.sequence).copied();
+    if record.is_none() {
+        push_retained_geometry_loss(
+            losses,
+            entry,
+            format_args!("Parameter Data record is missing"),
+        );
+    }
+    record
+}
+
+fn require_geometry_transform(
+    entry: &DirectoryEntry,
+    entries: &BTreeMap<u32, &DirectoryEntry>,
+    records: &BTreeMap<u32, &ParameterRecord>,
+    global: &crate::global::ProjectedGlobal,
+    ctx: &DecodeContext<'_>,
+    losses: &mut Vec<LossNote>,
+) -> Result<Option<cadmpeg_ir::transform::Transform>, CodecError> {
+    require_geometry_transform_in(
+        entry,
+        entries,
+        records,
+        global.matrix_context(),
+        ctx,
+        losses,
+    )
+}
+
+fn require_geometry_transform_in(
+    entry: &DirectoryEntry,
+    entries: &BTreeMap<u32, &DirectoryEntry>,
+    records: &BTreeMap<u32, &ParameterRecord>,
+    matrices: crate::global::MatrixContext,
+    ctx: &DecodeContext<'_>,
+    losses: &mut Vec<LossNote>,
+) -> Result<Option<cadmpeg_ir::transform::Transform>, CodecError> {
+    match geometry::entry_transform(entry, entries, records, matrices, ctx) {
+        Ok(transform) => Ok(Some(transform)),
+        Err(error) => {
+            let message = error.non_resource()?;
+            push_geometry_loss_needing(
+                losses,
+                entry,
+                message.needs(),
+                message.cause(),
+                format_args!("{message}"),
+            );
+            Ok(None)
+        }
+    }
+}
+
 fn non_resource_error(error: CodecError) -> Result<String, CodecError> {
     match error {
         CodecError::ResourceLimit(_) => Err(error),
@@ -754,7 +845,7 @@ mod brep;
 mod composite;
 mod conics;
 pub(crate) mod copious;
-mod csg;
+pub(crate) mod csg;
 pub(crate) mod curve_conversion;
 mod curve_uses;
 pub(crate) mod drawing;
