@@ -410,19 +410,25 @@ pub(super) fn push_partial_record_losses(losses: &mut Vec<LossNote>, scan: &Cont
             losses.extend(code.notes_naming(text, &names));
         }
     }
-    let strips = scan
-        .primitives
-        .conflicting_triangle_strips
-        .iter()
-        .map(|offset| format!("SolidPrimdata byte {offset}"))
-        .collect::<Vec<_>>();
-    losses.extend(
-        CreoLossCode::TriangleStripRepresentationConflict.notes_naming(
+    for (code, text, offsets) in [
+        (
+            CreoLossCode::TriangleStripRepresentationConflict,
             "Primitive triangle-strip records contain complete position representations that \
              disagree",
-            &strips,
+            &scan.primitives.conflicting_triangle_strips,
         ),
-    );
+        (
+            CreoLossCode::TriangleStripUnread,
+            "Primitive triangle-strip records whose strip lengths or positions do not read",
+            &scan.primitives.unread_triangle_strips,
+        ),
+    ] {
+        let strips = offsets
+            .iter()
+            .map(|offset| format!("SolidPrimdata byte {offset}"))
+            .collect::<Vec<_>>();
+        losses.extend(code.notes_naming(text, &strips));
+    }
 }
 
 /// One give-up per legacy value row that forms no record. Rows kept with a
@@ -876,6 +882,20 @@ pub(super) fn push_carrier_transfer_notes(
              whose frame, coefficient radii, and antipodal endpoints satisfy one \
              ellipse equation; the source conic records remain byte-exact native records.",
                 scan.references.ellipses.len()
+            ),
+        );
+    }
+
+    let conics_without_curve = scan
+        .references
+        .conics
+        .len()
+        .abs_diff(scan.references.ellipses.len());
+    if !container_only && conics_without_curve != 0 {
+        CreoLossCode::ReferenceConicWithoutCurve.push(
+            losses,
+            format_args!(
+                "{conics_without_curve} MdlRefInfo conic row(s) give no curve: only an ellipse              whose frame, coefficients and end points agree transfers. The rows remain native records."
             ),
         );
     }

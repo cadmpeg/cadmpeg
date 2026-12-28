@@ -28,6 +28,10 @@ pub(crate) enum CreoLossCode {
     ConstructionPlaneUnread => ("geometry.construction-plane-unread", Warning, RecordNotTyped),
     ConstructionPlaneEnvelopeAssumed => ("geometry.construction-plane-envelope-assumed", Warning, DecodeDiagnostic),
     ReferenceConicPrefixUnresolved => ("reference.conic-prefix-unresolved", Warning, RecordNotTyped),
+    /// A row of a reference list states no curve.
+    ReferenceRowUnread => ("reference.row-unread", Warning, GeometryNotTransferred),
+    /// A conic row reads, and its fields give no curve.
+    ReferenceConicWithoutCurve => ("reference.conic-without-curve", Warning, GeometryNotTransferred),
     SourceDialectUnverified => ("source.dialect-unverified", Warning, SourceDialectUnverified),
     HeaderControlsOmitted => ("metadata.header-controls-omitted", Warning, MetadataNotTransferred),
     /// Legacy type-3 or type-4 byte-string retains non-UTF-8 source bytes.
@@ -65,7 +69,12 @@ pub(crate) enum CreoLossCode {
     PmiDimensionKindInferred => ("pmi.dimension-kind-inferred", Warning, DecodeDiagnostic),
     PmiAngularUnitAssumed => ("pmi.angular-unit-assumed", Warning, DecodeDiagnostic),
     PmiDimensionLimitFormAssumed => ("pmi.dimension-limit-form-assumed", Warning, DecodeDiagnostic),
+    /// A legacy surface or curve row, or the array that holds the rows, does not read.
+    LegacyGeometryUnread => ("geometry.legacy-row-unread", Warning, GeometryNotTransferred),
+    /// Two legacy round features state one feature identity.
+    LegacyRoundRepeated => ("feature.legacy-round-repeated", Warning, FeatureHistoryRetained),
     TriangleStripRepresentationConflict => ("geometry.triangle-strip-conflict", Warning, GeometryNotTransferred),
+    TriangleStripUnread => ("geometry.triangle-strip-unread", Warning, GeometryNotTransferred),
     BrepTransferIncomplete => ("geometry.brep-incomplete", Blocking, GeometryNotTransferred),
     BrepCompactFrameComponentUnresolved => ("geometry.brep-compact-frame-component-unresolved", Blocking, GeometryNotTransferred),
     BrepCompactFrameBoundaryUnresolved => ("geometry.brep-compact-frame-boundary-unresolved", Blocking, GeometryNotTransferred),
@@ -274,6 +283,8 @@ mod tests {
                 "geometry.construction-plane-unread",
                 "geometry.construction-plane-envelope-assumed",
                 "reference.conic-prefix-unresolved",
+                "reference.row-unread",
+                "reference.conic-without-curve",
                 "source.dialect-unverified",
                 "metadata.header-controls-omitted",
                 "legacy.byte-string-encoding-retained",
@@ -305,7 +316,10 @@ mod tests {
                 "pmi.dimension-kind-inferred",
                 "pmi.angular-unit-assumed",
                 "pmi.dimension-limit-form-assumed",
+                "geometry.legacy-row-unread",
+                "feature.legacy-round-repeated",
                 "geometry.triangle-strip-conflict",
+                "geometry.triangle-strip-unread",
                 "geometry.brep-incomplete",
                 "geometry.brep-compact-frame-component-unresolved",
                 "geometry.brep-compact-frame-boundary-unresolved",

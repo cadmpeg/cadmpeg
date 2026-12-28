@@ -466,6 +466,15 @@ pub(crate) enum StringPayload {
     },
 }
 
+impl StringPayload {
+    pub(crate) fn scalar(&self) -> Option<&StringValue> {
+        match self {
+            Self::Scalar { value } => Some(value),
+            Self::Array { .. } => None,
+        }
+    }
+}
+
 impl Serialize for StringPayload {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut wire = serializer.serialize_struct(
@@ -908,10 +917,7 @@ impl Persistence {
             .filter(|record| record.parent == Some(parent) && record.name == name);
         let record = matches.next()?;
         matches.next().is_none().then_some(())?;
-        match &record.payload {
-            StringPayload::Scalar { value } => value.text(),
-            StringPayload::Array { .. } => None,
-        }
+        record.payload.scalar()?.text()
     }
 }
 

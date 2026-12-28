@@ -115,18 +115,27 @@ pub(crate) fn raw_array_header<'a>(
     count: fn(&mut View<'_>) -> Option<u32>,
     class: fn(&mut View<'_>) -> Option<u32>,
 ) -> Option<RawArrayHeader<'a>> {
-    expect(view, &[token::ARRAY_OPEN])?;
-    let count = count(view)?;
+    let count = array_count(view, count)?;
     let stored = view.unread();
-    expect(view, &[token::ENTITY_REF])?;
-    let class = class(view)?;
-    let class_bytes = stored.get(..stored.len().checked_sub(view.unread().len())?)?;
-    expect(view, &[token::ARRAY_CLOSE])?;
+    let class = array_class(view, class)?;
+    let class_bytes = stored.get(..stored.len().checked_sub(view.unread().len() + 1)?)?;
     Some(RawArrayHeader {
         count,
         class,
         class_bytes,
     })
+}
+
+fn array_count(view: &mut View<'_>, integer: fn(&mut View<'_>) -> Option<u32>) -> Option<u32> {
+    expect(view, &[token::ARRAY_OPEN])?;
+    integer(view)
+}
+
+fn array_class(view: &mut View<'_>, integer: fn(&mut View<'_>) -> Option<u32>) -> Option<u32> {
+    expect(view, &[token::ENTITY_REF])?;
+    let class = integer(view)?;
+    expect(view, &[token::ARRAY_CLOSE])?;
+    Some(class)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -141,14 +150,12 @@ pub(crate) fn array_header(
     view: &mut View<'_>,
     integer: fn(&mut View<'_>) -> Option<u32>,
 ) -> Result<ArrayHeader, ArrayHeaderError> {
-    let header = raw_array_header(view, integer, integer).ok_or(ArrayHeaderError::Framing)?;
+    let count = array_count(view, integer).ok_or(ArrayHeaderError::Framing)?;
     let count = view
-        .counted(u64::from(header.count), 1)
+        .counted(u64::from(count), 1)
         .ok_or(ArrayHeaderError::CountExceedsBytes)?;
-    Ok(ArrayHeader {
-        count,
-        class: header.class,
-    })
+    let class = array_class(view, integer).ok_or(ArrayHeaderError::Framing)?;
+    Ok(ArrayHeader { count, class })
 }
 
 /// Read the header of an annotation array after an optional `f1`, `f2`, `f3`, or
