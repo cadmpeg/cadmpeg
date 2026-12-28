@@ -98,6 +98,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | Industry Foundation Classes `.ifc` and `.ifczip`   | L0    |
 | Open CASCADE BRep `.brep` and `.brp`               | L3    |
 | Autodesk DWF `.dwf` and `.dwfx`                    | L0    |
+| Intermediate Data Format `.emn` and `.emp`         | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -1462,6 +1463,37 @@ Content detection distinguishing DWF and DWFx packages from `3DXML`, `F3D`, `FCS
 - **Write:** None.
 
 See [`formats/dwf.md`](formats/dwf.md) and [`formats/dwf-open-items.md`](formats/dwf-open-items.md).
+
+## Intermediate Data Format `.emn` and `.emp`
+
+**Container and kernel:** Plain-text ASCII ECAD↔MCAD Intermediate Data Format (IDF 2.0, 3.0, and 4.0) board/panel files (`.emn`) and component library files (`.emp`), organized into `.SECTION` / `.END_SECTION` blocks.
+
+<!-- generated: dialects idf -->
+
+**Ladder: L0.**
+
+| Dialect           | Read                   | Write |
+| ----------------- | ---------------------- | ----- |
+| `idf:board-2.0`   | detected               | none  |
+| `idf:board-3.0`   | detected               | none  |
+| `idf:board-4.0`   | detected               | none  |
+| `idf:panel-3.0`   | detected               | none  |
+| `idf:library-2.0` | detected               | none  |
+| `idf:library-3.0` | detected               | none  |
+| `idf:library-4.0` | detected               | none  |
+| `idf:unknown`     | unclassified-recovered | none  |
+
+<!-- /generated: dialects idf -->
+
+Content detection separating `.HEADER`-framed IDF files from unrelated text formats, header metadata and unit scaling (`MM`, `THOU`, `TNM`), 2D outline/cutout/arc/circle profile lowering into CADIR v11 sketches, drilled-hole circle lowering, 3D component placement occurrences, library footprint lowering, and explicit losses establish L0 with partial design transfer. 3D B-rep solid extrusion synthesis from 2D outlines and heights, companion `.emn`+`.emp` multi-file library resolution, and real-file evaluation block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and headers:** Detects `.HEADER` followed by `BOARD_FILE`, `PANEL_FILE`, or `LIBRARY_FILE` with a numeric version token (`2.0`, `3.0`, `4.0`, or recovered under `idf:unknown`), skipping optional UTF-8 BOM, blank lines, and `#` comments while rejecting binary and unrelated text formats. Extracts source system, timestamp, file version, board name, and linear units (`MM`, `THOU`, `TNM`) into `SourceMeta` attributes.
+- **Design and assembly (Partial):** Lowers `.BOARD_OUTLINE`, `.PANEL_OUTLINE`, `.OTHER_OUTLINE`, `.ROUTE_OUTLINE`, `.PLACE_OUTLINE`, `.ROUTE_KEEPOUT`, `.VIA_KEEPOUT`, `.PLACE_KEEPOUT`, `.PLACE_REGION`, and `.ELECTRICAL`/`.MECHANICAL` multi-loop outlines (straight lines, signed included-angle circular arcs, and 360° full circles) into CADIR v11 planar `Sketch` records with explicit `SketchLoop::Boundary` loops in canonical millimeters. Lowers `.DRILLED_HOLES` as 2D circular sketch profiles and `.PLACEMENT` entries as `Occurrence` transforms (`TOP`/`BOTTOM`, Z offset, rotation, grounded/suppressed status) referencing external package `ProductDefinition`s. Emits explicit `idf/*` losses for pending 3D extrusion (`idf/body.extrusion-pending`), unmodeled ECAD rules (`idf/ecad.constraints-unmodeled`), hole ECAD attributes (`idf/holes.ecad-attributes-unmodeled`), unresolved external `.emp` libraries (`idf/library.external-unresolved`), notes (`idf/notes.decode-pending`), unknown sections (`idf/section.unknown`), unknown versions (`idf/header.unknown-version`), noncanonical syntax (`idf/container.noncanonical`), and scan caps (`idf/body.scan-capped`).
+- **Write:** None.
+
+See [`formats/idf.md`](formats/idf.md) and [`formats/idf-open-items.md`](formats/idf-open-items.md).
 
 
 ## Maintaining these profiles

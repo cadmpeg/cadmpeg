@@ -85,6 +85,10 @@ writable!(
     super::OutputPhysics::Binary,
     || Box::new(cadmpeg_codec_freecad::FcstdCodec)
 );
+#[cfg(feature = "idf")]
+reader!(IDF, cadmpeg_ir::format_id!("idf"), &["emn", "emp"], || {
+    Box::new(cadmpeg_codec_idf::IdfCodec)
+});
 #[cfg(feature = "ifc")]
 reader!(
     IFC,
@@ -266,6 +270,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &F3D,
     #[cfg(feature = "fcstd")]
     &FCSTD,
+    #[cfg(feature = "idf")]
+    &IDF,
     #[cfg(feature = "ifc")]
     &IFC,
     #[cfg(feature = "iges")]

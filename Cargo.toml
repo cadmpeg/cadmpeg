@@ -57,6 +57,7 @@ members = [
   "crates/cadmpeg-codec-pln",
   "crates/cadmpeg-codec-slvs",
   "crates/cadmpeg-codec-ifc",
+  "crates/cadmpeg-codec-idf",
   "crates/cadmpeg-codec-cgr",
   "crates/cadmpeg-codec-xt",
   "crates/cadmpeg-codec-3dxml",
@@ -136,6 +137,7 @@ cadmpeg-codec-dxf = { path = "crates/cadmpeg-codec-dxf", version = "=0.7.18" }
 cadmpeg-codec-pln = { path = "crates/cadmpeg-codec-pln", version = "=0.7.18" }
 cadmpeg-codec-slvs = { path = "crates/cadmpeg-codec-slvs", version = "=0.7.18" }
 cadmpeg-codec-ifc = { path = "crates/cadmpeg-codec-ifc", version = "=0.7.18" }
+cadmpeg-codec-idf = { path = "crates/cadmpeg-codec-idf", version = "=0.7.18" }
 cadmpeg-codec-cgr = { path = "crates/cadmpeg-codec-cgr", version = "=0.7.18" }
 
 # 1.0.229 is the floor, not a preference: serde_derive gained the

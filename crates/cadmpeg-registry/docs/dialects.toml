@@ -2787,3 +2787,66 @@ title = "Unrecognized DWF input"
 unknown_kind = "detect-unreachable"
 discriminants = { container = "unmatched" }
 witness = "code:crates/cadmpeg-codec-dwf/src/container.rs"
+
+# --------------------------------------------------------------------------
+# ECAD-MCAD IDF (.emn, .emp)
+# --------------------------------------------------------------------------
+# Intermediate Data Format (IDF 2.0, 3.0, and 4.0) plain-text ECAD-MCAD
+# board (`.emn`), panel (`.emn`), and library (`.emp`) exchange files open
+# with `.HEADER` followed by `BOARD_FILE`, `PANEL_FILE`, or `LIBRARY_FILE`
+# and a numeric specification version (`2.0`, `3.0`, or `4.0`).
+[format.idf]
+complete = false
+
+[[dialect]]
+id = "idf:board-2.0"
+title = "IDF 2.0 board exchange file (.emn)"
+discriminants = { header = ".HEADER", file_type = "BOARD_FILE", version = "2.0" }
+witness = "spec:docs/formats/idf.md"
+
+[[dialect]]
+id = "idf:board-3.0"
+title = "IDF 3.0 board exchange file (.emn)"
+discriminants = { header = ".HEADER", file_type = "BOARD_FILE", version = "3.0" }
+witness = "spec:docs/formats/idf.md"
+
+[[dialect]]
+id = "idf:board-4.0"
+title = "IDF 4.0 board exchange file (.emn)"
+discriminants = { header = ".HEADER", file_type = "BOARD_FILE", version = "4.0" }
+witness = "spec:docs/formats/idf.md"
+
+[[dialect]]
+id = "idf:panel-3.0"
+title = "IDF 3.0 panel exchange file (.emn)"
+discriminants = { header = ".HEADER", file_type = "PANEL_FILE", version = "3.0" }
+witness = "spec:docs/formats/idf.md"
+
+[[dialect]]
+id = "idf:library-2.0"
+title = "IDF 2.0 library exchange file (.emp)"
+discriminants = { header = ".HEADER", file_type = "LIBRARY_FILE", version = "2.0" }
+witness = "spec:docs/formats/idf.md"
+
+[[dialect]]
+id = "idf:library-3.0"
+title = "IDF 3.0 library exchange file (.emp)"
+discriminants = { header = ".HEADER", file_type = "LIBRARY_FILE", version = "3.0" }
+witness = "spec:docs/formats/idf.md"
+
+[[dialect]]
+id = "idf:library-4.0"
+title = "IDF 4.0 library exchange file (.emp)"
+discriminants = { header = ".HEADER", file_type = "LIBRARY_FILE", version = "4.0" }
+witness = "spec:docs/formats/idf.md"
+
+[[dialect]]
+# `.HEADER`-framed IDF files whose version token is outside 2.0, 3.0, and 4.0
+# (or panel files outside 3.0) recover under idf:unknown with an explicit
+# `idf/header.unknown-version` loss. Non-IDF inputs return Confidence::No and
+# CodecError::WrongFormat.
+id = "idf:unknown"
+unknown_kind = "recovered-residual"
+title = "IDF file with an unrecognized version or panel-version combination"
+discriminants = { header = ".HEADER", version = "unrecognized" }
+witness = "code:crates/cadmpeg-codec-idf/src/dialect.rs"
