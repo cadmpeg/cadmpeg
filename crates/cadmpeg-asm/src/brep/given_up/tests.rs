@@ -5,9 +5,7 @@ use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts};
 
 use super::super::tests::CONE_WITH_POINT_APEX_SAT;
-use super::super::{
-    decode_with_header, inspect, AsmBrep, DecodeOptions, DecodePurpose, SubtypeSource,
-};
+use super::super::{decode_with_header, AsmBrep, DecodeOptions, DecodePurpose, SubtypeSource};
 use crate::ids::IdFormat;
 
 const FORMAT: IdFormat = crate::asm_format!("f3d");
@@ -64,7 +62,7 @@ fn inspect(source: &str) -> AsmBrep {
         let parsed = crate::sat::parse(ctx, bytes).expect("synthetic SAT stream");
         let header = parsed.header.as_kernel_header();
         ctx.scratch(bytes.len(), |scratch| {
-            inspect(
+            crate::brep::inspect(
                 scratch,
                 &parsed.records,
                 DecodeOptions {
@@ -205,7 +203,7 @@ fn a_state_inspection_keeps_undecoded_bytes_and_their_carrier_location() {
         let parsed = crate::sat::parse(ctx, bytes).expect("cone with an undecoded vertex");
         let header = parsed.header.as_kernel_header();
         ctx.scratch(bytes.len(), |scratch| {
-            inspect(
+            crate::brep::inspect(
                 scratch,
                 &parsed.records,
                 DecodeOptions {

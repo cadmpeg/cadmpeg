@@ -1253,7 +1253,7 @@ pub fn delta_state_offsets(bytes: &[u8], width: RefWidth) -> Vec<usize> {
                     pos = next;
                 }
                 crate::sab::Lexed::Ident(word) => {
-                    if !name_done && word_count == 0 && word.bytes == b"delta_state" {
+                    if !name_done && word_count == 0 && word.text().ok() == Some("delta_state") {
                         if let Some(term_pos) = prev_terminator {
                             if bytes
                                 .get(term_pos..)

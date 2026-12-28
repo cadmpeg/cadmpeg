@@ -170,8 +170,7 @@ type FrozenMap<T> = crate::fast_hash::FastMap<CarrierKey, FrozenKept<T>>;
 
 struct FrozenKept<T> {
     keep_alive: Option<TokenSlice>,
-    value: Option<T>,
-    trace: DecodeTrace,
+    traced: Traced<T>,
 }
 
 impl FrozenCarriers {
@@ -196,19 +195,9 @@ fn freeze_map<T>(decoded: Decoded<T>) -> FrozenMap<T> {
         .into_iter()
         .map(|(key, kept)| {
             let Kept {
-                keep_alive,
-                value,
-                trace,
-                ..
+                keep_alive, traced, ..
             } = kept;
-            (
-                key,
-                FrozenKept {
-                    keep_alive,
-                    value,
-                    trace,
-                },
-            )
+            (key, FrozenKept { keep_alive, traced })
         })
         .collect()
 }

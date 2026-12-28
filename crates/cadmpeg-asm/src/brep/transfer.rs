@@ -323,18 +323,20 @@ fn transfer_prepared(
         }
     }
 
-    let (dst_curves, dst_edges, dst_coedges, arenas) = match from.as_deref_mut() {
+    let arenas = match from.as_deref() {
+        Some(brep) => arena_counts!(brep),
+        None => arena_counts!(geometry),
+    };
+    let (dst_curves, dst_edges, dst_coedges) = match from.as_deref_mut() {
         Some(brep) => (
             &mut brep.curves[..],
             &mut brep.edges[..],
             &mut brep.coedges[..],
-            arena_counts!(brep),
         ),
         None => (
             &mut geometry.curves[..],
             &mut geometry.edges[..],
             &mut geometry.coedges[..],
-            arena_counts!(geometry),
         ),
     };
     super::subsets::localize_subsets(dst_curves, dst_edges, dst_coedges, &curves)?;
