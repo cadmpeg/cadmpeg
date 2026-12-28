@@ -240,6 +240,25 @@ fn a_suppressed_component_insert_is_an_assumed_suppression() {
 }
 
 #[test]
+fn a_suppressed_component_insert_that_two_references_match_takes_both_out() {
+    let first = resolved_role_reference();
+    let mut second = first.clone();
+    second.id = "f3d:xref:reference#0-occurrence-1".into();
+    let references = [first, second];
+    let mut scope = component_insert_scope(50, "resolved-role");
+    scope.tail_flags = Some(flags(true, false));
+    for reference in &references {
+        assert_eq!(
+            scoped(std::slice::from_ref(&scope), &references, &reference.id),
+            (
+                Some(true),
+                vec![F3dLossCode::FeatureOccurrenceSuppressionAssumed.kind()]
+            )
+        );
+    }
+}
+
+#[test]
 fn a_body_to_component_item_out_of_the_design_keeps_its_occurrence_with_a_loss() {
     let types = [item_type("56225BC7-69B7-446A-9AEA-6AA25BC7806E")];
     for (suppressed, rolled_back) in [(false, false), (true, false), (false, true)] {
