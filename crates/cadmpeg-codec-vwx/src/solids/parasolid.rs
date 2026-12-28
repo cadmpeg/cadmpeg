@@ -423,12 +423,7 @@ pub(crate) fn decode_xt_stream(
         &stream_name,
         &mut Admission(ctx),
     )?;
-    let orders = cadmpeg_parasolid::xt::carrier::blend::state_blend_supports_in_rail_order(
-        ctx,
-        &mut decoded.ir,
-        &decoded.completed_rail_orders,
-    )?;
-    decoded.stats.unconfirmed_pcurves = orders.unconfirmed_pcurves;
+    decoded.state_rail_orders(ctx, None)?;
     cadmpeg_parasolid::xt::project::retain_live_annotations(
         &decoded.ir,
         &decoded.unknowns,
