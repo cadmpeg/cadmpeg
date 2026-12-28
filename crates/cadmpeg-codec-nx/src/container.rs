@@ -854,34 +854,39 @@ fn parse_extref_records(payload: &[u8]) -> Vec<ExtrefRecord> {
     let Some(index) = parse_extref_record_index(payload) else {
         return Vec::new();
     };
-    index
-        .into_iter()
-        .filter_map(|record| {
-            let end = record.offset.checked_add(record.byte_len)?;
-            let bytes = payload.get(record.offset..end)?;
-            let (declared_count, entries) = extref_entries::parse_record(bytes)?;
-            let mut out = Vec::with_capacity(entries.len());
-            for (entry_ordinal, entry) in entries.into_iter().enumerate() {
-                let mut handles = Vec::new();
-                for token in entry.handle_bytes.as_chunks::<5>().0 {
-                    handles.push(View::u32_be_at(token, 1)?);
-                }
-                let handles = ExtrefHandles::new(handles).ok()?;
-                let offset = record.offset.checked_add(entry.entry_offset)?;
-                out.push(ExtrefRecord {
-                    record_id: record.record_id,
-                    entry_ordinal,
-                    offset,
-                    declared_count,
-                    id_slots: entry.id_slots,
-                    handles,
-                    tail_byte_len: entry.tail_byte_len,
-                });
-            }
-            Some(out)
-        })
-        .flatten()
-        .collect()
+    let mut out = Vec::new();
+    for record in index {
+        let parsed = record
+            .offset
+            .checked_add(record.byte_len)
+            .and_then(|end| payload.get(record.offset..end))
+            .and_then(extref_entries::parse_record);
+        let Some(parsed) = parsed else {
+            continue;
+        };
+        for (entry_ordinal, entry) in parsed.entries.into_iter().enumerate() {
+            let handles = entry
+                .handle_bytes
+                .as_chunks::<5>()
+                .0
+                .iter()
+                .filter_map(|token| View::u32_be_at(token, 1))
+                .collect();
+            let Ok(handles) = ExtrefHandles::new(handles) else {
+                continue;
+            };
+            out.push(ExtrefRecord {
+                record_id: record.record_id,
+                entry_ordinal,
+                offset: record.offset + entry.entry_offset,
+                declared_count: parsed.declared_count,
+                id_slots: entry.id_slots,
+                handles,
+                tail_byte_len: entry.tail_byte_len,
+            });
+        }
+    }
+    out
 }
 
 fn parse_extref_record_index(payload: &[u8]) -> Option<Vec<ExtrefIndexedRecord>> {
