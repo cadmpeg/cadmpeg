@@ -393,6 +393,8 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
     write_seed("seeds/dwg_codec", "minimal", &synthetic_dwg_seed())?;
     write_seed("seeds/dwf_codec", "minimal", &synthetic_dwf_seed()?)?;
     write_seed("seeds/vda_codec", "minimal", SYNTHETIC_VDA_SEED)?;
+
+    write_seed("seeds/nwd_codec", "minimal", &synthetic_nwd_seed()?)?;
     write_seed("seeds/ifc_codec", "minimal", &synthetic_ifc_seed())?;
     write_seed("seeds/idf_codec", "minimal", &synthetic_idf_seed())?;
 
@@ -1012,6 +1014,19 @@ const SYNTHETIC_VDA_SEED: &[u8] = concat!(
     "END                                                                     00000080\n",
 )
 .as_bytes();
+
+fn synthetic_nwd_seed() -> std::io::Result<Vec<u8>> {
+    let mut out =
+        b"#LcUStream-V1.1 binary double release C lichunk-007 navisworks:448 lizlib\n".to_vec();
+    out.extend_from_slice(b"LcOpPublish\0Title=Seed Model\0Author=Seed\0");
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    std::io::Write::write_all(
+        &mut encoder,
+        b"LcOaPartition\0LcOaGeometry\0LcOpViewpoint\0LcClTest\0LcOaProperty\0",
+    )?;
+    out.extend_from_slice(&encoder.finish()?);
+    Ok(out)
+}
 
 fn push_skp_mfc_utf16(out: &mut Vec<u8>, text: &str) {
     let units: Vec<u16> = text.encode_utf16().collect();

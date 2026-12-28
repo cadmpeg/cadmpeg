@@ -315,3 +315,10 @@ id = "svg"
 names = ["SvgCodec"]
 fuzz = "absent"
 fuzz_reason = "the codec target calls SvgCodec directly"
+
+
+[[crate]]
+id = "nwd"
+names = ["NwdCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls NwdCodec directly"

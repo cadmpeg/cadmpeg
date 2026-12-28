@@ -1044,4 +1044,53 @@ synthetic",
         assert!(matches!(resolve(&catalog, b"", Some(forced)),
             Err(ResolveSourceError::Unregistered(id)) if id == cadmpeg_ir::format_id!("step")));
     }
+
+    #[cfg(feature = "nwd")]
+    #[test]
+    fn nwd_sources_resolve_and_disambiguate_against_other_codecs() {
+        use cadmpeg_test_support::bytes::put_u32;
+        use cadmpeg_test_support::compound::{compound_fixture, directory_entry};
+
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "nwd", &["nwd", "nwc"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("nwd")
+            .expect("registry loads")
+            .is_none());
+        assert!(crate::Format::is_known_name("navisworks").expect("registry loads"));
+        assert!(crate::Format::is_known_name("nwc").expect("registry loads"));
+
+        assert_detected_as(
+            &catalog,
+            b"#LcUStream-V1.1 binary double release C lichunk-007 navisworks:448 lizlib\nLcOpPublish\0Title=Model\0",
+            "nwd",
+        );
+        assert_detected_as(
+            &catalog,
+            b"#LcUStream-V1.1 binary double release C lichunk-007 nwc:448 lizlib\nLcNwc\0SourceFile=a.rvt\0",
+            "nwd",
+        );
+        assert_detected_as(&catalog, b"NavisWorks NWD V2024\nTitle=Labeled\0", "nwd");
+
+        // Navisworks-specific CFB resolves to `nwd`, while Revit CFB stays `rvt`.
+        let mut nwd_cfb = compound_fixture();
+        let dir = &mut nwd_cfb[512..1024];
+        directory_entry(dir, 1, "NwdDocument", 2, 0xffff_ffff, 1, 4096);
+        assert_detected_as(&catalog, &nwd_cfb, "nwd");
+
+        #[cfg(feature = "rvt")]
+        {
+            let mut rvt_cfb = compound_fixture();
+            let dir = &mut rvt_cfb[512..1024];
+            directory_entry(dir, 1, "BasicFileInfo", 2, 0xffff_ffff, 1, 4096);
+            put_u32(dir, 128 + 72, 2);
+            directory_entry(dir, 2, "RevitPreview4.0", 2, 0xffff_ffff, 0xffff_fffe, 0);
+            assert_detected_as(&catalog, &rvt_cfb, "rvt");
+        }
+
+        #[cfg(feature = "dwf")]
+        {
+            assert_detected_as(&catalog, b"(DWF V00.55)(Title 'Sheet')(EndOfDWF)", "dwf");
+        }
+    }
 }

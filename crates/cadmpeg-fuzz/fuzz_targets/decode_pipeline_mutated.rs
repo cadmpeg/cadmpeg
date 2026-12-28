@@ -52,6 +52,8 @@ use cadmpeg_codec_inventor::InventorCodec;
 use cadmpeg_codec_ironcad::IronCadCodec;
 #[cfg(feature = "jt")]
 use cadmpeg_codec_jt::JtCodec;
+#[cfg(feature = "nwd")]
+use cadmpeg_codec_nwd::NwdCodec;
 #[cfg(feature = "nx")]
 use cadmpeg_codec_nx::NxCodec;
 #[cfg(feature = "onshape")]
@@ -203,6 +205,8 @@ fuzz_target!(|data: &[u8]| {
         Box::new(DwfCodec),
         #[cfg(feature = "vda")]
         Box::new(VdaCodec),
+        #[cfg(feature = "nwd")]
+        Box::new(NwdCodec),
         #[cfg(feature = "zw3d")]
         Box::new(Zw3dCodec),
         #[cfg(feature = "plasticity")]

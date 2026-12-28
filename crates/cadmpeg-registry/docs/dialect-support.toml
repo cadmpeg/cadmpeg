@@ -2719,3 +2719,35 @@ dialect = "svg:unknown"
 read = "unclassified-recovered"
 write = "none"
 reason = "An `<svg>` document declaring an unrecognized `version` attribute recovers under `svg:unknown` using the `svg:2.0` grammar with an explicit `svg/version.unknown` loss."
+
+
+# --------------------------------------------------------------------------
+# nwd
+# --------------------------------------------------------------------------
+
+[format.nwd]
+level = 0
+scored = ["nwd:nwd", "nwd:nwc"]
+
+[[support]]
+dialect = "nwd:nwd"
+read = "detected"
+write = "none"
+reason = "Content detection, `#LcUStream` / labeled binary / CFB container inspection, bounded embedded zlib stream probing under WorkBudget, publish metadata and read-only protection/expiry flag extraction, and explicit pending losses for opaque scene graph, tessellated geometry, viewpoints, clash tests, and property tables."
+
+[[support]]
+dialect = "nwd:nwc"
+read = "detected"
+write = "none"
+reason = "Content detection, `#LcUStream` / labeled binary / CFB cache container inspection, bounded embedded zlib stream probing under WorkBudget, source-cache metadata extraction, and explicit pending losses for opaque scene graph, tessellated geometry, and property tables."
+
+[[support]]
+dialect = "nwd:unknown"
+read = "unclassified-recovered"
+write = "none"
+reason = """
+A truncated or noncanonical `#LcUStream` or `NavisWorks` prefix that fails
+canonical detection is recovered under `nwd:unknown` with explicit
+`nwd/container.noncanonical` and `nwd/header.unreadable` losses when opened
+with forced codec selection.
+"""

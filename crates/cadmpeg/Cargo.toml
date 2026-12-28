@@ -44,6 +44,7 @@ default = [
   "inventor",
   "ironcad",
   "jt",
+  "nwd",
   "nx",
   "onshape",
   "openscad",
@@ -99,6 +100,7 @@ iges = ["cadmpeg-registry/iges", "dep:cadmpeg-codec-iges"]
 inventor = ["cadmpeg-registry/inventor"]
 ironcad = ["cadmpeg-registry/ironcad"]
 jt = ["cadmpeg-registry/jt"]
+nwd = ["cadmpeg-registry/nwd"]
 nx = ["cadmpeg-registry/nx", "dep:cadmpeg-codec-nx"]
 onshape = ["cadmpeg-registry/onshape", "step"]
 openscad = ["cadmpeg-registry/openscad"]

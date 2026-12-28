@@ -3073,3 +3073,43 @@ unknown_kind = "recovered-residual"
 title = "SVG document declaring an unrecognized specification version"
 discriminants = { root = "<svg>", version = "unrecognized attribute value" }
 witness = "code:crates/cadmpeg-codec-svg/src/dialect.rs"
+
+
+# --------------------------------------------------------------------------
+# Autodesk Navisworks (.nwd, .nwc)
+# --------------------------------------------------------------------------
+# Autodesk Navisworks uses the proprietary `#LcUStream` binary stream container
+# family across published review documents (`.nwd`) and per-source CAD caches
+# (`.nwc`), cataloged in PRONOM as `fmt/857`..`fmt/860`:
+#   - Navisworks Document (`nwd:nwd`): federated review/published model
+#     snapshot opening with `#LcUStream-V<major>.<minor> ... lichunk-<id>`
+#     (or explicit `NavisWorks`/`Navisworks` `NWD` binary framing / CFB wrapper).
+#   - Navisworks Cache (`nwd:nwc`): single-source conversion cache stream
+#     carrying explicit `nwc` / `LcNwc` / `CacheValidity` framing markers.
+#   - Residual recovery (`nwd:unknown`): truncated or noncanonical `#LcUStream`
+#     / `NavisWorks` prefixes opened via forced codec selection.
+[format.nwd]
+complete = false
+aliases = ["navisworks", "nwc"]
+
+[[dialect]]
+id = "nwd:nwd"
+title = "Autodesk Navisworks Document (.nwd)"
+discriminants = { container = "stream", header = "#LcUStream-V<M>.<m> ... lichunk-<id> (PRONOM fmt/857..fmt/860) or explicit NavisWorks NWD framing" }
+witness = "spec:docs/formats/nwd.md"
+
+[[dialect]]
+id = "nwd:nwc"
+title = "Autodesk Navisworks Cache (.nwc)"
+discriminants = { container = "stream", header = "#LcUStream-V<M>.<m> with nwc/LcNwc/CacheValidity markers or explicit NavisWorks NWC framing" }
+witness = "spec:docs/formats/nwd.md"
+
+[[dialect]]
+# Forced opens on truncated or noncanonical `#LcUStream` / `NavisWorks`
+# prefixes recover under `nwd:unknown` with explicit container and header
+# losses; detection returns `Confidence::No`.
+id = "nwd:unknown"
+title = "Truncated or noncanonical Navisworks container"
+unknown_kind = "recovered-residual"
+discriminants = { container = "noncanonical", header = "truncated #LcUStream or labeled NavisWorks prefix" }
+witness = "code:crates/cadmpeg-codec-nwd/src/header.rs"
