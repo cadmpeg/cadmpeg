@@ -222,7 +222,7 @@ impl CompactChangeDelta {
 #[cfg_attr(test, derive(Debug, PartialEq))]
 pub(crate) struct Target {
     pub(super) bodies: Vec<BodyId>,
-    pub(super) named: HashSet<String>,
+    pub(super) named: Arc<cadmpeg_f3d_native::history_records::fast_map::FastSet<Arc<str>>>,
     pub(super) source: Option<Source>,
 }
 
@@ -415,7 +415,8 @@ pub(crate) struct Stepper<'c, 'r> {
     differs: bool,
     space: &'c str,
     previous: (Option<Want>, HeldSnapshot),
-    previous_named: Option<HashSet<String>>,
+    previous_named: Option<Arc<cadmpeg_f3d_native::history_records::fast_map::FastSet<Arc<str>>>>,
+    empty_named: Arc<cadmpeg_f3d_native::history_records::fast_map::FastSet<Arc<str>>>,
     first: Target,
     changes: Vec<CompactChange>,
     stop: Stopping<'c>,
@@ -708,6 +709,9 @@ impl<'c, 'r> Stepper<'c, 'r> {
             space,
             previous: (first, HeldSnapshot::Empty),
             previous_named: None,
+            empty_named: Arc::new(
+                cadmpeg_f3d_native::history_records::fast_map::FastSet::default(),
+            ),
             first: Target::default(),
             changes: Vec::new(),
             stop: Stopping::Unchecked,
@@ -900,7 +904,7 @@ impl<'c, 'r> Stepper<'c, 'r> {
                 let target_out = if self.names.is_empty() {
                     Target {
                         bodies: after_bodies,
-                        named: HashSet::new(),
+                        named: Arc::clone(&self.empty_named),
                         source,
                     }
                 } else if let Some(prev_named) = self.previous_named.as_ref() {
@@ -910,7 +914,7 @@ impl<'c, 'r> Stepper<'c, 'r> {
                         &delta,
                         self.current.global,
                     );
-                    self.previous_named = Some(named.clone());
+                    self.previous_named = Some(Arc::clone(&named));
                     Target {
                         bodies: after_bodies,
                         named,
@@ -919,7 +923,7 @@ impl<'c, 'r> Stepper<'c, 'r> {
                 } else {
                     let after = self.snapshot_rows(&next);
                     let out = self.target_from_snapshot(after, source);
-                    self.previous_named = Some(out.named.clone());
+                    self.previous_named = Some(Arc::clone(&out.named));
                     out
                 };
                 CompactChange::Stepped(Box::new(delta), target_out)
@@ -979,23 +983,28 @@ impl<'c, 'r> Stepper<'c, 'r> {
     }
 
     fn target_from_snapshot(&self, snapshot: &RowSnapshot, source: Option<Source>) -> Target {
-        let mut named = HashSet::new();
-        if !self.names.is_empty() {
-            macro_rules! collect {
-                ($($field:ident $arm:ident),*) => {$(
-                    named.extend(
-                        snapshot.arenas.$field.values()
-                            .map(|row| row.record_identity())
-                            .filter(|id| self.names.contains(id))
-                            .map(str::to_owned),
-                    );
-                )*};
-            }
-            topology_arenas!(collect);
+        if self.names.is_empty() {
+            return Target {
+                bodies: snapshot.target_meta.bodies.to_vec(),
+                named: Arc::clone(&self.empty_named),
+                source,
+            };
         }
+        let mut named = cadmpeg_f3d_native::history_records::fast_map::FastSet::default();
+        macro_rules! collect {
+            ($($field:ident $arm:ident),*) => {$(
+                named.extend(
+                    snapshot.arenas.$field.values()
+                        .map(|row| row.record_identity())
+                        .filter(|id| self.names.contains(id))
+                        .map(Arc::<str>::from),
+                );
+            )*};
+        }
+        topology_arenas!(collect);
         Target {
             bodies: snapshot.target_meta.bodies.to_vec(),
-            named,
+            named: Arc::new(named),
             source,
         }
     }
@@ -1013,12 +1022,34 @@ impl<'a> super::TopologyIdView<'a> for &'a RowSnapshot {
 }
 
 fn apply_named_delta_compact(
-    prev_named: &HashSet<String>,
+    prev_named: &Arc<cadmpeg_f3d_native::history_records::fast_map::FastSet<Arc<str>>>,
     names: &HashSet<&str>,
     delta: &CompactChangeDelta,
     global: &Topology,
-) -> HashSet<String> {
-    let mut named = prev_named.clone();
+) -> Arc<cadmpeg_f3d_native::history_records::fast_map::FastSet<Arc<str>>> {
+    let any_removed = delta
+        .removed
+        .iter()
+        .any(|removed| prev_named.contains(removed.id()));
+    let mut any_added = false;
+    macro_rules! check_added {
+        ($($field:ident $arm:ident),*) => {$(
+            if !any_added {
+                for edit in &delta.records.$field {
+                    let id = edit.resolve(&global.$field).record_identity();
+                    if names.contains(id) && !prev_named.contains(id) {
+                        any_added = true;
+                        break;
+                    }
+                }
+            }
+        )*};
+    }
+    topology_arenas!(check_added);
+    if !any_removed && !any_added {
+        return Arc::clone(prev_named);
+    }
+    let mut named = (**prev_named).clone();
     for removed in &delta.removed {
         named.remove(removed.id());
     }
@@ -1027,13 +1058,13 @@ fn apply_named_delta_compact(
             for edit in &delta.records.$field {
                 let id = edit.resolve(&global.$field).record_identity();
                 if names.contains(id) && !named.contains(id) {
-                    named.insert(id.to_owned());
+                    named.insert(Arc::from(id));
                 }
             }
         )*};
     }
     topology_arenas!(insert_added);
-    named
+    Arc::new(named)
 }
 
 // ---------------------------------------------------------------------------
@@ -1258,11 +1289,38 @@ macro_rules! versions {
         }
 
         impl CurrentIndex {
+            fn build_arenas(records: &Topology) -> ArenaIndices {
+                let total = 0_usize $(+ records.$field.len())*;
+                let workers = cadmpeg_core::parallelism::parallelism();
+                let indices: Vec<ArenaIdIndex> = cadmpeg_core::parallelism::Schedule::at_once(workers)
+                    .when(total >= 4_096 && workers > 1)
+                    .map(TopologyArena::COUNT, |at| match at {
+                        0 => ArenaIdIndex::new(&records.bodies),
+                        1 => ArenaIdIndex::new(&records.regions),
+                        2 => ArenaIdIndex::new(&records.shells),
+                        3 => ArenaIdIndex::new(&records.faces),
+                        4 => ArenaIdIndex::new(&records.loops),
+                        5 => ArenaIdIndex::new(&records.coedges),
+                        6 => ArenaIdIndex::new(&records.edges),
+                        7 => ArenaIdIndex::new(&records.vertices),
+                        8 => ArenaIdIndex::new(&records.points),
+                        9 => ArenaIdIndex::new(&records.surfaces),
+                        10 => ArenaIdIndex::new(&records.curves),
+                        11 => ArenaIdIndex::new(&records.subds),
+                        12 => ArenaIdIndex::new(&records.pcurves),
+                        13 => ArenaIdIndex::new(&records.procedural_surfaces),
+                        14 => ArenaIdIndex::new(&records.procedural_curves),
+                        _ => ArenaIdIndex::default(),
+                    });
+                let mut iter = indices.into_iter();
+                ArenaIndices {
+                    $($field: iter.next().unwrap_or_default(),)*
+                }
+            }
+
             pub(crate) fn new_whole(records: &Topology) -> Self {
                 Self {
-                    arenas: ArenaIndices {
-                        $($field: ArenaIdIndex::new(&records.$field),)*
-                    },
+                    arenas: Self::build_arenas(records),
                     sorted: std::sync::OnceLock::new(),
                     global_map: GlobalExtentMap::Whole,
                 }
@@ -1270,9 +1328,7 @@ macro_rules! versions {
 
             pub(crate) fn new_partial(records: &Topology, handles: PartialGlobalHandles) -> Self {
                 Self {
-                    arenas: ArenaIndices {
-                        $($field: ArenaIdIndex::new(&records.$field),)*
-                    },
+                    arenas: Self::build_arenas(records),
                     sorted: std::sync::OnceLock::new(),
                     global_map: GlobalExtentMap::Partial(Box::new(handles)),
                 }
@@ -1281,9 +1337,7 @@ macro_rules! versions {
             #[cfg(test)]
             pub(crate) fn new_unavailable(records: &Topology) -> Self {
                 Self {
-                    arenas: ArenaIndices {
-                        $($field: ArenaIdIndex::new(&records.$field),)*
-                    },
+                    arenas: Self::build_arenas(records),
                     sorted: std::sync::OnceLock::new(),
                     global_map: GlobalExtentMap::Unavailable,
                 }
