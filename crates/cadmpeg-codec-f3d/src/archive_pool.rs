@@ -81,6 +81,7 @@ struct RawBufferSlot {
     reservation: MemoryReservation,
     pins: usize,
     last_used: u64,
+    demoted: bool,
 }
 
 enum ArchiveState {
@@ -185,7 +186,7 @@ impl PoolInner {
                 .filter(|(k, slot)| {
                     slot.bytes.is_some() && slot.pins == 0 && exclude_raw.is_none_or(|ex| ex != *k)
                 })
-                .min_by_key(|(_, slot)| slot.last_used)
+                .min_by_key(|(_, slot)| (!slot.demoted, slot.last_used))
                 .map(|(k, _)| k.clone());
             let Some(victim) = victim else {
                 break;
@@ -252,7 +253,7 @@ impl PoolInner {
                 .raw_buffers
                 .iter()
                 .filter(|(_, slot)| slot.bytes.is_some() && slot.pins == 0)
-                .min_by_key(|(_, slot)| slot.last_used)
+                .min_by_key(|(_, slot)| (!slot.demoted, slot.last_used))
                 .map(|(k, _)| k.clone());
             let Some(victim) = victim else {
                 break;
@@ -388,6 +389,7 @@ impl HistoryArchivePool {
                 reservation,
                 pins: 0,
                 last_used: stamp,
+                demoted: false,
             },
         );
         true
@@ -468,6 +470,7 @@ impl HistoryArchivePool {
                 reservation,
                 pins: 1,
                 last_used: stamp,
+                demoted: false,
             },
         );
         Ok(RawBufferLease {
@@ -512,6 +515,22 @@ impl HistoryArchivePool {
             inner.tier1_evictions = next;
         }
         true
+    }
+
+    /// Demote a Tier-1 buffer after binding so eviction drops consumed buffers
+    /// before unconsumed scan buffers.
+    pub(crate) fn demote_raw_after_bind(&self, key: &RawBufferKey) {
+        let mut inner = self.lock();
+        let mut evict = false;
+        if let Some(slot) = inner.raw_buffers.get_mut(key) {
+            if slot.bytes.is_some() {
+                slot.demoted = true;
+                evict = slot.pins == 0;
+            }
+        }
+        if evict {
+            inner.evict_unpinned_tier1(self.unpinned_tier1_cap);
+        }
     }
 
     fn unpin_raw(&self, key: &RawBufferKey) {
@@ -1468,6 +1487,59 @@ mod tests {
         assert!(pool.is_raw_resident(&k2));
         assert!(pool.release_raw_if_unpinned(&k2));
         assert!(!pool.is_raw_resident(&k2));
+    }
+
+    #[test]
+    fn demote_raw_after_bind_evicts_consumed_before_unconsumed_buffers() {
+        let bytes = DesignScale {
+            states: 4,
+            bodies: 4,
+            faces_per_body: 1,
+            updates_per_state: 1,
+        }
+        .history_smbh();
+        let entry_len = u64_from_index(bytes.len());
+        let k0 = RawBufferKey::new("", "BREP.0.smbh");
+        let k1 = RawBufferKey::new("", "BREP.1.smbh");
+        let k2 = RawBufferKey::new("", "BREP.2.smbh");
+        let k3 = RawBufferKey::new("", "BREP.3.smbh");
+
+        // Unpinned Tier-1 cap holds 2 entries; k2 is accessed last (highest
+        // last_used) yet demoted before unpinning, so k2 must evict before k0/k1.
+        let pool = Arc::new(HistoryArchivePool::with_budget_and_unpinned_cap(
+            entry_len * 16,
+            entry_len * 2,
+        ));
+        assert!(pool.cache_raw_bytes(k0.clone(), Arc::from(bytes.as_slice())));
+        assert!(pool.cache_raw_bytes(k1.clone(), Arc::from(bytes.as_slice())));
+        let lease2 = pool
+            .lease_raw_bytes(k2.clone(), ExecutionAuthority::GlobalCoordinator, || {
+                Ok(Arc::from(bytes.as_slice()))
+            })
+            .unwrap();
+        pool.demote_raw_after_bind(&k2);
+        assert!(pool.is_raw_resident(&k0));
+        assert!(pool.is_raw_resident(&k1));
+        assert!(pool.is_raw_resident(&k2));
+        drop(lease2);
+        assert!(pool.is_raw_resident(&k0));
+        assert!(pool.is_raw_resident(&k1));
+        assert!(!pool.is_raw_resident(&k2));
+
+        // Under ledger budget pressure (evict_for), demoted k1 (newer last_used)
+        // must evict before unconsumed k0 (older last_used).
+        let tight = Arc::new(HistoryArchivePool::with_budget_and_unpinned_cap(
+            entry_len * 2,
+            entry_len * 4,
+        ));
+        assert!(tight.cache_raw_bytes(k0.clone(), Arc::from(bytes.as_slice())));
+        assert!(tight.cache_raw_bytes(k1.clone(), Arc::from(bytes.as_slice())));
+        let _ = tight.get_raw_bytes(&k1);
+        tight.demote_raw_after_bind(&k1);
+        assert!(tight.cache_raw_bytes(k3.clone(), Arc::from(bytes.as_slice())));
+        assert!(tight.is_raw_resident(&k0));
+        assert!(!tight.is_raw_resident(&k1));
+        assert!(tight.is_raw_resident(&k3));
     }
 
     #[test]
