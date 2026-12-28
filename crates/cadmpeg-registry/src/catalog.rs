@@ -994,6 +994,22 @@ synthetic",
         assert!(matches!(
             resolve(
                 &catalog,
+                b"<?xml version=\"1.0\"?><UnknownDocument xmlns=\"urn:example:unknown\"/>",
+                None
+            )
+            .expect("unknown xml must not match svg"),
+            ResolvedSource::Unrecognized
+        ));
+        #[cfg(feature = "qif")]
+        assert_detected_as(
+            &catalog,
+            b"<?xml version=\"1.0\"?><QIFDocument xmlns=\"http://qifstandards.org/xsd/qif3\"/>",
+            "qif",
+        );
+        #[cfg(not(feature = "qif"))]
+        assert!(matches!(
+            resolve(
+                &catalog,
                 b"<?xml version=\"1.0\"?><QIFDocument xmlns=\"http://qifstandards.org/xsd/qif3\"/>",
                 None
             )
