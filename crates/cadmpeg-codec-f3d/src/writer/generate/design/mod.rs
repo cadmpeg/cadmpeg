@@ -86,7 +86,7 @@ use item::{Decision, Item, Run};
 use parameters::ParameterPlan;
 use sketch::SketchPlan;
 
-const MIN_LINEAR_TOLERANCE: f64 = 1e-5;
+pub(super) const MIN_LINEAR_TOLERANCE: f64 = 1e-5;
 const MM_PER_CM: f64 = 10.0;
 
 #[cfg(test)]
@@ -508,6 +508,7 @@ pub(super) fn plan_with_expressions<'a>(
                 angular: target.tolerances.angular.get(),
             },
         );
+        revolve::add_missing_axes(&mut sketches, target, &features);
     }
     let mut rolled = features.len();
     let mut body_less = None;

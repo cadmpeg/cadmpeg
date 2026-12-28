@@ -99,14 +99,11 @@ pub(crate) fn project_occurrences(
         at_current_pose: BTreeSet::new(),
         losses: table.identity_losses.clone(),
     };
+    let mut seen_definitions = BTreeSet::new();
     for reference in &table.references {
         let path = reference.relative_path.as_str();
         let id = document_definition_id(path);
-        if projection
-            .definitions
-            .iter()
-            .all(|definition| definition.id != id)
-        {
+        if seen_definitions.insert(id.clone()) {
             projection.definitions.push(ProductDefinition::new(
                 id,
                 Storage::External(ExternalDocument {
@@ -133,13 +130,6 @@ pub(crate) fn project_occurrences(
     };
     for (reference, occurrence) in table.references.iter().zip(root_occurrences(table)?) {
         if !has_decoded_placement(reference) {
-            if !table.derived_references.is_empty() {
-                projection.losses.push(F3dLossCode::XrefOccurrenceUnplaced.note(format!(
-                    "xref {}: member {} stays native because its occurrence placement did not decode; its occurrence and member subtree are omitted",
-                    reference.id, table.message_name(reference.relative_path.as_str())
-                )));
-                continue;
-            }
             projection.losses.push(F3dLossCode::XrefPlacementIdentityAssumed.note(format!(
                 "xref {}: member {} occurrence placement did not decode; it was placed at the identity without proof",
                 reference.id, table.message_name(reference.relative_path.as_str())
