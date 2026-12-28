@@ -2178,6 +2178,26 @@ mod tests {
         }
     }
 
+    #[test]
+    fn an_integer_edit_that_does_not_fit_names_asm_and_not_one_product() {
+        let range = AsmEditSet::patch_layout_integer(&mut [0_u8; 8], 0, RefWidth::Four, i64::MAX)
+            .expect_err("a four-byte field cannot store i64::MAX")
+            .to_string();
+        assert!(range.contains("ASM"), "{range}");
+        assert!(!range.contains("F3D"), "{range}");
+
+        let missing = AsmEditSet::patch_tagged_integer_at(&mut [0_u8; 8], 0, RefWidth::Four, 1)
+            .expect_err("a zero byte is not an integer carrier")
+            .to_string();
+        assert!(missing.contains("ASM"), "{missing}");
+        assert!(!missing.contains("F3D"), "{missing}");
+
+        let truncated = AsmEditSet::patch_layout_integer(&mut [0_u8; 2], 0, RefWidth::Four, 1)
+            .expect_err("four bytes do not fit in two")
+            .to_string();
+        assert!(!truncated.contains("F3D"), "{truncated}");
+    }
+
     fn projection_fixture(width: RefWidth, early_close: bool) -> (Vec<u8>, crate::sab::Record) {
         fn integer(bytes: &mut Vec<u8>, tag: u8, value: i64, width: RefWidth) {
             bytes.push(tag);
