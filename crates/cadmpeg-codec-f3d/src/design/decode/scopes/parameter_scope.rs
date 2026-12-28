@@ -100,6 +100,7 @@ use crate::layout::marked_reciprocal_hole_tail_end as marked_tail_end;
 use crate::layout::named_parameter_scope_tail as named_tail;
 use crate::layout::reciprocal_hole_tail as hole_tail;
 use crate::layout::typed_reference_parameter_scope_tail as typed_tail;
+use crate::loss::named_records::NamedRecords;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -108,6 +109,7 @@ use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
 use cadmpeg_f3d_native::ids;
 use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::base_feature::DesignBaseFeatureConstruction;
 use cadmpeg_f3d_native::records::feature::scope_layout::{
     common_scope_tail_length, fixed_tail_previous_history_offset, sole,
     typed_scope_previous_history_offset, OptionalTailReference, OrdinaryRigidGroupTail,
@@ -525,13 +527,13 @@ fn read_streams(
         );
         bind_reciprocal_hole_thread_suppression(bytes, &mut out[stream_scope_start..], &mut losses);
         if mode == PrereqMode::FullDesign {
-            losses.extend(records_without_scope(
-                bytes,
-                &records,
-                &stream_types,
-                &out[stream_scope_start..],
-                &entry.name,
-            ));
+            let unread =
+                records_without_scope(bytes, &records, &stream_types, &out[stream_scope_start..]);
+            losses.extend(
+                unread.iter().filter_map(|(family, records)| {
+                    unread_records_loss(family, records, &entry.name)
+                }),
+            );
         }
     }
     Ok(DecodedParameterScopes {
@@ -542,20 +544,25 @@ fn read_streams(
     })
 }
 
-/// One loss for each feature type with records that have no admitted scope. The
-/// type table of the stream gives the type, because tables inside other records
-/// store class tags in the form of a record header. A rigid-group frame that is
-/// kept as undecoded is reported there.
+/// The records of each feature type that have no admitted scope. The type table
+/// of the stream gives the type, because tables inside other records store
+/// class tags in the form of a record header. A rigid-group frame that is kept
+/// as undecoded is reported there. A paste object whose owned scope is read is
+/// read with that scope.
 fn records_without_scope(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     types: &crate::design::decode::meta::StreamTypes<'_>,
     scopes: &[DesignParameterScope],
-    stream: &str,
-) -> Vec<LossNote> {
+) -> BTreeMap<String, BTreeSet<u32>> {
     let admitted = scopes
         .iter()
-        .map(|scope| scope.record_index)
+        .flat_map(|scope| {
+            let owner = scope
+                .base_feature_construction()
+                .and_then(DesignBaseFeatureConstruction::timeline_owner);
+            std::iter::once(scope.record_index).chain(owner)
+        })
         .collect::<HashSet<_>>();
     let mut unread = BTreeMap::<_, BTreeSet<u32>>::new();
     for (entity, (guid, _)) in types {
@@ -579,20 +586,25 @@ fn records_without_scope(
         }
     }
     unread
-        .into_iter()
-        .filter_map(|(family, unread)| {
-            let code = if family == "Position" {
-                crate::loss::F3dLossCode::PositionEnvelopeUnparsed
-            } else {
-                crate::loss::F3dLossCode::FeatureScopeEnvelopeUnparsed
-            };
-            Some(code.note(format!(
-                "{} {family} record(s) of {stream}, the first of them record {}, have no admitted scope frame; their features are not read.",
-                unread.len(),
-                unread.first()?
-            )))
-        })
-        .collect()
+}
+
+/// The loss for the `records` of one feature type that have no admitted scope.
+fn unread_records_loss(family: &str, records: &BTreeSet<u32>, stream: &str) -> Option<LossNote> {
+    let mut named = NamedRecords::default();
+    for record in records {
+        named.push(&record.to_string());
+    }
+    let code = if family == "Position" {
+        crate::loss::F3dLossCode::PositionEnvelopeUnparsed
+    } else {
+        crate::loss::F3dLossCode::FeatureScopeEnvelopeUnparsed
+    };
+    (!named.is_empty()).then(|| {
+        code.note(format!(
+            "{} {family} record(s) of {stream} have no admitted scope frame; their features are not read. Records: {named}.",
+            named.count()
+        ))
+    })
 }
 
 fn decode_header_chunk(
