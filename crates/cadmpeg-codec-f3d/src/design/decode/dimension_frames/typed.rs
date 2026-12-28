@@ -175,7 +175,7 @@ const PAIRED_FLAG_NOTES: usize = 16;
 pub(crate) fn companions_of_other_records<'a>(
     annotations: &'a [DesignDimensionAnnotationFrame],
     presentations: &'a [DesignDimensionPresentationFrame],
-    pairs: impl IntoIterator<Item = &'a DesignDimensionLocusPair>,
+    pairs: [&'a [DesignDimensionLocusPair]; 2],
 ) -> HashSet<(&'a str, u32)> {
     let annotations = annotations
         .iter()
@@ -185,6 +185,7 @@ pub(crate) fn companions_of_other_records<'a>(
         .map(|frame| (&frame.id, frame.governing_companion_record_index));
     let pairs = pairs
         .into_iter()
+        .flatten()
         .map(|pair| (&pair.id, pair.governing_companion_record_index));
     annotations
         .chain(presentations)

@@ -1212,7 +1212,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                         headers,
                         &mut annotations,
                         &presentations,
-                        pairs.iter().chain(null_pairs.iter()),
+                        [&pairs, &null_pairs],
                         &mut dim_losses,
                     )?;
                     Ok((pairs, annotations, presentations, groups, null_pairs, dim_losses))
@@ -1318,7 +1318,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                         headers,
                         &mut annotations,
                         &presentations,
-                        pairs.iter().chain(null_pairs.iter()),
+                        [&pairs, &null_pairs],
                         &mut dim_losses,
                     )?;
                     Ok((
@@ -2435,12 +2435,12 @@ fn charge_unread_dimension_frames(
     Ok(())
 }
 
-fn add_typed_dimension_frames<'a>(
+fn add_typed_dimension_frames(
     inputs: &frames::DimensionDecodeInputs<'_>,
     headers: &[DesignEntityHeader],
     annotations: &mut Vec<DesignDimensionAnnotationFrame>,
     presentations: &[DesignDimensionPresentationFrame],
-    pairs: impl Iterator<Item = &'a DesignDimensionLocusPair>,
+    pairs: [&[DesignDimensionLocusPair]; 2],
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let stated = frames::typed::companions_of_other_records(annotations, presentations, pairs);
