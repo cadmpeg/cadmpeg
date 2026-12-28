@@ -91,6 +91,7 @@ fn a_cone_is_one_surface_only_with_one_apex_and_opening() {
     for (other, sense) in [
         (cone(apex, up, 0.4), Some(Sense::Forward)),
         (cone(apex, up, 0.41), None),
+        (cone(apex, up, 0.4 + 0.5 * LINEAR), None),
         (cone(Point3::new(0.0, 0.0, 3.1), up, 0.4), None),
         (cone(apex, Vector3::new(0.0, 0.0, -1.0), 0.4), None),
     ] {

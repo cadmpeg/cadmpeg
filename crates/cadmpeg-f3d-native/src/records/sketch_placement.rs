@@ -13,6 +13,7 @@ use crate::layout::sketch_null_explicit_member_head as null_head;
 use crate::layout::sketch_typed_compact_member_head as typed_compact;
 use crate::layout::sketch_typed_explicit_member_head as typed_head;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::UnitVector3;
 use serde::{Deserialize, Serialize};
@@ -173,6 +174,10 @@ impl SketchPlacementMatrix {
             })),
             None => require_identity_rows(&self.0).map(|()| None),
         }
+    }
+    /// The placement with another translation.
+    pub fn with_translation(self, translation: [FiniteReal; 3]) -> Self {
+        Self(self.0.with_translation(translation))
     }
     /// Whether the basis columns form a right-handed frame.
     pub fn is_right_handed(&self) -> bool {

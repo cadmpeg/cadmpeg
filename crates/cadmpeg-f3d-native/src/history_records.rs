@@ -32,7 +32,21 @@ pub fn same_axis_line_within(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AsmPreamble {
     pub stream_size: i64,
+    /// The second stored stream size, where it is larger than the first.
+    pub larger_duplicate: Option<i64>,
     pub history_entry_count: i64,
+}
+
+impl AsmPreamble {
+    /// The four integers that open the body of the stored preamble.
+    pub fn words(self) -> [i64; 4] {
+        [
+            self.stream_size,
+            self.larger_duplicate.unwrap_or(self.stream_size),
+            0,
+            self.history_entry_count,
+        ]
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -86,6 +100,10 @@ impl AsmHistory {
 
     pub fn stream_size(&self) -> Option<i64> {
         self.preamble.map(|preamble| preamble.stream_size)
+    }
+
+    pub fn larger_stream_size(&self) -> Option<i64> {
+        self.preamble?.larger_duplicate
     }
 
     pub fn history_entry_count(&self) -> Option<i64> {
@@ -190,6 +208,12 @@ struct AsmHistorySerde {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_larger_stream_size"
+    )]
+    larger_stream_size: Option<i64>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_history_entry_count"
     )]
     #[serde(alias = "high_water_mark")]
@@ -205,12 +229,19 @@ impl TryFrom<AsmHistorySerde> for AsmHistory {
     type Error = String;
 
     fn try_from(wire: AsmHistorySerde) -> Result<Self, Self::Error> {
-        let preamble = match (wire.stream_size, wire.history_entry_count) {
-            (Some(stream_size), Some(history_entry_count)) => Some(AsmPreamble {
-                stream_size,
-                history_entry_count,
-            }),
-            (None, None) => None,
+        let sizes = (wire.stream_size, wire.larger_stream_size);
+        let preamble = match (sizes, wire.history_entry_count) {
+            ((Some(stream_size), Some(larger)), Some(_)) if larger <= stream_size => {
+                return Err("asm history larger_stream_size must exceed stream_size".into());
+            }
+            ((Some(stream_size), larger_duplicate), Some(history_entry_count)) => {
+                Some(AsmPreamble {
+                    stream_size,
+                    larger_duplicate,
+                    history_entry_count,
+                })
+            }
+            ((None, None), None) => None,
             _ => {
                 return Err(
                     "asm history stream_size and history_entry_count must be paired".into(),
@@ -235,11 +266,13 @@ impl TryFrom<AsmHistorySerde> for AsmHistory {
 impl From<AsmHistory> for AsmHistorySerde {
     fn from(history: AsmHistory) -> Self {
         let stream_size = history.stream_size();
+        let larger_stream_size = history.larger_stream_size();
         let history_entry_count = history.history_entry_count();
         Self {
             id: history.id,
             byte_offset: history.byte_offset,
             stream_size,
+            larger_stream_size,
             history_entry_count,
             binding_budget_exceeded: history.binding_budget_exceeded,
             states: history.states,
@@ -835,9 +868,7 @@ impl<T> SharedVec<T> {
     where
         T: PartialEq + Clone,
     {
-        let mut data = self.to_vec();
-        data.dedup();
-        self.commit_pages(chunk_vec_into_pages(data));
+        self.edit_vec(Vec::dedup);
     }
 
     pub fn append(&mut self, other: &mut Self)
@@ -847,10 +878,8 @@ impl<T> SharedVec<T> {
         if other.is_empty() {
             return;
         }
-        let mut data = self.to_vec();
-        data.extend(other.iter().cloned());
+        self.edit_vec(|data| data.extend(other.iter().cloned()));
         other.clear();
-        self.commit_pages(chunk_vec_into_pages(data));
     }
 
     pub fn sort_unstable_by_key<K: Ord>(&mut self, f: impl FnMut(&T) -> K)
@@ -1930,6 +1959,12 @@ pub struct AsmHistoricalEntityDelta {
     pub updated: Vec<i64>,
 }
 
+impl AsmHistoricalEntityDelta {
+    pub fn is_empty(&self) -> bool {
+        self.inserted.is_empty() && self.deleted.is_empty() && self.updated.is_empty()
+    }
+}
+
 /// Per-family topology changes between two complete historical states.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AsmHistoricalTopologyDelta {
@@ -2425,6 +2460,7 @@ mod tests {
 }
 
 cadmpeg_core::named_optional_field!(deserialize_stream_size, i64, "stream_size");
+cadmpeg_core::named_optional_field!(deserialize_larger_stream_size, i64, "larger_stream_size");
 cadmpeg_core::named_optional_field!(deserialize_edge_sample_tangent, Vector3, "tangent");
 cadmpeg_core::named_optional_field!(deserialize_edge_sample_bounds, [Point3; 2], "bounds");
 cadmpeg_core::named_optional_field!(

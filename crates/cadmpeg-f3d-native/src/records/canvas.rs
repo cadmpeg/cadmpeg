@@ -112,6 +112,12 @@ const EPS_CANVAS_BOUNDARY_ORTHOGONAL: f64 = 64.0 * f64::EPSILON;
 pub struct DesignCanvasBounds {
     segments: [[Point2; 2]; 2],
 }
+/// The step from one corner to the next, and its length.
+fn side(from: Point2, to: Point2) -> (Point2, f64) {
+    let step = Point2::new(to.u - from.u, to.v - from.v);
+    (step, step.u.hypot(step.v))
+}
+
 impl TryFrom<[[Point2; 2]; 2]> for DesignCanvasBounds {
     type Error = String;
     fn try_from(segments: [[Point2; 2]; 2]) -> Result<Self, Self::Error> {
@@ -119,16 +125,8 @@ impl TryFrom<[[Point2; 2]; 2]> for DesignCanvasBounds {
             return Err("boundary_segments must contain finite coordinates".into());
         }
         let [[origin_corner, width_corner], [height_corner, opposite_corner]] = segments;
-        let width_delta = Point2::new(
-            width_corner.u - origin_corner.u,
-            width_corner.v - origin_corner.v,
-        );
-        let height_delta = Point2::new(
-            height_corner.u - origin_corner.u,
-            height_corner.v - origin_corner.v,
-        );
-        let width = width_delta.u.hypot(width_delta.v);
-        let height = height_delta.u.hypot(height_delta.v);
+        let (width_delta, width) = side(origin_corner, width_corner);
+        let (height_delta, height) = side(origin_corner, height_corner);
         if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
             return Err("boundary_segments must have finite nonzero image axes".into());
         }
@@ -158,16 +156,8 @@ impl DesignCanvasBounds {
         plane: PerpendicularUnitPlaneFrame,
     ) -> Result<(PerpendicularUnitPlaneFrame, NondegenerateImageBounds), String> {
         let [[origin_corner, width_corner], [height_corner, _]] = self.segments;
-        let width_delta = Point2::new(
-            width_corner.u - origin_corner.u,
-            width_corner.v - origin_corner.v,
-        );
-        let height_delta = Point2::new(
-            height_corner.u - origin_corner.u,
-            height_corner.v - origin_corner.v,
-        );
-        let width = width_delta.u.hypot(width_delta.v);
-        let height = height_delta.u.hypot(height_delta.v);
+        let (width_delta, width) = side(origin_corner, width_corner);
+        let (height_delta, height) = side(origin_corner, height_corner);
         let plane_u = *plane.u_axis().as_raw();
         let plane_v = *plane.v_axis().as_raw();
         let origin = plane

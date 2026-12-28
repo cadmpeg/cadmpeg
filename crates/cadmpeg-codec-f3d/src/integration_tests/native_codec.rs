@@ -46,30 +46,9 @@ use cadmpeg_ir::geometry::SolvedCurveGeometry;
 
 #[test]
 fn native_arenas_have_pinned_shape_and_typed_round_trip() {
-    let family_names = cadmpeg_f3d_native::native::f3d_family_names();
-    let catalogue_names = family_names
-        .iter()
-        .copied()
-        .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(family_names.len(), 101);
-    assert!(catalogue_names.contains("design_inline_meshes"));
-    assert!(catalogue_names.contains("design_derived_contexts"));
-    assert!(catalogue_names.contains("cam_tool_documents"));
-    assert!(catalogue_names.contains("sketch_derivations"));
-    assert!(catalogue_names.contains("asm_face_boundaries"));
-    assert!(catalogue_names.contains("display_poses"));
-    assert!(catalogue_names.contains("design_intent_failures"));
-    assert!(catalogue_names.contains("design_hidden_occurrences"));
-    assert!(catalogue_names.contains("design_body_reference_tails"));
-    assert!(catalogue_names.contains("design_placement_constructions"));
-    assert!(catalogue_names.contains("design_sheet_metal_settings"));
-    assert_eq!(
-        catalogue_names,
-        cadmpeg_f3d_native::native::F3D_ARENA_NAMES
-            .iter()
-            .copied()
-            .collect::<std::collections::BTreeSet<_>>()
-    );
+    let names = cadmpeg_f3d_native::native::F3D_ARENA_NAMES;
+    assert_eq!(names.len(), 101);
+    assert!(names.is_sorted_by(|a, b| a < b));
     let decoded = crate::test_support::native_fixture::decode_full_with_options(
         &f3d_with_smbh_and_protein(&synthetic_geometry_smbh()),
         &DecodeOptions::default(),
@@ -112,7 +91,6 @@ fn native_arenas_have_pinned_shape_and_typed_round_trip() {
         cadmpeg_f3d_native::native::F3D_ARENA_NAMES
             .iter()
             .copied()
-            .filter(|name| !name.starts_with("cam_"))
             .collect::<Vec<_>>()
     );
     for records in round_trip.arenas().values() {

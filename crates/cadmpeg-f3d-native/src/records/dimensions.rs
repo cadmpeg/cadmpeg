@@ -15,7 +15,8 @@ use super::recipes::ConstructionRecipeKind;
 use super::references::DesignClassTag;
 use super::serde_column::SliceColumn;
 use super::sketch_relations::{
-    constraint_kinds_from_state, constraint_kinds_iter, SketchConstraintKind,
+    constraint_kinds_from_state, constraint_kinds_iter, unknown_constraint_bits,
+    SketchConstraintKind,
 };
 use cadmpeg_ir::ids::{EdgeId, FaceId};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -1312,7 +1313,7 @@ struct DesignDimensionLocusGroupWire {
     /// Constraint kinds selected by `state`.
     constraint_kinds: Vec<SketchConstraintKind>,
     /// Bits in `state` outside the defined constraint mask.
-    unknown_constraint_bits: u32,
+    unknown_constraint_bits: u64,
     /// Ordered return geometry records.
     return_members: Vec<u32>,
     /// Byte offsets parallel to `return_members`.
@@ -1325,17 +1326,10 @@ struct DesignDimensionLocusGroupWire {
     next_byte_offset: u64,
 }
 
-const SKETCH_CONSTRAINT_MASK_U32: u32 = 0xb000_3fff;
-
 impl DesignDimensionLocusGroup {
     #[must_use]
     pub fn owner_kinds(&self) -> Vec<SketchConstraintKind> {
         constraint_kinds_from_state(u64::from(self.owner_role)).0
-    }
-
-    #[must_use]
-    fn unknown_constraint_bits(&self) -> u32 {
-        self.state & !(SKETCH_CONSTRAINT_MASK_U32)
     }
 }
 
@@ -1365,7 +1359,7 @@ impl Serialize for DesignDimensionLocusGroup {
             state: u32,
             state_offset: u64,
             constraint_kinds: ConstraintKinds,
-            unknown_constraint_bits: u32,
+            unknown_constraint_bits: u64,
             return_members: SliceColumn<'a, DesignDimensionLocus, u32>,
             return_member_offsets: SliceColumn<'a, DesignDimensionLocus, u64>,
             next_class_tag: &'a str,
@@ -1392,7 +1386,7 @@ impl Serialize for DesignDimensionLocusGroup {
             state: self.state,
             state_offset: self.state_offset,
             constraint_kinds: ConstraintKinds(self.state),
-            unknown_constraint_bits: self.unknown_constraint_bits(),
+            unknown_constraint_bits: unknown_constraint_bits(u64::from(self.state)),
             return_members: SliceColumn::new(&self.loci, |locus| locus.returned.value),
             return_member_offsets: SliceColumn::new(&self.loci, |locus| locus.returned.offset),
             next_class_tag: self.next_class_tag.as_str(),
@@ -1416,7 +1410,7 @@ impl TryFrom<DesignDimensionLocusGroupWire> for DesignDimensionLocusGroup {
         if wire.constraint_kinds != kinds {
             return Err("constraint_kinds must match state".into());
         }
-        if u64::from(wire.unknown_constraint_bits) != unknown {
+        if wire.unknown_constraint_bits != unknown {
             return Err("unknown_constraint_bits must match state".into());
         }
         let mut loci = {
@@ -1466,7 +1460,7 @@ impl From<DesignDimensionLocusGroup> for DesignDimensionLocusGroupWire {
     #[allow(clippy::disallowed_methods)]
     fn from(value: DesignDimensionLocusGroup) -> Self {
         let constraint_kinds = constraint_kinds_from_state(u64::from(value.state)).0;
-        let unknown_constraint_bits = value.unknown_constraint_bits();
+        let unknown_constraint_bits = unknown_constraint_bits(u64::from(value.state));
         let mut loci = Vec::with_capacity(value.loci.len());
         let mut return_members = Vec::with_capacity(value.loci.len());
         let mut return_member_offsets = Vec::with_capacity(value.loci.len());

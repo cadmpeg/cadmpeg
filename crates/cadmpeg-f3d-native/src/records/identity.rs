@@ -4,6 +4,7 @@
 use crate::bytes::{local_reference_len, local_reference_target, reference_run, take_reference};
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_ir::native::bytes::NativeBytes;
+use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::transform::Transform;
 use serde::{Deserialize, Deserializer, Serialize};
 pub(super) const IDENTITY_MATRIX: [[f64; 4]; 4] = [
@@ -420,6 +421,9 @@ pub fn is_chainable(rows: &[[f64; 4]; 4]) -> bool {
         .all(|row| row[3].abs() <= LARGEST_CHAINED_TRANSLATION)
 }
 
+/// The largest deviation of a stored placement from a rigid one.
+pub(super) const EPS_PLACEMENT_RIGID: f64 = 1.0e-8;
+
 /// A finite, invertible row-major affine placement.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "[[f64; 4]; 4]", into = "[[f64; 4]; 4]")]
@@ -437,6 +441,15 @@ impl DesignAffineTransform {
             .filter(|map| map.orientation().is_some())
             .map(|map| (Self(rows), map))
             .ok_or_else(|| "transform must be finite, affine and invertible".into())
+    }
+
+    /// The placement with another translation.
+    pub(super) fn with_translation(self, translation: [FiniteReal; 3]) -> Self {
+        let mut rows = self.0;
+        for (row, value) in rows.iter_mut().zip(translation) {
+            row[3] = value.get();
+        }
+        Self(rows)
     }
 
     pub(super) fn try_from_checked(

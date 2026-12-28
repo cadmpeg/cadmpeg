@@ -5592,10 +5592,8 @@ pub(crate) fn compact_root_source_backed(token: NativeToken, ir: &mut CadIr, ref
             if !F3dNative::is_source_backed_arena(name.as_str()) {
                 return true;
             }
-            if matches!(
-                name.as_str(),
-                "asm_bulletin_boards" | "asm_entity_changes" | "asm_history_records"
-            ) && supplied_arenas.contains(name.as_str())
+            if cadmpeg_f3d_native::native::HISTORY_CHILD_ARENAS.contains(&name.as_str())
+                && supplied_arenas.contains(name.as_str())
             {
                 return !records.is_empty();
             }

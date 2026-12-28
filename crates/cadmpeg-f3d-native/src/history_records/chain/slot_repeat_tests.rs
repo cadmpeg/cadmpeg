@@ -45,7 +45,7 @@ fn apply_slot_repeats_matches_reference_across_edge_and_error_cases() {
             )?;
             slots = paged_slots.to_vec();
         }
-        rows.apply_inner(&mut repeats, true)?;
+        rows.apply_inner_shared(&mut repeats, ApplyMode::TrustedFamily)?;
         if repeats
             .iter()
             .any(|repeat| repeat.count < 2 || slots.binary_search(&repeat.slot).is_err())

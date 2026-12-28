@@ -139,29 +139,18 @@ impl DesignAssemblyLegacyOperands {
         [&self.point.selection, &self.hole.selection]
     }
 
-    pub fn frames(
-        &self,
-        solved: &DesignAssemblySolvedFrame,
-    ) -> Result<[DesignAssemblyOperandFrame; 2], String> {
+    pub fn frames(&self, solved: &DesignAssemblySolvedFrame) -> [DesignAssemblyOperandFrame; 2] {
         let references = self.references();
         let positions = [
             self.point.construction.position,
             self.hole.construction.position,
         ];
-        let frames: [Result<DesignAssemblyOperandFrame, String>; 2] = [0, 1].map(|index| {
-            let mut transform = solved.transform.rows();
-            for (row, value) in positions[index].into_iter().enumerate() {
-                transform[row][3] = value.get();
-            }
-            Ok(DesignAssemblyOperandFrame {
-                reference_record_index: references[index].value,
-                reference_offset: references[index].offset,
-                transform: transform.try_into()?,
-                transform_offset: solved.transform_offset,
-            })
-        });
-        let [first, second] = frames;
-        Ok([first?, second?])
+        [0, 1].map(|index| DesignAssemblyOperandFrame {
+            reference_record_index: references[index].value,
+            reference_offset: references[index].offset,
+            transform: solved.transform.with_translation(positions[index]),
+            transform_offset: solved.transform_offset,
+        })
     }
 
     fn from_wire(
@@ -211,7 +200,7 @@ impl DesignAssemblyLegacyOperands {
                 reference_offset: hole.frame.reference_offset,
             },
         );
-        if [point.frame, hole.frame] != carriers.frames(solved)? {
+        if [point.frame, hole.frame] != carriers.frames(solved) {
             return Err(
                 "legacy_operand_carriers frame disagrees with construction and solved_frame".into(),
             );
@@ -449,7 +438,7 @@ impl DesignAssemblyAlignment {
                 carriers,
                 solved_frame,
                 ..
-            } => carriers.as_ref()?.operands.frames(solved_frame).ok(),
+            } => Some(carriers.as_ref()?.operands.frames(solved_frame)),
             DesignAssemblyAlignmentForm::DatumEnvelope { .. }
             | DesignAssemblyAlignmentForm::LimitsOnly { .. } => None,
         }
@@ -640,7 +629,7 @@ impl TryFrom<DesignAssemblyAlignmentSerde> for DesignAssemblyAlignment {
             ),
             (Some(carriers), Some(solved_frame), frames, None, limits, None) => {
                 let operands = DesignAssemblyLegacyOperands::from_wire(carriers, &solved_frame)?;
-                let derived_frames = operands.frames(&solved_frame)?;
+                let derived_frames = operands.frames(&solved_frame);
                 if frames.as_ref().is_some_and(|frames| frames != &derived_frames) {
                     return Err("operand_frames must match legacy_operand_carriers frames".into());
                 }
@@ -722,10 +711,7 @@ impl Serialize for DesignAssemblyAlignment {
                 carriers,
             }) => {
                 if let Some(carriers) = carriers {
-                    let frames = carriers
-                        .operands
-                        .frames(solved_frame)
-                        .map_err(serde::ser::Error::custom)?;
+                    let frames = carriers.operands.frames(solved_frame);
                     if carriers.frames_field_present {
                         record.serialize_field("operand_frames", &frames)?;
                     }
@@ -1122,6 +1108,15 @@ struct DesignAssemblyOperandPathWire {
     identity_pair_word_offsets: Vec<u64>,
 }
 
+/// Whether a typed path with these GUIDs names the document root.
+fn names_root(
+    occurrence_guids: &[Located<DesignOccurrenceKey>],
+    identity_guids: &[Located<DesignRelaxedGuidText>],
+) -> bool {
+    matches!(occurrence_guids, [root] if root.value.as_str() == "00000000-0000-0000-0000-000000000000")
+        && identity_guids.len() == 2
+}
+
 impl DesignAssemblyOperandPath {
     pub fn try_new(
         link: DesignAssemblyOperandPathLink,
@@ -1161,33 +1156,19 @@ impl DesignAssemblyOperandPath {
             Some(_) => return Err("type_guid names no occurrence-path record type".into()),
             None => false,
         };
-        let legacy_pair = !typed
-            && matches!(
-                (link.locator_class_tag.as_str(), class_tag.as_str()),
-                ("363", "386") | ("378", "359")
-            );
-        if occurrence_guids.is_empty() || (legacy_pair && occurrence_guids.len() != 1) {
+        if occurrence_guids.is_empty() {
             return Err("occurrence_guids has invalid assembly path arity".into());
         }
-        let root_path = occurrence_guids.len() == 1
-            && occurrence_guids[0].value.as_str() == "00000000-0000-0000-0000-000000000000"
-            && identity_guids.len() == 2;
         let identity_arity = if typed {
-            root_path || !identity_guids.is_empty() && identity_guids.len().is_multiple_of(4)
-        } else if legacy_pair {
-            identity_guids.len() == 1
+            names_root(&occurrence_guids, &identity_guids)
+                || !identity_guids.is_empty() && identity_guids.len().is_multiple_of(4)
         } else {
-            match class_tag.as_str() {
-                "294" | "299" | "307" | "386" | "390" | "412" => identity_guids.len() == 4,
-                "329" => matches!(identity_guids.len(), 0 | 4),
-                "330" => !identity_guids.is_empty() && identity_guids.len().is_multiple_of(4),
-                _ => false,
-            }
+            identity_guids.len().is_multiple_of(4)
+                || occurrence_guids.len() == 1 && identity_guids.len() == 1
         };
         if !identity_arity {
-            return Err("identity_guids has invalid assembly path class arity".into());
+            return Err("identity_guids has invalid assembly path arity".into());
         }
-        let follows_byte_offset = typed || (!legacy_pair && class_tag.as_str() != "412");
         for (field, offsets) in [
             (
                 "occurrence_guids",
@@ -1207,7 +1188,7 @@ impl DesignAssemblyOperandPath {
             if !offsets.windows(2).all(|pair| pair[0] < pair[1]) {
                 return Err(format!("{field} offsets must strictly increase"));
             }
-            if follows_byte_offset && offsets.iter().any(|offset| *offset <= byte_offset) {
+            if typed && offsets.iter().any(|offset| *offset <= byte_offset) {
                 return Err(format!("{field} offsets must follow byte_offset"));
             }
         }
@@ -1246,10 +1227,7 @@ impl DesignAssemblyOperandPath {
     }
 
     pub fn is_root(&self) -> bool {
-        self.admitted_by_type()
-            && self.occurrence_guids.len() == 1
-            && self.occurrence_guids[0].value.as_str() == "00000000-0000-0000-0000-000000000000"
-            && self.identity_guids.len() == 2
+        self.admitted_by_type() && names_root(&self.occurrence_guids, &self.identity_guids)
     }
     pub fn byte_offset(&self) -> u64 {
         self.byte_offset
@@ -1311,8 +1289,8 @@ impl DesignAssemblyOperandPath {
         if self.is_root() || continuation.is_root() {
             return None;
         }
-        let typed = self.admitted_by_type() && continuation.admitted_by_type();
-        if !typed && (self.class_tag.as_str() != "330" || continuation.class_tag.as_str() != "330")
+        if self.admitted_by_type() != continuation.admitted_by_type()
+            || !self.admitted_by_type() && self.class_tag != continuation.class_tag
         {
             return None;
         }

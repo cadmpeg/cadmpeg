@@ -70,7 +70,7 @@ const SKETCH_CONSTRAINT_DEFINITIONS: [(u64, SketchConstraintKind); 20] = [
     (0x200_0000_0000, SketchConstraintKind::TextPath),
 ];
 
-pub(super) const SKETCH_CONSTRAINT_MASK: u64 = {
+const SKETCH_CONSTRAINT_MASK: u64 = {
     let mut mask = 0;
     let mut index = 0;
     while index < SKETCH_CONSTRAINT_DEFINITIONS.len() {
@@ -80,11 +80,16 @@ pub(super) const SKETCH_CONSTRAINT_MASK: u64 = {
     mask
 };
 
+/// The bits of `state` that name no known constraint.
+pub(super) fn unknown_constraint_bits(state: u64) -> u64 {
+    state & !SKETCH_CONSTRAINT_MASK
+}
+
 #[must_use]
 pub fn constraint_kinds_from_state(state: u64) -> (Vec<SketchConstraintKind>, u64) {
     (
         constraint_kinds_iter(state).collect(),
-        state & !SKETCH_CONSTRAINT_MASK,
+        unknown_constraint_bits(state),
     )
 }
 
@@ -533,7 +538,7 @@ impl Serialize for SketchRelation {
             owner_reference_offset: self.owner_reference_offset,
             state,
             constraint_kinds: ConstraintKinds(state),
-            unknown_constraint_bits: state & !SKETCH_CONSTRAINT_MASK,
+            unknown_constraint_bits: unknown_constraint_bits(state),
             member_relation_ordinals: FilteredColumn {
                 items: members,
                 value: |row| row.relation_ordinal,
