@@ -70,6 +70,17 @@ impl<R: Clone> CanonicalText<R> {
     pub fn tree(&self) -> Result<Node<R>, ExprError> {
         parse(&self.text, &self.references, &[])
     }
+
+    /// Like [`Self::tree`], for a tree that is evaluated and not stored in a
+    /// document, so no depth refuses it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ExprError::Malformed`] where the tokens are not one
+    /// expression.
+    pub fn tree_of_any_depth(&self) -> Result<Node<R>, ExprError> {
+        super::parse::parse_any_depth(&self.text, &self.references, &[])
+    }
 }
 
 #[cfg(test)]

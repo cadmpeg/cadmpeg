@@ -4695,9 +4695,8 @@ fn resolved_spatial_extrude_profile_selection(
         .into_iter()
         .map(|member| {
             let (primary, secondary) = picked_curve(member)?;
-            let curve = cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id(
-                &sketch.id, primary, secondary,
-            );
+            let curve =
+                cadmpeg_f3d_native::ids::neutral_sketch_curve_id(&sketch.id, primary, secondary);
             sole_loop(loops_using(&sketch.profiles, &curve))
         })
         .collect();

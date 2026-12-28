@@ -8,7 +8,7 @@ use cadmpeg_ir::geometry::pcurve::{
 };
 use cadmpeg_ir::math::Point2;
 
-use super::{fitted_polar_pcurve, EPS_POLAR_FIT_RELATIVE};
+use super::{fitted_polar_pcurve, polar_fit_departure, EPS_POLAR_FIT_RELATIVE};
 
 const SAMPLES: u32 = 257;
 
@@ -94,6 +94,26 @@ fn a_fitted_angle_is_continuous_across_the_polar_branch_cut() {
     assert_fits(&source, &fitted, interval);
     let end = uv(&fitted, interval[1]).u;
     assert!((end - (PI + 0.5)).abs() <= EPS_POLAR_FIT_RELATIVE * PI);
+}
+
+#[test]
+fn the_departure_of_a_fit_bounds_its_distance_on_the_cylinder() {
+    let radius = 5.0e4;
+    let source = harmonic(radius, 0.3, 7.0e4, -5.0e4);
+    let interval = [0.25, 5.5];
+    let fitted = fitted_polar_pcurve(&source, interval)
+        .expect("no resource refusal")
+        .expect("a fitted curve");
+    let departure = polar_fit_departure(&fitted, radius);
+    for index in 0..SAMPLES {
+        let parameter =
+            interval[0] + (interval[1] - interval[0]) * f64::from(index) / f64::from(SAMPLES - 1);
+        let (expected, actual) = (uv(&source, parameter), uv(&fitted, parameter));
+        let turn = expected.u - actual.u;
+        let around = radius * (turn - TAU * (turn / TAU).round());
+        let along = expected.v - actual.v;
+        assert!(around.hypot(along) <= DENSE_SAMPLE_FACTOR * departure);
+    }
 }
 
 fn half_turn(axial: [f64; 5]) -> PcurveGeometry {

@@ -286,33 +286,19 @@ impl ExportReport {
     }
 
     #[must_use]
-    pub(crate) fn cadir(
+    pub(crate) fn new(
+        target: Option<DialectId>,
         census: EntityCensus,
         write_path: WritePath,
         losses: Vec<LossNote>,
         notes: Vec<String>,
     ) -> Self {
+        let identity = match target {
+            None => ExportIdentity::Cadir {},
+            Some(target) => ExportIdentity::Native { target },
+        };
         Self {
-            identity: ExportIdentity::Cadir {},
-            census,
-            write_path,
-            synthesis_cause: None,
-            losses,
-            notes,
-            lowering: None,
-        }
-    }
-
-    #[must_use]
-    pub(crate) fn native(
-        target: DialectId,
-        census: EntityCensus,
-        write_path: WritePath,
-        losses: Vec<LossNote>,
-        notes: Vec<String>,
-    ) -> Self {
-        Self {
-            identity: ExportIdentity::Native { target },
+            identity,
             census,
             write_path,
             synthesis_cause: None,

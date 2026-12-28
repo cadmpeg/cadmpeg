@@ -115,6 +115,33 @@ fn om_numeric_expression_parser_handles_deep_nesting_without_recursion() {
 }
 
 #[test]
+fn om_numeric_expression_evaluates_deep_operator_nesting_past_document_depth() {
+    const DEPTH: usize = 65;
+    let formula = format!("{}1{}", "1-(".repeat(DEPTH), ")".repeat(DEPTH));
+    // 1 - (1 - (1 - ... 1)) with 65 nested subtractions evaluates to 0.0.
+    assert_eq!(
+        evaluate_constant_expression_for_test(&formula).map(cadmpeg_ir::scalar::FiniteReal::get),
+        Some(0.0)
+    );
+
+    // Deep formula gives the exact same IEEE-754 bits as the flat expression via expr_eval.
+    for flat in ["2^0.5", "-2^2", "2^-3^2", "2^3^2", "(-2)^2", "3*4-5/2"] {
+        let deep = format!("{}({flat}){}", "0+(".repeat(DEPTH), ")".repeat(DEPTH));
+        let deep_bits = evaluate_constant_expression_for_test(&deep).map(|v| v.get().to_bits());
+        let flat_bits = evaluate_constant_expression_for_test(flat).map(|v| v.get().to_bits());
+        assert_eq!(deep_bits, flat_bits, "mismatch for {flat}");
+        assert!(flat_bits.is_some(), "expected value for {flat}");
+    }
+
+    // Domain refusals stay refused both flat and deep.
+    for invalid in ["1/0", "(-2)^0.5"] {
+        assert_eq!(evaluate_constant_expression_for_test(invalid), None);
+        let deep = format!("{}({invalid}){}", "0+(".repeat(DEPTH), ")".repeat(DEPTH));
+        assert_eq!(evaluate_constant_expression_for_test(&deep), None);
+    }
+}
+
+#[test]
 fn om_numeric_expression_table_is_independent_of_entity_indexing() {
     let bytes = b"hostglobalvariables\x99\x04P(Number [degrees]) p8_CircularPattern_pattern_Circular_Dir_offset_angle: 120; \x00";
     let expressions = numeric_expressions(bytes);

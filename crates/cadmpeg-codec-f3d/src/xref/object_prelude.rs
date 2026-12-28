@@ -2,6 +2,7 @@
 //! The object prelude of a compact legacy external placement.
 
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::Utf16Controls;
 
 use super::{legacy_prefix, take_legacy_occurrence_reference, LegacyOccurrenceTarget};
 use cadmpeg_f3d_native::bytes::{
@@ -52,6 +53,6 @@ pub(super) fn end(body: &[u8], target: &LegacyOccurrenceTarget<'_>, at: usize) -
     if !target.names_same(&take_legacy_occurrence_reference(body, &mut at)?) {
         return None;
     }
-    let (_, end) = lp_utf16_bounded_view(body, at, 1..=NAME_UNITS_MAX)?;
+    let (_, end) = lp_utf16_bounded_view(body, at, 1..=NAME_UNITS_MAX, Utf16Controls::Allow)?;
     Some(end)
 }

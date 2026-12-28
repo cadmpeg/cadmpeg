@@ -12,13 +12,27 @@ fn constrained_references_are_rewritten_and_enum_tokens_survive_name_collisions(
     };
     let mut row =
         cadmpeg_core::json!({"id":original, "parent":original, "kind":"line", "name":"line"});
-    sanitize_native(&mut row, "", "", false, &fields, &mut replacements);
+    sanitize(
+        &mut row,
+        "",
+        "",
+        false,
+        SanitizeTarget::Native(&fields),
+        &mut replacements,
+    );
     assert_eq!(row["id"], anonymous);
     assert_eq!(row["parent"], anonymous);
     assert_eq!(row["kind"], "line");
     assert_ne!(row["name"], "line");
     let mut next = cadmpeg_core::json!({"kind":"line"});
-    sanitize_native(&mut next, "", "", false, &fields, &mut replacements);
+    sanitize(
+        &mut next,
+        "",
+        "",
+        false,
+        SanitizeTarget::Native(&fields),
+        &mut replacements,
+    );
     assert_eq!(next["kind"], "line");
     assert!(!row.to_string().contains("private-member.f3d"));
 }
@@ -32,7 +46,14 @@ fn projected(key: &str, payload: &[u8]) -> String {
     let mut row = serde_json::Map::new();
     row.insert(key.into(), cadmpeg_core::text::lower_hex(payload).into());
     let mut row = Value::Object(row);
-    sanitize_native(&mut row, "", "", false, &fields, &mut BTreeMap::new());
+    sanitize(
+        &mut row,
+        "",
+        "",
+        false,
+        SanitizeTarget::Native(&fields),
+        &mut BTreeMap::new(),
+    );
     row[key].as_str().unwrap().to_owned()
 }
 
@@ -104,7 +125,14 @@ fn projected_record<T: serde::de::DeserializeOwned + serde::Serialize>(record: &
     })
     .unwrap();
     let mut replacements = BTreeMap::from([(id.to_owned(), id.to_owned())]);
-    sanitize_native(&mut row, "", "", false, &fields[id], &mut replacements);
+    sanitize(
+        &mut row,
+        "",
+        "",
+        false,
+        SanitizeTarget::Native(&fields[id]),
+        &mut replacements,
+    );
     row
 }
 
@@ -202,7 +230,7 @@ fn every_key_of_a_private_map_gets_its_own_replacement() {
         "",
         "",
         false,
-        &Tokens::default(),
+        SanitizeTarget::Neutral(&Tokens::default()),
         &mut replacements,
     );
     let maps: Vec<_> = (0..2)
@@ -237,9 +265,50 @@ fn integer_attributes_that_spell_text_are_cleared() {
         "",
         "",
         false,
-        &Tokens::default(),
+        SanitizeTarget::Neutral(&Tokens::default()),
         &mut BTreeMap::new(),
     );
     assert_eq!(numbers(&value["attributes"][0]), [0; 4]);
     assert_eq!(numbers(&value["attributes"][1]), [5, 7]);
+}
+
+#[test]
+fn non_private_native_guid_and_digit_strings_are_redacted() {
+    let guid = "12345678-1234-1234-1234-123456789abc";
+    let serial = "987654321";
+    let id = "synthetic:s:record#1";
+    let token_path = "/kind";
+    let value = cadmpeg_core::json!({
+        "ir_version": crate::document::IR_VERSION,
+        "native": {
+            "synthetic": {
+                "rows": [
+                    {
+                        "id": id,
+                        "kind": "line",
+                        "guid": guid,
+                        "other_guid": guid,
+                        "serial": serial,
+                    }
+                ]
+            }
+        }
+    });
+    let fields = NativeFields::from([(
+        id.into(),
+        RecordFields {
+            tokens: BTreeSet::from([token_path.into()]),
+            ..RecordFields::new()
+        },
+    )]);
+    let (stripped, _) = strip(value, vec![id.into()], &fields, &BTreeMap::new(), None).unwrap();
+    let row = &stripped["native"]["synthetic"]["rows"][0];
+    assert_eq!(row["kind"], "line");
+    assert_ne!(row["guid"], guid);
+    assert!(is_guid_hyphenated(row["guid"].as_str().unwrap()));
+    assert_eq!(row["guid"], row["other_guid"]);
+    assert_ne!(row["serial"], serial);
+    let dumped = stripped.to_string();
+    assert!(!dumped.contains(guid));
+    assert!(!dumped.contains(serial));
 }

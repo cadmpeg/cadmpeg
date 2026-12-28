@@ -833,7 +833,11 @@ fn document_name(document: &Document) -> String {
 }
 
 fn document_note(document: &Document, source: Option<&str>) -> String {
-    let mut note = format!("external document {}", document_name(document));
+    let mut note = format!(
+        "{}{}",
+        super::EXTERNAL_DOCUMENT_NOTE_PREFIX,
+        document_name(document)
+    );
     if let Some(source) = source {
         note.push_str(" from ");
         note.push_str(source);
