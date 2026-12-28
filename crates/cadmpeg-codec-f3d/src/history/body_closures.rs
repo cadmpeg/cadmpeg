@@ -582,6 +582,7 @@ impl TopologyForwardMaps {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn from_topology(topology: &AsmHistoricalTopology) -> Self {
         let mut out = Self::with_capacity_for(topology);
         out.seed_core(topology);
@@ -656,6 +657,7 @@ impl TopologyForwardMaps {
         true
     }
 
+    #[cfg(test)]
     fn apply_map_undo<V>(
         map: &mut FastMap<i64, V>,
         undo: &mut FastMap<i64, Option<V>>,
@@ -675,6 +677,7 @@ impl TopologyForwardMaps {
         }
     }
 
+    #[cfg(test)]
     fn apply_some_map_undo<V>(
         map: &mut FastMap<i64, V>,
         undo: &mut FastMap<i64, Option<V>>,
@@ -689,6 +692,7 @@ impl TopologyForwardMaps {
         );
     }
 
+    #[cfg(test)]
     fn apply_rel_undo(
         map: &mut FastMap<i64, Vec<i64>>,
         undo: &mut FastMap<i64, Option<Vec<i64>>>,
@@ -705,6 +709,7 @@ impl TopologyForwardMaps {
         );
     }
 
+    #[cfg(test)]
     pub(super) fn advance_with_undo(
         &mut self,
         transition: &AsmHistoricalTransition,
