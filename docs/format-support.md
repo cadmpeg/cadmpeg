@@ -99,6 +99,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | Open CASCADE BRep `.brep` and `.brp`               | L3    |
 | Autodesk DWF `.dwf` and `.dwfx`                    | L0    |
 | Intermediate Data Format `.emn` and `.emp`         | L0    |
+| ProSTEP iViP EDMD / IDX `.idx`                     | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -1494,6 +1495,35 @@ Content detection separating `.HEADER`-framed IDF files from unrelated text form
 - **Write:** None.
 
 See [`formats/idf.md`](formats/idf.md) and [`formats/idf-open-items.md`](formats/idf-open-items.md).
+
+## ProSTEP iViP EDMD / IDX `.idx`
+
+**Container and kernel:** Flat UTF-8 XML document rooted at `<EDMDDataSet>` (with optional BOM, XML declaration, comments, DOCTYPE, and ProSTEP EDMD namespace prefixes) for ECAD-MCAD collaboration under ProSTEP iViP PSI 5 v2, v3, v4.0, and v4.5.
+
+<!-- generated: dialects idx -->
+
+**Ladder: L0.**
+
+| Dialect       | Read                   | Write |
+| ------------- | ---------------------- | ----- |
+| `idx:v2`      | detected               | none  |
+| `idx:v3`      | detected               | none  |
+| `idx:v4`      | detected               | none  |
+| `idx:v4.5`    | detected               | none  |
+| `idx:unknown` | unclassified-recovered | none  |
+
+<!-- /generated: dialects idx -->
+
+Content detection, flat container inspection, bounded header/unit/transaction parsing, 2D profile curve (`EDMDPolyLine`, `EDMDCircleCenter`, `EDMDCircle3Point`, `EDMDArc`, `EDMDCompositeCurve`) extrusion into B-rep solids and wire bodies, 2D/3D `EDMDTransformation` occurrence lowering, ECAD attribute attachment, and explicit losses establish L0. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and detection:** Detects `<EDMDDataSet>` XML documents with optional BOM, prologue, and namespace prefixes (`foundation:EDMDDataSet`, default `http://www.prostep.org/EDMD`) while rejecting foreign XML (`3DXML`, `QIF`, `SVG`, `STEP XML`, `ifcXML`) and binary archives.
+- **Header and transactions:** Extracts creator metadata, timestamps, schema version (`idx:v2`, `idx:v3`, `idx:v4`, `idx:v4.5`, or recovered `idx:unknown`), `<GlobalUnitLength>` (`UNIT_MM`, `UNIT_INCH`, `UNIT_MIL`, `UNIT_CM`, `UNIT_M`, `UNIT_UM`, `UNIT_FOOT`), and `<ProcessInstruction>` (`SendInformation`, `SendChanges`, `RequestForInformation`), reporting explicit losses for assumed/unknown units and unmodeled incremental change-negotiation semantics.
+- **Geometry and structure:** Lowers `EDMDItem` assemblies and single parts, `EDMDItemInstance` 2D/3D placements, `EDMDShapeElement` profiles, and `EDMDCurveSet2d` closed/open contours into CADIR v11 product definitions, occurrences, extruded B-rep solids, wire bodies, and `SourceAttribute` records, emitting explicit losses for subtractive cutout booleans, keepout DRC rules, external 3D models, unsupported curves, and degenerate inputs.
+- **Write:** None.
+
+See [`formats/idx.md`](formats/idx.md) and [`formats/idx-open-items.md`](formats/idx-open-items.md).
 
 
 ## Maintaining these profiles

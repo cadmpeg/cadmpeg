@@ -62,6 +62,7 @@ members = [
   "crates/cadmpeg-codec-xt",
   "crates/cadmpeg-codec-3dxml",
   "crates/cadmpeg-codec-jt",
+  "crates/cadmpeg-codec-idx",
 ]
 # cadmpeg-fuzz is intentionally excluded: cargo-fuzz targets link libFuzzer and
 # require a nightly toolchain, so keeping the crate out of the default workspace
@@ -139,6 +140,7 @@ cadmpeg-codec-slvs = { path = "crates/cadmpeg-codec-slvs", version = "=0.7.18" }
 cadmpeg-codec-ifc = { path = "crates/cadmpeg-codec-ifc", version = "=0.7.18" }
 cadmpeg-codec-idf = { path = "crates/cadmpeg-codec-idf", version = "=0.7.18" }
 cadmpeg-codec-cgr = { path = "crates/cadmpeg-codec-cgr", version = "=0.7.18" }
+cadmpeg-codec-idx = { path = "crates/cadmpeg-codec-idx", version = "=0.7.18" }
 
 # 1.0.229 is the floor, not a preference: serde_derive gained the
 # collected_deny_unknown_fields epilogue there, which is what makes
