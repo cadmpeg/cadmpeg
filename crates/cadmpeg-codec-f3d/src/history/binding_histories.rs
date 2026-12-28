@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Binding histories and oldest-first state visits.
 
+use std::collections::hash_map::Entry;
+
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_f3d_native::history_records::archive::KEEP_MATERIALIZED_MAX_STATES;
@@ -43,7 +45,7 @@ fn ensure_stepped<'a>(
     state_index: usize,
 ) -> Option<&'a AsmHistoricalTopology> {
     let prev_id = previous_state_id?;
-    if !map.contains_key(&state_index) {
+    if let Entry::Vacant(entry) = map.entry(state_index) {
         let transition = history
             .states()
             .get(state_index)
@@ -56,7 +58,7 @@ fn ensure_stepped<'a>(
             && (history.topology_scope
                 != cadmpeg_f3d_native::history_records::AsmTopologyScope::Retained
                 || next.has_retained_rows());
-        map.insert(state_index, stepped.then(|| Box::new(next)));
+        entry.insert(stepped.then(|| Box::new(next)));
     }
     map.get(&state_index)?.as_deref()
 }
