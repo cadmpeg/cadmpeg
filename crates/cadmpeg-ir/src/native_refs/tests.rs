@@ -296,11 +296,17 @@ fn the_walks_find_each_native_ref_of_a_document() {
         let target = target(owner, property);
         assert!(stated.contains(target.as_str()), "{target}");
     }
+    let mut expected = stated;
+    for toolpath in &process.toolpaths {
+        if let crate::process::toolpath::ToolpathContent::Native(record) = &toolpath.content {
+            expected.insert(record.as_str().to_owned());
+        }
+    }
     let found = targets(&model, &design, &process)
         .into_iter()
         .map(str::to_owned)
         .collect::<BTreeSet<_>>();
-    assert_eq!(found, stated);
+    assert_eq!(found, expected);
 }
 
 /// A `native_ref` names a native record at any depth of a record, as a

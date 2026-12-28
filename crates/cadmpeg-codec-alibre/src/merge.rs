@@ -60,6 +60,43 @@ impl Keyed<'_> {
     }
 }
 
+fn rescope_text(keyed: Keyed<'_>, text: &str) -> String {
+    const PREFIX: &str = "alibre:";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(PREFIX) {
+        let boundary = rest[..at]
+            .chars()
+            .next_back()
+            .is_none_or(|ch| !(ch.is_ascii_alphanumeric() || ch == '_'));
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        if !boundary {
+            out.push_str(PREFIX);
+            rest = &rest[PREFIX.len()..];
+            continue;
+        }
+        let end = rest
+            .find(|ch: char| {
+                ch.is_whitespace() || matches!(ch, ',' | ';' | ')' | ']' | '}' | '>' | '\'' | '"')
+            })
+            .unwrap_or(rest.len());
+        let token = rest[..end].trim_end_matches(['.', ':']);
+        if is_valid_identity(token) {
+            if let Some(moved) = keyed.rescope(token) {
+                out.push_str(&moved);
+                out.push_str(&rest[token.len()..end]);
+                rest = &rest[end..];
+                continue;
+            }
+        }
+        out.push_str(&rest[..end]);
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
 pub(crate) fn scoped(key: &str, text: &str) -> Option<String> {
     is_valid_identity(text)
         .then(|| Keyed { key, root: None }.rescope(text))
@@ -140,11 +177,14 @@ pub(crate) fn merge_component(
             "merge Alibre component native record",
         )?;
     }
-    let body = child
+    let mut body = child
         .rescoped(ctx, &|id| keyed.rescope(id), &|name| {
             Some(keyed.stream(name))
         })?
         .append_to(parent, fidelity, Some(&definition))?;
+    for loss in &mut body.losses {
+        loss.message = rescope_text(keyed, &loss.message);
+    }
     Ok(Merged {
         definition,
         geometry_transferred: body.transfer.geometry_transferred(),
