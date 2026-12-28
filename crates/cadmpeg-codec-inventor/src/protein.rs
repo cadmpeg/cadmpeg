@@ -170,6 +170,11 @@ fn decode_instances_from<'a>(
     archive: &ArchiveSnapshot<'a>,
     payload: View<'a>,
 ) -> Result<ProteinInstances<'a>, CodecError> {
+    enum NonSchemaMember {
+        Instances(cadmpeg_protein::DecodeOutcome),
+        Definitions(cadmpeg_protein::catalog::DefinitionCatalog),
+    }
+
     let mut output = ProteinInstances::default();
     if let Some(reason) = archive.recovery_reason() {
         let (offset, bytes) = archive
@@ -199,11 +204,6 @@ fn decode_instances_from<'a>(
         })?;
         output.outcomes.push(outcome);
     }
-    enum NonSchemaMember {
-        Instances(cadmpeg_protein::DecodeOutcome),
-        Definitions(cadmpeg_protein::catalog::DefinitionCatalog),
-    }
-
     for (ordinal, entry) in
         members.filter(|(_, entry)| !cadmpeg_protein::is_schema_entry(&entry.name))
     {

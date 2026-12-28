@@ -255,13 +255,15 @@ pub(crate) struct ProteinReads {
     schemas: std::sync::Mutex<ProteinSchemas>,
 }
 
+type SchemaError = (String, Cause, String);
+
 #[derive(Default)]
 enum ProteinSchemas {
     #[default]
     Unread,
     Loaded {
         catalog: Option<cadmpeg_protein::SchemaCatalog>,
-        errors: Vec<(String, Cause, String)>,
+        errors: Vec<SchemaError>,
     },
 }
 
@@ -356,13 +358,7 @@ impl<'a> ProteinArchive<'a> {
         &self,
         ctx: &DecodeContext<'a>,
         frames: &[cadmpeg_protein::framing::RecordFrame],
-    ) -> Result<
-        (
-            Option<cadmpeg_protein::DecodeOutcome>,
-            Vec<(String, Cause, String)>,
-        ),
-        CodecError,
-    > {
+    ) -> Result<(Option<cadmpeg_protein::DecodeOutcome>, Vec<SchemaError>), CodecError> {
         let load = || -> Result<_, CodecError> {
             let outcome =
                 cadmpeg_protein::SchemaCatalog::load_indexed_isolated(ctx, &self.index, |name| {
