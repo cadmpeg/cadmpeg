@@ -22,11 +22,11 @@ use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::ids::{AppearanceId, AttributeId, BodyId, LayerId, ProductDefinitionId};
 use cadmpeg_ir::presentation::PresentationItem;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
-use cadmpeg_ir::provenance::ExternalDocument;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::up_axis::UpAxis;
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 
 use crate::ids;
 use crate::loss::SkpLossCode;

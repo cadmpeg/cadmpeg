@@ -8,11 +8,11 @@ use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
-use cadmpeg_ir::provenance::ExternalDocument;
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 
 use crate::loss::StepLossCode;
 use crate::parse::{parse as parse_step, Value};

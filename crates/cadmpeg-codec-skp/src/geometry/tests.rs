@@ -12,7 +12,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::products::{ProductDefinition, Storage};
-use cadmpeg_ir::provenance::ExternalDocument;
+use cadmpeg_ir::ExternalDocument;
 
 use super::curves::order_curve_edges;
 use super::face::PreparedEdge;

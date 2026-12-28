@@ -52,7 +52,7 @@ fn target_of_refuses_ambiguous_key_and_neutral_only_continuation() {
     };
     use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
     use cadmpeg_ir::products::{Occurrence, ProductDefinition};
-    use cadmpeg_ir::provenance::ExternalDocument;
+    use cadmpeg_ir::ExternalDocument;
 
     const STREAM: &str = "f3d:Design/BulkStream.dat";
     let root_id = ProductDefinitionId::mint("f3d:model:def#root").unwrap();
