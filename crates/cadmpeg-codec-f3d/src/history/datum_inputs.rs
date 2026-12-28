@@ -295,7 +295,7 @@ impl<'a> Surroundings<'a> {
             faces.dedup();
         }
         let mut samples = FastMap::default();
-        for sample in topology.face_samples.iter() {
+        for sample in &topology.face_samples {
             samples.entry(sample.face).or_insert(sample);
         }
         Self {

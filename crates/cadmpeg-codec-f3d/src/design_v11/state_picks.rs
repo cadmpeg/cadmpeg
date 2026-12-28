@@ -547,8 +547,7 @@ fn walk_feature_in_scope(
         stream,
         scope_record_index,
         asm_move_face_slots: env.inputs.bound_move_faces.contains(&feature.id),
-        datum_element: false,
-        decal_target: false,
+        datum_picks: DatumPicks::Other,
         assumed_datum: std::cell::Cell::new(false),
         assumed_datum_face: std::cell::Cell::new(false),
         assumed_datum_input: std::cell::Cell::new(false),
@@ -3179,6 +3178,14 @@ enum OffsetParentState {
     Resolved,
 }
 
+/// What the picks of the present selection place.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DatumPicks {
+    Other,
+    Element,
+    DecalTarget,
+}
+
 struct FeatureWalker<'a, 'b> {
     states: &'a ScopeStates<'b>,
     slots: &'a OperandSlots<'a>,
@@ -3199,8 +3206,7 @@ struct FeatureWalker<'a, 'b> {
     stream: &'a str,
     scope_record_index: u32,
     asm_move_face_slots: bool,
-    datum_element: bool,
-    decal_target: bool,
+    datum_picks: DatumPicks,
     assumed_datum: std::cell::Cell<bool>,
     assumed_datum_face: std::cell::Cell<bool>,
     assumed_datum_input: std::cell::Cell<bool>,
@@ -3221,6 +3227,10 @@ struct FeatureWalker<'a, 'b> {
 }
 
 impl FeatureWalker<'_, '_> {
+    fn datum_element(&self) -> bool {
+        self.datum_picks == DatumPicks::Element
+    }
+
     fn unresolved_picks<O: MemberOrder>(
         &mut self,
         code: F3dLossCode,
@@ -3470,7 +3480,7 @@ impl FeatureWalker<'_, '_> {
         asm_slot_direct: bool,
     ) -> Option<(Vec<EntityRef>, Exactness)> {
         if let Some(found) = self
-            .datum_element
+            .datum_element()
             .then(|| self.resolve_datum_input(stored, pick, false))
             .flatten()
         {
@@ -3480,10 +3490,10 @@ impl FeatureWalker<'_, '_> {
         {
             return Some(found);
         }
-        if self.datum_element {
+        if self.datum_element() {
             return self.resolve_datum_input(stored, pick, true);
         }
-        if self.decal_target {
+        if self.datum_picks == DatumPicks::DecalTarget {
             return self
                 .resolve_datum_input(stored, pick, false)
                 .or_else(|| self.resolve_datum_input(stored, pick, true));
@@ -3549,7 +3559,7 @@ impl FeatureWalker<'_, '_> {
             },
             held.slot,
         )?;
-        let reading = match (self.decal_target, ranked) {
+        let reading = match (self.datum_picks == DatumPicks::DecalTarget, ranked) {
             (true, true) => &self.ranked_decal_target,
             (true, false) => &self.assumed_decal_target,
             (false, true) => &self.ranked_datum_input,
@@ -3630,7 +3640,7 @@ impl FeatureWalker<'_, '_> {
         } else {
             u32::try_from(value).ok().and_then(|record| {
                 let key = (self.stream, self.scope_record_index, record);
-                if self.datum_element {
+                if self.datum_element() {
                     self.slots.resolve_datum(key)
                 } else {
                     self.slots.resolve(key, expected).map(in_any_brep)
@@ -3715,7 +3725,7 @@ impl FeatureWalker<'_, '_> {
         } else {
             self.brep_source
         };
-        let datum_candidates = self.datum_element
+        let datum_candidates = self.datum_element()
             && u32::try_from(value).ok().is_some_and(|record| {
                 self.slots.datum_face_candidates.contains_key(&(
                     self.stream,
@@ -3723,7 +3733,7 @@ impl FeatureWalker<'_, '_> {
                     record,
                 ))
             });
-        if self.datum_element && !datum_candidates && slots.len() != 1 {
+        if self.datum_element() && !datum_candidates && slots.len() != 1 {
             return None;
         }
         let several = slots.len() > 1;
@@ -3731,7 +3741,7 @@ impl FeatureWalker<'_, '_> {
         let mut assumed_consumed = Vec::new();
         for (slot, brep) in slots {
             let source = source.or(brep);
-            if several && !self.datum_element {
+            if several && !self.datum_element() {
                 match self.consumed_slots.holds(
                     self.states,
                     stored,
@@ -3746,7 +3756,7 @@ impl FeatureWalker<'_, '_> {
                     None => {}
                 }
             }
-            if self.datum_element {
+            if self.datum_element() {
                 match self
                     .states
                     .slot_entities(stored, self.prefix, source, kind, slot)
@@ -3763,10 +3773,10 @@ impl FeatureWalker<'_, '_> {
                 resolved.push(entity);
             }
         }
-        if resolved.is_empty() || (self.datum_element && resolved.len() != 1) {
+        if resolved.is_empty() || (self.datum_element() && resolved.len() != 1) {
             return None;
         }
-        if self.datum_element {
+        if self.datum_element() {
             if u32::try_from(value).ok().is_some_and(|record| {
                 self.slots.datum_face_candidates.contains_key(&(
                     self.stream,
@@ -3795,7 +3805,7 @@ impl FeatureWalker<'_, '_> {
             self.assumed_body.set(true);
         }
         let exactness =
-            if inferred || body_assumed || self.datum_element || !assumed_consumed.is_empty() {
+            if inferred || body_assumed || self.datum_element() || !assumed_consumed.is_empty() {
                 Exactness::Inferred
             } else {
                 Exactness::Derived
@@ -4503,13 +4513,15 @@ impl FeatureWalker<'_, '_> {
         for (index, input) in construction.inputs.iter_mut().enumerate() {
             if let Some(InputReference::Picks(picks)) = &mut input.reference {
                 let is_datum = at == "element.value" || at.starts_with("element.value.");
-                self.datum_element = is_datum;
+                if is_datum {
+                    self.datum_picks = DatumPicks::Element;
+                }
                 self.selection(
                     &format!("{at}.inputs.{index}.reference.value"),
                     picks,
                     expected,
                 );
-                self.datum_element = false;
+                self.datum_picks = DatumPicks::Other;
                 if is_datum {
                     self.unresolved_picks(
                         F3dLossCode::FeatureDatumElementUnresolved,
@@ -5137,9 +5149,9 @@ impl FeatureWalker<'_, '_> {
                 self.native_options(&mut emboss.native_options);
             }
             FeatureOperation::Decal(decal) => {
-                self.decal_target = true;
+                self.datum_picks = DatumPicks::DecalTarget;
                 self.selection("faces", &mut decal.faces, ExpectedKind::Face);
-                self.decal_target = false;
+                self.datum_picks = DatumPicks::Other;
                 self.native_options(&mut decal.native_options);
             }
             FeatureOperation::Combine(combine) => {
