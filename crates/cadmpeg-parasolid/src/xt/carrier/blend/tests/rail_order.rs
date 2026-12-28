@@ -896,18 +896,62 @@ fn a_lane_that_the_source_states_stays_on_its_rail() {
     assert_lanes_on_rail(&ir, 0.0);
 }
 
-/// The lane on the blend of [`blend_with_a_completed_lane`]`(s)` after the
-/// repair of lanes that miss the vertices of their edge.
+/// The lane on the blend of [`blend_with_a_completed_lane`]`(s)`, with its
+/// supports in rail order, after the repair of lanes that miss the vertices of
+/// their edge. The curve lies on the second rail.
 fn repaired_lane(s: f64) -> cadmpeg_ir::geometry::pcurve::PcurveGeometry {
     use crate::xt::carrier::{geometry_work, pcurves, support_uv::CompletionLedger};
     crate::test_support::with_decode_context(|ctx| {
         let mut ir = blend_with_a_completed_lane(s);
+        let orders = super::super::state_blend_supports_in_rail_order(
+            ctx,
+            &mut ir,
+            &super::super::CompletedRailOrders::default(),
+        )
+        .unwrap();
+        assert_eq!(orders.reordered, 1);
         ir.geometry.procedural_curves[0].edit_definition(|definition| {
             let ProceduralCurveDefinition::Intersection { context, .. } = definition else {
                 panic!("the fixture's curve is an intersection");
             };
             context.set_unmapped_pcurve(0, Some(rail_pcurve(-RADIUS)));
         });
+        ir.geometry.surfaces.push(Surface::new(
+            id!(SurfaceId, "first-offset"),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                PlaneSurface::try_new(
+                    Point3::new(RADIUS, 0.0, 0.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                )
+                .unwrap(),
+            )),
+        ));
+        ir.geometry
+            .add_procedural_curve(
+                &id!(CurveId, "spine"),
+                ProceduralCurve::new(
+                    id!(ProceduralCurveId, "spine-construction"),
+                    ProceduralCurveDefinition::Intersection {
+                        context: IntcurveSupportContext::try_new(
+                            [
+                                IntcurveSupportSide {
+                                    surface: Some(id!(SurfaceId, "first-offset")),
+                                    pcurve: Some(rail_pcurve(-RADIUS).into()),
+                                    ..IntcurveSupportSide::new()
+                                },
+                                IntcurveSupportSide::new(),
+                            ],
+                            [0.0, 1.0],
+                            [Vec::new(), Vec::new(), Vec::new()],
+                        )
+                        .unwrap(),
+                        asm: None,
+                        cache: None,
+                    },
+                ),
+            )
+            .unwrap();
         ir.geometry.points.push(Point::new(
             id!(PointId, "rail-start"),
             FinitePoint3::new(Point3::new(0.0, RADIUS, 0.0)).unwrap(),
@@ -944,9 +988,9 @@ fn repaired_lane(s: f64) -> cadmpeg_ir::geometry::pcurve::PcurveGeometry {
 }
 
 #[test]
-fn a_lane_on_the_other_rail_of_an_unordered_blend_is_not_repaired() {
-    assert_eq!(repaired_lane(1.0), rail_pcurve(1.0));
-    assert_ne!(repaired_lane(0.5), rail_pcurve(0.5));
+fn a_lane_on_the_other_rail_of_its_blend_is_not_repaired() {
+    assert_eq!(repaired_lane(0.0), rail_pcurve(0.0));
+    assert_eq!(repaired_lane(0.5), rail_pcurve(1.0));
 }
 
 /// The cache tolerance of the curve of [`blend_with_a_completed_lane`]`(s)`
