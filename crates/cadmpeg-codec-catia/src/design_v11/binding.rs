@@ -204,7 +204,11 @@ fn fields(
                 set.angle = slope.angle.clone().map(DraftAngle::One);
             }
             draft.pull = pull(slope);
-            draft.neutral = built(slope.neutral.as_ref(), reach)?;
+            draft.neutral = slope
+                .neutral
+                .as_ref()
+                .map(|neutral| on(neutral, reach))
+                .transpose()?;
         }
         FeatureOperation::Thicken(thicken) => {
             thicken.thickness.clone_from(&operands.thickness);
@@ -351,13 +355,6 @@ fn on<K: ConstructionKind>(
     reach: Reach<'_>,
 ) -> Result<Construction<K>, CodecError> {
     reach.one(target, Field::Any).map(construction_on)
-}
-
-fn built<K: ConstructionKind>(
-    target: Option<&Target>,
-    reach: Reach<'_>,
-) -> Result<Option<Construction<K>>, CodecError> {
-    target.map(|target| on(target, reach)).transpose()
 }
 
 fn sets<T: Clone, S>(

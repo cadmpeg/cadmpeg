@@ -54,7 +54,6 @@ const COLLINEAR_CROSS: f64 = 1.0e-8;
 const NEWELL_PARALLEL: f64 = 1.0e-6;
 /// `03 <n> 01` plus two binary32 points. Shorter rows are not edges.
 pub(super) const MIN_ROW_BYTES: usize = 3 + 2 * 12;
-const VERTEX_RECORD_BYTES: usize = 15;
 const POINT_BYTES: usize = 12;
 
 pub(crate) struct Plane {
@@ -239,28 +238,6 @@ pub(super) fn parse_point_row(bytes: &[u8], mut position: usize) -> Option<(Vec<
     position = position.checked_add(3)?;
     let mut points = Vec::with_capacity(count);
     for _ in 0..count {
-        points.push(read_point(bytes, position)?);
-        position = position.checked_add(POINT_BYTES)?;
-    }
-    Some((points, position))
-}
-
-pub(super) fn parse_vertices(bytes: &[u8], mut position: usize) -> Option<(Vec<[f64; 3]>, usize)> {
-    if bytes.get(position..position.checked_add(2)?) != Some(&[0x01, 0x06]) {
-        return None;
-    }
-    position = position.checked_add(2)?;
-    let count = parse_count(bytes, &mut position)?;
-    let rest = bytes.get(position..)?;
-    if count == 0 || count > rest.len() / VERTEX_RECORD_BYTES {
-        return None;
-    }
-    let mut points = Vec::with_capacity(count);
-    for _ in 0..count {
-        if bytes.get(position..position.checked_add(3)?) != Some(&[0x05, 0x08, 0x01]) {
-            return None;
-        }
-        position = position.checked_add(3)?;
         points.push(read_point(bytes, position)?);
         position = position.checked_add(POINT_BYTES)?;
     }
