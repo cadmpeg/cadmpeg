@@ -1596,13 +1596,18 @@ impl Budget {
             return None;
         }
         let state = self.state.load(Ordering::Relaxed);
-        let hit = read_lock(memo).entries.get(key).map(|entry| {
+        let hit = read_lock(memo)
+            .entries
+            .get(key)
+            .map(|entry| (entry.result.clone(), Arc::clone(&entry.trace)));
+        let (result, trace) = hit?;
+        if !admits(&result) || !ctx.accept_trace(&trace) {
+            return None;
+        }
+        if let Some(entry) = read_lock(memo).entries.get(key) {
             entry.used.store(state, Ordering::Relaxed);
-            (entry.result.clone(), Arc::clone(&entry.trace))
-        });
-        hit.and_then(|(result, trace)| {
-            (admits(&result) && ctx.accept_trace(&trace)).then_some(result)
-        })
+        }
+        Some(result)
     }
 
     fn insert_entry<T, K: MemoKey>(
@@ -1622,6 +1627,9 @@ impl Budget {
             return;
         };
         let mut held = lock(&self.held);
+        if read_lock(memo).entries.contains_key(&key) {
+            return;
+        }
         if self.make_room(&mut held, group, bytes) {
             let mut memo = write_lock(memo);
             if !memo.entries.contains_key(&key) && memo.entries.try_reserve(1).is_ok() {
@@ -1704,12 +1712,15 @@ impl Budget {
             return run();
         };
         let state = self.state.load(Ordering::Relaxed);
-        let hit = read_lock(memo).entries.get(&key).map(|entry| {
-            entry.used.store(state, Ordering::Relaxed);
-            (entry.result.clone(), Arc::clone(&entry.trace))
-        });
+        let hit = read_lock(memo)
+            .entries
+            .get(&key)
+            .map(|entry| (entry.result.clone(), Arc::clone(&entry.trace)));
         if let Some((result, trace)) = hit {
             if accept(&result, &trace) {
+                if let Some(entry) = read_lock(memo).entries.get(&key) {
+                    entry.used.store(state, Ordering::Relaxed);
+                }
                 return Ok(result);
             }
             return run();
@@ -1717,13 +1728,19 @@ impl Budget {
         let claim = {
             let mut memo = write_lock(memo);
             if let Some(entry) = memo.entries.get(&key) {
-                entry.used.store(state, Ordering::Relaxed);
                 Err((entry.result.clone(), Arc::clone(&entry.trace)))
             } else {
                 Ok(memo.running.claim(key.clone()))
             }
         };
-        let accept_shared = |(result, trace): Shared<T>| accept(&result, &trace).then_some(result);
+        let accept_shared = |(result, trace): Shared<T>| {
+            accept(&result, &trace).then(|| {
+                if let Some(entry) = read_lock(memo).entries.get(&key) {
+                    entry.used.store(state, Ordering::Relaxed);
+                }
+                result
+            })
+        };
         let flight = match claim {
             Err(stored) => return accept_shared(stored).map_or_else(run, Ok),
             Ok(Claim::Direct) => return run(),
