@@ -730,8 +730,10 @@ const CENTER_STEP_TOLERANCE_MM: f64 = 1.0e-11;
 const MAX_CENTER_STEPS: usize = 32;
 // resource-cap: MAX_CENTER_SOLVES = 4
 const MAX_CENTER_SOLVES: usize = 1 << 20;
+/// Center solves outside the exact stretches of a polyline spine. One search for
+/// a nearest point on a contact track takes up to three per step.
 // resource-cap: MAX_POLYLINE_FALLBACK_SOLVES = 4
-const MAX_POLYLINE_FALLBACK_SOLVES: usize = 8;
+const MAX_POLYLINE_FALLBACK_SOLVES: usize = 1 << 10;
 // resource-cap: MAX_NESTED_POLYLINE_FALLBACK_SOLVES = 4
 const MAX_NESTED_POLYLINE_FALLBACK_SOLVES: usize = 4;
 const WINDOW_BOUNDARY_FRACTION: f64 = 1.0e-6;

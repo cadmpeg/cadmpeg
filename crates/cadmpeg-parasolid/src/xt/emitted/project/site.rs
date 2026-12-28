@@ -4074,7 +4074,9 @@ fn conic_full_turn_nurbs(
 /// A patch of each linear sweep of `brep` that has no solved cache. The sweep
 /// has no bounds along its direction; its patch passes the box round every
 /// vertex and every solved B-spline curve of `brep` by the diagonal of that box
-/// and the diameter of the largest ball.
+/// and the diameter of the largest ball. An open B-spline directrix goes on
+/// straight past its ends, here by the diameter of the largest ball: a ball that
+/// rolls to the end of a face touches the sweep there.
 fn swept_support_patches(
     brep: &ProjectedBrep,
 ) -> HashMap<cadmpeg_ir::ids::SurfaceId, cadmpeg_ir::geometry::SurfaceGeometry> {
@@ -4147,8 +4149,15 @@ fn swept_support_patches(
                 return None;
             };
             let sweep = sweeps.get(construction)?;
+            let directrix = *curves.get(sweep.directrix())?;
+            let continued = match directrix {
+                SolvedCurveGeometry::Nurbs(curve) => {
+                    continued_straight(curve, 2.0 * largest_radius).map(SolvedCurveGeometry::Nurbs)
+                }
+                _ => None,
+            };
             let patch = linear_sweep_patch(
-                curves.get(sweep.directrix())?,
+                continued.as_ref().unwrap_or(directrix),
                 sweep.direction().get(),
                 &corners,
                 margin,
@@ -4156,6 +4165,89 @@ fn swept_support_patches(
             Some((surface.id.clone(), SurfaceGeometry::Solved(patch)))
         })
         .collect()
+}
+
+/// The clamped, open `curve` with a straight piece of `length` at each end along
+/// the tangent there. Its parameters on the stored part stay, and it runs on at
+/// the speed it has at the end. `None` where an end has no tangent.
+pub(crate) fn continued_straight(
+    curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
+    length: f64,
+) -> Option<cadmpeg_ir::geometry::nurbs::NurbsCurve> {
+    use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3, WeightedPole};
+    use cadmpeg_ir::math::Point3;
+
+    let degree = usize::try_from(curve.degree()).ok()?;
+    let knots = curve.knots().as_slice();
+    let points = curve.pole_rows().raw_points();
+    let count = points.len();
+    if curve.periodic() || !(length > 0.0 && length.is_finite()) || count <= degree {
+        return None;
+    }
+    let (first, last) = (knots[0], knots[knots.len() - 1]);
+    let clamped = knots.len() == count + degree + 1
+        && knots[..=degree].iter().all(|&knot| knot == first)
+        && knots[count..].iter().all(|&knot| knot == last);
+    if !clamped || points[0] == points[count - 1] {
+        return None;
+    }
+    let weights: Option<Vec<_>> = match curve.pole_rows() {
+        NurbsPoles3::Rational { points } => Some(points.iter().map(|pole| pole.weight).collect()),
+        NurbsPoles3::Polynomial { .. } => None,
+    };
+    let steps = curve.degree();
+    // The poles after `end` on the straight piece, nearest first, and its span.
+    let piece = |end: usize, inner: usize, span: f64| -> Option<(Vec<Point3>, f64)> {
+        let out = points[end].vector_from(points[inner]);
+        let reach = out.norm();
+        let ratio = weights
+            .as_ref()
+            .map_or(1.0, |weights| weights[inner].get() / weights[end].get());
+        let speed = f64::from(steps) * reach * ratio / span;
+        if !(reach > 0.0 && speed > 0.0 && speed.is_finite()) {
+            return None;
+        }
+        let poles = (1..=steps)
+            .map(|step| {
+                let along = length * f64::from(step) / (f64::from(steps) * reach);
+                let end = points[end];
+                Point3::new(
+                    end.x + out.x * along,
+                    end.y + out.y * along,
+                    end.z + out.z * along,
+                )
+            })
+            .collect();
+        Some((poles, length / speed))
+    };
+    let (mut before, low) = piece(0, 1, knots[degree + 1] - first)?;
+    let (after, high) = piece(count - 1, count - 2, last - knots[count - 1])?;
+    before.reverse();
+    let mut long_knots = vec![first - low; degree + 1];
+    long_knots.extend(std::iter::repeat_n(first, degree));
+    long_knots.extend_from_slice(&knots[degree + 1..count]);
+    long_knots.extend(std::iter::repeat_n(last, degree));
+    long_knots.extend(std::iter::repeat_n(last + high, degree + 1));
+    let long_points = [before, points, after].concat();
+    let poles = match weights {
+        None => NurbsPoles3::Polynomial {
+            points: long_points,
+        },
+        Some(weights) => {
+            let ends = [weights[0], weights[count - 1]];
+            let long_weights = std::iter::repeat_n(ends[0], degree)
+                .chain(weights)
+                .chain(std::iter::repeat_n(ends[1], degree));
+            NurbsPoles3::Rational {
+                points: long_points
+                    .into_iter()
+                    .zip(long_weights)
+                    .map(|(point, weight)| WeightedPole { point, weight })
+                    .collect(),
+            }
+        }
+    };
+    NurbsCurve::new(curve.degree(), long_knots, poles, false).ok()
 }
 
 pub(crate) fn linear_sweep_patch(
