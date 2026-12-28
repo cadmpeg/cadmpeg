@@ -113,7 +113,7 @@ pub(crate) fn project(
 ) -> Result<Projection, CodecError> {
     let objects = &document.graph.objects;
     let properties = &document.graph.properties;
-    let source = Source::of(objects, properties);
+    let source = Source::of(objects, properties, document.graph.schema);
     let history = History::of(document.features, &source);
     let sheets = sheets(&document.read.sheets, &history);
     let mut features = history
@@ -224,10 +224,18 @@ pub(crate) fn project(
     containers.sort_by(|a, b| a.id().cmp(b.id()));
     features.sort_by(|a, b| a.id.cmp(&b.id));
     let mut minted = joints.parameters;
+    let existing = document
+        .read
+        .parameters
+        .iter()
+        .chain(&minted)
+        .map(|parameter| parameter.id.clone())
+        .collect::<BTreeSet<_>>();
     minted.extend(component_pattern::parameters(
         &assembly.nodes.patterns,
         objects,
         &source,
+        &existing,
         losses,
     )?);
     let mut parameters = parameters::project(
@@ -435,13 +443,14 @@ pub(crate) fn project(
     );
     bindings::bind_suppression(&mut features, &parameters);
     bindings::charge_unread_flags(
+        ctx,
         &document.read.parameters,
         &parameters,
         &features,
         &sketches.sketches,
         properties,
         losses,
-    );
+    )?;
     unfolds::insert(
         ctx,
         derived,
@@ -718,12 +727,20 @@ pub(super) struct Source<'a> {
 }
 
 impl<'a> Source<'a> {
-    pub(super) fn of(objects: &'a [ObjectRecord], properties: &'a [PropertyRecord]) -> Self {
-        let touched = objects
-            .iter()
-            .filter(|object| object.attributes.get("Touched").map(String::as_str) == Some("1"))
-            .map(|object| object.id().as_str())
-            .collect();
+    pub(super) fn of(
+        objects: &'a [ObjectRecord],
+        properties: &'a [PropertyRecord],
+        schema: crate::persistence::Vocabulary,
+    ) -> Self {
+        let touched = if schema == crate::persistence::Vocabulary::Features {
+            BTreeSet::new()
+        } else {
+            objects
+                .iter()
+                .filter(|object| object.is_touched())
+                .map(|object| object.id().as_str())
+                .collect()
+        };
         let mut stored = HashMap::new();
         for property in properties {
             stored

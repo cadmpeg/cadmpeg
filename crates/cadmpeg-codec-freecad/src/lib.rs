@@ -22,6 +22,7 @@ mod design;
 mod dialect;
 mod drawing;
 mod drawing_content;
+mod drawing_formats;
 mod drawing_roles;
 mod element_map;
 mod enumeration;
@@ -1336,6 +1337,7 @@ impl CodecBackend for FcstdCodec {
                 source_fidelity.annotations = builder.build();
                 let read = process::project(
                     &mut ir,
+                    graph.schema,
                     &graph.objects,
                     &graph.properties,
                     &entry_records,
@@ -1373,6 +1375,7 @@ impl CodecBackend for FcstdCodec {
                     &mut ir,
                     &intermediate,
                     &design::v11::states::NameSources {
+                        schema: graph.schema,
                         objects: &graph.objects,
                         properties: &graph.properties,
                         element_maps: &element_maps,

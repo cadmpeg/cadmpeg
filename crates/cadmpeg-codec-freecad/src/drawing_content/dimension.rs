@@ -544,9 +544,47 @@ fn is_false(properties: &Properties<'_>, owner: &str, name: &str) -> bool {
         && value
             .attributes
             .get("value")
-            .is_some_and(|value| value == "false")
+            .and_then(|value| crate::native::parse_bool(value))
+            == Some(false)
         && value
             .text
             .as_ref()
             .is_none_or(|text| text.trim().is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_false;
+    use crate::native::{PropertyBody, PropertyRecord, ValueRecord};
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn is_false_accepts_zero_and_capitalized_false() {
+        for raw in ["0", "false", "False", "FALSE"] {
+            let prop = PropertyRecord {
+                id: "p".to_owned(),
+                owner: "o".to_owned(),
+                name: "Perspective".to_owned(),
+                type_name: "App::PropertyBool".to_owned(),
+                family: crate::native::PropertyFamily::Unknown,
+                status: None,
+                order: 0,
+                body: PropertyBody::Persisted {
+                    values: vec![ValueRecord {
+                        tag: "Bool".to_owned(),
+                        order: 0,
+                        attributes: BTreeMap::from([("value".to_owned(), raw.to_owned())]),
+                        text: None,
+                        raw_xml: String::new(),
+                    }],
+                    links: Vec::new(),
+                    side_entries: Vec::new(),
+                    dynamic: None,
+                },
+                xml: crate::native::RetainedXml::from_text("<Property/>".to_owned(), 0).unwrap(),
+            };
+            let props = [("o", vec![&prop])].into_iter().collect();
+            assert!(is_false(&props, "o", "Perspective"), "raw={raw:?}");
+        }
+    }
 }
