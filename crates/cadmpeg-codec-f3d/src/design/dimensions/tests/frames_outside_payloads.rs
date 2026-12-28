@@ -425,11 +425,11 @@ fn a_frame_outside_the_payloads_leaves_a_dimension_of_a_spatial_sketch() {
         native_ref: Some(frame.id.clone()),
         ..constraint(&own, "typed", diameter(101), Some(false))
     };
-    let add = |settled: &SketchConstraint, spatial: HashSet<SketchId>| {
+    let add = |settled: &[SketchConstraint], spatial: HashSet<SketchId>| {
         document.with_inputs(std::slice::from_ref(&frame), |inputs| {
             add_relations(
                 inputs,
-                (vec![settled.clone()], TypedFrameConflicts::default()),
+                (settled.to_vec(), TypedFrameConflicts::default()),
                 vec![stated.clone()],
                 &spatial,
                 EPS_DIMENSION_PROJECTION_LINEAR,
@@ -443,13 +443,19 @@ fn a_frame_outside_the_payloads_leaves_a_dimension_of_a_spatial_sketch() {
             (diameter(102), true),
         ] {
             let settled = constraint(sketch, "companion", definition, None);
-            let (constraints, conflicts) = add(&settled, HashSet::from([sketch.clone()]));
+            let (constraints, conflicts) = add(
+                std::slice::from_ref(&settled),
+                HashSet::from([sketch.clone()]),
+            );
             assert_eq!(constraints, [settled]);
             assert_eq!(!conflicts.kept.is_empty(), reported);
         }
     }
     let settled = constraint(&own, "companion", native, None);
-    assert_eq!(add(&settled, HashSet::new()).0, [stated.clone()]);
+    for settled in [&[settled][..], &[]] {
+        assert_eq!(add(settled, HashSet::new()).0, [stated.clone()]);
+    }
+    assert!(add(&[], HashSet::from([own.clone()])).0.is_empty());
 }
 
 #[test]
