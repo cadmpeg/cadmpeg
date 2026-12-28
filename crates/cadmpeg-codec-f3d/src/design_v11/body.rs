@@ -691,6 +691,8 @@ pub(super) struct Projected {
     pub(super) native: BTreeSet<FeatureId>,
     pub(super) bound_move_faces: BTreeSet<FeatureId>,
     pub(super) absent_limits: BTreeMap<FeatureId, AbsentLimit>,
+    /// The sketches that the operations own, with their entities.
+    pub(super) sketches: super::sketch::Sketches,
 }
 
 /// State the operation of each feature of `features` that the timeline left
@@ -715,6 +717,7 @@ pub(super) fn project(
     let mut native = BTreeSet::new();
     let mut bound_move_faces = BTreeSet::new();
     let mut absent_limits = BTreeMap::new();
+    let mut sketches = super::sketch::Sketches::default();
     let mut by_id = HashMap::new();
     for scope in scopes {
         cadmpeg_core::decode::insert_unique(&mut by_id, scope.id.as_str(), scope);
@@ -767,6 +770,11 @@ pub(super) fn project(
         if let Some(FeatureOperation::Extrude(extrude)) = &operation {
             if let Some(reading) = AbsentLimit::read(extrude, &losses[charged..], &source) {
                 absent_limits.insert(feature.id.clone(), reading);
+            }
+            if let Some((sketch, entities)) = super::extrude::cap_sketch::owned(scope, &feature.id)
+            {
+                sketches.records.push(sketch);
+                sketches.entities.extend(entities);
             }
         }
         if let Some(operation) = &operation {
@@ -917,6 +925,7 @@ pub(super) fn project(
         native,
         bound_move_faces,
         absent_limits,
+        sketches,
     })
 }
 

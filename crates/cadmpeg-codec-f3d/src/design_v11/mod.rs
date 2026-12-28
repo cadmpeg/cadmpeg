@@ -73,6 +73,7 @@ mod selections;
 mod sheet_metal;
 mod sketch;
 pub(crate) mod state_picks;
+pub(crate) mod state_poses;
 pub(crate) mod states;
 mod stored;
 mod surfaces;
@@ -179,6 +180,9 @@ pub(crate) struct Projected {
     pub(crate) absent_limits: BTreeMap<FeatureId, AbsentLimit>,
     pub(crate) states_omitted: bool,
     pub(crate) modeling_history_omitted: bool,
+    /// The root scope whose states were read, with the items that its
+    /// operation tables can state the poses of.
+    pub(crate) pose_gap: Option<(states::Scope, states::PoseGap)>,
     pub(crate) incomplete: BTreeSet<FeatureId>,
     pub(crate) native_incomplete: BTreeSet<FeatureId>,
     /// The features whose changed bodies the stored states give.
@@ -850,6 +854,7 @@ pub(crate) fn project(
         bound_move_faces.extend(body_projected.bound_move_faces);
         absent_limits.extend(body_projected.absent_limits);
         sketches.append(scope_sketches);
+        sketches.append(body_projected.sketches);
         ctx.charge_entities(1, "project F3D v11 design scope")?;
         ir.design.scopes.push(DesignScope {
             active_configuration: scoped_configurations.active.get(&definition).cloned(),
@@ -979,6 +984,7 @@ pub(crate) fn project(
     let mut carried = Vec::new();
     let mut projected_ends = 0;
     let mut states_omitted = false;
+    let mut pose_gap = None;
     let mut stated_outputs = StatedOutputs::default();
     match (root, walk) {
         (Some(_), _) if !ctx.wants(Product::StoredStates) => {
@@ -1048,6 +1054,7 @@ pub(crate) fn project(
                 &mut marks,
                 losses,
             );
+            pose_gap = projection.pose_gap.map(|gap| (root, gap));
         }
         (Some(root), None) if records.stored_histories => {
             losses.push(F3dLossCode::HistoryStatesUnread.note(format!(
@@ -1070,6 +1077,7 @@ pub(crate) fn project(
         absent_limits,
         states_omitted,
         modeling_history_omitted,
+        pose_gap,
         incomplete,
         native_incomplete,
         stated_outputs,

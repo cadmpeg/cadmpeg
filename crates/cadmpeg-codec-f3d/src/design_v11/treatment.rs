@@ -556,7 +556,7 @@ fn assume_bevels<'a>(stored: &DesignChamferScope, sets: &[BevelSet<'a>], source:
         {
             source.assume(
                 F3dLossCode::FeatureChamferSetLayoutAssumed,
-                "the size of the only set is also the size of a face group that it does not name, beside its face group or beside several edge groups (DR-460)",
+                "the size of the only set is also the size of a face group that it does not name, although the set names another face group or the scope does not have exactly one edge group that is read (DR-460)",
             );
         }
     }
