@@ -372,7 +372,7 @@ fn a_subtree_of_doubled_definitions_stops_at_the_limit() {
     let space = crate::occurrence::space(&ir, &[], &occurrence_id("ladder")).expect("occurrence");
     let unavailable = space.unavailable().expect("too many paths");
     assert_eq!(
-        unavailable.reason,
+        unavailable.reason(),
         UnavailableReason::EvaluationWorkExhausted
     );
     assert!(space.report.descendants.is_empty());
