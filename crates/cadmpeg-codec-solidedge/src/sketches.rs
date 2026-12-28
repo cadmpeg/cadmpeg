@@ -120,6 +120,7 @@ pub(crate) const SWEEP_FUNCTION: &str = "JMMultiSweepProtrusionFunction";
 /// The function of a swept cutout, whose profiles follow the same layout (§5.3).
 pub(crate) const SWEEP_CUTOUT_FUNCTION: &str = "JMMultiSweepCutoutFunction";
 
+pub(crate) const LOFTED_FLANGE_FUNCTION: &str = "JMLoftedFlangeAssocFunc";
 pub(crate) const LOFT_FUNCTION: &str = "JMLoftedProtrusionFunction";
 pub(crate) const LOFT_CUTOUT_FUNCTION: &str = "JMLoftedCutoutFunction";
 pub(crate) const HELIX_FUNCTION: &str = "JMHelixProtrusionFunction";
@@ -1129,6 +1130,27 @@ fn profile_unread(profile: u32, owner: u32, reason: &str) -> LossNote {
     ))
 }
 
+fn loft_words(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+) -> Vec<Result<u32, ()>> {
+    let raw_sections = loft_section_words(cluster, types, object, end);
+    let section_count = raw_sections.iter().filter(|word| word.is_ok()).count();
+    let mut words: Vec<Result<u32, ()>> = raw_sections
+        .into_iter()
+        .filter(|word| match word {
+            Ok(id) => cluster.object_of_class(types, *id, PROXY_CLASS).is_none(),
+            Err(()) => true,
+        })
+        .collect();
+    if section_count >= 2 {
+        words.extend(loft_guides::loft_guides(cluster, types, object, end, section_count).words);
+    }
+    words
+}
+
 fn profile_words(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -1166,21 +1188,11 @@ fn profile_words(
             None => vec![Err(())],
         };
     }
+    if function == LOFTED_FLANGE_FUNCTION {
+        return loft_section_words(cluster, types, object, end);
+    }
     if matches!(function.as_str(), LOFT_FUNCTION | LOFT_CUTOUT_FUNCTION) {
-        let raw_sections = loft_section_words(cluster, types, object, end);
-        let section_count = raw_sections.iter().filter(|word| word.is_ok()).count();
-        let mut words: Vec<Result<u32, ()>> = raw_sections
-            .into_iter()
-            .filter(|word| match word {
-                Ok(id) => cluster.object_of_class(types, *id, PROXY_CLASS).is_none(),
-                Err(()) => true,
-            })
-            .collect();
-        if section_count >= 2 {
-            words
-                .extend(loft_guides::loft_guides(cluster, types, object, end, section_count).words);
-        }
-        return words;
+        return loft_words(cluster, types, object, end);
     }
     if matches!(function.as_str(), BASE_TAB_FUNCTION | TAB_FUNCTION) {
         return match tab_profiles(object, end, types.has_legacy_feature_storage()) {
@@ -1691,7 +1703,7 @@ pub(crate) fn project(
         let direct = matches!(&entry.kind, Kind::Other(class) if class == PROFILE_CLASS);
         let surface = matches!(
             &entry.kind,
-            Kind::Construction(Some(name)) if name == EXTRUDE_FUNCTION
+            Kind::Construction(Some(name)) if matches!(name.as_str(), EXTRUDE_FUNCTION | crate::feature_list::LOFT_SURFACE_FUNCTION)
         );
         if !direct && !surface && !matches!(&entry.kind, Kind::Function(Some(_))) {
             continue;
@@ -1705,10 +1717,17 @@ pub(crate) fn project(
         let words = if direct {
             vec![Ok(entry.object)]
         } else if surface {
-            vec![construction_function(object.bytes)
-                .and_then(|(_, end)| end.checked_add(construction_extrude_slots::PROFILE))
-                .and_then(|at| View::u32_le_at(object.bytes, at))
-                .ok_or(())]
+            match construction_function(object.bytes) {
+                Some((function, end)) if function == crate::feature_list::LOFT_SURFACE_FUNCTION => {
+                    loft_words(cluster, types, &object, end)
+                }
+                Some((_, end)) => vec![end
+                    .checked_add(construction_extrude_slots::PROFILE)
+                    .and_then(|at| View::u32_le_at(object.bytes, at))
+                    .filter(|id| *id != 0)
+                    .ok_or(())],
+                None => vec![Err(())],
+            }
         } else {
             profile_words(cluster, types, &object)
         };

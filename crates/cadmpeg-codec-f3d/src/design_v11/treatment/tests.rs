@@ -737,6 +737,56 @@ fn the_flag_byte_of_every_set_states_the_tangent_chain() {
 }
 
 #[test]
+fn a_set_without_a_reversal_byte_is_read_as_not_reversed() {
+    let equal = cadmpeg_core::json!({
+        "kind": "equal_distance", "distance_owner_record_index": 20
+    });
+    let distances = cadmpeg_core::json!({
+        "kind": "two_distances",
+        "first_owner_record_index": 20, "second_owner_record_index": 24
+    });
+    let angle = cadmpeg_core::json!({
+        "kind": "distance_angle",
+        "distance_owner_record_index": 20, "angle_owner_record_index": 24
+    });
+    for (spec, reversal, flip) in [
+        (&equal, None, None),
+        (&distances, None, Some(false)),
+        (&angle, None, Some(false)),
+        (&distances, Some(true), Some(true)),
+        (&angle, Some(false), Some(false)),
+    ] {
+        let mut set = bevel(200, 100, spec);
+        match reversal {
+            Some(reversal) => set["distance_reversed"] = reversal.into(),
+            None => {
+                set.as_object_mut().unwrap().remove("distance_reversed");
+            }
+        }
+        let stated = Document::new([chamfer_scope(&cadmpeg_core::json!([set]))])
+            .groups([group(0, 100, &[101], EDGES)])
+            .owners([(20, 0.1), (24, 0.5)])
+            .stated();
+        let case = format!("{}, reversal {reversal:?}", spec["kind"]);
+        assert_eq!(
+            chamfer(&stated).sets[0].flip,
+            flip.map(Dimension::Literal),
+            "{case}"
+        );
+        assert!(!stated.lost("the side of a set"), "{case}");
+        assert_eq!(
+            noted_with(
+                &stated,
+                F3dLossCode::ChamferReferenceFaceAssumed,
+                "no reversal byte"
+            ),
+            flip.is_some() && reversal.is_none(),
+            "{case}"
+        );
+    }
+}
+
+#[test]
 fn a_group_with_fewer_members_than_entries_is_an_assumed_tangent_chain() {
     let distances = cadmpeg_core::json!({
         "kind": "two_distances",

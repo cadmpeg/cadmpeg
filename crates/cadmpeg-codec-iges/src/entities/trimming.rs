@@ -340,6 +340,12 @@ pub(super) struct PcurveSupport<'a> {
     pub(super) factor: f64,
 }
 
+pub(super) struct PcurveSource<'a> {
+    pub(super) entries: &'a BTreeMap<u32, &'a DirectoryEntry>,
+    pub(super) records: &'a BTreeMap<u32, &'a ParameterRecord>,
+    pub(super) precision: RealPrecision,
+}
+
 /// The distance up to which the curves of one boundary agree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BoundaryAgreement {
@@ -1566,6 +1572,45 @@ fn shift_pcurve_axis(
         })
         .ok()?;
     Some(PcurveGeometry::Nurbs { nurbs: shifted })
+}
+
+pub(super) fn pcurve_bounds_on_support_with_source(
+    index: &ModelIndex<'_>,
+    support: &PcurveSupport<'_>,
+    curve_id: &CurveId,
+    (geometry, range): (&PcurveGeometry, [f64; 2]),
+    (bounds, periodic, resolution): (Option<[Option<DeclaredInterval>; 4]>, [bool; 2], f64),
+    source: &PcurveSource<'_>,
+    ctx: &DecodeContext<'_>,
+) -> Result<PcurveBounds, CodecError> {
+    let declared = pcurve_declared_interval_bounds(geometry, range, bounds, periodic);
+    if declared == PcurveBounds::Within {
+        return Ok(PcurveBounds::Within);
+    }
+    let polygon_within = source_curve_control_polygon_within_bounds(
+        index,
+        curve_id,
+        support,
+        (bounds, periodic, resolution),
+        (source.entries, source.records),
+        source.precision,
+        ctx,
+    )?;
+    if polygon_within
+        || (declared == PcurveBounds::Outside
+            && pcurve_excess_is_coincident(
+                index,
+                support.surface_id,
+                (geometry, range),
+                (bounds, periodic),
+                resolution,
+                ctx,
+            )?)
+    {
+        Ok(PcurveBounds::Within)
+    } else {
+        Ok(declared)
+    }
 }
 
 pub(super) fn pcurve_bounds_on_support(
@@ -3598,41 +3643,28 @@ fn stage_trimmed_entry_reading<'entry>(
                         {
                             Entry::Occupied(bounds) => *bounds.get(),
                             Entry::Vacant(slot) => {
-                                let bounds = pcurve_declared_interval_bounds(
-                                    geometry,
-                                    *range,
-                                    support_parameter_intervals,
-                                    periodic_parameters,
-                                );
-                                let polygon_within = bounds != PcurveBounds::Within
-                                    && source_curve_control_polygon_within_bounds(
-                                        carrier_index,
-                                        pcurve_curve_id,
-                                        &PcurveSupport {
-                                            surface_id: &surface_id,
-                                            geometry: &support_geometry,
-                                            factor,
-                                        },
-                                        (
-                                            support_parameter_intervals,
-                                            periodic_parameters,
-                                            carrier_agreement_tolerance,
-                                        ),
-                                        (entries, records),
-                                        global.real_precision(),
-                                        ctx,
-                                    )?;
-                                let within = polygon_within
-                                    || (bounds == PcurveBounds::Outside
-                                        && pcurve_excess_is_coincident(
-                                            carrier_index,
-                                            &surface_id,
-                                            (geometry, *range),
-                                            (support_parameter_intervals, periodic_parameters),
-                                            carrier_agreement_tolerance,
-                                            ctx,
-                                        )?);
-                                *slot.insert(if within { PcurveBounds::Within } else { bounds })
+                                let bounds = pcurve_bounds_on_support_with_source(
+                                    carrier_index,
+                                    &PcurveSupport {
+                                        surface_id: &surface_id,
+                                        geometry: &support_geometry,
+                                        factor,
+                                    },
+                                    pcurve_curve_id,
+                                    (geometry, *range),
+                                    (
+                                        support_parameter_intervals,
+                                        periodic_parameters,
+                                        carrier_agreement_tolerance,
+                                    ),
+                                    &PcurveSource {
+                                        entries,
+                                        records,
+                                        precision: global.real_precision(),
+                                    },
+                                    ctx,
+                                )?;
+                                *slot.insert(bounds)
                             }
                         }
                     };

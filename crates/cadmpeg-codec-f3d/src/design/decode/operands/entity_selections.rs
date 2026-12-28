@@ -564,7 +564,6 @@ pub(in crate::design::decode) fn parse_entity_selection_frame_with(
         && View::u32_le_at(bytes, identity_at + marked_curve::OWNER_HIGH_ZERO)? == 0
         && View::u32_le_at(bytes, identity_at + marked_curve::CURVE_HIGH_ZERO)? == 0
         && identity_at.checked_add(marked_curve::LEN)? == next_at
-        && next_record_index == record_index.checked_add(4)?
     {
         let primary_identity = u64::from(View::u32_le_at(
             bytes,
