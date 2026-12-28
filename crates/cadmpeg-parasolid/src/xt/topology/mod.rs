@@ -19,8 +19,8 @@ use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{BodyId, CurveId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{FinitePoint3, SumSquaresUnitVector3, UnitVector3};
 use cadmpeg_ir::topology::Sense;
-use cadmpeg_ir::units::{FinitePoint3, SumSquaresUnitVector3, UnitVector3};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::pointer;

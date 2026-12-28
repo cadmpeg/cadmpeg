@@ -335,7 +335,7 @@ fn omits_every_body(
 
 fn brep_free_text(bytes: &[u8], decoded: &DecodeResult) -> String {
     let mut ir = decoded.ir().clone();
-    ir.geometry = cadmpeg_ir::document::Topology::default();
+    ir.geometry = cadmpeg_ir::brep::Topology::default();
     for definition in &mut ir.model.product_definitions {
         definition.bodies.clear();
     }
@@ -818,7 +818,7 @@ fn normalized(ir: &cadmpeg_ir::CadIr, sections: &BTreeMap<u64, String>) -> serde
     let original_model = json::to_value(&ir.model).expect("serialize original model");
     let mut opaque_references = BTreeMap::new();
     let mut declared_replacements = BTreeMap::new();
-    let mut geometry = cadmpeg_ir::document::Topology::default();
+    let mut geometry = cadmpeg_ir::brep::Topology::default();
     let mut model = cadmpeg_ir::document::Model::default();
     let mut rewrite = DeclaredSectionIdentityRewrite {
         ctx: &ctx,
@@ -1002,7 +1002,7 @@ fn hex_reference(value: &str) -> String {
     encoded
 }
 
-impl cadmpeg_ir::document::EntityRewrite for DeclaredSectionIdentityRewrite<'_, '_> {
+impl cadmpeg_ir::arenas::home::EntityRewrite for DeclaredSectionIdentityRewrite<'_, '_> {
     type Error = CodecError;
 
     fn rewrite<T: cadmpeg_ir::schema::rewrite::typed::RewriteIdentities>(

@@ -215,6 +215,12 @@ pub enum XtLoss {
         /// Number of lanes read by assumption.
         count: usize,
     },
+    /// Intersection curves whose completed lanes miss their ends by more than
+    /// the stated fit tolerance.
+    IntersectionCacheToleranceRaised {
+        /// Number of curves.
+        count: usize,
+    },
     /// Completed intersection lanes whose end check stopped at its work
     /// slice take their effective fit tolerance as the cache tolerance.
     IntersectionCacheToleranceUnverified {
@@ -1045,6 +1051,7 @@ impl XtLoss {
             | Self::TopologyRecordUnresolved { stream, .. }
             | Self::TopologyShellWithheld { stream, .. } => Some(*stream),
             Self::IntersectionOffEdgeBoundaryAssumed { .. }
+            | Self::IntersectionCacheToleranceRaised { .. }
             | Self::IntersectionCacheToleranceUnverified { .. }
             | Self::BodyResolutionInvalid { .. }
             | Self::BodyResolutionUnread { .. } => None,
@@ -1184,6 +1191,12 @@ impl std::fmt::Display for XtLoss {
                  sample outside every edge of their curve on the section boundary of the \
                  opposite support at the nearest spine parameter; the sample lies on that \
                  section circle and the boundary point is assumed"
+            ),
+            Self::IntersectionCacheToleranceRaised { count } => write!(
+                f,
+                "{count} intersection curve(s) have a completed pcurve that misses a curve end by \
+                 more than the stated fit tolerance; each cache takes the measured distance of its \
+                 pcurves, at most the tolerance under which they were read"
             ),
             Self::IntersectionCacheToleranceUnverified { count } => write!(
                 f,

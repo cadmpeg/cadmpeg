@@ -107,7 +107,7 @@ fn moved_first_point(result: &EditableDecodeResult) -> cadmpeg_ir::document::Cad
     let mut edited = result.ir().clone();
     let moved = edited.geometry.points[0].position().get();
     edited.geometry.points[0].set_position(
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x + 1.0,
             moved.y,
             moved.z,

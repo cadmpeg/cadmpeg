@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::construction::{AxisValue, CurveValue, FrameValue, PlaneValue};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
 use super::dimensions::scalar_kind;
 use crate::classes;
@@ -172,7 +172,14 @@ const fn model_frame() -> FrameAt {
     }
 }
 
-const AXIS_EPS: f64 = 1.0e-6;
+/// How far the product of the stored x and y axes of an axis system can be from
+/// its stored z axis. [`Placements::coordinates`] makes the axes perpendicular
+/// again, so a skew within this bound does not reach the placement.
+const AXIS_SYSTEM_SKEW: f64 = 1.0e-6;
+
+/// The sine of the angle below which two lines of a plane are parallel, so that
+/// the way from one line to the other gives the plane.
+const PARALLEL_LINES: f64 = 1.0e-6;
 
 const ORIGIN: Vector3 = Vector3 {
     x: 0.0,
@@ -377,7 +384,7 @@ impl<'r, 'a> Placements<'r, 'a> {
         };
         let [x, y, z] = [axis(0)?, axis(3)?, axis(6)?];
         let turned = x.as_raw().cross(*y.as_raw()) - *z.as_raw();
-        if turned.norm() > AXIS_EPS {
+        if turned.norm() > AXIS_SYSTEM_SKEW {
             return None;
         }
         let x = z.perpendicular_direction(*x.as_raw())?;
@@ -474,7 +481,7 @@ impl<'r, 'a> Placements<'r, 'a> {
         let second = self.line(definition, "Element2")?;
         let along = *first.direction.as_raw();
         let crossed = along.cross(*second.direction.as_raw());
-        let normal = if crossed.norm() > AXIS_EPS {
+        let normal = if crossed.norm() > PARALLEL_LINES {
             crossed
         } else {
             along.cross(second.origin - first.origin)

@@ -3,7 +3,7 @@
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 use serde::{Deserialize, Serialize};
 
 use super::{ChartPointLayout, TermUseForm};

@@ -157,7 +157,7 @@ fn planar_trim_rejects_a_triangle_spanning_a_concave_outer() {
     .to_vec();
     let trim = PlanarTrim {
         frame: PlaneFrame::new(
-            cadmpeg_ir::units::FinitePoint3::ZERO,
+            cadmpeg_ir::scalar::FinitePoint3::ZERO,
             Vector3::new(0., 0., 1.),
             Vector3::new(1., 0., 0.),
         )
@@ -223,7 +223,7 @@ fn convex_polygon_ear_search_preserves_area() {
         .iter()
         .map(|triangle| super::super::signed_area_twice(triangle[0], triangle[1], triangle[2]))
         .sum::<f64>();
-    let expected = cadmpeg_ir::math::planar::polygon_area_twice(&polygon)
+    let expected = cadmpeg_ir::numeric::planar::polygon_area_twice(&polygon)
         .unwrap()
         .get();
     assert!((area - expected).abs() <= EPS_AREA_SUM);

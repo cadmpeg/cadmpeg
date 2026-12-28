@@ -16,8 +16,8 @@ use cadmpeg_ir::drawings::{
 };
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::scalar::{Angle, PositiveLength, PositiveReal};
-use cadmpeg_ir::units::FiniteVector;
 
 use crate::container::{InnerDir, OuterContainerDeclaration, V5DocumentKind};
 use crate::legacy_entity::restatement::DesignSource;

@@ -6,7 +6,7 @@ use super::mesh::Mesh;
 use super::{MeshBrepError, MIN_WEDGE_ANGLE_RAD};
 use cadmpeg_ir::math::array::{dot, norm, sub};
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 pub(super) struct Adjacency {
     pub(super) twin: Vec<u32>,

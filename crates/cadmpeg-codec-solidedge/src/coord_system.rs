@@ -171,7 +171,7 @@ mod tests {
     use crate::slots::{DOUBLE_CLASS, MARK_REF, TAG_ONE};
     use crate::test_support::{cluster_and_map, type_table, Object as TestObject};
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
     fn write_f64(bytes: &mut [u8], at: usize, value: f64) {
         bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());

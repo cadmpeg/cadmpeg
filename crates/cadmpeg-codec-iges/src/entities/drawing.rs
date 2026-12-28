@@ -19,9 +19,9 @@ use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, DrawingId, Placed, Sheet,
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveLength, PositiveReal};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector, NonzeroVector};
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector, NonzeroVector};
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
 

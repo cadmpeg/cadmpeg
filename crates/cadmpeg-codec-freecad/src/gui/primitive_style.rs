@@ -31,11 +31,13 @@ pub(super) enum PrimitiveSize {
 
 impl PrimitiveSize {
     pub(super) fn from_source(value: Option<&str>) -> Self {
-        match value.and_then(|text| text.parse::<f64>().ok()) {
+        match value {
             None => Self::Absent,
-            Some(value) => {
-                cadmpeg_ir::scalar::FiniteReal::new(value).map_or(Self::NonFinite, Self::Admitted)
-            }
+            Some(text) => text
+                .parse::<f64>()
+                .ok()
+                .and_then(cadmpeg_ir::scalar::FiniteReal::new)
+                .map_or(Self::NonFinite, Self::Admitted),
         }
     }
 }
@@ -95,7 +97,7 @@ pub(super) fn transfer_primitive_appearance(
     };
     let refused_size = match size {
         PrimitiveSize::Absent => None,
-        PrimitiveSize::NonFinite => Some("a non-finite value".to_owned()),
+        PrimitiveSize::NonFinite => Some("a non-finite or invalid value".to_owned()),
         PrimitiveSize::Admitted(value) => Some(value.get().to_string()),
     }
     .filter(|_| admitted_size.is_none());
@@ -128,4 +130,17 @@ pub(super) fn transfer_primitive_appearance(
         plan.bind(id, kind.target(ir, position), &appearance_id, object_id);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PrimitiveSize;
+
+    #[test]
+    fn non_numeric_primitive_size_is_not_absent() {
+        assert!(!matches!(
+            PrimitiveSize::from_source(Some("abc")),
+            PrimitiveSize::Absent
+        ));
+    }
 }

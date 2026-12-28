@@ -51,8 +51,8 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::blend_rails::BlendRails;
 use cadmpeg_ir::ids::{PmiId, ProductDefinitionId};
-use cadmpeg_ir::math::planar::ccw_range;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::ccw_range;
 use cadmpeg_ir::pmi::{
     DimensionDisplay as PmiDimensionDisplay, MeasuredAlong, MeasuredIn, Placement, PmiAnnotation,
     PmiDefinition, PmiDimension, PmiDimensionKind, PmiTarget, Presentation, PresentationForm,
@@ -60,8 +60,8 @@ use cadmpeg_ir::pmi::{
 };
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Fraction, Length, NonNegativeLength, PositiveLength};
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, FiniteVector, NonzeroVector, UnitVector3};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector, NonzeroVector, UnitVector3};
 
 use crate::autograph::Autograph;
 use crate::dimension_check::DimensionAnnotation;

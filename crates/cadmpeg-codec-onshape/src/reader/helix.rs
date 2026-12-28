@@ -171,12 +171,14 @@ fn on_face(
 }
 
 fn reference(axis: [f64; 3]) -> Reading<[f64; 3]> {
-    let axis = cadmpeg_ir::units::UnitVector3::normalized(cadmpeg_ir::math::Vector3::from(axis))
+    let axis = cadmpeg_ir::scalar::UnitVector3::normalized(cadmpeg_ir::math::Vector3::from(axis))
         .ok_or("a vector has zero length")?;
-    Ok((*cadmpeg_ir::units::reference::ReferenceRule::ONSHAPE_HELIX
-        .direction(axis)
-        .as_raw())
-    .into())
+    Ok(
+        (*cadmpeg_ir::scalar::reference::ReferenceRule::ONSHAPE_HELIX
+            .direction(axis)
+            .as_raw())
+        .into(),
+    )
 }
 
 impl Helix {

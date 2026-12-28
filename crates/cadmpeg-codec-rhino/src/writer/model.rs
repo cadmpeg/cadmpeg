@@ -131,7 +131,7 @@ impl WritableEdgeCurve<'_> {
         self,
         ctx: &DecodeContext<'_>,
         parameter: FiniteReal,
-    ) -> Result<cadmpeg_ir::units::FinitePoint3, cadmpeg_ir::eval::EvaluationFailure<Point3>> {
+    ) -> Result<cadmpeg_ir::scalar::FinitePoint3, cadmpeg_ir::eval::EvaluationFailure<Point3>> {
         match self {
             Self::Line(line) => cadmpeg_ir::eval::decode::curve_point(
                 cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx),
@@ -1211,7 +1211,7 @@ impl<'a> WritableModel<'a> {
                                 TrimEdge::Singular(_) => true,
                             });
                     if layout == Layout::MultiFace && polygonal {
-                        let twice_area = cadmpeg_ir::math::planar::polygon_area_twice(&boundary)
+                        let twice_area = cadmpeg_ir::numeric::planar::polygon_area_twice(&boundary)
                             .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get);
                         if !twice_area.is_finite() || twice_area.abs() <= tolerance * tolerance {
                             plane_findings.push(record_invalid(
@@ -1376,7 +1376,7 @@ struct LoopUvPolygon {
 
 impl LoopUvPolygon {
     fn from_samples(points: Vec<cadmpeg_ir::math::Point2>) -> Option<Self> {
-        use cadmpeg_ir::math::planar::{points_bounds, polygon_area_twice};
+        use cadmpeg_ir::numeric::planar::{points_bounds, polygon_area_twice};
 
         if points.len() < 3 || points.iter().any(|pt| !pt.is_finite()) {
             return None;
@@ -1397,8 +1397,8 @@ impl LoopUvPolygon {
     }
 
     fn strictly_contains_point(&self, point: cadmpeg_ir::math::Point2, tol: f64) -> bool {
-        use cadmpeg_ir::math::planar::{point_segment_distance, ray_crosses};
-        use cadmpeg_ir::units::FinitePoint2;
+        use cadmpeg_ir::numeric::planar::{point_segment_distance, ray_crosses};
+        use cadmpeg_ir::scalar::FinitePoint2;
 
         if point.u <= self.min.u + tol
             || point.u >= self.max.u - tol
@@ -1426,7 +1426,7 @@ impl LoopUvPolygon {
     }
 
     fn strictly_encloses(&self, other: &Self) -> bool {
-        use cadmpeg_ir::math::planar::segments_intersect;
+        use cadmpeg_ir::numeric::planar::segments_intersect;
 
         if self.abs_twice_area <= other.abs_twice_area {
             return false;
@@ -1491,7 +1491,7 @@ fn periodic_band_lower_pos(
     coedge_uvs: &[Option<Vec<cadmpeg_ir::math::Point2>>],
     surface: WritableFaceSurface<'_>,
 ) -> Option<usize> {
-    use cadmpeg_ir::eval::nurbs_domain_knots;
+    use cadmpeg_ir::geometry::nurbs::nurbs_domain_knots;
 
     let WritableFaceSurface::Nurbs { surface: nurbs, .. } = surface else {
         return None;

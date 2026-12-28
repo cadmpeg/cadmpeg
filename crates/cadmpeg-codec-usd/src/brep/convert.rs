@@ -26,12 +26,13 @@ use cadmpeg_ir::geometry::pcurve::trace::{spline, trace, TraceLimits, TraceNode,
 use cadmpeg_ir::geometry::periods::LoopWalk;
 use cadmpeg_ir::math::array::cross;
 use cadmpeg_ir::math::period::nearest_turn;
-use cadmpeg_ir::math::planar::polygon_area_twice;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::math::{reflected_knots, Point2, Point3};
+use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::numeric::planar::polygon_area_twice;
+use cadmpeg_ir::scalar::reflected_knots;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
 mod sphere_cap;
 mod torus_band;

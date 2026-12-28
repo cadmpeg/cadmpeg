@@ -326,7 +326,7 @@ fn an_assembly_places_its_body_once_per_instance() {
         .any(|finding| finding.check == cadmpeg_ir::report::check::Check::NativeLinks));
 }
 
-fn wire_ends(model: &cadmpeg_ir::document::Topology) -> [[f64; 3]; 2] {
+fn wire_ends(model: &cadmpeg_ir::brep::Topology) -> [[f64; 3]; 2] {
     let [edge] = model.edges.as_slice() else {
         panic!("{} edges", model.edges.len());
     };
@@ -427,7 +427,7 @@ fn written_file(ir: &cadmpeg_ir::document::CadIr) -> Vec<u8> {
 }
 
 fn edge_ranges(
-    model: &cadmpeg_ir::document::Topology,
+    model: &cadmpeg_ir::brep::Topology,
 ) -> Vec<(
     cadmpeg_ir::math::Point3,
     cadmpeg_ir::math::Point3,
@@ -450,7 +450,8 @@ fn edge_ranges(
             (
                 position(edge.start().unwrap()),
                 position(edge.end().unwrap()),
-                edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+                edge.param_range()
+                    .map(cadmpeg_ir::scalar::FiniteVector::get),
             )
         })
         .collect()
@@ -513,7 +514,7 @@ fn an_intersection_edge_range_within_the_cache_fit_decodes_unchanged() {
         .expect("the intersection fixture");
     let range = [0.000_1, 0.01];
     ir.geometry.edges[0].set_param_range(Some(
-        cadmpeg_ir::topology::ParameterInterval::new(range).unwrap(),
+        cadmpeg_ir::scalar::ParameterInterval::new(range).unwrap(),
     ));
     let written = edge_ranges(&ir.geometry);
     let decoded = decode(&written_file(&ir)).unwrap();
@@ -535,7 +536,7 @@ fn a_blend_supported_edge_range_past_the_cache_decodes_on_a_curve_that_spans_it(
     .expect("the blend fixture");
     let range = [0.0, 0.0101];
     ir.geometry.edges[0].set_param_range(Some(
-        cadmpeg_ir::topology::ParameterInterval::new(range).unwrap(),
+        cadmpeg_ir::scalar::ParameterInterval::new(range).unwrap(),
     ));
     let written = edge_ranges(&ir.geometry);
     let decoded = decode(&written_file(&ir)).unwrap();
@@ -555,8 +556,8 @@ fn a_blend_supported_edge_range_past_the_cache_decodes_on_a_curve_that_spans_it(
     else {
         panic!("a solved B-curve")
     };
-    let domain = cadmpeg_ir::eval::nurbs_curve_parameter_domain(cache)
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+    let domain = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(cache)
+        .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
         .expect("a knot domain");
     assert!(domain[0] <= range[0] && range[1] <= domain[1]);
 }
@@ -618,7 +619,7 @@ fn a_spun_profile_is_copied_only_where_an_edge_uses_the_curve() {
     };
     use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId};
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::topology::IncreasingParameterInterval;
+    use cadmpeg_ir::scalar::IncreasingParameterInterval;
     use std::f64::consts::FRAC_PI_2;
 
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();

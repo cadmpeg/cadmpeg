@@ -26,10 +26,10 @@ use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::Edge;
 use cadmpeg_ir::topology::Point;
 use cadmpeg_ir::topology::Vertex;
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 
 use crate::loss::IgesLossCode;
@@ -1100,7 +1100,7 @@ fn decode_solves_a_surface_of_revolution_from_a_line_with_roundoff_endpoints() {
     let directrix = definition_payload_0.directrix();
     let Some(parameter_interval) = &definition_payload_0
         .parameter_interval()
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+        .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
     else {
         panic!("expected an exact revolution definition");
     };
@@ -1195,7 +1195,7 @@ fn decode_solves_a_surface_of_revolution_from_an_exact_hyperbola_carrier() {
         let directrix = definition_payload_0.directrix();
         let Some(parameter_interval) = &definition_payload_0
             .parameter_interval()
-            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
         else {
             panic!("expected an exact revolution definition");
         };
@@ -1275,7 +1275,7 @@ fn decode_projects_a_trimmed_revolution_at_an_intermediate_native_angle() {
     };
     let Some(parameter_interval) = &definition_payload_0
         .parameter_interval()
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+        .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
     else {
         panic!("expected bounded trimmed revolution");
     };
@@ -1680,4 +1680,68 @@ fn type_120_full_revolution_with_angle_roundoff_promotes_periodic_v_seam() {
         !partial_surface.v_periodic(),
         "open revolution must not promote v_periodic"
     );
+}
+
+#[test]
+fn placed_ruled_surface_applies_transform_to_both_rails() {
+    let build = |transforms: &[(u32, i64)]| {
+        let entities = [
+            OwnedTestEntity::new(
+                126,
+                0,
+                "RAIL1",
+                "00010000",
+                "126,1,1,0,0,1,0,0,0,1,1,1,1,0,0,0,2,0,0,0,1;",
+            ),
+            OwnedTestEntity::new(
+                126,
+                0,
+                "RAIL2",
+                "00010000",
+                "126,1,1,0,0,1,0,0,0,1,1,1,1,0,1,0,2,1,0,0,1;",
+            ),
+            OwnedTestEntity::new(
+                124,
+                0,
+                "XFORM",
+                "00000000",
+                "124,1,0,0,10,0,1,0,20,0,0,1,30;",
+            ),
+            OwnedTestEntity::new(118, 1, "RULED", "00000000", "118,1,3,0,0;"),
+        ];
+        crate::test_support::test_owned::owned_test_file_with_fields(
+            &entities,
+            crate::test_support::test_owned::FIXTURE_GLOBAL,
+            crate::test_support::test_owned::DirectoryFields {
+                transforms,
+                ..crate::test_support::test_owned::DirectoryFields::default()
+            },
+        )
+    };
+    let unplaced = decode(build(&[]));
+    let placed = decode(build(&[(7, 5)]));
+    assert_eq!(unplaced.ir().geometry.surfaces.len(), 1);
+    assert_eq!(
+        placed.ir().geometry.surfaces.len(),
+        1,
+        "losses={:#?}",
+        placed.report().losses
+    );
+    let p0 = cadmpeg_ir::eval::decode::nurbs_surface_point(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+        first_nurbs_surface(&unplaced),
+        0.5,
+        0.5,
+    )
+    .expect("unplaced sample");
+    let p1 = cadmpeg_ir::eval::decode::nurbs_surface_point(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+        first_nurbs_surface(&placed),
+        0.5,
+        0.5,
+    )
+    .expect("placed sample");
+    assert!((p1.x - (p0.x + 10.0)).abs() < 1e-6, "p0={p0:?} p1={p1:?}");
+    assert!((p1.y - (p0.y + 20.0)).abs() < 1e-6, "p0={p0:?} p1={p1:?}");
+    assert!((p1.z - (p0.z + 30.0)).abs() < 1e-6, "p0={p0:?} p1={p1:?}");
 }

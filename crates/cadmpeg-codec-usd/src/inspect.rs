@@ -121,7 +121,7 @@ pub(crate) fn inspect<'a>(
         .collect::<Vec<_>>()
         .join(", ");
     let notes = vec![format!("prim types: {types}")];
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         source.layers,
         kind,
         entries,

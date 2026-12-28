@@ -29,7 +29,7 @@ use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGe
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
 use super::chart_samples::distance_past;
 use crate::xt::carrier::geometry_work::{
@@ -861,8 +861,8 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
             .curves(sweep.directrix().as_str(), StandardIndex)?;
         match directrix.geometry.solved()? {
             SolvedCurveGeometry::Nurbs(nurbs) if !nurbs.periodic() => {
-                cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)
-                    .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+                cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
+                    .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
             }
             _ => None,
         }
@@ -1278,8 +1278,8 @@ fn spine_points(
             {
                 points.extend(poles.iter().map(|pole| pole.get()));
             }
-            cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)
-                .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+            cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
+                .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
         }
         _ => Some([0.0, std::f64::consts::TAU]),
     };

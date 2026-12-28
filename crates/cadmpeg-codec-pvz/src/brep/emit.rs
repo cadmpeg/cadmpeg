@@ -15,7 +15,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationBuilder, StreamHandle};
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry as IrCurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
     SurfaceGeometry as IrSurfaceGeometry,
@@ -27,14 +26,16 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::ParameterInterval;
 use cadmpeg_ir::topology::owners::loops_from_faces;
 use cadmpeg_ir::topology::shell_components::{connected_faces, Join};
 use cadmpeg_ir::topology::{
     radial_rings, Body, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary,
-    LoopRing, ParameterInterval, PcurveUse, Point, Region, Sense, Shell, Vertex,
+    LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::Exactness;
 
 use super::eval::{curve_interval, nearest_distance};
@@ -54,7 +55,7 @@ const SIDE_AGREEMENT: f64 = 0.5;
 const DOMAIN_EXTENT_TOLERANCE: f64 = 1.0e-9;
 
 pub(crate) struct Sink<'s> {
-    pub(crate) geometry: &'s mut cadmpeg_ir::document::Topology,
+    pub(crate) geometry: &'s mut cadmpeg_ir::brep::Topology,
     pub(crate) annotations: &'s mut AnnotationBuilder,
     pub(crate) losses: &'s mut Vec<LossNote>,
     pub(crate) stream: &'s StreamHandle,

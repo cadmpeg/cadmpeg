@@ -106,7 +106,7 @@ fn design_projection_gaps_count_native_equal_relations_of_two_ellipses() {
     use cadmpeg_ir::design::ops::sketch::PlanarCurve;
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::scalar::PositiveLength;
-    use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
+    use cadmpeg_ir::scalar::{FinitePoint2, UnitVector2};
 
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let id = |name: &str| SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap();
@@ -249,8 +249,8 @@ fn design_projection_gaps_count_equal_owner_groups_that_withhold_an_elliptical_e
     use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
     use cadmpeg_ir::design::ops::sketch::PlanarCurve;
     use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::scalar::{FinitePoint2, UnitVector2};
     use cadmpeg_ir::scalar::{Length, PositiveLength};
-    use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 
     let stream = "f3d:Design/BulkStream.dat";
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();

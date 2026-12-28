@@ -11,8 +11,8 @@ use cadmpeg_ir::design::names::{NameEntry, NativeName};
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, ProductDefinitionId, VertexId};
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::units::reference::ReferenceRule;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::reference::ReferenceRule;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::CadIr;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -447,7 +447,7 @@ fn records(
     report: &mut crate::reader::Report,
     assumed: &mut BTreeSet<OnshapeLossCode>,
 ) -> Result<(HeldState, Owners), String> {
-    let mut topology = cadmpeg_ir::document::Topology::default();
+    let mut topology = cadmpeg_ir::brep::Topology::default();
     let mut owners = Owners::new();
     let mut names = BTreeMap::new();
     let codec = cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT);
