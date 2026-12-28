@@ -1614,19 +1614,31 @@ Detection returns Confidence::No and the forced codec path returns WrongFormat""
 
 [format.3dxml]
 level = 0
-scored = ["3dxml:archive", "3dxml:xml"]
+scored = ["3dxml:archive", "3dxml:authored", "3dxml:3dxc", "3dxml:xml"]
 
 [[support]]
 dialect = "3dxml:archive"
 read = "detected"
 write = "none"
-reason = "Content detection, ZIP container inspection, bounded `Manifest.xml` and root `<Model_3dxml>` header and product-structure inventory extraction, and explicit pending losses for representations, assembly structure, and materials."
+reason = "Content detection, ZIP container inspection, bounded `Manifest.xml` and root `<Model_3dxml>` header/product-structure extraction into CADIR, representation payload classification, and explicit pending/opaque losses."
+
+[[support]]
+dialect = "3dxml:authored"
+read = "detected"
+write = "none"
+reason = "Content detection, ZIP/flat inspection, authored v4.x/v5.x `Manifest.xml` and V6/3DEXPERIENCE product-structure extraction (`VPMReference`, `VPMInstance`, `VPMRepReference`, `VPMRepInstance`, `CAT3DRepReference`, `Product3D`, relative transforms), embedded `.3drep`/`.cgr`/`.CATPart`/`.CATShape`/binary authoring payload classification, and explicit typed losses for opaque authored B-rep, feature, and tessellation streams."
+
+[[support]]
+dialect = "3dxml:3dxc"
+read = "detected"
+write = "none"
+reason = "Content detection, `.3dxc` ZIP exchange package inspection, manifest/descriptor metadata and V6/3DEXPERIENCE product-structure extraction into CADIR, embedded representation payload classification (`.3drep`, `.cgr`, `.CATPart`, `.CATShape`, `.3dxml`, binary authoring streams), and explicit typed losses for opaque authored B-rep, feature, and tessellation streams."
 
 [[support]]
 dialect = "3dxml:xml"
 read = "detected"
 write = "none"
-reason = "Content detection, flat container inspection, bounded `<Model_3dxml>` header and product-structure inventory extraction, and explicit pending losses for representations, assembly structure, and materials."
+reason = "Content detection, flat container inspection, bounded `<Model_3dxml>` header and product-structure extraction into CADIR, and explicit pending losses for representations, assembly bindings, and materials."
 
 [[support]]
 dialect = "3dxml:unknown"
@@ -1634,9 +1646,10 @@ read = "refused"
 write = "none"
 refusal = "no-framing-grammar"
 reason = """
-`3dxml:unknown` means no 3DXML ZIP archive (`Manifest.xml`) or standalone
-`<Model_3dxml>` XML identity matched. Detection returns Confidence::No and the
-forced codec path returns WrongFormat"""
+`3dxml:unknown` means no 3DXML ZIP archive (`Manifest.xml`), 3DEXPERIENCE `.3dxc`
+exchange package, authored 3DXML package/document, or standalone `<Model_3dxml>`
+XML identity matched. Detection returns Confidence::No and the forced codec path
+returns WrongFormat"""
 
 # --------------------------------------------------------------------------
 # skp

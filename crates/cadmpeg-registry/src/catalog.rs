@@ -626,7 +626,7 @@ mod tests {
         use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
 
         let catalog = InputCatalog::with_builtins();
-        registered_descriptor(&catalog, "3dxml", &["3dxml"]);
+        registered_descriptor(&catalog, "3dxml", &["3dxml", "3dxc"]);
         assert!(crate::Format::from_name("3dxml")
             .expect("registry loads")
             .is_none());
@@ -642,11 +642,46 @@ mod tests {
             ),
         ]);
         assert_detected_as(&catalog, &package, "3dxml");
+
+        let authored_package = archive(&[
+            RawEntry::stored(
+                "Manifest.xml",
+                b"<?xml version=\"1.0\"?><Manifest><Root>Asm.3dxml</Root><WithAuthoringData>true</WithAuthoringData></Manifest>",
+            ),
+            RawEntry::stored(
+                "Asm.3dxml",
+                b"<Model_3dxml xmlns=\"http://www.3ds.com/xsd/3DXML\"><ProductStructure root=\"1\"><VPMReference id=\"1\" name=\"Asm\"/></ProductStructure></Model_3dxml>",
+            ),
+            RawEntry::stored("Part.CATPart", b"V5_CFV2\x00part"),
+        ]);
+        assert_detected_as(&catalog, &authored_package, "3dxml");
+
+        let threedxc_package = archive(&[
+            RawEntry::stored(
+                "3dxc.xml",
+                b"<?xml version=\"1.0\"?><Package_3dxc xmlns=\"http://www.3ds.com/xsd/3DXC\"><ProductStructure root=\"1\"><VPMReference id=\"1\" name=\"Bracket\"/></ProductStructure></Package_3dxc>",
+            ),
+            RawEntry::stored("Bracket.CATPart", b"V5_CFV2\x00bracket"),
+        ]);
+        assert_detected_as(&catalog, &threedxc_package, "3dxml");
+
         assert_detected_as(
             &catalog,
             b"<?xml version=\"1.0\"?><Model_3dxml xmlns=\"http://www.3ds.com/xsd/3DXML\"/>",
             "3dxml",
         );
+
+        #[cfg(feature = "pvz")]
+        {
+            let pvz_package = archive(&[
+                RawEntry::stored(
+                    "model.pvs",
+                    br#"<PV_FILE type="PVS" version="0302"><section_structure/></PV_FILE>"#,
+                ),
+                RawEntry::stored("model.ol", b"OL\x00synthetic"),
+            ]);
+            assert_detected_as(&catalog, &pvz_package, "pvz");
+        }
     }
 
     #[cfg(feature = "dwf")]

@@ -5,7 +5,7 @@
 reader!(
     THREE_DXML,
     cadmpeg_ir::format_id!("3dxml"),
-    &["3dxml"],
+    &["3dxml", "3dxc"],
     || Box::new(cadmpeg_codec_3dxml::ThreeDxmlCodec)
 );
 #[cfg(feature = "alibre")]
@@ -89,7 +89,6 @@ writable!(
 reader!(IDF, cadmpeg_ir::format_id!("idf"), &["emn", "emp"], || {
     Box::new(cadmpeg_codec_idf::IdfCodec)
 });
-
 #[cfg(feature = "idx")]
 reader!(IDX, cadmpeg_ir::format_id!("idx"), &["idx"], || Box::new(
     cadmpeg_codec_idx::IdxCodec
