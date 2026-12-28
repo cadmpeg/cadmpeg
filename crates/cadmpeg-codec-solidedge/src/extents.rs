@@ -308,13 +308,17 @@ pub(crate) fn positive_depth(metres: f64, what: &str) -> Result<Dimension<Length
 }
 
 /// A length stored in metres that can be zero, in millimetres.
+pub(crate) fn nonnegative_mm(metres: f64, what: &str) -> Result<NonNegativeLength, String> {
+    NonNegativeLength::new(metres * MM_PER_M)
+        .ok_or_else(|| format!("the {what} {metres} is not a length of zero or more"))
+}
+
+/// [`nonnegative_mm`] as a literal dimension.
 pub(crate) fn nonnegative_length(
     metres: f64,
     what: &str,
 ) -> Result<Dimension<NonNegativeLength>, String> {
-    NonNegativeLength::new(metres * MM_PER_M)
-        .map(Dimension::Literal)
-        .ok_or_else(|| format!("the {what} {metres} is not a length of zero or more"))
+    nonnegative_mm(metres, what).map(Dimension::Literal)
 }
 
 /// Map a stored extent-kind code (`13`, `14`, or `16`) to a one-sided

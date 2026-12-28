@@ -12,10 +12,10 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{Anchor, Members, Picks, Selection, SetSelection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, Length, NonNegativeLength};
+use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength};
 
 use super::{code_of, governing_rule_id, option_key};
-use crate::extents::{named_of_class, nonnegative_length, slot, FeatureSlots};
+use crate::extents::{named_of_class, nonnegative_mm, slot, FeatureSlots};
 use crate::feature_list::{project_part_functions, Listed};
 use crate::layout::corner_slots;
 use crate::loss::SolidEdgeLossCode;
@@ -126,12 +126,9 @@ pub(crate) fn project(
             };
             let length = |after: usize, what: &str| {
                 let metres = slots.scalar(after, what, Measure)?;
-                let Dimension::Literal(length) = nonnegative_length(metres, what)? else {
-                    return Err(format!("the {what} {metres} is not a length"));
-                };
-                Length::new(length.get())
-                    .map(|length| NativeOption::Length(Dimension::Literal(length)))
-                    .ok_or_else(|| format!("the {what} {metres} is not finite"))
+                Ok(NativeOption::Length(Dimension::Literal(
+                    nonnegative_mm(metres, what)?.into(),
+                )))
             };
             let ratio = |after: usize, what: &str| {
                 let stored = slots.scalar(after, what, Double)?;

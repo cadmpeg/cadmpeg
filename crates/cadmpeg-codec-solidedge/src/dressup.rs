@@ -53,7 +53,7 @@ use crate::sketches::{
     profile_members, profiles_selection, HOLE_2D_CLASS, PROFILE_AFTER_NAME_SHORT,
 };
 use crate::slots::ScalarSlot::{Double, JDim, Measure};
-use crate::slots::{is, named, profile_side, real_at, DOUBLE_CLASS, SIDE_BOTH};
+use crate::slots::{is, is_double_class, named, profile_side, real_at, SIDE_BOTH};
 
 mod edge_run;
 
@@ -633,7 +633,7 @@ fn set_radius(
         return Ok(None);
     }
     let (_, class) = named(cluster, types, id, "radius")?;
-    let assumed = class == DOUBLE_CLASS;
+    let assumed = is_double_class(class);
     let value = FeatureSlots::new(cluster, types, object, end).scalar(after, "radius", Measure)?;
     Ok(Some((value, assumed)))
 }

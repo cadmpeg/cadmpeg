@@ -116,6 +116,10 @@ pub(crate) fn double_object(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -
     scalar_value(cluster, types, id, "", Double).ok()
 }
 
+pub(crate) fn is_double_class(class: &str) -> bool {
+    DOUBLE_CLASSES.contains(&class) || class == "JDoubleValue"
+}
+
 /// The value of the object `id` that a scalar slot of `kind` names (§6.1,
 /// §7.1).
 pub(crate) fn scalar_value(
@@ -125,18 +129,11 @@ pub(crate) fn scalar_value(
     what: &str,
     kind: ScalarSlot,
 ) -> Result<f64, String> {
+    const _: () = assert!(double_value::VALUE == assembly_ratio_value::VALUE);
     let (found, class) = named(cluster, types, id, what)?;
     match (class, kind) {
-        (class, Double | Measure) if DOUBLE_CLASSES.contains(&class) || class == "JDoubleValue" => {
-            real_at(
-                &found,
-                if class == DOUBLE_CLASS {
-                    double_value::VALUE
-                } else {
-                    assembly_ratio_value::VALUE
-                },
-                what,
-            )
+        (class, Double | Measure) if is_double_class(class) => {
+            real_at(&found, double_value::VALUE, what)
         }
         (DIMENSION_CLASS, JDim | Measure) => dimension_value(&found, what),
         _ => Err(format!("the {what} object is of class {class}")),

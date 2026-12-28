@@ -11,7 +11,9 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
-use crate::feature_list::{apply, feature_id, feature_indices, native, Kind, Listed, CSYS_CLASS};
+use crate::feature_list::{
+    apply, feature_id, feature_indices, keep_native, Kind, Listed, CSYS_CLASS,
+};
 use crate::loss::SolidEdgeLossCode;
 use crate::placement::placement;
 use crate::proxy::counted_name_end;
@@ -148,13 +150,12 @@ pub(crate) fn project(
                 ))
             }
             Err(reason) => {
-                if let Some(operation) = native(CSYS_CLASS, native_options) {
-                    feature.definition.operation = operation;
-                }
-                Err((
-                    SolidEdgeLossCode::FeatureCsysUnread,
-                    format!("coordinate system {:#x}: {reason}", entry.object),
-                ))
+                keep_native(feature, CSYS_CLASS, native_options);
+                losses.push(
+                    SolidEdgeLossCode::FeatureCsysUnread
+                        .note(format!("coordinate system {:#x}: {reason}", entry.object)),
+                );
+                continue;
             }
         };
         apply(feature, projected, losses);
