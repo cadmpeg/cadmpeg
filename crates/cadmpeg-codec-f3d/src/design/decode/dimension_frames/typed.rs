@@ -146,12 +146,30 @@ impl StreamContext<'_> {
     }
 }
 
+/// Whether `frame` stores typed references and lies in no payload of a dimension
+/// companion.
+pub(crate) fn is_outside_each_payload(frame: &DesignDimensionAnnotationFrame) -> bool {
+    frame.typed_paired_flag().is_some() && frame.companion_record_index.is_none()
+}
+
+/// The frames that keep a parameter companion open past a `Position` scope
+/// (DR-4471), by identity and offset.
+pub(crate) fn payload_followers(
+    frames: &[DesignDimensionAnnotationFrame],
+) -> impl Iterator<Item = (&str, u64)> {
+    frames
+        .iter()
+        .filter(|frame| !is_outside_each_payload(frame))
+        .map(|frame| (frame.id.as_str(), frame.byte_offset()))
+}
+
 const PAIRED_FLAG_NOTES: usize = 16;
 
 /// Decode the typed-reference dimension frames in the owned payloads of the
 /// dimension companions, then each other record that the primary record index
-/// gives to a dimension frame type. A frame whose paired flag byte is `1` is
-/// read as with flag byte `0` and charged a loss.
+/// gives to a dimension frame type, except a second frame of an owner that a
+/// frame in a payload names. A frame whose paired flag byte is `1` is read as
+/// with flag byte `0` and charged a loss.
 pub(crate) fn decode_typed_dimension_frames(
     inputs: &DimensionDecodeInputs<'_>,
     entities: &[DesignEntityHeader],
@@ -270,10 +288,13 @@ pub(crate) fn decode_typed_dimension_frames(
                 }
             }
         }
-        let read = out[first..]
+        let (read, governed): (HashSet<_>, HashSet<_>) = out[first..]
             .iter()
-            .map(|frame| u64::from(frame.record_index))
-            .collect::<HashSet<_>>();
+            .map(|frame| {
+                let owner = frame.governing_owner_record_index;
+                (u64::from(frame.record_index), owner)
+            })
+            .unzip();
         for record in registered_dimension_frames(scan, &entry.name)? {
             if read.contains(&record.entity_id) {
                 continue;
@@ -281,6 +302,7 @@ pub(crate) fn decode_typed_dimension_frames(
             let source = Source::Index(&record);
             if let Some(mut frame) =
                 parse_typed_dimension_frame(bytes, record.start, &source, &context)
+                    .filter(|frame| !governed.contains(&frame.governing_owner_record_index))
             {
                 frame.id = design_record_id(
                     &entry.name,
@@ -360,7 +382,8 @@ fn parse_typed_dimension_frame(
         Source::Payload { headers, .. } => {
             headers.next_with_index(annotation_byte_offset, record_index)?
         }
-        Source::Index(record) => record.member_end,
+        Source::Index(record) if record.member_end < record.end => record.member_end,
+        Source::Index(_) => return None,
     };
     let (paired_class_tag, _) =
         lp_ascii_filtered_view(bytes, paired_byte_offset, 3..=3, u8::is_ascii_digit)?;

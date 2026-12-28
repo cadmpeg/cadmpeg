@@ -107,6 +107,11 @@ pub(crate) struct Frame {
     pub(crate) sketch_headers: Vec<u32>,
     /// Whether the record index holds the frame.
     pub(crate) indexed: bool,
+    /// The record index of the paired part, where a primary row of the record
+    /// index holds that part.
+    pub(crate) paired_record: Option<u32>,
+    /// The record index of a copy of the frame that follows it.
+    pub(crate) copy: Option<u32>,
     /// The offset of the parameter owner, where it is not the end of the
     /// stored frame.
     pub(crate) owner_at: Option<u64>,
@@ -147,6 +152,8 @@ impl Default for Frame {
             after_flag: 0,
             sketch_headers: vec![SKETCH],
             indexed: true,
+            paired_record: None,
+            copy: None,
             owner_at: None,
         }
     }
@@ -183,40 +190,10 @@ impl Frame {
     /// paired header.
     pub(crate) fn stream(&self) -> (Vec<u8>, u64, u64) {
         let mut bytes = vec![0; PAYLOAD];
-        indexed_header(&mut bytes, self.primary_class, FRAME);
-        bytes.extend_from_slice(&[self.head_fill, 0, 0, 0, 0, 0, 0, 0]);
-        bytes.push(self.marker);
-        let operand_count = u32::try_from(self.members.len() + 1).unwrap();
-        bytes.extend_from_slice(&operand_count.to_le_bytes());
-        self.reference(&mut bytes, self.null_target, self.null_type);
-        bytes.extend_from_slice(&3u32.to_le_bytes());
-        for member in &self.members {
-            self.reference(&mut bytes, *member, self.operand_type);
-            bytes.extend_from_slice(&1u32.to_le_bytes());
+        let paired_offset = self.record(&mut bytes, FRAME);
+        if let Some(copy) = self.copy {
+            self.record(&mut bytes, copy);
         }
-        match self.properties {
-            Properties::Absent => bytes.push(0),
-        }
-        bytes.extend_from_slice(&annotation(self.kind));
-        self.reference(&mut bytes, self.owner, self.owner_type);
-        let count = self
-            .stored_member_count
-            .unwrap_or_else(|| u32::try_from(self.returns.len()).unwrap());
-        bytes.extend_from_slice(&count.to_le_bytes());
-        for member in &self.returns {
-            self.reference(&mut bytes, *member, self.return_type);
-        }
-        bytes.push(self.end_of_primary);
-        let paired_offset = u64::try_from(bytes.len()).unwrap();
-        indexed_header(&mut bytes, self.paired_class, FRAME);
-        bytes.extend_from_slice(&[0, 0, 0, self.paired_head_fill, 0, 0, 0, 0]);
-        self.reference(&mut bytes, self.container, self.container_type);
-        bytes.extend_from_slice(&[0; 11]);
-        bytes.push(self.paired_fill);
-        bytes.extend_from_slice(&self.scale.to_le_bytes());
-        bytes.push(self.flag);
-        bytes.push(self.after_flag);
-        self.reference(&mut bytes, self.closing_container, self.container_type);
         let owner_offset = self.end_after_paired.map_or_else(
             || u64::try_from(bytes.len()).unwrap(),
             |length| paired_offset + length,
@@ -225,12 +202,74 @@ impl Frame {
         (bytes, owner_offset, paired_offset)
     }
 
+    /// The length of one stored frame.
+    pub(crate) fn length(&self) -> u64 {
+        let mut bytes = Vec::new();
+        self.record(&mut bytes, FRAME);
+        u64::try_from(bytes.len()).unwrap()
+    }
+
+    fn record(&self, bytes: &mut Vec<u8>, record_index: u32) -> u64 {
+        indexed_header(bytes, self.primary_class, record_index);
+        bytes.extend_from_slice(&[self.head_fill, 0, 0, 0, 0, 0, 0, 0]);
+        bytes.push(self.marker);
+        let operand_count = u32::try_from(self.members.len() + 1).unwrap();
+        bytes.extend_from_slice(&operand_count.to_le_bytes());
+        self.reference(bytes, self.null_target, self.null_type);
+        bytes.extend_from_slice(&3u32.to_le_bytes());
+        for member in &self.members {
+            self.reference(bytes, *member, self.operand_type);
+            bytes.extend_from_slice(&1u32.to_le_bytes());
+        }
+        match self.properties {
+            Properties::Absent => bytes.push(0),
+        }
+        bytes.extend_from_slice(&annotation(self.kind));
+        self.reference(bytes, self.owner, self.owner_type);
+        let count = self
+            .stored_member_count
+            .unwrap_or_else(|| u32::try_from(self.returns.len()).unwrap());
+        bytes.extend_from_slice(&count.to_le_bytes());
+        for member in &self.returns {
+            self.reference(bytes, *member, self.return_type);
+        }
+        bytes.push(self.end_of_primary);
+        let paired_offset = u64::try_from(bytes.len()).unwrap();
+        indexed_header(
+            bytes,
+            self.paired_class,
+            self.paired_record.unwrap_or(record_index),
+        );
+        bytes.extend_from_slice(&[0, 0, 0, self.paired_head_fill, 0, 0, 0, 0]);
+        self.reference(bytes, self.container, self.container_type);
+        bytes.extend_from_slice(&[0; 11]);
+        bytes.push(self.paired_fill);
+        bytes.extend_from_slice(&self.scale.to_le_bytes());
+        bytes.push(self.flag);
+        bytes.push(self.after_flag);
+        self.reference(bytes, self.closing_container, self.container_type);
+        paired_offset
+    }
+
     pub(crate) fn metastream(&self) -> Vec<u8> {
         let (_, _, paired_offset) = self.stream();
-        let primary = [(u64::from(FRAME), u64::try_from(PAYLOAD).unwrap())];
-        let secondary = [(u64::from(FRAME), paired_offset)];
+        let mut primary = vec![(u64::from(FRAME), u64::try_from(PAYLOAD).unwrap())];
+        let mut secondary = Vec::new();
+        match self.paired_record {
+            Some(paired) => primary.push((u64::from(paired), paired_offset)),
+            None => secondary.push((u64::from(FRAME), paired_offset)),
+        }
+        if let Some(copy) = self.copy {
+            let copy = u64::from(copy);
+            primary.push((copy, u64::try_from(PAYLOAD).unwrap() + self.length()));
+            secondary.push((copy, paired_offset + self.length()));
+        }
+        let paired = self.paired_record.map(u64::from);
         let asset_settings = self.asset_settings.map(u64::from);
-        let frame = [u64::from(FRAME)];
+        let frame = std::iter::once(FRAME)
+            .chain(self.copy)
+            .map(u64::from)
+            .collect::<Vec<_>>();
         let mut owners = vec![u64::from(UNGOVERNED_OWNER)];
         let mut sketches = vec![u64::from(SKETCH), u64::from(HEADERLESS_SKETCH)];
         if self.owner_registration == OWNER_TYPE {
@@ -256,7 +295,7 @@ impl Frame {
                 ),
                 (LINEAR_FRAME, "", 0, "MSketch", registered(LINEAR_CLASS)),
                 (ANGULAR_FRAME, "", 0, "MSketch", registered(ANGULAR_CLASS)),
-                (PAIRED, "", 0, "MSketch", &[]),
+                (PAIRED, "", 0, "MSketch", paired.as_slice()),
                 (
                     POINT,
                     "",

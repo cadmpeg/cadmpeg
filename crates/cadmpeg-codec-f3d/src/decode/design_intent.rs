@@ -2447,13 +2447,13 @@ fn settle_companion_payloads(
         &design.design_record_headers,
     );
     let recipes = prereqs.construction_recipes.iter();
-    let annotations = design.design_dimension_annotation_frames.iter();
+    let annotations = frames::typed::payload_followers(&design.design_dimension_annotation_frames);
     let pairs = design.design_dimension_locus_pairs.iter();
     let null_pairs = design.design_dimension_null_locus_pairs.iter();
     let groups = design.design_dimension_locus_groups.iter();
     let followers = recipes
         .map(|recipe| (recipe.id.as_str(), recipe.byte_offset))
-        .chain(annotations.map(|frame| (frame.id.as_str(), frame.byte_offset())))
+        .chain(annotations)
         .chain(pairs.map(|pair| (pair.id.as_str(), pair.byte_offset())))
         .chain(null_pairs.map(|pair| (pair.id.as_str(), pair.byte_offset())))
         .chain(groups.map(|group| (group.id.as_str(), group.byte_offset)));

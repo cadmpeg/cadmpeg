@@ -261,3 +261,47 @@ fn only_a_frame_outside_each_payload_must_precede_its_parameter_owner() {
         assert_eq!(frame.decode().len(), read);
     }
 }
+
+#[test]
+fn a_second_frame_of_an_owner_is_read_only_beside_another_frame_outside_the_payloads() {
+    for (holding_companion, holders) in [
+        (Some(COMPANION), &[Some(COMPANION)][..]),
+        (None, &[None, None]),
+    ] {
+        let frame = Frame {
+            holding_companion,
+            copy: Some(FRAME + 1),
+            payload_shortfall: Frame::default().length(),
+            ..Frame::default()
+        };
+        let found = frame
+            .decode()
+            .iter()
+            .map(|frame| frame.companion_record_index)
+            .collect::<Vec<_>>();
+        assert_eq!(found, holders);
+    }
+}
+
+#[test]
+fn a_paired_part_of_another_record_is_not_the_part_of_a_frame() {
+    let frame = Frame {
+        holding_companion: None,
+        paired_record: Some(FRAME + 1),
+        ..Frame::default()
+    };
+    assert_eq!(frame.decode(), Vec::new());
+}
+
+#[test]
+fn only_a_frame_in_the_payload_of_a_dimension_companion_follows_a_position() {
+    for (holding_companion, count) in [(Some(COMPANION), 1), (None, 0)] {
+        let frames = Frame {
+            holding_companion,
+            ..Frame::default()
+        }
+        .decode();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(super::payload_followers(&frames).count(), count);
+    }
+}

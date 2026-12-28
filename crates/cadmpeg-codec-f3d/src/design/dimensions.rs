@@ -5,6 +5,7 @@ use crate::design::constraints::scalar_close;
 use crate::design::curve_offset::{
     curve_offset, line_or_arc_offset, offset_of_pairs, parallel_line_offset, CurveOffset, Round,
 };
+use crate::design::decode::dimension_frames::typed::is_outside_each_payload;
 use crate::design::geometry::{point_on_sketch_curve, sketch_entity_endpoints};
 use crate::design::parameters::{design_dimension_unit, design_length};
 use crate::design::sketches::{
@@ -348,6 +349,12 @@ fn project_read_dimension_constraints(
             ids: typed,
             searched,
             foreign,
+            outside: inputs
+                .annotation_frames
+                .iter()
+                .filter(|frame| is_outside_each_payload(frame))
+                .map(|frame| frame.id.as_str())
+                .collect(),
         },
         spatial,
     )
@@ -543,6 +550,8 @@ struct TypedFrames<'a> {
     ids: HashSet<&'a str>,
     searched: HashSet<&'a str>,
     foreign: HashSet<&'a str>,
+    /// The frames that lie in no payload of a dimension companion.
+    outside: HashSet<&'a str>,
 }
 
 fn repeated_measure_members(
@@ -583,6 +592,25 @@ fn radial_members(
         } => Some((parameter, entities.as_slice())),
         _ => None,
     }
+}
+
+/// Whether each radius or diameter of the parameter of `stated` in its sketch in
+/// `constraints` is a repeated one, and there is one.
+fn only_repeats_size(
+    constraints: &[crate::design::sketches::SketchConstraint],
+    stated: &crate::design::sketches::SketchConstraint,
+) -> bool {
+    let Some((sized, _)) = radial_members(&stated.definition) else {
+        return false;
+    };
+    let mut circles = constraints
+        .iter()
+        .filter(|constraint| constraint.sketch == stated.sketch)
+        .filter_map(|constraint| radial_members(&constraint.definition))
+        .filter(|(parameter, _)| *parameter == sized)
+        .map(|(_, circles)| circles.len())
+        .peekable();
+    circles.peek().is_some() && circles.all(|count| count > 1)
 }
 
 /// The parameters with a repeated radius or diameter in `constraints` that the
@@ -735,6 +763,8 @@ fn merge_typed_frame_constraints(
             is_of(constraint, &typed.ids)
                 && !is_of(constraint, &typed.foreign)
                 && !spatial.contains(&constraint.sketch)
+                && (!is_of(constraint, &typed.outside)
+                    || only_repeats_size(&constraints, constraint))
         })
         .collect::<Vec<_>>();
     let mut groups = own_circle_groups(&constraints, &radial);

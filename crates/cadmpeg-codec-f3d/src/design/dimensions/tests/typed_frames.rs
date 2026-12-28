@@ -507,6 +507,55 @@ mod merge {
         );
     }
 
+    /// DR-1285: a frame outside the payloads takes part in the case of own circles
+    /// only for a parameter that repeats the size.
+    #[test]
+    fn a_frame_outside_the_payloads_leaves_the_own_circles_of_the_other_frames() {
+        let repeated = |of: &str| {
+            let definition = SketchConstraintDefinition::RepeatedDiameter {
+                entities: vec![entity("first"), entity("second")],
+                parameter: parameter(of),
+            };
+            constraint(&format!("companion-{of}"), COMPANION, definition)
+        };
+        let own = [
+            constraint("typed-d2", TYPED, diameter("first", "d2")),
+            constraint("typed-d3", OTHER_TYPED, diameter("second", "d3")),
+        ];
+        let merge = |companions: &[SketchConstraint], third: &SketchConstraint, outside| {
+            let typed = TypedFrames {
+                ids: HashSet::from([TYPED, OTHER_TYPED, THIRD_TYPED]),
+                outside: HashSet::from([outside]),
+                ..TypedFrames::default()
+            };
+            let mut read = own.to_vec();
+            read.push(third.clone());
+            merge_typed_frame_constraints(companions.to_vec(), read, &typed, &HashSet::new())
+        };
+        let group = [repeated("d2"), repeated("d3")];
+        let third = constraint("typed-d4", THIRD_TYPED, diameter("first", "d4"));
+        let whole = [own[0].clone(), own[1].clone(), third.clone()];
+        assert_eq!(
+            merge(&group, &third, THIRD_TYPED),
+            (whole.to_vec(), TypedFrameConflicts::default())
+        );
+        // The frame of `d2` lies outside, and `d4` has a payload frame.
+        assert_eq!(merge(&group, &third, TYPED).0[..2], group);
+
+        let stated = constraint("companion-d4", COMPANION, diameter("second", "d4"));
+        let mut companions = group.to_vec();
+        companions.push(stated.clone());
+        let (constraints, conflicts) = merge(&companions, &third, THIRD_TYPED);
+        assert_eq!(constraints, companions);
+        assert_eq!(conflicts, kept(&[TYPED, OTHER_TYPED, THIRD_TYPED]));
+
+        let mut sized = group.to_vec();
+        sized.push(repeated("d4"));
+        let (constraints, conflicts) = merge(&sized, &third, THIRD_TYPED);
+        assert_eq!(constraints, sized);
+        assert_eq!(conflicts, kept(&[TYPED, OTHER_TYPED, THIRD_TYPED]));
+    }
+
     #[test]
     fn a_typed_constraint_of_one_of_two_sketches_replaces_no_repeated_measure() {
         let companion = constraint("companion", COMPANION, repeated_length());
