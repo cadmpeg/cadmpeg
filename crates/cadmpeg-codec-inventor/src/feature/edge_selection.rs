@@ -528,6 +528,12 @@ pub(super) fn inventory(
                 if let Ok(source) = crate::pmdc::state_source_index(record.payload, version) {
                     record_sources.insert(source);
                 }
+            } else if record.type_id == super::derived::COMPONENT_RECORD_TYPE {
+                if let Some(source) =
+                    super::derived::component_source_index(ctx, record.payload, version)?
+                {
+                    record_sources.insert(source);
+                }
             }
             if matches!(
                 record.type_id,
