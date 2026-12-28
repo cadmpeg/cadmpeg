@@ -169,7 +169,8 @@ fn patterned() -> CadIr {
 }
 
 /// An external document that no occurrence places changes no feature of these
-/// parts. A loss names a part with more bodies than the writer counts.
+/// parts. A loss names a part with more bodies than the writer counts, and
+/// another one a body that a record of such a part names.
 #[test]
 fn an_unplaced_external_document_adds_only_its_component_to_a_part() {
     let edited = state_after(
@@ -177,13 +178,13 @@ fn an_unplaced_external_document_adds_only_its_component_to_a_part() {
         design::feature_id("Boss"),
         EvaluationStatus::Stale,
     );
-    for (base, assumed) in [
-        (state_current(design::cube_with_extrusion()), false),
-        (state_current(two_rectangles()), true),
-        (state_current(extrusion_and_box()), true),
-        (state_current(patterned()), true),
-        (edited, true),
-        (rolled_back(), true),
+    for (base, assumed, named) in [
+        (state_current(design::cube_with_extrusion()), false, false),
+        (state_current(two_rectangles()), true, false),
+        (state_current(extrusion_and_box()), true, false),
+        (state_current(patterned()), true, true),
+        (edited, true, false),
+        (rolled_back(), true, false),
     ] {
         let expected = build(&base).unwrap();
         assert!(expected.document.get("components").is_none());
@@ -191,10 +192,14 @@ fn an_unplaced_external_document_adds_only_its_component_to_a_part() {
         assert_eq!(built.frozen_imports, 0);
         assert_eq!(built.document["components"], source_component());
         assert_eq!(part(&built), part(&expected));
-        let code = SolidcraftLossCode::WriterFeatureBodiesAssumed.kind();
-        let count = built.losses.len();
-        built.losses.retain(|loss| loss.code != code);
-        assert_eq!(count - built.losses.len(), usize::from(assumed));
+        for (code, is_added) in [
+            (SolidcraftLossCode::WriterFeatureBodiesAssumed, assumed),
+            (SolidcraftLossCode::WriterBodyNameAssumed, named),
+        ] {
+            let count = built.losses.len();
+            built.losses.retain(|loss| loss.code != code.kind());
+            assert_eq!(count - built.losses.len(), usize::from(is_added));
+        }
         assert_eq!(built.losses, expected.losses);
     }
 }
@@ -414,7 +419,7 @@ fn a_count_above_the_bodies_of_a_cut_hides_no_body_beside_an_external_document()
 
     let join = Boolean::Apply {
         op: BooleanOp::Join,
-        targets: Some(Targets::All),
+        targets: None,
     };
     let (mut ir, mut before) = import();
     let mut other = box_with_ids("other", 5.0);
@@ -443,7 +448,7 @@ fn a_count_above_the_bodies_of_a_cut_hides_no_body_beside_an_external_document()
 fn a_boolean_cut_of_the_one_body_needs_a_stated_state_beside_an_external_document() {
     let cut = Boolean::Apply {
         op: BooleanOp::Cut,
-        targets: Some(Targets::All),
+        targets: None,
     };
     let unstated = with_square(with_later(unsupported(), Some(cut)));
     let plain = build(&state_current(unstated.clone())).unwrap();
