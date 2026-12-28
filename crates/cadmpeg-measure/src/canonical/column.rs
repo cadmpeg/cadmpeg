@@ -25,14 +25,10 @@ const MAX_COLUMN_DEGREE: usize = 15;
 
 type Basis = [f64; MAX_COLUMN_DEGREE + 1];
 
-#[expect(
-    clippy::large_enum_variant,
-    reason = "Column is constructed per isoline and keeping Isoline inline avoids a heap allocation per quadrature node"
-)]
 enum ColumnCarrier<'a> {
     None,
     AnalyticTrig(f64, f64),
-    Isoline(Isoline<'a>),
+    Isoline(Box<Isoline<'a>>),
     Canal(CanalColumn),
 }
 
@@ -212,7 +208,7 @@ impl<'a, 'ir> Column<'a, 'ir> {
                     nurbs.column_offset,
                     IsolineSlice { span_bases, range },
                 )? {
-                    Some(isoline) => ColumnCarrier::Isoline(isoline),
+                    Some(isoline) => ColumnCarrier::Isoline(Box::new(isoline)),
                     None => ColumnCarrier::None,
                 }
             }
@@ -273,7 +269,7 @@ impl<'a, 'ir> Column<'a, 'ir> {
                     span_bases,
                     range,
                 )? {
-                    Some(isoline) => ColumnCarrier::Isoline(isoline),
+                    Some(isoline) => ColumnCarrier::Isoline(Box::new(isoline)),
                     None => ColumnCarrier::None,
                 }
             }
