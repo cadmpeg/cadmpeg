@@ -26,7 +26,7 @@ use cadmpeg_ir::eval::pcurve_tangent;
 use cadmpeg_ir::eval::swept::offset_base;
 use cadmpeg_ir::eval::EvaluationFailure;
 use cadmpeg_ir::geometry::nurbs::bezier::{
-    homogeneous_spans, positive_controls, HomogeneousBezierSpan,
+    bernstein_product, homogeneous_spans, positive_controls, HomogeneousBezierSpan,
 };
 use cadmpeg_ir::geometry::{
     blends::BlendCrossSection, blends::BlendRadiusLaw, nurbs::NurbsCurve, pcurve::PcurveGeometry,
@@ -3598,48 +3598,6 @@ fn rational_squared_distance_derivative<const DIMENSION: usize>(
 
 fn difference_controls(values: &[f64]) -> Vec<f64> {
     values.windows(2).map(|pair| pair[1] - pair[0]).collect()
-}
-
-fn bernstein_product(first: &[f64], second: &[f64]) -> Option<Vec<f64>> {
-    let first_degree = first.len().checked_sub(1)?;
-    let second_degree = second.len().checked_sub(1)?;
-    let degree = first_degree.checked_add(second_degree)?;
-    let first_row = binomial_row(first_degree)?;
-    let second_row = binomial_row(second_degree)?;
-    let row = binomial_row(degree)?;
-    row.iter()
-        .enumerate()
-        .map(|(index, denominator)| {
-            let lower = index - index.min(second_degree);
-            let upper = index.min(first_degree);
-            let value = (lower..=upper)
-                .map(|first_index| {
-                    let second_index = index - first_index;
-                    first[first_index]
-                        * second[second_index]
-                        * first_row[first_index]
-                        * second_row[second_index]
-                        / denominator
-                })
-                .sum::<f64>();
-            value.is_finite().then_some(value)
-        })
-        .collect()
-}
-
-fn binomial_row(degree: usize) -> Option<Vec<f64>> {
-    (0..=degree)
-        .map(|index| binomial_coefficient(degree, index))
-        .collect()
-}
-
-fn binomial_coefficient(n: usize, k: usize) -> Option<f64> {
-    let k = k.min(n.checked_sub(k)?);
-    (1..=k).try_fold(1.0, |value, index| {
-        let next = value * cadmpeg_core::convert::f64_from_index(n - k + index)?
-            / cadmpeg_core::convert::f64_from_index(index)?;
-        next.is_finite().then_some(next)
-    })
 }
 
 fn zip_bernstein_polynomials(

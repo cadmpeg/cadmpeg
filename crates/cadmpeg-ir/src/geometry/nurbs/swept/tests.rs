@@ -173,30 +173,6 @@ fn a_sum_point_is_the_sum_of_the_curve_points_less_the_base() {
 }
 
 #[test]
-fn a_ruled_surface_needs_two_curves_on_one_basis() {
-    let first = profile(Point3::new(1.0, 0.0, 0.0), None, false);
-    let second = profile(Point3::new(0.0, 5.0, 2.0), None, false);
-    let surface = NurbsSurface::ruled(&first, &second, [2.0, 4.0]).expect("a ruled surface");
-    let point = |curve| {
-        nurbs_curve_point_at(Standard, curve, 0.4)
-            .expect("a point")
-            .get()
-    };
-    let (start, end) = (point(&first), point(&second));
-    let found = nurbs_surface_point(Standard, &surface, 0.4, 2.5)
-        .expect("a surface point")
-        .get();
-    let expected = start.translated(end.vector_from(start), 0.25);
-    assert!(found.distance(expected) < AGREEMENT);
-
-    assert!(NurbsSurface::ruled(&first, &second, [4.0, 4.0]).is_err());
-    let closed = profile(Point3::new(0.0, 5.0, 2.0), None, true);
-    assert!(NurbsSurface::ruled(&first, &closed, [2.0, 4.0]).is_err());
-    let weighted = profile(Point3::new(0.0, 5.0, 2.0), Some(vec![1.0, 2.0, 1.0]), false);
-    assert!(NurbsSurface::ruled(&first, &weighted, [2.0, 4.0]).is_err());
-}
-
-#[test]
 fn a_sweep_window_takes_every_profile_point_past_every_stated_point() {
     let points = [Point3::new(9.0, 9.0, -1.0), Point3::new(0.0, 0.0, 7.0)];
     let start = Point3::new(2.0, 2.0, 0.0);

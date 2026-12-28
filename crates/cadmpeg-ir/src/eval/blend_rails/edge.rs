@@ -211,7 +211,7 @@ impl Section {
         let passed = |at: f64| {
             let off = |point: Point3| {
                 let angle = self.angle(point) - at;
-                angle - TAU * (angle / TAU).round()
+                angle - crate::math::period::whole_periods(angle, TAU)
             };
             rails.iter().flat_map(|rail| rail.windows(2)).any(|pair| {
                 let (one, other) = (off(pair[0]), off(pair[1]));
