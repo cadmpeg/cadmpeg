@@ -2361,7 +2361,8 @@ fn read_region_sides<'a>(
     let mut result = Vec::new();
     let mut children = Vec::new();
     for _ in 0..count {
-        let (body, source) = region_element(bytes, &mut child, archive, ON_BREP_FACE_SIDE)?;
+        let (body, source) =
+            region_element(bytes, &mut child, archive, ON_BREP_FACE_SIDE, warnings)?;
         children.push(source.clone());
         let mut child = BoundedReader::new(bytes, body.start, body.end)?;
         result.push(RawBrepFaceSide {
@@ -2388,7 +2389,7 @@ fn read_region_records<'a>(
     let mut children = Vec::new();
     let mut index_mismatch = false;
     for position in 0..count {
-        let (body, source) = region_element(bytes, &mut child, archive, ON_BREP_REGION)?;
+        let (body, source) = region_element(bytes, &mut child, archive, ON_BREP_REGION, warnings)?;
         children.push(source.clone());
         let mut child = BoundedReader::new(bytes, body.start, body.end)?;
         let index = child.i32()?;
@@ -2432,6 +2433,7 @@ fn region_element(
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
     expected_class: Uuid,
+    warnings: &mut Diagnostics,
 ) -> Result<(Range<usize>, Range<usize>), GeometryError> {
     let start = reader.position();
     if archive.value() < 60 {
@@ -2452,7 +2454,7 @@ fn region_element(
         ))
     } else {
         let chunk = crate::chunks::chunk_at(bytes, start, reader.end(), archive, false)?;
-        let class = parse_class_wrapper(bytes, chunk.range(), archive, &mut Diagnostics::new())?;
+        let class = parse_class_wrapper(bytes, chunk.range(), archive, warnings)?;
         if class.class_uuid != expected_class {
             return Err(error(start, "unexpected Brep region element class"));
         }
