@@ -217,8 +217,20 @@ impl<P: LaneValue> LaneValue for RevisionCacheForm<P> {
     }
 }
 
-impl<P: LaneValue> RevisionCacheForm<P> {
-    pub(super) fn admit(self) -> Option<RevisionCacheForm<P::Admitted>> {
+impl RevisionCacheForm {
+    pub(super) fn admit(
+        self,
+    ) -> Option<RevisionCacheForm<super::revision_forms::RevisionSurfaceParameterization<FiniteReal>>>
+    {
+        self.admit_lane()
+    }
+}
+
+impl RevisionCacheForm<super::surface_curves::CacheFirstCurveParameterization> {
+    pub(super) fn admit(
+        self,
+    ) -> Option<RevisionCacheForm<super::surface_curves::CacheFirstCurveParameterization<FiniteReal>>>
+    {
         self.admit_lane()
     }
 }

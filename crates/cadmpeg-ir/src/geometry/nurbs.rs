@@ -226,10 +226,13 @@ pub(super) fn admit_knots<K: KnotValue>(knots: K, prefix: &str) -> Result<KnotVe
 }
 
 /// Space metadata shared by 2D and 3D NURBS poles.
-pub(super) trait PoleSpace: Copy {
+pub trait PoleSpace: Copy {
+    /// Field name used in weight-lane refusal messages.
     const LANE_FIELD: &'static str;
+    /// JSON Schema name for a weighted pole in this space.
     #[cfg(feature = "schema")]
     const WEIGHTED_SCHEMA_NAME: &'static str;
+    /// JSON Schema name for a pole lane in this space.
     #[cfg(feature = "schema")]
     const POLES_SCHEMA_NAME: &'static str;
 }
@@ -1808,10 +1811,12 @@ pub enum SurfaceParameterAxis {
     V,
 }
 
+/// Marker trait equal to `schemars::JsonSchema` when the `schema` feature is enabled.
 #[cfg(feature = "schema")]
 pub trait MaybeJsonSchema: JsonSchema {}
 #[cfg(feature = "schema")]
 impl<T: JsonSchema> MaybeJsonSchema for T {}
+/// Marker trait equal to `schemars::JsonSchema` when the `schema` feature is enabled.
 #[cfg(not(feature = "schema"))]
 pub trait MaybeJsonSchema {}
 #[cfg(not(feature = "schema"))]
@@ -1825,7 +1830,6 @@ pub trait CurvePole:
     + PartialEq
     + Serialize
     + crate::structural_order::StructuralOrd
-    + crate::one_zero::OneZero
     + 'static
 {
     /// Raw coordinate type used on the wire.
@@ -2020,10 +2024,7 @@ where
     }
 }
 
-impl<P: CurvePole> crate::one_zero::OneZero for SplineCurve<P>
-where
-    P: Serialize + crate::structural_order::StructuralOrd + crate::one_zero::OneZero,
-{
+impl<P: CurvePole + crate::one_zero::OneZero> crate::one_zero::OneZero for SplineCurve<P> {
     fn one_zero(&mut self) {
         if self.inner.has_negative_zero() {
             let inner = Arc::make_mut(&mut self.inner);
