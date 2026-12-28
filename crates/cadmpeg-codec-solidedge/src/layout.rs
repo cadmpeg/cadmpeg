@@ -795,14 +795,14 @@ pub(crate) mod dummy_fast_pattern_slots {
 
 /// Byte offsets for the `smart_pattern_group` record.
 ///
-/// Spec §8.3. Record length 56 B.
+/// Spec §8.3. Record length 48 B.
 pub(crate) mod smart_pattern_group {
     /// Record length in bytes. Spec §8.3.
-    pub(crate) const LEN: usize = 56;
-    /// Offset of `occurrence_count` (`u32`, little-endian). Spec §8.3.
-    pub(crate) const OCCURRENCE_COUNT: usize = 40;
-    /// Offset of `header` (`u32[3]`, little-endian). Spec §8.3.
-    pub(crate) const HEADER: usize = 44;
+    pub(crate) const LEN: usize = 48;
+    /// Offset of `first_count` (`u32`, little-endian). Spec §8.3.
+    pub(crate) const FIRST_COUNT: usize = 40;
+    /// Offset of `second_count` (`u32`, little-endian). Spec §8.3.
+    pub(crate) const SECOND_COUNT: usize = 44;
 }
 
 /// Byte offsets for the `smart_pattern_driver` record.
@@ -3518,4 +3518,48 @@ pub(crate) mod older_body_box_short {
     pub(crate) const HIGH: usize = 36;
     /// Stated value of `suffix` (`bytes[4]`). Spec §6.7.
     pub(crate) const SUFFIX_VALUE: [u8; 4] = [0x00, 0x00, 0x00, 0x00];
+}
+
+/// Byte offsets for the `pattern_occurrence_table` record.
+///
+/// Spec §8.1. Record length 78 B.
+///
+/// ```text
+/// Offsets start after the parameter GUID, with the older parameter shift when applicable.
+/// ```
+pub(crate) mod pattern_occurrence_table {
+    /// Record length in bytes. Spec §8.1.
+    pub(crate) const LEN: usize = 78;
+    /// Offset of `count` (`u32`, little-endian). Spec §8.1.
+    pub(crate) const COUNT: usize = 74;
+}
+
+/// Byte offsets for the `pattern_occurrence` record.
+///
+/// Spec §8.1. Record length 12 B.
+pub(crate) mod pattern_occurrence {
+    /// Record length in bytes. Spec §8.1.
+    pub(crate) const LEN: usize = 12;
+    /// Offset of `first_index` (`u16`, little-endian). Spec §8.1.
+    pub(crate) const FIRST_INDEX: usize = 0;
+    /// Offset of `second_index` (`u16`, little-endian). Spec §8.1.
+    pub(crate) const SECOND_INDEX: usize = 2;
+    /// Offset of `suppressed` (`u32`, little-endian). Spec §8.1.
+    pub(crate) const SUPPRESSED: usize = 4;
+    /// Offset of `suppressed_repeat` (`u32`, little-endian). Spec §8.1.
+    pub(crate) const SUPPRESSED_REPEAT: usize = 8;
+}
+
+/// Byte offsets for the `smart_pattern_occurrence` record.
+///
+/// Spec §8.3. Record length 12 B.
+pub(crate) mod smart_pattern_occurrence {
+    /// Record length in bytes. Spec §8.3.
+    pub(crate) const LEN: usize = 12;
+    /// Offset of `made` (`u32`, little-endian). Spec §8.3.
+    pub(crate) const MADE: usize = 0;
+    /// Offset of `separator` (`u32`, little-endian). Spec §8.3.
+    pub(crate) const SEPARATOR: usize = 4;
+    /// Offset of `name_length` (`u32`, little-endian). Spec §8.3.
+    pub(crate) const NAME_LENGTH: usize = 8;
 }

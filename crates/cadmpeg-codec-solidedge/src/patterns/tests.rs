@@ -340,11 +340,14 @@ fn a_folder_seed_stands_for_its_members_and_all_copies_for_their_group() {
     ];
     let mut prior = super::CopyIndex::new();
     prior.record(3, "mirror", [31, 32].into());
+    let listed_ids = listed.iter().map(|entry| entry.object).collect();
     let seeds = super::Seeds {
         cluster: &cluster,
         types: &types,
         listed: &super::ListedIndex::from_listed(&listed),
         prior,
+        listed_ids: &listed_ids,
+        fast_patterns: std::collections::BTreeMap::default(),
     };
     assert_eq!(seeds.resolve(9, vec![32, 2, 4, 31, 2]).unwrap(), [3, 2, 1]);
     assert_eq!(seeds.resolve(9, vec![1, 5]).unwrap(), [1]);
