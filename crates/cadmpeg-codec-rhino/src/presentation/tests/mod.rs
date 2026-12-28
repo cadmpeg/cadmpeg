@@ -1263,7 +1263,7 @@ fn modern_text_style_checks_nested_font_wide_string_and_panose_crcs() {
     let panose = crc_chunk(
         ArchiveVersion::V8,
         0x4000_8000,
-        &[0x10, 2, 0, 5, 3, 0, 0, 0, 0, 0, 0],
+        &[1, 0, 0, 0, 1, 0, 0, 0, 2, 0, 5, 3, 0, 0, 0, 0, 0, 0],
     );
 
     let mut font_body = 0_u32.to_le_bytes().to_vec();
@@ -1823,7 +1823,7 @@ fn dimstyle_controls_decode_scale_font_and_mask_children() {
     let panose = crc_chunk(
         ArchiveVersion::V8,
         0x4000_8000,
-        &[0x10, 2, 0, 5, 3, 0, 0, 0, 0, 0, 0],
+        &[1, 0, 0, 0, 1, 0, 0, 0, 2, 0, 5, 3, 0, 0, 0, 0, 0, 0],
     );
     let mut font_body = 0_u32.to_le_bytes().to_vec();
     let wide_start = font_body.len();

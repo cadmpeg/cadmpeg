@@ -4332,21 +4332,16 @@ fn parse_font(
             crate::settings::utf16_retained(ctx, &mut value, "Rhino font localized face name")?;
         font.english_face_name =
             crate::settings::utf16_retained(ctx, &mut value, "Rhino font English face name")?;
-        let panose = chunk_at(data, value.position(), value.end(), archive, false)?;
-        if panose.typecode != ANONYMOUS || panose.short() {
-            return Err(FramingError::structural(
-                value.position(),
-                "font PANOSE wrapper is invalid",
-            ));
-        }
-        let mut bytes = BoundedReader::new(data, panose.body().start, panose.body().end)?;
-        if bytes.u8()? != 0x10 || bytes.remaining() != 10 {
+        let (panose, mut bytes, panose_version) =
+            anonymous(data, value.position()..value.end(), archive)?;
+        if panose_version.0 != 1 || panose_version.1 < 1 {
             return Err(FramingError::unsupported(
                 bytes.position(),
                 "font PANOSE version is unsupported",
             ));
         }
         font.panose = Some(bytes.array()?.into());
+        bytes.skip_remaining()?;
         warn_checksum(data, &panose, "font PANOSE", warnings)?;
         child_ranges.push(panose.range());
         value.skip(panose.next_offset() - value.position())?;

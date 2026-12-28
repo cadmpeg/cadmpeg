@@ -6664,7 +6664,7 @@ if minor >= 5:
   UTF-16 English family name
   UTF-16 localized face name
   UTF-16 English face name
-  anonymous packed version 1.0 PANOSE record: 10 × u8
+  anonymous chunk version 1.1 PANOSE record: 10 × u8 (`opennurbs_font.cpp:236-305`)
 if minor >= 6: u8 rich-text quartet member
 ```
 
