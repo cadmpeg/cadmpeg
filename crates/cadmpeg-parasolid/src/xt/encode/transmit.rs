@@ -1743,7 +1743,7 @@ fn write_points(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecEr
         let xmt = need(&sources.indices.points, &point.id, "point")?;
         let owner = optional_xmt(
             &sources.indices.vertices,
-            sources.owners.points.get(&point.id),
+            sources.owners.points.get(&point.id).copied(),
             "vertex",
         )?;
         let owner = sources.links.attachment(xmt, owner);
@@ -2313,7 +2313,7 @@ fn write_surfaces(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), Codec
             xmt,
             optional_xmt(
                 &sources.indices.faces,
-                sources.owners.surfaces.get(&surface.id),
+                sources.owners.surfaces.get(&surface.id).copied(),
                 "face",
             )?,
         );
@@ -2656,7 +2656,7 @@ fn write_curves(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecEr
             xmt,
             optional_xmt(
                 &sources.indices.edges,
-                sources.owners.curves.get(&curve.id),
+                sources.owners.curves.get(&curve.id).copied(),
                 "edge",
             )?,
         );
@@ -2906,15 +2906,6 @@ fn metres_vec(value: cadmpeg_ir::math::Point3, profile: &EmitterProfile<'_>) -> 
         metres(value.y, profile),
         metres(value.z, profile),
     ]
-}
-
-fn weighted_metres_vec(
-    value: cadmpeg_ir::math::Point3,
-    weight: f64,
-    profile: &EmitterProfile<'_>,
-) -> [f64; 3] {
-    [value.x, value.y, value.z]
-        .map(|coordinate| super::length::weighted_metres(coordinate, weight, profile.length_scale))
 }
 
 fn unique_knots(knots: &[f64]) -> Result<Vec<(f64, u16)>, CodecError> {

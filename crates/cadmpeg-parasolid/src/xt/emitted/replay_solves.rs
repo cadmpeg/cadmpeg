@@ -1683,7 +1683,7 @@ impl Budget {
         run: impl FnOnce() -> Result<T, E>,
         heap_bytes: impl FnOnce(&T) -> Option<u64>,
     ) -> Result<T, E> {
-        let Some(mut key) = key else {
+        let Some(key) = key else {
             return run();
         };
         let state = self.state.load(Ordering::Relaxed);

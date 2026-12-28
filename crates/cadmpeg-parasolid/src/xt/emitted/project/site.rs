@@ -3527,7 +3527,6 @@ impl<'a> RollingIndex<'a> {
     ) -> Option<()> {
         use cadmpeg_ir::geometry::{
             blends::BlendRadiusLaw, procedural_surfaces::ProceduralSurfaceDefinition,
-            SurfaceGeometry,
         };
         let blend = self.blends.get(id)?;
         let BlendRadiusLaw::Constant { signed_radius } = blend.radius() else {

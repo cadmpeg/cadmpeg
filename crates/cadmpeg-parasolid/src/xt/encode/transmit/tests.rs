@@ -9,11 +9,9 @@ use offset_fixture::offset;
 
 #[test]
 fn a_weighted_pole_beyond_the_real_range_is_refused() {
-    let poles = super::weighted_metres_vec(
-        cadmpeg_ir::math::Point3::new(1.0e300, 0.0, 0.0),
-        1.0e20,
-        &profile(),
-    );
+    let poles = [1.0e300, 0.0, 0.0].map(|coordinate| {
+        crate::xt::encode::length::weighted_metres(coordinate, 1.0e20, profile().length_scale)
+    });
     let mut out = super::Sink {
         bytes: Vec::new(),
         declared: None,
