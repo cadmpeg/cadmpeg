@@ -13,7 +13,8 @@ pub struct DesignHiddenOccurrence {
     pub stream: String,
     /// Record index of the hidden-occurrence record.
     pub record_index: u32,
-    /// Record index of the last occurrence carrier that the path names.
+    /// Record index of the last occurrence carrier that the path names, or of
+    /// the external occurrence for a part inside its design.
     pub target: u32,
     /// Record indexes of the other carriers of the path.
     pub ancestors: Vec<u32>,

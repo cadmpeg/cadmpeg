@@ -140,10 +140,10 @@ fn decode_stream_with_records(
     out
 }
 
-/// The occurrence a record hides, the occurrences that contain it, and the
-/// hidden part of it. A path member that is neither an occurrence carrier nor
-/// a component definition leaves the whole path unread: without that member
-/// the path would hide more than the record states.
+/// The last occurrence carrier of the path of a record, its other carriers,
+/// and what the record hides. A path member that is neither an occurrence
+/// carrier nor a component definition leaves the whole path unread: without
+/// that member the path would hide more than the record states.
 fn hidden_path(
     record: &[u8],
     occurrences: &BTreeSet<u32>,
@@ -257,7 +257,7 @@ impl HiddenBinding {
             note(
                 &self.order_assumed,
                 F3dLossCode::OccurrenceVisibilityOrderAssumed,
-                "hidden occurrence path(s) name an occurrence after the one that it contains; the decoder assumes that the record hides the occurrence inside all the others (DR-NNNN).",
+                "hidden occurrence path(s) name an occurrence after one that it contains; the decoder assumes that the record hides the occurrence inside all the others (DR-NNNN).",
             ),
         ]
         .into_iter()
@@ -413,12 +413,10 @@ pub(super) fn occurrences_of_paths(
         }
     }
     for (position, occurrence) in occurrences.iter().enumerate() {
-        let own = carrier_of(occurrence);
-        let candidates = own
-            .iter()
-            .filter_map(|identity| paths_of.get(identity))
-            .flatten()
-            .copied()
+        let candidates = carrier_of(occurrence)
+            .into_iter()
+            .filter_map(|own| Some((own.1, paths_of.get(&own)?)))
+            .flat_map(|(own, indexes)| indexes.iter().map(move |index| (*index, own)))
             .collect::<BTreeSet<_>>();
         if candidates.is_empty() {
             continue;
@@ -435,20 +433,14 @@ pub(super) fn occurrences_of_paths(
             current = &occurrences[next];
             ancestors.extend(carrier_of(current));
         }
-        for index in candidates {
+        for (index, own) in candidates {
             let path = &paths[index];
-            let of_path = |carrier: &u32| (path.stream, *carrier);
             if path
                 .carriers
                 .iter()
-                .map(of_path)
-                .all(|carrier| own.contains(&carrier) || ancestors.contains(&carrier))
+                .all(|carrier| *carrier == own || ancestors.contains(&(path.stream, *carrier)))
             {
-                let last = path
-                    .carriers
-                    .last()
-                    .is_some_and(|carrier| own.contains(&of_path(carrier)));
-                name(position, index, last);
+                name(position, index, path.carriers.last() == Some(&own));
             }
         }
     }

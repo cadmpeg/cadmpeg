@@ -106,7 +106,14 @@ fn a_named_ancestor_limits_the_hidden_instances_to_its_descendants() {
 #[test]
 fn a_path_in_any_order_hides_the_occurrence_inside_all_the_others() {
     let carriers = [carrier(30), carrier(40), carrier(50)];
-    for (target, ancestors) in [(50, [30, 40]), (50, [40, 30]), (40, [30, 50])] {
+    for (target, ancestors) in [
+        (50, [30, 40]),
+        (50, [40, 30]),
+        (40, [30, 50]),
+        (40, [50, 30]),
+        (30, [40, 50]),
+        (30, [50, 40]),
+    ] {
         let mut occurrences = vec![
             occurrence("outer", &carriers[2]),
             occurrence("middle", &carriers[1]),
@@ -130,18 +137,23 @@ fn a_path_in_any_order_hides_the_occurrence_inside_all_the_others() {
             [None, None, Some(false), None],
             "{target} {ancestors:?}"
         );
-        assert_eq!(
-            binding.order_assumed,
-            crate::loss::named_records::NamedRecords::from_iter([entry.id.as_str()])
-        );
-        assert_eq!(
-            binding
-                .losses()
-                .iter()
-                .map(|loss| loss.code.clone())
-                .collect::<Vec<_>>(),
-            [crate::loss::F3dLossCode::OccurrenceVisibilityOrderAssumed.kind()]
-        );
+        let codes = binding
+            .losses()
+            .iter()
+            .map(|loss| loss.code.clone())
+            .collect::<Vec<_>>();
+        if target == 30 {
+            assert!(codes.is_empty(), "{ancestors:?}");
+        } else {
+            assert_eq!(
+                codes,
+                [crate::loss::F3dLossCode::OccurrenceVisibilityOrderAssumed.kind()]
+            );
+            assert_eq!(
+                binding.order_assumed,
+                crate::loss::named_records::NamedRecords::from_iter([entry.id.as_str()])
+            );
+        }
     }
 }
 
@@ -366,6 +378,20 @@ fn a_root_instance_hides_its_existing_neutral_root_occurrence() {
         assert_eq!(occurrences[1].visible, Some(false));
         assert_eq!(binding.order_assumed.is_empty(), target == 30);
     }
+
+    occurrences[1].visible = None;
+    let binding = apply_hidden_occurrences(
+        &mut occurrences,
+        &parents(&[]),
+        &carriers,
+        &[],
+        &[hidden(60, &[50])],
+        &components,
+    );
+    assert!(occurrences
+        .iter()
+        .all(|occurrence| occurrence.visible.is_none()));
+    assert_eq!(binding.native.count(), 1, "a root is not inside itself");
 }
 
 #[test]
