@@ -48,7 +48,7 @@ pub(super) fn fit(
         _ => return None,
     };
     let mut evaluate = |curve: &CurveId, t| {
-        budget.samples = budget.samples.checked_sub(1)?;
+        budget.take_sample()?;
         let point = keep_refusal(
             &evaluation.refusal,
             evaluation

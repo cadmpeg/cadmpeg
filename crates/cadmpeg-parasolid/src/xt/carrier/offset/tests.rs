@@ -654,6 +654,79 @@ fn a_serialized_lane_on_an_offset_cylinder_continues_across_the_seam() {
     }
 }
 
+/// A blend whose spine is `spine`.
+fn blend_along(spine: cadmpeg_ir::geometry::SolvedCurveGeometry) -> (CadIr, SurfaceId) {
+    use cadmpeg_ir::geometry::blends::BlendCrossSection;
+    let mut ir = crate::test_support::intersection::intersection_on_blend(
+        0.25,
+        Some(1),
+        BlendCrossSection::Circular,
+    )
+    .expect("the blend fixture");
+    let blend = SurfaceId::mint("test:model:blend-surf#0").expect("identity grammar");
+    ir.geometry.curves[1].geometry = cadmpeg_ir::geometry::CurveGeometry::Solved(spine);
+    (ir, blend)
+}
+
+#[test]
+fn a_serialized_lane_on_a_blend_with_a_closed_spine_continues_across_the_seam() {
+    use std::f64::consts::TAU;
+    let circle = cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        10.0,
+    )
+    .expect("a circle");
+    let (ir, blend) = blend_along(cadmpeg_ir::geometry::SolvedCurveGeometry::Circle(circle));
+    let geometry = ir
+        .geometry
+        .surfaces
+        .iter()
+        .find(|surface| surface.id == blend)
+        .map(|surface| surface.geometry.clone())
+        .expect("the blend");
+    assert_eq!(
+        super::SupportParameterMaps::default().periods(&ir, &geometry),
+        [Some(TAU), None]
+    );
+    assert_lane_near(
+        &continued_lane(
+            &ir,
+            &blend,
+            vec![
+                Point2::new(0.24, 0.1),
+                Point2::new(0.03, 0.0),
+                Point2::new(TAU - 0.02, 0.0),
+                Point2::new(TAU - 0.24, 0.1),
+            ],
+        ),
+        &[
+            Point2::new(0.24, 0.1),
+            Point2::new(0.03, 0.0),
+            Point2::new(-0.02, 0.0),
+            Point2::new(-0.24, 0.1),
+        ],
+    );
+}
+
+#[test]
+fn a_blend_with_an_open_spine_has_no_parameter_period() {
+    let line = cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
+    .expect("a line");
+    let (ir, blend) = blend_along(cadmpeg_ir::geometry::SolvedCurveGeometry::Line(line));
+    assert_eq!(
+        super::surface_parameter_periods_with_index(
+            &cadmpeg_ir::index::ModelIndex::new_model_only(&ir),
+            &blend
+        ),
+        [None, None]
+    );
+}
+
 fn continued_lane(ir: &CadIr, surface: &SurfaceId, mut uv: Vec<Point2>) -> Vec<Point2> {
     let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
     cadmpeg_ir::geometry::periods::unwrap_lane(

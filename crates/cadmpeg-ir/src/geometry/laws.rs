@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
         bound = "R: JsonSchema + Serialize, V: JsonSchema + Serialize, P: JsonSchema + Serialize"
     )
 )]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub enum LawFormula<R = f64, V = Vector3, P = Point3> {
     /// The native null law, with no variables.
     Null {},
@@ -110,7 +110,7 @@ pub(super) const LAW_EXPRESSION_DEPTH_LIMIT: usize = 64;
         bound = "R: JsonSchema + Serialize, V: JsonSchema + Serialize, P: JsonSchema + Serialize"
     )
 )]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub struct LawSurfaceConstruction<R = f64, V = Vector3, P = Point3> {
     /// Legacy U and V parameter intervals; absent from modern layouts.
     #[serde(
@@ -140,7 +140,7 @@ pub struct LawSurfaceConstruction<R = f64, V = Vector3, P = Point3> {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub enum LawSurfaceTail<R = f64> {
     /// Selector 0; the surface record carries a solved NURBS cache, whose fit
     /// contract this tail states.

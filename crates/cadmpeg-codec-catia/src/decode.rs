@@ -214,7 +214,16 @@ fn merge_standard_with_wire(
                 },
             )?);
     }
-    standard.given_up.extend(fallback.given_up);
+    for mut part in fallback.given_up {
+        part.rename_released(ctx, |id| {
+            rewrite
+                .ids
+                .get(id)
+                .cloned()
+                .unwrap_or_else(|| id.to_owned())
+        })?;
+        standard.given_up.push(part);
+    }
     standard.admitted_model_entities += fallback.admitted_model_entities;
     if vertices > 0 || points > 0 {
         standard.report.losses.push(
@@ -486,6 +495,12 @@ struct FinishDecodeInputs<'input0, 'input1, 'input2, 'input3> {
     face_families: crate::face_family::FaceFamilies,
     fell_through: &'input2 [cadmpeg_ir::report::loss::LossNote],
     refusal: &'input3 mut crate::nurbs::LaneRefusals,
+}
+
+fn dropped_legacy_run_count(source_runs: usize, kept_runs: usize) -> Result<usize, CodecError> {
+    source_runs
+        .checked_sub(kept_runs)
+        .ok_or_else(|| CodecError::malformed("CATIA legacy run inventory exceeds source runs"))
 }
 
 fn finish_decode(
@@ -2333,6 +2348,8 @@ fn finish_decode(
             design_feature_transfer.sketches().count(),
         )));
     }
+    let dropped_legacy_run_count =
+        dropped_legacy_run_count(legacy_runs.len(), native.legacy_entity_runs.len())?;
     let unrestated_run_count = native
         .legacy_entity_runs
         .iter()
@@ -2342,13 +2359,24 @@ fn finish_decode(
                 .iter()
                 .any(|graph| graph.legacy_run == Some(run.catalog_offset))
         })
-        .count();
+        .count()
+        + dropped_legacy_run_count;
     if unrestated_run_count != 0 && !reads_product {
         report.losses.push((CatiaLossCode::HistoryLegacyRunsUnresolved).note(format!(
-            "{native_data} {} legacy design run(s) with {legacy_schema_program_count} complete compact schema program(s), containing {legacy_schema_identifier_count} complete identifier packet(s), and {legacy_entity_identity_count} source-ordered entity identity marker(s), comprising {legacy_identity_lead_81_count} lead-81, {legacy_identity_lead_82_count} lead-82, {legacy_identity_lead_83_count} lead-83, {legacy_identity_lead_84_count} lead-84, {legacy_identity_lead_e5_count} lead-E5, and {legacy_identity_lead_fd_count} lead-FD record(s), {legacy_field_count} schema field(s), including {legacy_text_field_count} text field(s), {legacy_relation_count} typed expression/signature pair(s), {legacy_synchronous_relation_count} synchronous and {legacy_asynchronous_relation_count} asynchronous update state(s), and {legacy_typed_value_count} typed value(s), including {legacy_named_value_count} named value(s); {} legacy parameter(s) transferred, while the relation owners and parameters of {unrestated_run_count} run(s) without an object graph remain unresolved.",
+            "{native_data} {} legacy design run(s) ({dropped_legacy_run_count} dropped without monotonic file offsets or identity leads) with {legacy_schema_program_count} complete compact schema program(s), containing {legacy_schema_identifier_count} complete identifier packet(s), and {legacy_entity_identity_count} source-ordered entity identity marker(s), comprising {legacy_identity_lead_81_count} lead-81, {legacy_identity_lead_82_count} lead-82, {legacy_identity_lead_83_count} lead-83, {legacy_identity_lead_84_count} lead-84, {legacy_identity_lead_e5_count} lead-E5, and {legacy_identity_lead_fd_count} lead-FD record(s), {legacy_field_count} schema field(s), including {legacy_text_field_count} text field(s), {legacy_relation_count} typed expression/signature pair(s), {legacy_synchronous_relation_count} synchronous and {legacy_asynchronous_relation_count} asynchronous update state(s), and {legacy_typed_value_count} typed value(s), including {legacy_named_value_count} named value(s); {} legacy parameter(s) transferred, while the relation owners and parameters of {unrestated_run_count} run(s) without an object graph remain unresolved.",
             native.legacy_entity_runs.len(),
             formula_transfer.legacy.parameters,
         )));
+    }
+    if design.unread_count() != 0 {
+        let count = design.unread_count();
+        report.losses.push(
+            CatiaLossCode::HistoryLegacyNamesUnresolved
+                .note(format!(
+                    "{count} legacy field(s) or reference(s) could not be restated verbatim (unnamed role, parallel lists, or malformed identifier)."
+                ))
+                .with_count(count),
+        );
     }
     if formula_transfer.legacy.unitless != 0 {
         report.losses.push(CatiaLossCode::HistoryLegacyInlineQuantityUnread.note(format!(

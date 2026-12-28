@@ -148,7 +148,7 @@ pub(super) fn native_tolerant_coedge_extension(
 }
 
 pub(super) fn member_run_loss(native: &F3dNative) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    cadmpeg_ir::codec::write::value_unwritable(
+    cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "writes these sketch headers without their member run: the written header form stores the reference list and the base-record slot",
         native

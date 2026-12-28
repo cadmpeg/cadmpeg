@@ -443,12 +443,14 @@ pub(in super::super) fn transfer_resolved_revolution_surfaces(
 #[cfg(test)]
 mod tests;
 
+type VertexOrbit = (CurveId, CurveGeometry, usize, String);
+
 fn admit_vertex_orbit_curves(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder,
     source_carriers: &mut SourceUnitCarriers,
-    orbits: Vec<(CurveId, CurveGeometry, usize, String)>,
+    orbits: Vec<VertexOrbit>,
     tag: &'static str,
 ) -> Result<usize, cadmpeg_core::CodecError> {
     let mut transferred = 0;
@@ -470,39 +472,34 @@ fn admit_vertex_orbit_curves(
     Ok(transferred)
 }
 
-pub(in super::super) fn transfer_resolved_revolution_vertex_orbit_curves(
+fn resolved_vertex_orbit_curves<S>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
-    ir: &mut CadIr,
-    annotations: &mut AnnotationBuilder,
-    source_carriers: &mut SourceUnitCarriers,
-) -> Result<usize, cadmpeg_core::CodecError> {
+    source_carriers: &SourceUnitCarriers,
+    namespace: &cadmpeg_ir::ids::IdentityNamespace,
+    label_kind: &str,
+    mut prepare: impl FnMut(
+        u32,
+        &crate::feature::definitions::FeatureDefinition,
+        &crate::placement::FeatureSectionTransform,
+    ) -> Result<Option<S>, cadmpeg_core::CodecError>,
+    build_curve: impl Fn(
+        &crate::placement::FeatureSectionTransform,
+        [f64; 2],
+        &S,
+    ) -> Result<Option<CurveGeometry>, cadmpeg_core::CodecError>,
+) -> Result<Vec<VertexOrbit>, cadmpeg_core::CodecError> {
     let mut pending = Vec::new();
     for transform in unique_section_transforms(&scan.features.section_transforms) {
         let Some(feature_id) = transform.feature_id else {
             continue;
         };
-        if feature_recipe(scan, feature_id)
-            != Some(crate::feature::operations::FeatureRecipeKind::Revolve)
-        {
-            continue;
-        }
         let Some(definition) =
             unique_feature_definition_for_transform(&scan.features.definitions, transform)
         else {
             continue;
         };
-        let extent = feature_revolution_extent(scan, feature_id);
-        let Some(axis) = revolution_axis_for_transfer(
-            ctx,
-            scan,
-            ir,
-            source_carriers,
-            feature_id,
-            (definition, transform),
-            extent,
-        )?
-        else {
+        let Some(state) = prepare(feature_id, definition, transform)? else {
             continue;
         };
         let Some(sketch_id) = model_sketch_id(scan, definition) else {
@@ -512,31 +509,71 @@ pub(in super::super) fn transfer_resolved_revolution_vertex_orbit_curves(
             connected_sketch_profile_vertices(ctx, source_carriers, &sketch_id)?
         {
             for (vertex_index, point) in vertices.iter().enumerate() {
-                let Some(geometry) = revolved_section_circle(transform, *point, &axis) else {
+                let Some(geometry) = build_curve(transform, *point, &state)? else {
                     continue;
                 };
-                let geometry = CurveGeometry::try_from(geometry)
-                    .map_err(cadmpeg_core::CodecError::malformed)?;
                 pending.push((
                     compose_checked::<CurveId>(
-                        &FEATURE_REVOLUTION_VERTEX_ORBIT,
+                        namespace,
                         format_args!(
                             "{feature_id}:profile{profile_index}:vertex{vertex_index}"
                         ),
                     )?,
                     geometry,
                     transform.offset,
-                    format!("FeatDefs:revolution#{feature_id}:profile{profile_index}:vertex{vertex_index}"),
+                    format!(
+                        "FeatDefs:{label_kind}#{feature_id}:profile{profile_index}:vertex{vertex_index}"
+                    ),
                 ));
             }
         }
     }
+    Ok(pending)
+}
+
+pub(in super::super) fn transfer_resolved_revolution_vertex_orbit_curves(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    scan: &ContainerScan,
+    ir: &mut CadIr,
+    annotations: &mut AnnotationBuilder,
+    source_carriers: &mut SourceUnitCarriers,
+) -> Result<usize, cadmpeg_core::CodecError> {
+    let orbits = resolved_vertex_orbit_curves(
+        ctx,
+        scan,
+        source_carriers,
+        &FEATURE_REVOLUTION_VERTEX_ORBIT,
+        "revolution",
+        |feature_id, definition, transform| {
+            if feature_recipe(scan, feature_id)
+                != Some(crate::feature::operations::FeatureRecipeKind::Revolve)
+            {
+                return Ok(None);
+            }
+            let extent = feature_revolution_extent(scan, feature_id);
+            revolution_axis_for_transfer(
+                ctx,
+                scan,
+                ir,
+                source_carriers,
+                feature_id,
+                (definition, transform),
+                extent,
+            )
+        },
+        |transform, point, axis| {
+            revolved_section_circle(transform, point, axis)
+                .map(CurveGeometry::try_from)
+                .transpose()
+                .map_err(cadmpeg_core::CodecError::malformed)
+        },
+    )?;
     admit_vertex_orbit_curves(
         ctx,
         ir,
         annotations,
         source_carriers,
-        pending,
+        orbits,
         "evaluated_revolution_profile_vertex_orbit",
     )
 }
@@ -549,49 +586,26 @@ pub(in super::super) fn transfer_resolved_extrusion_vertex_orbit_curves(
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<usize, cadmpeg_core::CodecError> {
     let schema_classes = crate::decode::sketch_transfer::recipe::FeatureSchemaClasses::new(scan);
-    let mut pending = Vec::new();
-    for transform in unique_section_transforms(&scan.features.section_transforms) {
-        let Some(feature_id) = transform.feature_id else {
-            continue;
-        };
-        if !feature_allows_linear_extrusion_with(scan, &schema_classes, feature_id) {
-            continue;
-        }
-        let Some(definition) =
-            unique_feature_definition_for_transform(&scan.features.definitions, transform)
-        else {
-            continue;
-        };
-        let Some(sketch_id) = model_sketch_id(scan, definition) else {
-            continue;
-        };
-        for (profile_index, vertices) in
-            connected_sketch_profile_vertices(ctx, source_carriers, &sketch_id)?
-        {
-            for (vertex_index, point) in vertices.iter().enumerate() {
-                let Some(geometry) = extruded_section_line(transform, *point) else {
-                    continue;
-                };
-                pending.push((
-                    compose_checked::<CurveId>(
-                        &FEATURE_EXTRUSION_VERTEX_ORBIT,
-                        format_args!(
-                            "{feature_id}:profile{profile_index}:vertex{vertex_index}"
-                        ),
-                    )?,
-                    geometry,
-                    transform.offset,
-                    format!("FeatDefs:extrusion#{feature_id}:profile{profile_index}:vertex{vertex_index}"),
-                ));
-            }
-        }
-    }
+    let orbits = resolved_vertex_orbit_curves(
+        ctx,
+        scan,
+        source_carriers,
+        &FEATURE_EXTRUSION_VERTEX_ORBIT,
+        "extrusion",
+        |feature_id, _, _| {
+            Ok(
+                feature_allows_linear_extrusion_with(scan, &schema_classes, feature_id)
+                    .then_some(()),
+            )
+        },
+        |transform, point, ()| Ok(extruded_section_line(transform, point)),
+    )?;
     admit_vertex_orbit_curves(
         ctx,
         ir,
         annotations,
         source_carriers,
-        pending,
+        orbits,
         "evaluated_extrusion_profile_vertex_orbit",
     )
 }

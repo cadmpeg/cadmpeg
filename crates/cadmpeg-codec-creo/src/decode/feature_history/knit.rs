@@ -3,8 +3,10 @@
 
 use super::super::sketch_ids::model_sketch_id;
 use super::super::uniqueness::unique_feature_profile_definition;
-use super::axes::model_feature_ids;
-use super::dependencies::{surface_merge_quilt_ids, surface_merge_quilt_state_offset};
+use super::axes::model_feature_order;
+use super::dependencies::{
+    preceding_other_producer, surface_merge_quilt_ids, surface_merge_quilt_state_offset,
+};
 use super::outputs::CommaList;
 use super::round::unique_positive_length;
 use super::selections::{faces_by_id, generated_entity_refs};
@@ -58,12 +60,9 @@ pub(in super::super) fn knit_class_100_operand_entity_ids(
             }
             seen.insert(entry.entity_id);
             let consumer_position = (table.offset, entry.offset, table_index, entry_index);
-            super::dependencies::preceding_other_producer(
-                tables,
-                feature_id,
-                entry.entity_id,
-                move |position| position < consumer_position,
-            )?;
+            preceding_other_producer(tables, feature_id, entry.entity_id, move |position| {
+                position < consumer_position
+            })?;
             ids.push(entry.entity_id);
         }
     }
@@ -108,7 +107,7 @@ pub(in super::super) fn knit_operand_surface_ids(
     let mut surface_ids = Vec::new();
     let mut seen = BTreeSet::new();
     for quilt_id in quilt_ids {
-        let producer = super::dependencies::preceding_other_producer(
+        let producer = preceding_other_producer(
             &scan.features.entity_tables,
             feature_id,
             *quilt_id,
@@ -151,15 +150,17 @@ pub(super) fn merge_operation(
             "creo:allfeatur:{namespace}#{feature_id}:{}",
             CommaList(&quilt_ids)
         );
-        let available_features = model_feature_ids(scan)?;
+        let available_features = model_feature_order(scan)?;
         let result_surface_ids = feature_result_surface_ids_by_feature(
             &scan.features.entity_tables,
             &scan.surfaces.rows,
         );
         match knit_operand_surface_ids(scan, feature_id, &quilt_ids) {
             Some(surface_ids) => match generated_entity_refs(
+                scan,
+                cadmpeg_ir::design::names::NameKind::Surface,
+                feature_id,
                 &surface_ids,
-                &scan.surfaces.rows,
                 &available_features,
                 &result_surface_ids,
             )? {

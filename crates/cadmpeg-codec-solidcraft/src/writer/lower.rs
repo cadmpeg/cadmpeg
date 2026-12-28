@@ -8,7 +8,7 @@ use cadmpeg_core::decode::{u64_from_index, ResourceLimits};
 use cadmpeg_core::graph::dependency_order;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::taken_names::TakenNames;
-use cadmpeg_ir::codec::write::{dependency_cycle_broken, parameter_flattened, parameter_renamed};
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::expr_eval::cache_value;
@@ -405,14 +405,16 @@ pub(super) fn lower_parameters(
             })
         },
     );
-    losses.extend(dependency_cycle_broken(
-        "SolidCraft",
-        "does not write the expressions of these parameters, each of which closes a cycle of \
+    losses.extend(
+        ListedExportLoss::DependencyCycleBroken.note(
+            "SolidCraft",
+            "does not write the expressions of these parameters, each of which closes a cycle of \
          parameter references",
-        table
-            .cycle_breaks()
-            .map(|index| parameters[index].id.to_string()),
-    ));
+            table
+                .cycle_breaks()
+                .map(|index| parameters[index].id.to_string()),
+        ),
+    );
     let entry = |index: usize, reason: &NoExpression<String>| {
         let id = &parameters[index].id;
         match reason {
@@ -421,7 +423,7 @@ pub(super) fn lower_parameters(
             NoExpression::ClosesCycle => format!("{id} (closes a cycle of references)"),
         }
     };
-    losses.extend(parameter_flattened(
+    losses.extend(ListedExportLoss::ParameterFlattened.note(
         "SolidCraft",
         "writes cached values for parameters",
         table.rows.iter().filter_map(|row| match &row.instead {
@@ -429,14 +431,16 @@ pub(super) fn lower_parameters(
             Some(reason) => Some(entry(row.index, reason)),
         }),
     ));
-    losses.extend(parameter_flattened(
-        "SolidCraft",
-        "omits parameters without a writable expression or usable cache",
-        table
-            .omitted
-            .iter()
-            .map(|(index, reason)| entry(*index, reason)),
-    ));
+    losses.extend(
+        ListedExportLoss::ParameterFlattened.note(
+            "SolidCraft",
+            "omits parameters without a writable expression or usable cache",
+            table
+                .omitted
+                .iter()
+                .map(|(index, reason)| entry(*index, reason)),
+        ),
+    );
     table.rows.sort_unstable_by_key(|row| row.index);
     let mut measures = Vec::new();
     let mut renamed = Vec::new();
@@ -464,12 +468,12 @@ pub(super) fn lower_parameters(
             unit: super::parameter_unit(parameter).map(UnitSymbol::name),
         });
     }
-    losses.extend(parameter_flattened(
+    losses.extend(ListedExportLoss::ParameterFlattened.note(
         "SolidCraft",
         "replaces measures with cached literals in parameters",
         measures,
     ));
-    losses.extend(parameter_renamed(
+    losses.extend(ListedExportLoss::ParameterRenamed.note(
         "SolidCraft",
         "renames parameters",
         renamed,
@@ -689,11 +693,14 @@ pub(super) fn lower(ir: &CadIr) -> Result<LoweredDesign, CodecError> {
         if let Some(Dimension::Parameter(parameter) | Dimension::Negated(parameter)) =
             &feature.suppressed
         {
-            lineage.losses.get_mut().extend(parameter_flattened(
-                "SolidCraft",
-                "writes fixed suppression for parameter and feature",
-                [format!("{parameter} -> {id}")],
-            ));
+            lineage
+                .losses
+                .get_mut()
+                .extend(ListedExportLoss::ParameterFlattened.note(
+                    "SolidCraft",
+                    "writes fixed suppression for parameter and feature",
+                    [format!("{parameter} -> {id}")],
+                ));
         }
         let target = u64_from_index(features.len()) + 1;
         lineage.features.insert(id, target);

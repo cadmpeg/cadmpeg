@@ -3337,8 +3337,9 @@ representation may list a supported triangulated item directly or through a
 tessellated geometric set. A product-linked shape representation supplies a
 declaration. CADIR seeds the product-linked representation set from
 `SHAPE_DEFINITION_REPRESENTATION` whose definition is a
-`PRODUCT_DEFINITION_SHAPE`, then follows the undirected endpoint graph of
-`SHAPE_REPRESENTATION_RELATIONSHIP` records. A plain
+`PRODUCT_DEFINITION_SHAPE`, then follows the undirected endpoint graph of untransformed
+`SHAPE_REPRESENTATION_RELATIONSHIP` records (`REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION`
+links are excluded, consistent with product ownership resolution). A plain
 `REPRESENTATION_RELATIONSHIP` does not extend this set. This remains true when
 its endpoints are shape representations, because the generic relationship
 does not assign product ownership. A complex typed instance uses the endpoint
@@ -3402,9 +3403,11 @@ set in that state belongs to no presentation.
 CADIR placement admission requires the location reference to resolve to an
 `AXIS2_PLACEMENT_3D` whose location is a valid three-dimensional point. A
 missing slot, wrong entity type, or invalid placement location is unresolved.
-In that case, the leaf remains in its inherited or source coordinate frame, the
-repositioned wrapper remains native data, and
-`tessellation.placement-unresolved` is recorded. The decoder never substitutes
+In that case, the leaf remains in its inherited or source coordinate frame
+(an unresolved inner repositioning does not apply an outer placement alone; a
+valid inner placement remains valid for its own occurrence), the repositioned
+wrapper remains native data, and `tessellation.placement-unresolved` is
+recorded. The decoder never substitutes
 an identity placement or selects a placement by source order. A Part 21
 reference to an absent local instance is a structural reference error and does
 not reach this decoder decision.

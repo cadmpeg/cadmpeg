@@ -3,9 +3,6 @@
 
 #![allow(clippy::default_trait_access)]
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::declared_measures::{
     DeclaredMeasure, DeclaredQuantity, DeclaredTarget, MeasureBasis,
 };
@@ -15,7 +12,6 @@ use cadmpeg_ir::CadIr;
 use crate::test_support::exchange::{decode_inline, decode_source};
 use crate::test_support::validated_part::{part, validation_property, Item, PartBody};
 use crate::test_support::{assert_valid, reports_loss, retains_record_number};
-use crate::StepCodec;
 
 const CUBE: PartBody = PartBody::Solid {
     min: [0.0; 3],
@@ -439,14 +435,16 @@ fn validation_unit_conversion_refuses_nonfinite_quantities() {
     let source = tessellation_fixture()
         .replace("SI_UNIT(.MILLI.,.METRE.)", "SI_UNIT($,.METRE.)")
         .replace("AREA_MEASURE(50.)", "AREA_MEASURE(1.E308)");
-    let error = StepCodec::default()
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect_err("area overflows its unit conversion");
+    let result = decode_source(&source);
+    assert!(!result.ir().geometry.bodies.is_empty());
+    assert!(of_property(result.ir(), 41).is_empty());
+    assert!(retains_record_number(result.ir(), 43));
     assert!(
-        error
-            .to_string()
-            .contains("not finite after unit conversion"),
-        "{error}"
+        result.report().losses.iter().any(|loss| {
+            gives_up(&loss.code) && loss.message.contains("not finite after unit conversion")
+        }),
+        "{:#?}",
+        result.report().losses
     );
 }
 
@@ -693,6 +691,34 @@ fn reversed_composite_aspect_keeps_direction_assumed_loss() {
         result.report().losses.iter().any(|loss| {
             loss.code == crate::loss::StepLossCode::PmiAspectDirectionAssumed.kind()
         }),
+        "losses={:#?}",
+        result.report().losses
+    );
+}
+
+#[test]
+fn non_finite_scaled_validation_measure_drops_item_not_file() {
+    let part = part(&[CUBE]);
+    let validation = validation_property(
+        &part,
+        1000,
+        part.shape,
+        &[Item::Volume("volume measure", 1.0e305)],
+    );
+    let source = format!(
+        "{}{validation}",
+        part.records
+            .replace("SI_UNIT(.MILLI.,.METRE.)", "SI_UNIT($,.METRE.)",)
+    );
+    let result = decode_inline(&source);
+    assert!(!result.ir().geometry.bodies.is_empty());
+    assert!(of_property(result.ir(), 1000).is_empty());
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains("not finite after unit conversion")),
         "losses={:#?}",
         result.report().losses
     );

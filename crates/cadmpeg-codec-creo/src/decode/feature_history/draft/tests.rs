@@ -223,10 +223,12 @@ fn thicken_operation_names_present_source_surface_as_generated() {
         20,
         1,
     ));
-    scan.features.rows.push(crate::test_support::feature_row(
-        10,
-        Some(SchemaClass::Surface),
-    ));
+    for feature_id in [10, 20] {
+        scan.features.rows.push(crate::test_support::feature_row(
+            feature_id,
+            Some(SchemaClass::Surface),
+        ));
+    }
     scan.features
         .entity_tables
         .push(crate::feature::entity::FeatureEntityTable::new(

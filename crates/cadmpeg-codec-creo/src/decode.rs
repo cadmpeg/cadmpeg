@@ -33,6 +33,7 @@ mod native_records;
 mod operation;
 mod parameter;
 pub(crate) mod pmi;
+mod producer_index;
 mod quadratic;
 mod records;
 mod section;

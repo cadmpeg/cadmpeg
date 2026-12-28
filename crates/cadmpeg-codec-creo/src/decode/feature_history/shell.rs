@@ -9,7 +9,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::scalar::PositiveLength;
 
-use super::axes::model_feature_ids;
+use super::axes::model_feature_order;
 use super::knit::{
     feature_result_surface_ids, feature_result_surface_ids_by_feature, thicken_plane_offset,
 };
@@ -52,9 +52,11 @@ pub(super) fn removed_faces(
         return Ok((Faces::Unread, false));
     };
     let faces = generated_entity_refs(
+        scan,
+        cadmpeg_ir::design::names::NameKind::Surface,
+        feature_id,
         &[id],
-        &scan.surfaces.rows,
-        &model_feature_ids(scan)?,
+        &model_feature_order(scan)?,
         &feature_result_surface_ids_by_feature(&scan.features.entity_tables, &scan.surfaces.rows),
     )?;
     Ok(faces.map_or((Faces::Unread, false), |faces| {

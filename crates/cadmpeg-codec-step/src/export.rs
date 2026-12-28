@@ -5380,7 +5380,7 @@ impl<'a> Builder<'a> {
                 });
         }
         self.approximations
-            .fit_requests_ahead_with_workers(&walker.requests, workers);
+            .fit_requests_ahead_with_workers(walker.requests.iter().copied(), workers);
     }
 
     #[cfg(test)]
@@ -6590,25 +6590,27 @@ impl Builder<'_> {
     fn drop_non_finite(&mut self) {
         let dropped = self.emitter.drop_non_finite();
         let carriers = std::mem::take(&mut self.non_finite_carriers);
-        self.losses
-            .extend(cadmpeg_ir::codec::write::value_unwritable(
+        self.losses.extend(
+            cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
                 "STEP",
                 "leaves out the geometry carriers that need a non-finite real, which Part 21 \
              cannot state",
                 carriers,
-            ));
-        self.losses
-            .extend(cadmpeg_ir::codec::write::value_unwritable(
+            ),
+        );
+        self.losses.extend(
+            cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
                 "STEP",
                 "writes no construction for the procedural geometry that needs a non-finite real, \
              which Part 21 cannot state",
                 self.non_finite_constructions.iter().cloned(),
-            ));
+            ),
+        );
         let (owned, unowned): (Vec<_>, Vec<_>) = dropped
             .iter()
             .partition(|instance| instance.record.is_some());
-        self.losses
-            .extend(cadmpeg_ir::codec::write::value_unwritable(
+        self.losses.extend(
+            cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
                 "STEP",
                 "leaves out the records whose instances hold or need a non-finite real, which \
              Part 21 cannot state",
@@ -6618,16 +6620,18 @@ impl Builder<'_> {
                     .collect::<BTreeSet<_>>()
                     .into_iter()
                     .map(str::to_owned),
-            ));
-        self.losses
-            .extend(cadmpeg_ir::codec::write::value_unwritable(
+            ),
+        );
+        self.losses.extend(
+            cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
                 "STEP",
                 "leaves out the instances of the file's own structure that hold or need a \
              non-finite real, which Part 21 cannot state",
                 unowned
                     .iter()
                     .map(|instance| format!("#{} {}", instance.name.0, instance.tally)),
-            ));
+            ),
+        );
     }
 
     fn finish(self) -> (StepWriteOutcome, Emitter) {

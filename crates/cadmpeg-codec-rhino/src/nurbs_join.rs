@@ -138,7 +138,7 @@ pub(crate) fn join_nurbs_segments(
     segments: &[NurbsCurve],
     offset: usize,
 ) -> Result<NurbsJoin, GeometryError> {
-    let Some(degree) = segments.iter().map(NurbsCurve::degree).max() else {
+    let Some(degree) = segments.iter().map(|segment| segment.degree()).max() else {
         return Err(error(offset, "polycurve has no segments"));
     };
     if degree == 0 {

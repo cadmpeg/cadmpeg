@@ -3299,7 +3299,8 @@ pub(super) fn project(
         let transform_valid =
             subfigure_definition_transform_valid(entry, &entries, &records, global, ctx)?;
         if target_valid && transform_valid && !cyclic_instances.contains(sequence) {
-            decoded.insert(*sequence);
+            // Leave valid Type 430 instances out of `decoded` so the reader
+            // reports EntityRetainedUnprojected until neutral copies are emitted.
         } else {
             super::push_entity_finding(
                 &mut losses,
@@ -3418,9 +3419,9 @@ pub(super) fn project(
                     "solid-assembly use flag, form, members, transforms, or acyclicity is invalid"
                 ),
             );
-            continue;
         }
-        decoded.insert(*sequence);
+        // Leave valid Type 184 assemblies out of `decoded` so the reader
+        // reports EntityRetainedUnprojected until neutral trees are emitted.
     }
 
     let placement_rejections = subfigures::project(
@@ -3439,5 +3440,6 @@ pub(super) fn project(
 }
 
 mod subfigures;
+pub(crate) use subfigures::definition_member_pointers;
 #[cfg(test)]
 mod tests;

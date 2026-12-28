@@ -59,15 +59,21 @@ pub(super) fn standard_face_count(
 ///
 /// The count is available without solving trim incidence or mesh topology,
 /// so it can gate the independent `0x60` support-table walk.
+fn selected_standard_edge_tables(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+) -> Result<Option<EdgeTables>, CodecError> {
+    let Some(face_run) = selected_standard_run(ctx, bytes)? else {
+        return Ok(None);
+    };
+    Ok(parse_standard_edge_tables(bytes, face_run.after_faces()))
+}
+
 pub(crate) fn standard_edge_count(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
 ) -> Result<Option<usize>, CodecError> {
-    let Some(face_run) = selected_standard_run(ctx, bytes)? else {
-        return Ok(None);
-    };
-    let after_faces = face_run.after_faces();
-    Ok(parse_standard_edge_tables(bytes, after_faces).map(|tables| tables.rows.len()))
+    Ok(selected_standard_edge_tables(ctx, bytes)?.map(|tables| tables.rows.len()))
 }
 
 pub(crate) fn fbb_only_edge_count(bytes: &[u8]) -> Option<usize> {
@@ -205,11 +211,7 @@ pub(super) fn standard_vertex_points(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
 ) -> Result<Option<Vec<FinitePoint3>>, CodecError> {
-    let Some(face_run) = selected_standard_run(ctx, bytes)? else {
-        return Ok(None);
-    };
-    let after_faces = face_run.after_faces();
-    Ok(parse_standard_edge_tables(bytes, after_faces)
+    Ok(selected_standard_edge_tables(ctx, bytes)?
         .and_then(|tables| parse_vertex_table(bytes, tables.vertex_table)))
 }
 
@@ -284,6 +286,36 @@ fn tables_of_one_width(
     solutions.next().is_none().then_some(solution)
 }
 
+pub(crate) fn read_edge_table_rows(
+    bytes: &[u8],
+    position: &mut usize,
+    handle_width: usize,
+    rows: &mut Vec<Vec<u32>>,
+) -> Option<usize> {
+    *position += 2;
+    let count = parse_count(bytes, position)?;
+    for _ in 0..count {
+        if bytes.get(*position) != Some(&0x02) {
+            return None;
+        }
+        *position += 1;
+        let arity = parse_count(bytes, position)?;
+        if arity < 2 {
+            return None;
+        }
+        if arity > bytes.get(*position..).map_or(0, <[u8]>::len) / handle_width {
+            return None;
+        }
+        let mut handles = Vec::new();
+        for _ in 0..arity {
+            handles.push(read_handle(bytes, *position, handle_width)?);
+            *position += handle_width;
+        }
+        rows.push(handles);
+    }
+    Some(count)
+}
+
 pub(super) fn parse_fbb_edge_tables_width(
     bytes: &[u8],
     mut position: usize,
@@ -302,27 +334,7 @@ pub(super) fn parse_fbb_edge_tables_width(
         if kind != expected_kind {
             return None;
         }
-        position += 2;
-        let count = parse_count(bytes, &mut position)?;
-        for _ in 0..count {
-            if bytes.get(position) != Some(&0x02) {
-                return None;
-            }
-            position += 1;
-            let arity = parse_count(bytes, &mut position)?;
-            if arity < 2 {
-                return None;
-            }
-            if arity > bytes.get(position..).map_or(0, <[u8]>::len) / handle_width {
-                return None;
-            }
-            let mut handles = Vec::new();
-            for _ in 0..arity {
-                handles.push(read_handle(bytes, position, handle_width)?);
-                position += handle_width;
-            }
-            rows.push(handles);
-        }
+        read_edge_table_rows(bytes, &mut position, handle_width, &mut rows)?;
         if table_count == 0 {
             first_table_rows = rows.len();
         }
@@ -711,27 +723,7 @@ fn parse_standard_edge_tables_width(
         if !matches!(kind, 0x01 | 0x02) {
             return None;
         }
-        position += 2;
-        let count = parse_count(bytes, &mut position)?;
-        for _ in 0..count {
-            if bytes.get(position) != Some(&0x02) {
-                return None;
-            }
-            position += 1;
-            let arity = parse_count(bytes, &mut position)?;
-            if arity < 2 {
-                return None;
-            }
-            if arity > bytes.get(position..).map_or(0, <[u8]>::len) / handle_width {
-                return None;
-            }
-            let mut handles = Vec::new();
-            for _ in 0..arity {
-                handles.push(read_handle(bytes, position, handle_width)?);
-                position += handle_width;
-            }
-            rows.push(handles);
-        }
+        let count = read_edge_table_rows(bytes, &mut position, handle_width, &mut rows)?;
         let family = edge_delimiter_family(bytes, position)?;
         let compact = handle_width == 1 && first_table_rows.is_none() && kind == 0x01 && count > 0;
         let first_table_rows = *first_table_rows.get_or_insert(rows.len());

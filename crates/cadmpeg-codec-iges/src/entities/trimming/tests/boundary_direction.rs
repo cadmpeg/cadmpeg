@@ -307,7 +307,15 @@ fn a_band_with_a_bare_closed_hole_resolves_its_hole_and_rings() {
 fn an_invalid_face_charges_no_unresolved_winding_for_its_valid_boundaries() {
     let result = crate::test_support::decode(ring_band_with_bare_hole_file(false));
     let losses = &result.report().losses;
-    assert!(result.ir().geometry.faces.is_empty());
+    assert_eq!(result.ir().geometry.faces.len(), 1);
+    assert!(
+        matches!(
+            result.ir().geometry.faces[0].loops,
+            cadmpeg_ir::topology::FaceLoops::PartialClassified { .. }
+        ),
+        "{:?}",
+        result.ir().geometry.faces[0].loops
+    );
     assert!(
         losses.iter().any(|loss| {
             crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)

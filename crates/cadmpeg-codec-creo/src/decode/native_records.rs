@@ -258,8 +258,26 @@ fn serialize_reference_planes<S: serde::Serializer>(
     };
     let mut map = serializer.serialize_map(Some(2))?;
     map.serialize_entry("reference_plane_entity_ids", &ReferencePlaneIds(planes))?;
-    map.serialize_entry("reference_plane_rows", &ReferencePlaneRows(rows))?;
+    map.serialize_entry(
+        "reference_plane_rows",
+        &ProjectSeq(rows, |row| CreoSketchReferencePlane {
+            plane_entity_id: row.plane_entity_id,
+            reference_type: row.reference_type,
+            external_reference_id: row.external_reference_id,
+            segment_id: row.segment_id,
+            sub_index: row.sub_index,
+            reference_flip: row.reference_flip.map(super::sketch_ids::binary_flag_value),
+        }),
+    )?;
     map.end()
+}
+
+pub(super) struct ProjectSeq<'a, T, U: Serialize>(pub(super) &'a [T], pub(super) fn(&'a T) -> U);
+
+impl<T, U: Serialize> Serialize for ProjectSeq<'_, T, U> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.0.iter().map(self.1))
+    }
 }
 
 struct ReferencePlaneIds<'a>(&'a ReferencePlanes);
@@ -267,21 +285,6 @@ struct ReferencePlaneIds<'a>(&'a ReferencePlanes);
 impl Serialize for ReferencePlaneIds<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_seq(self.0.entity_ids())
-    }
-}
-
-struct ReferencePlaneRows<'a>(&'a [crate::feature::definitions::FeatureSectionReferencePlane]);
-
-impl Serialize for ReferencePlaneRows<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.iter().map(|row| CreoSketchReferencePlane {
-            plane_entity_id: row.plane_entity_id,
-            reference_type: row.reference_type,
-            external_reference_id: row.external_reference_id,
-            segment_id: row.segment_id,
-            sub_index: row.sub_index,
-            reference_flip: row.reference_flip.map(super::sketch_ids::binary_flag_value),
-        }))
     }
 }
 
@@ -314,29 +317,14 @@ pub(super) struct CreoFeatureParameterFrame<'a> {
 #[derive(Serialize)]
 pub(super) struct CreoFeatureOutline<'a> {
     pub(super) phase: &'static str,
-    #[serde(serialize_with = "serialize_feature_outline_values")]
-    pub(super) local_values: &'a [crate::feature::definitions::DecodedField<Option<f64>>],
-    #[serde(serialize_with = "serialize_feature_outline_bodies")]
-    pub(super) local_value_bodies: &'a [crate::feature::definitions::DecodedField<Option<f64>>],
+    pub(super) local_values:
+        ProjectSeq<'a, crate::feature::definitions::DecodedField<Option<f64>>, Option<f64>>,
+    pub(super) local_value_bodies: ProjectSeq<
+        'a,
+        crate::feature::definitions::DecodedField<Option<f64>>,
+        NativeBytes<&'a [u8]>,
+    >,
     pub(super) offset: usize,
-}
-
-fn serialize_feature_outline_values<S: serde::Serializer>(
-    fields: &[crate::feature::definitions::DecodedField<Option<f64>>],
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    serializer.collect_seq(fields.iter().map(|field| field.value))
-}
-
-fn serialize_feature_outline_bodies<S: serde::Serializer>(
-    fields: &[crate::feature::definitions::DecodedField<Option<f64>>],
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    serializer.collect_seq(
-        fields
-            .iter()
-            .map(|field| NativeBytes::from(field.body.as_slice())),
-    )
 }
 
 #[derive(Serialize)]
@@ -498,10 +486,10 @@ pub(super) struct CreoSketchEquation {
 }
 
 #[derive(Serialize)]
-pub(super) struct CreoSketchSegment {
+pub(super) struct CreoSketchSegment<K, P> {
     pub(super) external_id: u32,
-    pub(super) kind: &'static str,
-    pub(super) point_ids: [u32; 2],
+    pub(super) kind: K,
+    pub(super) point_ids: P,
     pub(super) center_id: Option<u32>,
     pub(super) directions: [Option<u32>; 3],
     pub(super) arc_orientation: Option<u32>,
@@ -511,6 +499,8 @@ pub(super) struct CreoSketchSegment {
     pub(super) body: NativeBytes<Vec<u8>>,
     pub(super) offset: usize,
 }
+
+pub(super) type CreoSketchOpaqueSegment = CreoSketchSegment<u32, [Option<u32>; 2]>;
 
 #[derive(Serialize)]
 pub(super) struct CreoSketchCircleSegment {
@@ -562,21 +552,6 @@ pub(super) struct CreoSketchConicSegment {
     pub(super) center_id: u32,
     pub(super) first_coefficient_ref: u32,
     pub(super) second_coefficient_ref: u32,
-    pub(super) offset: usize,
-}
-
-#[derive(Serialize)]
-pub(super) struct CreoSketchOpaqueSegment {
-    pub(super) external_id: u32,
-    pub(super) kind: u32,
-    pub(super) point_ids: [Option<u32>; 2],
-    pub(super) center_id: Option<u32>,
-    pub(super) directions: [Option<u32>; 3],
-    pub(super) arc_orientation: Option<u32>,
-    pub(super) vertical_horizontal_constraint: Option<u32>,
-    pub(super) radius_dimension_id: Option<u32>,
-    pub(super) secondary_radius_dimension_id: Option<u32>,
-    pub(super) body: NativeBytes<Vec<u8>>,
     pub(super) offset: usize,
 }
 
@@ -680,10 +655,9 @@ pub(super) struct CreoCurveExpressionAssignment<'a> {
 pub(super) struct CreoCurveExpressionSolveBlock<'a> {
     pub(super) equations: Vec<CreoCurveExpressionEquation<'a>>,
     pub(super) assignments: Vec<CreoCurveExpressionAssignment<'a>>,
-    #[serde(serialize_with = "serialize_curve_expression_unknown_names")]
-    pub(super) variables: &'a [crate::curve::SolveUnknown],
-    #[serde(serialize_with = "serialize_curve_expression_unknown_solutions")]
-    pub(super) solutions: &'a [crate::curve::SolveUnknown],
+    pub(super) variables: ProjectSeq<'a, crate::curve::SolveUnknown, &'a String>,
+    pub(super) solutions:
+        ProjectSeq<'a, crate::curve::SolveUnknown, &'a Option<crate::curve::CurveExpressionValue>>,
     pub(super) offset: usize,
     pub(super) for_offset: usize,
 }
@@ -694,20 +668,6 @@ pub(super) struct CreoCurveExpressionEquation<'a> {
     pub(super) right: &'a str,
     pub(super) dependencies: &'a [String],
     pub(super) offset: usize,
-}
-
-fn serialize_curve_expression_unknown_names<S: serde::Serializer>(
-    unknowns: &[crate::curve::SolveUnknown],
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    serializer.collect_seq(unknowns.iter().map(|unknown| &unknown.name))
-}
-
-fn serialize_curve_expression_unknown_solutions<S: serde::Serializer>(
-    unknowns: &[crate::curve::SolveUnknown],
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    serializer.collect_seq(unknowns.iter().map(|unknown| &unknown.solution))
 }
 
 #[derive(Debug, Serialize)]
@@ -810,43 +770,20 @@ pub(super) struct CreoFc05CylinderCapPairRecord<'a> {
     pub(super) source_section: &'a str,
 }
 
-struct CapEdgeValues<'a, T> {
-    edges: &'a [crate::curve::Fc05CapEdge],
-    value: fn(&crate::curve::Fc05CapEdge) -> T,
-}
-
-impl<T: serde::Serialize> serde::Serialize for CapEdgeValues<'_, T> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.edges.iter().map(|edge| (self.value)(edge)))
-    }
-}
-
 fn serialize_cap_edges<S: serde::Serializer>(
     edges: &[crate::curve::Fc05CapEdge],
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
     use serde::ser::SerializeMap;
     let mut map = serializer.serialize_map(Some(3))?;
-    map.serialize_entry(
-        "curve_ids",
-        &CapEdgeValues {
-            edges,
-            value: |edge| edge.curve_id,
-        },
-    )?;
+    map.serialize_entry("curve_ids", &ProjectSeq(edges, |edge| edge.curve_id))?;
     map.serialize_entry(
         "cap_plane_ids",
-        &CapEdgeValues {
-            edges,
-            value: |edge| edge.cap_plane_id,
-        },
+        &ProjectSeq(edges, |edge| edge.cap_plane_id),
     )?;
     map.serialize_entry(
         "curve_cap_ordinates_row_frame",
-        &CapEdgeValues {
-            edges,
-            value: |edge| edge.cap_ordinate_row_frame,
-        },
+        &ProjectSeq(edges, |edge| edge.cap_ordinate_row_frame),
     )?;
     map.end()
 }

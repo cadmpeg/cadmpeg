@@ -32,15 +32,15 @@ impl Spline for NurbsCurve {
     type Pole = Point3;
 
     fn degree(&self) -> u32 {
-        self.degree()
+        self.0.degree()
     }
 
     fn periodic(&self) -> bool {
-        self.periodic()
+        self.0.periodic()
     }
 
     fn knots(&self) -> &[f64] {
-        self.knots().as_slice()
+        self.0.knots().as_slice()
     }
 
     fn pole_count(&self) -> usize {
@@ -58,15 +58,15 @@ impl Spline for PcurveNurbs {
     type Pole = Point2;
 
     fn degree(&self) -> u32 {
-        self.degree()
+        self.0.degree()
     }
 
     fn periodic(&self) -> bool {
-        self.periodic()
+        self.0.periodic()
     }
 
     fn knots(&self) -> &[f64] {
-        self.knots().as_slice()
+        self.0.knots().as_slice()
     }
 
     fn pole_count(&self) -> usize {
