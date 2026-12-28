@@ -74,10 +74,9 @@ pub(crate) struct Loop {
 
 impl Loop {
     #[cfg(test)]
-    pub(crate) fn new(
+    pub(crate) fn from_test_ring(
         face_id: Option<NonZeroU32>,
         half_edges: Vec<HalfEdgeId>,
-        graph: &[HalfEdge],
     ) -> Option<Self> {
         if half_edges.is_empty() {
             return None;
@@ -86,19 +85,6 @@ impl Loop {
         sorted.sort_unstable();
         if sorted.windows(2).any(|pair| pair[0] == pair[1]) {
             return None;
-        }
-        for (id, next) in half_edges.iter().zip(half_edges.iter().cycle().skip(1)) {
-            let index = graph.binary_search_by_key(id, |edge| edge.id).ok()?;
-            let repeated = index
-                .checked_sub(1)
-                .and_then(|before| graph.get(before))
-                .into_iter()
-                .chain(graph.get(index + 1))
-                .any(|neighbour| neighbour.id == *id);
-            let edge = &graph[index];
-            if repeated || edge.face_id != face_id || edge.next != Some(*next) {
-                return None;
-            }
         }
         Some(Self {
             face_id,
@@ -664,15 +650,13 @@ fn parameter_face_endpoints(
 }
 
 fn points_match(left: [f64; 2], right: [f64; 2]) -> bool {
-    const ENDPOINT_TOLERANCE: f64 = 1.0e-5;
-    let scale = left[0]
-        .abs()
-        .max(left[1].abs())
-        .max(right[0].abs())
-        .max(right[1].abs())
-        .max(1.0);
-    let tolerance = ENDPOINT_TOLERANCE * scale;
-    (left[0] - right[0]).abs() <= tolerance && (left[1] - right[1]).abs() <= tolerance
+    const ENDPOINT_ABS_TOLERANCE: f64 = 1.0e-5;
+    const ENDPOINT_REL_TOLERANCE: f64 = 1.0e-8;
+    (0..2).all(|axis| {
+        let scale = left[axis].abs().max(right[axis].abs());
+        let tolerance = ENDPOINT_ABS_TOLERANCE.max(ENDPOINT_REL_TOLERANCE * scale);
+        (left[axis] - right[axis]).abs() <= tolerance
+    })
 }
 
 pub(crate) fn extend_component_curves(

@@ -3,7 +3,7 @@
 use crate::test_support::positional_cylinder_frame;
 use cadmpeg_ir::scalar::PositiveLength;
 
-use crate::surface::cylinder_frame_readers::unique_positional_cylinder_frame;
+use crate::surface::cylinder_frame_readers::positional_cylinder_frames_agree;
 use crate::surface::PositionalCylinderFrame;
 
 #[test]
@@ -111,10 +111,7 @@ fn positional_cylinder_frame_rejects_conflicting_grammar_candidates() {
         2.0,
         Some(8.0),
     );
-    assert_eq!(
-        unique_positional_cylinder_frame([first, first]),
-        Some(first)
-    );
+    assert!(positional_cylinder_frames_agree(first, first));
 
     let conflicting = positional_cylinder_frame(
         first.frame().origin(),
@@ -123,7 +120,7 @@ fn positional_cylinder_frame_rejects_conflicting_grammar_candidates() {
         3.0,
         first.length().map(PositiveLength::get),
     );
-    assert_eq!(unique_positional_cylinder_frame([first, conflicting]), None);
+    assert!(!positional_cylinder_frames_agree(first, conflicting));
 }
 
 #[test]

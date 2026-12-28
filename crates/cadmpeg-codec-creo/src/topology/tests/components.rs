@@ -146,28 +146,31 @@ fn scoped_nonvisible_successors_stop_when_returns_to_path_is_ambiguous() {
 
 #[test]
 fn scoped_nonvisible_successors_scale_endpoint_tolerance_with_coordinate_magnitude() {
-    let face = std::num::NonZeroU32::new(10);
-    let mut start = row(1, 0);
-    start.faces = [face, std::num::NonZeroU32::new(20)];
-    start.next_edges = [2, 0];
-    let mut middle = row(2, 0);
-    middle.faces = [face, std::num::NonZeroU32::new(30)];
-    middle.next_edges = [0, 0];
-    let mut closing = row(3, 0);
-    closing.faces = [face, std::num::NonZeroU32::new(40)];
-    closing.next_edges = [0, 0];
-    let base = 10_000.0;
-    let delta = 2.0e-5;
-    let parameters = [
-        parameter_record(1, [[0.0, base], [1.0, base]]),
-        parameter_record(2, [[1.0, base + delta], [0.5, base + 1.0]]),
-        parameter_record(3, [[0.5, base + 1.0], [0.0, base]]),
-    ];
-    let selected =
-        super::super::scoped_nonvisible_successors(&[start], &[middle, closing], &parameters, &[]);
-    assert_eq!(
-        selected.iter().map(|row| row.id).collect::<Vec<_>>(),
-        [2, 3],
-        "scaled 1e-5 relative tolerance must match delta {delta} at coordinate {base}"
-    );
+    let run = |base: f64, du: f64, dv: f64| {
+        let face = std::num::NonZeroU32::new(10);
+        let mut start = row(1, 0);
+        start.faces = [face, std::num::NonZeroU32::new(20)];
+        start.next_edges = [2, 0];
+        let mut middle = row(2, 0);
+        middle.faces = [face, std::num::NonZeroU32::new(30)];
+        middle.next_edges = [0, 0];
+        let mut closing = row(3, 0);
+        closing.faces = [face, std::num::NonZeroU32::new(40)];
+        closing.next_edges = [0, 0];
+        let parameters = [
+            parameter_record(1, [[0.0, base], [1.0, base]]),
+            parameter_record(2, [[1.0 + du, base + dv], [0.5, base + 1.0]]),
+            parameter_record(3, [[0.5, base + 1.0], [0.0, base]]),
+        ];
+        super::super::scoped_nonvisible_successors(&[start], &[middle, closing], &parameters, &[])
+            .into_iter()
+            .map(|row| row.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(run(10_000.0, 0.0, 2.0e-5), [2, 3]);
+    assert_eq!(run(100_000.0, 0.0, 2.0e-4), [2, 3]);
+    assert!(run(10_000.0, 0.0, 2.0e-4).is_empty());
+    assert!(run(100_000.0, 0.0, 2.0e-3).is_empty());
+    assert!(run(10_000.0, 2.0e-5, 0.0).is_empty());
+    assert!(run(100_000.0, 2.0e-5, 0.0).is_empty());
 }

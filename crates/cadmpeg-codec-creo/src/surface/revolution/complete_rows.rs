@@ -67,12 +67,6 @@ fn token(view: &mut View<'_>, previous: Option<f64>) -> Option<(f64, usize)> {
             // endian-exception: reconstructed-scalar
             f64::from_be_bytes(raw)
         }
-        0xa4 => {
-            let mut raw = [0xbf, 0xc0, 0, 0, 0, 0, 0, 0];
-            raw[2..].copy_from_slice(view.take(6)?);
-            // endian-exception: reconstructed-scalar
-            f64::from_be_bytes(raw)
-        }
         _ => match constant(head) {
             Some(value) => value,
             None => crate::scalar::frame_scalar(head, view)?,
@@ -84,14 +78,12 @@ fn token(view: &mut View<'_>, previous: Option<f64>) -> Option<(f64, usize)> {
 fn slots<const N: usize>(view: &mut View<'_>) -> Option<[f64; N]> {
     let mut values = [0.0; N];
     let mut slot = 0_usize;
-    let mut previous = None;
-    while slot < N {
+    let mut cursor = view.read_len();
+    scalar::fill_scalar_runs(&mut values, &mut slot, &mut cursor, N, |at, previous| {
+        view.seek(at)?;
         let (value, count) = token(view, previous)?;
-        let next = slot.checked_add(count)?;
-        values.get_mut(slot..next)?.fill(value);
-        previous = Some(value);
-        slot = next;
-    }
+        Some((value, count, view.read_len()))
+    })?;
     Some(values)
 }
 

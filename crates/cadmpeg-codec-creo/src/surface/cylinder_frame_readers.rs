@@ -707,17 +707,6 @@ pub(super) fn decode_complete_directrix_interval_cylinder_frame(
     )
 }
 
-#[cfg(test)]
-pub(super) fn unique_positional_cylinder_frame(
-    candidates: impl IntoIterator<Item = PositionalCylinderFrame>,
-) -> Option<PositionalCylinderFrame> {
-    let mut candidates = candidates.into_iter();
-    let first = candidates.next()?;
-    candidates
-        .all(|candidate| positional_cylinder_frames_agree(first, candidate))
-        .then_some(first)
-}
-
 pub(crate) fn positional_cylinder_frames_agree(
     first: PositionalCylinderFrame,
     second: PositionalCylinderFrame,
