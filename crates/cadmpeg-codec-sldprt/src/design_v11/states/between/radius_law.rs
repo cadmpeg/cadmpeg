@@ -21,8 +21,8 @@ use cadmpeg_ir::design::selection::{OrderedSelection, Picks};
 use cadmpeg_ir::eval::blend_rails::{BlendEdge, BlendRails};
 use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::ids::FaceId;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::NonNegativeLength;
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 use crate::design_v11::edge_flange::length_of;

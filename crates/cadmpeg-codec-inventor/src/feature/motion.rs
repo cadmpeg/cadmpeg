@@ -7,10 +7,9 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::PositiveReal;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, NonzeroVector3, UnitVector3};
+use cadmpeg_ir::transform::ProperRigidTransform;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{
-    FinitePoint3, FiniteVector3, NonzeroVector3, ProperRigidTransform, UnitVector3,
-};
 
 use super::maps::BodyOperand;
 use super::operation::{operands::FaceRead, Operation, Turn};

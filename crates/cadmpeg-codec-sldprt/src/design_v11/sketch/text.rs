@@ -9,8 +9,8 @@ use cadmpeg_ir::design::ops::sketch::{
     SketchText, TextContent,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::units::FinitePoint2;
 
 use super::relations::native_name;
 use super::Sketches;

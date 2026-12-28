@@ -7,23 +7,25 @@ use std::f64::consts::FRAC_PI_2;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::drawings::{
-    Drawing, DrawingCurveGeometry, DrawingDefinition, DrawingId, Placed, Sheet, View,
-    ViewDerivation,
+    Drawing, DrawingCurveGeometry, DrawingDefinition, Placed, Sheet, View, ViewDerivation,
 };
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::geometry::analytic::{HyperbolaCurve, SphereSurface};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
+use cadmpeg_ir::ids::DrawingId;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::pmi::{Placement, PmiDefinition, Presentation};
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::report::Severity;
-use cadmpeg_ir::topology::{EdgeCarrier, FaceLoops, ParameterInterval};
+use cadmpeg_ir::scalar::ParameterInterval;
+use cadmpeg_ir::topology::{EdgeCarrier, FaceLoops};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 use serde_json::Value;
 
 use crate::export::write_step;

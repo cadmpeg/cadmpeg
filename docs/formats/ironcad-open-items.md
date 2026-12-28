@@ -108,3 +108,11 @@
 Each stream that is not empty and not read is reported as `ironcad/scene.decode-pending`.
 
 **Need.** Save a legacy scene with display facets only, and compare the payloads of `Facet Data` and `Contents`. Save one legacy scene without a macro, with one macro module, with a signed project, and with a control on the scene, and compare the host streams of `apc/The VBA Project`. Save the same scene twice in one session and once in a new session, and compare record `0x01CC` and the prefixes in `Host Project Items`.
+
+### DR-5860. IronCAD 2D drawing (`.icd`) binary stream layouts and root CLSIDs
+
+**Question.** Which exact root storage CLSIDs, stream names, and binary record formats do IronCAD `.icd` 2D drawing files use across releases for sheets, paper sizes, projected views, dimensions, tolerances, annotations, and title-block tables?
+
+**Known.** `ironcad.md` §8 "An IronCAD `.icd` 2D drawing uses Microsoft Compound File Binary" documents the container-level `.icd` classification (`ironcad:icd`), OLE2 summary/document property extraction, preview bitmap and presentation-layer reuse, sheet/view/referenced-scene metadata inspection, and explicit typed losses (`ironcad/drawing.sheets-not-transferred`, `ironcad/drawing.views-not-transferred`, `ironcad/drawing.dimensions-not-transferred`, `ironcad/drawing.annotations-not-transferred`, `ironcad/drawing.referenced-scenes-external`, `ironcad/drawing.decode-pending`). No committed real `.icd` corpus fixtures exist yet, so `ironcad:icd` remains at `detected` and 2D drawing geometry, view projections, dimensions, and annotations are not decoded.
+
+**Need.** Save minimal clean-room `.icd` drawings referencing a simple `.ics` block across IronCAD releases: one single-sheet drawing with a single front view, one multi-sheet drawing with orthographic and isometric views, and one drawing with linear/radial dimensions, text notes, and a title block. Inspect the root CLSID, directory tree, framed stream payloads, and view/dimension records against exported DXF/PDF twins.

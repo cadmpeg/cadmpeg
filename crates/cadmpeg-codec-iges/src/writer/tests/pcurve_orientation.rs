@@ -31,7 +31,7 @@ fn a_pcurve_end_whose_support_point_overflows_is_refused_as_non_finite() {
         ),
         metadata: PcurveMetadata::general(
             None,
-            Some(cadmpeg_ir::units::FiniteVector::new([-1.0, 1.0]).expect("finite range")),
+            Some(cadmpeg_ir::scalar::FiniteVector::new([-1.0, 1.0]).expect("finite range")),
             None,
         ),
     });
@@ -68,7 +68,7 @@ fn line_pcurve_end_error(surface: &SurfaceGeometry, line: LinePcurve) -> String 
         geometry: PcurveGeometry::Line(line),
         metadata: PcurveMetadata::general(
             None,
-            Some(cadmpeg_ir::units::FiniteVector::new([-1.0, 1.0]).expect("finite range")),
+            Some(cadmpeg_ir::scalar::FiniteVector::new([-1.0, 1.0]).expect("finite range")),
             None,
         ),
     });
@@ -191,7 +191,7 @@ fn a_pcurve_on_an_extrusion_whose_directrix_acceleration_overflows_maps_to_finit
         ),
         metadata: PcurveMetadata::general(
             None,
-            Some(cadmpeg_ir::units::FiniteVector::new([-1.0, 1.0]).expect("finite range")),
+            Some(cadmpeg_ir::scalar::FiniteVector::new([-1.0, 1.0]).expect("finite range")),
             None,
         ),
     });
@@ -227,8 +227,8 @@ fn closed_edge_two_pcurve_chain_resolves_reversed_direction() {
     use cadmpeg_ir::geometry::analytic::CircleCurve;
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, LoopId, PointId, VertexId};
+    use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
-    use cadmpeg_ir::units::FinitePoint3;
 
     test_ctx!(ctx);
     let surface = SurfaceGeometry::Solved(origin_plane());
@@ -310,7 +310,7 @@ fn closed_edge_two_pcurve_chain_resolves_reversed_direction() {
             geometry: half_circle(x_axis, y_axis),
             metadata: PcurveMetadata::general(
                 None,
-                Some(cadmpeg_ir::units::FiniteVector::new([0.0, end]).unwrap()),
+                Some(cadmpeg_ir::scalar::FiniteVector::new([0.0, end]).unwrap()),
                 None,
             ),
         });
@@ -341,8 +341,8 @@ fn undecided_closed_pcurve_chain_charges_direction_assumed_loss() {
     use cadmpeg_ir::geometry::analytic::CircleCurve;
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, LoopId, PointId, VertexId};
+    use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
-    use cadmpeg_ir::units::FinitePoint3;
 
     test_ctx!(ctx);
     let surface = SurfaceGeometry::Solved(origin_plane());
@@ -401,7 +401,7 @@ fn undecided_closed_pcurve_chain_charges_direction_assumed_loss() {
             ),
             metadata: PcurveMetadata::general(
                 None,
-                Some(cadmpeg_ir::units::FiniteVector::new([0.0, 1.0]).unwrap()),
+                Some(cadmpeg_ir::scalar::FiniteVector::new([0.0, 1.0]).unwrap()),
                 None,
             ),
         });

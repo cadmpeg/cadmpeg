@@ -105,7 +105,8 @@ fn repro_cut_caps_rows_and_serialized_bytes() {
 #[test]
 fn repro_edge_closure_keeps_pcurves_and_use_curve_carriers() {
     use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
-    use cadmpeg_ir::topology::{CoedgeUseCurve, ParameterInterval, PcurveUse};
+    use cadmpeg_ir::scalar::ParameterInterval;
+    use cadmpeg_ir::topology::{CoedgeUseCurve, PcurveUse};
     let (mut document, finding) = failing_cube();
     let mut carrier = document.geometry.curves[0].clone();
     carrier.id = cadmpeg_ir::ids::CurveId::mint("synthetic:use:curve#1").unwrap();

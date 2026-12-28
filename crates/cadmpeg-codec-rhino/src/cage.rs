@@ -248,7 +248,7 @@ pub(crate) fn decode_at(
         let mut point = Vec::new();
         for coordinate in stored {
             point.push(
-                cadmpeg_ir::math::multiply_divide(coordinate, scale.real(), weight).ok_or_else(
+                cadmpeg_ir::scalar::multiply_divide(coordinate, scale.real(), weight).ok_or_else(
                     || {
                         GeometryError::malformed(
                             body.position(),
@@ -317,7 +317,7 @@ mod tests {
     fn a_rational_cage_states_weighted_control_points() {
         use crate::test_support::{native_feature, native_option, real_option};
         use cadmpeg_ir::design::options::NativeOption;
-        use cadmpeg_ir::units::FinitePoint3;
+        use cadmpeg_ir::scalar::FinitePoint3;
         let payload = crc_chunk(ArchiveVersion::V5, ANONYMOUS, &rational_cage_body());
         let mut scan = crate::test_support::test_dump::scan_with_objects(&[
             crate::test_support::test_dump::object_record_with_payload(

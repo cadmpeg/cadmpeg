@@ -8,7 +8,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::SourceObjectAssociation;
 
 use super::geometry_records::{
@@ -858,15 +858,15 @@ pub(crate) fn transfers_recursive_exact_parameter_curve_geometry() {
                 FiniteReal::new(std::f64::consts::PI).unwrap(),
             ],
             basis: super::NestedCurve2d::try_new(crate::TextCurve2d::Circle {
-                center: cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
+                center: cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
                     1.0, 2.0,
                 ))
                 .unwrap(),
-                x_axis: cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
+                x_axis: cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
                     1.0, 0.0,
                 ))
                 .unwrap(),
-                y_axis: cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
+                y_axis: cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
                     0.0, 1.0,
                 ))
                 .unwrap(),

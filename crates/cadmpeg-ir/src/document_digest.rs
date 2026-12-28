@@ -1487,7 +1487,7 @@ mod tests {
         for i in 0..1600_usize {
             ir.geometry.points.push(crate::topology::Point::new(
                 format!("test:model:pt#{i}").try_into().unwrap(),
-                crate::units::FinitePoint3::new(crate::math::Point3::new(
+                crate::scalar::FinitePoint3::new(crate::math::Point3::new(
                     f64::from(u32::try_from(i).unwrap()) * 0.25,
                     -0.0,
                     1.5,

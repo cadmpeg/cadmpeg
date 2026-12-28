@@ -11,11 +11,11 @@ use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::physics::{Collider, ColliderShape, MassProperties, PhysicsTarget};
-use cadmpeg_ir::products::ExternalDocument;
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::topology::{Body, BodyKind, Color, FaceLoops};
-use cadmpeg_ir::units::FinitePoint2;
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_test_support::appearance::bind_color;
 
 use crate::test_support::{decode, encode, encode_with, has, losses};

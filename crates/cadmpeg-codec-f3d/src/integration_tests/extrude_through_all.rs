@@ -77,6 +77,30 @@ fn a_cut_through_all_on_both_sides_ends_through_all_on_each() {
     }
 }
 
+#[test]
+fn a_cut_through_all_and_by_a_distance_settles_control_word_two_with_target_option_one() {
+    for (control, target_option, charged) in [(0, 0, false), (2, 1, false), (2, 0, true)] {
+        let (extrude, assumptions) = extrude_and_assumptions(Travel {
+            direction: 2,
+            sides: [(THROUGH_ALL, control), (DISTANCE, 0)],
+            target_option,
+            second_prefix: 0,
+            taper: true,
+        });
+        assert_ends(&extrude, "unread", "through_all");
+        assert_eq!(
+            option(&extrude, "f3d:first_side_control"),
+            (control != 0).then_some(i64::from(control)),
+            "{extrude}"
+        );
+        assert_eq!(assumptions.len(), usize::from(charged), "{assumptions:?}");
+        for (code, message) in &assumptions {
+            assert_eq!(code, ASSUMED_CONTROL.kind().local_code());
+            assert!(message.contains("DR-4208)"), "{message}");
+        }
+    }
+}
+
 fn option(extrude: &Value, name: &str) -> Option<i64> {
     extrude["native_options"][name]["value"]["value"].as_i64()
 }

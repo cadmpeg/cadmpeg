@@ -8,10 +8,9 @@ use std::f64::consts::TAU;
 use crate::design::profiles::SketchProfileBoundaryUse;
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
-use cadmpeg_ir::math::planar::encloses;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::{Length, PositiveLength};
+use cadmpeg_ir::numeric::planar::encloses;
+use cadmpeg_ir::scalar::{DirectedParameterRange, Length, PositiveLength};
 
 use crate::design::geometry::{signed_polygon_area, AtomicSketchRegion, ProfileGeometryWork};
 use cadmpeg_f3d_native::history_records::{
@@ -760,8 +759,8 @@ fn a_cut_beside_a_curve_that_no_region_excludes_reports_the_assumption() {
         SketchEntityId::mint("synthetic:test:id#reference").unwrap(),
         window.sketch.id.clone(),
         SketchGeometry::Curve(PlanarCurve::InfiniteLine {
-            through: cadmpeg_ir::units::FinitePoint2::new(Point2::new(100.0, 100.0)).unwrap(),
-            direction: cadmpeg_ir::units::UnitVector2::new([1.0, 0.0]).unwrap(),
+            through: cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(100.0, 100.0)).unwrap(),
+            direction: cadmpeg_ir::scalar::UnitVector2::new([1.0, 0.0]).unwrap(),
         }),
     ));
     let work = crate::design::geometry::ProfileGeometryWork::new();

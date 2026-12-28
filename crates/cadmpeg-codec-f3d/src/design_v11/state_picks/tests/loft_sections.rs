@@ -6,8 +6,8 @@ use cadmpeg_ir::design::selection::PickTarget;
 use cadmpeg_ir::geometry::{InlineCurve, InlineSurface};
 use cadmpeg_ir::ids::{EdgeId, FaceId, LoopId, VertexId};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::topology::FaceLoops;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::*;
 use cadmpeg_f3d_native::records::feature::work_geometry::{
@@ -672,7 +672,8 @@ fn edge_witness_on_circular_arc_populates_midpoint_and_tangent() {
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::ids::{CurveId, PointId};
     use cadmpeg_ir::math::Vector3;
-    use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, ParameterInterval, Point, Vertex};
+    use cadmpeg_ir::scalar::ParameterInterval;
+    use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
 
     let pid = |name: &str| PointId::mint(format!("f3d:brep:point#{name}")).unwrap();
     let vid = |name: &str| VertexId::mint(format!("f3d:brep:vertex#{name}")).unwrap();

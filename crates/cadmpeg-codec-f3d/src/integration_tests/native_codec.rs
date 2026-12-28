@@ -174,7 +174,7 @@ fn decode_transfers_generated_tolerant_coedge_parameters_and_topology() {
     decoded.ir_mut().geometry.coedges[0].sense = cadmpeg_ir::topology::Sense::Reversed;
     update_f3d_native(&mut decoded.ir_mut(), |native| {
         native.tolerant_coedge_parameters[0].parameter_range =
-            cadmpeg_ir::units::FiniteVector::new([-1.5, 2.25]).expect("finite interval");
+            cadmpeg_ir::scalar::FiniteVector::new([-1.5, 2.25]).expect("finite interval");
     });
     let mut edited = Vec::new();
     crate::test_support::plan_inherited_write(decoded.ir(), decoded.source_fidelity(), &mut edited)
@@ -215,7 +215,7 @@ fn decode_selects_tolerant_coedge_extension_from_save_format() {
                 curve_reversed: true,
                 payload_token_count: 1,
                 parameter_range: Some(
-                    cadmpeg_ir::units::FiniteVector::new([-2.0, 3.0]).expect("finite interval"),
+                    cadmpeg_ir::scalar::FiniteVector::new([-2.0, 3.0]).expect("finite interval"),
                 ),
                 trailing_field: None,
             },
@@ -380,7 +380,7 @@ fn decode_transfers_embedded_tolerant_coedge_use_curves() {
             if index == 0 {
                 point.x += 1.0;
             }
-            cadmpeg_ir::units::FinitePoint3::new(point).ok_or_else(|| {
+            cadmpeg_ir::scalar::FinitePoint3::new(point).ok_or_else(|| {
                 cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                     "control_points contains a non-finite point".into(),
                 )
@@ -412,7 +412,7 @@ fn decode_transfers_embedded_tolerant_coedge_use_curves() {
     let tolerant_coedge = source_less.geometry.coedges[0].id.clone();
     source_less.geometry.coedges[0].use_curve = Some(cadmpeg_ir::topology::CoedgeUseCurve {
         curve: generated_curve_id,
-        parameter_range: cadmpeg_ir::topology::ParameterInterval::new([-2.0, 3.0]).unwrap(),
+        parameter_range: cadmpeg_ir::scalar::ParameterInterval::new([-2.0, 3.0]).unwrap(),
     });
     f3d_native_mut(&mut source_less).tolerant_coedge_parameters =
         vec![cadmpeg_asm::brep::records::TolerantCoedgeParameters {
@@ -421,14 +421,14 @@ fn decode_transfers_embedded_tolerant_coedge_use_curves() {
             ),
             coedge: tolerant_coedge,
             record_index: 0,
-            parameter_range: cadmpeg_ir::units::FiniteVector::new([0.0, 1.0])
+            parameter_range: cadmpeg_ir::scalar::FiniteVector::new([0.0, 1.0])
                 .expect("finite interval"),
             extension: cadmpeg_asm::brep::records::TolerantCoedgeExtension::EmbeddedCurve {
                 target: None,
                 curve_reversed: false,
                 payload_token_count: 0,
                 parameter_range: Some(
-                    cadmpeg_ir::units::FiniteVector::new([-2.0, 3.0]).expect("finite interval"),
+                    cadmpeg_ir::scalar::FiniteVector::new([-2.0, 3.0]).expect("finite interval"),
                 ),
                 trailing_field: None,
             },
@@ -501,7 +501,7 @@ fn an_edit_patches_a_stream_whose_final_record_ends_at_eof() {
     let moved = edited.geometry.points[0].position().get();
     let moved = cadmpeg_ir::math::Point3::new(moved.x + 1.0, moved.y, moved.z);
     edited.geometry.points[0].set_position(
-        cadmpeg_ir::units::FinitePoint3::new(moved).expect("a finite position is a point"),
+        cadmpeg_ir::scalar::FinitePoint3::new(moved).expect("a finite position is a point"),
     );
     let mut patched = Vec::new();
     let path =

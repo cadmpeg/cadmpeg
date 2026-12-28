@@ -5,8 +5,8 @@ use crate::eval::rational_patch_parameter_segment;
 use crate::eval::RationalBezierSurfacePatch;
 use crate::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use crate::math::{Point2, Point3};
-use crate::topology::IncreasingParameterInterval;
-use crate::units::FinitePoint2;
+use crate::scalar::FinitePoint2;
+use crate::scalar::IncreasingParameterInterval;
 use cadmpeg_core::decode::WorkBudget;
 
 #[test]
@@ -32,7 +32,7 @@ fn nurbs_surface_parameter_segment_bound_contains_curved_diagonal() {
             if index == 3 {
                 mapped.z = 1.0;
             }
-            crate::units::FinitePoint3::new(mapped).ok_or(())
+            crate::scalar::FinitePoint3::new(mapped).ok_or(())
         })
         .unwrap();
     let parameters = [Point2::new(0.0, 0.0), Point2::new(1.0, 1.0)];

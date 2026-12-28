@@ -23,7 +23,7 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
 use crate::feature_list::{ListedIndex, CSYS_CLASS};
 use crate::placement::placement;

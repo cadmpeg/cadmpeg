@@ -1419,11 +1419,11 @@ impl<'a> TopologyResolver<'a> {
 pub(crate) fn principal_plane_value(
     normal: [f64; 3],
 ) -> Option<cadmpeg_ir::design::construction::PlaneValue> {
-    let normal = cadmpeg_ir::units::UnitVector3::normalized(normal.into())?;
+    let normal = cadmpeg_ir::scalar::UnitVector3::normalized(normal.into())?;
     Some(cadmpeg_ir::design::construction::PlaneValue {
-        origin: cadmpeg_ir::units::FinitePoint3::ZERO,
+        origin: cadmpeg_ir::scalar::FinitePoint3::ZERO,
         normal,
-        x_axis: cadmpeg_ir::units::reference::ReferenceRule::SHAPR3D_PRINCIPAL_PLANE
+        x_axis: cadmpeg_ir::scalar::reference::ReferenceRule::SHAPR3D_PRINCIPAL_PLANE
             .direction(normal),
     })
 }

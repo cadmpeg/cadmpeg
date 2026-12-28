@@ -10,8 +10,8 @@ use crate::design::geometry::{
 };
 use crate::design::profiles::SketchProfileRegion;
 use cadmpeg_core::{decode::DecodeContext, CodecError};
-use cadmpeg_ir::math::planar::encloses;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::encloses;
 
 fn sampled_rings(
     regions: &[SketchProfileRegion],

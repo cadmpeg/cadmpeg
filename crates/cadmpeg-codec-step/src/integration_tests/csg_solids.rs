@@ -597,7 +597,7 @@ fn a_cone_feature_frame_lies_at_its_base() {
         .expect("a resolved frame");
     let origin = frame.origin.get();
     assert_eq!([origin.x, origin.y, origin.z], [2.0, 1.0, 2.0]);
-    assert_eq!(frame.z_axis, cadmpeg_ir::units::UnitVector3::X_AXIS);
+    assert_eq!(frame.z_axis, cadmpeg_ir::scalar::UnitVector3::X_AXIS);
 }
 
 fn assert_refused(label: &str, geometry: &str) {
@@ -720,7 +720,7 @@ fn a_plant_item_orientation_places_its_csg_items() {
         .expect("a resolved frame");
     let origin = frame.origin.get();
     assert_eq!([origin.x, origin.y, origin.z], [10.0, 21.0, 30.0]);
-    assert_eq!(frame.x_axis, cadmpeg_ir::units::UnitVector3::Y_AXIS);
+    assert_eq!(frame.x_axis, cadmpeg_ir::scalar::UnitVector3::Y_AXIS);
 }
 
 #[test]
