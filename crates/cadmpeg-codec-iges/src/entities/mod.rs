@@ -846,10 +846,11 @@ pub(crate) fn directrix_file_interval(is_line: bool, stated: Option<[f64; 2]>) -
 fn admit_last(
     ctx: &DecodeContext<'_>,
     losses: &mut Vec<LossNote>,
+    entities: u64,
     operation: &'static str,
     lost: impl FnOnce(&str) -> LossNote,
 ) -> bool {
-    let admitted = ctx.admit_optional(0, 1, operation).is_ok();
+    let admitted = ctx.admit_optional(0, entities, operation).is_ok();
     if !admitted {
         losses.push(lost(
             "is not stated: the entities budget left by the model cannot hold it",
