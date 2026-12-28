@@ -89,12 +89,14 @@ pub fn offset_base<'ir>(
     let start = &index.surfaces(surface.as_str(), StandardIndex)?.id;
     let Ok(base) = walk_offset_lineage(start, MAX_OFFSET_DEPTH + 1, |current| {
         let construction = index.procedural_surface_for_surface(current.as_str(), StandardIndex);
-        Ok::<_, Infallible>(match construction.map(ProceduralSurface::definition) {
-            Some(ProceduralSurfaceDefinition::Offset(offset)) => OffsetStep::Offset {
-                support: offset.support(),
-                distance: offset.distance().get(),
+        let offset =
+            construction.and_then(|construction| construction.definition().uniform_offset());
+        Ok::<_, Infallible>(match offset {
+            Some((support, distance)) => OffsetStep::Offset {
+                support,
+                distance: distance.get(),
             },
-            _ => index
+            None => index
                 .surfaces(current.as_str(), StandardIndex)
                 .map_or(OffsetStep::Stop, OffsetStep::Base),
         })
@@ -107,27 +109,12 @@ pub fn offset_base<'ir>(
 /// surface below.
 #[must_use]
 pub fn model_surface_periods(index: &ModelIndex<'_>, surface: &SurfaceId) -> [Option<f64>; 2] {
-    let base = walk_offset_lineage(surface, MAX_OFFSET_DEPTH + 1, |current| {
-        let construction = index.procedural_surface_for_surface(current.as_str(), StandardIndex);
-        let definition = construction.map(ProceduralSurface::definition);
-        Ok::<_, Infallible>(
-            match definition.map(|definition| (definition, definition.uniform_offset())) {
-                Some((_, Some((support, distance)))) => OffsetStep::Offset {
-                    support,
-                    distance: distance.get(),
-                },
-                definition => match index.surfaces(current.as_str(), StandardIndex) {
-                    Some(surface) => {
-                        OffsetStep::Base((definition.map(|(definition, _)| definition), surface))
-                    }
-                    None => OffsetStep::Stop,
-                },
-            },
-        )
-    });
-    let Ok(Some(((definition, base), _))) = base else {
+    let Some((base, _)) = offset_base(index, surface) else {
         return [None, None];
     };
+    let definition = index
+        .procedural_surface_for_surface(base.id.as_str(), StandardIndex)
+        .map(ProceduralSurface::definition);
     let solved = base
         .geometry
         .solved()
