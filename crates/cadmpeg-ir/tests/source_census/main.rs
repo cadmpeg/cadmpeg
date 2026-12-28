@@ -99,24 +99,6 @@ const HAND_IMPL_NULL_REFUSALS: &[(&str, &str, &str, &str)] = &[
         "ProceduralCurveDefinitionWire::Unknown",
     ),
     (
-        "crates/cadmpeg-ir/src/geometry/procedural_surfaces.rs",
-        "ProceduralSurfaceDefinition",
-        "cache",
-        "ProceduralSurfaceDefinitionWire::Ruled",
-    ),
-    (
-        "crates/cadmpeg-ir/src/geometry/procedural_surfaces.rs",
-        "ProceduralSurfaceDefinition",
-        "record",
-        "ProceduralSurfaceDefinitionWire::Unknown",
-    ),
-    (
-        "crates/cadmpeg-ir/src/geometry/procedural_surfaces.rs",
-        "ProceduralSurfaceDefinition",
-        "cache",
-        "ProceduralSurfaceDefinitionWire::Unknown",
-    ),
-    (
         "crates/cadmpeg-ir/src/repro.rs",
         "Bundle",
         "incomplete_reason",

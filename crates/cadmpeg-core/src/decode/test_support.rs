@@ -318,9 +318,15 @@ mod tests {
             other => panic!("expected a resource refusal: {other:?}"),
         };
         let budget = DecodeBudget::new(policy, 0);
-        budget.charge_entities(2, "before").map_err(limit)?;
-        budget.charge_entities(0, "target").map_err(limit)?;
-        budget.charge_entities(2, "target").map_err(limit)
+        budget
+            .charge_for(crate::decode::budget::Charge::Entities, 2, "before")
+            .map_err(limit)?;
+        budget
+            .charge_for(crate::decode::budget::Charge::Entities, 0, "target")
+            .map_err(limit)?;
+        budget
+            .charge_for(crate::decode::budget::Charge::Entities, 2, "target")
+            .map_err(limit)
     }
 
     #[test]

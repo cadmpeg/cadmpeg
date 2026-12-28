@@ -374,11 +374,14 @@ impl Node {
                 .checked_add(8)?
                 .checked_add(self.shift)
                 .filter(|at| *at < self.end),
-            NodeKind::Fin => self
-                .pos
-                .checked_add(4)?
-                .checked_add(self.shift)
-                .filter(|at| *at < self.end),
+            NodeKind::Fin => {
+                let mut at = 4 + self.shift;
+                skip_sequence_at(&self.bytes, &mut at, 9)?;
+                self.pos
+                    .checked_add(4)?
+                    .checked_add(self.shift)
+                    .filter(|offset| *offset < self.end)
+            }
             _ => None,
         }
     }
@@ -545,8 +548,7 @@ impl Node {
 
     fn fin_form(&self) -> Option<([u32; 9], u8, Option<crate::topology::fin::FinForm>)> {
         (self.kind == NodeKind::Fin).then_some(())?;
-        let mut at = 4 + self.shift;
-        let refs = read_sequence_at::<9>(&self.bytes, &mut at)?;
+        let (refs, at) = read_fin_refs(&self.bytes, self.shift, true)?;
         let sense = *self.bytes.get(at)?;
         let links = crate::topology::fin::FinLinks {
             fin: self.xmt(),
@@ -2610,6 +2612,25 @@ impl NodeCandidate {
     }
 }
 
+fn read_fin_refs(bytes: &[u8], shift: usize, allow_short: bool) -> Option<([u32; 9], usize)> {
+    let mut at = 4 + shift;
+    if let Some(refs) = read_sequence_at::<9>(bytes, &mut at) {
+        return Some((refs, at));
+    }
+    if !allow_short {
+        return None;
+    }
+    let mut at8 = 4 + shift;
+    let short = read_sequence_at::<8>(bytes, &mut at8)?;
+    (at8.checked_add(1) == Some(bytes.len())).then_some(())?;
+    Some((
+        [
+            1, short[0], short[1], short[2], short[3], short[4], short[5], short[6], short[7],
+        ],
+        at8,
+    ))
+}
+
 fn candidate_has_valid_family_framing(
     stream: &[u8],
     pos: usize,
@@ -2675,8 +2696,7 @@ fn candidate_has_valid_family_framing(
             skip_sequence_at(bytes, &mut at, 7)?;
         }
         NodeKind::Fin => {
-            let mut at = 4 + shift;
-            let refs = read_sequence_at::<9>(bytes, &mut at)?;
+            let (refs, at) = read_fin_refs(bytes, shift, schema_framed)?;
             let links = crate::topology::fin::FinLinks {
                 fin: xmt,
                 forward_fin: refs[2],

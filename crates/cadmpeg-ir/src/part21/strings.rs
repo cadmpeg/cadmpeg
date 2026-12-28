@@ -104,7 +104,10 @@ fn decode_chars(
             b'\\' => return error(at, "unknown reverse-solidus escape"),
             _ => {
                 let start = at;
-                while at < input.len() && !matches!(input[at], b'\'' | b'\\') {
+                while at < input.len()
+                    && !matches!(input[at], b'\'' | b'\\')
+                    && !input[at].is_ascii_control()
+                {
                     at += 1;
                 }
                 let direct = &input[start..at];

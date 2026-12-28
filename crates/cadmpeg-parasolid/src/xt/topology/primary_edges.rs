@@ -572,7 +572,7 @@ fn node_selection(
         };
         let base = *layouts
             .entry(node.kind())
-            .or_insert_with(|| node.has_base_layout());
+            .or_insert_with(|| node.has_base_layout() || node.has_pre11004_layout());
         if matches!(kind, NodeKind::Body | NodeKind::Region) {
             if kind == NodeKind::Body && !base {
                 if !node.has_mesh_body_layout() {

@@ -13,9 +13,9 @@ use std::sync::Arc;
 
 use cadmpeg_asm::brep::carriers::StreamCarriers;
 use cadmpeg_asm::brep::incremental::{
-    decode_whole_state_local, ArenaKind, AsmIncrementalEngine, AsmRewindCheckpoint, AsmSlotChange,
-    AsmStepError, AsmStepInput, AsmStepOutput, OrderKey, SlotRecord, WaveExecutionOutput,
-    WaveStepInput,
+    decode_whole_state_local, materialize_slot_changes, ArenaKind, AsmIncrementalEngine,
+    AsmRewindCheckpoint, AsmSlotChange, AsmStepError, AsmStepInput, AsmStepOutput, OrderKey,
+    SlotRecord, WaveExecutionOutput, WaveStepInput,
 };
 use cadmpeg_asm::brep::LocalAsmBrep;
 use cadmpeg_asm::history::{
@@ -24,9 +24,10 @@ use cadmpeg_asm::history::{
 use cadmpeg_asm::ids::BrepIdScope;
 use cadmpeg_asm::kernel_header::KernelHeader;
 use cadmpeg_asm::sab::Record;
-use cadmpeg_core::decode::{DecodeArena, DecodeContext};
+use cadmpeg_core::decode::{DecodeArena, DecodeCheckpoint, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::archive::HistoricalRecordArchive;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::units::Tolerances;
 
@@ -229,11 +230,13 @@ pub(super) enum HotUnitOutcome {
 }
 
 /// The F3D side of the incremental engine at the last state it decoded: the
-/// ASM engine, per-region sketch state, witness reachability graph, and
+/// ASM engine (temporarily removable so the Producer thread can execute Wave
+/// `W+1` while the Consumer updates `sketch_regions` and `retention` for Wave
+/// `W`), per-region sketch state, witness reachability graph, and
 /// post-retention subset/admission state.
 #[derive(Clone)]
 pub(super) struct F3dEngineSnapshot {
-    asm: AsmIncrementalEngine,
+    asm: Option<AsmIncrementalEngine>,
     sketch_regions: SketchRegionState<OrderKey>,
     retention: F3dRetentionState,
 }
@@ -241,7 +244,10 @@ pub(super) struct F3dEngineSnapshot {
 impl F3dEngineSnapshot {
     fn new(scope: Option<BrepIdScope>, tolerances: Tolerances) -> Self {
         Self {
-            asm: AsmIncrementalEngine::new(cadmpeg_f3d_native::ids::ID_FORMAT, scope),
+            asm: Some(AsmIncrementalEngine::new(
+                cadmpeg_f3d_native::ids::ID_FORMAT,
+                scope,
+            )),
             sketch_regions: SketchRegionState::new(),
             retention: F3dRetentionState::new(tolerances),
         }
@@ -311,11 +317,27 @@ impl F3dIncrementalDecoder {
             .is_some_and(|snapshot| snapshot.sketch_regions.is_sketch_region_body(body))
     }
 
+    /// Removes `asm` temporarily so a Producer helper thread can advance Wave
+    /// `W+1` while the calling thread commits Wave `W` against `retention` and
+    /// `sketch_regions`. Must be paired with [`Self::restore_asm`].
+    pub(super) fn take_asm(&mut self) -> Option<AsmIncrementalEngine> {
+        self.snapshot.as_mut()?.asm.take()
+    }
+
+    /// Restores `asm` after [`Self::take_asm`].
+    pub(super) fn restore_asm(&mut self, asm: AsmIncrementalEngine) {
+        if let Some(snapshot) = self.snapshot.as_mut() {
+            snapshot.asm = Some(asm);
+        }
+    }
+
     /// Rewinds ASM engine state to `checkpoint` and resets retention sync so
     /// subsequent steps re-seed cleanly.
     pub(super) fn rewind_asm(&mut self, checkpoint: &AsmRewindCheckpoint, unapplied: Vec<i64>) {
         if let Some(snapshot) = self.snapshot.as_mut() {
-            snapshot.asm.rewind(checkpoint);
+            if let Some(asm) = snapshot.asm.as_mut() {
+                asm.rewind(checkpoint);
+            }
             snapshot.retention.reset(self.tolerances);
         }
         self.unapplied = unapplied;
@@ -382,6 +404,10 @@ impl F3dIncrementalDecoder {
             let Some(mut snapshot) = self.snapshot.take() else {
                 return HotUnitOutcome::IncompleteTable;
             };
+            let Some(asm) = snapshot.asm.as_mut() else {
+                self.snapshot = Some(snapshot);
+                return HotUnitOutcome::IncompleteTable;
+            };
             let slots = planned_slots.to_vec();
             let input = AsmStepInput {
                 changes: delta_changes.to_vec(),
@@ -394,13 +420,13 @@ impl F3dIncrementalDecoder {
                 subtype_defs_mutated: false,
                 force_whole_decode: None,
             };
-            let before = snapshot.asm.checkpoint();
+            let before = asm.checkpoint();
             let applied = if forced_fail {
                 Err(AsmStepError::Codec(CodecError::malformed(
                     "a test fails this unit decode",
                 )))
             } else {
-                snapshot.asm.apply_step(ctx, &input, workers.max(1))
+                asm.apply_step(ctx, &input, workers.max(1))
             };
             return match applied {
                 Ok(out) => match check_added_links(&out) {
@@ -414,7 +440,7 @@ impl F3dIncrementalDecoder {
                         HotUnitOutcome::Result(UnitDecodeResult::Incremental(Box::new(out)))
                     }
                     Err(error) => {
-                        snapshot.asm.rewind(&before);
+                        asm.rewind(&before);
                         self.snapshot = Some(snapshot);
                         self.unapplied = slots;
                         HotUnitOutcome::Result(UnitDecodeResult::DecodeFailed(error.to_string()))
@@ -485,11 +511,18 @@ impl F3dIncrementalDecoder {
         };
 
         let changes = if refill {
-            build_full_slot_changes(versions, archive)
+            build_full_slot_changes(versions, archive, workers)
         } else {
-            build_delta_slot_changes(&slots, versions, archive)
+            build_delta_slot_changes(&slots, versions, archive, workers)
         };
 
+        let Some(asm) = snapshot.asm.as_mut() else {
+            if !refill {
+                self.snapshot = Some(snapshot);
+                self.unapplied = slots;
+            }
+            return HotUnitOutcome::IncompleteTable;
+        };
         let input = AsmStepInput {
             changes,
             bulletin_duplicates: Vec::new(),
@@ -501,13 +534,13 @@ impl F3dIncrementalDecoder {
             subtype_defs_mutated: false,
             force_whole_decode: None,
         };
-        let before = snapshot.asm.checkpoint();
+        let before = asm.checkpoint();
         let applied = if forced_fail {
             Err(AsmStepError::Codec(CodecError::malformed(
                 "a test fails this unit decode",
             )))
         } else {
-            snapshot.asm.apply_step(ctx, &input, workers.max(1))
+            asm.apply_step(ctx, &input, workers.max(1))
         };
         match applied {
             Ok(out) => match check_added_links(&out) {
@@ -521,7 +554,7 @@ impl F3dIncrementalDecoder {
                     HotUnitOutcome::Result(UnitDecodeResult::Incremental(Box::new(out)))
                 }
                 Err(error) => {
-                    snapshot.asm.rewind(&before);
+                    asm.rewind(&before);
                     if !refill {
                         self.snapshot = Some(snapshot);
                         self.unapplied = slots;
@@ -567,7 +600,7 @@ impl F3dIncrementalDecoder {
         source: &UnitSource<'_, '_>,
         workers: usize,
     ) -> Result<WaveExecutionOutput, AsmStepError> {
-        let Some(snapshot) = self.snapshot.as_mut() else {
+        let Some(asm) = self.snapshot.as_mut().and_then(|s| s.asm.as_mut()) else {
             return Err(AsmStepError::Codec(CodecError::malformed(
                 "ASM wave requires an initialized snapshot",
             )));
@@ -588,12 +621,40 @@ impl F3dIncrementalDecoder {
             .collect();
         let wave_arena = DecodeArena::new();
         let wave_ctx = ctx.checkpoint().resume(&wave_arena);
-        let result = snapshot.asm.apply_wave(&wave_ctx, &inputs, workers.max(1));
+        let result = asm.apply_wave(&wave_ctx, &inputs, workers.max(1));
         #[cfg(test)]
         if result.is_ok() {
             note(|obs| obs.waves += 1);
         }
         result
+    }
+
+    /// Executes a wave on a detached `AsmIncrementalEngine` against a
+    /// pre-captured `DecodeCheckpoint` (for 2-stage Producer-Consumer overlap).
+    pub(super) fn execute_asm_wave_detached(
+        asm: &mut AsmIncrementalEngine,
+        ctx_checkpoint: &DecodeCheckpoint,
+        wave_changes: Vec<Vec<AsmSlotChange>>,
+        source: &UnitSource<'_, '_>,
+        workers: usize,
+    ) -> Result<WaveExecutionOutput, AsmStepError> {
+        let inputs: Vec<WaveStepInput<'_>> = wave_changes
+            .into_iter()
+            .map(|changes| WaveStepInput {
+                changes,
+                bulletin_duplicates: Vec::new(),
+                bytes: source.bytes,
+                header: Some(source.header),
+                token_table: source.carriers.table(),
+                shared: None,
+                stream: source.stream,
+                subtype_defs_mutated: false,
+                force_whole_decode: None,
+            })
+            .collect();
+        let wave_arena = DecodeArena::new();
+        let wave_ctx = ctx_checkpoint.resume(&wave_arena);
+        asm.apply_wave(&wave_ctx, &inputs, workers.max(1))
     }
 
     /// Commits one pre-decoded wave step output onto `F3dEngineSnapshot`:
@@ -614,7 +675,9 @@ impl F3dIncrementalDecoder {
         if let Err(error) = check_added_links(out) {
             return Err(WaveStepAcceptError::Links(error.to_string()));
         }
-        snapshot.asm.rewind(step_checkpoint);
+        if let Some(asm) = snapshot.asm.as_mut() {
+            asm.rewind(step_checkpoint);
+        }
         if snapshot.sketch_regions.apply_step(out).is_err() {
             self.snapshot = None;
             return Err(WaveStepAcceptError::Links(
@@ -622,6 +685,36 @@ impl F3dIncrementalDecoder {
             ));
         }
         Ok(())
+    }
+
+    /// Consumer-only wave step commit used while a Producer thread concurrently
+    /// executes Wave `W+1` on the detached `AsmIncrementalEngine`.
+    pub(super) fn accept_wave_step_output_consumer(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        out: &AsmStepOutput,
+    ) -> Result<(), WaveStepAcceptError> {
+        let Some(snapshot) = self.snapshot.as_mut() else {
+            return Err(WaveStepAcceptError::NotInitialized);
+        };
+        if !out.trace_totals().apply_to(ctx) {
+            return Err(WaveStepAcceptError::ResourceLimit);
+        }
+        if let Err(error) = check_added_links(out) {
+            return Err(WaveStepAcceptError::Links(error.to_string()));
+        }
+        if snapshot.sketch_regions.apply_step(out).is_err() {
+            return Err(WaveStepAcceptError::SketchLost(
+                "the sketch regions of the engine's rows lost count".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Records that a speculative Producer wave succeeded so unit tests count it.
+    #[cfg(test)]
+    pub(super) fn note_wave_completed() {
+        note(|obs| obs.waves += 1);
     }
 
     /// Materializes the active table on demand from `versions` + `archive` and
@@ -654,7 +747,9 @@ impl F3dIncrementalDecoder {
         match checkpoint.to {
             Rewind::Engine { engine, unapplied } => match &mut self.snapshot {
                 Some(snapshot) => {
-                    snapshot.asm.rewind(&engine);
+                    if let Some(asm) = snapshot.asm.as_mut() {
+                        asm.rewind(&engine);
+                    }
                     self.unapplied = unapplied;
                 }
                 None => self.unapplied.clear(),
@@ -692,27 +787,16 @@ pub(super) enum WaveStepAcceptError {
     NotInitialized,
     ResourceLimit,
     Links(String),
+    SketchLost(String),
 }
 
-/// Builds `AsmSlotChange`s for every active slot in `versions` (initial step / refill).
-pub(super) fn build_full_slot_changes(
-    versions: &SlotVersions,
+fn build_slot_changes_legacy(
+    pairs: &[(i64, Option<i64>)],
     archive: StateArchive<'_>,
 ) -> Vec<AsmSlotChange> {
-    let mut slots: Vec<i64> = versions.keys().collect();
-    slots.sort_unstable();
-    build_delta_slot_changes(&slots, versions, archive)
-}
-
-/// Builds `AsmSlotChange`s for only the `O(Δ)` slots in `slots`.
-pub(super) fn build_delta_slot_changes(
-    slots: &[i64],
-    versions: &SlotVersions,
-    archive: StateArchive<'_>,
-) -> Vec<AsmSlotChange> {
-    let mut changes = Vec::with_capacity(slots.len());
-    for &slot in slots {
-        let Some(revision) = versions.get(slot) else {
+    let mut changes = Vec::with_capacity(pairs.len());
+    for &(slot, revision) in pairs {
+        let Some(revision) = revision else {
             changes.push(AsmSlotChange::Remove { slot });
             continue;
         };
@@ -725,6 +809,96 @@ pub(super) fn build_delta_slot_changes(
         }
     }
     changes
+}
+
+fn build_slot_changes_from_pairs(
+    pairs: &[(i64, Option<i64>)],
+    archive: StateArchive<'_>,
+    workers: usize,
+) -> Vec<AsmSlotChange> {
+    match archive {
+        StateArchive::Lease {
+            lease,
+            ledger,
+            authority,
+        } => materialize_slot_changes(&lease, pairs, ledger, authority, workers),
+        StateArchive::Legacy(_) => build_slot_changes_legacy(pairs, archive),
+    }
+}
+
+/// Builds `AsmSlotChange`s for every active slot in `versions` (initial step / refill).
+pub(super) fn build_full_slot_changes(
+    versions: &SlotVersions,
+    archive: StateArchive<'_>,
+    workers: usize,
+) -> Vec<AsmSlotChange> {
+    let mut pairs: Vec<(i64, Option<i64>)> = versions
+        .iter()
+        .map(|(slot, rev)| (slot, Some(rev)))
+        .collect();
+    pairs.sort_unstable_by_key(|&(slot, _)| slot);
+    build_slot_changes_from_pairs(&pairs, archive, workers)
+}
+
+/// Builds `AsmSlotChange`s for only the `O(Δ)` slots in `slots`.
+pub(super) fn build_delta_slot_changes(
+    slots: &[i64],
+    versions: &SlotVersions,
+    archive: StateArchive<'_>,
+    workers: usize,
+) -> Vec<AsmSlotChange> {
+    let pairs: Vec<(i64, Option<i64>)> = slots
+        .iter()
+        .map(|&slot| (slot, versions.get(slot)))
+        .collect();
+    build_slot_changes_from_pairs(&pairs, archive, workers)
+}
+
+/// Materializes all unique `(slot, revision)` pairs across a wave batch in one
+/// slab pass (`materialize_slot_changes`), scattering `Arc`-backed results back
+/// into each step's exact slot order.
+pub(super) fn build_wave_delta_slot_changes(
+    step_pairs: &[Vec<(i64, Option<i64>)>],
+    archive: StateArchive<'_>,
+    workers: usize,
+) -> Vec<Vec<AsmSlotChange>> {
+    if step_pairs.len() == 1 {
+        return vec![build_slot_changes_from_pairs(
+            &step_pairs[0],
+            archive,
+            workers,
+        )];
+    }
+    let total: usize = step_pairs.iter().map(Vec::len).sum();
+    if total == 0 {
+        return step_pairs.iter().map(|_| Vec::new()).collect();
+    }
+    let mut index_by_pair: FastMap<(i64, Option<i64>), usize> = FastMap::default();
+    index_by_pair.reserve(total);
+    let mut unique_pairs: Vec<(i64, Option<i64>)> = Vec::with_capacity(total);
+    let mut step_indices: Vec<Vec<usize>> = Vec::with_capacity(step_pairs.len());
+    for pairs in step_pairs {
+        let mut indices = Vec::with_capacity(pairs.len());
+        for &pair in pairs {
+            let idx = *index_by_pair.entry(pair).or_insert_with(|| {
+                let next = unique_pairs.len();
+                unique_pairs.push(pair);
+                next
+            });
+            indices.push(idx);
+        }
+        step_indices.push(indices);
+    }
+    let materialized = build_slot_changes_from_pairs(&unique_pairs, archive, workers);
+    step_indices
+        .into_iter()
+        .map(|indices| {
+            indices
+                .into_iter()
+                .map(|i| materialized[i].clone())
+                .collect()
+        })
+        .collect()
 }
 
 /// `check_links` over the attributes that `out` inserts or changes, in row

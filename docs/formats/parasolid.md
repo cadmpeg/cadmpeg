@@ -13,7 +13,7 @@ length and its ASCII bytes, then a big-endian u32 schema-token length and its
 ASCII bytes. `SCH_<modeller>_<schema>` selects that schema directly; its final
 component is a decimal schema number.
 `SCH_<modeller>_<schema>_<base>` selects embedded schema edits relative to
-`<base>`; `<base>` is a decimal base-schema number. Bases `11000`, `11004`, and `13006` have established field lists, §2.1 gives the schema-30100 field lists, and §2.2 gives the schema-26105 and schema-30000 field lists. An embedded
+`<base>`; `<base>` is a decimal base-schema number. Bases `11000`, `11004`, and `13006` have established field lists, §2.1 gives the schema-30100 field lists, §2.2 gives the schema-26105 and schema-30000 field lists, and §2.3 gives the pre-11004 direct schema field lists for `7007`, `9003`, `9008`, and `10004`. An embedded
 token declares its base component. An
 embedded-schema header adds the maximum node type as a big-endian u16. The
 following big-endian u32 is the user-field size.
@@ -181,6 +181,18 @@ Schema 30000 edits these base types:
 Schema 30000 adds type 204 with the field list of §4.1. Every other base type
 of both schemas keeps its base-13006 field list.
 
+### 2.3 Pre-11004 direct schema field lists
+
+Direct transmit streams for schemas `7007`, `9003`, `9008`, and `10004` derive
+from base 11004 by omitting fields added in later schemas:
+
+| Schema | Differences from base 11004 |
+| ---: | --- |
+| 10004 | `FIN` (17) omits `attributes_features` (9 fields: `loop`, `forward`, `backward`, `vertex`, `other`, `edge`, `curve`, `next_at_vx`, `sense`); `ATTRIB_DEF` (80) carries 13 `legal_owners` flags |
+| 9008 | schema 10004 with `BODY` (12) omitting `nom_geom_state` (22 fields) |
+| 9003 | schema 9008 with `LIST` (70) omitting `notransmit` (11 fields) |
+| 7007 | schema 9003 with `BODY` (12) also omitting `owner` (21 fields) |
+
 ## 3. Host stream extraction
 
 A host inflates each Parasolid stream its container carries and delimits the stream by its container grammar. NX `.prt` extraction is in [`siemens_nx.md`](siemens_nx.md) §3. SolidWorks `.sldprt` extraction is in [`sldprt.md`](sldprt.md) §3. The stream grammar of §1 and §2 is the same for every host.
@@ -192,7 +204,10 @@ ends with LF or with CR LF. The first line is `**`, the 52 ASCII letters in
 order, and `*` characters to 80 characters. The second line is
 `**PARASOLID `, the ASCII punctuation, the ten digits, and `*` characters to
 80 characters. Section lines `**PART1;`, `**PART2;`, and `**PART3;` follow,
-each section holding `KEY=value;` lines. In `**PART1;`, `FORMAT=binary` names
+each section holding `KEY=value;` entries. Multiple entries may share a line,
+entries may follow `**PART<n>;` on the same line, standalone `;` lines carry
+no entry, and an 80-character line that does not end with `;` continues
+directly on the next line without inserting a separator. In `**PART1;`, `FORMAT=binary` names
 the binary form and `FORMAT=text` names the text form. A line that
 starts with `**END_OF_HEADER` and continues with `*` ends the preamble.
 
