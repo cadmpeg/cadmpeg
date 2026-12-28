@@ -248,5 +248,5 @@ fn a_later_row_for_the_same_entity_is_no_second_producer() {
     let tables = [table(1, 29, 10), table(2, 100, 20), table(3, 29, 30)];
     assert_eq!(super::feature_entity_dependencies(&tables, 2), [1]);
     let ambiguous = [table(1, 29, 10), table(3, 29, 15), table(2, 100, 20)];
-    assert_eq!(super::feature_entity_dependencies(&ambiguous, 2), []);
+    assert!(super::feature_entity_dependencies(&ambiguous, 2).is_empty());
 }
