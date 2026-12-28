@@ -164,7 +164,7 @@ pub(super) fn assumptions(
     }
     if path_set_aside {
         assumed.push(
-            "a locator path has priority over another complete path: first a path of one record, then a path of several records, then a path whose wrapper ends the stream (DR-550)"
+            "a locator path has priority over another complete path: first a path of one record or of a marker-one wrapper, then a path of several records of a zero-marker wrapper, then a path whose wrapper ends the stream (DR-550)"
                 .to_owned(),
         );
     }

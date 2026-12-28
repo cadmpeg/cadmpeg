@@ -105,8 +105,9 @@ pub(super) fn unique_envelope(
 }
 
 /// The one locator path of a Position row, and whether it has priority over
-/// another complete path. A path of one record comes first, then a path of
-/// several records, then a path whose wrapper ends the stream.
+/// another complete path. A path of one record or of a marker-one wrapper comes
+/// first, then a path of several records of a zero-marker wrapper, then a path
+/// whose wrapper ends the stream.
 pub(super) fn position_envelope(
     bytes: &[u8],
     paths: impl IntoIterator<Item = DesignAssemblyOperandPath>,

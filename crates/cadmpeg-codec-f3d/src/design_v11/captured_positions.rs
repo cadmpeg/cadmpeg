@@ -72,6 +72,20 @@ fn stated_counts(counts: &Counts) -> String {
     .collect()
 }
 
+fn path_bytes(path: &OccurrencePath) -> u64 {
+    let steps = path.0.iter().map(|step| {
+        let length = match &step.occurrence {
+            StepRef::Occurrence(id) => id.as_str().len(),
+            StepRef::Native(name) => match &name.value {
+                NativeNameValue::Text(text) => text.as_str().len(),
+                _ => 0,
+            },
+        };
+        u64_from_index(std::mem::size_of::<PathStep>() + length)
+    });
+    u64_from_index(std::mem::size_of::<Picked>()) + steps.sum::<u64>()
+}
+
 fn options(
     ctx: &DecodeContext<'_>,
     positions: &DesignCapturedPositions,
@@ -83,23 +97,6 @@ fn options(
         .map(|row| {
             let values = 8 + row.matrix.as_ref().map_or(0, |matrix| matrix.value.len());
             u64_from_index(values) * u64_from_index(std::mem::size_of::<NativeOption>())
-                + path_of(row).map_or(0, |path| {
-                    u64_from_index(std::mem::size_of::<Picked>())
-                        + path
-                            .0
-                            .iter()
-                            .map(|step| {
-                                let length = match &step.occurrence {
-                                    StepRef::Occurrence(id) => id.as_str().len(),
-                                    StepRef::Native(name) => match &name.value {
-                                        NativeNameValue::Text(text) => text.as_str().len(),
-                                        _ => 0,
-                                    },
-                                };
-                                u64_from_index(std::mem::size_of::<PathStep>() + length)
-                            })
-                            .sum::<u64>()
-                })
         })
         .sum::<u64>();
     ctx.admit_optional(bytes, 0, "state F3D captured-position options")?;
@@ -119,7 +116,11 @@ fn options(
                     .collect(),
             )
         }));
-        if let Some(path) = path_of(row) {
+        let path = path_of(row).filter(|path| {
+            ctx.admit_optional(path_bytes(path), 0, "state F3D captured-position path")
+                .is_ok()
+        });
+        if let Some(path) = path {
             counts.linked += usize::from(
                 path.0
                     .iter()
@@ -247,6 +248,13 @@ mod tests {
                 linked: 1
             }
         );
+        let mut policy = cadmpeg_core::decode::DecodePolicy::service();
+        let values = 3 * 8 * std::mem::size_of::<NativeOption>();
+        policy.limits.max_retained_bytes = u64_from_index(values) + path_bytes(&linked) - 1;
+        crate::test_support::with_decode_policy(&policy, |ctx| {
+            let (options, counts) = options(ctx, &positions, |_| Some(linked.clone())).unwrap();
+            assert_eq!((options.len(), counts.unresolved), (3, 3));
+        });
         let stated = stated_counts(&counts);
         assert!(stated.contains("2 captured rows only as record numbers"));
         assert!(stated.contains("1 captured rows in part only as stored keys"));

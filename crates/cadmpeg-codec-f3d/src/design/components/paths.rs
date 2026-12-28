@@ -257,7 +257,8 @@ pub(crate) struct LocalOccurrencePaths {
     paths: std::collections::HashMap<(String, Vec<String>), Option<OccurrenceId>>,
     unplaced_external: Vec<String>,
     projected_occurrence_is_external: BTreeMap<OccurrenceId, bool>,
-    /// The paths without the keys that yield, where a key yields.
+    /// The paths of a rigid group, where the design has an insert with a key:
+    /// without the keys that yield, and with each insert as a local occurrence.
     settled: Option<Box<LocalOccurrencePaths>>,
 }
 
@@ -278,16 +279,16 @@ impl LocalOccurrencePaths {
             .map(|(id, _)| id)
             .collect::<BTreeSet<_>>();
         let mut paths = Self::with_keys(&operand_keys, external, &inserted, &parents, occurrences);
-        paths.settled = operand_keys.settled().map(|keys| {
-            let inserted = BTreeSet::new();
-            Box::new(Self::with_keys(
-                &keys,
+        if !inserted.is_empty() {
+            let settled = operand_keys.settled();
+            paths.settled = Some(Box::new(Self::with_keys(
+                settled.as_ref().unwrap_or(&operand_keys),
                 external,
-                &inserted,
+                &BTreeSet::new(),
                 &parents,
                 occurrences,
-            ))
-        });
+            )));
+        }
         paths
     }
 
@@ -554,6 +555,13 @@ mod tests {
                 paths.of_scope(&group).resolve(stream, &keys),
                 expected.filter(|_| group_reaches)
             );
+            for (scope, refused) in [(&insert, false), (&group, true)] {
+                let paths = paths.of_scope(scope);
+                assert_eq!(
+                    paths.refuses_residual_keys(stream, &occurrence.id, true),
+                    refused
+                );
+            }
         }
     }
 
