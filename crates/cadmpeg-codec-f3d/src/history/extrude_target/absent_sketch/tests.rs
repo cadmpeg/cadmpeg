@@ -17,6 +17,7 @@ use cadmpeg_ir::scalar::PositiveLength;
 use DesignExtrudeOperation::{Cut, Join, NewBody};
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
+const ASSET: &str = "e72ed0d8-58b4-4b8e-800d-5eaeea9c0c4b";
 
 type Corner = [i32; 3];
 
@@ -194,6 +195,7 @@ struct Case {
     operation: DesignExtrudeOperation,
     length: f64,
     groups: Vec<DesignProfileRegionGroup>,
+    is_foreign: bool,
 }
 
 impl Case {
@@ -203,6 +205,7 @@ impl Case {
             operation,
             length,
             groups: rings(loops),
+            is_foreign: false,
         }
     }
 
@@ -230,7 +233,8 @@ impl Case {
     fn selection(&self, scope: &DesignParameterScope) -> SketchlessProfile {
         SketchlessProfile {
             scope_id: scope.id.clone(),
-            asset_guid: "e72ed0d8-58b4-4b8e-800d-5eaeea9c0c4b".to_owned(),
+            asset_guid: ASSET.to_owned(),
+            is_foreign: self.is_foreign,
             owner_text: "77".to_owned(),
             normal: Vector3::new(0.0, 0.0, 1.0),
             groups: self.groups.clone(),
@@ -335,6 +339,44 @@ fn the_stored_rings_give_the_number_of_regions_and_loops() {
     let mut two = Case::new(NewBody, 6.0, &[4]);
     two.groups.extend(rings(&[4]));
     assert!(one(two, &[], &body).is_none());
+}
+
+#[test]
+fn a_profile_names_the_foreign_asset_of_its_selection() {
+    let body = block(10, [1, 5], [2, 4], [3, 9]);
+    for is_foreign in [false, true] {
+        let mut case = Case::new(NewBody, 6.0, &[4]);
+        case.is_foreign = is_foreign;
+        let read = one(case, &[], &body).unwrap();
+        let losses = read.losses().collect::<Vec<_>>();
+        let [loss] = &losses[..] else {
+            panic!("one loss: {losses:?}")
+        };
+        assert_eq!(
+            loss.code,
+            F3dLossCode::FeatureExtrudeProfileCapAssumed.kind()
+        );
+        assert_eq!(loss.message.contains(ASSET), is_foreign, "{loss:?}");
+    }
+}
+
+#[test]
+fn a_profile_with_an_assumed_entry_kind_reports_it() {
+    let body = block(10, [1, 5], [2, 4], [3, 9]);
+    let kinds = |case: Case| {
+        let read = one(case, &[], &body).unwrap();
+        let losses = read.losses().map(|loss| loss.code).collect::<Vec<_>>();
+        losses.contains(&F3dLossCode::FeatureProfileEntryKindAssumed.kind())
+    };
+    assert!(!kinds(Case::new(NewBody, 6.0, &[4])));
+    let mut first = Case::new(NewBody, 6.0, &[4]);
+    first.groups[0].region[0].entries[1].assumed_kind = Some(0);
+    assert!(kinds(first));
+    let mut further = Case::new(NewBody, 6.0, &[4]);
+    let mut region = further.groups[0].region.clone();
+    region[0].entries[0].assumed_kind = Some(0);
+    further.groups[0].further.push(region);
+    assert!(kinds(further));
 }
 
 /// A block with a square pocket from its top to the height `floor`.

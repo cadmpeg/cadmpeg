@@ -1239,6 +1239,8 @@ fn sketchless_profile_selection(
 pub(crate) struct SketchlessProfile {
     pub(crate) scope_id: String,
     pub(crate) asset_guid: String,
+    /// Whether the asset GUID is not the one of the Design.
+    pub(crate) is_foreign: bool,
     pub(crate) owner_text: String,
     /// The profile normal that the scope stores.
     pub(crate) normal: cadmpeg_ir::math::Vector3,
@@ -1305,6 +1307,7 @@ pub(crate) fn sketchless_profiles(
         };
         found.push(SketchlessProfile {
             scope_id: scope.id.clone(),
+            is_foreign: is_foreign_asset(&asset_guid, scan.design_asset_guid()),
             asset_guid,
             owner_text,
             normal,
@@ -1312,6 +1315,18 @@ pub(crate) fn sketchless_profiles(
         });
     }
     Ok(found)
+}
+
+impl SketchlessProfile {
+    /// The stored kind of an entry whose kind is read by assumption.
+    pub(crate) fn assumed_kind(&self) -> Option<u32> {
+        self.groups
+            .iter()
+            .flat_map(|group| std::iter::once(&group.region).chain(&group.further))
+            .flatten()
+            .flat_map(|ring| &ring.entries)
+            .find_map(|entry| entry.assumed_kind)
+    }
 }
 
 /// The region groups of the identity record behind the selection record
@@ -1355,15 +1370,17 @@ fn sketchless_rings_span(
         .then_some((start, end))
 }
 
+fn is_foreign_asset(asset_guid: &str, design_asset_guid: Option<&str>) -> bool {
+    design_asset_guid.is_some_and(|design| !design.eq_ignore_ascii_case(asset_guid))
+}
+
 pub(super) fn sketchless_profile_selection_loss(
     selection_record: u32,
     feature: &str,
     asset_guid: &str,
     design_asset_guid: Option<&str>,
 ) -> LossNote {
-    let foreign =
-        design_asset_guid.is_some_and(|design_guid| !design_guid.eq_ignore_ascii_case(asset_guid));
-    let message = if foreign {
+    let message = if is_foreign_asset(asset_guid, design_asset_guid) {
         format!(
             "Feature {feature}: profile selection record {selection_record} has a chain record that names no Sketch; its asset GUID {asset_guid} is not the Design's asset GUID, and the profile stays native."
         )

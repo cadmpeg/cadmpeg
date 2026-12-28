@@ -2164,7 +2164,7 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
     losses.extend(
         cap_profiles
             .iter()
-            .map(crate::history::extrude_target::absent_sketch::CapProfile::loss),
+            .flat_map(crate::history::extrude_target::absent_sketch::CapProfile::losses),
     );
     let member_records = crate::design::decode::operands::native_profiles::MemberRecords {
         groups: &design.design_construction_operand_groups,
