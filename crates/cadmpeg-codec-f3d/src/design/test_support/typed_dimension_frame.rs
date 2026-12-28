@@ -73,6 +73,14 @@ pub(crate) enum Properties {
     Absent,
 }
 
+/// Reads the frames of a document whose dimensions of the given companions have
+/// another record.
+type FrameReader = fn(
+    &DimensionDecodeInputs<'_>,
+    &[DesignEntityHeader],
+    &HashSet<(&str, u32)>,
+) -> Vec<DesignDimensionAnnotationFrame>;
+
 #[derive(Clone)]
 pub(crate) struct Frame {
     pub(crate) kind: Kind,
@@ -330,14 +338,7 @@ impl Frame {
         manifest_archive(&[(STREAM, bulk), (META, &self.metastream())])
     }
 
-    pub(crate) fn decode_with(
-        &self,
-        reader: fn(
-            &DimensionDecodeInputs<'_>,
-            &[DesignEntityHeader],
-            &HashSet<(&str, u32)>,
-        ) -> Vec<DesignDimensionAnnotationFrame>,
-    ) -> Vec<DesignDimensionAnnotationFrame> {
+    pub(crate) fn decode_with(&self, reader: FrameReader) -> Vec<DesignDimensionAnnotationFrame> {
         let (bytes, owner_offset, _) = self.stream();
         let dimension = parameter(owner_offset, self.kind);
         let owners = [owner(

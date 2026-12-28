@@ -101,7 +101,7 @@ impl Diameters {
                 let id = neutral_parameter_id(parameter);
                 constraints.iter().filter_map(move |constraint| {
                     let (of, circles) = sized(&constraint.definition)?;
-                    (*of == id).then(|| (parameter.record_index, (circles, constraint.driving)))
+                    (*of == id).then_some((parameter.record_index, (circles, constraint.driving)))
                 })
             })
             .collect::<Vec<_>>();
