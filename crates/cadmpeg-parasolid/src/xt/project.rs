@@ -3395,9 +3395,10 @@ fn canonical_trim_range_solved(solved: &SolvedCurveGeometry, raw: [f64; 2]) -> O
             let range = [raw[0] * 1000.0, raw[1] * 1000.0];
             range.into_iter().all(f64::is_finite).then_some(range)
         }
-        SolvedCurveGeometry::Nurbs(nurbs) => {
-            clamped_to_domain(cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)?, raw)
-        }
+        SolvedCurveGeometry::Nurbs(nurbs) => clamped_to_domain(
+            cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)?,
+            raw,
+        ),
         _ => Some(raw),
     }
 }

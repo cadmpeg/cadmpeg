@@ -2296,9 +2296,8 @@ impl CompactInputKey {
                 .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get);
             key.optional(surface_fit)?;
             key.optional_range(
-                side.pcurve_parameter_range().map(
-                    cadmpeg_ir::scalar::DirectedParameterRange::endpoints,
-                ),
+                side.pcurve_parameter_range()
+                    .map(cadmpeg_ir::scalar::DirectedParameterRange::endpoints),
             )?;
             key.pcurve(&pcurve.geometry)?;
         }

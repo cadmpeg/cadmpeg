@@ -4700,7 +4700,20 @@ fn project_design_history(
             read: DesignRead {
                 nodes: crate::node_read::read(histories, &datums, lanes)?,
                 configurations: crate::configuration::read(histories)?,
-                parameters: crate::history::parameters::project_parameters(ctx, histories)?,
+                parameters: {
+                    let mut parameters =
+                        crate::history::parameters::project_parameters(ctx, histories)?;
+                    let unit = crate::design_v11::length_unit(scan);
+                    if unit.is_some() {
+                        crate::history::parameters::evaluate_parameters(
+                            ctx,
+                            histories,
+                            &mut parameters,
+                            unit,
+                        )?;
+                    }
+                    parameters
+                },
                 ..DesignRead::default()
             },
             datums,
@@ -4755,7 +4768,16 @@ fn project_design_history(
         pmi_dimensions,
         &nodes,
     );
-    let parameters = crate::history::parameters::project_parameters(ctx, &parameter_projection)?;
+    let mut parameters =
+        crate::history::parameters::project_parameters(ctx, &parameter_projection)?;
+    if part.length_unit.is_some() {
+        crate::history::parameters::evaluate_parameters(
+            ctx,
+            &parameter_projection,
+            &mut parameters,
+            part.length_unit,
+        )?;
+    }
     let projection = crate::configuration::project_configuration_design_states(
         ctx,
         &parameters,
@@ -5271,6 +5293,9 @@ fn append_parasolid_container_losses(
 ) {
     for deviation in &scan.noncanonical {
         losses.push(SldprtLossCode::ContainerNoncanonical.note(deviation.clone()));
+    }
+    for section in &scan.solidworks.utf16_damaged {
+        losses.push(crate::container::utf16_damage_note(section));
     }
     for stream in &scan.compound_streams {
         if let Some(count) = stream.count_mismatch {

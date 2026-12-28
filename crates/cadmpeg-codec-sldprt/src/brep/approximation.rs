@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_core::parallelism::Schedule;
-use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
 use cadmpeg_core::parallelism::WorkerLease;
+use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::report::loss::LossNote;
 

@@ -53,7 +53,9 @@ pub(crate) fn winding_number(polyline: &[[f64; 2]], point: [f64; 2]) -> i64 {
                 end: Point2::new(pair[1][0], pair[1][1]),
             },
         );
-    i64::from(cadmpeg_ir::numeric::planar::segment::loop_winding(p, segments))
+    i64::from(cadmpeg_ir::numeric::planar::segment::loop_winding(
+        p, segments,
+    ))
 }
 
 pub(crate) fn winding(resolved: &ResolvedLoop<'_>, shape: Option<&LoopShape>) -> Winding {

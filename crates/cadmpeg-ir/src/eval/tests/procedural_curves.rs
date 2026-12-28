@@ -840,12 +840,12 @@ fn surface_on_pcurve_differential_reversed_range_scale_overflow_and_refusal() {
     use crate::geometry::analytic::CylinderSurface;
     use crate::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
     use crate::geometry::pcurve::{LinePcurve, PcurveGeometry};
-    use crate::scalar::DirectedParameterRange;
-use crate::geometry::procedural_curves::SupportPcurve;
+    use crate::geometry::procedural_curves::SupportPcurve;
     use crate::geometry::surface_curves::SurfaceCurveFamily;
     use crate::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
     use crate::ids::SurfaceId;
     use crate::math::Point2;
+    use crate::scalar::DirectedParameterRange;
 
     let build = |source_range: [f64; 2], pcurve_range: [f64; 2]| {
         let mut ir = CadIr::empty();

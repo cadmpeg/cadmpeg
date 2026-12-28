@@ -804,8 +804,8 @@ mod tests {
         use cadmpeg_ir::geometry::{Curve, CurveGeometry, InlineCurve, SolvedCurveGeometry};
         use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, VertexId};
         use cadmpeg_ir::math::Point3;
-        use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
         use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
+        use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
 
         let mut ir = CadIr::empty();
         let p0 = PointId::mint("test:model:point#0").unwrap();

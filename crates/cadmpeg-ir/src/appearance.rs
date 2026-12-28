@@ -173,6 +173,33 @@ pub struct TextureRef {
     pub bump: Option<BumpMap>,
 }
 
+/// Projects the 2×2 linear map with columns `u_col` and `v_col` onto
+/// `R(rotation) · diag(u_scale, v_scale)` using area-preserving QR
+/// decomposition (`v_scale = det / u_scale`).
+///
+/// Returns `([u_scale, v_scale], rotation_radians, exact)` where `exact` is
+/// true when the columns are orthogonal within `shear_tolerance` relative to
+/// their lengths (or either column is zero).
+#[must_use]
+pub fn decompose_uv_linear(
+    u_col: [f64; 2],
+    v_col: [f64; 2],
+    shear_tolerance: f64,
+) -> ([f64; 2], f64, bool) {
+    use crate::math::portable::Portable;
+
+    let [u0, u1] = u_col;
+    let [v0, v1] = v_col;
+    let u_scale = u0.portable_hypot(u1);
+    let v_mag = v0.portable_hypot(v1);
+    let det = u0 * v1 - u1 * v0;
+    let v_scale = if u_scale == 0.0 { 0.0 } else { det / u_scale };
+    let rotation = u1.portable_atan2(u0);
+    let dot = u0 * v0 + u1 * v1;
+    let exact = u_scale == 0.0 || v_mag == 0.0 || dot.abs() <= shear_tolerance * u_scale * v_mag;
+    ([u_scale, v_scale], rotation, exact)
+}
+
 /// Neutral two-dimensional texture-coordinate mapping.
 ///
 /// A texture is read at `offset + R(rotation) · (scale ⊙ (u, v))`, where

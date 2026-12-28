@@ -1157,11 +1157,7 @@ fn timeline_feature<'a>(
     timeline: &'a super::tree::Timeline,
     name: &str,
 ) -> &'a cadmpeg_ir::design::feature::Feature {
-    timeline
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some(name))
-        .unwrap()
+    &timeline.features[member_position(timeline, name)]
 }
 
 #[test]
