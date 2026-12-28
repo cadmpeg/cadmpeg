@@ -270,30 +270,14 @@ where
     let Some(texts) = records.iter().map(canonical).collect::<Option<Vec<_>>>() else {
         return store_arena(ctx, token, ir, key, records);
     };
-    let mut stored = Vec::with_capacity(texts.len());
-    for (ordinal, text) in texts.into_iter().enumerate() {
-        let record =
-            cadmpeg_ir::NativeRecord::from_canonical_flat(ctx, &text.id, text.text, text.depth)
-                .map_err(|source| {
-                    if matches!(
-                        source,
-                        cadmpeg_ir::NativeConvertError::Resource(CodecError::ResourceLimit(_))
-                    ) {
-                        return source;
-                    }
-                    cadmpeg_ir::NativeConvertError::Arena {
-                        arena: key.as_str().to_owned(),
-                        source: Box::new(cadmpeg_ir::NativeConvertError::WriteRecord {
-                            ordinal,
-                            source: Box::new(source),
-                        }),
-                    }
-                })?;
-        stored.push(record);
-    }
+    let records = texts.into_iter().map(|text| {
+        let id = cadmpeg_ir::ids::Identity::try_from_str(&text.id)
+            .map_err(cadmpeg_ir::NativeConvertError::InvalidIdentity)?;
+        Ok((id, text.text, text.depth))
+    });
     ir.native
         .own_mut(token)
-        .set_arena_records(key.as_str(), stored)?;
+        .set_canonical_arena(ctx, key.as_str(), records)?;
     Ok(())
 }
 

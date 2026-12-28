@@ -5,9 +5,8 @@
 use super::count_kind;
 use super::records::{
     BodyNativeKey, EdgeContinuity, EdgeOwnership, EndpointSlot, EvaluatedToleranceSlot,
-    FaceContainment, FaceNativeKey, FaceSidedness, TolerantCoedgeExtension,
-    TolerantCoedgeParameters, TolerantEdgeTail, TolerantVertexTail, TransformHints,
-    VertexOwnership,
+    FaceContainment, FaceNativeKey, FaceSidedness, TolerantCoedgeParameters, TolerantEdgeTail,
+    TolerantVertexTail, TransformHints, VertexOwnership,
 };
 use crate::ids::{brep_id, brep_key, IdFormat};
 use crate::nurbs;
@@ -34,9 +33,9 @@ use crate::nurbs::proc_surface::{
     TaperReference,
 };
 use crate::sab::{Record, Token};
-use crate::units::{millimetres, LEN_TO_MM};
+use crate::units::tolerance_length;
 use cadmpeg_ir::attributes::AttributeTarget;
-use cadmpeg_ir::eval::edge_range::{canonical_conic_range, seam_allowance, snap_to_domain};
+use cadmpeg_ir::eval::edge_range::snap_to_domain;
 use cadmpeg_ir::geometry::blends::{
     BlendCrossSection, BlendRadiusLaw, BlendSupport, RollingBallConstruction,
     RollingBallRadiusSelector, RollingBallSide, RollingBallSideExtension, RollingBallSupportCurve,
@@ -45,9 +44,7 @@ use cadmpeg_ir::geometry::blends::{
 };
 use cadmpeg_ir::geometry::lofts::LoftPathCurve;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
-use cadmpeg_ir::geometry::pcurve::{
-    Pcurve, PcurveGeometry, PcurveInlineForm, PcurveMetadata, PcurveNurbs,
-};
+use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::variable_blends::VariableBlendConstruction;
 use cadmpeg_ir::geometry::{
@@ -59,8 +56,7 @@ use cadmpeg_ir::ids::{
     ProceduralSurfaceId, RegionId, ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::topology::{
-    Body, Coedge, Edge, Face, IncreasingParameterInterval, Loop, Point, Region, Sense, Shell,
-    Vertex,
+    Body, Coedge, Edge, Face, IncreasingParameterInterval, Loop, Point, Region, Shell, Vertex,
 };
 use cadmpeg_ir::unknown::UnknownRecord;
 
@@ -171,21 +167,20 @@ fn map_law_formula(
 
 use super::attributes::{
     attribute_chain_color_carrier, attribute_chain_name_with, attribute_owner, collect_attributes,
-    decode_transform, source_attribute, unknown_record_id,
+    decode_transform, host_or_parent, source_attribute, unknown_record_id,
 };
 use super::dense::{
     IdCache, ReachableBits, RecordKind, RecordTableView, VisitedMarks, FLAG_EMPTY_HEAD,
-    FLAG_ENDS_WITH_ATTRIB, FLAG_IS_DELIMITER, NONE_POS, R_COEDGE, R_CURVE, R_CURVE_FORWARD_USE,
-    R_CURVE_REVERSED_USE, R_EDGE, R_EMITTED_ATTR, R_EMITTED_BODY, R_EMITTED_ENTITY,
-    R_EMITTED_PROC_CURVE, R_EMITTED_PROC_SURF, R_EMITTED_SHELL, R_EMITTED_UNKNOWN, R_FACE,
-    R_INWARD_NORMAL, R_KEPT_TRANSFORM, R_LOOP, R_PCURVE, R_PCURVE_INTCURVE, R_POINT, R_RANGED_EDGE,
-    R_SURFACE, R_UNDECODED_CARRIER, R_UNKNOWN_SURFACE, R_VERTEX,
+    FLAG_IS_DELIMITER, NONE_POS, R_COEDGE, R_CURVE, R_CURVE_FORWARD_USE, R_CURVE_REVERSED_USE,
+    R_EDGE, R_EMITTED_ATTR, R_EMITTED_BODY, R_EMITTED_ENTITY, R_EMITTED_PROC_CURVE,
+    R_EMITTED_PROC_SURF, R_EMITTED_SHELL, R_EMITTED_UNKNOWN, R_FACE, R_INWARD_NORMAL,
+    R_KEPT_TRANSFORM, R_LOOP, R_PCURVE, R_PCURVE_INTCURVE, R_POINT, R_RANGED_EDGE, R_SURFACE,
+    R_UNDECODED_CARRIER, R_UNKNOWN_SURFACE, R_VERTEX,
 };
+use super::entity;
 use super::geometry::{
-    coedge_pcurve_ref, collect_carrier, double_at, pcurve_inline_tail_flags, pcurve_uv_offset,
-    read_tolerant_coedge_extension, record_reversed, reverse_curve_geometry,
-    reverse_procedural_curve_definition, straight_parameter_scale, tolerant_coedge_parameter_start,
-    vertex_point_ref,
+    coedge_pcurve_ref, pcurve_metadata, reverse_curve_geometry,
+    reverse_procedural_curve_definition, sense_at, vertex_point_ref,
 };
 use super::topology::{
     loop_chain_dense, region_chain_dense, ring_coedges_dense, shell_chain_dense, shell_faces_dense,
@@ -4044,77 +4039,15 @@ pub(super) fn emit_pcurves_dense(
         let r = raw.as_ref();
         let i = view.indices[pos];
         if let Some(geometry) = pcurve_geo.remove(&super::PcurveRecordIndex(i)) {
-            if let Some(intcurve_ref) = view.ref_at(pos, r, 4) {
+            if let Some(intcurve_ref) = r.ref_at(4) {
                 if let Some(ic_pos) = view.pos_of(intcurve_ref) {
                     reach.insert(ic_pos, R_PCURVE_INTCURVE);
                 }
             }
-            let wrapper_reversed = match view.chunk(pos, r, 4) {
-                Some(Token::True) if matches!(view.chunk(pos, r, 3), Some(Token::Long(0))) => {
-                    Some(true)
-                }
-                Some(Token::False) if matches!(view.chunk(pos, r, 3), Some(Token::Long(0))) => {
-                    Some(false)
-                }
-                _ => None,
-            };
-            let native_tail_flags = pcurve_inline_tail_flags(r);
-            let uv_offset = pcurve_uv_offset(r);
-            let fit_tolerance = match (view.chunk(pos, r, 3), view.chunk(pos, r, 4)) {
-                (Some(Token::Long(0)), Some(Token::True | Token::False)) => {
-                    nurbs::toks::payload_subtype_toks(r, 5, "exp_par_cur")
-                        .or_else(|| nurbs::toks::payload_subtype_toks(r, 5, "exppc"))
-                        .and_then(nurbs::pcurve::pcurve_fit_tolerance)
-                }
-                _ => None,
-            };
-            let uv_offset = uv_offset
-                .map(|offset| {
-                    cadmpeg_ir::units::FiniteVector::new(offset)
-                        .ok_or(PcurveMetadata::NON_FINITE_UV_OFFSET)
-                })
-                .transpose()
-                .map_err(cadmpeg_core::CodecError::malformed)?;
-            let fit_tolerance = fit_tolerance
-                .map(|value| {
-                    cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(value)
-                        .map_err(|_| PcurveMetadata::INVALID_FIT_TOLERANCE)
-                })
-                .transpose()
-                .map_err(cadmpeg_core::CodecError::malformed)?;
-            let metadata = match (
-                wrapper_reversed,
-                native_tail_flags,
-                uv_offset,
-                fit_tolerance,
-            ) {
-                (
-                    Some(wrapper_reversed),
-                    Some(native_tail_flags),
-                    Some(uv_offset),
-                    Some(fit_tolerance),
-                ) => PcurveMetadata::AsmInline {
-                    form: PcurveInlineForm::new(
-                        wrapper_reversed,
-                        native_tail_flags,
-                        uv_offset,
-                        fit_tolerance,
-                    ),
-                },
-                (wrapper_reversed, _, uv_offset, fit_tolerance) => {
-                    let mut form = cadmpeg_ir::geometry::pcurve::PcurveGeneralForm::new(
-                        wrapper_reversed,
-                        None,
-                        fit_tolerance,
-                    );
-                    form.uv_offset = uv_offset;
-                    PcurveMetadata::General { form }
-                }
-            };
             out.pcurves.push(Pcurve {
                 id: <PcurveId>::from(id_cache.for_pos(canon, i)),
                 geometry,
-                metadata,
+                metadata: pcurve_metadata(r)?,
             });
             reach.insert(canon, R_EMITTED_ENTITY);
         }
@@ -4138,12 +4071,7 @@ pub(super) fn emit_points_dense(
         if !reach.has(canon, R_POINT) {
             continue;
         }
-        let r = raw.as_ref();
-        let c = collect_carrier(r);
-        if let Some(p) = c.first_position() {
-            let position = cadmpeg_ir::units::FinitePoint3::new(millimetres(p))
-                .ok_or(Point::NON_FINITE_POSITION)
-                .map_err(cadmpeg_core::CodecError::malformed)?;
+        if let Some(position) = entity::point_position(raw.as_ref())? {
             out.points.push(Point::new(
                 <PointId>::from(id_cache.for_pos(canon, view.indices[pos])),
                 position,
@@ -4154,24 +4082,6 @@ pub(super) fn emit_points_dense(
     }
 
     Ok(())
-}
-
-pub(super) fn evaluated_vertex_tolerance(record: &Record) -> Option<f64> {
-    if record.head() != "tvertex" {
-        return None;
-    }
-    let slot = if matches!(record.chunk(4), Some(Token::Long(_))) {
-        8
-    } else {
-        5
-    };
-    double_at(record, slot)
-}
-
-pub(crate) fn invalid_vertex_tolerance(record: &Record) -> bool {
-    evaluated_vertex_tolerance(record).is_some_and(|value| {
-        value != -1.0 && cadmpeg_ir::scalar::PositiveLength::new(value * LEN_TO_MM).is_none()
-    })
 }
 
 pub(super) fn emit_vertices_dense(
@@ -4197,66 +4107,47 @@ pub(super) fn emit_vertices_dense(
             if reach.has_index(view, pi, R_POINT) {
                 let vertex_id = <VertexId>::from(id_cache.for_pos(canon, i));
                 out.vertices.push(Vertex {
-                    tolerance: evaluated_vertex_tolerance(r).and_then(|value| {
-                        cadmpeg_ir::scalar::PositiveLength::new(value * LEN_TO_MM)
-                    }),
+                    tolerance: entity::evaluated_vertex_tolerance(r).and_then(tolerance_length),
                     ..Vertex::new(
                         vertex_id.clone(),
                         <PointId>::from(id_cache.for_index(&view.lookup, pi)),
                     )
                 });
                 reach.insert(canon, R_EMITTED_ENTITY);
-                if kind == RecordKind::TVertex && !invalid_vertex_tolerance(r) {
-                    if let (Some(Token::Double(first)), Some(Token::Double(second))) =
-                        (view.chunk(pos, r, 6), view.chunk(pos, r, 7))
-                    {
-                        let [Some(first), Some(second)] =
-                            [*first, *second].map(cadmpeg_ir::scalar::FiniteReal::new)
-                        else {
-                            return Err(cadmpeg_core::CodecError::malformed(
-                                "vertex leading tolerance must be finite",
-                            ));
-                        };
-                        if reach.neutral || reach.unit {
-                            continue;
-                        }
-                        out.tolerant_vertex_tails.push(TolerantVertexTail {
-                            source_namespace:
-                                crate::brep::records::identity::NativeRecordNamespace::new(format),
-                            vertex: vertex_id.clone(),
-                            record_index: u32::try_from(r.index).map_err(|_| {
-                                cadmpeg_core::CodecError::malformed(
-                                    "ASM native record index exceeds the u32 range",
-                                )
-                            })?,
-                            leading_tolerances: [first, second],
-                            evaluated_slot: {
-                                let trailing = match view.chunk(pos, r, 9) {
-                                    Some(Token::Long(value)) => Some(*value),
-                                    _ => None,
-                                };
-                                match view.chunk(pos, r, 8) {
-                                    Some(Token::Double(value)) if *value < 0.0 => {
-                                        EvaluatedToleranceSlot::Unset { trailing }
-                                    }
-                                    Some(Token::Double(_)) => {
-                                        EvaluatedToleranceSlot::Evaluated { trailing }
-                                    }
-                                    _ => EvaluatedToleranceSlot::Absent {},
-                                }
-                            },
-                        });
-                    }
-                }
+                let leading = entity::vertex_leading_tolerances(kind, r)?;
                 if reach.neutral || reach.unit {
                     continue;
                 }
+                if let Some(leading_tolerances) = leading {
+                    out.tolerant_vertex_tails.push(TolerantVertexTail {
+                        source_namespace:
+                            crate::brep::records::identity::NativeRecordNamespace::new(format),
+                        vertex: vertex_id.clone(),
+                        record_index: entity::native_index(r)?,
+                        leading_tolerances,
+                        evaluated_slot: {
+                            let trailing = match r.chunk(9) {
+                                Some(Token::Long(value)) => Some(*value),
+                                _ => None,
+                            };
+                            match r.chunk(8) {
+                                Some(Token::Double(value)) if *value < 0.0 => {
+                                    EvaluatedToleranceSlot::Unset { trailing }
+                                }
+                                Some(Token::Double(_)) => {
+                                    EvaluatedToleranceSlot::Evaluated { trailing }
+                                }
+                                _ => EvaluatedToleranceSlot::Absent {},
+                            }
+                        },
+                    });
+                }
                 if let (Some(owning_edge), Some(endpoint_index)) = (
-                    view.ref_at(pos, r, 3).filter(|&owner| {
+                    r.ref_at(3).filter(|&owner| {
                         view.pos_of(owner)
                             .is_some_and(|ep| view.kinds[ep].is_edge())
                     }),
-                    match view.chunk(pos, r, 4) {
+                    match r.chunk(4) {
                         Some(Token::Long(0)) => Some(EndpointSlot::Start),
                         Some(Token::Long(1)) => Some(EndpointSlot::End),
                         _ => None,
@@ -4266,11 +4157,7 @@ pub(super) fn emit_vertices_dense(
                         source_namespace:
                             crate::brep::records::identity::NativeRecordNamespace::new(format),
                         vertex: vertex_id,
-                        record_index: u32::try_from(r.index).map_err(|_| {
-                            cadmpeg_core::CodecError::malformed(
-                                "ASM native record index exceeds the u32 range",
-                            )
-                        })?,
+                        record_index: entity::native_index(r)?,
                         owning_edge: <EdgeId>::from(id_cache.for_index(&view.lookup, owning_edge)),
                         endpoint_index,
                     });
@@ -4279,18 +4166,6 @@ pub(super) fn emit_vertices_dense(
         }
     }
     Ok(())
-}
-
-pub(super) fn edge_tolerance(record: &Record) -> Option<f64> {
-    if record.head() != "tedge" {
-        return None;
-    }
-    let slot = if matches!(record.chunk(10), Some(Token::Double(_))) {
-        10
-    } else {
-        11
-    };
-    double_at(record, slot)
 }
 
 pub(super) fn emit_edges_dense(
@@ -4308,39 +4183,20 @@ pub(super) fn emit_edges_dense(
         }
         let r = records[pos].as_ref();
         let i = view.indices[pos];
-        let (Some(start), Some(end)) = (view.ref_at(pos, r, 3), view.ref_at(pos, r, 5)) else {
+        let (Some(start), Some(end)) = (r.ref_at(3), r.ref_at(5)) else {
             continue;
         };
         if !reach.has_index(view, start, R_VERTEX) || !reach.has_index(view, end, R_VERTEX) {
             continue;
         }
-        let curve = view
-            .ref_at(pos, r, 8)
-            .filter(|&c| reach.has_index(view, c, R_CURVE));
-        let param_range = match (view.double_at(pos, r, 4), view.double_at(pos, r, 6)) {
-            (Some(a), Some(b)) => {
-                let mut range = [a, b];
-                if let Some((c_pos, curve_record)) = curve
-                    .and_then(|c| view.pos_of(c))
-                    .map(|cp| (cp, records[cp].as_ref()))
-                {
-                    if view.kinds[c_pos] == RecordKind::Ellipse {
-                        let seam = seam_allowance(IncreasingParameterInterval::TURN);
-                        range = canonical_conic_range(range, seam).unwrap_or(range);
-                    } else if view.kinds[c_pos] == RecordKind::Straight {
-                        let scale = straight_parameter_scale(curve_record);
-                        range = range.map(|parameter| parameter * (scale * LEN_TO_MM));
-                    }
-                }
-                Some(range)
-            }
-            _ => None,
-        };
+        let curve = r.ref_at(8).filter(|&c| reach.has_index(view, c, R_CURVE));
+        let curve_record = curve
+            .and_then(|c| view.pos_of(c))
+            .map(|c_pos| (view.kinds[c_pos], records[c_pos].as_ref()));
+        let param_range = entity::edge_chart_range(r, curve_record);
         let edge_id = EdgeId::from(id_cache.for_pos(canon, i));
-        let record_index = u32::try_from(r.index).map_err(|_| {
-            cadmpeg_core::CodecError::malformed("ASM native record index exceeds the u32 range")
-        })?;
-        if let Some(curve_ref) = view.ref_at(pos, r, 8) {
+        let record_index = entity::native_index(r)?;
+        if let Some(curve_ref) = r.ref_at(8) {
             if curve.is_none() && reach.has_index(view, curve_ref, R_UNDECODED_CARRIER) {
                 if let Some(c_pos) = view.pos_of(curve_ref) {
                     out.undecoded_procedural_curve_edges.push(
@@ -4363,31 +4219,29 @@ pub(super) fn emit_edges_dense(
                 }
             }
         }
-        let curve = curve.map(|c| match view.sense_at(pos, r, 9) {
-            Sense::Reversed => {
-                if let Some(c_pos) = view.pos_of(c) {
-                    if reach.has(c_pos, R_CURVE_REVERSED_USE)
-                        && reach.has(c_pos, R_CURVE_FORWARD_USE)
-                    {
-                        return brep_id!(format, CurveId, "entity", brep_key!(c, ":reversed"));
-                    }
-                }
+        let curve = curve.map(|c| {
+            let both_uses = || {
+                view.pos_of(c).is_some_and(|c_pos| {
+                    reach.has(c_pos, R_CURVE_REVERSED_USE) && reach.has(c_pos, R_CURVE_FORWARD_USE)
+                })
+            };
+            if entity::takes_reversed_copy(r, both_uses) {
+                brep_id!(format, CurveId, "entity", brep_key!(c, ":reversed"))
+            } else {
                 CurveId::from(id_cache.for_index(&view.lookup, c))
             }
-            Sense::Forward => CurveId::from(id_cache.for_index(&view.lookup, c)),
         });
-        let tolerance = edge_tolerance(r)
-            .and_then(|value| cadmpeg_ir::scalar::PositiveLength::new(value * LEN_TO_MM));
-        if edge_tolerance(r).is_some() && tolerance.is_none() {
+        let tolerance = entity::edge_tolerance(r).and_then(tolerance_length);
+        if entity::invalid_edge_tolerance(r) {
             count_kind(
                 &mut out.stats.other_record_kinds,
                 super::stats::TEDGE_TOLERANCE_UNRESOLVED,
             );
         }
         let tolerant_tail = if tolerance.is_some() {
-            match (view.chunk(pos, r, 12), view.chunk(pos, r, 13)) {
+            match (r.chunk(12), r.chunk(13)) {
                 (Some(Token::Long(revision)), trailing)
-                    if matches!(view.chunk(pos, r, 11), Some(Token::Double(_))) =>
+                    if matches!(r.chunk(11), Some(Token::Double(_))) =>
                 {
                     Some((
                         *revision,
@@ -4436,18 +4290,18 @@ pub(super) fn emit_edges_dense(
             source_namespace: crate::brep::records::identity::NativeRecordNamespace::new(format),
             edge: edge_id.clone(),
             record_index,
-            owner_coedge: view
-                .ref_at(pos, r, 7)
+            owner_coedge: r
+                .ref_at(7)
                 .map(|owner| CoedgeId::from(id_cache.for_index(&view.lookup, owner))),
         });
-        if let Some(Token::Str(continuity)) = view.chunk(pos, r, 10) {
+        if let Some(Token::Str(continuity)) = r.chunk(10) {
             out.edge_continuities.push(EdgeContinuity {
                 source_namespace: crate::brep::records::identity::NativeRecordNamespace::new(
                     format,
                 ),
                 edge: edge_id,
                 record_index,
-                sense: view.sense_at(pos, r, 9),
+                sense: sense_at(r, 9),
                 continuity: continuity.to_owned(),
             });
         }
@@ -4469,11 +4323,7 @@ pub(super) fn emit_coedges_dense(
         id_cache,
         ..
     } = state;
-    let CoedgeDecodeInputs {
-        ctx,
-        token_table,
-        save_format_major,
-    } = decode_inputs;
+    let token_table = decode_inputs.token_table;
     let Carriers {
         pcurve_parameter_ranges,
         ..
@@ -4489,12 +4339,9 @@ pub(super) fn emit_coedges_dense(
         }
         let r = raw.as_ref();
         let i = view.indices[pos];
-        let (Some(next), Some(prev), Some(edge), Some(owner)) = (
-            view.ref_at(pos, r, 3),
-            view.ref_at(pos, r, 4),
-            view.ref_at(pos, r, 6),
-            view.ref_at(pos, r, 8),
-        ) else {
+        let (Some(next), Some(prev), Some(edge), Some(owner)) =
+            (r.ref_at(3), r.ref_at(4), r.ref_at(6), r.ref_at(8))
+        else {
             continue;
         };
         if !reach.has_index(view, next, R_COEDGE)
@@ -4504,100 +4351,40 @@ pub(super) fn emit_coedges_dense(
         {
             continue;
         }
-        let partner = view
-            .ref_at(pos, r, 5)
-            .filter(|&p| reach.has_index(view, p, R_COEDGE));
-        let tolerant = if kind == RecordKind::TCoedge {
-            let parameter_start = tolerant_coedge_parameter_start(r);
-            match (
-                view.chunk(pos, r, parameter_start),
-                view.chunk(pos, r, parameter_start + 1),
-            ) {
-                (Some(Token::Double(start)), Some(Token::Double(end))) => {
-                    let parameter_range = cadmpeg_ir::units::FiniteVector::new([*start, *end])
-                        .ok_or_else(|| {
-                            cadmpeg_core::CodecError::malformed(format_args!(
-                                "tolerant coedge parameter interval must be finite"
-                            ))
-                        })?;
-                    let read = read_tolerant_coedge_extension(
-                        ctx,
-                        r,
-                        save_format_major,
-                        token_table,
-                        |index| view.pos_of(index).map(|pos| records[pos].as_ref()),
-                    )?;
-                    if let Some(loss) = read.loss {
-                        count_kind(&mut out.stats.other_record_kinds, loss);
-                    }
-                    let row = (parameter_range, read.extension);
-                    Some(row)
-                }
-                _ => None,
-            }
-        } else {
-            None
-        };
-        let use_curve = match tolerant.as_ref() {
-            Some((
-                range,
-                TolerantCoedgeExtension::EmbeddedCurve {
-                    curve_reversed,
-                    parameter_range,
-                    ..
-                },
-            )) => {
-                match cadmpeg_ir::topology::ParameterInterval::from_finite_endpoints(
-                    parameter_range.unwrap_or(*range),
-                ) {
-                    Ok(parameter_range) => {
-                        match nurbs::core::curve_cache_resolving_refs(&r.tokens, token_table) {
-                            Some(mut curve) => {
-                                if *curve_reversed {
-                                    curve.reverse_parameterization();
-                                }
-                                let parameter_range = clamp_to_knot_domain(parameter_range, &curve);
-                                let curve_id =
-                                    brep_id!(format, CurveId, "tolerant-coedge-curve", i);
-                                out.curves.push(Curve::new(
-                                    curve_id.clone(),
-                                    CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-                                ));
-                                Some(cadmpeg_ir::topology::CoedgeUseCurve {
-                                    curve: curve_id,
-                                    parameter_range,
-                                })
-                            }
-                            None => None,
-                        }
-                    }
-                    Err(_) => {
-                        count_kind(
-                            &mut out.stats.other_record_kinds,
-                            super::stats::INVALID_USE_CURVE_INTERVAL,
-                        );
-                        None
-                    }
-                }
-            }
-            _ => None,
-        };
+        let partner = r.ref_at(5).filter(|&p| reach.has_index(view, p, R_COEDGE));
+        let tolerant = entity::TolerantUse::read(
+            decode_inputs,
+            &entity::TableGraph {
+                records,
+                view,
+                reach,
+            },
+            kind,
+            r,
+            &mut out.stats,
+        )?;
+        let use_curve = tolerant
+            .as_ref()
+            .and_then(|tolerant| {
+                tolerant.embedded_curve(r, token_table, &mut out.stats, || {
+                    brep_id!(format, CurveId, "tolerant-coedge-curve", i)
+                })
+            })
+            .map(|(curve, used)| {
+                out.curves.push(curve);
+                used
+            });
         let coedge_id = <CoedgeId>::from(id_cache.for_pos(canon, i));
         out.coedges.push(Coedge {
             pcurves: coedge_pcurve_ref(r)
                 .filter(|&p| reach.has_index(view, p, R_PCURVE))
                 .map(|p| {
-                    Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::topology::PcurveUse {
-                        parameter_range: (pcurve_parameter_ranges
+                    entity::pcurve_use(
+                        PcurveId::from(id_cache.for_index(&view.lookup, p)),
+                        pcurve_parameter_ranges
                             .get(&super::CoedgeRecordIndex(i))
-                            .copied())
-                        .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new)
-                        .transpose()
-                        .map_err(cadmpeg_core::CodecError::malformed)?,
-                        ..cadmpeg_ir::topology::PcurveUse::new(<PcurveId>::from(
-                            id_cache.for_index(&view.lookup, p),
-                        ))
-                    })
+                            .copied(),
+                    )
                 })
                 .transpose()?
                 .into_iter()
@@ -4611,25 +4398,25 @@ pub(super) fn emit_coedges_dense(
                     Some(p) => <CoedgeId>::from(id_cache.for_index(&view.lookup, p)),
                     None => coedge_id.clone(),
                 },
-                view.sense_at(pos, r, 7),
+                sense_at(r, 7),
             )
         });
         reach.insert(canon, R_EMITTED_ENTITY);
         if reach.neutral || reach.unit {
             continue;
         }
-        if let Some((parameter_range, extension)) = tolerant {
+        if let Some(entity::TolerantUse {
+            parameter_range,
+            extension,
+        }) = tolerant
+        {
             out.tolerant_coedge_parameters
                 .push(TolerantCoedgeParameters {
                     source_namespace: crate::brep::records::identity::NativeRecordNamespace::new(
                         format,
                     ),
                     coedge: coedge_id,
-                    record_index: u32::try_from(r.index).map_err(|_| {
-                        cadmpeg_core::CodecError::malformed(
-                            "ASM native record index exceeds the u32 range",
-                        )
-                    })?,
+                    record_index: entity::native_index(r)?,
                     parameter_range,
                     extension,
                 });
@@ -4657,7 +4444,7 @@ pub(super) fn emit_loops_dense(
             }
             let face = records[face_pos].as_ref();
             visited.next_epoch();
-            let mut loop_ref = view.ref_at(face_pos, face, 4);
+            let mut loop_ref = face.ref_at(4);
             while let Some(li) = loop_ref {
                 let Some(lp_pos) = view.pos_of(li) else {
                     break;
@@ -4668,7 +4455,7 @@ pub(super) fn emit_loops_dense(
                 if reach.has(lp_pos, R_LOOP) {
                     loop_positions.push(lp_pos);
                 }
-                loop_ref = view.ref_at(lp_pos, records[lp_pos].as_ref(), 3);
+                loop_ref = records[lp_pos].as_ref().ref_at(3);
             }
         }
         loop_positions.sort_unstable();
@@ -4683,7 +4470,7 @@ pub(super) fn emit_loops_dense(
     for pos in loop_positions {
         let r = records[pos].as_ref();
         let canon = view.canon_pos(pos);
-        let Some(owner) = view.ref_at(pos, r, 5) else {
+        let Some(owner) = r.ref_at(5) else {
             continue;
         };
         let coedges = ring_coedges_dense(pos, r, records, view, reach, visited, id_cache);
@@ -4721,22 +4508,17 @@ pub(super) fn emit_faces_dense(
         }
         let r = records[pos].as_ref();
         let i = view.indices[pos];
-        let (Some(surface), Some(owner)) = (view.ref_at(pos, r, 7), view.ref_at(pos, r, 5)) else {
+        let (Some(surface), Some(owner)) = (r.ref_at(7), r.ref_at(5)) else {
             continue;
         };
         let loops = loop_chain_dense(pos, r, records, view, reach, visited, id_cache);
-        let native_sense = view.sense_at(pos, r, 8);
-        let mut sense = native_sense;
         let surf_pos = view.pos_of(surface);
-        let carrier_flipped = surf_pos.is_some_and(|sp| {
-            view.kinds[sp] == RecordKind::Spline && record_reversed(records[sp].as_ref())
-        }) ^ surf_pos.is_some_and(|sp| reach.has(sp, R_INWARD_NORMAL));
-        if carrier_flipped {
-            sense = sense.reversed();
-        }
-        let record_index = u32::try_from(r.index).map_err(|_| {
-            cadmpeg_core::CodecError::malformed("ASM native record index exceeds the u32 range")
-        })?;
+        let sense = entity::FaceSense::read(
+            r,
+            surf_pos.map(|sp| (view.kinds[sp], records[sp].as_ref())),
+            surf_pos.is_some_and(|sp| reach.has(sp, R_INWARD_NORMAL)),
+        );
+        let record_index = entity::native_index(r)?;
         let surface_id = <SurfaceId>::from(id_cache.for_index(&view.lookup, surface));
         let carrier = if loops.is_empty() {
             surf_pos
@@ -4770,7 +4552,7 @@ pub(super) fn emit_faces_dense(
                 face_id.clone(),
                 ShellId::from(id_cache.for_index(&view.lookup, shell_index)),
                 surface_id,
-                sense,
+                sense.on_carrier(),
                 loops,
             )
         });
@@ -4778,7 +4560,7 @@ pub(super) fn emit_faces_dense(
         if reach.unit {
             continue;
         }
-        let containment = match (view.chunk(pos, r, 9), view.chunk(pos, r, 10)) {
+        let containment = match (r.chunk(9), r.chunk(10)) {
             (Some(Token::True), Some(Token::True)) => Some(FaceContainment::In),
             (Some(Token::True), Some(Token::False)) => Some(FaceContainment::Out),
             _ => None,
@@ -4790,15 +4572,15 @@ pub(super) fn emit_faces_dense(
                 ),
                 face: face_id.clone(),
                 record_index,
-                native_sense,
-                carrier_flipped,
+                native_sense: sense.native,
+                carrier_flipped: sense.carrier_flipped,
                 containment,
             });
         }
         if reach.neutral {
             continue;
         }
-        if let Some(Token::Long(key)) = view.chunk(pos, r, 1) {
+        if let Some(Token::Long(key)) = r.chunk(1) {
             out.face_native_keys.push(FaceNativeKey {
                 source_namespace: crate::brep::records::identity::NativeRecordNamespace::new(
                     format,
@@ -4895,7 +4677,7 @@ pub(super) fn emit_containers_dense(
         let r = records[pos].as_ref();
         let canon = state.view.canon_pos(pos);
         let i = state.view.indices[pos];
-        let Some(owner) = state.view.ref_at(pos, r, 7) else {
+        let Some(owner) = r.ref_at(7) else {
             if let Some(bytes) = shell_bytes {
                 retain_record_dense(ctx, out, r, canon, state.reach, bytes, format)?;
             }
@@ -4944,7 +4726,7 @@ pub(super) fn emit_containers_dense(
         let i = view.indices[pos];
         match view.kinds[pos] {
             RecordKind::RegionOrLump => {
-                let Some(owner) = view.ref_at(pos, r, 5) else {
+                let Some(owner) = r.ref_at(5) else {
                     continue;
                 };
                 let shells = shell_chain_dense(pos, r, records, view, reach, visited, id_cache);
@@ -4964,16 +4746,12 @@ pub(super) fn emit_containers_dense(
                     region_chain_dense(pos, r, records, view, visited, id_cache),
                 );
                 let body_id = <BodyId>::from(id_cache.for_pos(canon, i));
-                if let Some(Token::Long(key)) = view.chunk(pos, r, 1) {
+                if let Some(Token::Long(key)) = r.chunk(1) {
                     out.body_native_keys.push(BodyNativeKey {
                         source_namespace:
                             crate::brep::records::identity::NativeRecordNamespace::new(format),
                         body: body_id.clone(),
-                        record_index: u32::try_from(r.index).map_err(|_| {
-                            cadmpeg_core::CodecError::malformed(
-                                "ASM native record index exceeds the u32 range",
-                            )
-                        })?,
+                        record_index: entity::native_index(r)?,
                         body_ordinal: u32::try_from(out.body_native_keys.len()).map_err(|_| {
                             cadmpeg_core::CodecError::malformed(
                                 "ASM native record index exceeds the u32 range",
@@ -4986,9 +4764,7 @@ pub(super) fn emit_containers_dense(
                         asm_body_key: u64::try_from(*key).ok(),
                     });
                 }
-                let transform_pos = view
-                    .ref_at(pos, r, 5)
-                    .and_then(|reference| view.pos_of(reference));
+                let transform_pos = r.ref_at(5).and_then(|reference| view.pos_of(reference));
                 if let Some(t_pos) = transform_pos {
                     reach.insert(t_pos, R_KEPT_TRANSFORM);
                 }
@@ -5007,11 +4783,7 @@ pub(super) fn emit_containers_dense(
                             source_namespace:
                                 crate::brep::records::identity::NativeRecordNamespace::new(format),
                             body: body_id.clone(),
-                            record_index: u32::try_from(transform.index).map_err(|_| {
-                                cadmpeg_core::CodecError::malformed(
-                                    "ASM native record index exceeds the u32 range",
-                                )
-                            })?,
+                            record_index: entity::native_index(transform)?,
                             rotation,
                             reflection,
                             shear,
@@ -5162,7 +4934,7 @@ pub(super) fn emit_attributes_dense(
         if has_attribs {
             host_kinds[canon] = Some(host_kind);
         }
-        let Some(first) = view.ref_at(pos, record, 0) else {
+        let Some(first) = record.ref_at(0) else {
             continue;
         };
         let Some(target) = build_attr_target(
@@ -5207,21 +4979,10 @@ pub(super) fn emit_attributes_dense(
             let Some(pos) = view.pos_of(owner) else {
                 return ControlFlow::Break(None);
             };
-            if let Some(kind) = host_kinds[pos] {
-                return ControlFlow::Break(build_attr_target(
-                    kind,
-                    pos,
-                    owner,
-                    region_body_pos,
-                    view,
-                    id_cache,
-                ));
-            }
-            if view.flags[pos] & FLAG_ENDS_WITH_ATTRIB == 0 {
-                return ControlFlow::Break(None);
-            }
-            attribute_owner(records[pos].as_ref())
-                .map_or(ControlFlow::Break(None), ControlFlow::Continue)
+            let host = host_kinds[pos].and_then(|kind| {
+                build_attr_target(kind, pos, owner, region_body_pos, view, id_cache)
+            });
+            host_or_parent(host, Some(records[pos].as_ref()))
         });
         if let Some(target) = target {
             reach.insert(canon, R_EMITTED_ATTR);
@@ -5267,11 +5028,8 @@ pub(super) fn emit_passthrough_unknowns_dense(
         let i = view.indices[pos];
         let keep = reach.has(canon, R_UNDECODED_CARRIER)
             || reach.cached_unknown_procedural_surfaces.contains_key(&i)
-            || (view.kinds[pos] == RecordKind::TVertex && invalid_vertex_tolerance(r))
-            || (view.kinds[pos] == RecordKind::TEdge
-                && edge_tolerance(r).is_some_and(|value| {
-                    cadmpeg_ir::scalar::PositiveLength::new(value * LEN_TO_MM).is_none()
-                }))
+            || (view.kinds[pos] == RecordKind::TVertex && entity::invalid_vertex_tolerance(r))
+            || (view.kinds[pos] == RecordKind::TEdge && entity::invalid_edge_tolerance(r))
             || (view.flags[pos] & FLAG_EMPTY_HEAD) != 0;
         if keep {
             retain_record_dense(ctx, out, r, canon, reach, bytes, format)?;

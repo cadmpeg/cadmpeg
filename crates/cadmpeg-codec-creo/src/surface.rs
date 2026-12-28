@@ -7486,6 +7486,14 @@ fn sequential_named_local_system_prefix(
             cursor += 1;
             continue;
         }
+        if slots.len() == 5 && body.get(cursor..cursor + 3) == Some(&[0x18, 0xe5, 0x0f]) {
+            if slots.len() + 4 > count {
+                return None;
+            }
+            slots.extend([Some(0.0), Some(0.0), Some(0.0), Some(1.0)]);
+            cursor += 3;
+            continue;
+        }
         if body.get(cursor..cursor + 2) == Some(&[0x18, 0xe5]) {
             if slots.len() + 3 > count {
                 return None;

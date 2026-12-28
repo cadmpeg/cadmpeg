@@ -524,3 +524,183 @@ fn periodic_cylinder_regions_compare_unwrapped_u_bounds_modulo_one_turn() {
     );
     assert!(regions.is_none());
 }
+
+#[test]
+fn disjoint_regions_expand_two_edge_nonlinear_loop_and_reject_overlap_or_slit() {
+    use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::ids::CurveId;
+    use cadmpeg_ir::topology::IncreasingParameterInterval;
+    use std::num::NonZeroU32;
+
+    let half_edge = |curve_id| crate::topology::HalfEdgeId {
+        curve_id,
+        side: crate::topology::Side::Zero,
+    };
+    let plane = SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+    ));
+    let plane_line = |id: u32, a: [f64; 3], b: [f64; 3]| {
+        let dir = Point3::from(b)
+            .vector_from(Point3::from(a))
+            .unit()
+            .expect("dir");
+        Curve::new(
+            CurveId::compose(&crate::identity::VISIBGEOM_CURVE, id),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                LineCurve::try_new(Point3::from(a), dir).expect("line"),
+            )),
+        )
+    };
+    let plane_arc = |id: u32, center: [f64; 3], radius: f64, range: [f64; 2]| Curve {
+        parameter_range: IncreasingParameterInterval::new(range),
+        ..Curve::new(
+            CurveId::compose(&crate::identity::VISIBGEOM_CURVE, id),
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+                CircleCurve::try_new(
+                    Point3::from(center),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    radius,
+                )
+                .expect("circle"),
+            )),
+        )
+    };
+    let sqrt3 = 3.0_f64.sqrt();
+    let p_lo = [5.0, -sqrt3, 0.0];
+    let p_hi = [5.0, sqrt3, 0.0];
+    let a_min = (-sqrt3).atan2(1.0);
+    let a_max = sqrt3.atan2(1.0);
+    let b_min = sqrt3.atan2(-1.0);
+    let b_max = b_min + 2.0 * a_max;
+    let rect_pts = [
+        [0.0, -2.0, 0.0],
+        [3.0, -2.0, 0.0],
+        [3.0, 2.0, 0.0],
+        [0.0, 2.0, 0.0],
+    ];
+    let mut curves = vec![
+        plane_line(10, rect_pts[0], rect_pts[1]),
+        plane_line(11, rect_pts[1], rect_pts[2]),
+        plane_line(12, rect_pts[2], rect_pts[3]),
+        plane_line(13, rect_pts[3], rect_pts[0]),
+        // 2-edge lens formed by two intersecting circles of radius 2.0 centered at (4,0) and (6,0).
+        plane_arc(20, [4.0, 0.0, 0.0], 2.0, [a_min, a_max]),
+        plane_arc(21, [6.0, 0.0, 0.0], 2.0, [b_min, b_max]),
+    ];
+    let vertices = BTreeMap::from([
+        (1, rect_pts[0]),
+        (2, rect_pts[1]),
+        (3, rect_pts[2]),
+        (4, rect_pts[3]),
+        (5, p_lo),
+        (6, p_hi),
+    ]);
+    let bindings: Vec<_> = [
+        (10, 1, 2),
+        (11, 2, 3),
+        (12, 3, 4),
+        (13, 4, 1),
+        (20, 5, 6),
+        (21, 6, 5),
+    ]
+    .into_iter()
+    .map(
+        |(curve_id, start, end)| crate::topology::HalfEdgeVertexIncidence {
+            half_edge: half_edge(curve_id),
+            start_vertex_id: NonZeroU32::new(start).expect("vertex"),
+            end_vertex_id: NonZeroU32::new(end),
+        },
+    )
+    .collect();
+    let incidence = bindings
+        .iter()
+        .map(|binding| (binding.half_edge, binding))
+        .collect::<BTreeMap<_, _>>();
+    let first = crate::test_support::closed_loop(
+        NonZeroU32::new(5),
+        [10, 11, 12, 13].into_iter().map(half_edge).collect(),
+    );
+    let second = crate::test_support::closed_loop(
+        NonZeroU32::new(5),
+        [20, 21].into_iter().map(half_edge).collect(),
+    );
+    let mut native_pcurves = NativePcurveCandidates::new();
+    for (curve_id, endpoints) in [
+        (10, [[0.0, -2.0], [3.0, -2.0]]),
+        (11, [[3.0, -2.0], [3.0, 2.0]]),
+        (12, [[3.0, 2.0], [0.0, 2.0]]),
+        (13, [[0.0, 2.0], [0.0, -2.0]]),
+        (20, [[5.0, -sqrt3], [5.0, sqrt3]]),
+        (21, [[5.0, sqrt3], [5.0, -sqrt3]]),
+    ] {
+        native_pcurves.insert((curve_id, 5), vec![(endpoints, 0)]);
+    }
+    let curve_positions = crate::uniqueness::NumberedIdentityPositions::new(
+        curves.iter().map(|curve| curve.id.as_str()),
+        "creo:visibgeom:curve#",
+    );
+    let source_carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let regions = disjoint_native_parameter_regions_service(
+        &[&first, &second],
+        5,
+        &plane,
+        &incidence,
+        &vertices,
+        &native_pcurves,
+        NativeCurveEvidence {
+            model_curves: &curves,
+            curve_positions: &curve_positions,
+            source_carriers: &source_carriers,
+        },
+    );
+    assert_eq!(regions.map(|groups| groups.len()), Some(2));
+
+    // Negative case: a rectangle overlapping the lens must fail closed.
+    let mut overlap_vertices = vertices.clone();
+    overlap_vertices.insert(2, [4.5, -2.0, 0.0]);
+    overlap_vertices.insert(3, [4.5, 2.0, 0.0]);
+    let mut overlap_curves = curves.clone();
+    overlap_curves[0] = plane_line(10, rect_pts[0], [4.5, -2.0, 0.0]);
+    overlap_curves[1] = plane_line(11, [4.5, -2.0, 0.0], [4.5, 2.0, 0.0]);
+    overlap_curves[2] = plane_line(12, [4.5, 2.0, 0.0], rect_pts[3]);
+    let mut overlap_pcurves = native_pcurves.clone();
+    overlap_pcurves.insert((10, 5), vec![([[0.0, -2.0], [4.5, -2.0]], 0)]);
+    overlap_pcurves.insert((11, 5), vec![([[4.5, -2.0], [4.5, 2.0]], 0)]);
+    overlap_pcurves.insert((12, 5), vec![([[4.5, 2.0], [0.0, 2.0]], 0)]);
+    let overlapping = disjoint_native_parameter_regions_service(
+        &[&first, &second],
+        5,
+        &plane,
+        &incidence,
+        &overlap_vertices,
+        &overlap_pcurves,
+        NativeCurveEvidence {
+            model_curves: &overlap_curves,
+            curve_positions: &curve_positions,
+            source_carriers: &source_carriers,
+        },
+    );
+    assert!(overlapping.is_none());
+
+    // Negative case: replacing the lens with two collinear lines (slit) must fail closed.
+    curves[4] = plane_line(20, p_lo, p_hi);
+    curves[5] = plane_line(21, p_hi, p_lo);
+    let slit = disjoint_native_parameter_regions_service(
+        &[&first, &second],
+        5,
+        &plane,
+        &incidence,
+        &vertices,
+        &native_pcurves,
+        NativeCurveEvidence {
+            model_curves: &curves,
+            curve_positions: &curve_positions,
+            source_carriers: &source_carriers,
+        },
+    );
+    assert!(slit.is_none());
+}

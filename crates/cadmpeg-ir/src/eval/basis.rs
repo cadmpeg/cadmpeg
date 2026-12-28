@@ -224,7 +224,7 @@ pub(super) fn fill_bspline_basis<'ctx, 'arena: 'ctx>(
                     return Ok(None);
                 };
                 let Some([right_knot, left_knot]) =
-                    FiniteReal::array([knots[span + r + 1], knots[span + 1 - j + r]])
+                    FiniteReal::admit([knots[span + r + 1], knots[span + 1 - j + r]])
                 else {
                     return Ok(None);
                 };
@@ -343,7 +343,7 @@ fn derivative_level(
                     } else {
                         nan_quotient(
                             scratch,
-                            FiniteReal::array([degree_real * value, knots[hi], knots[lo]]),
+                            FiniteReal::admit([degree_real * value, knots[hi], knots[lo]]),
                         )
                     }
                 };
@@ -354,7 +354,7 @@ fn derivative_level(
                     if knots[hi] == knots[lo] {
                         Some(0.0)
                     } else {
-                        let [hi_knot, lo_knot] = FiniteReal::array([knots[hi], knots[lo]])?;
+                        let [hi_knot, lo_knot] = FiniteReal::admit([knots[hi], knots[lo]])?;
                         scratch
                             .admit(finite_or_refusal(difference_quotient(
                                 scale.into(),

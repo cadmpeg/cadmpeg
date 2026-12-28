@@ -541,13 +541,20 @@ pub(super) fn map(
             .entries()
             .get(&cadmpeg_ir::design::refs::EntityRef::Body(body.id.clone()))
             .cloned();
-        let (ref_body_id, rescoped_entry): (
-            cadmpeg_ir::ids::BodyId,
-            Option<cadmpeg_ir::design::names::NameEntry>,
-        ) = cadmpeg_ir::codec::member::rescoped(session.ctx, &(body.id.clone(), entry), &|id| {
-            rehome.identity(id)
-        })
-        .map_err(Error::from)?;
+        let ref_body_id =
+            cadmpeg_ir::codec::member::rescoped_def(session.ctx, &body.id, "BodyId", &|id| {
+                rehome.identity(id)
+            })
+            .map_err(Error::from)?;
+        let rescoped_entry = match entry {
+            Some(entry) => Some(
+                cadmpeg_ir::codec::member::rescoped_def(session.ctx, &entry, "NameEntry", &|id| {
+                    rehome.identity(id)
+                })
+                .map_err(Error::from)?,
+            ),
+            None => None,
+        };
         let (ref_topo_name, mut ref_native_name) = match rescoped_entry {
             Some(entry) => (entry.name, entry.native),
             None => (None, None),

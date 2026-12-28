@@ -26,19 +26,14 @@ pub(super) fn operand_kind_name(kind: FeatureInputOperandKind) -> NonBlankString
 }
 
 pub(crate) fn object_names(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     payload: &[u8],
     parent: &str,
 ) -> Result<Vec<FeatureInputName>, cadmpeg_core::CodecError> {
     let lane_key = parent.rsplit_once('#').map_or(parent, |(_, key)| key);
     let mut names = Vec::new();
     for (offset, object_id, units) in payload_name_candidates(payload) {
-        let decoded = match ctx.utf16le_text(
-            units,
-            units.len() / 2,
-            false,
-            "decode SLDPRT feature input name",
-        ) {
+        let decoded = match cadmpeg_core::decode::utf16le_text(units, units.len() / 2, false) {
             Ok(text) => text,
             Err(cadmpeg_core::CodecError::Malformed(_)) => continue,
             Err(error) => return Err(error),

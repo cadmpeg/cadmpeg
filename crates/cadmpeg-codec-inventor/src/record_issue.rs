@@ -95,6 +95,25 @@ impl RecordIssue {
     }
 }
 
+pub(crate) fn admit_or_issue<T, I>(
+    ctx: &DecodeContext<'_>,
+    admitted: Result<T, String>,
+    ok_operation: &'static str,
+    on_error: impl FnOnce(String) -> Result<I, CodecError>,
+    issues: &mut Vec<I>,
+) -> Result<Option<T>, CodecError> {
+    match admitted {
+        Ok(record) => {
+            ctx.charge_entities(1, ok_operation)?;
+            Ok(Some(record))
+        }
+        Err(detail) => {
+            issues.push(on_error(detail)?);
+            Ok(None)
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct RecordIssueWire {
     id: String,

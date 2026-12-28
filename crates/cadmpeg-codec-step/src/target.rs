@@ -44,7 +44,7 @@ pub(crate) fn plan(
     let schema = schema.unwrap_or(StepSchema::DEFAULT);
     let mut bytes = Vec::new();
     let (placed, placement_losses) = placed_bodies(context, input.ir, schema)?;
-    let placed = uses_on_pieces(context, placed)?;
+    let placed = uses_on_pieces(context, placed, schema.supports_operator_3d())?;
     let recovered = recover_tolerant_edges_overlay(&placed, context)?;
     let sampled = recovered.sampled;
     let (outcome, spooled_digest) = if let Some(spool) = input.spool {
