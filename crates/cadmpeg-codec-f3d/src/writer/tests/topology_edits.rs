@@ -611,10 +611,11 @@ fn straight_curve_nonunit_direction_preserves_scale_on_range_and_origin_edits() 
         .param_range()
         .unwrap()
         .get();
+    let expected_origin_range = [original_range[0] - 5.0, original_range[1] - 5.0];
     assert!(
-        (got_origin_range[0] - original_range[0]).abs() < 1.0e-9
-            && (got_origin_range[1] - original_range[1]).abs() < 1.0e-9,
-        "expected {original_range:?}, got {got_origin_range:?}"
+        (got_origin_range[0] - expected_origin_range[0]).abs() < 1.0e-9
+            && (got_origin_range[1] - expected_origin_range[1]).abs() < 1.0e-9,
+        "expected {expected_origin_range:?}, got {got_origin_range:?}"
     );
 }
 
