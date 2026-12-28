@@ -6,8 +6,8 @@ use cadmpeg_f3d_native::history_records::fast_map::FastSet;
 use cadmpeg_f3d_native::ids::{native_stream, neutral_sketch_curve_id};
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_ir::design::ids::SketchEntityId;
-use cadmpeg_ir::math::planar::segment::PlanarSegment;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 
 use super::stored_rings::member_selections;
 use super::transition_check::{lies_on, profile_groups};
