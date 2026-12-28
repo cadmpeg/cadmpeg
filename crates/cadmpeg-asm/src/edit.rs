@@ -2743,4 +2743,101 @@ mod tests {
             "{err:?}"
         );
     }
+
+    /// A `pcurve` that is the only user of a subtype definition may write that
+    /// definition. Two `pcurve` records that name the same definition must not.
+    #[test]
+    fn a_shared_pcurve_subtype_is_not_edited_in_place() {
+        use crate::test_support::carrier::{put_int, put_name};
+        use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+        use cadmpeg_ir::math::Point2;
+
+        fn curve_block(width: RefWidth) -> Vec<u8> {
+            let mut block = crate::nurbs::reader::NUBS_MARKER.to_vec();
+            put_int(&mut block, width, 0x04, 1);
+            put_int(&mut block, width, 0x15, 0);
+            put_int(&mut block, width, 0x04, 2);
+            for knot in [0.0, 1.0] {
+                block.push(0x06);
+                block.extend_from_slice(&knot.to_le_bytes());
+                put_int(&mut block, width, 0x04, 1);
+            }
+            for component in [0.0, 0.0, 1.0, 1.0] {
+                block.push(0x06);
+                block.extend_from_slice(&component.to_le_bytes());
+            }
+            block
+        }
+
+        fn definition(width: RefWidth) -> Vec<u8> {
+            let mut bytes = Vec::new();
+            put_name(&mut bytes, "spline");
+            bytes.push(0x0f);
+            put_name(&mut bytes, "exp_par_cur");
+            bytes.extend_from_slice(&curve_block(width));
+            bytes.push(0x10);
+            bytes.push(0x11);
+            bytes
+        }
+
+        fn pcurve_ref(width: RefWidth) -> Vec<u8> {
+            let mut bytes = Vec::new();
+            put_name(&mut bytes, "pcurve");
+            put_int(&mut bytes, width, 0x0c, -1);
+            put_int(&mut bytes, width, 0x04, -1);
+            put_int(&mut bytes, width, 0x0c, -1);
+            put_int(&mut bytes, width, 0x04, 0);
+            bytes.push(0x0b);
+            bytes.push(0x0f);
+            put_name(&mut bytes, "ref");
+            put_int(&mut bytes, width, 0x04, 0);
+            bytes.push(0x10);
+            bytes.push(0x11);
+            bytes
+        }
+
+        let moved = PcurveNurbs::from_lanes(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![Point2::new(0.0, 0.0), Point2::new(2.0, 1.0)],
+            None,
+            false,
+        )
+        .expect("degree, knots and control points agree");
+        let edit = super::PcurveEdit::Inline(super::InlinePcurveEdit::PcurveWrapper {
+            native_geometry: &moved,
+            periodic: None,
+            wrapper_reversed: None,
+            native_tail_flags: None,
+            uv_offset: None,
+            fit_tolerance: None,
+        });
+
+        for width in [RefWidth::Four, RefWidth::Eight] {
+            let mut sole = definition(width);
+            sole.extend(pcurve_ref(width));
+            let sole_records =
+                crate::test_support::sab::frame(&sole, 0, sole.len(), width).expect("two records");
+            assert_eq!(sole_records.len(), 2);
+            AsmEditSet::from_framed(sole_records.clone(), width)
+                .patch_pcurve(&mut sole, &sole_records[1], edit)
+                .expect("the only reference writes the definition");
+
+            let mut shared = definition(width);
+            shared.extend(pcurve_ref(width));
+            shared.extend(pcurve_ref(width));
+            let before = shared.clone();
+            let records = crate::test_support::sab::frame(&shared, 0, shared.len(), width)
+                .expect("three records");
+            assert_eq!(records.len(), 3);
+            let error = AsmEditSet::from_framed(records.clone(), width)
+                .patch_pcurve(&mut shared, &records[1], edit)
+                .expect_err("a shared subtype stays unchanged");
+            assert!(
+                error.to_string().contains("shares subtype definition 0"),
+                "{error}"
+            );
+            assert_eq!(shared, before);
+        }
+    }
 }
