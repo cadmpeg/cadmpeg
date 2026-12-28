@@ -365,15 +365,17 @@ pub(in crate::native) fn admit_surface_allocations(
         {
             return Err(fail());
         }
-        let mut rows = Vec::new();
-        let push_reference = |by_id: &std::collections::HashMap<
-            &str,
-            Option<&FeatureSurfaceConstructionReference>,
-        >,
-                              id: &str,
-                              ordinal: usize,
-                              rows: &mut Vec<(&str, u32, u64)>|
-         -> Result<(), NativeConvertError> {
+        fn push_reference<'a>(
+            by_id: &std::collections::HashMap<
+                &str,
+                Option<&'a FeatureSurfaceConstructionReference>,
+            >,
+            op: &str,
+            id: &str,
+            ordinal: usize,
+            rows: &mut Vec<(&'a str, u32, u64)>,
+            fail: impl Fn() -> NativeConvertError,
+        ) -> Result<(), NativeConvertError> {
             let Some(Some(reference)) = by_id.get(id) else {
                 return Err(fail());
             };
@@ -385,9 +387,10 @@ pub(in crate::native) fn admit_surface_allocations(
             let block = reference.data_block.as_deref().ok_or_else(fail)?;
             rows.push((block, reference.token.value(), reference.source_offset));
             Ok(())
-        };
+        }
+        let mut rows = Vec::new();
         for (ordinal, id) in payload.construction_references.iter().enumerate() {
-            push_reference(&envelopes_by_id, id, ordinal, &mut rows)?;
+            push_reference(&envelopes_by_id, op, id, ordinal, &mut rows, fail)?;
         }
         let owned_branches = match &payload.sources {
             SurfaceAllocationSources::Skin {
@@ -398,7 +401,7 @@ pub(in crate::native) fn admit_surface_allocations(
                 post_branch_references,
             } => {
                 for (ordinal, id) in post_branch_references.iter().enumerate() {
-                    push_reference(&post_by_id, id, ordinal, &mut rows)?;
+                    push_reference(&post_by_id, op, id, ordinal, &mut rows, fail)?;
                 }
                 construction_branches
             }

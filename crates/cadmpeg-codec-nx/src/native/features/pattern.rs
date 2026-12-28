@@ -1151,7 +1151,7 @@ fn relocate_compact_index(
 
 fn collect_operation_lanes<Raw, Out>(
     container: &Container,
-    id_family: &str,
+    id_family: &'static str,
     read: impl Fn(crate::om::operation_record::OperationPayload<'_>) -> Option<Raw>,
     mut project: impl FnMut(String, String, u64, Raw) -> Out,
 ) -> Result<Vec<Out>, cadmpeg_core::CodecError> {

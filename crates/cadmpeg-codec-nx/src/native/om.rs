@@ -4469,17 +4469,33 @@ pub(super) fn store_headers(
     Ok(output)
 }
 
-fn collect_fixed_record_items<Item, I, Out>(
-    container: &Container,
+fn fixed_record_item_pos(
+    entry_offset: u64,
+    ordinal: usize,
+    item_offset: usize,
     ordinal_overflow: &'static str,
     offset_overflow: &'static str,
-    mut items: impl FnMut(&crate::om::FixedEntityRecord<'_>, usize) -> I,
-    item_offset: impl Fn(&Item) -> usize,
-    mut build: impl FnMut(usize, usize, String, u32, &str, u32, u64, Item) -> Result<Out, CodecError>,
-) -> Result<Vec<Out>, CodecError>
-where
-    I: IntoIterator<Item = Item>,
-{
+) -> Result<(u32, u64), CodecError> {
+    let ordinal = u32::try_from(ordinal).map_err(|_| CodecError::malformed(ordinal_overflow))?;
+    let source_offset = entry_offset
+        .checked_add(cadmpeg_core::decode::u64_from_index(item_offset))
+        .ok_or_else(|| CodecError::malformed(offset_overflow))?;
+    Ok((ordinal, source_offset))
+}
+
+fn collect_fixed_record_items<Out>(
+    container: &Container,
+    mut visit: impl FnMut(
+        usize,
+        usize,
+        &str,
+        &crate::om::FixedEntityRecord<'_>,
+        usize,
+        u64,
+        &str,
+        &mut Vec<Out>,
+    ) -> Result<(), CodecError>,
+) -> Result<Vec<Out>, CodecError> {
     let mut output = Vec::new();
     for (section_ordinal, (entry, section)) in
         container.indexed_om_sections().into_iter().enumerate()
@@ -4491,23 +4507,16 @@ where
         for (record_ordinal, record) in records.iter().enumerate() {
             let record_id =
                 format!("nx:om-record-directory-{section_ordinal}:entry#{record_ordinal}");
-            for (ordinal, item) in items(record, records.len()).into_iter().enumerate() {
-                let ordinal =
-                    u32::try_from(ordinal).map_err(|_| CodecError::malformed(ordinal_overflow))?;
-                let source_offset = entry_offset
-                    .checked_add(cadmpeg_core::decode::u64_from_index(item_offset(&item)))
-                    .ok_or_else(|| CodecError::malformed(offset_overflow))?;
-                output.push(build(
-                    section_ordinal,
-                    record_ordinal,
-                    record_id.clone(),
-                    record.object_id.0,
-                    &entry.name,
-                    ordinal,
-                    source_offset,
-                    item,
-                )?);
-            }
+            visit(
+                section_ordinal,
+                record_ordinal,
+                &record_id,
+                record,
+                records.len(),
+                entry_offset,
+                &entry.name,
+                &mut output,
+            )?;
         }
     }
     Ok(output)
@@ -4518,32 +4527,38 @@ pub(super) fn string_values(
 ) -> Result<Vec<StringValue>, cadmpeg_core::CodecError> {
     collect_fixed_record_items(
         container,
-        "NX string value ordinal overflows u32",
-        "NX string value source offset overflows",
-        |record, _| record.string_values(),
-        |value| value.offset,
         |section_ordinal,
          record_ordinal,
          record_id,
-         object_id,
+         record,
+         _,
+         entry_offset,
          source_entry,
-         ordinal,
-         source_offset,
-         value| {
-            let text = PrintableString::new(value.value.as_str().to_owned())
-                .map_err(|_| CodecError::malformed("NX string value is not printable"))?;
-            Ok(StringValue {
-                id: format!(
-                    "nx:om-string-values-{section_ordinal}-{record_ordinal}:value#{}",
-                    value.offset
-                ),
-                record: record_id,
-                object_id,
-                ordinal,
-                value: text,
-                source_entry: source_entry.to_owned(),
-                source_offset,
-            })
+         output| {
+            for (ordinal, value) in record.string_values().into_iter().enumerate() {
+                let (ordinal, source_offset) = fixed_record_item_pos(
+                    entry_offset,
+                    ordinal,
+                    value.offset,
+                    "NX string value ordinal overflows u32",
+                    "NX string value source offset overflows",
+                )?;
+                let text = PrintableString::new(value.value.as_str().to_owned())
+                    .map_err(|_| CodecError::malformed("NX string value is not printable"))?;
+                output.push(StringValue {
+                    id: format!(
+                        "nx:om-string-values-{section_ordinal}-{record_ordinal}:value#{}",
+                        value.offset
+                    ),
+                    record: record_id.to_owned(),
+                    object_id: record.object_id.0,
+                    ordinal,
+                    value: text,
+                    source_entry: source_entry.to_owned(),
+                    source_offset,
+                });
+            }
+            Ok(())
         },
     )
 }
@@ -4553,39 +4568,47 @@ pub(super) fn object_references(
 ) -> Result<Vec<ObjectReference>, cadmpeg_core::CodecError> {
     collect_fixed_record_items(
         container,
-        "NX object reference ordinal overflows u32",
-        "NX object reference source offset overflows",
-        |record, count| record.references(count),
-        |reference| reference.offset,
         |section_ordinal,
          record_ordinal,
          record_id,
-         object_id,
+         record,
+         record_count,
+         entry_offset,
          source_entry,
-         ordinal,
-         source_offset,
-         reference| {
-            let reference_value = match reference.value {
-                RecordReference::Direct(value) => RecordReference::Direct(value),
-                RecordReference::RecordOrdinal16 { ordinal, .. } => {
-                    RecordReference::RecordOrdinal16 {
-                        ordinal,
-                        target: format!("nx:om-record-directory-{section_ordinal}:entry#{ordinal}"),
+         output| {
+            for (ordinal, reference) in record.references(record_count).into_iter().enumerate() {
+                let (ordinal, source_offset) = fixed_record_item_pos(
+                    entry_offset,
+                    ordinal,
+                    reference.offset,
+                    "NX object reference ordinal overflows u32",
+                    "NX object reference source offset overflows",
+                )?;
+                let reference_value = match reference.value {
+                    RecordReference::Direct(value) => RecordReference::Direct(value),
+                    RecordReference::RecordOrdinal16 { ordinal, .. } => {
+                        RecordReference::RecordOrdinal16 {
+                            ordinal,
+                            target: format!(
+                                "nx:om-record-directory-{section_ordinal}:entry#{ordinal}"
+                            ),
+                        }
                     }
-                }
-            };
-            Ok(ObjectReference {
-                id: format!(
-                    "nx:om-references-{section_ordinal}-{record_ordinal}:reference#{}",
-                    reference.offset
-                ),
-                record: record_id,
-                object_id,
-                ordinal,
-                reference: reference_value,
-                source_entry: source_entry.to_owned(),
-                source_offset,
-            })
+                };
+                output.push(ObjectReference {
+                    id: format!(
+                        "nx:om-references-{section_ordinal}-{record_ordinal}:reference#{}",
+                        reference.offset
+                    ),
+                    record: record_id.to_owned(),
+                    object_id: record.object_id.0,
+                    ordinal,
+                    reference: reference_value,
+                    source_entry: source_entry.to_owned(),
+                    source_offset,
+                });
+            }
+            Ok(())
         },
     )
 }
