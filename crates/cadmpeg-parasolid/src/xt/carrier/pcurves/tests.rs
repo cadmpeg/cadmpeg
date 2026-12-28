@@ -507,24 +507,77 @@ fn a_cache_raise_check_stops_at_its_lane_slice_and_leaves_the_model_budget() {
     crate::test_support::with_decode_context(|ctx| {
         let mut checked = ir.clone();
         let model = GeometryWorkBudget::from_context(ctx, MODEL_WORK);
-        let unverified = super::raise_cache_tolerances_within_lane_work(
+        let raises = super::raise_cache_tolerances_within_lane_work(
             &mut checked,
             &ledger,
             &model,
             super::MAX_CACHE_RAISE_CHECK_LANE_GEOMETRY_WORK,
         )
         .expect("the check stays within session limits");
-        assert_eq!(unverified, 0);
+        assert_eq!(raises, super::CacheRaises::default());
         assert_eq!(cache_tolerance(&checked), Some(SERIALIZED));
 
         let model = GeometryWorkBudget::from_context(ctx, MODEL_WORK);
-        let unverified =
-            super::raise_cache_tolerances_within_lane_work(&mut ir, &ledger, &model, 1)
-                .expect("the check stays within session limits");
-        assert_eq!(unverified, 1);
+        let raises = super::raise_cache_tolerances_within_lane_work(&mut ir, &ledger, &model, 1)
+            .expect("the check stays within session limits");
+        let expected = super::CacheRaises {
+            missed: 0,
+            unverified: 1,
+        };
+        assert_eq!(raises, expected);
         assert_eq!(cache_tolerance(&ir), Some(EFFECTIVE));
         assert!(!model.exhausted());
         assert!(model.remaining() >= MODEL_WORK - 1);
+    });
+}
+
+#[test]
+fn a_completed_lane_beside_its_curve_raises_the_cache_tolerance_and_is_counted() {
+    use crate::test_support::intersection::{intersection_cube, with_plane_lanes};
+    use crate::xt::carrier::geometry_work::GeometryWorkBudget;
+    use crate::xt::carrier::support_uv::CompletionLedger;
+    use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
+    use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
+
+    const EFFECTIVE: f64 = 1.0e-3;
+    let mut ir = intersection_cube(1.0, 1.0e-7).expect("the intersection fixture");
+    let [mut beside, _] = with_plane_lanes(&mut ir, [true, true]).expect("complete plane lanes");
+    for point in &mut beside {
+        point.u += 0.5 * EFFECTIVE;
+        point.v += 0.5 * EFFECTIVE;
+    }
+    let context = ir.geometry.procedural_curves[0]
+        .intersection_context_mut()
+        .expect("an intersection");
+    let Some(PcurveGeometry::Nurbs { nurbs }) = context.sides()[0]
+        .pcurve
+        .as_ref()
+        .map(|lane| &lane.geometry)
+    else {
+        panic!("the fixture states a NURBS lane");
+    };
+    let knots = nurbs.knots().as_slice().to_vec();
+    let nurbs = PcurveNurbs::from_lanes(1, knots, beside, None, false).expect("a degree-1 lane");
+    context.set_unmapped_pcurve(0, Some(PcurveGeometry::Nurbs { nurbs }));
+    let ledger = CompletionLedger::default();
+    ledger.require(
+        &ir.geometry.procedural_curves[0].id,
+        FitTolerance::try_new(EFFECTIVE).expect("a fit tolerance"),
+    );
+    crate::test_support::with_decode_context(|ctx| {
+        let model = GeometryWorkBudget::from_context(ctx, 1 << 24);
+        let raises = super::raise_cache_tolerances_within_lane_work(
+            &mut ir,
+            &ledger,
+            &model,
+            super::MAX_CACHE_RAISE_CHECK_LANE_GEOMETRY_WORK,
+        )
+        .expect("the check stays within session limits");
+        let expected = super::CacheRaises {
+            missed: 1,
+            unverified: 0,
+        };
+        assert_eq!(raises, expected);
     });
 }
 
