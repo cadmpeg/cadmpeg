@@ -2,8 +2,8 @@
 //! The node sequence of a partition or plain stream.
 
 use super::{
-    base, node_type, own_definition, positive, read_definition, AssumedFieldLists, AssumedSchema,
-    BaseVersion, BorrowedField, DataType, SchemaBase, SchemaField, SchemaPlan,
+    base, node_type, positive, read_definition, AssumedFieldLists, AssumedSchema, BaseVersion,
+    BorrowedField, DataType, SchemaBase, SchemaField, SchemaPlan,
 };
 use crate::xmt::NonNullXmt;
 use cadmpeg_core::decode::View;
@@ -682,12 +682,11 @@ fn step(
             };
             read_definition(view, header.version, kind, count)?
         } else {
-            match header.assumed {
-                Some(assumed) => base::assumed_fields(assumed.lists, kind),
-                None => base::fields(header.version, kind),
-            }
-            .map(|fields| own_definition(kind, fields))
-            .transpose()?
+            super::base_plan(
+                header.version,
+                header.assumed.map(|assumed| assumed.lists),
+                kind,
+            )?
         };
         let Some(definition) = definition else {
             return Ok(Step::Stop(StopReason::InvalidDefinition));
