@@ -1809,7 +1809,9 @@ fn check_cache_raise_lane(
     if lane_budget.exhausted() {
         return Ok(LaneEnds::Unverified);
     }
-    let measured = lane_distance(index, owner, context, lane_budget)?
+    // The work of its own keeps the outcome of the next checks.
+    let measure_budget = lane_budget.phase(MAX_CACHE_RAISE_CHECK_LANE_GEOMETRY_WORK);
+    let measured = lane_distance(index, owner, context, &measure_budget)?
         .filter(|measured| *measured < bound.get())
         .and_then(|measured| FitTolerance::try_new(measured.max(serialized)).ok());
     Ok(LaneEnds::Miss(measured.unwrap_or(bound)))
