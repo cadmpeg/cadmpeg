@@ -589,10 +589,11 @@ fn scalar_fallback_reports_loss_for_thread() {
         });
     untyped.places.insert(
         native_ref,
-        crate::design_v11::body::OwnerPlace {
+        crate::design_v11::parameters::OwnerPlace {
             list: (STREAM.to_owned(), 10),
             owner_index: 30,
             ordinal: 0,
+            evaluated: cadmpeg_ir::scalar::FiniteReal::new(1.2).unwrap(),
         },
     );
     let untyped = untyped.stated();
