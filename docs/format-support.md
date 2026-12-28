@@ -100,6 +100,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | Autodesk DWF `.dwf` and `.dwfx`                    | L0    |
 | Intermediate Data Format `.emn` and `.emp`         | L0    |
 | ProSTEP iViP EDMD / IDX `.idx`                     | L0    |
+| OpenSCAD `.csg` and `.scad`                        | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -1524,6 +1525,32 @@ Content detection, flat container inspection, bounded header/unit/transaction pa
 - **Write:** None.
 
 See [`formats/idx.md`](formats/idx.md) and [`formats/idx-open-items.md`](formats/idx-open-items.md).
+
+## OpenSCAD `.csg` and `.scad`
+
+**Container and kernel:** Plain-text UTF-8 constructive solid geometry files in two forms: evaluated CSG call trees (`.csg`) and parametric scripts (`.scad`) with variable assignments, `module`/`function` declarations, `include`/`use` directives, and control flow. Coordinates are dimensionless.
+
+<!-- generated: dialects openscad -->
+
+**Ladder: L0.**
+
+| Dialect            | Read     | Write |
+| ------------------ | -------- | ----- |
+| `openscad:csg`     | detected | none  |
+| `openscad:scad`    | detected | none  |
+| `openscad:unknown` | refused  | none  |
+
+<!-- /generated: dialects openscad -->
+
+Content detection distinguishing OpenSCAD `.csg` and `.scad` streams from competing CAD and markup text formats, bounded recursive-descent parsing, top-level parameter lowering, rigid primitive and boolean feature lowering, `polyhedron` tessellation lowering, external asset recording, native declaration/control-flow retention, and explicit loss reporting establish L0. Procedural script evaluation, 2D-to-sketch extrusion lowering, and non-rigid analytic transforms block higher levels. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Detection and parsing:** Detects `.csg` and `.scad` files from content while rejecting STEP, IFC, IGES, DXF, SVG, XML, JSON, IDF, VDA-FS, USD, PDF, OCCT BRep, STL, OBJ, PLY, and general programming languages. Parses top-level assignments, `module`/`function` declarations, `include <...>`/`use <...>`, control flow, and CSG call trees under token, statement, expression, nesting-depth, and work-budget ceilings (`openscad/body.scan-capped`), reporting syntax faults as `openscad/container.noncanonical`.
+- **Parameters, primitives, booleans, and meshes:** Lowers top-level assignments into CADIR `DesignParameter` records, rigid `cube`/`sphere`/`cylinder` primitives and `union`/`difference`/`intersection` booleans into CADIR `Feature` records, valid `polyhedron` meshes (with composed affine transform and negative-determinant winding reversal) into CADIR `Tessellation` and `Stored` feature records, and external `include`/`use`/`import` paths into external `Asset` entries (`openscad/external.unresolved`). Reports assumed millimeter units (`openscad/document.units-assumed`), unevaluated procedural declarations/control flow (`openscad/procedural.unevaluated`), pending 2D/extrude/CSG/non-rigid operations (`openscad/operation.decode-pending`), and degenerate or invalid polyhedrons (`openscad/mesh.noncanonical`).
+- **Write:** None.
+
+See [`formats/openscad.md`](formats/openscad.md) and [`formats/openscad-open-items.md`](formats/openscad-open-items.md).
 
 
 ## Maintaining these profiles

@@ -46,6 +46,7 @@ default = [
   "jt",
   "nx",
   "onshape",
+  "openscad",
   "plasticity",
   "pln",
   "prc",
@@ -96,6 +97,7 @@ ironcad = ["cadmpeg-registry/ironcad"]
 jt = ["cadmpeg-registry/jt"]
 nx = ["cadmpeg-registry/nx", "dep:cadmpeg-codec-nx"]
 onshape = ["cadmpeg-registry/onshape", "step"]
+openscad = ["cadmpeg-registry/openscad"]
 plasticity = ["cadmpeg-registry/plasticity"]
 pln = ["cadmpeg-registry/pln"]
 prc = ["cadmpeg-registry/prc"]
