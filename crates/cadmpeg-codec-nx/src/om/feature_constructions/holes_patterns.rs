@@ -10,11 +10,11 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::{
     iter_payload_refs, read_nullable_payload_ref, resolve_constant_scalar, resolve_expression_name,
-    resolve_unique_model, NullablePayloadRef, ORTHONORMAL_TOLERANCE, STD_FEATURE_HEADER,
+    NullablePayloadRef, ORTHONORMAL_TOLERANCE, STD_FEATURE_HEADER,
 };
 use crate::om::model_objects::{
-    parse_axis_object, parse_direction_vector, parse_model_point, ExpressionObjectTable,
-    ExtLinkTable, ModelObjectTable,
+    parse_axis_object, parse_direction_vector, parse_model_point, resolve_unique_model,
+    ExpressionObjectTable, ExtLinkTable, ModelObjectTable,
 };
 use crate::om::reference_index::PayloadIndexToken;
 

@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Match the signed left offset to the stored result before linking the chain.
 
-use super::{push_named, refuse, scalar, weld, Construct, Driver, EntityIndices};
+use super::{
+    push_named, refuse, scalar, weld, Construct, Driver, EntityIndices,
+    POINT_AGREEMENT_MM as OFFSET_AGREEMENT_MM,
+};
 use cadmpeg_core::graph::{cycles, dependency_order};
 use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::codec::write::dependency_cycle_broken;
@@ -15,7 +18,6 @@ use cadmpeg_ir::units::FinitePoint2;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-const OFFSET_AGREEMENT_MM: f64 = 1.0e-7;
 // Millimetres. SolidCraft joins endpoints this close before intersecting carriers.
 const JOIN_COINCIDENCE_MM: f64 = 1.0e-6;
 // Millimetres. The solver rejects distances and radii at or below this size.
