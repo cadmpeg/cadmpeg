@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::scope_members::Operands;
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
@@ -121,7 +122,7 @@ fn directed_by(
         angular_tolerance: 1e-6,
         paths: EntitySelectionPathResolution {
             profile_curves: &[],
-            operands: picked,
+            operands: Operands::held(picked),
             placements: &[sketch_placement()],
             curve_identities: &drawn.curves,
             sketches: &[drawn.sketch],

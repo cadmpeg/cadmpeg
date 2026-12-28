@@ -1331,8 +1331,8 @@ fn nonplanar_sketch_curves_project_in_model_space() {
     );
     assert!(matches!(
         constraints.first().map(|constraint| &constraint.definition), Some(crate::design::sketches::SpatialSketchConstraintDefinition::SplineGroup { entities }) if entities == &[
-            cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id(&sketches[0].id, 3, 0),
-            cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id(&sketches[0].id, 4, 0),
+            cadmpeg_f3d_native::ids::neutral_sketch_curve_id(&sketches[0].id, 3, 0),
+            cadmpeg_f3d_native::ids::neutral_sketch_curve_id(&sketches[0].id, 4, 0),
         ]
     ));
     assert!(matches!(
@@ -1347,7 +1347,7 @@ fn nonplanar_sketch_curves_project_in_model_space() {
         constraints.get(3).map(|constraint| &constraint.definition), Some(crate::design::sketches::SpatialSketchConstraintDefinition::ParallelToDirection {
                 entity,
                 direction,
-            }) if entity == &cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id(
+            }) if entity == &cadmpeg_f3d_native::ids::neutral_sketch_curve_id(
             &sketches[0].id,
             7,
             0,
@@ -1595,14 +1595,14 @@ fn shared_curve_identity_pairs_project_distinct_entities() {
         .collect::<std::collections::HashSet<_>>();
     assert_eq!(spatial_ids.len(), 4);
     assert!(
-        spatial_ids.contains(&cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id(
+        spatial_ids.contains(&cadmpeg_f3d_native::ids::neutral_sketch_curve_id(
             &spatial_sketches[0].id,
             6,
             0
         ))
     );
     assert!(
-        !spatial_ids.contains(&cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id(
+        !spatial_ids.contains(&cadmpeg_f3d_native::ids::neutral_sketch_curve_id(
             &spatial_sketches[0].id,
             5,
             0
@@ -1882,9 +1882,9 @@ fn point_repeating_an_earlier_point_tag_takes_the_record_index_key() {
     .unwrap();
     let sketch = projected.entities[0].sketch.clone();
     let mut expected = vec![
-        cadmpeg_f3d_native::ids::neutral_spatial_sketch_point_id(&sketch, 7),
-        cadmpeg_f3d_native::ids::neutral_spatial_sketch_point_id(&sketch, 8),
-        cadmpeg_f3d_native::ids::neutral_spatial_sketch_record_id(&sketch, 14),
+        cadmpeg_f3d_native::ids::neutral_sketch_point_id(&sketch, 7),
+        cadmpeg_f3d_native::ids::neutral_sketch_point_id(&sketch, 8),
+        cadmpeg_f3d_native::ids::neutral_sketch_record_id(&sketch, 14),
     ];
     expected.sort();
     let ids = projected

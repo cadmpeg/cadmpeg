@@ -1294,51 +1294,48 @@ impl DesignComponentOccurrence {
         self.byte_offset
     }
 
-    pub fn component_guid_offset(&self) -> u64 {
-        match &self.frame {
-            DesignComponentOccurrenceFrame::Fixed => self.byte_offset + 48,
-            DesignComponentOccurrenceFrame::EmptyAttributes => self.byte_offset
-                + cadmpeg_core::decode::u64_from_index(
+    fn guid_offsets(&self) -> (u64, u64) {
+        use cadmpeg_core::decode::u64_from_index;
+        let (base, component, occurrence) = match &self.frame {
+            DesignComponentOccurrenceFrame::Fixed => (self.byte_offset, 48, 124),
+            DesignComponentOccurrenceFrame::EmptyAttributes => (
+                self.byte_offset,
+                u64_from_index(
                     crate::layout::local_component_occurrence_empty_attributes_prefix::CARRIER_GUID
                         + 4,
                 ),
-            DesignComponentOccurrenceFrame::FixedTyped { .. } => {
-                self.byte_offset
-                    + cadmpeg_core::decode::u64_from_index(
-                        crate::layout::local_component_occurrence_typed_prefix::CARRIER_GUID + 4,
-                    )
+                u64_from_index(
+                    crate::layout::local_component_occurrence_empty_attributes_prefix::OCCURRENCE_GUID
+                        + 4,
+                ),
+            ),
+            DesignComponentOccurrenceFrame::FixedTyped { .. } => (
+                self.byte_offset,
+                u64_from_index(
+                    crate::layout::local_component_occurrence_typed_prefix::CARRIER_GUID + 4,
+                ),
+                u64_from_index(
+                    crate::layout::local_component_occurrence_typed_prefix::OCCURRENCE_GUID + 4,
+                ),
+            ),
+            DesignComponentOccurrenceFrame::Attributed(frame) => {
+                return (frame.component_guid_offset, frame.occurrence_guid_offset);
             }
-            DesignComponentOccurrenceFrame::Attributed(frame) => frame.component_guid_offset,
-            DesignComponentOccurrenceFrame::LeadingFlag(frame) => {
-                self.byte_offset
-                    + Self::leading_flag_body_offset(&self.placement, frame)
-                    + cadmpeg_core::decode::u64_from_index(leading_body::CARRIER_GUID + 4)
-            }
-        }
+            DesignComponentOccurrenceFrame::LeadingFlag(frame) => (
+                self.byte_offset + Self::leading_flag_body_offset(&self.placement, frame),
+                u64_from_index(leading_body::CARRIER_GUID + 4),
+                u64_from_index(leading_body::OCCURRENCE_GUID + 4),
+            ),
+        };
+        (base + component, base + occurrence)
+    }
+
+    pub fn component_guid_offset(&self) -> u64 {
+        self.guid_offsets().0
     }
 
     fn occurrence_guid_offset(&self) -> u64 {
-        match &self.frame {
-            DesignComponentOccurrenceFrame::Fixed => self.byte_offset + 124,
-            DesignComponentOccurrenceFrame::EmptyAttributes => {
-                self.byte_offset + cadmpeg_core::decode::u64_from_index(crate::layout::local_component_occurrence_empty_attributes_prefix::OCCURRENCE_GUID + 4)
-            }
-            DesignComponentOccurrenceFrame::FixedTyped { .. } => {
-                self.byte_offset
-                    + cadmpeg_core::decode::u64_from_index(
-                        crate::layout::local_component_occurrence_typed_prefix::OCCURRENCE_GUID + 4,
-                    )
-            }
-            DesignComponentOccurrenceFrame::Attributed(frame) => frame.occurrence_guid_offset,
-            DesignComponentOccurrenceFrame::LeadingFlag(frame) => {
-                self.byte_offset
-                    + Self::leading_flag_body_offset(&self.placement, frame)
-                    + cadmpeg_core::decode::u64_from_index(
-                        leading_body::OCCURRENCE_GUID
-                            + 4,
-                    )
-            }
-        }
+        self.guid_offsets().1
     }
 
     fn owner_entity_offset(&self) -> u64 {

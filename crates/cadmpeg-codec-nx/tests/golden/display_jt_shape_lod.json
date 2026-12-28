@@ -413,7 +413,7 @@
               "namespace": "nx"
             }
           },
-          "message": "Embedded DisplayJT document nx:display-jt:segment#0-row-0-0-element-0 was not fully read: topology element skipped: invalid topology packet frames.",
+          "message": "Embedded DisplayJT document nx:display-jt:segment#0-row-0-0-element-0 was not fully read: malformed initial face-degree packet, malformed topology packet framing.",
           "severity": "warning"
         }
       ],

@@ -398,11 +398,10 @@ impl<'a> Catalog<'a> {
     }
 
     fn parameter(&self, object: &ObjectRecord, path: &[String]) -> Option<&'a ParameterId> {
-        let (property, sub) = path.split_first()?;
-        let name = std::iter::once(property.replace('$', ""))
-            .chain(sub.iter().cloned())
-            .collect::<Vec<_>>()
-            .join(".");
+        let name = crate::design::names::parameter_path_key(path);
+        if name.is_empty() {
+            return None;
+        }
         *self.named.get(&(object.id().as_str(), name))?
     }
 

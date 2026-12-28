@@ -493,7 +493,13 @@ pub(super) fn parameterized_lift(
             )?;
             Ok(point.map(|point| point.get().into()))
         };
-        let Some((curve, max_err_mm)) = fit_profile(range, eval_3d, PROFILE_FIT_TOLERANCE_MM)?
+        let seeds: Vec<f64> = pcurve
+            .distinct_knots
+            .iter()
+            .map(|knot| knot.get())
+            .collect();
+        let Some((curve, max_err_mm)) =
+            fit_profile(range, &seeds, eval_3d, PROFILE_FIT_TOLERANCE_MM)?
         else {
             return Ok(None);
         };
@@ -705,7 +711,7 @@ pub(super) fn cylinder_helix(
         let delta_angle = angles[1] - angles[0];
         let heights = endpoints.map(|point| point[1] * chart_scale.get());
         let delta_height = heights[1] - heights[0];
-        if delta_angle == 0.0 || delta_height == 0.0 {
+        if !crate::math::is_helical(radius, delta_angle, delta_height) {
             return None;
         }
         let reference_y = Vector3::from(axis).cross(Vector3::from(reference_x)).into();

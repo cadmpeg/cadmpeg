@@ -155,8 +155,12 @@ fn read(
             block(names, deleted),
         );
         assert_eq!(operand.recipe_structure.unwrap().sides.len(), 2);
-        assert_eq!(operand.transition_deleted_edge_slots, deleted);
-        (operand.clause_edge_slots, operand.resolved_edge_slot, notes)
+        assert_eq!(operand.resolution.transition_deleted_edge_slots, deleted);
+        (
+            operand.resolution.clause_edge_slots,
+            operand.resolution.resolved_edge_slot,
+            notes,
+        )
     };
     let fillet = read(DesignFeatureKind::Fillet);
     assert_eq!(read(DesignFeatureKind::Chamfer), fillet);
@@ -331,8 +335,15 @@ fn read_sheet_metal(
         updated,
     );
     assert_eq!(operand.recipe_structure.unwrap().sides.len(), 2);
-    assert_eq!(operand.transition_deleted_edge_slots, Vec::<i64>::new());
-    (operand.clause_edge_slots, operand.resolved_edge_slot, notes)
+    assert_eq!(
+        operand.resolution.transition_deleted_edge_slots,
+        Vec::<i64>::new()
+    );
+    (
+        operand.resolution.clause_edge_slots,
+        operand.resolution.resolved_edge_slot,
+        notes,
+    )
 }
 
 #[test]

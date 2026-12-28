@@ -685,8 +685,10 @@ pub(in crate::decode) fn solve_topological_vertices(
         else {
             continue;
         };
-        let (curve_namespace, _) = scan.curves.curve_namespace(row.id);
-        let id = crate::identity::compose_checked::<CurveId>(curve_namespace, row.id)?;
+        let id = crate::identity::compose_checked::<CurveId>(
+            scan.curves.visibility(row.id).curve,
+            row.id,
+        )?;
         if !nurbs_endpoint_witnesses.contains(&id) {
             continue;
         }
@@ -782,25 +784,6 @@ pub(in crate::decode) fn solve_topological_vertices(
         endpoint_evidence,
         diagnostics,
     })
-}
-
-pub(in crate::decode) fn solved_topological_vertices(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    scan: &ContainerScan,
-    ir: &CadIr,
-    carriers: &BTreeMap<u32, CarrierEquation>,
-    nurbs_endpoint_witnesses: &BTreeSet<CurveId>,
-    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
-) -> Result<BTreeMap<u32, [f64; 3]>, cadmpeg_core::CodecError> {
-    Ok(solve_topological_vertices(
-        ctx,
-        scan,
-        ir,
-        carriers,
-        nurbs_endpoint_witnesses,
-        source_carriers,
-    )?
-    .points)
 }
 
 #[cfg(test)]

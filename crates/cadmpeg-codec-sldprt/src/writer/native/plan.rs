@@ -11,9 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::taken_names::TakenNames;
-use cadmpeg_ir::codec::write::{
-    evaluation_missing, parameter_flattened, parameter_renamed, value_unwritable,
-};
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::design::configuration::DesignConfiguration;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension as Value;
@@ -826,24 +824,24 @@ impl<'a> Losses<'a> {
                 fields.join(", ")
             )));
         }
-        notes.extend(evaluation_missing(
+        notes.extend(ListedExportLoss::EvaluationMissing.note(
             "SLDPRT",
             "takes the current geometry, which the design does not state as their result, for \
              the state after these features, and marks the configuration \
              swConfigurationNeedsUpdate",
             self.missing.iter().copied(),
         ));
-        notes.extend(parameter_flattened(
+        notes.extend(ListedExportLoss::ParameterFlattened.note(
             "SLDPRT",
             "writes the values of these parameters without their expressions",
             self.flattened.iter().copied(),
         ));
-        notes.extend(parameter_renamed(
+        notes.extend(ListedExportLoss::ParameterRenamed.note(
             "SLDPRT",
             "gives these parameters the names of the dimensions they drive",
             self.renamed.iter().cloned(),
         ));
-        notes.extend(value_unwritable(
+        notes.extend(ListedExportLoss::ValueUnwritable.note(
             "SLDPRT",
             "cuts these names at a character boundary to their field's width",
             self.cut.iter().cloned(),

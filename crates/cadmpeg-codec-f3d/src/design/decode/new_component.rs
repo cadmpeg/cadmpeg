@@ -21,7 +21,7 @@ use cadmpeg_f3d_native::records::feature::new_component::{
     DesignNewComponent, DesignNewComponentRow,
 };
 
-use super::scope_tables::{stores_member_byte, Fields, RegisteredTypes, REFERENCE_LEN};
+use super::scope_tables::{stores_member_byte, Fields, REFERENCE_LEN};
 use super::scopes::{occurrence_step, OccurrenceStep};
 
 pub(crate) const GROUP_TYPE: &str = "54F9ACE8-B5B8-4A6E-B582-64F629511DE4";
@@ -72,7 +72,7 @@ fn read_group(ctx: &DecodeContext<'_>, mut fields: Fields<'_>) -> Option<Group> 
 
 struct Segment<'a> {
     index: RecordIndex<'a>,
-    types: RegisteredTypes<'a>,
+    types: crate::metastream::RegisteredTypes<'a>,
 }
 
 struct Creation {
@@ -235,7 +235,7 @@ pub(crate) fn decode(
         let states_member_byte = stores_member_byte(&meta);
         let segment = Segment {
             index,
-            types: RegisteredTypes::new(&meta),
+            types: meta.registered_types(),
         };
         for &entity in group_type.entities.values() {
             let Ok(group_index) = u32::try_from(entity) else {

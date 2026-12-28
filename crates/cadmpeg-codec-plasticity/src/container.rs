@@ -22,7 +22,7 @@ pub(crate) const TAG_JSON: &[u8; 4] = b"JSON";
 pub(crate) const TAG_BIN: &[u8; 4] = b"BIN\0";
 pub(crate) const TAG_THMB: &[u8; 4] = b"THMB";
 
-const PNG_MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+use cadmpeg_ir::assets::PNG_MAGIC;
 const PNG_IHDR_MIN_LEN: usize = 24;
 // resource-cap: MAX_CHUNKS = 1
 const MAX_CHUNKS: usize = 1024;
@@ -260,7 +260,7 @@ pub(crate) fn chunk_bytes(root: View<'_>, chunk: ChunkRef) -> Option<&[u8]> {
 }
 
 pub(crate) fn inspect_thumbnail(bytes: &[u8]) -> ThumbnailInfo {
-    let is_png = bytes.starts_with(PNG_MAGIC);
+    let is_png = bytes.starts_with(&PNG_MAGIC);
     let (width, height) = if is_png && bytes.len() >= PNG_IHDR_MIN_LEN && &bytes[12..16] == b"IHDR"
     {
         (View::u32_be_at(bytes, 16), View::u32_be_at(bytes, 20))
@@ -328,7 +328,7 @@ pub(crate) fn summary(
             opened.unknown_tags.join(", ")
         ));
     }
-    Ok(ContainerSummary::unclassified(
+    Ok(ContainerSummary::new(
         cadmpeg_ir::codec_id!("plasticity"),
         ContainerKind::Binary,
         entries,

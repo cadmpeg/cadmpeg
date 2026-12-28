@@ -185,13 +185,13 @@ pub(crate) const LAYOUT: CompactLayout = CompactLayout {
 };
 
 pub(crate) fn record_starts(bytes: &[u8], offset: usize, tag: u8) -> impl Iterator<Item = usize> {
-    let at = offset
+    let matches = offset
         .checked_add(2)
-        .filter(|end| bytes.get(offset..*end) == Some(&[0, tag]));
-    let prefixed = at
-        .filter(|at| bytes.get(*at) == Some(&0xff))
-        .and_then(|at| at.checked_add(1));
-    [prefixed, at].into_iter().flatten()
+        .is_some_and(|end| bytes.get(offset..end) == Some(&[0, tag]));
+    matches
+        .then(|| crate::xt::framing::identity_starts(bytes, offset, true))
+        .into_iter()
+        .flatten()
 }
 
 /// Read one big-endian u16 as a native word.

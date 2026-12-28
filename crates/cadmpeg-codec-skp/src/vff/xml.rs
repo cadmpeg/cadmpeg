@@ -5,12 +5,11 @@ use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_container::{ArchiveSnapshot, MemberPath};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, WorkBudget};
-use cadmpeg_ir::assets::image_media_type;
+use cadmpeg_ir::assets::{image_media_type, image_media_type_from_bytes};
 
 use crate::model::{
     AttrDict, AttrEntry, AttrValue, DiagnosticKind, PbrProperties, Rgba, SkpModel, Span, Texture,
 };
-use crate::thumbnail::sniff_image_mime;
 
 use super::model::ParsedAttrDict;
 use super::tlv::{read_utf8_charged, unpack_abgr_u32};
@@ -131,7 +130,7 @@ fn read_texture_bytes(
         return LoadedTexture::Missing;
     }
     model.charged_texture_members.insert(member_path.to_owned());
-    let mime = sniff_image_mime(payload.as_slice())
+    let mime = image_media_type_from_bytes(payload.as_slice())
         .or_else(|| image_media_type(member_path))
         .map(str::to_owned);
     tex_cache.insert(member_path.to_owned(), CachedTexture::Loaded(mime.clone()));

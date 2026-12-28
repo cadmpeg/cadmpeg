@@ -13,6 +13,7 @@ use crate::design::decode::scopes::base_feature::BODY_TO_COMPONENT_TYPE_GUID;
 use crate::design::decode::scopes::parameter_scope::family::from_type_guid;
 use crate::design::features::item_suppressed;
 use crate::loss::F3dLossCode;
+use crate::xref::InsertReferenceMatch;
 use cadmpeg_f3d_native::ids::{
     document_prefix, meta_stream_pairs_entry, native_stream, stream_entry_name,
 };
@@ -247,16 +248,22 @@ impl<'a> Joins<'a> {
 
     /// The occurrence of the reference that the insert `scope` selects. An
     /// insert that selects none creates the occurrence at its own placement,
-    /// and those of the carrier that its relation names.
+    /// and those of the carrier that its relation names. An insert that several
+    /// references match creates those of the carrier.
     fn inserted(&self, stream: &str, scope: &DesignParameterScope) -> Joined {
-        if let Some(reference) =
-            crate::xref::component_insert_scope_reference(self.references, scope)
-        {
-            return Joined {
-                keys: vec![reference.id.clone()],
-                complete: true,
-            };
-        }
+        let mut keys = match crate::xref::component_insert_scope_reference(self.references, scope) {
+            InsertReferenceMatch::One(reference) => {
+                return Joined {
+                    keys: vec![reference.id.clone()],
+                    complete: true,
+                };
+            }
+            InsertReferenceMatch::None => {
+                let own = crate::record_ids::neutral_component_insert_occurrence_id(scope);
+                vec![Identity::from(own).as_str().to_owned()]
+            }
+            InsertReferenceMatch::Ambiguous(_) => Vec::new(),
+        };
         let carrier = match (
             scope.component_insert_construction(),
             scope.component_insert_placement(),
@@ -265,10 +272,6 @@ impl<'a> Joins<'a> {
             (None, Some(placement)) => placement.carrier_record_index,
             (None, None) => return Joined::default(),
         };
-        let own = Identity::from(crate::record_ids::neutral_component_insert_occurrence_id(
-            scope,
-        ));
-        let mut keys = vec![own.as_str().to_owned()];
         let placed = carrier.and_then(|carrier| self.by_record.get(&(stream, u64::from(carrier))));
         keys.extend(placed.into_iter().flatten().map(|id| (*id).to_owned()));
         Joined {

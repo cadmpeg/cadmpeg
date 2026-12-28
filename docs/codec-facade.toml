@@ -104,6 +104,8 @@ id = "step"
 names = [
     "StepCodec",
     "StepWriteOptions",
+    "StepXmlWriteOptions",
+    "Ap242XmlSchemaVersion",
     "StepSchema",
     "RegionShells",
     "ShellRoles",

@@ -805,9 +805,9 @@ fn node_metadata_text_slots_are_extracted() {
 }
 
 #[test]
-fn a_nested_matrix_whose_product_overflows_is_ignored_and_canceling_terms_stay_exact() {
-    let mut overflow = Stream::new();
-    overflow
+fn a_nested_matrix_keeps_f64_precision_and_canceling_terms_stay_exact() {
+    let mut large = Stream::new();
+    large
         .open("assempart0")
         .modelling_matrix(&translation([3.0e38_f32, 0.0, 0.0]))
         .open("part")
@@ -815,12 +815,15 @@ fn a_nested_matrix_whose_product_overflows_is_ignored_and_canceling_terms_stay_e
         .close()
         .close()
         .raw(b"z");
-    let (_, structure) = collect(overflow.bytes(), Grammar::new(19, 10));
+    let (_, structure) = collect(large.bytes(), Grammar::new(19, 10));
+    let expected = super::column_transform(&translation([3.0e38_f32, 0.0, 0.0]), 1.0).unwrap();
     assert_eq!(
         structure.nodes[0].matrix,
-        Some(translation([3.0e38_f32, 0.0, 0.0]))
+        Some(super::NodeMatrix::Finite(
+            expected.compose(expected).unwrap()
+        ))
     );
-    assert_eq!(structure.ignored_matrices, 1);
+    assert_eq!(structure.ignored_matrices, 0);
 
     let big = 32_768.0_f32 * 32_768.0;
     let big_sq = big * big;
@@ -838,6 +841,38 @@ fn a_nested_matrix_whose_product_overflows_is_ignored_and_canceling_terms_stay_e
         .close()
         .raw(b"z");
     let (_, structure) = collect(cancel.bytes(), Grammar::new(19, 10));
-    let composed = structure.nodes[0].matrix.expect("finite composed matrix");
-    assert_eq!(composed[9], 1.0_f32);
+    let Some(super::NodeMatrix::Finite(composed)) = structure.nodes[0].matrix else {
+        panic!("finite composed matrix");
+    };
+    assert_eq!(composed.translation().get().x, 1.0_f64);
+}
+
+#[test]
+fn nested_segment_matrices_compose_in_f64_without_intermediate_f32_rounding() {
+    let angle = 0.01_f64;
+    let s = cadmpeg_core::convert::f32_from_f64(angle.sin()).unwrap();
+    let c = cadmpeg_core::convert::f32_from_f64(angle.cos()).unwrap();
+    let step = [c, s, 0.0, -s, c, 0.0, 0.0, 0.0, 1.0, 1.0, 0.25, 0.0];
+    let step_t = super::column_transform(&step, 1.0).unwrap();
+    let mut stream = Stream::new();
+    stream
+        .open("assempart0")
+        .modelling_matrix(&step)
+        .open("part")
+        .modelling_matrix(&step)
+        .close()
+        .close()
+        .raw(b"z");
+    let (_, structure) = collect(stream.bytes(), Grammar::new(19, 10));
+    let want_t = step_t.compose(step_t).unwrap();
+    let Some(super::NodeMatrix::Finite(got)) = structure.nodes[0].matrix else {
+        panic!("finite composed matrix");
+    };
+    let got = got.translation().get();
+    let want = want_t.translation().get();
+    let drift = (got - want).norm();
+    assert!(
+        drift <= 1.0e-12,
+        "nested structure matrices drifted by {drift}: got {got:?}, want {want:?}"
+    );
 }

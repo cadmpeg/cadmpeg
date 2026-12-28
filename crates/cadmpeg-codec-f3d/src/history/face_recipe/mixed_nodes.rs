@@ -404,7 +404,7 @@ fn vertex_has_distinct_edges(
     has_distinct_edges(&choices, budget)
 }
 
-fn open_fan(index: &FaceRecipeIndex, vertex: i64) -> Option<Vec<i64>> {
+pub(super) fn open_fan(index: &FaceRecipeIndex, vertex: i64) -> Option<Vec<i64>> {
     let corners = index.corners.get(&vertex)?;
     if corners.is_empty() || !index.corners_cover_vertex_edges(vertex, corners) {
         return None;
@@ -434,33 +434,12 @@ fn open_fan(index: &FaceRecipeIndex, vertex: i64) -> Option<Vec<i64>> {
     } else {
         (second_edge, first_edge)
     };
-    let mut current_edge = start_edge;
-    let mut previous = None;
-    let mut visited = FastSet::default();
-    let mut fan = Vec::with_capacity(corners.len());
-    loop {
-        let mut matches = corners
-            .iter()
-            .enumerate()
-            .filter(|(idx, corner)| Some(*idx) != previous && corner.edges.contains(&current_edge));
-        let (idx, corner) = matches.next()?;
-        if matches.next().is_some() || !visited.insert(idx) {
-            return None;
-        }
-        fan.push(corner.face);
-        current_edge = if corner.edges[0] == current_edge {
-            corner.edges[1]
-        } else {
-            corner.edges[0]
-        };
-        if current_edge == end_edge {
-            return (visited.len() == corners.len()).then_some(fan);
-        }
-        previous = Some(idx);
-    }
+    index
+        .walk_fan(vertex, start_edge, end_edge, None)
+        .map(|(fan, _)| fan)
 }
 
-fn open_fan_matches(ordinals: &[i32], fan: &[i64], lanes: &[FastSet<i64>]) -> bool {
+pub(super) fn open_fan_matches(ordinals: &[i32], fan: &[i64], lanes: &[FastSet<i64>]) -> bool {
     if ordinals.len() != fan.len() {
         return false;
     }
@@ -500,31 +479,14 @@ fn vertex_matches_mixed_side(
                 && lane_contains(&lanes.faces, ord, corner.face)
         }));
     }
-    Ok(end_faces_match(
-        index,
+    Ok(index.end_faces_match(
         edge,
         vertex,
         first_face,
         &side.face_ordinals,
         &lanes.faces,
+        ClauseDirection::Either,
     ))
-}
-
-fn end_faces_match(
-    index: &FaceRecipeIndex,
-    edge: i64,
-    vertex: i64,
-    first_face: i64,
-    ordinals: &[i32],
-    lanes: &[FastSet<i64>],
-) -> bool {
-    if let Some(fan) = index.fan(edge, vertex, first_face) {
-        return fan_matches(ordinals, &fan.faces, lanes);
-    }
-    match open_fan(index, vertex) {
-        Some(fan) => open_fan_matches(ordinals, &fan, lanes),
-        None => index.branching_fan_matches(edge, vertex, first_face, ordinals, lanes),
-    }
 }
 
 fn pair_node_matches(
@@ -554,7 +516,14 @@ fn pair_node_matches(
                 .oriented_fan(edge, vertex, 2)
                 .is_some_and(|fan| fan_matches(&ordinals, &fan, &lanes.faces))
         } else {
-            end_faces_match(index, edge, vertex, faces[0], &ordinals, &lanes.faces)
+            index.end_faces_match(
+                edge,
+                vertex,
+                faces[0],
+                &ordinals,
+                &lanes.faces,
+                ClauseDirection::Either,
+            )
         })
     })
 }

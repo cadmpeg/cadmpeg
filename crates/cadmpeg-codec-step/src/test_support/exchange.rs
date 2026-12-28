@@ -99,6 +99,30 @@ pub(crate) fn decode_sheet(replacements: &[(&str, &str)]) -> DecodeResult {
     decode_patched(AP214_SHEET, replacements, "")
 }
 
+/// Seven-record chain giving `representation` a owning product definition.
+pub(crate) fn product_chain(first_id: u64, name: &str, representation: u64) -> String {
+    format!(
+        "#{first_id}=PRODUCT('P','{name}','',());\n\
+         #{}=PRODUCT_DEFINITION_FORMATION('','',#{first_id});\n\
+         #{}=APPLICATION_CONTEXT('mechanical design');\n\
+         #{}=PRODUCT_DEFINITION_CONTEXT('part definition',#{},'design');\n\
+         #{}=PRODUCT_DEFINITION('part','',#{},#{});\n\
+         #{}=PRODUCT_DEFINITION_SHAPE('','',#{});\n\
+         #{}=SHAPE_DEFINITION_REPRESENTATION(#{},#{representation});",
+        first_id + 1,
+        first_id + 2,
+        first_id + 3,
+        first_id + 2,
+        first_id + 4,
+        first_id + 1,
+        first_id + 3,
+        first_id + 5,
+        first_id + 4,
+        first_id + 6,
+        first_id + 5,
+    )
+}
+
 pub(crate) fn equivalent_seam_source() -> String {
     patch_p21(
         AP214_SHEET,

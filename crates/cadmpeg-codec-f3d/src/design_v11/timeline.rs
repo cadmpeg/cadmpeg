@@ -34,6 +34,7 @@ use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::operation::{self, Family};
+use crate::design::decode::operands::work_constructions::{stream_registrations, Registrations};
 use crate::design::feature_project::scope_order::{timeline_item_ordinals, TimelineRun};
 use crate::design::features::{tail_suppression, Feature as Stored};
 use crate::loss::F3dLossCode;
@@ -604,24 +605,18 @@ fn native(kind: &str, marker: Option<TimelineMarker>) -> FeatureOperation {
     }
 }
 
-struct ItemTypes<'a>(HashMap<u64, &'a str>);
+struct ItemTypes<'a>(Registrations<'a>);
 
 impl<'a> ItemTypes<'a> {
     fn new(types: &'a [SegmentType], stream: &str) -> Self {
         let Some(entry) = cadmpeg_f3d_native::ids::stream_entry_name(stream) else {
-            return Self(HashMap::new());
+            return Self(Registrations::default());
         };
-        let mut guids = HashMap::new();
-        for design_type in crate::design::decode::meta::bulk_stream_types(types, &entry) {
-            for &entity in design_type.entities.values() {
-                guids.insert(entity, design_type.type_guid.as_str());
-            }
-        }
-        Self(guids)
+        Self(stream_registrations(types, &entry))
     }
 
     fn guid(&self, record: u64) -> Option<&'a str> {
-        self.0.get(&record).copied()
+        self.0.get(&record).map(|row| row.type_guid.as_str())
     }
 
     fn is_group(&self, record: u64) -> bool {
