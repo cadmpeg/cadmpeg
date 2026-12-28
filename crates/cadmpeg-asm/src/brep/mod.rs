@@ -288,6 +288,13 @@ struct AsmBrepWire {
     /// Loss accounting for the report.
     stats: Stats,
     /// Structural retention reasons recorded alongside `unknowns`.
+    #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(
+            with = "std::collections::BTreeMap<cadmpeg_ir::ids::UnknownId, loss::RetainedKind>"
+        )
+    )]
     retained_kinds: std::collections::BTreeMap<cadmpeg_ir::ids::UnknownId, loss::RetainedKind>,
 }
 
