@@ -3,7 +3,7 @@
 
 use super::{design_stream, push_constant_finding, Ctx};
 use crate::{design, history};
-use cadmpeg_f3d_native::{ids, records};
+use cadmpeg_f3d_native::ids;
 use cadmpeg_ir::report::check::{Check, Finding};
 use std::collections::{HashMap, HashSet};
 

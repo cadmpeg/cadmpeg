@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{Records, Registration, TrackedCurve, CURVE, ENTRY, TABLE};
+use super::{Records, Registration, TrackedCurve};
+use crate::design::registrations::{
+    TRACKED_RESULTS_TABLE as TABLE, TRACKING_CARRIER as CURVE, TRACKING_WRAPPER as ENTRY,
+};
 use crate::design::profile_select::absent_curves::bind_absent_profile_curves;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::metastream::{MetaStream, RecordIndexEntry};
