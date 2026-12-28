@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The names of bodies where a feature makes several.
 
-use super::assembly_unlock::{add_cube_features, add_root_cube, assembly_cube};
+use super::assembly_unlock::{add_cube_features, add_root_cube, assembly_cube, hole};
 use super::*;
 use crate::writer::import::test_step_exporter;
 use cadmpeg_ir::brep::Topology;
@@ -116,11 +116,15 @@ fn colour_top(ir: &mut CadIr, feature: &str) {
     ir.design.names = names.into();
 }
 
-fn cut(target: PickTarget) -> Boolean {
+fn apply(op: BooleanOp, target: PickTarget) -> Boolean {
     Boolean::Apply {
-        op: BooleanOp::Cut,
+        op,
         targets: Some(Targets::Selected(design::picked(target))),
     }
+}
+
+fn cut(target: PickTarget) -> Boolean {
+    apply(BooleanOp::Cut, target)
 }
 
 /// `ir` with a sketch on the top of `Boss`.
@@ -184,6 +188,9 @@ fn a_design_whose_bodies_are_counted_has_no_assumed_name() {
 
     let mut ir = with_sketch_on_boss(two());
     let last = ir.geometry.bodies[1].id.clone();
+    ir.design.scopes[0].current[0]
+        .bodies
+        .retain(|body| *body != last);
     ir.design.scopes[0].unproduced.insert(last);
     assert_eq!(written(&ir, ASSUMED).1, 0);
 }
@@ -290,6 +297,68 @@ fn the_bodies_of_an_import_have_their_names() {
     ir.geometry.bodies[2].color = blue;
     let (document, assumed) = written(&ir, ASSUMED);
     assert!(document["appearances"]["bodies"].get("Body2").is_some());
+    assert_eq!(assumed, 1);
+}
+
+/// A feature takes the name of a suppressed import.
+#[test]
+fn the_names_of_a_suppressed_import_are_not_certain() {
+    let mut ir = design::cube();
+    push_import(&mut ir, 0);
+    design::feature(&mut ir, "Base").suppressed = Some(Dimension::Literal(true));
+    add(&mut ir.geometry, cube(30.0));
+    push(
+        &mut ir,
+        "Boss",
+        [square(0.0), square(30.0)].concat(),
+        Boolean::NewBody,
+    );
+    let ir = with_sketch_on_boss(ir);
+    let (document, assumed) = written(&ir, ASSUMED);
+    assert_eq!(document["features"][0]["body_names"], json!(["Body1"]));
+    let anchor = &document["features"][3]["plane"]["anchor"];
+    assert_eq!(anchor["target"]["body"], "Body1");
+    assert_eq!(assumed, 1);
+}
+
+/// A cut, an intersection, and a hole can part the body of an import.
+#[test]
+fn the_name_of_an_import_that_a_feature_can_part_is_reported() {
+    let mut ir = design::cube();
+    push_import(&mut ir, 0);
+    add(&mut ir.geometry, cube(30.0));
+    let on_base = |op| {
+        let mut ir = ir.clone();
+        let base = PickTarget::FeatureResult(design::feature_id("Base"));
+        push(&mut ir, "Tool", square(15.0), apply(op, base));
+        let (document, assumed) = written(&ir, ASSUMED);
+        assert_eq!(document["features"][2]["targets"], json!(["Body1"]));
+        assumed
+    };
+    assert_eq!(on_base(BooleanOp::Join), 0);
+    assert_eq!(on_base(BooleanOp::Cut), 1);
+    assert_eq!(on_base(BooleanOp::Intersect), 1);
+
+    ir.geometry.bodies[0].color = Color::new(0.0, 0.0, 1.0, 1.0);
+    let (document, assumed) = written(&ir, ASSUMED);
+    assert!(document["appearances"]["bodies"].get("Body1").is_some());
+    assert_eq!(assumed, 0);
+    let base = PickTarget::FeatureResult(design::feature_id("Base"));
+    let targets = Targets::Selected(design::picked(base));
+    design::push_feature(&mut ir, "Hole", hole(None, Some(targets)));
+    assert_eq!(written(&ir, ASSUMED).1, 1);
+}
+
+/// The import of the features that the writer does not state names its bodies
+/// too.
+#[test]
+fn the_name_of_a_frozen_import_that_a_cut_can_part_is_reported() {
+    let mut ir = crate::integration_tests::sketch_writer::dependency_cut_ir();
+    assert_eq!(written(&ir, ASSUMED).1, 0);
+    add(&mut ir.geometry, cube(30.0));
+    let (document, assumed) = written(&ir, ASSUMED);
+    assert_eq!(document["features"][0]["type"], "import");
+    assert_eq!(document["features"][2]["targets"], json!(["Body1"]));
     assert_eq!(assumed, 1);
 }
 

@@ -2502,14 +2502,15 @@ fn build_document(
 /// The loss of a design with more bodies to write than the writer counts, where
 /// one of `records` or of `looks` refers to a body by its name. The target names
 /// each body that a feature makes and each piece of a body, so the name can be
-/// that of another body. The names of the imports before the first other body
-/// are certain. The writer counts no copy that a pattern or a move makes, so
-/// records with a live copy give no such loss.
-fn assumed_body_names(
+/// that of another body. The names of an import are certain where no feature
+/// can part a body and no `new_body` comes before the import. The writer counts
+/// no copy that a pattern or a move makes, so records with a live copy give no
+/// such loss.
+fn assumed_body_names<'a>(
     ir: &CadIr,
     assembly: &AssemblyPlan,
     lineage: &super::lower::Lineage,
-    records: &[Value],
+    records: &'a [Value],
     looks: &Value,
 ) -> Option<LossNote> {
     let products = ir.model.product_definitions.iter();
@@ -2524,17 +2525,26 @@ fn assumed_body_names(
     if count >= bodies || total.has_copies {
         return None;
     }
-    let first = |record: &&Value| record["operation"] != "new_body" || record["suppressed"] == true;
-    let imports = records
-        .iter()
-        .take_while(first)
-        .map(|record| &record["body_names"]);
-    let certain = imports
-        .filter_map(Value::as_array)
-        .flatten()
-        .filter_map(Value::as_str);
-    let certain = certain.collect::<BTreeSet<_>>();
-    let is_assumed = |name: &str| lineage.body_counter.has_made(name) && !certain.contains(name);
+    let names_of = |record: &'a Value| {
+        let names = record["body_names"].as_array().into_iter().flatten();
+        names.filter_map(Value::as_str)
+    };
+    let parts = |record: &Value| {
+        let operation = &record["operation"];
+        record["type"] == "hole" || operation == "cut" || operation == "intersect"
+    };
+    let effective = || records.iter().filter(|it| it["suppressed"] != true);
+    let imported = effective().flat_map(names_of).collect::<BTreeSet<_>>();
+    let certain = if effective().any(parts) {
+        BTreeSet::new()
+    } else {
+        let before = effective().take_while(|record| record["operation"] != "new_body");
+        before.flat_map(names_of).collect()
+    };
+    let is_assumed = |name: &str| {
+        let is_body = lineage.body_counter.has_made(name) || imported.contains(name);
+        is_body && !certain.contains(name)
+    };
     let refers = |record: &Value| {
         let mut fields = record.as_object().into_iter().flatten();
         fields.any(|(key, field)| {

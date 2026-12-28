@@ -1343,7 +1343,7 @@ fn two_picks(first: PickTarget, second: PickTarget) -> SetSelection {
     Selection::new(Anchor::Input, Picks::Named(Members::new(picks).unwrap()))
 }
 
-fn hole(start: Option<SetSelection>, targets: Option<Targets>) -> FeatureOperation {
+pub(super) fn hole(start: Option<SetSelection>, targets: Option<Targets>) -> FeatureOperation {
     use cadmpeg_ir::design::ops::dressup::{Bore, Hole, HolePositions, HoleShape};
     let position = Construction::<kinds::Point> {
         inputs: Vec::new(),
