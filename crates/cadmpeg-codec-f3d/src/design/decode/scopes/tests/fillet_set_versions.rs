@@ -312,7 +312,7 @@ fn a_set_without_a_flag_an_ordinal_and_unset_bytes_has_the_short_form() {
     let is_short = |run: &[u8], sets: &[Vec<u8>; 2]| {
         let (list, notes) = read(version.number, run, sets).expect("a list of two sets");
         assert!(notes.earlier_form_assumed);
-        let short = list.sets.iter().map(|set| set.is_short_constant());
+        let short = list.sets.iter().map(DesignFilletSet::is_short_constant);
         (short.collect::<Vec<_>>(), list.projects_short_sets(GROUPS))
     };
     assert_eq!(is_short(&RUN, &short), (vec![true, true], true));
