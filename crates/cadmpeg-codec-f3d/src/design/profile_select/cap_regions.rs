@@ -841,27 +841,6 @@ fn with_samples<'a>(
         .collect()
 }
 
-/// As [`refined_samples`], where a region with a curve that is no line or arc
-/// keeps the point of its polyline.
-fn samples_beside_splines<'a>(
-    sketch: &crate::design::sketches::Sketch,
-    resolution: super::ScopedExtrudeProfileResolution<'_>,
-    regions: &'a [AtomicSketchRegion],
-) -> Vec<Sampled<'a>> {
-    let work = resolution.profile_work;
-    let mut sampled = refined_samples(sketch, resolution, regions);
-    let rough = sample_regions(regions, resolution.linear_tolerance, work);
-    for (index, rough) in rough.into_iter().enumerate() {
-        let has_carriers = ring_uses(&sampled, index).all(|(usage, _)| {
-            boundary_use_carrier(usage, resolution.entities, Some(work)).is_some()
-        });
-        if !has_carriers {
-            sampled[index].point = rough.point;
-        }
-    }
-    sampled
-}
-
 struct CapEval {
     chosen: Option<Vec<usize>>,
     carrier_assumed: bool,

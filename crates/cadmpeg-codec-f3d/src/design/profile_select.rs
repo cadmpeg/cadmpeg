@@ -556,10 +556,7 @@ struct ChangedMaterial {
 /// whole profile.
 fn changed_material_profile(
     scope: &DesignParameterScope,
-    (sketch, places): (
-        Option<&crate::design::sketches::Sketch>,
-        Option<&DesignProfilePlaces>,
-    ),
+    sketch: Option<&crate::design::sketches::Sketch>,
     travel: &crate::design::extrude_travel::ExtrudeTravel,
     selection: &SketchCurveSelectionResolution<'_>,
     resolution: &ExtrudeProfileResolution<'_>,
@@ -575,13 +572,8 @@ fn changed_material_profile(
     };
     let scoped = resolution.scoped(histories);
     let names = ring_names::RingNames::of_extrude(scope, sketch, selection, scoped);
-    let shown = cap_regions::material::changed_regions(
-        (sketch, places),
-        scoped,
-        states,
-        travel,
-        names.as_ref(),
-    )?;
+    let shown =
+        cap_regions::material::changed_regions(sketch, scoped, states, travel, names.as_ref())?;
     if let Some(shown) = shown {
         let operand = scope
             .extrude_profile()
@@ -2064,11 +2056,7 @@ fn bind_one_extrude_profile_selection_indexed(
             let (shown, assumptions) = resolution.profile_work.reading(|| {
                 changed_material_profile(
                     scope,
-                    (
-                        planar_source
-                            .or_else(|| absent_curves::stored_sketch(scope, curve_resolution)),
-                        profile_places.as_ref(),
-                    ),
+                    planar_source.or_else(|| absent_curves::stored_sketch(scope, curve_resolution)),
                     travel,
                     curve_resolution,
                     &resolution,
@@ -2218,12 +2206,11 @@ fn bind_one_extrude_profile_selection_indexed(
                         profile,
                         ruled_out,
                         taken,
-                        bounded,
                     } = changed.shown;
-                    let idle = (taken, ruled_out, bounded);
-                    (ProfileRef::Planar(profile), idle, assumptions, rings)
+                    let profile = ProfileRef::Planar(profile);
+                    (profile, (taken, ruled_out), assumptions, rings)
                 });
-            if let Some((selected, (taken, ruled_out, bounded), assumptions, rings)) =
+            if let Some((selected, (taken, ruled_out), assumptions, rings)) =
                 shown.filter(|(shown, ..)| !unstated(shown))
             {
                 resolution.profile_work.assume(assumptions);
@@ -2231,10 +2218,8 @@ fn bind_one_extrude_profile_selection_indexed(
                 *inferred = true;
                 let others = if taken > 0 {
                     format!("{taken} further region(s) of its Sketch, over which the step has nothing to change, are assumed to be a part of it, because its stored rings run around more than half of each, and {ruled_out} are not")
-                } else if ruled_out == 0 && bounded == 0 {
-                    "over every other region of its Sketch the step leaves material or air in its reach".to_owned()
                 } else if ruled_out == 0 {
-                    "over every other region of its Sketch the step leaves material or air in its reach, or a stored hole ring bounds the region".to_owned()
+                    "over every other region of its Sketch the step leaves material or air in its reach".to_owned()
                 } else {
                     format!("{ruled_out} further region(s) of its Sketch, over which the step has nothing to change, are assumed to be no part of it, because its stored rings name no curve on a side of each that is older than a named curve")
                 };

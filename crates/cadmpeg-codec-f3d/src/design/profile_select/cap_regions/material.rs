@@ -17,9 +17,9 @@
 //!
 //! A region over which the step has nothing to do is no part of the profile
 //! when the stored rings omit a curve that bounds it. Picked, the region would
-//! have that curve on its outline, and the rings would name it. A region that a
-//! stored hole ring bounds is no part of the profile either. When these rules do
-//! not decide each such region, the rings pick the ones around which they run.
+//! have that curve on its outline, and the rings would name it. When this rule
+//! does not decide each such region, the rings pick the ones around which they
+//! run.
 
 use std::collections::HashMap;
 
@@ -29,32 +29,29 @@ use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCone, AsmHistoricalCylinder, AsmHistoricalEdgeSample, AsmHistoricalEnvelope,
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalTopology, AsmHistoricalTopologyDelta,
 };
-use cadmpeg_f3d_native::records::feature::extrude::profile_places::DesignProfilePlaces;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::numeric::planar::same_circle;
 use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 
-use super::placed::frame_of_sketch;
 use super::{
-    atomic_sketch_regions, carrier_pieces_contain, chosen_regions, distance, edge_piece,
-    full_circle, oriented_loops, ring_bounds, samples_beside_splines, sides_of_middle,
+    atomic_sketch_regions, boundary_use_carrier, carrier_pieces_contain, chosen_regions, distance,
+    edge_piece, full_circle, length, oriented_loops, refined_samples, ring_bounds, sides_of_middle,
     unique_state_pair_with_envelopes, Aabb2, HistoricalTopologyIndex, NetOutline, PlaneFrame,
     Sampled, Step, PARALLEL_CAP, SIDE_OFFSET,
 };
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides};
+use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::ring_names::{Named, NamedSides, RingNames};
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
 use crate::design::profiles::PlanarProfileRef;
-use crate::design::sketches::Sketch;
+use crate::design::sketches::{Sketch, SketchEntity};
 use cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex;
 
 mod half_cylinder;
-mod outline;
 
 use half_cylinder::{Cylinder, Edge, HalfCylinder};
-use outline::{outlines, probes, Area, Outline, Side, UseKey};
 
 const PERPENDICULAR_WALL: f64 = 1.0e-9;
 // resource-cap: MAX_COLUMN_FACES = 4
@@ -986,11 +983,10 @@ impl Change {
                     !without(&[reach], &air, tolerance).is_empty()
                 }
             }
-            Over::Beside(beside) => {
-                let mut sure = beside.read.iter().filter(|face| face.is_sure);
-                sure.any(|face| self.bounds_left(face, reach, tolerance))
-                    || self.is_done(beside, reach, tolerance) == Some(false)
-            }
+            Over::Beside(beside) => beside
+                .read
+                .iter()
+                .any(|face| face.is_sure && self.bounds_left(face, reach, tolerance)),
         }
     }
 
@@ -1045,9 +1041,15 @@ impl Change {
     /// leaves: beside the edges of the faces whose material lies under them,
     /// along the cylinders across the normal, and in the boxes of the unread
     /// faces in the reach.
-    fn parts_inside(&self, region: &Area, reach: Span, tolerance: f64) -> Vec<Point2> {
-        let bounds = region.bounds();
-        let is_inside = |point: Point2| region.is_interior(point, tolerance);
+    fn parts_inside(&self, region: &[PlanarSegment], reach: Span, tolerance: f64) -> Vec<Point2> {
+        let bounds = region
+            .iter()
+            .map(|piece| Aabb2::from(piece.bounds()))
+            .fold(Aabb2::EMPTY, Aabb2::union);
+        let is_inside = |point: Point2| {
+            carrier_pieces_contain(region, point, tolerance)
+                && region.iter().all(|piece| piece.distance(point) > tolerance)
+        };
         let mut points = Vec::new();
         let is_over_low = |height: f64| height - reach[0] > tolerance;
         for face in self.after.faces() {
@@ -1106,7 +1108,7 @@ impl Change {
     fn leaves_part(
         &self,
         picked: &Picked,
-        region: &Area,
+        region: &[PlanarSegment],
         (reach, has_level_ends): (Span, bool),
         tolerance: f64,
     ) -> Option<bool> {
@@ -1146,7 +1148,7 @@ impl Change {
     /// Whether material changes off all `regions`, beside an edge of a face that
     /// the step makes, takes or changes, or along such a face on a cylinder.
     /// `None` when the faces are too many to tell.
-    fn changes_beside(&self, regions: &[Area], tolerance: f64) -> Option<bool> {
+    fn changes_beside(&self, regions: &[Vec<PlanarSegment>], tolerance: f64) -> Option<bool> {
         let is_held = |face: i64| self.held.as_ref().is_some_and(|held| held.contains(&face));
         let mut points = Vec::new();
         for face in self.before.faces().chain(self.after.faces()) {
@@ -1168,7 +1170,8 @@ impl Change {
                         matches!(half.meets(*point, tolerance), Meets::At(_))
                             && regions
                                 .iter()
-                                .all(|region| region.is_off_outline(*point, tolerance))
+                                .flatten()
+                                .all(|piece| piece.distance(*point) > tolerance)
                     }));
                 }
                 Cover::Sheet(_) | Cover::Half(_) | Cover::Unread { .. } => {}
@@ -1181,7 +1184,7 @@ impl Change {
         Some(points.into_iter().any(|point| {
             let is_picked = regions
                 .iter()
-                .any(|region| region.holds(point, tolerance) != Some(false));
+                .any(|region| carrier_pieces_contain(region, point, tolerance));
             !is_picked
                 && !matches!(
                     self.over(point, tolerance),
@@ -1191,31 +1194,20 @@ impl Change {
     }
 
     /// Whether a picked region can hold the point of `over`. Where nothing
-    /// changes under an unread face, the step must have nothing to do there.
+    /// changes under an unread face, `reach` must hold air for a Cut, or
+    /// material for a Join. The nearest read face on one side shows this when
+    /// no unread face can meet the line from it to the far end of `reach`, and
+    /// the two sides must not disagree. Beyond the last face is air.
     fn fits_picked(&self, over: &Over, reach: Span, tolerance: f64) -> bool {
-        match over {
-            Over::Beside(beside) => self.is_done(beside, reach, tolerance) == Some(true),
-            Over::Changed(_) | Over::Same(_) => true,
-        }
-    }
-
-    /// Whether `reach` holds air for a Cut, or material for a Join, so that the
-    /// step has nothing to do there. The nearest read face on one side shows
-    /// what it holds when no unread face can meet the line from it to the far
-    /// end of `reach`. Beyond the last face is air. `None` when no side shows it
-    /// or the two sides disagree.
-    fn is_done(
-        &self,
-        Beside { read, unread }: &Beside,
-        reach: Span,
-        tolerance: f64,
-    ) -> Option<bool> {
+        let Over::Beside(Beside { read, unread }) = over else {
+            return true;
+        };
         let [low, high] = reach;
         let is_under = |height: f64| height <= low + tolerance;
         let is_above = |height: f64| height >= high - tolerance;
         let sure = || read.iter().filter(|face| face.is_sure);
         if !sure().all(|face| is_under(face.height) || is_above(face.height)) {
-            return None;
+            return false;
         }
         let under = sure()
             .filter(|face| is_under(face.height))
@@ -1238,14 +1230,111 @@ impl Change {
             shows(under, [from, high], !self.adds),
             shows(above, [low, to], self.adds),
         ];
-        let [is_done, is_open] = [true, false].map(|done| sides.contains(&Some(done)));
-        (is_done != is_open).then_some(is_done)
+        sides.contains(&Some(true)) && !sides.contains(&Some(false))
     }
 }
 
 /// The change over a point has the other direction, or the faces at its ends
 /// do not show its direction.
 struct OtherDirection;
+
+type UseKey<'a> = (&'a SketchEntityId, [u64; 2]);
+
+/// One use of a curve on the boundary of a region.
+struct Side<'a> {
+    key: UseKey<'a>,
+    piece: PlanarSegment,
+    /// Whether the piece runs in the direction of the curve.
+    is_forward: bool,
+}
+
+impl Side<'_> {
+    /// The parameter of the curve at the middle of the piece.
+    fn middle_parameter(&self) -> f64 {
+        let (_, [low, high]) = self.key;
+        f64::midpoint(f64::from_bits(low), f64::from_bits(high))
+    }
+
+    /// Whether the area within `outline` lies on the left of the curve in its own
+    /// direction.
+    fn has_on_left(&self, outline: &[PlanarSegment], tolerance: f64) -> Option<bool> {
+        let (first, second) = sides_of_middle(&self.piece, SIDE_OFFSET * tolerance)?;
+        // The first point lies on the left of a line and outside an arc.
+        let is_first_left = match self.piece {
+            PlanarSegment::Line { .. } => true,
+            PlanarSegment::Arc {
+                start_angle,
+                end_angle,
+                ..
+            } => end_angle < start_angle,
+        };
+        let held = [first, second].map(|point| carrier_pieces_contain(outline, point, tolerance));
+        (held[0] != held[1]).then_some((held[0] == is_first_left) == self.is_forward)
+    }
+}
+
+/// The boundary of one region with its holes.
+struct Outline<'a> {
+    sides: Vec<Side<'a>>,
+}
+
+impl Outline<'_> {
+    fn segments(&self) -> Vec<PlanarSegment> {
+        self.sides.iter().map(|side| side.piece).collect()
+    }
+}
+
+fn outlines<'a>(
+    sampled: &'a [Sampled<'a>],
+    entities: &[SketchEntity],
+    work: &ProfileGeometryWork,
+) -> Option<Vec<Outline<'a>>> {
+    let mut out = Vec::with_capacity(sampled.len());
+    for (index, region) in sampled.iter().enumerate() {
+        let mut sides = Vec::new();
+        for ring in std::iter::once(index).chain(region.nested.iter().copied()) {
+            for use_ in &sampled[ring].region.boundary {
+                sides.push(Side {
+                    key: use_.sorted_interval_key(),
+                    piece: boundary_use_carrier(use_, entities, Some(work))?,
+                    is_forward: !use_.descends(),
+                });
+            }
+        }
+        out.push(Outline { sides });
+    }
+    Some(out)
+}
+
+/// The points of `region` that are read, and the points beside it that lie in
+/// no region.
+fn probes<'a>(
+    region: &Sampled<'_>,
+    outline: &Outline<'a>,
+    uses: &HashMap<UseKey<'a>, Option<()>>,
+    tolerance: f64,
+) -> (Vec<Point2>, Vec<Point2>) {
+    let pieces = outline.segments();
+    let mut inside = Vec::from_iter(region.point);
+    let mut outside = Vec::new();
+    for side in &outline.sides {
+        let Some((left, right)) = sides_of_middle(&side.piece, SIDE_OFFSET * tolerance) else {
+            continue;
+        };
+        let [is_left, is_right] =
+            [left, right].map(|point| carrier_pieces_contain(&pieces, point, tolerance));
+        let (inner, outer) = match (is_left, is_right) {
+            (true, false) => (left, right),
+            (false, true) => (right, left),
+            _ => continue,
+        };
+        inside.push(inner);
+        if uses.get(&side.key) == Some(&Some(())) {
+            outside.push(outer);
+        }
+    }
+    (inside, outside)
+}
 
 fn middle_of(bounds: Aabb2) -> Point2 {
     Point2::new(
@@ -1368,7 +1457,7 @@ fn lacks_a_side<'k>(
 ) -> bool {
     outlines[region].sides.iter().any(|side| {
         let around = &holders[&side.key];
-        names.omit(side.key.0, side.middle().middle(), tolerance)
+        names.omit(side.key.0, side.piece.middle(), tolerance)
             && around.iter().filter(|holder| **holder == region).count() == 1
             && around
                 .iter()
@@ -1434,17 +1523,14 @@ fn curves_around<'a>(
         .collect()
 }
 
-/// The regions that the step changes, the regions without work for the step
-/// that no stored hole ring bounds, and how many further ones such a ring
-/// bounds.
+/// The regions that the step changes, and the regions without work for the
+/// step.
 fn picked(
     change: &Change,
     travel: &ExtrudeTravel,
     (sampled, outlines): (&[Sampled<'_>], &[Outline<'_>]),
-    resolution: ScopedExtrudeProfileResolution<'_>,
-    names: Option<&RingNames>,
-) -> Option<(Vec<Picked>, Vec<usize>, usize)> {
-    let tolerance = resolution.linear_tolerance;
+    tolerance: f64,
+) -> Option<(Vec<Picked>, Vec<usize>)> {
     let sides = outlines.iter().flat_map(|outline| &outline.sides);
     let uses = cadmpeg_core::decode::unique_index(sides.map(|side| (side.key, ())));
     let points = uses.len().checked_mul(3)?.checked_add(sampled.len())?;
@@ -1470,9 +1556,7 @@ fn picked(
                     .map(|over| (point, over)),
             );
         }
-        // Without a chord, a region with no point to ask is too thin to hold one.
-        let is_asked = asked > 0 || !outline.has_chords();
-        readings.push((is_asked && read.len() == asked, read));
+        readings.push((read.len() == asked, read));
     }
     let columns = readings
         .iter()
@@ -1512,50 +1596,35 @@ fn picked(
             _ => return None,
         }
     }
-    let all_idle = idle.len();
-    if let Some(names) = names {
-        idle.retain(|region| !names.bound_hole(&sampled[*region].region.boundary));
-    }
-    let bounded = all_idle - idle.len();
     let ends = (reach, has_level_ends(travel));
     let regions = selected
         .iter()
-        .map(|picked| outlines[picked.region].area())
+        .map(|picked| outlines[picked.region].segments())
         .collect::<Vec<_>>();
-    for (region, area) in selected.iter().zip(&regions) {
-        if change.leaves_part(region, area, ends, tolerance)? {
+    for (region, segments) in selected.iter().zip(&regions) {
+        if change.leaves_part(region, segments, ends, tolerance)? {
             return None;
         }
     }
-    let asks_edges = change.held.is_some() || all_idle > 0;
+    let asks_edges = change.held.is_some() || !idle.is_empty();
     if asks_edges && change.changes_beside(&regions, tolerance)? {
         return None;
     }
-    Some((selected, idle, bounded))
+    Some((selected, idle))
 }
 
 /// Whether each corner of a new side wall lies on the outline of `regions`.
 fn holds_corners(
     change: &Change,
-    (sampled, outlines): (&[Sampled<'_>], &[Outline<'_>]),
+    sampled: &[Sampled<'_>],
     regions: &[usize],
-    resolution: ScopedExtrudeProfileResolution<'_>,
+    (entities, work): (&[SketchEntity], &ProfileGeometryWork),
+    tolerance: f64,
 ) -> bool {
-    let tolerance = resolution.linear_tolerance;
-    let (entities, work) = (resolution.entities, resolution.profile_work);
     let net = NetOutline::of(sampled, regions, entities, work, tolerance);
-    let on_net = |side: &&Side<'_>| {
-        let mut uses = net.uses.iter().zip(&net.carriers);
-        uses.any(|(use_, carrier)| carrier.is_none() && use_.sorted_interval_key() == side.key)
-    };
-    let sides = regions.iter().flat_map(|region| &outlines[*region].sides);
-    let splines = sides.filter(on_net).collect::<Vec<_>>();
     change.corners.iter().all(|corner| {
         let mut pieces = net.carriers.iter().flatten();
         pieces.any(|piece| piece.distance(*corner) <= tolerance)
-            || splines
-                .iter()
-                .any(|side| side.distance(*corner) <= tolerance)
     })
 }
 
@@ -1618,14 +1687,14 @@ fn asked_sides<'h, 'k>(
     holders: &'h HashMap<UseKey<'k>, Vec<usize>>,
     tolerance: f64,
 ) -> Vec<Asked<'h>> {
-    let area = outline.area();
+    let segments = outline.segments();
     let sides = outline.sides.iter().map(|side| {
-        let on_left = side.has_on_left(&area, tolerance);
+        let on_left = side.has_on_left(&segments, tolerance);
         let beside = |left| names.beside(side.key.0, side.middle_parameter(), left);
         let named = on_left.and_then(beside);
         let across = on_left.and_then(|left| beside(!left));
         Asked {
-            length: side.length(),
+            length: length(&side.piece),
             around: &holders[&side.key],
             named,
             is_one_sided: (named, across) == (Some(Named::Here), Some(Named::Across)),
@@ -1735,22 +1804,17 @@ pub(in crate::design::profile_select) struct ChangedRegions {
     pub(in crate::design::profile_select) ruled_out: usize,
     /// How many regions without work for the step the stored rings run around.
     pub(in crate::design::profile_select) taken: usize,
-    /// How many further regions without work for the step stored hole rings
-    /// bound.
-    pub(in crate::design::profile_select) bounded: usize,
 }
 
 impl ChangedRegions {
     /// Whether the names of the stored rings decide a region that shows nothing.
     pub(in crate::design::profile_select) fn uses_names(&self) -> bool {
-        self.ruled_out > 0 || self.taken > 0 || self.bounded > 0
+        self.ruled_out > 0 || self.taken > 0
     }
 }
 
-/// `places` holds the placements of the components of the Extrude and of the
-/// Sketch at the pick, when they are two components.
 pub(in crate::design::profile_select) fn changed_regions(
-    (sketch, places): (&Sketch, Option<&DesignProfilePlaces>),
+    sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
     (state, previous): (i64, i64),
     travel: &ExtrudeTravel,
@@ -1769,13 +1833,7 @@ pub(in crate::design::profile_select) fn changed_regions(
     ) else {
         return Ok(None);
     };
-    let frame = match places {
-        Some(places) => frame_of_sketch(sketch, places),
-        None => Some(PlaneFrame::of_sketch(sketch)),
-    };
-    let Some(frame) = frame else {
-        return Ok(None);
-    };
+    let frame = PlaneFrame::of_sketch(sketch);
     let delta = &step.transition.topology;
     let Some(change) = Change::of(&frame, [&before, &after], delta, adds, tolerance) else {
         return Ok(None);
@@ -1785,12 +1843,13 @@ pub(in crate::design::profile_select) fn changed_regions(
     else {
         return Ok(None);
     };
-    let sampled = samples_beside_splines(sketch, resolution, &regions);
-    let Some(outlines) = outlines(&sampled, resolution)? else {
+    let sampled = refined_samples(sketch, resolution, &regions);
+    let curves = (resolution.entities, work);
+    let Some(outlines) = outlines(&sampled, resolution.entities, work) else {
         return Ok(None);
     };
     let read = (sampled.as_slice(), outlines.as_slice());
-    let Some((shown, idle, bounded)) = picked(&change, travel, read, resolution, names) else {
+    let Some((shown, idle)) = picked(&change, travel, read, tolerance) else {
         return Ok(None);
     };
     let mut selected = shown.iter().map(|picked| picked.region).collect::<Vec<_>>();
@@ -1819,7 +1878,7 @@ pub(in crate::design::profile_select) fn changed_regions(
         let holes = sample.region.holes.as_ref();
         holes.is_some_and(|holes| holes.is_empty() == sample.nested.is_empty())
     });
-    if !has_whole_holes || !holds_corners(&change, read, &selected, resolution) {
+    if !has_whole_holes || !holds_corners(&change, &sampled, &selected, curves, tolerance) {
         return Ok(None);
     }
     if travel.operation == DesignExtrudeOperation::Join
@@ -1838,7 +1897,6 @@ pub(in crate::design::profile_select) fn changed_regions(
             profile,
             ruled_out: idle.len() - taken,
             taken,
-            bounded,
         }))
 }
 
