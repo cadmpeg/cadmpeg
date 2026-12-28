@@ -107,7 +107,9 @@ fn end_point_handle_len(r: &Reader<'_>, at: usize) -> Res<Option<usize>> {
         return Ok(None);
     }
     let first_gap = end_handle::IDENTIFIER + 4;
-    let shaped = r.eq(at, &HANDLE_ONLY_LEAD)
+    let shaped = r.zeros(at, 2)
+        && r.pu32(at + end_handle::FIRST_ONE)? == 1
+        && r.pu32(at + end_handle::SECOND_ZERO)? == 0
         && r.zeros(at + first_gap, end_handle::FIRST_SENTINEL - first_gap)
         && isver(r, at + end_handle::VERSION);
     let Some(zeros_at) = handle_run_end(r, at + end_handle::FIRST_SENTINEL).filter(|_| shaped)
@@ -1192,7 +1194,7 @@ use super::endspec::{
 };
 use super::favhandle::view_frames_end;
 use super::frame::{frame, frame_end};
-use super::refs::{handle_run, handle_run_end, pmark_close_refs_at, refblock, HANDLE_ONLY_LEAD};
+use super::refs::{handle_run, handle_run_end, pmark_close_refs_at, refblock};
 use super::{contact, ctx, sketch};
 use crate::declaration::{declaration_at, schema_one_declarations, Declaration, LONGEST_NAME};
 use crate::framed_string::MARKER as STRING_MARKER;
