@@ -83,28 +83,6 @@ impl std::ops::Deref for Controls {
     }
 }
 
-#[derive(Clone, Copy, Default)]
-struct FirstAxisBounds {
-    ctrl: f64,
-    across: f64,
-    twice: f64,
-    weight: f64,
-    aw: f64,
-    tw: f64,
-}
-
-impl FirstAxisBounds {
-    #[inline]
-    fn fold(&mut self, other: Self) {
-        self.ctrl = self.ctrl.max(other.ctrl);
-        self.across = self.across.max(other.across);
-        self.twice = self.twice.max(other.twice);
-        self.weight = self.weight.max(other.weight);
-        self.aw = self.aw.max(other.aw);
-        self.tw = self.tw.max(other.tw);
-    }
-}
-
 struct Isoline<'a> {
     knots: &'a [f64],
     degree: usize,
@@ -119,8 +97,10 @@ struct Isoline<'a> {
     offset_distance: Option<f64>,
     periodic: bool,
     placement: &'a Placement,
-    accept: f64,
-    first_bounds: FirstAxisBounds,
+    /// A weight below this has lost its digits to cancellation. Poles that cancel
+    /// need no such check: the basis keeps their rounding error near one unit of
+    /// the size of the patch, and an integral is judged by that size.
+    weight_floor: f64,
     last_span: Cell<Option<usize>>,
     span_power: RefCell<Option<Box<SpanPower>>>,
     span_bases: Option<&'a [Option<SpanBasis>]>,
@@ -355,8 +335,7 @@ impl<'a, 'ir> Column<'a, 'ir> {
             _ => {
                 let mut ok = true;
                 for (slot, &s) in out[..len].iter_mut().zip(xs) {
-                    let SpanSample::Ok((point, along, across)) = power.sample(s, rational, true)
-                    else {
+                    let Some((point, along, across)) = power.sample(s, rational, true) else {
                         ok = false;
                         break;
                     };
@@ -593,51 +572,13 @@ impl GridPole for cadmpeg_ir::geometry::nurbs::WeightedPole3<FinitePoint3> {
 }
 
 #[inline]
-fn ref_point<P: GridPole>(h: [f64; 4]) -> [f64; 3] {
-    if P::RATIONAL && h[3].is_normal() {
-        [h[0] / h[3], h[1] / h[3], h[2] / h[3]]
-    } else {
-        [h[0], h[1], h[2]]
-    }
-}
-
-#[inline]
-fn ref_shifted_mag<P: GridPole>(h: [f64; 4], ref_p: [f64; 3]) -> f64 {
-    if P::RATIONAL {
-        max_abs3(
-            h[0] - h[3] * ref_p[0],
-            h[1] - h[3] * ref_p[1],
-            h[2] - h[3] * ref_p[2],
-        )
-    } else {
-        max_abs3(h[0] - ref_p[0], h[1] - ref_p[1], h[2] - ref_p[2])
-    }
-}
-
-#[inline]
-fn ref_index(values: &[f64], len: usize) -> usize {
-    let mut best = 0;
-    let mut best_abs = values[0].abs();
-    for (r, &v) in values.iter().enumerate().take(len).skip(1) {
-        let abs = v.abs();
-        if abs > best_abs {
-            best = r;
-            best_abs = abs;
-        }
-    }
-    best
-}
-
-#[inline]
 fn contract_fixed<const N: usize, P: GridPole>(
     poles: impl Fn(usize) -> P,
     values: &[f64],
     slopes: &[f64],
-) -> ([f64; 4], [f64; 4], FirstAxisBounds) {
+) -> ([f64; 4], [f64; 4], f64) {
     let h0 = poles(0).homogeneous();
     let (v0, s0) = (values[0], slopes[0]);
-    let ref_p = ref_point::<P>(poles(ref_index(values, N)).homogeneous());
-    let mag0 = ref_shifted_mag::<P>(h0, ref_p);
     let mut ctrl = [
         v0 * h0[0],
         v0 * h0[1],
@@ -650,41 +591,23 @@ fn contract_fixed<const N: usize, P: GridPole>(
         s0 * h0[2],
         if P::RATIONAL { s0 * h0[3] } else { 0.0 },
     ];
-    let mut err = FirstAxisBounds {
-        ctrl: v0.abs() * mag0,
-        across: s0.abs() * mag0,
-        weight: if P::RATIONAL {
-            v0.abs() * h0[3].abs()
-        } else {
-            0.0
-        },
-        aw: if P::RATIONAL {
-            s0.abs() * h0[3].abs()
-        } else {
-            0.0
-        },
-        ..FirstAxisBounds::default()
-    };
+    let mut weight = if P::RATIONAL { h0[3].abs() } else { 0.0 };
     for r in 1..N {
         let h = poles(r).homogeneous();
         let (v, s) = (values[r], slopes[r]);
-        let mag = ref_shifted_mag::<P>(h, ref_p);
         ctrl[0] += v * h[0];
         ctrl[1] += v * h[1];
         ctrl[2] += v * h[2];
         acr[0] += s * h[0];
         acr[1] += s * h[1];
         acr[2] += s * h[2];
-        err.ctrl += v.abs() * mag;
-        err.across += s.abs() * mag;
         if P::RATIONAL {
             ctrl[3] += v * h[3];
             acr[3] += s * h[3];
-            err.weight += v.abs() * h[3].abs();
-            err.aw += s.abs() * h[3].abs();
+            weight = weight.max(h[3].abs());
         }
     }
-    (ctrl, acr, err)
+    (ctrl, acr, weight)
 }
 
 #[inline]
@@ -693,7 +616,7 @@ fn contract_slice_pair<P: GridPole>(
     len: usize,
     values: &[f64],
     slopes: &[f64],
-) -> ([f64; 4], [f64; 4], FirstAxisBounds) {
+) -> ([f64; 4], [f64; 4], f64) {
     match len {
         2 => contract_fixed::<2, P>(poles, values, slopes),
         3 => contract_fixed::<3, P>(poles, values, slopes),
@@ -706,26 +629,21 @@ fn contract_slice_pair<P: GridPole>(
                 [0.0, 0.0, 0.0, 1.0]
             };
             let mut acr = [0.0; 4];
-            let mut err = FirstAxisBounds::default();
-            let ref_p = ref_point::<P>(poles(ref_index(values, len)).homogeneous());
+            let mut weight = 0.0_f64;
             for r in 0..len {
                 let h = poles(r).homogeneous();
                 let (v, s) = (values[r], slopes[r]);
-                let mag = ref_shifted_mag::<P>(h, ref_p);
                 for lane in 0..3 {
                     ctrl[lane] += v * h[lane];
                     acr[lane] += s * h[lane];
                 }
-                err.ctrl += v.abs() * mag;
-                err.across += s.abs() * mag;
                 if P::RATIONAL {
                     ctrl[3] += v * h[3];
                     acr[3] += s * h[3];
-                    err.weight += v.abs() * h[3].abs();
-                    err.aw += s.abs() * h[3].abs();
+                    weight = weight.max(h[3].abs());
                 }
             }
-            (ctrl, acr, err)
+            (ctrl, acr, weight)
         }
     }
 }
@@ -737,51 +655,40 @@ fn contract_columns<P: GridPole>(
     ctrl_out: &mut [[f64; 4]],
     across_out: &mut [[f64; 4]],
     twice_across: Option<&mut Vec<[f64; 4]>>,
-) -> FirstAxisBounds {
-    let mut bounds = FirstAxisBounds::default();
+) -> f64 {
+    let mut largest_weight = 0.0_f64;
     if let (Some(twice_across), Some(curvatures)) = (twice_across, curvatures) {
-        let r_ref = ref_index(values, active_rows.len());
         for (idx, (dst_c, dst_a)) in ctrl_out.iter_mut().zip(across_out.iter_mut()).enumerate() {
             let j = j_lo + idx;
             let mut control = [0.0; 4];
             let mut partial = [0.0; 4];
             let mut second = [0.0; 4];
-            let mut err = FirstAxisBounds::default();
-            let ref_p = ref_point::<P>(active_rows[r_ref][j].homogeneous());
             for (r, row) in active_rows.iter().enumerate() {
                 let h = row[j].homogeneous();
                 let (val, slp, crv) = (values[r], slopes[r], curvatures[r]);
-                let mag = ref_shifted_mag::<P>(h, ref_p);
                 for lane in 0..4 {
                     control[lane] += val * h[lane];
                     partial[lane] += slp * h[lane];
                     second[lane] += crv * h[lane];
                 }
-                err.ctrl += val.abs() * mag;
-                err.across += slp.abs() * mag;
-                err.twice += crv.abs() * mag;
                 if P::RATIONAL {
-                    let w_abs = h[3].abs();
-                    err.weight += val.abs() * w_abs;
-                    err.aw += slp.abs() * w_abs;
-                    err.tw += crv.abs() * w_abs;
+                    largest_weight = largest_weight.max(h[3].abs());
                 }
             }
             *dst_c = control;
             *dst_a = partial;
             twice_across.push(second);
-            bounds.fold(err);
         }
-        return bounds;
+        return largest_weight;
     }
     let len = active_rows.len();
     for (idx, (dst_c, dst_a)) in ctrl_out.iter_mut().zip(across_out.iter_mut()).enumerate() {
         let j = j_lo + idx;
-        let err;
-        (*dst_c, *dst_a, err) = contract_slice_pair(|r| active_rows[r][j], len, values, slopes);
-        bounds.fold(err);
+        let weight;
+        (*dst_c, *dst_a, weight) = contract_slice_pair(|r| active_rows[r][j], len, values, slopes);
+        largest_weight = largest_weight.max(weight);
     }
-    bounds
+    largest_weight
 }
 
 fn contract_rows<P: GridPole>(
@@ -792,19 +699,19 @@ fn contract_rows<P: GridPole>(
     slopes: &[f64],
     ctrl_out: &mut [[f64; 4]],
     across_out: &mut [[f64; 4]],
-) -> Option<FirstAxisBounds> {
-    let mut bounds = FirstAxisBounds::default();
+) -> Option<f64> {
+    let mut largest_weight = 0.0_f64;
     for ((dst_c, dst_a), row) in ctrl_out
         .iter_mut()
         .zip(across_out.iter_mut())
         .zip(active_rows)
     {
         let slice = row.get(v_start..=span)?;
-        let err;
-        (*dst_c, *dst_a, err) = contract_slice_pair(|r| slice[r], slice.len(), values, slopes);
-        bounds.fold(err);
+        let weight;
+        (*dst_c, *dst_a, weight) = contract_slice_pair(|r| slice[r], slice.len(), values, slopes);
+        largest_weight = largest_weight.max(weight);
     }
-    Some(bounds)
+    Some(largest_weight)
 }
 
 #[inline]
@@ -925,7 +832,7 @@ impl<'a> Isoline<'a> {
         if span_len == 2 && offset_distance.is_none() {
             let mut ctrl = [[0.0; 4]; 2];
             let mut acr = [[0.0; 4]; 2];
-            let first_bounds = match surface.pole_grid() {
+            let largest_weight = match surface.pole_grid() {
                 NurbsPoleGrid::Polynomial { rows } => match rows.get(u_start..=span) {
                     Some(active_rows) if active_rows.iter().all(|row| row.len() >= v_count) => {
                         Some(contract_columns(
@@ -953,7 +860,7 @@ impl<'a> Isoline<'a> {
                     _ => None,
                 },
             };
-            let Some(first_bounds) = first_bounds else {
+            let Some(largest_weight) = largest_weight else {
                 return Ok(None);
             };
             let controls = Controls::Pair(ctrl);
@@ -973,8 +880,7 @@ impl<'a> Isoline<'a> {
                 offset_distance: None,
                 periodic: surface.v_periodic(),
                 placement,
-                accept,
-                first_bounds,
+                weight_floor: accept * largest_weight,
                 last_span: Cell::new(None),
                 span_power: RefCell::new(None),
                 span_bases,
@@ -988,7 +894,7 @@ impl<'a> Isoline<'a> {
         let curv_slice = curvatures
             .as_ref()
             .map(<[f64; MAX_COLUMN_DEGREE + 1]>::as_slice);
-        let first_bounds = match surface.pole_grid() {
+        let largest_weight = match surface.pole_grid() {
             NurbsPoleGrid::Polynomial { rows } => {
                 let Some(active_rows) = rows.get(u_start..=span) else {
                     return Ok(None);
@@ -1037,8 +943,7 @@ impl<'a> Isoline<'a> {
             offset_distance,
             periodic: surface.v_periodic(),
             placement,
-            accept,
-            first_bounds,
+            weight_floor: accept * largest_weight,
             last_span: Cell::new(None),
             span_power: RefCell::new(None),
             span_bases,
@@ -1100,12 +1005,12 @@ impl<'a> Isoline<'a> {
         let across_out = across.as_mut_slice();
         let accept =
             cadmpeg_ir::eval::nurbs_acceptance_for(u_degree, v_degree).unwrap_or(f64::INFINITY);
-        let first_bounds = match surface.pole_grid() {
+        let largest_weight = match surface.pole_grid() {
             NurbsPoleGrid::Rational { rows } => {
                 let Some(active_rows) = rows.get(i_lo..=i_hi) else {
                     return Ok(None);
                 };
-                let Some(bounds) = contract_rows(
+                let Some(weight) = contract_rows(
                     active_rows,
                     v_start,
                     span,
@@ -1116,13 +1021,13 @@ impl<'a> Isoline<'a> {
                 ) else {
                     return Ok(None);
                 };
-                bounds
+                weight
             }
             NurbsPoleGrid::Polynomial { rows } => {
                 let Some(active_rows) = rows.get(i_lo..=i_hi) else {
                     return Ok(None);
                 };
-                let Some(bounds) = contract_rows(
+                let Some(weight) = contract_rows(
                     active_rows,
                     v_start,
                     span,
@@ -1133,7 +1038,7 @@ impl<'a> Isoline<'a> {
                 ) else {
                     return Ok(None);
                 };
-                bounds
+                weight
             }
         };
         let kind = ControlKind::new(rational, u_degree, &controls);
@@ -1151,8 +1056,7 @@ impl<'a> Isoline<'a> {
             offset_distance: None,
             periodic: surface.u_periodic(),
             placement,
-            accept,
-            first_bounds,
+            weight_floor: accept * largest_weight,
             last_span: Cell::new(None),
             span_power: RefCell::new(None),
             span_bases,
@@ -1185,26 +1089,25 @@ impl<'a> Isoline<'a> {
         eval: &Eval<'_, '_>,
         span: usize,
         s: f64,
-    ) -> Measure<SpanSample<Partials>> {
+    ) -> Measure<Option<Partials>> {
         let mut power_guard = self.span_power.borrow_mut();
         let power = self.ensure_span_power(&mut power_guard, span);
         if !power.usable {
-            return Ok(SpanSample::NoPower);
+            return Ok(None);
         }
         let need_point = POINT || self.kind != ControlKind::PolynomialBounded;
-        let (point, along, across) =
-            match power.sample(s, self.kind == ControlKind::Rational, need_point) {
-                SpanSample::Ok(values) => values,
-                SpanSample::NoPower => return Ok(SpanSample::NoPower),
-                SpanSample::Refused => return Ok(SpanSample::Refused),
-            };
+        let Some((point, along, across)) =
+            power.sample(s, self.kind == ControlKind::Rational, need_point)
+        else {
+            return Ok(None);
+        };
         eval.charge((self.degree + 1) * (self.degree + 2))?;
         let (du, dv) = if self.along_u {
             (along, across)
         } else {
             (across, along)
         };
-        Ok(SpanSample::Ok(Partials { point, du, dv }))
+        Ok(Some(Partials { point, du, dv }))
     }
 
     fn partials<const POINT: bool>(
@@ -1238,12 +1141,9 @@ impl<'a> Isoline<'a> {
         if base + self.degree >= self.controls.len() {
             return Ok(None);
         }
-        let fb = self.first_bounds;
         if self.twice_across.is_none() && self.degree <= 3 {
-            match self.span_partials::<POINT>(eval, span, s)? {
-                SpanSample::Ok(partials) => return Ok(Some(partials)),
-                SpanSample::Refused => return Ok(None),
-                SpanSample::NoPower => {}
+            if let Some(partials) = self.span_partials::<POINT>(eval, span, s)? {
+                return Ok(Some(partials));
             }
             let mut values = [0.0; 4];
             let mut slopes = [0.0; 4];
@@ -1258,19 +1158,15 @@ impl<'a> Isoline<'a> {
                 let mut point = [0.0; 3];
                 let mut along = [0.0; 3];
                 let mut across = [0.0; 3];
-                let (mut p_term, mut d_term, mut c_term) = (0.0_f64, 0.0_f64, 0.0_f64);
                 for r in 0..=self.degree {
                     let control = self.controls[base + r];
                     let partial = self.across[base + r];
                     let val = values[r];
                     let slp = slopes[r];
-                    let c_mag = max_abs3(control[0], control[1], control[2]).max(fb.ctrl);
-                    let a_mag = max_abs3(partial[0], partial[1], partial[2]).max(fb.across);
                     if need_point {
                         point[0] += val * control[0];
                         point[1] += val * control[1];
                         point[2] += val * control[2];
-                        p_term += val.abs() * c_mag;
                     }
                     along[0] += slp * control[0];
                     along[1] += slp * control[1];
@@ -1278,23 +1174,11 @@ impl<'a> Isoline<'a> {
                     across[0] += val * partial[0];
                     across[1] += val * partial[1];
                     across[2] += val * partial[2];
-                    d_term += slp.abs() * c_mag;
-                    c_term += val.abs() * a_mag;
                 }
                 let at = Point3::new(point[0], point[1], point[2]);
                 let along_v = Vector3::new(along[0], along[1], along[2]);
                 let across_v = Vector3::new(across[0], across[1], across[2]);
-                if !(at.is_finite()
-                    && along_v.is_finite()
-                    && across_v.is_finite()
-                    && is_conditioned_poly(
-                        self.accept,
-                        need_point.then_some(at),
-                        along_v,
-                        across_v,
-                        (p_term, d_term, c_term),
-                    ))
-                {
+                if !(at.is_finite() && along_v.is_finite() && across_v.is_finite()) {
                     return Ok(None);
                 }
                 let (du, dv) = if self.along_u {
@@ -1311,56 +1195,26 @@ impl<'a> Isoline<'a> {
             let mut point = [0.0; 4];
             let mut along = [0.0; 4];
             let mut across = [0.0; 4];
-            let (mut p_term, mut d_term, mut c_term) = (0.0_f64, 0.0_f64, 0.0_f64);
-            let (mut w_term, mut dw_term, mut cw_term) = (0.0_f64, 0.0_f64, 0.0_f64);
             for r in 0..=self.degree {
                 let control = self.controls[base + r];
                 let partial = self.across[base + r];
                 let val = values[r];
                 let slp = slopes[r];
-                let c_mag = max_abs3(control[0], control[1], control[2]).max(fb.ctrl);
-                let a_mag = max_abs3(partial[0], partial[1], partial[2]).max(fb.across);
-                let cw_mag = control[3].abs().max(fb.weight);
-                let aw_mag = partial[3].abs().max(fb.aw);
                 for lane in 0..4 {
                     point[lane] += val * control[lane];
                     along[lane] += slp * control[lane];
                     across[lane] += val * partial[lane];
                 }
-                let (va, sa) = (val.abs(), slp.abs());
-                p_term += va * c_mag;
-                d_term += sa * c_mag;
-                c_term += va * a_mag;
-                w_term += va * cw_mag;
-                dw_term += sa * cw_mag;
-                cw_term += va * aw_mag;
             }
             let Some((at, du, dv)) =
                 project_homogeneous_partials(point, along, across, self.along_u)
             else {
                 return Ok(None);
             };
-            let (along_v, across_v) = if self.along_u { (du, dv) } else { (dv, du) };
             if !(at.is_finite()
                 && du.is_finite()
                 && dv.is_finite()
-                && is_conditioned_rational(
-                    self.accept,
-                    Some(at),
-                    [at.x, at.y, at.z],
-                    along_v,
-                    across_v,
-                    (point[3], 1.0 / point[3]),
-                    RationalTerms {
-                        point: p_term,
-                        offset: p_term,
-                        along: d_term,
-                        across: c_term,
-                        weight: w_term,
-                        dw: dw_term,
-                        cw: cw_term,
-                    },
-                ))
+                && point[3].abs() >= self.weight_floor)
             {
                 return Ok(None);
             }
@@ -1386,11 +1240,6 @@ impl<'a> Isoline<'a> {
         let mut uu = [0.0; 4];
         let mut uv = [0.0; 4];
         let mut vv = [0.0; 4];
-        let (mut p_term, mut d_term, mut c_term) = (0.0_f64, 0.0_f64, 0.0_f64);
-        let (mut w_term, mut dw_term, mut cw_term) = (0.0_f64, 0.0_f64, 0.0_f64);
-        let (mut uu_term, mut uv_term, mut vv_term) = (0.0_f64, 0.0_f64, 0.0_f64);
-        let (mut uuw_term, mut uvw_term, mut vvw_term) = (0.0_f64, 0.0_f64, 0.0_f64);
-        let rational = self.kind == ControlKind::Rational;
         if let Some(twice_across) = &self.twice_across {
             let mut curvatures: Basis = [0.0; MAX_COLUMN_DEGREE + 1];
             if !second_basis(self.knots, self.degree, span, s, &mut curvatures) {
@@ -1411,27 +1260,6 @@ impl<'a> Isoline<'a> {
                     uv[lane] += slp * partial[lane];
                     vv[lane] += crv * control[lane];
                 }
-                let (va, sa, ca) = (val.abs(), slp.abs(), crv.abs());
-                let c_mag = max_abs3(control[0], control[1], control[2]).max(fb.ctrl);
-                let a_mag = max_abs3(partial[0], partial[1], partial[2]).max(fb.across);
-                let t_mag = max_abs3(second[0], second[1], second[2]).max(fb.twice);
-                p_term += va * c_mag;
-                d_term += sa * c_mag;
-                c_term += va * a_mag;
-                uu_term += va * t_mag;
-                uv_term += sa * a_mag;
-                vv_term += ca * c_mag;
-                if rational {
-                    let cw_mag = control[3].abs().max(fb.weight);
-                    let aw_mag = partial[3].abs().max(fb.aw);
-                    let tw_mag = second[3].abs().max(fb.tw);
-                    w_term += va * cw_mag;
-                    dw_term += sa * cw_mag;
-                    cw_term += va * aw_mag;
-                    uuw_term += va * tw_mag;
-                    uvw_term += sa * aw_mag;
-                    vvw_term += ca * cw_mag;
-                }
             }
         } else {
             for r in 0..=self.degree {
@@ -1444,19 +1272,6 @@ impl<'a> Isoline<'a> {
                     along[lane] += slp * control[lane];
                     across[lane] += val * partial[lane];
                 }
-                let (va, sa) = (val.abs(), slp.abs());
-                let c_mag = max_abs3(control[0], control[1], control[2]).max(fb.ctrl);
-                let a_mag = max_abs3(partial[0], partial[1], partial[2]).max(fb.across);
-                p_term += va * c_mag;
-                d_term += sa * c_mag;
-                c_term += va * a_mag;
-                if rational {
-                    let cw_mag = control[3].abs().max(fb.weight);
-                    let aw_mag = partial[3].abs().max(fb.aw);
-                    w_term += va * cw_mag;
-                    dw_term += sa * cw_mag;
-                    cw_term += va * aw_mag;
-                }
             }
         }
         let weight = point[3];
@@ -1465,35 +1280,11 @@ impl<'a> Isoline<'a> {
         else {
             return Ok(None);
         };
-        let (along_v, across_v) = if self.along_u { (du, dv) } else { (dv, du) };
-        let conditioned = if rational {
-            is_conditioned_rational(
-                self.accept,
-                Some(at),
-                [at.x, at.y, at.z],
-                along_v,
-                across_v,
-                (weight, 1.0 / weight),
-                RationalTerms {
-                    point: p_term,
-                    offset: p_term,
-                    along: d_term,
-                    across: c_term,
-                    weight: w_term,
-                    dw: dw_term,
-                    cw: cw_term,
-                },
-            )
-        } else {
-            is_conditioned_poly(
-                self.accept,
-                POINT.then_some(at),
-                along_v,
-                across_v,
-                (p_term, d_term, c_term),
-            )
-        };
-        if !(at.is_finite() && du.is_finite() && dv.is_finite() && conditioned) {
+        if !(at.is_finite()
+            && du.is_finite()
+            && dv.is_finite()
+            && weight.abs() >= self.weight_floor)
+        {
             return Ok(None);
         }
         if let Some(distance) = self.offset_distance {
@@ -1520,28 +1311,6 @@ impl<'a> Isoline<'a> {
             let Some(dvv) = FiniteVector3::new(second(vv, dv, along[3], dv, along[3])) else {
                 return Ok(None);
             };
-            let vec_max = |v: Vector3| max_abs3(v.x, v.y, v.z);
-            let second_max = vec_max(duu.get())
-                .max(vec_max(duv.get()))
-                .max(vec_max(dvv.get()));
-            let second_term = if rational {
-                let inv = 1.0 / weight;
-                let max_off = max_abs3(at.x, at.y, at.z);
-                let u_mag = vec_max(du);
-                let v_mag = vec_max(dv);
-                let t_uu = (uu_term + max_off * uuw_term + 2.0 * u_mag * cw_term) * inv
-                    + second_max * w_term * inv;
-                let t_uv = (uv_term + max_off * uvw_term + u_mag * dw_term + v_mag * cw_term) * inv
-                    + second_max * w_term * inv;
-                let t_vv = (vv_term + max_off * vvw_term + 2.0 * v_mag * dw_term) * inv
-                    + second_max * w_term * inv;
-                t_uu.max(t_uv).max(t_vv)
-            } else {
-                uu_term.max(uv_term).max(vv_term)
-            };
-            if self.accept * second_term > second_max {
-                return Ok(None);
-            }
             let support = cadmpeg_ir::eval::SurfaceSecondPartials {
                 point,
                 du: du_finite,
@@ -1591,19 +1360,7 @@ struct SpanPower {
     point: [[f64; 4]; 4],
     along: [[f64; 4]; 3],
     across: [[f64; 4]; 4],
-    point_term: f64,
-    offset_term: f64,
-    along_term: f64,
-    across_term: f64,
-    weight_term: f64,
-    dw_term: f64,
-    cw_term: f64,
-    accept: f64,
-}
-
-#[inline]
-fn max_abs3(x: f64, y: f64, z: f64) -> f64 {
-    x.abs().max(y.abs()).max(z.abs())
+    weight_floor: f64,
 }
 
 const SPAN_POWER_COEFFICIENT_LIMIT: f64 = 65_536.0;
@@ -1791,69 +1548,6 @@ fn span_basis_of(knots: &[f64], degree: usize, span: usize) -> Option<SpanBasis>
         .then_some(basis)
 }
 
-#[derive(Clone, Copy)]
-enum SpanSample<T> {
-    Ok(T),
-    NoPower,
-    Refused,
-}
-
-#[inline]
-fn is_conditioned_poly(
-    accept: f64,
-    point: Option<Point3>,
-    along: Vector3,
-    across: Vector3,
-    (point_term, along_term, across_term): (f64, f64, f64),
-) -> bool {
-    if let Some(p) = point {
-        if accept * point_term > max_abs3(p.x, p.y, p.z) {
-            return false;
-        }
-    }
-    accept * along_term <= max_abs3(along.x, along.y, along.z)
-        && accept * across_term <= max_abs3(across.x, across.y, across.z)
-}
-
-#[derive(Clone, Copy)]
-struct RationalTerms {
-    point: f64,
-    offset: f64,
-    along: f64,
-    across: f64,
-    weight: f64,
-    dw: f64,
-    cw: f64,
-}
-
-#[inline]
-fn is_conditioned_rational(
-    accept: f64,
-    point: Option<Point3>,
-    offset: [f64; 3],
-    along: Vector3,
-    across: Vector3,
-    (weight, inverse): (f64, f64),
-    terms: RationalTerms,
-) -> bool {
-    if accept * terms.weight > weight.abs() {
-        return false;
-    }
-    let max_off = max_abs3(offset[0], offset[1], offset[2]);
-    let w_rel = terms.weight * inverse;
-    if let Some(p) = point {
-        let p_term = terms.point.max(terms.offset * inverse + max_off * w_rel);
-        if accept * p_term > max_abs3(p.x, p.y, p.z) {
-            return false;
-        }
-    }
-    let along_mag = max_abs3(along.x, along.y, along.z);
-    let across_mag = max_abs3(across.x, across.y, across.z);
-    let a_term = (terms.along + max_off * terms.dw) * inverse + along_mag * w_rel;
-    let c_term = (terms.across + max_off * terms.cw) * inverse + across_mag * w_rel;
-    accept * a_term <= along_mag && accept * c_term <= across_mag
-}
-
 impl SpanPower {
     fn unusable(span: usize) -> Self {
         Self {
@@ -1866,14 +1560,7 @@ impl SpanPower {
             point: [[0.0; 4]; 4],
             along: [[0.0; 4]; 3],
             across: [[0.0; 4]; 4],
-            point_term: 0.0,
-            offset_term: 0.0,
-            along_term: 0.0,
-            across_term: 0.0,
-            weight_term: 0.0,
-            dw_term: 0.0,
-            cw_term: 0.0,
-            accept: 0.0,
+            weight_floor: 0.0,
         }
     }
 
@@ -2073,102 +1760,7 @@ impl SpanPower {
             }
         }
         let placed = placement.point(Point3::new(rx, ry, rz));
-        let place_scale = if placement.class == PlacementClass::Identity {
-            1.0
-        } else {
-            2.0 * placement.scale
-        };
-        let accept = isoline.accept;
-        let fb = isoline.first_bounds;
-        let point_term = max_abs3(placed.x, placed.y, placed.z);
-        let mut p_bound = 0.0_f64;
-        let mut d_bound = 0.0_f64;
-        let mut c_bound = 0.0_f64;
-        let mut w_bound = 0.0_f64;
-        let mut dw_bound = 0.0_f64;
-        let mut cw_bound = 0.0_f64;
-        let less_ref_local =
-            |l: [f64; 4]| [l[0] - l[3] * rx, l[1] - l[3] * ry, l[2] - l[3] * rz, l[3]];
-        for r in 0..=degree {
-            let row = &basis[r];
-            let mut b_sum = 0.0_f64;
-            for &coeff in row.iter().take(degree + 1) {
-                b_sum += coeff.abs();
-            }
-            let mut cd_sum = 0.0_f64;
-            for power in 0..degree {
-                cd_sum += (orders[power] * row[power + 1]).abs();
-            }
-            let (cp, ap) = (ctrl_slice[r], across_slice[r]);
-            let p_mag = if rational {
-                let s = less_ref_local(cp);
-                max_abs3(s[0], s[1], s[2])
-            } else {
-                max_abs3(cp[0] - rx, cp[1] - ry, cp[2] - rz)
-            };
-            let a_mag = if rational {
-                let s = less_ref_local(ap);
-                max_abs3(s[0], s[1], s[2])
-            } else {
-                max_abs3(ap[0], ap[1], ap[2])
-            };
-            p_bound += b_sum * p_mag * place_scale;
-            d_bound += cd_sum * p_mag * place_scale;
-            c_bound += b_sum * a_mag * place_scale;
-            if rational {
-                w_bound += b_sum * cp[3].abs();
-                dw_bound += cd_sum * cp[3].abs();
-                cw_bound += b_sum * ap[3].abs();
-            }
-        }
-        let max_sum = |rows: &[[f64; 4]], count: usize| {
-            let mut best = 0.0_f64;
-            for lane in 0..3 {
-                let mut sum = 0.0_f64;
-                for row in rows.iter().take(count) {
-                    sum += row[lane].abs();
-                }
-                best = best.max(sum);
-            }
-            best
-        };
-        let deriv_scale = 2.0 * f64_from_index(degree)? * scale;
-        let offset_term = max_sum(&point, degree + 1)
-            .max(p_bound)
-            .max(fb.ctrl * place_scale);
-        let along_term = max_sum(&along, degree)
-            .max(d_bound)
-            .max(deriv_scale * fb.ctrl * place_scale);
-        let across_term = max_sum(&partial, degree + 1)
-            .max(c_bound)
-            .max(fb.across * place_scale);
-        let (weight_term, dw_term, cw_term) = if rational {
-            let mut h_pw = 0.0_f64;
-            let mut h_cw = 0.0_f64;
-            for power in 0..=degree {
-                h_pw += point[power][3].abs();
-                h_cw += partial[power][3].abs();
-            }
-            let mut h_dw = 0.0_f64;
-            for row in along.iter().take(degree) {
-                h_dw += row[3].abs();
-            }
-            (
-                h_pw.max(w_bound).max(fb.weight),
-                h_dw.max(dw_bound).max(deriv_scale * fb.weight),
-                h_cw.max(cw_bound).max(fb.aw),
-            )
-        } else {
-            (0.0, 0.0, 0.0)
-        };
-        let mut finite = placed.is_finite()
-            && point_term.is_finite()
-            && offset_term.is_finite()
-            && along_term.is_finite()
-            && across_term.is_finite()
-            && weight_term.is_finite()
-            && dw_term.is_finite()
-            && cw_term.is_finite();
+        let mut finite = placed.is_finite();
         for row in point.iter().take(degree + 1) {
             for &value in row {
                 finite &= value.is_finite();
@@ -2194,59 +1786,8 @@ impl SpanPower {
             point,
             along,
             across: partial,
-            point_term,
-            offset_term,
-            along_term,
-            across_term,
-            weight_term,
-            dw_term,
-            cw_term,
-            accept,
+            weight_floor: isoline.weight_floor,
         })
-    }
-
-    #[inline]
-    fn conditioned_poly(&self, point: Option<Point3>, along: Vector3, across: Vector3) -> bool {
-        is_conditioned_poly(
-            self.accept,
-            point,
-            along,
-            across,
-            (
-                self.point_term.max(self.offset_term),
-                self.along_term,
-                self.across_term,
-            ),
-        )
-    }
-
-    #[inline]
-    fn conditioned_rational(
-        &self,
-        point: Option<Point3>,
-        offset: [f64; 3],
-        along: Vector3,
-        across: Vector3,
-        weight: f64,
-        inverse: f64,
-    ) -> bool {
-        is_conditioned_rational(
-            self.accept,
-            point,
-            offset,
-            along,
-            across,
-            (weight, inverse),
-            RationalTerms {
-                point: self.point_term,
-                offset: self.offset_term,
-                along: self.along_term,
-                across: self.across_term,
-                weight: self.weight_term,
-                dw: self.dw_term,
-                cw: self.cw_term,
-            },
-        )
     }
 
     #[inline]
@@ -2255,7 +1796,7 @@ impl SpanPower {
         s: f64,
         rational: bool,
         need_point: bool,
-    ) -> SpanSample<(Point3, Vector3, Vector3)> {
+    ) -> Option<(Point3, Vector3, Vector3)> {
         let tau = (s - self.low) * self.scale;
         let horner = |coefficients: &[[f64; 4]; 4], lane: usize| {
             ((coefficients[3][lane] * tau + coefficients[2][lane]) * tau + coefficients[1][lane])
@@ -2282,19 +1823,12 @@ impl SpanPower {
                 horner(&self.across, 1),
                 horner(&self.across, 2),
             );
-            return if point.is_finite()
-                && along.is_finite()
-                && across.is_finite()
-                && self.conditioned_poly(need_point.then_some(point), along, across)
-            {
-                SpanSample::Ok((point, along, across))
-            } else {
-                SpanSample::Refused
-            };
+            return (point.is_finite() && along.is_finite() && across.is_finite())
+                .then_some((point, along, across));
         }
         let weight = horner(&self.point, 3);
-        if !(weight.is_finite() && weight != 0.0) {
-            return SpanSample::Refused;
+        if !self.holds_weight(weight) {
+            return None;
         }
         let inverse = 1.0 / weight;
         let offset = [0, 1, 2].map(|lane| horner(&self.point, lane) * inverse);
@@ -2308,22 +1842,13 @@ impl SpanPower {
         let along = derivative([0, 1, 2, 3].map(slope));
         let across = derivative([0, 1, 2, 3].map(|lane| horner(&self.across, lane)));
         let point = Point3::new(x + offset[0], y + offset[1], z + offset[2]);
-        if point.is_finite()
-            && along.is_finite()
-            && across.is_finite()
-            && self.conditioned_rational(
-                need_point.then_some(point),
-                offset,
-                along,
-                across,
-                weight,
-                inverse,
-            )
-        {
-            SpanSample::Ok((point, along, across))
-        } else {
-            SpanSample::Refused
-        }
+        (point.is_finite() && along.is_finite() && across.is_finite())
+            .then_some((point, along, across))
+    }
+
+    #[inline]
+    fn holds_weight(&self, weight: f64) -> bool {
+        weight.is_finite() && weight != 0.0 && weight.abs() >= self.weight_floor
     }
 
     /// Evaluate point, along-isoline partial, and across-isoline partial
@@ -2365,11 +1890,7 @@ impl SpanPower {
                     let point = Point3::new(rx + px[i], ry + py[i], rz + pz[i]);
                     let along = Vector3::new(ax[i], ay[i], az[i]);
                     let across = Vector3::new(cx[i], cy[i], cz[i]);
-                    if !(point.is_finite()
-                        && along.is_finite()
-                        && across.is_finite()
-                        && self.conditioned_poly(Some(point), along, across))
-                    {
+                    if !(point.is_finite() && along.is_finite() && across.is_finite()) {
                         return None;
                     }
                     emit(i, point, along, across);
@@ -2379,11 +1900,7 @@ impl SpanPower {
                 for i in 0..K {
                     let along = Vector3::new(ax[i], ay[i], az[i]);
                     let across = Vector3::new(cx[i], cy[i], cz[i]);
-                    if !(ref_pt.is_finite()
-                        && along.is_finite()
-                        && across.is_finite()
-                        && self.conditioned_poly(None, along, across))
-                    {
+                    if !(ref_pt.is_finite() && along.is_finite() && across.is_finite()) {
                         return None;
                     }
                     emit(i, ref_pt, along, across);
@@ -2394,7 +1911,7 @@ impl SpanPower {
         let pw = horner_lane(&self.point, 3);
         let mut inv_w = [0.0; K];
         for i in 0..K {
-            if !(pw[i].is_finite() && pw[i] != 0.0) {
+            if !self.holds_weight(pw[i]) {
                 return None;
             }
             inv_w[i] = 1.0 / pw[i];
@@ -2434,17 +1951,7 @@ impl SpanPower {
                 (cy[i] - oy * cw[i]) * inverse,
                 (cz[i] - oz * cw[i]) * inverse,
             );
-            if !(along.is_finite()
-                && across.is_finite()
-                && self.conditioned_rational(
-                    need_point.then_some(point),
-                    [ox, oy, oz],
-                    along,
-                    across,
-                    pw[i],
-                    inverse,
-                ))
-            {
+            if !(along.is_finite() && across.is_finite()) {
                 return None;
             }
             emit(i, point, along, across);
@@ -7114,7 +6621,6 @@ mod tests {
         .unwrap();
         let mut largest = [0.0_f64; 2];
         let mut checked = 0;
-        let mut skipped = 0;
         for case in 0..3000 {
             let degree = 1 + case % 3;
             let count = degree + 1 + case % 5;
@@ -7166,8 +6672,7 @@ mod tests {
                 offset_distance: None,
                 periodic: false,
                 placement: &placement,
-                accept: cadmpeg_ir::eval::nurbs_acceptance_for(degree, 3).unwrap(),
-                first_bounds: super::FirstAxisBounds::default(),
+                weight_floor: 0.0,
                 last_span: std::cell::Cell::new(None),
                 span_power: std::cell::RefCell::new(None),
                 span_bases: None,
@@ -7180,26 +6685,7 @@ mod tests {
                 for step in 0..=8 {
                     let s = knots[span] + (knots[span + 1] - knots[span]) * f64::from(step) / 8.0;
                     let s = s.min(knots[span + 1]);
-                    let (point, along, partial) = match power.sample(s, rational, true) {
-                        super::SpanSample::Ok(values) => values,
-                        super::SpanSample::Refused => {
-                            let expected = by_basis(&isoline, span, s);
-                            let [p, a, c] = expected;
-                            let p_mag = super::max_abs3(p[0], p[1], p[2]);
-                            let a_mag = super::max_abs3(a[0], a[1], a[2]);
-                            let c_mag = super::max_abs3(c[0], c[1], c[2]);
-                            assert!(
-                                power.accept * power.point_term.max(power.offset_term) > p_mag
-                                    || power.accept * power.along_term > a_mag
-                                    || power.accept * power.across_term > c_mag
-                                    || rational,
-                                "unexpectedly refused well-conditioned polynomial sample"
-                            );
-                            skipped += 1;
-                            continue;
-                        }
-                        super::SpanSample::NoPower => panic!("usable power span returned NoPower"),
-                    };
+                    let (point, along, partial) = power.sample(s, rational, true).unwrap();
                     let expected = by_basis(&isoline, span, s);
                     for (found, expected) in [
                         [point.x, point.y, point.z],
@@ -7223,10 +6709,6 @@ mod tests {
             }
         }
         assert!(checked > 10_000, "{checked}");
-        assert!(
-            skipped * 20 < checked,
-            "too many skipped: {skipped}/{checked}"
-        );
         assert!(largest[0] < 1.0e-13, "{largest:?}");
         assert!(largest[1] < 1.0e-11, "{largest:?}");
     }
@@ -7439,8 +6921,7 @@ mod tests {
             offset_distance: None,
             periodic: false,
             placement: &identity,
-            accept: cadmpeg_ir::eval::nurbs_acceptance_for(1, 1).unwrap(),
-            first_bounds: super::FirstAxisBounds::default(),
+            weight_floor: 0.0,
             last_span: std::cell::Cell::new(None),
             span_power: std::cell::RefCell::new(None),
             span_bases: None,
@@ -8634,7 +8115,7 @@ mod tests {
             .sample_normals_norm(&xs15, true, true)
             .expect("rational norms fast");
         for i in 0..15 {
-            let super::SpanSample::Ok((sp, sa, sc)) = power.sample(xs15[i], true, true) else {
+            let Some((sp, sa, sc)) = power.sample(xs15[i], true, true) else {
                 panic!("scalar");
             };
             assert_eq!(pts[i].x.to_bits(), sp.x.to_bits());
@@ -8663,8 +8144,7 @@ mod tests {
                 .sample_span_partials_into(&eval, &all_xs[..len], &mut buf[..len])
                 .expect("batch partials ok"));
             for i in 0..len {
-                let super::SpanSample::Ok((sp, sa, sc)) = power.sample(all_xs[i], true, true)
-                else {
+                let Some((sp, sa, sc)) = power.sample(all_xs[i], true, true) else {
                     panic!("scalar");
                 };
                 assert_eq!(buf[i].point.x.to_bits(), sp.x.to_bits());
@@ -9668,7 +9148,7 @@ mod batch_curve_tests {
     }
 
     #[test]
-    fn span_power_refuses_severely_canceled_surface_values() {
+    fn a_canceled_weight_is_refused_and_the_exact_value_taken() {
         use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
         use cadmpeg_ir::topology::BodyKind;
 
@@ -9678,172 +9158,73 @@ mod batch_curve_tests {
         use crate::test_support::builders::{service_context, Builder};
         use crate::WorkProfile;
 
-        let mut builder = Builder::new();
-        let big = 1.0e12;
-        let id = builder.nurbs(
-            (1, vec![0.0, 0.0, 1.0, 1.0]),
-            (2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0]),
-            &[
-                vec![
-                    ([big, 0.0, 0.0], 1.0),
-                    ([-big, 1.0, 0.0], 1.0),
-                    ([big + 1.0, 0.0, 0.0], 1.0),
-                ],
-                vec![
-                    ([big, 0.0, 1.0], 1.0),
-                    ([-big, 1.0, 1.0], 1.0),
-                    ([big + 1.0, 0.0, 1.0], 1.0),
-                ],
-            ],
-        );
-        let ir = builder.finish(BodyKind::Sheet);
-        let ctx = service_context();
-        let owners = crate::owners::Owners::new(&ir);
-        let pass = PassAllowance::new(WorkProfile::Desktop.pass_allowance(1).unwrap());
-        let slice = pass.face_slice();
-        let eval = Eval {
-            ctx: &ctx,
-            index: &owners.index,
-            work: &slice,
+        let knots = |degree: u32| {
+            [0.0, 1.0]
+                .into_iter()
+                .flat_map(|end| std::iter::repeat_n(end, degree as usize + 1))
+                .collect::<Vec<_>>()
         };
-        let placement = Placement::identity();
-        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) = &ir
-            .geometry
-            .surfaces
-            .iter()
-            .find(|s| s.id == id)
-            .unwrap()
-            .geometry
-        else {
-            panic!("nurbs");
-        };
-        let chart = Chart::Nurbs(NurbsChart::new(surface, placement).expect("chart"));
-        let column = super::Column::new(&eval, &chart, 0.5).expect("column");
-        let isoline = column.isoline().expect("isoline");
-        let span_idx = isoline.span_for_interval(0.5, 0.5).expect("span");
-        let power = super::SpanPower::of(isoline, span_idx).expect("power");
-        assert!(
-            matches!(power.sample(0.5, false, true), super::SpanSample::Refused),
-            "SpanPower::sample accepted severely canceled binary64 coordinates"
-        );
-        assert!(
-            power
-                .sample_batch_each(&[0.5], false, true, |_, _, _, _| {})
-                .is_none(),
-            "SpanPower::sample_batch_each accepted severely canceled binary64 coordinates"
-        );
-        // Through Isoline::partials and Column::partials: must refuse binary64 and reach exact.
-        assert!(isoline.partials::<true>(&eval, 0.5).unwrap().is_none());
-        let got = column.partials(&eval, 0.5).expect("exact fallback");
-        let exact = chart.partials(&eval, 0.5, 0.5).expect("exact");
-        assert_eq!(got.point.x.to_bits(), exact.point.x.to_bits());
-        assert_eq!(got.point.y.to_bits(), exact.point.y.to_bits());
-        assert_eq!(got.point.z.to_bits(), exact.point.z.to_bits());
-        assert_eq!(got.du.x.to_bits(), exact.du.x.to_bits());
-        assert_eq!(got.dv.x.to_bits(), exact.dv.x.to_bits());
-
-        // First-axis cancellation: Isoline::new contracts along u with canceling poles.
-        let mut first_builder = Builder::new();
-        let first_id = first_builder.nurbs(
-            (2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0]),
-            (1, vec![0.0, 0.0, 1.0, 1.0]),
-            &[
-                vec![([big, 0.0, 0.0], 1.0), ([big, 0.0, 1.0], 1.0)],
-                vec![([-big, 1.0, 0.0], 1.0), ([-big, 1.0, 1.0], 1.0)],
-                vec![([big + 1.0, 0.0, 0.0], 1.0), ([big + 1.0, 0.0, 1.0], 1.0)],
-            ],
-        );
-        let first_ir = first_builder.finish(BodyKind::Sheet);
-        let first_owners = crate::owners::Owners::new(&first_ir);
-        let first_pass = PassAllowance::new(WorkProfile::Desktop.pass_allowance(1).unwrap());
-        let first_slice = first_pass.face_slice();
-        let first_eval = Eval {
-            ctx: &ctx,
-            index: &first_owners.index,
-            work: &first_slice,
-        };
-        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(first_surface)) = &first_ir
-            .geometry
-            .surfaces
-            .iter()
-            .find(|s| s.id == first_id)
-            .unwrap()
-            .geometry
-        else {
-            panic!("nurbs");
-        };
-        let first_chart = Chart::Nurbs(NurbsChart::new(first_surface, placement).expect("chart"));
-        let first_col = super::Column::new(&first_eval, &first_chart, 0.5).expect("column");
-        assert!(first_col
-            .isoline()
-            .expect("isoline")
-            .partials::<true>(&first_eval, 0.5)
-            .unwrap()
-            .is_none());
-        let first_got = first_col
-            .partials(&first_eval, 0.5)
-            .expect("first exact fallback");
-        let first_exact = first_chart.partials(&first_eval, 0.5, 0.5).expect("exact");
-        assert_eq!(first_got.point.x.to_bits(), first_exact.point.x.to_bits());
-        assert_eq!(first_got.du.x.to_bits(), first_exact.du.x.to_bits());
-        assert_eq!(first_got.dv.x.to_bits(), first_exact.dv.x.to_bits());
-
-        // Degree-4 path bypasses SpanPower; guarded basis loop must still refuse to exact.
-        let mut deg4_builder = Builder::new();
-        let deg4_id = deg4_builder.nurbs(
-            (1, vec![0.0, 0.0, 1.0, 1.0]),
-            (4, vec![0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0]),
-            &[
-                vec![
-                    ([big, 0.0, 0.0], 1.0),
-                    ([-big, 0.5, 0.0], 1.0),
-                    ([big + 1.0, 1.0, 0.0], 1.0),
-                    ([-big, 0.5, 0.0], 1.0),
-                    ([big + 2.0, 0.0, 0.0], 1.0),
-                ],
-                vec![
-                    ([big, 0.0, 1.0], 1.0),
-                    ([-big, 0.5, 1.0], 1.0),
-                    ([big + 1.0, 1.0, 1.0], 1.0),
-                    ([-big, 0.5, 1.0], 1.0),
-                    ([big + 2.0, 0.0, 1.0], 1.0),
-                ],
-            ],
-        );
-        let deg4_ir = deg4_builder.finish(BodyKind::Sheet);
-        let deg4_owners = crate::owners::Owners::new(&deg4_ir);
-        let deg4_pass = PassAllowance::new(WorkProfile::Desktop.pass_allowance(1).unwrap());
-        let deg4_slice = deg4_pass.face_slice();
-        let deg4_eval = Eval {
-            ctx: &ctx,
-            index: &deg4_owners.index,
-            work: &deg4_slice,
-        };
-        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(deg4_surface)) = &deg4_ir
-            .geometry
-            .surfaces
-            .iter()
-            .find(|s| s.id == deg4_id)
-            .unwrap()
-            .geometry
-        else {
-            panic!("nurbs");
-        };
-        let deg4_chart = Chart::Nurbs(NurbsChart::new(deg4_surface, placement).expect("chart"));
-        let deg4_col = super::Column::new(&deg4_eval, &deg4_chart, 0.5).expect("column");
-        assert!(deg4_col
-            .isoline()
-            .expect("isoline")
-            .partials::<true>(&deg4_eval, 0.5)
-            .unwrap()
-            .is_none());
-        let deg4_got = deg4_col
-            .partials(&deg4_eval, 0.5)
-            .expect("deg4 exact fallback");
-        let deg4_exact = deg4_chart.partials(&deg4_eval, 0.5, 0.5).expect("exact");
-        assert_eq!(deg4_got.point.x.to_bits(), deg4_exact.point.x.to_bits());
-        assert_eq!(deg4_got.du.x.to_bits(), deg4_exact.du.x.to_bits());
-        assert_eq!(deg4_got.dv.x.to_bits(), deg4_exact.dv.x.to_bits());
+        let left = 2.0_f64.powi(-20);
+        for (curved, along_u) in [(2_u32, false), (2, true), (4, false), (4, true)] {
+            // The weights alternate in sign, so their sum half way is `left / 2`.
+            let row = |z: f64| {
+                (0..=curved)
+                    .map(|i| {
+                        let weight = if i % 2 == 0 { 1.0 } else { left - 1.0 };
+                        ([f64::from(i), f64::from(i * i), z], weight)
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let mut builder = Builder::new();
+            let across = [row(0.0), row(1.0)];
+            let id = if along_u {
+                let columns = (0..=curved as usize)
+                    .map(|i| vec![across[0][i], across[1][i]])
+                    .collect::<Vec<_>>();
+                builder.nurbs((curved, knots(curved)), (1, knots(1)), &columns)
+            } else {
+                builder.nurbs((1, knots(1)), (curved, knots(curved)), &across)
+            };
+            let ir = builder.finish(BodyKind::Sheet);
+            let ctx = service_context();
+            let owners = crate::owners::Owners::new(&ir);
+            let pass = PassAllowance::new(WorkProfile::Desktop.pass_allowance(1).unwrap());
+            let slice = pass.face_slice();
+            let eval = Eval {
+                ctx: &ctx,
+                index: &owners.index,
+                work: &slice,
+            };
+            let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) = &ir
+                .geometry
+                .surfaces
+                .iter()
+                .find(|surface| surface.id == id)
+                .unwrap()
+                .geometry
+            else {
+                panic!("nurbs");
+            };
+            let placement = Placement::identity();
+            let chart = Chart::Nurbs(NurbsChart::new(surface, placement).expect("chart"));
+            for column in [
+                super::Column::new(&eval, &chart, 0.5).expect("column"),
+                super::Column::across(&eval, &chart, 0.5).expect("column"),
+            ] {
+                let isoline = column.isoline().expect("isoline");
+                assert!(isoline.partials::<true>(&eval, 0.5).unwrap().is_none());
+                let got = column.partials(&eval, 0.5).expect("exact value");
+                let exact = chart.partials(&eval, 0.5, 0.5).expect("exact value");
+                for (got, exact) in [
+                    (got.point.x, exact.point.x),
+                    (got.point.y, exact.point.y),
+                    (got.du.x, exact.du.x),
+                    (got.dv.x, exact.dv.x),
+                ] {
+                    assert_eq!(got.to_bits(), exact.to_bits());
+                }
+            }
+        }
     }
 }
 

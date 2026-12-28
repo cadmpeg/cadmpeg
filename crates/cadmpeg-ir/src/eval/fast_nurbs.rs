@@ -66,7 +66,7 @@ const TERM_WORK: usize = 5;
 
 /// The unit of the acceptance ratio: one rounding count's share of a
 /// `2^-40` relative bound.
-pub const ACCEPTANCE_UNIT: f64 = f64::from_bits((1023 - 13) << 52);
+const ACCEPTANCE_UNIT: f64 = f64::from_bits((1023 - 13) << 52);
 
 /// Factor relaxing the `2^-40` relative bound to `2^-13` (~`1.2e-4`) for
 /// rational second partials used only to form a Newton Hessian.
