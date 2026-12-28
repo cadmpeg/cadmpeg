@@ -17,7 +17,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
 use super::{finite_point, REF_PLANE_CLASS};
 use crate::feature_list::sketch_id;

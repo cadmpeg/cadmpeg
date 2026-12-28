@@ -480,7 +480,7 @@ fn two_directions_of_a_surface_state_both_depths() {
         .design
         .sketch_entities
         .iter()
-        .filter(|entity| entity.sketch == crate::sketches::sketch_id(101))
+        .filter(|entity| entity.sketch == crate::feature_list::sketch_id(101))
         .filter_map(|entity| {
             entity
                 .definition
