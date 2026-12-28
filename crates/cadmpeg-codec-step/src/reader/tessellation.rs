@@ -8,18 +8,18 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::tessellation::{Meshed, Tessellation};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::ids;
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
 
-use super::geometry::GeometryData;
+use super::geometry::{GeometryData, MAX_REPOSITIONED_PLACEMENTS};
 use super::representation;
 use super::topology::TopologyData;
 use super::StageOutcome;
@@ -41,7 +41,7 @@ pub(super) fn decode(
             continue;
         }
         let scale = geometry.units.length([id]).get();
-        if let Some(vertices) = coordinate_rows(record, scale) {
+        if let Some(vertices) = super::geometry::coordinate_rows(record, scale) {
             coordinates.insert(id, vertices);
         }
     }
@@ -49,8 +49,17 @@ pub(super) fn decode(
     let mut losses = Vec::new();
     let mut item_bodies = BTreeMap::<u64, BTreeSet<BodyId>>::new();
     let mut item_placements = BTreeMap::<u64, Vec<Transform>>::new();
+    let pre_existing_geometry = !ir.geometry.bodies.is_empty()
+        || !ir.geometry.faces.is_empty()
+        || !ir.geometry.curves.is_empty()
+        || !ir.geometry.points.is_empty();
     let mut unresolved_placements = BTreeSet::new();
     let mut crowded_placements = BTreeSet::new();
+    let mut body_repositioned_items = BTreeSet::new();
+    let mut body_repositioned_records = BTreeSet::new();
+    let mut invalid_containers = BTreeMap::<u64, String>::new();
+    let mut first_container_error: Option<CodecError> = None;
+    let mut valid_containers = 0usize;
     let mut declared_items = BTreeSet::new();
     let mut unresolved_containers = BTreeSet::new();
     let mut body_context_items = BTreeSet::new();
@@ -64,13 +73,23 @@ pub(super) fn decode(
             );
             continue;
         };
-        let item_ids = container_item_ids(items, kind, id)?;
+        let item_ids = match container_item_ids(items, kind, id) {
+            Ok(item_ids) => item_ids,
+            Err(error) => {
+                invalid_containers
+                    .entry(id)
+                    .or_insert_with(|| format!("{kind} #{id}: {error}; container skipped"));
+                first_container_error.get_or_insert(error);
+                continue;
+            }
+        };
         declared_items.extend(item_ids.iter().copied());
         let candidates = linked_bodies(record, kind, topology);
         if candidates.is_empty() {
             unresolved_containers.insert(id);
         }
         let body_candidates = candidates.into_iter().collect::<Vec<_>>();
+        let errors_before = invalid_containers.len();
         let mut associator = TessellationItemAssociator {
             bodies: &body_candidates,
             exchange,
@@ -82,6 +101,10 @@ pub(super) fn decode(
             placements: &mut item_placements,
             unresolved_placements: &mut unresolved_placements,
             crowded_placements: &mut crowded_placements,
+            body_repositioned_items: &mut body_repositioned_items,
+            body_repositioned_records: &mut body_repositioned_records,
+            invalid_containers: &mut invalid_containers,
+            first_container_error: &mut first_container_error,
             body_context_items: &mut body_context_items,
             mode: AssociationMode::BodyItems,
             walk: AssociationWalk::default(),
@@ -90,7 +113,12 @@ pub(super) fn decode(
         for item in item_ids {
             associator.visit(item, None)?;
         }
-        typed.insert(id);
+        if invalid_containers.len() == errors_before {
+            valid_containers += 1;
+            if !body_repositioned_records.contains(&id) {
+                typed.insert(id);
+            }
+        }
     }
     let body_container_items = declared_items.clone();
     let mut represented = super::topology::representation_bodies::RepresentationBodies::default();
@@ -101,9 +129,10 @@ pub(super) fn decode(
         if !is_tessellated_shape_representation(record) {
             continue;
         }
-        let Some(items) = representation_items(record) else {
+        let Some(items) = representation::items(record) else {
             continue;
         };
+        let items = items.collect::<Vec<_>>();
         let bodies = represented.of(id, exchange, topology, ctx)?;
         let product_linked = product_representations.contains(&id)
             || items
@@ -123,6 +152,10 @@ pub(super) fn decode(
             placements: &mut item_placements,
             unresolved_placements: &mut unresolved_placements,
             crowded_placements: &mut crowded_placements,
+            body_repositioned_items: &mut body_repositioned_items,
+            body_repositioned_records: &mut body_repositioned_records,
+            invalid_containers: &mut invalid_containers,
+            first_container_error: &mut first_container_error,
             body_context_items: &mut body_context_items,
             mode: AssociationMode::Placements,
             walk: AssociationWalk::default(),
@@ -156,12 +189,24 @@ pub(super) fn decode(
             placements: &mut item_placements,
             unresolved_placements: &mut unresolved_placements,
             crowded_placements: &mut crowded_placements,
+            body_repositioned_items: &mut body_repositioned_items,
+            body_repositioned_records: &mut body_repositioned_records,
+            invalid_containers: &mut invalid_containers,
+            first_container_error: &mut first_container_error,
             body_context_items: &mut body_context_items,
             mode: AssociationMode::DetachedAnnotation,
             walk: AssociationWalk::default(),
             ctx,
         };
         associator.visit(item, None)?;
+    }
+    if let Some(error) = first_container_error {
+        if !pre_existing_geometry && valid_containers == 0 {
+            return Err(error);
+        }
+    }
+    for message in invalid_containers.values() {
+        losses.push(StepLossCode::DecodeWarning.note(message.clone()));
     }
     for id in unresolved_placements {
         losses.push(StepLossCode::TessellationPlacementUnresolved.note(format!(
@@ -186,7 +231,7 @@ pub(super) fn decode(
         }
         if crowded_placements.contains(&item) {
             losses.push(StepLossCode::TessellationPlacementAmbiguous.note(format!(
-                "tessellation item #{item} has more than {MAX_ITEM_PLACEMENTS} distinct repositioning placements; mesh retained in source coordinates"
+                "tessellation item #{item} has more than {MAX_REPOSITIONED_PLACEMENTS} distinct repositioning placements; mesh retained in source coordinates"
             )));
         } else if distinct_placement(placements).is_none() {
             let distinct_count = distinct_placement_count(placements);
@@ -387,8 +432,13 @@ pub(super) fn decode(
                 }
             },
         };
-        if item_bodies.get(&id).is_some_and(BTreeSet::is_empty) && !crowded_placements.contains(&id)
-        {
+        if item_bodies.get(&id).is_some_and(|b| !b.is_empty()) {
+            if body_repositioned_items.contains(&id) {
+                losses.push(StepLossCode::TessellationPlacementUnresolved.note(format!(
+                    "repositioned tessellated item #{id} belongs to an exact body; non-identity placement is not applied"
+                )));
+            }
+        } else if !crowded_placements.contains(&id) {
             if let Some(placement) =
                 distinct_placement(item_placements.get(&id).map_or(&[], Vec::as_slice))
             {
@@ -441,7 +491,7 @@ pub(super) fn decode(
                 }
             }
         }
-        let rows = match cadmpeg_ir::tessellation::TessellationMesh::from_checked_list_lanes(
+        let rows = match cadmpeg_ir::tessellation::TessellationMesh::from_list_lanes(
             local_vertices,
             local_triangles,
             normals,
@@ -527,14 +577,18 @@ pub(super) fn decode(
         ir.model
             .tessellations
             .push(mesh.with_of(of).with_source_object(source_object));
-        typed.insert(id);
+        if !body_repositioned_records.contains(&id) {
+            typed.insert(id);
+        }
         typed.insert(coordinate_id);
     }
     if !ir.model.tessellations.is_empty() {
         for (&id, record) in exchange.records() {
-            if has_entity(record, "TESSELLATED_SHAPE_REPRESENTATION")
-                || has_entity(record, "TESSELLATED_SOLID")
-                || has_entity(record, "TESSELLATED_SHELL")
+            if !body_repositioned_records.contains(&id)
+                && !invalid_containers.contains_key(&id)
+                && (has_entity(record, "TESSELLATED_SHAPE_REPRESENTATION")
+                    || has_entity(record, "TESSELLATED_SOLID")
+                    || has_entity(record, "TESSELLATED_SHELL"))
             {
                 typed.insert(id);
             }
@@ -567,13 +621,31 @@ enum AssociationMode {
     DetachedAnnotation,
 }
 
-// resource-cap: MAX_ITEM_PLACEMENTS = 4
-const MAX_ITEM_PLACEMENTS: usize = 64;
+#[derive(Clone, Copy)]
+enum InheritedPlacement {
+    Valid(Transform),
+    Unresolved,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum PlacementKey {
+    Valid([[u64; 4]; 3]),
+    Unresolved,
+}
+
+impl InheritedPlacement {
+    fn key(self) -> PlacementKey {
+        match self {
+            Self::Valid(placement) => PlacementKey::Valid(placement_key(placement)),
+            Self::Unresolved => PlacementKey::Unresolved,
+        }
+    }
+}
 
 #[derive(Default)]
 struct AssociationWalk {
     active: BTreeSet<u64>,
-    followed: BTreeMap<u64, BTreeSet<Option<[[u64; 4]; 3]>>>,
+    followed: BTreeMap<u64, BTreeSet<Option<PlacementKey>>>,
     crowded: BTreeSet<u64>,
 }
 
@@ -588,6 +660,10 @@ struct TessellationItemAssociator<'a, 'ctx, 'arena> {
     placements: &'a mut BTreeMap<u64, Vec<Transform>>,
     unresolved_placements: &'a mut BTreeSet<u64>,
     crowded_placements: &'a mut BTreeSet<u64>,
+    body_repositioned_items: &'a mut BTreeSet<u64>,
+    body_repositioned_records: &'a mut BTreeSet<u64>,
+    invalid_containers: &'a mut BTreeMap<u64, String>,
+    first_container_error: &'a mut Option<CodecError>,
     body_context_items: &'a mut BTreeSet<u64>,
     mode: AssociationMode,
     walk: AssociationWalk,
@@ -595,17 +671,21 @@ struct TessellationItemAssociator<'a, 'ctx, 'arena> {
 }
 
 impl TessellationItemAssociator<'_, '_, '_> {
-    fn visit(&mut self, id: u64, inherited_placement: Option<Transform>) -> Result<(), CodecError> {
+    fn visit(
+        &mut self,
+        id: u64,
+        inherited_placement: Option<InheritedPlacement>,
+    ) -> Result<(), CodecError> {
         let _depth_guard = self.ctx.enter_nested("step_tessellation_association")?;
         if self.walk.active.contains(&id) || self.walk.crowded.contains(&id) {
             return Ok(());
         }
         let followed = self.walk.followed.entry(id).or_default();
-        let key = inherited_placement.map(placement_key);
+        let key = inherited_placement.map(InheritedPlacement::key);
         if followed.contains(&key) {
             return Ok(());
         }
-        if followed.len() == MAX_ITEM_PLACEMENTS {
+        if followed.len() == MAX_REPOSITIONED_PLACEMENTS {
             return self.crowd(id);
         }
         followed.insert(key);
@@ -613,23 +693,47 @@ impl TessellationItemAssociator<'_, '_, '_> {
             return Ok(());
         };
         self.walk.active.insert(id);
-        let local_placement = if has_entity(record, "REPOSITIONED_TESSELLATED_ITEM") {
+        let has_repositioned = has_entity(record, "REPOSITIONED_TESSELLATED_ITEM");
+        let local_placement = if has_repositioned {
             let placement = repositioned_placement(record, self.geometry);
-            if placement.is_none() {
-                self.unresolved_placements.insert(id);
+            match placement {
+                None => {
+                    self.unresolved_placements.insert(id);
+                    Some(InheritedPlacement::Unresolved)
+                }
+                Some(t) => {
+                    if !self.bodies.is_empty() && t != Transform::identity() {
+                        self.body_repositioned_records.insert(id);
+                    }
+                    Some(InheritedPlacement::Valid(t))
+                }
             }
-            placement
         } else {
             None
         };
         let placement = match (inherited_placement, local_placement) {
-            (Some(parent), Some(local)) => Some(parent.compose(local).map_err(|error| {
-                CodecError::malformed(format_args!(
-                    "invalid STEP tessellation placement #{id}: {error}"
-                ))
-            })?),
-            (parent, None) => parent,
-            (None, local) => local,
+            (Some(InheritedPlacement::Valid(_)), Some(InheritedPlacement::Unresolved))
+            | (Some(InheritedPlacement::Unresolved), Some(InheritedPlacement::Unresolved) | None) => {
+                Some(InheritedPlacement::Unresolved)
+            }
+            (Some(InheritedPlacement::Valid(parent)), Some(InheritedPlacement::Valid(local))) => {
+                match parent.compose(local) {
+                    Ok(composed) => Some(InheritedPlacement::Valid(composed)),
+                    Err(_) => {
+                        self.unresolved_placements.insert(id);
+                        self.walk.active.remove(&id);
+                        return Ok(());
+                    }
+                }
+            }
+            (Some(InheritedPlacement::Valid(parent)), None) => {
+                Some(InheritedPlacement::Valid(parent))
+            }
+            (
+                Some(InheritedPlacement::Unresolved) | None,
+                Some(InheritedPlacement::Valid(local)),
+            ) => Some(InheritedPlacement::Valid(local)),
+            (None, Some(InheritedPlacement::Unresolved) | None) => None,
         };
         if entity_kind(
             record,
@@ -647,7 +751,10 @@ impl TessellationItemAssociator<'_, '_, '_> {
             }
             self.declared_items.insert(id);
             associate_bodies(self.item_bodies, id, self.bodies);
-            if let Some(placement) = placement {
+            if let Some(InheritedPlacement::Valid(placement)) = placement {
+                if !self.bodies.is_empty() && placement != Transform::identity() {
+                    self.body_repositioned_items.insert(id);
+                }
                 self.placements.entry(id).or_default().push(placement);
             }
         } else if let Some(kind) = entity_kind(
@@ -658,21 +765,33 @@ impl TessellationItemAssociator<'_, '_, '_> {
                 "TESSELLATED_GEOMETRIC_SET",
             ],
         ) {
+            let item_ids = match entity_parameter(record, kind, 0, 1).and_then(ValueExt::list) {
+                Some(items) => match container_item_ids(items, kind, id) {
+                    Ok(item_ids) => item_ids,
+                    Err(error) => {
+                        self.invalid_containers
+                            .entry(id)
+                            .or_insert_with(|| format!("{kind} #{id}: {error}; container skipped"));
+                        self.first_container_error.get_or_insert(error);
+                        self.walk.active.remove(&id);
+                        return Ok(());
+                    }
+                },
+                None => Vec::new(),
+            };
             if self.mode == AssociationMode::BodyItems {
                 self.declared_items.insert(id);
                 associate_bodies(self.item_bodies, id, self.bodies);
             }
-            if self.mode != AssociationMode::DetachedAnnotation {
+            if self.mode != AssociationMode::DetachedAnnotation
+                && !self.body_repositioned_records.contains(&id)
+            {
                 self.typed.insert(id);
             }
             if !self.bodies.is_empty() && matches!(kind, "TESSELLATED_SOLID" | "TESSELLATED_SHELL")
             {
                 self.unresolved_containers.remove(&id);
             }
-            let item_ids = match entity_parameter(record, kind, 0, 1).and_then(ValueExt::list) {
-                Some(items) => container_item_ids(items, kind, id)?,
-                None => Vec::new(),
-            };
             for item in item_ids {
                 self.visit(item, placement)?;
             }
@@ -704,7 +823,16 @@ impl TessellationItemAssociator<'_, '_, '_> {
             return Ok(());
         };
         let item_ids = match entity_parameter(record, kind, 0, 1).and_then(ValueExt::list) {
-            Some(items) => container_item_ids(items, kind, id)?,
+            Some(items) => match container_item_ids(items, kind, id) {
+                Ok(item_ids) => item_ids,
+                Err(error) => {
+                    self.invalid_containers
+                        .entry(id)
+                        .or_insert_with(|| format!("{kind} #{id}: {error}; container skipped"));
+                    self.first_container_error.get_or_insert(error);
+                    return Ok(());
+                }
+            },
             None => Vec::new(),
         };
         for item in item_ids {
@@ -785,7 +913,7 @@ fn product_linked_representations(exchange: &Exchange) -> BTreeSet<u64> {
             product_shape_definitions.insert(id);
         }
     }
-    let mut linked = BTreeSet::new();
+    let mut seeds = BTreeSet::new();
     for (_, record) in exchange.entities("SHAPE_DEFINITION_REPRESENTATION") {
         let representation = (|| {
             let partial = record
@@ -798,53 +926,17 @@ fn product_linked_representations(exchange: &Exchange) -> BTreeSet<u64> {
                 .then(|| partial.parameters.get(1).and_then(ValueExt::reference))?
         })();
         if let Some(representation) = representation {
-            linked.insert(representation);
+            seeds.insert(representation);
         }
     }
-    if linked.is_empty() {
-        return linked;
+    if seeds.is_empty() {
+        return seeds;
     }
-    let mut relationships = BTreeMap::<u64, BTreeSet<u64>>::new();
-    for record in exchange.records().values() {
-        let Some(shape_relationship) = record
-            .partials
-            .iter()
-            .find(|partial| partial.name == "SHAPE_REPRESENTATION_RELATIONSHIP")
-        else {
-            continue;
-        };
-        let (left, right) = {
-            let mut references = shape_relationship
-                .parameters
-                .iter()
-                .filter_map(ValueExt::reference);
-            match (references.next(), references.next()) {
-                (Some(left), Some(right)) => (left, right),
-                _ => {
-                    let Some(base) = record
-                        .partials
-                        .iter()
-                        .find(|partial| partial.name == "REPRESENTATION_RELATIONSHIP")
-                    else {
-                        continue;
-                    };
-                    let mut references = base.parameters.iter().filter_map(ValueExt::reference);
-                    let (Some(left), Some(right)) = (references.next(), references.next()) else {
-                        continue;
-                    };
-                    (left, right)
-                }
-            }
-        };
-        relationships.entry(left).or_default().insert(right);
-        relationships.entry(right).or_default().insert(left);
-    }
-    let mut pending = linked.iter().copied().collect::<Vec<_>>();
-    while let Some(representation) = pending.pop() {
-        for &related in relationships.get(&representation).into_iter().flatten() {
-            if linked.insert(related) {
-                pending.push(related);
-            }
+    let related = representation::related(exchange);
+    let mut linked = BTreeSet::new();
+    for representation in seeds {
+        if !linked.contains(&representation) {
+            linked.extend(representation::joined(representation, &related));
         }
     }
     linked
@@ -871,17 +963,27 @@ fn definition_items(
         };
         let joined = representation::joined(representation, &related);
         let mut items = product_representation_items(exchange, &joined);
-        let containers = items.clone();
-        for container in containers {
+        let mut pending = items.iter().copied().collect::<Vec<_>>();
+        while let Some(container) = pending.pop() {
             let Some(record) = exchange.records().get(container) else {
                 continue;
             };
-            let Some(kind) = entity_kind(record, &["TESSELLATED_SOLID", "TESSELLATED_SHELL"])
-            else {
+            let Some(kind) = entity_kind(
+                record,
+                &[
+                    "TESSELLATED_SOLID",
+                    "TESSELLATED_SHELL",
+                    "TESSELLATED_GEOMETRIC_SET",
+                ],
+            ) else {
                 continue;
             };
             if let Some(members) = entity_parameter(record, kind, 0, 1).and_then(ValueExt::list) {
-                items.extend(members.iter().filter_map(ValueExt::reference));
+                for member in members.iter().filter_map(ValueExt::reference) {
+                    if items.insert(member) {
+                        pending.push(member);
+                    }
+                }
             }
         }
         for item in items {
@@ -898,14 +1000,9 @@ fn product_representation_items(
     representations
         .iter()
         .filter_map(|id| exchange.records().get(*id))
-        .filter_map(representation_items)
+        .filter_map(representation::items)
         .flatten()
         .collect()
-}
-
-fn representation_items(record: &RawRecord) -> Option<Vec<u64>> {
-    let values = super::representation::item_values(record)?;
-    Some(values.iter().filter_map(ValueExt::reference).collect())
 }
 
 fn linked_bodies(record: &RawRecord, kind: &str, topology: &TopologyData) -> BTreeSet<BodyId> {
@@ -1044,31 +1141,6 @@ fn inherited_parameter<'a>(record: &'a RawRecord, entity: &str, index: usize) ->
     } else {
         entity_parameter(record, entity, index, 0)
     }
-}
-
-fn coordinate_rows(record: &RawRecord, scale: f64) -> Option<Vec<FinitePoint3>> {
-    record
-        .partials
-        .iter()
-        .flat_map(|partial| partial.parameters.iter())
-        .filter_map(ValueExt::list)
-        .find_map(|rows| {
-            rows.iter()
-                .map(|row| {
-                    let values = row.list()?;
-                    if values.len() != 3 {
-                        return None;
-                    }
-                    let point = Point3::new(
-                        values[0].number()? * scale,
-                        values[1].number()? * scale,
-                        values[2].number()? * scale,
-                    );
-                    FinitePoint3::new(point)
-                })
-                .collect::<Option<Vec<_>>>()
-                .filter(|vertices| !vertices.is_empty())
-        })
 }
 
 fn triangle_rows(value: &Value) -> Option<Vec<[u32; 3]>> {

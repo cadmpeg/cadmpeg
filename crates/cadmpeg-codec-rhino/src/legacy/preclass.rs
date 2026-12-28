@@ -3,7 +3,7 @@
 
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 
 use super::{
     curve_carrier, stated_tolerance, surface_carrier, V1NurbsBrep, V1NurbsCurve, V1NurbsCurveGroup,

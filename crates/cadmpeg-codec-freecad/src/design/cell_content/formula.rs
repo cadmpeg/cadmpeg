@@ -842,6 +842,14 @@ fn number(rest: &str) -> Option<(Token<'_>, usize)> {
     Some((Token::Number { text, integer }, cursor.at))
 }
 
+pub(super) fn math_constant(word: &str) -> Option<f64> {
+    match word {
+        "pi" => Some(std::f64::consts::PI),
+        "e" => Some(std::f64::consts::E),
+        _ => None,
+    }
+}
+
 fn cell_address(rest: &str) -> Option<usize> {
     let bytes = rest.as_bytes();
     let mut at = usize::from(bytes.first() == Some(&b'$'));
@@ -881,13 +889,11 @@ fn word(rest: &str) -> (Token<'_>, usize) {
             .then_some(rest.len() - after.len() + 1)
     });
     let word = &rest[..identifier];
-    let constant = match word {
-        "pi" => Some(std::f64::consts::PI),
-        "e" => Some(std::f64::consts::E),
+    let constant = math_constant(word).or(match word {
         "True" | "true" => Some(1.0),
         "None" | "False" | "false" => Some(0.0),
         _ => None,
-    };
+    });
     let candidates = [
         unit_word(word).map(|unit| (Token::Unit(unit), identifier)),
         constant.map(|value| (Token::Constant { name: word, value }, identifier)),

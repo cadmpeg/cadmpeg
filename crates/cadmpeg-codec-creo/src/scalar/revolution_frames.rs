@@ -3,7 +3,7 @@
 
 use super::{fill_scalar_runs, ieee8, rotation_plane_axes, ScalarCache, StatefulScalarKind};
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 
 pub(crate) fn prefix(
     body: &[u8],

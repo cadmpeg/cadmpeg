@@ -9,6 +9,7 @@ use std::rc::Rc;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::feature::OperationFamily;
 use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId};
 use cadmpeg_ir::design::names::{
@@ -18,7 +19,6 @@ use cadmpeg_ir::design::names::{
 use cadmpeg_ir::design::refs::{EntityRef, Position};
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, PrincipalEntity, Selection};
 use cadmpeg_ir::design::walk::{Visit, Walk};
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::queries::history::query::DesignDependencies;
 use cadmpeg_ir::queries::history::{DependencyEdgeKind, DependencyNode};

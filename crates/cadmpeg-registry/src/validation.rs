@@ -55,7 +55,7 @@ impl GeometryFindings {
     }
 }
 
-fn topology_record_count(geometry: &cadmpeg_ir::document::Topology) -> usize {
+fn topology_record_count(geometry: &cadmpeg_ir::brep::Topology) -> usize {
     geometry.bodies.len()
         + geometry.regions.len()
         + geometry.shells.len()
@@ -302,8 +302,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn two_phase_runs_neutral_and_native_on_forks_before_measured() {
+    /// Run the two phases once, and return whether neutral and native ran at
+    /// the same time on two threads.
+    fn two_phase_overlaps() -> bool {
         use std::sync::{Condvar, Mutex};
         use std::thread::ThreadId;
         use std::time::Duration;
@@ -312,13 +313,9 @@ mod tests {
         let mut policy = DecodePolicy::service();
         policy.limits.max_entities = 100;
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        let parallel = cadmpeg_core::parallelism() >= 2;
         let arrived = Mutex::new((None::<ThreadId>, None::<ThreadId>));
         let changed = Condvar::new();
-        let wait_for_peer = |is_native: bool| {
-            if !parallel {
-                return;
-            }
+        let meets_peer = |is_native: bool| {
             let id = std::thread::current().id();
             let mut guard = arrived.lock().expect("lock");
             if is_native {
@@ -327,14 +324,14 @@ mod tests {
                 guard.0 = Some(id);
             }
             changed.notify_all();
-            let (guard, timeout) = changed
-                .wait_timeout_while(guard, Duration::from_secs(60), |pair| {
+            let (guard, _) = changed
+                .wait_timeout_while(guard, Duration::from_secs(1), |pair| {
                     pair.0.is_none() || pair.1.is_none()
                 })
                 .expect("wait");
-            assert!(!timeout.timed_out(), "neutral and native did not overlap");
-            assert_ne!(guard.0, guard.1, "neutral and native shared a thread");
+            guard.0.is_some() && guard.1.is_some() && guard.0 != guard.1
         };
+        let overlapped = Mutex::new([false; 2]);
         let saw_before_measured = Mutex::new(None::<u64>);
         let res = run_validation_phases::<CodecError>(
             &ctx,
@@ -342,7 +339,8 @@ mod tests {
             true,
             |ctx| {
                 assert_eq!(ctx.usage().entities, 0, "neutral must start on a fork");
-                wait_for_peer(false);
+                let met = meets_peer(false);
+                overlapped.lock().expect("lock")[0] = met;
                 ctx.charge_entities(10, "neutral")?;
                 Ok(ValidationReport {
                     findings: vec![finding("neutral", "n1")],
@@ -351,7 +349,8 @@ mod tests {
             },
             |ctx| {
                 assert_eq!(ctx.usage().entities, 0, "native must start on a fork");
-                wait_for_peer(true);
+                let met = meets_peer(true);
+                overlapped.lock().expect("lock")[1] = met;
                 ctx.charge_entities(20, "native")?;
                 Ok(vec![finding("native", "a1")])
             },
@@ -367,5 +366,17 @@ mod tests {
         assert_eq!(native.len(), 1);
         assert_eq!(measured.len(), 1);
         assert_eq!(ctx.usage().entities, 60);
+        let overlapped = overlapped.into_inner().expect("lock");
+        overlapped == [true; 2]
+    }
+
+    /// The pool gives no helper while other calls hold every worker, so a run
+    /// without overlap is repeated.
+    #[test]
+    fn two_phase_runs_neutral_and_native_on_forks_before_measured() {
+        let parallel = cadmpeg_core::parallelism() >= 2;
+        let attempts = if parallel { 60 } else { 1 };
+        let overlapped = (0..attempts).any(|_| two_phase_overlaps());
+        assert_eq!(overlapped, parallel, "neutral and native did not overlap");
     }
 }

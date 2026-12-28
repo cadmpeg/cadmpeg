@@ -4,8 +4,8 @@
 use cadmpeg_ir::drawings::DrawingCurveGeometry;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::scalar::{Angle, PositiveReal};
-use cadmpeg_ir::units::FiniteVector;
 
 use super::super::pmi;
 use super::{PlannedView, Writer};

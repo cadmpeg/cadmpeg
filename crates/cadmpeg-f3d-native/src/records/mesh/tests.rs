@@ -92,3 +92,66 @@ fn mesh_texture_table_checks_permutations_and_preserves_wire_row_order() {
     .is_err());
     assert!(crate::records::mesh::DesignMeshTextureTable::new(record(29), Vec::new()).is_ok());
 }
+
+#[test]
+fn compact_mesh_matrix_accepts_negative_zero_identity() {
+    let mut cells: [f64; 16] = [
+        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -0.0, 0.0, 0.0, 1.0,
+    ];
+    let mut frame = [0u8; 232];
+    frame[41] = 0;
+    for (index, value) in cells.iter().enumerate() {
+        let at = 42 + index * 8;
+        frame[at..at + 8].copy_from_slice(&value.to_le_bytes());
+    }
+    frame[170] = 1;
+    for offset in [172, 183, 194, 206] {
+        frame[offset] = 1;
+        frame[offset + 1] = 1;
+    }
+    let layout = crate::records::mesh::VariableMeshBodyLayout {
+        presence_offsets: [41, 170],
+        reference_offsets: [171, 172, 183, 194, 206],
+    };
+    let identity = crate::records::mesh::DesignMeshRecordIdentity::new(
+        crate::records::references::DesignClassTag::try_from("256".to_owned()).unwrap(),
+        4,
+        0,
+        232,
+    )
+    .unwrap();
+    let transform = crate::records::mesh::MeshAffineTransform::new(cells).unwrap();
+    let placement = crate::records::mesh::DesignMeshPlacement::new_variable(
+        identity.clone(),
+        transform,
+        false,
+        String::new(),
+        cadmpeg_ir::native::bytes::NativeBytes::new(frame.to_vec()),
+        layout.clone(),
+    )
+    .unwrap();
+    assert_eq!(
+        <[[f64; 4]; 4]>::from(placement.transform())[3][0].to_bits(),
+        (-0.0_f64).to_bits()
+    );
+
+    // A non-identity matrix paired with a compact presence byte is still rejected.
+    cells[3] = 1.0;
+    for (index, value) in cells.iter().enumerate() {
+        let at = 42 + index * 8;
+        frame[at..at + 8].copy_from_slice(&value.to_le_bytes());
+    }
+    let shifted = crate::records::mesh::MeshAffineTransform::new(cells).unwrap();
+    assert_eq!(
+        crate::records::mesh::DesignMeshPlacement::new_variable(
+            identity,
+            shifted,
+            false,
+            String::new(),
+            cadmpeg_ir::native::bytes::NativeBytes::new(frame.to_vec()),
+            layout,
+        )
+        .unwrap_err(),
+        "compact matrix must use the identity reading"
+    );
+}

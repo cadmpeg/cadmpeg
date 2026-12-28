@@ -25,6 +25,7 @@ use cadmpeg_core::decode::{
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationBuilder, Annotations, FieldName};
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::configuration::DesignConfiguration;
 use cadmpeg_ir::design::evaluation::{
     BaseChain, Evaluation, EvaluationStatus, HeldChain, HeldState, StateBase,
@@ -36,7 +37,7 @@ use cadmpeg_ir::design::names::{NameEntry, NativeName, NativeNameValue, TopoName
 use cadmpeg_ir::design::ops::sketch::{Planar, Sketch, SketchEntity};
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, FaceId, Identity, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_parasolid::deltas::replay::{

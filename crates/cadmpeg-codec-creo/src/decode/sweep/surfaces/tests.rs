@@ -96,7 +96,7 @@ fn numerical_followup_revolution_refuses_skew_line_specialization() {
     use crate::decode::operation::RevolutionAxis;
     use crate::decode::section::SectionGeometry;
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
-    use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3};
     for radius in [2e-10, 2.] {
         let axis = RevolutionAxis {
             origin: FinitePoint3::new(Point3::new(0., 0., 0.))
@@ -180,11 +180,11 @@ fn saved_spline_extrusion_transfers_one_surface() {
         scan.planes.outlines.push(crate::surface::OutlinePlane {
             surface_id: id,
             origin: [0.0, 0.0, z],
-            normal: cadmpeg_ir::units::UnitVector3::new(cadmpeg_ir::math::Vector3::new(
+            normal: cadmpeg_ir::scalar::UnitVector3::new(cadmpeg_ir::math::Vector3::new(
                 0.0, 0.0, 1.0,
             ))
             .expect("normal"),
-            u_axis: cadmpeg_ir::units::UnitVector3::new(cadmpeg_ir::math::Vector3::new(
+            u_axis: cadmpeg_ir::scalar::UnitVector3::new(cadmpeg_ir::math::Vector3::new(
                 1.0, 0.0, 0.0,
             ))
             .expect("axis"),

@@ -10,11 +10,11 @@ use crate::decode::section::{SectionGeometry, SectionUse};
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::sketch::EllipseAxes;
 use cadmpeg_ir::design::regions::chains::{chains, Chain};
-use cadmpeg_ir::math::planar::ccw_range;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::ccw_range;
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
-use cadmpeg_ir::units::FinitePoint2;
 
 use super::super::sketch_ids::sketch_entity_id;
 use super::radii::trim_segment_id;

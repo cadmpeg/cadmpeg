@@ -14,14 +14,16 @@ use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
 use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationBuilder, Annotations, StreamHandle};
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::document::{CadIr, SourceMeta, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{BodyId, Identity};
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::SourceFidelity;
+use cadmpeg_ir::SourceMeta;
 
 use crate::loss::PvzLossCode;
 use crate::ol::PackageResidue;
@@ -288,7 +290,7 @@ fn exact_geometry(
         cadmpeg_ir::stream_name!("pvz:").with_suffix(format_args!("{name}#{stream_id:#010x}")),
     );
     let emitted = ctx.run_part(|| {
-        let payload = crate::gzip::expand(ctx, stored.stored)?;
+        let payload = cadmpeg_container::compression::inflate_gzip_member(ctx, stored.stored)?;
         let stream_model = crate::brep::parse(ctx, stream_id, payload)?;
         crate::brep::emit(
             ctx,

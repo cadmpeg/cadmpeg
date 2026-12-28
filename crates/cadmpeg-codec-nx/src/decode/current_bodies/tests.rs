@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Unit tests for the body records of the model section.
 
-use super::{
-    exported_streams, stated_colors, table_end, table_header, table_row, RecordSelection,
-    StatedColors,
-};
+use super::{exported_streams, stated_colors, RecordSelection, StatedColors};
+use crate::layout::segment_table_end as table_end;
+use crate::layout::segment_table_header as table_header;
+use crate::layout::segment_table_row as table_row;
 use crate::test_support::test_om::{color_table, ColorNames};
 use cadmpeg_ir::topology::Color;
 use std::collections::{BTreeMap, BTreeSet};
@@ -402,4 +402,25 @@ fn records_outside_one_model_section_are_counted() {
     let (mut payload, streams) = part(&records, &three_images());
     payload[table_header::VERSION] = 1;
     assert_eq!(stated_colors(&payload, &streams), counted);
+}
+
+#[test]
+fn a_reversed_name_roster_colors_bodies_and_faces() {
+    let [second, other] = palette_colors();
+    let records = [
+        colored_record(&[0x03], 0, EXPORTED, &[12], SOLID),
+        face_record(&[0x02], &[12], &[0x07]),
+        face_record(COLOR_OF_THE_BODY, &[12], &[0x08]),
+    ];
+    let mut section = records.to_vec();
+    section.push(color_table(&[0x80, 0xc8], ColorNames::ReversedRoster));
+    let (payload, streams) = part(&section, &three_images());
+    assert_eq!(
+        stated_colors(&payload, &streams),
+        StatedColors {
+            bodies: BTreeMap::from([(0, second)]),
+            faces: BTreeMap::from([((0, 6), Some(other)), ((0, 7), None)]),
+            unresolved: 0,
+        }
+    );
 }

@@ -72,7 +72,7 @@ pub(in crate::decode) fn polygon_contains_circles(
         .fold(1.0_f64, f64::max);
     let tolerance = EPS_CAP_CONTAINMENT * scale;
     let finite = |point: [f64; 2]| {
-        cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(point[0], point[1]))
+        cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(point[0], point[1]))
     };
     circles.iter().all(|(center, radius)| {
         let Some(finite_center) = finite(*center) else {
@@ -87,7 +87,7 @@ pub(in crate::decode) fn polygon_contains_circles(
                 else {
                     return false;
                 };
-                cadmpeg_ir::math::planar::point_segment_distance(finite_center, first, second)
+                cadmpeg_ir::numeric::planar::point_segment_distance(finite_center, first, second)
                     > *radius + tolerance
             })
     }) && circles_are_separate(circles, tolerance)

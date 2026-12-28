@@ -37,10 +37,3 @@ fn name_start(character: char) -> bool {
             | '\u{10000}'..='\u{effff}'
     )
 }
-
-pub(crate) fn xml_char(character: char) -> bool {
-    matches!(
-        character,
-        '\t' | '\n' | '\r' | '\u{20}'..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..
-    )
-}

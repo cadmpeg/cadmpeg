@@ -5,8 +5,8 @@ use std::collections::HashMap;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::SketchEntityId;
-use cadmpeg_ir::math::planar::segment::PlanarSegment;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 
 use super::super::{
     carrier_pieces_contain, distance, sides_of_middle, Aabb2, Sampled, SIDE_OFFSET,

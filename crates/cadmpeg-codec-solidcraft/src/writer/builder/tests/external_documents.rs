@@ -7,9 +7,9 @@ use super::stored_base::{
 };
 use super::*;
 use crate::writer::import::test_step_exporter;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::evaluation::CurrentState;
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 
 /// `base` with an external document that no occurrence places.

@@ -184,7 +184,7 @@ fn package_layer_by(
         .collect();
     let (bytes, again) = package_by(&kept, &admit);
     debug_assert!(again.is_empty(), "a smaller root layer admits the members");
-    let notes = cadmpeg_ir::codec::write::value_unwritable(
+    let notes = cadmpeg_ir::codec::write::ListedExportLoss::ValueUnwritable.note(
         "USDZ",
         "leaves out the texture members that a ZIP archive without ZIP64 records cannot \
          address, and the asset paths that name them; each attribute takes its fallback value",

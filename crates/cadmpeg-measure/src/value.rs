@@ -8,8 +8,8 @@
 //! `evaluation.non-finite`.
 
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
-use cadmpeg_ir::units::FinitePoint3;
 use serde::Serialize;
 
 use crate::reason::{Category, UnavailableReason};

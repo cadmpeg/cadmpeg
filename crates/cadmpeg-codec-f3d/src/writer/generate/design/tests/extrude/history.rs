@@ -921,7 +921,7 @@ fn a_patched_write_keeps_the_stored_states_and_charges_no_evaluation() {
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::report::export::WritePath;
-    use cadmpeg_ir::units::FinitePoint3;
+    use cadmpeg_ir::scalar::FinitePoint3;
     use std::io::Cursor;
 
     let (ir, _) = with_a_second_extrude(Boolean::NewBody);

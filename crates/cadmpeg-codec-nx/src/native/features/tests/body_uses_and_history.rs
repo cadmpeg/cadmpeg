@@ -162,6 +162,7 @@ fn segment_body_lineage_statuses_cover_every_bound_image() {
             labels: &labels,
             references: &references,
             data_block_uses: &[],
+            segment_uses: &[],
             data_blocks: &[],
             booleans: &booleans,
             operands: &[],
@@ -455,6 +456,7 @@ fn feature_body_lineage_closes_overlapping_alias_pairs_transitively() {
             labels: &labels,
             references: &references,
             data_block_uses: &[],
+            segment_uses: &[],
             data_blocks: &[],
             booleans: &booleans,
             operands: &[],
@@ -539,7 +541,7 @@ fn nx_block_payload_points_require_exactly_two_named_scalars() {
 
     let mut conflicting = points[0].clone();
     conflicting.id = "conflicting".to_string();
-    conflicting.coordinates = cadmpeg_ir::units::FiniteVector::new([
+    conflicting.coordinates = cadmpeg_ir::scalar::FiniteVector::new([
         conflicting.coordinates[0],
         f64::from_bits((-2.5_f64).to_bits() + 1),
     ])

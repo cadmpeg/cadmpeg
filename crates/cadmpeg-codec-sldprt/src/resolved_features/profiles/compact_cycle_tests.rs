@@ -30,7 +30,7 @@ fn region_cycle_fixture(addresses: [u16; 4]) -> (FeatureHistory, FeatureInputLan
 
 fn set_marker_coordinates(lane: &mut FeatureInputLane, coordinates_m: [[f64; 2]; 4]) {
     for (marker, coordinates) in lane.sketch_entities.iter_mut().zip(coordinates_m) {
-        marker.coordinates_m = Some(cadmpeg_ir::units::FiniteVector::new(coordinates).unwrap());
+        marker.coordinates_m = Some(cadmpeg_ir::scalar::FiniteVector::new(coordinates).unwrap());
     }
 }
 

@@ -178,7 +178,7 @@ pub(crate) fn summary(
             ));
         }
     }
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         dialect::layers(kind, declared),
         ContainerKind::Cfb,
         snapshot.container_entries(entry_role),

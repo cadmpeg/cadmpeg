@@ -3,7 +3,7 @@
 
 use crate::CodecError;
 
-use super::{DecodeContext, View};
+use super::View;
 
 /// The UTF-16LE code units of `bytes`. An odd last byte belongs to no unit.
 pub fn utf16le_units(bytes: &[u8]) -> impl Iterator<Item = u16> + '_ {
@@ -38,30 +38,20 @@ pub fn utf16le_lossy(bytes: &[u8]) -> String {
     lossy(utf16le_units(bytes))
 }
 
-impl DecodeContext<'_> {
-    /// Decodes `units` UTF-16LE code units, rejecting unpaired surrogates.
-    pub fn utf16le_text(
-        &self,
-        bytes: &[u8],
-        units: usize,
-        trim_nul: bool,
-        _operation: &'static str,
-    ) -> Result<String, CodecError> {
-        strict(counted_units(bytes, units, trim_nul)?)
-            .ok_or_else(|| CodecError::malformed("invalid UTF-16LE surrogate sequence"))
-    }
+/// Decodes `units` UTF-16LE code units, rejecting unpaired surrogates.
+pub fn utf16le_text(bytes: &[u8], units: usize, trim_nul: bool) -> Result<String, CodecError> {
+    strict(counted_units(bytes, units, trim_nul)?)
+        .ok_or_else(|| CodecError::malformed("invalid UTF-16LE surrogate sequence"))
+}
 
-    /// Decodes `units` UTF-16LE code units, replacing unpaired surrogates with
-    /// U+FFFD.
-    pub fn utf16le_lossy_text(
-        &self,
-        bytes: &[u8],
-        units: usize,
-        trim_nul: bool,
-        _operation: &'static str,
-    ) -> Result<String, CodecError> {
-        counted_units(bytes, units, trim_nul).map(lossy)
-    }
+/// Decodes `units` UTF-16LE code units, replacing unpaired surrogates with
+/// U+FFFD.
+pub fn utf16le_lossy_text(
+    bytes: &[u8],
+    units: usize,
+    trim_nul: bool,
+) -> Result<String, CodecError> {
+    counted_units(bytes, units, trim_nul).map(lossy)
 }
 
 fn counted_units(
@@ -80,7 +70,7 @@ fn counted_units(
 
 #[cfg(test)]
 mod tests {
-    use crate::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use super::{utf16le_lossy_text, utf16le_text};
     use crate::CodecError;
 
     #[test]
@@ -95,11 +85,8 @@ mod tests {
 
     #[test]
     fn utf16le_lossy_text_trims_first_nul() {
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default())
-            .expect("empty root");
         assert_eq!(
-            ctx.utf16le_lossy_text(&[0, 0xd8, 0, 0, 0, 0xdc], 3, true, "replacement test")
+            utf16le_lossy_text(&[0, 0xd8, 0, 0, 0, 0xdc], 3, true)
                 .expect("terminated replacement text"),
             "�"
         );
@@ -107,27 +94,21 @@ mod tests {
 
     #[test]
     fn utf16le_text_rejects_odd_byte_window() {
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(b"", &arena, &DecodePolicy::default())
-            .expect("empty root context");
         assert!(matches!(
-            ctx.utf16le_text(&[0x41], 1, false, "UTF-16 test"),
+            utf16le_text(&[0x41], 1, false),
             Err(CodecError::Malformed(_))
         ));
         assert!(matches!(
-            ctx.utf16le_text(&[], usize::MAX, false, "UTF-16 test"),
+            utf16le_text(&[], usize::MAX, false),
             Err(CodecError::Malformed(_))
         ));
     }
 
     #[test]
     fn utf16le_text_rejects_invalid_surrogates() {
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(b"", &arena, &DecodePolicy::default())
-            .expect("empty root context");
         for bytes in [&[0, 0xd8][..], &[0, 0xdc][..], &[0, 0xd8, 0x41, 0][..]] {
             assert!(matches!(
-                ctx.utf16le_text(bytes, bytes.len() / 2, false, "UTF-16 test"),
+                utf16le_text(bytes, bytes.len() / 2, false),
                 Err(CodecError::Malformed(_))
             ));
         }

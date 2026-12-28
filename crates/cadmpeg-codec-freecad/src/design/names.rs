@@ -8,6 +8,13 @@ use super::is_spreadsheet;
 use crate::native::{ObjectRecord, PropertyRecord};
 use crate::property_type::{link_form, LinkForm};
 
+pub(crate) fn parameter_path_key(path: &[String]) -> String {
+    path.iter()
+        .map(|part| part.replace('$', ""))
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
 pub(crate) struct Names<'a> {
     by_id: HashMap<&'a str, &'a ObjectRecord>,
     by_name: HashMap<&'a str, &'a ObjectRecord>,

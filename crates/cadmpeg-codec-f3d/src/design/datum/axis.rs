@@ -18,9 +18,9 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
 use std::collections::HashMap;
 
 use super::MM_PER_CM;
@@ -119,14 +119,11 @@ fn inputs(
     let mut positions = HashMap::new();
     for evidence in candidate.endpoints.iter().filter(|v| v.unique_frame) {
         let position = endpoint(&evidence.readings);
-        positions
-            .entry(evidence.record_index)
-            .and_modify(|known| {
-                if *known != position {
-                    *known = None;
-                }
-            })
-            .or_insert(position);
+        cadmpeg_core::collections::insert_consistent_option(
+            &mut positions,
+            evidence.record_index,
+            position,
+        );
     }
     let mut points = Vec::new();
     let inputs = run
