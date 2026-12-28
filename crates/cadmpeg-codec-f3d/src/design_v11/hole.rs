@@ -508,7 +508,6 @@ const SIZE_ROLES: [&str; 9] = [
 ];
 
 fn bore(stored: &DesignHoleScope, diameter: Option<ParameterId>, source: &mut Source<'_>) -> Bore {
-    const EPS_FLAT_TIP: f64 = 1e-9;
     if diameter.is_none() && source.read.threads(source.scope).is_empty() {
         source.unstated("the diameter");
     }
@@ -579,7 +578,7 @@ fn bore(stored: &DesignHoleScope, diameter: Option<ParameterId>, source: &mut So
                 return None;
             };
             let flat = std::f64::consts::PI - angle.get();
-            if flat.abs() <= EPS_FLAT_TIP {
+            if flat.abs() <= crate::design::geometry::FULL_CIRCLE_SPAN_TOLERANCE {
                 Some(HoleBottom::Flat)
             } else {
                 (angle.get() > 0.0 && flat > 0.0).then(|| HoleBottom::DrillPoint {

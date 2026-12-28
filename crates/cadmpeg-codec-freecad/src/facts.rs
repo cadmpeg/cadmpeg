@@ -243,8 +243,11 @@ pub(crate) fn vector_value(value: &ValueRecord) -> Option<FiniteVector<3>> {
 }
 
 pub(crate) fn attribute<'a>(property: &'a PropertyRecord, tag: &str) -> Option<&'a str> {
-    let (value, others) = property.values().split_first()?;
-    (value.tag == tag && others.iter().all(|other| other.tag != tag))
+    let mut matches = property.values().iter().filter(|value| value.tag == tag);
+    let value = matches.next()?;
+    matches
+        .next()
+        .is_none()
         .then_some(value)?
         .attributes
         .get("value")

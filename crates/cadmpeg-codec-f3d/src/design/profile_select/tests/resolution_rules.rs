@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::scope_members::Operands;
 use cadmpeg_core::serde_erase::json;
 use std::collections::HashMap;
 
@@ -770,7 +771,7 @@ fn a_ring_that_is_one_loop_outranks_the_selection_group() {
                         &crate::design::profile_select::SketchCurveSelectionResolution {
                             groups: &[],
                             paths: crate::design::profile_select::EntitySelectionPathResolution {
-                                operands: &[],
+                                operands: Operands::held(&[]),
                                 profile_curves: &[],
                                 placements: &[],
                                 curve_identities: &curves,
@@ -890,7 +891,7 @@ fn explicit_region_with_extended_incidence_refuses_fallback_for_trimmed_curve_po
                         &crate::design::profile_select::SketchCurveSelectionResolution {
                             groups: &[],
                             paths: crate::design::profile_select::EntitySelectionPathResolution {
-                                operands: &[],
+                                operands: Operands::held(&[]),
                                 profile_curves: &[],
                                 placements: &[],
                                 curve_identities: &curves,
@@ -1142,7 +1143,7 @@ fn resolved_explicit_profiles_reject_partial_or_hole_candidates() {
                 curve_resolution: &crate::design::profile_select::SketchCurveSelectionResolution {
                     groups: &[],
                     paths: crate::design::profile_select::EntitySelectionPathResolution {
-                        operands: &[],
+                        operands: Operands::held(&[]),
                         profile_curves: &[],
                         placements: &[],
                         curve_identities: &curves,
@@ -1345,7 +1346,7 @@ fn a_profile_of_sketch_curves_is_no_face_of_the_state_before() {
                 curve_resolution: &crate::design::profile_select::SketchCurveSelectionResolution {
                     groups: &profile_groups,
                     paths: crate::design::profile_select::EntitySelectionPathResolution {
-                        operands: &[],
+                        operands: Operands::held(&[]),
                         profile_curves: &selections,
                         placements: &placements,
                         curve_identities: &curves,

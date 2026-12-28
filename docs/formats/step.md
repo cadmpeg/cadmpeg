@@ -454,6 +454,42 @@ composes separate documents outside a package must provide the explicit
 resource binding, the declared XML schema edition, an identity map for the
 domain fields it chooses to connect, and a conflict policy.
 
+CADIR decision (writer): `StepCodec` also exposes two separate AP242 XML
+write targets — `step:ap242-bo-model-xml` (ISO/TS 10303-3001 BO-Model XML)
+and `step:ap242-domain-model-xml` (ISO/TS 10303-4442 Domain Model XML) —
+configured through `StepWriteOptions::xml` (`StepXmlWriteOptions`). By default
+each target writes a deterministic ZIP package containing `stpa.ini` (declaring
+the root XML member under `[root files] Names`), the root `<Uos>` XML document
+(`Header` elements in schema sequence order followed by
+`DataContainer xsi:type="n0:AP242DataContainer"`), and one linked Part 21 `.stp`
+member per shared leaf part definition that carries geometry bodies. Setting
+`standalone_xml` returns only the root XML bytes and reports
+`step/container.reference-unresolved` for each unbundled external Part 21
+member.
+
+The XML schema version (`Ap242XmlSchemaVersion`, defaulting to
+`10303-3001-ed-2` for BO-Model and `10303-4442-ed-5` for Domain Model, or
+preserving a matching source `xml_schema_version`), the application protocol
+edition (`application_protocol_edition`), and the linked Part 21 member schema
+edition (`part21_schema`, preserving each part's writable source Part 21 dialect
+or defaulting to `step:ap242-e3`) are kept strictly independent; requesting an
+XML schema version from the opposite model family is rejected. In BO-Model XML,
+`DigitalFile` links use `Locations/ExternalItem` and Domain Model semantic PMI
+is omitted with an explicit `step/pmi.annotation-not-written` loss per
+annotation. In Domain Model XML, `DigitalFile` links use
+`FileLocations/FileLocationIdentification`, and the selected semantic PMI
+subset (`DiameterSize`, `PositionTolerance`, `Datum` / `DatumFeature`, and
+`DatumSystem` with ordered precedence ranks) is anchored to the exact emitted
+Part 21 `#id` entity label via an explicit file-qualified
+`ExternalElementReference` (`<ExternalFile uidRef="..."/>` plus
+`<EntityLabel>`). Unsupported PMI definitions, missing targets, or reduced
+fields/modifiers report `step/pmi.annotation-not-written`,
+`step/pmi.annotation-reduced`, or `step/container.reference-unresolved`.
+Because every cross-file reference carries an explicit file qualifier, removing
+a linked Part 21 member keeps the assembly placements and reports an unresolved
+link without ever falling back to a different member sharing the same local
+face identifier.
+
 CADIR decision: a source holds one Part 21 exchange in one of three forms. The
 first form that the source has applies:
 
@@ -4127,6 +4163,30 @@ does not change visibility on a shared geometry or tessellation carrier. Where
 it hides some of the contents, `pmi.callout-visibility-mixed` reports it.
 Annotation placeholder occurrences are occurrences of the same model. They draw
 nothing: the visibility of a callout is that of its other contents.
+
+CADIR export decision: when a written presentation depicts a written semantic
+dimension, the writer checks whether explicit text agrees with the resolved
+semantic nominal without inferring any value from strokes or meshes. The
+`DRAUGHTING_MODEL_ITEM_ASSOCIATION` is retained in every case:
+
+- **Consistent explicit text:** If the presentation writes a single numeric
+  `TEXT_LITERAL` whose value (after canonical unit conversion for `mm`, `cm`,
+  `m`, `in`/`"`, `°`/`deg`, or `rad`, with optional compatible `Ø`, `⌀`, `∅`,
+  `R`, `SØ`, `S⌀`, `S∅`, or `SR` prefix) matches the semantic nominal within
+  relative tolerance `1e-9`, no verification loss is reported. Camera,
+  saved-view, and annotation-plane changes leave consistent text clean.
+- **Conflicting explicit text:** If explicit text parses as a single value in a
+  compatible unit and prefix that disagrees with the semantic nominal, the
+  writer never silently blesses it and reports `pmi.presentation-text-conflict`
+  naming both the presentation ID and the dimension ID.
+- **Unchecked presentation:** If the presentation carries no explicit text
+  (stroke-only or mesh-only geometry), if its explicit text was not written for
+  lack of placement, if the dimension states no nominal, if the display is
+  marked negated, or if the text is empty, multi-line, multi-number, non-numeric,
+  carries a mismatched prefix, or uses an unknown or incompatible unit, the
+  writer fails closed and reports `pmi.presentation-unchecked` naming both the
+  presentation ID and the dimension ID without assuming whether the source was
+  edited.
 
 CADIR export decision: the writer writes PMI to the AP242 editions. It writes
 what a document states, so that the file reads back to equal annotations. An

@@ -806,12 +806,12 @@ fn certified_composition(
                 let Some(first) = candidate_point(candidate, a, index, work) else {
                     return Composition::Refused;
                 };
-                cadmpeg_ir::eval::nurbs_surface_parameter_segment_chord_bound_with_budget(
+                cadmpeg_ir::eval::nurbs_surface_parameter_segment_chord_bound(
                     work.context,
                     nurbs,
                     [at(a), at(b)],
                     [first, last],
-                    work.work,
+                    Some(work.work),
                 )
                 .ok()
                 .flatten()

@@ -701,6 +701,10 @@ mod tests {
             qualify_piece("F2:top#[F6:split:-]#2", "F4:split:+").unwrap(),
             "F2:top#[F4:split:+,F6:split:-]#2"
         );
+        assert!(matches!(
+            qualify_piece("F2:top#[F4:split:+,,]", "F6:split:-"),
+            Err(CodecError::NotImplemented(_))
+        ));
     }
 
     #[test]
