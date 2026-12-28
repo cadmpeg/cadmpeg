@@ -14,7 +14,7 @@ use cadmpeg_ir::math::planar::ccw_range;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::units::{FinitePoint2, FiniteVector};
 
 use super::super::sketch_ids::sketch_entity_id;
 use super::radii::trim_segment_id;
@@ -315,6 +315,40 @@ impl SectionArcCarrier {
         let distance = (point[0] - center[0]).hypot(point[1] - center[1]);
         distance.is_finite()
             && (distance - radius).abs() <= EPS_RADIUS_AGREEMENT * radius.max(distance)
+    }
+
+    /// The carrier whose ends lie on the circle. A stored radius is the circle;
+    /// without one, the first end supplies it. `None` where an end is off the circle.
+    pub(in crate::decode) fn from_endpoints(
+        center: [f64; 2],
+        first: [f64; 2],
+        second: [f64; 2],
+        stored_radius: Option<f64>,
+    ) -> Option<Self> {
+        let radius =
+            stored_radius.unwrap_or_else(|| (first[0] - center[0]).hypot(first[1] - center[1]));
+        let carrier = Self::new(center, radius)?;
+        (carrier.holds(first) && carrier.holds(second)).then_some(carrier)
+    }
+
+    /// The point halfway along the counterclockwise arc from `second` to `first`.
+    pub(in crate::decode) fn midpoint(
+        self,
+        first: [f64; 2],
+        second: [f64; 2],
+    ) -> Option<FiniteVector<2>> {
+        (self.holds(first) && self.holds(second)).then_some(())?;
+        let [start, end] = ccw_range(
+            self.center.get(),
+            Point2::new(second[0], second[1]),
+            Point2::new(first[0], first[1]),
+        )?;
+        let angle = f64::midpoint(start.get(), end.get());
+        let (center, radius) = self.raw();
+        FiniteVector::new([
+            center[0] + radius * angle.cos(),
+            center[1] + radius * angle.sin(),
+        ])
     }
 
     /// The arc with the ends `first` and `second`, which runs counterclockwise
