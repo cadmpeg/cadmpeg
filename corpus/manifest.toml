@@ -24,7 +24,7 @@ authoring_app_version = "1.1.4"
 generator = "freecad_fcstd/author_turn_sense_fixture.py"
 acquisition_date = "2026-12-28"
 license = "CC0-1.0"
-sha256 = "9bab113e3759ec1506e87cb749b19a3a3be810d829497bac3a8afa859620b189"
+sha256 = "5c4984fcaf9eb53b6b52c6f36c9c0e85fa1767c5daeeae20abfd71c6784f15af"
 notes = "Part revolution through 90 degrees about +Z; a 10 by 5 mm rectangle at radii 10 to 20 mm and heights 5 to 10 mm."
 
 [[file]]
@@ -37,7 +37,7 @@ authoring_app_version = "1.1.4"
 generator = "freecad_fcstd/author_turn_sense_fixture.py"
 acquisition_date = "2026-12-28"
 license = "CC0-1.0"
-sha256 = "6b9bfaee69f628fd58499c5f12250be00f63fb99dc6fb3971710eb845892c582"
+sha256 = "487bb2f25e557abc8688232bfd52790578164c2cd7f0fd3dd3d2e8a0c8309035"
 notes = "PartDesign Groove with Angle 90 degrees, Angle2 45 degrees, and Reversed false; radial end faces at +90 and -45 degrees about +Z."
 
 [[file]]
@@ -50,7 +50,7 @@ authoring_app_version = "1.1.4"
 generator = "freecad_fcstd/author_turn_sense_fixture.py"
 acquisition_date = "2026-12-28"
 license = "CC0-1.0"
-sha256 = "03f496458cd60fb04fe3910db0208d518e148c6fc273164ba8501523f16d0c04"
+sha256 = "97e535fa90cd0457df4223d6ccad248e70aa2a141c4644c97a288419bbde2ac8"
 notes = "PartDesign Groove with Angle 90 degrees, Angle2 45 degrees, and Reversed true; radial end faces at -90 and +45 degrees about +Z."
 
 [[file]]
@@ -63,7 +63,7 @@ authoring_app_version = "1.1.4"
 generator = "freecad_fcstd/author_turn_sense_fixture.py"
 acquisition_date = "2026-12-28"
 license = "CC0-1.0"
-sha256 = "94761db7827e7efe6d149c992b8b911e74f8a47feaffe8db61994621776f2096"
+sha256 = "4b14218526fd0801d3dd21a0bcff06b402a962fa979dfed1ae2fa762fe9d6138"
 notes = "PartDesign Revolution with Angle 90 degrees, Angle2 45 degrees, and Reversed true; radial end faces at -90 and +45 degrees about +Z."
 
 [[file]]
