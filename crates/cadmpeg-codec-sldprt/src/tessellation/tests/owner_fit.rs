@@ -8,11 +8,11 @@ use cadmpeg_ir::geometry::analytic::{
     ConeSurface, CylinderSurface, PlaneSurface, SphereSurface, TorusSurface,
 };
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-use cadmpeg_ir::math::planar::point_segment_distance;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::point_segment_distance;
+use cadmpeg_ir::scalar::FinitePoint2;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint2;
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_test_support::ids::mint;
 
 fn xorshift(state: &mut u64) -> u64 {

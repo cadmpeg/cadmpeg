@@ -44,10 +44,10 @@ use cadmpeg_ir::design::ids::{
 use cadmpeg_ir::design::ops::sketch::{PlanarCurve, RadialMeasure};
 use cadmpeg_ir::design::sketch_measure::{Shape, Straight};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
-use cadmpeg_ir::geometry::nurbs::sameness::ParameterRelation;
 use cadmpeg_ir::math::{Point2, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::topology::sameness::ParameterRelation;
 use cadmpeg_ir::topology::Sense;
-use cadmpeg_ir::units::FinitePoint3;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -6864,7 +6864,7 @@ fn reflect_point(point: Point2, axis_start: Point2, axis_end: Point2) -> Option<
     if direction.norm() <= EPS_REFLECTION_AXIS_LENGTH {
         return None;
     }
-    let unit = cadmpeg_ir::units::FiniteVector3::new(direction)?.unit_nonzero()?;
+    let unit = cadmpeg_ir::scalar::FiniteVector3::new(direction)?.unit_nonzero()?;
     let normal = Point2::new(-unit.y, unit.x);
     let distance = normal
         .u

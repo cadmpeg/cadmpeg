@@ -19,7 +19,7 @@ use cadmpeg_ir::design::options::{Boolean, BooleanOp, Targets};
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::export::{LoweringOutcome, LoweringReport};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use crate::framed_string::MARKER as STRING_MARKER;
 use crate::SldprtCodec;

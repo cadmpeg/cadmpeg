@@ -29,13 +29,12 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{
-    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
-};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::topology::Body;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::ExternalDocument;
 
 pub(crate) mod array_layout;
 pub(crate) mod copies;
@@ -2172,7 +2171,7 @@ fn parse_placement_list(
 pub(crate) fn parse_vector_list(
     property: &PropertyRecord,
     entries: &BTreeMap<String, View<'_>>,
-) -> Result<Vec<cadmpeg_ir::units::FiniteVector<3>>, CodecError> {
+) -> Result<Vec<cadmpeg_ir::scalar::FiniteVector<3>>, CodecError> {
     let Some(view) = side_bytes(property, "App::PropertyVectorList", "VectorList", entries)? else {
         return Ok(Vec::new());
     };

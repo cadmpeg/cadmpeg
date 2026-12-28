@@ -7,7 +7,7 @@ use std::num::NonZeroU32;
 use cadmpeg_core::decode::{bounded_len, index_from_u32, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::scalar::FinitePoint2;
 
 use crate::psb::{self, array_count_and_entity_ref, expand_compact_slot_code};
 use crate::scalar;
@@ -48,7 +48,7 @@ pub(crate) struct FeatureParameterFrame {
     pub(crate) kind: FeatureParameterFrameKind,
     pub(crate) owner: FeatureParameterFrameOwner,
     pub(crate) body: Vec<u8>,
-    pub(crate) decoded_values: Option<cadmpeg_ir::units::FiniteVector<12>>,
+    pub(crate) decoded_values: Option<cadmpeg_ir::scalar::FiniteVector<12>>,
     pub(crate) offset: usize,
 }
 
@@ -531,7 +531,7 @@ impl FeatureTrimEntityTable {
 pub(crate) struct FeatureTrimVertex {
     pub(crate) vertex_id: u32,
     pub(crate) entities: Vec<u32>,
-    pub(crate) section_coordinates: Option<cadmpeg_ir::units::FinitePoint2>,
+    pub(crate) section_coordinates: Option<cadmpeg_ir::scalar::FinitePoint2>,
     pub(crate) offset: usize,
 }
 
@@ -1006,7 +1006,7 @@ pub(crate) struct FeatureSavedConic {
     pub(crate) endpoints: [[Option<f64>; 3]; 2],
     pub(crate) parameters: [Option<f64>; 2],
     pub(crate) coefficients: [Option<f64>; 2],
-    pub(crate) local_system: Option<cadmpeg_ir::units::FiniteVector<12>>,
+    pub(crate) local_system: Option<cadmpeg_ir::scalar::FiniteVector<12>>,
     pub(crate) body: Vec<u8>,
     pub(crate) offset: usize,
 }
@@ -6069,7 +6069,7 @@ fn parameter_frame_owner(
 fn compact_section_location_frame(
     body: &[u8],
     cache: &scalar::ScalarCache,
-) -> Option<cadmpeg_ir::units::FiniteVector<12>> {
+) -> Option<cadmpeg_ir::scalar::FiniteVector<12>> {
     let supports = scalar::decode_compact_plane_rotation(body, cache)?
         .ok()?
         .get();
@@ -6078,7 +6078,7 @@ fn compact_section_location_frame(
     let normal = <[f64; 3]>::from(
         cadmpeg_ir::math::Vector3::from(u_axis).cross(cadmpeg_ir::math::Vector3::from(v_axis)),
     );
-    cadmpeg_ir::units::FiniteVector::new([
+    cadmpeg_ir::scalar::FiniteVector::new([
         u_axis[0],
         u_axis[1],
         u_axis[2],
@@ -6097,14 +6097,14 @@ fn compact_section_location_frame(
 fn section_location_values(
     body: &[u8],
     cache: &scalar::ScalarCache,
-) -> Option<cadmpeg_ir::units::FiniteVector<12>> {
+) -> Option<cadmpeg_ir::scalar::FiniteVector<12>> {
     if scalar::decode_compact_plane_rotation(body, cache)
         .and_then(Result::ok)
         .is_some_and(|frame| {
             frame.get() == [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
         })
     {
-        return cadmpeg_ir::units::FiniteVector::new([
+        return cadmpeg_ir::scalar::FiniteVector::new([
             1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
         ]);
     }

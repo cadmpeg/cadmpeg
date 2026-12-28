@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, HashSet};
 use cadmpeg_core::bytes::{assemble_f32_be, assemble_f64_be};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 
 use crate::axis::Axis;
 use crate::psb::{compact_int, short_form_float};
@@ -843,7 +843,7 @@ pub(crate) fn decode_feature_local_system_slots(
 pub(crate) fn decode_saved_conic_local_system_prefix(
     body: &[u8],
     cache: &ScalarCache,
-) -> Option<(cadmpeg_ir::units::FiniteVector<12>, usize)> {
+) -> Option<(cadmpeg_ir::scalar::FiniteVector<12>, usize)> {
     body.starts_with(&crate::psb::token::LOCAL_SYSTEM_PREFIX)
         .then_some(())?;
     let mut cursor = crate::psb::token::LOCAL_SYSTEM_PREFIX.len();
@@ -863,7 +863,7 @@ pub(crate) fn decode_saved_conic_local_system_prefix(
         *value = decoded;
         cursor = next;
     }
-    Some((cadmpeg_ir::units::FiniteVector::new(values)?, cursor))
+    Some((cadmpeg_ir::scalar::FiniteVector::new(values)?, cursor))
 }
 
 pub(crate) fn decode_positional_plane_local_system_slots(

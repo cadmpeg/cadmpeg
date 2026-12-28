@@ -409,7 +409,7 @@ fn nested_spine_conflict(
         .map(|point| point.position().get());
     let stored = stored
         .into_iter()
-        .map(cadmpeg_ir::units::FinitePoint3::get)
+        .map(cadmpeg_ir::scalar::FinitePoint3::get)
         .collect::<Vec<_>>();
     Ok(
         (!points_lie_on_rows(transferred, &stored, NESTED_SPINE_ROW_REACH_MM))
@@ -1643,7 +1643,7 @@ fn state_root<'i>(
     ir.state_root_definition(
         ctx,
         crate::design_v11::root_definition_id(),
-        cadmpeg_ir::products::ExternalDocument::default(),
+        cadmpeg_ir::ExternalDocument::default(),
     )
 }
 

@@ -23,12 +23,13 @@ use cadmpeg_ir::design::stated_relation::{
 };
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve};
-use cadmpeg_ir::geometry::{parallel, InlineCurve};
+use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::{FinitePoint3, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::scalar::{FiniteReal, Length, PositiveLength};
-use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::{FinitePoint3, OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::topology::parallel;
 
 use super::relations::{qualified, stored_options};
 use super::{dimension, Scope, Sketches, SpatialRecords as Stored};

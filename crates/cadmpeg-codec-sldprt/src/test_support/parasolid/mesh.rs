@@ -146,10 +146,9 @@ pub(crate) fn mesh_body_sequence(body_count: u16, faces_per_body: u16) -> Vec<u8
 pub(crate) fn decoded_mesh_tetrahedron_stream() -> Vec<u8> {
     use cadmpeg_ir::geometry::sampled::PolygonalSurface;
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    use cadmpeg_ir::ids::TessellationId;
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::tessellation::{
-        Meshed, ShadedVertex, Tessellation, TessellationId, TessellationMesh,
-    };
+    use cadmpeg_ir::tessellation::{Meshed, ShadedVertex, Tessellation, TessellationMesh};
     use cadmpeg_ir::topology::{FaceLoops, Shell};
     use cadmpeg_parasolid::xt::encode::write_transmit_stream;
 

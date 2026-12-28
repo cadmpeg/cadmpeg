@@ -2,7 +2,7 @@
 
 use super::*;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 
 fn sampled(target: [f64; 3], source: [f64; 3]) -> Class25SourceRelation {
     Class25SourceRelation::Sampled {

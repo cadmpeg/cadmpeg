@@ -16,14 +16,14 @@ use std::f64::consts::{PI, TAU};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::geometry::nurbs::crossings::{PlanarSpans, MAX_PAIR_EVALS};
-use cadmpeg_ir::math::planar::segment::loop_winding;
-use cadmpeg_ir::math::planar::{
+use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::segment::loop_winding;
+use cadmpeg_ir::numeric::planar::{
     circle_intersections, circle_touch, line_circle_intersections, line_circle_touch,
     line_crossing, same_circle,
 };
-use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::units::FinitePoint2;
 
 use super::{distance, polar, LoopCurve, LoopRegion, ProfileIndex, EPS_PROFILE_WIRE_POINT_MM};
 use crate::sketch::read::{CurveUse, ReadEntity, ReadSketch};

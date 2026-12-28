@@ -8,8 +8,7 @@ use cadmpeg_f3d_native::records::sketch_geometry::{
 use cadmpeg_ir::design::ids::{ParameterId, SpatialSketchEntityId};
 use cadmpeg_ir::design::ops::sketch::RadialMeasure;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, PositiveLength, UnitVector3};
 
 use super::frame_fixtures::{
     class_tag, companion, owner, placement, COMPANION, OWNER, SKETCH_ENTITY, STREAM,

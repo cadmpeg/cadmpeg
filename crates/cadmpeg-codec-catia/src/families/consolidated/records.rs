@@ -14,9 +14,9 @@ use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal, PositiveReal};
-use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::FinitePoint3;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
@@ -2235,7 +2235,7 @@ mod tests {
             frame_token: 0,
             center_pair: crate::test_support::test_b5::finite_vector([0.0; 2]),
             radius: cadmpeg_ir::scalar::PositiveLength::new(span).expect("positive span"),
-            range: cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, span])
+            range: cadmpeg_ir::scalar::IncreasingParameterInterval::new([0.0, span])
                 .expect("increasing span"),
             chart_shift: cadmpeg_ir::scalar::FiniteReal::ZERO,
         };
@@ -2288,7 +2288,7 @@ mod tests {
             header_token: 0,
             payload: crate::families::b2::records::B2PlaneCarrierPayload::Plane {
                 layout: crate::families::b2::records::B2PlaneCarrierLayout::ImplicitX,
-                point: cadmpeg_ir::units::FiniteVector::new([f64::MAX, 0.0])
+                point: cadmpeg_ir::scalar::FiniteVector::new([f64::MAX, 0.0])
                     .expect("finite origin"),
                 direction: crate::checked::ExactHypotUnitVector3::new([1.0, 0.0, 0.0])
                     .expect("unit direction"),

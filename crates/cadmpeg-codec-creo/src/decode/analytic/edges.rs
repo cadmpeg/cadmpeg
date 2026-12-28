@@ -9,10 +9,12 @@ use cadmpeg_ir::eval::edge_range::{
     forward_arc, seam_allowance,
 };
 use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};
-use cadmpeg_ir::math::{parameter_fraction, reflect_parameter, Point3, Vector3};
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::{IncreasingParameterInterval, Sense};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::{parameter_fraction, reflect_parameter};
+use cadmpeg_ir::topology::Sense;
 
 use super::super::surfaces::intersection_resolve::curve_contains_points;
 
@@ -249,7 +251,7 @@ pub(super) fn nurbs_control_extent(nurbs: &NurbsCurve) -> f64 {
 
 pub(super) fn nurbs_points(
     nurbs: &NurbsCurve,
-) -> impl Iterator<Item = cadmpeg_ir::units::FinitePoint3> + '_ {
+) -> impl Iterator<Item = cadmpeg_ir::scalar::FinitePoint3> + '_ {
     (0..nurbs.pole_count()).filter_map(|index| nurbs.pole_rows().point_at(index))
 }
 

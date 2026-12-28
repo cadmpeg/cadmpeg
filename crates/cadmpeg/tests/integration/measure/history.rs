@@ -30,8 +30,8 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::EdgeCarrier;
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::assembly::translation;
 use serde_json::Value;

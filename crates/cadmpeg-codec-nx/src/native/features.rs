@@ -2244,7 +2244,7 @@ pub(super) struct FeatureSketchPoint {
     /// Ordered scalar fields carrying the two native values.
     pub(super) scalar_fields: [String; 2],
     /// Ordered native scalar values; no solved axes or unit are assigned.
-    pub(super) coordinates: cadmpeg_ir::units::FiniteVector<2>,
+    pub(super) coordinates: cadmpeg_ir::scalar::FiniteVector<2>,
 }
 
 /// Complete named scaled shifted-binary64 record in a reconstructed sketch payload.
@@ -2278,7 +2278,7 @@ pub(super) struct FeatureSketchPointGroup {
     /// Identical point records in payload order.
     pub(super) points: Vec<String>,
     /// Bit-identical ordered coordinate values.
-    pub(super) coordinates: cadmpeg_ir::units::FiniteVector<2>,
+    pub(super) coordinates: cadmpeg_ir::scalar::FiniteVector<2>,
 }
 
 /// Named two-scalar point object spanning consecutive offset-store blocks.
@@ -3351,7 +3351,7 @@ pub(super) struct FeatureBlockPayloadPoint {
     /// Ordered scalar fields carrying the two coordinates.
     scalar_fields: [String; 2],
     /// Ordered native coordinate values.
-    coordinates: cadmpeg_ir::units::FiniteVector<2>,
+    coordinates: cadmpeg_ir::scalar::FiniteVector<2>,
 }
 
 /// Exact same-name point identity within one reconstructed `BLOCK` payload.
@@ -3366,7 +3366,7 @@ pub(super) struct FeatureBlockPayloadPointGroup {
     /// Identical point records in payload order.
     points: Vec<String>,
     /// Bit-identical ordered coordinate values.
-    coordinates: cadmpeg_ir::units::FiniteVector<2>,
+    coordinates: cadmpeg_ir::scalar::FiniteVector<2>,
 }
 
 /// Ordered three-parameter dimension run of one `BLOCK` feature.

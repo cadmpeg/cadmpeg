@@ -3,7 +3,7 @@
 
 use crate::solve::closed_walk::closes;
 use cadmpeg_ir::disjoint_set;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 /// The big-endian handles of one counted edge row, at least two.
 pub(crate) type EdgeRow = Vec<u32>;

@@ -6,7 +6,7 @@ use super::mesh::DesignRelaxedGuidText;
 use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, UnitVector3};
 use serde::{Deserialize, Serialize};
 
 cadmpeg_core::named_optional_field!(deserialize_design_id, String, "design_id");
