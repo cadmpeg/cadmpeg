@@ -32,7 +32,7 @@ pub(crate) fn origin_plane(name: &str) -> Option<([f64; 3], [f64; 3], [f64; 3])>
     Some((frame.origin, frame.x, frame.normal()))
 }
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
@@ -98,6 +98,11 @@ struct Tally {
     planes: usize,
     native_constraints: usize,
     dropped_constraints: usize,
+    parameters_undecoded: usize,
+    unlinked_parameters: usize,
+    rounded_counts: usize,
+    unit_param_assumed: bool,
+    power_sign_assumed: bool,
     omitted: Vec<Omitted>,
 }
 
@@ -272,7 +277,13 @@ impl Tally {
     /// Whether the document holds history content that no record of the design
     /// states.
     fn unread(&self) -> bool {
-        self.nameless + self.omitted.len() + self.curves + self.dropped_constraints + self.planes
+        self.nameless
+            + self.omitted.len()
+            + self.curves
+            + self.dropped_constraints
+            + self.planes
+            + self.parameters_undecoded
+            + self.unlinked_parameters
             > 0
     }
 
@@ -344,6 +355,38 @@ impl Tally {
                  their placement is unresolved",
                 self.planes
             )));
+        }
+        if self.parameters_undecoded > 0 {
+            losses.push(SolidcraftLossCode::ParametersUndecoded.note(format!(
+                "{} parameter expressions did not evaluate and keep no cached value",
+                self.parameters_undecoded
+            )));
+        }
+        if self.unlinked_parameters > 0 {
+            losses.push(SolidcraftLossCode::ParametersUndecoded.note(format!(
+                "{} sketch dimensions name a parameter that could not be linked because its \
+                 quantity does not match or it did not evaluate",
+                self.unlinked_parameters
+            )));
+        }
+        if self.rounded_counts > 0 {
+            losses.push(SolidcraftLossCode::HistoryPatternCountRounded.note(format!(
+                "{} pattern count expressions were not whole and were rounded to the nearest \
+                 integer",
+                self.rounded_counts
+            )));
+        }
+        if self.unit_param_assumed {
+            losses.push(SolidcraftLossCode::HistoryUnitParamAssumed.note(
+                "a parameter with the name of a unit was read as the parameter both alone and \
+                 after a number",
+            ));
+        }
+        if self.power_sign_assumed {
+            losses.push(
+                SolidcraftLossCode::HistoryPowerSignAssumed
+                    .note("an unparenthesized minus before a power operator was read as (-a)^b"),
+            );
         }
         losses
     }
@@ -542,18 +585,36 @@ impl Walk<'_, '_> {
                     replays: &self.replays,
                     bodies: &self.bodies,
                     unread: Cell::new(0),
+                    omitted: RefCell::new(Vec::new()),
                 };
                 let operation = inputs.operation(kind, record);
                 if operation.is_some() {
                     self.tally.selections += inputs.unread.get();
+                    let omitted = inputs.omitted.into_inner();
+                    if !omitted.is_empty() {
+                        self.tally.omitted.push(Omitted {
+                            owner: format!("feature {feature_id}"),
+                            fields: omitted,
+                        });
+                    }
                 }
                 operation
             }
         };
+        let (rounded, unit_param, power_sign) = self.scope.take_assumptions();
+        self.tally.rounded_counts += rounded;
+        self.tally.unit_param_assumed |= unit_param;
+        self.tally.power_sign_assumed |= power_sign;
         let formulas = self.scope.take_formulas();
         let unread_bodies = self.bodies.take_unread();
         let operation = match operation {
             Some(operation) => {
+                if make::unknown_operation(record) {
+                    self.tally.omitted.push(Omitted {
+                        owner: format!("feature {feature_id}"),
+                        fields: vec!["operation".to_owned()],
+                    });
+                }
                 let unread_profile = match &operation {
                     FeatureOperation::Extrude(extrude) => Some(&extrude.profile.picks),
                     FeatureOperation::Revolve(revolve) => Some(&revolve.profile.picks),
@@ -814,6 +875,7 @@ impl Walk<'_, '_> {
         }
         self.tally.native_constraints += relations.native;
         self.tally.dropped_constraints += relations.dropped;
+        self.tally.unlinked_parameters += relations.unlinked_params;
         self.tally
             .omitted
             .extend(relations.omitted.into_iter().map(|(name, fields)| Omitted {
@@ -988,9 +1050,15 @@ impl Walk<'_, '_> {
                 .collect();
             let (value, node) = match self.scope.definition(name) {
                 Some((value, kind, node)) => (Some((value, kind)), node),
-                None => (None, None),
+                None => {
+                    self.tally.parameters_undecoded += 1;
+                    (None, None)
+                }
             };
             let declared = param.get("unit").and_then(Value::as_str);
+            let declared_kind = value
+                .map(|(_, kind)| kind)
+                .or_else(|| declared.and_then(expr::unit).map(|(kind, _)| kind));
             let integer = self
                 .integers
                 .contains(name)
@@ -1021,12 +1089,12 @@ impl Walk<'_, '_> {
                 kind: if integer.is_some() {
                     Some(ValueKind::Integer)
                 } else {
-                    value.map(|(_, kind)| value_kind(kind))
+                    declared_kind.map(value_kind)
                 },
                 unit: if integer.is_some() {
                     None
                 } else {
-                    value.and_then(|(_, kind)| unit_of(kind, declared))
+                    declared_kind.and_then(|kind| unit_of(kind, declared))
                 },
                 value: if let Some(integer) = integer {
                     Some(ParameterValue::Integer(integer))
@@ -1051,6 +1119,10 @@ impl Walk<'_, '_> {
                 )
             });
         }
+        let (rounded, unit_param, power_sign) = self.scope.take_assumptions();
+        self.tally.rounded_counts += rounded;
+        self.tally.unit_param_assumed |= unit_param;
+        self.tally.power_sign_assumed |= power_sign;
         for (feature, (id, formula)) in formulas {
             self.annotations
                 .field_exactness(id.as_ref(), "value", Exactness::Derived)?;

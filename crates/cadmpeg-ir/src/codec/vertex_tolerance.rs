@@ -1112,9 +1112,14 @@ fn sampled_curve_distance(
                 .map_or(f64::INFINITY, |at| Point3::distance(at.get(), point)),
         )
     };
-    let nearest = minimum::sampled(
+    let (knots, samples) = match solved {
+        Some(SolvedCurveGeometry::Nurbs(nurbs)) => (nurbs.knots().as_slice(), CARRIER_SAMPLES / 4),
+        _ => (&[][..], CARRIER_SAMPLES),
+    };
+    let nearest = minimum::sampled_spans(
         [low, high],
-        CARRIER_SAMPLES,
+        knots,
+        samples,
         CARRIER_REFINEMENTS,
         f64::NEG_INFINITY,
         distance_at,

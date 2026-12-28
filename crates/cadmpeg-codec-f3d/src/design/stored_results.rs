@@ -137,16 +137,24 @@ fn distinct(bodies: &[BodyId]) -> bool {
     bodies.iter().collect::<HashSet<_>>().len() == bodies.len()
 }
 
+pub(crate) fn bound_bodies_in_stream(
+    rows: &BodyRows<'_>,
+    stream: &str,
+    suffixes: impl IntoIterator<Item = u64>,
+) -> Option<Vec<BodyId>> {
+    let bodies = suffixes
+        .into_iter()
+        .map(|suffix| rows.row(stream, suffix)?.body.clone())
+        .collect::<Option<Vec<_>>>()?;
+    distinct(&bodies).then_some(bodies)
+}
+
 pub(crate) fn bound_bodies(
     scope: &DesignParameterScope,
     suffixes: impl Iterator<Item = u64>,
     rows: &BodyRows<'_>,
 ) -> Option<Vec<BodyId>> {
-    let stream = scope_stream(scope);
-    let bodies = suffixes
-        .map(|suffix| rows.row(stream, suffix)?.body.clone())
-        .collect::<Option<Vec<_>>>()?;
-    distinct(&bodies).then_some(bodies)
+    bound_bodies_in_stream(rows, scope_stream(scope), suffixes)
 }
 
 pub(crate) fn same_component_copies(

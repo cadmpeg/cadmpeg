@@ -11,61 +11,12 @@ use cadmpeg_ir::eval::foot::{
     definitely_farther, surface_foot, FootAxis, FootJet, FootSearch, SecondOrderJet,
 };
 use cadmpeg_ir::eval::NurbsSurfaceSpanPatch;
-use cadmpeg_ir::geometry::nurbs::NurbsCurve;
-use cadmpeg_ir::geometry::CurveGeometry;
 use cadmpeg_ir::units::FinitePoint3;
 
-pub(crate) fn curve_point(
-    ctx: &DecodeContext<'_>,
-    curve: &CurveGeometry,
-    parameter: f64,
-) -> Result<Option<FinitePoint3>, CodecError> {
-    Ok(cadmpeg_ir::eval::finite_or_refusal(
-        cadmpeg_ir::eval::decode::curve_point(ctx, curve, parameter),
-    )?)
-}
-
-/// The derivative vector of a curve carrier at `parameter`, or `None` where
-/// the evaluator has no finite value.
-pub(crate) fn curve_tangent(
-    ctx: &DecodeContext<'_>,
-    curve: &CurveGeometry,
-    parameter: f64,
-) -> Result<Option<cadmpeg_ir::units::FiniteVector3>, CodecError> {
-    Ok(cadmpeg_ir::eval::finite_or_refusal(
-        cadmpeg_ir::eval::decode::curve_tangent(ctx, curve, parameter),
-    )?)
-}
-
-pub(crate) fn pcurve_uv(
-    ctx: &DecodeContext<'_>,
-    pcurve: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
-    parameter: f64,
-) -> Result<Option<cadmpeg_ir::units::FinitePoint2>, CodecError> {
-    Ok(cadmpeg_ir::eval::finite_or_refusal(
-        cadmpeg_ir::eval::decode::pcurve_uv(ctx, pcurve, parameter),
-    )?)
-}
-
-pub(crate) fn nurbs_curve_point(
-    ctx: &DecodeContext<'_>,
-    curve: &NurbsCurve,
-    parameter: f64,
-) -> Result<Option<FinitePoint3>, CodecError> {
-    Ok(cadmpeg_ir::eval::finite_or_refusal(
-        cadmpeg_ir::eval::decode::nurbs_curve_point_at(ctx, curve, parameter),
-    )?)
-}
-
-pub(crate) fn nurbs_surface_point(
-    ctx: &DecodeContext<'_>,
-    surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
-    u: f64,
-    v: f64,
-) -> Result<Option<FinitePoint3>, CodecError> {
-    Ok(cadmpeg_ir::eval::finite_or_refusal(
-        cadmpeg_ir::eval::decode::nurbs_surface_point(ctx, surface, u, v),
-    )?)
+pub(crate) fn finite<T, R>(
+    result: Result<T, cadmpeg_ir::eval::EvaluationFailure<R>>,
+) -> Result<Option<T>, CodecError> {
+    Ok(cadmpeg_ir::eval::finite_or_refusal(result)?)
 }
 
 fn surface_inverse_key(
@@ -84,6 +35,18 @@ fn surface_inverse_key(
     Some(key)
 }
 
+fn cached_surface_inverse<V: super::inverse_cache::InverseSlot>(
+    surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
+    point: cadmpeg_ir::math::Point3,
+    seed: Option<cadmpeg_ir::math::Point2>,
+    solve: impl FnOnce() -> Result<V, cadmpeg_core::decode::ResourceLimit>,
+) -> Result<V, CodecError> {
+    super::inverse_cache::reuse_slot(
+        || surface_inverse_key(surface, point, seed),
+        || Ok(solve()?),
+    )
+}
+
 /// The parameters of the point of one B-spline surface nearest `point`, from
 /// `seed` when one is supplied.
 ///
@@ -96,17 +59,10 @@ pub fn nurbs_surface_parameter_near_point(
     point: cadmpeg_ir::math::Point3,
     seed: Option<cadmpeg_ir::math::Point2>,
 ) -> Result<Option<cadmpeg_ir::units::FinitePoint2>, CodecError> {
-    super::inverse_cache::surface(
-        || surface_inverse_key(surface, point, seed),
-        || {
-            Ok(
-                cadmpeg_ir::eval::nurbs_surface_parameter_and_point_near_point(
-                    ctx, surface, point, seed,
-                )
-                .map(|found| found.map(|(uv, _)| uv))?,
-            )
-        },
-    )
+    cached_surface_inverse(surface, point, seed, || {
+        cadmpeg_ir::eval::nurbs_surface_parameter_and_point_near_point(ctx, surface, point, seed)
+            .map(|found| found.map(|(uv, _)| uv))
+    })
 }
 
 pub(crate) fn nurbs_surface_parameter_and_point_near_point(
@@ -115,16 +71,9 @@ pub(crate) fn nurbs_surface_parameter_and_point_near_point(
     point: cadmpeg_ir::math::Point3,
     seed: Option<cadmpeg_ir::math::Point2>,
 ) -> Result<Option<(cadmpeg_ir::units::FinitePoint2, FinitePoint3)>, CodecError> {
-    super::inverse_cache::surface_and_point(
-        || surface_inverse_key(surface, point, seed),
-        || {
-            Ok(
-                cadmpeg_ir::eval::nurbs_surface_parameter_and_point_near_point(
-                    ctx, surface, point, seed,
-                )?,
-            )
-        },
-    )
+    cached_surface_inverse(surface, point, seed, || {
+        cadmpeg_ir::eval::nurbs_surface_parameter_and_point_near_point(ctx, surface, point, seed)
+    })
 }
 
 /// The point and first partials of one B-spline surface at `(u, v)`.
@@ -141,9 +90,9 @@ pub fn nurbs_surface_partials(
     Option<cadmpeg_ir::eval::SurfacePartials<FinitePoint3, cadmpeg_ir::units::FiniteVector3>>,
     CodecError,
 > {
-    Ok(cadmpeg_ir::eval::finite_or_refusal(
-        cadmpeg_ir::eval::nurbs_surface_partials(ctx, surface, u, v, None),
-    )?)
+    finite(cadmpeg_ir::eval::nurbs_surface_partials(
+        ctx, surface, u, v, None,
+    ))
 }
 
 /// Largest motion a first partial makes over its whole parameter domain, in
@@ -759,12 +708,8 @@ pub(crate) enum HoistedFoot {
     Cone {
         base: cadmpeg_ir::math::Point3,
         axis: cadmpeg_ir::math::Vector3,
-        reference: cadmpeg_ir::math::Vector3,
-        transverse: cadmpeg_ir::math::Vector3,
         radius: f64,
         ratio: f64,
-        slope: f64,
-        init_tan: f64,
         cos_alpha: f64,
         sin_alpha: f64,
         orthonormal: bool,
@@ -803,12 +748,16 @@ fn is_orthonormal(
 impl HoistedFoot {
     #[must_use]
     pub(crate) fn new(surface: &cadmpeg_ir::geometry::SurfaceGeometry) -> Option<Self> {
-        use cadmpeg_ir::geometry::SolvedSurfaceGeometry as S;
-        use cadmpeg_ir::math::portable::Portable;
-        use cadmpeg_ir::math::Vector3;
         let cadmpeg_ir::geometry::SurfaceGeometry::Solved(solved) = surface else {
             return None;
         };
+        Self::new_solved(solved)
+    }
+
+    #[must_use]
+    pub(crate) fn new_solved(solved: &cadmpeg_ir::geometry::SolvedSurfaceGeometry) -> Option<Self> {
+        use cadmpeg_ir::geometry::SolvedSurfaceGeometry as S;
+        use cadmpeg_ir::math::Vector3;
         match solved {
             S::Plane(plane) => {
                 let normal = *plane.frame().axis().as_raw();
@@ -870,12 +819,8 @@ impl HoistedFoot {
                 Some(Self::Cone {
                     base: cone.origin().get(),
                     axis,
-                    reference,
-                    transverse,
                     radius: cone.radius().get(),
                     ratio: cone.ratio().get(),
-                    slope: half_angle.tan(),
-                    init_tan: half_angle.portable_tan(),
                     cos_alpha,
                     sin_alpha,
                     orthonormal,
@@ -919,6 +864,15 @@ impl HoistedFoot {
     pub(crate) fn foot(
         &self,
         surface: &cadmpeg_ir::geometry::SurfaceGeometry,
+        point: cadmpeg_ir::math::Point3,
+    ) -> Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3)> {
+        self.foot_solved(surface.solved()?, point)
+    }
+
+    #[inline]
+    pub(crate) fn foot_solved(
+        &self,
+        solved: &cadmpeg_ir::geometry::SolvedSurfaceGeometry,
         point: cadmpeg_ir::math::Point3,
     ) -> Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3)> {
         use cadmpeg_ir::math::portable::Portable;
@@ -1102,6 +1056,14 @@ impl HoistedFoot {
                         }
                     }
                 }
+                let foot = solved.nearest_point(point)?.get();
+                let normal = *solved.normal_at(foot)?.as_raw();
+                return validate_foot(foot, normal);
+            }
+            Self::Cone { .. } => {
+                let foot = solved.nearest_point(point)?.get();
+                let normal = *solved.normal_at(foot)?.as_raw();
+                return validate_foot(foot, normal);
             }
             _ => {}
         }
@@ -1138,7 +1100,8 @@ impl HoistedFoot {
                 ) {
                     (u, v)
                 } else {
-                    let p = cadmpeg_ir::eval::analytic_surface_parameters(surface, point)?.get();
+                    let p =
+                        cadmpeg_ir::eval::analytic_surface_parameters_solved(solved, point)?.get();
                     (p.u, p.v)
                 };
                 let mut last = None;
@@ -1191,44 +1154,17 @@ impl HoistedFoot {
                         (yr.portable_atan2(xr), v)
                     } else {
                         let p =
-                            cadmpeg_ir::eval::analytic_surface_parameters(surface, point)?.get();
+                            cadmpeg_ir::eval::analytic_surface_parameters_solved(solved, point)?
+                                .get();
                         (p.u, p.v)
                     }
                 } else {
-                    let p = cadmpeg_ir::eval::analytic_surface_parameters(surface, point)?.get();
+                    let p =
+                        cadmpeg_ir::eval::analytic_surface_parameters_solved(solved, point)?.get();
                     (p.u, p.v)
                 }
             }
-            Self::Cone {
-                base,
-                axis,
-                reference,
-                transverse,
-                radius,
-                ratio,
-                init_tan,
-                ..
-            } => {
-                if let (Some(x), Some(y), Some(v)) = (
-                    plain_dot6(base, reference, point),
-                    plain_dot6(base, transverse, point),
-                    plain_dot6(base, axis, point),
-                ) {
-                    let local_radius = radius + v * init_tan;
-                    if local_radius == 0.0 {
-                        return None;
-                    }
-                    let angle = (y / (local_radius * ratio)).portable_atan2(x / local_radius);
-                    if angle.is_finite() {
-                        (angle, v)
-                    } else {
-                        return None;
-                    }
-                } else {
-                    let p = cadmpeg_ir::eval::analytic_surface_parameters(surface, point)?.get();
-                    (p.u, p.v)
-                }
-            }
+            Self::Cone { .. } => return None,
             Self::Sphere {
                 base,
                 axis,
@@ -1250,11 +1186,13 @@ impl HoistedFoot {
                         (u, v)
                     } else {
                         let p =
-                            cadmpeg_ir::eval::analytic_surface_parameters(surface, point)?.get();
+                            cadmpeg_ir::eval::analytic_surface_parameters_solved(solved, point)?
+                                .get();
                         (p.u, p.v)
                     }
                 } else {
-                    let p = cadmpeg_ir::eval::analytic_surface_parameters(surface, point)?.get();
+                    let p =
+                        cadmpeg_ir::eval::analytic_surface_parameters_solved(solved, point)?.get();
                     (p.u, p.v)
                 }
             }
@@ -1281,23 +1219,28 @@ impl HoistedFoot {
                             if u.is_finite() && v.is_finite() {
                                 (u, v)
                             } else {
-                                let p =
-                                    cadmpeg_ir::eval::analytic_surface_parameters(surface, point)?
-                                        .get();
+                                let p = cadmpeg_ir::eval::analytic_surface_parameters_solved(
+                                    solved, point,
+                                )?
+                                .get();
                                 (p.u, p.v)
                             }
                         } else {
-                            let p = cadmpeg_ir::eval::analytic_surface_parameters(surface, point)?
-                                .get();
+                            let p = cadmpeg_ir::eval::analytic_surface_parameters_solved(
+                                solved, point,
+                            )?
+                            .get();
                             (p.u, p.v)
                         }
                     } else {
                         let p =
-                            cadmpeg_ir::eval::analytic_surface_parameters(surface, point)?.get();
+                            cadmpeg_ir::eval::analytic_surface_parameters_solved(solved, point)?
+                                .get();
                         (p.u, p.v)
                     }
                 } else {
-                    let p = cadmpeg_ir::eval::analytic_surface_parameters(surface, point)?.get();
+                    let p =
+                        cadmpeg_ir::eval::analytic_surface_parameters_solved(solved, point)?.get();
                     (p.u, p.v)
                 }
             }
@@ -1306,7 +1249,7 @@ impl HoistedFoot {
         let mut last = None;
         for step in 0..MAX_FOOT_STEPS {
             let (base, point_offset, du, dv) = match *self {
-                Self::Plane { .. } => return None,
+                Self::Plane { .. } | Self::Cone { .. } => return None,
                 Self::Cylinder {
                     base,
                     axis,
@@ -1328,39 +1271,6 @@ impl HoistedFoot {
                         ),
                         combine2(-radius * sine, reference, radius * cosine, transverse),
                         axis,
-                    )
-                }
-                Self::Cone {
-                    base,
-                    axis,
-                    reference,
-                    transverse,
-                    radius,
-                    ratio,
-                    slope,
-                    ..
-                } => {
-                    let local = slope * v + radius;
-                    let (sine, cosine) = u.sin_cos();
-                    (
-                        base,
-                        combine3(
-                            local * cosine,
-                            reference,
-                            local * ratio * sine,
-                            transverse,
-                            v,
-                            axis,
-                        ),
-                        combine2(-local * sine, reference, local * ratio * cosine, transverse),
-                        combine3(
-                            slope * cosine,
-                            reference,
-                            slope * ratio * sine,
-                            transverse,
-                            1.0,
-                            axis,
-                        ),
                     )
                 }
                 Self::Sphere {
@@ -1492,6 +1402,14 @@ pub(crate) fn analytic_surface_foot(
     HoistedFoot::new(surface)?.foot(surface, point)
 }
 
+#[must_use]
+pub(crate) fn analytic_surface_foot_solved(
+    solved: &cadmpeg_ir::geometry::SolvedSurfaceGeometry,
+    point: cadmpeg_ir::math::Point3,
+) -> Option<(cadmpeg_ir::math::Point3, cadmpeg_ir::math::Vector3)> {
+    HoistedFoot::new_solved(solved)?.foot_solved(solved, point)
+}
+
 fn max_norm(vector: cadmpeg_ir::math::Vector3) -> f64 {
     vector.x.abs().max(vector.y.abs()).max(vector.z.abs())
 }
@@ -1502,17 +1420,6 @@ pub(crate) fn rounding_scale(point: cadmpeg_ir::math::Point3) -> f64 {
     ROUNDING_RELATIVE * point.x.abs().max(point.y.abs()).max(point.z.abs())
 }
 
-pub(crate) fn surface_point(
-    ctx: &DecodeContext<'_>,
-    surface: &cadmpeg_ir::geometry::SurfaceGeometry,
-    u: f64,
-    v: f64,
-) -> Result<Option<FinitePoint3>, CodecError> {
-    Ok(cadmpeg_ir::eval::finite_or_refusal(
-        cadmpeg_ir::eval::decode::surface_point(ctx, surface, u, v),
-    )?)
-}
-
 pub(crate) fn solved_surface_point(
     ctx: &DecodeContext<'_>,
     surface: &cadmpeg_ir::geometry::SolvedSurfaceGeometry,
@@ -1520,9 +1427,7 @@ pub(crate) fn solved_surface_point(
     v: f64,
 ) -> Result<Option<FinitePoint3>, CodecError> {
     let (u, v) = wrap_periodic_surface_uv(surface, u, v);
-    Ok(cadmpeg_ir::eval::finite_or_refusal(
-        cadmpeg_ir::eval::decode::surface_point(ctx, surface, u, v),
-    )?)
+    finite(cadmpeg_ir::eval::decode::surface_point(ctx, surface, u, v))
 }
 
 /// Work one NURBS surface solve may spend before its pcurve is skipped.

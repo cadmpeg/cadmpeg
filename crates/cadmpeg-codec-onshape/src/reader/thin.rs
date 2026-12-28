@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
-use cadmpeg_ir::design::options::{BooleanOp, SymmetricMeasure, Thickness, WallSide};
+use cadmpeg_ir::design::options::{BooleanOp, Thickness, WallSide};
 use cadmpeg_ir::scalar::{Length, PositiveLength};
 use serde_json::Value;
 
@@ -289,14 +289,12 @@ pub(super) fn feature(
         dimension(source, "depth", Length::new(value))
     };
     usage.account(&["depth"]);
-    let span = match features::value(source, "endBound") {
-        Some("BLIND" | "SYMMETRIC") if symmetric => {
-            Span::symmetric(depth()?, SymmetricMeasure::Total)
-        }
-        Some("BLIND") => Span::one_side(Limit::Amount(depth()?)),
-        Some("THROUGH_ALL") => Span::one_side(Limit::ThroughAll),
+    let end = match features::value(source, "endBound") {
+        Some("BLIND" | "SYMMETRIC") => Limit::Amount(depth()?),
+        Some("THROUGH_ALL") => Limit::ThroughAll,
         _ => return Err("thin termination is unresolved".into()),
     };
+    let span = features::assemble_extrusion_span(end, symmetric, None)?;
     usage.account(&[
         "endBound",
         "endBoundEntityFace",
