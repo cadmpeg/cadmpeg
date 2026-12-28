@@ -879,8 +879,11 @@ fn store_intersection_support_uv_defers_publication_until_commit_fork() {
     use cadmpeg_ir::scalar::FiniteVector;
     use cadmpeg_ir::SourceMeta;
 
+    use super::super::carrier::blend::CompletedRailOrders;
     use super::super::carrier::geometry_work::GeometryWorkBudget;
-    use super::super::carrier::intersection::{CurveScan, IntersectionCurve, SupportUvLane};
+    use super::super::carrier::intersection::{
+        CurveScan, IntersectionCurve, RejectionCounts, SupportUvLane,
+    };
     use super::super::carrier::support_uv::{
         validate_serialized_support_uv_with_index, SerializedSupportUvFit,
     };
@@ -901,48 +904,6 @@ fn store_intersection_support_uv_defers_publication_until_commit_fork() {
     };
     use crate::xmt::NonNullXmt;
 
-    let plane_chart = |xmt: u32, y_offset: f64| -> (CompositeCurve, IntersectionCurve) {
-        let points = vec![
-            Point3::new(0.0, y_offset, 0.0),
-            Point3::new(1.0, y_offset, 0.0),
-            Point3::new(2.0, y_offset, 0.0),
-        ];
-        let samples = ChartSamples::from_test_values(points, vec![0.0, 1.0, 2.0]).unwrap();
-        let lane = SupportUvLane::from_checked(
-            vec![
-                FiniteVector::new([0.0, y_offset]).unwrap(),
-                FiniteVector::new([1.0, y_offset]).unwrap(),
-                FiniteVector::new([2.0, y_offset]).unwrap(),
-            ],
-            3,
-        )
-        .unwrap();
-        let composite = CompositeCurve {
-            xmt,
-            header_references: [None; 5],
-            sense: false,
-            references: [None; 6],
-            pos: 0,
-            end: 0,
-        };
-        let curve = IntersectionCurve {
-            references: [None; 6],
-            xmt,
-            primary_support: NonNullXmt::try_from(2).unwrap(),
-            secondary_support: None,
-            pos: 0,
-            samples,
-            point_chart: None,
-            fit_tolerance: Some(FitTolerance::try_new(1.0e-3).unwrap()),
-            support_uv: [Some(lane), None],
-            ext_support_uv: [None, None],
-            terminator_extended: [false, false],
-            limit_absent: false,
-            rows_after_chart: false,
-        };
-        (composite, curve)
-    };
-
     struct TestHooks {
         solves: ReplaySolves,
         admitted: u64,
@@ -953,7 +914,9 @@ fn store_intersection_support_uv_defers_publication_until_commit_fork() {
             &mut self,
             _parsed: &super::super::graph::ParsedStreams<'_>,
         ) -> Result<SourceMeta, cadmpeg_core::CodecError> {
-            unreachable!()
+            Err(cadmpeg_core::CodecError::malformed(
+                "the test host states no source",
+            ))
         }
 
         fn admitted_entities(&mut self) -> (&mut u64, &'static str) {
@@ -1006,6 +969,48 @@ fn store_intersection_support_uv_defers_publication_until_commit_fork() {
             Some(&self.solves)
         }
     }
+
+    let plane_chart = |xmt: u32, y_offset: f64| -> (CompositeCurve, IntersectionCurve) {
+        let points = vec![
+            Point3::new(0.0, y_offset, 0.0),
+            Point3::new(1.0, y_offset, 0.0),
+            Point3::new(2.0, y_offset, 0.0),
+        ];
+        let samples = ChartSamples::from_test_values(points, vec![0.0, 1.0, 2.0]).unwrap();
+        let lane = SupportUvLane::from_checked(
+            vec![
+                FiniteVector::new([0.0, y_offset]).unwrap(),
+                FiniteVector::new([1.0, y_offset]).unwrap(),
+                FiniteVector::new([2.0, y_offset]).unwrap(),
+            ],
+            3,
+        )
+        .unwrap();
+        let composite = CompositeCurve {
+            xmt,
+            header_references: [None; 5],
+            sense: false,
+            references: [None; 6],
+            pos: 0,
+            end: 0,
+        };
+        let curve = IntersectionCurve {
+            references: [None; 6],
+            xmt,
+            primary_support: NonNullXmt::try_from(2).unwrap(),
+            secondary_support: None,
+            pos: 0,
+            samples,
+            point_chart: None,
+            fit_tolerance: Some(FitTolerance::try_new(1.0e-3).unwrap()),
+            support_uv: [Some(lane), None],
+            ext_support_uv: [None, None],
+            terminator_extended: [false, false],
+            limit_absent: false,
+            rows_after_chart: false,
+        };
+        (composite, curve)
+    };
 
     let arena = DecodeArena::new();
     let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
@@ -1120,7 +1125,7 @@ fn store_intersection_support_uv_defers_publication_until_commit_fork() {
             source_constructions: composites.clone(),
             curves: curves.clone(),
             constructions: composites,
-            rejected: Default::default(),
+            rejected: RejectionCounts::default(),
             uncharted: Vec::new(),
             duplicates: Vec::new(),
             unread: Vec::new(),
@@ -1160,7 +1165,7 @@ fn store_intersection_support_uv_defers_publication_until_commit_fork() {
         support_uv_lane_geometry_exhausted: false,
         chart_edges: BTreeMap::new(),
         bounded_trims: Vec::new(),
-        completed_rail_orders: Default::default(),
+        completed_rail_orders: CompletedRailOrders::default(),
         blend_boundaries: BlendBoundaries::default(),
         record_provenance: false,
     };
