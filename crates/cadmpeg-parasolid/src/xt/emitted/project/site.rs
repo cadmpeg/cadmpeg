@@ -4354,21 +4354,28 @@ pub fn clear_off_contract_support_pcurves_with_solves(
                             ctx, &index, owner, context, tolerance,
                         )
                     };
-                    let sides = if let (Some(solves), Some(key)) = (solves, key) {
+                    let (sides, mask) = if let (Some(_), Some(key)) = (solves, key) {
                         let (sides, trace) = ctx.record_trace(run);
                         let sides = sides?;
-                        if sides.iter().all(|&side| side < 2) {
+                        let mask = sides.iter().all(|&side| side < 2).then(|| {
                             let mask = sides.iter().fold(0_u8, |mask, &side| mask | (1_u8 << side));
-                            solves.record_support_endpoint_check(ctx, key, mask, trace);
-                        }
-                        sides
+                            (key, mask, trace)
+                        });
+                        (sides, mask)
                     } else {
-                        run()?
+                        (run()?, None)
                     };
-                    Ok((!sides.is_empty()).then_some((slot, sides)))
+                    Ok(((!sides.is_empty()).then_some((slot, sides)), mask))
                 },
             )?;
-            failing.extend(miss_results.into_iter().flatten());
+            // Publish each mask only once every miss has committed, so a
+            // refused check leaves no entry that a later state would read.
+            for (failed, mask) in miss_results {
+                if let (Some(solves), Some((key, mask, trace))) = (solves, mask) {
+                    solves.record_support_endpoint_check(ctx, key, mask, trace);
+                }
+                failing.extend(failed);
+            }
         }
         failing
     };
@@ -5256,6 +5263,232 @@ mod tests {
             make_key(1.0),
             make_key(2.0),
             "uncached offset distance must affect face_rolling_side_inputs cache key"
+        );
+    }
+
+    /// One intersection curve per entry of `chains`, at `z = 1` over a plane
+    /// at `z = 1`: entry `(depth, distance)` supports its curve on a chain of
+    /// `depth` procedural offsets whose last offset is `distance` and whose
+    /// every offset caches the plane itself.
+    fn offset_chain_ir(chains: &[(usize, f64)]) -> cadmpeg_ir::CadIr {
+        use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
+        use cadmpeg_ir::geometry::intersection_curves::{
+            IntcurveSupportContext, IntcurveSupportSide,
+        };
+        use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry};
+        use cadmpeg_ir::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
+        use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+        use cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction;
+        use cadmpeg_ir::geometry::{
+            Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
+            SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+        };
+        use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
+        use cadmpeg_ir::math::{Point2, Point3, Vector3};
+        use cadmpeg_ir::scalar::FiniteReal;
+        use cadmpeg_ir::scalar::IncreasingParameterInterval;
+
+        let mut ir = cadmpeg_ir::CadIr::empty();
+        let plane = PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 1.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap();
+        let base = SurfaceId::mint("test:sec:base#0").unwrap();
+        ir.geometry.surfaces.push(Surface::new(
+            base.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane.clone())),
+        ));
+        for (chain, &(depth, distance)) in chains.iter().enumerate() {
+            let mut support = base.clone();
+            for step in 0..depth {
+                let construction =
+                    ProceduralSurfaceId::mint(format!("test:sec:psurf#{chain}_{step}")).unwrap();
+                let surface = SurfaceId::mint(format!("test:sec:surf#{chain}_{step}")).unwrap();
+                let distance = if step + 1 == depth { distance } else { 0.0 };
+                ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+                    construction.clone(),
+                    ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
+                        support,
+                        FiniteReal::new(distance).unwrap(),
+                    )),
+                    None,
+                ));
+                ir.geometry.surfaces.push(Surface::new(
+                    surface.clone(),
+                    SurfaceGeometry::Procedural {
+                        construction,
+                        cache: Some(SolvedSurfaceGeometry::Plane(plane.clone())),
+                    },
+                ));
+                support = surface;
+            }
+            let curve = CurveId::mint(format!("test:sec:curve#{chain}")).unwrap();
+            let construction = ProceduralCurveId::mint(format!("test:sec:proc#{chain}")).unwrap();
+            let y = f64::from(u32::try_from(chain).unwrap());
+            let line =
+                LineCurve::try_new(Point3::new(0.0, y, 1.0), Vector3::new(1.0, 0.0, 0.0)).unwrap();
+            ir.geometry.curves.push(Curve {
+                parameter_range: Some(IncreasingParameterInterval::new([0.0, 1.0]).unwrap()),
+                ..Curve::new(
+                    curve,
+                    CurveGeometry::Procedural {
+                        construction: construction.clone(),
+                        cache: Some(SolvedCurveGeometry::Line(line)),
+                    },
+                )
+            });
+            let pcurve = SupportPcurve {
+                geometry: PcurveGeometry::Line(
+                    LinePcurve::try_new(Point2::new(0.0, y), Point2::new(1.0, 0.0)).unwrap(),
+                ),
+                parameter_range: None,
+            };
+            let context = IntcurveSupportContext::try_new(
+                [
+                    IntcurveSupportSide {
+                        surface: Some(support),
+                        pcurve: Some(pcurve),
+                        ..IntcurveSupportSide::new()
+                    },
+                    IntcurveSupportSide::new(),
+                ],
+                [0.0, 1.0],
+                [Vec::new(), Vec::new(), Vec::new()],
+            )
+            .unwrap();
+            ir.geometry.procedural_curves.push(ProceduralCurve::new(
+                construction,
+                ProceduralCurveDefinition::Intersection {
+                    context,
+                    asm: None,
+                    cache: None,
+                },
+            ));
+        }
+        ir
+    }
+
+    fn support_endpoint_key(ir: &cadmpeg_ir::CadIr, slot: usize) -> CompactInputKey {
+        use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+        let index = cadmpeg_ir::index::ModelIndex::build(ir);
+        let owner = index
+            .curves(
+                ir.geometry.curves[slot].id.as_str(),
+                cadmpeg_ir::index::StandardIndex,
+            )
+            .unwrap();
+        let ProceduralCurveDefinition::Intersection { context, .. } =
+            ir.geometry.procedural_curves[slot].definition()
+        else {
+            panic!("expected an intersection curve");
+        };
+        CompactInputKey::from_support_endpoints(&index, owner, context, None).unwrap()
+    }
+
+    #[test]
+    fn support_endpoint_checks_key_the_procedural_support_chain() {
+        let arena = DecodeArena::new();
+        let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+        let baseline = Arc::new(StateBaseline::for_test(&[(10, 0), (20, 1)]));
+        let clear = |ir: &cadmpeg_ir::CadIr, solves: Option<&ReplaySolves>| {
+            super::clear_off_contract_support_pcurves_with_solves(&ctx, &mut ir.clone(), solves)
+                .unwrap()
+        };
+
+        // The same solved curve over the same cached plane: a zero offset
+        // meets the curve and an offset of 5 does not.
+        let on_contract = offset_chain_ir(&[(1, 0.0)]);
+        let off_contract = offset_chain_ir(&[(1, 5.0)]);
+        let deep = offset_chain_ir(&[(6, 5.0)]);
+        let deep_zero = offset_chain_ir(&[(6, 0.0)]);
+        assert_eq!(clear(&on_contract, None), 0);
+        assert_eq!(clear(&off_contract, None), 1);
+        assert_eq!(clear(&deep, None), 1);
+        assert_eq!(clear(&deep_zero, None), 0);
+        let keys =
+            [&on_contract, &off_contract, &deep, &deep_zero].map(|ir| support_endpoint_key(ir, 0));
+        for (at, key) in keys.iter().enumerate() {
+            for other in &keys[at + 1..] {
+                assert_ne!(key, other, "distinct support chains share a key");
+            }
+        }
+
+        // No warming order flips an answer.
+        for (first, second) in [
+            (&on_contract, &off_contract),
+            (&off_contract, &on_contract),
+            (&deep_zero, &deep),
+            (&deep, &deep_zero),
+            (&on_contract, &deep),
+            (&deep, &on_contract),
+        ] {
+            let solves = ReplaySolves::default();
+            assert_eq!(
+                clear(first, Some(&solves.at_mark(&baseline, 10))),
+                clear(first, None)
+            );
+            assert_eq!(
+                clear(second, Some(&solves.at_mark(&baseline, 20))),
+                clear(second, None)
+            );
+        }
+    }
+
+    #[test]
+    fn support_endpoint_checks_publish_no_mask_from_a_refused_check() {
+        let arena = DecodeArena::new();
+        let generous = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+        let baseline = Arc::new(StateBaseline::for_test(&[(10, 0), (20, 1)]));
+        let shallow = offset_chain_ir(&[(1, 0.0)]);
+        let pair = offset_chain_ir(&[(1, 0.0), (8, 0.0)]);
+        let limited = |depth: u64| DecodePolicy {
+            limits: ResourceLimits {
+                max_recursion_depth: depth,
+                ..ResourceLimits::default()
+            },
+        };
+        let clear =
+            |policy: &DecodePolicy, ir: &cadmpeg_ir::CadIr, solves: Option<&ReplaySolves>| {
+                let ctx = DecodeContext::new(&arena, policy, DecodeDepth::Design);
+                super::clear_off_contract_support_pcurves_with_solves(&ctx, &mut ir.clone(), solves)
+            };
+        // A recursion limit that admits the shallow support and refuses the
+        // deep one.
+        let policy = (1..=32)
+            .map(limited)
+            .find(|policy| {
+                clear(policy, &shallow, None).is_ok() && clear(policy, &pair, None).is_err()
+            })
+            .expect("a recursion limit between the two support depths");
+
+        let solves = ReplaySolves::default();
+        assert!(clear(&policy, &pair, Some(&solves.at_mark(&baseline, 10))).is_err());
+        let shallow_key = support_endpoint_key(&pair, 0);
+        assert_eq!(
+            solves
+                .at_mark(&baseline, 20)
+                .cached_support_endpoint_check(&generous, &shallow_key),
+            None,
+            "a refused check publishes no mask"
+        );
+
+        assert_eq!(
+            clear(
+                &DecodePolicy::default(),
+                &pair,
+                Some(&solves.at_mark(&baseline, 10))
+            )
+            .unwrap(),
+            0
+        );
+        assert_eq!(
+            solves
+                .at_mark(&baseline, 20)
+                .cached_support_endpoint_check(&generous, &shallow_key),
+            Some(0),
+            "a committed check publishes its mask"
         );
     }
 }

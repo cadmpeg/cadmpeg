@@ -263,3 +263,55 @@ id = "brep"
 names = ["BrepCodec", "BrepEncoder"]
 fuzz = "absent"
 fuzz_reason = "the codec target calls BrepCodec directly"
+
+[[crate]]
+id = "dwf"
+names = ["DwfCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls DwfCodec directly"
+
+[[crate]]
+id = "idf"
+names = ["IdfCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls IdfCodec directly"
+
+[[crate]]
+id = "idx"
+names = ["IdxCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls IdxCodec directly"
+
+[[crate]]
+id = "openscad"
+names = ["OpenScadCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls OpenScadCodec directly"
+
+
+[[crate]]
+id = "u3d"
+names = ["U3dCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls U3dCodec directly"
+
+
+[[crate]]
+id = "qif"
+names = ["QifCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls QifCodec directly"
+
+
+[[crate]]
+id = "vda"
+names = ["VdaCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls VdaCodec directly"
+
+
+[[crate]]
+id = "svg"
+names = ["SvgCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls SvgCodec directly"

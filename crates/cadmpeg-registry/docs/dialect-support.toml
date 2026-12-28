@@ -2388,3 +2388,334 @@ refusal = "no-framing-grammar"
 reason = """
 `brep:unknown` means no Open CASCADE BRep text V1..V3 or binary V1..V4 header matched.
 Detection returns Confidence::No and the forced codec path returns WrongFormat"""
+
+# --------------------------------------------------------------------------
+# dwf
+# --------------------------------------------------------------------------
+
+[format.dwf]
+level = 0
+scored = ["dwf:legacy", "dwf:v6", "dwf:dwfx"]
+
+[[support]]
+dialect = "dwf:legacy"
+read = "detected"
+write = "none"
+reason = "Content detection, stream container inspection, bounded `(DWF V00.xx)` header and ASCII metadata opcode extraction, and explicit pending loss for 2D W2D/Whip! geometry."
+
+[[support]]
+dialect = "dwf:v6"
+read = "detected"
+write = "none"
+reason = "Content detection, optional `(DWF V06.xx)` prefixed or standard ZIP container inspection, bounded `manifest.xml` and section `descriptor.xml` metadata and unit extraction, W2D/W3D (`;; HSF V...`) stream header probing, and explicit pending losses for W2D, W3D, and auxiliary payloads."
+
+[[support]]
+dialect = "dwf:dwfx"
+read = "detected"
+write = "none"
+reason = "Content detection, OPC ZIP container inspection, bounded `[Content_Types].xml`, `_rels/.rels`, `docProps/core.xml`, `dwf/.../manifest.xml`, and section `descriptor.xml` extraction, W2D/W3D (`;; HSF V...`) and XPS page inventory probing, and explicit pending losses for W2D, W3D, and XPS geometry streams."
+
+[[support]]
+dialect = "dwf:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`dwf:unknown` means no legacy `(DWF V00.xx)` stream, DWF v6 ZIP package, or
+DWFx OPC ZIP package matched. Detection returns Confidence::No and the
+decoder refuses the input with WrongFormat.
+"""
+
+# --------------------------------------------------------------------------
+# idf
+# --------------------------------------------------------------------------
+
+[format.idf]
+level = 0
+extras = { read_design = "partial" }
+scored = [
+  "idf:board-2.0",
+  "idf:board-3.0",
+  "idf:board-4.0",
+  "idf:panel-3.0",
+  "idf:library-2.0",
+  "idf:library-3.0",
+  "idf:library-4.0",
+]
+
+[[support]]
+dialect = "idf:board-2.0"
+read = "detected"
+write = "none"
+reason = "Content detection, .HEADER metadata and unit scaling (MM/THOU/TNM), 2D outline/keepout/region loop lowering, drilled-hole circle lowering, component placement occurrences, and explicit pending losses. No committed real-file fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "idf:board-3.0"
+read = "detected"
+write = "none"
+reason = "Content detection, .HEADER metadata and unit scaling (MM/THOU/TNM), IDF 3.0 owner tags, 2D outline/keepout/region loop lowering, drilled-hole circle lowering, Z-offset component placement occurrences, notes inventory, and explicit pending losses. No committed real-file fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "idf:board-4.0"
+read = "detected"
+write = "none"
+reason = "Content detection, .HEADER metadata and unit scaling (MM/THOU/TNM), 2D outline/keepout/region loop lowering, drilled-hole circle lowering, component placement occurrences, and explicit pending losses. No committed real-file fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "idf:panel-3.0"
+read = "detected"
+write = "none"
+reason = "Content detection, .HEADER metadata and unit scaling (MM/THOU/TNM), panel/board outline lowering, drilled-hole circle lowering, placement occurrences, and explicit pending losses. No committed real-file fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "idf:library-2.0"
+read = "detected"
+write = "none"
+reason = "Content detection, .HEADER metadata, .ELECTRICAL and .MECHANICAL footprint lowering into embedded ProductDefinitions and 2D outline sketches with MM/THOU/TNM scaling, and explicit pending losses. No committed real-file fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "idf:library-3.0"
+read = "detected"
+write = "none"
+reason = "Content detection, .HEADER metadata, .ELECTRICAL and .MECHANICAL footprint lowering with PROP attributes into embedded ProductDefinitions and 2D outline sketches with MM/THOU/TNM scaling, and explicit pending losses. No committed real-file fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "idf:library-4.0"
+read = "detected"
+write = "none"
+reason = "Content detection, .HEADER metadata, .ELECTRICAL and .MECHANICAL footprint lowering into embedded ProductDefinitions and 2D outline sketches with MM/THOU/TNM scaling, and explicit pending losses. No committed real-file fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "idf:unknown"
+read = "unclassified-recovered"
+write = "none"
+reason = "`idf:unknown` admits .HEADER-framed IDF files whose version token is outside 2.0, 3.0, and 4.0 (or panel files outside 3.0) using the standard section grammar and reports `idf/header.unknown-version`."
+
+# --------------------------------------------------------------------------
+# idx
+# --------------------------------------------------------------------------
+
+[format.idx]
+level = 0
+scored = [
+  "idx:v2",
+  "idx:v3",
+  "idx:v4",
+  "idx:v4.5",
+]
+
+[[support]]
+dialect = "idx:v2"
+read = "detected"
+write = "none"
+reason = "Content detection, flat container inspection, bounded header/unit/transaction parsing, 2D profile/extrusion/placement lowering into CADIR, and explicit losses for IDX v2.x. No committed real-file fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "idx:v3"
+read = "detected"
+write = "none"
+reason = "Content detection, flat container inspection, bounded header/unit/transaction parsing, 2D profile/extrusion/placement lowering into CADIR, and explicit losses for IDX v3.x. No committed real-file fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "idx:v4"
+read = "detected"
+write = "none"
+reason = "Content detection, flat container inspection, bounded header/unit/transaction parsing, 2D profile/extrusion/placement lowering into CADIR, and explicit losses for IDX v4.0. No committed real-file fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "idx:v4.5"
+read = "detected"
+write = "none"
+reason = "Content detection, flat container inspection, bounded header/unit/transaction parsing, 2D profile/extrusion/placement lowering into CADIR, and explicit losses for IDX v4.5. No committed real-file fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "idx:unknown"
+read = "unclassified-recovered"
+write = "none"
+reason = "An `<EDMDDataSet>` XML document whose `<Header>/<Version>` is absent or outside 2.x..4.5 is recovered under `idx:unknown` using the v4.5 grammar with an explicit `idx:header.unknown-version` loss."
+
+
+# --------------------------------------------------------------------------
+# openscad
+# --------------------------------------------------------------------------
+
+[format.openscad]
+level = 0
+scored = ["openscad:csg", "openscad:scad"]
+
+[[support]]
+dialect = "openscad:csg"
+read = "detected"
+write = "none"
+reason = "Content detection, bounded recursive-descent CSG parsing, rigid primitive and boolean feature lowering, polyhedron tessellation lowering with affine transform and winding handling, external import asset recording, and explicit unit/pending losses. No evaluation of real files is recorded in docs/evaluations.toml, so the dialect row remains detected."
+
+[[support]]
+dialect = "openscad:scad"
+read = "detected"
+write = "none"
+reason = "Content detection, bounded recursive-descent script parsing, top-level parameter evaluation and lowering into CADIR design parameters, module/function/include/control native record retention, rigid primitive/boolean/polyhedron lowering, external asset recording, and explicit procedural/unit/pending losses. No evaluation of real files is recorded in docs/evaluations.toml, so the dialect row remains detected."
+
+[[support]]
+dialect = "openscad:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`openscad:unknown` means no OpenSCAD .csg or .scad source syntax matched.
+Detection returns Confidence::No and the forced codec path returns WrongFormat"""
+
+
+# --------------------------------------------------------------------------
+# u3d
+# --------------------------------------------------------------------------
+
+[format.u3d]
+level = 0
+scored = ["u3d:stream", "u3d:pdf-3d"]
+
+[[support]]
+dialect = "u3d:stream"
+read = "detected"
+write = "none"
+reason = """
+Standalone ECMA-363 U3D stream detection, File Header and 4-byte-aligned block
+framing, modifier-chain expansion, key-value metadata extraction, scene-node
+hierarchy and uncompressed CLOD base mesh decoding, and typed losses for
+arithmetic-coded continuations, progressive refinement, point/line sets,
+shading resources, and unsupported modifiers or blocks. No committed binary
+fixture backs a higher dialect row score."""
+
+[[support]]
+dialect = "u3d:pdf-3d"
+read = "detected"
+write = "none"
+reason = """
+3D PDF detection (excluding ordinary 2D PDFs and PRC-only 3D PDFs), bounded
+extraction of raw and FlateDecode embedded U3D streams (both /Subtype /U3D 3D
+streams and embedded-file U3D payloads), ECMA-363 block/metadata/scene/mesh
+decoding, and typed losses. No committed binary fixture backs a higher dialect
+row score."""
+
+[[support]]
+dialect = "u3d:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`u3d:unknown` means neither a standalone U3D stream nor a 3D PDF with embedded
+U3D matched. Detection returns Confidence::No and the forced codec path returns
+WrongFormat."""
+
+
+# --------------------------------------------------------------------------
+# qif
+# --------------------------------------------------------------------------
+
+[format.qif]
+level = 0
+scored = [
+  "qif:3.0",
+  "qif:2.1",
+  "qif:2.0",
+]
+
+[[support]]
+dialect = "qif:3.0"
+read = "detected"
+write = "none"
+reason = "Content detection, Header/FileUnits metadata extraction, Product hierarchy and transforms, ASCII SurfaceMesh/FaceMesh tessellations, point clouds, PMI/GD&T and metrology inventories, and explicit pending losses for QIF 3.0. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "qif:2.1"
+read = "detected"
+write = "none"
+reason = "Content detection, Header/FileUnits metadata extraction, Product hierarchy, mesh/point-cloud lowering, PMI/metrology inventories, and explicit pending losses for QIF 2.1. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "qif:2.0"
+read = "detected"
+write = "none"
+reason = "Content detection, Header/FileUnits metadata extraction, Product hierarchy, mesh/point-cloud lowering, PMI/metrology inventories, and explicit pending losses for QIF 2.0. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "qif:unknown"
+read = "unclassified-recovered"
+write = "none"
+reason = "`qif:unknown` admits QIF XML documents with an unrecognized or absent `versionQIF` using the `qif:3.0` grammar and charges `qif/source.dialect-unverified`."
+
+
+# --------------------------------------------------------------------------
+# vda
+# --------------------------------------------------------------------------
+
+[format.vda]
+level = 0
+scored = ["vda:v1", "vda:v2"]
+
+[[support]]
+dialect = "vda:v1"
+read = "detected"
+write = "none"
+reason = "Content detection, 80-column ASCII framing inspection, HEADER metadata extraction, POINT/PSET/MDI/GROUP lowering, and exact power-basis to B-spline/NURBS conversion for CURVE and SURF."
+
+[[support]]
+dialect = "vda:v2"
+read = "detected"
+write = "none"
+reason = "Content detection, VDA-FS 2.0 HEADER/CIRCLE/CURVE/SURF/TMAT/TLIST/TRANS/COPY/SET/BEGINSET lowering, untrimmed FACE surface transfer, and explicit losses for CONS trimming loops, TOP adjacency, and standalone transforms."
+
+[[support]]
+dialect = "vda:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`vda:unknown` means no DIN 66301 VDA-FS ASCII statement grammar matched.
+Detection returns Confidence::No and the decoder refuses the input with
+WrongFormat.
+"""
+
+
+# --------------------------------------------------------------------------
+# svg
+# --------------------------------------------------------------------------
+
+[format.svg]
+level = 2
+inapplicable = [3, 4, 6, 7]
+scored = [
+  "svg:1.0",
+  "svg:1.1",
+  "svg:1.2",
+  "svg:2.0",
+]
+
+[[support]]
+dialect = "svg:1.0"
+read = "detected"
+write = "none"
+reason = "Content detection, physical unit and viewBox scaling, nested 2D transforms, bounded defs/use expansion, basic shapes, full W3C path grammar, and CADIR wire/sketch lowering with explicit non-geometric losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "svg:1.1"
+read = "detected"
+write = "none"
+reason = "Content detection, physical unit and viewBox scaling, nested 2D transforms, bounded defs/use expansion, basic shapes, full W3C path grammar, and CADIR wire/sketch lowering with explicit non-geometric losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "svg:1.2"
+read = "detected"
+write = "none"
+reason = "Content detection, physical unit and viewBox scaling, nested 2D transforms, bounded defs/use expansion, basic shapes, full W3C path grammar, and CADIR wire/sketch lowering with explicit non-geometric losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "svg:2.0"
+read = "detected"
+write = "none"
+reason = "Content detection, physical unit and viewBox scaling, nested 2D transforms, bounded defs/use expansion, basic shapes, full W3C path grammar, and CADIR wire/sketch lowering with explicit non-geometric losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "svg:unknown"
+read = "unclassified-recovered"
+write = "none"
+reason = "An `<svg>` document declaring an unrecognized `version` attribute recovers under `svg:unknown` using the `svg:2.0` grammar with an explicit `svg/version.unknown` loss."

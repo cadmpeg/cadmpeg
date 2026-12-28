@@ -264,7 +264,7 @@
         }
       ],
       "notes": [
-        "SPLMSSTR container: file tag 0, footer offset 184, 1 HEADER and 0 FOOTER directory entry/ies, fingerprint 00000000",
+        "SPLMSSTR container: part offset 76, footer offset 184, 1 HEADER and 0 FOOTER directory entry/ies, checksum 8c58c52a",
         "embedded streams: 0 partition, 0 deltas, 0 plain (cached body), 0 preview/non-Parasolid",
         "NX object model: 0 of 1 bounded offset-store control block(s) have an admitted complete grammar",
         "NX object model: 1 indexed section(s), 0 ID-bounded entity record(s), 3 offset-only data block(s)"
@@ -316,7 +316,7 @@
       },
       "codec_digests": {},
       "content_digest": "<elided: digest over tolerantly compared geometry>",
-      "decode_digest": "0556501ffba2d7d2b8f21c35398dff3f6d52cd0932ba3cc4dc54fd9c0ae83397",
+      "decode_digest": "3ce2b6f97509e6a38c8a2b4c8b25fb8117e9f190b95a2dc011cf744f8d37c488",
       "file_digests": {},
       "retained_records": {
         "nx:om-section-0:block#0": {
@@ -390,7 +390,7 @@
     },
     "losses": [],
     "notes": [
-      "SPLMSSTR container: file tag 0, footer offset 184, 1 HEADER and 0 FOOTER directory entry/ies, fingerprint 00000000",
+      "SPLMSSTR container: part offset 76, footer offset 184, 1 HEADER and 0 FOOTER directory entry/ies, checksum 8c58c52a",
       "embedded streams: 0 partition, 0 deltas, 0 plain (cached body), 0 preview/non-Parasolid",
       "NX object model: 0 of 1 bounded offset-store control block(s) have an admitted complete grammar",
       "NX object model: 1 indexed section(s), 0 ID-bounded entity record(s), 3 offset-only data block(s)"

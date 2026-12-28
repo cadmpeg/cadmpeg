@@ -1465,6 +1465,7 @@ fn stage_type128_entry(
         );
         return Ok((losses, None));
     }
+    let (u_knot_start, v_knot_start) = (u_knot_fields.start, v_knot_fields.start);
     let weight_start = weights.start;
     let collect_numbers = |fields: Range<usize>| -> Option<Vec<FiniteReal>> {
         fields
@@ -1527,42 +1528,13 @@ fn stage_type128_entry(
     };
     let precision = global.real_precision();
     let uncertainty = |index: usize, value: f64| record.number_uncertainty(index, value, precision);
-    let equal_within_significance =
-        |left_index: usize, left: f64, right_index: usize, right: f64| {
-            (left - right).abs() <= uncertainty(left_index, left) + uncertainty(right_index, right)
-        };
-    let equal_weights = native_weights.first().is_some_and(|first| {
-        native_weights.iter().enumerate().all(|(offset, weight)| {
-            equal_within_significance(
-                weight_start,
-                first.get(),
-                weight_start + offset,
-                weight.get(),
-            )
-        })
-    });
-    let declared_polynomial = flags[2] == Some(1);
-    if declared_polynomial && !equal_weights {
-        super::push_attributed_loss(
-            &mut losses,
-            entry,
-            crate::loss::IgesLossCode::SplineClaimRecovered,
-            format_args!("polynomial surface has unequal weights"),
-        );
-    }
-    if !declared_polynomial && equal_weights {
-        super::push_attributed_loss(
-            &mut losses,
-            entry,
-            crate::loss::IgesLossCode::SplineClaimRecovered,
-            format_args!("rational surface has equal weights but PROP3 declares rational"),
-        );
-    }
-    let polynomial = native_weights.first().is_some_and(|first| {
-        native_weights
-            .iter()
-            .all(|weight| weight.get() == first.get())
-    });
+    let polynomial = super::geometry::check_spline_weight_claim(
+        (record, entry),
+        (weight_start, flags[2] == Some(1), "surface"),
+        &native_weights,
+        precision,
+        &mut losses,
+    );
     let Some(native_poles) = collect_numbers(poles) else {
         super::push_geometry_loss(
             &mut losses,
@@ -1583,27 +1555,32 @@ fn stage_type128_entry(
     };
     let clamp_range = |start_index: usize,
                        values: [FiniteReal; 2],
+                       domain_indices: [usize; 2],
                        domain: [FiniteReal; 2]|
      -> Option<IncreasingParameterInterval> {
         let mut clamped = values;
         for (offset, bound) in clamped.iter_mut().enumerate() {
-            let uncertainty =
-                record.number_uncertainty(start_index + offset, bound.get(), precision);
+            let bound_uncertainty = uncertainty(start_index + offset, bound.get());
             if bound.get() < domain[0].get()
-                && super::geometry::DeclaredInterval::around(bound.get(), uncertainty)
-                    .contains(domain[0].get())
+                && (domain[0].get() - bound.get()).abs()
+                    <= bound_uncertainty + uncertainty(domain_indices[0], domain[0].get())
             {
                 *bound = domain[0];
             } else if bound.get() > domain[1].get()
-                && super::geometry::DeclaredInterval::around(bound.get(), uncertainty)
-                    .contains(domain[1].get())
+                && (bound.get() - domain[1].get()).abs()
+                    <= bound_uncertainty + uncertainty(domain_indices[1], domain[1].get())
             {
                 *bound = domain[1];
             }
         }
         IncreasingParameterInterval::between(clamped[0], clamped[1])
     };
-    let Some(u_range) = clamp_range(range_start, [ranges[0], ranges[1]], u_domain) else {
+    let Some(u_range) = clamp_range(
+        range_start,
+        [ranges[0], ranges[1]],
+        [u_knot_start + u_degree_usize, u_knot_start + u_count],
+        u_domain,
+    ) else {
         super::push_geometry_loss(
             &mut losses,
             entry,
@@ -1612,7 +1589,12 @@ fn stage_type128_entry(
         );
         return Ok((losses, None));
     };
-    let Some(v_range) = clamp_range(range_start + 2, [ranges[2], ranges[3]], v_domain) else {
+    let Some(v_range) = clamp_range(
+        range_start + 2,
+        [ranges[2], ranges[3]],
+        [v_knot_start + v_degree_usize, v_knot_start + v_count],
+        v_domain,
+    ) else {
         super::push_geometry_loss(
             &mut losses,
             entry,

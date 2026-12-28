@@ -571,3 +571,61 @@ fn ruled_surface_joins_reversed_composite_rail_within_file_resolution() {
         within.report().losses
     );
 }
+
+#[test]
+fn decode_clamps_type128_parameter_range_by_combined_uncertainty() {
+    let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,7Hproduct,1.0,2,2HMM,1,1.0,15H20260714.000000,0.00000001,1000.0,6Hauthor,3Horg,11,0,15H20260714.000000;";
+    for (u_start, expect_extended) in [("0.1234562", false), ("0.1234555", true)] {
+        let parameters = format!(
+            "128,1,1,1,1,0,0,1,0,0,0.123457,0.123457,1,1,0,0,1,1,1,1,1,1,0,0,0,1,0,0,0,1,0,1,1,0,{u_start},1,0,1;"
+        );
+        let result = decode(owned_test_file_with_global(
+            &[OwnedTestEntity::new(128, 0, "SURF", "00000000", parameters)],
+            global,
+        ));
+        assert_eq!(
+            result.ir().geometry.surfaces.len(),
+            1,
+            "{u_start}: losses={:#?}",
+            result.report().losses
+        );
+        let extended = result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == IgesLossCode::SplineDomainExtended.kind());
+        assert_eq!(
+            extended,
+            expect_extended,
+            "{u_start}: losses={:#?}",
+            result.report().losses
+        );
+    }
+}
+
+#[test]
+fn decode_recognizes_high_precision_type128_rational_weight_claim() {
+    let global = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,7Hproduct,1.0,2,2HMM,1,1.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,15H20260714.000000;";
+    for (weights, expect_loss) in [
+        ("1.00000339027301,0.999998869909,1.,1.", false),
+        ("1.,0.999999999999998,1.,1.", true),
+    ] {
+        let parameters = format!(
+            "128,1,1,1,1,0,0,0,0,0,0,0,1,1,0,0,1,1,{weights},0,0,0,1,0,0,1,0,1,1,0,1,0,1,0,1;"
+        );
+        let result = decode(owned_test_file_with_global(
+            &[OwnedTestEntity::new(128, 0, "SURF", "00000000", parameters)],
+            global,
+        ));
+        assert_eq!(result.ir().geometry.surfaces.len(), 1, "{weights}");
+        let claimed = result.report().losses.iter().any(|loss| {
+            loss.code == IgesLossCode::SplineClaimRecovered.kind() && loss.message.contains("PROP3")
+        });
+        assert_eq!(
+            claimed,
+            expect_loss,
+            "{weights}: losses={:#?}",
+            result.report().losses
+        );
+    }
+}

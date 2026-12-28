@@ -157,14 +157,6 @@ the embedded streams.
 `0x08` of each `UG_PART/UG_PART` payload with the release that saved it and
 with the schema token of its Parasolid streams.
 
-### PS-39. SPLMSSTR header `file_tag` and gap bytes
-
-**Question.** What do the `file_tag` u24 at `0x09..0x0b` and the two bytes at `0x17..0x18` encode?
-
-**Known.** `siemens_nx.md` §2 states the file tag as a complexity measure. `container.rs` retains it as an unmapped unsigned 24-bit value. The gap bytes are unassigned; the parser skips them.
-
-**Need.** We must know the value domains to preserve release or complexity signals and to detect header corruption from the bytes.
-
 ### PS-40. Clear and text-wrapped sections in one payload
 
 **Question.** Can one `UG_PART/UG_PART` payload hold both clear sections and text-wrapped sections, and where does a clear section end when a text-wrapped section follows it?

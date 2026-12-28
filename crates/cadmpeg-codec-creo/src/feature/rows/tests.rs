@@ -306,6 +306,22 @@ fn schema_prefix_requires_complete_class_and_close() {
 }
 
 #[test]
+fn section_owner_rows_retain_unlisted_datum_prototypes_and_refuse_truncated_heads() {
+    let bytes = b"#ND:0:AllFeatur:0\n\x28\x00\x00\xe3\xf6\x83\x95\xe1\x01\xe0\x00dtm_id_tab\0\xf8\x01\xf7\x4f\xfb\xe2\xe0\x01dtm_id\0\x29\xe3\x32\x00\x00\xe3\xf6\x83\x95\xe1\x01\xf8\x01\xf7\x4f\xfb\xe2\xf7\x50\x33\xf6";
+    let rows = super::section_owner_rows(bytes, 0);
+    let tables = super::geometry_tables(&rows).expect("datum tables");
+    assert_eq!(
+        tables
+            .iter()
+            .filter_map(|table| table.kind.datum_ids().map(|ids| (table.feature_id, ids)))
+            .collect::<Vec<_>>(),
+        [(40, &[41][..]), (50, &[51][..])]
+    );
+    let truncated = super::section_owner_rows(b"\x28\x00\x00\xe3\xf6\x83", 0);
+    assert!(truncated.is_empty());
+}
+
+#[test]
 fn row_spans_stops_retained_row_at_dropped_duplicate_row() {
     let mut payload = Vec::new();
     let row = |id: u8, class: u8| {

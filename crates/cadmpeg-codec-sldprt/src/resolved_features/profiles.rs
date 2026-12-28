@@ -241,6 +241,32 @@ impl ExactProfiles {
         in_span(lists, span, |list, at| list.at < at)
     }
 
+    /// The closing words of the one surface feature in `span` of the lane
+    /// `lane`.
+    pub(crate) fn surface_words(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<crate::carchive::surface_words::SurfaceWords> {
+        let words = self.walks.get(lane)?.surfaces.words.iter();
+        let mut words = words.filter(|(end, _)| span.start < *end && *end <= span.end);
+        let (_, first) = words.next()?;
+        words.next().is_none().then_some(*first)
+    }
+
+    /// The boxes of pieces in `span` of the lane `lane`, in stream order.
+    pub(crate) fn piece_boxes(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> &[crate::carchive::surface_words::PieceBox] {
+        let surfaces = self.walks.get(lane).map(|walk| &walk.surfaces);
+        let boxes = surfaces.map_or(&[][..], |surfaces| surfaces.boxes.as_slice());
+        let first = boxes.partition_point(|piece| piece.at < span.start);
+        let last = boxes.partition_point(|piece| piece.at < span.end);
+        boxes.get(first..last).unwrap_or_default()
+    }
+
     pub(crate) fn thin_wall(&self, lane: &str, span: &std::ops::Range<usize>) -> Option<u32> {
         self.word(lane, span, |walk| &walk.thin_walls)
     }
@@ -2454,6 +2480,10 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 .map(|marker| (marker.offset(), marker.id()))
                 .collect::<HashMap<_, _>>();
             let owns = |at: usize| object_marker_ids.contains_key(&u64_from_index(at));
+            let in_object = |at: usize| {
+                let offset = u64_from_index(at);
+                owns(at) || (start..end).contains(&offset) && !marker_offsets.contains(offset)
+            };
             let reads_from_record = |marker: &SketchInputEntity| {
                 index_from_u64(marker.offset())
                     .and_then(|offset| {
@@ -3330,7 +3360,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     &lane.native_payload,
                     record_lists,
                     offset,
-                    &owns,
+                    &in_object,
                     &project_coordinates,
                     ChordTest::Required,
                     classes,
@@ -3352,9 +3382,10 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                     .endpoints
                     .into_iter()
                     .flatten()
-                    .filter_map(|at| object_marker_ids.get(&u64_from_index(at)))
-                    .map(|id| (*id).to_owned())
-                    .collect();
+                    .map(|at| object_marker_ids.get(&u64_from_index(at)))
+                    .map(|id| id.map(|id| (*id).to_owned()))
+                    .collect::<Option<Vec<_>>>()
+                    .unwrap_or_default();
                 let Some(bit) = listed.construction else {
                     continue;
                 };

@@ -39,6 +39,16 @@ pub(super) enum Checked {
     Unread,
 }
 
+/// What shows the regions that are compared with the stored rings.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ShownBy {
+    /// The faces of one state, or the regions that they certify.
+    Faces,
+    /// The material that the step changes, read over every region of the
+    /// Sketch.
+    Material,
+}
+
 #[derive(Default)]
 struct Stored {
     outline: FastSet<SketchEntityId>,
@@ -194,7 +204,7 @@ pub(super) fn of_extrude(
     operand: Option<&DesignSketchProfileOperand>,
     scope: &DesignParameterScope,
     sketch: &Sketch,
-    selection: &SketchCurveSelectionResolution<'_>,
+    (selection, shown_by): (&SketchCurveSelectionResolution<'_>, ShownBy),
     resolution: ScopedExtrudeProfileResolution<'_>,
 ) -> Result<Checked, CodecError> {
     let work = resolution.profile_work.with_isolated_flags();
@@ -202,10 +212,15 @@ pub(super) fn of_extrude(
         profile_work: &work,
         ..resolution
     };
-    let stored = match operand {
+    let mut stored = match operand {
         Some(operand) => of_operand(scope, operand, sketch, selection, rings)?,
         None => of_group(scope, sketch, selection, rings)?,
     };
+    // An edit can draw a curve again in the other direction. The material shows
+    // the side by itself.
+    if let (Some(stored), ShownBy::Material) = (&mut stored, shown_by) {
+        stored.sides.clear();
+    }
     resolution.profile_work.note_skips_of(&work);
     match stored {
         Some(stored) if stored.complete => compare(shown, stored, sketch, resolution),
@@ -831,6 +846,20 @@ fn runs_inside(
     sketch: &Sketch,
     resolution: ScopedExtrudeProfileResolution<'_>,
 ) -> Result<Option<bool>, CodecError> {
+    let segment = boundary_use_carrier(use_, resolution.entities, Some(resolution.profile_work));
+    match segment {
+        Some(segment) => is_inside(segment.middle(), region, sketch, resolution),
+        None => Ok(None),
+    }
+}
+
+/// Whether `point` lies inside `region` and not on its boundary.
+pub(super) fn is_inside(
+    point: Point2,
+    region: &SketchProfileRegion,
+    sketch: &Sketch,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<Option<bool>, CodecError> {
     let carrier = |use_: &SketchProfileBoundaryUse| {
         boundary_use_carrier(use_, resolution.entities, Some(resolution.profile_work))
     };
@@ -841,17 +870,16 @@ fn runs_inside(
             .map(carrier)
             .collect::<Option<Vec<_>>>()
     });
-    let (Some(segment), Some(around)) = (carrier(use_), around) else {
+    let Some(around) = around else {
         return Ok(None);
     };
-    let middle = segment.middle();
     if around
         .iter()
-        .any(|segment| segment.distance(middle) <= resolution.linear_tolerance)
+        .any(|segment| segment.distance(point) <= resolution.linear_tolerance)
     {
         return Ok(Some(false));
     }
-    contains(region, middle, sketch, resolution)
+    contains(region, point, sketch, resolution)
 }
 
 fn holds_outline(

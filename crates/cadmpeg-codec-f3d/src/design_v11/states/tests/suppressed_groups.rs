@@ -42,6 +42,7 @@ fn an_admitted_suppressed_group_scope_keeps_the_preceding_evaluation() {
             cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
         );
         let reader = Reader {
+            pose_gap: &mut None,
             workers: 1,
             projected_ends: 0,
             ctx,

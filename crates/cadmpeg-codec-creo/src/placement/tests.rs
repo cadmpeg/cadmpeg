@@ -32,6 +32,7 @@ use crate::feature::entity::FeatureEntityTableEntry;
 use crate::surface::SurfaceParameterRecord;
 
 const NO_SOURCES: PlacementSources<'static> = PlacementSources {
+    feature_rows: &[],
     datums: &[],
     surface_rows: &[],
     model_planes: &[],

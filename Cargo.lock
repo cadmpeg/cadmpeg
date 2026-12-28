@@ -383,6 +383,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-dwf"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "roxmltree",
+]
+
+[[package]]
 name = "cadmpeg-codec-dwg"
 version = "0.7.18"
 dependencies = [
@@ -466,6 +478,30 @@ dependencies = [
  "serde_json",
  "sha2",
  "zip",
+]
+
+[[package]]
+name = "cadmpeg-codec-idf"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "serde_json",
+]
+
+[[package]]
+name = "cadmpeg-codec-idx"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "roxmltree",
 ]
 
 [[package]]
@@ -567,6 +603,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "twox-hash",
 ]
 
 [[package]]
@@ -586,6 +623,19 @@ dependencies = [
  "serde_json",
  "thiserror",
  "zip",
+]
+
+[[package]]
+name = "cadmpeg-codec-openscad"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -637,6 +687,18 @@ dependencies = [
  "cadmpeg-test-support",
  "roxmltree",
  "serde_json",
+]
+
+[[package]]
+name = "cadmpeg-codec-qif"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "roxmltree",
 ]
 
 [[package]]
@@ -824,6 +886,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-svg"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "roxmltree",
+ "serde_json",
+]
+
+[[package]]
+name = "cadmpeg-codec-u3d"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "flate2",
+ "memchr",
+]
+
+[[package]]
 name = "cadmpeg-codec-usd"
 version = "0.7.18"
 dependencies = [
@@ -840,6 +928,17 @@ dependencies = [
  "serde_json",
  "unicode-ident",
  "zmij",
+]
+
+[[package]]
+name = "cadmpeg-codec-vda"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
 ]
 
 [[package]]
@@ -1072,11 +1171,14 @@ dependencies = [
  "cadmpeg-codec-cgr",
  "cadmpeg-codec-creo",
  "cadmpeg-codec-dgn",
+ "cadmpeg-codec-dwf",
  "cadmpeg-codec-dwg",
  "cadmpeg-codec-dxf",
  "cadmpeg-codec-edrawings",
  "cadmpeg-codec-f3d",
  "cadmpeg-codec-freecad",
+ "cadmpeg-codec-idf",
+ "cadmpeg-codec-idx",
  "cadmpeg-codec-ifc",
  "cadmpeg-codec-iges",
  "cadmpeg-codec-inventor",
@@ -1084,10 +1186,12 @@ dependencies = [
  "cadmpeg-codec-jt",
  "cadmpeg-codec-nx",
  "cadmpeg-codec-onshape",
+ "cadmpeg-codec-openscad",
  "cadmpeg-codec-plasticity",
  "cadmpeg-codec-pln",
  "cadmpeg-codec-prc",
  "cadmpeg-codec-pvz",
+ "cadmpeg-codec-qif",
  "cadmpeg-codec-rhino",
  "cadmpeg-codec-rvt",
  "cadmpeg-codec-sat",
@@ -1099,7 +1203,10 @@ dependencies = [
  "cadmpeg-codec-solidcraft",
  "cadmpeg-codec-solidedge",
  "cadmpeg-codec-step",
+ "cadmpeg-codec-svg",
+ "cadmpeg-codec-u3d",
  "cadmpeg-codec-usd",
+ "cadmpeg-codec-vda",
  "cadmpeg-codec-vwx",
  "cadmpeg-codec-wire",
  "cadmpeg-codec-xt",
@@ -1146,6 +1253,7 @@ dependencies = [
  "regex-automata",
  "serde_core",
  "syn 3.0.10",
+ "twox-hash",
  "windows-sys 0.61.2",
 ]
 

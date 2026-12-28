@@ -13,6 +13,9 @@
 //!
 //! `swTransform` is a 4x4 matrix for row vectors (`p' = p M`) in metres, and
 //! it places the instance relative to the assembly model that contains it.
+//!
+//! A document without this section can list its components in its configuration
+//! stream ([`listed`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -22,7 +25,7 @@ use cadmpeg_core::text::decimal_number;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Decoded;
 use cadmpeg_ir::design::container::{Container, Folder, OrderedKind};
-use cadmpeg_ir::design::feature::Feature;
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::ids::{IdentityKey, OccurrenceId, ProductDefinitionId};
@@ -51,6 +54,7 @@ use self::native::{
 use self::solved::{Arrangement, DisplayPlacements};
 
 mod joints;
+mod listed;
 mod mates;
 mod mirror;
 pub(crate) mod native;
@@ -79,6 +83,7 @@ pub(crate) struct AssemblyProjection {
     virtual_sites: Vec<(ProductDefinitionId, String, String)>,
     root_instances: Vec<mirror::RootInstance>,
     mirrors: Vec<mirror::ProjectedMirror>,
+    keeps_design: bool,
 }
 
 const PART_MODEL_ABSENT: [SldprtLossCode; 3] = [
@@ -131,6 +136,9 @@ impl AssemblyProjection {
                 )),
             );
         }
+        if self.keeps_design {
+            self.join_root(&mut decoded.ir);
+        }
         decoded
             .ir
             .model
@@ -174,7 +182,12 @@ impl AssemblyProjection {
             ExternalDocument::default(),
         )?;
         if let Some(root) = root.map(|root| root.id.clone()) {
-            state_mirrors(ctx, &mut decoded.ir, &root, self.mirrors)?;
+            let mirrors = if self.keeps_design {
+                type_mirrors(&mut decoded.ir, self.mirrors, &mut self.losses)
+            } else {
+                self.mirrors
+            };
+            state_mirrors(ctx, &mut decoded.ir, &root, mirrors)?;
         }
         if ctx.depth() != DecodeDepth::Geometry && !self.joints.is_empty() {
             state_joints(decoded, std::mem::take(&mut self.joints))?;
@@ -189,6 +202,39 @@ impl AssemblyProjection {
         )?;
         decoded.ir.finalize();
         Ok(())
+    }
+
+    /// Gives the components to the root definition that the design of the
+    /// document has, so that the document has one root. A body of a virtual
+    /// component stays with that component only.
+    fn join_root(&mut self, ir: &mut CadIr) {
+        let Some(root) = ir
+            .model
+            .product_definitions
+            .iter_mut()
+            .find(|definition| definition.is_root())
+        else {
+            return;
+        };
+        let Some(index) = self.definitions.iter().position(ProductDefinition::is_root) else {
+            return;
+        };
+        let assembly = self.definitions.remove(index);
+        root.occurrences.extend(assembly.occurrences);
+        if root.source_name.is_none() {
+            root.source_name = assembly.source_name;
+        }
+        let held = self
+            .definitions
+            .iter()
+            .flat_map(|definition| &definition.bodies)
+            .collect::<BTreeSet<_>>();
+        root.bodies.retain(|body| !held.contains(body));
+    }
+
+    /// Whether the design of the document is transferred beside its components.
+    pub(crate) fn keeps_design(&self) -> bool {
+        self.keeps_design
     }
 
     pub(crate) fn virtual_site_keys(&self) -> BTreeSet<String> {
@@ -252,6 +298,66 @@ impl AssemblyProjection {
     pub(crate) fn given_up(&self) -> &[GivenUpPart] {
         &self.given_up
     }
+}
+
+/// Gives the operands of the component mirrors to the features of the design
+/// that are these mirrors, and returns the mirrors without one. A mirror and
+/// its feature have the same name, which no other mirror has. A feature whose
+/// mirror has no operands keeps its native definition.
+fn type_mirrors(
+    ir: &mut CadIr,
+    mirrors: Vec<mirror::ProjectedMirror>,
+    losses: &mut Vec<LossNote>,
+) -> Vec<mirror::ProjectedMirror> {
+    let kind = format!("sldprt:{}", mirror::KEYWORD_TYPE);
+    let mut features = BTreeMap::<String, Option<&mut Feature>>::new();
+    for feature in &mut ir.design.features {
+        let FeatureOperation::Native { kind: own, .. } = &feature.definition.operation else {
+            continue;
+        };
+        if own.as_str() != kind {
+            continue;
+        }
+        if let Some(name) = feature.name.clone() {
+            features
+                .entry(name)
+                .and_modify(|feature| *feature = None)
+                .or_insert(Some(feature));
+        }
+    }
+    let mut names = BTreeMap::<Option<String>, usize>::new();
+    for mirror in &mirrors {
+        *names.entry(mirror.feature.name.clone()).or_default() += 1;
+    }
+    let mut left = Vec::new();
+    for mirror in mirrors {
+        let name = mirror.feature.name.as_ref();
+        let feature = name
+            .filter(|_| names.get(&mirror.feature.name) == Some(&1))
+            .and_then(|name| features.get_mut(name)?.as_mut());
+        match feature {
+            Some(feature) if mirror.untyped.is_none() => {
+                let values = feature
+                    .definition
+                    .operation
+                    .native_options_mut()
+                    .map(|options| options.keys().map(ToString::to_string).collect::<Vec<_>>())
+                    .unwrap_or_default();
+                if !values.is_empty() {
+                    losses.push(SldprtLossCode::DesignNativeValueOmitted.note(format!(
+                        "feature {}: the component mirror does not state its native value(s) {}.",
+                        feature.id,
+                        named(&values)
+                    )));
+                }
+                feature.definition = mirror.feature.definition;
+                feature.unstated = mirror.feature.unstated;
+            }
+            Some(_) => {}
+            None => left.push(mirror),
+        }
+    }
+    left
 }
 
 fn state_mirrors(
@@ -415,6 +521,8 @@ pub(crate) fn read(
             }
         } else if unwrapped == KEYWORDS_SECTION {
             keywords.get_or_insert(section.payload());
+        } else if unwrapped == listed::MANAGER_SECTION {
+            keep_payload(&mut configuration_payloads, unwrapped, section.payload());
         } else if let Some(index) = mate_list_index(unwrapped) {
             is_assembly = true;
             if contains(section.payload(), MATE_CLASS_TOKEN) {
@@ -426,9 +534,22 @@ pub(crate) fn read(
     if displays_differ {
         display = None;
     }
+    // Only its configuration stream tells that the document is an assembly. The
+    // features of its own are read as those of a part.
+    let keeps_design = !is_assembly;
+    is_assembly |= configuration_payloads.iter().any(|(name, payload)| {
+        name.strip_prefix(CONFIG_PREFIX)
+            .and_then(decimal_number::<u32>)
+            .is_some()
+            && payload.is_some_and(listed::is_assembly_stream)
+    });
     if !is_assembly {
         return Ok(None);
     }
+    let listed = tree
+        .is_none()
+        .then(|| sole_assembly_stream(scan, &configuration_payloads))
+        .flatten();
     let unreadable = format!(
         "The assembly document has no readable `{TREE_SECTION}` section. No occurrence, \
          placement, or component reference is transferred."
@@ -459,7 +580,18 @@ pub(crate) fn read(
         Some(None) => {
             NativeAssembly::structure_given_up(ctx, &trees, Cause::Unreadable, &unreadable)?
         }
-        None => NativeAssembly::structure_lost(unreadable),
+        None => match listed {
+            Some((index, configuration)) => read_listed(
+                ctx,
+                scan,
+                index,
+                configuration,
+                &configuration_payloads,
+                &virtual_sections,
+            )?,
+            None => None,
+        }
+        .unwrap_or_else(|| NativeAssembly::structure_lost(unreadable)),
     };
     if !embedded.is_empty() {
         native.push_loss(
@@ -546,6 +678,7 @@ pub(crate) fn read(
     }
     projection.mates = mates.records;
     projection.carries_parasolid = carries_parasolid;
+    projection.keeps_design = keeps_design;
     if ctx.wants(Product::ModelingHistory) {
         let listed = listed_mirrors(ctx, keywords, &mut projection.losses)?;
         projection.state_listed_mirrors(
@@ -554,6 +687,70 @@ pub(crate) fn read(
         );
     }
     Ok(Some(projection))
+}
+
+/// The configuration stream of an assembly document that has one, with its
+/// index. The stream of a document that states another active configuration is
+/// not the one to read.
+fn sole_assembly_stream<'a>(
+    scan: &ContainerScan<'_>,
+    payloads: &NamedPayloads<'a>,
+) -> Option<(usize, &'a [u8])> {
+    let (index, payload) = sole(payloads.iter().filter_map(|(name, payload)| {
+        let index = decimal_number::<usize>(name.strip_prefix(CONFIG_PREFIX)?)?;
+        Some((index, *payload))
+    }))?;
+    let active = match crate::container::active_configuration_index(scan) {
+        Some(active) => active == index,
+        None => !crate::container::has_manifest_configuration_rows(scan),
+    };
+    let payload = payload.filter(|payload| active && listed::is_assembly_stream(payload))?;
+    Some((index, payload))
+}
+
+/// The components of the document from its only configuration stream.
+fn read_listed(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan<'_>,
+    index: usize,
+    configuration: &[u8],
+    payloads: &NamedPayloads<'_>,
+    virtual_sections: &BTreeMap<String, Option<String>>,
+) -> Result<Option<NativeAssembly>, CodecError> {
+    let Some(version) = walk_version(scan, configuration) else {
+        return Ok(None);
+    };
+    let sections = listed::Sections {
+        configuration,
+        manager: payloads.get(listed::MANAGER_SECTION).copied().flatten(),
+        version,
+        virtual_components: virtual_sections,
+    };
+    let Some(mut native) = listed::read(ctx, sections)? else {
+        return Ok(None);
+    };
+    let others = crate::container::other_configuration_names(scan, index);
+    if !others.beside.is_empty() {
+        native.push_loss(
+            SldprtLossCode::AssemblyConfigurationsNotTransferred.note(format!(
+                "The components of {} other configuration(s) are not transferred: {}.",
+                others.beside.len(),
+                named(&others.beside)
+            )),
+        );
+    }
+    if !others.unresolved.is_empty() {
+        native.push_loss(
+            SldprtLossCode::AssemblyConfigurationsNotTransferred.note(format!(
+                "The document names {} configuration(s) without a readable index, and the \
+                 components of only one configuration are transferred: {}. It is not known which \
+                 one it is.",
+                others.unresolved.len(),
+                named(&others.unresolved)
+            )),
+        );
+    }
+    Ok(Some(native))
 }
 
 fn sole_index(sections: &[(u32, &[u8])]) -> Option<u32> {
