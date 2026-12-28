@@ -142,9 +142,9 @@ impl ProceduralChart<'_> {
 }
 
 #[derive(Default)]
-pub(super) struct RefineCache<'a> {
-    pub(super) span_hint: Option<(usize, usize)>,
-    pub(super) patch: Option<crate::canonical::column::LocalSurfacePatch<'a>>,
+pub(crate) struct RefineCache<'a> {
+    pub(crate) span_hint: Option<(usize, usize)>,
+    pub(crate) patch: Option<crate::canonical::column::LocalSurfacePatch<'a>>,
 }
 
 /// The foot of `point` on `chart` from `start`, whose points are exact to

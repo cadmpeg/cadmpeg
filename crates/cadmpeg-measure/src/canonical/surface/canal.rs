@@ -102,6 +102,18 @@ struct FrameCache {
     foot_hessians: Option<([Vector3; 2], [Rows; 2])>,
 }
 
+struct SupportCaches<'a, 'ir> {
+    second: &'a mut [Option<SecondPartials>; 2],
+    edge_charts: &'a [Option<CurveChart<'ir>>; 2],
+    patches: [&'a mut Option<crate::canonical::column::LocalSurfacePatch<'ir>>; 2],
+}
+
+struct FollowCache<'a, 'ir> {
+    second: &'a mut Option<SecondPartials>,
+    edge_chart: Option<&'a CurveChart<'ir>>,
+    patch: &'a mut Option<crate::canonical::column::LocalSurfacePatch<'ir>>,
+}
+
 impl Rates {
     fn is_finite(&self) -> bool {
         self.centre.is_finite()
@@ -454,7 +466,19 @@ impl<'ir> CanalChart<'ir> {
         seed: Option<[f64; 2]>,
     ) -> Measure<Foot> {
         let mut cache = RefineCache::default();
-        self.foot_with_cache(eval, index, x, seed, &mut cache)
+        self.foot_with_cache(eval, index, x, seed, None, &mut cache)
+    }
+
+    fn prebuild_edge_charts(&self) -> Measure<[Option<CurveChart<'ir>>; 2]> {
+        let c0 = match &self.supports[0] {
+            CanalSupport::Edge(curve) => Some(CurveChart::new(curve, self.placement)?),
+            CanalSupport::Surface(_) => None,
+        };
+        let c1 = match &self.supports[1] {
+            CanalSupport::Edge(curve) => Some(CurveChart::new(curve, self.placement)?),
+            CanalSupport::Surface(_) => None,
+        };
+        Ok([c0, c1])
     }
 
     fn foot_with_cache(
@@ -463,13 +487,21 @@ impl<'ir> CanalChart<'ir> {
         index: usize,
         x: Point3,
         seed: Option<[f64; 2]>,
+        edge_chart: Option<&CurveChart<'ir>>,
         cache: &mut RefineCache<'ir>,
     ) -> Measure<Foot> {
         let seed = seed.filter(|_| self.seeded(index));
         match &self.supports[index] {
             CanalSupport::Edge(curve) => {
-                let curve = CurveChart::new(curve, self.placement)?;
-                let t = nearest_parameter(eval, &curve, x, seed.map(|[t, _]| t))?;
+                let owned;
+                let curve = match edge_chart {
+                    Some(chart) => chart,
+                    None => {
+                        owned = CurveChart::new(curve, self.placement)?;
+                        &owned
+                    }
+                };
+                let t = nearest_parameter(eval, curve, x, seed.map(|[t, _]| t))?;
                 Ok(Foot {
                     point: curve.point(eval, t)?,
                     seed: [t, 0.0],
@@ -536,6 +568,7 @@ impl<'ir> CanalChart<'ir> {
         index: usize,
         centre: Point3,
         mut foot: Foot,
+        cache: &mut RefineCache<'ir>,
     ) -> Measure<Foot> {
         let CanalSupport::Surface(chart) = &self.supports[index] else {
             return Ok(foot);
@@ -554,7 +587,12 @@ impl<'ir> CanalChart<'ir> {
         let size = |[a, b]: [f64; 2]| a.abs().max(b.abs());
         let Some(second_partials) = (match foot.second {
             Some(second_partials) => Some(second_partials),
-            None => unless_skipped(chart.second_partials(eval, foot.seed[0], foot.seed[1]))?,
+            None => unless_skipped(chart.second_partials_with_patch(
+                eval,
+                foot.seed[0],
+                foot.seed[1],
+                &mut cache.patch,
+            ))?,
         }) else {
             return Ok(foot);
         };
@@ -579,7 +617,16 @@ impl<'ir> CanalChart<'ir> {
             foot.seed[0] - (j[2] * residual[0] - j[1] * residual[1]) / det,
             foot.seed[1] - (j[0] * residual[1] - j[1] * residual[0]) / det,
         ];
-        let next = match chart.partials(eval, seed[0], seed[1]) {
+        let next = match match chart {
+            Chart::Nurbs(nurbs) => nurbs.partials_with_patch(
+                eval,
+                seed[0],
+                seed[1],
+                &mut cache.span_hint,
+                &mut cache.patch,
+            ),
+            _ => chart.partials(eval, seed[0], seed[1]),
+        } {
             Ok(next) => next,
             Err(failure) if skipped(&failure) => {
                 foot.second = Some(second_partials);
@@ -616,16 +663,18 @@ impl<'ir> CanalChart<'ir> {
         seeds: [Option<[f64; 2]>; 2],
     ) -> Measure<(Frame, FrameCache)> {
         let spine = self.spine()?;
+        let edge_charts = self.prebuild_edge_charts()?;
         let mut support_caches = [RefineCache::default(), RefineCache::default()];
-        self.frame_with_spine(eval, &spine, t, seeds, &mut support_caches)
+        self.frame_with_spine(eval, &spine, &edge_charts, t, seeds, &mut support_caches)
     }
 
-    /// [`Self::frame_with_cache`] reusing an already constructed spine chart
-    /// and caller-owned support refine caches.
+    /// [`Self::frame_with_cache`] reusing an already constructed spine chart,
+    /// prebuilt edge support charts, and caller-owned support refine caches.
     fn frame_with_spine(
         &self,
         eval: &Eval<'_, '_>,
         spine: &CurveChart<'ir>,
+        edge_charts: &[Option<CurveChart<'ir>>; 2],
         t: f64,
         seeds: [Option<[f64; 2]>; 2],
         support_caches: &mut [RefineCache<'ir>; 2],
@@ -644,8 +693,22 @@ impl<'ir> CanalChart<'ir> {
         let seeded = [self.seeded(0), self.seeded(1)];
         for _ in 0..MAX_CANAL_CENTRE_STEPS {
             let feet = [
-                self.foot_with_cache(eval, 0, centre, seeds[0], &mut support_caches[0])?,
-                self.foot_with_cache(eval, 1, centre, seeds[1], &mut support_caches[1])?,
+                self.foot_with_cache(
+                    eval,
+                    0,
+                    centre,
+                    seeds[0],
+                    edge_charts[0].as_ref(),
+                    &mut support_caches[0],
+                )?,
+                self.foot_with_cache(
+                    eval,
+                    1,
+                    centre,
+                    seeds[1],
+                    edge_charts[1].as_ref(),
+                    &mut support_caches[1],
+                )?,
             ];
             let reseeded = [0, 1].map(|index| {
                 seeded[index] && seeds[index].map(bits) != Some(bits(feet[index].seed))
@@ -672,12 +735,18 @@ impl<'ir> CanalChart<'ir> {
                 && across > CANAL_PLANE_TURN_RELATIVE * distances[0].min(distances[1]) * length;
             let mut second_cache = [None, None];
             let hessians = if turns {
+                let [c0, c1] = support_caches;
+                let mut caches = SupportCaches {
+                    second: &mut second_cache,
+                    edge_charts,
+                    patches: [&mut c0.patch, &mut c1.patch],
+                };
                 self.distance_hessians_caching(
                     eval,
                     centre,
                     feet.map(|foot| foot.seed),
                     Some((feet.map(|foot| foot.point), distances)),
-                    &mut second_cache,
+                    &mut caches,
                 )?
             } else {
                 None
@@ -731,8 +800,8 @@ impl<'ir> CanalChart<'ir> {
         let (raw_feet, centre, converged_hessians) =
             converged.ok_or_else(|| no_value("the ball centre does not converge"))?;
         let feet = [
-            self.polished(eval, 0, centre, raw_feet[0])?,
-            self.polished(eval, 1, centre, raw_feet[1])?,
+            self.polished(eval, 0, centre, raw_feet[0], &mut support_caches[0])?,
+            self.polished(eval, 1, centre, raw_feet[1], &mut support_caches[1])?,
         ];
         let feet_unchanged = [0, 1].iter().all(|&index| {
             bits(feet[index].seed) == bits(raw_feet[index].seed)
@@ -905,10 +974,18 @@ impl<'ir> CanalChart<'ir> {
                 || (period.is_none()
                     && domain.is_some_and(|[start, end]| low < start || high > end))
         };
+        let edge_charts = self.prebuild_edge_charts()?;
         let mut support_caches = [RefineCache::default(), RefineCache::default()];
         let mut at = |param: f64| {
-            self.frame_with_spine(eval, &spine, param, centre.seeds, &mut support_caches)
-                .map(|(frame, _)| frame)
+            self.frame_with_spine(
+                eval,
+                &spine,
+                &edge_charts,
+                param,
+                centre.seeds,
+                &mut support_caches,
+            )
+            .map(|(frame, _)| frame)
         };
         Ok(if blocked(eval_t - h, eval_t + h) {
             let step = if blocked(eval_t, eval_t + 2.0 * h) {
@@ -1002,25 +1079,39 @@ impl<'ir> CanalChart<'ir> {
         cached_second: &[Option<SecondPartials>; 2],
     ) -> Measure<Option<([Vector3; 2], [Rows; 2])>> {
         let mut second_cache = *cached_second;
-        self.distance_hessians_caching(eval, centre, seeds, None, &mut second_cache)
+        let edge_charts = self.prebuild_edge_charts()?;
+        let mut p0 = None;
+        let mut p1 = None;
+        let mut caches = SupportCaches {
+            second: &mut second_cache,
+            edge_charts: &edge_charts,
+            patches: [&mut p0, &mut p1],
+        };
+        self.distance_hessians_caching(eval, centre, seeds, None, &mut caches)
     }
 
     /// [`Self::distance_hessians`], reusing known foot points and distances
-    /// when supplied and recording newly evaluated support second partials.
+    /// when supplied, prebuilt edge charts, caller-owned surface patches, and
+    /// recording newly evaluated support second partials.
     fn distance_hessians_caching(
         &self,
         eval: &Eval<'_, '_>,
         centre: Point3,
         seeds: [[f64; 2]; 2],
         known: Option<([Point3; 2], [f64; 2])>,
-        cached_second: &mut [Option<SecondPartials>; 2],
+        caches: &mut SupportCaches<'_, 'ir>,
     ) -> Measure<Option<([Vector3; 2], [Rows; 2])>> {
         let zero = Vector3::new(0.0, 0.0, 0.0);
         let mut normals = [zero; 2];
         let mut hessians: [Rows; 2] = [[zero; 3]; 2];
         for index in 0..2 {
+            let mut cache = FollowCache {
+                second: &mut caches.second[index],
+                edge_chart: caches.edge_charts[index].as_ref(),
+                patch: caches.patches[index],
+            };
             let Some((foot, follow)) =
-                self.follow_caching(eval, index, centre, seeds[index], &mut cached_second[index])?
+                self.follow_caching(eval, index, centre, seeds[index], &mut cache)?
             else {
                 return Ok(None);
             };
@@ -1054,7 +1145,13 @@ impl<'ir> CanalChart<'ir> {
         cached_second: Option<SecondPartials>,
     ) -> Measure<Option<(Point3, [Vector3; 3])>> {
         let mut slot = cached_second;
-        self.follow_caching(eval, index, centre, seed, &mut slot)
+        let mut patch = None;
+        let mut cache = FollowCache {
+            second: &mut slot,
+            edge_chart: None,
+            patch: &mut patch,
+        };
+        self.follow_caching(eval, index, centre, seed, &mut cache)
     }
 
     fn follow_caching(
@@ -1063,11 +1160,18 @@ impl<'ir> CanalChart<'ir> {
         index: usize,
         centre: Point3,
         seed: [f64; 2],
-        cached_second: &mut Option<SecondPartials>,
+        cache: &mut FollowCache<'_, 'ir>,
     ) -> Measure<Option<(Point3, [Vector3; 3])>> {
         match &self.supports[index] {
             CanalSupport::Edge(curve) => {
-                let curve = CurveChart::new(curve, self.placement)?;
+                let owned;
+                let curve = match cache.edge_chart {
+                    Some(chart) => chart,
+                    None => {
+                        owned = CurveChart::new(curve, self.placement)?;
+                        &owned
+                    }
+                };
                 let (point, tangent) = curve.point_and_tangent(eval, seed[0])?;
                 let Some(bend) = unless_skipped(curve.second_derivative(eval, seed[0]))? else {
                     return Ok(None);
@@ -1087,15 +1191,22 @@ impl<'ir> CanalChart<'ir> {
             }
             CanalSupport::Surface(chart) => {
                 let chart = chart.as_chart();
-                let second_partials = match *cached_second {
+                let second_partials = match *cache.second {
                     Some(second) => second,
-                    None => match unless_skipped(chart.second_partials(eval, seed[0], seed[1]))? {
-                        Some(second) => {
-                            *cached_second = Some(second);
-                            second
+                    None => {
+                        match unless_skipped(chart.second_partials_with_patch(
+                            eval,
+                            seed[0],
+                            seed[1],
+                            cache.patch,
+                        ))? {
+                            Some(second) => {
+                                *cache.second = Some(second);
+                                second
+                            }
+                            None => return Ok(None),
                         }
-                        None => return Ok(None),
-                    },
+                    }
                 };
                 let SecondPartials {
                     first,
@@ -1147,16 +1258,11 @@ impl<'ir> CanalChart<'ir> {
         };
         let axes = [along, FootAxis::Free];
         let noise = self.point_resolution(point);
+        let refine_cache = std::cell::RefCell::new(RefineCache::default());
         let attempt = |start: [f64; 2]| -> Measure<Option<[f64; 2]>> {
-            let Some((mut uv, reached)) = refine(
-                chart,
-                eval,
-                point,
-                start,
-                axes,
-                noise,
-                &mut RefineCache::default(),
-            )?
+            let mut cache = refine_cache.borrow_mut();
+            let Some((mut uv, reached)) =
+                refine(chart, eval, point, start, axes, noise, &mut cache)?
             else {
                 return Ok(None);
             };
@@ -1500,10 +1606,22 @@ mod tests {
                 .foot(&eval, 0, frame_cached.centre, frame_cached.seeds[0])
                 .unwrap();
             let polished = canal
-                .polished(&eval, 0, frame_cached.centre, raw_foot)
+                .polished(
+                    &eval,
+                    0,
+                    frame_cached.centre,
+                    raw_foot,
+                    &mut RefineCache::default(),
+                )
                 .unwrap();
             let polished_twice = canal
-                .polished(&eval, 0, frame_cached.centre, polished)
+                .polished(
+                    &eval,
+                    0,
+                    frame_cached.centre,
+                    polished,
+                    &mut RefineCache::default(),
+                )
                 .unwrap();
             for foot in [polished, polished_twice] {
                 saw_cached |= foot.second.is_some();
@@ -2093,13 +2211,21 @@ mod tests {
                 frame.centre.vector_from(feet[1].point).norm(),
             ];
             let mut slot = [None, None];
+            let edge_charts = [None, None];
+            let mut p0 = None;
+            let mut p1 = None;
+            let mut caches = SupportCaches {
+                second: &mut slot,
+                edge_charts: &edge_charts,
+                patches: [&mut p0, &mut p1],
+            };
             let (n_fast, h_fast) = canal
                 .distance_hessians_caching(
                     &eval,
                     frame.centre,
                     seeds,
                     Some((feet.map(|f| f.point), distances)),
-                    &mut slot,
+                    &mut caches,
                 )
                 .unwrap()
                 .unwrap();

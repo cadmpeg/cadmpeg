@@ -342,7 +342,7 @@ impl<'ir> NurbsChart<'ir> {
     }
 
     #[inline]
-    pub(super) fn partials_with_patch(
+    pub(crate) fn partials_with_patch(
         &self,
         eval: &Eval<'_, '_>,
         u: f64,
@@ -402,22 +402,24 @@ impl<'ir> NurbsChart<'ir> {
         Ok(self.evaluated_partials(eval, u, v)?.point)
     }
 
-    fn second_partials(
+    pub(super) fn second_partials_with_patch(
         &self,
         eval: &Eval<'_, '_>,
         u: f64,
         v: f64,
+        patch: &mut Option<super::column::LocalSurfacePatch<'ir>>,
     ) -> Measure<Option<SecondPartials>> {
         if self.evaluation.is_some() {
             return Ok(None);
         }
         let [u, v] = self.in_domain([u, v]);
-        if let Some(fast) = super::column::nurbs_surface_second_partials_fast(
+        if let Some(fast) = super::column::nurbs_surface_second_partials_fast_patched(
             eval,
             self.surface,
             u,
             v,
             &self.placement,
+            patch,
         )? {
             return Ok(Some(fast));
         }
@@ -437,6 +439,7 @@ impl<'ir> NurbsChart<'ir> {
         point: Point3,
         seed: [f64; 2],
         span_hint: &mut Option<(usize, usize)>,
+        patch: &mut Option<super::column::LocalSurfacePatch<'ir>>,
     ) -> Measure<Option<([f64; 2], Partials, f64)>> {
         let [Some(u), Some(v)] = seed.map(FiniteReal::new) else {
             return Ok(None);
@@ -459,12 +462,11 @@ impl<'ir> NurbsChart<'ir> {
                 && self.surface.v_count() == 2
                 && self.surface.u_count()
                     == usize::try_from(self.surface.u_degree()).unwrap_or(0) + 1));
-        let mut patch: Option<super::column::LocalSurfacePatch<'ir>> = None;
         let foot = surface_foot(&search, point, [u, v], |[u, v], _| {
             let partials = if direct_poly_linear {
                 self.partials_with_hint(eval, u.get(), v.get(), span_hint)?
             } else {
-                self.partials_with_patch(eval, u.get(), v.get(), span_hint, &mut patch)?
+                self.partials_with_patch(eval, u.get(), v.get(), span_hint, patch)?
             };
             Ok::<_, MeasureFailure>(FinitePoint3::new(partials.point).map(|point| {
                 FootJet {
@@ -493,9 +495,10 @@ impl<'ir> NurbsChart<'ir> {
         seed: Option<[f64; 2]>,
         tolerance: f64,
         span_hint: &mut Option<(usize, usize)>,
+        patch: &mut Option<super::column::LocalSurfacePatch<'ir>>,
     ) -> Measure<Option<([f64; 2], Partials)>> {
         if let (Some(seed), None) = (seed, &self.evaluation) {
-            let foot = self.foot(eval, point, self.in_domain(seed), span_hint)?;
+            let foot = self.foot(eval, point, self.in_domain(seed), span_hint, patch)?;
             if let Some((uv, partials, distance)) = foot {
                 if distance <= tolerance {
                     return Ok(Some((uv, partials)));
@@ -520,7 +523,7 @@ impl<'ir> NurbsChart<'ir> {
             return Ok(None);
         };
         let found = found.get();
-        let foot = self.foot(eval, point, [found.u, found.v], span_hint)?;
+        let foot = self.foot(eval, point, [found.u, found.v], span_hint, patch)?;
         Ok(foot.map(|(uv, partials, _)| (uv, partials)))
     }
 
@@ -532,8 +535,9 @@ impl<'ir> NurbsChart<'ir> {
         tolerance: f64,
     ) -> Measure<Option<[f64; 2]>> {
         let mut span_hint = None;
+        let mut patch = None;
         Ok(self
-            .invert_with_partials(eval, point, seed, tolerance, &mut span_hint)?
+            .invert_with_partials(eval, point, seed, tolerance, &mut span_hint, &mut patch)?
             .map(|(uv, _)| uv))
     }
 }
@@ -617,7 +621,7 @@ fn distinct_knots(knots: &[f64]) -> usize {
     knots.windows(2).filter(|pair| pair[0] != pair[1]).count() + usize::from(!knots.is_empty())
 }
 
-impl Chart<'_> {
+impl<'ir> Chart<'ir> {
     pub(crate) fn isoline_breaks(&self, axis: usize) -> (&[f64], f64) {
         match self {
             Self::Nurbs(nurbs) => {
@@ -723,14 +727,26 @@ impl Chart<'_> {
         Ok((!rejected(partials.point)).then_some(partials))
     }
 
+    #[cfg(test)]
     pub(crate) fn second_partials(
         &self,
         eval: &Eval<'_, '_>,
         u: f64,
         v: f64,
     ) -> Measure<Option<SecondPartials>> {
+        let mut patch = None;
+        self.second_partials_with_patch(eval, u, v, &mut patch)
+    }
+
+    pub(super) fn second_partials_with_patch(
+        &self,
+        eval: &Eval<'_, '_>,
+        u: f64,
+        v: f64,
+        patch: &mut Option<super::column::LocalSurfacePatch<'ir>>,
+    ) -> Measure<Option<SecondPartials>> {
         match self {
-            Self::Nurbs(nurbs) => nurbs.second_partials(eval, u, v),
+            Self::Nurbs(nurbs) => nurbs.second_partials_with_patch(eval, u, v, patch),
             Self::Procedural(_) | Self::Canal(_) => Ok(None),
             analytic => Ok(analytic.closed_second_partials(u, v)),
         }
@@ -959,9 +975,33 @@ impl Chart<'_> {
         tolerance: f64,
         span_hint: &mut Option<(usize, usize)>,
     ) -> Measure<Option<([f64; 2], Option<Partials>)>> {
+        let mut cache = procedural::RefineCache {
+            span_hint: *span_hint,
+            patch: None,
+        };
+        let found = self.invert_with_partials_cached(eval, point, seed, tolerance, &mut cache)?;
+        *span_hint = cache.span_hint;
+        Ok(found)
+    }
+
+    pub(crate) fn invert_with_partials_cached(
+        &self,
+        eval: &Eval<'_, '_>,
+        point: Point3,
+        seed: Option<[f64; 2]>,
+        tolerance: f64,
+        cache: &mut procedural::RefineCache<'ir>,
+    ) -> Measure<Option<([f64; 2], Option<Partials>)>> {
         match self {
             Self::Nurbs(nurbs) => Ok(nurbs
-                .invert_with_partials(eval, point, seed, tolerance, span_hint)?
+                .invert_with_partials(
+                    eval,
+                    point,
+                    seed,
+                    tolerance,
+                    &mut cache.span_hint,
+                    &mut cache.patch,
+                )?
                 .map(|(uv, partials)| (uv, Some(partials)))),
             Self::Procedural(procedural) => Ok(procedural
                 .invert(eval, point, seed, tolerance)?

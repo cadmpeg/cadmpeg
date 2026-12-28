@@ -18,6 +18,7 @@ use cadmpeg_ir::units::FiniteVector3;
 use super::pcurve::Span;
 use crate::canonical::column::PcurveSpanPower;
 use crate::canonical::curve::CurveChart;
+use crate::canonical::surface::procedural::RefineCache;
 use crate::canonical::surface::{Chart, Partials};
 use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure};
@@ -344,6 +345,7 @@ impl<'ir> Piece<'ir> {
         let alpha = use_.alpha;
         let periods = chart.periods();
         let mut count = 4_usize;
+        let mut refine_cache = RefineCache::default();
         let (mut reference, off_surface) = loop {
             let mut raw_samples: Vec<(f64, [f64; 2], bool)> = Vec::with_capacity(count + 1);
             let mut off_surface: f64 = 0.0;
@@ -351,8 +353,13 @@ impl<'ir> Piece<'ir> {
             for index in 0..=count {
                 let t = interpolate(t0, t1, index, count);
                 let point = curve.point(eval, t)?;
-                let Some((raw, maybe_partials)) =
-                    chart.invert_with_partials(eval, point, seed, alpha)?
+                let Some((raw, maybe_partials)) = chart.invert_with_partials_cached(
+                    eval,
+                    point,
+                    seed,
+                    alpha,
+                    &mut refine_cache,
+                )?
                 else {
                     return Err(MeasureFailure::unavailable(
                         UnavailableReason::BoundaryInversionFailed,
@@ -462,15 +469,16 @@ impl<'ir> Piece<'ir> {
         [a[0] + (b[0] - a[0]) * local, a[1] + (b[1] - a[1]) * local]
     }
 
-    fn lifted_with_partials(
+    fn lifted_with_partials<'a>(
         &self,
         eval: &Eval<'_, '_>,
-        chart: &Chart<'_>,
+        chart: &Chart<'a>,
         t: f64,
         point: Point3,
+        cache: &mut RefineCache<'a>,
     ) -> Measure<([f64; 2], bool, Option<Partials>)> {
         let reference = self.reference_at(t);
-        let (raw, maybe_partials) = self.inversion(eval, chart, reference, point)?;
+        let (raw, maybe_partials) = self.inversion_cached(eval, chart, reference, point, cache)?;
         Ok(if let Some(u) = self.held_u(t) {
             let partials = maybe_partials.filter(|_| u == raw[0]);
             (
@@ -494,10 +502,24 @@ impl<'ir> Piece<'ir> {
         reference: [f64; 2],
         point: Point3,
     ) -> Measure<([f64; 2], Option<Partials>)> {
+        let mut cache = RefineCache::default();
+        self.inversion_cached(eval, chart, reference, point, &mut cache)
+    }
+
+    fn inversion_cached<'a>(
+        &self,
+        eval: &Eval<'_, '_>,
+        chart: &Chart<'a>,
+        reference: [f64; 2],
+        point: Point3,
+        cache: &mut RefineCache<'a>,
+    ) -> Measure<([f64; 2], Option<Partials>)> {
         let seed = domain_seed(chart, self.periods, reference);
-        let mut span_hint = unpack_span_hint(self.nurbs_span_hint.load(Ordering::Relaxed));
+        if cache.span_hint.is_none() {
+            cache.span_hint = unpack_span_hint(self.nurbs_span_hint.load(Ordering::Relaxed));
+        }
         let found = chart
-            .invert_with_partials_hinted(eval, point, Some(seed), self.alpha, &mut span_hint)?
+            .invert_with_partials_cached(eval, point, Some(seed), self.alpha, cache)?
             .ok_or_else(|| {
                 MeasureFailure::unavailable(
                     UnavailableReason::BoundaryInversionFailed,
@@ -505,7 +527,7 @@ impl<'ir> Piece<'ir> {
                     "a boundary point does not invert onto the surface",
                 )
             })?;
-        if let Some(hint) = span_hint {
+        if let Some(hint) = cache.span_hint {
             self.nurbs_span_hint
                 .store(pack_span_hint(Some(hint)), Ordering::Relaxed);
         }
@@ -568,18 +590,30 @@ impl<'ir> Piece<'ir> {
         })
     }
 
-    fn lifted(
+    fn lifted<'a>(
         &self,
         eval: &Eval<'_, '_>,
-        chart: &Chart<'_>,
+        chart: &Chart<'a>,
         t: f64,
         point: Point3,
+        cache: &mut RefineCache<'a>,
     ) -> Measure<([f64; 2], bool)> {
-        let (uv, singular, _) = self.lifted_with_partials(eval, chart, t, point)?;
+        let (uv, singular, _) = self.lifted_with_partials(eval, chart, t, point, cache)?;
         Ok((uv, singular))
     }
 
     pub(crate) fn sample(&self, eval: &Eval<'_, '_>, chart: &Chart<'_>, t: f64) -> Measure<Sample> {
+        let mut cache = RefineCache::default();
+        self.sample_with_cache(eval, chart, t, &mut cache)
+    }
+
+    pub(crate) fn sample_with_cache<'a>(
+        &self,
+        eval: &Eval<'_, '_>,
+        chart: &Chart<'a>,
+        t: f64,
+        cache: &mut RefineCache<'a>,
+    ) -> Measure<Sample> {
         match &self.source {
             Source::Segment { from, to, .. } => Ok(Sample {
                 uv: self.segment_uv(*from, *to, t),
@@ -611,7 +645,8 @@ impl<'ir> Piece<'ir> {
                 let unshifted = match cached {
                     Some(cached) => cached,
                     None => {
-                        let computed = self.curve_sample(eval, chart, curve, t)?;
+                        let computed =
+                            self.curve_sample_with_cache(eval, chart, curve, t, cache)?;
                         self.keep_sample(t, computed);
                         computed
                     }
@@ -652,7 +687,8 @@ impl<'ir> Piece<'ir> {
     ) -> Measure<(Sample, Option<Sample>)> {
         match &self.source {
             Source::Curve(curve) => {
-                let unshifted = self.curve_sample(eval, chart, curve, t)?;
+                let mut cache = RefineCache::default();
+                let unshifted = self.curve_sample_with_cache(eval, chart, curve, t, &mut cache)?;
                 Ok((self.shifted(unshifted), Some(unshifted)))
             }
             _ => Ok((self.sample(eval, chart, t)?, None)),
@@ -666,21 +702,32 @@ impl<'ir> Piece<'ir> {
         }
     }
 
-    fn curve_sample(
+    fn curve_sample_with_cache<'a>(
         &self,
         eval: &Eval<'_, '_>,
-        chart: &Chart<'_>,
+        chart: &Chart<'a>,
         curve: &CurveChart<'_>,
         t: f64,
+        cache: &mut RefineCache<'a>,
     ) -> Measure<Sample> {
         let (point, tangent) = curve.point_and_tangent(eval, t)?;
         let (lifted, singular, maybe_partials) =
-            self.lifted_with_partials(eval, chart, t, point)?;
+            self.lifted_with_partials(eval, chart, t, point, cache)?;
         let (partials, foot_velocity) = match (chart, maybe_partials) {
             (_, Some(partials)) => (partials, None),
             (Chart::Canal(canal), None) if !singular => {
                 canal.foot_partials(eval, lifted, point, tangent)?
             }
+            (Chart::Nurbs(nurbs), None) => (
+                nurbs.partials_with_patch(
+                    eval,
+                    lifted[0],
+                    lifted[1],
+                    &mut cache.span_hint,
+                    &mut cache.patch,
+                )?,
+                None,
+            ),
             (_, None) => (
                 chart.partials(eval, lifted[0], lifted[1])?,
                 (!singular)
@@ -768,6 +815,17 @@ impl<'ir> Piece<'ir> {
     }
 
     pub(crate) fn uv(&self, eval: &Eval<'_, '_>, chart: &Chart<'_>, t: f64) -> Measure<[f64; 2]> {
+        let mut cache = RefineCache::default();
+        self.uv_with_cache(eval, chart, t, &mut cache)
+    }
+
+    fn uv_with_cache<'a>(
+        &self,
+        eval: &Eval<'_, '_>,
+        chart: &Chart<'a>,
+        t: f64,
+        cache: &mut RefineCache<'a>,
+    ) -> Measure<[f64; 2]> {
         match &self.source {
             Source::Segment { from, to, .. } => Ok(self.segment_uv(*from, *to, t)),
             Source::Pcurve { span, .. } => {
@@ -782,7 +840,7 @@ impl<'ir> Piece<'ir> {
             }
             Source::Curve(curve) => {
                 let point = curve.point(eval, t)?;
-                let (lifted, _) = self.lifted(eval, chart, t, point)?;
+                let (lifted, _) = self.lifted(eval, chart, t, point, cache)?;
                 Ok([lifted[0] + self.shift[0], lifted[1] + self.shift[1]])
             }
         }
@@ -876,11 +934,12 @@ impl<'ir> Piece<'ir> {
         for (t, uv) in &self.reference {
             references.entry(t.to_bits()).or_insert(uv[axis]);
         }
+        let mut refine_cache = RefineCache::default();
         for t in scan {
             let value = if let Some(&coordinate) = references.get(&t.to_bits()) {
                 coordinate + self.shift[axis]
             } else {
-                self.uv(eval, chart, t)?[axis]
+                self.uv_with_cache(eval, chart, t, &mut refine_cache)?[axis]
             };
             samples.push((t, value));
         }
@@ -895,7 +954,7 @@ impl<'ir> Piece<'ir> {
                     if !(t.is_finite() && (ta.min(tb)..=ta.max(tb)).contains(&t)) {
                         break;
                     }
-                    let f = self.uv(eval, chart, t)?[axis] - value;
+                    let f = self.uv_with_cache(eval, chart, t, &mut refine_cache)?[axis] - value;
                     let moved = (t - t_new).abs();
                     if f * f_new < 0.0 {
                         (t_old, f_old) = (t_new, f_new);
@@ -936,9 +995,10 @@ impl<'ir> Piece<'ir> {
         chart: &Chart<'_>,
         deviation: f64,
     ) -> Measure<Vec<(f64, [f64; 2])>> {
+        let mut refine_cache = RefineCache::default();
         if self.synthesized() {
-            let start = self.uv(eval, chart, self.t0)?;
-            let end = self.uv(eval, chart, self.t1)?;
+            let start = self.uv_with_cache(eval, chart, self.t0, &mut refine_cache)?;
+            let end = self.uv_with_cache(eval, chart, self.t1, &mut refine_cache)?;
             return Ok(vec![(self.t0, start), (self.t1, end)]);
         }
         let mut points: Vec<(f64, [f64; 2])> = match &self.source {
@@ -953,7 +1013,7 @@ impl<'ir> Piece<'ir> {
                 parameters.push(self.t1);
                 let mut points = Vec::with_capacity(parameters.len());
                 for t in parameters {
-                    points.push((t, self.uv(eval, chart, t)?));
+                    points.push((t, self.uv_with_cache(eval, chart, t, &mut refine_cache)?));
                 }
                 points
             }
@@ -968,7 +1028,7 @@ impl<'ir> Piece<'ir> {
                 points = vec![(t0, start)];
                 for index in 1..CLOSED_PIECE_SEED_SAMPLES {
                     let t = interpolate(t0, t1, index, CLOSED_PIECE_SEED_SAMPLES);
-                    points.push((t, self.uv(eval, chart, t)?));
+                    points.push((t, self.uv_with_cache(eval, chart, t, &mut refine_cache)?));
                 }
                 points.push((t1, end));
             }
@@ -981,7 +1041,7 @@ impl<'ir> Piece<'ir> {
         while let Some((tb, b)) = pending.pop() {
             let (ta, a) = points[points.len() - 1];
             let middle_t = ta.midpoint(tb);
-            let middle = self.uv(eval, chart, middle_t)?;
+            let middle = self.uv_with_cache(eval, chart, middle_t, &mut refine_cache)?;
             let chord = [a[0].midpoint(b[0]), a[1].midpoint(b[1])];
             let off = (middle[0] - chord[0]).hypot(middle[1] - chord[1]);
             if off > deviation && points.len() + pending.len() + 1 < MAX_NESTING_SAMPLES_PER_PIECE {

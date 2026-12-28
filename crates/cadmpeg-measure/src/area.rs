@@ -20,6 +20,7 @@ use crate::ahead::integrate_piece;
 use crate::boundary::piece::{Piece, Sample};
 use crate::boundary::ResolvedLoop;
 use crate::canonical::column::{Column, SpanBasis};
+use crate::canonical::surface::procedural::RefineCache;
 use crate::canonical::surface::{Chart, FaceSpanBases};
 use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure};
@@ -150,9 +151,10 @@ fn cut_loop_integral(
     let mut swept = 0.0_f64;
     for (position, piece) in resolved.pieces.iter().enumerate() {
         let bridge = Bridge::of(eval, chart, &resolved.pieces, position)?;
+        let mut refine_cache = RefineCache::default();
         let mut charge = |units| eval.charge(units);
         let mut integrand = |t: f64| -> Measure<[f64; 2]> {
-            let sample = piece.sample(eval, chart, t)?;
+            let sample = piece.sample_with_cache(eval, chart, t, &mut refine_cache)?;
             let v = cut.map_or(sample.uv[1], |cut| cut.wrap(base, sample.uv[1]));
             Ok([
                 (antiderivative(chart, v)? - g0) * sample.duv[0],
@@ -289,8 +291,9 @@ fn crease_shift(
                 })
                 .fold(f64::INFINITY, f64::min)
         };
+        let mut refine_cache = RefineCache::default();
         for t in piece.knot_crossings(eval, chart, axis)? {
-            let sample = piece.sample(eval, chart, t)?;
+            let sample = piece.sample_with_cache(eval, chart, t, &mut refine_cache)?;
             let off = distance(&creases, sample.uv[axis]);
             if off > distance(knots, sample.uv[axis]) {
                 continue;
@@ -476,7 +479,14 @@ fn generic_loop_integral(
                 swept,
             ])
         };
-        let density = |t: f64| node(eval, t, piece.sample(eval, chart, t)?);
+        let refine_cache = std::cell::RefCell::new(RefineCache::default());
+        let density = |t: f64| {
+            node(
+                eval,
+                t,
+                piece.sample_with_cache(eval, chart, t, &mut refine_cache.borrow_mut())?,
+            )
+        };
         let integral = integrate_piece(
             eval,
             chart,
@@ -645,8 +655,14 @@ fn generic_loop_integral_coarse(
         if breaks.len() >= COARSE_OUTER_PANELS {
             return Ok(None);
         }
+        let refine_cache = std::cell::RefCell::new(RefineCache::default());
         let mut charge = |units| eval.charge(units);
-        let mut integrand = |t: f64| node(t, piece.sample(eval, chart, t)?);
+        let mut integrand = |t: f64| {
+            node(
+                t,
+                piece.sample_with_cache(eval, chart, t, &mut refine_cache.borrow_mut())?,
+            )
+        };
         let integral = integrate_gk7(
             &mut charge,
             &mut integrand,
@@ -660,7 +676,11 @@ fn generic_loop_integral_coarse(
             return Ok(None);
         }
         let shift = crease_shift(eval, chart, piece, |t| {
-            node(t, piece.sample(eval, chart, t)?).map(|[v, ..]| v)
+            node(
+                t,
+                piece.sample_with_cache(eval, chart, t, &mut refine_cache.borrow_mut())?,
+            )
+            .map(|[v, ..]| v)
         })?;
         if uncertain.get() {
             return Ok(None);
