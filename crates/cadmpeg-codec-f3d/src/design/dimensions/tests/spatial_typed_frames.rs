@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrame;
-use cadmpeg_f3d_native::records::parameters::DesignParameter;
+use cadmpeg_f3d_native::records::parameters::{DesignCompanionPayload, DesignParameter};
 use cadmpeg_f3d_native::records::sketch_geometry::{
     SketchCurveIdentity, SketchPoint, SketchPointDraft,
 };
@@ -140,29 +140,31 @@ impl Spatial {
             profiles: Vec::new(),
             native_ref: Some(placement.id.clone()),
         };
-        let (mut constraints, conflicts) =
-            crate::design::dimensions::project_spatial_dimension_constraints(
-                &DimensionConstraintInputs {
-                    placements: std::slice::from_ref(&placement),
-                    parameters: std::slice::from_ref(&self.parameter),
-                    owners: &[owner(1.0)],
-                    pairs: &[],
-                    groups: &[],
-                    annotation_frames,
-                    null_pairs: &[],
-                    companions: &[companion()],
-                    recipe_records: &[],
-                    points: &self.points,
-                    curves: &self.curves,
-                    entities: &[],
-                },
-                &[sketch],
-                &self.entities,
-                EPS_DIMENSION_PROJECTION_LINEAR,
-            );
-        let constraint = constraints.pop().expect("one relation of the parameter");
-        assert!(constraints.is_empty(), "{constraints:#?}");
-        (constraint, conflicts)
+        let mut read = crate::design::dimensions::project_spatial_dimension_constraints(
+            &DimensionConstraintInputs {
+                placements: std::slice::from_ref(&placement),
+                parameters: std::slice::from_ref(&self.parameter),
+                owners: &[owner(1.0)],
+                pairs: &[],
+                groups: &[],
+                annotation_frames,
+                null_pairs: &[],
+                companions: &[companion().bound(DesignCompanionPayload::new(58, 200, Vec::new()))],
+                recipe_records: &[],
+                points: &self.points,
+                curves: &self.curves,
+                entities: &[],
+            },
+            &[sketch],
+            &self.entities,
+            EPS_DIMENSION_PROJECTION_LINEAR,
+        );
+        let constraint = read
+            .constraints
+            .pop()
+            .expect("one relation of the parameter");
+        assert!(read.constraints.is_empty(), "{:#?}", read.constraints);
+        (constraint, read.conflicts)
     }
 
     fn parameter(&self) -> ParameterId {

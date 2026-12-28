@@ -55,7 +55,7 @@ fn project_spatial_dimension_constraints(
         spatial_entities,
         EPS_DIMENSION_PROJECTION_LINEAR,
     )
-    .0
+    .constraints
 }
 
 fn presentation_frame(

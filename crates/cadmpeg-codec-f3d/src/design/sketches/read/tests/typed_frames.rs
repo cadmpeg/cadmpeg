@@ -7,7 +7,10 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::{line, placement, read, Sources};
-use crate::design::sketches::{SketchConstraint, SketchConstraintDefinition as Definition};
+use crate::design::sketches::{
+    SketchConstraint, SketchConstraintDefinition as Definition,
+    SpatialSketchConstraintDefinition as SpatialDefinition,
+};
 use crate::design::test_support::{annotation_frame, typed_annotation_of, AnnotationFrameSpec};
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::dimensions::{
@@ -299,7 +302,7 @@ fn a_typed_frame_of_lines_of_another_sketch_keeps_the_repeated_length() {
 }
 
 #[test]
-fn a_typed_frame_of_a_sketch_with_a_spatial_sketch_keeps_the_companion_relation() {
+fn a_typed_frame_of_a_spatial_sketch_replaces_the_companion_relation() {
     let curves = [
         horizontal(40, 0.0, 2.0),
         horizontal(41, 2.0, 2.0),
@@ -333,14 +336,18 @@ fn a_typed_frame_of_a_sketch_with_a_spatial_sketch_keeps_the_companion_relation(
     assert!(losses.is_empty());
     let (read, losses) = sketches(&curves, surfaces, std::slice::from_ref(&frame), &[]);
     assert!(read.constraints.is_empty());
-    assert_eq!(read.spatial_constraints, unread.spatial_constraints);
+    let [relation] = read.spatial_constraints.as_slice() else {
+        panic!("one relation: {:?}", read.spatial_constraints);
+    };
+    assert_eq!(relation.native_ref.as_ref(), Some(&frame.id));
+    assert!(matches!(
+        relation.definition,
+        SpatialDefinition::ParallelLineDistance { .. }
+    ));
     let [loss] = losses.as_slice() else {
         panic!("one loss: {losses:?}");
     };
-    assert_eq!(
-        loss.code,
-        F3dLossCode::DimensionCompanionRelationAssumed.kind()
-    );
+    assert_eq!(loss.code, F3dLossCode::DimensionFrameRelationAssumed.kind());
 }
 
 fn one_line_frame() -> DesignDimensionAnnotationFrame {

@@ -233,6 +233,13 @@ pub(crate) struct TypedFrameConflicts {
     pub(crate) replaced: Vec<ReplacedMeasures>,
 }
 
+pub(crate) struct SpatialDimensions {
+    pub(crate) constraints: Vec<SpatialSketchConstraint>,
+    pub(crate) conflicts: TypedFrameConflicts,
+    /// The typed frames that state a relation of spatial entities.
+    pub(crate) read_frames: HashSet<String>,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct ReplacedMeasures {
     pub(crate) frame: String,
@@ -3316,10 +3323,7 @@ pub(crate) fn project_spatial_dimension_constraints(
     spatial_sketches: &[crate::design::sketches::SpatialSketch],
     spatial_entities: &[crate::design::sketches::SpatialSketchEntity],
     linear_tolerance: f64,
-) -> (
-    Vec<crate::design::sketches::SpatialSketchConstraint>,
-    TypedFrameConflicts,
-) {
+) -> SpatialDimensions {
     let &DimensionConstraintInputs {
         placements,
         parameters,
@@ -3765,9 +3769,18 @@ pub(crate) fn project_spatial_dimension_constraints(
         .iter()
         .map(|entity| (entity.id(), &entity.geometry))
         .collect();
+    let read_frames = relations
+        .values()
+        .flatten()
+        .filter_map(|relation| relation.native_ref.clone())
+        .collect();
     let conflicts =
         merge_spatial_typed_frames(&mut projected, relations, &entities, linear_tolerance);
-    (projected, conflicts)
+    SpatialDimensions {
+        constraints: projected,
+        conflicts,
+        read_frames,
+    }
 }
 
 /// The members of a relation that a search of the solved geometry for the value
