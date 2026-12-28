@@ -4,10 +4,7 @@
 
 use std::ops::Range;
 
-use crate::chunks::{
-    checksum_note, chunk_at, direct_checksum_note, ArchiveVersion, BoundedReader, Chunk,
-    FramingError,
-};
+use crate::chunks::{checksum_note, chunk_at, ArchiveVersion, BoundedReader, Chunk, FramingError};
 use crate::layout::class_uuid_chunk_body as class_uuid_body;
 use crate::loss::{Diagnostics, RhinoLossCode};
 use crate::wire::{uuid, Uuid, ANONYMOUS};
@@ -279,7 +276,7 @@ fn scan_class_wrapper(
     )?;
     require_long(&uuid_chunk, CLASS_UUID)?;
     let class_uuid_bytes = class_uuid_wire(bytes, &uuid_chunk)?;
-    if let Some(note) = checksum_note(bytes, &uuid_chunk)? {
+    if let Some(note) = checksum_note(bytes, &uuid_chunk, &[])? {
         warnings.push_coded(
             crate::loss::RhinoLossCode::IntegrityFailure,
             format_args!("{note}"),
@@ -354,7 +351,7 @@ pub(crate) fn parse_userdata(
         let transform_range = transform_start..reader.position();
         let payload = chunk_at(bytes, reader.position(), wrapper.body().end, archive, false)?;
         require_long(&payload, ANONYMOUS)?;
-        if let Some(note) = direct_checksum_note(bytes, wrapper, &[payload.range()])? {
+        if let Some(note) = checksum_note(bytes, wrapper, &[payload.range()])? {
             warnings.push_coded(
                 crate::loss::RhinoLossCode::IntegrityFailure,
                 format_args!("{note}"),
@@ -381,7 +378,7 @@ pub(crate) fn parse_userdata(
     }
     let header = chunk_at(bytes, reader.position(), wrapper.body().end, archive, false)?;
     require_long(&header, CLASS_USERDATA_HEADER)?;
-    if let Some(note) = checksum_note(bytes, &header)? {
+    if let Some(note) = checksum_note(bytes, &header, &[])? {
         warnings.push_coded(
             crate::loss::RhinoLossCode::IntegrityFailure,
             format_args!("{note}"),
@@ -422,9 +419,9 @@ pub(crate) fn parse_userdata(
         false,
     )?;
     require_long(&payload, ANONYMOUS)?;
-    reader.skip(payload.next_offset() - reader.position())?;
+    reader.advance_past(&payload)?;
     reader.skip_remaining()?;
-    if let Some(note) = direct_checksum_note(bytes, wrapper, &[header.range(), payload.range()])? {
+    if let Some(note) = checksum_note(bytes, wrapper, &[header.range(), payload.range()])? {
         warnings.push_coded(
             crate::loss::RhinoLossCode::IntegrityFailure,
             format_args!("{note}"),

@@ -11,7 +11,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use serde::Serialize;
 use std::ops::Range;
 
-use crate::chunks::{chunk_at, ArchiveVersion, BoundedReader, FramingError};
+use crate::chunks::{chunk_at, open_anonymous, ArchiveVersion, BoundedReader, FramingError};
 use crate::class_wrapper::{parse_userdata, require_long, require_short_zero, UserdataDescriptor};
 use crate::container::{NativeInstall, Scan};
 use crate::records::{OpaqueRecord, Record};
@@ -322,14 +322,14 @@ fn render_settings(
 ) -> Result<RenderSettingsRecord, FramingError> {
     let modern = data.get(body.start).copied() == Some(0);
     let (mut reader, minor, legacy_version) = if modern {
-        let chunk = chunk_at(data, body.start, body.end, archive, false)?;
-        if chunk.typecode != ANONYMOUS || chunk.short() {
-            return Err(FramingError::Structural {
-                offset: body.start,
-                message: "render-settings wrapper is invalid".to_string(),
-            });
-        }
-        let mut reader = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
+        let (_, mut reader) = open_anonymous(
+            data,
+            body.start,
+            body.end,
+            archive,
+            ANONYMOUS,
+            "render-settings wrapper is invalid",
+        )?;
         let (major, minor) = (reader.i32()?, reader.i32()?);
         if major != 1 || minor < 0 {
             return Err(FramingError::unsupported(

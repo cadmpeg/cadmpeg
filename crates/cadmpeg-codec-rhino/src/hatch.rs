@@ -6,7 +6,9 @@ use std::ops::Range;
 
 use crate::mesh::MeshExpand;
 
-use crate::chunks::{checked_count_bytes, chunk_at, ArchiveVersion, BoundedReader, FramingError};
+use crate::chunks::{
+    checked_count_bytes, chunk_at, open_anonymous, ArchiveVersion, BoundedReader, FramingError,
+};
 use crate::class_wrapper::{
     parse_class_wrapper, userdata_records, ClassUserdata, UserdataDescriptor, UserdataSource,
 };
@@ -317,20 +319,14 @@ fn parse_gradient_userdata(
     scale: MillimeterScale,
     archive: ArchiveVersion,
 ) -> Result<Gradient, GeometryError> {
-    let outer = chunk_at(
+    let (outer, mut reader) = open_anonymous(
         data,
         extra.payload_range.start,
         extra.payload_range.end,
         archive,
-        false,
+        ANONYMOUS,
+        "gradient userdata payload is not an anonymous chunk",
     )?;
-    if outer.typecode != ANONYMOUS || outer.short() {
-        return Err(GeometryError::malformed(
-            outer.header_start,
-            "gradient userdata payload is not an anonymous chunk",
-        ));
-    }
-    let mut reader = crate::chunks::BoundedReader::new(data, outer.body().start, outer.body().end)?;
     let version_offset = reader.position();
     let major = reader.i32()?;
     let minor = reader.i32()?;
@@ -363,15 +359,14 @@ fn parse_gradient_userdata(
     let mut colors = Vec::new();
     for index in 0..count {
         let stop_offset = reader.position();
-        let stop = chunk_at(data, stop_offset, outer.body().end, archive, false)?;
-        if stop.typecode != ANONYMOUS || stop.short() {
-            return Err(GeometryError::malformed(
-                stop_offset,
-                format!("gradient color stop {index} is not an anonymous chunk"),
-            ));
-        }
-        let mut stop_reader =
-            crate::chunks::BoundedReader::new(data, stop.body().start, stop.body().end)?;
+        let (stop, mut stop_reader) = open_anonymous(
+            data,
+            stop_offset,
+            outer.body().end,
+            archive,
+            ANONYMOUS,
+            format!("gradient color stop {index} is not an anonymous chunk"),
+        )?;
         let stop_version_offset = stop_reader.position();
         let stop_major = stop_reader.i32()?;
         let stop_minor = stop_reader.i32()?;
@@ -392,7 +387,7 @@ fn parse_gradient_userdata(
             )
         })?;
         stop_reader.skip_remaining()?;
-        reader.skip(stop.next_offset() - reader.position())?;
+        reader.advance_past(&stop)?;
         colors.push(GradientColorStop { color, position });
     }
     reader.skip_remaining()?;
@@ -430,21 +425,14 @@ fn parse_userdata(
     archive: ArchiveVersion,
     scale: MillimeterScale,
 ) -> Result<[FiniteReal; 2], GeometryError> {
-    let payload = chunk_at(
+    let (payload, mut reader) = open_anonymous(
         data,
         extra.payload_range.start,
         extra.payload_range.end,
         archive,
-        false,
+        ANONYMOUS,
+        "V5 hatch userdata payload is not an anonymous chunk",
     )?;
-    if payload.typecode != ANONYMOUS || payload.short() {
-        return Err(GeometryError::malformed(
-            payload.header_start,
-            "V5 hatch userdata payload is not an anonymous chunk",
-        ));
-    }
-    let mut reader =
-        crate::chunks::BoundedReader::new(data, payload.body().start, payload.body().end)?;
     let major = reader.i32()?;
     let minor = reader.i32()?;
     if major != 1 || minor < 0 {

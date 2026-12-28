@@ -856,7 +856,7 @@ fn legacy_curve_segments(
             })?;
         segments.push(legacy_spline(data, spline_stuff.body(), scale)?);
         reader
-            .skip(spline.next_offset() - reader.position())
+            .advance_past(&spline)
             .map_err(|error| malformed(&error))?;
     }
     Ok(segments)
@@ -892,7 +892,7 @@ fn nested_chunk(
         )));
     }
     reader
-        .skip(chunk.next_offset() - reader.position())
+        .advance_past(&chunk)
         .map_err(|error| malformed(&error))?;
     Ok(chunk)
 }

@@ -6,7 +6,7 @@ use std::ops::Range;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
 
-use crate::chunks::{chunk_at, ArchiveVersion};
+use crate::chunks::{long_chunk_at, ArchiveVersion};
 use crate::geometry_error::GeometryError;
 use crate::mesh::MeshExpand;
 use crate::settings::MillimeterScale;
@@ -83,13 +83,14 @@ pub(crate) fn decode_at(
     archive: ArchiveVersion,
 ) -> Result<(Cage, usize), GeometryError> {
     let data = expand.data();
-    let chunk = chunk_at(data, offset, end, archive, false)?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(GeometryError::malformed(
-            offset,
-            "invalid NURBS cage framing",
-        ));
-    }
+    let chunk = long_chunk_at(
+        data,
+        offset,
+        end,
+        archive,
+        ANONYMOUS,
+        "invalid NURBS cage framing",
+    )?;
 
     let mut body = expand
         .root()

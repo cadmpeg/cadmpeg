@@ -17,7 +17,7 @@ use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
 
-use crate::chunks::{chunk_at, warn_checksum, warn_direct_checksum, ArchiveVersion, BoundedReader};
+use crate::chunks::{open_anonymous, warn_checksum, ArchiveVersion, BoundedReader};
 use crate::decoded_curve::DecodedCurve;
 use crate::geometry_error::error;
 use crate::geometry_error::GeometryError;
@@ -284,14 +284,14 @@ fn read_clipping_plane_surface(
     warnings: &mut Diagnostics,
 ) -> Result<DecodedSurface, GeometryError> {
     const ANONYMOUS: u32 = 0x4000_8000;
-    let outer = chunk_at(data, reader.position(), reader.end(), archive, false)?;
-    if outer.typecode != ANONYMOUS || outer.short() {
-        return Err(error(
-            reader.position(),
-            "invalid clipping-plane outer chunk",
-        ));
-    }
-    let mut payload = BoundedReader::new(data, outer.body().start, outer.body().end)?;
+    let (outer, mut payload) = open_anonymous(
+        data,
+        reader.position(),
+        reader.end(),
+        archive,
+        ANONYMOUS,
+        "invalid clipping-plane outer chunk",
+    )?;
     let version = (payload.i32()?, payload.i32()?);
     if version.0 != 1 || version.1 < 0 {
         return Err(GeometryError::unsupported(
@@ -299,29 +299,28 @@ fn read_clipping_plane_surface(
             "unsupported clipping-plane surface version",
         ));
     }
-    let plane_chunk = chunk_at(data, payload.position(), payload.end(), archive, false)?;
-    if plane_chunk.typecode != ANONYMOUS || plane_chunk.short() {
-        return Err(error(
-            plane_chunk.header_start,
-            "invalid clipping-plane carrier chunk",
-        ));
-    }
-    let mut plane_reader =
-        BoundedReader::new(data, plane_chunk.body().start, plane_chunk.body().end)?;
+    let (plane_chunk, mut plane_reader) = open_anonymous(
+        data,
+        payload.position(),
+        payload.end(),
+        archive,
+        ANONYMOUS,
+        "invalid clipping-plane carrier chunk",
+    )?;
     let geometry = read_plane_surface_with_parameterization(&mut plane_reader, scale)?;
     plane_reader.skip_remaining()?;
-    warn_checksum(data, &plane_chunk, "clipping-plane carrier", warnings)?;
-    payload.skip(plane_chunk.next_offset() - payload.position())?;
+    warn_checksum(data, &plane_chunk, &[], "clipping-plane carrier", warnings)?;
+    payload.advance_past(&plane_chunk)?;
     let clipping_plane_range = read_clipping_plane(data, &mut payload, archive, warnings)?;
     payload.skip_remaining()?;
-    warn_direct_checksum(
+    warn_checksum(
         data,
         &outer,
         &[plane_chunk.range(), clipping_plane_range],
         "clipping-plane surface",
         warnings,
     )?;
-    reader.skip(outer.next_offset() - reader.position())?;
+    reader.advance_past(&outer)?;
     Ok(DecodedSurface::Typed {
         geometry,
         derived: scale != MillimeterScale::IDENTITY,
@@ -335,11 +334,14 @@ fn read_clipping_plane(
     warnings: &mut Diagnostics,
 ) -> Result<Range<usize>, GeometryError> {
     const ANONYMOUS: u32 = 0x4000_8000;
-    let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(error(chunk.header_start, "invalid clipping-plane chunk"));
-    }
-    let mut payload = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
+    let (chunk, mut payload) = open_anonymous(
+        data,
+        reader.position(),
+        reader.end(),
+        archive,
+        ANONYMOUS,
+        "invalid clipping-plane chunk",
+    )?;
     if payload.i32()? != 1 {
         return Err(GeometryError::unsupported(
             chunk.body().start,
@@ -376,14 +378,14 @@ fn read_clipping_plane(
         read_clipping_participation(&mut payload)?;
     }
     payload.skip_remaining()?;
-    warn_direct_checksum(
+    warn_checksum(
         data,
         &chunk,
         uuid_list_range.as_slice(),
         "clipping plane",
         warnings,
     )?;
-    reader.skip(chunk.next_offset() - reader.position())?;
+    reader.advance_past(&chunk)?;
     Ok(chunk.range())
 }
 
@@ -394,11 +396,14 @@ fn read_uuid_list(
     warnings: &mut Diagnostics,
 ) -> Result<Range<usize>, GeometryError> {
     const ANONYMOUS: u32 = 0x4000_8000;
-    let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(error(chunk.header_start, "invalid clipping viewport list"));
-    }
-    let mut payload = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
+    let (chunk, mut payload) = open_anonymous(
+        data,
+        reader.position(),
+        reader.end(),
+        archive,
+        ANONYMOUS,
+        "invalid clipping viewport list",
+    )?;
     let version = (payload.i32()?, payload.i32()?);
     if version.0 != 1 || version.1 < 0 {
         return Err(GeometryError::unsupported(
@@ -409,8 +414,8 @@ fn read_uuid_list(
     let count = crate::wire::element_count(&mut payload, 16)?;
     payload.skip(count * 16)?;
     payload.skip_remaining()?;
-    warn_checksum(data, &chunk, "clipping viewport list", warnings)?;
-    reader.skip(chunk.next_offset() - reader.position())?;
+    warn_checksum(data, &chunk, &[], "clipping viewport list", warnings)?;
+    reader.advance_past(&chunk)?;
     Ok(chunk.range())
 }
 

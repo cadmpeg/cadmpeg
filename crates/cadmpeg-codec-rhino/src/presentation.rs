@@ -19,8 +19,8 @@ use cadmpeg_ir::SourceProvenance;
 use serde::Serialize;
 
 use crate::chunks::{
-    checked_count_bytes, chunk_at, direct_checksum_note, kept, warn_checksum, warn_direct_checksum,
-    ArchiveVersion, BoundedReader, Chunk, FramingError,
+    checked_count_bytes, checksum_note, chunk_at, kept, long_chunk_at, open_anonymous,
+    warn_checksum, ArchiveVersion, BoundedReader, Chunk, FramingError,
 };
 use crate::class_wrapper::{
     parse_class_wrapper, parse_class_wrapper_with_userdata, userdata_records,
@@ -1239,14 +1239,14 @@ fn anonymous(
     range: Range<usize>,
     archive: ArchiveVersion,
 ) -> Result<(Chunk, BoundedReader<'_>, (i32, i32)), FramingError> {
-    let chunk = chunk_at(data, range.start, range.end, archive, false)?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(FramingError::structural(
-            range.start,
-            "presentation wrapper is invalid",
-        ));
-    }
-    let mut reader = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
+    let (chunk, mut reader) = open_anonymous(
+        data,
+        range.start,
+        range.end,
+        archive,
+        ANONYMOUS,
+        "presentation wrapper is invalid",
+    )?;
     let version = (reader.i32()?, reader.i32()?);
     Ok((chunk, reader, version))
 }
@@ -1297,8 +1297,8 @@ fn component(
             value.skip(8)?;
         }
         value.skip_remaining()?;
-        warn_checksum(data, &chunk, "model-component attributes", warnings)?;
-        reader.skip(chunk.next_offset() - reader.position())?;
+        warn_checksum(data, &chunk, &[], "model-component attributes", warnings)?;
+        reader.advance_past(&chunk)?;
         return Ok((Component { index, id, name }, chunk.range()));
     }
     match value.u8()? {
@@ -1327,8 +1327,8 @@ fn component(
         _ => String::new(),
     };
     value.skip_remaining()?;
-    warn_checksum(data, &chunk, "model-component attributes", warnings)?;
-    reader.skip(chunk.next_offset() - reader.position())?;
+    warn_checksum(data, &chunk, &[], "model-component attributes", warnings)?;
+    reader.advance_past(&chunk)?;
     Ok((Component { index, id, name }, chunk.range()))
 }
 
@@ -1372,7 +1372,7 @@ fn parse_physically_based_material(
         PhysicallyBasedMaterialRevision::V1
     };
     reader.skip_remaining()?;
-    warn_checksum(data, &chunk, "physically based material", warnings)?;
+    warn_checksum(data, &chunk, &[], "physically based material", warnings)?;
     Ok(PhysicallyBasedMaterialRecord {
         revision,
         base_color,
@@ -1564,14 +1564,14 @@ fn wide_string(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<(String, Range<usize>), FramingError> {
-    let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
-    if chunk.typecode != UTF8_STRING_CHUNK || chunk.short() {
-        return Err(FramingError::structural(
-            reader.position(),
-            "wide-string wrapper is invalid",
-        ));
-    }
-    let mut value = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
+    let (chunk, mut value) = open_anonymous(
+        data,
+        reader.position(),
+        reader.end(),
+        archive,
+        UTF8_STRING_CHUNK,
+        "wide-string wrapper is invalid",
+    )?;
     let format = value.u8()?;
     let result = match format {
         0 if value.remaining() == 0 => String::new(),
@@ -1589,8 +1589,8 @@ fn wide_string(
             ))
         }
     };
-    warn_checksum(data, &chunk, "wide string", warnings)?;
-    reader.skip(chunk.next_offset() - reader.position())?;
+    warn_checksum(data, &chunk, &[], "wide string", warnings)?;
+    reader.advance_past(&chunk)?;
     Ok((result, chunk.range()))
 }
 
@@ -1728,7 +1728,7 @@ fn parse_light_record_attributes(
             .as_ref()
             .and_then(|value| value.rendering.as_ref())
             .map(|value| value.range.clone());
-        if let Some(note) = direct_checksum_note(data, item, child.as_slice())? {
+        if let Some(note) = checksum_note(data, item, child.as_slice())? {
             warnings.push_coded(RhinoLossCode::IntegrityFailure, note);
         }
     }
@@ -1912,7 +1912,7 @@ fn parse_texture(
     let treat_as_linear = (version.1 >= 2).then(|| reader.bool()).transpose()?;
     reader.skip_remaining()?;
     let mut warnings = Diagnostics::new();
-    warn_direct_checksum(
+    warn_checksum(
         data,
         &chunk,
         file_reference_range.as_slice(),
@@ -1953,14 +1953,14 @@ fn texture_array(
     losses: &mut Vec<LossNote>,
     warnings: &mut Diagnostics,
 ) -> Result<(Vec<TextureRecord>, Range<usize>), FramingError> {
-    let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(FramingError::structural(
-            reader.position(),
-            "texture array is not anonymous",
-        ));
-    }
-    let mut values = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
+    let (chunk, mut values) = open_anonymous(
+        data,
+        reader.position(),
+        reader.end(),
+        archive,
+        ANONYMOUS,
+        "texture array is not anonymous",
+    )?;
     let version = (values.i32()?, values.i32()?);
     if version.0 != 1 || version.1 < 0 {
         return Err(FramingError::unsupported(
@@ -2008,11 +2008,11 @@ fn texture_array(
             object.header_start,
             losses,
         )?);
-        values.skip(object.next_offset() - values.position())?;
+        values.advance_past(&object)?;
     }
     values.skip_remaining()?;
-    warn_direct_checksum(data, &chunk, &item_ranges, "texture array", warnings)?;
-    reader.skip(chunk.next_offset() - reader.position())?;
+    warn_checksum(data, &chunk, &item_ranges, "texture array", warnings)?;
+    reader.advance_past(&chunk)?;
     Ok((textures, chunk.range()))
 }
 
@@ -2376,7 +2376,7 @@ fn parse_material(
             excluded.push(component_range);
         }
         excluded.push(textures_range);
-        warn_direct_checksum(data, &outer_chunk, &excluded, "material", &mut warnings)?;
+        warn_checksum(data, &outer_chunk, &excluded, "material", &mut warnings)?;
     }
     push_integrity_warnings(losses, warnings, "material", source_offset);
     Ok(MaterialRecord {
@@ -2630,7 +2630,7 @@ fn parse_linetype(
         .into());
     };
     reader.skip_remaining()?;
-    warn_direct_checksum(
+    warn_checksum(
         data,
         &chunk,
         component_range.as_slice(),
@@ -2811,13 +2811,13 @@ fn parse_hatch_pattern(
             }
             lines.push(hatch_line_fields(&mut payload)?);
             payload.skip_remaining()?;
-            warn_checksum(data, &line, "hatch line", warnings)?;
+            warn_checksum(data, &line, &[], "hatch line", warnings)?;
             line_ranges.push(line.range());
-            line_reader.skip(line.next_offset() - line_reader.position())?;
+            line_reader.advance_past(&line)?;
         }
         line_reader.skip_remaining()?;
-        warn_direct_checksum(data, &chunk, &line_ranges, "hatch lines", warnings)?;
-        reader.skip(chunk.next_offset() - reader.position())?;
+        warn_checksum(data, &chunk, &line_ranges, "hatch lines", warnings)?;
+        reader.advance_past(&chunk)?;
         if archive.value() >= 90 {
             distance_settings = Some(HatchPatternDistanceSettings {
                 pattern_unit_system: reader.u8()?,
@@ -2825,7 +2825,7 @@ fn parse_hatch_pattern(
             });
         }
         reader.skip_remaining()?;
-        warn_direct_checksum(
+        warn_checksum(
             data,
             &outer_chunk,
             &[component_range, chunk.range()],
@@ -2928,13 +2928,14 @@ fn named_child_with(
     decode: impl FnOnce(Range<usize>) -> Result<Option<serde_json::Value>, FramingError>,
 ) -> Result<(serde_json::Value, Range<usize>), FramingError> {
     let offset = reader.position();
-    let chunk = chunk_at(data, offset, reader.end(), archive, false)?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(FramingError::structural(
-            offset,
-            "dimension-style child wrapper is invalid",
-        ));
-    }
+    let chunk = long_chunk_at(
+        data,
+        offset,
+        reader.end(),
+        archive,
+        ANONYMOUS,
+        "dimension-style child wrapper is invalid",
+    )?;
     let next = chunk.next_offset();
     reader.skip(next - offset)?;
     let mut meta = cadmpeg_core::json!({
@@ -2989,14 +2990,14 @@ fn parse_dimstyle_length_value(
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
 ) -> Result<serde_json::Value, FramingError> {
-    let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(FramingError::structural(
-            reader.position(),
-            "length-value wrapper is invalid",
-        ));
-    }
-    let mut body = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
+    let (chunk, mut body) = open_anonymous(
+        data,
+        reader.position(),
+        reader.end(),
+        archive,
+        ANONYMOUS,
+        "length-value wrapper is invalid",
+    )?;
     let (major, minor) = (body.i32()?, body.i32()?);
     if major != 1 || minor < 0 {
         return Err(FramingError::unsupported(
@@ -3018,14 +3019,14 @@ fn parse_dimstyle_length_value(
     let custom_unit_name =
         crate::settings::utf16_retained(ctx, &mut unit_reader, "Rhino length-value unit name")?;
     unit_reader.skip_remaining()?;
-    body.skip(unit_chunk.next_offset() - body.position())?;
+    body.advance_past(&unit_chunk)?;
     let context_angle_unit = body.i32()?;
     let context_locale_id = body.i32()?;
     let length_as_string =
         crate::settings::utf16_retained(ctx, &mut body, "Rhino length value text")?;
     let string_format = (minor >= 1).then(|| body.i32()).transpose()?;
     body.skip_remaining()?;
-    reader.skip(chunk.next_offset() - reader.position())?;
+    reader.advance_past(&chunk)?;
     let mut value = cadmpeg_core::json!({
         "length": length,
         "unit_system": unit_system,
@@ -3384,7 +3385,7 @@ fn parse_v5_dimension_style_extra(
         Uuid::nil()
     };
     reader.skip_remaining()?;
-    warn_checksum(data, &chunk, "V5 dimension-style extra", warnings)?;
+    warn_checksum(data, &chunk, &[], "V5 dimension-style extra", warnings)?;
     Ok(V5DimensionStyleExtraRecord {
         parent_style_uuid: (!parent_style_uuid.is_nil()).then(|| format!("{parent_style_uuid}")),
         valid_fields,
@@ -3656,7 +3657,7 @@ fn parse_dimension_style(
         &mut child_ranges,
         warnings,
     )?;
-    warn_direct_checksum(data, &chunk, &child_ranges, "dimension style", warnings)?;
+    warn_checksum(data, &chunk, &child_ranges, "dimension style", warnings)?;
     Ok(DimensionStyleRecord {
         id: presentation_record_id(
             "dimension_style",
@@ -3907,14 +3908,15 @@ fn parse_embedded_image(
                     })?;
                     reader.skip(size)?;
                 } else {
-                    let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
-                    if chunk.typecode != ANONYMOUS || chunk.short() {
-                        return Err(FramingError::structural(
-                            reader.position(),
-                            "compressed image chunk is invalid",
-                        ));
-                    }
-                    reader.skip(chunk.next_offset() - reader.position())?;
+                    let chunk = long_chunk_at(
+                        data,
+                        reader.position(),
+                        reader.end(),
+                        archive,
+                        ANONYMOUS,
+                        "compressed image chunk is invalid",
+                    )?;
+                    reader.advance_past(&chunk)?;
                 }
             }
         }
@@ -4174,11 +4176,11 @@ fn parse_texture_mapping(
         .any(|value| parse_mapping_crc_cache(data, value.payload_range.clone()).is_err());
         (Some(format!("{}", value.class_uuid)), cache_requires_opaque)
     };
-    reader.skip(object.next_offset() - reader.position())?;
+    reader.advance_past(&object)?;
     let texture_space = if version.1 >= 1 { reader.u32()? } else { 0 };
     let capped = version.1 >= 1 && reader.bool()?;
     reader.skip_remaining()?;
-    warn_direct_checksum(
+    warn_checksum(
         data,
         &chunk,
         std::slice::from_ref(&object.range()),
@@ -4261,14 +4263,14 @@ fn parse_font(
     writer_version: Option<i64>,
     warnings: &mut Diagnostics,
 ) -> Result<(FontRecord, Range<usize>), FramingError> {
-    let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(FramingError::structural(
-            reader.position(),
-            "font wrapper is invalid",
-        ));
-    }
-    let mut value = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
+    let (chunk, mut value) = open_anonymous(
+        data,
+        reader.position(),
+        reader.end(),
+        archive,
+        ANONYMOUS,
+        "font wrapper is invalid",
+    )?;
     let (major, minor) = (value.i32()?, value.i32()?);
     if major != 1 || minor < 0 {
         return Err(FramingError::unsupported(
@@ -4342,16 +4344,16 @@ fn parse_font(
         }
         font.panose = Some(bytes.array()?.into());
         bytes.skip_remaining()?;
-        warn_checksum(data, &panose, "font PANOSE", warnings)?;
+        warn_checksum(data, &panose, &[], "font PANOSE", warnings)?;
         child_ranges.push(panose.range());
-        value.skip(panose.next_offset() - value.position())?;
+        value.advance_past(&panose)?;
     }
     if minor >= 6 {
         font.quartet_member = Some(value.u8()?);
     }
     value.skip_remaining()?;
-    warn_direct_checksum(data, &chunk, &child_ranges, "font", warnings)?;
-    reader.skip(chunk.next_offset() - reader.position())?;
+    warn_checksum(data, &chunk, &child_ranges, "font", warnings)?;
+    reader.advance_past(&chunk)?;
     Ok((font, chunk.range()))
 }
 
@@ -4487,7 +4489,7 @@ fn parse_text_style(
     if let Some(font_range) = font_range {
         excluded.push(font_range);
     }
-    warn_direct_checksum(data, &chunk, &excluded, "text style", &mut warnings)?;
+    warn_checksum(data, &chunk, &excluded, "text style", &mut warnings)?;
     push_integrity_warnings(losses, warnings, "text style", source_offset);
     let index = component.index;
     Ok(TextStyleRecord {

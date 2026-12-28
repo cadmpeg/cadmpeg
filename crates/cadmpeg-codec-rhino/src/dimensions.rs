@@ -8,7 +8,9 @@ pub(crate) use pmi::{project, Site};
 use crate::loss::Diagnostics;
 use std::ops::Range;
 
-use crate::chunks::{checked_count_bytes, chunk_at, ArchiveVersion, BoundedReader, FramingError};
+use crate::chunks::{
+    checked_count_bytes, open_anonymous, ArchiveVersion, BoundedReader, FramingError,
+};
 use crate::class_wrapper::{
     next_class_wrapper, userdata_records, ClassUserdata, UserdataDescriptor, UserdataSource,
 };
@@ -227,14 +229,14 @@ fn anonymous(
     end: usize,
     archive: ArchiveVersion,
 ) -> Result<(BoundedReader<'_>, usize, i32), FramingError> {
-    let chunk = chunk_at(data, offset, end, archive, false)?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(FramingError::structural(
-            offset,
-            "expected dimension anonymous chunk",
-        ));
-    }
-    let mut reader = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
+    let (chunk, mut reader) = open_anonymous(
+        data,
+        offset,
+        end,
+        archive,
+        ANONYMOUS,
+        "expected dimension anonymous chunk",
+    )?;
     if reader.i32()? != 1 {
         return Err(FramingError::unsupported(
             chunk.body().start,

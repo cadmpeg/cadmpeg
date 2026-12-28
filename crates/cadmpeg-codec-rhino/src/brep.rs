@@ -16,8 +16,8 @@ use cadmpeg_ir::scalar::{NonNegativeReal, PositiveReal};
 use cadmpeg_ir::units::FiniteVector;
 
 use crate::chunks::{
-    chunk_at, finish_anonymous_chunk, verify_checksum_ranges, ArchiveVersion, BoundedReader,
-    ChecksumStatus, Chunk,
+    chunk_at, finish_anonymous_chunk, finish_anonymous_direct_chunk, long_chunk_at,
+    verify_checksum_ranges, ArchiveVersion, BoundedReader, ChecksumStatus, Chunk,
 };
 use crate::class_wrapper::{
     parse_class_wrapper, parse_class_wrapper_with_userdata, userdata_records, ClassUserdata,
@@ -2214,7 +2214,7 @@ fn read_mesh_sides(
             };
             *slot = mesh;
         }
-        finish_anonymous_children(reader, &chunk, child, &children, warnings)?;
+        finish_anonymous_direct_chunk(reader, &chunk, &child, &children, "Brep", warnings)?;
         Ok((result, chunk.range()))
     })();
     if let Some(result) = warnings.optional(
@@ -2225,7 +2225,7 @@ fn read_mesh_sides(
         return Ok(result);
     }
     let degraded = ctx.alloc_filled(face_count, None, "Rhino Brep degraded mesh slots")?;
-    reader.skip(chunk.next_offset() - reader.position())?;
+    reader.advance_past(&chunk)?;
     Ok((degraded, chunk.range()))
 }
 
@@ -2265,11 +2265,12 @@ fn read_regions(
         let regions_start = topology.position();
         let regions = read_region_records(bytes, &mut topology, archive, warnings)?;
         let regions_range = regions_start..topology.position();
-        finish_anonymous_children(
+        finish_anonymous_direct_chunk(
             &mut outer,
             &nested_chunk,
-            topology,
+            &topology,
             &[sides_range, regions_range],
+            "Brep",
             warnings,
         )?;
         if face_count.checked_mul(2) != Some(sides.len()) {
@@ -2281,7 +2282,7 @@ fn read_regions(
         outer.skip_remaining()?;
         Ok((sides, regions, Some(nested_chunk.range()), true))
     })();
-    reader.skip(chunk.next_offset() - reader.position())?;
+    reader.advance_past(&chunk)?;
     let Some((sides, regions, nested, inline_region_loaded)) = warnings.optional(
         parsed,
         crate::loss::RhinoLossCode::RedundantFieldRepaired,
@@ -2327,11 +2328,12 @@ fn read_region_topology_userdata(
     let regions_start = topology.position();
     let regions = read_region_records(bytes, &mut topology, archive, warnings)?;
     let regions_range = regions_start..topology.position();
-    finish_anonymous_children(
+    finish_anonymous_direct_chunk(
         &mut parent,
         &topology_chunk,
-        topology,
+        &topology,
         &[sides_range, regions_range],
+        "Brep",
         warnings,
     )?;
     let skipped = parent.skip_remaining()?;
@@ -2371,7 +2373,7 @@ fn read_region_sides<'a>(
         });
         child.skip_remaining()?;
     }
-    finish_anonymous_children(reader, &chunk, child, &children, warnings)?;
+    finish_anonymous_direct_chunk(reader, &chunk, &child, &children, "Brep", warnings)?;
     Ok(result)
 }
 
@@ -2402,7 +2404,7 @@ fn read_region_records<'a>(
             source_range: source,
         });
     }
-    finish_anonymous_children(reader, &chunk, child, &children, warnings)?;
+    finish_anonymous_direct_chunk(reader, &chunk, &child, &children, "Brep", warnings)?;
     if index_mismatch {
         warnings.push_coded(
             crate::loss::RhinoLossCode::RedundantFieldRepaired,
@@ -2820,13 +2822,14 @@ fn anonymous_chunk(
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
 ) -> Result<Chunk, GeometryError> {
-    let chunk = chunk_at(bytes, reader.position(), reader.end(), archive, false)?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(error(
-            chunk.header_start,
-            "expected bounded anonymous Brep chunk",
-        ));
-    }
+    let chunk = long_chunk_at(
+        bytes,
+        reader.position(),
+        reader.end(),
+        archive,
+        ANONYMOUS,
+        "expected bounded anonymous Brep chunk",
+    )?;
     Ok(chunk)
 }
 
@@ -2849,21 +2852,8 @@ fn read_anonymous<T>(
     let mut child = body_reader(bytes, &chunk)?;
     let value = read(&mut child)?;
     let range = chunk.range();
-    let body = std::iter::once(chunk.body());
-    finish_anonymous_chunk(reader, &chunk, &child, body, "Brep", warnings)?;
+    finish_anonymous_direct_chunk(reader, &chunk, &child, &[], "Brep", warnings)?;
     Ok((value, range))
-}
-
-fn finish_anonymous_children(
-    parent: &mut BoundedReader<'_>,
-    chunk: &Chunk,
-    child: BoundedReader<'_>,
-    children: &[Range<usize>],
-    warnings: &mut Diagnostics,
-) -> Result<(), GeometryError> {
-    let direct = crate::chunks::direct_checksum_ranges(&chunk.body(), children)?;
-    finish_anonymous_chunk(parent, chunk, &child, &direct, "Brep", warnings)?;
-    Ok(())
 }
 
 #[cfg(test)]

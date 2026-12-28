@@ -20,10 +20,10 @@ use cadmpeg_ir::ContainerSummary;
 use cadmpeg_ir::SourceMeta;
 
 use crate::chunks::{
-    checked_count_bytes, checksum_children_through_class_end, chunk_at, direct_checksum_ranges,
-    parse_header, validate_eof, verify_checksum, verify_checksum_ranges, ArchiveVersion,
-    BoundedReader, ChecksumStatus, FramingError, CHECKSUM_CHILD_CAP, TCODE_CRC, TCODE_ENDOFFILE,
-    TCODE_ENDOFTABLE, TCODE_SHORT,
+    checked_count_bytes, chunk_at, direct_checksum_ranges, long_chunk_at, parse_header,
+    validate_eof, verify_checksum, verify_checksum_ranges, visit_children_through_class_end,
+    ArchiveVersion, BoundedReader, ChecksumStatus, FramingError, CHECKSUM_CHILD_CAP, TCODE_CRC,
+    TCODE_ENDOFFILE, TCODE_ENDOFTABLE, TCODE_SHORT,
 };
 use crate::instances::{parse_definitions, DefinitionScan};
 use crate::layout::file_header;
@@ -338,12 +338,13 @@ fn checksum_warning(
             direct(settings_attributes_checksum_children(data, &chunk, archive))
         }
         TCODE_PLUGIN_LIST => direct(plugin_list_checksum_children(data, &chunk, archive)),
-        TCODE_RENDER_USERDATA => direct(checksum_children_through_class_end(
+        TCODE_RENDER_USERDATA => direct(visit_children_through_class_end(
             data,
             chunk.body().clone(),
             archive,
             CHECKSUM_CHILD_CAP,
             "render-settings userdata",
+            |_| Ok(()),
         )),
         TCODE_COMPRESSED_PREVIEW => {
             direct(compressed_preview_checksum_children(data, &chunk, archive))
@@ -632,13 +633,14 @@ fn take_anonymous_checksum_child(
     label: &str,
 ) -> Result<std::ops::Range<usize>, FramingError> {
     let start = reader.position();
-    let child = chunk_at(data, start, reader.end(), archive, false)?;
-    if child.typecode != TCODE_ANONYMOUS || child.short() {
-        return Err(FramingError::structural(
-            start,
-            format!("{label} must be an anonymous long chunk"),
-        ));
-    }
+    let child = long_chunk_at(
+        data,
+        start,
+        reader.end(),
+        archive,
+        TCODE_ANONYMOUS,
+        format!("{label} must be an anonymous long chunk"),
+    )?;
     reader.skip(child.next_offset() - start)?;
     Ok(child.range())
 }
@@ -722,13 +724,14 @@ fn plugin_list_checksum_children(
     let mut children = Vec::new();
     for _ in 0..child_count {
         let start = reader.position();
-        let child = chunk_at(data, start, reader.end(), archive, false)?;
-        if child.typecode != TCODE_ANONYMOUS || child.short() {
-            return Err(FramingError::structural(
-                start,
-                "plugin-list child must be an anonymous long chunk",
-            ));
-        }
+        let child = long_chunk_at(
+            data,
+            start,
+            reader.end(),
+            archive,
+            TCODE_ANONYMOUS,
+            "plugin-list child must be an anonymous long chunk",
+        )?;
         children.push(child.range());
         reader.skip(child.next_offset() - start)?;
     }

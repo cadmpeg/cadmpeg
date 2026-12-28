@@ -13,7 +13,7 @@ use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 use serde::Serialize;
 
-use crate::chunks::{chunk_at, kept, ArchiveVersion, BoundedReader, FramingError};
+use crate::chunks::{kept, open_anonymous, ArchiveVersion, BoundedReader, FramingError};
 use crate::class_wrapper::{repeated_userdata, userdata_records, ClassUserdata, UserdataSource};
 use crate::container::Scan;
 use crate::loss::RhinoLossCode;
@@ -274,14 +274,14 @@ fn anonymous(
     archive: ArchiveVersion,
     expected_minor: i32,
 ) -> Result<BoundedReader<'_>, FramingError> {
-    let chunk = chunk_at(data, range.start, range.end, archive, false)?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(FramingError::structural(
-            range.start,
-            "annotation wrapper is invalid",
-        ));
-    }
-    let mut reader = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
+    let (chunk, mut reader) = open_anonymous(
+        data,
+        range.start,
+        range.end,
+        archive,
+        ANONYMOUS,
+        "annotation wrapper is invalid",
+    )?;
     let major = reader.i32()?;
     let minor = reader.i32()?;
     if major != 1 || minor < expected_minor {
@@ -406,14 +406,14 @@ fn decode_legacy_annotation(
         reader.skip_remaining()?;
         return Ok(value);
     }
-    let chunk = chunk_at(data, range.start, range.end, archive, false)?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(FramingError::structural(
-            range.start,
-            "legacy annotation wrapper is invalid",
-        ));
-    }
-    let mut outer = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
+    let (chunk, mut outer) = open_anonymous(
+        data,
+        range.start,
+        range.end,
+        archive,
+        ANONYMOUS,
+        "legacy annotation wrapper is invalid",
+    )?;
     if outer.i32()? != 1 || outer.i32()? < 0 {
         return Err(FramingError::unsupported(
             chunk.body().start,

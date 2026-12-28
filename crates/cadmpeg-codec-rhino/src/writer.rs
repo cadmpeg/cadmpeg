@@ -293,9 +293,8 @@ impl Records {
         id: &str,
         built: Result<T, CodecError>,
     ) -> Result<Option<T>, CodecError> {
-        match built {
+        match crate::loss::admit_non_resource(built)? {
             Ok(value) => Ok(Some(value)),
-            Err(error @ CodecError::ResourceLimit(_)) => Err(error),
             Err(error) => {
                 self.omitted.push((id.to_owned(), error.to_string()));
                 Ok(None)

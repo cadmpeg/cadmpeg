@@ -17,7 +17,9 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::units::{FiniteVector, UnitVector3};
 
-use crate::chunks::{chunk_at, ArchiveVersion, BoundedReader, Chunk};
+use crate::chunks::{
+    chunk_at, long_chunk_at, open_anonymous, ArchiveVersion, BoundedReader, Chunk,
+};
 use crate::class_wrapper::{userdata_records, UserdataDescriptor, UserdataSource};
 use crate::curves::{decode_embedded_curve_2d, points_coincident};
 use crate::decoded_curve::DecodedCurve;
@@ -111,11 +113,14 @@ pub(crate) fn decode(
         writer_version,
         scale,
     } = format;
-    let outer = chunk_at(data, range.start, range.end, archive, false)?;
-    if outer.typecode != ANONYMOUS || outer.short() {
-        return Err(error(range.start, "invalid extrusion anonymous framing"));
-    }
-    let mut reader = BoundedReader::new(data, outer.body().start, outer.body().end)?;
+    let (outer, mut reader) = open_anonymous(
+        data,
+        range.start,
+        range.end,
+        archive,
+        ANONYMOUS,
+        "invalid extrusion anonymous framing",
+    )?;
     let version_offset = reader.position();
     let major = reader.i32()?;
     let minor = reader.i32()?;
@@ -220,7 +225,7 @@ pub(crate) fn decode(
         warnings.extend(mesh.warnings.iter().cloned());
     }
     reader.skip_remaining()?;
-    crate::chunks::warn_direct_checksum(
+    crate::chunks::warn_checksum(
         data,
         &outer,
         &payload_children,
@@ -877,13 +882,14 @@ fn anonymous_chunk(
     archive: ArchiveVersion,
     name: &str,
 ) -> Result<Chunk, GeometryError> {
-    let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(error(
-            chunk.header_start,
-            format!("expected anonymous {name} chunk"),
-        ));
-    }
+    let chunk = long_chunk_at(
+        data,
+        reader.position(),
+        reader.end(),
+        archive,
+        ANONYMOUS,
+        format!("expected anonymous {name} chunk"),
+    )?;
     Ok(chunk)
 }
 
@@ -902,8 +908,8 @@ fn finish_anonymous(
     warnings: &mut Diagnostics,
 ) -> Result<(), GeometryError> {
     child.skip_remaining()?;
-    crate::chunks::warn_direct_checksum(data, chunk, checksum.children, checksum.name, warnings)?;
-    parent.skip(chunk.next_offset() - parent.position())?;
+    crate::chunks::warn_checksum(data, chunk, checksum.children, checksum.name, warnings)?;
+    parent.advance_past(&chunk)?;
     Ok(())
 }
 
