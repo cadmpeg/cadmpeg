@@ -9,6 +9,7 @@ use crate::design::profile_select::{
     ExtrudeProfileResolution, SketchCurveSelectionResolution,
 };
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::design::scope_members::Operands;
 use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalPlane, AsmHistoricalRelation, AsmHistoricalTopology,
 };
@@ -109,7 +110,7 @@ fn profile_with(operands: Option<Vec<DesignSketchProfileOperand>>) -> ProfileRef
                 curve_resolution: &SketchCurveSelectionResolution {
                     groups: &[],
                     paths: EntitySelectionPathResolution {
-                        operands: &[],
+                        operands: Operands::held(&[]),
                         profile_curves: &[],
                         placements: &[],
                         curve_identities: &[],
