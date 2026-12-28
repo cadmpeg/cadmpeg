@@ -29,6 +29,7 @@ use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::design::construction::{FrameAxis, FrameValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::nested_override::NestedOverride;
 use cadmpeg_ir::design::ops::shared::{
     Alignment, AxisLimits, Bounds, Joint, JointConnector, JointKind, JointMotion, JointOffset,
 };
@@ -37,14 +38,13 @@ use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId};
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::products::{
-    ExternalDocument, NestedOverride, Occurrence, Placements, ProductDefinition, Storage,
-};
+use cadmpeg_ir::products::{Occurrence, Placements, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::reference::ReferenceRule;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::reference::ReferenceRule;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::ExternalDocument;
 use serde_json::{Map, Value};
 
 use super::make;
@@ -175,6 +175,7 @@ struct Relation {
     kind: JointKind,
     coordinates: NativeOptions,
     limits_unread: bool,
+    limits_inverted: bool,
 }
 
 fn relation(record: &Value) -> Option<Relation> {
@@ -186,28 +187,33 @@ fn relation(record: &Value) -> Option<Relation> {
             .and_then(Value::as_f64)
     };
     let number = |key: &str| record.get(key).and_then(Value::as_f64).unwrap_or(0.0);
-    let limits_unread = Cell::new(false);
+    let limits_value = record.get("limits").filter(|limits| !limits.is_null());
+    let limits_unread = Cell::new(limits_value.is_some_and(|limits| !limits.is_array()));
+    let limits_inverted = Cell::new(false);
     let limit = |index: usize| {
-        record
-            .get("limits")
+        limits_value
             .and_then(|limits| limits.as_array()?.get(index))
             .filter(|range| !range.is_null())
     };
     let rotation = |index: usize| {
-        let limits = bounds(limit(index)?, number("angle"), Angle::new);
-        limits_unread.set(limits_unread.get() || limits.is_none());
+        let parsed = bounds(limit(index)?, number("angle"), Angle::new);
+        limits_unread.set(limits_unread.get() || parsed.is_none());
+        let (limits, inverted) = parsed?;
+        limits_inverted.set(limits_inverted.get() || inverted);
         Some(AxisLimits::Rotation {
             axis: FrameAxis::Z,
-            limits: Some(limits?),
+            limits: Some(limits),
             rest: None,
         })
     };
     let translation = |index: usize| {
-        let limits = bounds(limit(index)?, number("offset"), Length::new);
-        limits_unread.set(limits_unread.get() || limits.is_none());
+        let parsed = bounds(limit(index)?, number("offset"), Length::new);
+        limits_unread.set(limits_unread.get() || parsed.is_none());
+        let (limits, inverted) = parsed?;
+        limits_inverted.set(limits_inverted.get() || inverted);
         Some(AxisLimits::Translation {
             axis: FrameAxis::Z,
-            limits: Some(limits?),
+            limits: Some(limits),
             rest: None,
         })
     };
@@ -244,46 +250,64 @@ fn relation(record: &Value) -> Option<Relation> {
         })
     };
     let axis = FrameAxis::Z;
-    let kind = match record.get("kind")?.as_str()? {
-        "rigid" => motion(JointMotion::Rigid, Vec::new())?,
+    let (kind, active_dofs) = match record.get("kind")?.as_str()? {
+        "rigid" => (motion(JointMotion::Rigid, Vec::new())?, 0),
         "revolute" => {
             coordinate("angle", turned(0));
-            motion(
-                JointMotion::Revolute { axis },
-                rotation(0).into_iter().collect(),
-            )?
+            (
+                motion(
+                    JointMotion::Revolute { axis },
+                    rotation(0).into_iter().collect(),
+                )?,
+                1,
+            )
         }
         "slider" => {
             coordinate("distance", slid(0));
-            motion(
-                JointMotion::Slider { axis },
-                translation(0).into_iter().collect(),
-            )?
+            (
+                motion(
+                    JointMotion::Slider { axis },
+                    translation(0).into_iter().collect(),
+                )?,
+                1,
+            )
         }
         "cylindrical" => {
             coordinate("angle", turned(0));
             coordinate("distance", slid(1));
-            motion(
-                JointMotion::Cylindrical { axis },
-                rotation(0).into_iter().chain(translation(1)).collect(),
-            )?
+            (
+                motion(
+                    JointMotion::Cylindrical { axis },
+                    rotation(0).into_iter().chain(translation(1)).collect(),
+                )?,
+                2,
+            )
         }
-        "ball" => motion(JointMotion::Ball, Vec::new())?,
-        "parallel" => JointKind::Parallel,
-        "perpendicular" => JointKind::Perpendicular,
-        "angle" => JointKind::Angle {
-            angle: record
-                .get("angle")
-                .and_then(Value::as_f64)
-                .and_then(make::angle),
-            limits: None,
-        },
+        "ball" => (motion(JointMotion::Ball, Vec::new())?, 0),
+        "parallel" => (JointKind::Parallel, 0),
+        "perpendicular" => (JointKind::Perpendicular, 0),
+        "angle" => (
+            JointKind::Angle {
+                angle: record
+                    .get("angle")
+                    .and_then(Value::as_f64)
+                    .and_then(make::angle),
+                limits: None,
+            },
+            0,
+        ),
         _ => return None,
     };
+    if let Some(Value::Array(items)) = limits_value {
+        if items.iter().skip(active_dofs).any(|item| !item.is_null()) {
+            limits_unread.set(true);
+        }
+    }
     Some(Relation {
         kind,
         coordinates,
         limits_unread: limits_unread.get(),
+        limits_inverted: limits_inverted.get(),
     })
 }
 
@@ -291,14 +315,18 @@ fn bounds<Q: PartialOrd>(
     range: &Value,
     zero: f64,
     value: impl Fn(f64) -> Option<Q>,
-) -> Option<Bounds<Q>> {
+) -> Option<(Bounds<Q>, bool)> {
     let [first, second] = range.as_array()?.as_slice() else {
         return None;
     };
     let (first, second) = (first.as_f64()?, second.as_f64()?);
+    let inverted = first > second;
     let minimum = value(zero + first.min(second))?;
     let maximum = value(zero + first.max(second))?;
-    Bounds::literal(Some(minimum), Some(maximum)).ok()?
+    Some((
+        Bounds::literal(Some(minimum), Some(maximum)).ok()??,
+        inverted,
+    ))
 }
 
 /// The decode of the product structure into `ir`.
@@ -318,10 +346,8 @@ impl Assembly<'_, '_> {
         let occurrences = list(document, "occurrences");
         let mut known = BTreeSet::from([0_u64]);
         known.extend(components.iter().filter_map(|c| c.get("id")?.as_u64()));
-        self.ctx.charge_entities(
-            u64_from_index(components.len() + occurrences.len()),
-            "solidcraft components",
-        )?;
+        self.ctx
+            .charge_entities(u64_from_index(components.len()), "solidcraft components")?;
         self.definitions(document, components, &known, bodies);
         self.occurrences(document, occurrences, &known, &mut outcome)?;
         Ok(outcome)
@@ -415,22 +441,30 @@ impl Assembly<'_, '_> {
         known: &BTreeSet<u64>,
         outcome: &mut StructureOutcome,
     ) -> Result<(), CodecError> {
-        let hidden: Vec<Vec<u64>> = document
+        let mut lost_paths = 0_usize;
+        let hidden: Vec<Vec<u64>> = match document
             .get("visibility")
             .and_then(|visibility| visibility.get("hidden_occurrences"))
-            .and_then(Value::as_array)
-            .map(|paths| {
-                paths
-                    .iter()
-                    .filter_map(|path| {
-                        path.as_array()?
-                            .iter()
-                            .map(Value::as_u64)
-                            .collect::<Option<Vec<u64>>>()
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+            .filter(|paths| !paths.is_null())
+        {
+            None => Vec::new(),
+            Some(Value::Array(paths)) => paths
+                .iter()
+                .filter_map(|path| {
+                    let parsed = path
+                        .as_array()
+                        .and_then(|steps| steps.iter().map(Value::as_u64).collect());
+                    if parsed.is_none() {
+                        lost_paths += 1;
+                    }
+                    parsed
+                })
+                .collect(),
+            Some(_) => {
+                lost_paths += 1;
+                Vec::new()
+            }
+        };
         self.ctx
             .charge_entities(u64_from_index(occurrences.len()), "solidcraft occurrences")?;
         // The place of each occurrence in the model, and the component in which
@@ -488,7 +522,6 @@ impl Assembly<'_, '_> {
             places.entry(parent).or_default().insert(target);
             owner.entry(parent).or_default().push(id);
         }
-        let mut lost_paths = 0_usize;
         for path in &hidden {
             let steps: Option<Vec<_>> = path.iter().map(|step| placed.get(step)).collect();
             let Some((&&(root, ..), inner)) = steps
@@ -613,6 +646,7 @@ impl Assembly<'_, '_> {
         };
         let mut copies_assumed = 0_usize;
         let mut limits_unread = 0_usize;
+        let mut limits_reordered = 0_usize;
         let mut unresolved = 0_usize;
         let mut unnamed_kind = BTreeSet::new();
         for joint in joints {
@@ -640,6 +674,7 @@ impl Assembly<'_, '_> {
             };
             copies_assumed += usize::from(a_repeated || b_repeated);
             limits_unread += usize::from(relation.limits_unread);
+            limits_reordered += usize::from(relation.limits_inverted);
             let both_datum = joint.get("a").is_some_and(is_datum_snap)
                 && joint.get("b").is_some_and(is_datum_snap);
             let flip = joint.get("flip").and_then(Value::as_bool) == Some(true);
@@ -687,6 +722,14 @@ impl Assembly<'_, '_> {
                     "{copies_assumed} joints name an occurrence inside a component that is placed \
                      several times, and no copy; each is stated on the first placement"
                 )));
+        }
+        if limits_reordered > 0 {
+            outcome.losses.push(
+                SolidcraftLossCode::AssemblyJointLimitsReordered.note(format!(
+                    "{limits_reordered} joints have a limit range with minimum above maximum; \
+                     the ordered range is kept"
+                )),
+            );
         }
         if limits_unread > 0 {
             outcome

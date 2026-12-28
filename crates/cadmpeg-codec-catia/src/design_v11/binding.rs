@@ -22,8 +22,8 @@ use cadmpeg_ir::design::ops::shared::{
 use cadmpeg_ir::design::ops::swept::{ExtrudeOrigin, SweepSection};
 use cadmpeg_ir::design::options::{BodyForm, LimitOffset, NativeOption, SolidOutput, ThinWall};
 use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picked, PrincipalEntity, Selection};
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
-use cadmpeg_ir::units::UnitVector3;
 
 use super::datums;
 use super::selections::{self, construction, construction_on, Field, Reach};
@@ -204,7 +204,11 @@ fn fields(
                 set.angle = slope.angle.clone().map(DraftAngle::One);
             }
             draft.pull = pull(slope);
-            draft.neutral = built(slope.neutral.as_ref(), reach)?;
+            draft.neutral = slope
+                .neutral
+                .as_ref()
+                .map(|neutral| on(neutral, reach))
+                .transpose()?;
         }
         FeatureOperation::Thicken(thicken) => {
             thicken.thickness.clone_from(&operands.thickness);
@@ -353,13 +357,6 @@ fn on<K: ConstructionKind>(
     reach.one(target, Field::Any).map(construction_on)
 }
 
-fn built<K: ConstructionKind>(
-    target: Option<&Target>,
-    reach: Reach<'_>,
-) -> Result<Option<Construction<K>>, CodecError> {
-    target.map(|target| on(target, reach)).transpose()
-}
-
 fn sets<T: Clone, S>(
     sets: &[T],
     stated: &[EdgeSet<S>],
@@ -443,7 +440,7 @@ fn hole_direction(
     })
 }
 
-fn pull<K: ConstructionKind<Value = cadmpeg_ir::units::UnitVector3>>(
+fn pull<K: ConstructionKind<Value = cadmpeg_ir::scalar::UnitVector3>>(
     slope: &Slope,
 ) -> Option<Construction<K>> {
     slope.pull.map(|pull| Construction {

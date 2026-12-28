@@ -152,7 +152,7 @@ fn form(result: &DecodeResult, name: &str) -> serde_json::Value {
     wire::to_value(&presentation(result.ir(), name).1.form).expect("form")
 }
 
-fn drawing_id(result: &DecodeResult, name: &str) -> cadmpeg_ir::drawings::DrawingId {
+fn drawing_id(result: &DecodeResult, name: &str) -> cadmpeg_ir::ids::DrawingId {
     result
         .ir()
         .model

@@ -512,7 +512,7 @@ mod tests {
         };
         let owner = binding.id.to_string();
         ir.model.appearance_bindings.push(binding);
-        ir.geometry = cadmpeg_ir::document::Topology::default();
+        ir.geometry = cadmpeg_ir::brep::Topology::default();
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();
         let mut findings = Vec::new();
         check_typed_references(&ctx, &ir, &ModelIndex::build(&ir), &mut findings).unwrap();
@@ -545,7 +545,7 @@ mod tests {
             .as_mut()
             .unwrap()
             .delta
-            .records = cadmpeg_ir::document::Topology::default();
+            .records = cadmpeg_ir::brep::Topology::default();
         findings.clear();
         check_typed_references(&ctx, &ir, &ModelIndex::build(&ir), &mut findings).unwrap();
         assert!(findings.iter().any(|finding| {
@@ -585,7 +585,7 @@ mod tests {
     fn unresolved_asset_reference_is_reported() {
         let missing = AssetId::mint("synthetic:test:asset#missing").expect("valid identity");
         let tessellation = Tessellation::new(
-            cadmpeg_ir::tessellation::TessellationId::mint("synthetic:test:tessellation#textured")
+            cadmpeg_ir::ids::TessellationId::mint("synthetic:test:tessellation#textured")
                 .expect("valid identity"),
             TessellationMesh::List {
                 vertices: vec![

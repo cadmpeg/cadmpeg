@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::scope_members::Operands;
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveAngle, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector2};
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, UnitVector2};
 
 use super::*;
 use crate::design::profile_select::EntitySelectionPathResolution;
@@ -121,7 +122,7 @@ fn directed_by(
         angular_tolerance: 1e-6,
         paths: EntitySelectionPathResolution {
             profile_curves: &[],
-            operands: picked,
+            operands: Operands::held(picked),
             placements: &[sketch_placement()],
             curve_identities: &drawn.curves,
             sketches: &[drawn.sketch],

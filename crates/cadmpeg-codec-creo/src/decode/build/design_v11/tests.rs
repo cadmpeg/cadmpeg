@@ -51,7 +51,7 @@ fn part(bodies: &[&str]) -> (CadIr, ProductDefinitionId) {
 fn feature_carriers(records: Vec<FeatureRecord>) -> SourceUnitCarriers {
     let mut carriers = SourceUnitCarriers::default();
     for record in records {
-        carriers.admit_feature(record).expect("feature");
+        carriers.admit_feature(record);
     }
     carriers
 }

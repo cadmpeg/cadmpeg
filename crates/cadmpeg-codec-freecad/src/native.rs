@@ -11,8 +11,8 @@ use cadmpeg_container::compression::inflate_exact_into;
 use cadmpeg_container::MemberPath;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FiniteVector;
 use frame::FiniteFrame;
 
 use cadmpeg_core::text::NonBlankString;
@@ -1722,6 +1722,15 @@ impl ObjectRecord {
     pub(crate) fn name(&self) -> &String {
         self.identity.name()
     }
+
+    /// Whether `Touched` is a nonzero integer. Schema 2 has no restored
+    /// `Touched` state, so callers gate on the document vocabulary.
+    pub(crate) fn is_touched(&self) -> bool {
+        self.attributes
+            .get("Touched")
+            .and_then(|value| value.parse::<i64>().ok())
+            .is_some_and(|value| value != 0)
+    }
 }
 
 #[derive(Deserialize)]
@@ -2045,6 +2054,9 @@ pub(crate) struct PropertyRecord {
     /// Retained XML and its byte span.
     pub(crate) xml: RetainedXml,
 }
+
+/// In-flight byte budget shared by parallel archive inflation and shape decoding.
+pub(crate) const WAVE_BYTES: usize = 128 * 1024 * 1024;
 
 pub(crate) fn properties_by_owner<'a>(
     properties: impl IntoIterator<Item = &'a PropertyRecord>,

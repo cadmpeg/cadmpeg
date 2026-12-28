@@ -87,7 +87,7 @@ fn box_markers_with(
                 kind,
             );
             marker.feature_ref = Some("feature-native".into());
-            marker.coordinates_m = coordinates_m.and_then(cadmpeg_ir::units::FiniteVector::new);
+            marker.coordinates_m = coordinates_m.and_then(cadmpeg_ir::scalar::FiniteVector::new);
             marker
         };
     let mut markers = Vec::new();
@@ -479,7 +479,7 @@ fn a_marker_sketch_with_a_held_arc_handle_leaves_the_stream_circle_bound() {
     ));
     let mut arc = SketchInputEntity::new("arc", LANE, 99, at, SketchInputKind::Arc);
     arc.feature_ref = Some("feature-native".into());
-    arc.coordinates_m = cadmpeg_ir::units::FiniteVector::new([0.0, 0.0]);
+    arc.coordinates_m = cadmpeg_ir::scalar::FiniteVector::new([0.0, 0.0]);
     markers.push(arc);
     let decoded = decode_markers(
         vec![stream_sketch(&circle_id, Some(NAME), &[&[circle]])],

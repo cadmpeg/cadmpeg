@@ -19,7 +19,7 @@ pub(crate) fn codec() -> OnshapeCodec {
         )
     })
 }
-fn encode_step(ir: &cadmpeg_ir::CadIr) -> Vec<u8> {
+pub(crate) fn encode_step(ir: &cadmpeg_ir::CadIr) -> Vec<u8> {
     let plan = cadmpeg_codec_step::StepCodec::default()
         .plan(EncodeInput::new(ir, None).with_target(TargetRequest::Explicit("step:ap214")))
         .unwrap();

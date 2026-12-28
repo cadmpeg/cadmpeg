@@ -9,7 +9,7 @@ use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::pcurve::{
     LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs, PcurveNurbsPoles,
 };
-use cadmpeg_ir::geometry::procedural_curves::{DirectedParameterRange, ProceduralCurveDefinition};
+use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::SumSurfaceConstruction;
 use cadmpeg_ir::geometry::{
@@ -21,11 +21,12 @@ use cadmpeg_ir::ids::{
     ProceduralSurfaceId, RegionId, ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::{IncreasingParameterInterval, ParameterInterval};
 use cadmpeg_ir::topology::{
-    Body, BodyKind, EdgeEnds, FaceLoops, IncreasingParameterInterval, LoopBoundary, LoopRing,
-    ParameterInterval, PcurveUse, Point, Region,
+    Body, BodyKind, EdgeEnds, FaceLoops, LoopBoundary, LoopRing, PcurveUse, Point, Region,
 };
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 
 use super::{write_step_outcome_with_workers, write_step_outcome_with_workers_and_pole_budget};
@@ -93,7 +94,7 @@ fn assert_serial_parallel_identical(ir: &CadIr, schema: StepSchema) {
 
 fn append_cube(
     ir: &mut CadIr,
-    template: &cadmpeg_ir::document::Topology,
+    template: &cadmpeg_ir::brep::Topology,
     name: String,
     tag: &str,
     carrier_tag: &str,
@@ -716,8 +717,8 @@ fn parallel_region_shell_omission_losses_interleave_like_serial() {
 #[test]
 fn periodic_implicit_outer_seam_ring_and_construction_only_are_byte_identical_between_1t_and_16t() {
     use cadmpeg_ir::geometry::analytic::PlaneSurface;
+    use cadmpeg_ir::scalar::UnitVector3;
     use cadmpeg_ir::topology::{CoedgeUseCurve, Sense};
-    use cadmpeg_ir::units::UnitVector3;
 
     let mut ir = multi_region_shared_carriers_ir(4, true);
     append_self_contained_cubes(&mut ir, 0, 32);

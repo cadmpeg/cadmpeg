@@ -604,7 +604,7 @@ fn messages(result: &DecodeResult, code: IgesLossCode) -> Vec<String> {
 fn position(sheet: &Sheet) -> Option<[f64; 2]> {
     sheet.items[0]
         .position
-        .map(cadmpeg_ir::units::FiniteVector::get)
+        .map(cadmpeg_ir::scalar::FiniteVector::get)
 }
 
 fn size(sheet: &Sheet) -> Option<[f64; 2]> {

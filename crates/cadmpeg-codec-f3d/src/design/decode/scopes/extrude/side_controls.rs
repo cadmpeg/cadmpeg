@@ -71,27 +71,10 @@ struct SidePair {
 
 impl SidePair {
     fn of(prologue: DesignExtrudePrologue) -> Option<Self> {
-        let (DesignExtrudePrologue::ReferenceAware {
-            direction_face_extend_values: [direction, _],
-            side_extent_discriminators: extents,
-            side_extent_discriminator_offsets: offsets,
-            ..
-        }
-        | DesignExtrudePrologue::ShiftedReferenceAware {
-            direction_face_extend_values: [direction, _],
-            side_extent_discriminators: extents,
-            side_extent_discriminator_offsets: offsets,
-            ..
-        }
-        | DesignExtrudePrologue::LegacyShifted {
-            direction_face_extend_values: [direction, _],
-            side_extent_discriminators: extents,
-            side_extent_discriminator_offsets: offsets,
-            ..
-        }) = prologue
-        else {
-            return None;
-        };
+        let common = prologue.shifted()?;
+        let [direction, _] = common.direction_face_extend_values;
+        let extents = common.side_extent_discriminators;
+        let offsets = common.side_extent_discriminator_offsets;
         let distance = offsets[1].checked_sub(offsets[0])?;
         let legacy = matches!(prologue, DesignExtrudePrologue::LegacyShifted { .. });
         let legacy_lane = legacy

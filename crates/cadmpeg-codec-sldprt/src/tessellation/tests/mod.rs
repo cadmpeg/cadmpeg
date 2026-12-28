@@ -141,7 +141,7 @@ fn add_face(ir: &mut CadIr, name: &str, geometry: SurfaceGeometry, corners: [Poi
             .expect("identity grammar");
         ir.geometry.points.push(Point::new(
             point_id.clone(),
-            cadmpeg_ir::units::FinitePoint3::new(corner).expect("a finite position is a point"),
+            cadmpeg_ir::scalar::FinitePoint3::new(corner).expect("a finite position is a point"),
             None,
         ));
         ir.geometry.vertices.push(Vertex::new(vertex_id, point_id));
@@ -292,7 +292,7 @@ fn flat_test_nurbs_surface() -> NurbsSurface {
         .try_map_control_points(|_, point| {
             let mut point = point.get();
             point.z = 0.0;
-            cadmpeg_ir::units::FinitePoint3::new(point).ok_or_else(|| {
+            cadmpeg_ir::scalar::FinitePoint3::new(point).ok_or_else(|| {
                 cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                     "control_points contains a non-finite point".into(),
                 )
@@ -336,6 +336,7 @@ fn test_nurbs_point_normal(surface: &NurbsSurface, u: f64, v: f64) -> (Point3, V
         surface,
         u,
         v,
+        None,
     )
     .unwrap();
     (
@@ -383,7 +384,8 @@ fn add_cylindrical_patch_face(ir: &mut CadIr, name: &str, min_z: f64, max_z: f64
                 .expect("identity grammar");
             ir.geometry.points.push(Point::new(
                 point_id.clone(),
-                cadmpeg_ir::units::FinitePoint3::new(*point).expect("a finite position is a point"),
+                cadmpeg_ir::scalar::FinitePoint3::new(*point)
+                    .expect("a finite position is a point"),
                 None,
             ));
             ir.geometry
@@ -549,7 +551,7 @@ fn mesh_from(
     triangles: Vec<[u32; 3]>,
 ) -> Tessellation {
     Tessellation::new(
-        cadmpeg_ir::tessellation::TessellationId::mint(id.into()).expect("valid identity"),
+        cadmpeg_ir::ids::TessellationId::mint(id.into()).expect("valid identity"),
         cadmpeg_ir::tessellation::TessellationMesh::List {
             vertices,
             triangles,
@@ -561,7 +563,7 @@ fn mesh_from(
 
 fn triangle_mesh(id: &str, vertices: Vec<Point3>, normals: Vec<Vector3>) -> Tessellation {
     Tessellation::new(
-        cadmpeg_ir::tessellation::TessellationId::mint(id).expect("valid identity"),
+        cadmpeg_ir::ids::TessellationId::mint(id).expect("valid identity"),
         cadmpeg_ir::tessellation::TessellationMesh::from_list_lanes(
             vertices,
             vec![[0, 1, 2]],
@@ -638,7 +640,7 @@ fn persistent_surface_identity_binds_one_face_and_body() {
             &bindings,
             &std::collections::HashSet::default()
         ),
-        vec![mint::<cadmpeg_ir::tessellation::TessellationId>(
+        vec![mint::<cadmpeg_ir::ids::TessellationId>(
             "synthetic:test:tessellation#mesh"
         )]
     );
@@ -766,7 +768,7 @@ fn face_key_binds_one_table_to_one_face_and_body() {
             &[key_binding("synthetic:test:tessellation#mesh", 0x4173_00a7)],
             &std::collections::HashSet::default(),
         ),
-        vec![mint::<cadmpeg_ir::tessellation::TessellationId>(
+        vec![mint::<cadmpeg_ir::ids::TessellationId>(
             "synthetic:test:tessellation#mesh"
         )]
     );
@@ -854,7 +856,7 @@ fn a_face_key_repeated_on_a_stored_body_binds_the_active_face() {
             &[key_binding("synthetic:test:tessellation#mesh", 7)],
             &std::collections::HashSet::from([stored_body]),
         ),
-        vec![mint::<cadmpeg_ir::tessellation::TessellationId>(
+        vec![mint::<cadmpeg_ir::ids::TessellationId>(
             "synthetic:test:tessellation#mesh"
         )]
     );
@@ -886,7 +888,7 @@ fn a_persistent_identity_repeated_on_a_stored_body_binds_the_active_face() {
             &[binding],
             &std::collections::HashSet::from([stored_body]),
         ),
-        vec![mint::<cadmpeg_ir::tessellation::TessellationId>(
+        vec![mint::<cadmpeg_ir::ids::TessellationId>(
             "synthetic:test:tessellation#mesh"
         )]
     );
@@ -1186,9 +1188,7 @@ fn non_exact_nurbs_support_does_not_use_an_unbounded_cache_fit() {
     let deflection = 0.02;
     ir.model.tessellations.push(
         Tessellation::new(
-            mint::<cadmpeg_ir::tessellation::TessellationId>(
-                "synthetic:test:tessellation#nurbs-cache-mesh",
-            ),
+            mint::<cadmpeg_ir::ids::TessellationId>("synthetic:test:tessellation#nurbs-cache-mesh"),
             cadmpeg_ir::tessellation::TessellationMesh::from_list_lanes(
                 samples
                     .iter()
@@ -1286,7 +1286,7 @@ fn coincident_nurbs_and_analytic_supports_do_not_fall_through_to_analytic_fit() 
 fn circular_hole_excludes_crossing_triangles_but_allows_boundary_chords() {
     let trim = PlanarTrim {
         frame: PlaneFrame::new(
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
@@ -1331,7 +1331,7 @@ fn circular_hole_excludes_crossing_triangles_but_allows_boundary_chords() {
 fn polygonal_planar_hole_excludes_inner_face_mesh() {
     let trim = PlanarTrim {
         frame: PlaneFrame::new(
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
