@@ -912,6 +912,26 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         self.fallback_solves.set(0);
     }
 
+    /// The spine parameter that the next nearest-point search starts from.
+    pub(crate) fn spine_seed(&self) -> Option<f64> {
+        *self.last_parameter.borrow()
+    }
+
+    pub(crate) fn start_from(&self, spine_seed: Option<f64>) {
+        *self.last_parameter.borrow_mut() = spine_seed;
+    }
+
+    /// Allows the fallback solves of one fit to the next station, for this
+    /// ball and each ball that it rolls on.
+    pub(crate) fn allow_station(&self) {
+        self.fallback_solves.set(0);
+        for side in self.sides.iter().flatten() {
+            if let Side::Blend(blend) = side {
+                blend.allow_station();
+            }
+        }
+    }
+
     fn reset_seeds(&self, blends: &[Rc<Self>]) {
         self.reset_seed();
         for blend in blends {
