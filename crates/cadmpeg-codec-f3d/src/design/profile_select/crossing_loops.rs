@@ -7,7 +7,7 @@ use crate::design::geometry::{analytic_segment_intersections, atomic_sketch_regi
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::math::planar::segment::PlanarSegment;
+use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 
 /// `profile` with each crossing loop trimmed. `None` when no loop is.
 pub(super) fn trimmed(
