@@ -4795,10 +4795,11 @@ pub(super) fn emit_containers_dense(
                     });
                 }
                 let transform_pos = r.ref_at(5).and_then(|reference| view.pos_of(reference));
-                if let Some(t_pos) = transform_pos {
+                let transform_record = transform_pos.map(|tp| records[tp].as_ref());
+                let decoded_transform = transform_record.and_then(decode_transform);
+                if let Some(t_pos) = transform_pos.filter(|_| decoded_transform.is_some()) {
                     reach.insert(t_pos, R_KEPT_TRANSFORM);
                 }
-                let transform_record = transform_pos.map(|tp| records[tp].as_ref());
                 if let Some(transform) = transform_record.filter(|_| !reach.neutral && !reach.unit)
                 {
                     let mut flags = transform.tokens.iter().filter_map(|token| match token {
@@ -4826,7 +4827,7 @@ pub(super) fn emit_containers_dense(
                 .map(|(_, decoded)| decoded.color);
                 let name = retained_attribute_name_dense(ctx, r, records, view)?;
                 out.bodies.push(Body {
-                    transform: transform_record.and_then(decode_transform),
+                    transform: decoded_transform,
                     name,
                     color,
                     ..Body::new(body_id, cadmpeg_ir::topology::BodyKind::Solid)
