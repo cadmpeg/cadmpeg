@@ -401,17 +401,19 @@ impl NamedOutside {
             wcs: &Wcs,
             picks: &mut PickEntityRefs<'_>,
         ) -> Result<(), CodecError> {
-            match &wcs.orientation {
-                WcsOrientation::Frame(frame) => frame.construction.walk(ctx, picks)?,
-                WcsOrientation::Axes {
+            match wcs.orientation.as_ref().and_then(|c| c.value.as_ref()) {
+                Some(WcsOrientation::Frame(frame)) => frame.construction.walk(ctx, picks)?,
+                Some(WcsOrientation::Axes {
                     primary, secondary, ..
-                } => {
+                }) => {
                     primary.direction.construction.walk(ctx, picks)?;
                     secondary.direction.construction.walk(ctx, picks)?;
                 }
-                WcsOrientation::Model | WcsOrientation::Native(_) => {}
+                Some(WcsOrientation::Model | WcsOrientation::Native(_)) | None => {}
             }
-            if let WcsOrigin::Point(point) = &wcs.origin {
+            if let Some(WcsOrigin::Point(point)) =
+                wcs.origin.as_ref().and_then(|c| c.value.as_ref())
+            {
                 point.construction.walk(ctx, picks)?;
             }
             Ok(())
@@ -487,7 +489,7 @@ impl NamedOutside {
             if let Ok(stubs) = ir.native_unknowns(codec.as_str()) {
                 for stub in stubs {
                     for link in &stub.links {
-                        insert(link);
+                        insert(link.as_str());
                     }
                 }
             }
