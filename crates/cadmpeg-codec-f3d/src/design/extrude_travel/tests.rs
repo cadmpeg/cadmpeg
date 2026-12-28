@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::test_support::extrusion::{distance, group, parameter, prologue};
+use crate::test_support::extrusion::{distance, group, parameter, prologue, shifted_mut};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::records::feature::scope::{DesignExtrudeScope, DesignScopePayload};
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandRole;
@@ -244,7 +244,7 @@ fn a_start_group_that_does_not_close_states_no_start() {
             DesignExtrudeExtent::OneSidedToFace,
             DesignExtrudeStart::FromFace,
         );
-        let Some(common) = prologue.shifted_mut() else {
+        let Some(common) = shifted_mut(&mut prologue) else {
             panic!("a reference-aware prologue")
         };
         common.operation = stored;
@@ -312,7 +312,7 @@ fn a_new_body_whose_one_group_is_its_profile_starts_at_an_offset() {
             DesignExtrudeExtent::OneSidedDistance,
             DesignExtrudeStart::FromFace,
         );
-        let Some(common) = form.shifted_mut() else {
+        let Some(common) = shifted_mut(&mut form) else {
             panic!("reference-aware prologue");
         };
         common.operation = operation;
@@ -600,7 +600,7 @@ fn a_start_whose_offset_is_unread_is_unread() {
 fn two_distances_without_a_sign_run_on_the_stored_side() {
     for reversed in [false, true] {
         let mut prologue = to(DesignExtrudeExtent::TwoSidedDistance);
-        let Some(common) = prologue.shifted_mut() else {
+        let Some(common) = shifted_mut(&mut prologue) else {
             panic!("reference-aware prologue");
         };
         common.direction_reversed = reversed;

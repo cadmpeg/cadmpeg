@@ -982,7 +982,7 @@ impl DesignMeshPlacement {
                     next += 1 + 16 * 8;
                 }
                 Some(1) => {
-                    if !super::identity::is_identity_rows(&transform.rows()) {
+                    if MeshAffineTransform::identity() != transform {
                         return Err("compact matrix must use the identity reading".into());
                     }
                     next += 1;

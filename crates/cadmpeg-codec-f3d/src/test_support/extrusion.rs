@@ -10,6 +10,7 @@ use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, Trave
 use crate::design::extrusions::Extrusion;
 use cadmpeg_f3d_native::records::feature::extrude::{
     DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
+    ExtrudeShiftedCommon,
 };
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::identity::RecordedValue;
@@ -37,6 +38,17 @@ pub(crate) fn travel(operation: DesignExtrudeOperation, sides: TravelSides) -> E
         reversed: Some(false),
         start: TravelStart::ProfilePlane,
         sides,
+    }
+}
+
+pub(crate) fn shifted_mut(
+    prologue: &mut DesignExtrudePrologue,
+) -> Option<&mut ExtrudeShiftedCommon> {
+    match prologue {
+        DesignExtrudePrologue::LegacyDistance { .. } => None,
+        DesignExtrudePrologue::ReferenceAware { common, .. }
+        | DesignExtrudePrologue::ShiftedReferenceAware { common, .. }
+        | DesignExtrudePrologue::LegacyShifted { common, .. } => Some(common),
     }
 }
 

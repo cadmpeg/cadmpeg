@@ -24,7 +24,7 @@ use crate::design_v11::body::tests::{
     work_plane, Document, Stated, STREAM,
 };
 use crate::test_support::design_type_row;
-use crate::test_support::extrusion::prologue;
+use crate::test_support::extrusion::{prologue, shifted_mut};
 use cadmpeg_f3d_native::records::feature::input_state::DesignInputEntity;
 use cadmpeg_f3d_native::records::feature::path_features::pipe::BODY_GUID;
 use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
@@ -68,7 +68,7 @@ fn to(extent: DesignExtrudeExtent) -> Form {
 
 fn stored(form: Form) -> DesignExtrudeScope {
     let mut stored = prologue(form.extent, form.start);
-    let Some(common) = stored.shifted_mut() else {
+    let Some(common) = shifted_mut(&mut stored) else {
         panic!("the prologue of a new body is reference aware");
     };
     common.operation = form.operation;

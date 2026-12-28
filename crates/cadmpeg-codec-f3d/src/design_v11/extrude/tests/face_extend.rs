@@ -20,7 +20,7 @@ fn with_word(mut document: Document, word: u32) -> Document {
     let Some(common) = extrude
         .extrude_prologue
         .as_mut()
-        .and_then(|p| p.shifted_mut())
+        .and_then(crate::test_support::extrusion::shifted_mut)
     else {
         panic!("the prologue is reference aware")
     };

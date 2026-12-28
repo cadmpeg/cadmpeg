@@ -349,17 +349,12 @@ impl<T> RecordedValue<T> {
         offset: Option<u64>,
         field: &str,
     ) -> Result<Option<Self>, String> {
-        paired_optional(value, offset, || format!("{field}_offset requires {field}")).and_then(
-            |pair| {
-                pair.map(|(value, offset)| {
-                    Ok(Self {
-                        value,
-                        offset: offset.ok_or_else(|| format!("{field} requires {field}_offset"))?,
-                    })
-                })
-                .transpose()
-            },
-        )
+        match (value, offset) {
+            (None, None) => Ok(None),
+            (Some(value), Some(offset)) => Ok(Some(Self { value, offset })),
+            (Some(_), None) => Err(format!("{field} requires {field}_offset")),
+            (None, Some(_)) => Err(format!("{field}_offset requires {field}")),
+        }
     }
 }
 

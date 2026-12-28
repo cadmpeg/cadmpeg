@@ -603,7 +603,7 @@ fn of_face(mut document: Document, down: bool, operation: u64) -> Document {
     let Some(common) = stored
         .extrude_prologue
         .as_mut()
-        .and_then(|p| p.shifted_mut())
+        .and_then(crate::test_support::extrusion::shifted_mut)
     else {
         panic!("reference-aware prologue")
     };

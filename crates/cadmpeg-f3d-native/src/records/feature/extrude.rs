@@ -749,15 +749,6 @@ impl DesignExtrudePrologue {
         }
     }
 
-    pub fn shifted_mut(&mut self) -> Option<&mut ExtrudeShiftedCommon> {
-        match self {
-            Self::LegacyDistance { .. } => None,
-            Self::ReferenceAware { common, .. }
-            | Self::ShiftedReferenceAware { common, .. }
-            | Self::LegacyShifted { common, .. } => Some(common),
-        }
-    }
-
     pub fn operation(self) -> DesignExtrudeOperation {
         match self {
             Self::LegacyDistance { operation, .. } => operation,
