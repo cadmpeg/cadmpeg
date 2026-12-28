@@ -26,6 +26,7 @@ default = [
   "3dxml",
   "alibre",
   "brep",
+  "brlcad",
   "catia",
   "catiav4",
   "cgr",
@@ -84,6 +85,7 @@ default = [
 3dxml = ["cadmpeg-registry/3dxml"]
 alibre = ["cadmpeg-registry/alibre"]
 brep = ["cadmpeg-registry/brep", "fcstd"]
+brlcad = ["cadmpeg-registry/brlcad"]
 catia = ["cadmpeg-registry/catia", "dep:cadmpeg-codec-catia"]
 catiav4 = ["cadmpeg-registry/catiav4"]
 cgr = ["cadmpeg-registry/cgr"]

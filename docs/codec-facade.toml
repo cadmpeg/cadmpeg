@@ -338,3 +338,11 @@ id = "cocreate"
 names = ["CoCreateCodec"]
 fuzz = "absent"
 fuzz_reason = "the codec target calls CoCreateCodec directly"
+
+
+
+[[crate]]
+id = "brlcad"
+names = ["BrlcadCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls BrlcadCodec directly"

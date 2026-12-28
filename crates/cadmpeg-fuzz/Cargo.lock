@@ -125,6 +125,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-brlcad"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+]
+
+[[package]]
 name = "cadmpeg-codec-catia"
 version = "0.7.18"
 dependencies = [
@@ -719,6 +727,7 @@ dependencies = [
  "cadmpeg-codec-3dxml",
  "cadmpeg-codec-alibre",
  "cadmpeg-codec-brep",
+ "cadmpeg-codec-brlcad",
  "cadmpeg-codec-catia",
  "cadmpeg-codec-catiav4",
  "cadmpeg-codec-cgr",

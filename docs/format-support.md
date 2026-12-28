@@ -108,6 +108,7 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | Autodesk Navisworks `.nwd` and `.nwc`                         | L0    |
 | FBX `.fbx`                                                    | L0    |
 | PTC Creo Elements/Direct `.pkg`, `.bdl`, `.sdpc`, and `.sdac` | L0    |
+| BRL-CAD (`.g`)                                                | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -1758,6 +1759,32 @@ Content detection across plain, GZIP, Unix `compress` LZW, and ZIP envelopes (st
 - **Write:** None.
 
 See [`formats/cocreate.md`](formats/cocreate.md) and [`formats/cocreate-open-items.md`](formats/cocreate-open-items.md).
+
+## BRL-CAD (`.g`)
+
+**Container and kernel:** BRL-CAD v5 big-endian 8-byte-aligned object databases (`Magic1 = 0x76` `'v'`, `Magic2 = 0x35` `'5'`) and legacy BRL-CAD v4 128-byte big-endian granule databases (`ID_IDENT` `'I'` with version `"v4"`).
+
+<!-- generated: dialects brlcad -->
+
+**Ladder: L0.**
+
+| Dialect          | Read     | Write |
+| ---------------- | -------- | ----- |
+| `brlcad:v5`      | detected | none  |
+| `brlcad:v4`      | detected | none  |
+| `brlcad:unknown` | refused  | none  |
+
+<!-- /generated: dialects brlcad -->
+
+Content detection across BRL-CAD v5 and v4, bounded object and granule walking, `_GLOBAL` and `ID_IDENT` metadata/unit extraction, v5 `ID_BOT` triangle mesh lowering, pure-union `ID_COMBINATION` hierarchy/transform lowering, and explicit typed `brlcad/*` losses establish **L0**. Analytic CSG primitive lowering, non-union CSG boolean evaluation, `ID_BREP` OpenNURBS decoding, v4 body decoding, and compressed v5 sections remain open (`docs/formats/brlcad-open-items.md`), and no evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and detection:** Detects BRL-CAD v5 (`brlcad:v5`) and v4 (`brlcad:v4`) databases from header framing while rejecting unrelated binary and text formats (`brlcad:unknown` refused). Reports `_GLOBAL` / `ID_IDENT` headers, object types, and granule inventories during `inspect`.
+- **Metadata, hierarchy, and meshes (Partial):** Extracts `_GLOBAL` (`title`, `units`, `regionid_colortable`) and v4 `ID_IDENT` (`title`, `i_units`) into `SourceMeta` and `UnitSystem`. Lowers v5 `ID_BOT` meshes (`f64`/`f32`, CCW/CW winding, optional corner normals, `rgb` colors) into CADIR `Tessellation` and pure-union `ID_COMBINATION` trees with 4x4 matrices into `ProductDefinition` / `Occurrence` hierarchies with cycle guards. Emits typed `brlcad/*` losses for CSG primitives (`brlcad/csg.primitive-decode-pending`), non-union booleans (`brlcad/csg.boolean-unlowered`), `ID_BREP` (`brlcad/brep.decode-pending`), plate thicknesses, opaque attributes, compressed payloads, and v4 body granules (`brlcad/v4.body-decode-pending`).
+- **Write:** None.
+
+See [`formats/brlcad.md`](formats/brlcad.md) and [`formats/brlcad-open-items.md`](formats/brlcad-open-items.md).
 
 ## Maintaining these profiles
 

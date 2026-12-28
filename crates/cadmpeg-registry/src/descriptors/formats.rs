@@ -15,6 +15,10 @@ reader!(
     &["ad_prt", "ad_asm", "ad_drw"],
     || Box::new(cadmpeg_codec_alibre::AlibreCodec)
 );
+#[cfg(feature = "brlcad")]
+reader!(BRLCAD, cadmpeg_ir::format_id!("brlcad"), &["g"], || {
+    Box::new(cadmpeg_codec_brlcad::BrlcadCodec)
+});
 #[cfg(feature = "catia")]
 reader!(
     CATIA,
@@ -293,6 +297,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &ALIBRE,
     #[cfg(feature = "brep")]
     &super::BREP,
+    #[cfg(feature = "brlcad")]
+    &BRLCAD,
     #[cfg(feature = "catia")]
     &CATIA,
     #[cfg(feature = "catiav4")]
