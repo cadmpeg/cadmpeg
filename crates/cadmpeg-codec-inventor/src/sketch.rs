@@ -841,6 +841,7 @@ pub(crate) fn inventory(
                     record_ordinal: record.ordinal,
                     box_member: None,
                     role_failures: Vec::new(),
+                    parsed: None,
                 });
                 continue;
             }
@@ -866,6 +867,7 @@ pub(crate) fn inventory(
                             record_ordinal: record.ordinal,
                             box_member,
                             role_failures: Vec::new(),
+                            parsed: None,
                         });
                     }
                     Err(CodecError::NotImplemented(_)) => {}
@@ -1061,6 +1063,7 @@ pub(crate) fn inventory(
         }
     }
     box_member::check_roles(&mut inventory);
+    text::admit_members(ctx, document, &mut inventory);
     member_curve::resolve_referents(ctx, document, &mut inventory)?;
     Ok(inventory)
 }
@@ -2557,6 +2560,8 @@ pub(crate) fn project(
         });
     }
     blocks.sort_by(|a, b| a.id.cmp(&b.id));
+    let (texts, projected_text_members) =
+        text::resolve_texts(inventory, &read_sketches, &read_entities);
     Ok(SketchProjection {
         reads: read::SketchReads {
             sketches: read_sketches,
@@ -2567,6 +2572,8 @@ pub(crate) fn project(
             projected_edges,
             blocks,
             block_instances,
+            texts,
+            projected_text_members,
         },
         unresolved_sketches,
         unresolved_entities,
