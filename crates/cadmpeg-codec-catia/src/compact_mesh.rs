@@ -887,18 +887,22 @@ mod tests {
         let mut bytes = full_triangle();
         bytes.extend(empty_closed_face());
         let mut ir = CadIr::empty();
-        let mut report = report();
-        attach_bytes(&bytes, &mut ir, &mut report);
-        assert!(no_unread_face(&report), "{:?}", report.losses);
+        let mut closed = report();
+        attach_bytes(&bytes, &mut ir, &mut closed);
+        assert!(no_unread_face(&closed), "{:?}", closed.losses);
         assert_eq!(ir.model.tessellations.len(), 1);
         assert_eq!(ir.model.tessellations[0].triangles(), vec![[0, 1, 2]]);
 
         let mut repeated = full_triangle();
         repeated.extend(face_51([0, 0, 0]));
         let mut ir = CadIr::empty();
-        let mut report = report();
-        attach_bytes(&repeated, &mut ir, &mut report);
-        assert!(no_unread_face(&report), "{:?}", report.losses);
+        let mut repeated_report = report();
+        attach_bytes(&repeated, &mut ir, &mut repeated_report);
+        assert!(
+            no_unread_face(&repeated_report),
+            "{:?}",
+            repeated_report.losses
+        );
         assert_eq!(ir.model.tessellations[0].triangles(), vec![[0, 1, 2]]);
     }
 
