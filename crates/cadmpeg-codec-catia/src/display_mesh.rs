@@ -79,7 +79,17 @@ pub(crate) fn attach(
     if matches!(admitted, CoordinateTables::Absent) {
         return false;
     }
-    let runs = parse_runs(main);
+    let (runs, omitted) = parse_runs(main);
+    if omitted > 0 {
+        report.losses.push(
+            CatiaLossCode::GeometryDisplayMeshFacesUnmapped.note_count(
+                omitted,
+                format!(
+                    "{omitted} trim faces belong to a face run whose trim chain or vertex table does not close"
+                ),
+            ),
+        );
+    }
     let mut unselected = false;
     let mut paired: Vec<PairedRun<'_>> = Vec::new();
     match &admitted {
@@ -289,34 +299,45 @@ fn emit_runs(
     delimiter_emitted
 }
 
-fn parse_runs(bytes: &[u8]) -> Vec<ParsedRun> {
+fn parse_runs(bytes: &[u8]) -> (Vec<ParsedRun>, usize) {
     let mut runs = Vec::new();
+    let mut omitted = 0usize;
     for range in crate::container::fbb_run_ranges(bytes) {
         let face_count = range.len() / fbb_face_row::LEN;
         if face_count == 0 {
             continue;
         }
         if let Some((edges, header, width, fallback)) = edge_walk(bytes, range.end) {
-            let Some(vertices) = vertex_coordinates(bytes, header) else {
-                continue;
-            };
-            let Some(trims) = parse_trim_chain(bytes, range.start, face_count, width) else {
-                continue;
-            };
-            if trims.len() != face_count {
-                continue;
+            let vertices = vertex_coordinates(bytes, header);
+            let trims = parse_trim_chain(bytes, range.start, face_count, width)
+                .filter(|found| found.len() == face_count);
+            match (vertices, trims) {
+                (Some(vertices), Some(trims)) => {
+                    runs.push(ParsedRun {
+                        run: FaceRun {
+                            face_start: range.start,
+                            packets: trim_triangles(&trims),
+                            edges,
+                            delimiter: fallback,
+                            sag: None,
+                        },
+                        vertices,
+                        vertex_at: header,
+                    });
+                }
+                (vertices, trims) => {
+                    // Edge rows of a width the trim does not use are not a loss.
+                    let other_width = trims.is_none()
+                        && (1usize..=3).any(|other| {
+                            other != width
+                                && parse_trim_chain(bytes, range.start, face_count, other)
+                                    .is_some_and(|found| found.len() == face_count)
+                        });
+                    if vertices.is_none() || !other_width {
+                        omitted = omitted.saturating_add(face_count);
+                    }
+                }
             }
-            runs.push(ParsedRun {
-                run: FaceRun {
-                    face_start: range.start,
-                    packets: trim_triangles(&trims),
-                    edges,
-                    delimiter: fallback,
-                    sag: None,
-                },
-                vertices,
-                vertex_at: header,
-            });
             continue;
         }
         let Some(spine) = point_run::display_spine(bytes) else {
@@ -346,7 +367,7 @@ fn parse_runs(bytes: &[u8]) -> Vec<ParsedRun> {
             vertex_at,
         });
     }
-    runs
+    (runs, omitted)
 }
 
 fn vertex_coordinates(bytes: &[u8], position: usize) -> Option<Vec<[f64; 3]>> {
