@@ -2,8 +2,8 @@
 //! Charts of the exact helix surfaces.
 
 use super::{
-    admit_point, helix_differential, offset, vector_sum, EvaluationFailure, ModelCurveDifferential,
-    SurfaceJet, UNREACHED_POINT,
+    admit_point, helix_differential, offset, vector_sum, EvaluationFailure, SurfaceJet,
+    UNREACHED_POINT,
 };
 use crate::geometry::helix::{
     HelixCurveConstruction, HelixFrame, HelixSurfaceConstruction, HelixSurfaceProfile,
