@@ -119,9 +119,12 @@ reader!(
     || Box::new(cadmpeg_codec_inventor::InventorCodec)
 );
 #[cfg(feature = "ironcad")]
-reader!(IRONCAD, cadmpeg_ir::format_id!("ironcad"), &["ics"], || {
-    Box::new(cadmpeg_codec_ironcad::IronCadCodec)
-});
+reader!(
+    IRONCAD,
+    cadmpeg_ir::format_id!("ironcad"),
+    &["ics", "icd"],
+    || Box::new(cadmpeg_codec_ironcad::IronCadCodec)
+);
 #[cfg(feature = "jt")]
 reader!(JT, cadmpeg_ir::format_id!("jt"), &["jt"], || Box::new(
     cadmpeg_codec_jt::JtCodec

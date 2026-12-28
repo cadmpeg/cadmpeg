@@ -753,6 +753,7 @@ See [`formats/solidedge.md`](formats/solidedge.md) and [`formats/solidedge-open-
 | Dialect           | Read     | Write |
 | ----------------- | -------- | ----- |
 | `ironcad:cfb`     | detected | none  |
+| `ironcad:icd`     | detected | none  |
 | `ironcad:unknown` | refused  | none  |
 
 <!-- /generated: dialects ironcad -->
@@ -761,7 +762,7 @@ Connected ACIS and Parasolid B-rep decoding with unit normalization and scene pl
 
 ### Read profile
 
-- **Container, geometry, and product structure (Partial):** Detects `.ics` files via scene root class and `Brep Data`/`Shape Data`/`Document Data` streams, inflates framed `Brep Data`, emits ACIS and Parasolid kernel dialect layers, decodes part bodies in part frames (units from `Document Data`), and places parts and matching assembly nodes using `Public Access` matrices with properties and mass density. States the shapes of a part as an ordered history, with typed extrusions, full revolutions, and profile sketches where the kernel record of the shape confirms them. Edge selections, end treatments, drafts, partial turns, and additional scene streams remain open.
+- **Container, geometry, and product structure (Partial):** Detects `.ics` files via scene root class and `Brep Data`/`Shape Data`/`Document Data` streams, inflates framed `Brep Data`, emits ACIS and Parasolid kernel dialect layers, decodes part bodies in part frames (units from `Document Data`), and places parts and matching assembly nodes using `Public Access` matrices with properties and mass density. States the shapes of a part as an ordered history, with typed extrusions, full revolutions, and profile sketches where the kernel record of the shape confirms them. Detects companion `.icd` 2D drawing compound containers (`ironcad:icd`), extracts container summaries, OLE2 summary/document properties, previews, and sheet/view/referenced-scene metadata, and records explicit typed losses for unmodeled 2D drawing sheets, views, dimensions, and annotations. Edge selections, end treatments, drafts, partial turns, additional scene streams, and 2D drawing geometry remain open.
 - **Write:** None.
 
 See [`formats/ironcad.md`](formats/ironcad.md) and [`formats/ironcad-open-items.md`](formats/ironcad-open-items.md).

@@ -1859,7 +1859,7 @@ witness = "code:crates/cadmpeg-codec-solidedge/src/container.rs"
 
 [format.ironcad]
 complete = false
-aliases = ["ics"]
+aliases = ["ics", "icd"]
 
 [[dialect]]
 id = "ironcad:cfb"
@@ -1868,12 +1868,18 @@ discriminants = { container = "CFB", directory = "Brep Data, Shape Data, and Doc
 witness = "code:crates/cadmpeg-codec-ironcad/src/container.rs"
 
 [[dialect]]
+id = "ironcad:icd"
+title = "IronCAD 2D drawing compound directory"
+discriminants = { container = "CFB", directory = "IronCAD drawing root class or ICDrawing/DrawingDocument markers without the scene B-rep/shape identity" }
+witness = "code:crates/cadmpeg-codec-ironcad/src/container.rs"
+
+[[dialect]]
 # Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
 # decode or inspect returns `CodecError::WrongFormat` for every input outside
-# `ironcad:cfb`.
+# `ironcad:cfb` and `ironcad:icd`.
 id = "ironcad:unknown"
 unknown_kind = "detect-unreachable"
-title = "Input outside the IronCAD scene identity"
+title = "Input outside the IronCAD scene or drawing identity"
 discriminants = { container = "any other input" }
 witness = "code:crates/cadmpeg-codec-ironcad/src/container.rs"
 

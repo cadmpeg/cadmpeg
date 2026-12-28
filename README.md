@@ -62,7 +62,7 @@ See the [CLI guide](crates/cadmpeg/README.md) for all subcommands and options.
 | [Rhino](docs/format-support.md#rhino-3dm) `.3dm`                                            |   L3  |       ●       |      ◐      |       ◐        |              |
 | [CATIA](docs/format-support.md#catia-v5-catpart) `.CATPart` `.catproduct` `.catdrawing`     |   L3  |       ●       |      ◐      |                |              |
 | [Inventor](docs/format-support.md#autodesk-inventor-ipt-and-iam) `.ipt` `.iam`              |   L3  |       ●       |      ◐      |                |              |
-| [IronCAD](docs/format-support.md#ironcad-ics) `.ics`                                        |   L3  |       ●       |      ◐      |                |              |
+| [IronCAD](docs/format-support.md#ironcad-ics) `.ics` `.icd`                                 |   L3  |       ●       |      ◐      |                |              |
 | [NX](docs/format-support.md#siemens-nx-prt) `.prt`                                          |   L3  |       ●       |      ◐      |                |              |
 | [SketchUp](docs/format-support.md#sketchup-skp) `.skp` `.skb`                               |   L3  |       ●       |             |                |              |
 | [Vectorworks](docs/format-support.md#vectorworks-vwx) `.vwx`                                |   L2  |       ◐       |      ◐      |                |              |
