@@ -277,11 +277,14 @@ pub fn attribute_facts_with_primary(
         Some(_) => AttributeFactsPath::Terminated,
         None => AttributeFactsPath::Scanned,
     };
-    let (instances, refused_scans) = match primary {
-        Some(_) => (readers::entity_51_records_in(bytes, primary), Vec::new()),
+    let (instances, instance_copies, refused_scans) = match primary {
+        Some(primary) => {
+            let kept = super::attribute_nodes::attributes(primary);
+            (kept.records, kept.copy_offsets, Vec::new())
+        }
         None => {
             let scan = readers::scanned_entity_51(bytes);
-            (scan.records, scan.refused)
+            (scan.records, Vec::new(), scan.refused)
         }
     };
     let readers::Settled {
@@ -296,18 +299,22 @@ pub fn attribute_facts_with_primary(
             record_refused_nodes(
                 primary,
                 ATTRIB_DEF,
-                declarations.iter().map(|definition| definition.offset),
+                declarations
+                    .records
+                    .iter()
+                    .map(|definition| definition.offset)
+                    .chain(declarations.copy_offsets.iter().copied()),
                 &mut unresolved,
                 |offset, xmt| AttributeUnresolved::DefinitionRefused { offset, xmt },
             );
             let references = readers::referenced_xmts(
                 &instances,
                 &field_names,
-                &super::attribute_nodes::name_lists(&declarations),
+                &super::attribute_nodes::name_lists(&declarations.records),
             );
             let value_records =
                 readers::value_records_of_references(bytes, Some(primary), &references)?;
-            (declarations, ValueIndex::new(&value_records))
+            (declarations.records, ValueIndex::new(&value_records))
         }
         None => {
             let identifiers = readers::attribute_identifiers(bytes);
@@ -356,7 +363,10 @@ pub fn attribute_facts_with_primary(
         Some(primary) => record_refused_nodes(
             primary,
             ATTRIBUTE,
-            instances.iter().map(|record| record.offset),
+            instances
+                .iter()
+                .map(|record| record.offset)
+                .chain(instance_copies),
             &mut unresolved,
             |offset, xmt| AttributeUnresolved::InstanceRefused { offset, xmt },
         ),

@@ -14,8 +14,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
 pub(super) fn field_names(primary: &PrimaryRecords<'_>) -> Vec<FieldNamesRecord> {
-    unique_nodes(primary, FIELD_NAMES)
-        .filter_map(|node| {
+    coalesce(
+        primary,
+        FIELD_NAMES,
+        |node| {
             let names = node
                 .pointer_list("names")?
                 .into_iter()
@@ -27,13 +29,17 @@ pub(super) fn field_names(primary: &PrimaryRecords<'_>) -> Vec<FieldNamesRecord>
                 xmt: NonNullXmt::try_from(node.index()).ok()?,
                 name_xmts: NameReferences::try_from(names).ok()?,
             })
-        })
-        .collect()
+        },
+        FieldNamesRecord::states_the_fields_of,
+    )
+    .records
 }
 
-pub(super) fn attributes(primary: &PrimaryRecords<'_>) -> Vec<Entity51Record> {
-    unique_nodes(primary, ATTRIBUTE)
-        .filter_map(|node| {
+pub(super) fn attributes(primary: &PrimaryRecords<'_>) -> Coalesced<Entity51Record> {
+    coalesce(
+        primary,
+        ATTRIBUTE,
+        |node| {
             Some(Entity51Record {
                 offset: node.range().start,
                 byte_len: node.range().len(),
@@ -49,8 +55,9 @@ pub(super) fn attributes(primary: &PrimaryRecords<'_>) -> Vec<Entity51Record> {
                 ])?,
                 trailing_references: EntityReferences::new(node.pointer_list("fields")?).ok()?,
             })
-        })
-        .collect()
+        },
+        Entity51Record::states_the_fields_of,
+    )
 }
 
 pub(super) struct Declaration<'a> {
@@ -85,7 +92,7 @@ impl Declaration<'_> {
 pub(super) fn declarations<'a>(
     bytes: &'a [u8],
     primary: &PrimaryRecords<'_>,
-) -> Vec<Declaration<'a>> {
+) -> Coalesced<Declaration<'a>> {
     let mut identifiers = BTreeMap::<u32, Option<(usize, PrintableString<&'a str>)>>::new();
     for node in primary.nodes().filter(|node| node.kind() == ATT_DEF_ID) {
         let identifier = node
@@ -95,8 +102,10 @@ pub(super) fn declarations<'a>(
             .map(|name| (node.range().start, name));
         cadmpeg_core::decode::insert_unique_with(&mut identifiers, node.index(), || identifier);
     }
-    unique_nodes(primary, ATTRIB_DEF)
-        .filter_map(|node| {
+    coalesce(
+        primary,
+        ATTRIB_DEF,
+        |node| {
             let identifier_xmt = node.pointer("identifier")?;
             let (identifier_offset, name) = identifiers.get(&identifier_xmt)?.as_ref()?;
             Some(Declaration {
@@ -127,8 +136,9 @@ pub(super) fn declarations<'a>(
                     .collect::<Result<Vec<_>, _>>()
                     .ok()?,
             })
-        })
-        .collect()
+        },
+        Declaration::states_the_fields_of,
+    )
 }
 
 /// The type-99 field-name lists that the declarations reference.
@@ -140,10 +150,78 @@ pub(super) fn name_lists(declarations: &[Declaration<'_>]) -> BTreeSet<u32> {
         .collect()
 }
 
-fn unique_nodes<'p>(primary: &'p PrimaryRecords<'_>, kind: u16) -> impl Iterator<Item = Node<'p>> {
-    let nodes = move || primary.nodes().filter(move |node| node.kind() == kind);
-    let unique = cadmpeg_core::decode::unique_keys(nodes().map(|node| node.index()));
-    nodes().filter(move |node| unique.contains(&node.index()))
+/// The first record of an index, and the offsets of later copies of that record.
+pub(super) struct Coalesced<T> {
+    pub(super) records: Vec<T>,
+    /// Offsets of copies that state the same fields as the kept record.
+    pub(super) copy_offsets: Vec<usize>,
+}
+
+/// Keeps the first node of an index when every node of that index parses and
+/// states the same fields. A node that does not parse, or a group whose fields
+/// differ, keeps nothing.
+fn coalesce<'p, T>(
+    primary: &'p PrimaryRecords<'_>,
+    kind: u16,
+    mut parse: impl FnMut(Node<'p>) -> Option<T>,
+    same: impl Fn(&T, &T) -> bool,
+) -> Coalesced<T> {
+    struct Group<T> {
+        parsed: Vec<T>,
+        offsets: Vec<usize>,
+        failed: bool,
+    }
+
+    let mut order = Vec::new();
+    let mut groups = BTreeMap::<u32, Group<T>>::new();
+    for node in primary.nodes().filter(|node| node.kind() == kind) {
+        let index = node.index();
+        let offset = node.range().start;
+        let group = groups.entry(index).or_insert_with(|| {
+            order.push(index);
+            Group {
+                parsed: Vec::new(),
+                offsets: Vec::new(),
+                failed: false,
+            }
+        });
+        group.offsets.push(offset);
+        if group.failed {
+            continue;
+        }
+        match parse(node) {
+            Some(value) => group.parsed.push(value),
+            None => {
+                group.failed = true;
+                group.parsed.clear();
+            }
+        }
+    }
+
+    let mut coalesced = Coalesced {
+        records: Vec::new(),
+        copy_offsets: Vec::new(),
+    };
+    for index in order {
+        let Some(group) = groups.remove(&index) else {
+            continue;
+        };
+        if group.failed {
+            continue;
+        }
+        let mut parsed = group.parsed.into_iter();
+        let Some(first) = parsed.next() else {
+            continue;
+        };
+        if parsed.any(|value| !same(&first, &value)) {
+            continue;
+        }
+        coalesced
+            .copy_offsets
+            .extend(group.offsets.into_iter().skip(1));
+        coalesced.records.push(first);
+    }
+    coalesced
 }
 
 #[cfg(test)]
