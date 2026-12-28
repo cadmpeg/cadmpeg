@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_ir::design::construction::ScalarDimension;
 use cadmpeg_ir::design::ids::{ParameterId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
-    DistanceAxis, Operand, Planar, RadialMeasure, SketchConstraint, SketchRelation,
+    AngleSector, DistanceAxis, Operand, Planar, RadialMeasure, SketchConstraint, SketchRelation,
 };
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::PrincipalEntity;
@@ -340,7 +340,15 @@ impl SketchScope<'_> {
         };
         let typed = stated(kind, record, self.loci)
             .and_then(|stated| stated.typed(&mut &*self.loci, bound.as_ref(), false));
-        if let Some(Statement::Relations(relation, _)) = typed {
+        if let Some(Statement::Relations(mut relation, _)) = typed {
+            if kind == "angle" {
+                if let SketchRelation::Angle { sector, .. } = &mut relation {
+                    *sector = Some(AngleSector::Directed {
+                        second_reversed: record.get("flip").and_then(Value::as_bool) == Some(true),
+                        clockwise: false,
+                    });
+                }
+            }
             self.push(relations, name, relation, NativeOptions::new());
             return;
         }
@@ -536,9 +544,7 @@ fn stated<'l>(kind: &str, record: &Value, loci: &'l Loci) -> Option<StatedRelati
         }
         "length" => Stated::Length(curve("l")?),
         "line_angle" => Stated::AngleToAxis(whole("l")?, PrincipalEntity::XAxis),
-        "angle" if record.get("flip").and_then(Value::as_bool) != Some(true) => {
-            Stated::Angle(curves()?)
-        }
+        "angle" => Stated::Angle(curves()?),
         "radius" => radial(RadialMeasure::Radius)?,
         "diameter" => radial(RadialMeasure::Diameter)?,
         _ => return None,
