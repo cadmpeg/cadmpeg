@@ -1683,12 +1683,14 @@ fn decode_face_appearance_assignments(scan: &ContainerScan) -> Result<FaceAppear
         else {
             continue;
         };
-        let versions = body_presentation_versions(&metadata);
+        let versions = metadata
+            .typed_versions(cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID);
         for frame in crate::metastream::primary_record_frames(&metadata, bytes.len())? {
-            let version = versions.get(&frame.entity_id).copied();
+            let presentation = versions.get(&frame.entity_id);
             let record = &bytes[frame.start..frame.end];
-            let (mut entries, mut paired) = record_face_appearances(record, version);
-            if version.is_some() {
+            let (mut entries, mut paired) =
+                record_face_appearances(record, presentation.copied().flatten());
+            if presentation.is_some() {
                 for face in entries
                     .settled
                     .iter_mut()
@@ -1864,27 +1866,12 @@ struct BodyAppearances {
     owner_assumed: Vec<(u64, DesignVisualToken)>,
 }
 
-fn body_presentation_versions(
-    metadata: &crate::metastream::MetaStream,
-) -> std::collections::HashMap<u64, u32> {
-    metadata
-        .types
-        .iter()
-        .filter(|row| {
-            row.is_type(cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID)
-        })
-        .flat_map(|row| {
-            let version = row.version;
-            row.entities.values().map(move |entity| (*entity, version))
-        })
-        .collect()
-}
-
 fn collect_body_appearances(
     bytes: &[u8],
     metadata: &crate::metastream::MetaStream,
 ) -> Result<BodyAppearances, CodecError> {
-    let bodies = body_presentation_versions(metadata);
+    let bodies = metadata
+        .typed_versions(cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID);
     let mut out = BodyAppearances {
         records: bodies.keys().copied().collect(),
         ..BodyAppearances::default()
@@ -1903,21 +1890,17 @@ fn collect_body_appearances(
         .collect::<BTreeSet<u64>>();
     let mut owned = BTreeSet::new();
     for frame in crate::metastream::primary_record_frames(metadata, bytes.len())? {
-        if let Some(version) = bodies.get(&frame.entity_id) {
+        if let Some(&version) = bodies.get(&frame.entity_id) {
             let stored_record = &bytes[frame.start..frame.end];
             let record = lp_utf16_strings(stored_record);
             let stored = StoredAppearance::read(&record, |visual| {
-                BODY_ENTRY_VERSIONS
-                    .contains(version)
-                    .then(|| {
-                        body_entry(stored_record, record[visual].0, *version, |entity| {
-                            containers.contains(&entity)
-                        })
-                    })
-                    .flatten()
+                let version = version.filter(|version| BODY_ENTRY_VERSIONS.contains(version))?;
+                body_entry(stored_record, record[visual].0, version, |entity| {
+                    containers.contains(&entity)
+                })
             });
             let settled = |entity: u64, token: &str| {
-                SETTLED_BODY_APPEARANCE_VERSIONS.contains(version)
+                version.is_some_and(|version| SETTLED_BODY_APPEARANCE_VERSIONS.contains(&version))
                     || (entity == frame.entity_id
                         && stored
                             .as_ref()

@@ -37,7 +37,7 @@ fn evaluate_uv(pcurve: &PcurveGeometry, t: f64) -> Option<Point2> {
 }
 
 fn solved_lift(surface: &SolvedSurfaceGeometry, uv: Point2) -> Option<Point3> {
-    eval::decode::surface_point_solved(EvaluationAdmission::Standard, surface, uv.u, uv.v)
+    eval::decode::surface_point(EvaluationAdmission::Standard, surface, uv.u, uv.v)
         .ok()
         .map(FinitePoint3::get)
 }
@@ -264,12 +264,13 @@ pub(super) fn project_spline(
         let fraction = cadmpeg_ir::math::parameter_fraction(parameter, range[0], range[1])?.get();
         let seed = seed(fraction)?;
         let point = curve_point(&edge.curve, parameter)?;
-        let uv = eval::nurbs_surface_parameter_near_point(
+        let uv = eval::nurbs_surface_parameter_and_point_near_point(
             EvaluationAdmission::Standard,
             spline,
             point,
             Some(seed),
         )
+        .map(|found| found.map(|(uv, _)| uv))
         .ok()??
         .get();
         let lifted = lift(uv)?;

@@ -482,7 +482,7 @@ pub(super) fn emit_edges(
 
             let owner = curve_id.clone();
             admission.charge()?;
-            let _attached = procedural_admission.add_curve(&mut ir.geometry, &owner, procedural)?;
+            let _attached = procedural_admission.add(&mut ir.geometry, &owner, procedural)?;
         }
         annotations.exactness(&id, Exactness::ByteExact);
         for field in ["ends.start", "ends.end"] {

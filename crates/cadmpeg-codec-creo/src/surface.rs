@@ -4969,60 +4969,19 @@ fn inline_suffix_witness(
     let prefix_end = local_start.checked_sub(1)?;
     let prefix = body.get(..prefix_end)?;
     match kind {
-        SurfaceKind::Cylinder => decode_11_10_13_cylinder_witness(prefix, cache)
-            .or_else(|| cylinder_frame_readers::decode_held_axis_cylinder_frame(prefix, cache))
-            .map(|frame| InlineSurfaceCarrier::Cylinder {
-                frame,
-                split_bounds: None,
-            }),
+        SurfaceKind::Cylinder => {
+            cylinder_frame_readers::decode_11_10_13_cylinder_witness(prefix, cache)
+                .or_else(|| cylinder_frame_readers::decode_held_axis_cylinder_frame(prefix, cache))
+                .map(|frame| InlineSurfaceCarrier::Cylinder {
+                    frame,
+                    split_bounds: None,
+                })
+        }
         SurfaceKind::Cone => {
             decode_planar_envelope_cone_frame(prefix, cache).map(InlineSurfaceCarrier::Cone)
         }
         _ => None,
     }
-}
-
-fn decode_11_10_13_cylinder_witness(
-    body: &[u8],
-    cache: &scalar::ScalarCache,
-) -> Option<PositionalCylinderFrame> {
-    body.starts_with(&[0x11, 0x10, 0x13]).then_some(())?;
-    let decode = |cursor| {
-        let (value, next) = scalar::decode_in_surface_row_lane(body, cursor, cache)?;
-        value.is_finite().then_some((value, next))
-    };
-    let (auxiliary, mut cursor) = decode(3)?;
-    (auxiliary == 0.0).then_some(())?;
-    let (first_bound, next) = decode(cursor)?;
-    cursor = next;
-    (body.get(cursor) == Some(&0x10)).then_some(())?;
-    cursor += 1;
-    let (center, next) = decode(cursor)?;
-    cursor = next;
-    let (second_bound, next) = decode(cursor)?;
-    cursor = next;
-    matches!(body.get(cursor), Some(0x19 | 0x32)).then_some(())?;
-    let (_, next) = scalar::decode_model_reference_coordinate(body, cursor, cache)?;
-    cursor = next;
-    (body.get(cursor) == Some(&0x0e)).then_some(())?;
-    cursor += 1;
-    (body.get(cursor) == Some(&0xf7)).then_some(())?;
-    let (_, cursor) = psb::reference_id(body, cursor + 1).ok()?;
-    (cursor == body.len()).then_some(())?;
-
-    let scale = [first_bound, second_bound, center]
-        .into_iter()
-        .map(f64::abs)
-        .fold(1.0, f64::max);
-    let radius = 0.5 * (first_bound - second_bound).abs();
-    (radius > EPS_INLINE_WITNESS * scale).then_some(())?;
-    PositionalCylinderFrame::new(
-        [f64::midpoint(first_bound, second_bound), 0.0, center],
-        [0.0, 0.0, 1.0],
-        [(first_bound - second_bound).signum(), 0.0, 0.0],
-        radius,
-        None,
-    )
 }
 
 fn inline_suffix_witness_agrees(
@@ -5802,11 +5761,26 @@ pub(crate) fn parameter_records_for_rows_cached(
                     {
                         None
                     }
-                    _ => cylinder_frame_readers::decode_positional_cylinder_frame(
-                        &record.body,
-                        cache,
-                    )
-                    .or_else(|| record.type24_round_frame(cache)),
+                    _ => {
+                        match cylinder_frame_readers::decode_positional_cylinder_frame(
+                            &record.body,
+                            cache,
+                        ) {
+                            cylinder_frame_readers::PositionalCylinderRead::Resolved(frame) => {
+                                Some(frame)
+                            }
+                            cylinder_frame_readers::PositionalCylinderRead::Ambiguous => {
+                                losses.push(crate::loss::CreoLossCode::VisibGeomSurfaceAmbiguous.note(format!(
+                                    "Cylinder {} at byte {} matches disagreeing positional cylinder layouts; its source remains native",
+                                    row.id, row.offset
+                                )));
+                                None
+                            }
+                            cylinder_frame_readers::PositionalCylinderRead::Unresolved => {
+                                record.type24_round_frame(cache)
+                            }
+                        }
+                    }
                 };
                 let split_bounds = if refused {
                     None

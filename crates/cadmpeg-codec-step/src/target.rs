@@ -306,7 +306,7 @@ fn check_replaced_agreements_on(
         };
         for fraction in [0.0, 0.25, 0.5, 0.75, 1.0] {
             let Some(old) =
-                cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::curve_point_solved(
+                cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::curve_point(
                     cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx),
                     old_solved,
                     old_range[0] * (1.0 - fraction) + old_range[1] * fraction,

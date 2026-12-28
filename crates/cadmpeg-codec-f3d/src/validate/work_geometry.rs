@@ -60,7 +60,7 @@ pub(super) fn valid_work_point_construction(
                     selection,
                 }) => {
                     header.is_some_and(|header| {
-                        header.class_tag == selection.class_tag
+                        header.class_tag == *selection.class_tag()
                             && selection.asset_id_offset() > header.byte_offset
                     }) && ctx
                         .entity_scopes
@@ -86,7 +86,7 @@ pub(super) fn valid_work_point_construction(
                                 crate::design::decode::meta::OriginEntity::Axis(_) => None,
                             });
                     header.is_some_and(|header| {
-                        header.class_tag == selection.class_tag
+                        header.class_tag == *selection.class_tag()
                             && selection.asset_id_offset() > header.byte_offset
                     }) && expected_plane == Some(selection.plane)
                 }
@@ -96,7 +96,7 @@ pub(super) fn valid_work_point_construction(
                     },
                 ) => {
                     header.is_some_and(|header| {
-                        header.class_tag == selection.class_tag
+                        header.class_tag == *selection.class_tag()
                             && selection.asset_id_offset() > header.byte_offset
                     }) && u32::try_from(selection.point_persistent_id).is_ok()
                         && !selection.point_native_id.trim().is_empty()

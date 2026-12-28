@@ -27,6 +27,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::design::scope_members::{Operands, ScopeGroups};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
@@ -53,8 +54,7 @@ use cadmpeg_f3d_native::records::feature::extrude::{
     DesignExtrudeOperation, DesignExtrudePrologue,
 };
 use cadmpeg_f3d_native::records::topology::{
-    construction::DesignConstructionOperandGroup, extrude_selection::DesignExtrudeOperandRole,
-    face::DesignFaceOperand,
+    extrude_selection::DesignExtrudeOperandRole, face::DesignFaceOperand,
 };
 
 const FACE_SAMPLE_GRID: u32 = 24;
@@ -82,8 +82,8 @@ const SEARCH_LIMITS: SearchLimits = SearchLimits {
 };
 
 pub(crate) struct FaceProfileSetResolution<'a> {
-    pub(crate) groups: &'a [DesignConstructionOperandGroup],
-    pub(crate) operands: &'a [DesignFaceOperand],
+    pub(crate) groups: &'a ScopeGroups<'a>,
+    pub(crate) operands: &'a Operands<'a, DesignFaceOperand>,
     pub(crate) histories: &'a [AsmHistory],
     pub(crate) scope_histories: &'a HashMap<String, String>,
     pub(crate) linear_tolerance: f64,
