@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::bind_face_selection;
 use crate::design::face_resolve::FaceSelection;
+use crate::design::scope_members::Operands;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
@@ -38,7 +39,7 @@ fn bind(group: &DesignConstructionOperandGroup, operand: &DesignFaceOperand) -> 
         &mut selection,
         &scope,
         std::slice::from_ref(group),
-        std::slice::from_ref(operand),
+        &Operands::of(std::slice::from_ref(operand)),
         &[],
     );
     selection

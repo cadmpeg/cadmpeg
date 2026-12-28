@@ -293,13 +293,19 @@ fn relation<'e>(
         } => {
             return stated(SketchRelation::Coincident {
                 a: points.operand(point)?,
-                b: Operand::Model(Box::new(picks::model_vertex(vertex, maker.as_ref())?)),
+                b: Operand::Model(Box::new(picks::model_pick(
+                    picks::ModelRef::Vertex(vertex),
+                    maker.as_ref(),
+                )?)),
             })
         }
         Relation::AtModelMidpoint { point, edge, maker } => {
             return stated(SketchRelation::Midpoint {
                 point: points.at(place(point))?,
-                of: Operand::Model(Box::new(picks::model_edge(edge, maker.as_ref())?)),
+                of: Operand::Model(Box::new(picks::model_pick(
+                    picks::ModelRef::Edge(edge),
+                    maker.as_ref(),
+                )?)),
             })
         }
         Relation::CenteredOnOrigin { line } => {

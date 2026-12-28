@@ -627,6 +627,42 @@ fn nested_same_winding_planar_loop_becomes_its_own_region() {
 }
 
 #[test]
+fn group_polygons_handles_shared_exact_edge_and_rejects_partial_or_identical_overlap() {
+    let bottom = vec![[0.0, 0.0], [4.0, 0.0], [4.0, 2.0], [1.0, 2.0], [0.0, 2.0]];
+    let top = vec![[0.0, 2.0], [1.0, 2.0], [4.0, 2.0], [4.0, 4.0], [0.0, 4.0]];
+    // Two disjoint polygons sharing exact boundary segments along v = 2.0.
+    let top_single_edge = vec![[0.0, 2.0], [1.0, 2.0], [1.5, 3.0], [4.0, 4.0], [0.0, 4.0]];
+    assert_eq!(
+        group_polygons(
+            &[bottom.clone(), top_single_edge],
+            PolygonGroupMode::DisjointOnly
+        ),
+        Some(vec![vec![0], vec![1]])
+    );
+    assert_eq!(
+        group_polygons(&[bottom.clone(), top], PolygonGroupMode::DisjointOnly),
+        Some(vec![vec![0], vec![1]])
+    );
+    // Identical polygons share every edge and must remain rejected.
+    assert!(group_polygons(&[bottom.clone(), bottom], PolygonGroupMode::DisjointOnly).is_none());
+    // Partial edge overlap (unmatched vertex) must remain rejected.
+    let left = vec![[0.0, 0.0], [4.0, 0.0], [4.0, 2.0], [0.0, 2.0]];
+    let right_partial = vec![[1.0, 2.0], [5.0, 2.0], [5.0, 4.0], [1.0, 4.0]];
+    assert!(group_polygons(&[left, right_partial], PolygonGroupMode::DisjointOnly).is_none());
+    // Nested polygon flush with one outer edge must stay rejected in DisjointOnly.
+    let flush_hole = vec![[1.0, 0.0], [3.0, 0.0], [3.0, 1.0], [1.0, 1.0]];
+    let outer = vec![
+        [0.0, 0.0],
+        [1.0, 0.0],
+        [3.0, 0.0],
+        [4.0, 0.0],
+        [4.0, 4.0],
+        [0.0, 4.0],
+    ];
+    assert!(group_polygons(&[outer, flush_hole], PolygonGroupMode::DisjointOnly).is_none());
+}
+
+#[test]
 fn group_parameter_polygons_splits_disjoint_outer_regions_with_holes() {
     let rect = |u0: f64, u1: f64, v0: f64, v1: f64, ccw: bool| {
         let mut pts = vec![[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
@@ -737,4 +773,23 @@ fn concentric_non_overlapping_arcs_and_tangent_shared_endpoints_do_not_cross() {
         &first
     ));
     assert!(segment_arc_crosses([1.0, -2.0], [1.0, 3.0], &first));
+}
+
+#[test]
+fn group_polygons_keeps_nested_loops_far_from_origin() {
+    let square = |inset: f64, counterclockwise: bool| {
+        let (low, high) = (3.0e8 + 0.3 + inset, 3.0e8 + 10.3 - inset);
+        let mut corners = vec![[low, low], [high, low], [high, high], [low, high]];
+        if !counterclockwise {
+            corners.reverse();
+        }
+        corners
+    };
+    assert_eq!(
+        group_polygons(
+            &[square(0.0, true), square(2.0, false), square(4.0, true)],
+            PolygonGroupMode::NestedOnly
+        ),
+        Some(vec![vec![0, 1], vec![2]])
+    );
 }

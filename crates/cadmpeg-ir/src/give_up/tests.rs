@@ -2,7 +2,8 @@
 //! The give-up of a record: the part it leaves, the records it drops, and
 //! the records it states in a partial form.
 
-use super::{release_lost, Arena, References};
+use super::{release_lost, References};
+use crate::arenas::Arena;
 use crate::design::feature::FeatureOperation;
 use crate::document::CadIr;
 use crate::ids::{FaceId, Identity};

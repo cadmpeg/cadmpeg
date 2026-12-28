@@ -171,6 +171,59 @@ impl SketchRelationReturnMember {
     }
 }
 
+trait RelationRow {
+    fn reference(&self) -> &SketchRelationReference;
+    fn reference_mut(&mut self) -> &mut SketchRelationReference;
+}
+
+impl RelationRow for SketchRelationMember {
+    fn reference(&self) -> &SketchRelationReference {
+        &self.reference
+    }
+    fn reference_mut(&mut self) -> &mut SketchRelationReference {
+        &mut self.reference
+    }
+}
+
+impl RelationRow for SketchRelationReturnMember {
+    fn reference(&self) -> &SketchRelationReference {
+        &self.reference
+    }
+    fn reference_mut(&mut self) -> &mut SketchRelationReference {
+        &mut self.reference
+    }
+}
+
+fn build_index_rows<T, R>(
+    rows: impl IntoIterator<Item = (u32, usize, T)>,
+    overflow_err: &'static str,
+    mut make: impl FnMut(SketchRelationReference, u32, T) -> R,
+) -> Result<Vec<R>, CodecError> {
+    rows.into_iter()
+        .map(|(record_index, offset, extra)| {
+            let offset = u32::try_from(offset).map_err(|_| CodecError::malformed(overflow_err))?;
+            Ok(make(
+                SketchRelationReference::Index(record_index),
+                offset,
+                extra,
+            ))
+        })
+        .collect()
+}
+
+fn resolve_rows<R: RelationRow>(
+    rows: &mut [R],
+    mut resolve: impl FnMut(u32) -> SketchRelationOperand,
+) {
+    let resolved = rows
+        .iter()
+        .map(|row| resolve(row.reference().record_index()))
+        .collect::<Vec<_>>();
+    for (row, operand) in rows.iter_mut().zip(resolved) {
+        *row.reference_mut() = SketchRelationReference::Resolved(operand);
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SketchRelationMembers(pub(super) Vec<SketchRelationMember>);
 
@@ -178,30 +231,20 @@ impl SketchRelationMembers {
     pub fn from_indices(
         rows: impl IntoIterator<Item = (u32, usize, u32)>,
     ) -> Result<Self, CodecError> {
-        let mut members = Vec::new();
-        for (record_index, offset, relation_ordinal) in rows {
-            let offset = u32::try_from(offset).map_err(|_| {
-                CodecError::malformed("f3d sketch relation member offset exceeds u32")
-            })?;
-
-            members.push(SketchRelationMember {
-                reference: SketchRelationReference::Index(record_index),
+        build_index_rows(
+            rows,
+            "f3d sketch relation member offset exceeds u32",
+            |reference, offset, relation_ordinal| SketchRelationMember {
+                reference,
                 offset,
                 relation_ordinal: Some(relation_ordinal),
-            });
-        }
-        Ok(Self(members))
+            },
+        )
+        .map(Self)
     }
 
-    pub fn resolve(&mut self, mut resolve: impl FnMut(u32) -> SketchRelationOperand) {
-        let resolved = self
-            .0
-            .iter()
-            .map(|row| resolve(row.reference.record_index()))
-            .collect::<Vec<_>>();
-        for (row, operand) in self.0.iter_mut().zip(resolved) {
-            row.reference = SketchRelationReference::Resolved(operand);
-        }
+    pub fn resolve(&mut self, resolve: impl FnMut(u32) -> SketchRelationOperand) {
+        resolve_rows(&mut self.0, resolve);
     }
 }
 
@@ -241,29 +284,16 @@ pub struct SketchRelationReturnMembers(Vec<SketchRelationReturnMember>);
 
 impl SketchRelationReturnMembers {
     pub fn from_indices(rows: impl IntoIterator<Item = (u32, usize)>) -> Result<Self, CodecError> {
-        let mut members = Vec::new();
-        for (record_index, offset) in rows {
-            let offset = u32::try_from(offset).map_err(|_| {
-                CodecError::malformed("f3d sketch relation return offset exceeds u32")
-            })?;
-
-            members.push(SketchRelationReturnMember {
-                reference: SketchRelationReference::Index(record_index),
-                offset,
-            });
-        }
-        Ok(Self(members))
+        build_index_rows(
+            rows.into_iter().map(|(i, o)| (i, o, ())),
+            "f3d sketch relation return offset exceeds u32",
+            |reference, offset, ()| SketchRelationReturnMember { reference, offset },
+        )
+        .map(Self)
     }
 
-    pub(super) fn resolve(&mut self, mut resolve: impl FnMut(u32) -> SketchRelationOperand) {
-        let resolved = self
-            .0
-            .iter()
-            .map(|row| resolve(row.reference.record_index()))
-            .collect::<Vec<_>>();
-        for (row, operand) in self.0.iter_mut().zip(resolved) {
-            row.reference = SketchRelationReference::Resolved(operand);
-        }
+    pub(super) fn resolve(&mut self, resolve: impl FnMut(u32) -> SketchRelationOperand) {
+        resolve_rows(&mut self.0, resolve);
     }
 }
 

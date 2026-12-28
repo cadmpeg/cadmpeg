@@ -30,7 +30,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{
-    decisive_path, Absence, InstanceState, Occurrence, Presence, ProductDefinition, Storage,
+    decisive_path, top_definitions, Absence, InstanceState, Occurrence, Presence,
+    ProductDefinition, Storage,
 };
 use cadmpeg_ir::transform::Transform;
 
@@ -190,10 +191,8 @@ pub fn part_structure(ir: &CadIr) -> PartStructure {
         assumed: BTreeSet::new(),
         out: PartStructure::default(),
     };
-    let roots: Vec<&Occurrence> = model
-        .product_definitions
-        .iter()
-        .filter(|definition| definition.is_root())
+    let roots: Vec<&Occurrence> = top_definitions(model)
+        .into_iter()
         .flat_map(|definition| &definition.occurrences)
         .filter_map(|id| planner.occurrences.get(id).copied())
         .collect();

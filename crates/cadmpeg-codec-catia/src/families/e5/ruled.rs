@@ -161,7 +161,7 @@ mod tests {
         };
         for (u, v) in [(0.0, 0.0), (1.0, 5.0), (0.5, 2.5), (2.0, 1.0)] {
             let point = crate::test_support::with_service_context(|ctx| {
-                cadmpeg_ir::eval::decode::surface_point_solved(ctx, solved, u, v)
+                cadmpeg_ir::eval::decode::surface_point(ctx, solved, u, v)
             })
             .expect("surface point");
             let expected = Point3::new(u, (3.0 + u * u) * v / 5.0, 0.0);

@@ -37,7 +37,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveI64;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::FiniteVector3;
+use cadmpeg_ir::units::{DirectionAboveEpsilon, FiniteVector3};
 
 mod cacheless_support;
 
@@ -82,7 +82,7 @@ pub(super) fn cyl_spl_sur(
             _ => return None,
         };
         let interval = IncreasingParameterInterval::new(interval)?.endpoints();
-        let direction = cur.take_vector3()?;
+        let direction = take_sweep_direction(&mut cur)?;
         let native_position = cur.take_position()?;
         let RevisionSurfaceTail {
             cache,
@@ -156,9 +156,17 @@ struct CompactExtrusion {
 fn compact_extrusion(cur: &mut Cur<'_>) -> Option<CompactExtrusion> {
     Some(CompactExtrusion {
         interval: IncreasingParameterInterval::new([cur.take_f64()?, cur.take_f64()?])?.endpoints(),
-        direction: cur.take_vector3()?,
+        direction: take_sweep_direction(cur)?,
         native_position: cur.take_position()?,
     })
+}
+
+/// The direction of an extrusion, or nothing where it has no length: such a
+/// record states no swept surface.
+fn take_sweep_direction(cur: &mut Cur<'_>) -> Option<[f64; 3]> {
+    let direction = cur.take_vector3()?;
+    DirectionAboveEpsilon::new(Vector3::from(direction.map(|value| value * LEN_TO_MM)))?;
+    Some(direction)
 }
 
 pub(crate) struct ExtrusionFields {
@@ -612,10 +620,7 @@ fn variable_blend_value(
             } else {
                 cur.take_long()?
             };
-            let count = usize::try_from(cur.take_long()?).ok()?;
-            if count > 100_000 {
-                return None;
-            }
+            let count = cur.take_count()?;
             let mut points = Vec::new();
             for _ in 0..count {
                 let parameter = cur.take_f64()?;
@@ -1120,10 +1125,7 @@ pub(super) fn vertex_blend_spl_sur(
         Some(_) => Some(resolver?),
         None => None,
     };
-    let count = usize::try_from(cur.take_long()?).ok()?;
-    if count > 100_000 {
-        return None;
-    }
+    let count = cur.take_count()?;
     let mut boundaries = Vec::new();
     for _ in 0..count {
         let boundary = vertex_blend_boundary(ctx, &mut cur, revision_table)?;
