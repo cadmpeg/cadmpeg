@@ -545,21 +545,3 @@ fn a_physical_material_that_no_library_states_charges_a_loss() {
     assert_eq!(charges.len(), 1);
     assert!(charges[0].message.contains("PrismMaterial-018"));
 }
-
-#[test]
-fn a_body_presentation_that_two_rows_register_has_no_version() {
-    use crate::design::test_support::design_type;
-    use cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID;
-    let row = |version, entities| {
-        design_type(BODY_PRESENTATION_TYPE_GUID, None, version, "Body", entities)
-    };
-    let versions = super::super::body_presentation_versions(&crate::metastream::MetaStream {
-        types: vec![row(15, vec![7, 7, 8]), row(11, vec![8])],
-        records: Vec::new(),
-        secondary_records: Vec::new(),
-    });
-    assert_eq!(
-        versions,
-        std::collections::HashMap::from([(7, Some(15)), (8, None)])
-    );
-}

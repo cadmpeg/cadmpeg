@@ -122,22 +122,18 @@ impl CreatingItems {
         if pcb.is_empty() {
             return Self::default();
         }
-        let rows = meta
-            .types
-            .iter()
-            .filter(|row| row.is_type(COMPONENT_RECORD));
-        let records =
-            crate::metastream::sole_types(rows)
-                .into_iter()
-                .filter_map(|(entity, row)| {
-                    let frame = frames.get(&entity)?;
-                    Some(Record {
-                        known: registered(row, COMPONENT_RECORD, &[1]),
-                        bytes: bytes.get(frame.start..frame.end)?,
-                        start: frame.start,
-                        paired: frame.member_end.checked_sub(frame.start)?,
-                    })
-                });
+        let records = crate::metastream::sole_types(&meta.types)
+            .into_iter()
+            .filter(|(_, row)| row.is_type(COMPONENT_RECORD))
+            .filter_map(|(entity, row)| {
+                let frame = frames.get(&entity)?;
+                Some(Record {
+                    known: registered(row, COMPONENT_RECORD, &[1]),
+                    bytes: bytes.get(frame.start..frame.end)?,
+                    start: frame.start,
+                    paired: frame.member_end.checked_sub(frame.start)?,
+                })
+            });
         let items = created(records, &pcb)
             .items
             .into_iter()

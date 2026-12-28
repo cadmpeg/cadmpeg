@@ -3316,15 +3316,11 @@ impl FormRecordTypes {
         use cadmpeg_f3d_native::records::presentation::{
             BODY_SCENE_NODE_TYPE_GUID, BREP_CONTAINER_TYPE_GUID,
         };
-        let groups = meta.types.iter().enumerate();
-        let groups = groups.filter(|(_, kind)| kind.is_type(FORM_SELECTION_GROUP_TYPE_GUID));
         let mut types = Self {
-            selection_groups: crate::metastream::sole_rows(groups)
+            selection_groups: meta
+                .typed_versions(FORM_SELECTION_GROUP_TYPE_GUID)
                 .into_iter()
-                .filter_map(|(entity, row)| {
-                    let version = row.map(|row| meta.types[row].version);
-                    Some((u32::try_from(entity).ok()?, version))
-                })
+                .filter_map(|(entity, version)| Some((u32::try_from(entity).ok()?, version)))
                 .collect(),
             type_guids: meta
                 .types

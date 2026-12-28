@@ -378,7 +378,8 @@ fn a_linked_scope_that_repeats_an_item_consumes_as_a_timeline_item() {
 
 #[test]
 fn an_extrude_that_two_rows_register_has_no_version_and_consumes_once() {
-    let bodies = |version, consumed, registered_again| {
+    const OTHER: &str = "0F1E2D3C-4B5A-4978-8695-A4B3C2D1E0F0";
+    let bodies = |version, consumed, again: Option<&str>| {
         let runs = Runs {
             prologue: JOIN_PROLOGUE,
             created: &[],
@@ -387,9 +388,9 @@ fn an_extrude_that_two_rows_register_has_no_version_and_consumes_once() {
         };
         let (mut bytes, mut meta) = extrude_source(version, &runs, false);
         select(&mut bytes, &mut meta, &[(17, 30, 40), (16, 31, 40)]);
-        if registered_again {
+        if let Some(guid) = again {
             meta.types
-                .push(design_type(EXTRUDE_TYPE_GUID, None, 6, "Fusion", vec![40]));
+                .push(design_type(guid, None, 6, "Fusion", vec![40]));
         }
         consumed_nodes(View::over_retained(&bytes), &meta, |_| false)
             .unwrap()
@@ -398,10 +399,12 @@ fn an_extrude_that_two_rows_register_has_no_version_and_consumes_once() {
             .collect::<Vec<_>>()
     };
     let run: &[u64] = &[30];
-    assert_eq!(bodies(7, run, false), [(true, 50)]);
-    assert_eq!(bodies(7, run, true), [(true, 50)]);
-    assert_eq!(bodies(EXTRUDE_TYPE_VERSION, &[], false), [(true, 50)]);
-    assert!(bodies(EXTRUDE_TYPE_VERSION, &[], true).is_empty());
+    assert_eq!(bodies(7, run, None), [(true, 50)]);
+    assert_eq!(bodies(EXTRUDE_TYPE_VERSION, &[], None), [(true, 50)]);
+    for guid in [EXTRUDE_TYPE_GUID, OTHER] {
+        assert_eq!(bodies(7, run, Some(guid)), [(true, 50)]);
+        assert!(bodies(EXTRUDE_TYPE_VERSION, &[], Some(guid)).is_empty());
+    }
 }
 
 #[test]
@@ -418,6 +421,9 @@ fn a_component_record_that_its_row_lists_twice_still_creates_its_component() {
         cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![811, 811, 812]);
     assert_eq!(read.0, HashMap::from([(50, BTreeSet::from([11, 41]))]));
     assert_eq!(consumption(&bytes, &meta), read);
+    meta.types
+        .push(design_type(EXTRUDE_TYPE_GUID, None, 1, "Fusion", vec![811]));
+    assert_ne!(consumption(&bytes, &meta), read);
 }
 
 #[test]

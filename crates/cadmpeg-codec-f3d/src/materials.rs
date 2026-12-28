@@ -1683,7 +1683,8 @@ fn decode_face_appearance_assignments(scan: &ContainerScan) -> Result<FaceAppear
         else {
             continue;
         };
-        let versions = body_presentation_versions(&metadata);
+        let versions = metadata
+            .typed_versions(cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID);
         for frame in crate::metastream::primary_record_frames(&metadata, bytes.len())? {
             let presentation = versions.get(&frame.entity_id);
             let record = &bytes[frame.start..frame.end];
@@ -1865,25 +1866,12 @@ struct BodyAppearances {
     owner_assumed: Vec<(u64, DesignVisualToken)>,
 }
 
-/// The type version of each body presentation record, `None` where two rows
-/// register the record.
-fn body_presentation_versions(
-    metadata: &crate::metastream::MetaStream,
-) -> std::collections::HashMap<u64, Option<u32>> {
-    let rows = metadata.types.iter().enumerate().filter(|(_, row)| {
-        row.is_type(cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID)
-    });
-    crate::metastream::sole_rows(rows)
-        .into_iter()
-        .map(|(entity, row)| (entity, row.map(|row| metadata.types[row].version)))
-        .collect()
-}
-
 fn collect_body_appearances(
     bytes: &[u8],
     metadata: &crate::metastream::MetaStream,
 ) -> Result<BodyAppearances, CodecError> {
-    let bodies = body_presentation_versions(metadata);
+    let bodies = metadata
+        .typed_versions(cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID);
     let mut out = BodyAppearances {
         records: bodies.keys().copied().collect(),
         ..BodyAppearances::default()

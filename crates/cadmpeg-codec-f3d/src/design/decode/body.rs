@@ -1545,11 +1545,11 @@ fn body_displays(
     bytes: &[u8],
     metadata: &crate::metastream::MetaStream,
 ) -> Result<HashMap<u64, BodyDisplay>, CodecError> {
-    let bodies = crate::metastream::sole_types(metadata.types.iter().filter(|row| {
-        row.version >= BODY_DISPLAY_FIRST_VERSION
-            && row.is_type(cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID)
-    }));
-    if bodies.is_empty() {
+    let mut versions = metadata
+        .typed_versions(cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID);
+    versions
+        .retain(|_, version| version.is_some_and(|version| version >= BODY_DISPLAY_FIRST_VERSION));
+    if versions.is_empty() {
         return Ok(HashMap::new());
     }
     Ok(
@@ -1562,7 +1562,7 @@ fn body_displays(
                         bytes,
                         frame.start,
                         frame.end,
-                        bodies.get(&frame.entity_id)?.version,
+                        (*versions.get(&frame.entity_id)?)?,
                     )?,
                 ))
             })

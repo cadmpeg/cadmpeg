@@ -147,6 +147,23 @@ impl MetaStream {
         sole_rows(self.types.iter().enumerate())
     }
 
+    /// The version of each entity that a row of type `guid` registers, and
+    /// `None` where another row of any type registers the entity too.
+    pub(crate) fn typed_versions(&self, guid: &str) -> FastMap<u64, Option<u32>> {
+        let typed = || self.types.iter().filter(|row| row.is_type(guid));
+        if typed().next().is_none() {
+            return FastMap::default();
+        }
+        let sole = self.registrations();
+        typed()
+            .flat_map(|row| row.entities.values())
+            .map(|entity| {
+                let row = sole.get(entity).copied().flatten();
+                (*entity, row.map(|row| self.types[row].version))
+            })
+            .collect()
+    }
+
     pub(crate) fn tagged_type(&self, tag: &str) -> Option<(usize, &SegmentTypeData)> {
         let row = tagged_row(tag)?;
         Some((row, self.types.get(row)?))
@@ -1077,6 +1094,26 @@ mod tests {
             secondary_records: Vec::new(),
         };
         (bytes, meta)
+    }
+
+    #[test]
+    fn a_row_of_another_type_takes_the_version_of_an_entity() {
+        const OTHER: &str = "66666666-7777-8888-9999-AAAAAAAAAAAA";
+        let row = |guid, version, entities| {
+            crate::design::test_support::design_type(guid, None, version, "Test", entities)
+        };
+        let meta = MetaStream {
+            types: vec![
+                row(TYPE, 3, vec![7, 7, 8, 9]),
+                row(OTHER, 4, vec![8, 10]),
+                row(TYPE, 5, vec![9]),
+            ],
+            records: Vec::new(),
+            secondary_records: Vec::new(),
+        };
+        let versions = meta.typed_versions(TYPE);
+        let versions = [7, 8, 9, 10].map(|entity| versions.get(&entity).copied());
+        assert_eq!(versions, [Some(Some(3)), Some(None), Some(None), None]);
     }
 
     #[test]

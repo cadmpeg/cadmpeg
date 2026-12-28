@@ -6,9 +6,7 @@ use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
 use cadmpeg_f3d_native::records::entity_header::SegmentTypeData;
 
-use crate::design::decode::component_bodies::{
-    charge_type_index, ownership_type, roster_type, valid_owner,
-};
+use crate::design::decode::component_bodies::{charge_type_index, valid_owner};
 
 pub(super) struct OwnerTypes<'a>(BTreeMap<&'a str, FastMap<u64, &'a SegmentTypeData>>);
 
@@ -18,11 +16,7 @@ impl<'a> OwnerTypes<'a> {
         decode: &cadmpeg_core::decode::DecodeContext<'_>,
     ) -> Result<Self, cadmpeg_core::CodecError> {
         let mut rows = BTreeMap::<&str, Vec<&SegmentTypeData>>::new();
-        for data in native
-            .design_types
-            .iter()
-            .filter(|data| ownership_type(data) || roster_type(data))
-        {
+        for data in &native.design_types {
             if let Some(segment) = cadmpeg_f3d_native::ids::design_segment(data.id()) {
                 rows.entry(segment).or_default().push(data);
             }

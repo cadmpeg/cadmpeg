@@ -1104,8 +1104,8 @@ where
     })
 }
 
-/// The version of the only row of type `guid` that registers `record` in the
-/// stream of `scope`.
+/// The version of the only row that registers `record` in the stream of
+/// `scope`, where that row has the type `guid`.
 pub(crate) fn scope_record_version(
     types: &[SegmentType],
     scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
@@ -1116,9 +1116,8 @@ pub(crate) fn scope_record_version(
     let rows = bulk_stream_types(types, &entry)
         .map(|row| &**row)
         .enumerate();
-    let (_, row) =
-        crate::metastream::sole_row(rows.filter(|(_, row)| row.is_type(guid)), u64::from(record))?;
-    Some(row.version)
+    let (_, row) = crate::metastream::sole_row(rows, u64::from(record))?;
+    row.is_type(guid).then_some(row.version)
 }
 
 struct CachedStreamTypes {

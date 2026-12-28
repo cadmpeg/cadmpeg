@@ -22,9 +22,7 @@ use crate::layout::body_consumer_browser_node_prefix as node_prefix;
 use crate::layout::current_extrude_operation_fields as operation_fields;
 use crate::layout::sketch_extrude_boolean_scope_frame as boolean_frame;
 use crate::loss::F3dLossCode;
-use crate::metastream::{
-    primary_record_frames, sole_rows, sole_types, MetaStream, PrimaryRecordFrame,
-};
+use crate::metastream::{primary_record_frames, sole_types, MetaStream, PrimaryRecordFrame};
 use cadmpeg_f3d_native::bytes::{take_reference, TYPED_LOCAL_REFERENCE_LEN};
 use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
 use cadmpeg_f3d_native::records::feature::combine::DesignCombineBodyNode;
@@ -190,10 +188,9 @@ fn consumed_nodes(
     let stitches = entities_of(meta, |guid| {
         SURFACE_STITCH_TYPE_GUID.eq_ignore_ascii_case(guid)
     });
-    let types = meta.types.iter().enumerate();
-    let extrudes = sole_rows(types.filter(|(_, kind)| kind.is_type(EXTRUDE_TYPE_GUID)))
+    let extrudes = meta
+        .typed_versions(EXTRUDE_TYPE_GUID)
         .into_iter()
-        .map(|(scope, row)| (scope, row.map(|row| meta.types[row].version)))
         .collect::<BTreeMap<_, _>>();
     let run_consumers = entities_of(meta, |guid| {
         RUN_CONSUMER_TYPE_GUIDS

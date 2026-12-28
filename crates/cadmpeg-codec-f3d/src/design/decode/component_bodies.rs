@@ -46,22 +46,6 @@ impl OwnerResolution {
     }
 }
 
-pub(crate) fn ownership_type(data: &SegmentTypeData) -> bool {
-    [
-        CONTAINER_GUID,
-        cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID,
-        cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID,
-    ]
-    .iter()
-    .any(|guid| data.is_type(guid))
-}
-
-pub(crate) fn roster_type(data: &SegmentTypeData) -> bool {
-    [OWNER_GUID, ROSTER_GUID]
-        .iter()
-        .any(|guid| data.is_type(guid))
-}
-
 /// Charges the map that [`crate::metastream::sole_types`] makes of `rows`.
 pub(crate) fn charge_type_index<'a>(
     ctx: &DecodeContext<'_>,
@@ -387,13 +371,12 @@ fn owners_with_frames(
         .sum::<usize>();
     let mut admitted_containers = 0_usize;
     let mut complete = true;
-    let rows = || {
-        meta.types
-            .iter()
-            .filter(|data| ownership_type(data) || roster_type(data))
-    };
-    charge_type_index(ctx, rows(), "Fusion component ownership type index")?;
-    let registered = crate::metastream::sole_types(rows());
+    charge_type_index(
+        ctx,
+        meta.types.iter(),
+        "Fusion component ownership type index",
+    )?;
+    let registered = crate::metastream::sole_types(&meta.types);
     let lookup = |entity| registered.get(&entity).copied();
     let mut named = Vec::new();
     let mut container_frames: BTreeMap<u64, Option<&[u8]>> = BTreeMap::new();
