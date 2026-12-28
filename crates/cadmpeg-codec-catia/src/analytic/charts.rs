@@ -13,10 +13,10 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::geometry::analytic::{ConeSurface, CylinderSurface};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::{
     Angle, FiniteReal, NonNegativeLength, PositiveAngle, PositiveLength, PositiveReal,
 };
-use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, OrthonormalFrame3, UnitVector3};
 
 use super::{
