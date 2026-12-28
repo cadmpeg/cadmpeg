@@ -191,6 +191,44 @@ fn a_scale_charges_a_reference_table_that_contradicts_its_body_group() {
     }
 }
 
+/// A body group with a property block, and with members that carry their type.
+#[test]
+fn a_scale_reads_the_members_of_a_group_with_properties_or_typed_references() {
+    const MEMBER_TYPE: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
+    for (properties, typed) in [(true, false), (false, true), (true, true)] {
+        for (members, stated) in [([103, 104], true), ([104, 103], false)] {
+            let (mut bytes, _) = scale_fixture(6, 76, 0);
+            append_scale_fixture_header(&mut bytes, *b"337", 102);
+            bytes.extend_from_slice(&[0; 9]);
+            bytes.push(u8::from(properties));
+            if properties {
+                bytes.extend_from_slice(&[0; 4]);
+            }
+            bytes.extend_from_slice(&2_u32.to_le_bytes());
+            for member in members {
+                if typed {
+                    crate::test_support::typed_local_reference(
+                        &mut bytes,
+                        u64::from(member),
+                        MEMBER_TYPE,
+                    );
+                } else {
+                    append_marked_reference(&mut bytes, member);
+                }
+            }
+            append_scale_fixture_header(&mut bytes, *b"259", 102);
+            let (operation, losses) = decode_scale_with_losses(
+                &bytes,
+                0,
+                &crate::design::decode::meta::StreamTypes::default(),
+            );
+            let assumed = operation.expect("uniform Scale").assumed_layout;
+            assert_eq!(assumed, !stated, "{properties} {typed} {members:?}");
+            assert_eq!(losses.is_empty(), stated, "{properties} {typed}");
+        }
+    }
+}
+
 #[test]
 fn a_scale_states_no_center_position_without_finite_point_data_of_the_correct_type() {
     let (bytes, position_at) = scale_fixture(5, 78, 0);
@@ -608,6 +646,7 @@ fn a_scale_record_of_another_type_charges_its_assumed_layout() {
         &bytes,
         &indexed_record_offsets_for_test(&bytes),
         &scope,
+        None,
         &crate::design::decode::meta::StreamTypes::default(),
         &[],
         &[],
@@ -763,6 +802,7 @@ fn axis_owner_scale_form(modern: bool) {
             bytes,
             &records,
             &scope,
+            Some(SCALE_TYPE_GUID),
             &types,
             parameters,
             owners,
@@ -823,6 +863,7 @@ fn axis_owner_scale_form(modern: bool) {
             bytes,
             &indexed_record_offsets_for_test(bytes),
             scope,
+            Some(SCALE_TYPE_GUID),
             &types,
             &parameters,
             &owners,
@@ -857,6 +898,7 @@ fn axis_owner_scale_form(modern: bool) {
             &bytes,
             &indexed_record_offsets_for_test(&bytes),
             &scope,
+            Some(SCALE_TYPE_GUID),
             &types,
             &parameters,
             &owners,
@@ -958,6 +1000,7 @@ fn decode_typed_scale(bytes: &[u8]) -> Option<DesignScaleOperation> {
         bytes,
         &records,
         &scope,
+        Some(SCALE_TYPE_GUID),
         &crate::design::decode::meta::StreamTypes::from_iter([(100, (SCALE_TYPE_GUID, 3))]),
         &[],
         &[],
@@ -999,7 +1042,16 @@ fn decode_scale_into(
     if !types.contains_key(100) {
         types.insert(100, (SCALE_TYPE_GUID, 3));
     }
-    exact_scale_operation(bytes, &records, &scope, &types, &[], &[], losses)
+    exact_scale_operation(
+        bytes,
+        &records,
+        &scope,
+        types.get(100).map(|(guid, _)| guid),
+        &types,
+        &[],
+        &[],
+        losses,
+    )
 }
 
 fn scale_fixture(reference_count: usize, tail_length: usize, start: usize) -> (Vec<u8>, usize) {
@@ -1132,4 +1184,57 @@ fn named_scale_fixture(
     bytes.extend_from_slice(b"259");
     bytes.extend_from_slice(&105u32.to_le_bytes());
     (bytes, position_at)
+}
+
+/// The class tag of the record gives its type also when no entity list of the
+/// type table holds the record.
+#[test]
+fn a_scale_takes_its_record_type_from_its_class_tag() {
+    const OTHER: &str = "548B7CBE-2184-4DB5-8B56-24418E5005DF";
+    let (mut bytes, _) = scale_fixture(5, 78, 0);
+    bytes[4..7].copy_from_slice(b"256");
+    for (types, stated) in [
+        (&[("", &[100][..]), (OTHER, &[])][..], true),
+        (&[("", &[])], true),
+        (&[("", &[]), (OTHER, &[100])], false),
+    ] {
+        let rows = types
+            .iter()
+            .map(|(guid, entities)| {
+                let guid = if guid.is_empty() {
+                    SCALE_TYPE_GUID
+                } else {
+                    *guid
+                };
+                (guid, "", 3, "Fusion", *entities)
+            })
+            .collect::<Vec<_>>();
+        let archive = crate::test_support::zip_fixture::f3d_with_smbh_and_instance_properties_and_design_with_metastream(
+            &[],
+            &[],
+            &bytes,
+            &crate::test_support::streams_fixture::design_metastream_with_records(
+                &rows,
+                &[(100, 0)],
+            ),
+        );
+        crate::test_support::zip_fixture::with_scan(&archive, |scan| {
+            let types = crate::design::decode::meta::decode_types(scan).unwrap();
+            let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+            let decoded = crate::design::decode::scopes::parameter_scope::decode_parameter_scopes(
+                &ctx,
+                scan,
+                &crate::design::decode::scopes::parameter_scope::ParameterScopeSources {
+                    types: &types,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let [scope] = decoded.scopes.as_slice() else {
+                panic!("one scope")
+            };
+            let operation = scope.scale_operation().expect("uniform Scale");
+            assert_eq!(operation.assumed_layout, !stated, "{rows:?}");
+        });
+    }
 }

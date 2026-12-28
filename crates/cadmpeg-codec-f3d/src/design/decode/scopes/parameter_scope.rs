@@ -1118,6 +1118,7 @@ fn decode_header_chunk(
                 bytes,
                 records,
                 &scope,
+                type_info.map(|(guid, _)| guid).or(type_guid),
                 stream_types,
                 parameters,
                 parameter_owners,

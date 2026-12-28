@@ -2,9 +2,9 @@
 //! Exact direct-face, move and scale operation scopes.
 
 use cadmpeg_core::decode::u64_from_index;
-use cadmpeg_f3d_native::bytes::{empty_prologue_end, marked_references, Utf16Controls};
+use cadmpeg_f3d_native::bytes::{empty_prologue_end, take_reference, Utf16Controls};
 
-use super::parameter_scope::parameter_scope_payload_length;
+use super::parameter_scope::{parameter_scope_payload_length, payload_prologue};
 use super::point_data::exact_point_data_construction;
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
@@ -1391,9 +1391,16 @@ fn group_member_indices(
     record_index: u32,
 ) -> Option<Vec<u32>> {
     let (start, paired) = records.frames(record_index).next()?;
-    let mut view = View::over_retained(bytes.get(..paired)?);
-    view.seek(start + 21)?;
-    marked_references(&mut view).filter(|members| !members.is_empty())
+    let bytes = bytes.get(..paired)?;
+    let mut cursor = payload_prologue(bytes, start + indexed_header::LEN + 8, paired)?;
+    let count = View::u32_le_at(bytes, cursor)?;
+    cursor += size_of::<u32>();
+    let mut members = Vec::new();
+    for _ in 0..count {
+        let (member, _) = take_reference(bytes, &mut cursor)?.into_local()?;
+        members.push(u32::try_from(member).ok()?);
+    }
+    (!members.is_empty()).then_some(members)
 }
 
 /// What the scope of a Scale record stores after the record that the
@@ -1403,7 +1410,7 @@ fn unstated_scale_scope(
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     record: &ScaleRecord,
-    stream_types: &crate::design::decode::meta::StreamTypes<'_>,
+    type_guid: Option<&str>,
 ) -> Vec<&'static str> {
     let owner_count = match record.owners {
         ScaleOwners::Uniform => 1,
@@ -1427,7 +1434,6 @@ fn unstated_scale_scope(
         .checked_sub(scope.byte_offset())
         .and_then(|prefix| parameter_scope_payload_length(scope)?.checked_sub(prefix));
     let uniform = matches!(record.owners, ScaleOwners::Uniform);
-    let record_type = stream_types.get(u64::from(scope.record_index));
     let count = references.count();
     let labeled = scope.label.is_some();
     conditions_met([
@@ -1455,11 +1461,11 @@ fn unstated_scale_scope(
             "axis owners and a reference table for several bodies",
         ),
         (
-            record_type.is_none(),
+            type_guid.is_none(),
             "a record type that the type table does not give",
         ),
         (
-            record_type.is_some_and(|(guid, _)| !guid.eq_ignore_ascii_case(OWNER_SCALE_TYPE_GUID)),
+            type_guid.is_some_and(|guid| !guid.eq_ignore_ascii_case(OWNER_SCALE_TYPE_GUID)),
             "another record type",
         ),
     ])
@@ -1470,6 +1476,7 @@ fn owner_scale(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
+    type_guid: Option<&str>,
     stream_types: &crate::design::decode::meta::StreamTypes<'_>,
     parameters: &[DesignParameter],
     parameter_owners: &[DesignParameterOwner],
@@ -1477,11 +1484,7 @@ fn owner_scale(
 ) -> Option<DesignScaleOperation> {
     let mut record = scale_record(bytes, scope)?;
     record.unstated.extend(unstated_scale_scope(
-        bytes,
-        records,
-        scope,
-        &record,
-        stream_types,
+        bytes, records, scope, &record, type_guid,
     ));
     let factors = match record.owners {
         ScaleOwners::Uniform => DesignScaleFactors::Uniform {
@@ -1567,6 +1570,7 @@ pub(super) fn exact_scale_operation(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
+    type_guid: Option<&str>,
     stream_types: &crate::design::decode::meta::StreamTypes<'_>,
     parameters: &[DesignParameter],
     parameter_owners: &[DesignParameterOwner],
@@ -1579,6 +1583,7 @@ pub(super) fn exact_scale_operation(
         bytes,
         records,
         scope,
+        type_guid,
         stream_types,
         parameters,
         parameter_owners,
