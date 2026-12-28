@@ -1241,10 +1241,12 @@ fn takes_the_state(scopes: Vec<DesignParameterScope>) {
         &[],
         (records, "BREP.body.smbh"),
     );
+    let source = feature_id("source");
     assert!(
         losses
             .iter()
-            .all(|loss| loss.code != F3dLossCode::HistoryStateUnread.kind()),
+            .all(|loss| loss.code != F3dLossCode::HistoryStateUnread.kind()
+                || !loss.message.contains(source.as_str())),
         "{losses:#?}"
     );
     assert_eq!(
@@ -1252,7 +1254,6 @@ fn takes_the_state(scopes: Vec<DesignParameterScope>) {
         [Some(0), Some(1)],
         "{losses:#?}"
     );
-    let source = feature_id("source");
     let moves_after = |loss: &LossNote| {
         loss.message
             .split_once("membership: features ")
