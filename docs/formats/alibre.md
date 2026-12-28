@@ -655,3 +655,39 @@ The blend then shows which end has which stored radius. The decoder sets `Statio
 `alibre/history.variable-fillet-law-unproven` reports every other variable fillet, with the reason. A closed edge has no end and states no law. A fillet of more than one target states no law, because no file read shows how the targets form a chain.
 
 In `P04d.AD_PRT`, `P04e.AD_PRT`, `varfillet_forward.AD_PRT`, and `varfillet_reversed.AD_PRT` the blend is a cone whose two borders on the side faces of the box are straight lines over the whole height, and the law is linear. In `varfillet_revolve.AD_PRT` the edge is straight, between the cylinder `#2` of the radius 20 mm and the cap `#4`, whose plane holds the axis of the cylinder. A border point on the plane at the distance `x` from the axis gives `r = (400 - x²) / 40`, and a border point on the cylinder at the distance `c` from the plane gives `r = 20 c / (20 + c)`. Both give a line from 2 mm at the height 0 to 1 mm at the height 10 mm. On each border, 17 points at even parameters lie within 7e-9 mm of that line, and up to 0.095 mm from the cubic. Attribute 3 is 1 mm, so the start is the corner at the height 10 mm, at the face `#1`.
+
+## 6. Drawings (`.AD_DRW`)
+
+An Alibre Design 2D drawing (`.AD_DRW`) uses the same Microsoft Compound File (CFB v3) outer container as `.AD_PRT`, `.AD_SMP`, and `.AD_ASM`, without a `SAB_DATA` ACIS body stream.
+
+### 6.1 Detection and classification
+
+The decoder classifies a compound file without `SAB_DATA` as an Alibre drawing (`alibre:ad-drw`, admitted, with no kernel layer) when it carries positive Alibre drawing workspace evidence:
+
+- A dedicated Alibre drawing stream (`DRAWING_DATA`, `DRAWING_SHEET_DATA`, `DRAWING_SHEETS_DATA`, `SHEETS_DATA`, `DRAWING_VIEW_DATA`, `DRAWING_WORKSPACE_DATA`, or `DRAWING_TEMPLATE_DATA`) paired with at least one Alibre companion stream (`STEP_DATA`, `VERSION`, `PROP_DATA`, or `CONSTITUENTS`).
+- A `VERSION` stream (§5.3) stating document kind `3` paired with `STEP_DATA`, `PROP_DATA`, or `CONSTITUENTS`.
+- A `STEP_DATA` stream carrying `ALIBRE_SCHEMA` / ISO 10303-21 drawing workspace entities (`DESIGNDRAWING`, `DRAWINGWORKSPACE`, `DESIGNDRAWINGWORKSPACE`, `DRAWINGSTATECONTEXT`, `DESIGNDRAWINGSTATECONTEXT`, `DRAWINGSHEET`, `DESIGNDRAWINGSHEET`, `DRAWINGVIEW`, `DRAWINGTEMPLATE`, `STANDARDVIEW`, `SECTIONVIEW`, `DETAILVIEW`, or `AUXILIARYVIEW`) and no `DESIGNPART` or `DESIGNASSEMBLY` entity.
+- A `PROP_DATA` stream (§1.3) stating `subType = 3` paired with `STEP_DATA`, `VERSION`, or `CONSTITUENTS`.
+
+Parts (`SAB_DATA` + `STEP_DATA`) continue to classify as `alibre:cfb-acis-binary`, and assemblies (`CONSTITUENTS` + `STEP_DATA` without `SAB_DATA` or drawing evidence) continue to classify as `alibre:cfb-assembly`. Compound containers belonging to other CAD families (SolidWorks, Autodesk Inventor, IronCAD, Solid Edge, or generic CFB files) carry none of these Alibre stream combinations and are rejected.
+
+### 6.2 Decode and losses
+
+For an `.AD_DRW` document, the decoder extracts:
+
+- **Container summary:** CFB version, stream inventory (with dedicated drawing streams classified under role `document`), and summary notes reporting detected sheet, view, and referenced-model counts.
+- **Document metadata:** provenance timestamps, authors, version comments, `stepFileVersion`, `__MinorVersionNumber`, product/schema version, title, drawing number, description, revision, and display units into `SourceMeta.attributes` and the root `ProductDefinition` (carrying the `VERSION` document GUID when present).
+- **Drawing structure:** `DrawingDefinition::Template`, `DrawingDefinition::Sheet` (marked `unstated = Members` and omitting sheet `size` when referencing a sized template), and `DrawingDefinition::Set` when sheet/template entities appear in `STEP_DATA`.
+- **External model references:** deduplicated `Storage::External` `ProductDefinition` records for referenced 3D `.AD_PRT`, `.AD_ASM`, and `.AD_SMP` models listed in `CONSTITUENTS` and `STEP_DATA` `REPOSITORYVERSIONREFERENCE` records.
+
+Because 2D drawing graphics, view projections, dimensions, and annotations are not yet modeled into neutral 2D geometry (ALB-27), every full `.AD_DRW` decode emits explicit typed losses:
+
+| Code | Meaning |
+| --- | --- |
+| `drawing.sheets-not-transferred` | 2D sheet geometry, borders, and title-block graphics are not transferred. |
+| `drawing.views-not-transferred` | 2D orthographic, projected, section, detail, and auxiliary views are not transferred. |
+| `drawing.dimensions-not-transferred` | 2D drawing dimensions and tolerances are not transferred. |
+| `drawing.annotations-not-transferred` | 2D notes, callouts, balloons, symbols, hatches, and tables are not transferred. |
+| `drawing.models-external` | Referenced 3D `.AD_PRT`/`.AD_ASM`/`.AD_SMP` models remain external definitions and are not expanded (severity Info). |
+| `drawing.stream-unread` | A `STEP_DATA` stream or statement in a drawing could not be parsed. |
+| `source.streams-undecoded` | Dedicated binary drawing streams or unverified auxiliary streams remain unread. |

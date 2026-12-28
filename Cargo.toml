@@ -46,7 +46,10 @@ members = [
   "crates/cadmpeg-codec-rvt",
   "crates/cadmpeg-codec-dwg",
   "crates/cadmpeg-codec-dwf",
+  "crates/cadmpeg-codec-fbx",
   "crates/cadmpeg-codec-vda",
+
+  "crates/cadmpeg-codec-nwd",
   "crates/cadmpeg-codec-brep",
   "crates/cadmpeg-codec-zw3d",
   "crates/cadmpeg-codec-plasticity",
@@ -72,6 +75,9 @@ members = [
   "crates/cadmpeg-codec-qif",
 
   "crates/cadmpeg-codec-svg",
+  "crates/cadmpeg-codec-cocreate",
+
+  "crates/cadmpeg-codec-brlcad",
 ]
 # cadmpeg-fuzz is intentionally excluded: cargo-fuzz targets link libFuzzer and
 # require a nightly toolchain, so keeping the crate out of the default workspace
@@ -136,7 +142,10 @@ cadmpeg-codec-rvt = { path = "crates/cadmpeg-codec-rvt", version = "=0.7.18" }
 cadmpeg-codec-jt = { path = "crates/cadmpeg-codec-jt", version = "=0.7.18" }
 cadmpeg-codec-dwg = { path = "crates/cadmpeg-codec-dwg", version = "=0.7.18" }
 cadmpeg-codec-dwf = { path = "crates/cadmpeg-codec-dwf", version = "=0.7.18" }
+cadmpeg-codec-fbx = { path = "crates/cadmpeg-codec-fbx", version = "=0.7.18" }
 cadmpeg-codec-vda = { path = "crates/cadmpeg-codec-vda", version = "=0.7.18" }
+
+cadmpeg-codec-nwd = { path = "crates/cadmpeg-codec-nwd", version = "=0.7.18" }
 cadmpeg-codec-brep = { path = "crates/cadmpeg-codec-brep", version = "=0.7.18" }
 cadmpeg-codec-zw3d = { path = "crates/cadmpeg-codec-zw3d", version = "=0.7.18" }
 cadmpeg-codec-plasticity = { path = "crates/cadmpeg-codec-plasticity", version = "=0.7.18" }
@@ -159,6 +168,9 @@ cadmpeg-codec-u3d = { path = "crates/cadmpeg-codec-u3d", version = "=0.7.18" }
 cadmpeg-codec-qif = { path = "crates/cadmpeg-codec-qif", version = "=0.7.18" }
 
 cadmpeg-codec-svg = { path = "crates/cadmpeg-codec-svg", version = "=0.7.18" }
+cadmpeg-codec-cocreate = { path = "crates/cadmpeg-codec-cocreate", version = "=0.7.18" }
+
+cadmpeg-codec-brlcad = { path = "crates/cadmpeg-codec-brlcad", version = "=0.7.18" }
 
 # 1.0.229 is the floor, not a preference: serde_derive gained the
 # collected_deny_unknown_fields epilogue there, which is what makes

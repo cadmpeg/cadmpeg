@@ -317,6 +317,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-brlcad"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+]
+
+[[package]]
 name = "cadmpeg-codec-catia"
 version = "0.7.18"
 dependencies = [
@@ -351,6 +362,19 @@ dependencies = [
  "cadmpeg-ir",
  "cadmpeg-test-features",
  "cadmpeg-test-support",
+]
+
+[[package]]
+name = "cadmpeg-codec-cocreate"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "flate2",
 ]
 
 [[package]]
@@ -454,6 +478,19 @@ dependencies = [
  "sha2",
  "toml",
  "zip",
+]
+
+[[package]]
+name = "cadmpeg-codec-fbx"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-check",
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "flate2",
 ]
 
 [[package]]
@@ -582,6 +619,18 @@ dependencies = [
  "flate2",
  "lzma-rs",
  "serde_json",
+]
+
+[[package]]
+name = "cadmpeg-codec-nwd"
+version = "0.7.18"
+dependencies = [
+ "cadmpeg-container",
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "flate2",
 ]
 
 [[package]]
@@ -1166,9 +1215,11 @@ dependencies = [
  "cadmpeg-codec-3dxml",
  "cadmpeg-codec-alibre",
  "cadmpeg-codec-brep",
+ "cadmpeg-codec-brlcad",
  "cadmpeg-codec-catia",
  "cadmpeg-codec-catiav4",
  "cadmpeg-codec-cgr",
+ "cadmpeg-codec-cocreate",
  "cadmpeg-codec-creo",
  "cadmpeg-codec-dgn",
  "cadmpeg-codec-dwf",
@@ -1176,6 +1227,7 @@ dependencies = [
  "cadmpeg-codec-dxf",
  "cadmpeg-codec-edrawings",
  "cadmpeg-codec-f3d",
+ "cadmpeg-codec-fbx",
  "cadmpeg-codec-freecad",
  "cadmpeg-codec-idf",
  "cadmpeg-codec-idx",
@@ -1184,6 +1236,7 @@ dependencies = [
  "cadmpeg-codec-inventor",
  "cadmpeg-codec-ironcad",
  "cadmpeg-codec-jt",
+ "cadmpeg-codec-nwd",
  "cadmpeg-codec-nx",
  "cadmpeg-codec-onshape",
  "cadmpeg-codec-openscad",

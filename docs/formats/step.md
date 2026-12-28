@@ -4240,8 +4240,37 @@ dimension whose characteristic is only the nearest one reports
 An annotation is written to one product definition: the one that its targets
 name, which for a surface is that of its faces. A datum whose targets name none
 is of the definition of the datum targets that name it, and the zone of a
-tolerance is of that of its aspect. An annotation whose targets name several
-definitions is not written. In a document with several definitions, an
+tolerance is of that of its aspect. An assembly-level requirement whose targets
+lie in different component definitions, or in distinct occurrences of one
+definition, is owned by the assembly `PRODUCT_DEFINITION_SHAPE` when every
+target is occurrence-qualified from that assembly; each target is emitted as a
+`COMPONENT_PATH_SHAPE_ASPECT` (or through a `MULTI_LEVEL_REFERENCE_DESIGNATOR`
+for nested paths) referencing the prototype's `SHAPE_ASPECT`, and no component
+definition acquires a local copy of the requirement. Occurrence binding follows
+the referenced `NEXT_ASSEMBLY_USAGE_OCCURRENCE` identity rather than declaration
+order, so reordering component declarations does not shift a target to another
+instance. A cross-component geometric tolerance whose datum system refers to
+datums in components requires those datums and the toleranced feature to share
+the assembly `PRODUCT_DEFINITION_SHAPE` (occurrence-qualified datums and
+feature); a tolerance whose datum system belongs to a different product
+definition is not written and `pmi.annotation-not-written` reports the
+requirement, target endpoints, and datum-system scope. An annotation whose
+targets directly name several definitions without common occurrence
+qualification is not written and `pmi.annotation-not-written` reports the
+requirement and each conflicting endpoint and definition. When a target
+occurrence is missing or disconnected from the assembly, the writer retains the
+known scope and omits the requirement (or side) with
+`pmi.annotation-not-written` naming the requirement, scope, missing side, and
+missing endpoint/occurrence—never rebinding to a sibling occurrence or
+duplicating the requirement. On read, deleting a referenced occurrence record
+causes the parser to omit the dependent `COMPONENT_PATH_SHAPE_ASPECT` and
+requirement with `record.unreadable` naming the unresolved reference; when the
+usage record is present but not decoded, the reader preserves the unresolved
+occurrence reference as a native path step and reports `pmi.aspect-unresolved`
+naming the aspect, requirement, and missing occurrence. In a schema without
+semantic PMI (AP203, AP214), each cross-component requirement is reported with
+`pmi.annotation-not-written` naming the requirement and each lost endpoint
+without duplicating or rebinding it. In a document with several definitions, an
 annotation whose targets name none is written to the only one with bodies, or
 else to the root, and is reported; a datum target that names none is of the
 definition of its datum. A target with a

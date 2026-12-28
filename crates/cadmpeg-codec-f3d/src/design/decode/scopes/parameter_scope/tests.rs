@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::reference_table_ends_at;
+use super::{reference_table_ends_at, unread_records_loss};
+use crate::loss::F3dLossCode;
 use crate::test_support::{indexed_header, lp_utf16};
+use std::collections::BTreeSet;
 
 fn marked_named_scope(
     kind: &str,
@@ -271,5 +273,24 @@ fn another_stored_distance_makes_two_extrude_envelopes_differ() {
                 "{name} {other:?}"
             );
         }
+    }
+}
+
+#[test]
+fn the_loss_of_unread_records_names_each_of_them() {
+    let loss = |family, records: &[u32]| {
+        let records = records.iter().copied().collect::<BTreeSet<_>>();
+        unread_records_loss(family, &records, "BulkStream.dat")
+    };
+    assert_eq!(
+        loss("Extrude", &[42, 40, 41]).map(|loss| loss.message).as_deref(),
+        Some("3 Extrude record(s) of BulkStream.dat have no admitted scope frame; their features are not read. Records: 40, 41, 42.")
+    );
+    assert_eq!(loss("Extrude", &[]).map(|loss| loss.message), None);
+    for (family, code) in [
+        ("Extrude", F3dLossCode::FeatureScopeEnvelopeUnparsed),
+        ("Position", F3dLossCode::PositionEnvelopeUnparsed),
+    ] {
+        assert_eq!(loss(family, &[40]).map(|loss| loss.code), Some(code.kind()));
     }
 }

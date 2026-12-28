@@ -12,8 +12,8 @@ use cadmpeg_ir::ContainerSummary;
 
 use crate::container::{deviation_losses, InventorContainer};
 use crate::rse::{
-    band_storage, database_band, segment_stream_child, SegmentBulkState, SegmentMetaState,
-    StorageBand,
+    band_storage, database_band, segment_stream_child, DocumentKind, SegmentBulkState,
+    SegmentMetaState, StorageBand,
 };
 
 pub(crate) fn summary(
@@ -80,12 +80,32 @@ pub(crate) fn summary(
         container.rse.segments.len(),
         container.rse.databases.len(),
     );
+    let mut notes = vec![note];
+    match container.document_kind() {
+        DocumentKind::Drawing => {
+            notes.push(
+                "Autodesk Inventor drawing document (.idw): container, RSe segments, OLE \
+                 properties, and model references are inspectable; 2D sheets, views, and \
+                 annotations remain unmodeled"
+                    .to_owned(),
+            );
+        }
+        DocumentKind::Presentation => {
+            notes.push(
+                "Autodesk Inventor presentation document (.ipn): container, RSe segments, OLE \
+                 properties, and model references are inspectable; exploded-view tweaks, \
+                 trails, and storyboards remain unmodeled"
+                    .to_owned(),
+            );
+        }
+        _ => {}
+    }
     Ok(ContainerSummary::new(
         dialects,
         cadmpeg_ir::ContainerKind::Cfb,
         entries,
         losses,
-        vec![note],
+        notes,
     ))
 }
 

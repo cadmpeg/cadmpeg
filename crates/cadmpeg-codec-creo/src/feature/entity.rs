@@ -486,9 +486,7 @@ pub(super) fn read_entries(
     (move || {
         let mut cursor = body_start;
         for index in 0..count {
-            let prefixed_class = (payload.get(cursor) == Some(&psb::token::ENTITY_REF))
-                .then(|| psb::reference_id(payload, cursor + 1).ok())
-                .flatten();
+            let prefixed_class = psb::entity_ref(payload, cursor);
             let prefixed = prefixed_class.is_some();
             if let Some((_, after_class)) = prefixed_class {
                 cursor = after_class;

@@ -17,9 +17,11 @@ default = [
   "3dxml",
   "alibre",
   "brep",
+  "brlcad",
   "catia",
   "catiav4",
   "cgr",
+  "cocreate",
   "creo",
   "dgn",
   "dwf",
@@ -27,6 +29,7 @@ default = [
   "dxf",
   "edrawings",
   "f3d",
+  "fbx",
   "fcstd",
   "idf",
   "idx",
@@ -35,6 +38,7 @@ default = [
   "inventor",
   "ironcad",
   "jt",
+  "nwd",
   "nx",
   "onshape",
   "openscad",
@@ -68,9 +72,11 @@ default = [
 3dxml = ["_reader", "dep:cadmpeg-codec-3dxml"]
 alibre = ["_reader", "dep:cadmpeg-codec-alibre"]
 brep = ["_writer", "dep:cadmpeg-codec-brep", "fcstd"]
+brlcad = ["_reader", "dep:cadmpeg-codec-brlcad"]
 catia = ["_reader", "dep:cadmpeg-codec-catia"]
 catiav4 = ["_reader", "dep:cadmpeg-codec-catiav4"]
 cgr = ["_reader", "dep:cadmpeg-codec-cgr"]
+cocreate = ["_reader", "dep:cadmpeg-codec-cocreate"]
 creo = ["_reader", "dep:cadmpeg-codec-creo"]
 dgn = ["_reader", "dep:cadmpeg-codec-dgn"]
 dwf = ["_reader", "dep:cadmpeg-codec-dwf"]
@@ -78,6 +84,7 @@ dwg = ["_reader", "dep:cadmpeg-codec-dwg"]
 dxf = ["_reader", "dep:cadmpeg-codec-dxf"]
 edrawings = ["_reader", "dep:cadmpeg-codec-edrawings"]
 f3d = ["_binary", "dep:cadmpeg-codec-f3d"]
+fbx = ["_reader", "dep:cadmpeg-codec-fbx"]
 fcstd = ["_binary", "dep:cadmpeg-codec-freecad"]
 idf = ["_reader", "dep:cadmpeg-codec-idf"]
 idx = ["_reader", "dep:cadmpeg-codec-idx"]
@@ -86,6 +93,7 @@ iges = ["_writer", "dep:cadmpeg-codec-iges"]
 inventor = ["_reader", "dep:cadmpeg-codec-inventor"]
 ironcad = ["_reader", "dep:cadmpeg-codec-ironcad"]
 jt = ["_reader", "dep:cadmpeg-codec-jt"]
+nwd = ["_reader", "dep:cadmpeg-codec-nwd"]
 nx = ["_reader", "dep:cadmpeg-codec-nx"]
 onshape = ["_reader", "dep:cadmpeg-codec-onshape", "step"]
 openscad = ["_reader", "dep:cadmpeg-codec-openscad"]
@@ -132,9 +140,11 @@ serde_json.workspace = true
 cadmpeg-codec-3dxml = { workspace = true, optional = true }
 cadmpeg-codec-alibre = { workspace = true, optional = true }
 cadmpeg-codec-brep = { workspace = true, optional = true }
+cadmpeg-codec-brlcad = { workspace = true, optional = true }
 cadmpeg-codec-catia = { workspace = true, optional = true }
 cadmpeg-codec-catiav4 = { workspace = true, optional = true }
 cadmpeg-codec-cgr = { workspace = true, optional = true }
+cadmpeg-codec-cocreate = { workspace = true, optional = true }
 cadmpeg-codec-creo = { workspace = true, optional = true }
 cadmpeg-codec-dgn = { workspace = true, optional = true }
 cadmpeg-codec-dwf = { workspace = true, optional = true }
@@ -142,6 +152,7 @@ cadmpeg-codec-dwg = { workspace = true, optional = true }
 cadmpeg-codec-dxf = { workspace = true, optional = true }
 cadmpeg-codec-edrawings = { workspace = true, optional = true }
 cadmpeg-codec-f3d = { workspace = true, optional = true }
+cadmpeg-codec-fbx = { workspace = true, optional = true }
 cadmpeg-codec-freecad = { workspace = true, optional = true }
 cadmpeg-codec-idf = { workspace = true, optional = true }
 cadmpeg-codec-idx = { workspace = true, optional = true }
@@ -150,6 +161,7 @@ cadmpeg-codec-iges = { workspace = true, optional = true }
 cadmpeg-codec-inventor = { workspace = true, optional = true }
 cadmpeg-codec-ironcad = { workspace = true, optional = true }
 cadmpeg-codec-jt = { workspace = true, optional = true }
+cadmpeg-codec-nwd = { workspace = true, optional = true }
 cadmpeg-codec-nx = { workspace = true, optional = true }
 cadmpeg-codec-onshape = { workspace = true, optional = true }
 cadmpeg-codec-openscad = { workspace = true, optional = true }

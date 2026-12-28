@@ -26,9 +26,11 @@ default = [
   "3dxml",
   "alibre",
   "brep",
+  "brlcad",
   "catia",
   "catiav4",
   "cgr",
+  "cocreate",
   "creo",
   "dgn",
   "dwf",
@@ -36,6 +38,7 @@ default = [
   "dxf",
   "edrawings",
   "f3d",
+  "fbx",
   "fcstd",
   "idf",
   "idx",
@@ -44,6 +47,7 @@ default = [
   "inventor",
   "ironcad",
   "jt",
+  "nwd",
   "nx",
   "onshape",
   "openscad",
@@ -81,9 +85,11 @@ default = [
 3dxml = ["cadmpeg-registry/3dxml"]
 alibre = ["cadmpeg-registry/alibre"]
 brep = ["cadmpeg-registry/brep", "fcstd"]
+brlcad = ["cadmpeg-registry/brlcad"]
 catia = ["cadmpeg-registry/catia", "dep:cadmpeg-codec-catia"]
 catiav4 = ["cadmpeg-registry/catiav4"]
 cgr = ["cadmpeg-registry/cgr"]
+cocreate = ["cadmpeg-registry/cocreate"]
 creo = ["cadmpeg-registry/creo", "dep:cadmpeg-codec-creo"]
 dgn = ["cadmpeg-registry/dgn"]
 dwf = ["cadmpeg-registry/dwf"]
@@ -91,6 +97,7 @@ dwg = ["cadmpeg-registry/dwg"]
 dxf = ["cadmpeg-registry/dxf"]
 edrawings = ["cadmpeg-registry/edrawings"]
 f3d = ["cadmpeg-registry/f3d", "dep:cadmpeg-codec-f3d"]
+fbx = ["cadmpeg-registry/fbx"]
 fcstd = ["cadmpeg-registry/fcstd", "dep:cadmpeg-codec-freecad"]
 idf = ["cadmpeg-registry/idf"]
 idx = ["cadmpeg-registry/idx"]
@@ -99,6 +106,7 @@ iges = ["cadmpeg-registry/iges", "dep:cadmpeg-codec-iges"]
 inventor = ["cadmpeg-registry/inventor"]
 ironcad = ["cadmpeg-registry/ironcad"]
 jt = ["cadmpeg-registry/jt"]
+nwd = ["cadmpeg-registry/nwd"]
 nx = ["cadmpeg-registry/nx", "dep:cadmpeg-codec-nx"]
 onshape = ["cadmpeg-registry/onshape", "step"]
 openscad = ["cadmpeg-registry/openscad"]
