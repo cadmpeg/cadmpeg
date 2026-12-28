@@ -250,14 +250,14 @@ pub(super) fn unwritable_pcurves(
         let written = domains.of(&pcurve.id).and_then(|domain| {
             let form = native_pcurve_form(pcurve, domain.descending(), || Ok(0))?;
             let support = supports.geometry(&pcurve.id)?;
-            native_pcurve(&mut scratch, &pcurve.geometry, &form, support, domain)?;
+            native_pcurve(&mut scratch, &pcurve.geometry, &form, support, &domain)?;
             if let NativePcurveForm::Reference { uv_offset, .. } = form {
                 native_ref_pcurve_companion(
                     &mut scratch,
                     &pcurve.geometry,
                     uv_offset,
                     support,
-                    domain,
+                    &domain,
                 )?;
             }
             Ok(())
@@ -974,7 +974,7 @@ fn encode_body_records(
             pcurve.geometry,
             &pcurve.form,
             pcurve.support,
-            pcurve.domain,
+            &pcurve.domain,
         )?;
         records.push(0x11);
     }
@@ -985,7 +985,7 @@ fn encode_body_records(
                 pcurve.geometry,
                 uv_offset,
                 pcurve.support,
-                pcurve.domain,
+                &pcurve.domain,
             )?;
             records.push(0x11);
         }

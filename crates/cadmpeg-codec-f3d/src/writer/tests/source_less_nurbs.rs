@@ -1410,15 +1410,84 @@ fn a_pcurve_with_its_own_parameter_is_written_over_the_parameter_of_its_edge() {
 }
 
 #[test]
-fn a_pcurve_whose_parameter_is_not_proportional_to_its_edge_is_omitted() {
+fn a_pcurve_with_another_rate_than_its_edge_is_written_at_the_parameter_of_its_edge() {
+    use cadmpeg_ir::eval::admission::EvaluationAdmission;
+    use cadmpeg_ir::eval::decode::pcurve_uv;
     use cadmpeg_ir::topology::Sense;
 
-    let model = planar_edge_with_pcurve(
+    for sense in [Sense::Forward, Sense::Reversed] {
+        let model = planar_edge_with_pcurve(
+            sense,
+            [0.0, 1.0],
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            &[0.0, 0.1, 1.0],
+        );
+        let written = round_trip::write_and_decode(&model, "encode", "round trip");
+        let geometry = &written.ir().geometry;
+        assert_eq!(geometry.pcurves.len(), model.geometry.pcurves.len());
+        let use_ = geometry
+            .coedges
+            .iter()
+            .find_map(|coedge| coedge.pcurves.first())
+            .expect("the pcurve has one use");
+        let [first, last] = use_.parameter_range.expect("use range").endpoints();
+        let pcurve = geometry
+            .pcurves
+            .iter()
+            .find(|held| held.id == use_.pcurve)
+            .expect("pcurve record");
+        for share in [0.0, 0.1, 0.35, 0.5, 0.8, 1.0] {
+            let at = first + share * (last - first);
+            let uv = pcurve_uv(EvaluationAdmission::Standard, &pcurve.geometry, at)
+                .expect("pcurve point")
+                .get();
+            let along = match sense {
+                Sense::Forward => share,
+                Sense::Reversed => 1.0 - share,
+            };
+            assert!(
+                (uv.u - (2.0 + 25.0 * along)).abs() <= 0.01 && uv.v.abs() <= 1.0e-9,
+                "{sense:?} {share}: {uv:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_pcurve_that_leaves_its_edge_is_omitted() {
+    use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs, PcurveNurbsPoles};
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::topology::Sense;
+
+    let mut model = planar_edge_with_pcurve(
         Sense::Forward,
         [0.0, 1.0],
         vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
         &[0.0, 0.1, 1.0],
     );
+    let bowed = PcurveGeometry::Nurbs {
+        nurbs: PcurveNurbs::new(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            PcurveNurbsPoles::Polynomial {
+                points: vec![
+                    Point2::new(2.0, 0.0),
+                    Point2::new(4.5, 1.0),
+                    Point2::new(27.0, 0.0),
+                ],
+            },
+            false,
+        )
+        .unwrap(),
+    };
+    let used = model.geometry.coedges[0].pcurves[0].pcurve.clone();
+    model
+        .geometry
+        .pcurves
+        .iter_mut()
+        .find(|held| held.id == used)
+        .expect("pcurve record")
+        .geometry = bowed;
     let written = model.geometry.pcurves.len();
     let (report, bytes) = round_trip::write_reported(&model, "encode");
     assert!(

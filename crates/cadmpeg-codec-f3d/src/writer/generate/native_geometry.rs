@@ -4821,9 +4821,10 @@ fn native_support_pcurve_with_offset(
     support: &SurfaceGeometry,
     geometry: &PcurveGeometry,
     offset: [f64; 2],
-    domain: PcurveDomain,
+    domain: &PcurveDomain,
 ) -> Result<PcurveNurbs, CodecError> {
-    let mut native = native_support_pcurve_for_range(support, geometry, domain.range())?;
+    let mut native =
+        native_support_pcurve_for_range(support, domain.geometry(geometry), domain.range())?;
     native.try_map_control_points(|_, point| {
         let point = point.get();
         cadmpeg_ir::units::FinitePoint2::new(Point2::new(point.u - offset[0], point.v - offset[1]))
@@ -5488,7 +5489,7 @@ pub(super) fn native_pcurve(
     geometry: &PcurveGeometry,
     form: &NativePcurveForm<'_>,
     support: &SurfaceGeometry,
-    domain: PcurveDomain,
+    domain: &PcurveDomain,
 ) -> Result<(), CodecError> {
     let inline = match form {
         NativePcurveForm::Reference {
@@ -5535,7 +5536,7 @@ pub(super) fn native_ref_pcurve_companion(
     geometry: &PcurveGeometry,
     uv_offset: [f64; 2],
     support: &SurfaceGeometry,
-    domain: PcurveDomain,
+    domain: &PcurveDomain,
 ) -> Result<(), CodecError> {
     let native_geometry = native_support_pcurve_with_offset(support, geometry, uv_offset, domain)?;
     let lifted = native_geometry
