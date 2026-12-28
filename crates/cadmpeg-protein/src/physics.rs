@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::physics::KG_PER_M3_TO_KG_PER_MM3;
 use cadmpeg_ir::scalar::PositiveReal;
 
 use crate::catalog::DefinitionCatalog;
@@ -13,8 +14,6 @@ use crate::DecodedRecord;
 
 /// Protein unit identifier for kilograms per cubic metre (`kg/m^3`).
 pub const KILOGRAM_PER_CUBIC_METER_UNIT: u32 = 0x11001;
-/// Conversion factor from `kg/m^3` to CADIR's `kg/mm^3`.
-pub const KG_PER_M3_TO_KG_PER_MM3: f64 = 1e-9;
 
 /// One physical material extracted from a `PhysMatSchema` record.
 #[derive(Clone, Debug, PartialEq)]
@@ -261,6 +260,10 @@ mod tests {
             name: Some("Aluminum".to_owned()),
             density: None,
         };
-        assert!(insert_physical_material_def(&mut defs, conflict).is_err());
+        assert!(matches!(
+            insert_physical_material_def(&mut defs, conflict),
+            Err(cadmpeg_core::CodecError::Malformed(message))
+                if message.contains("conflicting payloads")
+        ));
     }
 }

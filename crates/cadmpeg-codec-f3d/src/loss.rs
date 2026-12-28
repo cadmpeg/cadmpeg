@@ -499,6 +499,7 @@ pub(crate) enum F3dLossCode {
     MaterialDistanceUnitUntyped,
     MaterialTextureUnresolved,
     MaterialTextureAmbiguous,
+    MaterialGuidAmbiguous,
     MaterialTransparencyInvalid,
     FaceAppearanceAmbiguous,
     FaceAppearanceUnresolved,
@@ -1578,6 +1579,7 @@ impl F3dLossCode {
             Self::MaterialDistanceUnitUntyped => "material.distance-unit-untyped",
             Self::MaterialTextureUnresolved => "material.texture-unresolved",
             Self::MaterialTextureAmbiguous => "material.texture-ambiguous",
+            Self::MaterialGuidAmbiguous => "material.guid-ambiguous",
             Self::MaterialTransparencyInvalid => "material.transparency-invalid",
             Self::FaceAppearanceAmbiguous => "material.face-appearance-ambiguous",
             Self::FaceAppearanceUnresolved => "material.face-appearance-unresolved",
@@ -2717,6 +2719,7 @@ impl F3dLossCode {
             | Self::MaterialDistanceUnitUntyped
             | Self::MaterialTextureUnresolved
             | Self::MaterialTextureAmbiguous
+            | Self::MaterialGuidAmbiguous
             | Self::MaterialTransparencyInvalid
             | Self::FaceAppearanceAmbiguous
             | Self::BodyOpacityNative
@@ -3871,6 +3874,7 @@ impl F3dLossCode {
             Self::MaterialDistanceUnitUntyped
             | Self::MaterialTextureUnresolved
             | Self::MaterialTextureAmbiguous
+            | Self::MaterialGuidAmbiguous
             | Self::MaterialTransparencyInvalid => LossTaxonomy::MaterialNotTransferred,
             Self::FaceAppearanceAmbiguous
             | Self::BodyOpacityNative

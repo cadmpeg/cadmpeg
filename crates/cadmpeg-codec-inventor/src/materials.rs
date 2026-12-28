@@ -9,6 +9,7 @@ use cadmpeg_ir::ids::{AppearanceId, PhysicalMaterialId};
 use cadmpeg_ir::physics::PhysicalMaterial;
 use cadmpeg_protein::appearance::{appearance_catalog, AppearanceCatalog};
 use cadmpeg_protein::catalog::DefinitionCatalog;
+use cadmpeg_protein::guid_identity_key;
 use cadmpeg_protein::physics::{
     insert_physical_material_def, physical_materials, DecodedPhysicalMaterial,
 };
@@ -20,7 +21,7 @@ pub(crate) fn project_catalog(
     instances: &[ProteinInstanceRecords],
     definitions: &DefinitionCatalog,
     admitted_entities: &mut u64,
-) -> Result<(AppearanceCatalog, Vec<PhysicalMaterial>), CodecError> {
+) -> Result<(AppearanceCatalog, Vec<PhysicalMaterial>, Vec<String>), CodecError> {
     let records = instances
         .iter()
         .enumerate()
@@ -33,22 +34,26 @@ pub(crate) fn project_catalog(
     })?;
     definitions.apply_to_appearances(&mut catalog.appearances);
     let mut phys_defs = BTreeMap::<String, DecodedPhysicalMaterial>::new();
+    let mut conflicts = Vec::new();
     for instance in instances {
         for material in physical_materials(&instance.records, definitions) {
-            insert_physical_material_def(&mut phys_defs, material)?;
+            let guid = material.guid.clone();
+            if insert_physical_material_def(&mut phys_defs, material).is_err() {
+                conflicts.push(guid);
+            }
         }
     }
     let mut physical = Vec::with_capacity(phys_defs.len());
     for (guid, def) in phys_defs {
         admit_entity(ctx, admitted_entities, "Inventor neutral physical material")?;
-        let id = physical_material_id(&guid)?;
+        let id = physical_material_id(&guid);
         physical.push(PhysicalMaterial {
             name: def.name,
             density: def.density,
             ..PhysicalMaterial::new(id)
         });
     }
-    Ok((catalog, physical))
+    Ok((catalog, physical, conflicts))
 }
 
 fn admit_entity(
@@ -62,14 +67,9 @@ fn admit_entity(
     ctx.admit_entities(next_entity, admitted_entities, operation)
 }
 
-fn physical_material_id(guid: &str) -> Result<PhysicalMaterialId, CodecError> {
-    let key = cadmpeg_ir::ids::IdentityKey::try_new(guid).map_err(|error| {
-        CodecError::malformed(format_args!(
-            "Inventor physical material identity is invalid: {error}"
-        ))
-    })?;
+fn physical_material_id(guid: &str) -> PhysicalMaterialId {
     let namespace = cadmpeg_ir::identity_namespace!("inventor", "protein", "physical-material");
-    Ok(PhysicalMaterialId::compose(&namespace, key))
+    PhysicalMaterialId::compose(&namespace, guid_identity_key(guid))
 }
 
 fn appearance_id(instance_ordinal: usize, record_ordinal: u64) -> AppearanceId {
@@ -102,7 +102,7 @@ mod tests {
             &super::DefinitionCatalog::default(),
             &mut admitted_entities,
         )
-        .map(|(catalog, _)| catalog)
+        .map(|(catalog, _, _)| catalog)
     }
 
     fn one_float_appearance() -> [ProteinInstanceRecords; 1] {

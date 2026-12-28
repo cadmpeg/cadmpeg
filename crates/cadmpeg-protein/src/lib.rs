@@ -149,17 +149,13 @@ impl SchemaCatalog {
     pub fn load_indexed<'a, Payload: AsRef<[u8]>>(
         ctx: &DecodeContext<'a>,
         archive: &ArchiveSnapshot<'a>,
-        mut open: impl FnMut(&str) -> Result<Payload, CodecError>,
+        open: impl FnMut(&str) -> Result<Payload, CodecError>,
     ) -> Result<Option<Self>, CodecError> {
-        let mut catalog = Self::default();
-        for entry in archive
-            .entries()
-            .iter()
-            .filter(|entry| is_schema_entry(&entry.name))
-        {
-            ctx.run_part(|| catalog.admit_member(ctx, archive, entry, &mut open))??;
+        let outcome = Self::load_indexed_isolated(ctx, archive, open)?;
+        if let Some((_, error)) = outcome.errors.into_iter().next() {
+            return Err(error);
         }
-        Ok((!catalog.is_empty()).then_some(catalog))
+        Ok(outcome.catalog)
     }
 
     /// Parse schemas while isolating individual member failures so healthy
@@ -404,6 +400,21 @@ pub fn decode_frames(
 #[must_use]
 pub fn is_schema_entry(name: &str) -> bool {
     (name.starts_with("Schemas/") || name.contains("/Schemas/")) && name.ends_with("Schema.xml")
+}
+
+/// Builds a valid identity key from a Protein asset GUID using lowercase ASCII
+/// casing and percent-encoding any reserved separator or whitespace so odd
+/// GUIDs never abort document decoding.
+#[must_use]
+pub fn guid_identity_key(guid: &str) -> cadmpeg_ir::ids::IdentityKey {
+    let lower = guid.to_ascii_lowercase();
+    if lower.is_empty() {
+        return cadmpeg_ir::identity_key!("empty");
+    }
+    cadmpeg_ir::ids::IdentityKey::try_new(lower.as_str()).unwrap_or_else(|_| {
+        cadmpeg_ir::identity_key!("g")
+            .with_tail(&cadmpeg_ir::ids::IdentityKeyTail::percent_encode(&lower))
+    })
 }
 
 fn parse_schema_document(

@@ -39,6 +39,8 @@ use cadmpeg_protein::appearance::{
     NO_ASSET_LIB_ID,
 };
 use cadmpeg_protein::catalog::{decode_definition_catalog, DefinitionCatalog};
+use cadmpeg_protein::framing::page_logical;
+use cadmpeg_protein::guid_identity_key;
 use cadmpeg_protein::physics::{
     insert_physical_material_def, physical_materials, DecodedPhysicalMaterial,
 };
@@ -202,39 +204,6 @@ fn write_color(out: &mut [u8], offset: usize, color: Option<Color>) -> Result<()
         out[at..at + 8].copy_from_slice(&value.to_le_bytes());
     }
     Ok(())
-}
-
-fn page_logical(logical: &[u8]) -> Result<Vec<u8>, CodecError> {
-    let mut bytes = Vec::new();
-    bytes.extend_from_slice(
-        &u32::try_from(PAGE_SIZE)
-            .map_err(|_| CodecError::malformed("Protein page size exceeds u32"))?
-            .to_le_bytes(),
-    );
-    bytes.extend_from_slice(&[0xff; 8]);
-    bytes.extend_from_slice(&0u32.to_le_bytes());
-    let first = logical.len().min(PAGE_SIZE - 4);
-    bytes.extend_from_slice(&0u32.to_le_bytes());
-    bytes.extend_from_slice(&logical[..first]);
-    zero_fill_to(&mut bytes, STREAM_HEADER_LEN + PAGE_SIZE);
-    let mut rest = &logical[first..];
-    while rest.len() > PAGE_SIZE - 8 {
-        bytes.extend_from_slice(&0u32.to_le_bytes());
-        bytes.extend_from_slice(CONTINUATION_MARKER);
-        bytes.extend_from_slice(&rest[..PAGE_SIZE - 8]);
-        rest = &rest[PAGE_SIZE - 8..];
-    }
-    if !rest.is_empty() {
-        bytes.extend_from_slice(TERMINAL_MARKER);
-        let length = u16::try_from(rest.len())
-            .map_err(|_| CodecError::Malformed("Protein tail page exceeds u16::MAX".into()))?;
-        bytes.extend_from_slice(&length.to_le_bytes());
-        bytes.extend_from_slice(&0u16.to_le_bytes());
-        bytes.extend_from_slice(rest);
-        let end = STREAM_HEADER_LEN + (bytes.len() - STREAM_HEADER_LEN).next_multiple_of(PAGE_SIZE);
-        zero_fill_to(&mut bytes, end);
-    }
-    Ok(bytes)
 }
 
 #[derive(Default)]
@@ -963,23 +932,33 @@ pub(crate) fn decode_assets<'a>(
             untyped_distance_textures.push(texture);
         }
         for phys in entry.phys_defs {
-            insert_physical_material_def(&mut phys_defs, phys)?;
+            let guid = phys.guid.clone();
+            if let Err(error) = insert_physical_material_def(&mut phys_defs, phys) {
+                losses.push(F3dLossCode::MaterialGuidAmbiguous.note(format!(
+                    "Protein physical material {guid} has conflicting payloads ({error}); the first reading was used."
+                )));
+            }
         }
         given_up.append(&mut entry.given_up);
         losses.append(&mut entry.losses);
         out.append(&mut entry.appearances);
     }
     out.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
-    if let Some(pair) = out
-        .windows(2)
-        .find(|pair| pair[0].id == pair[1].id && pair[0] != pair[1])
-    {
-        return Err(CodecError::malformed(format_args!(
-            "F3D appearance asset {} has conflicting payloads",
-            pair[0].id
-        )));
+    let mut kept = Vec::with_capacity(out.len());
+    for appearance in out {
+        match kept.last() {
+            Some(previous) if previous.id == appearance.id => {
+                if previous != &appearance {
+                    losses.push(F3dLossCode::MaterialGuidAmbiguous.note(format!(
+                        "Protein appearance {} has conflicting payloads; the first reading was used.",
+                        appearance.id
+                    )));
+                }
+            }
+            _ => kept.push(appearance),
+        }
     }
-    out.dedup_by(|a, b| a.id == b.id);
+    let out = kept;
     face_appearances.refuse_other_colors(&out);
     Ok(DecodedMaterialAssets {
         appearances: out,
@@ -1459,9 +1438,9 @@ fn appearances_from_schema_records(
     records: &[cadmpeg_protein::DecodedRecord],
 ) -> Result<AppearanceCatalog, CodecError> {
     appearance_catalog(records.iter().map(|record| ((), record)), |(), record| {
-        Ok(cadmpeg_f3d_native::ids::appearance_id(appearance_key(
+        Ok(cadmpeg_f3d_native::ids::appearance_id(guid_identity_key(
             &record.guid,
-        )?))
+        )))
     })
 }
 
@@ -2322,12 +2301,6 @@ fn record_node_candidate(
     named.all(|entity| entity == first).then_some(first)
 }
 
-fn appearance_key(guid: &str) -> Result<cadmpeg_ir::ids::IdentityKey, CodecError> {
-    cadmpeg_ir::ids::IdentityKey::try_new(guid).map_err(|error| {
-        CodecError::malformed(format_args!("F3D appearance identity is invalid: {error}"))
-    })
-}
-
 fn bind_bodies(
     appearances: &[Appearance],
     assignments: &[DesignMaterialAssignment],
@@ -2632,7 +2605,7 @@ fn resolve_body_physical_materials(
                 continue;
             };
             let material_id =
-                cadmpeg_f3d_native::ids::physical_material_id(appearance_key(&phys_def.guid)?);
+                cadmpeg_f3d_native::ids::physical_material_id(guid_identity_key(&phys_def.guid));
             materials_by_id
                 .entry(material_id.clone())
                 .or_insert_with(|| PhysicalMaterial {
@@ -2736,7 +2709,7 @@ fn decode_fixed_record(record: &[u8]) -> Result<Option<Appearance>, CodecError> 
         format_args!("f3d:design:appearance#{guid}"),
         properties,
     )?;
-    let id = cadmpeg_f3d_native::ids::appearance_id(appearance_key(&guid)?);
+    let id = cadmpeg_f3d_native::ids::appearance_id(guid_identity_key(&guid));
     Ok(Some(Appearance {
         name: Some(base),
         asset_guid: Some(guid.clone()),

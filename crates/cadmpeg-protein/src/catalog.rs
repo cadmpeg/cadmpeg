@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use cadmpeg_core::collections::insert_consistent;
+use cadmpeg_core::collections::insert_consistent_option;
 use cadmpeg_core::decode::{bounded_len, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::Appearance;
@@ -12,26 +12,22 @@ use cadmpeg_ir::appearance::Appearance;
 use crate::framing::RecordFrame;
 use crate::{take_lp_utf8, RECORD_MARKER};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct StatedText(Option<String>);
-
-type CatalogMap = HashMap<(String, String), Option<StatedText>>;
+type CatalogMap = HashMap<(String, String), Option<String>>;
 
 fn merge_map(target: &mut CatalogMap, source: CatalogMap) {
     for (key, value) in source {
-        match value {
-            Some(text) => insert_consistent(target, key, text),
-            None => {
-                target.insert(key, None);
-            }
-        }
+        insert_consistent_option(target, key, value);
     }
 }
 
 fn lookup<'a>(map: &'a CatalogMap, asset_id: &str, schema: &str) -> Option<&'a str> {
     map.get(&(asset_id.to_owned(), schema.to_owned()))
-        .and_then(Option::as_ref)
-        .and_then(|text| text.0.as_deref())
+        .and_then(Option::as_deref)
+}
+
+fn non_empty_trimmed(text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
 /// Aggregated unambiguous categories and descriptions from one or more
@@ -70,11 +66,10 @@ impl DefinitionCatalog {
         }
         let mut by_asset = HashMap::<&str, Vec<(&str, Option<&str>)>>::new();
         for ((asset_id, schema), category) in &self.categories {
-            let category = category.as_ref().and_then(|text| text.0.as_deref());
             by_asset
                 .entry(asset_id.as_str())
                 .or_default()
-                .push((schema.as_str(), category));
+                .push((schema.as_str(), category.as_deref()));
         }
         for appearance in appearances {
             let Some(name) = appearance.name.as_deref() else {
@@ -107,13 +102,12 @@ pub fn decode_definition_catalog(frames: &[RecordFrame]) -> Result<DefinitionCat
     for frame in frames {
         let (entry, description) = decode_definition_entry(frame.bytes())?;
         let key = (entry.asset_id, entry.schema);
-        let description = (!description.trim().is_empty()).then(|| description.trim().to_owned());
-        insert_consistent(
-            &mut catalog.categories,
-            key.clone(),
-            StatedText(entry.category),
+        insert_consistent_option(&mut catalog.categories, key.clone(), entry.category);
+        insert_consistent_option(
+            &mut catalog.descriptions,
+            key,
+            non_empty_trimmed(&description),
         );
-        insert_consistent(&mut catalog.descriptions, key, StatedText(description));
     }
     Ok(catalog)
 }
@@ -150,7 +144,9 @@ fn decode_definition_entry(record: &[u8]) -> Result<(DefinitionEntry, String), C
         return Err(malformed_definition_record());
     }
     let category = if version >= 2 {
-        Some(take_lp_utf8(record, &mut position).ok_or_else(malformed_definition_record)?)
+        non_empty_trimmed(
+            &take_lp_utf8(record, &mut position).ok_or_else(malformed_definition_record)?,
+        )
     } else {
         None
     };
@@ -195,43 +191,9 @@ fn consume_catalog_strings(record: &[u8], position: &mut usize) -> Result<(), Co
 mod tests {
     use cadmpeg_test_support::bytes::push_lp;
 
-    use super::{decode_definition_entry, DefinitionCatalog, DefinitionEntry};
-    use crate::{
-        framing, CONTINUATION_MARKER, PAGE_SIZE, RECORD_MARKER, STREAM_HEADER_LEN, TERMINAL_MARKER,
-    };
-
-    fn page_logical(logical: &[u8]) -> Vec<u8> {
-        let mut bytes = u32::try_from(PAGE_SIZE)
-            .expect("page size fits u32")
-            .to_le_bytes()
-            .to_vec();
-        bytes.resize(STREAM_HEADER_LEN, 0);
-        let first = logical.len().min(PAGE_SIZE - 4);
-        bytes.extend_from_slice(&0_u32.to_le_bytes());
-        bytes.extend_from_slice(&logical[..first]);
-        bytes.resize(STREAM_HEADER_LEN + PAGE_SIZE, 0);
-        let mut rest = &logical[first..];
-        while rest.len() > PAGE_SIZE - 8 {
-            bytes.extend_from_slice(&0_u32.to_le_bytes());
-            bytes.extend_from_slice(CONTINUATION_MARKER);
-            bytes.extend_from_slice(&rest[..PAGE_SIZE - 8]);
-            rest = &rest[PAGE_SIZE - 8..];
-        }
-        if !rest.is_empty() {
-            bytes.extend_from_slice(TERMINAL_MARKER);
-            bytes.extend_from_slice(
-                &u16::try_from(rest.len())
-                    .expect("tail fits u16")
-                    .to_le_bytes(),
-            );
-            bytes.extend_from_slice(&0_u16.to_le_bytes());
-            bytes.extend_from_slice(rest);
-            let end =
-                STREAM_HEADER_LEN + (bytes.len() - STREAM_HEADER_LEN).next_multiple_of(PAGE_SIZE);
-            bytes.resize(end, 0);
-        }
-        bytes
-    }
+    use super::{decode_definition_catalog, decode_definition_entry, DefinitionEntry};
+    use crate::framing::{self, page_logical};
+    use crate::RECORD_MARKER;
 
     #[test]
     fn definition_catalog_uses_page_boundaries_when_payload_contains_a_start_marker() {
@@ -249,7 +211,7 @@ mod tests {
         logical.extend_from_slice(&1_u32.to_le_bytes());
         push_lp(&mut logical, "");
 
-        let paged = page_logical(&logical);
+        let paged = page_logical(&logical).expect("page catalog record");
         let frames = framing::record_frames(&paged).expect("frame catalog pages");
         let [frame] = frames.as_slice() else {
             panic!("marker-shaped length prefix must remain inside one logical record");
@@ -263,7 +225,7 @@ mod tests {
 
     #[test]
     fn definition_catalog_uses_asset_and_schema_identity() {
-        fn record(schema: &str, asset: &str, category: &str) -> Vec<u8> {
+        fn catalog_of(schema: &str, asset: &str, category: &str) -> super::DefinitionCatalog {
             let mut bytes = RECORD_MARKER.to_vec();
             push_lp(&mut bytes, schema);
             bytes.push(0);
@@ -275,53 +237,44 @@ mod tests {
             push_lp(&mut bytes, "");
             bytes.extend_from_slice(&0_u32.to_le_bytes());
             bytes.extend_from_slice(&0_u32.to_le_bytes());
-            bytes
-        }
-
-        let mut catalog = DefinitionCatalog::default();
-        for (schema, asset, category) in [
-            ("PrismMetalSchema", "Prism-256", "Metal/Steel"),
-            ("PrismMetalSchema", "Prism-256", "Metal/Steel"),
-        ] {
-            let bytes = record(schema, asset, category);
             let (entry, description) = decode_definition_entry(&bytes).expect("entry");
             assert_eq!(
                 entry,
                 DefinitionEntry {
                     schema: schema.to_owned(),
                     asset_id: asset.to_owned(),
-                    category: Some(category.to_owned()),
+                    category: super::non_empty_trimmed(category),
                 }
             );
             assert!(description.is_empty());
-            cadmpeg_core::collections::insert_consistent(
-                &mut catalog.categories,
-                (entry.asset_id, entry.schema),
-                super::StatedText(entry.category),
-            );
+            let paged = page_logical(&bytes).expect("page record");
+            let frames = framing::record_frames(&paged).expect("frame record");
+            decode_definition_catalog(&frames).expect("decode catalog")
         }
-        assert_eq!(catalog.categories.len(), 1);
 
-        let conflict = record("PrismMetalSchema", "Prism-256", "Metal/Stainless");
-        let (entry, _) = decode_definition_entry(&conflict).expect("entry");
-        cadmpeg_core::collections::insert_consistent(
-            &mut catalog.categories,
-            (entry.asset_id, entry.schema),
-            super::StatedText(entry.category),
+        let mut catalog = catalog_of("PrismMetalSchema", "Prism-256", "Metal/Steel");
+        catalog.merge(catalog_of("PrismMetalSchema", "Prism-256", "Metal/Steel"));
+        assert_eq!(catalog.categories.len(), 1);
+        assert_eq!(
+            catalog.category("Prism-256", "PrismMetalSchema"),
+            Some("Metal/Steel")
         );
+
+        catalog.merge(catalog_of(
+            "PrismMetalSchema",
+            "Prism-256",
+            "Metal/Stainless",
+        ));
         assert_eq!(catalog.category("Prism-256", "PrismMetalSchema"), None);
 
-        let second_schema = record("GenericSchema", "Prism-256", "Metal/Steel");
-        let (entry, _) = decode_definition_entry(&second_schema).expect("entry");
-        cadmpeg_core::collections::insert_consistent(
-            &mut catalog.categories,
-            (entry.asset_id, entry.schema),
-            super::StatedText(entry.category),
-        );
+        catalog.merge(catalog_of("GenericSchema", "Prism-256", "Metal/Steel"));
         assert_eq!(catalog.categories.len(), 2);
         assert_eq!(
             catalog.category("Prism-256", "GenericSchema"),
             Some("Metal/Steel")
         );
+
+        catalog.merge(catalog_of("GenericSchema", "EmptyCat", "   "));
+        assert_eq!(catalog.category("EmptyCat", "GenericSchema"), None);
     }
 }

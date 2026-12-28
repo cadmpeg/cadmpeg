@@ -315,12 +315,13 @@ fn decode_container<'a>(
     let protein_members_unread = !protein_parts.is_empty();
     let protein_instances = protein.members;
     let protein_definitions = protein.definitions;
-    let (mut material_catalog, physical_materials) = crate::materials::project_catalog(
-        ctx,
-        &protein_instances,
-        &protein_definitions,
-        &mut admitted_entities,
-    )?;
+    let (mut material_catalog, physical_materials, conflicting_physical_materials) =
+        crate::materials::project_catalog(
+            ctx,
+            &protein_instances,
+            &protein_definitions,
+            &mut admitted_entities,
+        )?;
     let ProteinNativeRecords {
         assets: protein_assets,
         rejections: protein_rejections,
@@ -1775,6 +1776,13 @@ fn decode_container<'a>(
                     losses.push(InventorLossCode::ProteinGuidAmbiguous.note(format!(
                         "The Protein catalog contains {} GUID(s) that name different textures; the first texture of each was used.",
                         material_catalog.ambiguous_textures.len()
+                    )));
+                }
+                if !conflicting_physical_materials.is_empty() {
+                    losses.push(InventorLossCode::ProteinGuidAmbiguous.note(format!(
+                        "The Protein catalog contains {} conflicting physical material GUID(s) ({}); the first reading of each was used.",
+                        conflicting_physical_materials.len(),
+                        conflicting_physical_materials.join(", ")
                     )));
                 }
                 losses.extend(
