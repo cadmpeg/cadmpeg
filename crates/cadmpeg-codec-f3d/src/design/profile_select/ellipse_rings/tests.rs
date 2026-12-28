@@ -10,8 +10,7 @@ use cadmpeg_f3d_native::records::topology::sketch_profile::{
 };
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
-use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
+use cadmpeg_ir::scalar::{Angle, FinitePoint2, Length, PositiveLength, UnitVector2};
 use std::f64::consts::PI;
 
 const TOLERANCE: f64 = 1.0e-7;

@@ -12,8 +12,8 @@ use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveIdentity;
 use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileRegion;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use std::collections::BTreeSet;
 
 /// The piece ordinal and piece count of a member that is a whole curve.
@@ -138,7 +138,7 @@ fn closed_ring(curves: &[&SketchEntity], tolerance: f64) -> Option<Vec<SketchPro
                     .geometry
                     .curve()?
                     .ends()?
-                    .map(cadmpeg_ir::units::FinitePoint2::get),
+                    .map(cadmpeg_ir::scalar::FinitePoint2::get),
             ))
         })
         .collect::<Option<Vec<_>>>()?;
