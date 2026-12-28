@@ -2182,6 +2182,7 @@ pub(crate) struct ProjectionIndex<'a> {
     plate_sketches: HashMap<(&'a str, u32), u32>,
     operations: std::cell::RefCell<BTreeMap<String, operation::Operation>>,
     selection_reads: std::cell::RefCell<BTreeMap<String, loft_sweep::ResolvedSelection>>,
+    plate_operands: std::cell::RefCell<HashMap<String, sheet_metal::operands::PlateOperands>>,
 }
 
 #[derive(Default)]
@@ -2379,6 +2380,7 @@ pub(crate) fn project(
         plate_sketches: plate_sketches(inventory, sketch),
         operations: std::cell::RefCell::new(BTreeMap::new()),
         selection_reads: std::cell::RefCell::new(BTreeMap::new()),
+        plate_operands: std::cell::RefCell::new(HashMap::new()),
     };
     let labels = crate::label::labels_by_owner(&inventory.labels);
     let token = feature_tokens.iter().next().copied();
@@ -3121,6 +3123,7 @@ pub(crate) fn project(
             )
         })
         .collect::<HashMap<_, _>>();
+    let plates_by_key = sheet_metal::projection::plates_by_shared_key(inventory);
     for item in &mut projected {
         if item.neutral || !item.node.is_of(sheet_metal::BEND_CLASS) {
             continue;
@@ -3137,6 +3140,7 @@ pub(crate) fn project(
             ctx,
             source,
             &index,
+            &plates_by_key,
             inventory,
             |plate| {
                 let (id, place) = walls.get(&plate.id())?;
@@ -5808,6 +5812,7 @@ pub(crate) mod tests {
             plate_sketches: std::collections::HashMap::new(),
             operations: std::cell::RefCell::new(BTreeMap::new()),
             selection_reads: std::cell::RefCell::new(BTreeMap::new()),
+            plate_operands: std::cell::RefCell::new(std::collections::HashMap::new()),
         }
     }
 
