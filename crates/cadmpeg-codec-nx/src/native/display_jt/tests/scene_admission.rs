@@ -304,3 +304,84 @@ fn jt_tessellations_skip_only_the_unresolved_mesh() {
     );
     assert!(losses[0].message.contains("polygon mesh leading-mesh"));
 }
+
+#[test]
+fn jt_scene_graph_deduplicates_repeated_child_edges_in_one_group() {
+    use super::super::{
+        DisplayJtCompressedElement, DisplayJtCompressedElementWire, DisplayJtGroupNodeData,
+        DisplayJtTessellationInputs, JtSceneGraph,
+    };
+    use std::collections::{BTreeSet, HashMap};
+
+    let group_base = base_node("group-base".into(), "elem-group", 1);
+    let shape_base = base_node("shape-base".into(), "elem-shape", 2);
+    let base_nodes = [group_base, shape_base];
+    let group_node = DisplayJtGroupNodeData {
+        id: "group".into(),
+        base_node: "group-base".into(),
+        object_id: 1,
+        version: 1,
+        child_object_ids: vec![2, 2],
+        family_data_byte_len: 0,
+        family_data_sha256: "00".repeat(32).try_into().expect("valid digest"),
+        source_offset: 0,
+    };
+    let elem = |id: &str, object_id: u32| {
+        DisplayJtCompressedElement::try_from(DisplayJtCompressedElementWire {
+            id: id.into(),
+            segment: "scene".into(),
+            segment_type: 1,
+            ordinal: object_id,
+            object_type_id: [0; 16].into(),
+            object_base_type: 1,
+            object_id,
+            body_byte_len: 0,
+            body_sha256: "00".repeat(32).try_into().expect("valid digest"),
+            inflated_offset: 0,
+            source_offset: 0,
+        })
+        .expect("valid element")
+    };
+    let compressed = [elem("elem-group", 1), elem("elem-shape", 2)];
+    let elements: HashMap<&str, &DisplayJtCompressedElement> =
+        compressed.iter().map(|e| (e.id.as_str(), e)).collect();
+    let inputs = DisplayJtTessellationInputs {
+        meshes: &[],
+        coordinates: &[],
+        normals: &[],
+        colors: &[],
+        texture_coordinates: &[],
+        vertex_flags: &[],
+        vertex_headers: &[],
+        coordinate_headers: &[],
+        shape_elements: &[],
+        bindings: &[],
+        shape_nodes: &[],
+        base_nodes: &base_nodes,
+        group_nodes: std::slice::from_ref(&group_node),
+        instance_nodes: &[],
+        transforms: &[],
+        materials: &[],
+        compressed_elements: &compressed,
+    };
+    let scene = JtSceneGraph::new("scene", &inputs, &elements).expect("scene graph");
+    let paths = crate::test_support::with_decode_context(|ctx| {
+        scene
+            .node_paths(
+                ctx,
+                2,
+                &cadmpeg_core::decode::WorkBudget::new(
+                    crate::native::display_jt::MAX_JT_NODE_PATH_VISITS,
+                ),
+            )
+            .unwrap()
+            .unwrap()
+    });
+    let node_paths: Vec<&[u32]> = paths.iter().map(|p| p.node_path.as_slice()).collect();
+    let unique: BTreeSet<&[u32]> = node_paths.iter().copied().collect();
+    assert_eq!(
+        unique.len(),
+        node_paths.len(),
+        "duplicate node paths: {node_paths:?}"
+    );
+}
