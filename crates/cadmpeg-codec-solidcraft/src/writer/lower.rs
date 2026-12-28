@@ -97,6 +97,9 @@ pub(super) struct Lineage {
     pub active_bodies: Vec<String>,
     /// [`Self::body_total`] before the first rolled-back feature.
     pub live_total: Option<BodyTotal>,
+    /// Whether a feature other than a pattern can make bodies that the writer
+    /// does not count.
+    pub has_uncounted_pieces: std::cell::Cell<bool>,
     pub feature_bodies: BTreeMap<FeatureId, String>,
     pub body_ids: BTreeMap<BodyId, String>,
     pub datum_planes: BTreeMap<FeatureId, u64>,

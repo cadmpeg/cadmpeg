@@ -37,7 +37,7 @@ use cadmpeg_ir::design::ops::body::Retention;
 use cadmpeg_ir::design::ops::dressup::FilletSet;
 use cadmpeg_ir::design::ops::shared::{RadialDimension, ToolDisposition};
 use cadmpeg_ir::design::ops::swept::PrimitiveShape;
-use cadmpeg_ir::design::options::{Boolean, BooleanOp, NativeOptions, Targets};
+use cadmpeg_ir::design::options::{Boolean, NativeOptions, Targets};
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner};
 use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks, Selection};
@@ -741,8 +741,10 @@ struct BodyCount {
     /// Whether the feature is of a kind that the writer lets make more bodies
     /// than it counts.
     several: bool,
-    /// Whether the feature can leave fewer bodies than the writer counts, as a
-    /// join of two bodies or a cut of one can.
+    /// Whether the bodies that the writer does not count are copies.
+    copies: bool,
+    /// Whether the feature can leave fewer bodies than the writer counts. A new
+    /// body, a fillet and a chamfer cannot.
     can_lose: bool,
     /// Whether a later record states a feature that can make or change a body.
     followed: bool,
@@ -755,15 +757,9 @@ impl BodyCount {
             operation,
             FeatureOperation::Fillet(_) | FeatureOperation::Chamfer(_)
         ) || operation.boolean() == BooleanField::Stated(&Boolean::NewBody);
-        let is_join = matches!(
-            operation.boolean(),
-            BooleanField::Stated(Boolean::Apply {
-                op: BooleanOp::Join,
-                ..
-            })
-        );
         Self {
-            can_lose: !keeps_bodies && (bodies > 1 || !is_join),
+            can_lose: !keeps_bodies,
+            copies: matches!(operation, FeatureOperation::Pattern(_)),
             feature: feature.id.clone(),
             bodies,
             several: matches!(
@@ -1517,14 +1513,24 @@ fn assembly_body_groups<'a>(
     Ok(groups)
 }
 
-/// Whether the features of `counts` can make more bodies than the writer
-/// counts. The design is one part, the stated state after each earlier feature
-/// holds the bodies that the writer counts and those that such a feature adds,
-/// and the current state after the last feature holds each body.
+/// What makes the bodies of a part that the writer does not count.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Uncounted {
+    /// Patterns alone.
+    Copies,
+    /// Also a feature that makes or leaves several bodies.
+    Pieces,
+}
+
+/// What makes the bodies that the writer does not count, where the features of
+/// `counts` can make each body. The design is one part, the stated state after
+/// each earlier feature holds the bodies that the writer counts and those that
+/// such a feature adds, and the current state after the last feature holds each
+/// body.
 ///
 /// Behind a cut (`is_cut`) the features must make each body: the last one makes
 /// no body that the writer does not count, and one that can leave fewer bodies
-/// than the writer counts needs a stated state.
+/// than the writer counts needs a stated state that is current.
 fn features_make_several_bodies(
     ir: &CadIr,
     states: &RefCell<EvaluationResolver<'_>>,
@@ -1533,18 +1539,16 @@ fn features_make_several_bodies(
     counts: &[BodyCount],
     limits: &cadmpeg_core::decode::ResourceLimits,
     is_cut: bool,
-) -> bool {
-    let (Some(definition), Some((last, earlier))) = (&lowered.scope, counts.split_last()) else {
-        return false;
-    };
+) -> Option<Uncounted> {
+    let (definition, (last, earlier)) = (lowered.scope.as_ref()?, counts.split_last()?);
     let configuration = lowered.configuration.as_ref();
     let scope = ir
         .design
         .scopes
         .iter()
         .find(|scope| scope.definition == *definition);
-    let Some([current]) = scope.map(|scope| scope.current.as_slice()) else {
-        return false;
+    let [current] = scope?.current.as_slice() else {
+        return None;
     };
     // The state after a feature is that of its container alone.
     let in_one_container = ir.design.containers.iter().any(|container| {
@@ -1571,9 +1575,10 @@ fn features_make_several_bodies(
         || !assembly.is_part(ir)
         || !bodies.iter().all(|body| current.bodies.contains(&body.id))
     {
-        return false;
+        return None;
     }
     // The bodies after each earlier feature that the writer does not count.
+    let mut has_pieces = false;
     let uncounted = earlier.iter().try_fold(0, |before, count| {
         let after = Position::After(Member::Feature(count.feature.clone()));
         let mut states = states.borrow_mut();
@@ -1583,26 +1588,35 @@ fn features_make_several_bodies(
             return is_known.then_some(before);
         };
         let more = state.records().bodies.len().checked_sub(count.bodies)?;
+        has_pieces |= more > before && !count.copies;
         (more == 0 && before == 0
             || !count.followed && (more == before || (more > before && count.several)))
             .then_some(more)
-    });
-    let Some(uncounted) = uncounted else {
-        return false;
-    };
+    })?;
     let known = last.bodies + uncounted;
     let is_counted = known == bodies.len();
     let is_assumed = !is_cut && last.several && known < bodies.len();
     if !is_counted && !is_assumed || last.followed && (!is_cut || uncounted > 0) {
-        return false;
+        return None;
     }
+    has_pieces |= !is_counted && !last.copies;
     let after = Position::After(Member::Feature(last.feature.clone()));
     let states = &mut states.borrow_mut();
-    let stated =
-        super::lower::identity_state(ir, states, definition, configuration, &after, limits);
-    stated.map_or(!is_cut || !last.can_lose, |state| {
-        state.records().bodies.len() == bodies.len()
-    })
+    let stated = if is_cut {
+        let state = states.usable_state_at(definition, configuration, [&after], limits);
+        state.ok()?.map(|(_, state)| state)
+    } else {
+        super::lower::identity_state(ir, states, definition, configuration, &after, limits)
+    };
+    stated
+        .map_or(!is_cut || !last.can_lose, |state| {
+            state.records().bodies.len() == bodies.len()
+        })
+        .then_some(if has_pieces {
+            Uncounted::Pieces
+        } else {
+            Uncounted::Copies
+        })
 }
 
 fn written_body_groups<'a>(
@@ -2434,9 +2448,12 @@ fn build_document(
                         &body_components,
                         || {
                             let limits = &ctx.policy().limits;
-                            features_make_several_bodies(
+                            let uncounted = features_make_several_bodies(
                                 ir, &states, &assembly, &lowered, counts, limits, false,
-                            )
+                            );
+                            let has_pieces = uncounted == Some(Uncounted::Pieces);
+                            lowered.lineage.has_uncounted_pieces.set(has_pieces);
+                            uncounted.is_some()
                         },
                     )?;
                     lowered.lineage.losses.get_mut().extend(assumed);
@@ -2589,7 +2606,8 @@ fn build_document(
 /// that of another body. The names of an import are certain where no other
 /// record changes a body and no `new_body` comes before the import. The writer
 /// counts no copy that a pattern or a move makes, so records with a live copy
-/// give no such loss, unless a loss states that the count is assumed.
+/// give no such loss, unless another feature can make bodies that the writer
+/// does not count.
 fn assumed_body_names<'a>(
     ir: &CadIr,
     assembly: &AssemblyPlan,
@@ -2606,11 +2624,7 @@ fn assumed_body_names<'a>(
     let bodies = bodies.filter(|id| !unwritten.contains(id)).count();
     let total = lineage.live_total.unwrap_or_else(|| lineage.body_total());
     let count = total.count;
-    let is_count_assumed = || {
-        let code = SolidcraftLossCode::WriterFeatureBodiesAssumed.kind();
-        lineage.losses.borrow().iter().any(|loss| loss.code == code)
-    };
-    if count >= bodies || (total.has_copies && !is_count_assumed()) {
+    if count >= bodies || (total.has_copies && !lineage.has_uncounted_pieces.get()) {
         return None;
     }
     let names_of = |record: &'a Value| {
@@ -2821,7 +2835,8 @@ type HoldsBodies<'a> = dyn Fn(
 
 /// The [`prefix_cut`] of a design that is one part beside external documents,
 /// where the writer counts each body of the part or a stated state holds it.
-/// It tries only the first cut with a record for each feature behind it.
+/// It takes no later cut where the first one with a record for each feature
+/// behind it leaves out a body.
 fn part_cut(
     ir: &CadIr,
     lowered: &LoweredDesign,
@@ -2849,7 +2864,11 @@ fn part_cut(
                 let total = lineage.live_total.unwrap_or_else(|| lineage.body_total());
                 !total.has_copies && total.count == ir.geometry.bodies.len()
             } else {
-                features_make_several_bodies(ir, states, assembly, trial, counts, limits, true)
+                let uncounted =
+                    features_make_several_bodies(ir, states, assembly, trial, counts, limits, true);
+                let has_pieces = uncounted == Some(Uncounted::Pieces);
+                trial.lineage.has_uncounted_pieces.set(has_pieces);
+                uncounted.is_some()
             };
             if !holds_each {
                 return Err(refuse("a cut leaves out a body"));

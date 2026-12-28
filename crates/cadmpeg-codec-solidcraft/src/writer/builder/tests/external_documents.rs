@@ -169,8 +169,7 @@ fn patterned() -> CadIr {
 }
 
 /// An external document that no occurrence places changes no feature of these
-/// parts. A loss names a part with more bodies than the writer counts, and
-/// another one a body that a record of such a part names.
+/// parts. A loss names a part with more bodies than the writer counts.
 #[test]
 fn an_unplaced_external_document_adds_only_its_component_to_a_part() {
     let edited = state_after(
@@ -178,13 +177,13 @@ fn an_unplaced_external_document_adds_only_its_component_to_a_part() {
         design::feature_id("Boss"),
         EvaluationStatus::Stale,
     );
-    for (base, assumed, named) in [
-        (state_current(design::cube_with_extrusion()), false, false),
-        (state_current(two_rectangles()), true, false),
-        (state_current(extrusion_and_box()), true, false),
-        (state_current(patterned()), true, true),
-        (edited, true, false),
-        (rolled_back(), true, false),
+    for (base, assumed) in [
+        (state_current(design::cube_with_extrusion()), false),
+        (state_current(two_rectangles()), true),
+        (state_current(extrusion_and_box()), true),
+        (state_current(patterned()), true),
+        (edited, true),
+        (rolled_back(), true),
     ] {
         let expected = build(&base).unwrap();
         assert!(expected.document.get("components").is_none());
@@ -192,14 +191,10 @@ fn an_unplaced_external_document_adds_only_its_component_to_a_part() {
         assert_eq!(built.frozen_imports, 0);
         assert_eq!(built.document["components"], source_component());
         assert_eq!(part(&built), part(&expected));
-        for (code, is_added) in [
-            (SolidcraftLossCode::WriterFeatureBodiesAssumed, assumed),
-            (SolidcraftLossCode::WriterBodyNameAssumed, named),
-        ] {
-            let count = built.losses.len();
-            built.losses.retain(|loss| loss.code != code.kind());
-            assert_eq!(count - built.losses.len(), usize::from(is_added));
-        }
+        let code = SolidcraftLossCode::WriterFeatureBodiesAssumed.kind();
+        let count = built.losses.len();
+        built.losses.retain(|loss| loss.code != code);
+        assert_eq!(count - built.losses.len(), usize::from(assumed));
         assert_eq!(built.losses, expected.losses);
     }
 }
@@ -264,29 +259,44 @@ fn a_record_names_a_body_behind_several_bodies_beside_an_external_document() {
     assert_part_with_assumed_bodies(&on_face);
 }
 
-/// A record names a body beside the copies of a pattern.
+/// The name of the one body that a pattern copies is certain. It can be that of
+/// another body where the copied feature makes several.
 #[test]
 fn a_record_names_a_body_beside_its_copies_and_an_external_document() {
     let mut ir = with_later(extrusion_and_box(), None);
     attach_sketch(&mut ir, "Small", boss_top(), [1.0, 1.0, 10.0]);
     design::push_feature(&mut ir, "Copies", body_pattern("Boss", false));
     remember_records(&mut ir, "Boss", design::cube().geometry);
-    assert_part_with_assumed_bodies(&state_current(ir));
+    assert_part_with_uncounted_bodies(&state_current(ir), 0);
+
+    let mut several = two_rectangles();
+    let after_boss = several.geometry.clone();
+    remember_records(&mut several, "Boss", after_boss);
+    design::push_feature(&mut several, "Copies", body_pattern("Boss", false));
+    append_body(&mut several, third_box());
+    assert_part_with_assumed_bodies(&state_current(several));
 }
 
 /// Asserts that an external document leaves the part `ir` as it is, with the
 /// loss of the bodies that the writer does not count and that of the name.
 fn assert_part_with_assumed_bodies(ir: &CadIr) {
+    assert_part_with_uncounted_bodies(ir, 1);
+}
+
+/// Asserts that an external document leaves the part `ir` as it is, with the
+/// loss of the bodies that the writer does not count and `names` losses of a
+/// name.
+fn assert_part_with_uncounted_bodies(ir: &CadIr, names: usize) {
     let expected = build(ir).unwrap();
     let built = build(&with_source(ir)).unwrap();
     assert_eq!(built.frozen_imports, 0);
     assert_eq!(part(&built), part(&expected));
-    for code in [
-        SolidcraftLossCode::WriterFeatureBodiesAssumed,
-        SolidcraftLossCode::WriterBodyNameAssumed,
+    for (code, count) in [
+        (SolidcraftLossCode::WriterFeatureBodiesAssumed, 1),
+        (SolidcraftLossCode::WriterBodyNameAssumed, names),
     ] {
         let assumed = built.losses.iter().filter(|loss| loss.code == code.kind());
-        assert_eq!(assumed.count(), 1);
+        assert_eq!(assumed.count(), count);
     }
 }
 
@@ -460,6 +470,43 @@ fn a_boolean_cut_of_the_one_body_needs_a_stated_state_beside_an_external_documen
     remember_records(&mut stated, "Later", design::cube().geometry);
     let built = build(&with_source(&state_current(stated))).unwrap();
     assert_eq!(part(&built), part(&plain));
+}
+
+/// A state that is not current does not count the bodies that the last feature
+/// behind a cut leaves.
+#[test]
+fn a_stale_state_does_not_hold_the_bodies_of_a_cut_beside_an_external_document() {
+    let cut = Boolean::Apply {
+        op: BooleanOp::Cut,
+        targets: None,
+    };
+    let mut ir = with_later(unsupported_and_a_square(), Some(cut));
+    let after = ir.geometry.clone();
+    remember_records(&mut ir, "Later", after);
+    let current = state_current(ir);
+    let built = build(&with_source(&current)).unwrap();
+    assert_eq!(built.document["features"].as_array().unwrap().len(), 5);
+
+    let mut stale = current;
+    stale.design.evaluations.last_mut().unwrap().status = EvaluationStatus::Stale;
+    assert_whole_import(&stale, &build(&with_source(&stale)).unwrap());
+}
+
+/// A join can reunite pieces that the writer does not count. Without a stated
+/// state after it, the import of all bodies stays.
+#[test]
+fn a_join_of_uncounted_pieces_needs_a_stated_state_beside_an_external_document() {
+    let boolean = |op| Boolean::Apply { op, targets: None };
+    let mut ir = with_later(unsupported(), Some(boolean(BooleanOp::Cut)));
+    let mut pieces = design::cube();
+    append_body(&mut pieces, box_with_ids("piece", 20.0));
+    remember_records(&mut ir, "Later", pieces.geometry);
+    design::push_extrusion(&mut ir, "Union", "Small", boolean(BooleanOp::Join), 5.0);
+    append_body(&mut ir, second_box());
+    let ir = state_current(ir);
+    let plain = build(&ir).unwrap();
+    assert_eq!(plain.document["features"].as_array().unwrap().len(), 4);
+    assert_whole_import(&ir, &build(&with_source(&ir)).unwrap());
 }
 
 /// An import of all bodies cannot state a rollback. A cut that leaves a body
