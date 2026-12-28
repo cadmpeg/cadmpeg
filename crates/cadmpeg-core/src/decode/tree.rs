@@ -14,6 +14,7 @@
 use std::collections::HashSet;
 use std::ops::Range;
 
+use super::budget::Charge;
 use super::scan_budget::{ScanBudget, StopReason};
 use super::{u64_from_index, DecodeContext, DepthGuard, ResourceDimension, ResourceFailure};
 use crate::CodecError;
@@ -100,7 +101,8 @@ impl DecodeContext<'_> {
                 operation,
             ));
         };
-        self.budget.charge_expanded(storage, operation)?;
+        self.budget
+            .charge_for(Charge::Expanded, storage, operation)?;
         Ok(shape.depth)
     }
 
@@ -143,7 +145,8 @@ impl DecodeContext<'_> {
                         operation,
                     ));
                 };
-                self.budget.charge_expanded(charge, operation)?;
+                self.budget
+                    .charge_for(Charge::Expanded, charge, operation)?;
                 let Some(prepared) = retry.prepare(text) else {
                     return Err(Self::tree_malformed(error));
                 };
@@ -170,7 +173,7 @@ impl DecodeContext<'_> {
         operation: &'static str,
     ) -> Result<roxmltree::Document<'input>, CodecError> {
         self.budget
-            .charge_input(u64_from_index(text.len()), operation)?;
+            .charge_for(Charge::Input, u64_from_index(text.len()), operation)?;
         let plan = self.admit_xml(text, operation)?;
         self.charge_entities(plan.entities, operation)?;
         let document = self
@@ -214,7 +217,8 @@ impl DecodeContext<'_> {
             dtd::Stop::Unbounded => self.refuse_tree(ceiling, used, TreeNeed::Unbounded, operation),
             dtd::Stop::Malformed(reason) => Self::tree_malformed(reason),
         })?;
-        self.budget.charge_expanded(plan.cost, operation)?;
+        self.budget
+            .charge_for(Charge::Expanded, plan.cost, operation)?;
         Ok(plan)
     }
 
@@ -289,8 +293,7 @@ impl DecodeContext<'_> {
         text: &str,
         operation: &'static str,
     ) -> Result<serde_json::Value, CodecError> {
-        let depth = self.admit_json(text, operation)?;
-        self.at_depth(depth, operation, || Self::deserialize_json(text))
+        self.parse_json(text, operation)
     }
 
     /// Parses a type with a derived `Deserialize` after charging the source's

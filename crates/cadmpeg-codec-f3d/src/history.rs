@@ -15,7 +15,7 @@ use cadmpeg_asm::history::{
     ArchiveKey, BulletinBoardItem, DeltaStateFault, DeltaStateHeader, DeltaStateView, EntityChange,
     ExecutionAuthority, StateChain, StateRecords,
 };
-use cadmpeg_asm::kernel_header::RefWidth;
+use cadmpeg_asm::kernel_header::{KernelFamily, RefWidth};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
@@ -630,7 +630,7 @@ fn bind_snapshot_revision_ids(states: &mut [AsmDeltaState]) {
     let snapshot_record_count = states
         .iter()
         .flat_map(|state| &state.records)
-        .filter(|record| record.name() != "End-of-ASM-data")
+        .filter(|record| KernelFamily::of_end_record(record.name()).is_none())
         .count();
     let changes = states
         .iter()
@@ -643,7 +643,7 @@ fn bind_snapshot_revision_ids(states: &mut [AsmDeltaState]) {
     for (record, revision_id) in states
         .iter_mut()
         .flat_map(|state| &mut state.records)
-        .filter(|record| record.name() != "End-of-ASM-data")
+        .filter(|record| KernelFamily::of_end_record(record.name()).is_none())
         .zip(ids)
     {
         record.revision_id = Some(revision_id);
