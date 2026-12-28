@@ -612,3 +612,48 @@ fn unowned_parameter_curve_is_withheld_on_the_free_geometry_path() {
     assert!(result.ir().geometry.curves.is_empty());
     assert_eq!(result.ir().geometry.points.len(), 1);
 }
+
+#[test]
+fn a_curve_that_only_an_unwritten_construction_names_is_no_free_curve() {
+    let line = |name: &str, x: f64| cadmpeg_ir::geometry::Curve {
+        parameter_range: IncreasingParameterInterval::new([0.0, 10.0]),
+        ..cadmpeg_ir::geometry::Curve::new(
+            format!("test:model:curve#{name}").try_into().unwrap(),
+            cadmpeg_ir::geometry::CurveGeometry::Solved(
+                cadmpeg_ir::geometry::SolvedCurveGeometry::Line(
+                    cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+                        Point3::new(x, 0.0, 0.0),
+                        cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0),
+                    )
+                    .unwrap(),
+                ),
+            ),
+        )
+    };
+    let mut ir = rectangle();
+    ir.geometry.curves = vec![
+        line("first-rail", 0.0),
+        line("second-rail", 10.0),
+        line("alone", 20.0),
+    ];
+    let lines = |ir: &CadIr| directory_cards(&write_at(ir, IgesVersion::V5_3).1, b"110").len();
+    assert_eq!(lines(&ir), 2 * 3);
+
+    let [first, second] = [0, 1].map(|index: usize| ir.geometry.curves[index].id.clone());
+    let owner = ir.geometry.surfaces[0].id.clone();
+    ir.geometry
+        .add_procedural_surface(
+            &owner,
+            ProceduralSurface::new(
+                "test:model:procedure#ruled".try_into().unwrap(),
+                ProceduralSurfaceDefinition::Ruled {
+                    first,
+                    second,
+                    cache: None,
+                },
+                None,
+            ),
+        )
+        .unwrap();
+    assert_eq!(lines(&ir), 2);
+}

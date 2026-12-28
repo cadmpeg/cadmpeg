@@ -112,3 +112,15 @@ fn a_pcurve_direction_of_any_finite_length_is_a_direction() {
         assert!(circle(length).is_err_and(|error| error.contains("reference direction")));
     }
 }
+
+#[test]
+fn a_reference_direction_close_to_the_axis_gives_a_perpendicular_frame() {
+    let frame = crate::brep::Frame {
+        position: [0.0; 3],
+        axis: [1.0; 3],
+        ref_direction: [1.0 + 1.0e-12, 1.0, 1.0],
+    };
+    let (_, axis, reference) = super::orthonormal(&frame, 1.0).expect("the directions differ");
+    assert!(axis.dot(reference).abs() < 1.0e-12);
+    assert!((reference.norm() - 1.0).abs() < 1.0e-12);
+}
