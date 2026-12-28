@@ -873,25 +873,21 @@ pub(super) fn timeline_body_owners<'a>(
     types: impl Iterator<Item = &'a cadmpeg_f3d_native::records::entity_header::SegmentType>,
 ) -> HashMap<u32, Vec<TimelineBodyOwner>> {
     let mut owners = HashMap::<u32, Vec<TimelineBodyOwner>>::new();
-    for design_type in types.filter(|design_type| {
-        [PASTE_BODIES_TYPE_GUID, BODY_TO_COMPONENT_TYPE_GUID]
-            .iter()
-            .any(|guid| guid.eq_ignore_ascii_case(design_type.type_guid.as_str()))
-    }) {
-        let pastes = PASTE_BODIES_TYPE_GUID.eq_ignore_ascii_case(design_type.type_guid.as_str());
-        for &entity in design_type.entities.values() {
-            let Some((scope, owner)) = u32::try_from(entity)
-                .ok()
-                .and_then(|record| parse_timeline_body_owner(bytes, records, record, pastes))
-            else {
-                continue;
-            };
-            owners.entry(scope).or_default().push(owner);
+    for (entity, row) in crate::metastream::sole_types(types.map(|row| &**row)) {
+        let pastes = row.is_type(PASTE_BODIES_TYPE_GUID);
+        if !pastes && !row.is_type(BODY_TO_COMPONENT_TYPE_GUID) {
+            continue;
         }
+        let Some((scope, owner)) = u32::try_from(entity)
+            .ok()
+            .and_then(|record| parse_timeline_body_owner(bytes, records, record, pastes))
+        else {
+            continue;
+        };
+        owners.entry(scope).or_default().push(owner);
     }
     for named in owners.values_mut() {
         named.sort_by_key(|owner| owner.record);
-        named.dedup_by_key(|owner| owner.record);
     }
     owners
 }

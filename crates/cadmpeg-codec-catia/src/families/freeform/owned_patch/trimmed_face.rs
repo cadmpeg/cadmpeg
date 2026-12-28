@@ -3147,10 +3147,9 @@ fn fit_ring(
     for (index, trim) in trims.iter().enumerate() {
         let evaluate = |t| {
             let [u, v] = chart(trim.uv(t)?)?;
-            let p =
-                eval::decode::surface_point_solved(EvaluationAdmission::Standard, &solved, u, v)
-                    .ok()?
-                    .get();
+            let p = eval::decode::surface_point(EvaluationAdmission::Standard, &solved, u, v)
+                .ok()?
+                .get();
             Some([p.x, p.y, p.z])
         };
         let curve_within_gap = |curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve| {

@@ -224,21 +224,28 @@ impl<'a> Places<'a> {
         Some(paths)
     }
 
+    pub(super) fn named_checked(
+        &self,
+        keys: &[DesignOccurrenceKey],
+        owner: &'a ProductDefinitionId,
+    ) -> Result<Option<NamedPlace<'a>>, &'a str> {
+        let mut named = NamedPlace::at(owner);
+        for key in keys {
+            match self.by_definition.step(&named.definition, key.as_str()) {
+                Some(Named::Child(child)) => named.enter(&self.occurrences[child]),
+                Some(Named::Shared) => return Err("ambiguous occurrence key"),
+                None => return Ok(None),
+            }
+        }
+        Ok(Some(named))
+    }
+
     pub(super) fn named(
         &self,
         keys: &[DesignOccurrenceKey],
         owner: &'a ProductDefinitionId,
     ) -> Option<NamedPlace<'a>> {
-        let mut named = NamedPlace::at(owner);
-        for key in keys {
-            let Some(Named::Child(child)) =
-                self.by_definition.step(&named.definition, key.as_str())
-            else {
-                return None;
-            };
-            named.enter(&self.occurrences[child]);
-        }
-        Some(named)
+        self.named_checked(keys, owner).ok().flatten()
     }
 
     pub(super) fn named_since(
@@ -246,8 +253,10 @@ impl<'a> Places<'a> {
         keys: &[DesignOccurrenceKey],
         owner: &'a ProductDefinitionId,
     ) -> Option<NamedPlace<'a>> {
-        if let Some(named) = self.named(keys, owner) {
-            return Some(named);
+        match self.named_checked(keys, owner) {
+            Ok(Some(named)) => return Some(named),
+            Err(_) => return None,
+            Ok(None) => {}
         }
         let Some(Named::Child(last)) = self.by_definition.anywhere(keys.last()?.as_str()) else {
             return None;
@@ -334,22 +343,29 @@ impl<'a> Places<'a> {
         Some((descent.occurrence.clone(), rest))
     }
 
-    pub(super) fn below(
+    pub(super) fn below_in<'k>(
         &self,
+        index: &KeyedChildren<&'a ProductDefinitionId, usize>,
         start: &'a Occurrence,
-        keys: &[impl AsRef<str>],
-    ) -> Vec<&'a Occurrence> {
+        keys: &'k [impl AsRef<str>],
+    ) -> (Vec<&'a Occurrence>, Option<&'k str>) {
         let mut at = start;
         let mut below = Vec::new();
+        let mut ambiguous = None;
         for key in keys {
-            let Some(Named::Child(child)) = self.by_definition.step(&&at.prototype, key.as_ref())
-            else {
-                break;
-            };
-            at = &self.occurrences[child];
-            below.push(at);
+            match index.step(&&at.prototype, key.as_ref()) {
+                Some(Named::Child(child)) => {
+                    at = &self.occurrences[child];
+                    below.push(at);
+                }
+                Some(Named::Shared) => {
+                    ambiguous = Some(key.as_ref());
+                    break;
+                }
+                None => break,
+            }
         }
-        below
+        (below, ambiguous)
     }
 
     fn member_path(
@@ -424,8 +440,8 @@ impl<'a> Places<'a> {
             .occurrences
             .iter()
             .find(|occurrence| occurrence.id == *start)?;
-        let named = self.below(start_at, &keys);
-        if named.len() != keys.len() {
+        let (named, ambiguous) = self.below_in(&self.by_definition, start_at, &keys);
+        if ambiguous.is_some() || named.len() != keys.len() {
             return None;
         }
         let mut chain = vec![start_at];
@@ -1421,8 +1437,6 @@ fn native_limits(
     )
 }
 
-const EPS_SAME_LIMIT_RELATIVE: f64 = 1.0e-9;
-
 /// Whether `entry` states the stored range of the scope, in the coordinate that
 /// `place_limits` gives it.
 fn states_range(entry: &AxisLimits, stated: &ScopeMotion, opposed: bool) -> bool {
@@ -1442,8 +1456,7 @@ fn states_range(entry: &AxisLimits, stated: &ScopeMotion, opposed: bool) -> bool
         return false;
     };
     place_limits(std::slice::from_mut(&mut placed), stated, opposed);
-    let same =
-        |a: f64, b: f64| (a - b).abs() <= EPS_SAME_LIMIT_RELATIVE * a.abs().max(b.abs()).max(1.0);
+    let same = crate::design::constraints::scalar_close;
     matches!(
         (stated_range(entry), stated_range(&placed)),
         (Some((minimum, maximum)), Some((low, high))) if same(minimum, low) && same(maximum, high)

@@ -2,8 +2,8 @@
 
 use super::super::{
     chordal_hole_constraint, circular_outer_and_holes, planar_arc_segments, polygon_contains,
-    triangulate_polygon, CircularHole, PlanarHole, TrimPolygon, EPS_DISPLAY_QUANTIZATION,
-    MAX_PLANAR_TRIM_ARC_SEGMENTS,
+    triangle_crosses_hole, triangulate_polygon, CircularHole, PlanarHole, TrimPolygon,
+    EPS_DISPLAY_QUANTIZATION, MAX_PLANAR_TRIM_ARC_SEGMENTS,
 };
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::math::planar::segments_intersect;
@@ -120,6 +120,32 @@ fn numerical_followup_arc_error_retains_the_sagitta_at_the_segment_cap() {
         .powi(2);
     assert!(error > EPS_FOLLOWUP_ARC_SAGITTA);
     assert!((error / expected - 1.0).abs() <= 4.0 * f64::EPSILON);
+}
+
+#[test]
+fn a_triangle_between_the_chords_and_the_circle_of_a_hole_does_not_cross_it() {
+    let hole = CircularHole {
+        center: Point2::new(0.0, 0.0),
+        radius: 1.0,
+    };
+    let corner = |index: u32| {
+        let angle = f64::from(index) * std::f64::consts::TAU / 6.0;
+        Point2::new(angle.cos(), angle.sin())
+    };
+    let (start, next) = (corner(0), corner(1));
+    let beyond = Point2::new(
+        start.u + 3.0 * (next.u - start.u) + 0.1,
+        start.v + 3.0 * (next.v - start.v) + 0.1,
+    );
+    let outside = Point2::new(3.0, 0.0);
+    let mut points = (0..6).map(corner).collect::<Vec<_>>();
+    points.extend([beyond, outside]);
+    let (exclusion, boundary) =
+        chordal_hole_constraint(hole, &points, EPS_DISPLAY_QUANTIZATION).unwrap();
+    let crosses =
+        |triangle| triangle_crosses_hole(triangle, exclusion, boundary, EPS_DISPLAY_QUANTIZATION);
+    assert!(!crosses([start, beyond, outside]));
+    assert!(crosses([start, beyond, Point2::new(-3.0, 0.5)]));
 }
 
 #[test]

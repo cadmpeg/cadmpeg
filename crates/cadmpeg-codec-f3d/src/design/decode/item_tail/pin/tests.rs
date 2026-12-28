@@ -20,12 +20,12 @@ fn active(keys: &'static [&'static str]) -> Pin {
 fn read(records: &[PinRecord]) -> Option<Vec<String>> {
     let mut bytes = Vec::new();
     let mut frames = HashMap::new();
-    let mut types = HashMap::new();
+    let mut types = crate::metastream::RegisteredTypes::default();
     for (ordinal, (type_guid, _, index, body)) in records.iter().enumerate() {
         let start = bytes.len();
         bytes.extend(tagged(256 + ordinal, body));
         frames.insert(*index, (start, bytes.len()));
-        types.insert(*index, vec![*type_guid]);
+        types.insert(*index, type_guid);
     }
     let tails = ItemTails {
         bytes: &bytes,

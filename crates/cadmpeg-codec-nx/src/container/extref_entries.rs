@@ -14,17 +14,9 @@ fn tail_token_len(lead: u8) -> Option<usize> {
         0x80..=0x9f => Some(2),
         0xa0..=0xbf => Some(3),
         0xc0..=0xdf => Some(4),
-        HANDLE_TOKEN_TAG => Some(HANDLE_TOKEN_LEN),
+        HANDLE_TOKEN_TAG | 0xff => Some(HANDLE_TOKEN_LEN),
         _ => None,
     }
-}
-
-fn record_header(view: &mut View<'_>) -> Option<(u16, usize)> {
-    if view.array::<{ handle_set::N }>()? != [1, 0, 0, 0] {
-        return None;
-    }
-    let declared_count = view.u16_be().filter(|&count| count >= 2)?;
-    Some((declared_count, usize::from(declared_count - 1)))
 }
 
 fn entry_prefix<'a>(view: &mut View<'a>) -> Option<([u32; 4], &'a [u8])> {
@@ -63,46 +55,71 @@ pub(super) struct ParsedExtrefEntry<'a> {
     pub(super) tail_byte_len: usize,
 }
 
-pub(super) fn parse_record(record: &[u8]) -> Option<(u16, Vec<ParsedExtrefEntry<'_>>)> {
-    let mut view = View::over_retained(record);
-    let (declared_count, declared) = record_header(&mut view)?;
-    let bounded = view.counted(u64::try_from(declared).ok()?, handle_set::LEN)?;
-    let mut entries = Vec::with_capacity(bounded.get());
-    for entry_ordinal in 0..declared {
-        let entry_start = view.position();
-        let entry_offset = if entry_ordinal == 0 {
-            0
-        } else {
-            entry_start.checked_sub(handle_set::MARKER_A)?
-        };
-        let (id_slots, handle_bytes) = entry_prefix(&mut view)?;
-        let tail_start = view.position();
-        while let Some(&lead) = view.unread().first() {
-            if lead == ENTRY_MARKER {
-                break;
-            }
-            view.skip(tail_token_len(lead)?)?;
+pub(super) struct ParsedExtrefRecord<'a> {
+    pub(super) declared_count: u16,
+    pub(super) entries: Vec<ParsedExtrefEntry<'a>>,
+    /// Whether the entries are the declared ones and fill the record.
+    complete: bool,
+}
+
+/// Skip the tokens of an entry tail. `None` where a byte starts no token.
+fn skip_tail(view: &mut View<'_>) -> Option<()> {
+    while let Some(&lead) = view.unread().first() {
+        if lead == ENTRY_MARKER {
+            break;
         }
-        let tail_end = view.position();
+        view.skip(tail_token_len(lead)?)?;
+    }
+    Some(())
+}
+
+/// The entries of a handle-set record up to the first bytes of another form.
+/// These bytes are part of the tail of the last entry.
+pub(super) fn parse_record(record: &[u8]) -> Option<ParsedExtrefRecord<'_>> {
+    let mut view = View::over_retained(record);
+    if view.array::<{ handle_set::N }>()? != [1, 0, 0, 0] {
+        return None;
+    }
+    let declared_count = view.u16_be()?;
+    let declared = usize::from(declared_count.max(1) - 1);
+    let mut entries = Vec::new();
+    let mut tail_start = view.position();
+    let mut framed = true;
+    while framed && entries.len() < declared.max(1) {
+        let entry_start = view.position();
+        let Some((id_slots, handle_bytes)) = entry_prefix(&mut view) else {
+            break;
+        };
+        tail_start = view.position();
+        framed = skip_tail(&mut view).is_some();
         entries.push(ParsedExtrefEntry {
-            entry_offset,
+            entry_offset: if entries.is_empty() {
+                0
+            } else {
+                entry_start.checked_sub(handle_set::MARKER_A)?
+            },
             id_slots,
             handle_bytes,
-            tail_byte_len: tail_end.checked_sub(tail_start)?,
+            tail_byte_len: view.position().checked_sub(tail_start)?,
         });
     }
-    match view.unread() {
-        [] | [ENTRY_MARKER] => Some((declared_count, entries)),
-        _ => None,
+    let complete =
+        framed && entries.len() == declared && matches!(view.unread(), [] | [ENTRY_MARKER]);
+    if !complete {
+        if let Some(last) = entries.last_mut() {
+            last.tail_byte_len = record.len().checked_sub(tail_start)?;
+        }
     }
+    Some(ParsedExtrefRecord {
+        declared_count,
+        entries,
+        complete,
+    })
 }
 
 pub(super) fn record_entries(record: &[u8]) -> Option<Vec<[u32; 4]>> {
-    Some(
-        parse_record(record)?
-            .1
-            .into_iter()
-            .map(|entry| entry.id_slots)
-            .collect(),
-    )
+    let parsed = parse_record(record)?;
+    parsed
+        .complete
+        .then(|| parsed.entries.iter().map(|entry| entry.id_slots).collect())
 }

@@ -18,6 +18,7 @@ use crate::carchive::reader::{
     ForeignEntity, ForeignVertex, WalkedEndSpec, WalkedEndTarget, WalkedEntity,
 };
 use crate::carchive::rules::endspec::{up_to_vertex_handle_tail, POINT_BYTES};
+use crate::carchive::rules::feature::is_version;
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::design_read::WalkedStartTags;
 use crate::layout::{extrusion_end_spec_header as end_spec, mfc_new_class_header};
@@ -2531,50 +2532,83 @@ pub(super) fn compact_termination_reference_path_at(
     {
         cursor += 16;
     }
-    let mut entries = Vec::new();
-    while entries.len() < count {
-        let ordinal_gap = payload
-            .get(cursor..cursor + 4)
-            .and_then(|bytes| {
-                let ordinal = View::u16_le_at(bytes, 0)?;
-                (ordinal != 0 && ordinal & 0x8000 == 0 && bytes[2..4] == [0, 0]).then_some(ordinal)
-            })
-            .is_some()
-            && entry_at(cursor + 4).is_some();
-        if ordinal_gap {
-            cursor += 4;
-            continue;
-        }
-        if let Some(entry) = entry_at(cursor) {
-            entries.push(entry);
-            cursor += 20;
-            continue;
-        }
-        let gap = [4usize, 8].into_iter().find(|gap| {
-            let filler_ok = match gap {
-                4 => matches!(
-                    payload.get(cursor..cursor + 4),
-                    Some([0, 0, 0, 0] | [0xa0, 0x86, 0x01, 0x00])
-                ),
-                8 => matches!(
-                    payload.get(cursor..cursor + 8),
+    let filler_gap = |offset: usize, gap: usize| -> bool {
+        matches!(
+            (gap, payload.get(offset..offset + gap)),
+            (4, Some([0, 0, 0, 0] | [0xa0, 0x86, 0x01, 0x00]))
+                | (
+                    8,
                     Some(
                         [0, 0, 0, 0, 0, 0, 0, 0]
                             | [0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0]
                             | [0xa0, 0x86, 0x01, 0x00, 0, 0, 0, 0]
                             | [0x01, 0x00, 0x00, 0x00, 0, 0, 0, 0]
                     )
-                ),
-                _ => false,
-            };
-            filler_ok && entry_at(cursor + gap).is_some()
-        });
-        match gap {
-            Some(gap) => cursor += gap,
+                )
+        ) || (gap == 4
+            && payload.get(offset..offset + 4).is_some_and(|bytes| {
+                View::u16_le_at(bytes, 0)
+                    .is_some_and(|ordinal| ordinal != 0 && ordinal & 0x8000 == 0)
+                    && bytes[2..4] == [0, 0]
+            }))
+    };
+    let ends_with_trailer = |offset: usize| -> bool {
+        let mut at = offset;
+        while payload.get(at) == Some(&0) && at - offset < 32 {
+            at += 1;
+        }
+        at - offset >= 6
+            && (payload.get(at..at + 4) == Some(&[1, 0, 0, 0])
+                || (View::u32_le_at(payload, at).is_some_and(is_version)
+                    && payload.get(at + 4..at + 8) == Some(&[0; 4])))
+    };
+    let mut entries = Vec::new();
+    let mut seen = 0usize;
+    while seen < count {
+        if let Some(gap) = [4usize, 8usize]
+            .into_iter()
+            .find(|&gap| filler_gap(cursor, gap) && entry_at(cursor + gap).is_some())
+        {
+            cursor += gap;
+            continue;
+        }
+        if let Some(entry) = entry_at(cursor) {
+            let short = seen + 1 < count
+                && View::u16_le_at(payload, cursor + 16).is_some_and(is_class_token)
+                && entry_at(cursor + 16).is_some();
+            if short {
+                entries.push(FeatureInputComponentPathEntry {
+                    local_id: None,
+                    ..entry
+                });
+                cursor += 16;
+            } else {
+                entries.push(entry);
+                cursor += 20;
+            }
+            seen += 1;
+            continue;
+        }
+        let null_at = [8usize, 4usize, 0usize]
+            .into_iter()
+            .filter(|&gap| gap == 0 || filler_gap(cursor, gap))
+            .map(|gap| cursor + gap)
+            .find(|&at| {
+                payload.get(at..at + 2) == Some(&[0, 0]) && {
+                    let after = at + 2;
+                    (seen + 1 < count && entry_at(after).is_some())
+                        || (seen + 1 == count && ends_with_trailer(after))
+                }
+            });
+        match null_at {
+            Some(at) => {
+                seen += 1;
+                cursor = at + 2;
+            }
             None => break,
         }
     }
-    (entries.len() == count).then_some(entries)
+    (seen == count && !entries.is_empty()).then_some(entries)
 }
 
 fn compact_termination_reference_frame_at(payload: &[u8], marker: usize) -> Option<usize> {

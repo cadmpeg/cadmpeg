@@ -92,7 +92,8 @@ fn design_stream<'a>(
 }
 
 fn opposite(left: Vector3, right: Vector3) -> bool {
-    1.0 + left.dot(right) <= EPS_OPPOSITE
+    crate::design::face_resolve::parallel_vectors(left, right, EPS_OPPOSITE)
+        == Some(cadmpeg_ir::topology::Sense::Reversed)
 }
 
 pub(crate) fn state(scopes: &mut [DesignParameterScope], normals: OpposedNormals) {

@@ -461,6 +461,12 @@ fn attach_records(
         )));
     }
     losses.extend(model.display_jt.unread_documents.losses());
+    for broken in &model.parasolid.broken_group_chains {
+        losses.push(NxLossCode::GroupMembershipUnresolved.note(format!(
+            "Parasolid stream {} GROUP node {} has an ambiguous or broken membership chain.",
+            broken.stream_ordinal, broken.group_node_id
+        )));
+    }
     let has_object_sections = !scan.container.indexed_om_sections().is_empty();
     let annotation_stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
     if model.is_empty() && !has_object_sections {
@@ -1573,6 +1579,7 @@ fn attach_feature_operations(
             .iter()
             .map(|frame| frame.operation_record.as_str()),
     );
+    let offset_columns = crate::native::segments::offset_store_columns(data_blocks);
     for label in chronological_labels {
         if !projects_neutral_feature(&label.value)
             || hole_packages.internal_operations.contains(&label.id)
@@ -1587,7 +1594,7 @@ fn attach_feature_operations(
             .remove(label.id.as_str())
             .and_then(|edges| picked_edges(edges, &feature_ids_by_operation, &history.operations));
         let boolean_offset_store_resolution = booleans.get(label.id.as_str()).map(|operation| {
-            crate::native::segments::boolean_offset_store_resolution(operation, data_blocks)
+            crate::native::segments::boolean_offset_store_resolution(operation, &offset_columns)
         });
         let boolean_definition = booleans
             .get(label.id.as_str())

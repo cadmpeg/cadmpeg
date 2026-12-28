@@ -7,7 +7,7 @@ use cadmpeg_ir::design::construction::{
     kinds, AxisValue, Construction, ConstructionInput, PlaneValue,
 };
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, SolidOutput, Targets};
+use cadmpeg_ir::design::options::{BodyForm, Boolean, SolidOutput, Targets};
 use cadmpeg_ir::design::selection::Picked;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
@@ -105,17 +105,14 @@ fn source_mode(
 }
 
 pub(in crate::design_v11) fn boolean(op: BodyBoolean) -> Boolean {
-    let apply = |op| Boolean::Apply {
-        op,
-        targets: Some(cadmpeg_ir::design::options::Targets::unread(
-            cadmpeg_ir::design::selection::Anchor::Input,
-        )),
-    };
-    match op {
-        BodyBoolean::NewBody => Boolean::NewBody,
-        BodyBoolean::Join => apply(BooleanOp::Join),
-        BodyBoolean::Cut => apply(BooleanOp::Cut),
-        BodyBoolean::Intersect => apply(BooleanOp::Intersect),
+    match op.boolean_op() {
+        None => Boolean::NewBody,
+        Some(op) => Boolean::Apply {
+            op,
+            targets: Some(cadmpeg_ir::design::options::Targets::unread(
+                cadmpeg_ir::design::selection::Anchor::Input,
+            )),
+        },
     }
 }
 

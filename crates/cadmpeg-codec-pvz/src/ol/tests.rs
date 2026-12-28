@@ -67,7 +67,9 @@ fn the_exact_stream_is_expanded_on_request() {
     };
     assert_eq!(exact.stream_id, STREAM_EXACT_F64);
     assert_eq!(
-        crate::gzip::expand(&ctx, exact.stored).unwrap().window(),
+        cadmpeg_container::compression::inflate_gzip_member(&ctx, exact.stored)
+            .unwrap()
+            .window(),
         stream_index(STREAM_EXACT_F64)
     );
 
