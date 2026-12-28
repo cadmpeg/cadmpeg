@@ -168,7 +168,7 @@ fn append_oriented_wire_curve(
             CurveGeometry::Solved(cache.unwrap_or(SolvedCurveGeometry::Unknown { record: None }));
     }
     ir.geometry
-        .add_constructed_curve(curve, procedural)
+        .add_constructed(curve, procedural)
         .map_err(cadmpeg_core::CodecError::malformed)
 }
 

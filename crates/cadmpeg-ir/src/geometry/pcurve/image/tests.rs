@@ -4,7 +4,7 @@ use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, FRAC_PI_6, PI};
 
 use super::{CurveImage, Departure};
 use crate::eval::admission::EvaluationAdmission::Standard;
-use crate::eval::decode::{curve_point_solved, pcurve_uv, surface_point_solved};
+use crate::eval::decode::{curve_point, pcurve_uv, surface_point};
 use crate::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, EllipseCurve, HyperbolaCurve, LineCurve,
     ParabolaCurve, PlaneSurface, SphereSurface, TorusSurface,
@@ -119,9 +119,8 @@ fn distance(
         .map(|step| {
             let t = f64::from(step) * PI / 6.0;
             let uv = pcurve_uv(Standard, pcurve, t).expect("image").get();
-            let lifted =
-                surface_point_solved(Standard, surface, uv.u, uv.v).expect("surface point");
-            let stated = curve_point_solved(Standard, curve, t).expect("curve point");
+            let lifted = surface_point(Standard, surface, uv.u, uv.v).expect("surface point");
+            let stated = curve_point(Standard, curve, t).expect("curve point");
             lifted.get().distance(stated.get())
         })
         .fold(0.0, f64::max)
@@ -328,7 +327,7 @@ fn piece_ends(line: &LinePcurve, range: [f64; 2], margin: f64) -> Vec<f64> {
                     .get()
             };
             let point = |uv: Point2| {
-                surface_point_solved(Standard, &sphere, uv.u, uv.v)
+                surface_point(Standard, &sphere, uv.u, uv.v)
                     .expect("evaluation")
                     .get()
             };
@@ -604,8 +603,8 @@ fn a_spline_on_a_ruled_surface_follows_its_curve() {
         let curve = SolvedCurveGeometry::Nurbs(curve);
         for t in [0.0, 0.25, 0.5, 1.0] {
             let uv = pcurve_uv(Standard, &pcurve, t).expect("image").get();
-            let lifted = surface_point_solved(Standard, &surface, uv.u, uv.v).expect("point");
-            let stated = curve_point_solved(Standard, &curve, t).expect("point");
+            let lifted = surface_point(Standard, &surface, uv.u, uv.v).expect("point");
+            let stated = curve_point(Standard, &curve, t).expect("point");
             assert!(lifted.get().distance(stated.get()) < 1.0e-12);
         }
     }

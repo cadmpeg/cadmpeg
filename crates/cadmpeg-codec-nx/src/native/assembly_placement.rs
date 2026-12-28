@@ -130,28 +130,11 @@ fn matrix_atom(view: &mut View<'_>) -> Option<f64> {
                 _ => -1.0,
             }
         }
-        0x20..=0x3f | 0xa0..=0xbf => {
-            let mut bytes = view.array::<8>()?;
-            bytes[0] += 0x10;
-            // endian-exception: reconstructed-scalar
-            f64::from_be_bytes(bytes) / 4.0
+        _ => {
+            let atom = crate::om::pattern::PatternAtom::read(view.unread())?;
+            view.skip(atom.raw().len())?;
+            atom.value().get()
         }
-        0x40..=0x5f | 0xc0..=0xdf => {
-            let [first, second, third, fourth] = view.array::<4>()?;
-            let bytes = [
-                first - 0x10,
-                second,
-                third,
-                third,
-                third,
-                third,
-                third,
-                fourth,
-            ];
-            // endian-exception: reconstructed-scalar
-            f64::from_be_bytes(bytes) / 4.0
-        }
-        _ => return None,
     };
     value.is_finite().then_some(value)
 }
@@ -278,10 +261,7 @@ pub(in crate::native) fn assembly_placements(
     };
     let mut records = Vec::new();
     let mut refused = Vec::new();
-    for (relative, bytes) in payload.window().windows(MAGIC_VALUE.len()).enumerate() {
-        if bytes != MAGIC_VALUE {
-            continue;
-        }
+    for relative in crate::om::scan::prefix_matches(payload.window(), &MAGIC_VALUE) {
         let Some(candidate) = payload.child(start + relative, end) else {
             continue;
         };

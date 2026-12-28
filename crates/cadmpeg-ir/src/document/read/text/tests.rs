@@ -76,3 +76,17 @@ fn numbers_read_as_integers_where_they_are_and_past_range_numbers_are_unreadable
         Err(Unreadable::Number(1))
     );
 }
+
+#[test]
+fn negative_zero_reads_as_a_float_like_serde_json() {
+    let text = b"[-0]";
+    let span = Scanner::new(text, 0).value();
+    let parsed = value(text, span, &mut Vec::new()).unwrap();
+    let expected: serde_json::Value = cadmpeg_core::serde_erase::json::from_slice(text).unwrap();
+    assert!(expected[0].is_f64());
+    assert!(
+        parsed[0].is_f64(),
+        "expected float -0.0 like serde_json, got {parsed:?}"
+    );
+    assert_eq!(parsed[0].as_f64().unwrap().to_bits(), (-0.0_f64).to_bits());
+}

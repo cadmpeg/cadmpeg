@@ -520,6 +520,7 @@ fn seed_on_supports(refiner: &Refiner<'_, '_>, point: Point3) -> bool {
             point,
             seed,
             REFINED_CHORD_TOLERANCE_MM,
+            None,
         ) {
             Ok(Some(uv)) => {
                 refiner.seeds.borrow_mut()[slot] = Some(uv.get());
