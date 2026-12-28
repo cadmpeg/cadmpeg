@@ -89,12 +89,9 @@ fn nested_voids(ir: &CadIr) -> (Vec<(usize, usize, usize)>, usize) {
                 else {
                     return None;
                 };
-                let faces = match groups.remove(id)? {
-                    Some(faces) => faces,
-                    None => {
-                        unresolved += 1;
-                        return None;
-                    }
+                let Some(faces) = groups.remove(id)? else {
+                    unresolved += 1;
+                    return None;
                 };
                 Some(Component {
                     shell: *shells.get(id)?,

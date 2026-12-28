@@ -1626,33 +1626,32 @@ fn decode_result(
         }
     }
     crate::assemble::state_loopless_faces(&mut ir, &mut body.losses);
-    if scan.preview_unreadable {
-        body.losses.push(
-            CatiaLossCode::MetadataPreviewUnreadable.note(
-                "the outer CATPreview stream holds non-zero bytes whose JPEG could not be read",
-            ),
-        );
-    }
-    if scan.summary_ambiguous {
-        body.losses.push(CatiaLossCode::SourceSummaryAmbiguous.note(
-            "outer CATPropertySets streams store conflicting document summaries; none was kept",
-        ));
-    }
-    if scan.nested_store_bounded {
-        body.losses
-            .push(CatiaLossCode::SourceNestedStoreBounded.note(
-            "the nested-store scan stopped at its read allowance and skipped a candidate stream",
-        ));
-    }
-    if scan.outer_stream_ambiguities > 0 {
-        body.losses
-            .push(CatiaLossCode::SourceOuterStreamAmbiguous.note_count(
-                scan.outer_stream_ambiguities,
-                format!(
-                    "{} outer stream name(s) have more than one descriptor",
-                    scan.outer_stream_ambiguities
-                ),
-            ));
+    for &note in &scan.scan_notes {
+        match note {
+            crate::container::ScanNote::PreviewUnreadable => {
+                body.losses
+                    .push(CatiaLossCode::MetadataPreviewUnreadable.note(
+                    "the outer CATPreview stream holds non-zero bytes whose JPEG could not be read",
+                ));
+            }
+            crate::container::ScanNote::SummaryAmbiguous => {
+                body.losses.push(CatiaLossCode::SourceSummaryAmbiguous.note(
+                    "outer CATPropertySets streams store conflicting document summaries; none was kept",
+                ));
+            }
+            crate::container::ScanNote::NestedStoreBounded => {
+                body.losses.push(CatiaLossCode::SourceNestedStoreBounded.note(
+                    "the nested-store scan stopped at its read allowance and skipped a candidate stream",
+                ));
+            }
+            crate::container::ScanNote::OuterStreamAmbiguous(count) => {
+                body.losses
+                    .push(CatiaLossCode::SourceOuterStreamAmbiguous.note_count(
+                        count,
+                        format!("{count} outer stream name(s) have more than one descriptor"),
+                    ));
+            }
+        }
     }
     if !ctx.container_only() {
         if let Some(preview) = &scan.preview {

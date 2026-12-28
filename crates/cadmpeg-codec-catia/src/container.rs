@@ -813,6 +813,14 @@ pub(crate) struct Census {
     pub(crate) e5_markers: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ScanNote {
+    PreviewUnreadable,
+    SummaryAmbiguous,
+    NestedStoreBounded,
+    OuterStreamAmbiguous(usize),
+}
+
 pub(crate) struct ContainerScan<'a> {
     pub(crate) data: Cow<'a, [u8]>,
     /// Outer directory offset (big-endian, from `+8`).
@@ -825,16 +833,9 @@ pub(crate) struct ContainerScan<'a> {
     main_data_stream: Option<MainDataStream>,
     /// Exact JPEG preview extracted from the outer `CATPreview` stream.
     pub(crate) preview: Option<PreviewImage>,
-    /// True when `CATPreview` contains non-zero bytes whose JPEG could not be read.
-    pub(crate) preview_unreadable: bool,
     /// Unique document summary information from outer `CATPropertySets`.
     pub(crate) summary: Option<property_sets::SummaryInformation>,
-    /// True when outer `CATPropertySets` streams hold conflicting summaries.
-    pub(crate) summary_ambiguous: bool,
-    /// True when the nested-store scan skipped a candidate at its read budget.
-    pub(crate) nested_store_bounded: bool,
-    /// Count of outer stream names listed by more than one descriptor.
-    pub(crate) outer_stream_ambiguities: usize,
+    pub(crate) scan_notes: Vec<ScanNote>,
     pub(crate) external_references: Vec<ExternalReference>,
     pub(crate) document_name: Option<String>,
     pub(crate) finjpl_segments: Vec<FinjplSegment>,
@@ -2009,6 +2010,20 @@ pub(crate) fn scan_bytes<'a>(
         &outer_container_inventory.declared_classes,
         || inner.as_ref().is_some_and(catalogs_part_stream),
     );
+    let mut scan_notes = Vec::new();
+    if preview_unreadable {
+        scan_notes.push(ScanNote::PreviewUnreadable);
+    }
+    if summary_ambiguous {
+        scan_notes.push(ScanNote::SummaryAmbiguous);
+    }
+    if nested_store_bounded {
+        scan_notes.push(ScanNote::NestedStoreBounded);
+    }
+    if outer_stream_ambiguities > 0 {
+        scan_notes.push(ScanNote::OuterStreamAmbiguous(outer_stream_ambiguities));
+    }
+
     Ok(ContainerScan {
         data,
         outer_dir_offset,
@@ -2018,11 +2033,8 @@ pub(crate) fn scan_bytes<'a>(
         brep,
         main_data_stream,
         preview,
-        preview_unreadable,
         summary,
-        summary_ambiguous,
-        nested_store_bounded,
-        outer_stream_ambiguities,
+        scan_notes,
         external_references: storage.external_references,
         document_name: storage.document_name,
         finjpl_segments,
