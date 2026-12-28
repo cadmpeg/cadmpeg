@@ -36,7 +36,7 @@ impl<'a> LazyRelation<'a> {
     }
 
     fn members(&self, owner: i64) -> Option<&'a [i64]> {
-        self.by_owner.sole(owner).map(|r| r.member_refs.as_slice())
+        self.by_owner.members(owner)
     }
 
     fn sole_owner(&self, member: i64) -> Option<i64> {
