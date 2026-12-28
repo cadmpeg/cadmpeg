@@ -3325,6 +3325,67 @@ mod tests {
         );
     }
 
+    #[test]
+    fn untrimmed_legacy_edge_joins_the_grouped_vertex_at_its_point() {
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let domain = finite_interval([0.0, 1.0]);
+        let mut raw = RawBrep::default();
+        raw.trims.push(RawBrepTrim {
+            index: 0,
+            curve: Some(0),
+            proxy_domain: domain,
+            edge: Some(0),
+            vertices: [0, 0],
+            reversed_3d: false,
+            trim_type: RawTrimKind::Boundary,
+            iso: RawTrimIso::None,
+            loop_index: 0,
+            tolerances: [0.0, 0.0],
+            domain,
+            proxy_reversed: false,
+            reserved: Vec::new(),
+            legacy_tolerances: [0.0, 0.0],
+            source_range: 0..0,
+        });
+        raw.loops.push(RawBrepLoop {
+            index: 0,
+            trims: vec![0],
+            loop_type: RawLoopKind::Outer,
+            face: 0,
+            source_range: 0..0,
+        });
+        let mut curves = vec![
+            super::LegacyEdgeCurve {
+                offset: 0,
+                domain,
+                endpoints: [[1.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+            },
+            super::LegacyEdgeCurve {
+                offset: 1,
+                domain,
+                endpoints: [[1.0, 0.0, 0.0], [2.0, 0.0, 0.0]],
+            },
+            super::LegacyEdgeCurve {
+                offset: 2,
+                domain,
+                endpoints: [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            },
+        ];
+        let mut warnings = crate::loss::Diagnostics::new();
+        super::legacy_topology(&ctx, 0, &mut curves, &mut raw, &mut warnings)
+            .expect("legacy topology");
+        let shared = raw.edges[0].vertices[0];
+        assert_eq!(raw.edges[0].vertices, [shared, shared]);
+        assert_eq!(
+            raw.vertices[usize::try_from(shared).expect("vertex index")].point,
+            super::CoordinateLane::Derived([1.0, 0.0, 0.0])
+        );
+        assert_eq!(raw.edges[1].vertices[0], shared);
+        assert_ne!(raw.edges[1].vertices[1], shared);
+        assert_ne!(raw.edges[2].vertices[0], shared);
+        assert_eq!(raw.vertices.len(), 4);
+    }
+
     fn degenerate_trim_raw(trim_type: RawTrimKind, curve: Option<i32>) -> RawBrep {
         let interval = finite_interval([0.0, 1.0]);
         RawBrep {
