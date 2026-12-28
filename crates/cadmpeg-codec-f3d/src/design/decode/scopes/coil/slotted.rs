@@ -70,11 +70,13 @@ pub(super) fn read(
         return None;
     }
     let bytes = bytes.get(..paired_at)?;
-    let at = |offset: usize| start.checked_add(offset);
-    let left_hand_at = at(prologue::LEFT_HAND)?;
-    if empty_prologue_end(bytes, start)? != left_hand_at {
-        return None;
-    }
+    let left_hand_at = empty_prologue_end(bytes, start)?;
+    let omitted = start
+        .checked_add(prologue::LEFT_HAND)?
+        .checked_sub(left_hand_at)?;
+    // Each field lies before its prefixed offset by the length of the prefix
+    // word that the prologue omits.
+    let at = |offset: usize| start.checked_add(offset)?.checked_sub(omitted);
     let clockwise = match bytes.get(left_hand_at)? {
         0 => true,
         1 => false,

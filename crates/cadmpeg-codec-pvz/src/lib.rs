@@ -94,7 +94,7 @@ impl CodecBackend for PvzCodec {
         decoded.ir.state_root_definition(
             ctx,
             crate::ids::document(),
-            cadmpeg_ir::products::ExternalDocument::default(),
+            cadmpeg_ir::ExternalDocument::default(),
         )?;
         Ok(decoded)
     }

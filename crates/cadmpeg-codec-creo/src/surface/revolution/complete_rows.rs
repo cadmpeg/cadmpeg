@@ -114,6 +114,27 @@ fn read_envelope(body: &[u8]) -> Option<(Envelope, usize)> {
     Some((envelope, skip_optional_ref(body, end)?))
 }
 
+/// The length of an envelope that a prototype record of its own family follows.
+pub(in crate::surface) fn envelope_len_before_prototype(
+    kind: SurfaceKind,
+    body: &[u8],
+) -> Option<usize> {
+    let labels: &[&[u8]] = match kind {
+        SurfaceKind::Cone => &[b"\xe0\x00srf_prim_ptr(cone)\0"],
+        SurfaceKind::TorusOrSphere => &[
+            b"\xe0\x00srf_prim_ptr(torus)\0",
+            b"\xe0\x00srf_prim_ptr(sphere)\0",
+        ],
+        _ => return None,
+    };
+    let (_, end) = read_envelope(body)?;
+    let record = body.get(end..)?;
+    labels
+        .iter()
+        .any(|label| record.starts_with(label))
+        .then_some(end)
+}
+
 fn read_frame(body: &[u8], offset: usize) -> Option<(Frame, usize)> {
     let (slots, end) = run::<12>(body, offset)?;
     scalar::rotation_plane_axes(&slots)?;

@@ -11,9 +11,10 @@ use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::drawings::{
-    Drawing, DrawingDefinition, DrawingId, DrawingSet, Placed, ProjectionAngle, SetSheet, Sheet,
-    SheetSize, View,
+    Drawing, DrawingDefinition, DrawingSet, Placed, ProjectionAngle, SetSheet, Sheet, SheetSize,
+    View,
 };
+use cadmpeg_ir::ids::DrawingId;
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteVector;

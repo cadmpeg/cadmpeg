@@ -27,11 +27,12 @@ use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::{CadIr, Model};
 use cadmpeg_ir::hash::sha256_hex;
 use cadmpeg_ir::ids::{AttributeId, IdentityKey, ProductDefinitionId, UnknownId};
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
+use cadmpeg_ir::products::{ProductDefinition, ProductDefinitionKind};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{
     dropped_with, Cause, DecodeParts, GivenUpPart, GivenUpRecord, Part,
 };
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{AnnotationBuilder, SourceFidelity, UnknownRecord};
 

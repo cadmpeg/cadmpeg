@@ -239,7 +239,7 @@ mod stored_loop_cap;
 mod stored_rings;
 mod text_picks;
 mod transition_check;
-use transition_check::Checked;
+use transition_check::{Checked, ShownBy};
 
 #[derive(Clone, Copy)]
 pub(crate) struct ExtrudeProfileResolution<'a> {
@@ -573,8 +573,14 @@ fn changed_material_profile(
         let operand = scope
             .extrude_profile()
             .filter(|operand| operand.planar_region_selection().is_some());
-        let checked =
-            transition_check::of_extrude(&shown, operand, scope, sketch, selection, scoped)?;
+        let checked = transition_check::of_extrude(
+            &shown,
+            operand,
+            scope,
+            sketch,
+            (selection, ShownBy::Material),
+            scoped,
+        )?;
         let contradicts_rings = match checked {
             Checked::Agrees => false,
             Checked::Assumed(assumed) if assumed == shown => false,
@@ -1752,7 +1758,7 @@ fn bind_one_extrude_profile_selection_indexed(
                                         unresolved_region_operand,
                                         scope,
                                         sketch,
-                                        curve_resolution,
+                                        (curve_resolution, ShownBy::Faces),
                                         scoped_resolution,
                                     )?
                                 } else {

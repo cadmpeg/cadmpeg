@@ -8,11 +8,11 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::TessellationId;
 use cadmpeg_ir::ids::{CurveId, OccurrenceId, PointId, SurfaceId};
 use cadmpeg_ir::pmi::PmiTarget;
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::tessellation::TessellationId;
 
 use super::super::source_entities::{source_entities, topology_entities, SourceEntity};
 use super::super::topology::TopologyData;

@@ -103,9 +103,7 @@ fn cone_chordal_display_list_uses_analytic_normal_for_ownership() {
     );
     ir.model.tessellations.push(
         Tessellation::new(
-            mint::<cadmpeg_ir::tessellation::TessellationId>(
-                "synthetic:test:tessellation#cone-cache-mesh",
-            ),
+            mint::<cadmpeg_ir::ids::TessellationId>("synthetic:test:tessellation#cone-cache-mesh"),
             cadmpeg_ir::tessellation::TessellationMesh::from_list_lanes(
                 vertices,
                 vec![[0, 1, 2]],

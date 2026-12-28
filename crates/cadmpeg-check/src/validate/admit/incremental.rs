@@ -181,7 +181,7 @@ impl AdmittedState {
     pub(crate) fn rewind(
         &mut self,
         ir: &CadIr,
-        checkpoint: &crate::draft::ModelCheckpoint,
+        checkpoint: &crate::checkpoint::ModelCheckpoint,
     ) -> Result<(), CodecError> {
         macro_rules! remove_suffix {
             ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {$(

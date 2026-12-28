@@ -49,11 +49,13 @@ use super::{selections, sketch};
 use crate::design::datum::entity_scopes::EntityScopes;
 use crate::design::decode::meta::{
     classify_origin_entity, component_origins, is_construction_axis_entity,
-    is_construction_plane_entity, sole_origin, OriginClassification, OriginEntity,
+    is_construction_plane_entity, registers_one_component, sole_origin, OriginClassification,
+    OriginEntity,
 };
 use crate::design::decode::operands::work_constructions::TRACKED_ENTITY_IDENTITY_TYPE_GUID;
 use crate::design::face_resolve::placement_origin;
 use cadmpeg_core::decode::unique_index;
+use cadmpeg_f3d_native::history_records::same_axis_line_within;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::bodies::by_entity::BodyRows;
 use cadmpeg_f3d_native::records::canvas::DesignCanvasImage;
@@ -82,7 +84,7 @@ use cadmpeg_f3d_native::records::feature::swept_selection::{
 };
 use cadmpeg_f3d_native::records::feature::thread::DesignThreadConstruction;
 use cadmpeg_f3d_native::records::inline_mesh::DesignInlineMesh;
-use cadmpeg_f3d_native::records::mesh::DesignMeshBody;
+use cadmpeg_f3d_native::records::mesh::{DesignMeshBody, DesignOccurrenceKey};
 use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 use cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction;
 use cadmpeg_f3d_native::records::sheet_metal_settings::DesignSheetMetalSettings;
@@ -275,6 +277,9 @@ pub(super) struct Read<'a> {
     pub(super) unordered_sketches: BTreeSet<SketchId>,
     pub(super) unordered_profile_entities: BTreeSet<SketchEntityId>,
     pub(super) sketch_components: FastMap<SketchId, ProductDefinitionId>,
+    /// The model owner of each feature of an archive member, which states no
+    /// component.
+    pub(super) member_owners: HashMap<FeatureId, ProductDefinitionId>,
     sketch_entities: HashMap<&'a str, Option<PickTarget>>,
     planar_entities: &'a [SketchEntity<Planar>],
     sketch_planes: FastMap<&'a SketchId, Option<FrameValue>>,
@@ -289,7 +294,11 @@ pub(super) struct Read<'a> {
 pub(super) struct LimitReach {
     pub(super) context: Option<PickContext>,
     pub(super) placement: Option<Transform>,
-    pub(super) own_confirmed: bool,
+    /// Whether the first path leads to the component that the feature works in.
+    /// `None` where that component does not read.
+    pub(super) own_confirmed: Option<bool>,
+    /// Whether the path leads to the component that a reader takes for the feature.
+    pub(super) own_stated: bool,
 }
 
 pub(super) struct ProfileReach {
@@ -769,6 +778,7 @@ impl<'a> Read<'a> {
             unordered_sketches: BTreeSet::new(),
             unordered_profile_entities: BTreeSet::new(),
             sketch_components: FastMap::default(),
+            member_owners: HashMap::new(),
             sketch_entities: unique_index(planar.chain(spatial)),
             planar_entities: &sketches.entities,
             sketch_planes: sketches
@@ -1437,6 +1447,42 @@ impl<'a> Read<'a> {
         }
     }
 
+    /// Whether the members of `group` each state one face with its geometry, and
+    /// these faces are the native faces of `picks`.
+    pub(super) fn members_state(
+        &self,
+        scope: &'a DesignParameterScope,
+        group: &DesignConstructionOperandGroup,
+        picks: &[Picked],
+    ) -> bool {
+        let own = group
+            .members()
+            .iter()
+            .map(|member| {
+                let operand = self.face(scope, member.value)?;
+                let [slot] = operand.resolved_face_slots.as_slice() else {
+                    return None;
+                };
+                self.face_witness(scope, member.value)?;
+                Some(NativeNameValue::Integers(vec![*slot]))
+            })
+            .collect::<Option<Vec<_>>>();
+        let stated = |value: &NativeNameValue| {
+            picks.iter().any(|pick| {
+                pick.native
+                    .as_ref()
+                    .is_some_and(|name| name.value == *value)
+            })
+        };
+        own.is_some_and(|own| {
+            let distinct = own
+                .iter()
+                .enumerate()
+                .all(|(at, value)| !own[..at].contains(value));
+            distinct && own.len() == picks.len() && own.iter().all(stated)
+        })
+    }
+
     fn source_move_faces(&self, scope: &'a DesignParameterScope) -> Option<Vec<Picked>> {
         use crate::history::face_motion::FaceMotion;
         use cadmpeg_f3d_native::history_records::states::{
@@ -1616,6 +1662,10 @@ impl<'a> Read<'a> {
         places.pick_context(definition, component, Some(target))
     }
 
+    pub(super) fn definition(&self) -> &'a ProductDefinitionId {
+        self.scope.definition
+    }
+
     pub(super) fn limit_face(
         scope: &'a DesignParameterScope,
         group: &DesignConstructionOperandGroup,
@@ -1630,21 +1680,23 @@ impl<'a> Read<'a> {
         &self,
         limit: &DesignExtrudeLimitFace,
         component: Option<&ProductDefinitionId>,
+        owner: Option<&ProductDefinitionId>,
     ) -> Option<LimitReach> {
-        self.place_reach((&limit.own, &limit.target), component)
+        self.place_reach((&limit.own, &limit.target), component, owner)
     }
 
     pub(super) fn place_reach(
         &self,
         (own, target): (&DesignOccurrencePlace, &DesignOccurrencePlace),
         component: Option<&ProductDefinitionId>,
+        owner: Option<&ProductDefinitionId>,
     ) -> Option<LimitReach> {
         let Scope {
             definition, places, ..
         } = self.scope;
         let own = places.named(&own.keys, definition)?;
         let target = places.named(&target.keys, definition)?;
-        Some(self.reach_between(own, target, component))
+        Some(self.reach_between(own, target, component, owner))
     }
 
     /// As [`Self::limit_reach`], also for an occurrence that another component
@@ -1653,13 +1705,14 @@ impl<'a> Read<'a> {
         &self,
         face: &DesignExtrudeLimitFace,
         component: Option<&ProductDefinitionId>,
+        owner: Option<&ProductDefinitionId>,
     ) -> Option<LimitReach> {
         let Scope {
             definition, places, ..
         } = self.scope;
         let own = places.named_since(&face.own.keys, definition)?;
         let target = places.named_since(&face.target.keys, definition)?;
-        Some(self.reach_between(own, target, component))
+        Some(self.reach_between(own, target, component, owner))
     }
 
     fn reach_between(
@@ -1667,6 +1720,7 @@ impl<'a> Read<'a> {
         own: NamedPlace<'_>,
         target: NamedPlace<'_>,
         component: Option<&ProductDefinitionId>,
+        owner: Option<&ProductDefinitionId>,
     ) -> LimitReach {
         let Scope {
             definition, places, ..
@@ -1676,12 +1730,13 @@ impl<'a> Read<'a> {
             .zip(target.placement)
             .and_then(|(own, target)| own.try_inverse_affine().ok()?.compose(target).ok());
         let home = component.unwrap_or(definition);
-        let own_confirmed = own.definition == home;
-        let same_place = !own_confirmed || own.path == target.path;
+        let own_stated = own.definition == home;
+        let own_confirmed = owner.map(|owner| own.definition == owner);
+        let same_place = !own_stated || own.path == target.path;
         let context = if target.definition == home && same_place {
             None
         } else {
-            let own = if own_confirmed {
+            let own = if own_stated {
                 Some(own.path)
             } else if home == definition {
                 Some(OccurrencePath(Vec::new()))
@@ -1694,6 +1749,7 @@ impl<'a> Read<'a> {
             context,
             placement,
             own_confirmed,
+            own_stated,
         }
     }
 
@@ -1819,6 +1875,42 @@ impl<'a> Read<'a> {
             picked: places.source.placement_in(&places.own)?,
             present,
         })
+    }
+
+    /// Whether the two paths of `places` lead to the model owner of `scope` and
+    /// to the model owner of the Sketch of each of `picks`, in the document of
+    /// `scope`. `None` where a path or an owner does not read and nothing
+    /// contradicts the paths. A pick that names no Sketch contradicts them.
+    pub(super) fn member_places_confirmed(
+        &self,
+        scope: &DesignParameterScope,
+        places: &DesignProfilePlaces,
+        owner: Option<&ProductDefinitionId>,
+        picks: &[Picked],
+    ) -> Option<bool> {
+        let sketches = picks
+            .iter()
+            .map(|pick| self.picked_sketch(pick))
+            .collect::<Option<Vec<_>>>();
+        let Some(sketches) = sketches else {
+            return Some(false);
+        };
+        let document = cadmpeg_f3d_native::ids::document_prefix(&scope.id);
+        let root = self.scope.definitions.get(document)?;
+        let held = self.scope.places;
+        let leads = |keys: &[DesignOccurrenceKey], owner: Option<&ProductDefinitionId>| {
+            Some(held.named_since(keys, root)?.definition == owner?)
+        };
+        let sketches = sketches
+            .into_iter()
+            .map(|sketch| leads(&places.source.keys, self.sketch_components.get(sketch)));
+        let led = std::iter::once(leads(&places.own.keys, owner))
+            .chain(sketches)
+            .collect::<Vec<_>>();
+        if led.contains(&Some(false)) {
+            return Some(false);
+        }
+        (!led.contains(&None)).then_some(true)
     }
 
     pub(super) fn combine_tools(
@@ -2001,6 +2093,7 @@ impl<'a> Read<'a> {
             return match self
                 .work_plane(scope, selection)
                 .or_else(|| self.work_point(scope, selection))
+                .or_else(|| self.work_axis(scope, selection.primary_identity))
             {
                 Some(datum) => self.datum(datum).map(|pick| pick.target),
                 None => self
@@ -2067,7 +2160,53 @@ impl<'a> Read<'a> {
             .planar_entities
             .iter()
             .find(|entity| entity.id == *id)?;
-        let frame = self.sketch_planes.get(&entity.sketch)?.as_ref()?;
+        self.placed_axis(&entity.sketch, curve)
+    }
+
+    /// The only line of the Sketch `sketch` that lies on `axis`.
+    pub(super) fn sole_line_on(
+        &self,
+        sketch: &SketchId,
+        axis: &AxisValue,
+    ) -> Option<SketchEntityId> {
+        let mut lines = self.planar_entities.iter().filter(|entity| {
+            let curve = match &entity.definition {
+                EntityDefinition::Free(curve) => Some(curve),
+                EntityDefinition::Defined { solved, .. } => solved.as_ref(),
+            };
+            entity.sketch == *sketch
+                && curve
+                    .filter(|curve| matches!(curve, PlanarCurve::Line { .. }))
+                    .and_then(|curve| self.placed_axis(sketch, curve))
+                    .is_some_and(|line| {
+                        same_axis_line_within(
+                            (line.origin.get(), line.direction),
+                            (axis.origin.get(), axis.direction),
+                            self.tolerances.linear.get(),
+                        )
+                    })
+        });
+        let line = lines.next()?;
+        lines.next().is_none().then(|| line.id.clone())
+    }
+
+    /// The direction of the work axis that `pick` names.
+    pub(super) fn datum_direction(&self, pick: &Picked) -> Option<Vector3> {
+        let PickTarget::Datum { feature, .. } = &pick.target else {
+            return None;
+        };
+        let axis = self
+            .index
+            .records
+            .design_parameter_scopes
+            .iter()
+            .filter(|scope| scope.kind() == DesignFeatureKind::WorkAxis)
+            .find(|scope| crate::record_ids::neutral_feature_id(scope) == *feature)?;
+        crate::design::datum::axis::direction(axis).map(Vector3::from)
+    }
+
+    fn placed_axis(&self, sketch: &SketchId, curve: &PlanarCurve) -> Option<AxisValue> {
+        let frame = self.sketch_planes.get(sketch)?.as_ref()?;
         let place = |point: cadmpeg_ir::math::Point2| FinitePoint3::new(frame.model_point(point));
         match curve {
             PlanarCurve::Circle { center, .. } | PlanarCurve::Arc { center, .. } => {
@@ -2442,6 +2581,13 @@ impl<'a> Read<'a> {
             .is_some_and(|origin| !origin.is_empty())
     }
 
+    /// Whether the type table registers one component in the stream of `scope`, so
+    /// that its numbers have one frame.
+    pub(super) fn registers_one_component(&self, scope: &DesignParameterScope) -> bool {
+        native_stream(&scope.id)
+            .is_some_and(|stream| registers_one_component(self.index.design_types, stream))
+    }
+
     fn directed_entity(
         &self,
         scope: &'a DesignParameterScope,
@@ -2725,7 +2871,7 @@ impl<'a> Read<'a> {
         group: &DesignConstructionOperandGroup,
     ) -> Option<PlaneValue> {
         if let Some(limit) = Self::limit_face(scope, group) {
-            if self.limit_reach(limit, None).is_some() {
+            if self.limit_reach(limit, None, None).is_some() {
                 let placement = limit.target.placement_in(&limit.own)?;
                 let plane = plane_outward(&limit.face)?;
                 return Some(PlaneValue {
@@ -3650,6 +3796,47 @@ mod tests {
                 }
             },
         );
+    }
+
+    #[test]
+    fn members_state_a_moved_set_that_they_name_face_by_face() {
+        let mut stored = face_extrude_after_state_4();
+        let second_face = DesignInputEntity {
+            slot: 8,
+            ..stored.input_states[0].entities[0].clone()
+        };
+        stored.input_states[0].entities.push(second_face);
+        let mut without_geometry = stored.clone();
+        without_geometry.input_states.clear();
+        let pair = group(1, 120, &[121, 122], DesignOperandRole::FACES);
+        let picks = |slots: &[i64]| -> Vec<Picked> {
+            slots
+                .iter()
+                .map(|slot| named(PickTarget::Native { within: None }, *slot))
+                .collect()
+        };
+        for (second, stored, moved, expected) in [
+            (8, &stored, &[7, 8][..], true),
+            (8, &stored, &[8, 7], true),
+            (8, &stored, &[7, 9], false),
+            (8, &stored, &[7], false),
+            (8, &stored, &[7, 8, 9], false),
+            (7, &stored, &[7, 8], false),
+            (8, &without_geometry, &[7, 8], false),
+        ] {
+            let mut document = Document::new([stored.clone()]);
+            for operand in [face_operand(121, 7), face_operand(122, second)] {
+                document.records.design_face_operands.push(operand);
+            }
+            with_read(&document, &BTreeSet::new(), |read| {
+                let scope = &document.records.design_parameter_scopes[0];
+                assert_eq!(
+                    read.members_state(scope, &pair, &picks(moved)),
+                    expected,
+                    "{second} {moved:?}"
+                );
+            });
+        }
     }
 
     #[test]
