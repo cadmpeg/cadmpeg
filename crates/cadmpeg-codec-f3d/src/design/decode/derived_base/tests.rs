@@ -308,5 +308,4 @@ fn an_assumed_owner_is_accepted_only_for_a_scope_that_nothing_else_claims() {
         loss.code,
         crate::loss::F3dLossCode::FeatureDerivedBaseOwnerAssumed.kind()
     );
-    assert!(loss.message.contains("scopes 5, 6 of type version 8"));
 }

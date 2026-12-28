@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 
-use super::{before, scope_history, Entry, History, Kind, Moves, Part, Role, Tail};
+use super::{before, scope_history, Entry, History, Kind, Moves, Part, Tail};
 use crate::design_v11::records::Records;
 use cadmpeg_f3d_native::ids::{native_stream, DEFAULT_STREAM};
 use cadmpeg_f3d_native::records::feature::component_item::can_change_bodies;
@@ -49,7 +49,6 @@ pub(super) struct Items<'a> {
     /// The scopes that each item is only assumed to own (DR-122).
     assumed: HashMap<(&'a str, u64), Vec<Owned<'a>>>,
     /// The histories in which no assumed scope gives a state.
-    refused: BTreeSet<usize>,
     pub(super) unread: BTreeMap<usize, String>,
 }
 
@@ -222,15 +221,8 @@ impl<'a> Items<'a> {
                 return Ok(Some(found));
             }
             if !self.assumed.is_empty() {
-                let refused = |history: &usize| known(history) || self.refused.contains(history);
-                if !unread.keys().all(refused) {
-                    if self.refused.is_empty() {
-                        self.refused.extend(unread.into_keys());
-                    } else {
-                        self.assumed.clear();
-                    }
-                    continue;
-                }
+                self.assumed.clear();
+                continue;
             }
             self.unread.extend(unread);
             readings += 1;
@@ -275,58 +267,57 @@ impl<'a> Items<'a> {
         }
     }
 
-    /// Gives each item without a state those of the scopes that it is only assumed
-    /// to own, in each history where they meet the states of the other items.
+    /// Gives one item without a state those of the scopes that it is only assumed to
+    /// own. Each state must be the one that its history has at the item without them,
+    /// no earlier item has a state, and where an earlier item can have one, a later item
+    /// has a state, so that the reading of no other item changes.
     pub(super) fn supplement(
         &self,
         entries: &mut [Entry<'_>],
+        heads: &[Option<i64>],
         histories: &[History<'_>],
         body_states: &BTreeSet<String>,
     ) {
-        let mut after = vec![Vec::<Option<i64>>::new(); histories.len()];
-        for part in entries.iter().rev().flat_map(|entry| entry.kind.parts()) {
-            after[part.history].push(part.previous);
+        if self.assumed.is_empty() {
+            return;
         }
-        let mut before = vec![None::<i64>; histories.len()];
-        for entry in entries {
-            for part in entry.kind.parts() {
-                after[part.history].pop();
-                before[part.history] = Some(part.state);
+        let mut at = vec![None::<Option<i64>>; histories.len()];
+        for part in entries.iter().flat_map(|entry| entry.kind.parts()) {
+            at[part.history].get_or_insert(part.previous);
+        }
+        let holds = |part: &Part| {
+            part.previous.is_some()
+                && at[part.history].unwrap_or(heads[part.history]) == Some(part.state)
+        };
+        let last = entries.iter().rposition(|entry| {
+            !entry.stateless && (entry.kind == Kind::NoState || entry.kind.parts().next().is_some())
+        });
+        let first = entries.iter().position(|entry| !entry.stateless);
+        for (index, entry) in entries
+            .iter_mut()
+            .enumerate()
+            .take_while(|(_, entry)| !entry.evaluated() && entry.kind.parts().next().is_none())
+        {
+            if last.is_none_or(|last| last < index) && first.is_some_and(|first| first < index) {
+                return;
             }
-            let without_state = entry.kind == Kind::Tailless
-                || entry.kind == Kind::NoState && entry.role == Role::Outside;
-            if entry.stateless || !without_state || entry.open.is_some() {
+            if entry.stateless || entry.kind != Kind::Tailless || entry.open.is_some() {
                 continue;
             }
             let Some(owned) = self.assumed.get(&(entry.stream, entry.record)) else {
                 continue;
             };
-            let (parts, mut open) = self.parts(&entry.kind, owned, histories, body_states);
-            let (parts, apart) = parts
-                .into_iter()
-                .filter(|part| part.previous != Some(part.state))
-                .partition::<Vec<_>, _>(|part| {
-                    !self.refused.contains(&part.history)
-                        && joins(before[part.history], *part, after[part.history].last())
-                });
-            if parts.is_empty() {
+            let (parts, open) = self.parts(&entry.kind, owned, histories, body_states);
+            if parts.is_empty() || !open.is_empty() || !parts.iter().all(holds) {
                 continue;
-            }
-            open.extend(apart.iter().map(|part| {
-                format!(
-                    "the other states of {} do not hold with state {}",
-                    histories[part.history].blob.stream, part.state
-                )
-            }));
-            for part in &parts {
-                before[part.history] = Some(part.state);
             }
             entry.kind = Kind::Owned {
                 parts,
-                open: (!open.is_empty()).then(|| joined(open)),
+                open: None,
                 assumed: true,
             };
             entry.moves = Moves::of(entry.role, &entry.kind, !histories.is_empty());
+            return;
         }
     }
 
@@ -382,14 +373,6 @@ impl<'a> Items<'a> {
         }
         (parts, open)
     }
-}
-
-/// Whether the state `before` of the last earlier item in the history of `part`
-/// and the state before the next item in it, `after`, do not contradict `part`.
-fn joins(before: Option<i64>, part: Part, after: Option<&Option<i64>>) -> bool {
-    part.previous.is_some()
-        && part.previous >= before
-        && after.is_none_or(|after| *after >= Some(part.state))
 }
 
 fn joined(reasons: BTreeSet<String>) -> String {

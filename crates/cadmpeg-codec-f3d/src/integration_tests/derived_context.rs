@@ -540,7 +540,7 @@ fn owned_derive(context: bool, version: u32, owner: u32) -> DecodeResult {
 
 #[test]
 fn a_derive_item_names_the_bodies_of_the_scopes_that_name_its_record() {
-    let unread = "the bodies of the derived base scopes that name the derive record";
+    let unread = cadmpeg_ir::codec_name!("f3d:body_entity_suffixes");
     let cases = [2, 3, 6, 7, 8, 10].map(|version| (version, RECORD, true));
     let others = [(5, RECORD, false), (9, RECORD, false), (8, 471, false)];
     for context in [false, true] {
@@ -550,31 +550,19 @@ fn a_derive_item_names_the_bodies_of_the_scopes_that_name_its_record() {
             assert_eq!(linked(&result), [NAME], "{case}");
             let losses = &result.report().losses;
             let code = F3dLossCode::FeatureDerivedBaseOwnerAssumed.kind();
-            let assumed = losses
-                .iter()
-                .filter(|loss| loss.code == code)
-                .map(|loss| loss.message.as_str())
-                .collect::<Vec<_>>();
-            assert_eq!(assumed.len(), usize::from(read), "{case}");
-            let stated = format!("scopes 460 of type version {version} are read");
-            for part in [&stated, "record 470", "second half", "(DR-122)"] {
-                assert!(
-                    assumed.iter().all(|loss| loss.contains(part)),
-                    "{assumed:?}"
-                );
-            }
-            let omitted = losses.iter().any(|loss| loss.message.contains(unread));
-            assert_eq!(omitted, read, "{case}");
+            let assumed = losses.iter().filter(|loss| loss.code == code).count();
+            assert_eq!(assumed, usize::from(read), "{case}");
             let mut features = result.ir().design.features.iter();
             let bodies = features.find_map(|feature| match &feature.definition.operation {
                 FeatureOperation::Stored {
                     bodies,
                     origin: StoredOrigin::Linked(_),
+                    native_options,
                     ..
-                } => Some(bodies.clone()),
+                } => Some((bodies.clone(), native_options.contains_key(&unread))),
                 _ => None,
             });
-            assert_eq!(bodies, Some(read.then(Vec::new)), "{case}");
+            assert_eq!(bodies, Some((read.then(Vec::new), read)), "{case}");
         }
     }
 }

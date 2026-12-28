@@ -233,6 +233,65 @@ fn assumed_result_bodies_select_a_history_only_where_nothing_else_does() {
 }
 
 #[test]
+fn assumed_result_bodies_take_no_history_from_the_reading_without_them() {
+    let bindings = [binding(89, "b"), binding(90, "b"), binding(92, "a")];
+    let others = [vec![], vec![88], vec![89], vec![92], vec![89, 92]];
+    let own = F3dLossCode::DerivedBaseHistoryAssumed.kind();
+    let mut gained = 0;
+    for sources in [&['a'][..], &['b'], &['a', 'b'], &['a', 'b', 'c']] {
+        let histories = sources
+            .iter()
+            .map(|source| history(&source.to_string()))
+            .collect::<Vec<_>>();
+        for others in &others {
+            for results in [&[88][..], &[89], &[92], &[89, 90], &[89, 92]] {
+                for identified in [None, Some("a"), Some("b")] {
+                    let read = |assumed: bool| {
+                        let first = scope(70, |scope| {
+                            scope.identity_history =
+                                identified.map(|source| format!("{source}.smbh"));
+                            scope.derived_base_run = assumed.then(|| DesignDerivedBaseRun {
+                                owner: located(50),
+                                results: results.iter().copied().map(located).collect(),
+                                owner_assumed: true,
+                            });
+                        });
+                        let scopes = std::iter::once(first)
+                            .chain((80..).zip(others).map(|(at, body)| mirrored(at, *body)))
+                            .collect::<Vec<_>>();
+                        let mut losses = Vec::new();
+                        let read = read_scope_histories(
+                            &scopes,
+                            &bindings,
+                            &[],
+                            Default::default(),
+                            &histories,
+                            &[],
+                            &mut losses,
+                        );
+                        (scopes[0].id.clone(), read, losses)
+                    };
+                    let (id, without, before) = read(false);
+                    let (_, with, after) = read(true);
+                    for (scope, history) in &without.bound {
+                        assert_eq!(with.bound.get(scope), Some(history));
+                    }
+                    gained += with.bound.len() - without.bound.len();
+                    assert!(with
+                        .inferred
+                        .iter()
+                        .all(|scope| *scope == id || without.inferred.contains(scope)));
+                    assert!(before.iter().all(|loss| after.contains(loss)));
+                    assert!(after.iter().all(|loss| before.contains(loss)
+                        || loss.code == own && loss.message.contains(id.as_str())));
+                }
+            }
+        }
+    }
+    assert!(gained > 0);
+}
+
+#[test]
 fn a_history_that_the_result_bodies_do_not_confirm_is_assumed() {
     let bindings = [binding(89, "b"), binding(92, "a")];
     let identified = |record, result, source: &str| {

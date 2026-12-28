@@ -30,6 +30,11 @@ pub(super) fn resolve(
     marks: &mut Vec<super::exactness::Mark>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
+    let inferred = marks
+        .iter()
+        .filter(|mark| mark.field == "value.bodies")
+        .map(|mark| mark.owner.clone())
+        .collect::<Vec<_>>();
     let mut updates = Vec::new();
     for pair in scope.members.windows(2) {
         let [Member::Feature(base), Member::Feature(feature)] = pair else {
@@ -44,8 +49,8 @@ pub(super) fn resolve(
                     bodies: Some(bodies),
                     origin: StoredOrigin::Base {} | StoredOrigin::Linked(_),
                     ..
-                } if !bodies.is_empty()
-                    || super::stored::consumed::suffixes(&found.definition.operation).is_none() =>
+                } if super::stored::consumed::suffixes(&found.definition.operation).is_none()
+                    && !inferred.contains(&super::exactness::MarkOwner::Feature(base.clone())) =>
                 {
                     Some(bodies.clone())
                 }

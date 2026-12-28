@@ -47,6 +47,7 @@ use super::{
     ScopeCurrentView, StateOf, Tail, Tails, Walk,
 };
 
+mod assumed_owners;
 mod consumed_owners;
 mod gaps_and_stops;
 mod held_states;

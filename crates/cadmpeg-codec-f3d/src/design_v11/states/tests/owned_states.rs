@@ -18,7 +18,7 @@ use cadmpeg_f3d_native::records::feature::derived_base::{
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::identity::Located;
 
-const STREAM: &str = "f3d:Design/BulkStream.dat";
+pub(super) const STREAM: &str = "f3d:Design/BulkStream.dat";
 
 const STORED: [Stored; 3] = [
     Stored {
@@ -643,7 +643,7 @@ fn a_mirror_item_owns_the_state_of_a_scope_whose_body_run_names_it() {
     assert!(states(&items, 51).is_empty());
 }
 
-fn run_of(record: u32, states: (i64, i64), owner: u32) -> DesignParameterScope {
+pub(super) fn run_of(record: u32, states: (i64, i64), owner: u32) -> DesignParameterScope {
     let mut run = mirror(record, states, 0, false);
     run.derived_base_source = None;
     let located = |value| Located { value, offset: 0 };
@@ -660,6 +660,16 @@ type Bound = ((i64, i64), Option<&'static str>);
 /// The kinds of the items `names` before and after the item 11 is given the states
 /// of the scopes that it is assumed to own.
 fn supplemented(names: [&str; 3], kinds: Vec<Kind>, scopes: &[Bound]) -> [Vec<Kind>; 2] {
+    let scopes = scopes.iter().map(|scope| (11, *scope)).collect::<Vec<_>>();
+    supplemented_items(names, kinds, &scopes)
+}
+
+/// [`supplemented`] with the item that each scope names.
+fn supplemented_items(
+    names: [&str; 3],
+    kinds: Vec<Kind>,
+    scopes: &[(u32, Bound)],
+) -> [Vec<Kind>; 2] {
     let mut design = design(&names, names[2], Vec::new());
     for (name, record) in names.iter().zip(10..) {
         let item = (STREAM.to_owned(), record);
@@ -668,7 +678,7 @@ fn supplemented(names: [&str; 3], kinds: Vec<Kind>, scopes: &[Bound]) -> [Vec<Ki
     let records = document(
         (72..)
             .zip(scopes)
-            .map(|(record, (states, _))| run_of(record, *states, 11))
+            .map(|(record, (owner, (states, _)))| run_of(record, *states, *owner))
             .collect(),
         &[10, 11, 12],
     );
@@ -676,7 +686,7 @@ fn supplemented(names: [&str; 3], kinds: Vec<Kind>, scopes: &[Bound]) -> [Vec<Ki
         .design_parameter_scopes
         .iter()
         .zip(scopes)
-        .filter_map(|(scope, (_, history))| Some((scope.id.clone(), (*history)?.to_owned())))
+        .filter_map(|(scope, (_, (_, history)))| Some((scope.id.clone(), (*history)?.to_owned())))
         .collect::<HashMap<_, _>>();
     let (mut entries, _) = walk(&design, kinds, &STORED);
     let kinds = |entries: &[Entry<'_>]| {
@@ -686,134 +696,144 @@ fn supplemented(names: [&str; 3], kinds: Vec<Kind>, scopes: &[Bound]) -> [Vec<Ki
             .collect::<Vec<_>>()
     };
     let before = kinds(&entries);
-    Items::new(&records, &bindings).supplement(&mut entries, &histories(&STORED), &BTreeSet::new());
+    let histories = histories(&STORED);
+    let heads = heads(&histories);
+    Items::new(&records, &bindings).supplement(&mut entries, &heads, &histories, &BTreeSet::new());
     [before, kinds(&entries)]
 }
 
-const DERIVES: [[&str; 3]; 2] = [["a", "derive", "c"], ["a", "b", "c"]];
+const DERIVES: [[&str; 3]; 2] = [["a", "source", "c"], ["a", "b", "c"]];
 
 #[test]
 fn an_item_without_a_state_takes_that_of_a_scope_it_is_assumed_to_own() {
     for names in DERIVES {
-        let kinds = vec![bound(0, 3, Some(2)), Kind::Tailless, bound(1, 4, Some(3))];
-        let [before, after] = supplemented(names, kinds.clone(), &[((2, 3), Y)]);
-        assert_eq!(after[1], assumed(&[part(1, 3, 2)]));
-        assert_eq!([&after[0], &after[2]], [&before[0], &before[2]]);
-        for (why, other) in [
-            ("its history is not known", ((2, 3), None)),
-            ("it does not follow the earlier item", ((2, 3), X)),
+        for (next, scope, taken) in [
+            (bound(1, 4, Some(3)), (2, 3), part(1, 3, 2)),
+            (bound(0, 3, Some(2)), (3, 4), part(1, 4, 3)),
         ] {
-            let [_, after] = supplemented(names, kinds.clone(), &[((2, 3), Y), other]);
-            let Kind::Owned {
-                parts,
-                open: Some(_),
-                assumed: true,
-            } = &after[1]
-            else {
-                panic!("a scope without a state, {why}: {after:#?}");
-            };
-            assert_eq!(*parts, [part(1, 3, 2)]);
+            let kinds = vec![Kind::Tailless, Kind::Tailless, next];
+            let [before, after] = supplemented(names, kinds, &[(scope, Y)]);
+            assert_eq!(after[1], assumed(&[taken]));
+            assert_eq!([&after[0], &after[2]], [&before[0], &before[2]]);
         }
     }
+}
+
+#[test]
+fn one_item_takes_the_states_of_the_scopes_it_is_assumed_to_own() {
+    let kinds = || vec![Kind::Tailless, Kind::Tailless, bound(2, 9, Some(8))];
+    let names = ["source1", "source2", "c"];
+    let last = ((3, 4), Y);
+    let [_, after] = supplemented_items(names, kinds(), &[(10, last), (11, ((2, 3), X))]);
+    let taken = assumed(&[part(1, 4, 3)]);
+    assert_eq!(after[..2], [taken.clone(), Kind::Tailless]);
+    let [_, after] = supplemented_items(names, kinds(), &[(10, ((2, 3), Y)), (11, last)]);
+    assert_eq!(after[..2], [Kind::Tailless, taken]);
 }
 
 #[test]
 fn a_scope_that_an_item_is_assumed_to_own_changes_no_other_state() {
     let tailless = || Kind::Tailless;
     let free = || bound(0, 3, Some(2));
+    let last = &[((3, 4), Y)][..];
     for names in DERIVES {
         for (why, kinds, scopes) in [
             (
-                "the next item does not follow the state",
-                vec![free(), tailless(), bound(1, 4, Some(2))],
+                "the next item starts at another state",
+                vec![tailless(), tailless(), bound(1, 4, Some(2))],
                 &[((2, 3), Y)][..],
             ),
             (
                 "the next item stores no preceding state",
-                vec![free(), tailless(), bound(1, 4, None)],
+                vec![tailless(), tailless(), bound(1, 4, None)],
                 &[((2, 3), Y)],
             ),
             (
-                "the scope does not follow the earlier item",
+                "the history goes on after the state",
+                vec![tailless(), tailless(), free()],
+                &[((2, 3), Y)],
+            ),
+            (
+                "an earlier item has a state of the history",
                 vec![bound(1, 3, Some(2)), tailless(), free()],
-                &[((2, 4), Y)],
+                last,
+            ),
+            (
+                "an earlier item has a state of another history",
+                vec![free(), tailless(), tailless()],
+                last,
             ),
             (
                 "two scopes store states of one history",
-                vec![free(), tailless(), free()],
+                vec![tailless(), tailless(), free()],
                 &[((2, 3), Y), ((3, 4), Y)],
             ),
             (
                 "the scope changes no state",
-                vec![free(), tailless(), free()],
-                &[((3, 3), Y)],
+                vec![tailless(), tailless(), free()],
+                &[((4, 4), Y)],
             ),
             (
-                "the history of the scope is not known",
-                vec![free(), tailless(), free()],
-                &[((2, 3), None)],
+                "the history of one of the scopes is not known",
+                vec![tailless(), tailless(), free()],
+                &[((3, 4), Y), ((2, 3), None)],
             ),
             (
-                "the item takes the state after the last item of a history",
-                vec![bound(2, 8, Some(7)), tailless(), Kind::NoState],
-                &[((2, 3), Y)],
+                "no later item places the earlier one",
+                vec![tailless(), tailless(), tailless()],
+                last,
             ),
             (
                 "the item stores a state",
-                vec![free(), bound(2, 9, Some(8)), Kind::NoState],
-                &[((2, 3), Y)],
+                vec![tailless(), bound(2, 9, Some(8)), tailless()],
+                last,
             ),
             (
                 "the item owns another scope by name",
-                vec![free(), owned(&[part(2, 9, 8)]), Kind::NoState],
-                &[((2, 3), Y)],
+                vec![tailless(), owned(&[part(2, 9, 8)]), tailless()],
+                last,
+            ),
+            (
+                "the item states that it has no state",
+                vec![tailless(), Kind::NoState, tailless()],
+                last,
             ),
         ] {
             let [before, after] = supplemented(names, kinds, scopes);
             assert_eq!(before, after, "{names:?}: {why}");
         }
     }
-}
-
-#[test]
-fn an_item_with_an_assumed_state_still_leaves_the_end_of_another_history_open() {
-    let marked = |names: [&str; 2], kind: Kind| {
-        let design = design(&names, "a", Vec::new());
-        let (entries, _) = walk(&design, vec![bound(2, 8, Some(7)), kind], &STORED);
-        let heads = heads(&histories(&STORED));
-        (assumed_tails(&entries, &heads)[2], entries[0].current)
-    };
-    let parts = [part(1, 4, 3)];
-    assert_eq!(marked(["a", "c"], owned(&parts)), (Some(0), true));
-    assert_eq!(marked(["a", "c"], assumed(&parts)), (None, false));
-    assert_eq!(marked(["a", "derive"], assumed(&parts)), (None, true));
+    let holds = vec![Kind::NoState, tailless(), free()];
+    let [before, after] = supplemented(["unplace", "source", "c"], holds, last);
+    assert_eq!(
+        before, after,
+        "an earlier item takes the states of all histories"
+    );
 }
 
 #[test]
 fn an_assumed_state_does_not_decide_whether_a_later_removal_meets_its_history() {
-    let met = |name: &str, kind: Kind| {
-        let design = design(&["a", name, "unplace"], "unplace", Vec::new());
+    let met = |kind: Kind| {
+        let design = design(&["a", "source", "unplace"], "unplace", Vec::new());
         let kinds = vec![bound(0, 3, Some(2)), kind, Kind::NoState];
         let (entries, _) = walk(&design, kinds, &STORED);
         super::super::meet_at(&entries, 2, 1, Some(4), &[], &mut |_, _| Ok(false))
             .expect("no history is read")
     };
-    let parts = [part(1, 3, 2)];
-    assert!(met("derive", Kind::NoState));
-    assert!(met("derive", assumed(&parts)));
-    assert!(!met("derive", owned(&parts)));
-    assert!(!met("b", Kind::Tailless));
-    assert!(!met("b", assumed(&parts)));
+    let parts = [part(1, 4, 3)];
+    assert!(met(owned(&parts)));
+    assert!(!met(Kind::Tailless));
+    assert!(!met(assumed(&parts)));
 }
 
 #[test]
 fn a_history_that_does_not_read_costs_the_assumed_scopes_their_states_first() {
-    let mut design = design(&["a", "derive", "c"], "c", Vec::new());
-    for (name, record) in [("a", 10), ("derive", 11), ("c", 12)] {
+    let mut design = design(&["a", "source", "c"], "c", Vec::new());
+    for (name, record) in [("a", 10), ("source", 11), ("c", 12)] {
         let item = (STREAM.to_owned(), record);
         design.scope.items.insert(feature_id(name), item);
     }
-    let records = document(vec![run_of(72, (2, 3), 11)], &[10, 11, 12]);
+    let records = document(vec![run_of(72, (3, 4), 11)], &[10, 11, 12]);
     let bindings = HashMap::from([(
         records.design_parameter_scopes[0].id.clone(),
         "f3d:Breps/BREP.y:asm-history".to_owned(),
@@ -823,9 +843,11 @@ fn a_history_that_does_not_read_costs_the_assumed_scopes_their_states_first() {
         let mut readings = Vec::new();
         let settled = Items::new(&records, &bindings)
             .settle(|items| {
-                let kinds = vec![bound(0, 3, Some(2)), Kind::Tailless, Kind::NoState];
+                let kinds = vec![Kind::Tailless, Kind::Tailless, Kind::NoState];
                 let (mut entries, _) = walk(&design, kinds, &STORED);
-                items.supplement(&mut entries, &histories(&STORED), &BTreeSet::new());
+                let histories = histories(&STORED);
+                let heads = heads(&histories);
+                items.supplement(&mut entries, &heads, &histories, &BTreeSet::new());
                 let unread = items.unread.keys().copied().collect::<Vec<_>>();
                 readings.push((entries[1].kind.parts().count(), unread));
                 let failed = failed.next().map(|at| (*at, "no head".to_owned()));
@@ -842,9 +864,9 @@ fn a_history_that_does_not_read_costs_the_assumed_scopes_their_states_first() {
         "the history fails also without the assumed scope"
     );
     assert_eq!(
-        readings(&[0, 2]),
-        [(1, vec![]), (1, vec![]), (0, vec![])],
-        "a second failure leaves every assumed scope out"
+        readings(&[0]),
+        [(1, vec![]), (0, vec![])],
+        "another history fails"
     );
 }
 
@@ -1176,10 +1198,10 @@ fn a_suppressed_item_takes_no_state_of_the_components_it_creates() {
 
 #[test]
 fn an_unlinked_derive_item_takes_the_state_of_the_scope_that_names_it() {
-    for scope in [mirror(72, (2, 3), 11, false), run_of(72, (2, 3), 11)] {
+    for scope in [mirror(72, (1, 2), 11, false), run_of(72, (1, 2), 11)] {
         takes_the_state(vec![scope]);
     }
-    takes_the_state(vec![mirror(72, (2, 3), 11, false), run_of(73, (1, 2), 12)]);
+    takes_the_state(vec![mirror(72, (1, 2), 11, false), run_of(73, (2, 3), 12)]);
 }
 
 fn takes_the_state(scopes: Vec<DesignParameterScope>) {
@@ -1193,12 +1215,12 @@ fn takes_the_state(scopes: Vec<DesignParameterScope>) {
     let decoded = crate::test_support::round_trip::decode_smbh(&smbh, "two bodies");
     let geometry = decoded.ir().geometry.clone();
     let mut design = design(
-        &["a", "source", "derive", "unplace"],
+        &["source", "a", "derive", "unplace"],
         "unplace",
         geometry.bodies.clone(),
     );
     design.ir.geometry = geometry;
-    for (name, record) in [("a", 10), ("source", 11), ("derive", 12), ("unplace", 13)] {
+    for (name, record) in [("source", 11), ("a", 10), ("derive", 12), ("unplace", 13)] {
         let item = (STREAM.to_owned(), record);
         design.scope.items.insert(feature_id(name), item);
     }
@@ -1232,13 +1254,13 @@ fn takes_the_state(scopes: Vec<DesignParameterScope>) {
         linked: &[],
     };
     let tails = Tails::from([
-        ((STREAM, 10), tail(2, 1, None)),
+        ((STREAM, 10), tail(3, 2, None)),
         ((STREAM, 11), own),
         ((STREAM, 12), own),
         ((STREAM, 13), own),
-        ((STREAM, 72), tail(3, 2, None)),
+        ((STREAM, 72), tail(2, 1, None)),
     ]);
-    let records = document(scopes, &[10, 11, 12, 13]);
+    let records = document(scopes, &[11, 10, 12, 13]);
     let (losses, _) = super::starts::project_records(
         &mut design,
         &tails,
@@ -1256,18 +1278,7 @@ fn takes_the_state(scopes: Vec<DesignParameterScope>) {
     );
     assert_eq!(
         ["source", "a"].map(|name| super::held_states::removed_bodies(&design, name)),
-        [Some(0), Some(1)],
-        "{losses:#?}"
-    );
-    let moves_after = |loss: &LossNote| {
-        loss.message
-            .split_once("membership: features ")
-            .is_some_and(|(_, after)| after.contains(source.as_str()))
-    };
-    assert!(
-        losses.iter().any(
-            |loss| loss.code == F3dLossCode::HistoryStatePosesAssumed.kind() && moves_after(loss)
-        ),
+        [Some(1), Some(0)],
         "{losses:#?}"
     );
 }

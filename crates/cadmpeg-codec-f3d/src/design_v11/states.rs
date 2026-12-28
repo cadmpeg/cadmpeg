@@ -1689,11 +1689,6 @@ impl Moves {
 }
 
 impl Entry<'_> {
-    /// Whether the item has only assumed states and no scope tail that is read.
-    fn is_open_beside_assumed(&self) -> bool {
-        self.kind.is_assumed() && self.role != Role::Outside
-    }
-
     fn deletes(&self) -> bool {
         self.role == Role::Delete && self.kind == Kind::NoState
     }
@@ -2480,8 +2475,7 @@ fn meet_at(
             || !entry.stateless
                 && match &entry.kind {
                     Kind::Ambiguous { stored, .. } => stored.contains(&history),
-                    kind if kind.is_assumed() => entry.is_open_beside_assumed(),
-                    kind => kind.unplaced(),
+                    kind => kind.is_assumed() || kind.unplaced(),
                 }
     });
     let removal = entries[at + 1..end].iter().any(|entry| {
@@ -2506,26 +2500,18 @@ fn mark_current(entries: &mut [Entry<'_>], heads: &[Option<i64>], others: &[usiz
         .filter_map(|(last, head)| last.filter(|(state, _)| Some(*state) != *head))
         .map(|(_, position)| position)
         .collect::<Vec<_>>();
-    let unplaced = |entry: &Entry<'_>| {
-        !entry.stateless
-            && !entry.kind.is_assumed()
-            && (entry.kind.unplaced() || entry.open.is_some())
-    };
+    let unplaced =
+        |entry: &Entry<'_>| !entry.stateless && (entry.kind.unplaced() || entry.open.is_some());
     let holders = entries
         .iter()
         .filter(|entry| unplaced(entry))
         .map(|entry| entry.position)
         .chain(others.iter().copied())
         .max();
-    let assumed = entries
+    let at = if open
         .iter()
-        .filter(|entry| entry.is_open_beside_assumed())
-        .map(|entry| entry.position)
-        .max();
-    let at = if open.iter().any(|position| {
-        holders.is_none_or(|holder| holder < *position)
-            && assumed.is_none_or(|holder| holder <= *position)
-    }) {
+        .any(|position| holders.is_none_or(|holder| holder < *position))
+    {
         Some(end)
     } else {
         entries
@@ -3004,12 +2990,7 @@ fn poses_assumed(
     let movers = entries
         .iter()
         .filter(|entry| {
-            // A derive that takes the states of its scopes creates occurrences
-            // that it does not name.
-            let unnamed = matches!(entry.kind, Kind::Owned { .. }) && entry.role != Role::Assembly;
-            matches!(entry.moves, Moves::Yes | Moves::Holds)
-                && !entry.stateless
-                && (!entry.creates || unnamed)
+            matches!(entry.moves, Moves::Yes | Moves::Holds) && !entry.stateless && !entry.creates
         })
         .collect::<Vec<_>>();
     let last = movers.iter().map(|entry| entry.position).max()?;
@@ -3038,7 +3019,6 @@ fn poses_assumed(
 fn open_after(entries: &[Entry<'_>], last: usize) -> bool {
     entries[last + 1..].iter().any(|entry| {
         entry.open.is_some()
-            || entry.kind.is_assumed()
             || !entry.stateless && (entry.kind == Kind::NoState || entry.kind.unplaced())
     })
 }
@@ -4281,7 +4261,7 @@ impl<'r> Reader<'r, '_> {
         contest(&mut entries, &histories);
         let inferred = resolve(&mut entries, &heads, &histories);
         self.owned
-            .supplement(&mut entries, &histories, self.body_states);
+            .supplement(&mut entries, &heads, &histories, self.body_states);
         mark_current(&mut entries, &heads, &others, end);
         let owners = history_owners(&held, current.owners());
         let part_items = part_items(self.tails, &items, &linking, &histories);

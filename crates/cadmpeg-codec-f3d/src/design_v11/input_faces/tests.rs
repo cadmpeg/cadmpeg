@@ -404,9 +404,22 @@ mod validated {
     }
 
     #[test]
-    fn a_link_whose_result_bodies_no_state_gives_is_no_input_of_a_pick() {
+    fn a_link_whose_result_bodies_are_unread_or_inferred_is_no_input_of_a_pick() {
         use crate::design_v11::derived_context::{derived_origin, LinkSource};
+        use crate::design_v11::exactness::{Mark, MarkOwner};
         use crate::design_v11::stored::consumed::{suffix_list, suffix_option};
+        let (mut ir, scope) = document(Some(true));
+        let before = picks(&ir);
+        let mut marks = vec![Mark {
+            owner: MarkOwner::Feature(ir.design.features[0].id.clone()),
+            field: "value.bodies".to_owned(),
+            exactness: cadmpeg_ir::Exactness::Inferred,
+        }];
+        let mut losses = Vec::new();
+        crate::test_support::with_decode_context(|ctx| {
+            resolve(ctx, &mut ir, &scope, &mut marks, &mut losses).unwrap();
+        });
+        assert_eq!((picks(&ir), marks.len(), losses), (before, 1, vec![]));
         for (named, charged) in [(true, false), (false, true)] {
             let (mut ir, scope) = document(Some(true));
             let FeatureOperation::Stored {
