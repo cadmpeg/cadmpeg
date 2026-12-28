@@ -114,12 +114,13 @@ fn owner_work_cap_leaves_tables_unassigned_and_names_the_bound() {
 
     let mut capped = ir();
     let mut losses = Vec::new();
-    let assigned = super::super::assign_unique_surface_owners_within(
+    let assigned = super::super::assign_unique_surface_owners_with_workers(
         &ctx,
         &mut capped,
         &std::collections::HashSet::default(),
         &mut losses,
         1,
+        cadmpeg_core::parallelism(),
     )
     .unwrap();
     assert!(assigned.is_empty());

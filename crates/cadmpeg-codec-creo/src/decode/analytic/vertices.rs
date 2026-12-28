@@ -685,8 +685,10 @@ pub(in crate::decode) fn solve_topological_vertices(
         else {
             continue;
         };
-        let (curve_namespace, _) = scan.curves.curve_namespace(row.id);
-        let id = crate::identity::compose_checked::<CurveId>(curve_namespace, row.id)?;
+        let id = crate::identity::compose_checked::<CurveId>(
+            scan.curves.visibility(row.id).curve,
+            row.id,
+        )?;
         if !nurbs_endpoint_witnesses.contains(&id) {
             continue;
         }

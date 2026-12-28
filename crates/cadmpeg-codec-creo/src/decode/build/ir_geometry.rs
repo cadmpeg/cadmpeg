@@ -24,8 +24,8 @@ use super::super::feature_history::revolution::{
     transfer_resolved_revolution_vertex_orbit_curves,
 };
 use super::super::surfaces::brep::{
-    transfer_cap_pair_cylinders, transfer_native_brep, BrepTransferDiagnostics,
-    NativeBrepCurveEvidence, NativeBrepTransferSummary,
+    transfer_cap_pair_cylinders, transfer_native_brep, BrepTransferDiagnostics, NativeBrepInputs,
+    NativeBrepTransferSummary,
 };
 use super::super::surfaces::cylinders::{
     report_point_outline_cylinders, report_unresolved_round_carriers,
@@ -56,7 +56,7 @@ use super::super::sweep::surfaces::{
 };
 use crate::decode::analytic::carriers::{
     periodic_twin_partners, report_non_visible_carriers, retain_unresolved_surface_carriers,
-    transfer_topology_bound_cylinders, transfer_topology_bound_planes,
+    transfer_topology_bound_cylinders, transfer_topology_bound_planes, PlacedCarrierState,
 };
 use crate::decode::analytic::pcurves::{transfer_analytic_pcurve_carriers, NamedSurfaces};
 use crate::decode::sketch_transfer::transfer::transfer_sketches;
@@ -267,12 +267,14 @@ pub(super) fn transfer_and_record_scanned_geometry(
         nurbs_boundary_curves.extrusion_plane_section_generator_count;
     let shared_extrusion_generator_curve_count =
         nurbs_boundary_curves.shared_extrusion_generator_count;
+    let carrier_state = PlacedCarrierState::new(scan)?;
     let mut derived_intersection_curves = transfer_carrier_intersection_curves(
         ctx,
         scan,
         ir,
         annotations,
         &nurbs_boundary_curves.endpoint_witnesses,
+        &carrier_state,
         source_carriers,
     )?;
     append_borrowed_curve_ids(&mut derived_intersection_curves, &nurbs_boundary_curves.ids);
@@ -282,6 +284,7 @@ pub(super) fn transfer_and_record_scanned_geometry(
         ir,
         annotations,
         &nurbs_boundary_curves.endpoint_witnesses,
+        &carrier_state,
         source_carriers,
     )?;
     let topology_bound_cylinder_count = transfer_topology_bound_cylinders(
@@ -290,6 +293,7 @@ pub(super) fn transfer_and_record_scanned_geometry(
         ir,
         annotations,
         &nurbs_boundary_curves.endpoint_witnesses,
+        &carrier_state,
         source_carriers,
     )?;
     let topology_carriers = transfer_carrier_intersection_curves(
@@ -298,6 +302,7 @@ pub(super) fn transfer_and_record_scanned_geometry(
         ir,
         annotations,
         &nurbs_boundary_curves.endpoint_witnesses,
+        &carrier_state,
         source_carriers,
     )?;
     derived_intersection_curves.extend(topology_carriers);
@@ -318,7 +323,8 @@ pub(super) fn transfer_and_record_scanned_geometry(
         scan,
         ir,
         annotations,
-        NativeBrepCurveEvidence {
+        NativeBrepInputs {
+            carriers: &carrier_state,
             derived_intersections: &derived_intersection_curves,
             nurbs_endpoints: &nurbs_boundary_curves.endpoint_witnesses,
         },

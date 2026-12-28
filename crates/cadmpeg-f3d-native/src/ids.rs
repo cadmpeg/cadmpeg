@@ -492,7 +492,7 @@ pub fn neutral_parameter_id_parts(
     cadmpeg_ir::design::ids::ParameterId::compose(&namespace, key)
 }
 
-pub trait SketchSpace {
+pub trait SketchIdSpace {
     type EntityId;
     fn as_str(&self) -> &str;
     fn entity_namespace() -> cadmpeg_ir::ids::IdentityNamespace;
@@ -502,7 +502,7 @@ pub trait SketchSpace {
     ) -> Self::EntityId;
 }
 
-impl SketchSpace for cadmpeg_ir::design::ids::SketchId {
+impl SketchIdSpace for cadmpeg_ir::design::ids::SketchId {
     type EntityId = cadmpeg_ir::design::ids::SketchEntityId;
 
     fn as_str(&self) -> &str {
@@ -521,7 +521,7 @@ impl SketchSpace for cadmpeg_ir::design::ids::SketchId {
     }
 }
 
-impl SketchSpace for cadmpeg_ir::design::ids::SpatialSketchId {
+impl SketchIdSpace for cadmpeg_ir::design::ids::SpatialSketchId {
     type EntityId = cadmpeg_ir::design::ids::SpatialSketchEntityId;
 
     fn as_str(&self) -> &str {
@@ -540,7 +540,7 @@ impl SketchSpace for cadmpeg_ir::design::ids::SpatialSketchId {
     }
 }
 
-fn sketch_entity_id<S: SketchSpace>(
+fn sketch_entity_id<S: SketchIdSpace>(
     sketch: &S,
     key: impl FnOnce(&str) -> cadmpeg_ir::ids::IdentityKey,
 ) -> S::EntityId {
@@ -548,7 +548,7 @@ fn sketch_entity_id<S: SketchSpace>(
     S::compose_entity(&namespace, key(&sketch))
 }
 
-fn sketch_tagged_id<S: SketchSpace>(
+fn sketch_tagged_id<S: SketchIdSpace>(
     sketch: &S,
     tag: cadmpeg_ir::ids::IdentityKey,
     id: u64,
@@ -556,11 +556,11 @@ fn sketch_tagged_id<S: SketchSpace>(
     sketch_entity_id(sketch, |sketch| sketch_entity_tagged(sketch, tag, id))
 }
 
-pub fn neutral_sketch_point_id<S: SketchSpace>(sketch: &S, persistent_id: u64) -> S::EntityId {
+pub fn neutral_sketch_point_id<S: SketchIdSpace>(sketch: &S, persistent_id: u64) -> S::EntityId {
     sketch_tagged_id(sketch, cadmpeg_ir::identity_key!("p"), persistent_id)
 }
 
-pub fn neutral_sketch_curve_id<S: SketchSpace>(
+pub fn neutral_sketch_curve_id<S: SketchIdSpace>(
     sketch: &S,
     primary_id: u64,
     secondary_id: u64,
@@ -577,7 +577,7 @@ pub fn neutral_sketch_text_id(
     sketch_tagged_id(sketch, cadmpeg_ir::identity_key!("t"), persistent_id)
 }
 
-pub fn neutral_sketch_record_id<S: SketchSpace>(sketch: &S, record_index: u32) -> S::EntityId {
+pub fn neutral_sketch_record_id<S: SketchIdSpace>(sketch: &S, record_index: u32) -> S::EntityId {
     sketch_tagged_id(
         sketch,
         cadmpeg_ir::identity_key!("x"),
