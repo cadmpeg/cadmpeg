@@ -59,7 +59,7 @@ impl Serialize for ParasolidChartRecord {
         let points = ChartColumn {
             source: &self.data,
             missing: "chart point missing from counted source",
-            get: |source, index| {
+            get: |source: &SourceChartData, index| {
                 source
                     .point_at(index)
                     .map(|point| [point.x, point.y, point.z])

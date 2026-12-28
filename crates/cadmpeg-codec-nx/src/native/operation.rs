@@ -380,40 +380,33 @@ pub(crate) enum BodyOperand {
 }
 
 impl BodyOperand {
-    fn distinct_or_native<T, K: Ord>(
-        bodies: Vec<T>,
-        native: String,
-        key: impl Fn(&T) -> Option<K>,
-        build: impl FnOnce(Vec<T>, String) -> Self,
-    ) -> Self {
+    fn is_distinct_nonempty<'a, T, K: Ord>(
+        bodies: &'a [T],
+        key: impl Fn(&'a T) -> Option<K>,
+    ) -> bool {
         let mut seen = BTreeSet::new();
-        if !bodies.is_empty()
+        !bodies.is_empty()
             && bodies
                 .iter()
                 .all(|body| key(body).is_some_and(|k| seen.insert(k)))
-        {
-            build(bodies, native)
+    }
+
+    pub(crate) fn local(bodies: Vec<String>, native: String) -> Self {
+        if Self::is_distinct_nonempty(&bodies, |body| {
+            (!body.trim().is_empty()).then_some(body.as_str())
+        }) {
+            Self::Local { bodies, native }
         } else {
             Self::Native(native)
         }
     }
 
-    pub(crate) fn local(bodies: Vec<String>, native: String) -> Self {
-        Self::distinct_or_native(
-            bodies,
-            native,
-            |body| (!body.trim().is_empty()).then_some(body.as_str()),
-            |bodies, native| Self::Local { bodies, native },
-        )
-    }
-
     pub(crate) fn resolved(bodies: Vec<(String, BodyId)>, native: String) -> Self {
-        Self::distinct_or_native(
-            bodies,
-            native,
-            |(_, body)| Some(body),
-            |bodies, native| Self::Resolved { bodies, native },
-        )
+        if Self::is_distinct_nonempty(&bodies, |(_, body)| Some(body)) {
+            Self::Resolved { bodies, native }
+        } else {
+            Self::Native(native)
+        }
     }
 
     pub(crate) fn current(&self) -> &[(String, BodyId)] {

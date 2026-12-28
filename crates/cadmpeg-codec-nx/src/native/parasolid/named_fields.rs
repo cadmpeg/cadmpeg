@@ -36,9 +36,12 @@ impl Serialize for NamedFieldColumns<'_> {
         let mut map = serializer.serialize_map(Some(2))?;
         map.serialize_entry(
             "value_records",
-            &FieldColumn(self.0, |field| &field.value_record),
+            &FieldColumn(self.0, |field: &NamedField| &field.value_record),
         )?;
-        map.serialize_entry("names", &FieldColumn(self.0, |field| &field.name))?;
+        map.serialize_entry(
+            "names",
+            &FieldColumn(self.0, |field: &NamedField| &field.name),
+        )?;
         map.end()
     }
 }

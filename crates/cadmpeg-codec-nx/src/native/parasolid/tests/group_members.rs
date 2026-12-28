@@ -62,12 +62,13 @@ fn group_primary_scopes_include_plain_and_partition_sources() {
             source.inflated = bytes;
             let current_streams = [source];
             let events = crate::native::parasolid::parasolid_deltas_events(&current_streams);
-            let (groups, members) = crate::native::parasolid::parasolid_groups(
+            let (groups, members, broken) = crate::native::parasolid::parasolid_groups(
                 &current_streams,
                 &BTreeMap::new(),
                 &events,
             )
             .unwrap();
+            assert!(broken.is_empty());
             assert_eq!(groups.len(), 1);
             assert_eq!(members.len(), 1);
             assert_eq!(members[0].primary_stream_ordinal, 0);

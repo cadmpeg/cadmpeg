@@ -10,7 +10,7 @@ use super::{
 use crate::om::compact::{atom, row_indices, CompactIndexTarget, RawCompactIndex};
 use crate::om::discriminators::{IndexRowMode, LinkedIndexDiscriminator, LinkedIndexFlag};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(in crate::native::om) struct LinkedRowEncodingWire<R> {
     pub(in crate::native::om) discriminator: LinkedIndexDiscriminator,
     pub(in crate::native::om) target_index: u32,
@@ -23,7 +23,7 @@ pub(in crate::native::om) struct LinkedRowEncodingWire<R> {
     pub(in crate::native::om) mode: IndexRowMode,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(in crate::native::om) struct TargetRowEncodingWire<R> {
     pub(in crate::native::om) target_index: u32,
     pub(in crate::native::om) raw_target_index: R,
@@ -281,19 +281,17 @@ struct TargetAndIndicesWire {
 #[cfg(test)]
 impl TargetAndIndicesWire {
     fn from_parts(
-        target: &CompactIndexTarget<String, u64>,
-        indices: &[CompactIndexTarget<String, u64>; 3],
+        target: crate::om::compact::PositionedIndex<'_, String, u64>,
+        indices: [crate::om::compact::PositionedIndex<'_, String, u64>; 3],
         mode: IndexRowMode,
     ) -> Self {
         Self {
             target_index: target.atom.value(),
             raw_target_index: target.atom.raw().to_vec().into(),
             target_index_source_offset: target.offset,
-            indices: indices.each_ref().map(|index| index.atom.value()),
-            raw_indices: indices
-                .each_ref()
-                .map(|index| index.atom.raw().to_vec().into()),
-            index_source_offsets: indices.each_ref().map(|index| index.offset),
+            indices: indices.map(|index| index.atom.value()),
+            raw_indices: indices.map(|index| index.atom.raw().to_vec().into()),
+            index_source_offsets: indices.map(|index| index.offset),
             data_blocks: [
                 target.target.clone(),
                 indices[0].target.clone(),
