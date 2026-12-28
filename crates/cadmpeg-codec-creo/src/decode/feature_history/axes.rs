@@ -50,7 +50,16 @@ pub(in super::super) fn resolved_revolution_axis(
         .filter_map(|segment| {
             let start = points.get(&segment.point_ids()[0])?;
             let end = points.get(&segment.point_ids()[1])?;
-            if start[0] != 0.0 || end[0] != 0.0 || start == end {
+            let scale = start
+                .iter()
+                .chain(end.iter())
+                .copied()
+                .map(f64::abs)
+                .fold(1.0, f64::max);
+            if start[0].abs() > EPS_FULL_TURN * scale
+                || end[0].abs() > EPS_FULL_TURN * scale
+                || start == end
+            {
                 return None;
             }
             let start = section_point_in_model(transform, *start);
@@ -357,4 +366,76 @@ pub(in super::super) fn model_feature_ids(
         ids.insert(id);
     }
     Ok(ids)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolved_revolution_axis;
+    use crate::feature::definitions::{
+        FeatureSectionPoint, FeatureSegment, FeatureSegmentKind, FeatureSegmentTable,
+        FeatureVariableTable,
+    };
+    use crate::feature::segment_rows::SegmentRow;
+    use crate::placement::FeatureSectionTransform;
+    use crate::test_support::blank_definition;
+
+    #[test]
+    fn resolved_revolution_axis_accepts_solver_rounding_near_zero_u() {
+        let mut definition = blank_definition(40, None);
+        definition.variables = Some(crate::feature::definitions::test_support::with_points(
+            FeatureVariableTable {
+                rows_end: 0,
+                declared_count: 0,
+                entity_ref: None,
+                rows: Vec::new(),
+                offset: 0,
+            },
+            vec![
+                FeatureSectionPoint {
+                    point_id: 1,
+                    u: Some(1.0e-17),
+                    v: Some(0.0),
+                },
+                FeatureSectionPoint {
+                    point_id: 2,
+                    u: Some(1.0e-17),
+                    v: Some(10.0),
+                },
+            ],
+        ));
+        definition.segments = Some(FeatureSegmentTable {
+            declared_count: 1,
+            has_elided_prototype: false,
+            entity_ref: None,
+            rows: vec![SegmentRow::Ordinary(FeatureSegment {
+                kind: FeatureSegmentKind::Line([1, 2]),
+                directions: [None; 3],
+                center_id: None,
+                arc_orientation: None,
+                vertical_horizontal: None,
+                radius_ref: None,
+                radius2_ref: None,
+                external_id: 0,
+                body: Vec::new(),
+                offset: 0,
+            })]
+            .into_iter()
+            .collect(),
+            offset: 0,
+        });
+        let transform = FeatureSectionTransform::new(
+            40,
+            Some(40),
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            0,
+        )
+        .expect("section frame");
+        let axis = crate::decode::with_service_context(|ctx| {
+            resolved_revolution_axis(ctx, &definition, &transform)
+        })
+        .expect("axis resolve");
+        assert!(axis.is_some());
+    }
 }

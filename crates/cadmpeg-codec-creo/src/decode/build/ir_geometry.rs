@@ -442,18 +442,18 @@ pub(super) fn transfer_and_record_scanned_geometry(
         &ir.geometry.surfaces,
         &ir.geometry.procedural_surfaces,
     )?;
+    let surface_rows_by_id = crate::uniqueness::UniqueById::new(&scan.surfaces.rows, |row| row.id);
+    let surface_params_by_id =
+        crate::uniqueness::UniqueById::new(&scan.surfaces.parameters, |r| r.surface_id);
     let decoded_type24_round_edge_envelope_count = scan
         .surfaces
         .parameters
         .iter()
         .filter_map(|record| {
-            crate::surface::unique_surface_row(&scan.surfaces.rows, record.surface_id)
+            surface_rows_by_id
+                .get(record.surface_id)
                 .filter(|row| row.kind == crate::surface::SurfaceKind::Cylinder)?;
-            (crate::surface::unique_surface_parameter(
-                &scan.surfaces.parameters,
-                record.surface_id,
-            ) == Some(record))
-            .then_some(())?;
+            (surface_params_by_id.get(record.surface_id) == Some(record)).then_some(())?;
             record.type24_round_edge_envelope()
         })
         .count();
@@ -954,15 +954,13 @@ fn transfer_periodic_twin_surfaces(
     transfer_losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     source_carriers: &mut SourceUnitCarriers,
 ) -> Result<usize, CodecError> {
+    let mut first_row_offsets = std::collections::BTreeMap::new();
+    for row in &scan.surfaces.rows {
+        first_row_offsets.entry(row.id).or_insert(row.offset);
+    }
     let mut transferred = 0;
     for (twin, partner) in periodic_twin_partners(scan) {
-        let Some(partner_offset) = scan
-            .surfaces
-            .rows
-            .iter()
-            .find(|row| row.id == partner)
-            .map(|row| row.offset)
-        else {
+        let Some(&partner_offset) = first_row_offsets.get(&partner) else {
             continue;
         };
         let Some(geometry) = source_carriers

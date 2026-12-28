@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Construction surface operations.
 
-use crate::extents::{extrusion, finite_depth, profile_side, slot, FeatureSlots};
+use crate::extents::{extrusion, finite_depth, slot, FeatureSlots};
 use crate::feature_list::{
     apply, construction_function, feature_id, Kind, Listed, EXTRUDE_FUNCTION, INTERSECTION_FUNCTION,
 };
@@ -13,8 +13,8 @@ use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{counted_name_end, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::profiles_selection;
-use crate::slots::named;
 use crate::slots::ScalarSlot::{Double, Measure};
+use crate::slots::{named, profile_side};
 use crate::units::MM_PER_M;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -255,30 +255,28 @@ pub(crate) fn project(
         else {
             continue;
         };
-        feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
-        let complete = match read_offset(cluster, types, &object, end) {
+        let projected = match read_offset(cluster, types, &object, end) {
             Ok((operation, complete)) => {
-                feature.definition.operation = operation;
-                complete
+                let unresolved = if complete {
+                    "the output closure is"
+                } else {
+                    losses.push(SolidEdgeLossCode::FeatureSelectionUnread.note(format!(
+                        "feature object {:#x}: the faces that the offset selects are not all read: a record states no plane, cylinder or spline surface, or the record count differs from the stored count",
+                        entry.object
+                    )));
+                    "face membership and output closure are"
+                };
+                losses.push(SolidEdgeLossCode::FeatureConstructionOffsetAssumed.note(format!(
+                    "feature object {:#x}: the counted offset-surface function is read as a copy offset; the dimension is read along the selected surface normals; {unresolved} not resolved",
+                    entry.object
+                )));
+                Ok((operation, !complete))
             }
-            Err(reason) => {
-                losses.push(
-                    SolidEdgeLossCode::FeatureConstructionOffsetUnread
-                        .note(format!("feature object {:#x}: {reason}", entry.object)),
-                );
-                continue;
-            }
+            Err(reason) => Err((
+                SolidEdgeLossCode::FeatureConstructionOffsetUnread,
+                format!("feature object {:#x}: {reason}", entry.object),
+            )),
         };
-        let unresolved = if complete {
-            feature.unstated = None;
-            "the output closure is"
-        } else {
-            losses.push(SolidEdgeLossCode::FeatureSelectionUnread.note(format!(
-                "feature object {:#x}: the faces that the offset selects are not all read: a record states no plane, cylinder or spline surface, or the record count differs from the stored count",
-                entry.object
-            )));
-            "face membership and output closure are"
-        };
-        losses.push(SolidEdgeLossCode::FeatureConstructionOffsetAssumed.note(format!("feature object {:#x}: the counted offset-surface function is read as a copy offset; the dimension is read along the selected surface normals; {unresolved} not resolved", entry.object)));
+        apply(feature, projected, losses);
     }
 }
