@@ -25,6 +25,10 @@ const MAX_COLUMN_DEGREE: usize = 15;
 
 type Basis = [f64; MAX_COLUMN_DEGREE + 1];
 
+#[expect(
+    clippy::large_enum_variant,
+    reason = "Column is constructed per isoline and keeping Isoline inline avoids a heap allocation per quadrature node"
+)]
 enum ColumnCarrier<'a> {
     None,
     AnalyticTrig(f64, f64),
@@ -593,6 +597,42 @@ impl GridPole for cadmpeg_ir::geometry::nurbs::WeightedPole3<FinitePoint3> {
 }
 
 #[inline]
+fn ref_point<P: GridPole>(h: [f64; 4]) -> [f64; 3] {
+    if P::RATIONAL && h[3].is_normal() {
+        [h[0] / h[3], h[1] / h[3], h[2] / h[3]]
+    } else {
+        [h[0], h[1], h[2]]
+    }
+}
+
+#[inline]
+fn ref_shifted_mag<P: GridPole>(h: [f64; 4], ref_p: [f64; 3]) -> f64 {
+    if P::RATIONAL {
+        max_abs3(
+            h[0] - h[3] * ref_p[0],
+            h[1] - h[3] * ref_p[1],
+            h[2] - h[3] * ref_p[2],
+        )
+    } else {
+        max_abs3(h[0] - ref_p[0], h[1] - ref_p[1], h[2] - ref_p[2])
+    }
+}
+
+#[inline]
+fn ref_index(values: &[f64], len: usize) -> usize {
+    let mut best = 0;
+    let mut best_abs = values[0].abs();
+    for (r, &v) in values.iter().enumerate().take(len).skip(1) {
+        let abs = v.abs();
+        if abs > best_abs {
+            best = r;
+            best_abs = abs;
+        }
+    }
+    best
+}
+
+#[inline]
 fn contract_fixed<const N: usize, P: GridPole>(
     poles: impl Fn(usize) -> P,
     values: &[f64],
@@ -600,7 +640,8 @@ fn contract_fixed<const N: usize, P: GridPole>(
 ) -> ([f64; 4], [f64; 4], FirstAxisBounds) {
     let h0 = poles(0).homogeneous();
     let (v0, s0) = (values[0], slopes[0]);
-    let mag0 = max_abs3(h0[0], h0[1], h0[2]);
+    let ref_p = ref_point::<P>(poles(ref_index(values, N)).homogeneous());
+    let mag0 = ref_shifted_mag::<P>(h0, ref_p);
     let mut ctrl = [
         v0 * h0[0],
         v0 * h0[1],
@@ -631,7 +672,7 @@ fn contract_fixed<const N: usize, P: GridPole>(
     for r in 1..N {
         let h = poles(r).homogeneous();
         let (v, s) = (values[r], slopes[r]);
-        let mag = max_abs3(h[0], h[1], h[2]);
+        let mag = ref_shifted_mag::<P>(h, ref_p);
         ctrl[0] += v * h[0];
         ctrl[1] += v * h[1];
         ctrl[2] += v * h[2];
@@ -670,10 +711,11 @@ fn contract_slice_pair<P: GridPole>(
             };
             let mut acr = [0.0; 4];
             let mut err = FirstAxisBounds::default();
+            let ref_p = ref_point::<P>(poles(ref_index(values, len)).homogeneous());
             for r in 0..len {
                 let h = poles(r).homogeneous();
                 let (v, s) = (values[r], slopes[r]);
-                let mag = max_abs3(h[0], h[1], h[2]);
+                let mag = ref_shifted_mag::<P>(h, ref_p);
                 for lane in 0..3 {
                     ctrl[lane] += v * h[lane];
                     acr[lane] += s * h[lane];
@@ -702,16 +744,18 @@ fn contract_columns<P: GridPole>(
 ) -> FirstAxisBounds {
     let mut bounds = FirstAxisBounds::default();
     if let (Some(twice_across), Some(curvatures)) = (twice_across, curvatures) {
+        let r_ref = ref_index(values, active_rows.len());
         for (idx, (dst_c, dst_a)) in ctrl_out.iter_mut().zip(across_out.iter_mut()).enumerate() {
             let j = j_lo + idx;
             let mut control = [0.0; 4];
             let mut partial = [0.0; 4];
             let mut second = [0.0; 4];
             let mut err = FirstAxisBounds::default();
+            let ref_p = ref_point::<P>(active_rows[r_ref][j].homogeneous());
             for (r, row) in active_rows.iter().enumerate() {
                 let h = row[j].homogeneous();
                 let (val, slp, crv) = (values[r], slopes[r], curvatures[r]);
-                let mag = max_abs3(h[0], h[1], h[2]);
+                let mag = ref_shifted_mag::<P>(h, ref_p);
                 for lane in 0..4 {
                     control[lane] += val * h[lane];
                     partial[lane] += slp * h[lane];
@@ -1306,7 +1350,7 @@ impl<'a> Isoline<'a> {
                 && dv.is_finite()
                 && is_conditioned_rational(
                     self.accept,
-                    POINT.then_some(at),
+                    Some(at),
                     [at.x, at.y, at.z],
                     along_v,
                     across_v,
@@ -1429,7 +1473,7 @@ impl<'a> Isoline<'a> {
         let conditioned = if rational {
             is_conditioned_rational(
                 self.accept,
-                POINT.then_some(at),
+                Some(at),
                 [at.x, at.y, at.z],
                 along_v,
                 across_v,
