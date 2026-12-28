@@ -4487,4 +4487,107 @@ mod h15c_tests {
             }
         }
     }
+
+    #[test]
+    fn derivative_step_and_cox_step_match_across_copies() {
+        let mut bits = 0x9e37_79b9_u64;
+        let mut sample = || {
+            bits = bits.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(1);
+            let mixed = u32::try_from(bits >> 32).unwrap_or(0);
+            f64::from(mixed) / f64::from(u32::MAX) * 4.0 - 1.0
+        };
+        for degree in 1..=5 {
+            for _ in 0..24 {
+                let mut window = [0.0; 12];
+                let mut knot = 0.0;
+                for slot in &mut window[..2 * degree + 2] {
+                    knot += sample().abs();
+                    *slot = knot;
+                }
+                let mut level = [0.0; 8];
+                for slot in &mut level[..=degree] {
+                    *slot = sample();
+                }
+                let mut parallel = level;
+                let mut runtime = level;
+                let (fast, slow) = match degree {
+                    1 => (
+                        differentiate_window_parallel::<1>(&window, &mut parallel),
+                        differentiate_window(1, &window, &mut runtime),
+                    ),
+                    2 => (
+                        differentiate_window_parallel::<2>(&window, &mut parallel),
+                        differentiate_window(2, &window, &mut runtime),
+                    ),
+                    3 => (
+                        differentiate_window_parallel::<3>(&window, &mut parallel),
+                        differentiate_window(3, &window, &mut runtime),
+                    ),
+                    4 => (
+                        differentiate_window_parallel::<4>(&window, &mut parallel),
+                        differentiate_window(4, &window, &mut runtime),
+                    ),
+                    _ => (
+                        differentiate_window_parallel::<5>(&window, &mut parallel),
+                        differentiate_window(5, &window, &mut runtime),
+                    ),
+                };
+                assert_eq!(fast, slow, "derivative degree {degree}");
+                if fast.is_some() {
+                    assert_eq!(
+                        parallel.map(f64::to_bits),
+                        runtime.map(f64::to_bits),
+                        "derivative degree {degree}"
+                    );
+                }
+            }
+        }
+        for j in 1..=5 {
+            for _ in 0..24 {
+                let mut values_c = [0.0; 8];
+                let mut values_r = [0.0; 8];
+                let mut right = [0.0; 8];
+                let mut left = [0.0; 8];
+                values_c[0] = 1.0;
+                for r in 1..j {
+                    values_c[r] = sample();
+                }
+                values_r = values_c;
+                for r in 0..j {
+                    right[r] = sample().abs() + 0.05;
+                    left[r] = sample().abs() + 0.05;
+                }
+                let (c, r) = match j {
+                    1 => (
+                        cox_de_boor_step_const::<1, 8, 8>(&mut values_c, &right, &left),
+                        cox_de_boor_step(&mut values_r, &right, &left, 1),
+                    ),
+                    2 => (
+                        cox_de_boor_step_const::<2, 8, 8>(&mut values_c, &right, &left),
+                        cox_de_boor_step(&mut values_r, &right, &left, 2),
+                    ),
+                    3 => (
+                        cox_de_boor_step_const::<3, 8, 8>(&mut values_c, &right, &left),
+                        cox_de_boor_step(&mut values_r, &right, &left, 3),
+                    ),
+                    4 => (
+                        cox_de_boor_step_const::<4, 8, 8>(&mut values_c, &right, &left),
+                        cox_de_boor_step(&mut values_r, &right, &left, 4),
+                    ),
+                    _ => (
+                        cox_de_boor_step_const::<5, 8, 8>(&mut values_c, &right, &left),
+                        cox_de_boor_step(&mut values_r, &right, &left, 5),
+                    ),
+                };
+                assert_eq!(c.is_some(), r.is_some(), "cox j={j}");
+                if c.is_some() {
+                    assert_eq!(
+                        values_c.map(f64::to_bits),
+                        values_r.map(f64::to_bits),
+                        "cox j={j}"
+                    );
+                }
+            }
+        }
+    }
 }
