@@ -8,7 +8,8 @@ use cadmpeg_core::decode::{work_units, WorkBudget};
 use cadmpeg_ir::eval::end_order::{sense_from_inside, EndMisses, EndOrder};
 use cadmpeg_ir::geometry::periods::{joint, LoopWalk};
 use cadmpeg_ir::math::array::distance;
-use cadmpeg_ir::math::{planar, Point3};
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::numeric::planar;
 use cadmpeg_ir::topology::Sense;
 
 use super::eval::{bspline_surface_point, curve_ends, curve_interval, curve_point};
@@ -326,15 +327,9 @@ pub(crate) fn loop_polygon(
 
 /// Signed area of a closed polygon; positive for counter-clockwise order.
 pub(crate) fn signed_area(polygon: &[Vec2]) -> f64 {
-    let count = polygon.len();
-    (0..count)
-        .map(|index| {
-            let a = polygon[index];
-            let b = polygon[(index + 1) % count];
-            a[0] * b[1] - b[0] * a[1]
-        })
-        .sum::<f64>()
-        / 2.0
+    cadmpeg_ir::numeric::planar::polygon_area_twice(polygon)
+        .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get)
+        * 0.5
 }
 
 /// Winding of a face whose loops wrap around the one periodic direction of
@@ -516,17 +511,26 @@ pub(crate) fn face_regions(
         .collect();
     for hole in holes {
         let mut owner: Option<usize> = None;
-        if let Some(point) = closed(hole).and_then(|polygon| polygon.points.first().copied()) {
+        if let Some(hole_poly) = closed(hole) {
             for (rank, outer) in outers.iter().enumerate() {
-                let Some(polygon) = closed(*outer) else {
+                let Some(outer_poly) = closed(*outer) else {
                     continue;
                 };
-                if !budget.charge_by(work_units(polygon.points.len())) {
-                    return None;
+                let mut inside = false;
+                for &point in &hole_poly.points {
+                    if !budget.charge_by(work_units(2 * outer_poly.points.len())) {
+                        return None;
+                    }
+                    if let Some(shifted) = shift_into(&outer_poly.points, point, periods) {
+                        if !on_polygon_boundary(&outer_poly.points, shifted)
+                            && planar::encloses(outer_poly.points.iter().copied(), shifted)
+                        {
+                            inside = true;
+                            break;
+                        }
+                    }
                 }
-                if encloses(&polygon.points, point, periods)
-                    && owner.is_none_or(|current| areas[rank] < areas[current])
-                {
+                if inside && owner.is_none_or(|current| areas[rank] < areas[current]) {
                     owner = Some(rank);
                 }
             }
@@ -542,10 +546,8 @@ pub(crate) fn face_regions(
     Some(regions)
 }
 
-pub(crate) fn encloses(polygon: &[Vec2], point: Vec2, periods: [Option<f64>; 2]) -> bool {
-    let Some(first) = polygon.first() else {
-        return false;
-    };
+fn shift_into(polygon: &[Vec2], point: Vec2, periods: [Option<f64>; 2]) -> Option<Vec2> {
+    let first = polygon.first()?;
     let [low, high] = polygon
         .iter()
         .fold([*first, *first], |[low, high], sample| {
@@ -556,10 +558,28 @@ pub(crate) fn encloses(polygon: &[Vec2], point: Vec2, periods: [Option<f64>; 2])
         });
     let centre = [low[0].midpoint(high[0]), low[1].midpoint(high[1])];
     let shift = joint(centre, point, periods).shift;
-    planar::encloses(
-        polygon.iter().copied(),
-        [point[0] + shift[0], point[1] + shift[1]],
-    )
+    Some([point[0] + shift[0], point[1] + shift[1]])
+}
+
+fn on_polygon_boundary(polygon: &[Vec2], point: Vec2) -> bool {
+    let p = cadmpeg_ir::math::Point2::new(point[0], point[1]);
+    polygon.iter().enumerate().any(|(i, a)| {
+        let b = polygon[(i + 1) % polygon.len()];
+        point[0] >= a[0].min(b[0])
+            && point[0] <= a[0].max(b[0])
+            && point[1] >= a[1].min(b[1])
+            && point[1] <= a[1].max(b[1])
+            && planar::orientation(
+                cadmpeg_ir::math::Point2::new(a[0], a[1]),
+                cadmpeg_ir::math::Point2::new(b[0], b[1]),
+                p,
+            ) == Some(std::cmp::Ordering::Equal)
+    })
+}
+
+pub(crate) fn encloses(polygon: &[Vec2], point: Vec2, periods: [Option<f64>; 2]) -> bool {
+    shift_into(polygon, point, periods)
+        .is_some_and(|shifted| planar::encloses(polygon.iter().copied(), shifted))
 }
 
 #[cfg(test)]

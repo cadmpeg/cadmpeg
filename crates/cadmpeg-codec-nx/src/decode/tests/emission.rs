@@ -149,7 +149,8 @@ fn closed_null_vertex_edges_on_circles_and_ellipses_run_one_full_turn() {
             .is_some_and(|start| start.as_str().contains("closed-edge")));
         assert_eq!(edge.start(), edge.end());
         assert_eq!(
-            edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+            edge.param_range()
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
             Some([0.0, std::f64::consts::TAU])
         );
         assert_valid_ir(&ir);
@@ -195,7 +196,8 @@ fn closed_null_vertex_edges_on_trimmed_circles_take_no_full_turn() {
     let position = vertex_position(&ir, start);
     assert!(position.x.abs() < 1e-9 && (position.y - 10.0).abs() < 1e-9 && position.z.abs() < 1e-9);
     assert_ne!(
-        edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+        edge.param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([0.0, std::f64::consts::TAU])
     );
     assert_valid_ir(&ir);
@@ -233,7 +235,8 @@ fn closed_null_vertex_edges_ending_at_a_partner_vertex_take_no_full_turn() {
     let edge = ir.geometry.edges.first().expect("closed edge");
     assert_ne!(edge.start(), edge.end());
     assert_ne!(
-        edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+        edge.param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([0.0, std::f64::consts::TAU])
     );
     assert_valid_ir(&ir);
@@ -308,7 +311,7 @@ fn decode_retains_topology_owned_point_at_origin() {
         graph
             .get(NodeKind::Point, 11)
             .and_then(cadmpeg_parasolid::xt::topology::Node::point_position)
-            .map(cadmpeg_ir::units::FinitePoint3::get),
+            .map(cadmpeg_ir::scalar::FinitePoint3::get),
         Some(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
     );
     let result = decode_prt(prt_with_partition(&stream));
@@ -648,7 +651,7 @@ fn decode_assigns_descending_pcurve_trim_to_the_coedge_use() {
     assert_eq!(
         result.ir().geometry.coedges[0].pcurves[0]
             .parameter_range
-            .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints),
+            .map(cadmpeg_ir::scalar::DirectedParameterRange::endpoints),
         Some([1.0, 0.0])
     );
     assert_valid_ir(result.ir());

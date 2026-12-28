@@ -18,11 +18,11 @@ use cadmpeg_ir::ids::{
     VertexId,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point,
     Sense, Vertex,
 };
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::{key, plane};
 use crate::xt::emitted::project::site::{

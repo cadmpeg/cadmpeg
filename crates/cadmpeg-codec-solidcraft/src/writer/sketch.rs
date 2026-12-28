@@ -13,7 +13,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{ParameterId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
     AngleOperands, AngleSector, Contact, DistanceAxis, Operand, Planar, RadialMeasure,
-    SketchRelation,
+    SketchConstraint, SketchRelation,
 };
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, EntityDefinition, EntityForm, PlanarCurve, SketchPlane, SketchText, TextLayout,
@@ -22,9 +22,9 @@ use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::regions::EPS_CUT_MM;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::math::planar::same_circle;
-use cadmpeg_ir::math::planar::segment::{angle_in_sweep, counterclockwise_sweep};
 use cadmpeg_ir::math::{point_grid::PointGrid, Point2, Vector3};
+use cadmpeg_ir::numeric::planar::same_circle;
+use cadmpeg_ir::numeric::planar::segment::{angle_in_sweep, counterclockwise_sweep};
 use cadmpeg_ir::string_values::string_values;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -36,7 +36,7 @@ fn refuse(message: &str) -> CodecError {
     CodecError::NotImplemented(format!("SolidCraft sketch {message}"))
 }
 
-fn position(point: cadmpeg_ir::units::FinitePoint2) -> [f64; 2] {
+fn position(point: cadmpeg_ir::scalar::FinitePoint2) -> [f64; 2] {
     let p = point.get();
     [p.u, p.v]
 }
@@ -426,7 +426,8 @@ impl SketchEntityMap {
     }
 }
 
-const CARRIER_SNAP_MM: f64 = 1.0e-5;
+const POINT_AGREEMENT_MM: f64 = 1.0e-7;
+use crate::history::POINT_ROLE_AGREEMENT_MM as CARRIER_SNAP_MM;
 
 const DISTANCE_GAP_AGREEMENT_MM: f64 = 1.0e-4;
 
@@ -1177,6 +1178,7 @@ fn constraint(
     map: &SketchEntityMap,
     origin: usize,
     relation: &SketchRelation<Planar>,
+    native_options: &cadmpeg_ir::design::options::NativeOptions,
 ) -> Result<Option<Value>, CodecError> {
     let point = |o| {
         map.point(o, origin)
@@ -1331,6 +1333,99 @@ fn constraint(
             param = binding;
             json!({"type":kind,"c":curve(&Operand::Entity(of.clone()))?,"value":number})
         }
+        SketchRelation::Native {
+            kind,
+            operands,
+            values,
+        } if matches!(
+            kind.as_str(),
+            "solidcraft:arc_length"
+                | "solidcraft:angle"
+                | "solidcraft:equal"
+                | "solidcraft:length"
+                | "solidcraft:midpoint"
+        ) =>
+        {
+            use cadmpeg_ir::design::construction::ScalarDimension;
+            use cadmpeg_ir::design::options::NativeOption;
+            let op_type = &kind.as_str()["solidcraft:".len()..];
+            let fields_key = cadmpeg_ir::codec_name!("solidcraft:operand_fields");
+            let Some(NativeOption::Text(Dimension::Literal(field_list))) =
+                native_options.get(&fields_key)
+            else {
+                return Err(refuse(&format!(
+                    "{op_type} is missing solidcraft:operand_fields"
+                )));
+            };
+            let fields: Vec<_> = field_list.as_str().split(',').collect();
+            if fields.len() != operands.len() {
+                return Err(refuse(&format!(
+                    "{op_type} operand field count does not match operands"
+                )));
+            }
+            let mut out = serde_json::Map::new();
+            out.insert("type".to_owned(), json!(op_type));
+            for (field, operand) in fields.into_iter().zip(operands) {
+                let index = if matches!(field, "p" | "q" | "center") {
+                    point(operand)?
+                } else {
+                    curve(operand)?
+                };
+                out.insert(field.to_owned(), json!(index));
+            }
+            match values.as_slice() {
+                [] => {}
+                [ScalarDimension::Length(length)] => {
+                    let (number, binding) = scalar(
+                        source,
+                        lineage,
+                        length,
+                        cadmpeg_ir::scalar::Length::get,
+                        " mm",
+                    )?;
+                    param = binding;
+                    out.insert("value".to_owned(), json!(number));
+                }
+                [ScalarDimension::Angle(angle)] => {
+                    let (number, binding) = scalar(
+                        source,
+                        lineage,
+                        angle,
+                        cadmpeg_ir::scalar::Angle::get,
+                        " rad",
+                    )?;
+                    param = binding;
+                    out.insert("value".to_owned(), json!(number));
+                }
+                _ => {
+                    return Err(refuse(&format!(
+                        "{op_type} has unsupported values: {values:?}"
+                    )));
+                }
+            }
+            for (opt_key, opt_val) in native_options {
+                if opt_key == &fields_key {
+                    continue;
+                }
+                let Some(key) = opt_key.as_str().strip_prefix("solidcraft:") else {
+                    continue;
+                };
+                let json_val = match opt_val {
+                    NativeOption::Bool(Dimension::Literal(flag)) => json!(flag),
+                    NativeOption::Integer(Dimension::Literal(n)) => json!(n),
+                    NativeOption::Real(Dimension::Literal(n)) => json!(n.get()),
+                    NativeOption::Text(Dimension::Literal(text)) => json!(text.as_str()),
+                    NativeOption::Blank(blank) => json!(blank.as_str()),
+                    _ => {
+                        return Err(refuse(&format!(
+                            "{op_type} option {key} cannot be serialized"
+                        )));
+                    }
+                };
+                out.insert(key.to_owned(), json_val);
+            }
+            Value::Object(out)
+        }
         _ => {
             return Err(refuse(&format!(
                 "has an unsupported constraint relation: {relation:?}"
@@ -1376,9 +1471,11 @@ fn relation_records(
     map: &SketchEntityMap,
     origin: usize,
     sketch: &SketchId,
-    relation: &SketchRelation<Planar>,
+    entry: &SketchConstraint<Planar>,
     constraints: &mut Vec<Value>,
 ) -> Result<(), CodecError> {
+    let relation = &entry.relation;
+    let native_options = &entry.native_options;
     if let SketchRelation::Equal { members } = relation {
         if members.len() < 2 {
             return Err(refuse("equal constraint needs two curves"));
@@ -1451,13 +1548,13 @@ fn relation_records(
         }
         return Ok(());
     }
-    if let Some(value) = constraint(source, lineage, map, origin, relation)? {
+    if let Some(value) = constraint(source, lineage, map, origin, relation, native_options)? {
         push_named(constraints, value);
     }
     Ok(())
 }
 
-const EMITTED_FRAME_AGREEMENT: f64 = 1.0e-6;
+use super::planes::FRAME_AGREEMENT as EMITTED_FRAME_AGREEMENT;
 
 fn indexed_point(value: &Value) -> Option<usize> {
     value.as_u64().and_then(|n| usize::try_from(n).ok())
@@ -1767,12 +1864,10 @@ pub(super) fn sketch_plane_frame(
 /// Whether the sketch frame `frame` is that of the live plane `live`. A sketch
 /// on a live plane takes its axes from the plane.
 fn has_frame(live: &super::lower::PlaneFrame, frame: &FrameValue) -> bool {
-    let origin = frame.origin.get();
-    let x = cadmpeg_ir::math::Vector3::from(frame.x_axis);
-    let z = cadmpeg_ir::math::Vector3::from(frame.z_axis);
-    agrees(live.origin, [origin.x, origin.y, origin.z])
-        && agrees(live.x_axis, [x.x, x.y, x.z])
-        && agrees(live.normal, [z.x, z.y, z.z])
+    live.agrees(
+        &super::lower::PlaneFrame::from(frame),
+        EMITTED_FRAME_AGREEMENT,
+    )
 }
 
 pub(super) fn record(
@@ -2002,7 +2097,15 @@ pub(super) fn record(
         .enumerate()
     {
         match &entry.active {
-            Some(Dimension::Literal(false)) => continue,
+            Some(Dimension::Literal(false)) => {
+                lineage.losses.borrow_mut().push(
+                    crate::loss::SolidcraftLossCode::WriterSketchRelationOmitted.note(format!(
+                        "The writer omits inactive constraint {} in sketch {id}.",
+                        entry.id
+                    )),
+                );
+                continue;
+            }
             None | Some(Dimension::Literal(true)) => {}
             _ => return Err(refuse("has parameterized constraint activity")),
         }
@@ -2041,7 +2144,7 @@ pub(super) fn record(
             }
             _ => {}
         }
-        relations.push(&entry.relation);
+        relations.push(entry);
     }
     if !outputs.is_empty() {
         check_output_points(&outputs, &entities, &curves, &fixed_points)?;
@@ -2065,7 +2168,7 @@ pub(super) fn record(
     )?;
     let copied: Vec<_> = relations
         .iter()
-        .filter_map(|relation| match relation {
+        .filter_map(|entry| match &entry.relation {
             SketchRelation::Pattern(pattern) => Some(pattern.as_ref()),
             _ => None,
         })
@@ -2073,7 +2176,8 @@ pub(super) fn record(
     pattern::join_copies(&copied, &entities, &points.0, &mut welds);
     points.weld(&welds, &mut entities, &mut curves);
     let mut patterns = Vec::new();
-    for relation in relations {
+    for entry in relations {
+        let relation = &entry.relation;
         if let SketchRelation::Pattern(pattern) = relation {
             let ctx = Construct {
                 source,
@@ -2092,7 +2196,7 @@ pub(super) fn record(
             &entities,
             origin_index,
             id,
-            relation,
+            entry,
             &mut constraints,
         ) {
             Err(CodecError::NotImplemented(reason)) if names_an_axis(relation) => {
@@ -2313,7 +2417,7 @@ mod tests {
 
     #[test]
     fn a_turned_frame_on_an_origin_plane_costs_the_link_and_a_loss() {
-        use cadmpeg_ir::units::UnitVector3;
+        use cadmpeg_ir::scalar::UnitVector3;
         use cadmpeg_test_support::design;
         let mut ir = line_sketch(vec![design::line([0.0, 0.0], [1.0, 0.0])]);
         let SketchPlane::Placed(plane) = &mut ir.design.sketches[0].plane else {
@@ -2373,7 +2477,7 @@ mod tests {
     fn a_solved_frame_keeps_a_named_plane_live_where_the_axes_agree() {
         use cadmpeg_ir::design::construction::{ConstructionInput, FrameValue};
         use cadmpeg_ir::design::selection::PrincipalEntity;
-        use cadmpeg_ir::units::UnitVector3;
+        use cadmpeg_ir::scalar::UnitVector3;
         use cadmpeg_test_support::design;
 
         let place = |target: PickTarget, frame: FrameValue| {
@@ -2424,7 +2528,7 @@ mod tests {
 
     #[test]
     fn an_input_that_only_turns_a_sketch_keeps_its_link_to_the_plane_it_lies_on() {
-        use cadmpeg_ir::units::UnitVector3;
+        use cadmpeg_ir::scalar::UnitVector3;
         use cadmpeg_test_support::design;
 
         let datum = |name: &str| {
@@ -2666,7 +2770,7 @@ mod tests {
 
     fn arc_with_start(drift: f64) -> CadIr {
         use cadmpeg_ir::design::ops::sketch::EntityRole;
-        use cadmpeg_ir::units::UnitVector3;
+        use cadmpeg_ir::scalar::UnitVector3;
         use cadmpeg_test_support::design;
 
         let mut ir = design::cube();
@@ -2887,7 +2991,7 @@ mod tests {
     }
 
     fn line_sketch(curves: Vec<PlanarCurve>) -> CadIr {
-        use cadmpeg_ir::units::UnitVector3;
+        use cadmpeg_ir::scalar::UnitVector3;
         use cadmpeg_test_support::design;
 
         let mut ir = design::cube();
@@ -3281,7 +3385,7 @@ mod tests {
         let wrong = vec![a, b, line([1.0, 1.0], [9.0, 1.0]), y];
         let ellipse = |a, b| PlanarCurve::Ellipse {
             center: cadmpeg_test_support::design::point(0.0, 0.0),
-            major: cadmpeg_ir::units::UnitVector2::new([1.0, 0.0]).unwrap(),
+            major: cadmpeg_ir::scalar::UnitVector2::new([1.0, 0.0]).unwrap(),
             radii: [a, b].map(|r| cadmpeg_ir::scalar::PositiveLength::new(r).unwrap()),
             range: None,
         };

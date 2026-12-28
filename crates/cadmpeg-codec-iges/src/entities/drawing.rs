@@ -15,13 +15,14 @@ use crate::profile::{color_definition_type, line_font_definition_type};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, DrawingId, Placed, Sheet, SheetSize, View};
+use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, Placed, Sheet, SheetSize, View};
+use cadmpeg_ir::ids::DrawingId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveLength, PositiveReal};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector, NonzeroVector};
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector, NonzeroVector};
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -183,12 +184,8 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 406 && matches!(entry.form, 16 | 17))
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_entity_finding(
-                &mut losses,
-                entry,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_entity_finding_record(&records, entry, &mut losses)
+        else {
             continue;
         };
         if property_value(entry.form, record).is_some() {
@@ -206,12 +203,8 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 404 && matches!(entry.form, 0 | 1))
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_entity_finding(
-                &mut losses,
-                entry,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_entity_finding_record(&records, entry, &mut losses)
+        else {
             continue;
         };
         let properties = attached_properties(trailing_pointer_analysis, record.directory_sequence);
@@ -292,12 +285,8 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 410 && matches!(entry.form, 0 | 1))
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_entity_finding(
-                &mut losses,
-                entry,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_entity_finding_record(&records, entry, &mut losses)
+        else {
             continue;
         };
         let view_number_valid = record.integer_or(1, 0).is_some();
@@ -409,12 +398,8 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 402 && entry.form == 19)
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_entity_finding(
-                &mut losses,
-                entry,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_entity_finding_record(&records, entry, &mut losses)
+        else {
             continue;
         };
         let count = record.count(1).filter(|count| *count > 0);
@@ -499,12 +484,8 @@ pub(super) fn project(
         .iter()
         .filter(|entry| entry.entity_type == 402 && matches!(entry.form, 3 | 4))
     {
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_entity_finding(
-                &mut losses,
-                entry,
-                format_args!("Parameter Data record is missing"),
-            );
+        let Some(record) = super::require_entity_finding_record(&records, entry, &mut losses)
+        else {
             continue;
         };
         let view_count = record.count(1).filter(|count| *count > 0);

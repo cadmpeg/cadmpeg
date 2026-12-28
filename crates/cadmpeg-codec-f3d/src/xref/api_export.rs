@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use cadmpeg_core::decode::{DecodeContext, ParseError, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::products::ExternalDocument;
+use cadmpeg_ir::ExternalDocument;
 
 use super::{message_name, PropertyJson, ReferenceFieldsJson, StringProperty, XrefTable};
 use crate::container::ContainerScan;
@@ -165,7 +165,7 @@ fn parse(ctx: &DecodeContext<'_>, mut view: View<'_>) -> Result<XrefTable, Refer
         };
         let lineage = field("LineageUrn")?;
         let lineage_id = field("LineageId")?;
-        let name = message_name(&path, std::iter::empty()).into_owned();
+        let name = message_name(&path, std::iter::empty());
         if lineage_id != lineage {
             identity_losses.push(F3dLossCode::XrefLineageDisagrees.note(format!(
                 "reference {ordinal} ({name}): LineageId {lineage_id:?} disagrees with LineageUrn {lineage:?}; LineageUrn supplies the document identity"

@@ -222,7 +222,7 @@ fn assert_contacts(
     assert_eq!(points.len(), 2);
     std::array::from_fn(|index| {
         let uv = points[index].get();
-        let point = cadmpeg_ir::eval::decode::surface_point_solved(&ctx, surface, uv.u, uv.v)
+        let point = cadmpeg_ir::eval::decode::surface_point(&ctx, surface, uv.u, uv.v)
             .expect("finite support point")
             .get();
         let expected = support.native_point(ends[index]);

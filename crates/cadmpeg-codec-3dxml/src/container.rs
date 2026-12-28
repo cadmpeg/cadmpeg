@@ -163,7 +163,7 @@ pub(crate) fn summary(
                 }
             }
             let entries = snapshot.container_entries(|name| entry_role(name, root_member));
-            Ok(ContainerSummary::classified(
+            Ok(ContainerSummary::new(
                 ThreeDxmlDialect::Archive.layers(declared),
                 ContainerKind::Zip,
                 entries,
@@ -196,7 +196,7 @@ pub(crate) fn summary(
                         .note("standalone `Model_3dxml` document exceeds admission size bound"),
                 );
             }
-            Ok(ContainerSummary::classified(
+            Ok(ContainerSummary::new(
                 ThreeDxmlDialect::Xml.layers(declared),
                 ContainerKind::Flat,
                 vec![ContainerEntry {

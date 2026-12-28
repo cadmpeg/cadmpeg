@@ -123,7 +123,7 @@ fn face_normal(
         return Ok(None);
     };
     let parameters = parameters.get();
-    let Some(partials) = finite_or_refusal(cadmpeg_ir::eval::surface_partials_solved(
+    let Some(partials) = finite_or_refusal(cadmpeg_ir::eval::surface_partials(
         EvaluationAdmission::Standard,
         &geometry,
         parameters.u,

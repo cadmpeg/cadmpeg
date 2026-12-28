@@ -238,6 +238,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &THREE_DXML,
     #[cfg(feature = "alibre")]
     &ALIBRE,
+    #[cfg(feature = "brep")]
+    &super::BREP,
     #[cfg(feature = "catia")]
     &CATIA,
     #[cfg(feature = "catiav4")]

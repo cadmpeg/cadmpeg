@@ -13,15 +13,16 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::arenas::home::EntityRewrite;
+use cadmpeg_ir::design::nested_override::NestedOverride;
 use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
-use cadmpeg_ir::document::{EntityRewrite, Model};
+use cadmpeg_ir::document::Model;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
-use cadmpeg_ir::products::{
-    ExternalDocument, NestedOverride, Occurrence, ProductDefinition, Storage,
-};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::{Transform, TransformError};
+use cadmpeg_ir::ExternalDocument;
 
 use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
@@ -455,6 +456,8 @@ struct Node {
 pub(crate) struct Owned {
     pub(crate) losses: Vec<LossNote>,
     pub(crate) folded: HashMap<String, String>,
+    /// The stated identity of each occurrence and definition that took another.
+    pub(crate) renamed: HashMap<String, String>,
 }
 
 #[derive(Default)]
@@ -484,6 +487,7 @@ pub(crate) fn own_once(
         return Ok(Owned {
             losses: Vec::new(),
             folded: HashMap::new(),
+            renamed: HashMap::new(),
         });
     }
     let definitions = &model.product_definitions;
@@ -1057,6 +1061,7 @@ pub(crate) fn own_once(
     Ok(Owned {
         losses: notes,
         folded,
+        renamed: identity_map,
     })
 }
 

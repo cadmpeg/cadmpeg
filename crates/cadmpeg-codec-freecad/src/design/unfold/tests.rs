@@ -8,14 +8,14 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::CylinderSurface;
 use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::ids::{FaceId, PointId, SurfaceId, VertexId};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{Point, Vertex};
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_test_support::polyhedron::polyhedron;
 
 use super::*;
-use crate::brep::topology_transfer::TopologyOccurrence;
 use crate::design::operand::{ReadLinePick, ReadLink};
 use crate::native::{PropertyBody, PropertyFamily, RetainedXml};
+use cadmpeg_brep::topology_transfer::TopologyOccurrence;
 
 const WIDTH: f64 = 12.0;
 const K_FACTOR: f64 = 0.44;

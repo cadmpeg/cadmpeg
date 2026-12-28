@@ -161,14 +161,27 @@ fn target_selection(
     topology: Option<&TopologyIdentityIndex>,
 ) -> (Option<Vec<PmiTarget>>, bool) {
     if crate::swift::short_class(&annotation.class) == "GdtPosition" {
-        let selection = crate::swift::position_targets(ctx, annotation, feature_index, topology)
-            .expect("position target selection fits policy");
+        let selection = crate::swift::target_walk(
+            ctx,
+            annotation,
+            feature_index,
+            topology,
+            crate::swift::TargetWalkMode::Position,
+        )
+        .expect("position target selection fits policy");
         selection.map_or((None, false), |selection| {
             (Some(selection.targets), selection.unresolved)
         })
     } else {
-        let targets = crate::swift::targets(ctx, annotation, feature_index, topology)
-            .expect("generic target selection fits policy");
+        let targets = crate::swift::target_walk(
+            ctx,
+            annotation,
+            feature_index,
+            topology,
+            crate::swift::TargetWalkMode::Standard,
+        )
+        .expect("generic target selection fits policy")
+        .map(|selection| selection.targets);
         (targets, false)
     }
 }
@@ -1398,5 +1411,29 @@ fn multi_compound_pattern_global_cap_keeps_existing_unsupported_behavior() {
             .code
             .local_code(),
         "pmi.swift-feature-walk-capped"
+    );
+}
+
+#[test]
+fn primary_id_index_handles_site_suffix() {
+    let edge = cadmpeg_ir::topology::Edge::new(
+        mint::<cadmpeg_ir::ids::EdgeId>("sldprt:brep:edge#42@1"),
+        cadmpeg_ir::topology::EdgeCarrier::Free,
+    );
+    let edges = [edge];
+    let index = TopologyIdentityIndex::from_model(
+        crate::swift::PrimaryTopology {
+            bodies: &[],
+            faces: &[],
+            edges: &edges,
+            vertices: &[],
+        },
+        &crate::brep::site::Sequences::default(),
+    );
+    assert_eq!(
+        index.resolve("lane:42"),
+        Some(&PmiTarget::Edge {
+            edge: mint::<cadmpeg_ir::ids::EdgeId>("sldprt:brep:edge#42@1"),
+        })
     );
 }

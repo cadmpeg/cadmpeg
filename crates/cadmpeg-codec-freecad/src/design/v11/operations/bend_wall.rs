@@ -16,6 +16,24 @@ use super::{
     NativeOptions, Picks, Position, Stating,
 };
 
+pub(super) fn k_factor_allowance(
+    stating: &Stating<'_>,
+    name: &str,
+    option_key: cadmpeg_ir::design::names::CodecName,
+    k_factor: cadmpeg_ir::scalar::FiniteReal,
+    native_options: &mut NativeOptions,
+    dropped: &mut Vec<&'static str>,
+) -> Option<BendAllowance> {
+    let stated = stating.dimension(name, k_factor, k_factor.get());
+    if (0.0..=1.0).contains(&k_factor.get()) {
+        Some(BendAllowance::KFactor(stated))
+    } else {
+        native_options.insert(option_key, NativeOption::Real(stated));
+        dropped.push("K-factor that puts the neutral line outside the sheet");
+        None
+    }
+}
+
 pub(super) fn wall(
     read: &ReadWall,
     stating: &Stating<'_>,
@@ -23,19 +41,16 @@ pub(super) fn wall(
 ) -> (FeatureOperation, bool) {
     let mut dropped = Vec::new();
     let mut native_options = NativeOptions::new();
-    let mut allowance = None;
-    if let Some(k_factor) = read.k_factor {
-        let stated = stating.dimension("kfactor", k_factor, k_factor.get());
-        if (0.0..=1.0).contains(&k_factor.get()) {
-            allowance = Some(BendAllowance::KFactor(stated));
-        } else {
-            native_options.insert(
-                cadmpeg_ir::codec_name!("fcstd:kfactor"),
-                NativeOption::Real(stated),
-            );
-            dropped.push("K-factor that puts the neutral line outside the sheet");
-        }
-    }
+    let allowance = read.k_factor.and_then(|k_factor| {
+        k_factor_allowance(
+            stating,
+            "kfactor",
+            cadmpeg_ir::codec_name!("fcstd:kfactor"),
+            k_factor,
+            &mut native_options,
+            &mut dropped,
+        )
+    });
     let mut corner = None;
     if let Some(read) = read.corner {
         if let Some(gap) = read.open {

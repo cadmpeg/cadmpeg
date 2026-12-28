@@ -83,7 +83,7 @@ fn a_work_axis_names_the_sketch_point_that_its_selection_identifies() {
                 entity.clone(),
                 cadmpeg_ir::design::ids::SketchId::mint("synthetic:test:sketch#one").unwrap(),
                 EntityDefinition::Free(PlanarCurve::Point(
-                    cadmpeg_ir::units::FinitePoint2::new(Point2::new(10.0, 20.0)).unwrap(),
+                    cadmpeg_ir::scalar::FinitePoint2::new(Point2::new(10.0, 20.0)).unwrap(),
                 )),
             )
         });
@@ -123,29 +123,33 @@ fn a_work_point_names_the_planar_or_spatial_sketch_point() {
         EntityDefinition, PlanarCurve, SketchEntity, SpatialCurve,
     };
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::units::FinitePoint2;
+    use cadmpeg_ir::scalar::FinitePoint2;
     let point_native_id = "f3d:Design/BulkStream.dat:sketch-point#7";
     let record_index = 42;
     let identity_offset = 100;
     let selection = DesignWorkPointSketchPointSelection::try_new(
         record_index,
         DesignWorkPointSketchPointSelectionDraft {
-            class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("264".to_owned())
-                .unwrap(),
-            asset_id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
-                .to_owned()
-                .try_into()
-                .unwrap(),
-            asset_id_offset: 10,
-            context_id: "ffffffff-eeee-4ddd-8ccc-bbbbbbbbbbbb"
-                .to_owned()
-                .try_into()
-                .unwrap(),
-            context_id_offset: 50,
-            serialization_form:
-                cadmpeg_f3d_native::records::topology::entity_selection::SelectionSerializationForm::Zero,
-            identity_record_index: record_index + 3,
-            identity_record_offset: identity_offset,
+            header: cadmpeg_f3d_native::records::feature::work_geometry::WorkPointSelectionHeaderDraft {
+                class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from("264".to_owned())
+                    .unwrap(),
+                asset_id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+                    .to_owned()
+                    .try_into()
+                    .unwrap(),
+                asset_id_offset: 10,
+                context_id: "ffffffff-eeee-4ddd-8ccc-bbbbbbbbbbbb"
+                    .to_owned()
+                    .try_into()
+                    .unwrap(),
+                context_id_offset: 50,
+                serialization_form:
+                    cadmpeg_f3d_native::records::topology::entity_selection::SelectionSerializationForm::Zero,
+                identity_record_index: record_index + 3,
+                identity_record_offset: identity_offset,
+                next_record_index: record_index + 4,
+                next_byte_offset: identity_offset + u64_from_index(layout::LEN),
+            },
             identity_form: DesignWorkPointSketchPointIdentityForm::default(),
             sketch_record_index: 11,
             sketch_record_index_offset: identity_offset
@@ -154,8 +158,6 @@ fn a_work_point_names_the_planar_or_spatial_sketch_point() {
             point_persistent_id_offset: identity_offset
                 + u64_from_index(layout::POINT_PERSISTENT_ID),
             point_native_id: point_native_id.to_owned(),
-            next_record_index: record_index + 4,
-            next_byte_offset: identity_offset + u64_from_index(layout::LEN),
         },
     )
     .unwrap();
@@ -202,7 +204,7 @@ fn a_work_point_names_the_planar_or_spatial_sketch_point() {
                     )
                     .unwrap(),
                     EntityDefinition::Free(SpatialCurve::Point(
-                        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap(),
+                        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap(),
                     )),
                 )
             });

@@ -14,8 +14,9 @@ use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::selection::SetSelection;
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::native::NativeToken;
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::ExternalDocument;
 
 use super::F3zSession;
 use crate::design::decode::external_derive::{
@@ -495,7 +496,7 @@ pub(super) fn apply(
             let from_name = message_name(from, known.clone());
             let to_name = message_name(to, known);
             notes.push(format!(
-                "derive record {} ({}) of {from_name} follows member {to_name} ({}): {} result entit(ies), {} source element(s), {} stored feature(s) linked, source {}",
+                "derive record {} ({:?}) of {from_name} follows member {to_name} ({:?}): {} result entit(ies), {} source element(s), {} stored feature(s) linked, source {}",
                 derive.record_index,
                 derive.derived_name,
                 derive.source_name,

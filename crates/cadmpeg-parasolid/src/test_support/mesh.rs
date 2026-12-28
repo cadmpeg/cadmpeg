@@ -4,28 +4,23 @@
 use super::{FixtureError, Stated};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::ids::TessellationId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::tessellation::{
-    Meshed, ShadedVertex, Tessellation, TessellationId, TessellationMesh,
-};
+use cadmpeg_ir::tessellation::{Meshed, ShadedVertex, Tessellation, TessellationMesh};
 use cadmpeg_ir::topology::{Body, BodyKind};
 
 /// The emitter profile of the mesh fixtures.
 #[must_use]
 pub fn profile() -> crate::xt::encode::EmitterProfile<'static> {
     crate::xt::encode::EmitterProfile {
-        schema: crate::xt::encode::SchemaDiscriminant::SchSw33103,
         length_scale: 0.001,
         body_resolution_size: 1000.0,
         body_linear_resolution: 1.0e-8,
-        first_use_marker: Some(0xff),
-        terminator: None,
         refused_body_kinds: &[],
         color_attribute_family: "SDL/TYSA_COLOUR",
         color_attribute_code: 8001,
         inherited_face_colours: true,
         product_label: "XT",
-        derived_seam_curve_prefix: None,
         line_edge_trims: true,
         exact_edge_pcurves: true,
     }

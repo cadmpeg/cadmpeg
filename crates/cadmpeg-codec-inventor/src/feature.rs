@@ -235,6 +235,7 @@ pub(crate) struct FeatureInventory {
     pub(crate) entity_style_links: Vec<PmDcEntityStyleLink>,
     pub(crate) kernel_entity_links: Vec<PmDcKernelEntityLink>,
     pub(crate) work_planes: Vec<PmDcWorkPlane>,
+    pub(crate) boundary_patch_loops: HashMap<(String, u32), boundary_patch::EdgeLoop>,
     pub(crate) issues: Vec<RecordIssue>,
 }
 
@@ -388,6 +389,17 @@ pub(crate) enum PmDcFeaturePropertyKind {
         map_value: u32,
         source_value: u32,
         option: crate::pmdc::PmDcReference,
+    },
+    LoftFaceLoopParticipant {
+        face_item: crate::pmdc::PmDcReference,
+        edge_items: crate::pmdc::PmDcReferenceList,
+        group: crate::pmdc::PmDcReference,
+        value: u32,
+    },
+    LoftFaceLoopGroup {
+        state: i32,
+        items: crate::pmdc::PmDcReferenceList,
+        owner: crate::pmdc::PmDcReference,
     },
     /// One mapped point of a loft point map: the sketch curve reference and
     /// the endpoint selector, 0 for the curve start and 1 for the curve end.
@@ -642,6 +654,11 @@ pub(crate) fn inventory(
             .records
             .iter()
             .any(|record| record.type_id == CIRCULAR_PATTERN_FEATURE_TYPE);
+        let has_boundary_patch_loop = segment.kind == SegmentKind::PmDc
+            && table
+                .records
+                .iter()
+                .any(|record| record.type_id == boundary_patch::LOOP_SET_TYPE);
         for record in &table.records {
             cadmpeg_core::decode::insert_unique_with(record_types, record.ordinal, || {
                 Some(type_id_string(record.type_id))
@@ -899,6 +916,14 @@ pub(crate) fn inventory(
                 }
             }
         }
+        if has_boundary_patch_loop {
+            boundary_patch::collect_loops(
+                segment.pair.token.as_str(),
+                version,
+                table,
+                &mut inventory.boundary_patch_loops,
+            );
+        }
         if has_circular_pattern || has_rectangular_pattern {
             for record in table
                 .records
@@ -1135,6 +1160,8 @@ fn feature_property_parser(type_id: [u8; 16]) -> Option<PropertyParser> {
     match type_id {
         loft_sweep::SECTION_LIST_TYPE => Some(loft_sweep::parse_sections),
         loft_sweep::SECTION_TYPE => Some(loft_sweep::parse_section),
+        loft_sweep::FACE_LOOP_PARTICIPANT_TYPE => Some(loft_sweep::parse_face_loop_participant),
+        loft_sweep::FACE_LOOP_GROUP_TYPE => Some(loft_sweep::parse_face_loop_group),
         loft_sweep::POINT_MAP_TYPE => Some(loft_sweep::parse_point_map),
         loft_sweep::MAPPED_POINT_TYPE => Some(loft_sweep::parse_mapped_point),
         loft_sweep::LOFT_MODE_TYPE
@@ -1223,6 +1250,26 @@ fn parse_property(
     Ok(property(version, header, kind))
 }
 
+fn parse_state_property(
+    source: View<'_>,
+    version: u8,
+    record: &str,
+    kind: impl FnOnce(&mut Cursor<'_>) -> Result<PmDcFeaturePropertyKind, CodecError>,
+) -> Result<PmDcFeaturePropertyPayload, CodecError> {
+    let mut cursor = Cursor::new(source);
+    let header = state_content_header(&mut cursor, version)?;
+    let kind = kind(&mut cursor)?;
+    cursor.finish(record)?;
+    Ok(property(version, header, kind))
+}
+
+fn enumeration_fields(
+    cursor: &mut Cursor<'_>,
+    field: &'static str,
+) -> Result<(i16, u16), CodecError> {
+    Ok((cursor.i16(field)?, cursor.u16(field)?))
+}
+
 fn parse_shell_direction(
     _: &DecodeContext<'_>,
     source: View<'_>,
@@ -1237,8 +1284,7 @@ fn parse_enumeration(
     family: PmDcFeatureEnumFamily,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
     parse_property(source, version, "feature enumeration", |cursor| {
-        let type_value = cursor.i16("feature enumeration type value")?;
-        let value = cursor.u16("feature enumeration value")?;
+        let (type_value, value) = enumeration_fields(cursor, "feature enumeration")?;
         Ok(PmDcFeaturePropertyKind::Enumeration {
             family,
             type_value,
@@ -1266,14 +1312,35 @@ enum_parser!(parse_fillet, Fillet);
 enum_parser!(parse_auxiliary_enum, Auxiliary);
 enum_parser!(parse_plate_side, PlateSide);
 
+fn parse_terminated_enumeration(
+    source: View<'_>,
+    version: u8,
+    record: &'static str,
+    family: PmDcFeatureEnumFamily,
+) -> Result<PmDcFeaturePropertyPayload, CodecError> {
+    parse_property(source, version, record, |cursor| {
+        let (type_value, value) = enumeration_fields(cursor, record)?;
+        let terminal = cursor.u32(record)?;
+        if terminal != 0 {
+            return Err(CodecError::malformed(format_args!(
+                "Inventor PmDc {record} terminal value is {terminal}"
+            )));
+        }
+        Ok(PmDcFeaturePropertyKind::Enumeration {
+            family,
+            type_value,
+            value,
+        })
+    })
+}
+
 fn parse_circular_pattern_mode(
     _: &DecodeContext<'_>,
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
     parse_property(source, version, "circular-pattern mode", |cursor| {
-        let type_value = cursor.i16("circular-pattern mode type value")?;
-        let value = cursor.u16("circular-pattern mode value")?;
+        let (type_value, value) = enumeration_fields(cursor, "circular-pattern mode")?;
         let mut values = Vec::new();
         for _ in 0..cursor.remaining() / 4 {
             values.push(cursor.u32("circular-pattern mode extension value")?);
@@ -1291,21 +1358,12 @@ fn parse_chamfer(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    parse_property(source, version, "chamfer enumeration", |cursor| {
-        let type_value = cursor.i16("chamfer enumeration type value")?;
-        let value = cursor.u16("chamfer enumeration value")?;
-        let terminal = cursor.u32("chamfer enumeration terminal")?;
-        if terminal != 0 {
-            return Err(CodecError::malformed(format_args!(
-                "Inventor PmDc chamfer enumeration terminal value is {terminal}"
-            )));
-        }
-        Ok(PmDcFeaturePropertyKind::Enumeration {
-            family: PmDcFeatureEnumFamily::Chamfer,
-            type_value,
-            value,
-        })
-    })
+    parse_terminated_enumeration(
+        source,
+        version,
+        "chamfer enumeration",
+        PmDcFeatureEnumFamily::Chamfer,
+    )
 }
 
 fn parse_wide_enumeration(
@@ -2571,9 +2629,13 @@ pub(crate) fn project(
                             );
                         })
                         .ok(),
-                    FeatureFamily::BoundaryPatch => {
-                        boundary_patch::project(ctx, feature, label, &index)
-                    }
+                    FeatureFamily::BoundaryPatch => boundary_patch::project(
+                        ctx,
+                        feature,
+                        label,
+                        &index,
+                        &inventory.boundary_patch_loops,
+                    ),
                     FeatureFamily::FaceDraft => face_draft::project(ctx, feature, &index),
                 }
                 .transpose()?
@@ -3133,6 +3195,7 @@ pub(crate) fn project(
         .stated()
         .filter(|(_, operation)| operation.has_native_section())
         .count();
+    extrusion_losses.extend(index.profiles.split_limit_loss());
     Ok(FeatureProjection {
         feature_options,
         unresolved_features: total
@@ -3422,6 +3485,7 @@ fn project_thread(
         pitch: thread_fields.pitch,
         standard: thread_fields.standard,
         designation: thread_fields.designation,
+        decimal_comma_assumed: thread_fields.decimal_comma_assumed,
     };
     index.note_operation(&source.id(), operation);
     Some(Ok(()))
@@ -4036,7 +4100,12 @@ fn project_plate(
         .and_then(|record| record.unit())
         .refuse(PlateRefusal::Direction)?;
     require(
-        direction.as_raw().dot(*normal.as_raw()) >= 1.0 - EPS_FEATURE_PROJECT_HOLE_E10,
+        cadmpeg_ir::topology::parallel::directions(
+            direction,
+            cadmpeg_ir::scalar::UnitVector3::normalized(*normal.as_raw())
+                .refuse(PlateRefusal::DirectionNormal)?,
+            (2.0 * EPS_FEATURE_PROJECT_HOLE_E10).sqrt(),
+        ) == Some(cadmpeg_ir::topology::Sense::Forward),
         PlateRefusal::DirectionNormal,
     )?;
     let side = slot_property(source, 2, index)
@@ -4057,7 +4126,7 @@ fn project_plate(
 fn plate_profile(
     source: &PmDcFeature,
     index: &ProjectionIndex<'_>,
-) -> Option<(maps::ProfileRead, cadmpeg_ir::units::FiniteVector3)> {
+) -> Option<(maps::ProfileRead, cadmpeg_ir::scalar::FiniteVector3)> {
     let token = source.identity.segment_token.as_str();
     let selection = slot_property(source, 0, index)?;
     let PmDcFeaturePropertyKind::ProfileSelection { entity_link, .. } = &selection.kind else {
@@ -4207,7 +4276,7 @@ fn extrusion_side(
     slots: ExtrusionSideSlots,
     extent: u16,
     label: &PmDcFeatureLabel,
-    direction: &cadmpeg_ir::units::UnitVector3,
+    direction: &cadmpeg_ir::scalar::UnitVector3,
 ) -> Option<operation::Side> {
     let taper =
         cadmpeg_ir::scalar::SlopeAngle::try_from(angle_parameter(source, slots.taper, index)?)
@@ -5347,7 +5416,7 @@ pub(crate) mod tests {
         end: f64,
     ) -> crate::feature::edge_selection::historical::SelectedEdge {
         let point = |x| {
-            cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(x, 0.0, 0.0))
+            cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(x, 0.0, 0.0))
                 .expect("point")
         };
         crate::feature::edge_selection::historical::SelectedEdge {
@@ -5357,7 +5426,7 @@ pub(crate) mod tests {
                 start: point(0.0),
                 end: point(end),
                 interior: point(end / 2.0),
-                tangent: cadmpeg_ir::units::UnitVector3::X_AXIS,
+                tangent: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             },
             faces: None,
             qualifier_assumed: false,

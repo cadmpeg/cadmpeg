@@ -126,3 +126,30 @@ fn a_sketch_pattern_instance_lies_in_its_runs() {
     }));
     assert!(finds(&patterned(empty, 1), "design.bounded-value"));
 }
+
+#[test]
+fn a_path_run_with_unstated_sides_and_parameter_seed_bounds_at_last() {
+    use cadmpeg_ir::design::ops::shared::PatternRun;
+    let mut ir = cadmpeg_ir::test_support::design::document();
+    let p = cadmpeg_ir::test_support::design::parameter(
+        "seed",
+        cadmpeg_ir::design::units::ValueKind::Integer,
+    );
+    ir.design.parameters.push(p);
+    let spacing = Spacing::Pitch {
+        count: Some(Dimension::Literal(3)),
+        pitch: Some(Dimension::Literal(length(1.0))),
+    };
+    let run = PatternRun {
+        seed: Some(Dimension::Parameter(id("parameter", "seed"))),
+        ..PatternRun::new(spacing, None)
+    };
+    let layout = PatternLayout::Path {
+        path: super::unread(),
+        run,
+        orientation: None,
+    };
+    ir.design.features[1].definition.operation =
+        pattern_of("extrude", layout, vec![skipped(vec![100])]);
+    assert_finding(&ir, "design.instance-index-lies-outside-run-coordinate");
+}

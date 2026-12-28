@@ -179,7 +179,7 @@ pub(in crate::feature) fn read(
             else {
                 return Err(NativeReason::StationPoint);
             };
-            let point = cadmpeg_ir::units::FinitePoint3::new(point_mm(origin))
+            let point = cadmpeg_ir::scalar::FinitePoint3::new(point_mm(origin))
                 .ok_or(NativeReason::StationPoint)?;
             let value = length_reference(
                 source.identity.segment_token.as_str(),

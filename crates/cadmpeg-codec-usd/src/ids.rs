@@ -7,15 +7,19 @@
 //! instance. Geometry keys extend the definition key, so one definition
 //! names the same entities in every decode.
 
+use cadmpeg_ir::ids::TessellationId;
 use cadmpeg_ir::ids::{
     AppearanceBindingId, AppearanceId, BodyId, CoedgeId, CurveId, EdgeId, FaceId, IdentityKey,
     LoopId, OccurrenceId, PcurveId, PointId, ProceduralSurfaceId, ProductDefinitionId, RegionId,
     ShellId, SurfaceId, VertexId,
 };
-use cadmpeg_ir::tessellation::TessellationId;
 
 fn key(text: &str) -> IdentityKey {
     IdentityKey::encode_segment(text)
+}
+
+fn end_key(definition: &str, ordinal: usize, end: usize) -> IdentityKey {
+    key(definition).colon(ordinal).colon(end)
 }
 
 pub(crate) fn definition(definition: &str) -> ProductDefinitionId {
@@ -112,14 +116,14 @@ pub(crate) fn edge(definition: &str, ordinal: usize) -> EdgeId {
 pub(crate) fn vertex(definition: &str, ordinal: usize, end: usize) -> VertexId {
     VertexId::compose(
         &cadmpeg_ir::identity_namespace!("usd", "stage", "vertex"),
-        key(definition).colon(ordinal).colon(end),
+        end_key(definition, ordinal, end),
     )
 }
 
 pub(crate) fn point(definition: &str, ordinal: usize, end: usize) -> PointId {
     PointId::compose(
         &cadmpeg_ir::identity_namespace!("usd", "stage", "point"),
-        key(definition).colon(ordinal).colon(end),
+        end_key(definition, ordinal, end),
     )
 }
 
@@ -167,6 +171,15 @@ pub(crate) mod brep {
         ProceduralSurfaceId, RegionId, ShellId, SurfaceId, VertexId,
     };
 
+    fn tagged_key(
+        definition: &str,
+        prefix: &str,
+        tag: impl std::fmt::Display,
+        ordinal: usize,
+    ) -> super::IdentityKey {
+        brep_key(definition, &format!("{prefix}-{tag}"), ordinal)
+    }
+
     pub(crate) fn point(definition: &str, vertex: usize) -> PointId {
         PointId::compose(
             &cadmpeg_ir::identity_namespace!("usd", "stage", "point"),
@@ -191,21 +204,21 @@ pub(crate) mod brep {
     pub(crate) fn curve(definition: &str, catalog: &str, curve: usize) -> CurveId {
         CurveId::compose(
             &cadmpeg_ir::identity_namespace!("usd", "stage", "curve"),
-            brep_key(definition, &format!("curve3d-{catalog}"), curve),
+            tagged_key(definition, "curve3d", catalog, curve),
         )
     }
 
     pub(crate) fn surface(definition: &str, catalog: &str, surface: usize) -> SurfaceId {
         SurfaceId::compose(
             &cadmpeg_ir::identity_namespace!("usd", "stage", "surface"),
-            brep_key(definition, &format!("surface-{catalog}"), surface),
+            tagged_key(definition, "surface", catalog, surface),
         )
     }
 
     pub(crate) fn pcurve(definition: &str, catalog: &str, pcurve: usize) -> PcurveId {
         PcurveId::compose(
             &cadmpeg_ir::identity_namespace!("usd", "stage", "pcurve"),
-            brep_key(definition, &format!("pcurve-{catalog}"), pcurve),
+            tagged_key(definition, "pcurve", catalog, pcurve),
         )
     }
 
@@ -219,7 +232,7 @@ pub(crate) mod brep {
     pub(crate) fn pole_pcurve(definition: &str, loop_: usize, pole: usize) -> PcurveId {
         PcurveId::compose(
             &cadmpeg_ir::identity_namespace!("usd", "stage", "pcurve"),
-            brep_key(definition, &format!("pole-{loop_}"), pole),
+            tagged_key(definition, "pole", loop_, pole),
         )
     }
 

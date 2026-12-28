@@ -10,7 +10,8 @@
 use crate::descriptors::ForcedInput;
 use cadmpeg_core::decode::{DecodeContext, View, WholeInput};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::{Codec, Confidence, FormatId};
+use cadmpeg_ir::codec::{Codec, Confidence};
+use cadmpeg_ir::ids::FormatId;
 
 enum InputKind {
     Neutral {

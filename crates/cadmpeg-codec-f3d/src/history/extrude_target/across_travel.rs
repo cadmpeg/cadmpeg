@@ -215,19 +215,8 @@ pub(super) fn refuse(
 }
 
 fn ends_at_adjoining_faces(scope: &DesignParameterScope) -> bool {
-    matches!(
-        scope.extrude_prologue(),
-        Some(
-            DesignExtrudePrologue::ReferenceAware {
-                direction_face_extend_values: [_, ADJOINING_FACES],
-                ..
-            } | DesignExtrudePrologue::ShiftedReferenceAware {
-                direction_face_extend_values: [_, ADJOINING_FACES],
-                ..
-            } | DesignExtrudePrologue::LegacyShifted {
-                direction_face_extend_values: [_, ADJOINING_FACES],
-                ..
-            }
-        )
-    )
+    scope
+        .extrude_prologue()
+        .and_then(DesignExtrudePrologue::direction_face_extend_values)
+        .is_some_and(|[_, extend]| extend == ADJOINING_FACES)
 }

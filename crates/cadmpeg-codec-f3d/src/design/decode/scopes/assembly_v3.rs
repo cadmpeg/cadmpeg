@@ -973,10 +973,7 @@ pub(crate) fn valid_alignment(
                     .owners
                     .iter()
                     .any(|lane| lane.value == reference.value)
-                    && scope
-                        .reference_members()
-                        .values()
-                        .any(|index| *index == reference.value)
+                    && scope.names_record(reference.value)
                     && scope
                         .sole_owner_at(reference.value, owners)
                         .is_some_and(|owner| {
@@ -1020,10 +1017,7 @@ pub(crate) fn valid_alignment(
     ];
     if alignment.owners.len() != 4
         || !alignment.owners.iter().zip(scalars).all(|(lane, value)| {
-            scope
-                .reference_members()
-                .values()
-                .any(|index| *index == lane.value)
+            scope.names_record(lane.value)
                 && scope
                     .owners_at(lane.value, owners)
                     .filter(|owner| {

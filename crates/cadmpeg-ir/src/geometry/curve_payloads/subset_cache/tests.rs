@@ -12,8 +12,8 @@ use crate::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use crate::geometry::{CurveGeometry, PlacedCurve, SolvedCurveGeometry};
 use crate::ids::CurveId;
 use crate::math::{Point3, Vector3};
+use crate::scalar::FinitePoint3;
 use crate::transform::Transform;
-use crate::units::FinitePoint3;
 
 const EPS_LOCAL_POINT: f64 = 1.0e-9;
 

@@ -24,12 +24,11 @@ use cadmpeg_ir::ids::{
     ProceduralSurfaceId, ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::scalar::{FinitePoint3, Length};
 use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse,
     Point, Sense, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
 
 use super::stored_spine_fit::add_face_over;
 use super::{key, plane, with_decode_context, DerivedPassPolicy};

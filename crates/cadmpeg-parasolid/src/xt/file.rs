@@ -7,6 +7,8 @@
 //! transmit stream starts, and [`write()`] states a preamble that it frames. The binary stream after it is the neutral-binary
 //! form that [`crate::stream`] reads.
 
+use std::borrow::Cow;
+
 use cadmpeg_core::bytes::find;
 
 const LETTERS_BANNER_HEAD: &[u8] = b"**ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
@@ -33,15 +35,15 @@ pub enum TransmitFileForm {
     Undeclared,
 }
 
-/// One `KEY=value;` line of a preamble section.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// One `KEY=value;` entry of a preamble section.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreambleEntry<'a> {
     /// The section number of the enclosing `**PART<n>;` line.
     pub part: u32,
     /// Key bytes before `=`.
-    pub key: &'a [u8],
+    pub key: Cow<'a, [u8]>,
     /// Value bytes between `=` and the final `;`.
-    pub value: &'a [u8],
+    pub value: Cow<'a, [u8]>,
 }
 
 /// One framed transmit-file preamble.
@@ -97,15 +99,27 @@ pub fn read(bytes: &[u8]) -> Result<TransmitFile<'_>, PreambleError> {
     let mut part = None;
     let mut entries = Vec::new();
     let mut noncanonical_lines = Vec::new();
+    let mut pending: Option<(usize, u32, Vec<u8>)> = None;
     for (offset, line) in lines.by_ref() {
         if is_end_of_header(line) {
+            if let Some((start, section, buf)) = pending.take() {
+                parse_section_buffer(
+                    start,
+                    section,
+                    SectionBuffer::Owned(&buf),
+                    &mut entries,
+                    &mut noncanonical_lines,
+                );
+            }
             let form = entries
                 .iter()
-                .find(|entry: &&PreambleEntry<'_>| entry.key == FORMAT_KEY)
-                .map_or(TransmitFileForm::Undeclared, |entry| match entry.value {
-                    b"binary" => TransmitFileForm::Binary,
-                    b"text" => TransmitFileForm::Text,
-                    _ => TransmitFileForm::Undeclared,
+                .find(|entry: &&PreambleEntry<'_>| entry.key.as_ref() == FORMAT_KEY)
+                .map_or(TransmitFileForm::Undeclared, |entry| {
+                    match entry.value.as_ref() {
+                        b"binary" => TransmitFileForm::Binary,
+                        b"text" => TransmitFileForm::Text,
+                        _ => TransmitFileForm::Undeclared,
+                    }
                 });
             return Ok(TransmitFile {
                 form,
@@ -114,13 +128,63 @@ pub fn read(bytes: &[u8]) -> Result<TransmitFile<'_>, PreambleError> {
                 stream_start: lines.position,
             });
         }
-        if let Some(number) = part_number(line) {
+        if let Some((number, rest)) = part_prefix(line) {
+            if let Some((start, section, buf)) = pending.take() {
+                parse_section_buffer(
+                    start,
+                    section,
+                    SectionBuffer::Owned(&buf),
+                    &mut entries,
+                    &mut noncanonical_lines,
+                );
+            }
             part = Some(number);
+            if rest.is_empty() {
+                continue;
+            }
+            if line.len() == BANNER_WIDTH && !line.ends_with(b";") {
+                pending = Some((offset, number, rest.to_vec()));
+            } else {
+                parse_section_buffer(
+                    offset,
+                    number,
+                    SectionBuffer::Borrowed(rest),
+                    &mut entries,
+                    &mut noncanonical_lines,
+                );
+            }
             continue;
         }
-        match (part, entry(line)) {
-            (Some(part), Some((key, value))) => entries.push(PreambleEntry { part, key, value }),
-            _ => noncanonical_lines.push(offset),
+        if let Some((start, section, mut buf)) = pending.take() {
+            buf.extend_from_slice(line);
+            if line.len() == BANNER_WIDTH && !line.ends_with(b";") {
+                pending = Some((start, section, buf));
+            } else {
+                parse_section_buffer(
+                    start,
+                    section,
+                    SectionBuffer::Owned(&buf),
+                    &mut entries,
+                    &mut noncanonical_lines,
+                );
+            }
+            continue;
+        }
+        match part {
+            Some(section) => {
+                if line.len() == BANNER_WIDTH && !line.ends_with(b";") {
+                    pending = Some((offset, section, line.to_vec()));
+                } else {
+                    parse_section_buffer(
+                        offset,
+                        section,
+                        SectionBuffer::Borrowed(line),
+                        &mut entries,
+                        &mut noncanonical_lines,
+                    );
+                }
+            }
+            None => noncanonical_lines.push(offset),
         }
     }
     Err(PreambleError::EndOfHeaderMissing)
@@ -173,7 +237,7 @@ pub fn write(entries: &[PreambleEntry<'_>]) -> Vec<u8> {
         for entry in entries.iter().filter(|entry| entry.part == part) {
             let mut bytes = entry.key.to_vec();
             bytes.push(b'=');
-            bytes.extend_from_slice(entry.value);
+            bytes.extend_from_slice(entry.value.as_ref());
             bytes.push(b';');
             line(&bytes);
         }
@@ -193,16 +257,74 @@ fn is_end_of_header(line: &[u8]) -> bool {
         .is_some_and(|rest| rest.iter().all(|byte| *byte == b'*'))
 }
 
-fn part_number(line: &[u8]) -> Option<u32> {
-    let digits = line.strip_prefix(PART_HEAD)?.strip_suffix(b";")?;
-    cadmpeg_core::text::decimal_number(std::str::from_utf8(digits).ok()?)
+fn part_prefix(line: &[u8]) -> Option<(u32, &[u8])> {
+    let rest = line.strip_prefix(PART_HEAD)?;
+    let semi = rest.iter().position(|byte| *byte == b';')?;
+    let digits = &rest[..semi];
+    let number = cadmpeg_core::text::decimal_number(std::str::from_utf8(digits).ok()?)?;
+    Some((number, &rest[semi + 1..]))
 }
 
-fn entry(line: &[u8]) -> Option<(&[u8], &[u8])> {
-    let body = line.strip_suffix(b";")?;
-    let split = body.iter().position(|byte| *byte == b'=')?;
-    let (key, value) = (&body[..split], &body[split + 1..]);
-    (!key.is_empty() && !key.starts_with(b"*")).then_some((key, value))
+#[derive(Clone, Copy)]
+enum SectionBuffer<'a, 'b> {
+    Borrowed(&'a [u8]),
+    Owned(&'b [u8]),
+}
+
+fn parse_section_buffer<'a>(
+    offset: usize,
+    part: u32,
+    buffer: SectionBuffer<'a, '_>,
+    entries: &mut Vec<PreambleEntry<'a>>,
+    noncanonical_lines: &mut Vec<usize>,
+) {
+    let mut marked = false;
+    let slice = match buffer {
+        SectionBuffer::Borrowed(bytes) | SectionBuffer::Owned(bytes) => bytes,
+    };
+    let mut start = 0_usize;
+    while start < slice.len() {
+        let Some(rel_semi) = slice[start..].iter().position(|byte| *byte == b';') else {
+            if !marked {
+                noncanonical_lines.push(offset);
+            }
+            return;
+        };
+        let end = start + rel_semi;
+        let segment = &slice[start..end];
+        start = end + 1;
+        if segment.is_empty() {
+            continue;
+        }
+        let Some(split) = segment.iter().position(|byte| *byte == b'=') else {
+            if !marked {
+                noncanonical_lines.push(offset);
+                marked = true;
+            }
+            continue;
+        };
+        let key_len = split;
+        let key_bytes = &segment[..key_len];
+        if key_bytes.is_empty() || key_bytes.starts_with(b"*") {
+            if !marked {
+                noncanonical_lines.push(offset);
+                marked = true;
+            }
+            continue;
+        }
+        let seg_start = end - segment.len();
+        let (key, value) = match buffer {
+            SectionBuffer::Borrowed(bytes) => (
+                Cow::Borrowed(&bytes[seg_start..seg_start + key_len]),
+                Cow::Borrowed(&bytes[seg_start + key_len + 1..end]),
+            ),
+            SectionBuffer::Owned(bytes) => (
+                Cow::Owned(bytes[seg_start..seg_start + key_len].to_vec()),
+                Cow::Owned(bytes[seg_start + key_len + 1..end].to_vec()),
+            ),
+        };
+        entries.push(PreambleEntry { part, key, value });
+    }
 }
 
 struct Lines<'a> {

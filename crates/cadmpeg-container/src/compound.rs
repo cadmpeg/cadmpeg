@@ -1687,7 +1687,7 @@ const _: () = assert!(DIRECTORY_START_SECTOR.is_multiple_of(4));
 const _: () = assert!(DIRECTORY_SIZE.is_multiple_of(8));
 
 fn parse_directory(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     bytes: &[u8],
     version: CompoundVersion,
 ) -> Result<Vec<DirectorySlot>, CodecError> {
@@ -1718,8 +1718,7 @@ fn parse_directory(
             {
                 return malformed("invalid CFB directory name length or terminator");
             }
-            let name =
-                ctx.utf16le_text(raw, (name_len - 2) / 2, false, "decode CFB directory name")?;
+            let name = cadmpeg_core::decode::utf16le_text(raw, (name_len - 2) / 2, false)?;
             DirectoryName::new(name)?
         };
         let color = match raw[67] {

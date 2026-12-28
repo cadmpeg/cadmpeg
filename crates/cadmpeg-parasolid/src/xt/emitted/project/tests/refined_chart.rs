@@ -23,11 +23,11 @@ use cadmpeg_ir::ids::{
     ProceduralSurfaceId, ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse,
     Point, Sense, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
 
 use super::key;
 use crate::xt::emitted::chart_refine::{REFINED_CHORD_LIMIT_MM, REFINED_CHORD_TOLERANCE_MM};
@@ -187,10 +187,12 @@ fn an_edge_on_a_refined_chart_states_the_refined_tolerance() {
     let [start, end] = edge.param_range().unwrap().get();
     let geometry = &brep.curves[0].geometry;
     for (parameter, angle) in [(start, 0.3), (end, 1.1)] {
-        let point = crate::xt::emitted::evaluate::curve_point(&ctx, geometry, parameter)
-            .unwrap()
-            .unwrap()
-            .get();
+        let point = crate::xt::emitted::evaluate::finite(cadmpeg_ir::eval::decode::curve_point(
+            &ctx, geometry, parameter,
+        ))
+        .unwrap()
+        .unwrap()
+        .get();
         assert!(
             point.distance(on_circle(angle)) <= REFINED_END_GAP,
             "{point:?}"
@@ -337,10 +339,14 @@ fn assert_pcurve_refined_onto_chart(ctx: &DecodeContext<'_>, brep: &mut Projecte
     let span = std::f64::consts::FRAC_PI_2 * RADIUS;
     for sample in 0..=100 {
         let t = span * f64::from(sample) / 100.0;
-        let uv = crate::xt::emitted::evaluate::pcurve_uv(ctx, &pcurve.geometry, t)
-            .unwrap()
-            .unwrap()
-            .get();
+        let uv = crate::xt::emitted::evaluate::finite(cadmpeg_ir::eval::decode::pcurve_uv(
+            ctx,
+            &pcurve.geometry,
+            t,
+        ))
+        .unwrap()
+        .unwrap()
+        .get();
         let off = (uv.u.hypot(uv.v) - RADIUS).abs();
         assert!(off <= stated, "{t}: {off}");
     }
@@ -432,7 +438,7 @@ fn a_line_pcurve_with_understated_tolerance_is_refined_onto_the_chart() {
     );
     brep.pcurves[0].metadata = PcurveMetadata::general(
         None,
-        cadmpeg_ir::units::FiniteVector::new([0.0, span]),
+        cadmpeg_ir::scalar::FiniteVector::new([0.0, span]),
         Some(FitTolerance::try_new(REFINED_CHORD_TOLERANCE_MM).unwrap()),
     );
 
@@ -493,20 +499,26 @@ fn a_copy_of_a_chart_past_its_end_refines_onto_the_same_supports() {
     let copy = &brep.curves[1].geometry;
     for sample in 0..=64 {
         let parameter = past * RADIUS * f64::from(sample) / 64.0;
-        let point = crate::xt::emitted::evaluate::curve_point(&ctx, copy, parameter)
-            .unwrap()
-            .unwrap()
-            .get();
+        let point = crate::xt::emitted::evaluate::finite(cadmpeg_ir::eval::decode::curve_point(
+            &ctx, copy, parameter,
+        ))
+        .unwrap()
+        .unwrap()
+        .get();
         assert!(point.z.abs() <= REFINED_CHORD_TOLERANCE_MM, "{point:?}");
         assert!(
             (point.x.hypot(point.y) - RADIUS).abs() <= 2.0 * REFINED_CHORD_TOLERANCE_MM,
             "{point:?}"
         );
     }
-    let end = crate::xt::emitted::evaluate::curve_point(&ctx, copy, past * RADIUS)
-        .unwrap()
-        .unwrap()
-        .get();
+    let end = crate::xt::emitted::evaluate::finite(cadmpeg_ir::eval::decode::curve_point(
+        &ctx,
+        copy,
+        past * RADIUS,
+    ))
+    .unwrap()
+    .unwrap()
+    .get();
     assert!(end.distance(on_circle(past)) <= REFINED_CHORD_TOLERANCE_MM);
 }
 
@@ -673,10 +685,12 @@ fn a_chart_between_a_blend_and_the_blend_it_rolls_on_follows_the_contact() {
         let geometry = &brep.curves[2].geometry;
         for step in 0..=60 {
             let parameter = ring * (0.3 + 0.99 * f64::from(step) / 60.0);
-            let point = crate::xt::emitted::evaluate::curve_point(&ctx, geometry, parameter)
-                .unwrap()
-                .unwrap()
-                .get();
+            let point = crate::xt::emitted::evaluate::finite(
+                cadmpeg_ir::eval::decode::curve_point(&ctx, geometry, parameter),
+            )
+            .unwrap()
+            .unwrap()
+            .get();
             let miss = (point.x.hypot(point.y) - ring).hypot(point.z - height);
             assert!(miss <= REFINED_END_GAP, "{outer_first} {step}: {miss}");
         }

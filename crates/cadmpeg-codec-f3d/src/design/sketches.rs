@@ -15,13 +15,13 @@ use cadmpeg_ir::design::sketch_measure::{Shape, Straight};
 use cadmpeg_ir::design::stated_relation::{SketchLocus, StoredOperand};
 use cadmpeg_ir::geometry::analytic::OrderedMajorRadius;
 use cadmpeg_ir::geometry::nurbs::{BsplineSurface, NurbsCurve};
-use cadmpeg_ir::math::planar::segment::PlanarSegment;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::segment::PlanarSegment;
 use cadmpeg_ir::scalar::{Angle, Length, NonZeroAngle, PositiveLength};
+use cadmpeg_ir::scalar::{FinitePoint2, UnitVector2, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint2, UnitVector2, UnitVector3};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 
@@ -677,24 +677,31 @@ impl SketchConstraintDefinition {
             Self::Native {
                 entities, operands, ..
             } => !entities.is_empty() || !operands.is_empty(),
-            Self::Midpoint { .. }
-            | Self::Concentric { .. }
-            | Self::Coradial { .. }
-            | Self::Collinear { .. }
-            | Self::Symmetric { .. }
-            | Self::Horizontal { .. }
+            Self::Midpoint { point, entity } => point.entity() != entity,
+            Self::Symmetric {
+                first,
+                second,
+                axis,
+            } => first != second && first.entity() != axis && second.entity() != axis,
+            Self::LinearDiameter {
+                entities: [first, second],
+                ..
+            }
+            | Self::Concentric { first, second }
+            | Self::Coradial { first, second }
+            | Self::Collinear { first, second }
+            | Self::Parallel { first, second }
+            | Self::Perpendicular { first, second }
+            | Self::Tangent { first, second }
+            | Self::Curvature { first, second }
+            | Self::Equal { first, second }
+            | Self::Angle { first, second, .. } => first != second,
+            Self::Horizontal { .. }
             | Self::Vertical { .. }
             | Self::Fixed { .. }
-            | Self::Parallel { .. }
-            | Self::Perpendicular { .. }
-            | Self::Tangent { .. }
-            | Self::Curvature { .. }
-            | Self::Equal { .. }
-            | Self::LinearDiameter { .. }
             | Self::DistanceLoci { .. }
             | Self::HorizontalDistance { .. }
             | Self::VerticalDistance { .. }
-            | Self::Angle { .. }
             | Self::AngleToAxis { .. }
             | Self::Radius { .. }
             | Self::Diameter { .. }
@@ -1143,8 +1150,8 @@ mod tests {
     use super::{SketchFrame, SketchGeometry};
     use cadmpeg_ir::design::ops::sketch::PlanarCurve;
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
+    use cadmpeg_ir::scalar::FinitePoint2;
     use cadmpeg_ir::scalar::{Angle, PositiveLength};
-    use cadmpeg_ir::units::FinitePoint2;
     use std::f64::consts::PI;
 
     #[test]
@@ -1175,5 +1182,18 @@ mod tests {
         assert_eq!(placed, Point3::new(-4.0, 6.0, 3.0));
         let above = placed.translated(Vector3::new(0.0, 0.0, 1.0), 7.0);
         assert_eq!(frame.project(above), Point2::new(4.0, 5.0));
+    }
+
+    #[test]
+    fn planar_pair_relation_rejects_duplicate_entity() {
+        let entity = cadmpeg_ir::design::ids::SketchEntityId::mint("f3d:test:entity#1").unwrap();
+        let parameter = cadmpeg_ir::design::ids::ParameterId::mint("f3d:test:param#1").unwrap();
+        let angle = super::SketchConstraintDefinition::Angle {
+            first: entity.clone(),
+            second: entity,
+            sweep: None,
+            parameter,
+        };
+        assert!(angle.consistent().is_none());
     }
 }

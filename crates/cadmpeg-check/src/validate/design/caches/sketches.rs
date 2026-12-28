@@ -134,8 +134,7 @@ pub(super) fn check_sketches(
         let shape = |operand: &Operand<Planar>| match operand {
             Operand::Entity(entity) if derived.contains(entity.as_str()) => None,
             Operand::Entity(entity) => Shape::of_planar(curves.get(entity.as_str())?),
-            Operand::Frame(entity) => Shape::of_frame(*entity),
-            Operand::Model(_) => None,
+            Operand::Frame(_) | Operand::Model(_) => None,
         };
         let constraints = constraints.get(id).map(Vec::as_slice).unwrap_or_default();
         for (constraint, residual) in missed(index, &chain, constraints, shape) {
@@ -226,7 +225,7 @@ pub(super) fn check_sketches(
     Ok(())
 }
 
-fn coordinates(point: cadmpeg_ir::units::FinitePoint2) -> [f64; 2] {
+fn coordinates(point: cadmpeg_ir::scalar::FinitePoint2) -> [f64; 2] {
     let point = point.get();
     [point.u, point.v]
 }

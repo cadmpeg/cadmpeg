@@ -386,17 +386,17 @@ pub(super) fn check_native_refs(
     ids: &ModelIndex<'_>,
     findings: &mut Vec<Finding>,
 ) {
+    const RULE: cadmpeg_ir::report::check::RuleName =
+        cadmpeg_ir::rule_name!("process.native-ref-does-not-resolve");
     native_refs::of_process(&records.ir.process, &mut |owner, target| {
-        if !ids.native_record_owns(target.as_str()) {
-            super::error(
-                findings,
-                owner,
-                cadmpeg_ir::rule!(
-                    "process.native-ref-does-not-resolve",
-                    "native_ref `{target}` does not resolve"
-                ),
-            );
-        }
+        crate::validate::check_native_ref(
+            ids,
+            cadmpeg_ir::report::check::Check::Process,
+            &RULE,
+            owner,
+            target,
+            findings,
+        );
     });
 }
 
@@ -415,20 +415,7 @@ fn check_units(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
 }
 
 fn length_unit(holder: &str, what: &str, unit: UnitSymbol, findings: &mut Vec<Finding>) {
-    let length = matches!(
-        unit,
-        UnitSymbol::Nm
-            | UnitSymbol::Um
-            | UnitSymbol::Mm
-            | UnitSymbol::Cm
-            | UnitSymbol::M
-            | UnitSymbol::Km
-            | UnitSymbol::In
-            | UnitSymbol::Ft
-            | UnitSymbol::Yd
-            | UnitSymbol::Mi
-    );
-    if !length {
+    if unit.canonical().1 != cadmpeg_ir::design::units::Quantity::LENGTH {
         super::error(
             findings,
             holder,
