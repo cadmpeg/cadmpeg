@@ -302,6 +302,41 @@ fn offset_store_class_identities_span_ordered_registries() {
 }
 
 #[test]
+fn offset_store_class_identities_skip_incomplete_legacy_registry() {
+    let mut store =
+        offset_only_indexed_om_section_with_control(&[0, 1, 0, 0, 0, 10, 0, 0, 0, 5, 0, 0]);
+    let mut legacy = vec![0xff; 16];
+    legacy[4..8].fill(0);
+    legacy[12..14].copy_from_slice(b"OM");
+    legacy.extend_from_slice(&[0, 1, 2]);
+    for name in [b"UGS::PRE_CLASS".as_slice(), b"UGS::FEATURE_RECORD".as_slice()] {
+        legacy.push(u8::try_from(name.len() + 1).expect("fixture value fits u8"));
+        legacy.extend_from_slice(name);
+        legacy.push(0x65);
+    }
+    let payload_len = u32::try_from(legacy.len() - 16).expect("fixture body fits u32");
+    legacy[8..12].copy_from_slice(&payload_len.to_be_bytes());
+    store.extend_from_slice(&legacy);
+    let container = crate::test_support::test_prt::ug_part_container(store);
+    let framed = container.om_sections().expect("legacy framed section");
+    assert_eq!(framed.len(), 1);
+
+    let classes = cadmpeg_core::decode::test_support::with_decode_context_over(
+        &[0],
+        |_| {},
+        |ctx| super::data_block_control_class_references(ctx, &container),
+    )
+    .expect("test OM class ordinals");
+    assert_eq!(classes.len(), 1);
+    assert_eq!(classes[0].class_ordinal, 1);
+    assert!(
+        classes[0].class.is_none(),
+        "incomplete legacy registry must not resolve class ordinals: {:?}",
+        classes[0].class
+    );
+}
+
+#[test]
 fn om_numeric_expression_retains_formula_without_literal_value() {
     let text = b"(Number [mm]) p9: p2 * 2 + p7_radius; ";
     let bytes = global_variable_expressions(&[text]);

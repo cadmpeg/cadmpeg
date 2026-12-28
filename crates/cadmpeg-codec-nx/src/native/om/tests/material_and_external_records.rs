@@ -488,3 +488,19 @@ fn external_reference_record_slots_resolve_atomically_in_the_same_stream() {
         .expect("duplicate slot")
         .is_empty());
 }
+
+#[test]
+fn duplicate_external_reference_directory_entries_have_distinct_ids() {
+    let stream = crate::test_support::test_streams::external_reference_stream();
+    let file = prt_with_named_payloads(&[
+        ("/Root/UG_PART/ExternalReferences", stream.clone()),
+        ("/Root/UG_PART/ExternalReferences", stream),
+    ]);
+    let container = container::scan_bytes(file.as_slice()).expect("duplicate extref container");
+    let records = super::super::external_reference_records(&container).expect("extref records");
+    assert_eq!(records.len(), 2);
+    assert_ne!(records[0].id, records[1].id);
+    let indexed = super::super::external_reference_indexed_records(&container, &records);
+    assert_eq!(indexed.len(), 2);
+    assert_ne!(indexed[0].id, indexed[1].id);
+}
