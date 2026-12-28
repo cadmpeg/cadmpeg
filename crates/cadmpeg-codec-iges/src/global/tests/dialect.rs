@@ -55,12 +55,7 @@ fn fixed_ascii_verified_versions_decode_under_their_versioned_profiles() {
     ] {
         let bytes = point_file_with_version_flag(encoded_version);
 
-        let summary = IgesCodec
-            .inspect(
-                &mut Cursor::new(bytes.clone()),
-                &cadmpeg_core::decode::InspectOptions::default(),
-            )
-            .unwrap();
+        let summary = crate::test_support::inspect_default(&bytes);
         assert!(summary
             .notes
             .contains(&format!("iges_version={version_name}")));

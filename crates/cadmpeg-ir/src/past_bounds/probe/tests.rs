@@ -13,9 +13,7 @@ use crate::bounds::{MAX_DOCUMENT_DEPTH, MAX_EXPRESSION_DEPTH};
 use crate::design::dimension::ParameterRef;
 use crate::design::expr::Neutral;
 use crate::hash::finite_json::admission::CanonicalAdmission;
-use crate::hash::finite_json::{
-    write_canonical_json_erased, write_serde_json_erased, CanonicalJsonError,
-};
+use crate::hash::finite_json::{write_json_erased, CanonicalJsonError, JsonFloats};
 use crate::past_bounds::{Measure, Measured};
 
 fn nest(depth: usize) -> Value {
@@ -35,10 +33,16 @@ fn walks(
 ) -> (Walked, Walked) {
     let write = |serializer: SerAdapter<'_>| value.serialize(serializer);
     let mut measure = Measure::new(std::io::sink());
-    let written = match floats {
-        Floats::Refused => write_canonical_json_erased(admission, &mut measure, &write),
-        Floats::Null => write_serde_json_erased(admission, &mut measure, &write),
-    };
+    let written = write_json_erased(
+        admission,
+        match floats {
+            Floats::Refused => JsonFloats::Canonical,
+            Floats::Null => JsonFloats::SerdeJson,
+        },
+        None,
+        &mut measure,
+        &write,
+    );
     let measured = described((written, measure.finish()));
     let probed = described(probe(admission, floats, &write));
     (measured, probed)

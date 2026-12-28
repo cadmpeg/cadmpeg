@@ -144,7 +144,14 @@ fn written(write: impl FnOnce(&ReportDestination)) -> Value {
 
 fn command(body: CommandReportBody<'_>) -> Value {
     written(|report| {
-        write_command_report(Path::new("part.source"), Some(report), "convert", body).unwrap();
+        write_command_report(
+            Path::new("part.source"),
+            Some(report),
+            "convert",
+            body,
+            None,
+        )
+        .unwrap();
     })
 }
 

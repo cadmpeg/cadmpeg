@@ -44,7 +44,9 @@ pub mod fuzz;
 pub use archive::{ArchiveRootChoice, ArchiveRootKind, ArchiveRootSource, ArchiveRoots};
 pub use codec::StepCodec;
 pub use dialect::StepSchema;
-pub use options::{RegionShells, ShellRoles, StepWriteOptions};
+pub use options::{
+    Ap242XmlSchemaVersion, RegionShells, ShellRoles, StepWriteOptions, StepXmlWriteOptions,
+};
 
 #[cfg(test)]
 mod golden_tests;

@@ -38,17 +38,15 @@ pub fn canonical_json_sha256<T: Serialize + ?Sized>(
 /// `ir` has no canonical JSON: it holds a non-finite number, or it nests past
 /// the depth `ctx` admits.
 pub fn content_digest(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Sha256Digest, DigestError> {
-    let bytes = cadmpeg_core::finite_json::canonical_json_sha256_erased(
-        Some((ctx, "walk document digest")),
-        &|serializer| {
-            ir.serialize_pretty_erased(
-                serializer,
-                CanonicalAdmission::limited(ctx, "walk document digest"),
-            )
-        },
-    )
-    .map_err(digest_error_from_finite)?;
-    Ok(Sha256Digest::from_bytes(bytes))
+    canonical_json_digest_erased(ctx, &|serializer| {
+        ir.serialize_pretty_erased(
+            serializer,
+            crate::hash::finite_json::admission::CanonicalAdmission::limited(
+                ctx,
+                "walk document digest",
+            ),
+        )
+    })
 }
 
 /// Returns the [`Rendering`] of [`content_digest`], and the records of `ir`
@@ -107,8 +105,8 @@ fn measured_rendering(
         batch: Vec::new(),
     };
     let mut measure = crate::past_bounds::Measure::new(&mut rendered);
-    let written = crate::hash::finite_json::write_canonical_json_erased(
-        admission,
+    let written = crate::hash::finite_json::write_json_erased(
+        admission, crate::hash::finite_json::JsonFloats::Canonical, None,
         &mut measure,
         &|serializer| ir.serialize_pretty_erased(serializer, admission),
     );
@@ -240,7 +238,7 @@ pub(crate) fn write_canonical_json_stream(
     writer: &mut dyn std::io::Write,
 ) -> Result<(), CanonicalJsonError> {
     let admission = CanonicalAdmission::unlimited();
-    crate::hash::finite_json::write_canonical_json_erased(admission, writer, &|serializer| {
+    crate::hash::finite_json::write_json_erased(admission, crate::hash::finite_json::JsonFloats::Canonical, None, writer, &|serializer| {
         ir.serialize_pretty_erased(serializer, admission)
     })
 }
@@ -253,7 +251,7 @@ pub(crate) fn measure_document_bounds(
     let mut measure = crate::past_bounds::Measure::new(std::io::sink());
     let admission = CanonicalAdmission::unlimited();
     let written =
-        crate::hash::finite_json::write_serde_json_erased(admission, &mut measure, &|serializer| {
+        crate::hash::finite_json::write_json_erased(admission, crate::hash::finite_json::JsonFloats::SerdeJson, None, &mut measure, &|serializer| {
             ir.serialize_pretty_erased(serializer, admission)
         });
     let measured = measure.finish();
@@ -268,8 +266,8 @@ pub(crate) fn measured_canonical_json(
 ) -> Result<(Vec<u8>, crate::past_bounds::Measured), CanonicalJsonError> {
     let mut bytes = Vec::new();
     let mut measure = crate::past_bounds::Measure::new(&mut bytes);
-    let written = crate::hash::finite_json::write_canonical_json_erased(
-        CanonicalAdmission::unlimited(),
+    let written = crate::hash::finite_json::write_json_erased(
+        CanonicalAdmission::unlimited(), crate::hash::finite_json::JsonFloats::Canonical, None,
         &mut measure,
         &|serializer| ir.serialize_pretty_erased(serializer, CanonicalAdmission::unlimited()),
     );
@@ -333,9 +331,16 @@ fn canonical_json_digest<T: Serialize + ?Sized>(
     ctx: &DecodeContext<'_>,
     value: &T,
 ) -> Result<Sha256Digest, DigestError> {
+    canonical_json_digest_erased(ctx, &|serializer| value.serialize(serializer))
+}
+
+fn canonical_json_digest_erased(
+    ctx: &DecodeContext<'_>,
+    write: finite_json::ErasedSerialize<'_>,
+) -> Result<digest::Sha256Digest, DigestError> {
     let bytes = cadmpeg_core::finite_json::canonical_json_sha256_erased(
         Some((ctx, "walk document digest")),
-        &|serializer| value.serialize(serializer),
+        write,
     )
     .map_err(digest_error_from_finite)?;
     Ok(Sha256Digest::from_bytes(bytes))
@@ -1259,8 +1264,8 @@ mod tests {
     fn parsed_canonical_json(ir: &CadIr) -> (Vec<u8>, crate::past_bounds::Measured) {
         let mut bytes = Vec::new();
         let mut measure = crate::past_bounds::Measure::new(&mut bytes);
-        crate::hash::finite_json::write_canonical_json_erased(
-            super::CanonicalAdmission::unlimited(),
+        crate::hash::finite_json::write_json_erased(
+            super::CanonicalAdmission::unlimited(), crate::hash::finite_json::JsonFloats::Canonical, None,
             &mut measure,
             &|serializer| ir.serialize_erased(serializer),
         )
@@ -1327,8 +1332,8 @@ mod tests {
                 DecodeContext::from_root_bytes(&[], &parsed_arena, &policy).unwrap();
             let mut bytes = Vec::new();
             let mut measure = crate::past_bounds::Measure::new(&mut bytes);
-            let written = crate::hash::finite_json::write_canonical_json_erased(
-                super::CanonicalAdmission::limited(&parsed_ctx, "walk document digest"),
+            let written = crate::hash::finite_json::write_json_erased(
+                super::CanonicalAdmission::limited(&parsed_ctx, "walk document digest"), crate::hash::finite_json::JsonFloats::Canonical, None,
                 &mut measure,
                 &|serializer| ir.serialize_erased(serializer),
             );
@@ -1489,8 +1494,8 @@ mod tests {
         ir.finalize();
 
         let mut serial_bytes = Vec::new();
-        crate::hash::finite_json::write_canonical_json_erased(
-            super::CanonicalAdmission::limited(&ctx, "serial reference"),
+        crate::hash::finite_json::write_json_erased(
+            super::CanonicalAdmission::limited(&ctx, "serial reference"), crate::hash::finite_json::JsonFloats::Canonical, None,
             &mut serial_bytes,
             &|serializer| {
                 ir.serialize_pretty_erased(

@@ -4,9 +4,16 @@
 use crate::bytes::{empty_prologue_end, zeros_in};
 use cadmpeg_core::decode::u64_from_index;
 
+use crate::layout::named_parameter_scope_tail as named_tail;
 use crate::layout::thread_hole_companion_tail as thread_companion_tail;
 use crate::layout::typed_reference_parameter_scope_tail as typed_tail;
 use crate::records::feature::scope::DesignParameterScope;
+
+pub(super) const NAMED_TAIL_REFERENCE_WIDTH: usize =
+    named_tail::MIDDLE_REFERENCE - named_tail::FIRST_REFERENCE;
+const ASSEMBLE_SHORT_CLOSING_ASSOCIATED: usize = 2;
+const ASSEMBLE_SHORT_CLOSING_EXTRA: usize =
+    ASSEMBLE_SHORT_CLOSING_ASSOCIATED * NAMED_TAIL_REFERENCE_WIDTH;
 
 pub fn assemble_extended_tail(tail_length: usize) -> Option<(usize, bool)> {
     let extra = tail_length.checked_sub(88)?;
@@ -18,24 +25,17 @@ pub fn assemble_extended_tail(tail_length: usize) -> Option<(usize, bool)> {
 }
 
 pub fn assemble_short_closing_previous_history_offset(tail_length: usize) -> Option<usize> {
-    use crate::layout::named_parameter_scope_tail as named_tail;
-    let width = named_tail::MIDDLE_REFERENCE - named_tail::FIRST_REFERENCE;
     let null = OptionalTailReference::Null.width();
     assemble_short_closing_slot(tail_length).map(|slot| {
-        named_tail::PREVIOUS_HISTORY_STATE_ID - null
-            + slot.width()
-            + ASSEMBLE_SHORT_CLOSING_ASSOCIATED * width
+        named_tail::PREVIOUS_HISTORY_STATE_ID - null + slot.width() + ASSEMBLE_SHORT_CLOSING_EXTRA
     })
 }
 
-const ASSEMBLE_SHORT_CLOSING_ASSOCIATED: usize = 2;
-
 pub fn assemble_short_closing_slot(tail_length: usize) -> Option<OptionalTailReference> {
-    use crate::layout::named_parameter_scope_tail as named_tail;
-    let width = named_tail::MIDDLE_REFERENCE - named_tail::FIRST_REFERENCE;
     let short = named_tail::LEN - 1 - OptionalTailReference::Null.width();
     OptionalTailReference::ALL.into_iter().find(|slot| {
-        tail_length == short + ASSEMBLE_SHORT_CLOSING_ASSOCIATED * width + slot.width() + width - 1
+        tail_length
+            == short + ASSEMBLE_SHORT_CLOSING_EXTRA + slot.width() + NAMED_TAIL_REFERENCE_WIDTH - 1
     })
 }
 
@@ -45,16 +45,16 @@ pub fn common_scope_tail_length(tail_length: usize) -> bool {
 }
 
 pub fn parameter_scope_tail_length_is_valid(kind: impl AsRef<str>, tail_length: usize) -> bool {
-    use crate::layout::named_parameter_scope_tail as named_tail;
     common_scope_tail_length(tail_length)
         || match kind.as_ref() {
             "Assemble" => {
-                let associated = named_tail::MIDDLE_REFERENCE - named_tail::FIRST_REFERENCE;
                 let references = tail_length.checked_sub(named_tail::LEN);
                 (0..=2).any(|slots| {
                     references
-                        .and_then(|bytes| bytes.checked_sub(slots * (associated - 1)))
-                        .is_some_and(|bytes| bytes.is_multiple_of(associated))
+                        .and_then(|bytes| {
+                            bytes.checked_sub(slots * (NAMED_TAIL_REFERENCE_WIDTH - 1))
+                        })
+                        .is_some_and(|bytes| bytes.is_multiple_of(NAMED_TAIL_REFERENCE_WIDTH))
                 }) || assemble_short_closing_slot(tail_length).is_some()
             }
             "Canvas" => tail_length == crate::layout::canvas_scope_tail_98::LEN,

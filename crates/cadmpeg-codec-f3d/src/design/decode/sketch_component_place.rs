@@ -4,6 +4,7 @@
 //! ([spec, Records of a Sketch item](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#records-of-a-sketch-item)).
 
 use cadmpeg_core::decode::View;
+use cadmpeg_f3d_native::bytes::Utf16Controls;
 
 use super::sketch::{parse_genesis_entity_header, parse_settled_entity_header};
 use crate::layout::sketch_item_container_placed_words as words;
@@ -80,7 +81,8 @@ fn closes(tail: &[u8]) -> bool {
     let Some((0, rest)) = tail.split_first() else {
         return false;
     };
-    let end = lp_utf16_bounded_view(rest, 0, GUID_UNITS..=GUID_UNITS).map_or(0, |(_, end)| end);
+    let end = lp_utf16_bounded_view(rest, 0, GUID_UNITS..=GUID_UNITS, Utf16Controls::Allow)
+        .map_or(0, |(_, end)| end);
     rest.get(end..) == Some(&[0, 1, 1][..])
 }
 

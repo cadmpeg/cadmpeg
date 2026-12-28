@@ -52,8 +52,7 @@ use crate::psm::{Cluster, Object, TypeTable};
 use crate::selection::input_selection;
 use crate::slots::ScalarSlot::{Double, JDim, Measure};
 use crate::slots::{
-    is, named, scalar_value, unit_axis, vec3_at, ScalarSlot, MARK_REF, SIDE_AGAINST, SIDE_ALONG,
-    SIDE_BOTH,
+    is, named, profile_side, scalar_value, single_side, unit_axis, vec3_at, ScalarSlot, MARK_REF,
 };
 use crate::units::MM_PER_M;
 
@@ -309,13 +308,17 @@ pub(crate) fn positive_depth(metres: f64, what: &str) -> Result<Dimension<Length
 }
 
 /// A length stored in metres that can be zero, in millimetres.
+pub(crate) fn nonnegative_mm(metres: f64, what: &str) -> Result<NonNegativeLength, String> {
+    NonNegativeLength::new(metres * MM_PER_M)
+        .ok_or_else(|| format!("the {what} {metres} is not a length of zero or more"))
+}
+
+/// [`nonnegative_mm`] as a literal dimension.
 pub(crate) fn nonnegative_length(
     metres: f64,
     what: &str,
 ) -> Result<Dimension<NonNegativeLength>, String> {
-    NonNegativeLength::new(metres * MM_PER_M)
-        .map(Dimension::Literal)
-        .ok_or_else(|| format!("the {what} {metres} is not a length of zero or more"))
+    nonnegative_mm(metres, what).map(Dimension::Literal)
 }
 
 /// Map a stored extent-kind code (`13`, `14`, or `16`) to a one-sided
@@ -649,26 +652,16 @@ fn extrude(
     .is_err();
     let kind = slots.scalar(KIND_AFTER_NAME, "extent kind", Double)?;
     if is(kind, KIND_FROM_TO) {
-        let side = slots.optional_scalar(SIDE_AFTER_NAME, "side", Double)?;
-        if side.is_some_and(|side| !is(side, SIDE_ALONG) && !is(side, SIDE_AGAINST)) {
-            return Err("the side of extent kind 15 is not 1 or 2".to_owned());
-        }
+        let side = slots
+            .optional_scalar(SIDE_AFTER_NAME, "side", Double)?
+            .map(single_side)
+            .transpose()?;
         let (span, limit_note) = profile_geometry
             .first()
             .filter(|_| profile_geometry.len() == run.sketch_count)
             .map(|profile| &profile.frame)
             .ok_or_else(|| "the profile plane has no position".to_owned())
-            .and_then(|frame| {
-                between_planes(
-                    cluster,
-                    types,
-                    object,
-                    end,
-                    frame,
-                    run,
-                    side.map(|side| is(side, SIDE_AGAINST)),
-                )
-            })
+            .and_then(|frame| between_planes(cluster, types, object, end, frame, run, side))
             .map_err(|reason| {
                 format!("the limiting planes of extent kind 15 do not read: {reason}")
             })?;
@@ -714,14 +707,11 @@ fn extrude(
     })
 }
 
-/// Whether an extent with the side value `side` runs against the profile normal,
-/// and whether it runs to both sides (§6.2).
-pub(crate) fn profile_side(side: f64) -> Result<(bool, bool), String> {
-    let (against, both) = (is(side, SIDE_AGAINST), is(side, SIDE_BOTH));
-    if !against && !both && !is(side, SIDE_ALONG) {
-        return Err(format!("the side value {side} is not 1, 2 or 3"));
-    }
-    Ok((against, both))
+/// Checks that an extent-kind code is finite (`13`, §6.2).
+pub(crate) fn finite_kind(kind: f64) -> Result<(), String> {
+    is(kind, KIND_FINITE)
+        .then_some(())
+        .ok_or_else(|| format!("the extent kind {kind} is not 13"))
 }
 
 /// The depth in the slot `depth_after` of an extrusion whose extent kind, in
@@ -731,10 +721,7 @@ pub(crate) fn finite_depth(
     kind_after: usize,
     depth_after: usize,
 ) -> Result<Dimension<Length>, String> {
-    let kind = slots.scalar(kind_after, "extent kind", Double)?;
-    if !is(kind, KIND_FINITE) {
-        return Err(format!("the extent kind {kind} is not 13"));
-    }
+    finite_kind(slots.scalar(kind_after, "extent kind", Double)?)?;
     positive_depth(slots.scalar(depth_after, "depth", Measure)?, "depth")
 }
 

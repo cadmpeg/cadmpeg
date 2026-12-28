@@ -699,18 +699,15 @@ pub(super) fn check_sheet_metal(
             }
             for constraint in constraints {
                 assembly::check_joint(index, site, constraint, findings);
-                let names_tool = constraint.connectors.iter().any(|connector| {
-                    let wire = cadmpeg_ir::string_values::strings_in(connector);
-                    wire.contains(tool.definition.as_str())
+                let has_context = constraint.connectors.iter().any(|connector| {
+                    assembly::connector_picks(connector, &|pick| {
+                        matches!(
+                            &pick.context,
+                            Some(PickContext::Definition(d)) if d.definition == tool.definition
+                        )
+                    })
                 });
-                let has_context = constraint.connectors.iter().any(|connector| match connector {
-                    cadmpeg_ir::design::ops::shared::JointConnector::Entity(selection) => picks::named(selection)
-                        .is_some_and(|picks| {
-                            picks.iter().any(|pick| matches!(&pick.context, Some(PickContext::Definition(d)) if d.definition == tool.definition))
-                        }),
-                    _ => false,
-                });
-                if !names_tool && !has_context {
+                if !has_context {
                     error(
                         findings,
                         site.entity,

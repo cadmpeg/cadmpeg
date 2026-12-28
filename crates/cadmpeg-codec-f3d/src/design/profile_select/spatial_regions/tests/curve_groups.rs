@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Extrudes whose profile group selects curves of a spatial Sketch.
 
+use crate::design::scope_members::Operands;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -91,7 +92,7 @@ fn bound(
                 curve_resolution: &SketchCurveSelectionResolution {
                     groups: &groups,
                     paths: EntitySelectionPathResolution {
-                        operands: &[],
+                        operands: Operands::held(&[]),
                         profile_curves: selections,
                         placements: &placements,
                         curve_identities: &identities,

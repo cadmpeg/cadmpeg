@@ -40,6 +40,7 @@ fn decode(spool: Option<&dyn Spool>) -> DecodeResult {
         decoded(unit_cube().expect("valid unit cube fixture")),
         crate::format_id!("test"),
         &Strictness::default(),
+        crate::codec::ContentDigest::Record,
     )
     .unwrap();
     ctx.finish_session().unwrap();
