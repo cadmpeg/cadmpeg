@@ -42,12 +42,12 @@ pub(super) fn state(
     };
     let span = extent_span(
         &read.extent,
-        |side, reversed| {
+        |side, reversed, dropped| {
             side_limit(
                 side,
                 stating,
                 if reversed { against } else { travel },
-                &mut dropped,
+                dropped,
             )
         },
         &mut dropped,

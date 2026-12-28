@@ -164,16 +164,17 @@ fn geometry_limit<Q>(
 /// is an amount or the whole part.
 fn extent_span<S, Q: Clone>(
     extent: &crate::design::operand::ReadExtent<S>,
-    mut limit: impl FnMut(&S, bool) -> Limit<Q>,
+    mut limit: impl FnMut(&S, bool, &mut Vec<&'static str>) -> Limit<Q>,
     dropped: &mut Vec<&'static str>,
 ) -> Option<Span<Q>> {
     use crate::design::operand::ReadExtent;
     match extent {
-        ReadExtent::OneSided(side) => Some(Span::one_side(limit(side, false))),
-        ReadExtent::TwoSided { first, second } => {
-            Some(Span::between(limit(second, true), limit(first, false)))
-        }
-        ReadExtent::Symmetric(side) => match limit(side, false) {
+        ReadExtent::OneSided(side) => Some(Span::one_side(limit(side, false, dropped))),
+        ReadExtent::TwoSided { first, second } => Some(Span::between(
+            limit(second, true, dropped),
+            limit(first, false, dropped),
+        )),
+        ReadExtent::Symmetric(side) => match limit(side, false, dropped) {
             Limit::Amount(amount) => Some(Span::symmetric(amount, SymmetricMeasure::Total)),
             Limit::ThroughAll => Some(Span::each_side(Limit::ThroughAll)),
             _ => {

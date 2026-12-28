@@ -310,7 +310,7 @@ impl<'a> Resolver<'a> {
             .or_else(numbered)?
             .into_iter()
             .map(|(shape, index)| {
-                let edge = occurrence_id(self.occurrences, shape.id.as_str(), "Edge", index)?;
+                let edge = occurrence_id(&self.occurrences, shape.id.as_str(), "Edge", index)?;
                 uses.first_face_is_against(&shape.id, edge)
             })
             .collect()
@@ -323,7 +323,7 @@ impl<'a> Resolver<'a> {
         index: usize,
         entities: &FastMap<&str, &T>,
     ) -> Option<T> {
-        let id = occurrence_id(self.occurrences, shape.id.as_str(), indexed_name, index)?;
+        let id = occurrence_id(&self.occurrences, shape.id.as_str(), indexed_name, index)?;
         entities.get(id).copied().cloned()
     }
 }

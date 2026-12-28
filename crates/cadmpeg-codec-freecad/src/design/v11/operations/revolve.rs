@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::design::operand::{ReadExtent, ReadMultiFace};
+use crate::design::operand::ReadMultiFace;
 use crate::design::revolve::{ReadAngular, ReadFuseOrder, ReadRevolve};
 
 use cadmpeg_ir::design::construction::Relation;
@@ -49,7 +49,7 @@ pub(super) fn state(
     );
     let span = extent_span(
         &read.extent,
-        |angular, reversed| limit(angular, stating, if reversed { "Angle2" } else { "Angle" }),
+        |angular, reversed, _| limit(angular, stating, if reversed { "Angle2" } else { "Angle" }),
         &mut dropped,
     );
     let mut native_options = BTreeMap::new();
