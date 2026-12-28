@@ -75,6 +75,14 @@ fn support_links(property: &PropertyRecord) -> Result<Vec<Option<LinkTarget>>, C
     Ok(property.links().to_vec())
 }
 
+/// The mode of an attachment that states no `MapMode`. An early version names
+/// the one flat face of a sketch in an `App::PropertyLinkSub`.
+pub(crate) fn implied_map_mode(support: &PropertyRecord) -> Option<&'static str> {
+    let mut links = support.links().iter().flatten();
+    (support.type_name == "App::PropertyLinkSub" && links.any(|link| link.object().is_some()))
+        .then_some("FlatFace")
+}
+
 pub(crate) fn map_mode_name(property: &PropertyRecord) -> Option<&'static str> {
     let mode = map_mode_value(property).ok()?;
     MAP_MODE_NAMES.get(usize::from(mode.0)).copied()

@@ -140,15 +140,12 @@ fn link_sub_support_without_map_mode_is_not_silently_dropped() {
     let cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(plane) = &sketch.plane else {
         panic!("placed sketch")
     };
-    let has_support_loss = result
+    assert!(!plane.inputs.is_empty());
+    assert!(!result
         .report()
         .losses
         .iter()
-        .any(|loss| loss.code.local_code() == "design.sketch-support-unread");
-    assert!(
-        !plane.inputs.is_empty() || has_support_loss,
-        "LinkSub Support without MapMode must either keep an input or report design.sketch-support-unread"
-    );
+        .any(|loss| loss.message.contains("without a MapMode")));
 }
 
 #[test]

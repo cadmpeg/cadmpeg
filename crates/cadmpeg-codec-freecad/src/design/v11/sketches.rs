@@ -1801,10 +1801,14 @@ fn unlinked(targets: &Targets, holder: &FeatureId) -> Anchor {
     }
 }
 
-pub(super) fn support_links(source: &Source<'_>, object: &str) -> Vec<(String, Vec<String>)> {
+fn support_property<'a>(source: &Source<'a>, object: &str) -> Option<&'a PropertyRecord> {
     crate::attachment::SUPPORT_NAMES
         .iter()
         .find_map(|name| source.property(object, name))
+}
+
+pub(super) fn support_links(source: &Source<'_>, object: &str) -> Vec<(String, Vec<String>)> {
+    support_property(source, object)
         .map(|support| {
             support
                 .links()
@@ -1887,11 +1891,13 @@ pub(super) fn is_attached(scope: &Scope<'_>, object: &str) -> bool {
 }
 
 fn attachment_mode<'a>(scope: &Scope<'a>, object: &str) -> Option<&'a str> {
-    scope
-        .source
-        .property(object, "MapMode")
-        .and_then(crate::attachment::map_mode_name)
-        .filter(|mode| *mode != "Deactivated")
+    match scope.source.property(object, "MapMode") {
+        Some(mode) => crate::attachment::map_mode_name(mode),
+        None => {
+            support_property(scope.source, object).and_then(crate::attachment::implied_map_mode)
+        }
+    }
+    .filter(|mode| *mode != "Deactivated")
 }
 
 /// The frame of an attached object (§6.1 Placement): no input where its
