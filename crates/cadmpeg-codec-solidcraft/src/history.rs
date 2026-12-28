@@ -1198,14 +1198,13 @@ impl Walk<'_, '_> {
     ) -> Result<(), CodecError> {
         let root = make::product_id("0");
         self.parameters(params, &root)?;
-        let known: BTreeSet<ProductDefinitionId> = self
+        let span: BTreeSet<String> = self
             .ir
-            .model
-            .product_definitions
-            .iter()
-            .map(|definition| definition.id.clone())
+            .spanned_definitions(&root)
+            .into_iter()
+            .map(str::to_owned)
             .collect();
-        let spanned = known.len() > 1;
+        let several = span.len() > 1;
         let owned: BTreeSet<BodyId> = self
             .ir
             .model
@@ -1219,7 +1218,7 @@ impl Walk<'_, '_> {
         for (record, component, mut feature) in std::mem::take(&mut self.features) {
             let made = outputs.get(&record).map_or(&[][..], Vec::as_slice);
             let definition = make::product_id(&component.to_string());
-            if spanned && known.contains(&definition) {
+            if several && span.contains(definition.as_str()) {
                 feature.component = Some(definition);
             }
             for (index, body) in (0_u32..).zip(made.iter().filter(|body| owned.contains(*body))) {
@@ -1235,7 +1234,7 @@ impl Walk<'_, '_> {
             features.push(feature);
         }
         let mut joints = assembled.joints;
-        if spanned {
+        if several {
             for joint in &mut joints {
                 joint.component = Some(root.clone());
             }
