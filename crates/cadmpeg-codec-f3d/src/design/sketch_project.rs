@@ -3,7 +3,7 @@
 
 use crate::design::dimensions::sketch_normal_sign;
 use crate::design::face_resolve::{
-    placement_origin, placement_point, placement_vector, sketch_curve_is_spatial,
+    placement_basis, placement_point, placement_vector, sketch_curve_is_spatial,
 };
 use crate::design::feature_project::sweep_loft::closed_spatial_sketch_profiles;
 
@@ -33,12 +33,12 @@ use std::collections::{HashMap, HashSet};
 /// the sketch plane.
 const EPS_IN_PLANE_AXIS: f64 = 1.0e-9;
 /// Angle in radians below a whole turn at which an arc is a closed curve.
-const EPS_FULL_TURN: f64 = 1.0e-9;
+use crate::design::geometry::FULL_CIRCLE_SPAN_TOLERANCE;
 const EPS_SKETCH_PROJECT_PROJECT_SPATIAL_SKETCH_CONSTRAINTS_E9: f64 = 1.0e-9;
 const EPS_SKETCH_PROJECT_PROJECT_SPATIAL_SKETCH_CONSTRAINTS_E12: f64 = 1.0e-12;
 
 fn is_full_turn(start: f64, end: f64) -> bool {
-    (end - start).abs() >= std::f64::consts::TAU - EPS_FULL_TURN
+    (end - start).abs() >= std::f64::consts::TAU - FULL_CIRCLE_SPAN_TOLERANCE
 }
 
 /// The neutral ellipse of an elliptical arc that lies in the sketch plane. The
@@ -287,13 +287,8 @@ pub(crate) fn placement_frame(
     placement: &DesignSketchPlacement,
     foot_origin: bool,
 ) -> Option<crate::design::sketches::SketchFrame> {
-    let rows = placement.transform();
-    let column = |index: usize| Vector3::new(rows[0][index], rows[1][index], rows[2][index]);
-    crate::design::sketches::SketchFrame::new(
-        placement_origin(placement, foot_origin),
-        column(2),
-        column(0),
-    )
+    let (origin, [x, _, z]) = placement_basis(placement, foot_origin);
+    crate::design::sketches::SketchFrame::new(origin, z, x)
 }
 
 pub(crate) fn planar_curve(
@@ -418,6 +413,15 @@ pub(crate) fn planar_curve(
     }))
 }
 
+fn placements_by_owner<'a>(
+    placements: impl IntoIterator<Item = &'a DesignSketchPlacement>,
+) -> HashMap<(&'a str, u32), &'a DesignSketchPlacement> {
+    placements
+        .into_iter()
+        .filter_map(|placement| Some((placement.owner_key()?, placement)))
+        .collect()
+}
+
 pub(crate) fn project_planar_sketches(
     inputs: &SketchProjectInputs<'_>,
     linear_tolerance: f64,
@@ -430,10 +434,7 @@ pub(crate) fn project_planar_sketches(
     let foot_origin = inputs.foot_origin;
 
     let text_frame_curves = text_frame_curve_records(relations, curves, texts);
-    let placements_by_owner = placements
-        .iter()
-        .filter_map(|placement| Some((placement.owner_key()?, placement)))
-        .collect::<HashMap<_, _>>();
+    let placements_by_owner = placements_by_owner(placements);
     let spatial_owners = spatial_geometry_owners(points, curves, linear_tolerance);
     let mut sketches = Vec::new();
     for placement in placements {
@@ -628,10 +629,7 @@ pub(crate) fn project_spatial_sketch_design(
 ) -> Result<SpatialSketchDesign, cadmpeg_core::CodecError> {
     use cadmpeg_ir::scalar::Length;
 
-    let placements_by_owner = placements
-        .iter()
-        .filter_map(|placement| Some((placement.owner_key()?, placement)))
-        .collect::<HashMap<_, _>>();
+    let placements_by_owner = placements_by_owner(placements);
     let mut spatial_owners = spatial_geometry_owners(points, curves, search.linear_tolerance);
     for surface in surfaces {
         let (Some(scope), Some(owner)) = (native_stream(&surface.id), surface.owner_reference)
@@ -819,18 +817,20 @@ pub(crate) fn project_spatial_sketch_design(
                     .next()
                     .is_some()
                     .then(|| poles.weights().collect::<Vec<_>>());
-                let curve3d = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+                cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
                     geometry.degree(),
                     geometry.knots_copy(),
                     transformed_poles,
                     weights,
                     false,
-                )?;
-                SpatialSketchGeometry::nurbs(curve3d).ok_or("nurbs")
+                )
+                .ok()
+                .and_then(SpatialSketchGeometry::nurbs)
+                .ok_or("nurbs")
             }
             (None, Some(SketchCurveGeometry::Conic { geometry, .. })) => {
                 let poles = geometry.poles();
-                let curve3d = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+                cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
                     geometry.degree(),
                     geometry.knots_copy(),
                     poles
@@ -839,8 +839,10 @@ pub(crate) fn project_spatial_sketch_design(
                         .collect(),
                     Some(poles.weights().collect()),
                     false,
-                )?;
-                SpatialSketchGeometry::nurbs(curve3d).ok_or("conic")
+                )
+                .ok()
+                .and_then(SpatialSketchGeometry::nurbs)
+                .ok_or("conic")
             }
         };
         let geometry = geometry.unwrap_or_else(|kind| SpatialSketchGeometry::Native { kind });
@@ -1028,16 +1030,20 @@ pub(crate) fn project_spatial_sketch_constraints(
     use crate::design::sketches::SpatialSketchConstraintDefinition as Definition;
 
     let spatial_ids: HashSet<_> = entities.iter().map(|entity| &entity.sketch).collect();
-    let mut sketches = HashMap::new();
-    for placement in placements {
-        let id = crate::record_ids::neutral_spatial_sketch_id(placement);
-        if !spatial_ids.contains(&id) {
-            continue;
-        }
-        if let Some(owner) = placement.owner_key() {
-            sketches.insert(owner, (id, placement));
-        }
-    }
+    let sketches = placements_by_owner(placements.iter().filter(|placement| {
+        spatial_ids.contains(&crate::record_ids::neutral_spatial_sketch_id(placement))
+    }))
+    .into_iter()
+    .map(|(owner, placement)| {
+        (
+            owner,
+            (
+                crate::record_ids::neutral_spatial_sketch_id(placement),
+                placement,
+            ),
+        )
+    })
+    .collect::<HashMap<_, _>>();
     let mut record_indices = HashMap::new();
     for (native_ref, record_index) in curves
         .iter()

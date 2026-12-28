@@ -16,7 +16,7 @@ use cadmpeg_ir::document::{CadIr, Design};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::Tolerances;
 
-use super::{agree, chain, evaluated_and_held, evaluations, resolved, spelled};
+use super::{agree, chain, parameter_values, resolved, spelled, ParameterValueSource};
 use crate::design::configurations::{CellValue, OwnParameter};
 
 pub(crate) struct Rebased {
@@ -317,8 +317,13 @@ fn held<'a>(
     scoped: &HashMap<&'a ParameterId, &'a DesignParameter>,
     design: &'a Design,
 ) -> HashMap<&'a ParameterId, ParameterValue> {
-    let [_, held] = evaluated_and_held(overrides, scoped, &design.parameters, &design.programs);
-    held
+    parameter_values(
+        overrides,
+        scoped,
+        &design.parameters,
+        &design.programs,
+        ParameterValueSource::EvaluatedOrCached,
+    )
 }
 
 fn taken<'a>(
@@ -398,8 +403,15 @@ fn taken<'a>(
         ..Overrides::default()
     };
     let base = Overrides::default();
-    let evaluations =
-        |overrides| evaluations(overrides, scoped, &design.parameters, &design.programs);
+    let evaluations = |overrides| {
+        parameter_values(
+            overrides,
+            scoped,
+            &design.parameters,
+            &design.programs,
+            ParameterValueSource::EvaluatedOnly,
+        )
+    };
     let (after, before) = (evaluations(&applied), evaluations(&base));
     let mut dependents = scoped
         .iter()

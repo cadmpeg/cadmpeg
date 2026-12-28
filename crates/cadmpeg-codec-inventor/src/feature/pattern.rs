@@ -691,7 +691,9 @@ fn direction(
             resolve_property(token, geometry.index(), index)?,
             source.save_version_major,
         )?;
-        if vector != axis {
+        if cadmpeg_ir::geometry::parallel::directions(vector, axis, EPS_CHAIN_PARALLEL)
+            != Some(cadmpeg_ir::topology::Sense::Forward)
+        {
             return None;
         }
     }
