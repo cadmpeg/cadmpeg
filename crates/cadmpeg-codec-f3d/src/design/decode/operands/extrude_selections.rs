@@ -2,7 +2,7 @@
 //! Extrude selection groups, members, and identity frames.
 
 use super::construction_groups::take_record_reference;
-use super::face_sources::indexed_operand_headers;
+use super::face_sources::OperandHeaderIndex;
 use crate::container::ContainerScan;
 use crate::design::decode::text::design_record_id;
 use crate::design::{design_feature_family, DesignFeatureFamily};
@@ -30,9 +30,8 @@ use std::collections::{HashMap, HashSet};
 pub(crate) fn decode_extrude_selection_groups(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
-    headers: &[DesignRecordHeader],
+    headers: &OperandHeaderIndex,
 ) -> Result<Vec<DesignExtrudeSelectionGroup>, CodecError> {
-    let headers = indexed_operand_headers(headers);
     let mut out = Vec::new();
     for scope in scopes.iter().filter(|scope| {
         design_feature_family(&scope.kind()) == Some(DesignFeatureFamily::Extrude)
@@ -169,9 +168,8 @@ pub(crate) fn decode_extrude_selection_members(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
     groups: &[DesignExtrudeSelectionGroup],
-    headers: &[DesignRecordHeader],
+    headers: &OperandHeaderIndex,
 ) -> Result<Vec<DesignExtrudeSelectionMember>, CodecError> {
-    let headers = indexed_operand_headers(headers);
     let extrude_scopes = scopes
         .iter()
         .filter_map(|scope| {

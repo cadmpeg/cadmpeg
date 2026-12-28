@@ -2,7 +2,7 @@
 //! Sketch profile frames, regions, and profile curve selections.
 
 use super::extrude_selections::utf16_decimal_u64;
-use super::face_sources::indexed_operand_headers;
+use super::face_sources::OperandHeaderIndex;
 use super::operand_candidates::{sketch_profile_other_selection, sketch_profile_text_picks};
 use super::tail_marker::{
     nested_record_delta, sketch_profile_selection_delta, NESTED_WITHOUT_MARKER,
@@ -94,13 +94,12 @@ pub(crate) fn composable_sketch_profiles(profiles: &[DesignSketchProfileOperand]
 pub(crate) fn bind_sketch_profiles(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
-    headers: &[DesignRecordHeader],
+    headers: &OperandHeaderIndex,
     entities: &[DesignEntityHeader],
     text_extrude_candidates: &mut Vec<
         crate::design::sketch_text_extrude::SketchTextExtrudeCandidate,
     >,
 ) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
-    let headers = indexed_operand_headers(headers);
     let mut losses = Vec::new();
     let entity_index = OnceCell::new();
     let mut record_offsets = HashMap::<_, OnceCell<_>>::new();
@@ -705,12 +704,11 @@ pub(crate) fn decode_profile_curve_selections(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
     groups: &[DesignConstructionOperandGroup],
-    headers: &[DesignRecordHeader],
+    headers: &OperandHeaderIndex,
 ) -> Result<
     Vec<cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveSelection>,
     CodecError,
 > {
-    let headers = indexed_operand_headers(headers);
     let mut records_by_stream = HashMap::new();
     let mut out = Vec::new();
     for group in groups {
@@ -1256,12 +1254,11 @@ pub(crate) fn sketchless_profile_selection_losses(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
     groups: &[DesignConstructionOperandGroup],
-    headers: &[DesignRecordHeader],
+    headers: &OperandHeaderIndex,
     extrusions: &[crate::design::extrusions::Extrusion<'_>],
 ) -> Result<Vec<LossNote>, CodecError> {
     use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 
-    let headers = indexed_operand_headers(headers);
     let native_profiles = extrusions
         .iter()
         .filter(|extrusion| {

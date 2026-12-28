@@ -4,7 +4,7 @@
 use super::extrude_roles::{assign_extrude_face_roles, assign_slotted_extrude_face_targets};
 use super::extrude_selections::parse_extrude_identity_member;
 use super::face_operand_frames::has_typed_edge_treatment_group;
-use super::face_sources::indexed_operand_headers;
+use super::face_sources::OperandHeaderIndex;
 use super::tail_marker::is_following_tail_marker;
 use crate::container::ContainerScan;
 use crate::design::decode::mesh::MESH_OPERATION_GROUP_TYPE_GUID;
@@ -79,10 +79,9 @@ pub(super) fn reference_group_parse(
 pub(crate) fn decode_construction_operand_groups(
     scan: &ContainerScan,
     scopes: &mut [DesignParameterScope],
-    headers: &[DesignRecordHeader],
+    headers: &OperandHeaderIndex,
     types: &[cadmpeg_f3d_native::records::entity_header::SegmentType],
 ) -> Result<Vec<DesignConstructionOperandGroup>, CodecError> {
-    let headers = indexed_operand_headers(headers);
     let mut out = Vec::new();
     let mut record_offsets = HashMap::<&str, OnceCell<IndexedRecordOffsets>>::new();
     let mut split_metadata = HashMap::new();
@@ -734,10 +733,9 @@ pub(super) fn construction_tracking_registry<'cache>(
 pub(crate) fn bind_construction_operand_trailing_records(
     scan: &ContainerScan,
     groups: &mut [DesignConstructionOperandGroup],
-    headers: &[DesignRecordHeader],
+    headers: &OperandHeaderIndex,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let headers = indexed_operand_headers(headers);
     let mut registries = HashMap::new();
     for group in groups {
         group
@@ -846,10 +844,9 @@ pub(super) fn parse_construction_operand_flag(
 pub(crate) fn bind_construction_operand_paths(
     scan: &ContainerScan,
     groups: &mut [DesignConstructionOperandGroup],
-    headers: &[DesignRecordHeader],
+    headers: &OperandHeaderIndex,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let headers = indexed_operand_headers(headers);
     for group in groups {
         group
             .frame
@@ -1070,9 +1067,8 @@ pub(super) fn take_record_reference(bytes: &[u8], at: &mut usize) -> Option<(u32
 pub(crate) fn decode_construction_operand_identities(
     scan: &ContainerScan,
     groups: &[DesignConstructionOperandGroup],
-    headers: &[DesignRecordHeader],
+    headers: &OperandHeaderIndex,
 ) -> Result<(Vec<DesignConstructionOperandIdentity>, NamedRecords), CodecError> {
-    let headers = indexed_operand_headers(headers);
     let mut registries = HashMap::new();
     let mut untyped = NamedRecords::default();
     let mut out = Vec::new();

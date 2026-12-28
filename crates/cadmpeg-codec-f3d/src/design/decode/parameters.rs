@@ -9,6 +9,7 @@ use cadmpeg_f3d_native::bytes::zeros_in;
 use crate::container::ContainerScan;
 use crate::design::decode::body::decode_stream;
 use crate::design::decode::dimension_frames::CompanionBounds;
+use crate::design::decode::operands::face_sources::OperandHeaderIndex;
 use crate::design::decode::scopes::sheet_metal_rule::rule_values;
 use crate::design::decode::text::design_record_id;
 use crate::layout::design_parameter_comment_discriminated_prefix as comment_prefix;
@@ -2125,22 +2126,14 @@ fn parse_admitted_legacy_parameter_owner_88(
 pub(crate) fn decode_parameter_companions(
     scan: &ContainerScan,
     owners: &[DesignParameterOwner],
-    headers: &[DesignRecordHeader],
+    headers: &OperandHeaderIndex,
 ) -> Result<Vec<DesignParameterCompanion>, CodecError> {
-    let mut headers_by_record = HashMap::new();
-    for header in headers {
-        let Some(stream) = native_stream(&header.id) else {
-            continue;
-        };
-        let key = (stream, header.record_index);
-        headers_by_record.insert(key, header);
-    }
     let mut out = Vec::new();
     for owner in owners {
         let Some(scope) = native_stream(owner.id()) else {
             continue;
         };
-        let Some(header) = headers_by_record.get(&(scope, owner.companion_record_index())) else {
+        let Some(header) = headers.get(&(scope, owner.companion_record_index())) else {
             continue;
         };
         let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, scope)

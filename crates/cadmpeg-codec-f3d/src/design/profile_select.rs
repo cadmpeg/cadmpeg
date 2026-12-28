@@ -35,6 +35,8 @@ use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
 use cadmpeg_f3d_native::history_records::states::{histories_of_scope, unique_history_state};
 use cadmpeg_f3d_native::ids::native_stream;
+
+use crate::design::decode::operands::face_sources::OperandHeaderIndex;
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::{
     decal::DesignRecordHeader,
@@ -7104,7 +7106,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
     profile_work: &ProfileGeometryWork,
     scan: &ContainerScan,
     groups: &mut [DesignConstructionOperandGroup],
-    headers: &[DesignRecordHeader],
+    header_index: &OperandHeaderIndex,
     resolution: &SketchProfileResolution<'_>,
     (scopes, revolutions): (&[DesignParameterScope], &mut [Revolution<'_>]),
 ) -> Result<BoundSketchSelections, CodecError> {
@@ -7120,13 +7122,6 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
         ctx,
     };
     let mut losses = Vec::new();
-    let mut header_index = FastMap::default();
-    for header in headers {
-        let Some(stream) = native_stream(&header.id) else {
-            continue;
-        };
-        header_index.insert((stream, header.record_index), header);
-    }
     let requested_revolve_profiles: FastSet<_> = revolutions
         .iter()
         .map(|revolution| revolution.group.as_str())
@@ -8384,7 +8379,7 @@ pub(crate) fn bind_sketch_selections_parallel(
     scan: &ContainerScan,
     (groups, headers, face_sources): (
         &mut [DesignConstructionOperandGroup],
-        &[DesignRecordHeader],
+        &OperandHeaderIndex,
         &[cadmpeg_f3d_native::records::topology::face::DesignFaceSourceGroup],
     ),
     resolution: &SketchProfileResolution<'_>,
@@ -8519,6 +8514,8 @@ mod prh16b_tests {
         let mut revs_par = Vec::<Revolution<'_>>::new();
         let mut revs_ser = Vec::<Revolution<'_>>::new();
         let headers = Vec::<DesignRecordHeader>::new();
+        let header_index =
+            crate::design::decode::operands::face_sources::indexed_operand_headers(&headers);
         let face_sources =
             Vec::<cadmpeg_f3d_native::records::topology::face::DesignFaceSourceGroup>::new();
         let scopes = Vec::<DesignParameterScope>::new();
@@ -8556,7 +8553,7 @@ mod prh16b_tests {
                         ctx,
                         &work,
                         scan,
-                        (&mut groups_par, &headers, &face_sources),
+                        (&mut groups_par, &header_index, &face_sources),
                         &resolution,
                         (&scopes, &mut revs_par),
                     )
@@ -8574,7 +8571,7 @@ mod prh16b_tests {
                             &work,
                             scan,
                             &mut groups_ser,
-                            &headers,
+                            &header_index,
                             &resolution,
                             (&scopes, &mut revs_ser),
                         )
