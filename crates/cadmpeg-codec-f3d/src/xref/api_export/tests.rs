@@ -201,7 +201,7 @@ fn manifest_reference_loss_states_the_file_name_of_a_stored_path() {
         assert_eq!(table.identity_losses.len(), 1);
         let message = &table.identity_losses[0].message;
         assert!(
-            message.starts_with("reference 0 (target.f3d): LineageId"),
+            message.starts_with("reference 0 (\"target.f3d\"): LineageId"),
             "{message}"
         );
         assert!(!message.contains("invented-account"), "{message}");

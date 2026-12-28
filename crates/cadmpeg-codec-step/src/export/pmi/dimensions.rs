@@ -85,6 +85,13 @@ impl<'a> Writer<'_, 'a> {
         };
         let characteristic = self.characteristic(annotation, dimension, &ends, path);
         self.record(annotation, characteristic, shape);
+        self.dimensions.insert(
+            annotation.id.as_str(),
+            super::presentation_check::WrittenDimension {
+                kind: dimension.dimension.clone(),
+                nominal: dimension.literal_nominal(),
+            },
+        );
         let general = if matches!(dimension.tolerance, Some(Tolerance::General)) {
             self.resolve_general_tolerance(annotation, dimension, quantity)
         } else {

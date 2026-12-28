@@ -1127,7 +1127,7 @@ fn span_residuals(
         let mut residual = 0.0_f64;
         for fraction in [0.25, 0.5, 0.75] {
             let t = pair[0] + (pair[1] - pair[0]) * fraction;
-            let point = cadmpeg_ir::eval::decode::curve_point_solved(ctx, &solved, t);
+            let point = cadmpeg_ir::eval::decode::curve_point(ctx, &solved, t);
             let Some(point) = settled(point)? else {
                 return Ok(None);
             };
@@ -1176,7 +1176,7 @@ fn verify_candidate(
             Sense::Reversed => &solved_rev,
         };
         let eval_pt = |t: f64| -> Result<Option<Point3>, CodecError> {
-            let point = cadmpeg_ir::eval::decode::curve_point_solved(ctx, solved, t);
+            let point = cadmpeg_ir::eval::decode::curve_point(ctx, solved, t);
             Ok(settled(point)?.map(cadmpeg_ir::units::FinitePoint3::get))
         };
         let (Some(at_start), Some(at_end)) = (eval_pt(range[0])?, eval_pt(range[1])?) else {
@@ -1291,7 +1291,7 @@ mod tests {
             .map(|span| {
                 fractions.iter().fold(0.0_f64, |worst, fraction| {
                     let at = span[0] + (span[1] - span[0]) * fraction;
-                    let p = cadmpeg_ir::eval::decode::curve_point_solved(ctx, &solved, at)
+                    let p = cadmpeg_ir::eval::decode::curve_point(ctx, &solved, at)
                         .unwrap()
                         .get();
                     worst
@@ -1487,7 +1487,7 @@ mod tests {
             let solved = SolvedCurveGeometry::Nurbs(curve);
             let at = |step: u32| {
                 let parameter = range * f64::from(step) / 400.0;
-                cadmpeg_ir::eval::decode::curve_point_solved(ctx, &solved, parameter)
+                cadmpeg_ir::eval::decode::curve_point(ctx, &solved, parameter)
                     .unwrap()
                     .get()
             };
@@ -1603,7 +1603,7 @@ mod tests {
             assert_eq!(found, way, "{turn} {range}");
             let solved = SolvedCurveGeometry::Nurbs(curve);
             let at = with_context(|ctx| {
-                cadmpeg_ir::eval::decode::curve_point_solved(ctx, &solved, 0.5 * range)
+                cadmpeg_ir::eval::decode::curve_point(ctx, &solved, 0.5 * range)
                     .unwrap()
                     .get()
             });

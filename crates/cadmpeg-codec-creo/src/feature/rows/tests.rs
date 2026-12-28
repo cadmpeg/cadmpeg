@@ -304,3 +304,62 @@ fn schema_prefix_requires_complete_class_and_close() {
         assert!(rows(&payload[..end], &BTreeSet::from([9877]), 0).is_empty());
     }
 }
+
+#[test]
+fn row_spans_stops_retained_row_at_dropped_duplicate_row() {
+    let mut payload = Vec::new();
+    let row = |id: u8, class: u8| {
+        [
+            id, 0xeb, 0x04, 0, 0, 0xe3, 0xf6, 0x83, class, 0xe1, 0xaa, 0xe3,
+        ]
+    };
+    let first = payload.len();
+    payload.extend_from_slice(&row(10, 0x95));
+    let second = payload.len();
+    payload.extend_from_slice(&row(20, 0x91));
+    let duplicate = payload.len();
+    payload.extend_from_slice(&row(10, 0x95));
+    let third = payload.len();
+    payload.extend_from_slice(&row(30, 0x92));
+    let feature_ids = BTreeSet::from([10, 20, 30]);
+
+    let spans = super::row_spans(&payload, &feature_ids);
+    assert_eq!(
+        spans,
+        vec![
+            (first, second, 10),
+            (second, duplicate, 20),
+            (third, payload.len(), 30),
+        ]
+    );
+}
+
+#[test]
+fn surface_merge_replay_resets_inherited_extents_after_skipped_row() {
+    let merge_row = |feature_id: u32, payload: &[u8]| FeatureRow {
+        feature_id,
+        root_schema_class: Some(crate::feature::schema::SchemaClass::SurfaceMerge),
+        stream_offset: 100,
+        body: payload.to_vec().try_into().expect("row body"),
+        body_offset: 200,
+        offset: 190,
+    };
+    let explicit = [
+        0xf7, 0x80, 0x96, 0xf8, 0x01, 0x05, 0x01, 0xe3, 0xf8, 0x02, 0x0a, 0x0b, 0xf8, 0x01, 0x14,
+        0xf0, 0xf7, 0x80, 0x99, 0xf8, 0x01, 0x1e, 0xe1, 0xe1, 0x07, 0xe3, 0xe3, 0x01, 0x07, 0x00,
+        0xe1, 0x00, 0xe3,
+    ];
+    let broken = [0xf7, 0x80, 0x96, 0xf8, 0x01, 0x05, 0x00, 0xe3];
+    let inherited = [
+        0xf7, 0x80, 0x96, 0xf8, 0x01, 0x05, 0x01, 0xe3, 0x0c, 0x0d, 0x15, 0xf0, 0xf7, 0x80, 0x99,
+        0x1f, 0xe1, 0xe1, 0x08, 0xe3, 0xe3, 0x01, 0x08, 0x00, 0xe1, 0x00, 0xe3,
+    ];
+    let rows = [
+        merge_row(1, &explicit),
+        merge_row(2, &broken),
+        merge_row(3, &inherited),
+    ];
+    let decoded = super::surface_merge_replay_affected_ids(&rows, &[]).expect("surface merge");
+    assert_eq!(decoded.len(), 1);
+    assert_eq!(decoded[0].feature_id, 1);
+}

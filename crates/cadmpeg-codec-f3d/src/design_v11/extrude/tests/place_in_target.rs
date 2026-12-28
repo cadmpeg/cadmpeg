@@ -73,20 +73,22 @@ fn the_legacy_shifted_spelling_charges_the_target_word() {
     let mut stored = stored(to(DesignExtrudeExtent::OneSidedToFace));
     stored.extrude_prologue = Some(DesignExtrudePrologue::LegacyShifted {
         operation_prefix_marker_offset: None,
-        operation: DesignExtrudeOperation::NewBody,
-        operation_offset: 27,
-        direction_face_extend_values: [1, 1],
-        side_extent_discriminators: [2, 0],
-        side_extent_discriminator_offsets: [116, 258],
+        common: cadmpeg_f3d_native::records::feature::extrude::ExtrudeShiftedCommon {
+            operation: DesignExtrudeOperation::NewBody,
+            operation_offset: 27,
+            direction_face_extend_values: [1, 1],
+            side_extent_discriminators: [2, 0],
+            side_extent_discriminator_offsets: [116, 258],
+            direction_face_extend_offsets: [31, 35],
+            direction_reversed: false,
+            direction_reversed_offset: 39,
+            solid_operation: true,
+            solid_operation_offset: 40,
+            start: DesignExtrudeStart::ProfilePlane,
+            start_offset: 41,
+        },
         extent: Some(DesignExtrudeExtent::OneSidedToFace),
         distance_tail: None,
-        direction_face_extend_offsets: [31, 35],
-        direction_reversed: false,
-        direction_reversed_offset: 39,
-        solid_operation: true,
-        solid_operation_offset: 40,
-        start: DesignExtrudeStart::ProfilePlane,
-        start_offset: 41,
     });
     let document = with(extrusion(stored)).groups([end(1, 120, 121)]);
     let stated = worded(document, Some(2), None);

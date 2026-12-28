@@ -53,7 +53,7 @@ pub(crate) fn plan(
                 );
             }
             Ok(Preservation::SourceImageUnavailable) => Consumption::source_unavailable(LABEL),
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+            Err(error) if error.is_fatal() => return Err(error),
             Err(error) => Consumption::Degraded {
                 reason: error.to_string(),
             },
