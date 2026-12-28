@@ -126,7 +126,7 @@ pub(super) struct PlacementPlaneJob {
     pub(super) result_state_index: usize,
     points: Vec<[FiniteReal; 3]>,
     drilling: Option<[f64; 3]>,
-    direction: [FiniteReal; 3],
+    direction: [f64; 3],
 }
 
 pub(super) fn prepare_input_state_jobs(
@@ -418,7 +418,7 @@ fn prepare_placement_job(
             result_state_index,
             points,
             drilling,
-            direction: construction.direction,
+            direction: construction.normal()?,
         },
     ))
 }
@@ -635,13 +635,13 @@ fn holds(plane: &PlaneSurface, points: &[[FiniteReal; 3]]) -> bool {
 }
 
 fn drilled_with_direction(
-    direction: [FiniteReal; 3],
+    direction: [f64; 3],
     points: &[[FiniteReal; 3]],
     face: i64,
     inserted: &[i64],
     topology: &AsmHistoricalTopology,
 ) -> bool {
-    let [x, y, z] = direction.map(FiniteReal::get);
+    let [x, y, z] = direction;
     let Some(axis) = UnitVector3::normalized(Vector3::new(x, y, z)) else {
         return false;
     };

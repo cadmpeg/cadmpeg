@@ -90,6 +90,21 @@ pub(super) fn bspline_span_search(
     }
 }
 
+/// The first span of the domain that is not empty. The knots of an unclamped
+/// spline can repeat the knot where the domain starts.
+fn first_span(knots: &[f64], degree: usize, count: usize) -> usize {
+    let mut spans = degree..count;
+    let filled = spans.find(|&span| knots[span] < knots[span + 1]);
+    filled.unwrap_or(degree)
+}
+
+/// The last span of the domain that is not empty, as [`first_span`].
+fn last_span(knots: &[f64], degree: usize, count: usize) -> usize {
+    let mut spans = (degree..count).rev();
+    let filled = spans.find(|&span| knots[span] < knots[span + 1]);
+    filled.unwrap_or(count - 1)
+}
+
 #[inline]
 fn bspline_span_with<E>(
     knots: &[f64],
@@ -109,10 +124,10 @@ fn bspline_span_with<E>(
         return Ok(None);
     }
     if t >= knots[count] {
-        return Ok(Some(count - 1));
+        return Ok(Some(last_span(knots, degree, count)));
     }
     if t <= knots[degree] || count - degree == 1 {
-        return Ok(Some(degree));
+        return Ok(Some(first_span(knots, degree, count)));
     }
     if let Some(h) = hint {
         if degree <= h && h < count && knots[h] <= t && t < knots[h + 1] {

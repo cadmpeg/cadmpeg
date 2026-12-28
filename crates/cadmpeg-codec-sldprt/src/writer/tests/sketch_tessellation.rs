@@ -624,7 +624,7 @@ fn semantic_writer_expands_indexed_tessellation() {
         Vector3::new(0.0, 0.0, -1.0),
     ];
     let mesh = Tessellation::new(
-        mint::<cadmpeg_ir::tessellation::TessellationId>("synthetic:test:tessellation#indexed"),
+        mint::<cadmpeg_ir::ids::TessellationId>("synthetic:test:tessellation#indexed"),
         cadmpeg_ir::tessellation::TessellationMesh::from_corner_lanes(
             vec![
                 Point3::new(0.0, 0.0, 0.0),
@@ -692,9 +692,7 @@ fn semantic_writer_writes_default_channels_for_more_auxiliary_channels_than_the_
     let mut channels = original.channels().to_vec();
     channels.push(channels[5].clone());
     let mut extended = Tessellation::new(
-        mint::<cadmpeg_ir::tessellation::TessellationId>(
-            "synthetic:test:tessellation#extra-channel",
-        ),
+        mint::<cadmpeg_ir::ids::TessellationId>("synthetic:test:tessellation#extra-channel"),
         original.mesh().clone().into_raw(),
         channels,
     )

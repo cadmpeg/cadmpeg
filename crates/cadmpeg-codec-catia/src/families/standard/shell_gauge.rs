@@ -536,9 +536,8 @@ use cadmpeg_ir::math::array::{cross, distance, dot, scale, segment_distance, sub
 
 #[cfg(test)]
 pub(crate) fn attach_loop_mesh(ir: &mut CadIr) {
-    use cadmpeg_ir::tessellation::{
-        Tessellation, TessellationId, TessellationMesh, TessellationTriangleGroup,
-    };
+    use cadmpeg_ir::ids::TessellationId;
+    use cadmpeg_ir::tessellation::{Tessellation, TessellationMesh, TessellationTriangleGroup};
 
     let mut vertices = Vec::new();
     let mut triangles = Vec::new();
@@ -588,14 +587,13 @@ mod tests {
     use cadmpeg_ir::geometry::{
         Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
     };
+    use cadmpeg_ir::ids::TessellationId;
     use cadmpeg_ir::ids::{
         CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, ShellId, SurfaceId, VertexId,
     };
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::scalar::FinitePoint3;
-    use cadmpeg_ir::tessellation::{
-        Tessellation, TessellationId, TessellationMesh, TessellationTriangleGroup,
-    };
+    use cadmpeg_ir::tessellation::{Tessellation, TessellationMesh, TessellationTriangleGroup};
     use cadmpeg_ir::topology::{
         Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point,
         Sense, Vertex,

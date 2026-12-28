@@ -181,3 +181,76 @@ fn a_profile_face_in_a_component_pasted_into_another_one_is_named_where_it_is() 
         assert!(!stated.noted(UNRESOLVED));
     }
 }
+
+#[test]
+fn a_profile_face_of_an_archive_member_keeps_the_placement_whether_or_not_it_moved() {
+    for z in [17.0, 30.0] {
+        let stated = of_other_component(z).in_archive().stated();
+        let Some(NativeOption::Frame(frame)) = placement(&stated) else {
+            panic!("the placement at the pick: {:?}", placement(&stated))
+        };
+        assert!((frame.origin.get().z - 7.0).abs() < 1e-9, "{frame:?}");
+        assert!(noted_with(&stated, OMITTED, "f3d:ProfilePlacement"));
+    }
+}
+
+/// The height of the placement that a profile face of a member of an archive
+/// keeps, and whether its holder is charged.
+fn of_member(change: fn(&mut Document)) -> (Option<f64>, bool) {
+    let mut document = of_other_component(17.0).in_archive();
+    change(&mut document);
+    let stated = document.stated();
+    let height = placement(&stated).map(|option| {
+        let NativeOption::Frame(frame) = option else {
+            panic!("a frame: {option:?}")
+        };
+        (frame.origin.get().z * 1e6).round() / 1e6
+    });
+    (
+        height,
+        stated.lost("the component that holds the profile selection"),
+    )
+}
+
+fn stored_face(document: &mut Document) -> &mut DesignExtrudeLimitFace {
+    let extrude = document.records.design_parameter_scopes[0].extrude_mut();
+    &mut extrude.unwrap().extrude_profile_faces[0]
+}
+
+fn of_the_root_component(document: &mut Document) {
+    stored_face(document).own = place(&[], 0.0);
+    document.member_owner = Some(crate::tree::file_root_id());
+}
+
+#[test]
+fn a_member_profile_face_keeps_its_placement_where_the_owner_does_not_read() {
+    assert_eq!(of_member(|_| {}), (Some(7.0), false));
+    let unread = of_member(|document| document.member_owner = None);
+    assert_eq!(unread, (Some(7.0), true));
+    let unread_at_the_root = of_member(|document| {
+        of_the_root_component(document);
+        document.member_owner = None;
+    });
+    assert_eq!(unread_at_the_root, (Some(17.0), true));
+}
+
+#[test]
+fn a_member_profile_face_that_the_owner_contradicts_is_charged_where_it_stands() {
+    assert_eq!(of_member(of_the_root_component), (None, false));
+    let contradicted = of_member(|document| {
+        of_the_root_component(document);
+        document.member_owner = Some(component("own"));
+    });
+    assert_eq!(contradicted, (None, true));
+}
+
+/// The context of the face gives its place in the root component of the
+/// document, so a reader needs the identity as well.
+#[test]
+fn a_member_profile_face_in_one_frame_with_the_extrude_keeps_the_identity() {
+    let one_frame = of_member(|document| {
+        document.occurrences[1].transform = raised(10.0);
+        stored_face(document).target = place(&["2"], 1.0);
+    });
+    assert_eq!(one_frame, (Some(0.0), false));
+}

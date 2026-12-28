@@ -172,7 +172,8 @@ fn an_unparsable_mass_unit_or_up_axis_is_reported() {
 
 #[test]
 fn instance_bindings_are_stated_on_occurrences() {
-    use cadmpeg_ir::appearance::{AppearancePrecedence, AppearanceTarget};
+    use cadmpeg_ir::appearance::AppearanceTarget;
+    use cadmpeg_ir::design::configuration::AppearancePrecedence;
     let result = decode(
         r#"#usda 1.0
 class "Proto" {

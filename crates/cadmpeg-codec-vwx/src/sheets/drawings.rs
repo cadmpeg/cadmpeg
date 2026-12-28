@@ -12,8 +12,9 @@ use cadmpeg_ir::design::names::{CodecId, CodecName};
 use cadmpeg_ir::design::options::{state_option, NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::drawings::{
-    Drawing, DrawingCurve, DrawingDefinition, DrawingId, Placed, ScaleFrom, Sheet, View,
+    Drawing, DrawingCurve, DrawingDefinition, Placed, ScaleFrom, Sheet, View,
 };
+use cadmpeg_ir::ids::DrawingId;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::pmi::Placement;
 use cadmpeg_ir::report::loss::LossNote;

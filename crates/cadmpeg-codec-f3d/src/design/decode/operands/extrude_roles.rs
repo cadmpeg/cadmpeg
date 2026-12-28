@@ -31,6 +31,7 @@ fn terminations(extent: DesignExtrudeExtent) -> usize {
         | DesignExtrudeExtent::TwoSidedDistance
         | DesignExtrudeExtent::TwoSidedThroughAll
         | DesignExtrudeExtent::TwoSidedDistanceThroughAll
+        | DesignExtrudeExtent::TwoSidedThroughAllDistance
         | DesignExtrudeExtent::SymmetricDistance
         | DesignExtrudeExtent::SymmetricThroughAll
         | DesignExtrudeExtent::OneSidedThroughNext

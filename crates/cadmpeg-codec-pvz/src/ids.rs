@@ -7,11 +7,11 @@
 //! geometry-member entities start with the encoded member name, so one member
 //! names the same entities in every decode.
 
+use cadmpeg_ir::ids::TessellationId;
 use cadmpeg_ir::ids::{
     AppearanceBindingId, AppearanceId, AttributeId, Identity, IdentityKey, OccurrenceId,
     ProductDefinitionId,
 };
-use cadmpeg_ir::tessellation::TessellationId;
 
 fn member_key(member: &str) -> IdentityKey {
     IdentityKey::encode_segment(member)
