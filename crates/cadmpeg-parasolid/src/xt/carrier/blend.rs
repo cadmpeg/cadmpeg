@@ -5635,7 +5635,8 @@ fn constant_section_parameter(geometry: &PcurveGeometry) -> Option<f64> {
     let PcurveGeometry::Nurbs { nurbs } = geometry else {
         return None;
     };
-    let mut points = nurbs.control_points().iter().map(|point| point.get().v);
+    let points = nurbs.control_points();
+    let mut points = points.iter().map(|point| point.get().v);
     let section = points.next()?;
     points.all(|v| v == section).then_some(section)
 }
