@@ -122,30 +122,3 @@ fn an_occurrence_with_the_undecoded_token_of_its_body_is_native() {
         assert!(!model.appearance_bindings.is_empty(), "{map:?}");
     }
 }
-
-#[test]
-fn a_design_without_geometry_counts_no_undecoded_appearance() {
-    for (assets, counted) in [(&[][..], None), (&[DECODED][..], Some("1 Protein"))] {
-        for map in MAPS {
-            let result = decode(f3d_with_occurrence_appearances_and_assets(
-                map,
-                Some((ASSIGNED, &[])),
-                &[],
-                assets,
-                &[0; 64],
-            ));
-            assert!(result.ir().geometry.bodies.is_empty());
-            let mut losses = result.report().losses.iter();
-            let loss = losses
-                .find(|loss| loss.code.local_code() == "material.not-transferred")
-                .expect("the materials are not transferred");
-            assert_eq!(
-                loss.message.contains("were decoded"),
-                counted.is_some(),
-                "{}",
-                loss.message
-            );
-            assert!(loss.message.starts_with(counted.unwrap_or("Materials")));
-        }
-    }
-}

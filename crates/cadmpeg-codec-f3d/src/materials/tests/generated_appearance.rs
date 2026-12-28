@@ -587,6 +587,7 @@ fn an_override_with_an_undecoded_token_replaces_no_decoded_appearance() {
         crate::test_support::zip_fixture::with_scan(&f3d, |scan| {
             let ctx = cadmpeg_core::decode::test_support::service_decode_context();
             let mut assets = crate::materials::decode_assets(&ctx, scan).unwrap();
+            let assets_decoded = assets.appearances.len();
             for stream in &mut assets.bulkstreams {
                 let set = &mut stream.body_appearances.set;
                 set.retain(|(_, token)| other_body || &**token != BODY_VISUAL);
@@ -623,6 +624,7 @@ fn an_override_with_an_undecoded_token_replaces_no_decoded_appearance() {
                 .find(|appearance| appearance.id == binding.appearance)
                 .unwrap();
             assert_eq!(bound.visual_guid.as_deref(), Some(shown));
+            assert_eq!(materials.decoded_appearances(), assets_decoded);
             let cadmpeg_ir::appearance::AppearanceTarget::Body(body) = &binding.target.entity
             else {
                 panic!("a body")
