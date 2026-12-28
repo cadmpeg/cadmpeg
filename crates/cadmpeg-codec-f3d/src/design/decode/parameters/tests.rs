@@ -289,6 +289,7 @@ fn duplicate_parameter_index_keeps_the_first_serialized_frame() {
     let second = parameter_record(Some(44), "second", "AlongDistance", Some("mm"), "d71", 2.0);
     bulk.extend_from_slice(&second);
 
+    // This archive has no MetaStream, so no primary index names a live sibling.
     let archive = manifest_archive(&[(stream, &bulk)]);
 
     let parameters = with_scan(&archive, decode_parameters).unwrap();
@@ -299,6 +300,38 @@ fn duplicate_parameter_index_keeps_the_first_serialized_frame() {
     assert_eq!(parameter.byte_offset(), 0);
     assert_eq!(parameter.expression(), "first");
     assert_eq!(parameter.evaluated_value().get(), 1.0);
+}
+
+#[test]
+fn primary_index_names_the_later_parameter_frame() {
+    let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
+    let first = parameter_record(Some(44), "first", "AlongDistance", Some("mm"), "d71", 1.0);
+    let second = parameter_record(Some(44), "second", "AlongDistance", Some("mm"), "d71", 2.0);
+    let primary_offset = u64::try_from(first.len()).unwrap();
+    let mut bulk = first;
+    bulk.extend_from_slice(&second);
+    let meta = crate::test_support::streams_fixture::design_metastream_with_records(
+        &[(
+            "B0556F58-EE09-46A7-B18F-E296F48E5B13",
+            "",
+            1,
+            "CommonData",
+            &[71],
+        )],
+        &[(71, primary_offset)],
+    );
+    let archive = design_stream_archive(stream, &bulk, &meta);
+    let parameters = with_scan(&archive, decode_parameters).unwrap();
+    let [parameter] = parameters.parameters.as_slice() else {
+        panic!(
+            "expected one canonical parameter, got {}",
+            parameters.parameters.len()
+        );
+    };
+    assert_eq!(parameter.record_index, 71);
+    assert_eq!(parameter.byte_offset(), primary_offset);
+    assert_eq!(parameter.expression(), "second");
+    assert_eq!(parameter.evaluated_value().get(), 2.0);
 }
 
 fn compact_parameter_owner_frame() -> Vec<u8> {
