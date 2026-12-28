@@ -2791,11 +2791,15 @@ pub(super) fn u32_nurbs_surface(
         &parameters,
     );
     let surface = crate::nurbs::assemble_nurbs_surface(
-        NurbsSurfaceAxis::new(u_axis.degree, u_axis.knots, u_periodic),
-        NurbsSurfaceAxis::new(v_axis.degree, v_axis.knots, v_periodic),
+        [
+            NurbsSurfaceAxis::new(u_axis.degree, u_axis.knots, u_periodic),
+            NurbsSurfaceAxis::new(v_axis.degree, v_axis.knots, v_periodic),
+        ],
         v_count,
-        raw_points,
-        raw_weights.map(crate::nurbs::SurfaceWeights::Raw),
+        (
+            raw_points,
+            raw_weights.map(crate::nurbs::SurfaceWeights::Raw),
+        ),
         "u32le A_34 surface",
         refusal,
         &format_args!("u32le A_34 NURBS surface record at byte {source_offset}"),

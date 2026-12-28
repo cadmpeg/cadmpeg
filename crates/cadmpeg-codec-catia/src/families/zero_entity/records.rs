@@ -1933,11 +1933,12 @@ fn zero_entity_nurbs_surface(
     );
     let v_count = index_from_u32(layout.v_count);
     Ok(crate::nurbs::assemble_nurbs_surface(
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(layout.u_degree, u_knots, false),
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(layout.v_degree, v_knots, false),
+        [
+            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(layout.u_degree, u_knots, false),
+            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(layout.v_degree, v_knots, false),
+        ],
         v_count,
-        control_points,
-        None,
+        (control_points, None),
         "zero-entity surface",
         refusal,
         &format_args!("zero-entity NURBS surface record at byte {record}"),

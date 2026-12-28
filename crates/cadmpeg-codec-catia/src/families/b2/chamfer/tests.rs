@@ -57,7 +57,13 @@ fn contact_ownership_requires_context_and_closed_connectors() {
 #[test]
 fn b2_chamfer_ignores_chamfer_bytes_inside_another_frame() {
     let inner = b2_chamfer_stream();
-    let mut wrapped = vec![0xb2, 0x03, 0x42, u8::try_from(inner.len()).expect("len"), 0x05];
+    let mut wrapped = vec![
+        0xb2,
+        0x03,
+        0x42,
+        u8::try_from(inner.len()).expect("len"),
+        0x05,
+    ];
     wrapped.extend_from_slice(&inner);
     let inventory = crate::wire::records::consolidated_records(&wrapped);
     assert!(with_service_context(|_ctx| records(&wrapped, &inventory)).is_empty());

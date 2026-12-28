@@ -432,18 +432,24 @@ pub(in crate::families) fn rolling_jet(
 }
 
 fn build_rolling_ball_jet<'a>(
-    sites: impl Iterator<Item = (FiniteReal, u32, &'a RollingBallSite, [FiniteReal; 10], [FiniteReal; 10])>,
+    sites: impl Iterator<
+        Item = (
+            FiniteReal,
+            u32,
+            &'a RollingBallSite,
+            [FiniteReal; 10],
+            [FiniteReal; 10],
+        ),
+    >,
 ) -> Option<ProceduralSurfaceDefinition> {
     let stations: Vec<_> = sites
-        .map(
-            |(knot, multiplicity, site, first, second)| {
-                cadmpeg_ir::geometry::blends::RollingBallJetStation {
-                    knot,
-                    multiplicity,
-                    site: rolling_ball_jet_site(site, first, second),
-                }
-            },
-        )
+        .map(|(knot, multiplicity, site, first, second)| {
+            cadmpeg_ir::geometry::blends::RollingBallJetStation {
+                knot,
+                multiplicity,
+                site: rolling_ball_jet_site(site, first, second),
+            }
+        })
         .collect();
     if stations.is_empty() {
         return None;
@@ -1956,8 +1962,7 @@ pub(in crate::families) fn a5_surfaces_from_records(
     let owned = matches!(scope, A5SurfaceScope::Owned);
     let mut surfaces = Vec::new();
     for frame in family_frames_from_records(records, ConsolidatedFamily::A, 0x34) {
-        if let Some(surface) =
-            a5_surface_with_offset(ctx, data, frame, frame.pos, refusal, owned)?
+        if let Some(surface) = a5_surface_with_offset(ctx, data, frame, frame.pos, refusal, owned)?
         {
             surfaces.push(surface);
         }
@@ -2074,7 +2079,10 @@ fn a5_surface_with_offset(
     let Some(poles) = crate::nurbs_surface_control_count(u_count, v_count) else {
         return Ok(None);
     };
-    let Some(end_poles) = poles.checked_mul(24).and_then(|bytes| at.checked_add(bytes)) else {
+    let Some(end_poles) = poles
+        .checked_mul(24)
+        .and_then(|bytes| at.checked_add(bytes))
+    else {
         return Ok(None);
     };
     let Some(mut pole_view) = View::over_retained(data).child(at, end_poles) else {
@@ -2147,11 +2155,15 @@ fn a5_surface_with_offset(
         return Ok(None);
     };
     let geometry = crate::nurbs::assemble_nurbs_surface(
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(u_degree, u_axis.knots, false),
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(v_degree, v_axis.knots, false),
+        [
+            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(u_degree, u_axis.knots, false),
+            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(v_degree, v_axis.knots, false),
+        ],
         v_count,
-        control_points,
-        weights.map(crate::nurbs::SurfaceWeights::Checked),
+        (
+            control_points,
+            weights.map(crate::nurbs::SurfaceWeights::Checked),
+        ),
         "a5 surface",
         refusal,
         &format_args!("a5 NURBS surface record at byte {source_offset}"),
@@ -2452,11 +2464,15 @@ fn a8_surface_from_parsed(
     let record = format_args!("a8 NURBS surface record #{object_id} at byte {pos}");
     let geometry = match header.expanded_knots() {
         Ok((u_knots, v_knots)) => crate::nurbs::assemble_nurbs_surface(
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(u_degree, u_knots, false),
-            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(v_degree, v_knots, false),
+            [
+                cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(u_degree, u_knots, false),
+                cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(v_degree, v_knots, false),
+            ],
             v_count,
-            control_points,
-            weights.map(crate::nurbs::SurfaceWeights::Raw),
+            (
+                control_points,
+                weights.map(crate::nurbs::SurfaceWeights::Raw),
+            ),
             "a8 surface",
             refusal,
             &record,

@@ -2439,7 +2439,7 @@ mod tests {
                     ctx,
                     &bytes,
                     &records,
-                    A5SurfaceScope::Standard,
+                    crate::families::a5a8::records::A5SurfaceScope::Standard,
                     &mut crate::nurbs::LaneRefusals::new(),
                 )
             })

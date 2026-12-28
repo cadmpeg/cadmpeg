@@ -131,11 +131,23 @@ pub(super) fn sphere_circle(bytes: &[u8], radius: f64) -> Option<SphereCircle> {
     let mut circle = if reflected {
         sphere_coordinate(&mut view, [1.0, 0.0, 0.0])?;
         let mut first = view;
-        let circle = sphere_equation(&mut view, u.endpoints(), v.lower(), radius, v.upper() - v.lower())?;
+        let circle = sphere_equation(
+            &mut view,
+            u.endpoints(),
+            v.lower(),
+            radius,
+            v.upper() - v.lower(),
+        )?;
         let length = view.position() - first.position();
         sphere_coordinate(&mut view, [0.0, -1.0, 0.0])?;
         let mut second = view;
-        sphere_equation(&mut view, u.endpoints(), v.lower(), radius, v.upper() - v.lower())?;
+        sphere_equation(
+            &mut view,
+            u.endpoints(),
+            v.lower(),
+            radius,
+            v.upper() - v.lower(),
+        )?;
         if view.position() - second.position() != length
             || first.take(length)? != second.take(length)?
         {
@@ -143,7 +155,13 @@ pub(super) fn sphere_circle(bytes: &[u8], radius: f64) -> Option<SphereCircle> {
         }
         circle
     } else {
-        sphere_equation(&mut view, u.endpoints(), v.lower(), radius, v.upper() - v.lower())?
+        sphere_equation(
+            &mut view,
+            u.endpoints(),
+            v.lower(),
+            radius,
+            v.upper() - v.lower(),
+        )?
     };
     if !view.is_empty() {
         return None;

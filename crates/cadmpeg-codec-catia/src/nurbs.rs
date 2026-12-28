@@ -1176,13 +1176,10 @@ fn grid_rows<T>(values: Vec<T>, row_len: usize) -> Result<Vec<Vec<T>>, cadmpeg_c
     Ok(rows)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn assemble_nurbs_surface(
-    u: cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis,
-    v: cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis,
+    [u, v]: [cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis; 2],
     v_count: usize,
-    poles: Vec<Point3>,
-    weights: Option<SurfaceWeights>,
+    (poles, weights): (Vec<Point3>, Option<SurfaceWeights>),
     field_prefix: &str,
     refusal: &mut LaneRefusals,
     record: &dyn std::fmt::Display,

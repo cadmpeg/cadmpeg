@@ -11,7 +11,7 @@ use cadmpeg_core::decode::u64_from_index;
 use crate::analytic::charts::{ConePayload, CylinderPayload, SpherePayload, TorusPayload};
 use crate::families::a5a8::records::{collapsed_station, rolling_ball_jet_site, rolling_ball_site};
 use crate::layout::e5_rolling_ball_tail as d8_tail;
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
@@ -725,11 +725,15 @@ fn e5_nurbs_surface(
         bytes,
     };
     let surface = crate::nurbs::assemble_nurbs_surface(
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(u.degree, u_expanded_knots, false),
-        cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(v.degree, v_expanded_knots, false),
+        [
+            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(u.degree, u_expanded_knots, false),
+            cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(v.degree, v_expanded_knots, false),
+        ],
         v_count,
-        control_points,
-        weights.map(crate::nurbs::SurfaceWeights::Raw),
+        (
+            control_points,
+            weights.map(crate::nurbs::SurfaceWeights::Raw),
+        ),
         "e5 surface",
         refusal,
         &format_args!("e5 NURBS surface record at byte {}", record.pos),
@@ -1006,7 +1010,12 @@ mod tests {
         let mut bytes = Vec::new();
         append_e5_record(&mut bytes, 0xca, 7, &payload);
         let surfaces = crate::test_support::with_service_context(|ctx| {
-            e5_surfaces(ctx, &bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
+            e5_surfaces(
+                ctx,
+                &bytes,
+                &|at| at,
+                &mut crate::nurbs::LaneRefusals::new(),
+            )
         })
         .expect("service resource budget");
         assert_eq!(surfaces.len(), 1);
@@ -1023,7 +1032,12 @@ mod tests {
         let mut bytes = Vec::new();
         append_e5_record(&mut bytes, 0xca, 7, &payload);
         let surfaces = crate::test_support::with_service_context(|ctx| {
-            e5_surfaces(ctx, &bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
+            e5_surfaces(
+                ctx,
+                &bytes,
+                &|at| at,
+                &mut crate::nurbs::LaneRefusals::new(),
+            )
         })
         .expect("service resource budget");
         assert_eq!(surfaces.len(), 1);
@@ -1051,7 +1065,12 @@ mod tests {
             let mut bytes = Vec::new();
             append_e5_record(&mut bytes, 0xcc, 7, &payload);
             let surfaces = crate::test_support::with_service_context(|ctx| {
-                e5_surfaces(ctx, &bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
+                e5_surfaces(
+                    ctx,
+                    &bytes,
+                    &|at| at,
+                    &mut crate::nurbs::LaneRefusals::new(),
+                )
             })
             .expect("service resource budget");
             assert_eq!(surfaces.len(), 1);
@@ -1195,7 +1214,12 @@ mod tests {
             let mut bytes = Vec::new();
             append_e5_record(&mut bytes, 0xe7, 116, &payload(first_arc));
             let surfaces = crate::test_support::with_service_context(|ctx| {
-                e5_surfaces(ctx, &bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
+                e5_surfaces(
+                    ctx,
+                    &bytes,
+                    &|at| at,
+                    &mut crate::nurbs::LaneRefusals::new(),
+                )
             })
             .expect("decode the E5 surfaces");
             assert_eq!(surfaces.len(), usize::from(admitted), "{first_arc}");
@@ -1215,7 +1239,12 @@ mod tests {
             let mut bytes = Vec::new();
             append_e5_record(&mut bytes, 0xe7, 116, payload);
             let surfaces = crate::test_support::with_service_context(|ctx| {
-                e5_surfaces(ctx, &bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
+                e5_surfaces(
+                    ctx,
+                    &bytes,
+                    &|at| at,
+                    &mut crate::nurbs::LaneRefusals::new(),
+                )
             })
             .expect("decode the E5 surfaces");
             <[_; 1]>::try_from(surfaces).expect("one E7 surface")
@@ -1281,7 +1310,12 @@ mod tests {
             let mut bytes = Vec::new();
             append_e5_record(&mut bytes, 0xcb, 7, &payload);
             crate::test_support::with_service_context(|ctx| {
-                e5_surfaces(ctx, &bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
+                e5_surfaces(
+                    ctx,
+                    &bytes,
+                    &|at| at,
+                    &mut crate::nurbs::LaneRefusals::new(),
+                )
             })
             .expect("service resource budget")
         };
@@ -1315,7 +1349,12 @@ mod tests {
         let mut bytes = Vec::new();
         append_e5_record(&mut bytes, 0xcb, 7, &payload);
         let surfaces = crate::test_support::with_service_context(|ctx| {
-            e5_surfaces(ctx, &bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
+            e5_surfaces(
+                ctx,
+                &bytes,
+                &|at| at,
+                &mut crate::nurbs::LaneRefusals::new(),
+            )
         })
         .expect("service resource budget");
         assert_eq!(surfaces.len(), 1);
@@ -1331,7 +1370,12 @@ mod tests {
             let mut bytes = Vec::new();
             append_e5_record(&mut bytes, 0xcb, 7, &payload[..length]);
             let short = crate::test_support::with_service_context(|ctx| {
-                e5_surfaces(ctx, &bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
+                e5_surfaces(
+                    ctx,
+                    &bytes,
+                    &|at| at,
+                    &mut crate::nurbs::LaneRefusals::new(),
+                )
             })
             .expect("service resource budget");
             assert_eq!(short.len(), usize::from(admitted));
@@ -1342,7 +1386,12 @@ mod tests {
         let mut bytes = Vec::new();
         append_e5_record(&mut bytes, 0xcb, 7, &sphere_payload(2.0, true));
         assert!(crate::test_support::with_service_context(|ctx| {
-            e5_surfaces(ctx, &bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
+            e5_surfaces(
+                ctx,
+                &bytes,
+                &|at| at,
+                &mut crate::nurbs::LaneRefusals::new(),
+            )
         })
         .expect("service resource budget")
         .is_empty());
@@ -1353,7 +1402,12 @@ mod tests {
         let mut bytes = Vec::new();
         append_e5_record(&mut bytes, 0xe7, 116, &nurbs_surface_payload(0));
         let err = crate::test_support::with_retained_limit(16, |ctx| {
-            e5_surfaces(ctx, &bytes, &|at| at, &mut crate::nurbs::LaneRefusals::new())
+            e5_surfaces(
+                ctx,
+                &bytes,
+                &|at| at,
+                &mut crate::nurbs::LaneRefusals::new(),
+            )
         })
         .expect_err("e7 pole grid exceeds 16-byte budget");
         assert!(matches!(err, cadmpeg_core::CodecError::ResourceLimit(_)));

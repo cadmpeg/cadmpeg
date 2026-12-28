@@ -69,8 +69,13 @@ fn selected_nested_a8_surface_frame_decodes_without_a_flat_rescan() {
         (3, 3)
     );
     let surface = crate::test_support::with_service_context(|ctx| {
-        super::a8_surface(ctx, &bytes, &inner_frame, &mut crate::nurbs::LaneRefusals::new())
-            .expect("service decode")
+        super::a8_surface(
+            ctx,
+            &bytes,
+            &inner_frame,
+            &mut crate::nurbs::LaneRefusals::new(),
+        )
+        .expect("service decode")
     })
     .expect("selected nested surface");
     let surface = surface.geometry;
@@ -364,8 +369,8 @@ fn a8_surface_parameters_not_transferred_reports_physical_offset() {
     let mut parsed = super::parse_a8_surface_header(&bytes, &frame).expect("parsed header");
     let mut shifted = bytes.clone();
     let tail_start = parsed.pole_start + 9 * 24;
-    let tail_end = super::a8_surface_suffix_start(&shifted, tail_start, parsed.end)
-        .expect("tail end");
+    let tail_end =
+        super::a8_surface_suffix_start(&shifted, tail_start, parsed.end).expect("tail end");
     assert!(tail_end > tail_start);
     let patch_at = tail_start;
     if shifted[patch_at] == 0x05 {

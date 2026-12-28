@@ -393,7 +393,7 @@ where
                                 carrier,
                                 A5RollingCurveMode::ConstructionRadius(radius),
                             )
-                                .and_then(&mut build)
+                            .and_then(&mut build)
                         });
                 }
                 let (reference, class, radius) = analytic_bridge(bytes)?;

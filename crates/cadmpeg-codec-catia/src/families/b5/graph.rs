@@ -4784,15 +4784,15 @@ fn parse_sphere_great_circle_pcurve(
             EPS_B5_GRAPH_EXACT_GEOMETRY,
         ))
     .then_some(B5SphereGreatCirclePcurve {
-            u_bounds,
-            v_bounds,
-            chart_shift,
-            direction: FiniteReal::new(direction)?,
-            chart_scale,
-            slope,
-            phase,
-            reflected: reflected_state,
-        })
+        u_bounds,
+        v_bounds,
+        chart_shift,
+        direction: FiniteReal::new(direction)?,
+        chart_scale,
+        slope,
+        phase,
+        reflected: reflected_state,
+    })
 }
 
 fn sphere_great_circle_point(

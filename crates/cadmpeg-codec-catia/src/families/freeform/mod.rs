@@ -1783,8 +1783,12 @@ fn freeform_surface_carriers_scoped(
     scoped: &mut ScopedCarrierRefusals,
 ) -> Result<Vec<FreeformSurfaceCarrier>, cadmpeg_core::CodecError> {
     let mut a8_refusal = crate::nurbs::LaneRefusals::new();
-    let resolved =
-        crate::families::a5a8::records::a8_surfaces_in_sources(ctx, data, sources, &mut a8_refusal)?;
+    let resolved = crate::families::a5a8::records::a8_surfaces_in_sources(
+        ctx,
+        data,
+        sources,
+        &mut a8_refusal,
+    )?;
     scoped.unscoped.extend(a8_refusal.take_notes());
     let extents = sources
         .iter()

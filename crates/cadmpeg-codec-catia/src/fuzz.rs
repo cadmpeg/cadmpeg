@@ -53,8 +53,11 @@ pub fn geometry_a5_surfaces(data: &[u8]) {
     else {
         return;
     };
-    let _probe =
-        crate::families::a5a8::records::a5_surfaces(&ctx, data, &mut crate::nurbs::LaneRefusals::new());
+    let _probe = crate::families::a5a8::records::a5_surfaces(
+        &ctx,
+        data,
+        &mut crate::nurbs::LaneRefusals::new(),
+    );
 }
 
 /// Exercise A8 NURBS surface extraction.
@@ -65,8 +68,11 @@ pub fn geometry_a8_surfaces(data: &[u8]) {
     else {
         return;
     };
-    let _probe =
-        crate::families::a5a8::records::a8_surfaces(&ctx, data, &mut crate::nurbs::LaneRefusals::new());
+    let _probe = crate::families::a5a8::records::a8_surfaces(
+        &ctx,
+        data,
+        &mut crate::nurbs::LaneRefusals::new(),
+    );
 }
 
 /// Exercise the face boundaries of a standard or FBB-only spine, with every edge
