@@ -25,7 +25,8 @@ fn check_profile_or_path<O: cadmpeg_ir::design::selection::MemberOrder>(
     allowed: impl Fn(Class) -> bool,
     findings: &mut Vec<Finding>,
 ) {
-    let mut emit = |rule: &cadmpeg_ir::report::check::RuleName, message| {
+    let mut emit = |rule: &cadmpeg_ir::report::check::RuleName,
+                    message: std::fmt::Arguments<'_>| {
         error(
             findings,
             site.entity,

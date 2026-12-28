@@ -30,7 +30,6 @@ pub(super) fn check_dimension_statements(
     let quantity = dimension.dimension.quantity().or(nominal);
     let general = if matches!(dimension.tolerance, Some(Tolerance::General)) {
         general_lookup(context, parameters, record, dimension, findings)
-            .map(|g| (g.definition, g.general, g.size))
     } else {
         None
     };
@@ -135,7 +134,11 @@ fn general_lookup<'a>(
     record: &PmiAnnotation,
     dimension: &PmiDimension,
     findings: &mut Vec<Finding>,
-) -> Option<GeneralLookup<'a>> {
+) -> Option<(
+    &'a str,
+    Option<&'a cadmpeg_ir::products::GeneralTolerance>,
+    Option<f64>,
+)> {
     let annotation = record.id.as_str();
     let context = context?;
     let definition = match context.of_dimension(record, dimension) {
@@ -166,11 +169,7 @@ fn general_lookup<'a>(
     let general = context
         .definition(definition)
         .and_then(|definition| definition.general_tolerance.as_ref());
-    Some(GeneralLookup {
-        definition,
-        general,
-        size: nominal_number(parameters, dimension),
-    })
+    Some((definition, general, nominal_number(parameters, dimension)))
 }
 
 fn nominal_number(parameters: &BoundParameters<'_>, dimension: &PmiDimension) -> Option<f64> {

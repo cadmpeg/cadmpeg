@@ -662,7 +662,9 @@ fn ir_is_stateless_agrees_with_validation_on_non_boolean_cached_suppression() {
     let mut ir = document();
     let mut flag = parameter("flag", ValueKind::Boolean);
     flag.definition = ParameterDefinition::Expression(literal(true));
-    flag.value = Some(ParameterValue::Number(FiniteReal::new(1.0).unwrap()));
+    flag.value = Some(ParameterValue::Number(
+        cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap(),
+    ));
     ir.design.parameters.push(flag);
     ir.design.features[0].suppressed = Some(Dimension::Parameter(id("parameter", "flag")));
     let ir_says = ir

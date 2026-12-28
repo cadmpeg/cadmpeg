@@ -421,19 +421,20 @@ pub(in crate::validate) fn check_design_state_base(
     ),
     findings: &mut Vec<Finding>,
 ) {
-    let mut emit = |issue: StateBaseIssue, message: std::fmt::Arguments<'_>| {
-        let (check, rule) = rule_of(issue);
-        crate::validate::record_finding(
-            findings,
-            check,
-            cadmpeg_ir::report::Severity::Error,
-            Some(id),
-            cadmpeg_ir::report::check::Ruled {
-                rule: &rule,
-                message,
-            },
-        );
-    };
+    let emit =
+        |findings: &mut Vec<Finding>, issue: StateBaseIssue, message: std::fmt::Arguments<'_>| {
+            let (check, rule) = rule_of(issue);
+            crate::validate::record_finding(
+                findings,
+                check,
+                cadmpeg_ir::report::Severity::Error,
+                Some(id),
+                cadmpeg_ir::report::check::Ruled {
+                    rule: &rule,
+                    message,
+                },
+            );
+        };
     match base {
         StateBase::Empty => {}
         StateBase::Current(position) => {
@@ -445,6 +446,7 @@ pub(in crate::validate) fn check_design_state_base(
                 && !index.at_unstated_rollback(position)
             {
                 emit(
+                    findings,
                     StateBaseIssue::Rollback,
                     format_args!(
                         "state base names {position}; a stated rollback position is spelled through its member"
@@ -458,6 +460,7 @@ pub(in crate::validate) fn check_design_state_base(
                 .is_none_or(|scope| scope.unstated.is_none());
             if stated && !current_positions(index, scope).contains(&position) {
                 emit(
+                    findings,
                     StateBaseIssue::Current,
                     format_args!(
                         "state base names {position}, which is the position of no current state of the {owner}'s scope"
@@ -467,6 +470,7 @@ pub(in crate::validate) fn check_design_state_base(
         }
         StateBase::Evaluation(base) => match index.evaluations.get(base.as_str()) {
             None if index.ir.fragment => emit(
+                findings,
                 StateBaseIssue::Fragment,
                 format_args!(
                     "the fragment does not hold the {owner}'s base {}",
@@ -474,6 +478,7 @@ pub(in crate::validate) fn check_design_state_base(
                 ),
             ),
             None => emit(
+                findings,
                 StateBaseIssue::Missing,
                 format_args!(
                     "state base {} is no evaluation of the design",
@@ -481,6 +486,7 @@ pub(in crate::validate) fn check_design_state_base(
                 ),
             ),
             Some(base) if base.content.is_none() => emit(
+                findings,
                 StateBaseIssue::Empty,
                 format_args!(
                     "state base {} is an evaluation with no content",

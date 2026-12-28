@@ -324,7 +324,8 @@ fn a_place_constraint_does_not_match_occurrence_id_in_native_option() {
 #[test]
 fn a_place_constraint_follows_seeds_of_non_explicit_rules() {
     use cadmpeg_ir::design::selection::{
-        OccurrencePath, PathStep, PickContext, RuleTerm, SelectionRule, StepRef,
+        Anchor, Members, OccurrencePath, PathStep, PickContext, Picks, RuleTerm, Selection,
+        SelectionRule, StepRef,
     };
     for rule in [
         SelectionRule::Of {
@@ -356,21 +357,15 @@ fn a_place_constraint_follows_seeds_of_non_explicit_rules() {
         if let FeatureOperation::Place(placed) = &mut ir.design.features[0].definition.operation {
             placed.constraints.push(constraint);
         }
-        assert!(
-            !errors(&ir)
-                .iter()
-                .any(|f| f.rule.as_str() == "design.place-constraint-no-connector-picks"),
-            "rule seed should satisfy place constraint"
-        );
+        assert_no_finding(&ir, "design.place-constraint-no-connector-picks");
     }
 }
 
 #[test]
 fn a_toolform_constraint_does_not_match_tool_definition_in_native_option() {
-    use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
+    use cadmpeg_ir::design::ops::sheet_metal::{SheetMetal, SheetMetalKind};
     use cadmpeg_ir::design::options::NativeOption;
     use cadmpeg_ir::design::selection::DefinitionRef;
-    let mut ir = document();
     let tool_def =
         cadmpeg_ir::ids::ProductDefinitionId::mint("test:model:definition#tool").unwrap();
     let mut constraint = cadmpeg_ir::design::ops::shared::Joint::new(
@@ -386,12 +381,13 @@ fn a_toolform_constraint_does_not_match_tool_definition_in_native_option() {
             cadmpeg_core::text::NonBlankString::new(tool_def.as_str()).unwrap(),
         )),
     );
-    ir.design.features[0].definition.operation =
-        FeatureOperation::SheetMetal(Box::new(SheetMetalKind::ToolForm {
+    let ir = with(FeatureOperation::SheetMetal(Box::new(SheetMetal::new(
+        SheetMetalKind::ToolForm {
             tool: DefinitionRef::new(tool_def),
             placement: None,
             constraints: vec![constraint],
             rule: None,
-        }));
+        },
+    ))));
     assert_finding(&ir, "design.toolform-constraint-no-connector-picks-carry");
 }
