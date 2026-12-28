@@ -453,7 +453,7 @@ fn resolves_projected_2d_line_and_circle_proxies_and_rejects_malformed() {
             form: 0,
             flags: 0x2000,
             body: make_proxy(
-                [0xC8, 0x04, 0x93, 0x48, 0x00],
+                [0x04, 0x48, 0x00],
                 false,
                 &super::G2D_LINE_MARKER,
                 &[0.01, -0.02, 0.01, 0.02],
