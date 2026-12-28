@@ -269,7 +269,7 @@ struct StatsWire {
     )]
     other_record_kinds: std::collections::BTreeMap<String, usize>,
     /// Unread source record counts by raw native record name.
-    #[serde(default, deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
+    #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
     #[cfg_attr(
         feature = "schema",
         schemars(with = "std::collections::BTreeMap<String, usize>")
@@ -415,7 +415,8 @@ mod tests {
              \"procedural_curve_edges\":0,\"procedural_curve_kinds\":{{}},\
              \"undecoded_pcurve_refs\":0,\"undecoded_pcurve_kinds\":{{}},\
              \"partial_procedural_supports\":0,\"helix_axes_assumed\":0,\
-             \"other_records\":0,\"other_record_kinds\":{{}}}}"
+             \"other_records\":0,\"other_record_kinds\":{{}},\
+             \"unread_record_kinds\":{{}}}}"
         )
     }
 
