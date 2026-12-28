@@ -687,6 +687,10 @@ pub(crate) fn project(
     let mut bound_move_faces = BTreeSet::new();
     let mut absent_limits = BTreeMap::new();
     let mut datum_sources_stated = false;
+    let derivation_sources = sketch::source_picks::SketchSources::new(
+        &records.sketch_derivations,
+        &records.design_parameter_scopes,
+    );
     for (prefix, (definition, mut projected)) in scopes {
         let Span {
             definitions: spanned,
@@ -805,7 +809,7 @@ pub(crate) fn project(
             .filter_map(|feature| Some((&feature.id, feature.component.as_ref()?)))
             .collect::<HashMap<_, _>>();
         let source_picks =
-            sketch::source_picks::SourcePicks::new(&records.sketch_derivations, &read, &components);
+            sketch::source_picks::SourcePicks::new(&derivation_sources, &read, &components);
         read.sketch_components
             .extend(scope_sketches.records.iter().filter_map(|sketch| {
                 let component = *components.get(&sketch.owner)?;

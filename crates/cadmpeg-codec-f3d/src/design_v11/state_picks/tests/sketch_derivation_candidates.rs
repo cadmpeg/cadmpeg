@@ -346,6 +346,7 @@ fn bind_shared(
             derivation.assumed_source = Some(SketchDerivationAssumedSource {
                 source: candidate(brep, 448),
                 occurrence_records: occurrence_records.to_vec(),
+                of_first_operand: false,
             });
         },
     )
@@ -376,6 +377,22 @@ fn an_assumed_source_binds_as_inferred_with_a_note_that_names_its_derivation() {
         loss.message
             .contains(&format!("{STREAM}:sketch-derivation#100 "))
     }));
+}
+
+#[test]
+fn an_assumed_face_of_the_first_operand_binds_with_one_note() {
+    let bound = bind(&[LIVE], &[], None, (200, 1), |derivation| {
+        derivation.assumed_source = Some(SketchDerivationAssumedSource {
+            source: candidate("live.smbh", 448),
+            occurrence_records: Vec::new(),
+            of_first_operand: true,
+        });
+    });
+    assert_eq!(
+        bound.resolved,
+        Some(vec![EntityRef::Face(FaceId::mint(LIVE).unwrap())])
+    );
+    assert_eq!(assumed_notes(&bound.losses), 1);
 }
 
 #[test]
@@ -505,6 +522,7 @@ fn an_assumed_source_in_another_occurrence_needs_the_context_of_its_pick() {
             derivation.assumed_source = Some(SketchDerivationAssumedSource {
                 source: candidate("live.smbh", 448),
                 occurrence_records: Vec::new(),
+                of_first_operand: false,
             });
             derivation.source_places = Some(SketchDerivationPlaces {
                 own: place(&[]),

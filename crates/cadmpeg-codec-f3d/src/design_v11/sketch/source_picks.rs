@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 
+use cadmpeg_core::decode::unique_index;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, EntityForm, SketchEntity, SketchSpace};
@@ -16,6 +17,7 @@ use crate::design_v11::read::Read;
 use crate::xref::operation_pose::agree;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::sketch_geometry::SketchDerivation;
 
 /// What the pick of each selection record states, by stream and record.
@@ -26,17 +28,53 @@ struct SourcePick {
     context: Option<PickContext>,
 }
 
-impl<'a> SourcePicks<'a> {
+/// The derivations of each Sketch feature, in stored order.
+pub(in crate::design_v11) struct SketchSources<'a>(
+    HashMap<FeatureId, Vec<(&'a DesignParameterScope, &'a SketchDerivation)>>,
+);
+
+impl<'a> SketchSources<'a> {
     pub(in crate::design_v11) fn new(
         derivations: &'a [SketchDerivation],
-        read: &Read<'_>,
+        scopes: &'a [DesignParameterScope],
+    ) -> Self {
+        let mut sources = HashMap::<_, Vec<_>>::new();
+        if derivations.is_empty() {
+            return Self(sources);
+        }
+        let scopes =
+            unique_index(scopes.iter().filter_map(|scope| {
+                Some(((native_stream(&scope.id)?, scope.record_index), scope))
+            }));
+        for derivation in derivations {
+            let scope = native_stream(&derivation.id)
+                .and_then(|stream| scopes.get(&(stream, derivation.sketch_reference)))
+                .copied()
+                .flatten();
+            if let Some(scope) = scope {
+                sources
+                    .entry(crate::record_ids::neutral_feature_id(scope))
+                    .or_default()
+                    .push((scope, derivation));
+            }
+        }
+        Self(sources)
+    }
+}
+
+impl<'a> SourcePicks<'a> {
+    pub(in crate::design_v11) fn new(
+        sources: &SketchSources<'a>,
+        read: &Read<'a>,
         components: &HashMap<&FeatureId, &ProductDefinitionId>,
     ) -> Self {
-        let sources = derivations.iter().filter_map(|derivation| {
+        let held = read.features.iter().filter_map(|sketch| {
+            let derivations = sources.0.get(sketch)?;
+            Some(derivations.iter().map(move |held| (sketch, *held)))
+        });
+        let sources = held.flatten().filter_map(|(sketch, (scope, derivation))| {
             let stream = native_stream(&derivation.id)?;
-            let scope = read.scope_at(stream, derivation.sketch_reference)?;
-            let sketch = crate::record_ids::neutral_feature_id(scope);
-            let component = components.get(&sketch).copied();
+            let component = components.get(sketch).copied();
             if let Some(places) = &derivation.source_places {
                 let record = derivation
                     .resolved_source
@@ -61,7 +99,7 @@ impl<'a> SourcePicks<'a> {
             }
             let source = derivation.datum_source?;
             let (target, context) =
-                read.datum_entity((&sketch, scope), source.entity_record_index, component)?;
+                read.datum_entity((sketch, scope), source.entity_record_index, component)?;
             let pick = SourcePick {
                 datum: Some(target),
                 context,
@@ -172,6 +210,7 @@ mod tests {
             assumed_source: assumed.then(|| SketchDerivationAssumedSource {
                 source: face,
                 occurrence_records: Vec::new(),
+                of_first_operand: false,
             }),
             source_places: Some(SketchDerivationPlaces {
                 own: place(own, 0.0),
@@ -199,7 +238,11 @@ mod tests {
             .unwrap(),
         );
         document.with_read(|read, _, _| {
-            let picks = SourcePicks::new(std::slice::from_ref(&derivation), read, &HashMap::new());
+            let sources = SketchSources::new(
+                std::slice::from_ref(&derivation),
+                &document.records.design_parameter_scopes,
+            );
+            let picks = SourcePicks::new(&sources, read, &HashMap::new());
             let pick = picks.0.get(&(STREAM, i64::from(record)))?;
             assert!(pick.datum.is_none());
             pick.context.clone()

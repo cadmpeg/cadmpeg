@@ -53,6 +53,15 @@ impl SketchFrame {
         (normal.dot(u_axis).abs() <= EPS_FRAME_ORTHOGONALITY).then_some(frame)
     }
 
+    /// This frame after the rigid motion `by`.
+    pub(crate) fn moved(&self, by: Transform) -> Option<Self> {
+        Self::new(
+            by.apply_point(self.origin.get())?.get(),
+            by.apply_vector(self.normal.get())?.get(),
+            by.apply_vector(self.u_axis.get())?.get(),
+        )
+    }
+
     fn v_axis(&self) -> Vector3 {
         self.normal.cross(self.u_axis.get())
     }

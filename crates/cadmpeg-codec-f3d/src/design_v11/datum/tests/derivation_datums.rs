@@ -116,6 +116,29 @@ fn a_work_plane_before_the_sketch_is_a_source_and_a_later_one_is_none() {
 }
 
 #[test]
+fn a_work_axis_and_a_work_point_are_sources() {
+    const DATUM: u32 = 46;
+    for kind in [DesignFeatureKind::WorkAxis, DesignFeatureKind::WorkPoint] {
+        let mut document = document(false, ROOT_UUID);
+        let mut datum = scope_at(kind, DATUM);
+        datum.product_owner = Some(owner(ROOT_UUID));
+        let feature = crate::record_ids::neutral_feature_id(&datum);
+        document.records.design_parameter_scopes.push(datum);
+        let target = PickTarget::Datum {
+            feature,
+            part: None,
+        };
+        assert_eq!(entity(&document, DATUM - 1), Some((target, None)));
+    }
+}
+
+#[test]
 fn a_record_of_no_construction_or_origin_entity_is_no_source() {
     assert_eq!(entity(&document(false, ROOT_UUID), 900), None);
+
+    let mut document = document(false, ROOT_UUID);
+    let points = document.records.design_types.len() - 2;
+    document.records.design_types[points].set_version(1);
+    assert_eq!(entity(&document, ROOT_POINT), None);
+    assert!(entity(&document, PART_POINT).is_some());
 }

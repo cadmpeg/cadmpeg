@@ -26,6 +26,7 @@ use super::face_operand_history::{
 use super::face_recipe::{FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
 use super::feature_states::{last_state_in, FeatureState, FeatureStates, StateIndex};
 use super::recipe_index::RecipeTopologyCache;
+use super::own_edge::first_operand;
 use super::reference_edge::primary_reference_common_edge;
 use super::topology_cache::{TopologyQueryCache, VertexBoundaryIndex};
 use super::vertex_recipes::common_recipe_vertex;
@@ -243,6 +244,7 @@ fn eval_derivation_job<'a>(
         state_id,
         slot: entity.slot,
         every_name: entity.every_name,
+        of_first_operand: entity.of_first_operand,
     };
     match &job.kind {
         DerivationJobKind::Body {
@@ -891,6 +893,7 @@ pub(super) fn finish_sketch_derivation_sources(
                         Some(_) => Vec::new(),
                         None => job.compact_occurrence_records.clone().unwrap_or_default(),
                     },
+                    of_first_operand: hit.of_first_operand,
                 });
             }
             SourceChoice::Native => {}
@@ -977,6 +980,9 @@ struct SourceHit {
     state_id: i64,
     slot: i64,
     every_name: bool,
+    /// Whether another operand of the recipe names a face that the solved
+    /// results do not rule out.
+    of_first_operand: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -984,6 +990,7 @@ pub(crate) struct SourceEntity {
     pub(super) kind: SketchDerivationEntityKind,
     pub(super) slot: i64,
     pub(super) every_name: bool,
+    of_first_operand: bool,
 }
 
 impl SourceEntity {
@@ -992,6 +999,7 @@ impl SourceEntity {
             kind,
             slot,
             every_name: false,
+            of_first_operand: false,
         }
     }
 }
@@ -1103,7 +1111,7 @@ impl<'a> ResultRecords<'a> {
             return Ok(None);
         };
         let Some(frame) = placement_frame(placement, self.foot_origin.contains(&placement.id))
-            .and_then(|frame| moved_frame(&frame, from_sketch))
+            .and_then(|frame| frame.moved(from_sketch))
         else {
             return Ok(None);
         };
@@ -1142,14 +1150,6 @@ impl<'a> ResultRecords<'a> {
         }
         Ok(SolvedResults::new(&frame, &curves))
     }
-}
-
-fn moved_frame(frame: &SketchFrame, by: Transform) -> Option<SketchFrame> {
-    SketchFrame::new(
-        by.apply_point(frame.origin.get())?.get(),
-        by.apply_vector(frame.normal.get())?.get(),
-        by.apply_vector(frame.u_axis.get())?.get(),
-    )
 }
 
 fn resolve_body_slot_in_state(
@@ -2015,6 +2015,10 @@ fn picked(
         _ if exhausted => Some(Finding::Open),
         ResultPick::NoMatch => None,
         ResultPick::One(slot) => Some(Finding::Assumed(SourceEntity::new(kind, slot))),
+        ResultPick::OfFirstOperand(slot) => Some(Finding::Assumed(SourceEntity {
+            of_first_operand: true,
+            ..SourceEntity::new(kind, slot)
+        })),
         ResultPick::Open => Some(Finding::Open),
     }
 }
@@ -2061,7 +2065,10 @@ fn pick_from_results<'a>(
         .get(topology, VertexBoundaryIndex::new);
     let budget = WorkBudget::new(MAX_RESULT_COMPARISONS);
     match kind {
-        ResultPickKind::Face => results.face(&faces, &boundaries.boundaries, traces, &budget),
+        ResultPickKind::Face => {
+            let own = first_operand(references).len();
+            results.face((&faces, own), &boundaries.boundaries, traces, &budget)
+        }
         ResultPickKind::Edge => {
             let edges = named_slots(
                 references,
@@ -2575,6 +2582,7 @@ mod tests {
     }
 
     const SKETCH: u32 = 1500;
+    const PLACEMENT: u32 = 9;
     const GROUP: u32 = 1510;
     const SELECTION: u32 = 1520;
     const BODY_NODE: u32 = 1540;
@@ -2582,6 +2590,16 @@ mod tests {
     const COPY_SCOPE: u32 = 1450;
 
     fn projected_edge_archive(flag: u8) -> Vec<u8> {
+        projected_archive(flag, &[("7", 700)], [None; 2], |_| {})
+    }
+
+    /// A projection whose edge recipe has one prefix operand for each of `names`.
+    fn projected_archive(
+        flag: u8,
+        names: &[(&str, u32)],
+        locators: [Option<u32>; 2],
+        append: impl FnOnce(&mut crate::test_support::record_archive::RecordArchive),
+    ) -> Vec<u8> {
         use crate::test_support::{lp_ascii, lp_utf16, push_reference_u64};
         const COMPANION: (&str, u32) = ("6CCF41D5-40BE-48ED-A834-18F3EAED6C57", 1);
         let words = |out: &mut Vec<u8>, words: &[u32]| {
@@ -2594,13 +2612,15 @@ mod tests {
             RECIPE_SELECTION_GUID,
             "6144EA59-3ACA-4172-9F14-A6531E94D69B",
         );
-        crate::test_support::operand_records::append_group(
+        crate::test_support::operand_records::append_group_with_locators(
             &mut records,
             SKETCH,
             GROUP,
             0x81,
             SELECTION,
+            locators,
         );
+        append(&mut records);
 
         let mut selection = vec![0; 11];
         selection.push(flag);
@@ -2615,10 +2635,15 @@ mod tests {
             records.append_unpaired(COMPANION, nested, &[0; 10]);
         }
         let mut recipe = vec![0; 10];
-        words(&mut recipe, &[1, 3, 1]);
-        words(&mut recipe, &[1]);
-        lp_ascii(&mut recipe, "7");
-        words(&mut recipe, &[7, 1, 700, 0]);
+        words(&mut recipe, &[1, 3, u32::try_from(names.len()).unwrap()]);
+        for (token, design_reference) in names {
+            words(&mut recipe, &[1]);
+            lp_ascii(&mut recipe, token);
+            words(
+                &mut recipe,
+                &[token.parse().unwrap(), 1, *design_reference, 0],
+            );
+        }
         words(&mut recipe, &[0]);
         lp_ascii(&mut recipe, "edge_recipe_data");
         words(&mut recipe, &[u32::MAX; 2]);
@@ -2654,7 +2679,7 @@ mod tests {
         geometry: Option<&SketchCurveGeometry>,
     ) -> Option<(String, i64, bool)> {
         let archive = projected_edge_archive(flag);
-        let source = resolved_derivation(&archive, scopes, histories, geometry).resolved_source?;
+        let source = resolved_derivation(&archive, scopes, histories, geometry, None).resolved_source?;
         assert_eq!(
             (source.entity_kind, source.slot, source.member_record_index),
             (SketchDerivationEntityKind::Edge, 100, SELECTION)
@@ -2667,6 +2692,7 @@ mod tests {
         scopes: &[u32],
         histories: &[AsmHistory],
         geometry: Option<&SketchCurveGeometry>,
+        component: Option<&DesignComponentNamingSpace>,
     ) -> SketchDerivation {
         let scan_source = |scan: &ContainerScan<'_>| {
             let entry = scan
@@ -2752,7 +2778,7 @@ mod tests {
             let curve = SketchCurveIdentity {
                 id: format!("{stream}:curve#1"),
                 record_index: 1,
-                owner_reference: Some(SKETCH),
+                owner_reference: Some(PLACEMENT),
                 geometry_group: None,
                 class_tag: "375".to_owned().try_into().unwrap(),
                 byte_offset: 0,
@@ -2766,8 +2792,15 @@ mod tests {
                 construction: Some(false),
                 fixed: Some(false),
             };
-            let (mut placement, _) = crate::design::test_support::placed_sketch(2, SKETCH, 9);
+            let (mut placement, _) = crate::design::test_support::placed_sketch(2, SKETCH, u64::from(PLACEMENT));
             placement.id = format!("{stream}:placement#2");
+            let naming_spaces = component
+                .map(|space| DesignComponentNamingSpace {
+                    id: format!("{stream}:component-naming-space#20"),
+                    ..space.clone()
+                })
+                .into_iter()
+                .collect::<Vec<_>>();
             let ctx = cadmpeg_core::decode::test_support::service_decode_context();
             resolve_sketch_derivation_sources(
                 &ctx,
@@ -2785,7 +2818,7 @@ mod tests {
                     sketch_placements: &[placement],
                     foot_origins: &BTreeSet::new(),
                     linear_tolerance: 1.0e-6,
-                    naming_spaces: &[],
+                    naming_spaces: &naming_spaces,
                 },
             )
             .unwrap();
@@ -2794,19 +2827,24 @@ mod tests {
         crate::test_support::zip_fixture::with_scan(archive, scan_source)
     }
 
-    fn direct_pick_archive(identity: (&'static str, u32), body: &[u8]) -> Vec<u8> {
+    fn direct_pick_archive(
+        identity: (&'static str, u32),
+        body: &[u8],
+        locators: [Option<u32>; 2],
+    ) -> Vec<u8> {
         use crate::test_support::{lp_utf16, push_reference_u64};
         let mut records = crate::test_support::record_archive::RecordArchive::new();
         records.derive(
             DIRECT_SELECTION_GUID,
             "6144EA59-3ACA-4172-9F14-A6531E94D69B",
         );
-        crate::test_support::operand_records::append_group(
+        crate::test_support::operand_records::append_group_with_locators(
             &mut records,
             SKETCH,
             GROUP,
             0x81,
             SELECTION,
+            locators,
         );
         let mut selection = vec![0; 10];
         push_reference_u64(&mut selection, u64::from(SELECTION + 3));
@@ -2862,8 +2900,8 @@ mod tests {
             ),
             ("no record index", (TRACKED, 0), named(1 << 32, &[]), None),
         ] {
-            let archive = direct_pick_archive(class, &body);
-            let derivation = resolved_derivation(&archive, &[SKETCH], &[], None);
+            let archive = direct_pick_archive(class, &body, [None; 2]);
+            let derivation = resolved_derivation(&archive, &[SKETCH], &[], None, None);
             assert_eq!(
                 derivation
                     .datum_source
@@ -2872,6 +2910,10 @@ mod tests {
                 "{label}"
             );
         }
+        let located = [Some(1560), Some(1570)];
+        let archive = direct_pick_archive((TRACKED, 0), &named(NAMED.into(), &[]), located);
+        let derivation = resolved_derivation(&archive, &[SKETCH], &[], None, None);
+        assert_eq!(derivation.datum_source, None);
     }
 
     #[test]

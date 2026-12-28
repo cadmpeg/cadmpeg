@@ -1663,10 +1663,12 @@ pub struct SketchDerivationAssumedSource {
     pub source: SketchDerivationResolvedSource,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub occurrence_records: Vec<u32>,
+    /// Whether the source is a face of the first operand of the recipe, and the
+    /// solved results do not rule out a face of another operand.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub of_first_operand: bool,
 }
 
-/// One sketch derivation record: a projection, inclusion or intersection of
-/// model geometry into a sketch, and the sketch records it made.
 /// The components of a sketch derivation at the pick.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1677,6 +1679,8 @@ pub struct SketchDerivationPlaces {
     pub source: DesignOccurrencePlace,
 }
 
+/// One sketch derivation record: a projection, inclusion or intersection of
+/// model geometry into a sketch, and the sketch records it made.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SketchDerivation {
     pub id: String,
@@ -2890,6 +2894,7 @@ mod tests {
             assumed_source: Some(super::SketchDerivationAssumedSource {
                 source: source(false),
                 occurrence_records: vec![60],
+                of_first_operand: false,
             }),
         };
         let stored = json::to_value(&derivation).unwrap();

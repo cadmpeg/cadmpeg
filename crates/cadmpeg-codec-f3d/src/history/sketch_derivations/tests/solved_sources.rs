@@ -108,6 +108,7 @@ fn hit(slot: i64) -> SourceHit {
         state_id: 1,
         slot,
         every_name: false,
+        of_first_operand: false,
     }
 }
 
@@ -298,8 +299,8 @@ fn limit_place(context: &str, x: f64) -> limit_places::LimitPlace {
     }
 }
 
-fn component(context: &str, states: &[(usize, usize)]) -> Option<SourceComponent> {
-    let naming_space = DesignComponentNamingSpace {
+fn naming_space(blob: &str) -> DesignComponentNamingSpace {
+    DesignComponentNamingSpace {
         id: format!("{STREAM}:component-naming-space#20"),
         byte_offset: 0,
         component_record_index: 21,
@@ -312,10 +313,14 @@ fn component(context: &str, states: &[(usize, usize)]) -> Option<SourceComponent
                 definition_record_index: 20,
                 uuid: SOURCE.to_owned().try_into().unwrap(),
                 uuid_offset: 0,
-                blob_names: vec!["BREP.b.smbh".to_owned()],
+                blob_names: vec![blob.to_owned()],
             },
         ),
-    };
+    }
+}
+
+fn component(context: &str, states: &[(usize, usize)]) -> Option<SourceComponent> {
+    let naming_space = naming_space("BREP.b.smbh");
     let histories = ["a", "b"].map(|blob| {
         super::body_state_with_inserted(
             &format!("f3d:Breps/BREP.{blob}.smbh:asm-history#0"),
@@ -362,7 +367,7 @@ fn the_solved_curves_move_into_the_component_that_the_second_locator_names() {
     assert_eq!((origin.x, origin.y, origin.z), (-20.0, 0.0, 0.0));
 
     let frame = placement_frame(&sketch_placement(), false).unwrap();
-    let moved = moved_frame(&frame, held.from_sketch).unwrap();
+    let moved = frame.moved(held.from_sketch).unwrap();
     assert!((moved.origin.get().x - frame.origin.get().x + 20.0).abs() < 1.0e-9);
     assert_eq!(moved.normal, frame.normal);
 }
@@ -405,4 +410,152 @@ fn the_solved_curves_are_compared_only_in_the_history_of_the_named_component() {
     };
     assert!(named.places_of(at(1)).is_some());
     assert_eq!(named.places_of(at(0)), None);
+}
+
+const OWN_LOCATOR: u32 = 1560;
+const SOURCE_LOCATOR: u32 = 1570;
+const OWN_KEY: &str = "44444444-4444-4444-4444-444444444444";
+const SOURCE_KEY: &str = "55555555-5555-5555-5555-555555555555";
+
+/// The locator at `record` of the occurrence `key` of the component `context`,
+/// `x` centimetres along the root X axis, with its wrapper and its path.
+fn append_locator(
+    records: &mut crate::test_support::record_archive::RecordArchive,
+    record: u32,
+    (key, context): (&str, &str),
+    x: f64,
+) {
+    use crate::test_support::{lp_utf16, push_reference_u64};
+    let mut locator = vec![0; 10];
+    push_reference_u64(&mut locator, 415);
+    locator.push(0);
+    let matrix = [
+        [1.0, 0.0, 0.0, x],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    for value in matrix.into_iter().flatten() {
+        locator.extend_from_slice(&f64::to_le_bytes(value));
+    }
+    locator.push(0);
+    push_reference_u64(&mut locator, u64::from(SKETCH));
+    push_reference_u64(&mut locator, u64::from(record + 1));
+    locator.extend_from_slice(&[0; 6]);
+    records.append_unpaired((LOCATOR_TYPE_GUID, 3), record, &locator);
+
+    let mut wrapper = vec![0; 11];
+    wrapper.extend_from_slice(&1_u32.to_le_bytes());
+    push_reference_u64(&mut wrapper, u64::from(record + 2));
+    records.append_unpaired(
+        ("FF415D89-A1DB-44AC-B824-E9A772B86ED4", 1),
+        record + 1,
+        &wrapper,
+    );
+
+    let mut path = vec![0; 10];
+    path.extend_from_slice(&1_u32.to_le_bytes());
+    for text in [key, "11111111-1111-1111-1111-111111111111", context] {
+        lp_utf16(&mut path, text);
+    }
+    records.append_unpaired(
+        (
+            cadmpeg_f3d_native::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID,
+            4,
+        ),
+        record + 2,
+        &path,
+    );
+}
+
+/// The derivation of a recipe with the prefix operands `names` whose locators
+/// name the component of the body `copy`, 20 mm beside that of the Sketch, and
+/// whose solved line starts at `start` mm.
+fn derived_elsewhere(names: &[(&str, u32)], start: f64) -> SketchDerivation {
+    use cadmpeg_ir::math::Vector3;
+    let archive = projected_archive(
+        0,
+        names,
+        [Some(OWN_LOCATOR), Some(SOURCE_LOCATOR)],
+        |records| {
+            append_locator(records, OWN_LOCATOR, (OWN_KEY, SKETCH_COMPONENT), 1.0);
+            append_locator(records, SOURCE_LOCATOR, (SOURCE_KEY, SOURCE), 3.0);
+        },
+    );
+    let mut histories = [("body", 5), ("copy", 9)].map(|(blob, state)| {
+        let id = format!("f3d:Breps/BREP.{blob}.smbh:asm-history#0");
+        super::body_state_with_inserted(&id, state, vec![1])
+    });
+    for history in &mut histories {
+        crate::test_support::history::edit(history, 0, |topology, _| {
+            let placed = placed_box_corner();
+            topology.points = vec![50, 51, 52, 53].into();
+            topology.vertex_points = placed.vertex_points;
+            topology.point_positions = placed.point_positions;
+            topology.edge_samples = placed.edge_samples;
+        });
+    }
+    crate::test_support::history::edit(&mut histories[0], 0, |topology, _| {
+        topology
+            .persistent_subentity_tags
+            .retain(|tag| tag.entity_kind == AsmHistoricalEntityKind::Face);
+    });
+    let line = SketchCurveGeometry::line(
+        Point3::new(start, 0.0, 0.0),
+        Point3::new(start + 10.0, 0.0, 0.0),
+        Vector3::new(1.0, 0.0, 0.0).unit().unwrap(),
+        Vector3::new(0.0, 0.0, 1.0),
+    )
+    .unwrap();
+    resolved_derivation(
+        &archive,
+        &[BODY_SCOPE, COPY_SCOPE, SKETCH],
+        &histories,
+        Some(&line),
+        Some(&naming_space("BREP.copy.smbh")),
+    )
+}
+
+fn keys(places: &SketchDerivationPlaces) -> [Vec<&str>; 2] {
+    [&places.own, &places.source].map(|place| place.keys.iter().map(|key| key.as_str()).collect())
+}
+
+/// f3d.md: the solved curves are compared in the component that the second
+/// locator names, in the frame of this component.
+#[test]
+fn a_source_in_the_component_of_the_second_locator_keeps_the_two_places() {
+    let open = [("9", 600), ("1", 500)];
+    let solved = derived_elsewhere(&open, 20.0);
+    let assumed = solved.assumed_source.as_ref().expect("the edge of the copy");
+    assert_eq!(
+        (assumed.source.slot, assumed.source.brep_source.as_deref()),
+        (100, Some("copy.smbh"))
+    );
+    assert!(assumed.occurrence_records.is_empty());
+    let places = solved.source_places.as_ref().expect("the two places");
+    assert_eq!(keys(places), [vec![OWN_KEY], vec![SOURCE_KEY]]);
+
+    let beside = derived_elsewhere(&open, 0.0);
+    assert_eq!(beside.assumed_source, None);
+    assert_eq!(beside.source_places, None);
+
+    let named = derived_elsewhere(&[("7", 700)], 0.0);
+    let source = named.resolved_source.as_ref().expect("the named edge");
+    assert_eq!(
+        (source.slot, source.brep_source.as_deref()),
+        (100, Some("copy.smbh"))
+    );
+    let places = named.source_places.as_ref().expect("the two places");
+    assert_eq!(keys(places), [vec![OWN_KEY], vec![SOURCE_KEY]]);
+}
+
+#[test]
+fn a_second_face_that_another_operand_names_marks_the_assumed_source() {
+    let kind = SketchDerivationEntityKind::Face;
+    let found = |pick| match picked(pick, false, kind) {
+        Some(Finding::Assumed(entity)) => (entity.slot, entity.of_first_operand),
+        other => panic!("an assumed source: {other:?}"),
+    };
+    assert_eq!(found(ResultPick::One(10)), (10, false));
+    assert_eq!(found(ResultPick::OfFirstOperand(10)), (10, true));
 }

@@ -1904,12 +1904,13 @@ impl<'a> Read<'a> {
         if let Some((entity, context)) = origin(record) {
             return Some((principal(entity), context));
         }
+        let (OriginEntity::Axis(0), context) = origin(record.checked_add(1)?)? else {
+            return None;
+        };
         let stream =
             native_stream(&scope.id).and_then(cadmpeg_f3d_native::ids::stream_entry_name)?;
-        self.sole_type(&stream, identity)
-            .filter(|held| held.version == 0 && held.is_type(ORIGIN_POINT_TYPE_GUID))?;
-        let (entity, context) = origin(record.checked_add(1)?)?;
-        (entity == OriginEntity::Axis(0)).then_some((
+        let row = self.sole_type(&stream, identity)?;
+        (row.version == 0 && row.is_type(ORIGIN_POINT_TYPE_GUID)).then_some((
             PickTarget::Principal {
                 entity: PrincipalEntity::Origin,
                 container: None,

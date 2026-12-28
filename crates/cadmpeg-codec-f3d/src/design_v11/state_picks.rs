@@ -867,6 +867,7 @@ fn resolve_sketch_derivation_picks(
     });
     let mut assumed_sources = BTreeSet::new();
     let mut every_name_sources = BTreeSet::new();
+    let mut first_operand_sources = BTreeSet::new();
     let mut resolve_source = |feature_id: &FeatureId,
                               stream: &str,
                               scope_record_index: u32,
@@ -954,7 +955,11 @@ fn resolve_sketch_derivation_picks(
                 };
                 pick.resolved = Some(vec![entity]);
                 changed = true;
-                assumed_sources.insert(assumed.derivation);
+                if assumed.of_first_operand {
+                    first_operand_sources.insert(assumed.derivation);
+                } else {
+                    assumed_sources.insert(assumed.derivation);
+                }
                 marks.push(Mark {
                     owner: owner.clone(),
                     field: format!("{DERIVATION_PICKS}.{index}.resolved"),
@@ -1124,6 +1129,11 @@ fn resolve_sketch_derivation_picks(
         &assumed_sources,
         "that the record admits and whose compared points and directions agree with the solved results",
         "their solved results",
+    ));
+    losses.extend(assumed_source_losses(
+        &first_operand_sources,
+        "of the first operand of its recipe whose boundary agrees with the solved results; the solved results do not rule out a face that another operand names",
+        "the first operands of their recipes",
     ));
     losses.extend(assumed_source_losses(
         &every_name_sources,
@@ -1311,6 +1321,7 @@ struct AssumedDerivationSlot<'a> {
     occurrences: &'a [u32],
     /// Whether another occurrence than that of the Sketch holds the source.
     elsewhere: bool,
+    of_first_operand: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -1395,6 +1406,7 @@ impl<'a> DerivationSources<'a> {
                         derivation: &derivation.id,
                         slot: DerivationSlot::new(&derivation.id, &source.source),
                         occurrences: &source.occurrence_records,
+                        of_first_operand: source.of_first_operand,
                         elsewhere: derivation
                             .source_places
                             .as_ref()

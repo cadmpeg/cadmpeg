@@ -25,7 +25,7 @@ use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::geometry::{signed_polygon_area, ProfileGeometryWork};
 use crate::design::profile_select::ScopedExtrudeProfileResolution;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
-use crate::design::sketches::{Sketch, SketchFrame};
+use crate::design::sketches::Sketch;
 
 struct Curve<'a> {
     id: &'a SketchEntityId,
@@ -49,15 +49,6 @@ impl Run<'_> {
     }
 }
 
-fn placed_frame(frame: &SketchFrame, placement: Transform) -> Option<PlaneFrame> {
-    let placed = SketchFrame::new(
-        placement.apply_point(frame.origin.get())?.get(),
-        placement.apply_vector(frame.normal.get())?.get(),
-        placement.apply_vector(frame.u_axis.get())?.get(),
-    )?;
-    Some(PlaneFrame::of_frame(placed))
-}
-
 /// The regions that the start section of the new body shows, when each of the
 /// curves `named` meets its outline.
 pub(in crate::design::profile_select) fn new_body_regions(
@@ -77,7 +68,7 @@ pub(in crate::design::profile_select) fn new_body_regions(
         .source
         .placement_in(&places.own)
         .filter(Transform::is_proper_rigid)?;
-    let frame = placed_frame(&sketch.frame, placement)?;
+    let frame = PlaneFrame::of_frame(sketch.frame.moved(placement)?);
     let step = Step::of(resolution.histories, state_ids)?;
     let faces = &step.transition.topology.faces;
     if !faces.deleted.is_empty() || !faces.updated.is_empty() {
