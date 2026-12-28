@@ -800,6 +800,7 @@ fn two_chart_samples_validate_every_point_and_extend_a_nurbs_boundary_span() {
         &evaluation_ctx,
         &scan,
         &model_surfaces,
+        &BTreeSet::new(),
         &pcurve,
         &crate::decode::source_carriers::SourceUnitCarriers::default()
     )

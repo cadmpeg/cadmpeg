@@ -13,7 +13,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, Identity, LoopId, PcurveId, PointId, RegionId,
-    ShellId, SurfaceId, VertexId,
+    ShellId, VertexId,
 };
 use cadmpeg_ir::math::period::nearest_lift;
 use cadmpeg_ir::math::{Point3, Vector3};

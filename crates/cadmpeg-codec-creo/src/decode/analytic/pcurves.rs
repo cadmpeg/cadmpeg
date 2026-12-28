@@ -271,7 +271,6 @@ fn topology_ignored_surface_ids_from(
     ignored
 }
 
-#[cfg(test)]
 fn topology_ignored_surface_ids(
     scan: &ContainerScan,
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,

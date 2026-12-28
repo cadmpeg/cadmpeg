@@ -17,14 +17,11 @@ pub(super) mod transfer_curves;
 
 use crate::axis::{Axis, Sign};
 use crate::decode::native::annotate;
-use crate::decode::source_carriers::CarrierRecord;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{ProductDefinitionId, SurfaceId};
-use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 

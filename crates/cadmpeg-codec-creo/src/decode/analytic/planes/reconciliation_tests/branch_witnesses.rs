@@ -186,7 +186,7 @@ fn a_cylinder_with_two_equal_positions_is_reported() {
     let mut ir = cadmpeg_ir::document::CadIr::empty();
     let mut losses = Vec::new();
     crate::decode::with_service_context(|ctx| {
-        crate::decode::surfaces::transfer_fc05_cap_circles(
+        crate::decode::surfaces::fc05::transfer_fc05_cap_cylinders(
             ctx,
             &scan,
             &mut ir,

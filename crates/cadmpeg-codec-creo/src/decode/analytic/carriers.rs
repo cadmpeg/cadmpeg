@@ -80,8 +80,7 @@ pub(super) fn stored_plane_contradicts_boundary(
         })
 }
 
-pub(in crate::decode) type CachedCarrierSolve =
-    (BTreeMap<u32, CarrierEquation>, BTreeMap<u32, [f64; 3]>);
+pub(in crate::decode) type CachedTopologicalVertices = BTreeMap<u32, [f64; 3]>;
 
 pub(in crate::decode) fn transfer_topology_bound_planes(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -90,7 +89,7 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
     annotations: &mut AnnotationBuilder,
     nurbs_endpoint_witnesses: &BTreeSet<CurveId>,
     source_carriers: &mut SourceUnitCarriers,
-) -> Result<(usize, Option<CachedCarrierSolve>), cadmpeg_core::CodecError> {
+) -> Result<(usize, Option<CachedTopologicalVertices>), cadmpeg_core::CodecError> {
     let carriers = placed_carriers(ctx, scan, ir, source_carriers)?;
     let solved_vertices = solve_topological_vertices(
         ctx,
@@ -229,10 +228,7 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
         )?;
         transferred += 1;
     }
-    Ok((
-        transferred,
-        (!changed).then_some((carriers, solved_vertices)),
-    ))
+    Ok((transferred, (!changed).then_some(solved_vertices)))
 }
 
 pub(in crate::decode) fn transfer_topology_bound_cylinders(
@@ -242,13 +238,13 @@ pub(in crate::decode) fn transfer_topology_bound_cylinders(
     annotations: &mut AnnotationBuilder,
     nurbs_endpoint_witnesses: &BTreeSet<CurveId>,
     source_carriers: &mut SourceUnitCarriers,
-    cached: Option<CachedCarrierSolve>,
+    cached: Option<CachedTopologicalVertices>,
 ) -> Result<usize, cadmpeg_core::CodecError> {
-    let (carriers, solved_vertices) = match cached {
+    let solved_vertices = match cached {
         Some(cached) => cached,
         None => {
             let carriers = placed_carriers(ctx, scan, ir, source_carriers)?;
-            let solved_vertices = solve_topological_vertices(
+            solve_topological_vertices(
                 ctx,
                 scan,
                 ir,
@@ -256,8 +252,7 @@ pub(in crate::decode) fn transfer_topology_bound_cylinders(
                 nurbs_endpoint_witnesses,
                 source_carriers,
             )?
-            .points;
-            (carriers, solved_vertices)
+            .points
         }
     };
     let model_curves = VisibleModelCurves::new(&ir.geometry.curves);
