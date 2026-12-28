@@ -91,6 +91,7 @@ pub(crate) struct DecodedKernelCarrier {
     pub(crate) withheld: Vec<(u64, WithheldRecord)>,
     pub(crate) model_records: usize,
     pub(crate) active: Option<FramedSpan>,
+    pub(crate) unread_tail: Option<String>,
 }
 
 fn parse_kernel_header(family: KernelFamily, bytes: &[u8]) -> Result<BinaryHeader, String> {
@@ -133,6 +134,7 @@ pub(crate) fn decode_kernel_carrier(
         .map(|record| Ok((carrier.stream_offset(record.offset)?, record)))
         .collect::<Result<Vec<_>, CodecError>>()
         .map_err(unreadable)?;
+    let unread_tail = solved.unread_tail_loss();
     Ok(DecodedKernelCarrier {
         header: header.clone(),
         brep,
@@ -148,6 +150,7 @@ pub(crate) fn decode_kernel_carrier(
             width: header.width,
             records: solved.records,
         }),
+        unread_tail,
     })
 }
 
@@ -646,6 +649,19 @@ mod tests {
             "the substituted grammar read the same carriers"
         );
         assert!(unverified.brep.unknowns.is_empty());
+    }
+
+    #[test]
+    fn decode_kernel_carrier_reports_unread_tail_on_truncated_sab() {
+        let mut kernel = acis_sphere_kernel_stream(21_800);
+        kernel.extend_from_slice(b"\x0d\x05point\x06\x00\x01\x02");
+        let (_, decoded) = decode_carrier(&kernel, 17);
+        assert!(
+            decoded
+                .unread_tail
+                .is_some_and(|msg| msg.contains("truncated")),
+            "expected unread tail loss mentioning truncation"
+        );
     }
 
     #[test]

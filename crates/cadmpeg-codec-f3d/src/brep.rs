@@ -56,6 +56,10 @@ pub(crate) struct Brep {
     /// Body-map selectors that name two bodies of their blob.
     #[serde(skip)]
     pub(crate) contested_selectors: crate::loss::named_records::NamedRecords,
+    /// Framing diagnostics or unread-tail losses reported while reading the
+    /// underlying ASM/ACIS stream.
+    #[serde(skip)]
+    pub(crate) framing_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
 }
 
 impl Brep {
@@ -88,6 +92,7 @@ impl Brep {
             sketch_region_bodies_omitted: crate::loss::named_records::NamedRecords::default(),
             ordinal_blobs: BTreeSet::new(),
             contested_selectors: crate::loss::named_records::NamedRecords::default(),
+            framing_losses: Vec::new(),
         })
     }
 
@@ -144,6 +149,7 @@ impl Brep {
             .append(&other.sketch_region_bodies_omitted);
         self.ordinal_blobs.append(&mut other.ordinal_blobs);
         self.contested_selectors.append(&other.contested_selectors);
+        self.framing_losses.append(&mut other.framing_losses);
         self.asm.append(other.asm);
         macro_rules! append_derived {
             ($($field:ident),+ $(,)?) => {

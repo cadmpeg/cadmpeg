@@ -1258,3 +1258,17 @@ fn sphere_losses_with(
     .body
     .losses
 }
+
+#[test]
+fn binary_truncated_tail_keeps_records_and_reports_unread_loss() {
+    let mut source = binary_sphere_stream(BinaryFixtureKind::Acis);
+    source.extend_from_slice(b"\x0d\x05point\x06\x00\x01\x02");
+    let result = decode_bytes(&source);
+    let loss = result
+        .report()
+        .losses
+        .iter()
+        .find(|loss| loss.code == SatLossCode::FramingRecordsUnread.kind())
+        .expect("unread tail loss must be reported");
+    assert!(loss.message.contains("truncated"), "{}", loss.message);
+}
