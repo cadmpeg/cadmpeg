@@ -167,7 +167,7 @@ pub(crate) fn summarize(
     if let Some(loss) = crate::dialect::dialect_loss(&matched) {
         losses.push(loss);
     }
-    Ok(ContainerSummary::classified(
+    Ok(ContainerSummary::new(
         cadmpeg_core::dialect::DialectLayers::of(matched),
         cadmpeg_ir::ContainerKind::V5Cfv2,
         entries,

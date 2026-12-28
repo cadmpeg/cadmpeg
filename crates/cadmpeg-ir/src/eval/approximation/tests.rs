@@ -935,7 +935,13 @@ fn ahead_strict_curve_exhaustion_matches_serial() {
     for workers in [1_usize, 8_usize, 16_usize] {
         let mut ahead = Approximator::new(&ir, &context);
         ahead.evaluation.strict_curve_work = WorkBudget::new(strict_cap);
-        ahead.fit_curves_ahead_with_workers(&curve_strs, &[], workers);
+        ahead.fit_requests_ahead_with_workers(
+            curve_strs
+                .iter()
+                .copied()
+                .map(super::AheadRequest::ExactIntersection),
+            workers,
+        );
 
         if workers > 1 {
             let post_crossing = (13 + workers).min(total_curves);
@@ -1120,7 +1126,7 @@ fn ahead_prefix_sums_stop_early_without_wave_barriers() {
                 ahead.evaluation.strict_curve_work = WorkBudget::new(0);
                 ahead.evaluation.strict_curve_work.exhaust();
             }
-            ahead.fit_requests_ahead_with_workers(&requests, workers);
+            ahead.fit_requests_ahead_with_workers(requests.iter().copied(), workers);
 
             let actual: Vec<_> = curve_strs
                 .iter()
@@ -1172,7 +1178,7 @@ fn commit_ahead_batch_with_chunk_is_atomic_on_mismatch_and_refusal() {
     let arena = DecodeArena::new();
     let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
     let mut ahead = Approximator::new(&ir, &context);
-    ahead.fit_requests_ahead_with_workers(&requests, 4);
+    ahead.fit_requests_ahead_with_workers(requests, 4);
     assert!(ahead.exact_ahead.contains_key(curve0.as_str()));
     assert!(ahead.exact_ahead.contains_key(curve1.as_str()));
 
@@ -1205,7 +1211,7 @@ fn commit_ahead_batch_with_chunk_is_atomic_on_mismatch_and_refusal() {
     let tight_arena = DecodeArena::new();
     let tight_ctx = DecodeContext::new(&tight_arena, &tight_policy, DecodeDepth::Design);
     let mut tight_ahead = Approximator::new(&ir, &tight_ctx);
-    tight_ahead.fit_requests_ahead_with_workers(&requests, 4);
+    tight_ahead.fit_requests_ahead_with_workers(requests, 4);
     let heavy_fork = tight_ctx
         .fork_each(2, &[0_u8, 1_u8], |fork_ctx, _| {
             fork_ctx.charge_entities(2, "test entity refusal").ok()?;
@@ -1236,7 +1242,89 @@ fn commit_ahead_batch_with_chunk_is_atomic_on_mismatch_and_refusal() {
         ahead.commit_ahead_batch_with_chunk(&valid_items, &dummy_fork),
         BatchCommitOutcome::Committed
     );
-    assert!(ahead.exact_ahead.is_empty());
+    assert_eq!(ahead.exact_ahead.len(), 0);
     assert!(ahead.exact_intersections.contains_key(curve0.as_str()));
     assert!(ahead.exact_intersections.contains_key(curve1.as_str()));
+}
+
+#[test]
+fn certified_projection_sets_samples_ran_out_when_budget_refuses() {
+    use crate::geometry::analytic::{CylinderSurface, LineCurve};
+    use crate::geometry::curve_payloads::ProjectionCurvePayload;
+    use crate::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+    use crate::geometry::procedural_curves::ProceduralCurveDefinition;
+    use crate::geometry::surface_curves::ProjectionTail;
+    use crate::geometry::{
+        Curve, CurveGeometry, ProceduralCurve, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    };
+    use crate::ids::{ProceduralCurveId, SurfaceId};
+    use crate::math::Vector3;
+    use crate::CadIr;
+
+    let mut ir = CadIr::empty();
+    let source = CurveId::mint("test:certified:curve#source").unwrap();
+    let support = SurfaceId::mint("test:certified:surface#cylinder").unwrap();
+    let owner = CurveId::mint("test:certified:curve#projected").unwrap();
+    let construction = ProceduralCurveId::mint("test:certified:construction#projected").unwrap();
+    let z = Vector3::new(0.0, 0.0, 1.0);
+    let x = Vector3::new(1.0, 0.0, 0.0);
+    let line = LineCurve::try_new(Point3::new(3.0, 0.0, 0.0), z).unwrap();
+    let cylinder = CylinderSurface::try_new(Point3::new(0.0, 0.0, 0.0), z, x, 1.0).unwrap();
+    let side = |surface| IntcurveSupportSide {
+        surface,
+        ..IntcurveSupportSide::new()
+    };
+    let context = IntcurveSupportContext::try_new(
+        [side(Some(support.clone())), side(None)],
+        [0.0, 1.0],
+        std::array::from_fn(|_| Vec::new()),
+    )
+    .unwrap();
+    let payload = ProjectionCurvePayload::try_new(
+        context,
+        false,
+        source.clone(),
+        ProjectionTail::EarlyClose { flag: false },
+        None,
+    )
+    .unwrap();
+    ir.geometry.curves.push(Curve::new(
+        source,
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
+    ));
+    ir.geometry.surfaces.push(Surface::new(
+        support,
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder)),
+    ));
+    ir.geometry.curves.push(Curve::new(
+        owner.clone(),
+        CurveGeometry::Procedural {
+            construction: construction.clone(),
+            cache: None,
+        },
+    ));
+    ir.geometry.procedural_curves.push(ProceduralCurve::new(
+        construction,
+        ProceduralCurveDefinition::Projection(payload.clone()),
+    ));
+
+    let arena = DecodeArena::new();
+    let decode_ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let approxi = Approximator::new(&ir, &decode_ctx);
+    let index = ModelIndex::new_model_only(&ir);
+    let mut budget = FitBudget::new(2, 100);
+    let fit = super::certified::fit(
+        &index,
+        &payload,
+        [0.0, 1.0],
+        1e-4,
+        &approxi.evaluation,
+        &mut budget,
+        &owner,
+    );
+    assert!(fit.is_none());
+    assert!(
+        budget.samples_ran_out,
+        "certified::fit returned None on exhausted sample budget without setting samples_ran_out"
+    );
 }
