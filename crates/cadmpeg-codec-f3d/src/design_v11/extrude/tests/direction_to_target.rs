@@ -642,3 +642,21 @@ fn a_profile_face_gives_the_profile_plane() {
         assert_eq!(stated.noted(ASSUMED), assumed, "{z} {down} {operation}");
     }
 }
+
+#[test]
+fn two_targets_with_inclined_plane_settle_order() {
+    let inclined = Vector3::new(0.6, 0.0, 0.8);
+    for (stored, assumed) in [(false, false), (true, true)] {
+        let form = Form {
+            reversed: stored,
+            ..to(DesignExtrudeExtent::TwoSidedToFaces)
+        };
+        let document = with_plane(over_face_at(8.0, form, inclined, false), -8.0);
+        let stated = with_circle(document, [0.0, 0.0])
+            .groups([end(1, 120, 121), end(2, 130, 131)])
+            .stated();
+        assert_eq!(stated.noted(ASSUMED), assumed, "{stored}");
+        assert_eq!(reversed(&stated), Some(false), "{stored}");
+        assert!(!stated.lost("parallel to the profile plane"), "{stored}");
+    }
+}

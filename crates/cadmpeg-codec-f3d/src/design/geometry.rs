@@ -4772,7 +4772,7 @@ pub(super) fn collinear_line_segments(
     Some(length.min(c_along.max(d_along)) - 0.0_f64.max(c_along.min(d_along)))
 }
 
-const FULL_CIRCLE_SPAN_TOLERANCE: f64 = 1.0e-9;
+pub(crate) const FULL_CIRCLE_SPAN_TOLERANCE: f64 = 1.0e-9;
 
 /// ULP multiplier for IEEE-754 rounding tolerance in segment touch recovery.
 const ROUNDOFF_TOUCH_ULP_FACTOR: f64 = 128.0;

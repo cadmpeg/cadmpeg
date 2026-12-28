@@ -251,7 +251,7 @@ fn trim_vertex_corner_rejects_shared_point_contradicting_arc_radius() {
 }
 
 #[test]
-fn trim_vertex_corner_rejects_shared_point_with_missing_or_ambiguous_arc_center() {
+fn trim_vertex_corner_keeps_shared_point_with_unresolved_arc_center() {
     let segment = |kind, center_id, radius_ref, external_id| FeatureSegment {
         kind,
         directions: [None; 3],
@@ -293,7 +293,9 @@ fn trim_vertex_corner_rejects_shared_point_with_missing_or_ambiguous_arc_center(
             .collect(),
             offset: 0,
         };
-        assert!(trim_vertex_corner(&[9, 10], Some(&segments), Some(&variables)).is_none());
+        let corner = trim_vertex_corner(&[9, 10], Some(&segments), Some(&variables))
+            .expect("the shared point is stored");
+        assert_eq!((corner.u, corner.v), (1.0, 0.0));
     }
 }
 
@@ -480,4 +482,29 @@ fn named_trim_vertex_resolves_a_shared_point_only_with_unique_segments() {
             expected
         );
     }
+}
+
+#[test]
+fn segment_table_accepts_structural_trailers_between_rows() {
+    let first = [10, 0, 0, 0, 0xf6, 1, 2, 0, 0, 1, 0xf6, 20, 0xe2];
+    let second = [10, 0, 0, 0, 0xf6, 1, 3, 0, 0, 1, 0xf6, 21, 0xe2];
+    let table = |separator: &[u8]| {
+        let mut payload = b"segtab_ptr\0\xf8\x02\xf7\x42\xf2\xf7\x42\xe2".to_vec();
+        payload.extend_from_slice(&first);
+        payload.extend_from_slice(separator);
+        payload.extend_from_slice(&second);
+        crate::feature::definitions::segment_table(&payload, 0, payload.len())
+            .expect("segment table")
+    };
+    for trailer in [
+        b"\xe3\xe2\x00\xf6\xe2".as_slice(),
+        b"\xe3\xe2\x18\x03\xe2",
+        b"\x08\xe3\xe2\x00\xf6\xe2",
+        b"\xf0\xf7\x42\x08\xf7\x3e\xe3\xe2\x00\xf6\xe2",
+    ] {
+        assert!(table(trailer).is_complete(), "{trailer:02x?}");
+    }
+    let mut damaged = vec![10, 0, 0, 0, 0xf6, 0xe2];
+    damaged.extend_from_slice(b"\xe3\xe2\x00\xf6\xe2");
+    assert!(!table(&damaged).is_complete());
 }

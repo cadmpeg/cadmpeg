@@ -1125,9 +1125,6 @@ fn path_rule_inputs(
                 return Err("its input is not a recipe selection with one registered type");
             };
             if cadmpeg_f3d_native::records::feature::path_features::pipe::is_recipe(design_type) {
-                if !has_extra && path_records.len() != 1 {
-                    return Err(TABLE);
-                }
                 resolved_paths.push(PathInput::Recipe(path));
                 continue;
             }
