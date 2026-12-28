@@ -99,22 +99,25 @@ fn two_matching_insert_references_return_ambiguous() {
 }
 
 #[test]
-fn the_key_of_an_attributed_carrier_yields_only_outside_the_four_construction_frames() {
+fn the_key_of_an_attributed_carrier_keeps_its_place_and_that_of_a_compact_one_yields() {
     use crate::test_support::component_insert_frames::Form;
-    let mut carrier = super::compact_generation::carrier(ROLE, true, Some(TRANSFORM));
-    carrier[7..15].copy_from_slice(&10_u64.to_le_bytes());
+    let attributed =
+        crate::test_support::legacy_attributed_external_placement(ROLE, true, Some(TRANSFORM));
     let read_as_404 = Form {
         tail: 78,
         ..SHIFTED_MATRIX
     };
-    for (relation_length, form, frame_length, yields) in [
-        (58, read_as_404, 394, false),
-        (57, SHIFTED_MATRIX, 403, true),
+    for (carrier, relation_length, form, frame_length, yields) in [
+        (attributed, 58, read_as_404, 394, false),
+        (compact_carrier(2, TRANSFORM), 57, SHIFTED_MATRIX, 403, true),
     ] {
         let (bytes, scope, _) = fixture(&carrier, relation_length, form);
         let (construction, entry) = tail_form(&bytes, &scope).expect("tail form");
         assert_eq!(entry.frame_length, frame_length);
-        assert!(construction.occurrence_key.is_some());
+        assert_eq!(
+            construction.occurrence_key.unwrap().value.as_str(),
+            "66666666-7777-8888-9999-aaaaaaaaaaaa"
+        );
         assert_eq!(construction.key_yields, yields);
     }
 }
