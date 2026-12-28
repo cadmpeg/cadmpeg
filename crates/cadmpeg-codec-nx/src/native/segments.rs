@@ -1480,5 +1480,11 @@ mod tests {
         let links = super::segment_om_links(&container).unwrap();
         assert_eq!(links.len(), 1);
         assert_eq!(links[0].schema_role, OmSchemaRole::FeatureHistory);
+        let sections = super::om_sections_by_offset(container.om_sections().unwrap());
+        let (_, section) = sections.get(&links[0].location.section_offset()).unwrap();
+        assert_eq!(
+            super::classify_om_schema_role(section),
+            OmSchemaRole::FeatureHistory
+        );
     }
 }

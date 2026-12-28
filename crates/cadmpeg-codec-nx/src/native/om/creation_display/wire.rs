@@ -177,7 +177,9 @@ impl TryFrom<RmCreationDisplayDataRelationWire> for RmCreationDisplayDataRelatio
                         "first_index/raw_first_index",
                         first_index_source_offset,
                     ),
-                    &fields,
+                    fields.discriminator,
+                    fields.flag,
+                    fields.target_fields(),
                     ((), [(), (), ()]),
                     wire.source_offset,
                     "source_offset",
@@ -195,7 +197,7 @@ impl TryFrom<RmCreationDisplayDataRelationWire> for RmCreationDisplayDataRelatio
                 target_object_id,
             ) => {
                 let row = build_target_row(
-                    &fields,
+                    fields.target_fields(),
                     ((), [(), (), ()]),
                     wire.source_offset,
                     "source_offset",

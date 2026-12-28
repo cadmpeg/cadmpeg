@@ -70,6 +70,7 @@ impl GroupState {
             }
         }
         for (&group_node_id, unique) in &groups_by_node {
+            let ambiguous = self.ambiguous_group_nodes.contains(&group_node_id);
             let Some((group_xmt, head, selector)) = *unique else {
                 broken.push(BrokenGroupChain {
                     stream_ordinal,
@@ -77,6 +78,12 @@ impl GroupState {
                 });
                 continue;
             };
+            if ambiguous {
+                broken.push(BrokenGroupChain {
+                    stream_ordinal,
+                    group_node_id,
+                });
+            }
             let mut chain = Vec::new();
 
             let mut seen = BTreeSet::new();
@@ -120,10 +127,12 @@ impl GroupState {
                 current = next_member;
             }
             if !complete {
-                broken.push(BrokenGroupChain {
-                    stream_ordinal,
-                    group_node_id,
-                });
+                if !ambiguous {
+                    broken.push(BrokenGroupChain {
+                        stream_ordinal,
+                        group_node_id,
+                    });
+                }
                 continue;
             }
             if chain.is_empty() {

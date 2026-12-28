@@ -648,13 +648,16 @@ fn parasolid_offset_record_id(
     format!("nx:s{stream_ordinal}:{stem}#{xmt}-{offset}")
 }
 
-fn collect_parasolid_records<S, R, P>(
+fn collect_parasolid_records<S, R, I, P>(
     sources: impl IntoIterator<Item = (usize, S)>,
-    mut emit: impl FnMut(usize, u32, S) -> Vec<R>,
+    mut emit: impl FnMut(usize, u32, S) -> I,
     id_of_row: impl Fn(usize, &R) -> String,
     build: impl Fn(String, u32, R) -> P,
     id_of_record: impl Fn(&P) -> &str,
-) -> Result<Vec<P>, CodecError> {
+) -> Result<Vec<P>, CodecError>
+where
+    I: IntoIterator<Item = R>,
+{
     let mut records = Vec::new();
     for (stream_ordinal, source) in sources {
         let ordinal = u32::try_from(stream_ordinal)
@@ -680,9 +683,9 @@ pub(super) fn per_parasolid_stream<P: ParasolidStreamRecords>(
 ) -> Result<Vec<P::Record>, CodecError> {
     collect_parasolid_records(
         parsed.iter(),
-        |_, _, stream| P::rows(stream).to_vec(),
+        |_, _, stream| P::rows(stream),
         |stream_ordinal, row| parasolid_record_id(stream_ordinal, P::ID_STEM, P::xmt(row)),
-        |id, ordinal, row| P::record(id, ordinal, &row),
+        P::record,
         P::id,
     )
 }

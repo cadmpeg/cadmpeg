@@ -144,6 +144,32 @@ fn group_members_follow_complete_bidirectional_type_91_chain() {
 }
 
 #[test]
+fn colliding_group_xmt_keeps_unique_group_members_and_reports_unresolved() {
+    let colliding_a = membership_record(90, 10, Some(7), vec![3, 4, 5, 6, 40]);
+    let colliding_b = membership_record(90, 10, Some(7), vec![3, 4, 5, 6, 41]);
+    let readable_group = membership_record(90, 11, Some(7), vec![3, 4, 5, 6, 30]);
+    let head = membership_record(91, 30, None, vec![11, 100, 3, 4, 1, 1]);
+    let member = membership_record(14, 100, Some(50), Vec::new());
+    let records = [colliding_a, colliding_b, readable_group, head, member];
+
+    let mut members = Vec::new();
+    let mut broken = Vec::new();
+    crate::native::parasolid::group_state::GroupState::from_records(&records).append_members(
+        4,
+        &mut members,
+        &mut broken,
+    );
+
+    assert_eq!(members.len(), 1);
+    assert_eq!(members[0].group_xmt, 11);
+    assert_eq!(members[0].group_node_id, 7);
+    assert_eq!(members[0].target.node_id, 50);
+    assert_eq!(broken.len(), 1);
+    assert_eq!(broken[0].stream_ordinal, 4);
+    assert_eq!(broken[0].group_node_id, 7);
+}
+
+#[test]
 fn paired_deltas_do_not_change_primary_group_membership() {
     let primary = primary_group_stream(10, 7, 30);
     let mut delta = cadmpeg_parasolid::test_support::test_pmarks::prefix(1);
