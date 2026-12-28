@@ -7,6 +7,7 @@ use crate::design::decode::dimension_frames::DimensionDecodeInputs;
 use crate::design::test_support::parameter_record;
 use crate::test_support::zip_fixture::manifest_archive;
 use crate::test_support::{indexed_header, lp_utf16, typed_local_reference};
+use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrame;
 use cadmpeg_f3d_native::records::entity_header::{DesignEntityHeader, DesignEntityRegistration};
 use cadmpeg_f3d_native::records::parameters::{
@@ -15,6 +16,7 @@ use cadmpeg_f3d_native::records::parameters::{
 use cadmpeg_f3d_native::records::references::DesignClassTag;
 use cadmpeg_f3d_native::records::sketch_geometry::{SketchPoint, SketchPointDraft};
 use cadmpeg_ir::math::Point2;
+use std::collections::HashSet;
 
 pub(crate) const STREAM: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
 pub(crate) const META: &str = "FusionAssetName[Active]/Design1/MetaStream.dat";
@@ -115,6 +117,8 @@ pub(crate) struct Frame {
     /// The offset of the parameter owner, where it is not the end of the
     /// stored frame.
     pub(crate) owner_at: Option<u64>,
+    /// A record without typed references states the dimension.
+    pub(crate) stated: bool,
 }
 
 impl Default for Frame {
@@ -155,6 +159,7 @@ impl Default for Frame {
             paired_record: None,
             copy: None,
             owner_at: None,
+            stated: false,
         }
     }
 }
@@ -330,6 +335,7 @@ impl Frame {
         reader: fn(
             &DimensionDecodeInputs<'_>,
             &[DesignEntityHeader],
+            &HashSet<(&str, u32)>,
         ) -> Vec<DesignDimensionAnnotationFrame>,
     ) -> Vec<DesignDimensionAnnotationFrame> {
         let (bytes, owner_offset, _) = self.stream();
@@ -360,13 +366,16 @@ impl Frame {
                 points: &points,
                 curves: &[],
             };
-            reader(&inputs, &headers)
+            let stated = self
+                .stated
+                .then(|| (native_stream(owners[0].id()).unwrap(), COMPANION));
+            reader(&inputs, &headers, &stated.into_iter().collect())
         })
     }
 
     pub(crate) fn decode(&self) -> Vec<DesignDimensionAnnotationFrame> {
-        self.decode_with(|inputs, entities| {
-            decode_typed_dimension_frames(inputs, entities, &mut Vec::new()).unwrap()
+        self.decode_with(|inputs, entities, stated| {
+            decode_typed_dimension_frames(inputs, entities, stated, &mut Vec::new()).unwrap()
         })
     }
 
@@ -396,7 +405,7 @@ impl Frame {
                 curves: &[],
             };
             let mut losses = Vec::new();
-            decode_typed_dimension_frames(&inputs, &headers, &mut losses).unwrap();
+            decode_typed_dimension_frames(&inputs, &headers, &HashSet::new(), &mut losses).unwrap();
             losses.into_iter().map(|loss| loss.code).collect()
         })
     }

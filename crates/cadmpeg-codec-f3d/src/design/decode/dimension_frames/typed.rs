@@ -32,7 +32,7 @@ use cadmpeg_f3d_native::bytes::{
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::dimensions::{
     DesignDimensionAnnotationFrame, DesignDimensionAnnotationFrameDraft,
-    DesignDimensionAnnotationOperand,
+    DesignDimensionAnnotationOperand, DesignDimensionLocusPair, DesignDimensionPresentationFrame,
 };
 use cadmpeg_f3d_native::records::entity_header::DesignEntityHeader;
 use cadmpeg_f3d_native::records::identity::Located;
@@ -101,13 +101,18 @@ enum Source<'a> {
     Index(&'a CachedDesignPrimaryFrame),
 }
 
-/// Whether the paired part at `paired_byte_offset` ends at or before `owner`.
-pub(crate) fn paired_part_precedes(paired_byte_offset: u64, owner: &DesignParameterOwner) -> bool {
+/// Whether the paired part at `paired_byte_offset` ends at or before `limit`.
+fn paired_part_ends_by(paired_byte_offset: u64, limit: u64) -> bool {
     paired_byte_offset
         .checked_add(u64_from_index(
             paired::CONTAINER_CLOSING + TYPED_LOCAL_REFERENCE_LEN,
         ))
-        .is_some_and(|end| end <= owner.byte_offset())
+        .is_some_and(|end| end <= limit)
+}
+
+/// Whether the paired part at `paired_byte_offset` ends at or before `owner`.
+pub(crate) fn paired_part_precedes(paired_byte_offset: u64, owner: &DesignParameterOwner) -> bool {
+    paired_part_ends_by(paired_byte_offset, owner.byte_offset())
 }
 
 impl StreamContext<'_> {
@@ -165,14 +170,38 @@ pub(crate) fn payload_followers(
 
 const PAIRED_FLAG_NOTES: usize = 16;
 
+/// The companions of the dimensions that a record without typed references
+/// states, each with its stream.
+pub(crate) fn companions_of_other_records<'a>(
+    annotations: &'a [DesignDimensionAnnotationFrame],
+    presentations: &'a [DesignDimensionPresentationFrame],
+    pairs: impl IntoIterator<Item = &'a DesignDimensionLocusPair>,
+) -> HashSet<(&'a str, u32)> {
+    let annotations = annotations
+        .iter()
+        .map(|frame| (&frame.id, frame.governing_companion_record_index));
+    let presentations = presentations
+        .iter()
+        .map(|frame| (&frame.id, frame.governing_companion_record_index));
+    let pairs = pairs
+        .into_iter()
+        .map(|pair| (&pair.id, pair.governing_companion_record_index));
+    annotations
+        .chain(presentations)
+        .chain(pairs)
+        .filter_map(|(id, companion)| Some((native_stream(id)?, companion)))
+        .collect()
+}
+
 /// Decode the typed-reference dimension frames in the owned payloads of the
 /// dimension companions, then each other record that the primary record index
-/// gives to a dimension frame type, except a second frame of an owner that a
-/// frame in a payload names. A frame whose paired flag byte is `1` is read as
-/// with flag byte `0` and charged a loss.
+/// gives to a dimension frame type. The latter is read only where no other
+/// frame and no record in `stated` states its dimension. A frame whose paired
+/// flag byte is `1` is read as with flag byte `0` and charged a loss.
 pub(crate) fn decode_typed_dimension_frames(
     inputs: &DimensionDecodeInputs<'_>,
     entities: &[DesignEntityHeader],
+    stated: &HashSet<(&str, u32)>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<DesignDimensionAnnotationFrame>, CodecError> {
     let &DimensionDecodeInputs {
@@ -288,13 +317,15 @@ pub(crate) fn decode_typed_dimension_frames(
                 }
             }
         }
-        let (read, governed): (HashSet<_>, HashSet<_>) = out[first..]
-            .iter()
-            .map(|frame| {
-                let owner = frame.governing_owner_record_index;
-                (u64::from(frame.record_index), owner)
-            })
-            .unzip();
+        let mut read = HashSet::new();
+        let mut frames_of = HashMap::<_, usize>::new();
+        for frame in &out[first..] {
+            read.insert(u64::from(frame.record_index));
+            *frames_of
+                .entry(frame.governing_companion_record_index)
+                .or_default() += 1;
+        }
+        let mut outside = Vec::new();
         for record in registered_dimension_frames(scan, &entry.name)? {
             if read.contains(&record.entity_id) {
                 continue;
@@ -302,16 +333,22 @@ pub(crate) fn decode_typed_dimension_frames(
             let source = Source::Index(&record);
             if let Some(mut frame) =
                 parse_typed_dimension_frame(bytes, record.start, &source, &context)
-                    .filter(|frame| !governed.contains(&frame.governing_owner_record_index))
             {
                 frame.id = design_record_id(
                     &entry.name,
                     ":design-dimension-annotation-frame#",
                     frame.byte_offset(),
                 );
-                out.push(frame);
+                *frames_of
+                    .entry(frame.governing_companion_record_index)
+                    .or_default() += 1;
+                outside.push(frame);
             }
         }
+        out.extend(outside.into_iter().filter(|frame| {
+            let companion = frame.governing_companion_record_index;
+            frames_of.get(&companion) == Some(&1) && !stated.contains(&(stream, companion))
+        }));
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
     let flagged = out
@@ -438,10 +475,7 @@ fn parse_typed_dimension_frame(
             ..
         } => (
             Some(*companion_record_index),
-            paired_byte_offset
-                .checked_add(paired::CONTAINER_CLOSING)?
-                .checked_add(TYPED_LOCAL_REFERENCE_LEN)?
-                <= *end,
+            paired_part_ends_by(u64_from_index(paired_byte_offset), u64_from_index(*end)),
         ),
         Source::Index(_) => (
             None,

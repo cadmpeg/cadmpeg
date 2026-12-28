@@ -599,7 +599,7 @@ fn deserialize_presentation_geometry_index<'de, D: Deserializer<'de>>(
 pub struct DesignDimensionAnnotationFrame {
     /// Globally unique deterministic identifier for this native record.
     pub id: String,
-    /// Companion record containing this frame, absent before the first companion in a scope.
+    /// Companion record containing this frame, absent where no dimension companion holds it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub companion_record_index: Option<u32>,
     /// Companion record of the dimension parameter governed by this frame.

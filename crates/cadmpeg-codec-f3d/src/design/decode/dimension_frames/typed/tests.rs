@@ -263,15 +263,20 @@ fn only_a_frame_outside_each_payload_must_precede_its_parameter_owner() {
 }
 
 #[test]
-fn a_second_frame_of_an_owner_is_read_only_beside_another_frame_outside_the_payloads() {
-    for (holding_companion, holders) in [
-        (Some(COMPANION), &[Some(COMPANION)][..]),
-        (None, &[None, None]),
+fn a_frame_outside_each_payload_is_the_only_record_of_its_dimension() {
+    let held = &[Some(COMPANION)][..];
+    for (holding_companion, copy, stated, holders) in [
+        (Some(COMPANION), Some(FRAME + 1), false, held),
+        (Some(COMPANION), None, true, held),
+        (None, None, false, &[None]),
+        (None, Some(FRAME + 1), false, &[]),
+        (None, None, true, &[]),
     ] {
         let frame = Frame {
             holding_companion,
-            copy: Some(FRAME + 1),
-            payload_shortfall: Frame::default().length(),
+            copy,
+            stated,
+            payload_shortfall: copy.map_or(0, |_| Frame::default().length()),
             ..Frame::default()
         };
         let found = frame

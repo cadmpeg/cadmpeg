@@ -276,88 +276,42 @@ fn project_read_dimension_constraints(
     Vec<crate::design::sketches::SketchConstraint>,
     TypedFrameConflicts,
 ) {
-    let typed = inputs
-        .annotation_frames
+    let project = |annotation_frames: &[DesignDimensionAnnotationFrame]| {
+        project_all_dimension_constraints(
+            &DimensionConstraintInputs {
+                annotation_frames,
+                ..*inputs
+            },
+            presentation_frames,
+            linear_tolerance,
+        )
+    };
+    let frames = inputs.annotation_frames;
+    if frames
         .iter()
-        .filter(|frame| frame.typed_paired_flag().is_some())
-        .map(|frame| frame.id.as_str())
-        .collect::<HashSet<_>>();
-    if typed.is_empty() {
-        return (
-            project_all_dimension_constraints(inputs, presentation_frames, linear_tolerance),
-            TypedFrameConflicts::default(),
-        );
+        .all(|frame| frame.typed_paired_flag().is_none())
+    {
+        return (project(frames), TypedFrameConflicts::default());
     }
-    let plain_frames = inputs
-        .annotation_frames
-        .iter()
-        .filter(|frame| frame.typed_paired_flag().is_none())
-        .cloned()
-        .collect::<Vec<_>>();
-    let constraints = project_all_dimension_constraints(
-        &DimensionConstraintInputs {
-            annotation_frames: &plain_frames,
-            ..*inputs
-        },
-        presentation_frames,
-        linear_tolerance,
-    );
-    let read = project_all_dimension_constraints(inputs, presentation_frames, linear_tolerance);
-    let searched = inputs
-        .annotation_frames
-        .iter()
-        .filter(|frame| {
-            frame
-                .operands()
-                .iter()
-                .filter(|operand| operand.geometry_record_index.is_some())
-                .count()
-                < 2
-        })
-        .map(|frame| frame.id.as_str())
-        .collect::<HashSet<_>>();
-    let mut geometry_owners = HashMap::new();
-    for point in inputs.points {
-        geometry_owners.insert(
-            (native_stream(&point.id), point.record_index),
-            point.owner_reference,
-        );
+    let select = |reads: &dyn Fn(&DesignDimensionAnnotationFrame) -> bool| {
+        frames
+            .iter()
+            .filter(|frame| reads(frame))
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let plain = select(&|frame| frame.typed_paired_flag().is_none());
+    let held = select(&|frame| !is_outside_each_payload(frame));
+    let mut settled = (project(&plain), TypedFrameConflicts::default());
+    if held.len() > plain.len() {
+        let typed = TypedFrames::of(&held, inputs);
+        settled = merge_typed_frame_constraints(settled.0, project(&held), &typed, spatial);
     }
-    for curve in inputs.curves {
-        geometry_owners.insert(
-            (native_stream(&curve.id), curve.record_index),
-            curve.owner_reference,
-        );
+    if frames.len() > held.len() {
+        let typed = TypedFrames::of(frames, inputs);
+        settled = add_frames_outside_payloads(settled, project(frames), &typed, spatial);
     }
-    let foreign = inputs
-        .annotation_frames
-        .iter()
-        .filter(|frame| {
-            frame
-                .operands()
-                .iter()
-                .filter_map(|operand| operand.geometry_record_index)
-                .filter_map(|index| geometry_owners.get(&(native_stream(&frame.id), index.get())))
-                .any(|owner| *owner != Some(frame.owner_reference))
-        })
-        .map(|frame| frame.id.as_str())
-        .collect::<HashSet<_>>();
-    merge_typed_frame_constraints(
-        constraints,
-        read,
-        &TypedFrames {
-            ids: typed,
-            searched,
-            foreign,
-            outside: inputs
-                .annotation_frames
-                .iter()
-                .filter(|frame| is_outside_each_payload(frame))
-                .map(|frame| frame.id.as_str())
-                .collect(),
-        },
-        spatial,
-    )
+    settled
 }
 
 /// The parameter of an angle, its two lines ordered by identity, and its sweep
@@ -554,6 +508,53 @@ struct TypedFrames<'a> {
     outside: HashSet<&'a str>,
 }
 
+impl<'a> TypedFrames<'a> {
+    fn of(
+        frames: &'a [DesignDimensionAnnotationFrame],
+        inputs: &DimensionConstraintInputs<'_>,
+    ) -> Self {
+        let ids_where = |holds: &dyn Fn(&DesignDimensionAnnotationFrame) -> bool| {
+            frames
+                .iter()
+                .filter(|frame| holds(frame))
+                .map(|frame| frame.id.as_str())
+                .collect::<HashSet<_>>()
+        };
+        let mut geometry_owners = HashMap::new();
+        for point in inputs.points {
+            geometry_owners.insert(
+                (native_stream(&point.id), point.record_index),
+                point.owner_reference,
+            );
+        }
+        for curve in inputs.curves {
+            geometry_owners.insert(
+                (native_stream(&curve.id), curve.record_index),
+                curve.owner_reference,
+            );
+        }
+        let members = |frame: &DesignDimensionAnnotationFrame| {
+            frame
+                .operands()
+                .iter()
+                .filter_map(|operand| operand.geometry_record_index)
+                .map(std::num::NonZeroU32::get)
+                .collect::<Vec<_>>()
+        };
+        Self {
+            ids: ids_where(&|frame| frame.typed_paired_flag().is_some()),
+            searched: ids_where(&|frame| members(frame).len() < 2),
+            foreign: ids_where(&|frame| {
+                members(frame)
+                    .into_iter()
+                    .filter_map(|index| geometry_owners.get(&(native_stream(&frame.id), index)))
+                    .any(|owner| *owner != Some(frame.owner_reference))
+            }),
+            outside: ids_where(&is_outside_each_payload),
+        }
+    }
+}
+
 fn repeated_measure_members(
     definition: &crate::design::sketches::SketchConstraintDefinition,
 ) -> Option<MeasuredMembers> {
@@ -594,23 +595,35 @@ fn radial_members(
     }
 }
 
-/// Whether each radius or diameter of the parameter of `stated` in its sketch in
-/// `constraints` is a repeated one, and there is one.
-fn only_repeats_size(
+fn repeats_size(definition: &SketchConstraintDefinition) -> bool {
+    radial_members(definition).is_some_and(|(_, circles)| circles.len() > 1)
+}
+
+/// The parameters of driven dimensions in `stated` for which `constraints` have
+/// only repeated radii or diameters, all in the sketch of the dimension. A
+/// driven dimension gives no size to the members of such a repeat (DR-1285).
+fn driven_repeats(
     constraints: &[crate::design::sketches::SketchConstraint],
-    stated: &crate::design::sketches::SketchConstraint,
-) -> bool {
-    let Some((sized, _)) = radial_members(&stated.definition) else {
-        return false;
-    };
-    let mut circles = constraints
+    stated: &[&crate::design::sketches::SketchConstraint],
+) -> HashSet<ParameterId> {
+    let mut sketches = HashMap::new();
+    for constraint in constraints {
+        if let Some((parameter, circles)) = radial_members(&constraint.definition) {
+            let sketch = (circles.len() > 1).then_some(&constraint.sketch);
+            let known = sketches.entry(parameter).or_insert(sketch);
+            if *known != sketch {
+                *known = None;
+            }
+        }
+    }
+    stated
         .iter()
-        .filter(|constraint| constraint.sketch == stated.sketch)
-        .filter_map(|constraint| radial_members(&constraint.definition))
-        .filter(|(parameter, _)| *parameter == sized)
-        .map(|(_, circles)| circles.len())
-        .peekable();
-    circles.peek().is_some() && circles.all(|count| count > 1)
+        .filter(|constraint| constraint.driving == Some(false))
+        .filter_map(|constraint| {
+            let (parameter, _) = radial_members(&constraint.definition)?;
+            (*sketches.get(parameter)? == Some(&constraint.sketch)).then(|| parameter.clone())
+        })
+        .collect()
 }
 
 /// The parameters with a repeated radius or diameter in `constraints` that the
@@ -740,6 +753,44 @@ fn withhold_incomplete_groups(
     }
 }
 
+/// Add the relations that the frames outside the payloads state to `settled`,
+/// the constraints and conflicts of the document without these frames.
+fn add_frames_outside_payloads(
+    settled: (
+        Vec<crate::design::sketches::SketchConstraint>,
+        TypedFrameConflicts,
+    ),
+    mut read: Vec<crate::design::sketches::SketchConstraint>,
+    typed: &TypedFrames<'_>,
+    spatial: &HashSet<SketchId>,
+) -> (
+    Vec<crate::design::sketches::SketchConstraint>,
+    TypedFrameConflicts,
+) {
+    let (constraints, TypedFrameConflicts { replaced, .. }) = settled;
+    let spatial_parameters = constraints
+        .iter()
+        .filter(|constraint| spatial.contains(&constraint.sketch))
+        .flat_map(|constraint| constraint_parameters(&constraint.definition))
+        .cloned()
+        .collect::<HashSet<_>>();
+    read.retain_mut(|constraint| {
+        let is_spatial = spatial.contains(&constraint.sketch)
+            || constraint_parameters(&constraint.definition)
+                .any(|parameter| spatial_parameters.contains(parameter));
+        let frame = constraint.native_ref.as_deref().unwrap_or_default();
+        if is_spatial && !typed.ids.contains(frame) {
+            constraint.driving = None;
+        }
+        !is_spatial || !typed.outside.contains(frame)
+    });
+    let (constraints, mut conflicts) =
+        merge_typed_frame_constraints(constraints, read, typed, spatial);
+    conflicts.replaced.extend(replaced);
+    conflicts.replaced.sort_by(|a, b| a.frame.cmp(&b.frame));
+    (constraints, conflicts)
+}
+
 fn merge_typed_frame_constraints(
     mut constraints: Vec<crate::design::sketches::SketchConstraint>,
     read: Vec<crate::design::sketches::SketchConstraint>,
@@ -763,11 +814,16 @@ fn merge_typed_frame_constraints(
             is_of(constraint, &typed.ids)
                 && !is_of(constraint, &typed.foreign)
                 && !spatial.contains(&constraint.sketch)
-                && (!is_of(constraint, &typed.outside)
-                    || only_repeats_size(&constraints, constraint))
         })
         .collect::<Vec<_>>();
     let mut groups = own_circle_groups(&constraints, &radial);
+    let outside = radial
+        .into_iter()
+        .filter(|constraint| is_of(constraint, &typed.outside))
+        .collect::<Vec<_>>();
+    for parameter in driven_repeats(&constraints, &outside) {
+        groups.insert(parameter, HashSet::new());
+    }
     let mut repeated = HashMap::<_, Vec<_>>::new();
     let mut repeated_sketches = HashMap::<_, HashSet<_>>::new();
     for constraint in &constraints {
@@ -928,6 +984,7 @@ fn merge_typed_frame_constraints(
     for constraint in constraints
         .iter_mut()
         .filter(|constraint| constraint.driving.is_none())
+        .filter(|constraint| typed.outside.is_empty() || !repeats_size(&constraint.definition))
     {
         constraint.driving = constraint_parameters(&constraint.definition)
             .find_map(|parameter| driving.get(parameter).copied());
@@ -2275,6 +2332,7 @@ pub(crate) fn frame_readings<'a>(
             native_stream(&frame.id)?,
             frame.governing_parameter_record_index,
             after_properties(&frame.presentation_bytes)?,
+            false,
         ))
     });
     let annotations = annotation_frames.iter().filter_map(|frame| {
@@ -2283,21 +2341,24 @@ pub(crate) fn frame_readings<'a>(
             scope,
             *owned.get(&(scope, frame.governing_owner_record_index))?,
             frame.annotation_bytes(),
+            is_outside_each_payload(frame),
         ))
     });
     let mut readings = HashMap::<_, FrameReading>::new();
-    for (scope, record_index, bytes) in presentations.chain(annotations) {
+    for (scope, record_index, bytes, needs_value) in presentations.chain(annotations) {
         let Some(parameter) = parameters.get(&(scope, record_index)) else {
             continue;
         };
         let Some(style) = text_style(bytes, parameter) else {
             continue;
         };
+        let measured = measured_value(bytes, parameter);
+        if needs_value && measured.is_none() {
+            continue;
+        }
         let reading = readings.entry((scope, record_index)).or_default();
         reading.driven |= style == DRIVEN_TEXT_STYLE;
-        reading.measured = reading
-            .measured
-            .or_else(|| measured_value(bytes, parameter));
+        reading.measured = reading.measured.or(measured);
     }
     readings
 }

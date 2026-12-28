@@ -1,0 +1,315 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Typed-reference frames that lie in no payload of a dimension companion.
+
+use std::collections::{HashMap, HashSet};
+
+use cadmpeg_f3d_native::records::dimensions::DesignDimensionAnnotationFrame;
+use cadmpeg_f3d_native::records::parameters::{
+    DesignParameter, DesignParameterCompanion, DesignParameterOwner, DesignParameterOwnerWire,
+};
+use cadmpeg_ir::design::ids::{ParameterId, SketchConstraintId, SketchEntityId, SketchId};
+use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::Length;
+
+use super::frame_fixtures::{class_tag, placement, SKETCH_ENTITY, STREAM};
+use super::{millimetre_parameter, EPS_DIMENSION_PROJECTION_LINEAR};
+use crate::design::dimensions::{
+    add_frames_outside_payloads, frame_readings, DimensionConstraintInputs, TypedFrameConflicts,
+    TypedFrames,
+};
+use crate::design::sketches::{
+    SketchConstraint, SketchConstraintDefinition, SketchEntity, SketchGeometry,
+};
+use crate::design::test_support::{annotation_frame_of, parameter_owner_wire, AnnotationFrameSpec};
+use crate::layout::sketch_item_dimension_frame_radial as radial;
+use crate::record_ids::{neutral_parameter_id, neutral_sketch_id};
+use crate::test_support::sketch_curve_identity;
+
+const COMPANION: u32 = 2;
+
+/// Diameter dimensions of one sketch and its circles.
+struct Diameters {
+    parameters: Vec<DesignParameter>,
+    owners: Vec<DesignParameterOwner>,
+    companions: Vec<DesignParameterCompanion>,
+    circles: Vec<(u32, f64)>,
+}
+
+impl Diameters {
+    /// Each dimension has a record index and a stored value in millimetres, and
+    /// each circle a record index and a diameter in millimetres.
+    fn new(dimensions: &[(u32, f64)], circles: &[(u32, f64)]) -> Self {
+        let parameters = dimensions.iter().map(|&(record, value)| {
+            let name = format!("d{record}");
+            let kind = format!("Diameter Dimension-{record}");
+            let expression = format!("{value} mm");
+            let mut parameter =
+                millimetre_parameter(record, &kind, &expression, &name, value / 10.0);
+            parameter.id = format!("{STREAM}:design-parameter#{record}");
+            parameter.record_index = record;
+            parameter
+        });
+        let owners = dimensions.iter().map(|&(record, value)| {
+            DesignParameterOwner::try_from(DesignParameterOwnerWire {
+                evaluated_value: value / 10.0,
+                parameter_record_index: record,
+                companion_record_index: record + COMPANION,
+                ..parameter_owner_wire(STREAM, 10, record + 1)
+            })
+            .unwrap()
+        });
+        let companions = dimensions.iter().map(|&(record, _)| {
+            DesignParameterCompanion::unbound(
+                format!("{STREAM}:design-parameter-companion#{}", record + COMPANION),
+                0,
+                class_tag("408"),
+                record + COMPANION,
+                record + 1,
+                std::num::NonZeroU64::new(1).unwrap(),
+                42,
+            )
+        });
+        Self {
+            parameters: parameters.collect(),
+            owners: owners.collect(),
+            companions: companions.collect(),
+            circles: circles.to_vec(),
+        }
+    }
+
+    /// The circles that each constraint of each dimension sizes, with the
+    /// driving state of the constraint.
+    fn project(&self, frames: &[DesignDimensionAnnotationFrame]) -> Vec<(u32, SizedCircles)> {
+        let placement = placement();
+        let sketch = neutral_sketch_id(&placement);
+        let curves = self
+            .circles
+            .iter()
+            .map(|&(record, _)| {
+                let id = format!("{STREAM}:sketch-curve#{record}");
+                sketch_curve_identity(id, record, SKETCH_ENTITY, "262", u64::from(record), 0)
+            })
+            .collect::<Vec<_>>();
+        let entities = curves
+            .iter()
+            .zip(&self.circles)
+            .map(|(curve, &(record, diameter))| {
+                let center = Point2::new(20.0 * f64::from(record), 0.0);
+                let radius = Length::new(diameter / 2.0).unwrap();
+                SketchEntity::new(
+                    circle(record),
+                    sketch.clone(),
+                    SketchGeometry::circle(center, radius).unwrap(),
+                )
+                .with_native_ref(Some(curve.id.clone()))
+            })
+            .collect::<Vec<_>>();
+        let (constraints, _) = crate::design::dimensions::project_dimension_constraints(
+            &DimensionConstraintInputs {
+                placements: std::slice::from_ref(&placement),
+                parameters: &self.parameters,
+                owners: &self.owners,
+                pairs: &[],
+                groups: &[],
+                annotation_frames: frames,
+                null_pairs: &[],
+                companions: &self.companions,
+                recipe_records: &[],
+                points: &[],
+                curves: &curves,
+                entities: &entities,
+            },
+            &[],
+            &[],
+            EPS_DIMENSION_PROJECTION_LINEAR,
+        );
+        let mut found = self
+            .parameters
+            .iter()
+            .flat_map(|parameter| {
+                let id = neutral_parameter_id(parameter);
+                constraints.iter().filter_map(move |constraint| {
+                    let (of, circles) = sized(&constraint.definition)?;
+                    (*of == id).then(|| (parameter.record_index, (circles, constraint.driving)))
+                })
+            })
+            .collect::<Vec<_>>();
+        found.sort_by_key(|(record, _)| *record);
+        found
+    }
+}
+
+type SizedCircles = (Vec<SketchEntityId>, Option<bool>);
+
+fn circle(record: u32) -> SketchEntityId {
+    SketchEntityId::mint(format!("synthetic:test:id#circle-{record}")).unwrap()
+}
+
+fn sizes(circles: &[u32], driving: Option<bool>) -> SizedCircles {
+    (circles.iter().copied().map(circle).collect(), driving)
+}
+
+fn sized(definition: &SketchConstraintDefinition) -> Option<(&ParameterId, Vec<SketchEntityId>)> {
+    match definition {
+        SketchConstraintDefinition::Diameter { entity, parameter } => {
+            Some((parameter, vec![entity.clone()]))
+        }
+        SketchConstraintDefinition::RepeatedDiameter {
+            entities,
+            parameter,
+        } => Some((parameter, entities.clone())),
+        _ => None,
+    }
+}
+
+/// The annotation bytes of a radial frame with a stored radius in centimetres.
+fn annotation(style: u8, radius: f64) -> Vec<u8> {
+    let mut bytes = vec![0; radial::LEN];
+    bytes[radial::RADIUS..].copy_from_slice(&radius.to_le_bytes());
+    bytes.push(style);
+    bytes.extend([0; 16]);
+    bytes.extend([1, 0]);
+    bytes
+}
+
+/// A typed frame of the dimension `record` that names `member`. `held` puts it
+/// in the payload of a dimension companion.
+fn frame(record: u32, member: u32, held: bool, bytes: Vec<u8>) -> DesignDimensionAnnotationFrame {
+    let mut frame = annotation_frame_of(
+        &AnnotationFrameSpec {
+            stream: STREAM,
+            typed: true,
+            container: record + COMPANION,
+            governed_companion: record + COMPANION,
+            governing_owner: record + 1,
+            sketch: SKETCH_ENTITY,
+            member,
+        },
+        bytes,
+    );
+    frame.id = format!("{STREAM}:design-dimension-annotation-frame#{record}");
+    if !held {
+        frame.companion_record_index = None;
+    }
+    frame
+}
+
+#[test]
+fn a_frame_outside_the_payloads_takes_no_own_circle_from_another_dimension() {
+    let sketch = Diameters::new(
+        &[(20, 5.0), (30, 5.0), (40, 3.0)],
+        &[(101, 5.0), (102, 5.0), (107, 5.0), (105, 3.0), (106, 3.0)],
+    );
+    let own = [
+        frame(20, 101, true, annotation(0, 0.25)),
+        frame(30, 102, true, annotation(0, 0.25)),
+    ];
+    let unread = sketch.project(&own);
+    let settled = [(20, sizes(&[101], None)), (30, sizes(&[102], None))];
+    assert_eq!(unread[..2], settled);
+    assert_eq!(unread[2], (40, sizes(&[105, 106], None)));
+    for member in [101, 107] {
+        let mut frames = own.to_vec();
+        frames.push(frame(40, member, false, annotation(1, 0.25)));
+        let read = sketch.project(&frames);
+        assert_eq!(read[..2], settled, "{member}");
+        assert_eq!(read[2..], [(40, sizes(&[member], Some(false)))], "{member}");
+    }
+}
+
+#[test]
+fn a_driven_dimension_outside_the_payloads_measures_the_circle_of_its_frame() {
+    let sketch = Diameters::new(&[(20, 5.0)], &[(101, 5.0), (102, 5.0)]);
+    for (style, held, expected) in [
+        (1, false, sizes(&[102], Some(false))),
+        (0, false, sizes(&[101, 102], None)),
+        (1, true, sizes(&[101, 102], Some(false))),
+    ] {
+        let read = sketch.project(&[frame(20, 102, held, annotation(style, 0.25))]);
+        assert_eq!(read, [(20, expected)], "{style} {held}");
+    }
+}
+
+#[test]
+fn a_frame_outside_the_payloads_completes_a_group_of_own_circles() {
+    let sketch = Diameters::new(&[(20, 5.0), (30, 5.0)], &[(101, 5.0), (102, 5.0)]);
+    let first = frame(20, 101, true, annotation(0, 0.25));
+    let repeated = sizes(&[101, 102], None);
+    assert_eq!(
+        sketch.project(std::slice::from_ref(&first)),
+        [(20, repeated.clone()), (30, repeated)]
+    );
+    let second = frame(30, 102, false, annotation(0, 0.25));
+    assert_eq!(
+        sketch.project(&[first, second]),
+        [(20, sizes(&[101], None)), (30, sizes(&[102], None))]
+    );
+}
+
+#[test]
+fn a_driven_frame_outside_the_payloads_states_its_measured_value() {
+    let sketch = Diameters::new(&[(20, 5.0)], &[]);
+    let parameters = HashMap::from([((STREAM, 20), &sketch.parameters[0])]);
+    for (held, radius, expected) in [
+        (false, 0.3, Some((true, Some(6.0)))),
+        (false, f64::NAN, None),
+        (true, f64::NAN, Some((true, None))),
+    ] {
+        let frames = [frame(20, 101, held, annotation(1, radius))];
+        let readings = frame_readings(&[], &frames, &sketch.owners, &parameters);
+        let found = readings
+            .get(&(STREAM, 20))
+            .map(|reading| (reading.driven, reading.measured));
+        assert_eq!(found, expected, "{held} {radius}");
+    }
+}
+
+/// DR-1285: the decoder states no planar dimension of a sketch that also gives
+/// a spatial sketch.
+#[test]
+fn a_frame_outside_the_payloads_leaves_a_dimension_of_a_spatial_sketch() {
+    let frame = format!("{STREAM}:design-dimension-annotation-frame#20");
+    let parameter = ParameterId::mint("synthetic:test:parameter#d20").unwrap();
+    let constraint = |sketch: &str, native_ref: &str, definition, driving| SketchConstraint {
+        id: SketchConstraintId::mint(format!("synthetic:test:constraint#{native_ref}")).unwrap(),
+        sketch: SketchId::mint(format!("synthetic:test:sketch#{sketch}")).unwrap(),
+        definition,
+        driving,
+        native_ref: Some(native_ref.to_owned()),
+    };
+    let native = |driving| {
+        let definition = SketchConstraintDefinition::Native {
+            native_kind: cadmpeg_core::nonblank_literal!("Diameter Dimension"),
+            native_state: None,
+            native_properties: std::collections::BTreeMap::new(),
+            entities: Vec::new(),
+            parameter: Some(parameter.clone()),
+            operands: Vec::new(),
+        };
+        constraint("spatial", "companion", definition, driving)
+    };
+    let diameter = SketchConstraintDefinition::Diameter {
+        entity: circle(101),
+        parameter: parameter.clone(),
+    };
+    let spatial = HashSet::from([native(None).sketch]);
+    let typed = TypedFrames {
+        ids: HashSet::from([frame.as_str()]),
+        outside: HashSet::from([frame.as_str()]),
+        ..TypedFrames::default()
+    };
+    for sketch in ["spatial", "planar"] {
+        let stated = constraint(sketch, &frame, diameter.clone(), Some(false));
+        let add = |spatial: &HashSet<SketchId>| {
+            add_frames_outside_payloads(
+                (vec![native(None)], TypedFrameConflicts::default()),
+                vec![native(Some(false)), stated.clone()],
+                &typed,
+                spatial,
+            )
+            .0
+        };
+        assert_eq!(add(&spatial), [native(None)], "{sketch}");
+        assert_eq!(add(&HashSet::new()), [stated.clone()], "{sketch}");
+    }
+}

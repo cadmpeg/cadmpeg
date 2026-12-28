@@ -40,10 +40,10 @@ use cadmpeg_f3d_native::records::{
     decal::{DesignDecalImage, DesignRecordHeader},
     dimension_locus_arenas::{DesignDimensionLocusPairs, DesignDimensionNullLocusPairs},
     dimensions::{
-        DesignDimensionAnnotationFrame, DesignDimensionLocusGroup,
+        DesignDimensionAnnotationFrame, DesignDimensionLocusGroup, DesignDimensionLocusPair,
         DesignDimensionPresentationFrame, DesignDimensionRecipeRecord,
     },
-    entity_header::DesignFeatureTimeline,
+    entity_header::{DesignEntityHeader, DesignFeatureTimeline},
     feature::{
         scope::DesignParameterScope, surface_ops::DesignSurfaceTrimOperation,
         work_geometry::DesignEdgeTreatmentVertexOperand,
@@ -1197,13 +1197,6 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                             "{count} annotated dimension frame(s) in {stream} are read across a Position scope without ordered references that stands between the frame and its parameter or parameter owner (f3d-open-items.md DR-4471)."
                         )));
                     }
-                    let typed_frames = frames::typed::decode_typed_dimension_frames(
-                        dim_inputs,
-                        headers,
-                        &mut dim_losses,
-                    )?;
-                    annotations.extend(typed_frames);
-                    annotations.sort_by(|a, b| a.id.cmp(&b.id));
                     let presentations = presentations?;
                     let groups = groups?;
                     let null_pairs: cadmpeg_f3d_native::records::dimension_locus_arenas::DesignDimensionNullLocusPairs =
@@ -1214,6 +1207,14 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                         )?
                         .try_into()
                         .map_err(|error: String| CodecError::malformed(format_args!("{error}")))?;
+                    add_typed_dimension_frames(
+                        dim_inputs,
+                        headers,
+                        &mut annotations,
+                        &presentations,
+                        pairs.iter().chain(null_pairs.iter()),
+                        &mut dim_losses,
+                    )?;
                     Ok((pairs, annotations, presentations, groups, null_pairs, dim_losses))
                 })
             });
@@ -1304,13 +1305,6 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                             "{count} annotated dimension frame(s) in {stream} are read across a Position scope without ordered references that stands between the frame and its parameter or parameter owner (f3d-open-items.md DR-4471)."
                         )));
                     }
-                    let typed_frames = frames::typed::decode_typed_dimension_frames(
-                        dim_inputs,
-                        headers,
-                        &mut dim_losses,
-                    )?;
-                    annotations.extend(typed_frames);
-                    annotations.sort_by(|a, b| a.id.cmp(&b.id));
                     let null_pairs: cadmpeg_f3d_native::records::dimension_locus_arenas::DesignDimensionNullLocusPairs =
                         crate::design::decode::dimension_frames::decode_dimension_null_locus_pairs(
                             dim_inputs,
@@ -1319,6 +1313,14 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
                         )?
                         .try_into()
                         .map_err(|error: String| CodecError::malformed(format_args!("{error}")))?;
+                    add_typed_dimension_frames(
+                        dim_inputs,
+                        headers,
+                        &mut annotations,
+                        &presentations,
+                        pairs.iter().chain(null_pairs.iter()),
+                        &mut dim_losses,
+                    )?;
                     Ok((
                         pairs,
                         annotations,
@@ -2430,6 +2432,21 @@ fn charge_unread_dimension_frames(
             offsets.len()
         )));
     }
+    Ok(())
+}
+
+fn add_typed_dimension_frames<'a>(
+    inputs: &frames::DimensionDecodeInputs<'_>,
+    headers: &[DesignEntityHeader],
+    annotations: &mut Vec<DesignDimensionAnnotationFrame>,
+    presentations: &[DesignDimensionPresentationFrame],
+    pairs: impl Iterator<Item = &'a DesignDimensionLocusPair>,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    let stated = frames::typed::companions_of_other_records(annotations, presentations, pairs);
+    let typed = frames::typed::decode_typed_dimension_frames(inputs, headers, &stated, losses)?;
+    annotations.extend(typed);
+    annotations.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(())
 }
 
