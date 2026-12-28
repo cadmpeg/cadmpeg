@@ -880,14 +880,19 @@ fn a_ring_with_a_lost_curve_takes_the_region_whose_material_a_cut_removes() {
     }
 }
 
-/// Each curve of the ring runs in the other direction than at the pick.
+/// The flags of the ring put its area on the other side of each curve that the
+/// Sketch holds: `DIVIDER` runs up along its left side, and the bottom and the
+/// top side were drawn again in the other direction.
 #[test]
 fn the_removed_material_shows_the_side_of_curves_that_were_drawn_again() {
     let mut segments = RECTANGLE.to_vec();
     segments.extend([DIVIDED, SECOND]);
     let turned = segments
         .iter()
-        .map(|(id, start, end)| (*id, *end, *start))
+        .map(|&(id, start, end)| match id {
+            BOTTOM | TOP => (id, end, start),
+            _ => (id, start, end),
+        })
         .collect::<Vec<_>>();
     for form in [Form::Counted, Form::Group] {
         let drawn = cut_away_over(form, &segments, &MIDDLE_PART);
