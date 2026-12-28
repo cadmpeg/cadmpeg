@@ -8,7 +8,7 @@ use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSuppo
 use cadmpeg_ir::geometry::legacy_cache::CacheContract;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-use cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload;
+use cadmpeg_ir::geometry::surface_payloads::{BlendSurfacePayload, LinearSweepSurfaceConstruction};
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
     SurfaceGeometry,
@@ -209,4 +209,61 @@ fn a_rolling_ball_that_fails_on_a_refined_spine_rolls_along_its_stored_chart() {
         blend.map(|surface| &surface.geometry),
         Some(SurfaceGeometry::Procedural { cache: Some(_), .. })
     ));
+}
+
+/// The ball touches the floor at y = sqrt(11) from x = 0 to 10. The floor is a
+/// sweep along x whose section starts at `start`, and its face has vertices
+/// from x = 4 to 6 alone.
+#[test]
+fn a_ball_rolls_on_a_swept_wall_past_its_section_and_the_vertices_of_its_face() {
+    for start in [0.0, 3.5] {
+        let (mut brep, _) = corner_blend(chart(&[centre(0.0), centre(10.0)]));
+        let directrix = CurveId::mint(key("section")).unwrap();
+        let section = NurbsCurve::from_lanes(
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![Point3::new(5.0, start, 0.0), Point3::new(5.0, 9.0, 0.0)],
+            None,
+            false,
+        )
+        .unwrap();
+        brep.curves.push(Curve::new(
+            directrix.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(section)),
+        ));
+        let construction = ProceduralSurfaceId::mint(key("sweep-construction")).unwrap();
+        brep.procedural_surfaces.push(ProceduralSurface::new(
+            construction.clone(),
+            ProceduralSurfaceDefinition::LinearSweep(
+                LinearSweepSurfaceConstruction::try_new(directrix, Vector3::new(1.0, 0.0, 0.0))
+                    .unwrap(),
+            ),
+            None,
+        ));
+        brep.surfaces[0].geometry = SurfaceGeometry::Procedural {
+            construction,
+            cache: None,
+        };
+        let floor = brep.surfaces[0].id.clone();
+        add_face(&mut brep, "floor-face", [4.0, 6.0], 1.0);
+        brep.faces.last_mut().unwrap().surface = floor;
+        assert!(!unsolved(&mut brep, &StoredSpineCharts::new()));
+        let blend = brep
+            .surfaces
+            .iter()
+            .find(|surface| surface.id.as_str().ends_with(":blend"));
+        let Some(SurfaceGeometry::Procedural {
+            cache: Some(SolvedSurfaceGeometry::Nurbs(cache)),
+            ..
+        }) = blend.map(|surface| &surface.geometry)
+        else {
+            panic!("a solved cache");
+        };
+        for section in cache.pole_grid().raw_points() {
+            let contact =
+                |point: Point3| point.distance(Point3::new(point.x, 11.0_f64.sqrt(), 0.0));
+            let miss = contact(section[0]).min(contact(section[section.len() - 1]));
+            assert!(miss < 1.0e-5, "{start} {section:?}");
+        }
+    }
 }

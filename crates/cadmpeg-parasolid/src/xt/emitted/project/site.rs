@@ -2294,6 +2294,10 @@ impl<'a> BlendStaticContext<'a> {
                 procedural_surfaces::ProceduralSurfaceDefinition, SurfaceGeometry,
             };
             let largest_radius = largest_ball(procedural_surfaces);
+            // An edge can bulge past the vertices of its face along the sweep.
+            let margin = bounds(self.vertex_points.values().copied())
+                .map_or(0.0, |[low, high]| low.distance(high))
+                + 2.0 * largest_radius;
             surfaces
                 .iter()
                 .filter_map(|surface| {
@@ -2328,7 +2332,7 @@ impl<'a> BlendStaticContext<'a> {
                         &rolled_directrix(directrix, largest_radius),
                         sweep.direction().get(),
                         &face_vertices,
-                        0.0,
+                        margin,
                     )?;
                     Some((surface.id.clone(), patch))
                 })
@@ -4102,27 +4106,12 @@ fn swept_support_patches(
         .iter()
         .filter_map(|curve| Some((&curve.id, curve.geometry.solved()?)))
         .collect();
-    let mut bounds: Option<[Point3; 2]> = None;
-    let mut hold = |point: Point3| {
-        let [low, high] = bounds.get_or_insert([point; 2]);
-        *low = Point3::new(low.x.min(point.x), low.y.min(point.y), low.z.min(point.z));
-        *high = Point3::new(
-            high.x.max(point.x),
-            high.y.max(point.y),
-            high.z.max(point.z),
-        );
-    };
-    for point in &brep.points {
-        hold(point.position().get());
-    }
-    for curve in curves.values() {
-        if let SolvedCurveGeometry::Nurbs(nurbs) = curve {
-            for pole in nurbs.pole_rows().raw_points() {
-                hold(pole);
-            }
-        }
-    }
-    let Some([low, high]) = bounds else {
+    let points = brep.points.iter().map(|point| point.position().get());
+    let poles = curves.values().flat_map(|curve| match curve {
+        SolvedCurveGeometry::Nurbs(nurbs) => nurbs.pole_rows().raw_points(),
+        _ => Vec::new(),
+    });
+    let Some([low, high]) = bounds(points.chain(poles)) else {
         return HashMap::default();
     };
     let margin = low.distance(high) + 2.0 * largest_radius;
@@ -4151,6 +4140,21 @@ fn swept_support_patches(
             Some((surface.id.clone(), SurfaceGeometry::Solved(patch)))
         })
         .collect()
+}
+
+/// The corners of the box around `points`.
+fn bounds(
+    points: impl Iterator<Item = cadmpeg_ir::math::Point3>,
+) -> Option<[cadmpeg_ir::math::Point3; 2]> {
+    use cadmpeg_ir::math::Point3;
+    points
+        .map(|point| [point; 2])
+        .reduce(|[low, high], [p, q]| {
+            [
+                Point3::new(low.x.min(p.x), low.y.min(p.y), low.z.min(p.z)),
+                Point3::new(high.x.max(q.x), high.y.max(q.y), high.z.max(q.z)),
+            ]
+        })
 }
 
 /// The radius of the largest constant-radius ball of `surfaces`, or zero.
