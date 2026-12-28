@@ -265,7 +265,8 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
 /// states a root keeps it.
 #[doc(hidden)]
 pub fn add_document_root(ir: &mut CadIr) {
-    use crate::products::{ExternalDocument, ProductDefinition};
+    use crate::products::ProductDefinition;
+    use crate::provenance::ExternalDocument;
     if ir
         .model
         .product_definitions

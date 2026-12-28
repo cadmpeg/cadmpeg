@@ -7,9 +7,10 @@ use std::collections::HashMap;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::options::NativeOption;
+use cadmpeg_ir::design::parameter::FitZone;
 use cadmpeg_ir::design::parameter::{Deviations, Tolerance as DimensionTolerance};
 use cadmpeg_ir::pmi::{
-    DimensionModifier, FitZone, GeometricToleranceKind, PmiAnnotation, PmiDefinition, PmiDimension,
+    DimensionModifier, GeometricToleranceKind, PmiAnnotation, PmiDefinition, PmiDimension,
     PmiTarget,
 };
 

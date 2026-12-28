@@ -2,6 +2,9 @@
 //! Product definitions, the occurrences they own, and the documents they
 //! come from (CADIR v11 §8.1).
 
+use crate::design::nested_override::NestedOverride;
+use crate::design::nested_override::RepresentationRef;
+use crate::provenance::ExternalDocument;
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -352,80 +355,6 @@ pub enum Storage {
     External(ExternalDocument),
 }
 
-/// Every identity a source records for a document link, and the object
-/// inside the document that the link names.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::New)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::Identities)]
-#[identities(none)]
-#[derive(cadmpeg_derive::OneZero)]
-pub struct ExternalDocument {
-    /// The document's path.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_path"
-    )]
-    pub path: Option<NonBlankString>,
-    /// The document's identity.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_document_id"
-    )]
-    pub document_id: Option<NonBlankString>,
-    /// The document's version.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_version"
-    )]
-    pub version: Option<NonBlankString>,
-    /// The document's stamp.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_stamp"
-    )]
-    pub stamp: Option<NonBlankString>,
-    /// The object inside the document that the link names.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_object"
-    )]
-    pub object: Option<NonBlankString>,
-}
-
-impl ExternalDocument {
-    /// A document named by its path; no identity where the path is blank.
-    pub fn path(path: impl Into<String>) -> Self {
-        Self {
-            path: NonBlankString::new(path),
-            ..Self::default()
-        }
-    }
-
-    /// A document named by its identity; no identity where it is blank.
-    pub fn document_id(document_id: impl Into<String>) -> Self {
-        Self {
-            document_id: NonBlankString::new(document_id),
-            ..Self::default()
-        }
-    }
-
-    /// The same document with the object the link names inside it; no
-    /// object where it is blank.
-    #[must_use]
-    pub fn with_object(self, object: impl Into<String>) -> Self {
-        Self {
-            object: NonBlankString::new(object),
-            ..self
-        }
-    }
-}
-
 /// One placement of a prototype definition inside the definition that owns
 /// the occurrence.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -603,11 +532,6 @@ cadmpeg_core::named_optional_field!(
 );
 cadmpeg_core::named_optional_field!(deserialize_native_ref<T>, T, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_file_source, SourceMeta, "source");
-cadmpeg_core::named_optional_field!(deserialize_path, NonBlankString, "path");
-cadmpeg_core::named_optional_field!(deserialize_document_id, NonBlankString, "document_id");
-cadmpeg_core::named_optional_field!(deserialize_version, NonBlankString, "version");
-cadmpeg_core::named_optional_field!(deserialize_stamp, NonBlankString, "stamp");
-cadmpeg_core::named_optional_field!(deserialize_object, NonBlankString, "object");
 cadmpeg_core::named_optional_field!(deserialize_name, String, "name");
 cadmpeg_core::named_optional_field!(deserialize_suppressed<T>, T, "suppressed");
 cadmpeg_core::named_optional_field!(deserialize_excluded_from_bom<T>, T, "excluded_from_bom");
@@ -632,11 +556,8 @@ cadmpeg_core::named_optional_field!(deserialize_configuration, ConfigurationRef,
 mod instance;
 pub use instance::{decisive_path, instance_bodies, InstanceState};
 
-mod nested_override;
-pub use nested_override::NestedOverride;
-
 mod representation;
 pub use representation::{
     ListedContent, MemberAction, MemberRule, Representation, RepresentationContent,
-    RepresentationDetail, RepresentationMember, RepresentationRef,
+    RepresentationDetail, RepresentationMember,
 };

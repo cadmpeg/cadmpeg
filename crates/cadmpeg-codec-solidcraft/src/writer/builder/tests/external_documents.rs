@@ -10,7 +10,8 @@ use crate::writer::import::test_step_exporter;
 use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::evaluation::CurrentState;
-use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+use cadmpeg_ir::products::{ProductDefinition, Storage};
+use cadmpeg_ir::ExternalDocument;
 
 /// `base` with an external document that no occurrence places.
 fn with_source(base: &CadIr) -> CadIr {

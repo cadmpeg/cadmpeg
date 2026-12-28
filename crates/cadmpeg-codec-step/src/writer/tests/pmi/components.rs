@@ -6,8 +6,9 @@ use super::{
     StepLossCode, StepSchema, Value,
 };
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::ExternalDocument;
 
 pub(super) const PART: &str = "test:model:product-definition#part";
 pub(super) const ROOT: &str = "test:model:product-definition#root";

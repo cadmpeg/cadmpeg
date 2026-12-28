@@ -1643,7 +1643,7 @@ fn state_root<'i>(
     ir.state_root_definition(
         ctx,
         crate::design_v11::root_definition_id(),
-        cadmpeg_ir::products::ExternalDocument::default(),
+        cadmpeg_ir::ExternalDocument::default(),
     )
 }
 

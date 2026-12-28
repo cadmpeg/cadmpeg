@@ -229,6 +229,7 @@ impl<'a> LimitGroups<'a> {
                     | DesignExtrudeExtent::TwoSidedDistance
                     | DesignExtrudeExtent::TwoSidedThroughAll
                     | DesignExtrudeExtent::TwoSidedDistanceThroughAll
+                    | DesignExtrudeExtent::TwoSidedThroughAllDistance
                     | DesignExtrudeExtent::SymmetricDistance
                     | DesignExtrudeExtent::SymmetricThroughAll
                     | DesignExtrudeExtent::OneSidedThroughNext
@@ -516,6 +517,9 @@ impl<'a, P> StoredSides<'a, P> {
             Some(Form::TwoSidedDistanceThroughAll) => {
                 between(by_distance, through, along(), Sides::Two)
             }
+            Some(Form::TwoSidedThroughAllDistance) => {
+                Self::through_all_and_distance(numbers, stored)
+            }
             Some(Form::TwoSidedDistanceToFace | Form::TwoSidedDistanceToFaceControlOne) => {
                 between(by_distance, target(limits.end(), 1), along(), Sides::Two)
             }
@@ -574,6 +578,27 @@ impl<'a, P> StoredSides<'a, P> {
             Some(Form::OneSidedThroughAll) => {
                 between(Some(stored), StoredEnd::Origin, through, Sides::One)
             }
+        }
+    }
+
+    /// The first side goes through all along the travel. The second side ends at
+    /// `AgainstDistance` against the profile normal, which can lie on the side of
+    /// the travel.
+    fn through_all_and_distance(numbers: &'a Numbers<P>, stored: bool) -> Self {
+        let number = numbers.against.as_ref();
+        let sign = if stored { -1.0 } else { 1.0 };
+        let same = number.is_some_and(|number| sign * number.value < 0.0);
+        Self {
+            reversed: Some(stored),
+            extent: StoredExtent::Between {
+                start: StoredEnd::Distance {
+                    number,
+                    sign,
+                    side: 1,
+                },
+                end: StoredEnd::ThroughAll,
+                sides: if same { Sides::Same } else { Sides::Two },
+            },
         }
     }
 
@@ -720,7 +745,6 @@ pub(crate) fn read<'a>(
             Sides::Second | Sides::Ahead { .. } => TravelSides::Unread,
             Sides::Same => {
                 let near = near.distance().map_or(0.0, |distance| -distance);
-                let far = far.distance().unwrap_or(0.0);
                 start = match (start, reversed) {
                     (TravelStart::ProfilePlane, Some(reversed)) => {
                         TravelStart::Offset(if reversed { -near } else { near })
@@ -730,7 +754,10 @@ pub(crate) fn read<'a>(
                 let drafted = drafted(0)
                     .zip(drafted(1))
                     .map(|(first, second)| first || second);
-                TravelSides::One(distance(far - near, drafted))
+                TravelSides::One(match far {
+                    StoredEnd::ThroughAll => TravelEnd::ThroughAll,
+                    _ => distance(far.distance().unwrap_or(0.0) - near, drafted),
+                })
             }
         },
     };
