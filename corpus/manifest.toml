@@ -5171,6 +5171,30 @@ sha256 = "10d39491dcca4c4f06ab05b09a4baf34ad01fda9258e1927e22ef11255fa849e"
 notes = "CC0 Fusion API save. As occurrence_creation_placements.f3d with component R1 renamed to renamed_part; the browser names its occurrence renamed_part:1."
 
 [[file]]
+filename = "f3d/occurrence_states_moves.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "de921b2811b77ea4060978cc168822113745929fa613003e23d0786941a07fa9"
+notes = "CC0 Fusion API save. Component Alpha (20 x 10 x 5 mm box, created at identity, unpinned) and component Beta (12 x 8 x 4 mm box, created at (50, 0, 0) mm). Position1 moves Alpha:1 to (10, 0, 0), a 4 mm hole is cut in Alpha, Position2 moves Alpha:1 to (10, 7, 0), Fillet1 rounds an edge of Alpha, and Position3 turns Beta:1 by 90 degrees about the root Z axis to (0, 50, 0)."
+
+[[file]]
+filename = "f3d/occurrence_states_nested_instances.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "ZorbaTHut"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "2706.1.17"
+acquisition_date = "2026-12-21"
+license = "CC0-1.0"
+sha256 = "0318482ca7897adb84f52d57f7ee872c4474c57d50fd42ff551d7eaffd4b6a46"
+notes = "CC0 Fusion API save. Component Outer at (100, 0, 0) mm turned by 90 degrees about Z holds Mid at (0, 30, 0), which holds Leaf (8 x 6 x 4 mm box) at (0, 0, 7). Position1 moves Leaf by 5 mm along its local X, Fillet1 rounds an edge of Leaf, Position2 moves Outer:1 by 11 mm along Y, and Outer:2 is pasted at (0, 200, 0)."
+
+[[file]]
 filename = "f3d/occurrence_ground_default.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"

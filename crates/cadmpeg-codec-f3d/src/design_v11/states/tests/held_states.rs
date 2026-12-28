@@ -34,7 +34,7 @@ fn assert_holds_the_state_before_it(item: &str) {
     assert_eq!(poses.code, F3dLossCode::HistoryStatePosesAssumed.kind());
     assert!(
         poses.message.contains(&format!(
-            "the states after features {} take the current occurrence poses",
+            "the states after features {} take the current membership",
             feature_id("a")
         )) && poses
             .message
@@ -80,7 +80,9 @@ fn assumes_poses(names: &[&str]) -> bool {
     }];
     let (entries, _) = walk(&design, kinds, &stored);
     let Plan { planned, .. } = plan_of(&entries, &stored);
-    poses_assumed(&design.scope.definition, &entries, &planned).is_some()
+    PoseGap::new(&design.scope.definition, &entries, &planned)
+        .loss(|_| false)
+        .is_some()
 }
 
 #[test]
