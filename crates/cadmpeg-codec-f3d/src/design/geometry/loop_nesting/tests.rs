@@ -137,3 +137,19 @@ fn loops_of_lines_and_arcs_lie_apart_when_they_neither_meet_nor_nest() {
         TOLERANCE
     ));
 }
+
+#[test]
+fn region_with_cylinder_loops_takes_only_direct_children_as_holes() {
+    let (sketch, entities) = circles(&[(0.0, 10.0), (0.0, 5.0), (0.0, 2.0)]);
+    assert_eq!(
+        region_with_cylinder_loops(
+            &sketch,
+            &entities,
+            0,
+            &[1, 2],
+            TOLERANCE,
+            &ProfileGeometryWork::new(),
+        ),
+        Some(loops(0, &[1]))
+    );
+}

@@ -7,12 +7,13 @@ use super::super::reader::{
 };
 use super::feature::extrusion_block::EXTRUSION_OVERLAP_VERSION;
 use super::feature::{
-    f64s, flag_run_end, is76, isblob, isclass, isver, list, objat, two_handle_at, ver_or, FFFEFF,
-    M12345, SURFACE_BODY_HANDLE_REACH, TWO_HANDLE_RUN,
+    f64s, flag_run_end, is76, isblob, isclass, isver, list, objat, object_after_zeros,
+    two_handle_at, ver_or, M12345, SURFACE_BODY_HANDLE_REACH, TWO_HANDLE_RUN,
 };
-use super::refs::{handle_only, handle_only_at, refblock};
+use super::refs::{handle_only, handle_only_at, handle_run, handle_run_end, refblock};
 use super::sketch;
 use crate::carchive::start_blocks::{START_SURFACE, START_VERTEX};
+use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::from_end_spec_stamped_start as from_end;
 use crate::layout::up_to_surface_short_tail as surface_tail_short;
 use crate::sole::sole;
@@ -44,32 +45,19 @@ pub(crate) fn up_to_body_handle(r: &mut Reader<'_>) -> Res<()> {
     r.expect_zeros(4, "up-to-body handle u32 0")?;
     r.expect_bytes(&[0xff; 4], "up-to-body handle -1")?;
     r.expect_zeros(4, "up-to-body handle u32 0 before the run")?;
-    r.skip(M12345.len());
-    r.expect_zeros(4, "up-to-body handle u32 0 after the run")?;
-    r.u32()?;
-    r.expect_zeros(12, "up-to-body handle zero bytes")?;
-    if !r.ffs(r.p, 4) && r.zeros(r.p + 8, 2) && objat(r, r.p + 10) {
-        // No closing i32 `-1`: two u32 and u16 `0` before the next object.
-        r.u32()?;
-        r.u32()?;
-        r.skip(2);
-        return Ok(());
-    }
-    if !r.ffs(r.p, 4) && r.zeros(r.p + 4, 8) && objat(r, r.p + 12) {
-        // An identifier and u32 `0` in place of the closing i32 `-1` and two u32, then the
-        // owner's closing word.
-        r.u32()?;
-        r.u32()?;
-        return Ok(());
-    }
-    if !r.ffs(r.p, 4) && r.zeros(r.p + 4, 4) && (objat(r, r.p + 8) || objat(r, r.p + 12)) {
+    handle_run(r)?;
+    if !r.ffs(r.p - 4, 4) {
+        if r.zeros(r.p + 8, 2) && objat(r, r.p + 10) {
+            // No closing i32 `-1`: two u32 and u16 `0` before the next object.
+            r.skip(10);
+            return Ok(());
+        }
         // An identifier and u32 `0` in place of the closing i32 `-1` and two u32, then the next
         // object or the owner's closing word.
-        r.u32()?;
-        r.u32()?;
-        return Ok(());
+        if !(r.zeros(r.p + 4, 4) && (objat(r, r.p + 8) || objat(r, r.p + 12))) {
+            return Err(bad(format!("up-to-body handle end at +{}", r.p)));
+        }
     }
-    r.expect_bytes(&[0xff; 4], "up-to-body handle closing -1")?;
     r.u32()?;
     r.u32()?;
     Ok(())
@@ -209,7 +197,7 @@ pub(crate) fn uptoface_tail(reader: &mut Reader<'_>) -> Res<()> {
                 objat(reader, q) && !reader.slice(reader.p + 8, q - reader.p - 8).contains(&0xff)
             }) {
                 // An offset (f64) and words without `ff` bytes up to the next object.
-                reader.p = q;
+                reader.jump(q)?;
                 return Ok(());
             }
         }
@@ -263,7 +251,7 @@ pub(crate) fn up_to_body(r: &mut Reader<'_>) -> Res<V> {
             // An in-context body: values up to the support sequence (u16 `0`, u16 `1`, a context
             // component and the face geometry).
             let words = r.slice(r.p, gap - r.p).to_vec();
-            r.p = gap;
+            r.jump(gap)?;
             let support = sketch::support(r, 1)?;
             return Ok(list(vec![
                 V::from("up-to-body"),
@@ -464,13 +452,8 @@ fn target_of(
 /// entity: three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1` and the values.
 fn held_point(r: &Reader<'_>, span: std::ops::Range<usize>) -> Option<[f64; 3]> {
     let run = r.find(&M12345, span.start, span.end)?;
-    let tail = run + M12345.len();
-    let values = tail + HELD_POINT_LEAD;
-    if !r.zeros(tail, 4)
-        || !r.zeros(tail + 8, 12)
-        || !r.eq(values - 4, &[0xff; 4])
-        || values + POINT_BYTES > span.end
-    {
+    let values = handle_run_end(r, run)?;
+    if !r.ffs(values - 4, 4) || values + POINT_BYTES > span.end {
         return None;
     }
     let value = |at: usize| {
@@ -480,9 +463,6 @@ fn held_point(r: &Reader<'_>, span: std::ops::Range<usize>) -> Option<[f64; 3]> 
     };
     Some([value(0)?, value(1)?, value(2)?])
 }
-
-/// The bytes from the run of i32 `-12345` to those three f64.
-const HELD_POINT_LEAD: usize = 24;
 
 /// The bytes before a directed end's header: a little-endian u16 `3`.
 const DIRECTED_LEAD: [u8; 2] = [3, 0];
@@ -506,7 +486,7 @@ fn header_at(r: &Reader<'_>, at: usize) -> bool {
 
 fn directed_header(r: &Reader<'_>, at: usize) -> Option<usize> {
     std::iter::once(DIRECTED_PLANE_REST)
-        .chain((0..=DIRECTED_LINE_ZEROS).take_while(|&zeros| r.zeros(at, zeros)))
+        .chain(0..=r.zero_run(at, DIRECTED_LINE_ZEROS))
         .map(|lead| at + lead)
         .find(|&lead| r.eq(lead, &DIRECTED_LEAD) && header_at(r, lead + DIRECTED_LEAD.len()))
         .map(|lead| lead + DIRECTED_LEAD.len())
@@ -644,11 +624,9 @@ fn endspec_body(r: &mut Reader<'_>, place: &mut Place) -> Res<V> {
             return up_to_body(r);
         }
         if !found {
-            if let Some(z) =
-                (0..=UP_TO_SURFACE_ZEROS).find(|&z| r.zeros(r.p, z) && objat(r, r.p + z))
-            {
+            if let Some(next) = object_after_zeros(r, r.p, UP_TO_SURFACE_ZEROS) {
                 // Zero bytes up to the next object in place of the tail.
-                r.skip(z);
+                r.p = next;
                 return Ok(list(vec![V::from("up-to-surface"), V::from(n)]));
             }
             return Err(bad(format!("up-to-surface tail at +{}", r.p)));
@@ -855,7 +833,7 @@ fn fromendspec_body(r: &mut Reader<'_>) -> Res<V> {
             let later = r.p + 20 + tail;
             let z = if r.zeros(r.p, 16)
                 && objat(r, r.p + 16 + tail)
-                && (!objat(r, later) || r.eq(later, &FFFEFF))
+                && (!objat(r, later) || r.eq(later, &STRING_MARKER))
             {
                 16
             } else {
@@ -923,7 +901,7 @@ fn fromendspec_body(r: &mut Reader<'_>) -> Res<V> {
             return Err(bad(format!("fromend target at +{at}")));
         };
         let values = r.slice(r.p, q - r.p).to_vec();
-        r.p = q;
+        r.jump(q)?;
         return Ok(V::map([
             ("offset", V::from(off)),
             ("identity", V::from(identity)),
@@ -946,10 +924,7 @@ fn fromend_tail(r: &Reader<'_>) -> usize {
 }
 
 fn plane_tail_run(r: &Reader<'_>) -> Option<usize> {
-    let mut z = 0;
-    while z < FROMEND_PLANE_REACH && r.zeros(r.p + z, 1) {
-        z += 1;
-    }
+    let z = r.zero_run(r.p, FROMEND_PLANE_REACH);
     (z >= FROMEND_PLANE_RUN && objat(r, r.p + z)).then_some(z)
 }
 

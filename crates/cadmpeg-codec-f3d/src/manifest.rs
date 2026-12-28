@@ -277,7 +277,7 @@ pub(crate) fn parse_top_level(bytes: &[u8]) -> Result<TopLevelManifest, CodecErr
         let mut diagnostics = Vec::new();
         let parsed_body = parse_top_level_body(bytes, cursor, &mut diagnostics);
         let (tail, reference_extension) = parsed_body.map_err(|error| {
-            if matches!(error, CodecError::ResourceLimit(_)) {
+            if error.is_fatal() {
                 error
             } else {
                 parse_malformed("top-level manifest", format_args!(
@@ -396,7 +396,7 @@ fn parse_asset_tail(bytes: &[u8], start: usize) -> Result<(AssetTail<'_>, usize)
         let mut cursor = Cursor::from_offset(bytes, at)?;
         let candidate = match parse_asset_tail_at(&mut cursor) {
             Ok(candidate) => candidate,
-            Err(error) if matches!(error, CodecError::ResourceLimit(_)) => return Err(error),
+            Err(error) if error.is_fatal() => return Err(error),
             Err(error) => {
                 let offset = cursor.position();
                 if deepest_error
@@ -680,7 +680,7 @@ fn parse_asset_header(bytes: &[u8]) -> Result<AssetManifestHeader<'_>, CodecErro
                 None
             }
             _ => parse_current_design_asset(&mut cursor).map_err(|error| {
-                if matches!(error, CodecError::ResourceLimit(_)) {
+                if error.is_fatal() {
                     error
                 } else {
                     parse_malformed("Fusion asset manifest",

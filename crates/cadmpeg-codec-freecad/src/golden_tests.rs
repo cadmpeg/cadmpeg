@@ -197,7 +197,7 @@ fn elided_native(native: &cadmpeg_ir::Native) -> serde_json::Value {
             }
             namespace_digests.insert(
                 arena.to_string(),
-                cadmpeg_core::json!(cadmpeg_ir::hash::canonical_json_sha256(
+                cadmpeg_core::json!(cadmpeg_ir::document_digest::canonical_json_sha256(
                     &cadmpeg_core::decode::test_support::service_decode_context(),
                     records
                 )
@@ -628,7 +628,7 @@ mod native_elision {
             let records = &base_two.namespace_any("fcstd").unwrap().arenas()[arena];
             assert_eq!(
                 arena_digest(&base_block, arena),
-                cadmpeg_core::json!(cadmpeg_ir::hash::canonical_json_sha256(
+                cadmpeg_core::json!(cadmpeg_ir::document_digest::canonical_json_sha256(
                     &cadmpeg_core::decode::test_support::service_decode_context(),
                     records
                 )

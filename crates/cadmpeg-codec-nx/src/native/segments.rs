@@ -143,6 +143,12 @@ fn segment_stream_candidates<'a>(
     container: &'a Container<'_>,
     streams: &'a [Stream],
 ) -> impl Iterator<Item = SegmentStreamCandidate> + 'a {
+    let mut by_span = BTreeMap::new();
+    for (stream_ordinal, stream) in streams.iter().enumerate() {
+        by_span
+            .entry((stream.file_offset, stream.consumed))
+            .or_insert((stream_ordinal, stream.kind()));
+    }
     container
         .segment_stream_wrappers()
         .filter_map(move |wrapper| {
@@ -152,20 +158,16 @@ fn segment_stream_candidates<'a>(
                 2 => SegmentIndexSlot::Value,
                 _ => return None,
             };
-            streams
-                .iter()
-                .enumerate()
-                .find(|(_, stream)| {
-                    stream.file_offset == wrapper.zlib_offset
-                        && stream.consumed
-                            == cadmpeg_core::decode::u64_from_index(wrapper.compressed_byte_len)
-                })
-                .map(|(stream_ordinal, stream)| SegmentStreamCandidate {
-                    wrapper,
-                    slot,
-                    stream_ordinal,
-                    stream_kind: stream.kind(),
-                })
+            let &(stream_ordinal, stream_kind) = by_span.get(&(
+                wrapper.zlib_offset,
+                cadmpeg_core::decode::u64_from_index(wrapper.compressed_byte_len),
+            ))?;
+            Some(SegmentStreamCandidate {
+                wrapper,
+                slot,
+                stream_ordinal,
+                stream_kind,
+            })
         })
 }
 
@@ -219,15 +221,22 @@ pub(crate) fn written_bindings(
         .collect())
 }
 
+fn sole_binding(
+    bindings: &[SegmentBodyBinding],
+    pred: impl Fn(&SegmentBodyBinding) -> bool,
+) -> Option<&SegmentBodyBinding> {
+    let mut matches = bindings.iter().filter(|binding| pred(binding));
+    let binding = matches.next()?;
+    matches.next().is_none().then_some(binding)
+}
+
 pub(super) fn unique_segment_body_binding(
     object_index: u32,
     bindings: &[SegmentBodyBinding],
 ) -> Option<&SegmentBodyBinding> {
-    let mut matches = bindings.iter().filter(|binding| {
+    sole_binding(bindings, |binding| {
         binding.body_object_index == object_index || binding.body_alias_object_index == object_index
-    });
-    let binding = matches.next()?;
-    matches.next().is_none().then_some(binding)
+    })
 }
 
 /// Return one segment body binding whose alias identity is unique.
@@ -246,11 +255,9 @@ pub(super) fn unique_segment_body_alias_binding(
     {
         return None;
     }
-    let mut matches = bindings
-        .iter()
-        .filter(|binding| binding.body_alias_object_index == object_index);
-    let binding = matches.next()?;
-    matches.next().is_none().then_some(binding)
+    sole_binding(bindings, |binding| {
+        binding.body_alias_object_index == object_index
+    })
 }
 
 /// Unambiguous terminal status of one segment-bound body image.
@@ -290,6 +297,7 @@ pub(super) struct BodyLineageInputs<'inputs> {
     pub(super) labels: &'inputs [FeatureOperationLabel],
     pub(super) references: &'inputs [FeatureBodyReference],
     pub(super) data_block_uses: &'inputs [FeatureBodyDataBlockUse],
+    pub(super) segment_uses: &'inputs [crate::native::features::FeatureBodySegmentUse],
     pub(super) data_blocks: &'inputs [DataBlock],
     pub(super) booleans: &'inputs [FeatureBooleanOperation],
     pub(super) operands: &'inputs [FeatureOperationBodyOperand],
@@ -304,6 +312,7 @@ fn terminal_feature_body_indices(
         labels,
         references,
         data_block_uses,
+        segment_uses,
         data_blocks,
         booleans,
         operands,
@@ -311,31 +320,31 @@ fn terminal_feature_body_indices(
         inputs,
     } = body_lineage_inputs;
 
+    let referenced_labels: BTreeSet<&str> = references
+        .iter()
+        .map(|reference| reference.operation_label.as_str())
+        .collect();
+    let boolean_labels: BTreeSet<&str> = booleans
+        .iter()
+        .map(|operation| operation.operation_label.as_str())
+        .collect();
     if labels.iter().any(|label| {
-        label.value == "DELETE"
-            && !references
-                .iter()
-                .any(|reference| reference.operation_label == label.id)
+        (label.value == "DELETE" && !referenced_labels.contains(label.id.as_str()))
+            || (matches!(label.value.as_str(), "UNITE" | "SUBTRACT" | "INTERSECT")
+                && !boolean_labels.contains(label.id.as_str()))
     }) {
         return None;
     }
 
-    let offset_store_references = data_block_uses
-        .iter()
-        .map(|use_| use_.feature_body_reference.as_str())
-        .collect::<BTreeSet<_>>();
-    let offset_store_operations =
-        crate::native::features::feature_input_store_operations(inputs, data_blocks);
-    let unique_references = crate::native::features::unique_feature_body_references(references);
-    let mut object_references = Vec::new();
-    for (_, reference) in unique_references {
-        if offset_store_references.contains(reference.id.as_str())
-            || offset_store_operations.contains(reference.operation_label.as_str())
-        {
-            continue;
-        }
-        object_references.push(reference);
-    }
+    let object_references: Vec<_> = crate::native::features::segment_body_references(
+        references,
+        data_block_uses,
+        segment_uses,
+        inputs,
+        data_blocks,
+    )
+    .into_values()
+    .collect();
     if object_references.is_empty() && bindings.is_empty() {
         return None;
     }
@@ -481,16 +490,7 @@ pub(super) enum BooleanOffsetStoreResolution {
     Unresolved,
 }
 
-pub(super) fn boolean_offset_store_resolution(
-    operation: &FeatureBooleanOperation,
-    data_blocks: &[DataBlock],
-) -> BooleanOffsetStoreResolution {
-    let participant_count = operation.tools.len() + 1;
-    let participants = std::iter::once(operation.target.token.value())
-        .chain(operation.tools.iter().map(|token| token.token.value()));
-    let mut has_offset_store_evidence = false;
-    let mut resolved_count = 0usize;
-    let mut section_ordinal = None;
+pub(super) fn offset_store_columns(data_blocks: &[DataBlock]) -> BTreeMap<u32, Option<&DataBlock>> {
     let mut columns = BTreeMap::new();
     for block in data_blocks
         .iter()
@@ -498,6 +498,19 @@ pub(super) fn boolean_offset_store_resolution(
     {
         cadmpeg_core::decode::insert_unique(&mut columns, block.block_ordinal, block);
     }
+    columns
+}
+
+pub(super) fn boolean_offset_store_resolution(
+    operation: &FeatureBooleanOperation,
+    columns: &BTreeMap<u32, Option<&DataBlock>>,
+) -> BooleanOffsetStoreResolution {
+    let participant_count = operation.tools.len() + 1;
+    let participants = std::iter::once(operation.target.token.value())
+        .chain(operation.tools.iter().map(|token| token.token.value()));
+    let mut has_offset_store_evidence = false;
+    let mut resolved_count = 0usize;
+    let mut section_ordinal = None;
     let mut complete = BTreeMap::new();
     for object_index in participants {
         let Some(block) = columns.get(&object_index) else {
@@ -527,11 +540,12 @@ fn segment_boolean_operation_labels(
     booleans: &[FeatureBooleanOperation],
     data_blocks: &[DataBlock],
 ) -> BTreeSet<String> {
+    let columns = offset_store_columns(data_blocks);
     let mut labels = BTreeSet::new();
 
     for operation in booleans {
         if !matches!(
-            boolean_offset_store_resolution(operation, data_blocks),
+            boolean_offset_store_resolution(operation, &columns),
             BooleanOffsetStoreResolution::None
         ) {
             continue;
@@ -579,6 +593,32 @@ pub(super) fn body_alias_roots(bindings: &[SegmentBodyBinding]) -> BTreeMap<u32,
     roots
 }
 
+pub(super) fn om_sections_by_offset<'a>(
+    framed: Vec<(
+        crate::container::entry_ref::EntryRef<'a>,
+        crate::om::Section<'a>,
+    )>,
+) -> BTreeMap<
+    u64,
+    (
+        crate::container::entry_ref::EntryRef<'a>,
+        crate::om::Section<'a>,
+    ),
+> {
+    let mut sections = BTreeMap::new();
+    for (entry, section) in framed {
+        let Some(offset) = entry
+            .file_span()
+            .map_or(0, |(base, _)| base)
+            .checked_add(cadmpeg_core::decode::u64_from_index(section.offset))
+        else {
+            continue;
+        };
+        sections.entry(offset).or_insert((entry, section));
+    }
+    sections
+}
+
 pub(super) fn segment_om_links(
     container: &Container,
 ) -> Result<Vec<SegmentOmLink>, cadmpeg_core::CodecError> {
@@ -586,13 +626,12 @@ pub(super) fn segment_om_links(
         return Ok(Vec::new());
     };
     let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
-    let sections = container.om_sections()?;
-    let roles: BTreeMap<_, _> = sections
-        .iter()
-        .filter(|(candidate, _)| candidate.name == entry.name)
-        .map(|(_, section)| (section.offset, classify_om_schema_role(section)))
-        .collect();
-    let role_at = |offset| roles.get(&offset).copied();
+    let sections = om_sections_by_offset(container.om_sections()?);
+    let role_at = |offset: usize| {
+        let absolute = entry_offset.checked_add(u64::try_from(offset).ok()?)?;
+        let (_, section) = sections.get(&absolute)?;
+        Some(classify_om_schema_role(section))
+    };
     let mut links = Vec::new();
     for (row_ordinal, row) in index.rows().enumerate() {
         for (slot, relative) in [
@@ -947,6 +986,7 @@ mod tests {
             labels,
             references: &[],
             data_block_uses: &[],
+            segment_uses: &[],
             data_blocks: &[],
             booleans: &[],
             operands: &[],
@@ -1142,6 +1182,30 @@ mod tests {
     }
 
     #[test]
+    fn feature_body_lineage_is_unresolved_when_boolean_has_no_read_operands() {
+        let label = |ordinal: u32, value| numbered_label(ordinal, value, 2 - u64::from(ordinal));
+        let labels = [
+            label(2, "SUBTRACT"),
+            label(1, "EXTRUDE"),
+            label(0, "EXTRUDE"),
+        ];
+        let references = [
+            body_reference("operation#0", 10, 0),
+            body_reference("operation#1", 20, 0),
+        ];
+
+        assert!(
+            super::terminal_feature_body_indices(&super::BodyLineageInputs {
+                references: &references,
+                booleans: &[],
+                ..lineage_inputs(&labels, &[])
+            })
+            .is_none(),
+            "Boolean label without read operands must leave body lineage unresolved"
+        );
+    }
+
+    #[test]
     fn later_boolean_target_write_supersedes_earlier_consumption() {
         let label = |ordinal: u32| numbered_label(ordinal, "UNITE", 1 - u64::from(ordinal));
         let labels = [label(1), label(0)];
@@ -1214,11 +1278,9 @@ mod tests {
 
     #[test]
     fn feature_body_lineage_excludes_offset_store_reference_collisions() {
-        use crate::native::features::FeatureBodyDataBlockUse;
-
         let labels = [operation_label("operation#delete", "DELETE")];
         let references = [body_reference("operation#delete", 11, 0)];
-        let data_block_uses = [FeatureBodyDataBlockUse {
+        let data_block_uses = [crate::native::features::FeatureBodyDataBlockUse {
             id: "data-block-use#11".to_string(),
             feature_body_reference: references[0].id.clone(),
             data_block: "block#11".to_string(),
@@ -1361,6 +1423,68 @@ mod tests {
                 ..lineage_inputs(&labels, &bindings)
             },
             &[20, 30],
+        );
+    }
+
+    #[test]
+    fn bridged_segment_reference_with_data_block_use_is_kept_in_terminal_lineage() {
+        let labels = [numbered_label(0, "EXTRUDE", 0)];
+        let references = [numbered_body_10_reference(0)];
+        let data_block_uses = [crate::native::features::FeatureBodyDataBlockUse {
+            id: "use#0".to_owned(),
+            feature_body_reference: "reference#0".to_owned(),
+            data_block: "nx:om-data-blocks-0:block#10".to_owned(),
+        }];
+        let segment_uses = [crate::native::features::FeatureBodySegmentUse {
+            id: "seg-use#0".to_owned(),
+            feature_body_reference: "reference#0".to_owned(),
+            segment_body_binding: "binding#0".to_owned(),
+        }];
+        assert_terminal_bodies(
+            &super::BodyLineageInputs {
+                references: &references,
+                data_block_uses: &data_block_uses,
+                segment_uses: &segment_uses,
+                ..lineage_inputs(&labels, &[])
+            },
+            &[10],
+        );
+    }
+
+    #[test]
+    fn segment_om_links_and_index_agree_with_duplicate_ug_part_entries() {
+        let first_section = size_framed_om_section();
+        let mut second_section = size_framed_om_section();
+        let old = b"UGS::FEATURE_RECORD";
+        let new = b"UGS::Solid::Topol";
+        let at = cadmpeg_core::bytes::find(&second_section, old).expect("feature class");
+        second_section[at - 1] = u8::try_from(new.len() + 1).expect("class length fits u8");
+        second_section.splice(at..at + old.len(), new.iter().copied());
+        let payload_len =
+            u32::try_from(second_section.len() - 16).expect("synthetic OM section length");
+        second_section[8..12].copy_from_slice(&payload_len.to_be_bytes());
+        let make_payload = |section: Vec<u8>| {
+            let mut payload = Vec::new();
+            for word in [32u32, 9, 11, 1, 1, 24] {
+                payload.extend_from_slice(&word.to_le_bytes());
+            }
+            payload.resize(32, 0);
+            payload.extend(section);
+            payload
+        };
+        let file = crate::test_support::test_prt::prt_with_named_payloads(&[
+            ("/Root/UG_PART/UG_PART", make_payload(first_section)),
+            ("/Root/UG_PART/UG_PART", make_payload(second_section)),
+        ]);
+        let container = crate::container::scan_bytes(file).unwrap();
+        let links = super::segment_om_links(&container).unwrap();
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].schema_role, OmSchemaRole::FeatureHistory);
+        let sections = super::om_sections_by_offset(container.om_sections().unwrap());
+        let (_, section) = sections.get(&links[0].location.section_offset()).unwrap();
+        assert_eq!(
+            super::classify_om_schema_role(section),
+            OmSchemaRole::FeatureHistory
         );
     }
 }

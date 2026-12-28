@@ -15,7 +15,8 @@ use tempfile::tempdir;
 use cadmpeg_test_support::compound::compound_fixture;
 
 use crate::binary_support::{
-    assert_refused, cadmpeg, forced_overwrite, success_json, success_stdout,
+    assert_inspect_envelope, assert_inspect_input_limit, assert_refused, cadmpeg, forced_overwrite,
+    success_json, success_stdout,
 };
 
 fn write(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
@@ -650,9 +651,7 @@ fn container_json_lists_entries_under_the_envelope() {
     let archive = extract_fixture(dir.path());
     let value =
         success_json(cadmpeg().args(["inspect", "container", "--json", archive.to_str().unwrap()]));
-    assert_eq!(value["command"], "inspect");
-    assert_eq!(value["subcommand"], "container");
-    assert!(value["generator"].as_str().unwrap().starts_with("cadmpeg "));
+    assert_inspect_envelope(&value, "container");
     assert_eq!(value["container_kind"], "zip");
     let entries = value["entries"].as_array().unwrap();
     assert_eq!(entries.len(), 2);
@@ -678,8 +677,7 @@ fn container_lists_cfb_directory_rows() {
 
     let value =
         success_json(cadmpeg().args(["inspect", "container", "--json", file.to_str().unwrap()]));
-    assert_eq!(value["command"], "inspect");
-    assert_eq!(value["subcommand"], "container");
+    assert_inspect_envelope(&value, "container");
     assert_eq!(value["container_kind"], "cfb");
 }
 
@@ -749,9 +747,7 @@ fn find_json_emits_the_envelope() {
         "0",
         "--json",
     ]));
-    assert_eq!(value["command"], "inspect");
-    assert_eq!(value["subcommand"], "find");
-    assert!(value["generator"].as_str().unwrap().starts_with("cadmpeg "));
+    assert_inspect_envelope(&value, "find");
     assert_eq!(value["hits"], cadmpeg_core::json!([4, 14]));
     assert_eq!(value["truncated"], false);
 }
@@ -887,13 +883,11 @@ fn cmp_on_differing_zip_archives_exits_one_in_text_and_json() {
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
     let value: serde_json::Value = json::from_slice(&output.stdout).unwrap();
-    assert_eq!(value["command"], "inspect");
-    assert_eq!(value["subcommand"], "cmp");
+    assert_inspect_envelope(&value, "cmp");
     assert_eq!(value["mode"], "members");
     assert_eq!(value["status"], "ok");
     assert!(value["refusal"].is_null());
     assert_eq!(value["ir_version"], cadmpeg_ir::IR_VERSION);
-    assert!(value["generator"].as_str().unwrap().starts_with("cadmpeg "));
     assert_eq!(value["container_kind"], "zip");
     assert_eq!(value["identical"], false);
     assert_eq!(value["unchanged_count"], 1);
@@ -991,28 +985,8 @@ fn cmp_on_mixed_kinds_compares_bytes_and_a_broken_container_names_the_file() {
 
 #[test]
 fn cmp_json_refuses_over_the_input_limit_and_names_the_file() {
-    let dir = tempdir().unwrap();
-    let input = write(dir.path(), "input.bin", b"12345");
-    let output = cadmpeg()
-        .args([
-            "inspect",
-            "cmp",
-            input.to_str().unwrap(),
-            input.to_str().unwrap(),
-            "--json",
-            "--max-input-bytes",
-            "4",
-        ])
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(2));
-    let value: serde_json::Value = json::from_slice(&output.stdout).unwrap();
-    assert_eq!(value["command"], "inspect");
-    assert_eq!(value["subcommand"], "cmp");
-    assert_eq!(value["status"], "failed");
-    assert_eq!(value["refusal"]["code"], "resource_limit");
-    assert_eq!(value["ir_version"], cadmpeg_ir::IR_VERSION);
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let (_, stderr) =
+        assert_inspect_input_limit("cmp", |file| vec![file.to_owned(), file.to_owned()]);
     assert!(stderr.contains("input.bin"), "{stderr}");
 }
 
@@ -1040,14 +1014,13 @@ fn find_strings_and_extract_refuse_over_the_input_limit() {
         assert!(stderr.contains("input.bin"), "{args:?}: {stderr}");
     }
     assert!(!extracted.exists());
-    let output = cadmpeg()
-        .args(["inspect", "find", file, "123", "--encoding", "ascii"])
-        .args(["--json", "--max-input-bytes", "4"])
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(2));
-    let value: serde_json::Value = json::from_slice(&output.stdout).unwrap();
-    assert_eq!(value["subcommand"], "find");
-    assert_eq!(value["refusal"]["code"], "resource_limit");
+    let (value, _) = assert_inspect_input_limit("find", |file| {
+        vec![
+            file.to_owned(),
+            "123".to_owned(),
+            "--encoding".to_owned(),
+            "ascii".to_owned(),
+        ]
+    });
     assert_eq!(value["refusal"]["resource"]["limit"], 4);
 }

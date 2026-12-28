@@ -65,26 +65,15 @@ pub(crate) fn summary(
             }
         }
     }
-    let recovery = crate::dialect::DialectRecovery::of(container);
-    let matched = recovery.classify();
+    let classified = crate::dialect::classify_container(container)?;
     let skipped = container.streams.damaged().collect::<Vec<_>>();
     let mut losses = deviation_losses(&container.snapshot, &skipped);
     let mut parts = container.give_ups(ctx, true)?;
     parts.extend(container.protein.read_instances(ctx)?.give_ups(ctx)?);
     parts.extend(crate::drawing::inventory(ctx, container, None)?.section_give_ups(ctx, true)?);
     losses.extend(parts.iter().map(GivenUpPart::loss));
-    if let Some(loss) = crate::dialect::dialect_loss(&matched, &recovery) {
-        losses.push(loss);
-    }
-    let dialects = crate::dialect::layers(&matched, &container.rse.active_carrier)?;
-    if let Some(kernel) = dialects
-        .iter()
-        .find(|matched| matched.format() == cadmpeg_asm::dialect::registry_ids::FORMAT)
-    {
-        if let Some(loss) = crate::dialect::kernel_dialect_loss(kernel) {
-            losses.push(loss);
-        }
-    }
+    losses.extend(classified.losses);
+    let dialects = classified.layers;
     let note = format!(
         "CFB v{} with {} RSe segment pair(s) and {} versioned database(s)",
         container.snapshot.major_version(),

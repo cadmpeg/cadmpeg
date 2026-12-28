@@ -21,11 +21,11 @@ use cadmpeg_ir::geometry::{
     SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
-    BodyId, CurveId, EdgeId, Identity, IdentityKeyTail, PcurveId, ProceduralCurveId,
+    BodyId, CurveId, EdgeId, Identity, IdentityKeyTail, PcurveId, PointId, ProceduralCurveId,
     ProceduralSurfaceId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::topology::shell_components::{Join, ShellArenas};
-use cadmpeg_ir::topology::{BodyKind, Coedge, Edge, EdgeCarrier, Loop, Shell};
+use cadmpeg_ir::topology::{BodyKind, Coedge, Edge, EdgeCarrier, Loop, Shell, Vertex};
 
 use super::super::construction::{
     curve_has_record, surface_has_record, CarrierId, SurfaceCurveRecord, SurfaceRecord,
@@ -192,7 +192,8 @@ fn detached_constructions(
         })
         .map(|procedural| procedural.id.clone())
         .collect();
-    let kinds: BTreeMap<CurveId, String> = ir
+    let records = TopologyRecords::new(&ir.geometry);
+    let kinds: BTreeMap<CurveId, &'static str> = ir
         .geometry
         .curves
         .iter()
@@ -202,7 +203,7 @@ fn detached_constructions(
                 cache: Some(_),
             } if naming.contains(construction) => Some((
                 curve.id.clone(),
-                describe::procedural_curve_kind(ir, construction),
+                describe::procedural_curve_kind(&records, construction),
             )),
             _ => None,
         })
@@ -220,7 +221,7 @@ fn detached_constructions(
             reduced.push(ReducedProcedural {
                 carrier: CarrierFamily::Curve,
                 id: curve.id.to_string(),
-                construction: kind.clone(),
+                construction: (*kind).to_owned(),
             });
         }
     }
@@ -308,17 +309,18 @@ pub(super) fn without_opaque_carriers(ir: Cow<'_, CadIr>) -> OpaqueRewrite<'_> {
                 .procedural_construction()
                 .is_some_and(|construction| opaque.curve_constructions.contains(construction))
         });
+        let records = TopologyRecords::new(&ir.geometry);
         let derived: Vec<OmittedCarrier> = derived_surfaces
             .map(|surface| OmittedCarrier {
                 carrier: CarrierFamily::Surface,
                 id: surface.id.to_string(),
-                kind: describe::surface_kind(&ir, &surface.geometry),
+                kind: describe::surface_kind(&records, &surface.geometry),
                 reason: OmissionReason::NoRecordFamily,
             })
             .chain(derived_curves.map(|curve| OmittedCarrier {
                 carrier: CarrierFamily::Curve,
                 id: curve.id.to_string(),
-                kind: describe::curve_kind(&ir, &curve.geometry),
+                kind: describe::curve_kind(&records, &curve.geometry),
                 reason: OmissionReason::NoRecordFamily,
             }))
             .collect();
@@ -329,15 +331,10 @@ pub(super) fn without_opaque_carriers(ir: Cow<'_, CadIr>) -> OpaqueRewrite<'_> {
             .filter(|face| opaque.surfaces.contains(&face.surface))
             .map(|face| OmittedFace {
                 face: face.id.to_string(),
-                kind: ir
-                    .geometry
-                    .surfaces
-                    .iter()
-                    .find(|surface| surface.id == face.surface)
-                    .map_or_else(
-                        || "unresolved".to_owned(),
-                        |surface| describe::surface_kind(&ir, &surface.geometry),
-                    ),
+                kind: records.surfaces(face.surface.as_str()).map_or_else(
+                    || "unresolved".to_owned(),
+                    |surface| describe::surface_kind(&records, &surface.geometry),
+                ),
             })
             .collect();
         let edges: Vec<EdgeId> = ir
@@ -495,10 +492,20 @@ fn omit_faces(ir: &mut CadIr, surfaces: &BTreeSet<SurfaceId>) -> OpaqueOmission 
         .chain(edges.iter().flat_map(Edge::vertices))
         .filter(|vertex| !used_vertices.contains(vertex))
         .collect();
-    let vertices = model.vertices.len();
-    model
+    let removed_vertices: Vec<Vertex> = model
         .vertices
-        .retain(|vertex| !omitted_vertices.contains(&vertex.id));
+        .extract_if(.., |vertex| omitted_vertices.contains(&vertex.id))
+        .collect();
+    let used_points: BTreeSet<&PointId> =
+        model.vertices.iter().map(|vertex| &vertex.point).collect();
+    let omitted_points: BTreeSet<&PointId> = removed_vertices
+        .iter()
+        .map(|vertex| &vertex.point)
+        .filter(|point| !used_points.contains(point))
+        .collect();
+    model
+        .points
+        .retain(|point| !omitted_points.contains(&point.id));
     let used_pcurves: BTreeSet<&PcurveId> = pcurves(&model.coedges, &model.loops).collect();
     let omitted_pcurves: BTreeSet<&PcurveId> = pcurves(&left_out.coedges, &left_out.loops)
         .filter(|pcurve| !used_pcurves.contains(pcurve))
@@ -514,7 +521,7 @@ fn omit_faces(ir: &mut CadIr, surfaces: &BTreeSet<SurfaceId>) -> OpaqueOmission 
             .map(|body| body.id.to_string())
             .collect(),
         omitted_edges: edges.len(),
-        omitted_vertices: vertices - model.vertices.len(),
+        omitted_vertices: removed_vertices.len(),
         omitted_pcurve_uses: left_out
             .coedges
             .iter()

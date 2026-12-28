@@ -12,6 +12,7 @@ use cadmpeg_core::decode::View;
 
 use super::is_class_token;
 use super::lane_objects::{declared, from_object, DECLARATION_PREFIX};
+use crate::carchive::rules::feature::is_version;
 use crate::layout::{
     corner_relief_bend_component as component, corner_relief_round_parameters as round,
     corner_relief_round_parameters_long as round_long, corner_relief_square_parameters as square,
@@ -32,10 +33,6 @@ const ENDS_PER_CORNER: u16 = 2;
 const COUNT_BYTES: usize = 2;
 /// The greatest size, in metres, that a relief states.
 const SIZE_CEILING: f64 = 1.0;
-/// The range of the version number of a component, and the number that
-/// divides each of them (§2.3).
-const VERSIONS: std::ops::RangeInclusive<u32> = 7000..=40000;
-const VERSION_STEP: u32 = 100;
 
 /// The shape and the size, in metres, of a relief's cut.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -235,9 +232,8 @@ fn bend_at(ends: &[u8], at: usize) -> Option<u32> {
         && View::u16_le_at(ends, at + component::FORM)? == component::FORM_VALUE
         && zeros(component::ZEROS_FIRST, component::FF_RUN)
         && zeros(component::ZEROS_SECOND, component::VERSION)
-        && VERSIONS.contains(&version)
-        && version % VERSION_STEP == 0)
-        .then(|| View::u32_le_at(ends, at + component::FEATURE))?
+        && is_version(version))
+    .then(|| View::u32_le_at(ends, at + component::FEATURE))?
 }
 
 #[cfg(test)]

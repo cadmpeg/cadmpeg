@@ -299,6 +299,8 @@ pub(crate) enum StepLossCode {
     PmiPresentationElementOmitted,
     CalloutVisibilityMixed,
     PmiAngleSelectionUnparsed,
+    PmiPresentationUnchecked,
+    PmiPresentationTextConflict,
 }
 }
 
@@ -571,6 +573,8 @@ impl StepLossCode {
             Self::PmiPresentationElementOmitted => "pmi.presentation-element-omitted",
             Self::CalloutVisibilityMixed => "pmi.callout-visibility-mixed",
             Self::PmiAngleSelectionUnparsed => "pmi.angle-selection-unparsed",
+            Self::PmiPresentationUnchecked => "pmi.presentation-unchecked",
+            Self::PmiPresentationTextConflict => "pmi.presentation-text-conflict",
         }
     }
 
@@ -877,7 +881,9 @@ impl StepLossCode {
             | Self::PmiDimensionPathOmitted
             | Self::PmiPresentationElementOmitted
             | Self::CalloutVisibilityMixed
-            | Self::PmiAngleSelectionUnparsed => LossTaxonomy::PmiOmitted,
+            | Self::PmiAngleSelectionUnparsed
+            | Self::PmiPresentationUnchecked
+            | Self::PmiPresentationTextConflict => LossTaxonomy::PmiOmitted,
             Self::DocumentAssetOmitted => LossTaxonomy::AssetNotTransferred,
             Self::OccurrenceExternalProduct | Self::ContainerRootExcluded => {
                 LossTaxonomy::AssemblyComponentsExternal
@@ -1211,6 +1217,8 @@ mod tests {
                 "pmi.presentation-element-omitted",
                 "pmi.callout-visibility-mixed",
                 "pmi.angle-selection-unparsed",
+                "pmi.presentation-unchecked",
+                "pmi.presentation-text-conflict",
             ]
         );
     }

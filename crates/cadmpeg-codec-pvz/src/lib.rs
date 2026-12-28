@@ -35,7 +35,6 @@ mod brep;
 mod decode;
 mod detect;
 mod dialect;
-mod gzip;
 mod ids;
 mod inspect;
 /// Byte-offset constants generated from `docs/layouts/creo_view_pvz.toml`.

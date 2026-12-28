@@ -174,3 +174,55 @@ fn named_torus_prototype_decodes_positive_dict_head_local_system() {
         ([1.0, 2.0, 3.0], [0.0, 0.0, 1.0], [cos_s, small, 0.0]),
     );
 }
+
+#[test]
+fn named_torus_prototype_decodes_0x52_slot_zero_and_18_e5_0f_tail() {
+    let s = f64::from_be_bytes([0x3f, 0xc4, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00]);
+    let c = (1.0 - s * s).sqrt();
+    let c_bytes = c.to_be_bytes();
+    assert_eq!(c_bytes[0..2], [0x3f, 0xef]);
+
+    let mut body = vec![0xf9, 4, 3];
+    // slot 0: 0x52 (0x3fc4) = s
+    body.extend_from_slice(&[0x52, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00]);
+    // slot 1: 0x7a (0x3fef) = c
+    body.push(0x7a);
+    body.extend_from_slice(&c_bytes[2..]);
+    // slot 2: 0.0
+    body.push(0x18);
+    // slot 3: 0xc2 (0xbfef) = -c
+    body.push(0xc2);
+    body.extend_from_slice(&c_bytes[2..]);
+    // slot 4: 0x52 (0x3fc4) = s
+    body.extend_from_slice(&[0x52, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00]);
+    // slots 5..8: 0.0, 0.0, 0.0, 1.0
+    body.extend_from_slice(&[0x18, 0xe5, 0x0f]);
+    // slots 9..11: origin [4.0, 5.0, 6.0] via 0x2d (ieee8 0x40)
+    for value in [4.0_f64, 5.0, 6.0] {
+        let bytes = value.to_be_bytes();
+        body.push(0x2d);
+        body.extend_from_slice(&bytes[1..]);
+    }
+
+    let mut torus = record([0.0; 12]);
+    torus.parameters[0].value = SurfaceNamedValue::Opaque(Vec::new());
+    torus.parameters[0].body = body;
+    assert_analytic_frame(&torus, ([4.0, 5.0, 6.0], [0.0, 0.0, 1.0], [s, -c, 0.0]));
+
+    // Truncated 0x52 payload must be refused without emitting a frame.
+    let cache = crate::scalar::ScalarCache::default();
+    assert_eq!(
+        crate::scalar::decode_named_local_system_coordinate(&[0x52, 0x20, 0x00], 0, 0, &cache),
+        None
+    );
+    let mut truncated = record([0.0; 12]);
+    truncated.parameters[0].value = SurfaceNamedValue::Opaque(Vec::new());
+    truncated.parameters[0].body = vec![0xf9, 4, 3, 0x52, 0x20, 0x00];
+    let mut losses = Vec::new();
+    let frame = crate::decode::with_service_context(|ctx| {
+        super::super::prototype_analytic_local_frame(ctx, &truncated, 9, &mut losses)
+    })
+    .expect("bounded truncated frame");
+    assert_eq!(frame, None);
+    assert!(losses.is_empty());
+}

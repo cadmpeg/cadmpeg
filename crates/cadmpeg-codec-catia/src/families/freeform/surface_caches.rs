@@ -273,7 +273,7 @@ fn boundary_points(
             let [low, high] = range.get();
             for step in 1..EDGE_STEPS {
                 let fraction = f64::from(step) / f64::from(EDGE_STEPS);
-                let point = cadmpeg_ir::eval::decode::curve_point_solved(
+                let point = cadmpeg_ir::eval::decode::curve_point(
                     ctx,
                     curve,
                     low + (high - low) * fraction,

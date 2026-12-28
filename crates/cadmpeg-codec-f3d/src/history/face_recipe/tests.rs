@@ -586,3 +586,37 @@ fn mixed_nodes_side_candidates_is_linear_in_prefix_not_remaining_len() {
     assert_eq!(candidates[0].0 .1, Vec::<i32>::new());
     assert!(!budget.exhausted());
 }
+
+#[test]
+fn a_plain_recipe_matches_an_open_fan_at_a_sheet_boundary_vertex() {
+    let index = index_of_loops(
+        &[
+            (10, 1, 2),
+            (11, 2, 3),
+            (12, 3, 1),
+            (13, 3, 4),
+            (14, 4, 1),
+            (15, 4, 1),
+        ],
+        &[(100, &[10, 11, 12]), (101, &[12, 13, 14]), (102, &[14, 15])],
+    );
+    let side = |vals: &[i32]| {
+        cadmpeg_f3d_native::records::topology::edge_recipe::DesignTopologyRecipeSide {
+            header_value: vals[0],
+            scalars: vals[1..].to_vec(),
+            payload_prefix: vec![0],
+            entries: Vec::new(),
+        }
+    };
+    let node = cadmpeg_f3d_native::records::topology::face::DesignFaceRecipeStructure {
+        root: 0,
+        prelude: [1, 2],
+        sides: vec![side(&[0, 1]), side(&[0, 1, 2])],
+        postlude_value: None,
+    };
+    let lanes: Vec<cadmpeg_f3d_native::history_records::fast_map::FastSet<i64>> = [100, 101, 102]
+        .into_iter()
+        .map(|f| std::iter::once(f).collect())
+        .collect();
+    assert!(index.node_matches(&node, 12, &lanes, super::ClauseDirection::Either));
+}

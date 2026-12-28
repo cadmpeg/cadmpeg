@@ -8,6 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use cadmpeg_asm::kernel_header::KernelFamily;
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::{
     decode::{unique_entries, unique_index, DecodeContext, View},
@@ -129,9 +130,7 @@ pub(in crate::feature) enum Surface {
     },
 }
 
-const EPS_CYLINDER_SINE: f64 = 1e-9;
-const EPS_THREAD_DIAMETER_MM: f64 = 1e-6;
-const EPS_CONE_RATIO: f64 = 1e-9;
+use crate::units::{EPS_COARSE, EPS_EXACT};
 
 pub(super) fn parse(
     ctx: &DecodeContext<'_>,
@@ -296,7 +295,7 @@ pub(super) fn links(
 
 fn is_surface(record: &Record, kind: &str) -> bool {
     record.head() == kind
-        || (super::edge_selection::history_section(&record.name)
+        || (KernelFamily::of_history_section_end(&record.name).is_some()
             && matches!(record.tokens.first(), Some(Token::Ident(name)) if name == kind))
 }
 
@@ -325,7 +324,7 @@ fn classify_surface(face: &Record, by_index: &HashMap<i64, Option<&Record>>) -> 
     else {
         return Surface::Other;
     };
-    if ratio.is_finite() && (ratio - 1.0).abs() > EPS_CONE_RATIO {
+    if ratio.is_finite() && (ratio - 1.0).abs() > EPS_EXACT {
         return Surface::Other;
     }
     let radius = major.iter().map(|axis| axis * axis).sum::<f64>().sqrt();
@@ -343,11 +342,11 @@ fn classify_surface(face: &Record, by_index: &HashMap<i64, Option<&Record>>) -> 
 fn sample(face: &Record, by_index: &HashMap<i64, Option<&Record>>) -> Option<InlineSurface> {
     match classify_surface(face, by_index) {
         Surface::Plane => (),
-        Surface::Cone { sine, .. } if sine.abs() <= EPS_CYLINDER_SINE => (),
+        Surface::Cone { sine, .. } if sine.abs() <= EPS_EXACT => (),
         _ => return None,
     }
     let mut surface = surface_record(face, by_index)?.clone();
-    if super::edge_selection::history_section(&surface.name) {
+    if KernelFamily::of_history_section_end(&surface.name).is_some() {
         if let Some(Token::Ident(kind)) = surface.tokens.first() {
             surface.name = kind.to_string();
         }
@@ -397,7 +396,7 @@ fn surface_signature<'a>(
 
 fn is_face(record: &Record) -> bool {
     record.head() == "face"
-        || (super::edge_selection::history_section(&record.name)
+        || (KernelFamily::of_history_section_end(&record.name).is_some()
             && matches!(record.tokens.first(), Some(Token::Ident(name)) if name == "face"))
 }
 
@@ -662,12 +661,9 @@ fn thread_diameter(operation: &Operation) -> Option<f64> {
 
 fn thread_surface_admitted(surface: Surface, diameter: Option<f64>) -> bool {
     match surface {
-        Surface::Cone { sine, radius, .. } if sine.abs() > EPS_CYLINDER_SINE && radius > 0.0 => {
-            true
-        }
-        Surface::Cone { radius, .. } => diameter.is_none_or(|diameter| {
-            (2.0 * radius * MM_PER_CM - diameter).abs() <= EPS_THREAD_DIAMETER_MM
-        }),
+        Surface::Cone { sine, radius, .. } if sine.abs() > EPS_EXACT && radius > 0.0 => true,
+        Surface::Cone { radius, .. } => diameter
+            .is_none_or(|diameter| (2.0 * radius * MM_PER_CM - diameter).abs() <= EPS_COARSE),
         Surface::Plane | Surface::Other => false,
     }
 }
@@ -681,7 +677,7 @@ fn thread_tolerance_used(surface: Surface, diameter: Option<f64>) -> bool {
     else {
         return false;
     };
-    let cylinder = sine.abs() <= EPS_CYLINDER_SINE;
+    let cylinder = sine.abs() <= EPS_EXACT;
     (ratio.is_finite() && ratio != 1.0)
         || (cylinder && sine != 0.0)
         || (cylinder && diameter.is_some_and(|diameter| 2.0 * radius * MM_PER_CM != diameter))
