@@ -410,7 +410,7 @@ impl<'a, 'h> InvertedTouchIndex<'a, 'h> {
                 let cost = (hit_rank - lo + 1)
                     + (self.work_prefix[hit_rank] - self.work_prefix[lo])
                     + usize::from(hit_cost);
-                if cost <= work.remaining() && work.charge_by(cost) {
+                if work.charge_if_affordable(cost) {
                     return GapLookup::Found(
                         start_id,
                         states[self.order[hit_rank]].state_id,
@@ -438,7 +438,7 @@ impl<'a, 'h> InvertedTouchIndex<'a, 'h> {
                 );
             }
             let cost = (r_b - lo) + (self.work_prefix[r_b] - self.work_prefix[lo]);
-            if cost <= work.remaining() && work.charge_by(cost) {
+            if work.charge_if_affordable(cost) {
                 continue;
             }
             for rank in lo..r_b {
