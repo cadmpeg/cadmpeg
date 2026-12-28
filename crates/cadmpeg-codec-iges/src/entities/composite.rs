@@ -1909,7 +1909,7 @@ fn project_with_type_130_policy(
 
         if composite_transform.is_none() {
             ctx.charge_entities(1, "iges_geometry_composites")?;
-            let _attached = procedural_admission.add_curve(
+            let _attached = procedural_admission.add(
                 &mut ir.geometry,
                 &curve_id,
                 ProceduralCurve::new(

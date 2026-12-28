@@ -118,30 +118,25 @@ where
     T: Serialize + Sync + RecordWeight,
     S: Serializer,
 {
-    if T::HEAVY {
-        heavy_records(records, serializer)
-    } else {
-        records_with_config(
-            records.as_ref(),
-            serializer,
-            effective_workers(),
-            &STANDARD_ARENA,
-            T::weight,
-        )
-    }
+    records_by_weight(records, serializer, T::HEAVY)
 }
 
-pub(crate) fn heavy_records<V, T, S>(records: &V, serializer: S) -> Result<S::Ok, S::Error>
+pub(crate) fn records_by_weight<V, T, S>(
+    records: &V,
+    serializer: S,
+    heavy: bool,
+) -> Result<S::Ok, S::Error>
 where
     V: AsRef<[T]> + ?Sized,
     T: Serialize + Sync + RecordWeight,
     S: Serializer,
 {
+    let config = if heavy { &HEAVY_ARENA } else { &STANDARD_ARENA };
     records_with_config(
         records.as_ref(),
         serializer,
         effective_workers(),
-        &HEAVY_ARENA,
+        config,
         T::weight,
     )
 }

@@ -695,7 +695,7 @@ fn exact_boundary_pcurve_uses_trimmed_edge_parameter_range() {
     use crate::test_support::intersection::intersection_cube;
     use crate::xt::carrier::geometry_work::GeometryWorkBudget;
     use crate::xt::carrier::support_uv::CompletionLedger;
-    use crate::xt::emitted::evaluate::{pcurve_uv, surface_point};
+    use crate::xt::emitted::evaluate::finite;
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
     use cadmpeg_ir::geometry::CurveGeometry;
     use cadmpeg_ir::math::Point3;
@@ -816,8 +816,20 @@ fn exact_boundary_pcurve_uses_trimmed_edge_parameter_range() {
                 .unwrap()
                 .geometry;
             for (t, expected) in [(0.5, start_pt), (1.5, end_pt)] {
-                let uv = pcurve_uv(ctx, &pcurve.geometry, t).unwrap().unwrap().get();
-                let point = surface_point(ctx, surf, uv.u, uv.v).unwrap().unwrap().get();
+                let uv = finite(cadmpeg_ir::eval::decode::pcurve_uv(
+                    ctx,
+                    &pcurve.geometry,
+                    t,
+                ))
+                .unwrap()
+                .unwrap()
+                .get();
+                let point = finite(cadmpeg_ir::eval::decode::surface_point(
+                    ctx, surf, uv.u, uv.v,
+                ))
+                .unwrap()
+                .unwrap()
+                .get();
                 let err = Point3::distance(point, expected);
                 assert!(err <= 1.0e-5, "endpoint t={t} off by {err} mm");
             }
@@ -1333,7 +1345,7 @@ mod fin_endpoint_key_tests {
         blend_surf: &SurfaceId,
     ) -> CompactInputKey {
         let index = ModelIndex::new_model_only(ir);
-        let settled = rail_inputs::Samples::default();
+        let settled = rail_inputs::Samples::with_hasher(std::hash::BuildHasherDefault::default());
         let mut key = rail_inputs::support_compact_key(&index, &settled, blend_surf).unwrap();
         let pcurve = index
             .pcurves(

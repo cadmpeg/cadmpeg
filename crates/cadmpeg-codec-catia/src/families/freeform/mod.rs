@@ -204,7 +204,7 @@ pub(super) fn append_consolidated_revolutions(
         admission.charge()?;
         admission.charge()?;
         ir.geometry
-            .add_constructed_surface(
+            .add_constructed(
                 Surface::new(surface, geometry.clone().unwrap_or(unknown)),
                 ProceduralSurface::new(
                     procedural_id,
@@ -4000,9 +4000,9 @@ fn pcurve_lift_reaches_endpoints(
             Err(cadmpeg_ir::eval::EvaluationFailure::ResourceLimit(limit)) => return Err(limit),
             Err(_) => return Ok(None),
         };
-        match cadmpeg_ir::eval::decode::outer_refusal(
-            cadmpeg_ir::eval::decode::surface_point_solved(ctx, surface, uv.u, uv.v),
-        )? {
+        match cadmpeg_ir::eval::decode::outer_refusal(cadmpeg_ir::eval::decode::surface_point(
+            ctx, surface, uv.u, uv.v,
+        ))? {
             Ok(point) => Ok(Some(point.get())),
             Err(failure) => failure.non_finite(),
         }
@@ -5154,7 +5154,7 @@ mod tests {
         let loci = target_sites
             .iter()
             .map(|[u, v]| {
-                cadmpeg_ir::eval::decode::surface_point_solved(
+                cadmpeg_ir::eval::decode::surface_point(
                     cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
                     &target,
                     *u,
