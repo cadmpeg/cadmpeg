@@ -205,6 +205,7 @@ pub(crate) fn write_step_outcome_with_workers_and_pole_budget(
         context,
         WriteRun {
             workers,
+            collect_refs: false,
             pole_budget: Some(pole_budget),
         },
     )
@@ -213,6 +214,7 @@ pub(crate) fn write_step_outcome_with_workers_and_pole_budget(
 #[derive(Clone, Copy)]
 struct WriteRun {
     workers: usize,
+    collect_refs: bool,
     #[cfg(test)]
     pole_budget: Option<usize>,
 }
@@ -221,6 +223,7 @@ impl WriteRun {
     fn new(workers: usize) -> Self {
         Self {
             workers,
+            collect_refs: false,
             #[cfg(test)]
             pole_budget: None,
         }
@@ -307,6 +310,56 @@ pub(crate) fn write_step_outcome_overlay_sink(
     )
 }
 
+pub(crate) struct StepMemberRefs {
+    pub(crate) face_refs: HashMap<FaceId, u64>,
+    pub(crate) surface_refs: HashMap<cadmpeg_ir::ids::SurfaceId, u64>,
+}
+
+pub(crate) struct StepMemberWriteOutcome {
+    pub(crate) outcome: StepWriteOutcome,
+    pub(crate) refs: StepMemberRefs,
+}
+
+pub(crate) fn write_step_member_with_refs(
+    ir: &CadIr,
+    w: &mut Vec<u8>,
+    schema: StepSchema,
+    opts: &StepWriteOptions,
+    overlay: EdgeRecoveryOverlay,
+    context: &cadmpeg_core::decode::DecodeContext<'_>,
+) -> Result<StepMemberWriteOutcome, cadmpeg_core::CodecError> {
+    let extra_doc = (!overlay.extra_curves.is_empty()).then(|| {
+        let mut doc = CadIr::empty();
+        doc.tolerances = ir.tolerances;
+        doc.geometry.curves = overlay.extra_curves;
+        doc
+    });
+    let (outcome, refs) = write_step_outcome_core(
+        ir,
+        w,
+        schema,
+        opts,
+        OverlayInput {
+            recovered_edges: overlay.recovered_edges,
+            edge_overrides: &overlay.edge_overrides,
+            coedge_overrides: &overlay.coedge_overrides,
+            extra_curves_doc: extra_doc.as_ref(),
+        },
+        context,
+        WriteRun {
+            collect_refs: true,
+            ..WriteRun::new(cadmpeg_core::parallelism())
+        },
+    )?;
+    Ok(StepMemberWriteOutcome {
+        outcome,
+        refs: refs.unwrap_or(StepMemberRefs {
+            face_refs: HashMap::new(),
+            surface_refs: HashMap::new(),
+        }),
+    })
+}
+
 fn write_step_outcome_inner(
     ir: &CadIr,
     w: &mut (impl crate::writer::StepByteSink + ?Sized),
@@ -316,6 +369,18 @@ fn write_step_outcome_inner(
     context: &cadmpeg_core::decode::DecodeContext<'_>,
     run: WriteRun,
 ) -> Result<StepWriteOutcome, cadmpeg_core::CodecError> {
+    write_step_outcome_core(ir, w, schema, opts, overlay, context, run).map(|(outcome, _)| outcome)
+}
+
+fn write_step_outcome_core(
+    ir: &CadIr,
+    w: &mut (impl crate::writer::StepByteSink + ?Sized),
+    schema: StepSchema,
+    opts: &StepWriteOptions,
+    overlay: OverlayInput<'_>,
+    context: &cadmpeg_core::decode::DecodeContext<'_>,
+    run: WriteRun,
+) -> Result<(StepWriteOutcome, Option<StepMemberRefs>), cadmpeg_core::CodecError> {
     // STEP holds no cage, so a cage body is not written as an empty shell
     // either (§5.6); the cage's `geometry.subd-omitted` loss names both.
     let cage_bodies = cadmpeg_ir::codec::write::cage_bodies(ir);
@@ -393,6 +458,24 @@ fn write_step_outcome_inner(
     }
     b.drop_non_finite();
     b.note_written();
+    let refs = run.collect_refs.then(|| {
+        let mut face_refs = HashMap::with_capacity(b.face_step_refs.len());
+        for face in &ir.geometry.faces {
+            if let Some(r) = b.face_step_refs.get(face.id.as_str()) {
+                face_refs.insert(face.id.clone(), r.0);
+            }
+        }
+        let mut surface_refs = HashMap::with_capacity(b.surface_refs.len());
+        for surface in &ir.geometry.surfaces {
+            if let Some(ws) = b.surface_refs.get(surface.id.as_str()) {
+                surface_refs.insert(surface.id.clone(), ws.reference.0);
+            }
+        }
+        StepMemberRefs {
+            face_refs,
+            surface_refs,
+        }
+    });
     let (outcome, emitter) = b.finish();
 
     w.reserve_hint(
@@ -406,7 +489,7 @@ fn write_step_outcome_inner(
     emitter.write_data_with_workers(run.workers, w)?;
     writeln!(w, "ENDSEC;")?;
     writeln!(w, "END-ISO-10303-21;")?;
-    Ok(outcome)
+    Ok((outcome, refs))
 }
 
 fn without_dangling_occurrences(ir: &CadIr) -> (std::borrow::Cow<'_, CadIr>, Option<LossNote>) {
