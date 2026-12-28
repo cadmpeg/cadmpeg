@@ -9,13 +9,13 @@
 //! coordinates and map points and partials by the composed placement.
 
 use cadmpeg_ir::eval::foot::{surface_foot, FootAxis, FootJet, FootSearch};
-use cadmpeg_ir::eval::nurbs_domain_knots;
+use cadmpeg_ir::geometry::nurbs::nurbs_domain_knots;
 use cadmpeg_ir::geometry::nurbs::sides::{side_extent, side_gap};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
 use super::column::{span_basis_table, SpanBasis};
 use crate::cached_values::Placement;
@@ -416,7 +416,9 @@ impl<'ir> NurbsChart<'ir> {
             u,
             v,
             |uv| {
-                super::column::nurbs_surface_partials_fast_in_domain_with_hint(
+                super::column::nurbs_surface_fast_in_domain_with_hint::<
+                    super::column::PartialsContraction,
+                >(
                     eval,
                     self.surface,
                     uv,
@@ -478,7 +480,9 @@ impl<'ir> NurbsChart<'ir> {
             u,
             v,
             |uv| {
-                super::column::nurbs_surface_point_fast_in_domain_with_hint(
+                super::column::nurbs_surface_fast_in_domain_with_hint::<
+                    super::column::PointContraction,
+                >(
                     eval,
                     self.surface,
                     uv,

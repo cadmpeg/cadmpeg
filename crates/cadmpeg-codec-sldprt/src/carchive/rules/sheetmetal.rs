@@ -84,7 +84,7 @@ pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
         if let Some(at) = (r.p..r.p + FLAT_PATTERN_BODY_REACH)
             .find(|&q| isblob(r, q).unwrap_or(false) && r.eq(q + 10, &BLOB_MARK))
         {
-            r.p = at;
+            r.jump(at)?;
             body = super::sketch::blob(r)?;
         }
         let rest = r
@@ -95,7 +95,7 @@ pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
             return Ok(V::map([("n", n), ("body", body)]));
         }
         if let Some(at) = (r.p..r.p + FLAT_PATTERN_DATA_REACH).find(|&q| per_body_data_at(r, q)) {
-            r.p = at;
+            r.jump(at)?;
             let data = r.ptr(Some(&["moPerBodySheetMetalDataNew_c"]))?;
             return Ok(V::map([("n", n), ("body", body), ("data", V::from(data))]));
         }
@@ -469,4 +469,78 @@ pub(crate) fn flangeperedge(r: &mut Reader<'_>) -> Res<V> {
     r.skip(z);
     let geom = r.ptr(Some(&["moLinearEdgeGeom_c"]))?;
     Ok(V::map([("edge", V::from(edge)), ("geom", V::from(geom))]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::flatpattern;
+    use crate::test_support::carchive::{
+        declaration, named_feature_object, read_with_classes, AFTER_NAMED_OBJECT,
+    };
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    fn tag(id: u16) -> [u8; 2] {
+        (0x8000 | id).to_le_bytes()
+    }
+
+    #[test]
+    fn flatpattern_counts_declarations_in_bytes_skipped_before_data() {
+        let mut head = named_feature_object(false, true);
+        head.truncate(head.len() - AFTER_NAMED_OBJECT.len());
+        let mut bytes = head;
+        bytes.extend_from_slice(&[0; 122]);
+        bytes.extend_from_slice(&[0, 0]);
+        let unit = |out: &mut Vec<u8>| {
+            out.extend_from_slice(&tag(6));
+            out.extend_from_slice(&[2, 0, 0, 0]);
+            out.extend_from_slice(&[0; 39]);
+        };
+        bytes.extend_from_slice(&tag(2)); // moCompFeature_c
+        unit(&mut bytes);
+        bytes.extend_from_slice(&[0; 8]);
+        bytes.extend_from_slice(&[0; 17]);
+        bytes.extend_from_slice(&tag(3)); // moCompSheetmetalFeat_c
+        unit(&mut bytes);
+        bytes.extend_from_slice(&[0; 8]);
+        bytes.extend_from_slice(&tag(4)); // moCompFace_c
+        unit(&mut bytes);
+        bytes.extend_from_slice(&[0, 0, 0]);
+        bytes.extend_from_slice(&[0, 0]);
+        bytes.extend_from_slice(&tag(4)); // moCompFace_c
+        unit(&mut bytes);
+        bytes.extend_from_slice(&[0, 0, 0]);
+        bytes.extend_from_slice(&[0; 66]);
+        bytes.extend_from_slice(&tag(2)); // moCompFeature_c
+        unit(&mut bytes);
+        bytes.extend_from_slice(&[0; 8]);
+        // Leading non-object bytes followed by a declaration inside the skipped span
+        // before moPerBodySheetMetalDataNew_c.
+        bytes.extend_from_slice(&[0; 4]);
+        bytes.extend(declaration("moFavoriteFolder_c"));
+        bytes.extend_from_slice(&tag(5)); // moPerBodySheetMetalDataNew_c
+        bytes.extend_from_slice(&0_u16.to_le_bytes());
+        bytes.extend_from_slice(&[0; 8]);
+        bytes.extend_from_slice(&tag(5));
+
+        let known = HashMap::from([
+            (1, Arc::from("moNodeName_c")),
+            (2, Arc::from("moCompFeature_c")),
+            (3, Arc::from("moCompSheetmetalFeat_c")),
+            (4, Arc::from("moCompFace_c")),
+            (5, Arc::from("moPerBodySheetMetalDataNew_c")),
+            (6, Arc::from("moUnitComponent_c")),
+        ]);
+        let found = read_with_classes(&bytes, known, 7, Some(10000), |reader| {
+            reader.open.push(("moTemplateFlatPattern_c".into(), 0));
+            flatpattern(reader).expect("flatpattern reads");
+            reader
+                .known
+                .clone()
+                .into_map()
+                .values()
+                .any(|name| &**name == "moFavoriteFolder_c")
+        });
+        assert!(found, "skipped declaration must be recorded in known");
+    }
 }

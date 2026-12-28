@@ -26,16 +26,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, DecodeDepth, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationBuilder, Annotations};
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::evaluation::{
     BaseChain, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::names::{NameEntry, TopoName};
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::TessellationId;
 use cadmpeg_ir::ids::{BodyId, IdentityKey, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationId};
+use cadmpeg_ir::tessellation::{Meshed, Tessellation};
 use cadmpeg_ir::topology::{Body, BodyKind, Color};
 use serde_json::{Map, Value};
 
@@ -1043,8 +1045,9 @@ mod tests {
     use cadmpeg_core::dialect::{DialectLayers, DialectMatch};
     use cadmpeg_core::json;
     use cadmpeg_ir::annotations::Annotations;
-    use cadmpeg_ir::document::{CadIr, SourceMeta};
+    use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::hash::sha256_hex;
+    use cadmpeg_ir::SourceMeta;
 
     use super::*;
     use crate::package::DOCUMENT_MEMBER;

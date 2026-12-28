@@ -13,9 +13,9 @@ use cadmpeg_ir::design::parameter::ParameterOwner;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks, Selection};
-use cadmpeg_ir::design::timeline::Timelines;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::products::Storage;
+use cadmpeg_ir::queries::timeline::Timelines;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::features::{self, Bodies, Sweep};

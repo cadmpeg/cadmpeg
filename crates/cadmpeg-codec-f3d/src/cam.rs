@@ -96,10 +96,7 @@ fn read_entry(
     }
 }
 
-fn owned(ctx: &DecodeContext<'_>, text: &str) -> Result<String, CodecError> {
-    ctx.retain_bytes(u64_from_index(text.len()), "retain CAM text")?;
-    Ok(text.to_owned())
-}
+const CAM_TEXT: &str = "retain CAM text";
 
 fn xml(node: XmlNode<'_>) -> &str {
     &node.document().input_text()[node.range()]
@@ -121,15 +118,17 @@ impl Place<'_> {
     ) -> Result<ManufacturingSource, CodecError> {
         let range = document.source_range(node.range());
         let member = match self.archive_member {
-            Some(archive_member) => owned(ctx, &format!("{archive_member}/{}", self.entry))?,
-            None => owned(ctx, self.entry)?,
+            Some(archive_member) => {
+                ctx.retain_text(&format!("{archive_member}/{}", self.entry), CAM_TEXT)?
+            }
+            None => ctx.retain_text(self.entry, CAM_TEXT)?,
         };
         Ok(ManufacturingSource {
             exactness: cadmpeg_ir::Exactness::ByteExact,
             member,
             start: u64_from_index(range.start),
             end: u64_from_index(range.end),
-            native_xml: owned(ctx, xml(node))?,
+            native_xml: ctx.retain_text(xml(node), CAM_TEXT)?,
         })
     }
 
@@ -319,19 +318,19 @@ fn parameters<'a>(
         .filter(|child| child.has_tag_name("Parameter"))
         .map(|parameter| {
             Ok(ManufacturingParameter {
-                name: owned(ctx, parameter.attribute("name").unwrap_or(""))?,
-                value: owned(ctx, parameter_value(*parameter))?,
+                name: ctx.retain_text(parameter.attribute("name").unwrap_or(""), CAM_TEXT)?,
+                value: ctx.retain_text(parameter_value(*parameter), CAM_TEXT)?,
                 unit: parameter
                     .attribute("expression")
                     .and_then(expression_unit)
-                    .map(|text| owned(ctx, text))
+                    .map(|text| ctx.retain_text(text, CAM_TEXT))
                     .transpose()?,
                 kind: parameter
                     .attribute("type")
                     .or_else(|| parameter.attribute("kind"))
-                    .map(|text| owned(ctx, text))
+                    .map(|text| ctx.retain_text(text, CAM_TEXT))
                     .transpose()?,
-                native_xml: owned(ctx, xml(*parameter))?,
+                native_xml: ctx.retain_text(xml(*parameter), CAM_TEXT)?,
             })
         })
         .collect()
@@ -364,8 +363,8 @@ fn selections<'a>(
             continue;
         }
         result.push(ManufacturingSelection {
-            kind: owned(ctx, child.tag_name().name())?,
-            native_xml: owned(ctx, xml(*child))?,
+            kind: ctx.retain_text(child.tag_name().name(), CAM_TEXT)?,
+            native_xml: ctx.retain_text(xml(*child), CAM_TEXT)?,
         });
     }
     if !result.is_empty() {
@@ -550,7 +549,9 @@ fn parse(
         setups.insert(node.range().start, id.clone());
         target.setups.push(ManufacturingSetup {
             id,
-            name: record_name(node).map(|text| owned(ctx, text)).transpose()?,
+            name: record_name(node)
+                .map(|text| ctx.retain_text(text, CAM_TEXT))
+                .transpose()?,
             stock: stock(&parameters),
             wcs: wcs(&parameters),
             model_refs: selections(ctx, &index, node, losses)?,
@@ -671,7 +672,7 @@ fn parse(
                 index.place(node)
             )));
         }
-        let strategy = owned(ctx, node.attribute("strategy").unwrap_or(""))?;
+        let strategy = ctx.retain_text(node.attribute("strategy").unwrap_or(""), CAM_TEXT)?;
         if family(&strategy) == ManufacturingStrategy::Other {
             losses.push(F3dLossCode::CamRecordFormUnread.note(format!(
                 "{}: strategy {strategy:?} is not one the format states; the operation keeps its strategy name and source XML",
@@ -727,7 +728,9 @@ fn parse(
             id: place.identity(node, "cam_operation")?,
             setup,
             order: *order,
-            name: record_name(node).map(|text| owned(ctx, text)).transpose()?,
+            name: record_name(node)
+                .map(|text| ctx.retain_text(text, CAM_TEXT))
+                .transpose()?,
             family: family(&strategy),
             strategy,
             tool,

@@ -3,7 +3,7 @@
 //! axis tail.
 
 use super::axis::axistail;
-use super::dimension::DISPLAY;
+use super::dimension::{each_display, DISPLAY};
 use super::{
     body_selector, bodyhead, feature, isclass, item1, named_object_at, named_object_has_id,
     next_named_object, objat, selector_with_zero_words, u32s, units_after_head, ver_or,
@@ -732,6 +732,7 @@ fn pattern_fields(
             reader.mirrors.push(WalkedMirror {
                 name: name.clone(),
                 plane,
+                stored_plane: None,
             });
         }
         if pl.obj_class() == Some("moCompFace_c") {
@@ -785,11 +786,7 @@ pub(super) fn linear_pattern_reverse(reader: &mut Reader<'_>) -> Res<u32> {
 }
 
 fn display_objects(r: &mut Reader<'_>) -> Res<()> {
-    while isclass(r, r.p, DISPLAY)? {
-        let p = r.ptr(None)?;
-        item1(r, &p)?;
-    }
-    Ok(())
+    each_display(r, |r, p| item1(r, &p).map(|_| ()))
 }
 
 /// Whether a circular pattern's instance block opens at `at`: u32 `0` or `1`,

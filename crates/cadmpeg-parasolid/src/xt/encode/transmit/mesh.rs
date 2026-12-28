@@ -19,7 +19,8 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::sampled::PolygonalSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
-use cadmpeg_ir::tessellation::{Tessellation, TessellationId, TessellationMesh};
+use cadmpeg_ir::ids::TessellationId;
+use cadmpeg_ir::tessellation::{Tessellation, TessellationMesh};
 
 use super::super::EmitterProfile;
 use super::{kind, metres, node, node_with_count, Sink, Sources};
@@ -240,57 +241,76 @@ pub(super) fn write(
                 .map_or(1, |normals| normals.indices.comb),
         )
     })?;
-    vector_comb(out, &plan.positions, &positions)?;
-    integer_comb(out, &plan.indices, &indices)?;
+    write_comb(out, &plan.positions, &positions, VECTOR_COMB, |f, value| {
+        f.real(value);
+    })?;
+    write_comb(out, &plan.indices, &indices, INTEGER_COMB, |f, value| {
+        f.u32(value);
+    })?;
     if let Some(normals) = &plan.normals {
         let values = normals.values.concat();
-        vector_comb(out, &normals.pool, &values)?;
-        integer_comb(out, &normals.indices, &indices)?;
-    }
-    Ok(())
-}
-
-fn vector_comb(out: &mut Sink, plan: &CombPlan, values: &[f64]) -> Result<(), CodecError> {
-    let count = u32::try_from(values.len() / POSITION_COMPONENTS)
-        .map_err(|_| CodecError::malformed("XT mesh vector count does not fit u32"))?;
-    comb(out, kind::VECTOR_COMB, plan.comb, &plan.teeth, |f| {
-        f.byte(COMB_ENCODING);
-        f.u32(count);
-        f.u32(capacity(&plan.teeth)?);
-        f.u32(COMB_SHIFT);
-        Ok(())
-    })?;
-    let tooth_reals = tooth_len() * POSITION_COMPONENTS;
-    let length = u32::try_from(tooth_reals)
-        .map_err(|_| CodecError::malformed("XT mesh tooth length does not fit u32"))?;
-    for (tooth, chunk) in plan.teeth.iter().zip(values.chunks(tooth_reals)) {
-        node_with_count(out, kind::VECTOR_TOOTH, Some(length), *tooth, |f| {
-            for index in 0..tooth_reals {
-                f.real(chunk.get(index).copied().unwrap_or(0.0));
-            }
-            Ok(())
+        write_comb(out, &normals.pool, &values, VECTOR_COMB, |f, value| {
+            f.real(value);
+        })?;
+        write_comb(out, &normals.indices, &indices, INTEGER_COMB, |f, value| {
+            f.u32(value);
         })?;
     }
     Ok(())
 }
 
-fn integer_comb(out: &mut Sink, plan: &CombPlan, values: &[u32]) -> Result<(), CodecError> {
-    let count = u32::try_from(values.len())
-        .map_err(|_| CodecError::malformed("XT mesh index count does not fit u32"))?;
-    comb(out, kind::INTEGER_COMB, plan.comb, &plan.teeth, |f| {
+#[derive(Clone, Copy)]
+struct CombSpec {
+    comb_kind: u16,
+    tooth_kind: u16,
+    stride: usize,
+    bits_per_item: Option<u32>,
+    label: &'static str,
+}
+
+const VECTOR_COMB: CombSpec = CombSpec {
+    comb_kind: kind::VECTOR_COMB,
+    tooth_kind: kind::VECTOR_TOOTH,
+    stride: POSITION_COMPONENTS,
+    bits_per_item: None,
+    label: "vector",
+};
+
+const INTEGER_COMB: CombSpec = CombSpec {
+    comb_kind: kind::INTEGER_COMB,
+    tooth_kind: kind::INTEGER_TOOTH,
+    stride: 1,
+    bits_per_item: Some(INDEX_BITS),
+    label: "index",
+};
+
+fn write_comb<T: Copy + Default>(
+    out: &mut Sink,
+    plan: &CombPlan,
+    values: &[T],
+    spec: CombSpec,
+    mut write: impl FnMut(&mut super::Fields<'_>, T),
+) -> Result<(), CodecError> {
+    let count = u32::try_from(values.len() / spec.stride).map_err(|_| {
+        CodecError::malformed(format!("XT mesh {} count does not fit u32", spec.label))
+    })?;
+    comb(out, spec.comb_kind, plan.comb, &plan.teeth, |f| {
         f.byte(COMB_ENCODING);
         f.u32(count);
         f.u32(capacity(&plan.teeth)?);
-        f.u32(INDEX_BITS);
+        if let Some(bits) = spec.bits_per_item {
+            f.u32(bits);
+        }
         f.u32(COMB_SHIFT);
         Ok(())
     })?;
-    let length = u32::try_from(tooth_len())
+    let tooth_items = tooth_len() * spec.stride;
+    let length = u32::try_from(tooth_items)
         .map_err(|_| CodecError::malformed("XT mesh tooth length does not fit u32"))?;
-    for (tooth, chunk) in plan.teeth.iter().zip(values.chunks(tooth_len())) {
-        node_with_count(out, kind::INTEGER_TOOTH, Some(length), *tooth, |f| {
-            for index in 0..tooth_len() {
-                f.u32(chunk.get(index).copied().unwrap_or(0));
+    for (tooth, chunk) in plan.teeth.iter().zip(values.chunks(tooth_items)) {
+        node_with_count(out, spec.tooth_kind, Some(length), *tooth, |f| {
+            for index in 0..tooth_items {
+                write(f, chunk.get(index).copied().unwrap_or_default());
             }
             Ok(())
         })?;

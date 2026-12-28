@@ -24,7 +24,7 @@ mod fillet_tail;
 mod framed_end;
 mod guid_pairs;
 pub(crate) mod helix;
-mod hole_data;
+pub(crate) mod hole_data;
 mod knit;
 mod mark_word_guid;
 mod mirror_faces;
@@ -38,7 +38,7 @@ mod short_head;
 mod sketched_bend;
 pub(crate) mod split_line;
 pub(crate) mod surface_extension;
-mod sweep_options;
+pub(crate) mod sweep_options;
 pub(crate) mod table_pattern;
 mod thread;
 
@@ -227,8 +227,29 @@ fn head_end_len(r: &Reader<'_>) -> Option<usize> {
 /// is below [`NAMED_STRING_VERSION`]. A later file writes 66.
 const RADIUS_ZEROS_BEFORE_10000: usize = 62;
 
-pub(crate) fn blend(r: &mut Reader<'_>) -> Res<V> {
-    blend::read(r)
+/// Reads a mesh body or mesh container feature: its feature header, an optional
+/// head skip, its ten-f64 extent, its trailing word, and an optional zero u32,
+/// and notes the feature as holding an imported mesh.
+pub(crate) fn mesh_feature(
+    r: &mut Reader<'_>,
+    class: &str,
+    head_skip: usize,
+    word_key: &'static str,
+    trailing_zero: bool,
+) -> Res<V> {
+    let mut n = feature(r, class)?;
+    if head_skip != 0 {
+        r.skip(head_skip);
+    }
+    let extent = f64s(r, MESH_BODY_EXTENT)?;
+    let word = r.u32()?;
+    if trailing_zero {
+        r.expect_zeros(4, "mesh body u32 0")?;
+    }
+    n.set("extent", list(extent));
+    n.set(word_key, V::from(word));
+    note_imported_mesh(r, &n);
+    Ok(n)
 }
 
 /// The zero bytes a `moDimTolerance_c` writes after its last f64 triple, in a file whose `swVersion` is
@@ -1177,7 +1198,7 @@ use super::favhandle::view_frames_end;
 use super::frame::{frame, frame_end};
 use super::refs::{handle_run, handle_run_end, pmark_close_refs_at, refblock};
 use super::{contact, ctx, sketch};
-use crate::declaration::{declaration_at, Declaration, LONGEST_NAME};
+use crate::declaration::{declaration_at, schema_one_declarations, Declaration, LONGEST_NAME};
 use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::bend_block_trailer as bend_trailer;
 use crate::layout::bend_flange_block_lead as flange_lead;
@@ -3220,33 +3241,10 @@ pub(crate) fn parameter(r: &mut Reader<'_>, integer: bool) -> Res<V> {
             ]));
         }
         r.p = j;
-        for _ in 0..4 {
-            r.cstring()?;
-        }
-        let mut l = if pc == "moScalerParameter_c" || pc == "moIntegerParameter_c" {
-            234
-        } else {
-            262
-        };
-        if !r.eq(r.p + l, &STRING_MARKER) && r.eq(r.p + 262, &STRING_MARKER) {
-            l = 262;
-        }
-        r.skip(l);
-        if !r.eq(r.p, &STRING_MARKER)
-            && r.eq(r.p, &[1, 0, 0, 0, 1, 0, 0, 0])
-            && r.eq(r.p + PLACEMENT_VALUE_BLOCK, &STRING_MARKER)
-        {
-            // u32 `1`, u32 `1` and the value again before the string.
-            r.skip(PLACEMENT_VALUE_BLOCK);
-        }
-        r.cstring()?;
-        if objat(r, r.p)
-            && !(PLACEMENT_GAPS
-                .into_iter()
-                .any(|gap| r.eq(r.p + gap, &STRING_MARKER)))
-        {
-            let object = r.ptr(None)?;
-            record(r, entry.as_ref(), &name, &val, value_at, oid);
+        let prefer_262 = pc != "moScalerParameter_c" && pc != "moIntegerParameter_c";
+        let object = dimension::placement_with(r, prefer_262, true)?;
+        record(r, entry.as_ref(), &name, &val, value_at, oid);
+        if let Some(object) = object {
             return Ok(V::map([
                 ("name", name),
                 ("value", val),
@@ -3254,13 +3252,6 @@ pub(crate) fn parameter(r: &mut Reader<'_>, integer: bool) -> Res<V> {
                 ("object", V::from(object)),
             ]));
         }
-        let gap = PLACEMENT_GAPS
-            .into_iter()
-            .find(|&gap| r.eq(r.p + gap, &STRING_MARKER))
-            .unwrap_or(PLACEMENT_GAPS[0]);
-        r.skip(gap);
-        r.cstring()?;
-        record(r, entry.as_ref(), &name, &val, value_at, oid);
         return Ok(V::map([
             ("name", name),
             ("value", val),
@@ -5246,20 +5237,49 @@ pub(crate) fn ptrs(r: &mut Reader<'_>, n: usize) -> Res<Vec<Ptr>> {
     Ok(out)
 }
 
-pub(crate) fn f64s(r: &mut Reader<'_>, n: usize) -> Res<Vec<V>> {
-    let mut out = Vec::new();
+pub(crate) fn counted_ptrs(r: &mut Reader<'_>, max: u16, what: &str) -> Res<Vec<Ptr>> {
+    let count = r.u16()?;
+    if count > max {
+        return Err(bad(what));
+    }
+    ptrs(r, usize::from(count))
+}
+
+pub(crate) fn skip_counted_ptrs(r: &mut Reader<'_>, max: u16, what: &str) -> Res<u16> {
+    let count = r.u16()?;
+    if count > max {
+        return Err(bad(what));
+    }
+    for _ in 0..count {
+        r.ptr(None)?;
+    }
+    Ok(count)
+}
+
+const READ_VALUES_PREALLOC_CAP: usize = 1024;
+
+pub(crate) fn read_values<'a, T: Into<V>>(
+    r: &mut Reader<'a>,
+    n: usize,
+    mut read: impl FnMut(&mut Reader<'a>) -> Res<T>,
+) -> Res<Vec<V>> {
+    let mut out = Vec::with_capacity(n.min(READ_VALUES_PREALLOC_CAP));
     for _ in 0..n {
-        out.push(V::from(r.f64()?));
+        out.push(read(r)?.into());
     }
     Ok(out)
 }
 
+pub(crate) fn f64s(r: &mut Reader<'_>, n: usize) -> Res<Vec<V>> {
+    read_values(r, n, Reader::f64)
+}
+
 pub(crate) fn u32s(r: &mut Reader<'_>, n: u32) -> Res<Vec<V>> {
-    let mut out = Vec::new();
-    for _ in 0..n {
-        out.push(V::from(r.u32()?));
-    }
-    Ok(out)
+    read_values(
+        r,
+        usize::try_from(n).map_err(|_| bad("u32 count"))?,
+        Reader::u32,
+    )
 }
 
 fn hd_x_is_1(hd: &V) -> bool {
@@ -6045,11 +6065,9 @@ pub(crate) fn localpattern(reader: &mut Reader<'_>) -> Res<V> {
     n.set("axes", V::List(axes));
     if reader.eq(reader.p, &[1, 0, 0, 0, 1, 0, 0, 1])
         && reader.eq(reader.p + 8, &STRING_MARKER)
-        && !(reader.p..reader.len()).any(|q| {
-            reader.eq(q, &[0xff, 0xff, 1, 0])
-                && reader.pu16(q + 4).is_ok_and(|n| (3..64).contains(&n))
-                && reader.slice(q + 6, 2).iter().all(u8::is_ascii_alphabetic)
-        })
+        && schema_one_declarations(&reader.b[reader.p..])
+            .find(Declaration::is_distinct)
+            .is_none()
     {
         // The pattern is the stream's last object: its trailing fields (u32 `1`, bytes `1 0 0 1`,
         // the spacing parameter's name and values) end with the stream.
@@ -6171,11 +6189,7 @@ pub(crate) fn dwordarray(reader: &mut Reader<'_>) -> Res<V> {
     if count > DWORD_ARRAY {
         return Err(bad("word array count"));
     }
-    let mut words = Vec::new();
-    for _ in 0..count {
-        words.push(V::from(reader.u32()?));
-    }
-    Ok(V::List(words))
+    read_values(reader, usize::from(count), Reader::u32).map(V::List)
 }
 
 /// The zero bytes after u32 `1` that end a mirror component's data.
@@ -6783,15 +6797,7 @@ const HOLE_WIZARD_INFO_REACH: usize = 4096;
 /// `moHoleWizardInfo_c`: the hole's values (f64 values, its standard, type and size names), which
 /// hold no object, up to the next object.
 pub(crate) fn hole_wizard_info(r: &mut Reader<'_>) -> Res<V> {
-    let Some(end) = next_object_within(r, r.p, HOLE_WIZARD_INFO_REACH)? else {
-        return Err(bad(format!(
-            "hole wizard info: no next object after +{}",
-            r.p
-        )));
-    };
-    let values = r.slice(r.p, end - r.p).to_vec();
-    r.jump(end)?;
-    Ok(V::Bytes(values))
+    bytes_to_next_object(r, HOLE_WIZARD_INFO_REACH, "hole wizard info").map(V::Bytes)
 }
 
 pub(crate) fn loopradius(r: &mut Reader<'_>) -> Res<V> {
@@ -6812,7 +6818,7 @@ pub(crate) fn framed_data(r: &mut Reader<'_>) -> Res<V> {
 const FRAMED_FEATURE_DATA: &[&str] = &["moPMarkRecord_c", "moDeleteBodyData_c", "moBendingData_c"];
 
 const TOOLBOX_DATA: &[&str] = &["moToolboxPartSpecArray_c", "moSmartPartData_c"];
-const TOOLBOX_SPECS: u16 = 4096;
+pub(crate) const COUNTED_PTR_LIMIT: u16 = 4096;
 /// The zero bytes in a smart part's data between its name and its i32 `-1`.
 const SMART_PART_ZEROS: usize = 20;
 
@@ -6830,7 +6836,8 @@ fn toolbox_data_at(r: &Reader<'_>, q: usize) -> bool {
     if isclass(r, q, &["moSmartPartData_c"]).unwrap_or(false) {
         return r.eq(body, &STRING_MARKER);
     }
-    r.pu16(body).is_ok_and(|n| (1..=TOOLBOX_SPECS).contains(&n))
+    r.pu16(body)
+        .is_ok_and(|n| (1..=COUNTED_PTR_LIMIT).contains(&n))
         && isclass(r, body + 2, &["moToolboxPartSpec_c"]).unwrap_or(false)
 }
 
@@ -6888,15 +6895,6 @@ pub(crate) fn dim_controller(r: &mut Reader<'_>) -> Res<V> {
     }
     n.set("objects", V::from(ptrs(r, usize::from(count))?));
     Ok(n)
-}
-
-/// `moToolboxPartSpecArray_c`: a little-endian u16 count and that many `moToolboxPartSpec_c`.
-pub(crate) fn toolbox_spec_array(r: &mut Reader<'_>) -> Res<V> {
-    let n = r.u16()?;
-    if n > TOOLBOX_SPECS {
-        return Err(bad("toolbox specification count"));
-    }
-    Ok(V::from(ptrs(r, usize::from(n))?))
 }
 
 /// `moToolboxPartSpec_c`: a little-endian u32, the dimension name and a second Unicode `CString`,
@@ -7220,12 +7218,17 @@ pub(crate) fn mirrorsolid(r: &mut Reader<'_>) -> Res<V> {
     let plane = r.ptr(None);
     r.st.sk.set_mirror(false);
     let plane = plane?;
-    if let (V::Str(name), Some(plane)) = (n.get("name"), r.entity_from(plane_at)) {
+    let mirror_index = if let (V::Str(name), Some(plane)) = (n.get("name"), r.entity_from(plane_at))
+    {
         r.mirrors.push(WalkedMirror {
             name: name.clone(),
             plane,
+            stored_plane: None,
         });
-    }
+        Some(r.mirrors.len() - 1)
+    } else {
+        None
+    };
     if plane.obj_class() == Some("moSingleFaceRef_w")
         && !isclass(r, r.p, &["moMatrixIndexHelper_c"])?
     {
@@ -7293,12 +7296,28 @@ pub(crate) fn mirrorsolid(r: &mut Reader<'_>) -> Res<V> {
             ("slots", V::from(slots)),
         ]));
     }
+    let mut stored_plane = None;
     match r.u32()? {
         0 => {}
         1 => {
-            f64s(r, 6)?;
+            let point = [r.f64()?, r.f64()?, r.f64()?];
+            let normal = [r.f64()?, r.f64()?, r.f64()?];
+            stored_plane = Some((point, normal));
         }
         _ => return Err(bad("mirror body plane flag")),
+    }
+    if let Some((point, normal)) = stored_plane {
+        if let Some(index) = mirror_index {
+            r.mirrors[index].stored_plane = Some((point, normal));
+        }
+        n.set(
+            "plane_point",
+            list(point.into_iter().map(V::from).collect()),
+        );
+        n.set(
+            "plane_normal",
+            list(normal.into_iter().map(V::from).collect()),
+        );
     }
     Ok(V::map([
         ("n", n),
@@ -7456,11 +7475,7 @@ pub(crate) fn uintarray(r: &mut Reader<'_>) -> Res<V> {
 /// `su_CWordArray`: a little-endian u16 count and that many u16.
 pub(crate) fn wordarray(r: &mut Reader<'_>) -> Res<V> {
     let count = r.u16()?;
-    let mut words = Vec::new();
-    for _ in 0..count {
-        words.push(V::from(r.u16()?));
-    }
-    Ok(list(words))
+    read_values(r, usize::from(count), Reader::u16).map(list)
 }
 
 fn mirror_body_ids(r: &mut Reader<'_>) -> Res<V> {
@@ -7559,14 +7574,7 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
     };
     // The names, the words and the designation that
     // [`crate::resolved_features::holes::catalog`] reads.
-    reader.skip_cstring()?;
-    reader.skip_cstring()?;
-    reader.u32()?;
-    reader.u32()?;
-    reader.u32()?;
-    reader.skip_cstring()?;
-    reader.skip_cstring()?;
-    reader.skip_cstring()?;
+    hole_data::read_designation(reader)?;
     f64s(reader, 5)?;
     reader.cstring()?;
     reader.u32()?;
@@ -7797,20 +7805,21 @@ pub(crate) fn framed_tail_from(
             reader.p = end;
             continue;
         }
-        if let Some(at) = blob_around_next(reader, reach)? {
+        let first_next = next_object_within(reader, reader.p, reach)?;
+        if let Some(at) = blob_around_next(reader, reach, first_next) {
             reader.p = at;
             super::sketch::blob(reader)?;
             continue;
         }
         if let Some(next) = objects
-            .then(|| framed_end::named_end(reader, reach, frame))
+            .then(|| framed_end::named_end(reader, first_next, frame))
             .transpose()?
             .flatten()
         {
             break next;
         }
         if objects || !before_frame.is_empty() {
-            if let Some(next) = next_object_within(reader, reader.p, reach)?
+            if let Some(next) = first_next
                 .filter(|&next| frame.is_none_or(|frame| next < frame))
                 .filter(|&next| objects || isclass(reader, next, before_frame).unwrap_or(false))
                 .filter(|&next| !(objects && false_mark_at(reader, next)))
@@ -7824,7 +7833,7 @@ pub(crate) fn framed_tail_from(
         if let Some(end) = frame {
             break end;
         }
-        let Some(next) = next_object_within(reader, reader.p, reach)? else {
+        let Some(next) = first_next else {
             if let Some(at) = (reader.p..reader.p + reach).find_map(|q| {
                 if reader.eq(q, &[1, 0, 0, 0]) && isblob(reader, q + 4).unwrap_or(false) {
                     Some(q + 4)
@@ -7904,7 +7913,7 @@ fn named_frame_end(r: &Reader<'_>, reach: usize) -> Option<usize> {
             continue;
         };
         let end = values + NAMED_FRAME_VALUES;
-        if r.byte(values + 4).is_ok_and(|b| b == 1) && r.pf64(end - 8).is_ok_and(|v| v == 1.0) {
+        if r.byte(values + 4).is_ok_and(|b| b == 1) && frame_end(r, values + 4) == Some(end) {
             return (!(r.p..at).any(|q| objat(r, q))).then_some(end);
         }
     }
@@ -8067,10 +8076,9 @@ fn framed_id_map_end(r: &Reader<'_>) -> Option<usize> {
     })
 }
 
-fn blob_around_next(r: &Reader<'_>, reach: usize) -> Res<Option<usize>> {
-    let next = next_object_within(r, r.p, reach)?;
+fn blob_around_next(r: &Reader<'_>, reach: usize, next: Option<usize>) -> Option<usize> {
     let end = next.unwrap_or(r.p + reach).min(r.len());
-    Ok((r.p..end).find(|&q| {
+    (r.p..end).find(|&q| {
         isblob(r, q).unwrap_or(false)
             && r.byte(q + BLOB_ZLIB_HEADER_AT)
                 .is_ok_and(|b| b == ZLIB_HEADER)
@@ -8083,7 +8091,7 @@ fn blob_around_next(r: &Reader<'_>, reach: usize) -> Res<Option<usize>> {
                         .is_some_and(|b| q + 6 + b > next)
                 },
             )
-    }))
+    })
 }
 
 const MARKED_REFERENCES: &[&str] = &[
@@ -8279,7 +8287,7 @@ pub(crate) fn compbody(r: &mut Reader<'_>) -> Res<V> {
             // An in-context body: the component transforms, the external object of the
             // source document, then its identifier maps up to the next object.
             let transforms = r.slice(r.p, ext - r.p).to_vec();
-            r.jump(ext)?;
+            r.p = ext;
             let source = r.ptr(Some(&["moExtObject_c"]))?;
             let Some(next) = next_object_within(r, r.p, COMP_BODY_CONTEXT_REACH)? else {
                 return Err(bad(format!(
@@ -8958,11 +8966,7 @@ pub(crate) fn compentgroup(r: &mut Reader<'_>) -> Res<V> {
     r.obj(Some(UCS))?;
     r.u32()?;
     let n = r.u16()?;
-    let mut items = Vec::new();
-    for _ in 0..n {
-        items.push(r.ptr(None)?);
-    }
-    Ok(V::from(items))
+    Ok(V::from(ptrs(r, usize::from(n))?))
 }
 
 /// `moPosGroupFolder_c`: a named head and feature block, the configuration
@@ -9195,34 +9199,8 @@ fn pairs_tail_words(r: &Reader<'_>, at: usize, strings: bool) -> Option<usize> {
     })
 }
 
-const MESH_BODY_HEAD: usize = 122;
+pub(crate) const MESH_BODY_HEAD: usize = 122;
 const MESH_BODY_EXTENT: usize = 10;
-
-/// `moMeshBodyFeature_c`: the feature, 122 bytes, its extent (ten f64),
-/// its index (u32) and u32 `0`.
-pub(crate) fn meshbody(r: &mut Reader<'_>) -> Res<V> {
-    let mut n = feature(r, "moMeshBodyFeature_c")?;
-    r.skip(MESH_BODY_HEAD);
-    let extent = f64s(r, MESH_BODY_EXTENT)?;
-    let index = r.u32()?;
-    r.expect_zeros(4, "mesh body u32 0")?;
-    n.set("extent", list(extent));
-    n.set("index", V::from(index));
-    note_imported_mesh(r, &n);
-    Ok(n)
-}
-
-/// `moMeshFeatureContainer_c`: the feature with its mesh bodies as
-/// children, the extent of all bodies (ten f64) and a u32.
-pub(crate) fn meshcontainer(r: &mut Reader<'_>) -> Res<V> {
-    let mut n = feature(r, "moMeshFeatureContainer_c")?;
-    let extent = f64s(r, MESH_BODY_EXTENT)?;
-    let count = r.u32()?;
-    n.set("extent", list(extent));
-    n.set("count", V::from(count));
-    note_imported_mesh(r, &n);
-    Ok(n)
-}
 
 /// Keep that the mesh of the feature `head` comes from the import itself: its object names no
 /// other mesh.

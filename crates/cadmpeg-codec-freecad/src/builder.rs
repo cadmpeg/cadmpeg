@@ -207,11 +207,30 @@ impl FcstdDocumentBuilder {
     }
 
     pub(crate) fn shortened_texts(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.objects.iter().flat_map(|object| {
-            (object.properties.iter())
-                .filter(|property| property.values.iter().any(FcstdPropertyValue::loses_text))
-                .map(|property| (object.name.as_str(), property.name.as_str()))
-        })
+        let label = self
+            .label
+            .contains(has_no_form)
+            .then_some(("Document", "Label"));
+        let objects = self.objects.iter().flat_map(|object| {
+            let meta = (object.name.contains(has_no_form)
+                || object.type_name.contains(has_no_form)
+                || object
+                    .dependencies
+                    .iter()
+                    .any(|dependency| dependency.contains(has_no_form)))
+            .then_some((object.name.as_str(), "Object"));
+            let properties = object
+                .properties
+                .iter()
+                .filter(|property| {
+                    property.name.contains(has_no_form)
+                        || property.type_name.contains(has_no_form)
+                        || property.values.iter().any(FcstdPropertyValue::loses_text)
+                })
+                .map(|property| (object.name.as_str(), property.name.as_str()));
+            meta.into_iter().chain(properties)
+        });
+        label.into_iter().chain(objects)
     }
 
     pub(crate) fn archive_bytes(self) -> Result<Vec<u8>, CodecError> {
@@ -315,6 +334,7 @@ impl FcstdDocumentBuilder {
 
     fn document_xml(&self) -> String {
         let mut xml = String::from("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n");
+        let mut dropped = false;
         xml.push_str(
             "<Document SchemaVersion=\"4\" ProgramVersion=\"cadmpeg\" FileVersion=\"1\">\n",
         );
@@ -322,7 +342,7 @@ impl FcstdDocumentBuilder {
         xml.push_str(
             "    <Property name=\"Label\" type=\"App::PropertyString\" status=\"16777217\"><String value=\"",
         );
-        push_xml(&mut xml, &self.label, XmlPlace::Attribute);
+        dropped |= push_xml(&mut xml, &self.label, XmlPlace::Attribute);
         xml.push_str("\"/></Property>\n  </Properties>\n");
         let objects_open = format!(
             "  <Objects Count=\"{}\" Dependencies=\"1\">\n",
@@ -331,7 +351,7 @@ impl FcstdDocumentBuilder {
         xml.push_str(&objects_open);
         for object in &self.objects {
             xml.push_str("    <ObjectDeps Name=\"");
-            push_xml(&mut xml, &object.name, XmlPlace::Attribute);
+            dropped |= push_xml(&mut xml, &object.name, XmlPlace::Attribute);
             if object.dependencies.is_empty() {
                 xml.push_str("\" Count=\"0\"/>\n");
             } else {
@@ -339,7 +359,7 @@ impl FcstdDocumentBuilder {
                 xml.push_str(&dependency_count);
                 for dependency in &object.dependencies {
                     xml.push_str("      <Dep Name=\"");
-                    push_xml(&mut xml, dependency, XmlPlace::Attribute);
+                    dropped |= push_xml(&mut xml, dependency, XmlPlace::Attribute);
                     xml.push_str("\"/>\n");
                 }
                 xml.push_str("    </ObjectDeps>\n");
@@ -347,9 +367,9 @@ impl FcstdDocumentBuilder {
         }
         for (index, object) in self.objects.iter().enumerate() {
             xml.push_str("    <Object type=\"");
-            push_xml(&mut xml, &object.type_name, XmlPlace::Attribute);
+            dropped |= push_xml(&mut xml, &object.type_name, XmlPlace::Attribute);
             xml.push_str("\" name=\"");
-            push_xml(&mut xml, &object.name, XmlPlace::Attribute);
+            dropped |= push_xml(&mut xml, &object.name, XmlPlace::Attribute);
             let object_id = format!("\" id=\"{}\" Touched=\"1\"/>\n", index + 1);
             xml.push_str(&object_id);
         }
@@ -358,7 +378,7 @@ impl FcstdDocumentBuilder {
         xml.push_str(&object_data_open);
         for object in &self.objects {
             xml.push_str("    <Object name=\"");
-            push_xml(&mut xml, &object.name, XmlPlace::Attribute);
+            dropped |= push_xml(&mut xml, &object.name, XmlPlace::Attribute);
             xml.push_str("\">\n");
             let properties_open = format!(
                 "      <Properties Count=\"{}\" TransientCount=\"0\">\n",
@@ -367,42 +387,44 @@ impl FcstdDocumentBuilder {
             xml.push_str(&properties_open);
             for property in &object.properties {
                 xml.push_str("        <Property name=\"");
-                push_xml(&mut xml, &property.name, XmlPlace::Attribute);
+                dropped |= push_xml(&mut xml, &property.name, XmlPlace::Attribute);
                 xml.push_str("\" type=\"");
-                push_xml(&mut xml, &property.type_name, XmlPlace::Attribute);
+                dropped |= push_xml(&mut xml, &property.type_name, XmlPlace::Attribute);
                 xml.push_str("\">");
                 for value in &property.values {
-                    write_value(value, &mut xml);
+                    dropped |= write_value(value, &mut xml);
                 }
                 xml.push_str("</Property>\n");
             }
             xml.push_str("      </Properties>\n    </Object>\n");
         }
         xml.push_str("  </ObjectData>\n</Document>\n");
+        debug_assert!(!dropped || self.shortened_texts().next().is_some());
         xml
     }
 }
 
-fn write_value(value: &FcstdPropertyValue, xml: &mut String) {
+fn write_value(value: &FcstdPropertyValue, xml: &mut String) -> bool {
+    let mut dropped = false;
     xml.push('<');
     xml.push_str(&value.tag);
     for (name, content) in &value.attributes {
         xml.push(' ');
         xml.push_str(name);
         xml.push_str("=\"");
-        push_xml(xml, content, XmlPlace::Attribute);
+        dropped |= push_xml(xml, content, XmlPlace::Attribute);
         xml.push('"');
     }
     if let Some(text) = &value.text {
         xml.push('>');
-        push_xml(xml, text, XmlPlace::Content);
+        dropped |= push_xml(xml, text, XmlPlace::Content);
         xml.push_str("</");
         xml.push_str(&value.tag);
         xml.push('>');
     } else if !value.children.is_empty() {
         xml.push('>');
         for child in &value.children {
-            write_value(child, xml);
+            dropped |= write_value(child, xml);
         }
         xml.push_str("</");
         xml.push_str(&value.tag);
@@ -410,6 +432,7 @@ fn write_value(value: &FcstdPropertyValue, xml: &mut String) {
     } else {
         xml.push_str("/>");
     }
+    dropped
 }
 
 fn validate_value(value: &FcstdPropertyValue) -> Result<(), CodecError> {

@@ -20,17 +20,17 @@ use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::geometry::nurbs::crossings::{Bend, PlanarSpans, MAX_PAIR_EVALS};
 use cadmpeg_ir::geometry::pcurve::evaluator::PcurveEvaluatorLanes;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
-use cadmpeg_ir::math::planar::segment::{
-    chord_distance, chords_meet, directed_angle_parameter, loop_winding, on_circle,
-    point_chord_distance, PlanarSegment,
-};
-use cadmpeg_ir::math::planar::{
-    boxes_overlap, ellipse, encloses, joined_bounds, merged_bounds, point_in_box, points_bounds,
-    same_circle,
-};
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::numeric::planar::segment::{
+    chord_distance, chords_meet, directed_angle_parameter, loop_winding, on_circle,
+    point_chord_distance, PlanarSegment,
+};
+use cadmpeg_ir::numeric::planar::{
+    boxes_overlap, ellipse, encloses, joined_bounds, merged_bounds, point_in_box, points_bounds,
+    same_circle,
+};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use std::borrow::Cow;
@@ -3601,8 +3601,7 @@ fn sketch_arrangement_faces_with_nodes(
             SketchProfileBoundaryUse {
                 entity: id,
                 parameter_range: geometric!(
-                    cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(range)
-                        .ok()
+                    cadmpeg_ir::scalar::DirectedParameterRange::new(range).ok()
                 ),
                 reversed: use_.reversed,
             },
@@ -3644,10 +3643,10 @@ fn sketch_arrangement_faces_with_nodes(
             pending.push((
                 SketchProfileBoundaryUse {
                     entity: id,
-                    parameter_range: geometric!(
-                        cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(range)
-                            .ok()
-                    ),
+                    parameter_range: geometric!(cadmpeg_ir::scalar::DirectedParameterRange::new(
+                        range
+                    )
+                    .ok()),
                     reversed: use_.reversed,
                 },
                 curve,
@@ -3666,7 +3665,10 @@ fn sketch_arrangement_faces_with_nodes(
             let parameter = if ordinary.is_finite() {
                 ordinary
             } else {
-                geometric!(cadmpeg_ir::math::interpolate(range[0], range[1], fraction)).get()
+                geometric!(cadmpeg_ir::scalar::interpolate(
+                    range[0], range[1], fraction
+                ))
+                .get()
             };
             let point = geometric!(sketch_geometry_point(&entity.geometry, parameter, ctx)?);
             let count = nodes.points().len();
@@ -3695,9 +3697,8 @@ fn sketch_arrangement_faces_with_nodes(
         for parameters in parameters.windows(2) {
             let range = [parameters[0], parameters[1]];
             let id = boundary.entity.clone();
-            let parameter_range = geometric!(
-                cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(range).ok()
-            );
+            let parameter_range =
+                geometric!(cadmpeg_ir::scalar::DirectedParameterRange::new(range).ok());
             let polyline = geometric!(profile_use_polyline(
                 entity,
                 range,
@@ -4863,15 +4864,15 @@ pub(super) fn analytic_segment_intersections(
     match (left, right) {
         (PlanarSegment::Line { start: a, end: b }, PlanarSegment::Line { start: c, end: d }) => {
             let [parameter, other_parameter] =
-                cadmpeg_ir::math::planar::line_line_parameters(*a, *b, *c, *d)?
+                cadmpeg_ir::numeric::planar::line_line_parameters(*a, *b, *c, *d)?
                     .map(cadmpeg_ir::scalar::FiniteReal::get);
             if !(0.0..=1.0).contains(&parameter) || !(0.0..=1.0).contains(&other_parameter) {
                 return Some([None; 2]);
             }
             Some([
                 Some(Point2::new(
-                    cadmpeg_ir::math::interpolate(a.u, b.u, parameter)?.get(),
-                    cadmpeg_ir::math::interpolate(a.v, b.v, parameter)?.get(),
+                    cadmpeg_ir::scalar::interpolate(a.u, b.u, parameter)?.get(),
+                    cadmpeg_ir::scalar::interpolate(a.v, b.v, parameter)?.get(),
                 )),
                 None,
             ])
@@ -4909,10 +4910,10 @@ fn arc_intersection_points(
         return None;
     };
     Some(
-        cadmpeg_ir::math::planar::circle_intersections(*lc, lr.get(), *rc, rr.get())?.map(
+        cadmpeg_ir::numeric::planar::circle_intersections(*lc, lr.get(), *rc, rr.get())?.map(
             |point| {
                 point
-                    .map(cadmpeg_ir::units::FinitePoint2::get)
+                    .map(cadmpeg_ir::scalar::FinitePoint2::get)
                     .filter(|point| {
                         directed_angle_parameter((point.v - lc.v).atan2(point.u - lc.u), *ls, *le)
                             .is_some()
@@ -5209,7 +5210,7 @@ fn profile_use_polyline(
     let midpoint = if ordinary_midpoint.is_finite() {
         ordinary_midpoint
     } else {
-        geometric!(cadmpeg_ir::math::interpolate(range[0], range[1], 0.5)).get()
+        geometric!(cadmpeg_ir::scalar::interpolate(range[0], range[1], 0.5)).get()
     };
     let scale = [
         geometric!(sketch_geometry_point(&entity.geometry, range[0], ctx)?),
@@ -5234,7 +5235,10 @@ fn profile_use_polyline(
         let parameter = if ordinary.is_finite() {
             ordinary
         } else {
-            geometric!(cadmpeg_ir::math::interpolate(range[0], range[1], fraction)).get()
+            geometric!(cadmpeg_ir::scalar::interpolate(
+                range[0], range[1], fraction
+            ))
+            .get()
         };
         let point = geometric!(sketch_geometry_point(&entity.geometry, parameter, ctx)?);
         points.push(point);
@@ -5268,7 +5272,7 @@ pub(super) fn line_or_arc_point(curve: &PlanarCurve, parameter: f64) -> Option<P
         )),
         PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. } => curve
             .conic_point(parameter)
-            .map(cadmpeg_ir::units::FinitePoint2::get),
+            .map(cadmpeg_ir::scalar::FinitePoint2::get),
         _ => None,
     }
 }
@@ -5395,7 +5399,7 @@ pub(super) fn curve_overlaps_boundary_use(
 }
 
 pub(super) fn signed_polygon_area(vertices: &[Point2]) -> f64 {
-    cadmpeg_ir::math::planar::polygon_area_twice(vertices)
+    cadmpeg_ir::numeric::planar::polygon_area_twice(vertices)
         .map_or(f64::NAN, cadmpeg_ir::scalar::FiniteReal::get)
         * 0.5
 }
@@ -6793,7 +6797,7 @@ pub(super) fn sketch_entity_endpoints(
     };
     Ok(curve
         .evaluated_ends(ctx)?
-        .map(|ends| ends.map(cadmpeg_ir::units::FinitePoint2::get)))
+        .map(|ends| ends.map(cadmpeg_ir::scalar::FinitePoint2::get)))
 }
 
 fn sketch_endpoints_close(first: Point2, second: Point2, tolerance: f64) -> bool {

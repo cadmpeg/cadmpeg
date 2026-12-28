@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::topology::Sense;
-use cadmpeg_ir::units::UnitVector3;
 
 use super::{parse_face_record, parse_surface, B5Record, B5Surface};
 use crate::families::b5::vecmath::components;

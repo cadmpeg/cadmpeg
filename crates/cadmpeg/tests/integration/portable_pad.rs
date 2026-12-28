@@ -11,7 +11,7 @@ use cadmpeg_core::serde_erase::json::from_slice;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Operand, PlanarCurve, SketchRelation};
-use cadmpeg_ir::units::UnitVector2;
+use cadmpeg_ir::scalar::UnitVector2;
 use cadmpeg_test_support::design;
 use serde_json::Value;
 use zip::ZipArchive;
@@ -22,7 +22,7 @@ use crate::support::fixture;
 
 fn source_less() -> cadmpeg_ir::CadIr {
     let mut ir = pad();
-    ir.geometry = cadmpeg_ir::document::Topology::default();
+    ir.geometry = cadmpeg_ir::brep::Topology::default();
     ir.model.product_definitions[0].bodies.clear();
     ir.design.scopes[0].current.clear();
     ir.finalize();

@@ -167,7 +167,7 @@ fn rhino_omitted_model_arena_is_rejected_by_the_shared_plan_gate() {
     let mut ir = CadIr::empty();
     ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
         cadmpeg_ir::ids::PointId::mint("cadir:model:point#pin").expect("identity grammar"),
-        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
+        cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0))
             .expect("finite position"),
         None,
     ));
@@ -209,7 +209,7 @@ fn rhino_omitted_model_arena_is_rejected_by_the_shared_plan_gate() {
 struct NotImplementedEncoder;
 
 impl cadmpeg_ir::codec::write::EncoderBackend for NotImplementedEncoder {
-    const FORMAT: cadmpeg_ir::codec::FormatId = cadmpeg_ir::format_id!("notimplementedtest");
+    const FORMAT: cadmpeg_ir::ids::FormatId = cadmpeg_ir::format_id!("notimplementedtest");
     const NAME: &'static str = "test";
     const DEMAND: cadmpeg_core::decode::DecodeDemand =
         cadmpeg_core::decode::DecodeDemand::at(cadmpeg_core::decode::DecodeDepth::Design);
@@ -718,7 +718,7 @@ fn dry_run_prepare_of_cadir_creates_no_spool_file() {
 struct PerFile;
 
 impl cadmpeg_ir::codec::write::EncoderBackend for PerFile {
-    const FORMAT: cadmpeg_ir::codec::FormatId = cadmpeg_ir::format_id!("cadir");
+    const FORMAT: cadmpeg_ir::ids::FormatId = cadmpeg_ir::format_id!("cadir");
     const NAME: &'static str = "CADIR";
     const DEMAND: cadmpeg_core::decode::DecodeDemand =
         cadmpeg_core::decode::DecodeDemand::at(cadmpeg_core::decode::DecodeDepth::Design);

@@ -715,7 +715,14 @@ impl<'a> Interval<'a, '_> {
             };
             at = next;
         }
-        let value = if kind == REAL {
+        let read = if kind == REAL {
+            reals.len()
+        } else {
+            texts.len()
+        };
+        let value = if u32::try_from(read).ok() != Some(count) {
+            FieldValue::Other
+        } else if kind == REAL {
             FieldValue::Reals(reals)
         } else {
             FieldValue::Texts(texts)

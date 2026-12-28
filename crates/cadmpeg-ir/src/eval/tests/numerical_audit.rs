@@ -68,10 +68,10 @@ fn numerical_audit_rational_points_and_derivatives_ignore_common_weight_scale() 
                     0.5
                 )
                 .ok()
-                .map(crate::units::FinitePoint3::get),
+                .map(crate::scalar::FinitePoint3::get),
                 Some(Point3::new(3.0, 0.0, 0.0))
             );
-            let admitted = poles.map(|pole| crate::units::FinitePoint3::new(pole).unwrap());
+            let admitted = poles.map(|pole| crate::scalar::FinitePoint3::new(pole).unwrap());
             assert_eq!(
                 nurbs_curve_derivative(
                     &super::super::decode::Scratch::new(ctx),
@@ -83,7 +83,7 @@ fn numerical_audit_rational_points_and_derivatives_ignore_common_weight_scale() 
                     CurveDerivative::First
                 )
                 .ok()
-                .map(crate::units::FiniteVector3::get),
+                .map(crate::scalar::FiniteVector3::get),
                 Some(Vector3::new(2.0, 0.0, 0.0))
             );
             assert_eq!(
@@ -97,7 +97,7 @@ fn numerical_audit_rational_points_and_derivatives_ignore_common_weight_scale() 
                     CurveDerivative::Second
                 )
                 .ok()
-                .map(crate::units::FiniteVector3::get),
+                .map(crate::scalar::FiniteVector3::get),
                 Some(Vector3::new(0.0, 0.0, 0.0))
             );
             let surface = bilinear_surface(vec![vec![weight; 2]; 2], [2.0, 4.0]);
@@ -229,7 +229,7 @@ fn numerical_audit_affine_evaluation_keeps_cancelled_products() {
             &curve,
             1.0
         )
-        .map(crate::units::FinitePoint3::get),
+        .map(crate::scalar::FinitePoint3::get),
         Ok(Point3::new(3.0, 2.0, 3.0))
     );
     assert_eq!(
@@ -238,7 +238,7 @@ fn numerical_audit_affine_evaluation_keeps_cancelled_products() {
             &curve,
             1.0
         )
-        .map(crate::units::FiniteVector3::get),
+        .map(crate::scalar::FiniteVector3::get),
         Ok(Vector3::new(3.0, 2.0, 3.0))
     );
     for a in [1e-200, 1.0, 1e200] {
@@ -265,7 +265,7 @@ fn numerical_audit_rational_pcurve_preserves_finite_weighted_results() {
     assert!((result.point.u / 1e200 - 1.5).abs() <= 8.0 * f64::EPSILON);
     assert!((result.tangent.unwrap().u / 1e200 - 1.0).abs() <= 8.0 * f64::EPSILON);
     assert_eq!(
-        result.acceleration.map(crate::units::FinitePoint2::get),
+        result.acceleration.map(crate::scalar::FinitePoint2::get),
         Some(Point2::new(0.0, 0.0))
     );
 }
@@ -287,11 +287,11 @@ fn numerical_audit_pcurve_keeps_finite_derivatives_on_a_narrow_knot_span() {
     .unwrap();
     assert_eq!(result.point, Point2::new(width / 2.0, 0.0));
     assert_eq!(
-        result.tangent.ok().map(crate::units::FinitePoint2::get),
+        result.tangent.ok().map(crate::scalar::FinitePoint2::get),
         Some(Point2::new(1.0, 0.0))
     );
     assert_eq!(
-        result.acceleration.map(crate::units::FinitePoint2::get),
+        result.acceleration.map(crate::scalar::FinitePoint2::get),
         Some(Point2::new(0.0, 0.0))
     );
 
@@ -310,11 +310,11 @@ fn numerical_audit_pcurve_keeps_finite_derivatives_on_a_narrow_knot_span() {
     .unwrap();
     assert_eq!(quadratic.point, Point2::new(width / 2.0, 0.0));
     assert_eq!(
-        quadratic.tangent.ok().map(crate::units::FinitePoint2::get),
+        quadratic.tangent.ok().map(crate::scalar::FinitePoint2::get),
         Some(Point2::new(1.0, 0.0))
     );
     assert_eq!(
-        quadratic.acceleration.map(crate::units::FinitePoint2::get),
+        quadratic.acceleration.map(crate::scalar::FinitePoint2::get),
         Some(Point2::new(0.0, 0.0))
     );
 }
@@ -397,8 +397,8 @@ fn numerical_audit_chain_rules_keep_finite_composed_derivatives() {
 #[test]
 fn numerical_audit_polyline_interpolation_spans_the_finite_range() {
     use super::super::{polyline_point, polyline_tangent};
+    use crate::scalar::FinitePoint3;
     use crate::scalar::FiniteReal;
-    use crate::units::FinitePoint3;
     let far = [
         FinitePoint3::new(Point3::new(-1e308, 0.0, 0.0)).unwrap(),
         FinitePoint3::new(Point3::new(1e308, 0.0, 0.0)).unwrap(),
@@ -531,7 +531,7 @@ fn numerical_audit_rolling_ball_keeps_small_nonzero_frame() {
     let radius = 1e-20;
     let jet = audit_rolling_ball_jet(radius, 1.0, 0.0);
     assert_eq!(
-        super::super::rolling_ball_jet_point(&jet, 0.5, 0.0).map(crate::units::FinitePoint3::get),
+        super::super::rolling_ball_jet_point(&jet, 0.5, 0.0).map(crate::scalar::FinitePoint3::get),
         Ok(Point3::new(radius, 0.0, 0.0))
     );
     let point = super::super::rolling_ball_jet_point(&jet, 0.5, 1.0).unwrap();
@@ -543,7 +543,7 @@ fn numerical_audit_rolling_ball_keeps_small_nonzero_frame() {
 fn numerical_audit_rolling_ball_keeps_endpoint_when_unused_product_overflows() {
     let jet = audit_rolling_ball_jet(1.0, 1e200, 1.0);
     assert_eq!(
-        super::super::rolling_ball_jet_point(&jet, 0.0, 0.0).map(crate::units::FinitePoint3::get),
+        super::super::rolling_ball_jet_point(&jet, 0.0, 0.0).map(crate::scalar::FinitePoint3::get),
         Ok(Point3::new(1.0, 0.0, 0.0))
     );
 }
@@ -589,7 +589,7 @@ fn rolling_ball_jet_over_wide_knot_interval_keeps_finite_interior_point() {
         .unwrap(),
     );
     assert_eq!(
-        super::super::rolling_ball_jet_point(&jet, 0.0, 0.0).map(crate::units::FinitePoint3::get),
+        super::super::rolling_ball_jet_point(&jet, 0.0, 0.0).map(crate::scalar::FinitePoint3::get),
         Ok(Point3::new(1.0, 0.0, 0.0))
     );
 }
@@ -630,7 +630,7 @@ fn numerical_audit_small_nurbs_span_keeps_finite_curve_derivatives() {
             width / 2.0,
             crate::eval::CurveDerivative::First,
         )
-        .map(crate::units::FiniteVector3::get),
+        .map(crate::scalar::FiniteVector3::get),
         Ok(Vector3::new(1.0, 0.0, 0.0))
     );
     assert_eq!(
@@ -640,7 +640,7 @@ fn numerical_audit_small_nurbs_span_keeps_finite_curve_derivatives() {
             width / 2.0,
             crate::eval::CurveDerivative::Second,
         )
-        .map(crate::units::FiniteVector3::get),
+        .map(crate::scalar::FiniteVector3::get),
         Ok(Vector3::new(0.0, 0.0, 0.0))
     );
 

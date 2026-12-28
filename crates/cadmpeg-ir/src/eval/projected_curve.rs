@@ -14,7 +14,7 @@ use crate::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use crate::index::ModelIndex;
 use crate::math::{Point3, Vector3};
 use crate::scalar::FiniteReal;
-use crate::units::{FinitePoint2, FinitePoint3, FiniteVector3};
+use crate::scalar::{FinitePoint2, FinitePoint3, FiniteVector3};
 
 /// The largest sine of the angle between the normal of an offset and the axis
 /// of a circle that it offsets as a circle. The two directions can come from

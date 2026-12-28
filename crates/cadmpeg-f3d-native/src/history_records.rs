@@ -9,9 +9,9 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 use crate::records::feature::scope_layout::sole;
-use cadmpeg_ir::geometry::parallel;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::parallel;
 
 const SAME_AXIS_LINE_DIRECTION_SINE: f64 = 4.472_135_953_881_546e-5;
 const SAME_AXIS_LINE_DISTANCE: f64 = 1.0e-8;
@@ -1665,7 +1665,7 @@ impl<'de> Deserialize<'de> for AsmHistoricalEdgeSample {
 pub struct HistoricalEdgeCarrier {
     pub curve: HistoricalEdgeCurve,
     /// Parameter interval of the edge on `curve`, lower endpoint first.
-    pub range: cadmpeg_ir::topology::ParameterInterval,
+    pub range: cadmpeg_ir::scalar::ParameterInterval,
 }
 
 #[derive(Debug, Clone, PartialEq)]

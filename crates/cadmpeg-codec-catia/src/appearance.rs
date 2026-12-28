@@ -7,7 +7,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::{nonblank_literal, CodecError};
-use cadmpeg_ir::appearance::{Appearance, AppearancePrecedence, AppearanceTarget};
+use cadmpeg_ir::appearance::{Appearance, AppearanceTarget};
+use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::hash::LowerHex;
 use cadmpeg_ir::ids::{AppearanceId, FaceId, Identity};
 use cadmpeg_ir::topology::Color;
@@ -15,6 +16,7 @@ use cadmpeg_ir::CadIr;
 
 use crate::appearance_binding::{insert_binding, ColorSource};
 use crate::design_v11::SelectedFaces;
+use crate::face_family::{FaceFamilies, FaceFamily};
 use crate::families::standard::fbb::{
     concatenated_face_colors, point_run_face_colors, standard_face_colors,
     standard_multi_population_face_colors,
@@ -25,8 +27,6 @@ use crate::product::ColorTargets;
 
 #[derive(Debug, Default)]
 pub(crate) struct Appearances(BTreeMap<[u8; 4], AppearanceId>);
-
-const POINT_RUN_FACE: &str = "catia:point_run:face#";
 
 #[derive(Debug, Default)]
 struct FaceRows {
@@ -59,9 +59,10 @@ pub(crate) fn bind_faces(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     appearances: &mut Appearances,
+    families: &FaceFamilies,
     rows: &[u8],
 ) -> Result<RowColors, CodecError> {
-    let rows = face_rows(ctx, ir, rows)?;
+    let rows = face_rows(ctx, ir, families, rows)?;
     rows.bind(ctx, ir, appearances)
 }
 
@@ -69,11 +70,12 @@ pub(crate) fn bind_faces_of_one_store(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     appearances: &mut Appearances,
+    families: &FaceFamilies,
     stores: &[Vec<u8>],
 ) -> Result<Option<RowColors>, CodecError> {
     let mut found = None;
     for rows in stores {
-        let rows = face_rows(ctx, ir, rows)?;
+        let rows = face_rows(ctx, ir, families, rows)?;
         if !rows.faces.is_empty() && found.replace(rows).is_some() {
             return Ok(None);
         }
@@ -328,7 +330,12 @@ fn design_records(ir: &CadIr) -> BTreeMap<String, Vec<(NonBlankString, Identity)
     records
 }
 
-fn face_rows(ctx: &DecodeContext<'_>, ir: &CadIr, bytes: &[u8]) -> Result<FaceRows, CodecError> {
+fn face_rows(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+    families: &FaceFamilies,
+    bytes: &[u8],
+) -> Result<FaceRows, CodecError> {
     if let Some(faces) = crate::surfacic_mesh::e5_faces(ir) {
         let colors = concatenated_face_colors(bytes).unwrap_or_default();
         let faces = if colors.len() == faces.len() {
@@ -342,13 +349,22 @@ fn face_rows(ctx: &DecodeContext<'_>, ir: &CadIr, bytes: &[u8]) -> Result<FaceRo
         };
         return Ok(FaceRows { colors, faces });
     }
-    let has_faces = |prefix: &str| {
-        let mut faces = ir.geometry.faces.iter();
-        faces.any(|face| face.id.as_str().starts_with(prefix))
-    };
-    let populations = if has_faces("catia:standard:population-") {
+    let populations = if families.holds(|family| {
+        matches!(
+            family,
+            FaceFamily::Standard {
+                population: Some(_),
+                ..
+            }
+        )
+    }) {
         standard_multi_population_face_colors(bytes)
-    } else if has_faces(POINT_RUN_FACE) {
+    } else if families.holds(|family| {
+        matches!(
+            family,
+            FaceFamily::PointRun { .. } | FaceFamily::MeshBound { .. }
+        )
+    }) {
         concatenated_face_colors(bytes)
             .filter(|colors| colors.len() == ir.geometry.faces.len())
             .or_else(|| point_run_face_colors(bytes))
@@ -357,7 +373,7 @@ fn face_rows(ctx: &DecodeContext<'_>, ir: &CadIr, bytes: &[u8]) -> Result<FaceRo
         standard_face_colors(ctx, bytes)?.map(|colors| vec![colors])
     };
     Ok(match populations {
-        Some(populations) => standard_face_rows(ir, populations),
+        Some(populations) => standard_face_rows(ir, families, populations),
         None => FaceRows {
             colors: concatenated_face_colors(bytes).unwrap_or_default(),
             faces: Vec::new(),
@@ -365,11 +381,16 @@ fn face_rows(ctx: &DecodeContext<'_>, ir: &CadIr, bytes: &[u8]) -> Result<FaceRo
     })
 }
 
-fn standard_face_rows(ir: &CadIr, populations: Vec<Vec<[u8; 4]>>) -> FaceRows {
+fn standard_face_rows(
+    ir: &CadIr,
+    families: &FaceFamilies,
+    populations: Vec<Vec<[u8; 4]>>,
+) -> FaceRows {
     let mut placed = BTreeMap::<(usize, usize), &FaceId>::new();
     let mut unplaced = BTreeSet::new();
     for face in &ir.geometry.faces {
-        let Some((population, row)) = standard_face_population_row(face.id.as_str()) else {
+        let family = families.get(&face.id);
+        let Some((population, row)) = family.and_then(FaceFamily::population_row) else {
             continue;
         };
         if populations
@@ -394,16 +415,6 @@ fn standard_face_rows(ir: &CadIr, populations: Vec<Vec<[u8; 4]>>) -> FaceRows {
         .map(|((population, row), face)| (face.clone(), starts[population] + row))
         .collect();
     rows
-}
-
-fn standard_face_population_row(id: &str) -> Option<(usize, usize)> {
-    let first = id.strip_prefix("catia:standard:face#");
-    if let Some(row) = first.or_else(|| id.strip_prefix(POINT_RUN_FACE)) {
-        return Some((0, row.parse().ok()?));
-    }
-    let rest = id.strip_prefix("catia:standard:population-")?;
-    let (population, row) = rest.split_once("/face#")?;
-    Some((population.parse().ok()?, row.parse().ok()?))
 }
 
 impl Appearances {

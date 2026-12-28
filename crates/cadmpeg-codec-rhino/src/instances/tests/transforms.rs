@@ -194,7 +194,7 @@ fn source_instance_world_placement_is_applied_once() {
             let body = ir.geometry.bodies.first().unwrap();
             let world = body.transform.unwrap_or_default().apply_point(point);
             assert_eq!(
-                world.map(cadmpeg_ir::units::FinitePoint3::get),
+                world.map(cadmpeg_ir::scalar::FinitePoint3::get),
                 Some(expected)
             );
         }
@@ -300,7 +300,7 @@ fn an_instance_of_a_capped_extrusion_keeps_its_pcurves_and_its_outside() {
                     .expect("a solved edge curve");
                 let [start, end] = use_.parameter_range.map_or_else(
                     || pcurve.parameter_range().expect("a pcurve range").get(),
-                    cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints,
+                    cadmpeg_ir::scalar::DirectedParameterRange::endpoints,
                 );
                 assert_eq!(
                     start < end,

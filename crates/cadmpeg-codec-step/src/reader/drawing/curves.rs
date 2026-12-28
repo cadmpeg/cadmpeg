@@ -11,7 +11,7 @@ use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::units::{FiniteVector, UnitVector2};
+use cadmpeg_ir::scalar::{FiniteVector, UnitVector2};
 
 use crate::parse::{Exchange, RawRecord, Value};
 

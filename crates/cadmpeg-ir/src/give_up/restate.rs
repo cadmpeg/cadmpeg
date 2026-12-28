@@ -195,7 +195,7 @@ impl Schema {
         if definition == Some(TOPOLOGY) {
             // `Topology` wire rows add owner keys (`surface` / `curve`) outside
             // the attached arena item schemas; delegate to its typed rewriter.
-            let topology: crate::document::Topology =
+            let topology: crate::brep::Topology =
                 cadmpeg_core::serde_erase::json::from_value(std::mem::take(value))
                     .map_err(cadmpeg_core::CodecError::malformed)?;
             let mut map = crate::schema::rewrite::typed::IdentityMap::new(|id: &str| {

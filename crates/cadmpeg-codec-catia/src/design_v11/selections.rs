@@ -221,6 +221,18 @@ impl Reach<'_> {
         named(at, picks)
     }
 
+    /// The selection of `targets`, unread where the feature states none.
+    pub(super) fn records_or_unread<O: MemberOrder>(
+        self,
+        targets: &[Target],
+        field: Field,
+    ) -> Result<Selection<O>, CodecError> {
+        if targets.is_empty() {
+            return Ok(unread(self.place.anchor()));
+        }
+        self.records(targets, field)
+    }
+
     fn stated(
         self,
         target: &Target,

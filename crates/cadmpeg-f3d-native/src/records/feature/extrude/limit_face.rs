@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The face or the vertex in another occurrence that limits an Extrude.
 
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
 use serde::{Deserialize, Serialize};
 
 use crate::records::feature::input_state::DesignInputEntity;

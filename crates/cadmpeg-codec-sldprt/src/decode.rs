@@ -38,22 +38,23 @@ use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+use cadmpeg_ir::changes::projection::project_layer;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
-use cadmpeg_ir::design::projection::project_layer;
-use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, FaceId, UnknownId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::topology::Color;
+use cadmpeg_ir::SourceMeta;
 
 use crate::design_read::configurations::Configuration;
 use crate::design_read::nodes::Role;
 use crate::design_read::DesignRead;
 use crate::loss::SldprtLossCode;
+use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
-use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 mod retention;
@@ -71,6 +72,7 @@ use crate::resolved_features::scalars::FeatureObjectNames;
 use crate::resolved_features::stream_votes;
 use crate::writer::digests::{brep_digest, LocalDigest};
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
+use cadmpeg_parasolid::records::PrimaryRecords;
 use cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves;
 
 #[derive(Default)]
@@ -174,20 +176,25 @@ fn decode_scanned(
         .as_ref()
         .map(crate::assembly::AssemblyProjection::virtual_site_keys)
         .unwrap_or_default();
-    let part = assembly.is_none();
+    let part = assembly
+        .as_ref()
+        .is_none_or(crate::assembly::AssemblyProjection::keeps_design);
     let (mut decoded, read) = decode_scan(ctx, token, scan, &placed_virtual, part)?;
+    let without_history = part && !ctx.wants(Product::ModelingHistory);
+    // The components below give the root every body that no definition has.
+    let part_bodies = without_history
+        .then(|| {
+            let definitions = &decoded.ir.model.product_definitions;
+            let root = definitions.iter().find(|definition| definition.is_root())?;
+            Some(root.bodies.iter().cloned().collect())
+        })
+        .flatten();
     if let Some(assembly) = assembly {
         assembly.apply(ctx, token, &mut decoded)?;
         repoint_assembly_cam_setups(&mut decoded);
     }
-    let current = if !ctx.wants(Product::ModelingHistory) && part {
-        decoded
-            .ir
-            .model
-            .product_definitions
-            .iter()
-            .find(|definition| definition.is_root())
-            .map(|definition| definition.bodies.iter().cloned().collect())
+    let current = if without_history {
+        part_bodies
     } else {
         (!decoded.ir.design.scopes.is_empty()).then(|| {
             decoded
@@ -209,7 +216,7 @@ fn decode_scanned(
     if let Some(root) = decoded.ir.state_root_definition(
         ctx,
         root_definition_id(),
-        cadmpeg_ir::products::ExternalDocument::default(),
+        cadmpeg_ir::ExternalDocument::default(),
     )? {
         if let Some(current) = &current {
             root.bodies.retain(|body| current.contains(body));
@@ -415,7 +422,10 @@ fn append_tessellation_losses(ir: &CadIr, report: &mut DecodeBody) {
         .model
         .tessellations
         .iter()
-        .filter(|mesh| mesh.of.faces().is_empty())
+        .filter(|mesh| {
+            mesh.of.faces().is_empty()
+                && !matches!(mesh.of, cadmpeg_ir::tessellation::Meshed::Definition { .. })
+        })
         .count();
     if unresolved > 0 {
         report.losses.push(
@@ -426,6 +436,13 @@ fn append_tessellation_losses(ir: &CadIr, report: &mut DecodeBody) {
             )),
         );
     }
+}
+
+/// Whether the node that follows a folder named `opening` in stream order is its end tag, so
+/// the folder holds no node.
+fn closes_at_once(opening: Option<&str>, next: Option<&str>) -> bool {
+    let closed = next.and_then(|next| next.strip_suffix(crate::history::classify::END_TAG_SUFFIX));
+    closed.is_some() && closed == opening
 }
 
 fn append_mesh_body_losses(
@@ -443,12 +460,24 @@ fn append_mesh_body_losses(
     let has_graphics_folder = native.feature_input_lanes.iter().any(|lane| {
         lane.classes
             .iter()
-            .any(|class| class.name == GRAPHICS_FOLDER_CLASS)
+            .filter(|class| class.name == GRAPHICS_FOLDER_CLASS)
+            .any(|class| {
+                let after = lane.names.iter();
+                let mut after = after.filter(|name| name.offset > class.offset);
+                !closes_at_once(
+                    after.next().map(|name| &*name.value),
+                    after.next().map(|name| &*name.value),
+                )
+            })
     }) || native.feature_histories.iter().any(|history| {
-        history
-            .features
-            .iter()
-            .any(|feature| feature.input_class.as_deref() == Some(GRAPHICS_FOLDER_CLASS))
+        let features = history.features.iter();
+        features
+            .enumerate()
+            .filter(|(_, feature)| feature.input_class.as_deref() == Some(GRAPHICS_FOLDER_CLASS))
+            .any(|(at, feature)| {
+                let next = history.features.get(at + 1);
+                !closes_at_once(Some(&feature.name), next.map(|next| &*next.name))
+            })
     });
     let lane_mesh_body_count = native
         .feature_input_lanes
@@ -1761,9 +1790,20 @@ fn try_decode_brep(
         };
         let geometry_free =
             decoded.faces.is_empty() && decoded.surfaces.is_empty() && decoded.points.is_empty();
-        decoded.stats.source_entity_records == 0
-            && described("partition")
-            && (described("deltas") || (has_local_bodies && geometry_free))
+        let bodiless = || {
+            let payloads = sites[site].iter().map(|index| streams[*index].payload);
+            let mut payloads = payloads.map(PrimaryRecords::states_no_body);
+            payloads.all(|stated| matches!(stated, Ok(true)))
+        };
+        described("partition")
+            && match described("deltas") {
+                true => decoded.stats.source_entity_records == 0,
+                false if has_local_bodies => {
+                    decoded.stats.source_entity_records == 0 && geometry_free
+                }
+                // A partition whose nodes read to the end with no BODY among them.
+                false => geometry_free && bodiless(),
+            }
     };
     let selected_is_empty_model = is_empty_model(
         &decoded_sites[selected_site].0,
@@ -2490,7 +2530,7 @@ fn push_display_meshes_with_schedule(
             let invalid = |error: &dyn std::fmt::Display| {
                 CodecError::malformed(format_args!("invalid display tessellation: {error}"))
             };
-            let built = cadmpeg_ir::tessellation::TessellationId::mint(id.clone())
+            let built = cadmpeg_ir::ids::TessellationId::mint(id.clone())
                 .map_err(|error| invalid(&error))
                 .and_then(|tessellation_id| {
                     let tessellation = face
@@ -3358,6 +3398,15 @@ fn build_ir(
         .append(&mut brep.procedural_curves);
     ir.geometry.pcurves = brep.pcurves;
     ir.model.tessellations.append(&mut brep.tessellations);
+    ir.model
+        .tessellations
+        .extend(crate::resolved_features::macro_meshes::meshes(
+            ctx,
+            &all_lanes,
+            &exact_profiles,
+            container::active_configuration_index(scan),
+            &mut pmi_losses,
+        )?);
     *admitted_entities = brep_entities;
     if modeling {
         read.sweep_paths = crate::resolved_features::sweeps::sweeps(
@@ -4699,7 +4748,20 @@ fn project_design_history(
             read: DesignRead {
                 nodes: crate::node_read::read(histories, &datums, lanes)?,
                 configurations: crate::configuration::read(histories)?,
-                parameters: crate::history::parameters::project_parameters(ctx, histories)?,
+                parameters: {
+                    let mut parameters =
+                        crate::history::parameters::project_parameters(ctx, histories)?;
+                    let unit = crate::design_v11::length_unit(scan);
+                    if unit.is_some() {
+                        crate::history::parameters::evaluate_parameters(
+                            ctx,
+                            histories,
+                            &mut parameters,
+                            unit,
+                        )?;
+                    }
+                    parameters
+                },
                 ..DesignRead::default()
             },
             datums,
@@ -4754,7 +4816,16 @@ fn project_design_history(
         pmi_dimensions,
         &nodes,
     );
-    let parameters = crate::history::parameters::project_parameters(ctx, &parameter_projection)?;
+    let mut parameters =
+        crate::history::parameters::project_parameters(ctx, &parameter_projection)?;
+    if part.length_unit.is_some() {
+        crate::history::parameters::evaluate_parameters(
+            ctx,
+            &parameter_projection,
+            &mut parameters,
+            part.length_unit,
+        )?;
+    }
     let projection = crate::configuration::project_configuration_design_states(
         ctx,
         &parameters,
@@ -4839,7 +4910,7 @@ fn complete_resolved_configuration_parameter_snapshots(read: &mut DesignRead) {
 
 fn mark_active_configuration(
     configurations: &mut [Configuration],
-    source: Option<&cadmpeg_ir::document::SourceMeta>,
+    source: Option<&cadmpeg_ir::SourceMeta>,
 ) {
     let selectors = configurations
         .iter()
@@ -4853,7 +4924,7 @@ fn mark_active_configuration(
 
 fn assign_configuration_bodies(
     configurations: &mut Vec<Configuration>,
-    source: Option<&cadmpeg_ir::document::SourceMeta>,
+    source: Option<&cadmpeg_ir::SourceMeta>,
     configuration_bodies: Vec<(usize, Vec<cadmpeg_ir::ids::BodyId>)>,
     scan: Option<&ContainerScan<'_>>,
 ) -> Result<(), CodecError> {
@@ -4953,7 +5024,7 @@ fn assign_configuration_bodies(
 
 fn bind_active_configuration_partition(
     configurations: &mut [Configuration],
-    source: Option<&cadmpeg_ir::document::SourceMeta>,
+    source: Option<&cadmpeg_ir::SourceMeta>,
 ) -> Option<(u32, usize)> {
     let active_index = source
         .and_then(|source| source.attributes.get("active_parasolid_block"))
@@ -5270,6 +5341,9 @@ fn append_parasolid_container_losses(
 ) {
     for deviation in &scan.noncanonical {
         losses.push(SldprtLossCode::ContainerNoncanonical.note(deviation.clone()));
+    }
+    for section in &scan.solidworks.utf16_damaged {
+        losses.push(crate::container::utf16_damage_note(section));
     }
     for stream in &scan.compound_streams {
         if let Some(count) = stream.count_mismatch {

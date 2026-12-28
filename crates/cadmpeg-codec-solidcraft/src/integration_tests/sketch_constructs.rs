@@ -24,8 +24,8 @@ use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::report::Severity;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::design;
 use serde_json::Value;
@@ -797,7 +797,7 @@ fn a_whole_ellipse_sketch_can_omit_only_construction_text() {
     let mut ir = annotated();
     ir.design.sketch_entities[0].definition = EntityDefinition::Free(PlanarCurve::Ellipse {
         center: design::point(0.0, 0.0),
-        major: cadmpeg_ir::units::UnitVector2::new([1.0, 0.0]).unwrap(),
+        major: cadmpeg_ir::scalar::UnitVector2::new([1.0, 0.0]).unwrap(),
         radii: [10.0, 5.0].map(|r| cadmpeg_ir::scalar::PositiveLength::new(r).unwrap()),
         range: None,
     });

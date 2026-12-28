@@ -12,7 +12,7 @@ use cadmpeg_ir::design::ops::dressup::{
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::{Length, PositiveLength};
-use cadmpeg_ir::units::{NonzeroVector3, UnitVector3};
+use cadmpeg_ir::scalar::{NonzeroVector3, UnitVector3};
 
 use super::{coincident, mark_dim_bound, resolved_construction, unread, ParameterIndex, Stated};
 use crate::native::operation::{

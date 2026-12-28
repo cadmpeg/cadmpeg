@@ -1576,8 +1576,8 @@ fn multi_configuration_circular_pattern_unstated_axis_does_not_report_axis_unrea
     use cadmpeg_ir::geometry::analytic::CylinderSurface;
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
     use cadmpeg_ir::ids::{FaceId, ShellId, SurfaceId};
+    use cadmpeg_ir::scalar::UnitVector3;
     use cadmpeg_ir::topology::{Face, FaceLoops, Sense};
-    use cadmpeg_ir::units::UnitVector3;
 
     let history = concat!(
         r#"<Keywords Name="Part"><Sketch Name="Sketch1" id="8"/>"#,

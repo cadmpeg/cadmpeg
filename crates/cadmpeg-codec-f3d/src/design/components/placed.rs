@@ -79,7 +79,25 @@ fn inserted(
     losses: &mut Vec<LossNote>,
 ) -> Option<DesignPlacedOccurrences> {
     let construction = scope.component_insert_construction();
-    let reference = crate::xref::component_insert_scope_reference(sources.references, scope);
+    let reference = match crate::xref::component_insert_scope_reference(sources.references, scope) {
+        crate::xref::InsertReferenceMatch::One(reference) => Some(reference),
+        crate::xref::InsertReferenceMatch::None => None,
+        crate::xref::InsertReferenceMatch::Ambiguous(candidates) => {
+            let names = candidates
+                .into_iter()
+                .map(|candidate| candidate.id.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            losses.push(F3dLossCode::FeatureComponentInsertAmbiguous.note(format!(
+                "component insert {} matches multiple xref references ({names}): no unresolved occurrence was added",
+                scope.id
+            )));
+            return Some(DesignPlacedOccurrences {
+                occurrences: Vec::new(),
+                unjoined: vec![u64::from(scope.record_index)],
+            });
+        }
+    };
     if let Some(reference) = reference {
         if let Some(occurrence) = crate::xref::unique_occurrence(reference, sources.occurrences) {
             return Some(DesignPlacedOccurrences::joined(occurrence.id.clone()));

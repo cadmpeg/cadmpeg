@@ -231,6 +231,7 @@ pub fn hatch(data: &[u8]) {
 /// Exercises polyedge parameter and segment decoding.
 pub fn polyedge(data: &[u8]) {
     probe_expanded_payload(data, |expand, range, archive| {
-        let _probe = crate::polyedge::decode(expand, range, archive);
+        let _probe =
+            crate::polyedge::decode(expand, range, archive, &mut crate::loss::Diagnostics::new());
     });
 }
