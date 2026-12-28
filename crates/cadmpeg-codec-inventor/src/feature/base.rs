@@ -340,7 +340,7 @@ fn source_body<'doc>(
     }) else {
         return Ok(SourceBody::Absent);
     };
-    let Some(version) = segment.registry.map(|registry| registry.version_major) else {
+    let Some(version) = segment.version_major() else {
         return Ok(SourceBody::Absent);
     };
     let Ok(carrier) = crate::kernel::parse_carrier(

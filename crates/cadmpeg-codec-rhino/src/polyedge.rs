@@ -183,6 +183,7 @@ pub(crate) fn decode(
     expand: MeshExpand<'_>,
     range: Range<usize>,
     archive: ArchiveVersion,
+    warnings: &mut Diagnostics,
 ) -> Result<PersistentPolyEdge, FramingError> {
     let data = expand.data();
     let mut body = expand
@@ -202,7 +203,19 @@ pub(crate) fn decode(
     req_i32(&mut body)?;
     body.skip(48)
         .ok_or_else(|| FramingError::structural(body.position(), "polyedge record truncated"))?;
+    let param_offset = body.position();
     let (parameter_count, parameter_bound) = counted(&mut body, 8)?;
+    let expected_parameters = if segment_count == 0 {
+        0
+    } else {
+        segment_count + 1
+    };
+    if parameter_count != expected_parameters {
+        return Err(FramingError::structural(
+            param_offset,
+            "polyedge parameter count mismatch",
+        ));
+    }
 
     let mut reserved = ExactVec::<FiniteReal>::new(parameter_bound);
     let mut previous: Option<FiniteReal> = None;
@@ -235,12 +248,7 @@ pub(crate) fn decode(
     for _ in 0..segment_count {
         let start = body.position();
         let wrapper = chunk_at(data, start, range.end, archive, false)?;
-        let class = parse_class_wrapper(
-            data,
-            start..wrapper.next_offset(),
-            archive,
-            &mut Diagnostics::new(),
-        )?;
+        let class = parse_class_wrapper(data, start..wrapper.next_offset(), archive, warnings)?;
         if class.class_uuid != SEGMENT_CLASS {
             return Err(FramingError::structural(
                 start,
