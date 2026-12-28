@@ -304,7 +304,7 @@ fn an_insert_whose_relation_names_a_prefixed_placement_joins_its_occurrence() {
         }
         if joined {
             let (mut ir, _, _) = decoded.into_parts();
-            assert!(!paired_frame_rejected(&ir));
+            assert!(!scope_links_rejected(&ir));
             if let DesignScopePayloadMut::ComponentInsert(slot) =
                 crate::test_support::native_fixture::f3d_native_mut(&mut ir).design_parameter_scopes
                     [0]
@@ -313,7 +313,7 @@ fn an_insert_whose_relation_names_a_prefixed_placement_joins_its_occurrence() {
                 let placement = slot.unresolved_placement.as_mut().unwrap();
                 placement.carrier_record_index = None;
             }
-            assert!(paired_frame_rejected(&ir));
+            assert!(scope_links_rejected(&ir));
         }
     }
 }
@@ -356,12 +356,15 @@ fn a_decode_charges_the_assumed_key_of_an_identity_insertion_carrier() {
     ));
 }
 
-fn paired_frame_rejected(ir: &cadmpeg_ir::CadIr) -> bool {
+fn scope_links_rejected(ir: &cadmpeg_ir::CadIr) -> bool {
+    let native = crate::test_support::native_fixture::f3d_native(ir);
+    let scope = native.design_parameter_scopes[0].id.as_str();
     crate::test_support::with_decode_context(|ctx| crate::validate::validate_native(ctx, ir))
         .unwrap()
         .iter()
         .any(|finding| {
-            finding.message == "Fusion Design parameter scope has an invalid paired frame"
+            finding.check == cadmpeg_ir::report::check::Check::NativeLinks
+                && finding.entity.as_deref() == Some(scope)
         })
 }
 

@@ -75,7 +75,8 @@ fn a_path_continues_with_native_steps_only_after_an_inserted_occurrence() {
     use cadmpeg_f3d_native::records::feature::scope::{
         DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
     };
-    use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+    use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+    use cadmpeg_ir::ExternalDocument;
     const OUTER: &str = "22222222-2222-4222-8222-000000000001";
     const INNER: &str = "22222222-2222-4222-8222-000000000002";
     const INSERTED: &str = "22222222-2222-4222-8222-000000000003";

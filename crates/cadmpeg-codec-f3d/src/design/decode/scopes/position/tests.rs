@@ -1,4 +1,5 @@
 use super::*;
+use crate::loss::F3dLossCode;
 use crate::test_support::position::{fixture, reference, Record, OCCURRENCE_KEY};
 use cadmpeg_core::serde_erase::json;
 fn read(
@@ -99,12 +100,12 @@ fn a_zero_marker_wrapper_joins_the_keys_of_each_path_record_that_it_names() {
                 KEYS
             );
             assert!(positions.valid_for_scope(&scope));
-            let joined = "the path records of one wrapper are read as one path";
-            let assumed = |bytes: &[u8], positions| {
-                assumptions(bytes, &scope, &types, positions, false)
-                    .is_some_and(|loss| loss.message.contains(joined))
-            };
-            assert!(assumed(&bytes, &positions));
+            assert!(joins_path_records(&bytes, &positions.paths[0]));
+            let assumed = assumptions(&bytes, &scope, &types, &positions, false);
+            assert_eq!(
+                assumed.unwrap().code,
+                F3dLossCode::PositionFrameAssumed.kind()
+            );
             let mut last_of_stream = bytes.clone();
             last_of_stream.truncate(bytes.len() - 11);
             assert_eq!(read(&last_of_stream, &scope, &types), Some(positions));
@@ -130,17 +131,17 @@ fn a_wrapper_that_ends_the_stream_yields_to_one_with_a_record_after_it() {
         read_marked(&[bytes.as_slice(), &closing].concat(), &scope, &types).unwrap();
     assert!(!set_aside);
     assert_eq!(single.rows[0].path_index, Some(0));
-    assert!(assumptions(&bytes, &scope, &types, &single, false)
-        .is_none_or(|loss| !loss.message.contains("one wrapper")));
+    assert!(assumptions(&bytes, &scope, &types, &single, false).is_none());
     let envelope = bytes[scope_bytes.len()..].to_vec();
     bytes.extend(envelope);
     let (positions, set_aside) = read_marked(&bytes, &scope, &types).unwrap();
     assert_eq!(positions, single);
     assert!(set_aside);
-    assert!(assumptions(&bytes, &scope, &types, &positions, set_aside)
-        .unwrap()
-        .message
-        .contains("has priority over another complete path"));
+    let assumed = assumptions(&bytes, &scope, &types, &positions, set_aside);
+    assert_eq!(
+        assumed.unwrap().code,
+        F3dLossCode::PositionFrameAssumed.kind()
+    );
     bytes.extend(closing);
     let repeated = read(&bytes, &scope, &types).unwrap();
     assert!(repeated.rows[0].path_index.is_none());

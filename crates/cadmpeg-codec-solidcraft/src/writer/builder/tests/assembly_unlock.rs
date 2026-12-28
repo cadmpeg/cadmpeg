@@ -165,7 +165,7 @@ fn mark_before(ir: &mut CadIr, feature: &cadmpeg_ir::design::ids::FeatureId) {
     ));
 }
 
-fn joint_from_source() -> cadmpeg_ir::design::ops::shared::Joint {
+pub(super) fn joint_from_source() -> cadmpeg_ir::design::ops::shared::Joint {
     use cadmpeg_ir::codec::DecodeOptions;
     let mut source = crate::test_support::box_document("solidcraft/87");
     source["components"] = json!([{"id": 1, "name": "Part", "parent": 0}]);
@@ -591,8 +591,11 @@ fn a_refused_joint_of_a_component_freezes_only_that_component() {
     assert_eq!(kinds, ["extrude", "import", "sketch"]);
     let refused = messages(&built.losses, SolidcraftLossCode::WriterHistoryStepFallback);
     for name in names {
-        let named = format!("refused feature {} ", design::feature_id(name));
-        let count = refused.iter().filter(|loss| loss.contains(&named)).count();
+        let id = design::feature_id(name);
+        let count = refused
+            .iter()
+            .filter(|loss| loss.contains(id.as_str()))
+            .count();
         assert_eq!(count, 1, "{name}: {refused:?}");
     }
 }
@@ -629,10 +632,10 @@ fn each_refused_joint_of_an_assembly_has_one_loss() {
         document(&ir, Encoding::Json, Some(test_step_exporter)).unwrap();
     assert!(imported);
     for name in names {
-        let refused = format!("refused feature {} ", design::feature_id(name));
+        let id = design::feature_id(name);
         let named = losses.iter().filter(|loss| {
             loss.code == SolidcraftLossCode::WriterHistoryStepFallback.kind()
-                && loss.message.contains(&refused)
+                && loss.message.contains(id.as_str())
         });
         assert_eq!(named.count(), 1, "{name}");
     }

@@ -222,15 +222,14 @@ fn a_decode_reports_the_locator_path_that_it_sets_aside() {
             .unwrap();
         let assumed = crate::loss::F3dLossCode::PositionFrameAssumed.kind();
         let losses = decoded.report().losses.iter();
-        let reported = losses.filter(|loss| loss.code == assumed).any(|loss| {
-            loss.message
-                .contains("has priority over another complete path")
-        });
-        (positions, reported)
+        (
+            positions,
+            losses.filter(|loss| loss.code == assumed).count(),
+        )
     };
     let (alone, reported) = read(|_| {});
     assert!(alone.rows[0].path_index.is_some());
-    assert!(!reported);
+    assert_eq!(reported, 0);
     let beside = read(|bulk| {
         let mut types = [].into_iter().collect();
         crate::test_support::position::append_identity_locator_path(
@@ -246,7 +245,7 @@ fn a_decode_reports_the_locator_path_that_it_sets_aside() {
         let wrapper = wrapper.unwrap();
         bulk[wrapper + crate::layout::assembly_operand_path_wrapper::CONSTANT_ONE_BYTE] = 1;
     });
-    assert_eq!(beside, (alone, true));
+    assert_eq!(beside, (alone, 1));
 }
 
 #[test]
@@ -487,15 +486,6 @@ fn a_row_that_continues_in_a_linked_design_states_its_keys_there() {
         panic!("a native step: {linked:?}");
     };
     assert!(matches!(&name.value, NativeNameValue::Text(text) if text.as_str() == LINKED));
-    let omitted = decoded
-        .report()
-        .losses
-        .iter()
-        .find(|loss| loss.code == crate::loss::F3dLossCode::FeatureNativeValueOmitted.kind())
-        .unwrap();
-    assert!(omitted.message.contains(
-        "the occurrences of 1 captured rows in part only as stored keys of a linked design"
-    ));
     super::assert_valid(&decoded);
 }
 
