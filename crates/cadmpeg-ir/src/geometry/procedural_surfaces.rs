@@ -33,7 +33,7 @@ use serde::Serialize;
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub enum ExactSpline<R = f64> {
     /// Pre-revision record. Its U and V ranges are the construction's
     /// `parameter_ranges`.
@@ -275,31 +275,14 @@ impl ProceduralSurfaceDefinition {
 }
 
 impl ProceduralSurfaceDefinition {
-    /// Solved-cache fit contract this construction states outside a
-    /// revision-gated cache form.
-    #[must_use]
-    pub fn legacy_cache(&self) -> Option<LegacyCache> {
-        match self {
-            Self::Exact(payload) => payload.legacy_cache(),
-            Self::Compound(payload) => payload.legacy_cache(),
-            Self::Taper(payload) => payload.legacy_cache(),
-            Self::Loft(payload) => payload.legacy_cache(),
-            Self::CompoundLoft(payload) => payload.legacy_cache(),
-            Self::ScaledCompoundLoft(payload) => payload.legacy_cache(),
-            Self::Skin(payload) => payload.legacy_cache(),
-            Self::Law(payload) => payload.legacy_cache(),
-            Self::Net(payload) => payload.legacy_cache(),
-            Self::G2Blend(payload) => payload.legacy_cache(),
-            Self::Extrusion(payload) => payload.legacy_cache(),
-            Self::Revolution(payload) => payload.legacy_cache(),
-            Self::Sum(payload) => payload.legacy_cache(),
-            Self::Sweep(payload) => payload.legacy_cache(),
-            Self::TSpline { construction } => construction.legacy_cache(),
-            Self::Deformable(payload) => payload.legacy_cache(),
-            Self::Offset(payload) => payload.legacy_cache(),
-            Self::Subset(payload) => payload.legacy_cache(),
-            Self::Blend(payload) => payload.legacy_cache(),
-            Self::Ruled { cache, .. } | Self::Unknown { cache, .. } => *cache,
+    super::legacy_cache::dispatch_legacy_cache!(
+        slot;
+        direct: [Compound, CompoundLoft, ScaledCompoundLoft, Skin, Net, G2Blend, Subset];
+        optional: [Taper, Extrusion, Revolution, Sum, Blend];
+        optional_named: [TSpline { construction }];
+        pass: [Exact, Loft, Law, Sweep, Deformable, Offset];
+        inline: [Ruled, Unknown];
+        none: [
             Self::SubSurface(_)
             | Self::RevisionCompoundLoft { .. }
             | Self::RevisionSkin { .. }
@@ -313,72 +296,9 @@ impl ProceduralSurfaceDefinition {
             | Self::ParallelOffset(_)
             | Self::DegenerateTorus { .. }
             | Self::CurveBounded { .. }
-            | Self::RollingBallJet(_) => None,
-        }
-    }
-
-    pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
-        match self {
-            Self::Exact(payload) => payload.legacy_cache_slot_mut(),
-            Self::Compound(payload) => {
-                Some(LegacyCacheSlot::Optional(payload.legacy_cache_slot_mut()))
-            }
-            Self::Taper(payload) => payload
-                .legacy_cache_slot_mut()
-                .map(LegacyCacheSlot::Optional),
-            Self::Loft(payload) => payload.legacy_cache_slot_mut(),
-            Self::CompoundLoft(payload) => {
-                Some(LegacyCacheSlot::Optional(payload.legacy_cache_slot_mut()))
-            }
-            Self::ScaledCompoundLoft(payload) => {
-                Some(LegacyCacheSlot::Optional(payload.legacy_cache_slot_mut()))
-            }
-            Self::Skin(payload) => Some(LegacyCacheSlot::Optional(payload.legacy_cache_slot_mut())),
-            Self::Law(payload) => payload.legacy_cache_slot_mut(),
-            Self::Net(payload) => Some(LegacyCacheSlot::Optional(payload.legacy_cache_slot_mut())),
-            Self::G2Blend(payload) => {
-                Some(LegacyCacheSlot::Optional(payload.legacy_cache_slot_mut()))
-            }
-            Self::Extrusion(payload) => payload
-                .legacy_cache_slot_mut()
-                .map(LegacyCacheSlot::Optional),
-            Self::Revolution(payload) => payload
-                .legacy_cache_slot_mut()
-                .map(LegacyCacheSlot::Optional),
-            Self::Sum(payload) => payload
-                .legacy_cache_slot_mut()
-                .map(LegacyCacheSlot::Optional),
-            Self::Sweep(payload) => payload.legacy_cache_slot_mut(),
-            Self::TSpline { construction } => construction
-                .legacy_cache_slot_mut()
-                .map(LegacyCacheSlot::Optional),
-            Self::Deformable(payload) => payload.legacy_cache_slot_mut(),
-            Self::Offset(payload) => payload.legacy_cache_slot_mut(),
-            Self::Subset(payload) => {
-                Some(LegacyCacheSlot::Optional(payload.legacy_cache_slot_mut()))
-            }
-            Self::Blend(payload) => payload
-                .legacy_cache_slot_mut()
-                .map(LegacyCacheSlot::Optional),
-            Self::Ruled { cache, .. } | Self::Unknown { cache, .. } => {
-                Some(LegacyCacheSlot::Optional(cache))
-            }
-            Self::SubSurface(_)
-            | Self::RevisionCompoundLoft { .. }
-            | Self::RevisionSkin { .. }
-            | Self::RevisionG2Blend { .. }
-            | Self::VariableBlend(_)
-            | Self::VertexBlend(_)
-            | Self::LinearSweep(_)
-            | Self::AxisRevolution(_)
-            | Self::Helix { .. }
-            | Self::Replica { .. }
-            | Self::ParallelOffset(_)
-            | Self::DegenerateTorus { .. }
-            | Self::CurveBounded { .. }
-            | Self::RollingBallJet(_) => None,
-        }
-    }
+            | Self::RollingBallJet(_)
+        ];
+    );
 
     /// State or clear the legacy solved-cache fit contract.
     ///
@@ -403,9 +323,10 @@ impl ProceduralSurfaceDefinition {
         if let Self::VariableBlend(payload) = self {
             return payload.construction().cache.fit_tolerance();
         }
-        self.revision_cache().map_or_else(
-            || self.legacy_cache().map(|cache| cache.fit_tolerance()),
-            RevisionCacheForm::fit_tolerance,
+        super::legacy_cache::resolve_fit_tolerance(
+            self.revision_cache(),
+            self.legacy_cache(),
+            |cache| cache.fit_tolerance(),
         )
     }
 
@@ -473,7 +394,7 @@ pub(super) fn set_variable_blend_cache(
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
-#[derive(cadmpeg_derive::Identities)]
+#[derive(cadmpeg_derive::Identities, cadmpeg_derive::LaneRecord)]
 pub enum TaperSurfaceKind<R = f64, V = Vector3> {
     /// Standard taper without a subtype-specific tail.
     Standard {},
