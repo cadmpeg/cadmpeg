@@ -1288,9 +1288,12 @@ fn strict_indexed_wrapper_without_zlib_header_reports_loss() {
 
 #[test]
 fn blind_zlib_probe_is_bounded_and_reports_source_scan_bounded() {
+    // Each 7-byte motif is a valid zlib header followed by a valid non-final
+    // stored block wrapping the next 2-byte header, so every candidate reads
+    // through the rest of the payload (40 * 41 / 2 * 7 = 5740 > 16 * 280).
     let mut payload = Vec::new();
-    for _ in 0..64 {
-        payload.extend_from_slice(&[0x78, 0x01]);
+    for _ in 0..40 {
+        payload.extend_from_slice(&[0x78, 0x01, 0x00, 0x02, 0x00, 0xfd, 0xff]);
     }
     let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)]);
     cadmpeg_core::decode::test_support::with_decode_context_over(
@@ -1306,7 +1309,45 @@ fn blind_zlib_probe_is_bounded_and_reports_source_scan_bounded() {
                 losses
                     .iter()
                     .any(|loss| loss.code == crate::loss::NxLossCode::SourceScanBounded.kind()),
-                "blind zlib probe cap must report SourceScanBounded: {losses:?}"
+                "crafted quadratic zlib probe must report SourceScanBounded: {losses:?}"
+            );
+        },
+    );
+}
+
+#[test]
+fn multi_mib_incompressible_payload_finds_trailing_stream_without_capping() {
+    // Deterministic xorshift64 incompressible prefix (~3 MiB) followed by a real
+    // compressed Parasolid stream.
+    let prefix_len = 3 * 1024 * 1024;
+    let mut payload = Vec::with_capacity(prefix_len + 256);
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    for _ in 0..prefix_len {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        payload.push(u8::try_from(state & 0xff).unwrap());
+    }
+    let real = primary_point_stream();
+    payload.extend_from_slice(&zlib_compress(&real));
+    let file = prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", payload)]);
+    cadmpeg_core::decode::test_support::with_decode_context_over(
+        &file,
+        |_| {},
+        |ctx| {
+            let root = cadmpeg_core::decode::View::over_retained(&file);
+            let container = container::scan_bytes(file.clone()).unwrap();
+            let mut losses = Vec::new();
+            let streams = parasolid::extract_streams(ctx, root, &container, &mut losses).unwrap();
+            assert!(
+                !losses
+                    .iter()
+                    .any(|loss| loss.code == crate::loss::NxLossCode::SourceScanBounded.kind()),
+                "sound multi-MiB payload must not trip probe cap: {losses:?}"
+            );
+            assert!(
+                streams.iter().any(|stream| stream.inflated == real),
+                "trailing Parasolid stream must be recovered"
             );
         },
     );

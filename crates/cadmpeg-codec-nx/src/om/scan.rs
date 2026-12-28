@@ -39,7 +39,7 @@ pub(super) fn frames<T>(
 
 /// Yields every offset (including overlapping ones) where `prefix` occurs in
 /// `bytes`.
-pub(super) fn prefix_matches<'a>(
+pub(crate) fn prefix_matches<'a>(
     bytes: &'a [u8],
     prefix: &'a [u8],
 ) -> impl Iterator<Item = usize> + 'a {

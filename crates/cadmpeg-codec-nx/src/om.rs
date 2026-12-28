@@ -2,7 +2,7 @@
 //! Frame NX object-model entities using external boundary and identity arrays.
 
 pub(crate) mod journal_group;
-mod scan;
+pub(crate) mod scan;
 pub(crate) mod state_journal;
 use cadmpeg_core::text::is_decimal_digits;
 use journal_group::JournalGroup;
@@ -3920,9 +3920,7 @@ fn numeric_expression_at(
     object_id: Option<u32>,
 ) -> Option<NumericExpression<'_>> {
     const PREFIX: &[u8] = b"(Number [";
-    let relative = bytes
-        .windows(PREFIX.len())
-        .position(|window| window == PREFIX)?;
+    let relative = cadmpeg_core::bytes::find(bytes, PREFIX)?;
     if relative < 3 || bytes.get(relative - 2) != Some(&0x04) {
         return None;
     }

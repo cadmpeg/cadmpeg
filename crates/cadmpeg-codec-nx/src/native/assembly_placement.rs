@@ -261,10 +261,7 @@ pub(in crate::native) fn assembly_placements(
     };
     let mut records = Vec::new();
     let mut refused = Vec::new();
-    for (relative, bytes) in payload.window().windows(MAGIC_VALUE.len()).enumerate() {
-        if bytes != MAGIC_VALUE {
-            continue;
-        }
+    for relative in crate::om::scan::prefix_matches(payload.window(), &MAGIC_VALUE) {
         let Some(candidate) = payload.child(start + relative, end) else {
             continue;
         };

@@ -14,7 +14,8 @@
 use std::collections::{BTreeMap, HashSet};
 
 use cadmpeg_container::compression::{
-    inflate_zlib_exact_owned, inflate_zlib_member_owned, ExactZlibError,
+    inflate_zlib_exact_owned, inflate_zlib_member_owned, inflate_zlib_member_probe, ExactZlibError,
+    ZlibMemberProbe,
 };
 use cadmpeg_core::bytes::find;
 use cadmpeg_core::decode::{
@@ -32,7 +33,7 @@ use cadmpeg_parasolid::stream::{
 };
 
 /// Work allowed to the blind zlib probe per byte of the outer payload. Each
-/// zlib candidate charges the payload bytes after it.
+/// failed zlib candidate charges the input bytes consumed by the decompressor.
 pub(crate) const PROBE_WORK_PER_PAYLOAD_BYTE: usize = 16;
 
 pub(crate) fn body_stream_index(body: &cadmpeg_ir::ids::BodyId) -> Option<usize> {
@@ -408,12 +409,6 @@ fn append_all_zlib_streams<'a>(
                 i += packed_member_advance(offset, consumed)?;
                 continue;
             }
-            if !work.charge_by(part.len() - i) {
-                losses.push(NxLossCode::SourceScanBounded.note(format!(
-                    "The NX zlib stream probe at file offset {file_start} reached its work limit of {probe_limit} before testing every candidate."
-                )));
-                break;
-            }
             let view_start = part_view.start();
             let source_end = following.map_or(part_view.end(), |(&offset, _)| {
                 view_start + (offset - file_start)
@@ -421,28 +416,40 @@ fn append_all_zlib_streams<'a>(
             let source = part_view.child(view_start + i, source_end).ok_or_else(|| {
                 CodecError::Malformed("NX member offset exceeds its part payload".into())
             })?;
-            if let Some((inflated, consumed)) = inflate_stream(ctx, source)? {
-                let body = classify(&inflated);
-                if match seen.entry(file_offset) {
-                    std::collections::btree_map::Entry::Vacant(entry) => {
-                        entry.insert(consumed);
-                        true
+            match inflate_zlib_member_probe(ctx, source, ExpandSpec::Unknown)? {
+                ZlibMemberProbe::Ok { inflated, consumed } => {
+                    let consumed = u64_from_index(consumed);
+                    let body = classify(&inflated);
+                    if match seen.entry(file_offset) {
+                        std::collections::btree_map::Entry::Vacant(entry) => {
+                            entry.insert(consumed);
+                            true
+                        }
+                        std::collections::btree_map::Entry::Occupied(_) => false,
+                    } && (!structural_only
+                        || structural_stream_candidate(body.kind(), &inflated)?)
+                    {
+                        ctx.charge_entities(1, "admit NX streams")?;
+                        streams.push(Stream {
+                            file_offset,
+                            consumed,
+                            compressed: true,
+                            inflated,
+                            body,
+                            mesh_file: None,
+                        });
                     }
-                    std::collections::btree_map::Entry::Occupied(_) => false,
-                } && (!structural_only || structural_stream_candidate(body.kind(), &inflated)?)
-                {
-                    ctx.charge_entities(1, "admit NX streams")?;
-                    streams.push(Stream {
-                        file_offset,
-                        consumed,
-                        compressed: true,
-                        inflated,
-                        body,
-                        mesh_file: None,
-                    });
+                    i += packed_member_advance(file_offset, consumed)?;
+                    continue;
                 }
-                i += packed_member_advance(file_offset, consumed)?;
-                continue;
+                ZlibMemberProbe::Invalid { consumed } => {
+                    if !work.charge_by(consumed.max(2)) {
+                        losses.push(NxLossCode::SourceScanBounded.note(format!(
+                            "The NX zlib stream probe at file offset {file_start} reached its work limit of {probe_limit} consumed input bytes before testing every candidate."
+                        )));
+                        break;
+                    }
+                }
             }
         }
         i += 1;

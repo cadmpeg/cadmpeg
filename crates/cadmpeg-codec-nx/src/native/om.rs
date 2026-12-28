@@ -4735,11 +4735,7 @@ pub(super) fn expressions(
         let markers = std::cell::OnceCell::new();
         for expression in crate::om::numeric_expressions(payload) {
             let offsets = markers.get_or_init(|| {
-                payload
-                    .windows(b"hostglobalvariables".len())
-                    .enumerate()
-                    .filter_map(|(i, w)| (w == b"hostglobalvariables").then_some(i))
-                    .collect::<Vec<_>>()
+                crate::om::scan::prefix_matches(payload, b"hostglobalvariables").collect::<Vec<_>>()
             });
             let count =
                 offsets.partition_point(|&i| i + b"hostglobalvariables".len() <= expression.offset);
