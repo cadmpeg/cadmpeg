@@ -1468,6 +1468,22 @@ fn refuse_shape_change(record: &sab::Record, what: &str, changed: bool) -> Resul
     Ok(())
 }
 
+/// Closure written for one edit. Periodic stores 2. A non-periodic edit stores 0
+/// only when the field is already periodic, and leaves a closed value of 1.
+fn closure_to_store(
+    bytes: &[u8],
+    offset: usize,
+    width: RefWidth,
+    periodic: bool,
+) -> Result<i64, CodecError> {
+    if periodic {
+        return Ok(2);
+    }
+    let stored = sab::int_le_at(bytes, offset, width)
+        .ok_or_else(|| CodecError::Malformed("ASM NURBS closure integer is truncated".into()))?;
+    Ok(if stored == 2 { 0 } else { stored })
+}
+
 fn patch_nurbs_surface_record(
     bytes: &mut [u8],
     stream_width: RefWidth,
@@ -1528,7 +1544,7 @@ fn patch_nurbs_surface_record(
     if let Some(periodic) = edit.periodic {
         for (offset, periodic) in layout.periodic_value_offsets.into_iter().zip(periodic) {
             let at = record.offset + offset;
-            let value = if periodic { 2i64 } else { 0i64 };
+            let value = closure_to_store(bytes, at, stream_width, periodic)?;
             AsmEditSet::patch_layout_integer(bytes, at, stream_width, value)?;
         }
     }
@@ -1611,9 +1627,9 @@ fn patch_nurbs_curve_record(
         stream_width,
     )?;
     if let Some(periodic) = edit.periodic {
-        let periodic = if periodic { 2i64 } else { 0i64 };
         let periodic_at = record.offset + layout.periodic_value_offset;
-        AsmEditSet::patch_layout_integer(bytes, periodic_at, stream_width, periodic)?;
+        let value = closure_to_store(bytes, periodic_at, stream_width, periodic)?;
+        AsmEditSet::patch_layout_integer(bytes, periodic_at, stream_width, value)?;
     }
     let components = if layout.curve.weights().is_some() {
         4
@@ -1767,8 +1783,8 @@ fn patch_nurbs_pcurve_record(
         stream_width,
     )?;
     if let Some(periodic) = edit.periodic() {
-        let value = if periodic { 2i64 } else { 0i64 };
         let at = scope.start + layout.periodic_value_offset;
+        let value = closure_to_store(bytes, at, stream_width, periodic)?;
         AsmEditSet::patch_layout_integer(bytes, at, stream_width, value)?;
     }
     if let PcurvePatchCarrier::WrappedReference(_) = &carrier {
