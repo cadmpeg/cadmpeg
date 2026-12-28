@@ -148,10 +148,7 @@ pub(crate) fn mark_derived_base_runs(
         };
         let owners = RunOwners {
             mirrors: entities(&|row| registered(row, MIRROR_COMPONENT, &[0])),
-            derives: entities(&|row| {
-                row.module == DESIGN_MODULE_FUSION
-                    && (row.is_type(EXTERNAL_DERIVE_TYPE) || row.is_type(CONTEXT_TYPE_GUID))
-            }),
+            derives: entities(&registers_derives),
             scopes: meta
                 .types
                 .iter()
@@ -192,6 +189,12 @@ pub(crate) fn mark_derived_base_runs(
 
 /// Reads the body run of `scope`. Returns its owner and the type version of the
 /// scope where the owner is a derive record.
+/// Whether a type-table row registers derive records.
+pub(crate) fn registers_derives(row: &SegmentTypeData) -> bool {
+    row.module == DESIGN_MODULE_FUSION
+        && (row.is_type(EXTERNAL_DERIVE_TYPE) || row.is_type(CONTEXT_TYPE_GUID))
+}
+
 fn mark_run(
     scope: &mut DesignParameterScope,
     frame: &[u8],

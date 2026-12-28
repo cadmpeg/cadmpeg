@@ -420,6 +420,7 @@ fn mirrored(tail: Tail<'static>) -> Owned<'static> {
         tail,
         created: false,
         unread: false,
+        assumed: false,
     }
 }
 
@@ -428,6 +429,7 @@ fn created(tail: Tail<'static>) -> Owned<'static> {
         tail,
         created: true,
         unread: false,
+        assumed: false,
     }
 }
 
@@ -630,6 +632,102 @@ fn a_mirror_item_owns_the_state_of_a_scope_whose_body_run_names_it() {
         [(Some(155), Some(2), false), (Some(60), Some(2), false)]
     );
     assert!(states(&items, 51).is_empty());
+}
+
+#[test]
+fn a_scope_that_a_derive_is_assumed_to_own_takes_no_state_from_its_item() {
+    let items = Items::default();
+    let stored = histories(&STORED);
+    let read = |kind: Kind, owned: &[Owned<'_>]| {
+        let open = items.unplaced(owned, &stored, &BTreeSet::new());
+        (items.kind(kind, owned, &stored, &BTreeSet::new()), open)
+    };
+    let assumed = |tail| Owned {
+        assumed: true,
+        ..mirrored(tail)
+    };
+    let unheld = Tail {
+        state: None,
+        ..tail(3, 2, X)
+    };
+    for alone in [
+        vec![assumed(tail(3, 2, Y)), assumed(tail(4, 3, Y))],
+        vec![assumed(unheld)],
+        vec![assumed(tail(3, 2, None))],
+    ] {
+        assert_eq!(read(Kind::Tailless, &alone), (Kind::Tailless, None));
+    }
+    assert_eq!(
+        read(
+            Kind::Tailless,
+            &[mirrored(tail(3, 2, Y)), assumed(tail(4, 3, Y))]
+        )
+        .0,
+        owned(&[part(1, 3, 2)]),
+        "the scope that names the item by its source pair keeps its state"
+    );
+    let own = bound(1, 3, Some(2));
+    assert_eq!(read(own.clone(), &[assumed(tail(4, 3, Y))]).0, own);
+    let gained = [assumed(tail(3, 2, X)), assumed(tail(3, 2, None))];
+    let Kind::Owned {
+        parts,
+        open: Some(_),
+    } = read(Kind::Tailless, &gained).0
+    else {
+        panic!("a scope without a state beside one that gives its state");
+    };
+    assert_eq!(parts, [part(0, 3, 2)]);
+}
+
+#[test]
+fn the_type_table_tells_the_scopes_that_a_derive_is_assumed_to_own() {
+    use cadmpeg_f3d_native::records::feature::derived_base::CONTEXT_TYPE_GUID;
+    let bindings = HashMap::new();
+    for (guid, module, expected) in [
+        (CONTEXT_TYPE_GUID, "Fusion", true),
+        (
+            crate::design::decode::external_derive::EXTERNAL_DERIVE_TYPE,
+            "Fusion",
+            true,
+        ),
+        (CONTEXT_TYPE_GUID, "Geometry", false),
+        ("71BBEDD5-81F8-4585-816B-05908C207204", "Fusion", false),
+    ] {
+        let mut run = mirror(72, (2, 3), 0, false);
+        run.derived_base_source = None;
+        let located = |value| Located { value, offset: 0 };
+        run.derived_base_run = Some(DesignDerivedBaseRun {
+            owner: located(50),
+            results: vec![located(8)],
+        });
+        let mut other = mirror(75, (2, 4), 0, false);
+        other.derived_base_source = None;
+        other.component_unread = true;
+        let mut records = document(vec![run, mirror(73, (2, 4), 50, false), other], &[50]);
+        records.design_types = vec![crate::test_support::design_type_row(guid, 2, module, &[50])];
+        let items = Items::new(&records, &bindings);
+        let assumed = items
+            .get(STREAM, 50)
+            .expect("the item owns states")
+            .iter()
+            .map(|owned| (owned.assumed, owned.unread))
+            .collect::<Vec<_>>();
+        assert_eq!(assumed, [(expected, false), (false, false), (false, true)]);
+        records.design_parameter_scopes.remove(1);
+        let items = Items::new(&records, &bindings);
+        let owned = items.get(STREAM, 50).expect("the item owns a state");
+        assert_eq!(owned.iter().any(|owned| owned.unread), !expected);
+        records.design_types = vec![crate::design::test_support::segment_type(
+            "f3d:Other/MetaStream.dat:design-type#0".to_owned(),
+            0,
+            guid,
+            2,
+            vec![50],
+        )];
+        let items = Items::new(&records, &bindings);
+        let owned = items.get(STREAM, 50).expect("the item owns a state");
+        assert!(owned.iter().all(|owned| !owned.assumed));
+    }
 }
 
 #[test]

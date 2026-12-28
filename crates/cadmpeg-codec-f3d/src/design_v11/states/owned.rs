@@ -8,8 +8,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 
 use super::{before, scope_history, History, Kind, Part, Tail};
+use crate::design::decode::derived_base::registers_derives;
 use crate::design_v11::records::Records;
-use cadmpeg_f3d_native::ids::{native_stream, DEFAULT_STREAM};
+use cadmpeg_f3d_native::ids::{are_paired_streams, native_stream, DEFAULT_STREAM};
 use cadmpeg_f3d_native::records::feature::component_item::can_change_bodies;
 use cadmpeg_f3d_native::records::feature::derived_base::{
     derived_base_groups, is_derived_base, linked_scopes, named_owner, timeline_items,
@@ -24,6 +25,8 @@ pub(super) struct Owned<'a> {
     pub(super) tail: Tail<'a>,
     pub(super) created: bool,
     pub(super) unread: bool,
+    /// The scope is only assumed to belong to the item (DR-122).
+    pub(super) assumed: bool,
 }
 
 impl Owned<'_> {
@@ -37,6 +40,7 @@ impl Owned<'_> {
         },
         created: false,
         unread: true,
+        assumed: false,
     };
 }
 
@@ -79,6 +83,30 @@ impl<'a> Items<'a> {
             .map(|scope| (stream_of(scope), u64::from(scope.record_index)))
             .collect::<HashSet<_>>();
         let linked = linked_scopes(scopes, &items);
+        let mut derives = HashMap::<&str, HashSet<u64>>::new();
+        for stream in scopes
+            .iter()
+            .filter(|scope| scope.derived_base_run.is_some())
+            .map(stream_of)
+        {
+            derives.entry(stream).or_insert_with(|| {
+                records
+                    .design_types
+                    .iter()
+                    .filter(|row| {
+                        are_paired_streams(row.table_position().0, stream) && registers_derives(row)
+                    })
+                    .flat_map(|row| row.entities.values().copied())
+                    .collect()
+            });
+        }
+        let assumed = |scope: &'a DesignParameterScope| {
+            scope.derived_base_run.as_ref().is_some_and(|run| {
+                derives
+                    .get(stream_of(scope))
+                    .is_some_and(|found| found.contains(&u64::from(run.owner.value)))
+            })
+        };
         let mut components =
             BTreeMap::<(&str, u64), BTreeMap<Component, Vec<&DesignParameterScope>>>::new();
         let mut unread = HashSet::<(&'a str, bool)>::new();
@@ -125,9 +153,10 @@ impl<'a> Items<'a> {
         }
         let is_open =
             |stream: &'a str, parts: &BTreeMap<Component, Vec<&'a DesignParameterScope>>| {
-                parts
-                    .keys()
-                    .any(|part| unread.contains(&(stream, matches!(part, Component::Derived(_)))))
+                parts.iter().any(|(part, scopes)| {
+                    unread.contains(&(stream, matches!(part, Component::Derived(_))))
+                        && !scopes.iter().any(|&scope| assumed(scope))
+                })
             };
         let mut owned = HashMap::new();
         if !components.is_empty() {
@@ -145,7 +174,10 @@ impl<'a> Items<'a> {
                             .iter()
                             .any(|scope| **component == Component::Derived(scope.record_index))
                     })
-                    .map(|(component, scopes)| state(*component, scopes, histories))
+                    .map(|(component, scopes)| {
+                        let assumed = scopes.iter().any(|&scope| assumed(scope));
+                        state((*component, assumed), scopes, histories)
+                    })
                     .collect::<Vec<_>>();
                 if is_open(stream, parts) {
                     others.push(Owned::UNREAD);
@@ -159,7 +191,10 @@ impl<'a> Items<'a> {
             let open = is_open(key.0, &parts);
             let mut parts = parts
                 .into_iter()
-                .map(|(component, scopes)| state(component, &scopes, histories))
+                .map(|(component, scopes)| {
+                    let assumed = scopes.iter().any(|&scope| assumed(scope));
+                    state((component, assumed), &scopes, histories)
+                })
                 .collect::<Vec<_>>();
             if open {
                 parts.push(Owned::UNREAD);
@@ -243,6 +278,9 @@ impl<'a> Items<'a> {
         (parts.is_empty() && !open.is_empty()).then(|| joined(open))
     }
 
+    /// The states that the owned scopes give the item. A scope that is only assumed
+    /// to belong to the item gives way to every other scope of its history, and an
+    /// item for which no such scope gives a state keeps what it has without them.
     fn parts(
         &self,
         kind: &Kind,
@@ -250,38 +288,60 @@ impl<'a> Items<'a> {
         histories: &[History<'_>],
         body_states: &BTreeSet<String>,
     ) -> (Vec<Part>, BTreeSet<String>) {
-        let mut found = BTreeMap::<usize, Vec<Part>>::new();
+        let mut found = BTreeMap::<usize, Vec<(Part, bool)>>::new();
         for part in kind.parts() {
-            found.entry(part.history).or_default().push(part);
+            found.entry(part.history).or_default().push((part, false));
         }
-        let mut open = BTreeSet::new();
+        let (mut open, mut left) = (BTreeSet::new(), BTreeSet::new());
         for owned in owned {
+            let reasons = if owned.assumed { &mut left } else { &mut open };
             match place(owned, histories, body_states) {
                 Ok(part) => match self.unread.get(&part.history) {
                     Some(reason) => {
-                        open.insert(format!(
+                        reasons.insert(format!(
                             "the states of {} are not read ({reason})",
                             histories[part.history].blob.stream
                         ));
                     }
-                    None => found.entry(part.history).or_default().push(part),
+                    None => found
+                        .entry(part.history)
+                        .or_default()
+                        .push((part, owned.assumed)),
                 },
                 Err(reason) => {
-                    open.insert(reason);
+                    reasons.insert(reason);
                 }
             }
         }
         let mut parts = Vec::new();
+        let mut gained = false;
         for (history, found) in found {
-            match found.as_slice() {
-                [one] => parts.push(*one),
-                _ => {
-                    open.insert(format!(
-                        "several components store states of {}",
-                        histories[history].blob.stream
-                    ));
+            let mut stated = found.iter().filter(|(_, assumed)| !assumed);
+            let several = || {
+                format!(
+                    "several components store states of {}",
+                    histories[history].blob.stream
+                )
+            };
+            match (stated.next(), stated.next(), found.as_slice()) {
+                (_, None, [(one, assumed)]) => {
+                    parts.push(*one);
+                    gained |= assumed;
+                }
+                (Some((one, _)), None, _) => {
+                    parts.push(*one);
+                    left.insert(several());
+                }
+                (None, ..) => {
+                    left.insert(several());
+                }
+                (Some(_), Some(_), _) => {
+                    open.insert(several());
                 }
             }
+        }
+        if gained {
+            open.extend(left);
         }
         (parts, open)
     }
@@ -292,7 +352,7 @@ fn joined(reasons: BTreeSet<String>) -> String {
 }
 
 fn state<'a>(
-    component: Component,
+    (component, assumed): (Component, bool),
     scopes: &[&'a DesignParameterScope],
     histories: &'a HashMap<String, String>,
 ) -> Owned<'a> {
@@ -326,6 +386,7 @@ fn state<'a>(
         },
         created: matches!(component, Component::Created(_)),
         unread: false,
+        assumed,
     }
 }
 

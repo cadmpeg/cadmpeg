@@ -413,23 +413,32 @@ fn a_link_states_the_result_bodies_of_the_scopes_that_name_its_record() {
         ))
     };
     let unread = omitted(&format!("{UNREAD_RESULTS}, the frame"));
-    let states: [(&[&str], _, _); 2] = [
+    let states: [(&[&str], _, _, _); 3] = [
         (
             &["x", "a", "b"],
             vec![body("b"), body("a")],
             omitted("the frame"),
+            true,
         ),
-        (&["x", "a"], Vec::new(), unread.clone()),
+        (
+            &["x", "a", "b"],
+            vec![body("b"), body("a")],
+            omitted("the frame"),
+            false,
+        ),
+        (&["x", "a"], Vec::new(), unread.clone(), true),
     ];
-    for (after, expected, left) in states {
+    for (after, expected, left, paired) in states {
         let (mut ir, scope) = document(operation(), &[("before", &["x"]), ("base", after)]);
         let arena = DecodeArena::new();
         let policy = DecodePolicy::default();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
         let pairs = [(7, "a"), (8, "b")]
+            .into_iter()
+            .filter(|(suffix, _)| paired || *suffix != 7)
             .map(|(suffix, key)| ((STREAM.to_owned(), suffix), Some(body(key))));
         let (mut marks, mut found) = (Vec::new(), Vec::new());
-        let pairs = PairBodies::from(pairs);
+        let pairs = pairs.collect::<PairBodies>();
         let restated = restate(&ctx, &mut ir, &scope, &pairs, &mut marks, &mut found).unwrap();
         let stated = !expected.is_empty();
         let FeatureOperation::Stored { bodies, origin, .. } =
@@ -452,6 +461,8 @@ fn a_link_states_the_result_bodies_of_the_scopes_that_name_its_record() {
         restated.note(&mut losses, &mut incomplete, &mut BTreeSet::new());
         assert_eq!(losses, [left]);
         assert_eq!(incomplete, BTreeSet::from([id("base")]));
-        assert!(found.is_empty());
+        let codes = found.iter().map(|loss| loss.code.clone());
+        let assumed = (!paired).then(|| F3dLossCode::FeatureBaseFeatureStateBodyAssumed.kind());
+        assert_eq!(codes.collect::<Vec<_>>(), Vec::from_iter(assumed));
     }
 }

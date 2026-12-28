@@ -1070,7 +1070,9 @@ pub(crate) fn project_with_states(
 fn drop_pre_state_records(records: &mut Records) {
     records.design_new_components = Vec::new();
     records.design_timeline_groups = Vec::new();
-    records.design_types = Vec::new();
+    records
+        .design_types
+        .retain(|row| crate::design::decode::derived_base::registers_derives(row));
     records.design_parameter_owners = Vec::new();
     records.design_parameters = Vec::new();
     records.design_dimension_annotation_frames = Vec::new();
