@@ -1019,7 +1019,7 @@ mod tests {
                 &cadmpeg_core::decode::DecodePolicy::service(),
             )
             .unwrap();
-            let lanes = [lane_of(payload)];
+            let lanes = [lane_of(payload.clone())];
             let read = super::fitted(&ctx, std::slice::from_ref(&history), &lanes).unwrap();
             assert!(read.get("coil").is_none(), "{dimensions:?} produced a fit");
         }
