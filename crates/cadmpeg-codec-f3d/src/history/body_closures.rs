@@ -582,14 +582,6 @@ impl TopologyForwardMaps {
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn from_topology(topology: &AsmHistoricalTopology) -> Self {
-        let mut out = Self::with_capacity_for(topology);
-        out.seed_core(topology);
-        out.seed_optional_carriers(topology);
-        out
-    }
-
     fn is_forward_complete(
         &self,
         bodies: &cadmpeg_f3d_native::history_records::PagedSlots,
@@ -655,158 +647,6 @@ impl TopologyForwardMaps {
             }
         }
         true
-    }
-
-    #[cfg(test)]
-    fn apply_map_undo<V>(
-        map: &mut FastMap<i64, V>,
-        undo: &mut FastMap<i64, Option<V>>,
-        removed: &[i64],
-        set: impl IntoIterator<Item = (i64, Option<V>)>,
-    ) {
-        for &key in removed {
-            let old = map.remove(&key);
-            undo.entry(key).or_insert(old);
-        }
-        for (key, value) in set {
-            let old = match value {
-                Some(value) => map.insert(key, value),
-                None => map.remove(&key),
-            };
-            undo.entry(key).or_insert(old);
-        }
-    }
-
-    #[cfg(test)]
-    fn apply_some_map_undo<V>(
-        map: &mut FastMap<i64, V>,
-        undo: &mut FastMap<i64, Option<V>>,
-        removed: &[i64],
-        set: impl IntoIterator<Item = (i64, V)>,
-    ) {
-        Self::apply_map_undo(
-            map,
-            undo,
-            removed,
-            set.into_iter().map(|(k, v)| (k, Some(v))),
-        );
-    }
-
-    #[cfg(test)]
-    fn apply_rel_undo(
-        map: &mut FastMap<i64, Vec<i64>>,
-        undo: &mut FastMap<i64, Option<Vec<i64>>>,
-        delta: &AsmHistoricalRowDelta<AsmHistoricalRelation>,
-    ) {
-        Self::apply_some_map_undo(
-            map,
-            undo,
-            &delta.removed,
-            delta
-                .set
-                .iter()
-                .map(|row| (row.owner_ref, row.member_refs.clone())),
-        );
-    }
-
-    #[cfg(test)]
-    fn apply_opt_carrier_undo(
-        map: &mut FastMap<i64, Option<i64>>,
-        undo: &mut FastMap<i64, Option<i64>>,
-        removed: &[i64],
-        set: impl IntoIterator<Item = (i64, Option<i64>)>,
-    ) {
-        for &key in removed {
-            let old = map.remove(&key).flatten();
-            undo.entry(key).or_insert(old);
-        }
-        for (key, value) in set {
-            let old = map.insert(key, value).flatten();
-            undo.entry(key).or_insert(old);
-        }
-    }
-
-    #[cfg(test)]
-    pub(super) fn advance_with_undo(
-        &mut self,
-        transition: &AsmHistoricalTransition,
-    ) -> ClosureUndo {
-        let mut undo = ClosureUndo::default();
-        let rows = &transition.rows;
-        Self::apply_rel_undo(
-            &mut self.body_regions,
-            &mut undo.body_regions,
-            &rows.body_regions,
-        );
-        Self::apply_rel_undo(
-            &mut self.region_shells,
-            &mut undo.region_shells,
-            &rows.region_shells,
-        );
-        Self::apply_rel_undo(
-            &mut self.shell_faces,
-            &mut undo.shell_faces,
-            &rows.shell_faces,
-        );
-        Self::apply_rel_undo(
-            &mut self.shell_wire_edges,
-            &mut undo.shell_wire_edges,
-            &rows.shell_wire_edges,
-        );
-        Self::apply_rel_undo(
-            &mut self.shell_free_vertices,
-            &mut undo.shell_free_vertices,
-            &rows.shell_free_vertices,
-        );
-        Self::apply_rel_undo(&mut self.face_loops, &mut undo.face_loops, &rows.face_loops);
-        Self::apply_rel_undo(
-            &mut self.loop_coedges,
-            &mut undo.loop_coedges,
-            &rows.loop_coedges,
-        );
-        Self::apply_some_map_undo(
-            &mut self.coedges,
-            &mut undo.coedges,
-            &rows.coedge_topology.removed,
-            rows.coedge_topology.set.iter().map(|r| (r.coedge, r.edge)),
-        );
-        Self::apply_some_map_undo(
-            &mut self.edges,
-            &mut undo.edges,
-            &rows.edge_vertices.removed,
-            rows.edge_vertices
-                .set
-                .iter()
-                .map(|r| (r.edge, [r.start_vertex, r.end_vertex])),
-        );
-        Self::apply_some_map_undo(
-            &mut self.face_surfaces,
-            &mut undo.face_surfaces,
-            &rows.face_surfaces.removed,
-            rows.face_surfaces.set.iter().map(|r| (r.entity, r.carrier)),
-        );
-        Self::apply_opt_carrier_undo(
-            &mut self.edge_curves,
-            &mut undo.edge_curves,
-            &rows.edge_curves.removed,
-            rows.edge_curves.set.iter().map(|r| (r.entity, r.carrier)),
-        );
-        Self::apply_opt_carrier_undo(
-            &mut self.coedge_pcurves,
-            &mut undo.coedge_pcurves,
-            &rows.coedge_pcurves.removed,
-            rows.coedge_pcurves
-                .set
-                .iter()
-                .map(|r| (r.entity, r.carrier)),
-        );
-        Self::apply_some_map_undo(
-            &mut self.vertex_points,
-            &mut undo.vertex_points,
-            &rows.vertex_points.removed,
-            rows.vertex_points.set.iter().map(|r| (r.entity, r.carrier)),
-        );
-        undo
     }
 
     pub(super) fn body_closure_with_undo(
@@ -925,15 +765,6 @@ impl TopologyForwardMaps {
         slots.dedup();
         Some(slots)
     }
-
-    #[cfg(test)]
-    pub(super) fn body_closure(
-        &self,
-        topology: &AsmHistoricalTopology,
-        body: i64,
-    ) -> Option<Vec<i64>> {
-        self.body_closure_with_undo(None, topology, body)
-    }
 }
 
 #[derive(Default)]
@@ -949,7 +780,7 @@ impl WalkedClosures {
     ) {
         if let Some((at, mut closures)) = self.0.take() {
             if Some(at) == previous {
-                closures.advance_inner(transition, topology, false);
+                closures.advance(transition, topology, false);
                 self.0 = Some((index, closures));
             }
         }
@@ -966,7 +797,7 @@ impl WalkedClosures {
         if Some(at) != previous {
             return None;
         }
-        let undo = closures.advance_inner(transition, topology, true);
+        let undo = closures.advance(transition, topology, true);
         self.0 = Some((index, closures));
         undo
     }
@@ -1136,16 +967,7 @@ impl EntityBodyCache {
         cache
     }
 
-    #[cfg(test)]
-    pub(super) fn advance(
-        &mut self,
-        transition: &AsmHistoricalTransition,
-        topology: &AsmHistoricalTopology,
-    ) {
-        self.advance_inner(transition, topology, false);
-    }
-
-    fn advance_inner(
+    fn advance(
         &mut self,
         transition: &AsmHistoricalTransition,
         topology: &AsmHistoricalTopology,
@@ -1857,7 +1679,7 @@ mod tests {
             let state = &history.states()[idx];
             let topo = history.topology(state).unwrap();
             if pos > 0 {
-                cache.advance(state.transition.as_ref().unwrap(), &topo);
+                cache.advance(state.transition.as_ref().unwrap(), &topo, false);
             }
             let expected = bodies_touching(&topo, &[&probe]);
             if expected.is_none() {

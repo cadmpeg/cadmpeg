@@ -2260,18 +2260,40 @@ mod cached_closure_tests {
         );
 
         let order = history.states_oldest_first().unwrap();
-        let first_topo = history.topology(&history.states()[order[0]]).unwrap();
-        let mut cached = TopologyForwardMaps::from_topology(&first_topo);
-        for (pos, &idx) in order.iter().enumerate() {
-            let state = &history.states()[idx];
-            let topo = history.topology(state).unwrap();
-            if pos > 0 {
-                cached.advance_with_undo(state.transition.as_ref().unwrap());
+        let mut walked = WalkedClosures::default();
+        let mut previous: Option<(usize, AsmHistoricalTopology)> = None;
+        let mut complete = Vec::new();
+        for &index in &order {
+            let state = &history.states()[index];
+            let topology = (*history.topology(state).unwrap()).clone();
+            if let Some((before, before_topology)) = &previous {
+                let transition = state.transition.as_ref().unwrap();
+                let undo = walked.pass_with_undo(Some(*before), index, transition, &topology);
+                if let Some((undo, forward)) = undo.as_ref().zip(walked.held_forward(index)) {
+                    for body in [101, 901, 9999] {
+                        assert_eq!(
+                            forward.body_closure_with_undo(Some(undo), before_topology, body),
+                            fresh_closure(before_topology, body)
+                        );
+                    }
+                }
             }
-            for body in [101, 901, 9999] {
-                assert_eq!(cached.body_closure(&topo, body), fresh_closure(&topo, body));
+            walked.hold(index, &topology);
+            complete.push(walked.held_forward(index).is_some());
+            match walked.held_forward(index) {
+                Some(forward) => {
+                    for body in [101, 901, 9999] {
+                        assert_eq!(
+                            forward.body_closure_with_undo(None, &topology, body),
+                            fresh_closure(&topology, body)
+                        );
+                    }
+                }
+                None => assert_eq!(fresh_closure(&topology, 901), None),
             }
+            previous = Some((index, topology));
         }
+        assert_eq!(complete, [true, true, false]);
     }
 
     #[test]
@@ -2403,12 +2425,14 @@ mod cached_closure_tests {
             ..Default::default()
         };
 
-        let cached = TopologyForwardMaps::from_topology(&topology);
-        assert_eq!(
-            cached.body_closure(&topology, 101),
-            fresh_closure(&topology, 101)
-        );
-        let closure = cached.body_closure(&topology, 101).unwrap();
+        let mut walked = WalkedClosures::default();
+        walked.hold(0, &topology);
+        let closure = walked
+            .held_forward(0)
+            .unwrap()
+            .body_closure_with_undo(None, &topology, 101);
+        assert_eq!(closure, fresh_closure(&topology, 101));
+        let closure = closure.unwrap();
         assert!(closure.contains(&209));
         assert!(!closure.contains(&109));
         assert!(closure.contains(&210));
@@ -3310,7 +3334,8 @@ mod cached_closure_tests {
             &budget_uncached,
             &mut Revisions::new(&history),
         );
-        let mut cache = TopologyForwardMaps::from_topology(&left);
+        let mut walked = WalkedClosures::default();
+        walked.hold(1, &left);
         let transition = cadmpeg_f3d_native::history_records::AsmHistoricalTransition {
             geometry_unchanged: false,
             previous_state_id: Some(1),
@@ -3342,12 +3367,15 @@ mod cached_closure_tests {
                 ..Default::default()
             },
         };
-        let undo = cache.advance_with_undo(&transition);
+        let undo = walked
+            .pass_with_undo(Some(1), 0, &transition, &right)
+            .unwrap();
+        let forward = walked.held_forward(0).unwrap();
         let budget_cached = WorkBudget::new(1000);
         let cached = changed_bodies_with_cached_closures(
             (&history, before_s, after_s),
             (&left, &right),
-            (&cache, &undo, &mut [None; 22]),
+            (forward, &undo, &mut [None; 22]),
             vec![10],
             &mut FastMap::default(),
             &budget_cached,
