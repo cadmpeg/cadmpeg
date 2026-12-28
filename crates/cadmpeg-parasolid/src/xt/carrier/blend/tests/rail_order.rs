@@ -790,7 +790,10 @@ fn lane_moved_beside(
             .iter_mut()
             .find(|curve| curve.id == id!(CurveId, "first-rail"))
             .unwrap();
-        curve.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        let CurveGeometry::Procedural { cache, .. } = &mut curve.geometry else {
+            panic!("the rail belongs to its construction");
+        };
+        *cache = Some(SolvedCurveGeometry::Line(
             LineCurve::try_new(Point3::new(x, y, 0.0), Vector3::new(0.0, 0.0, 1.0)).unwrap(),
         ));
         reorder_solved(ctx, &mut ir, 0);

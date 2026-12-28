@@ -512,6 +512,45 @@ fn lane_lies_on_chart(
     Ok(true)
 }
 
+/// Whether the solved lane takes the place of the stored lane, which misses the
+/// chart `points` by more than `tolerance`. Both distances hold the error of a
+/// coarse blend spine, which the choice of a lane does not change. So a solved
+/// lane within `tolerance` takes the place only when it gains more than remains.
+/// The stored lane stays where the work ends before both are measured.
+fn solved_lane_is_nearer(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    (surface, geometry): (&SurfaceId, &SurfaceGeometry),
+    points: &[Point3],
+    (solved, stored): (&[Point2], &[Point2]),
+    tolerance: f64,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<bool, cadmpeg_core::decode::ResourceLimit> {
+    let farthest = |lane: &[Point2]| {
+        let mut farthest = 0.0_f64;
+        for (uv, point) in lane.iter().zip(points) {
+            let Some(candidate) = decoded_surface_point_with_geometry_and_budget(
+                index,
+                surface,
+                geometry,
+                uv.u,
+                uv.v,
+                0,
+                geometry_budget,
+            )?
+            else {
+                return Ok(None);
+            };
+            farthest = farthest.max(Point3::distance(candidate, *point));
+        }
+        Ok::<_, cadmpeg_core::decode::ResourceLimit>(Some(farthest))
+    };
+    let Some(solved) = farthest(solved)?.filter(|solved| *solved <= tolerance) else {
+        return Ok(false);
+    };
+    let stored = farthest(stored)?;
+    Ok(!geometry_budget.exhausted() && stored.is_none_or(|stored| stored - solved > solved))
+}
+
 /// Whether a serialized support lane that states `lane`, in model
 /// parameters, for the chart `points` with chordal error `chordal_error`
 /// transfers to `surface` when a reader decodes the model of `index`: every
@@ -1216,16 +1255,36 @@ fn loose_lanes(
     workers: usize,
 ) -> Result<Vec<StatedLane>, cadmpeg_core::CodecError> {
     let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
-    let checked = checked_spine_lanes(&index, pending, |_| true, geometry_budget, workers)?;
-    if checked
-        .iter()
-        .all(|(_, check)| *check == ChartCheck::Reproduced)
-    {
+    let lanes = spine_lanes(&index, pending, |_| true);
+    let checks = evaluate_in_order(
+        (&lanes, if lanes.len() >= 4 { workers } else { 1 }),
+        geometry_budget,
+        |lane| [Some(&lane.surface.id), None],
+        |lane, budget| {
+            let reproduced = lane_lies_on_chart(
+                &index,
+                (&lane.surface.id, &lane.surface.geometry),
+                &lane.points,
+                lane.rows
+                    .control_points()
+                    .iter()
+                    .map(|point| Some(point.get())),
+                lane.fit_tolerance,
+                budget,
+            )?;
+            Ok(match reproduced {
+                true => ChartCheck::Reproduced,
+                false if budget.exhausted() => ChartCheck::Open,
+                false => ChartCheck::Missed,
+            })
+        },
+    )?;
+    if checks.iter().all(|check| *check == ChartCheck::Reproduced) {
         return Ok(Vec::new());
     }
     let cache_backed_constructions = cache_backed_constructions(ir);
     let mut loose = Vec::new();
-    for (lane, check) in checked {
+    for (lane, check) in lanes.into_iter().zip(checks) {
         if check == ChartCheck::Reproduced {
             continue;
         }
@@ -1243,8 +1302,8 @@ fn loose_lanes(
     Ok(loose)
 }
 
-/// Puts the lanes `stored` back where the completion found no lane that is
-/// shown to reproduce the chart.
+/// Puts the lanes `stored` back where the completion found no lane that
+/// [`solved_lane_is_nearer`] to the chart.
 fn restore_lanes_without_a_better_one(
     ir: &mut CadIr,
     (pending, raises): (&[PendingExt11SupportUv], &CompletionLedger),
@@ -1256,20 +1315,39 @@ fn restore_lanes_without_a_better_one(
         return Ok(());
     }
     if !geometry_budget.exhausted() {
-        let sides: BTreeSet<(&ProceduralCurveId, usize)> =
-            stored.iter().map(|(id, side, _)| (id, *side)).collect();
+        let sides: BTreeMap<(&ProceduralCurveId, usize), Vec<Point2>> = stored
+            .iter()
+            .filter_map(|(id, side, lane)| match lane {
+                PcurveGeometry::Nurbs { nurbs } => Some(((id, *side), nurbs_rows(nurbs))),
+                _ => None,
+            })
+            .collect();
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
-        let better: BTreeSet<(ProceduralCurveId, usize)> = checked_spine_lanes(
-            &index,
-            pending,
-            |lane| sides.contains(&lane),
+        let mut lanes = spine_lanes(&index, pending, |lane| sides.contains_key(&lane));
+        let nearer = evaluate_in_order(
+            (&lanes, if lanes.len() >= 4 { workers } else { 1 }),
             geometry_budget,
-            workers,
-        )?
-        .into_iter()
-        .filter(|(_, check)| *check == ChartCheck::Reproduced)
-        .map(|(lane, _)| (lane.procedural_id.clone(), lane.side))
-        .collect();
+            |lane| [Some(&lane.surface.id), None],
+            |lane, budget| {
+                Ok(solved_lane_is_nearer(
+                    &index,
+                    (&lane.surface.id, &lane.surface.geometry),
+                    &lane.points,
+                    (
+                        &nurbs_rows(lane.rows),
+                        &sides[&(lane.procedural_id, lane.side)],
+                    ),
+                    lane.fit_tolerance,
+                    budget,
+                )?)
+            },
+        )?;
+        let mut nearer = nearer.into_iter();
+        lanes.retain(|_| nearer.next().unwrap_or(false));
+        let better: BTreeSet<(ProceduralCurveId, usize)> = lanes
+            .into_iter()
+            .map(|lane| (lane.procedural_id.clone(), lane.side))
+            .collect();
         stored.retain(|(id, side, _)| !better.contains(&(id.clone(), *side)));
     }
     for (procedural_id, side, _) in &stored {
@@ -1281,15 +1359,20 @@ fn restore_lanes_without_a_better_one(
     Ok(())
 }
 
-/// The lanes on spine blends that `selected` names, each with its check
-/// against the chart within the chart's own tolerance.
-fn checked_spine_lanes<'a>(
+fn nurbs_rows(nurbs: &PcurveNurbs) -> Vec<Point2> {
+    nurbs
+        .control_points()
+        .iter()
+        .map(|point| point.get())
+        .collect()
+}
+
+/// The lanes on spine blends that `selected` names.
+fn spine_lanes<'a>(
     index: &'a cadmpeg_ir::index::ModelIndex<'_>,
     pending: &'a [PendingExt11SupportUv],
     selected: impl Fn((&ProceduralCurveId, usize)) -> bool,
-    geometry_budget: &GeometryWorkBudget<'_>,
-    workers: usize,
-) -> Result<Vec<(SpineLane<'a>, ChartCheck)>, cadmpeg_core::CodecError> {
+) -> Vec<SpineLane<'a>> {
     let mut lanes = Vec::new();
     for (procedural_id, samples, fit_tolerance, _) in pending {
         let fit_tolerance = fit_tolerance.max(LINEAR_RESOLUTION_MM);
@@ -1330,30 +1413,7 @@ fn checked_spine_lanes<'a>(
             });
         }
     }
-    let checks = evaluate_in_order(
-        (&lanes, if lanes.len() >= 4 { workers } else { 1 }),
-        geometry_budget,
-        |lane| [Some(&lane.surface.id), None],
-        |lane, budget| {
-            let reproduced = lane_lies_on_chart(
-                index,
-                (&lane.surface.id, &lane.surface.geometry),
-                &lane.points,
-                lane.rows
-                    .control_points()
-                    .iter()
-                    .map(|point| Some(point.get())),
-                lane.fit_tolerance,
-                budget,
-            )?;
-            Ok(match reproduced {
-                true => ChartCheck::Reproduced,
-                false if budget.exhausted() => ChartCheck::Open,
-                false => ChartCheck::Missed,
-            })
-        },
-    )?;
-    Ok(lanes.into_iter().zip(checks).collect())
+    lanes
 }
 
 fn edit_support_lanes(
@@ -3360,15 +3420,15 @@ fn attempt_support_uv_lane(
         };
         match (solved, stored) {
             (Ok(lane), Some(stored)) => {
-                let on_chart = lane_lies_on_chart(
+                let nearer = solved_lane_is_nearer(
                     model_index,
                     (surface_id, &surface.geometry),
                     points,
-                    lane.uv.iter().copied().map(Some),
+                    (&lane.uv, &stored.uv),
                     *fit_tolerance,
                     geometry_budget,
                 )?;
-                Ok(if on_chart { lane } else { stored })
+                Ok(if nearer { lane } else { stored })
             }
             (Err(_), Some(stored)) => Ok(stored),
             (solved, None) => solved,

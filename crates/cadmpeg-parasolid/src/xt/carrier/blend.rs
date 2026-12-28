@@ -5642,7 +5642,7 @@ pub(crate) fn state_solved_blend_supports_in_rail_order(
                 .is_some_and(|surface| surface.geometry.solved().is_some())
         };
         for (position, surface) in ir.geometry.surfaces.iter().enumerate() {
-            let Some(blend) = blend_surface_definition_with_index(&index, &surface.id) else {
+            let Some((_, blend)) = blend_without_a_solved_form(&index, surface) else {
                 continue;
             };
             if position >= surface_start {

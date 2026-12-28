@@ -1735,7 +1735,7 @@ pub(crate) fn move_lanes_to_their_rail(
                 let Some(other) = section_parameter_flipped(&lane.geometry) else {
                     continue;
                 };
-                if miss(&other)?.is_some_and(|there| there < here) {
+                if miss(&other)?.is_some_and(|there| here - there > there) {
                     moved.push((position, side, other));
                 }
             }
