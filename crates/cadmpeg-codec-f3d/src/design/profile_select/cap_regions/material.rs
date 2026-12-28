@@ -986,10 +986,11 @@ impl Change {
                     !without(&[reach], &air, tolerance).is_empty()
                 }
             }
-            Over::Beside(beside) => beside
-                .read
-                .iter()
-                .any(|face| face.is_sure && self.bounds_left(face, reach, tolerance)),
+            Over::Beside(beside) => {
+                let mut sure = beside.read.iter().filter(|face| face.is_sure);
+                sure.any(|face| self.bounds_left(face, reach, tolerance))
+                    || self.is_done(beside, reach, tolerance) == Some(false)
+            }
         }
     }
 
@@ -1190,20 +1191,31 @@ impl Change {
     }
 
     /// Whether a picked region can hold the point of `over`. Where nothing
-    /// changes under an unread face, `reach` must hold air for a Cut, or
-    /// material for a Join. The nearest read face on one side shows this when
-    /// no unread face can meet the line from it to the far end of `reach`, and
-    /// the two sides must not disagree. Beyond the last face is air.
+    /// changes under an unread face, the step must have nothing to do there.
     fn fits_picked(&self, over: &Over, reach: Span, tolerance: f64) -> bool {
-        let Over::Beside(Beside { read, unread }) = over else {
-            return true;
-        };
+        match over {
+            Over::Beside(beside) => self.is_done(beside, reach, tolerance) == Some(true),
+            Over::Changed(_) | Over::Same(_) => true,
+        }
+    }
+
+    /// Whether `reach` holds air for a Cut, or material for a Join, so that the
+    /// step has nothing to do there. The nearest read face on one side shows
+    /// what it holds when no unread face can meet the line from it to the far
+    /// end of `reach`. Beyond the last face is air. `None` when no side shows it
+    /// or the two sides disagree.
+    fn is_done(
+        &self,
+        Beside { read, unread }: &Beside,
+        reach: Span,
+        tolerance: f64,
+    ) -> Option<bool> {
         let [low, high] = reach;
         let is_under = |height: f64| height <= low + tolerance;
         let is_above = |height: f64| height >= high - tolerance;
         let sure = || read.iter().filter(|face| face.is_sure);
         if !sure().all(|face| is_under(face.height) || is_above(face.height)) {
-            return false;
+            return None;
         }
         let under = sure()
             .filter(|face| is_under(face.height))
@@ -1226,7 +1238,8 @@ impl Change {
             shows(under, [from, high], !self.adds),
             shows(above, [low, to], self.adds),
         ];
-        sides.contains(&Some(true)) && !sides.contains(&Some(false))
+        let [is_done, is_open] = [true, false].map(|done| sides.contains(&Some(done)));
+        (is_done != is_open).then_some(is_done)
     }
 }
 

@@ -1099,6 +1099,40 @@ fn turned(mut topology: AsmHistoricalTopology, face: i64) -> AsmHistoricalTopolo
     topology
 }
 
+/// The first cell holds air for a Join and material for a Cut, all over the
+/// reach of the step from -1 to 2. The unread face shows no more than its box.
+#[test]
+fn a_face_that_is_clear_of_the_reach_on_one_side_hides_no_region_that_is_not_picked() {
+    let states = |first: &[Block], heights: [f64; 2]| {
+        let open = [first, &[block(13, [2.0, 3.0], -1.0, 1.0)]].concat();
+        let mut full = open.clone();
+        full.push(block(14, [1.0, 2.0], -1.0, 2.0));
+        [full, open].map(|blocks| {
+            let mut topology = unread(&blocks, UNREAD);
+            let [low, high] = over_all(heights);
+            topology.face_envelopes.push(AsmHistoricalEnvelope {
+                entity: UNREAD,
+                boundary: Vec::new(),
+                low,
+                high,
+            });
+            topology
+        })
+    };
+    for (heights, shown) in [([-9.0, -3.0], Some(middle_cell())), ([-9.0, 0.0], None)] {
+        let [full, open] = states(&[], heights);
+        assert_eq!(
+            picked_from([open, full], DesignExtrudeOperation::Join),
+            shown
+        );
+    }
+    let around = [block(11, [0.0, 1.0], -4.0, 4.0)];
+    for (heights, shown) in [([-9.0, -5.0], Some(middle_cell())), ([-9.0, 9.0], None)] {
+        let states = states(&around, heights);
+        assert_eq!(picked_from(states, DesignExtrudeOperation::Cut), shown);
+    }
+}
+
 /// The step takes the middle cell. The first cell holds material up to x 0.2,
 /// and `rest` in both states.
 fn beside_part_of_the_first(rest: &[Block]) -> [AsmHistoricalTopology; 2] {
