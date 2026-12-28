@@ -1449,3 +1449,38 @@ fn a_shallow_arc_above_an_interior_point_is_inside() {
         1.0
     ));
 }
+
+#[test]
+fn a_line_through_the_middle_of_a_long_rectangle_enters_it() {
+    let work = ProfileGeometryWork::new();
+    let context = ctx();
+    let enters = |name: &str, height: f64| {
+        let edges = polygon(
+            name,
+            &[(0.0, 0.0), (200.0, 0.0), (200.0, height), (0.0, height)],
+        );
+        let boundary = edges
+            .iter()
+            .map(|entity| boundary_use(entity, [0.0, 1.0]))
+            .collect();
+        let region = SketchProfileRegion::trimmed(boundary, Vec::new()).unwrap();
+        let centre = line(name, (0.0, height / 2.0), (200.0, height / 2.0));
+        super::overlap::curve_enters_region_interior(
+            &centre,
+            &[region],
+            &edges,
+            TOLERANCE,
+            &work,
+            &context,
+        )
+        .unwrap()
+    };
+    assert!(
+        enters("wide", 20.0),
+        "a centre line of a 200 by 20 rectangle is inside"
+    );
+    assert!(
+        enters("thin", 2.0),
+        "a centre line of a 200 by 2 rectangle is inside"
+    );
+}
