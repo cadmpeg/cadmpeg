@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source construction roles survive failure of their neutral owners.
 
-use super::{closure_ids::ClosureIds, source_numeric_id, ValueExt};
+use super::{claims::Claims, source_numeric_id, ValueExt};
 use crate::parse::Exchange;
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::{CadIr, SourceGeometryRole, SourceObjectAssociation};
@@ -12,7 +12,7 @@ pub(super) fn mark_supports(
     ir: &mut CadIr,
     ctx: &DecodeContext<'_>,
 ) -> Result<(), CodecError> {
-    let mut supports = ClosureIds::default();
+    let mut supports = Claims::default();
     let mut roots = BTreeSet::new();
     for record in exchange.records().values() {
         let definition = record

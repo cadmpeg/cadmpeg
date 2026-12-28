@@ -34,11 +34,9 @@ use crate::parse::{self, Exchange, ParseDiagnostic, PartialRecord, RawRecord, Va
 
 use self::byte_classes::{ByteAccounting, ByteClass, ByteClasses};
 use self::claims::Claims;
-use self::closure_ids::ClosureIds;
 
 mod byte_classes;
 mod claims;
-mod closure_ids;
 mod composites;
 mod csg;
 pub(crate) mod dependencies;
@@ -1387,7 +1385,7 @@ fn step_source_association(id: u64) -> SourceObjectAssociation {
     )
 }
 
-fn retains_carrier(identity: &str, removed_closure: &ClosureIds, protected: &ClosureIds) -> bool {
+fn retains_carrier(identity: &str, removed_closure: &Claims, protected: &Claims) -> bool {
     step_instance_id(identity)
         .is_none_or(|id| !removed_closure.contains(id) || protected.contains(id))
 }
@@ -1400,8 +1398,8 @@ fn record_closure(
     roots: impl IntoIterator<Item = u64>,
     exchange: &Exchange,
     ctx: &DecodeContext<'_>,
-) -> Result<ClosureIds, CodecError> {
-    let mut closure = ClosureIds::default();
+) -> Result<Claims, CodecError> {
+    let mut closure = Claims::default();
     let mut pending = Vec::new();
     for root in roots {
         if closure.contains(root) {
