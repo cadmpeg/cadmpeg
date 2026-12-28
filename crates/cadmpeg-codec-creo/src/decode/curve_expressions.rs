@@ -512,7 +512,7 @@ pub(super) fn transfer_curve_expression_features(
         source_carriers.admit_feature(FeatureRecord {
             native_ref: Some(curve_expression_record_id(record)),
             ..FeatureRecord::new(feature_id, operation)
-        })?;
+        });
     }
     Ok(transferred_parameter_count)
 }

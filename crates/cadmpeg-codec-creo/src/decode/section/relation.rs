@@ -515,7 +515,7 @@ mod tests {
         let stored = relation(distance(f64::MAX)).expect("stated distance");
         assert!(matches!(
             SectionRelation::read(stored, PositiveReal::new(25.4)),
-            Err(CodecError::NotImplemented(_))
+            Err(CodecError::Malformed(_))
         ));
     }
 

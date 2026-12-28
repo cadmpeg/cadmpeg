@@ -300,7 +300,7 @@ impl SourceUnitCarriers {
         Ok(())
     }
 
-    pub(super) fn admit_feature(&mut self, mut feature: FeatureRecord) -> Result<(), CodecError> {
+    pub(super) fn admit_feature(&mut self, mut feature: FeatureRecord) {
         let (operation, dropped) = Operation::read(feature.operation, self.length_scale_mm);
         for field in dropped {
             self.push_loss(
@@ -312,7 +312,6 @@ impl SourceUnitCarriers {
         }
         feature.operation = operation;
         self.features.push(feature);
-        Ok(())
     }
 
     pub(super) fn features(&self) -> &[FeatureRecord] {
@@ -729,20 +728,15 @@ impl SourceUnitCarriers {
         }
     }
 
-    pub(super) fn admit_vertex(
-        &self,
-        ir: &mut CadIr,
-        mut vertex: Vertex,
-    ) -> Result<(), CodecError> {
+    pub(super) fn admit_vertex(&self, ir: &mut CadIr, mut vertex: Vertex) {
         let id = vertex.id.clone();
         self.scale_tolerance(&mut vertex.tolerance, format_args!("Vertex {id}"));
         ir.geometry.vertices.push(vertex);
-        Ok(())
     }
 
     /// Widens the tolerance of an admitted vertex to `gap`, in the source
     /// length unit.
-    pub(super) fn widen_vertex(&self, vertex: &mut Vertex, gap: f64) -> Result<(), CodecError> {
+    pub(super) fn widen_vertex(&self, vertex: &mut Vertex, gap: f64) {
         let mut widened = cadmpeg_ir::scalar::PositiveLength::new(gap);
         let id = vertex.id.clone();
         self.scale_tolerance(&mut widened, format_args!("Vertex {id} widened"));
@@ -754,14 +748,12 @@ impl SourceUnitCarriers {
                 vertex.tolerance = Some(widened);
             }
         }
-        Ok(())
     }
 
-    pub(super) fn admit_face(&self, ir: &mut CadIr, mut face: Face) -> Result<(), CodecError> {
+    pub(super) fn admit_face(&self, ir: &mut CadIr, mut face: Face) {
         let id = face.id.clone();
         self.scale_tolerance(&mut face.tolerance, format_args!("Face {id}"));
         ir.geometry.faces.push(face);
-        Ok(())
     }
 
     pub(super) fn admit_edge(
@@ -1176,9 +1168,7 @@ mod tests {
     fn every_operation_length_is_in_millimeters_at_feature_admission() {
         let mut carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
         for (index, operation) in operations(2.0).into_iter().enumerate() {
-            carriers
-                .admit_feature(record(&index.to_string(), operation))
-                .expect("feature admission");
+            carriers.admit_feature(record(&index.to_string(), operation));
         }
         let admitted = carriers
             .features()
@@ -1191,15 +1181,13 @@ mod tests {
     #[test]
     fn feature_length_overflow_drops_value_and_charges_loss() {
         let mut carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
-        carriers
-            .admit_feature(record(
-                "1",
-                Operation::Round(crate::decode::operation::Round {
-                    edges: crate::decode::operation::Edges::Unread,
-                    radius: Some(length(f64::MAX)),
-                }),
-            ))
-            .expect("overflow drops field instead of failing file");
+        carriers.admit_feature(record(
+            "1",
+            Operation::Round(crate::decode::operation::Round {
+                edges: crate::decode::operation::Edges::Unread,
+                radius: Some(length(f64::MAX)),
+            }),
+        ));
         assert_eq!(carriers.features().len(), 1);
         assert!(matches!(
             carriers.features()[0].operation,
@@ -1322,10 +1310,21 @@ mod tests {
             .next()
             .expect("counted row");
         let row_offset = section_offset + local_row.offset;
-        let mut row =
-            crate::test_support::surface_row(7, crate::surface::SurfaceKind::Plane, 4, row_offset);
-        row.offset = row_offset;
-        scan.surfaces.nonvisible_rows.push(row);
+        if !scan
+            .surfaces
+            .nonvisible_rows
+            .iter()
+            .any(|row| row.id == 7 && row.offset == row_offset)
+        {
+            let mut row = crate::test_support::surface_row(
+                7,
+                crate::surface::SurfaceKind::Plane,
+                4,
+                row_offset,
+            );
+            row.offset = row_offset;
+            scan.surfaces.nonvisible_rows.push(row);
+        }
         scan.surfaces
             .nonvisible_prototype_records
             .push(crate::surface::SurfacePrototypeRecord {
@@ -1840,33 +1839,29 @@ mod tests {
                 )
             })
             .expect("curve admission");
-            source_carriers
-                .admit_vertex(
-                    &mut ir,
-                    Vertex {
-                        tolerance: cadmpeg_ir::scalar::PositiveLength::new(0.5),
-                        ..Vertex::new(
-                            mint::<cadmpeg_ir::ids::VertexId>("creo:visibgeom:vertex#1"),
-                            mint::<cadmpeg_ir::ids::PointId>("creo:visibgeom:point#1"),
-                        )
-                    },
-                )
-                .expect("vertex admission");
-            source_carriers
-                .admit_face(
-                    &mut ir,
-                    Face {
-                        tolerance: cadmpeg_ir::scalar::PositiveLength::new(0.25),
-                        ..Face::new(
-                            mint::<cadmpeg_ir::ids::FaceId>("creo:visibgeom:face#1"),
-                            mint::<cadmpeg_ir::ids::ShellId>("creo:visibgeom:shell#1"),
-                            mint::<SurfaceId>("creo:visibgeom:surface#1"),
-                            Sense::Forward,
-                            FaceLoops::unspecified(Vec::new()),
-                        )
-                    },
-                )
-                .expect("face admission");
+            source_carriers.admit_vertex(
+                &mut ir,
+                Vertex {
+                    tolerance: cadmpeg_ir::scalar::PositiveLength::new(0.5),
+                    ..Vertex::new(
+                        mint::<cadmpeg_ir::ids::VertexId>("creo:visibgeom:vertex#1"),
+                        mint::<cadmpeg_ir::ids::PointId>("creo:visibgeom:point#1"),
+                    )
+                },
+            );
+            source_carriers.admit_face(
+                &mut ir,
+                Face {
+                    tolerance: cadmpeg_ir::scalar::PositiveLength::new(0.25),
+                    ..Face::new(
+                        mint::<cadmpeg_ir::ids::FaceId>("creo:visibgeom:face#1"),
+                        mint::<cadmpeg_ir::ids::ShellId>("creo:visibgeom:shell#1"),
+                        mint::<SurfaceId>("creo:visibgeom:surface#1"),
+                        Sense::Forward,
+                        FaceLoops::unspecified(Vec::new()),
+                    )
+                },
+            );
             let coedge_id = mint::<cadmpeg_ir::ids::CoedgeId>("creo:visibgeom:coedge#1");
             source_carriers
                 .admit_coedge(
@@ -1915,20 +1910,24 @@ mod tests {
         {
             let mut ir = CadIr::empty();
             let source_carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
-            let error = source_carriers
-                .admit_vertex(
-                    &mut ir,
-                    Vertex {
-                        tolerance: cadmpeg_ir::scalar::PositiveLength::new(f64::MAX),
-                        ..Vertex::new(
-                            mint::<cadmpeg_ir::ids::VertexId>("creo:visibgeom:vertex#1"),
-                            mint::<cadmpeg_ir::ids::PointId>("creo:visibgeom:point#1"),
-                        )
-                    },
-                )
-                .expect_err("millimeter tolerance cannot be represented");
-            assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
-            assert!(ir.geometry.vertices.is_empty());
+            source_carriers.admit_vertex(
+                &mut ir,
+                Vertex {
+                    tolerance: cadmpeg_ir::scalar::PositiveLength::new(f64::MAX),
+                    ..Vertex::new(
+                        mint::<cadmpeg_ir::ids::VertexId>("creo:visibgeom:vertex#1"),
+                        mint::<cadmpeg_ir::ids::PointId>("creo:visibgeom:point#1"),
+                    )
+                },
+            );
+            assert_eq!(ir.geometry.vertices.len(), 1);
+            assert_eq!(ir.geometry.vertices[0].tolerance, None);
+            let losses = source_carriers.take_losses();
+            assert_eq!(losses.len(), 1);
+            assert_eq!(
+                losses[0].code,
+                crate::loss::CreoLossCode::GeometryLengthScaleOverflow.kind()
+            );
         };
     }
 

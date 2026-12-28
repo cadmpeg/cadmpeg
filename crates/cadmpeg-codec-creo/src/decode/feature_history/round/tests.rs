@@ -135,18 +135,24 @@ fn round_constant_radius_keeps_direct_radius_when_placed_cylinder_disagrees() {
         51,
         0,
     ));
-    let mut payload = vec![7, 0x24, 4, 0x01, 0, 0, 0xeb, 0xba, 0x01, 0x00, 0x00];
-    payload.extend_from_slice(&[0x2f, 0, 0, 0x12, 0x2f, 0x18, 0]);
-    payload.extend_from_slice(&[0x2f, 0, 0, 0x2f, 0x10, 0, 0x2f, 0x10, 0]);
-    payload.extend_from_slice(&[0x2f, 0x18, 0, 0x2f, 0x10, 0, 0x2f, 0x1c, 0, 0xe3]);
-    let mut params =
-        crate::decode::with_service_context(|ctx| crate::surface::parameter_records(ctx, &payload))
-            .expect("parse type24 round parameter record")
-            .into_iter()
-            .next()
-            .expect("type24 round parameter record");
-    params.surface_id = 1;
-    params.offset = 0;
+    let params = crate::surface::SurfaceParameterRecord {
+        surface_id: 1,
+        body: vec![0x53, 0, 0, 0, 0, 0, 0],
+        scalar_tokens: vec![crate::surface::SurfaceParameterScalar {
+            value: Some(2.0),
+            raw: cadmpeg_ir::native::bytes::NativeBytes::from(vec![0x53, 0, 0, 0, 0, 0, 0]),
+            offset: 0,
+        }],
+        opaque_spans: Vec::new(),
+        scalar_frames: Vec::new(),
+        carrier: crate::surface::SurfaceParameterCarrier::Unresolved(
+            crate::surface::SurfaceKind::Cylinder,
+        ),
+        boundary: crate::surface::SurfaceBodyBoundary::CompoundClose,
+        offset: 0,
+        type26_minor_radius: crate::surface::InlineType26MinorRadius::Absent,
+        body_offset: 0,
+    };
     scan.surfaces.parameters.push(params);
     let mut ir = cadmpeg_ir::document::CadIr::empty();
     ir.geometry
