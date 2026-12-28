@@ -395,7 +395,7 @@ mod tests {
             &mut losses
         )
         .expect("projection"));
-        cadmpeg_ir::design::projection::name_sketch_owners(
+        cadmpeg_ir::changes::projection::name_sketch_owners(
             &mut ir.design,
             &cadmpeg_ir::codec_id!("inventor"),
         );
@@ -489,7 +489,7 @@ mod tests {
             &mut Vec::new()
         )
         .expect("datum projection"));
-        cadmpeg_ir::design::projection::name_sketch_owners(
+        cadmpeg_ir::changes::projection::name_sketch_owners(
             &mut plane_ir.design,
             &cadmpeg_ir::codec_id!("inventor"),
         );

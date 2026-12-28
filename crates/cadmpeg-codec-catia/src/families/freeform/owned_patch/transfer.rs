@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::brep::wire_body::WireBodyIds;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, Surface, SurfaceGeometry};
@@ -17,7 +18,6 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
     radial_rings, Body, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary,
     LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,

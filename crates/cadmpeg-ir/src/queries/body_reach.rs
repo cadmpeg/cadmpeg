@@ -6,8 +6,7 @@ use std::collections::HashSet;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
-use super::ShellMember;
-use crate::document::Topology;
+use crate::brep::Topology;
 use crate::geometry::pcurve::{Pcurve, PcurveMetadata};
 use crate::geometry::{
     CompositeCurveSegments, Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
@@ -20,6 +19,7 @@ use crate::ids::{
 };
 use crate::index::records::TopologyRecords;
 use crate::schema::EntitySchema;
+use crate::topology::ShellMember;
 
 /// The identities of the records that a walk met.
 pub type ReachedIds<'a> = HashSet<&'a str, FastBuildHasher>;
@@ -300,7 +300,7 @@ impl<'a> BodyIndex<'a> {
                 next = &record.radial_next;
             }
         }
-        super::radial_rings::close(&mut part.coedges, left_out);
+        crate::topology::radial_rings::close(&mut part.coedges, left_out);
         let held: ReachedIds<'_> = met.iter().map(|record| record.as_str()).collect();
         for coedge in &mut part.coedges {
             if !held.contains(coedge.radial_next.as_str()) {
@@ -419,7 +419,7 @@ impl Topology {
     pub fn subset(&self, keep: impl Fn(&str) -> bool) -> Self {
         let mut subset = select_where(self, &keep);
         if (subset.coedges.iter()).any(|coedge| !keep(coedge.radial_next.as_str())) {
-            super::radial_rings::close(
+            crate::topology::radial_rings::close(
                 &mut subset.coedges,
                 self.coedges
                     .iter()
@@ -465,7 +465,7 @@ impl Topology {
             .collect();
         self.retain_records(&keep);
         if !left_out.is_empty() {
-            super::radial_rings::close(
+            crate::topology::radial_rings::close(
                 &mut self.coedges,
                 left_out.iter().map(|(id, next)| (id.as_str(), next)),
             );

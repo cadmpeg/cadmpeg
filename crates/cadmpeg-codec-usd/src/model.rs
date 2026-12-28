@@ -20,6 +20,7 @@ use cadmpeg_ir::appearance::{
     TextureMap2d, TextureRef,
 };
 use cadmpeg_ir::assets::{image_media_type, Asset, AssetContent};
+use cadmpeg_ir::brep::wire_body::WireBodyIds;
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::geometry::nurbs::{
     NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
@@ -37,7 +38,6 @@ use cadmpeg_ir::tessellation::{
     MeshColors, Meshed, ShadedTriangle, ShadedVertex, Tessellation, TessellationMesh,
     TessellationTriangleGroup, TextureCoordinateAddressing, TextureCoordinates,
 };
-use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Color, Edge, EdgeCarrier, Face, FaceLoops, Point, Region, Sense, Shell, Vertex,
 };

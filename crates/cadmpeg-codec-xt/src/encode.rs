@@ -19,7 +19,7 @@ use cadmpeg_ir::codec::write::{
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
-use cadmpeg_ir::products::Presence;
+use cadmpeg_ir::queries::presence::Presence;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{MeshProperty, TessellationId};
 use cadmpeg_parasolid::stream::{read as read_transmit_header, TransmitForm};

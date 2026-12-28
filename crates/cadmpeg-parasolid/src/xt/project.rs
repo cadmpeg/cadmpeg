@@ -13,6 +13,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
+use cadmpeg_ir::brep::wire_body::WireBodyIds;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::degree_one::DegreeOneSpline;
 use cadmpeg_ir::eval::edge_range::{canonical_periodic_range, seam_allowance, within_domain};
@@ -35,7 +36,6 @@ use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::topology::edge_balance::Boundaries;
 use cadmpeg_ir::topology::shell_components::{Join, ShellArenas};
-use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, Face, IncreasingParameterInterval, Loop, Point, Region, Shell,
     Vertex,
@@ -53,9 +53,10 @@ use super::carrier::pcurves::{
     attach_tolerant_edge_intersections_with_budget, check_fin_endpoints_with_workers,
     complete_exact_boundary_intersection_pcurves_with_budget_and_workers,
     complete_tolerant_intersection_pcurves_from_serialized_branches_for_stream_with_budget,
-    ordered_parameter_range, pcurve_matches_edge_range_with_index_and_budget,
-    pcurve_parameter_range, DeferredFinPcurve, EndpointWitnesses, IntersectionEntityStarts,
-    IntersectionIncidenceIndex, PcurveEndpointCheck, TransferBudget,
+    ordered_parameter_range, pcurve_closes_on_ring,
+    pcurve_matches_edge_range_with_index_and_budget, pcurve_parameter_range, DeferredFinPcurve,
+    EndpointWitnesses, IntersectionEntityStarts, IntersectionIncidenceIndex, PcurveEndpointCheck,
+    TransferBudget,
 };
 use super::carrier::support_uv::{blend_check_reads_incomplete_lane, CompletionLedger};
 use super::carrier::SurfaceRefusal;
@@ -211,8 +212,7 @@ pub(crate) fn emit_topology(
         parts,
         part_stream,
     } = topology_losses;
-    let mut procedural_admission =
-        cadmpeg_ir::document::procedural::ProceduralIndex::new(&ir.geometry);
+    let mut procedural_admission = cadmpeg_ir::brep::procedural::ProceduralIndex::new(&ir.geometry);
 
     let &TopologyBudgets {
         exact_transfer: exact_transfer_budget,
@@ -1918,8 +1918,23 @@ pub(crate) fn emit_topology(
         {
             let endpoints = match check {
                 PcurveEndpointCheck::Matched(endpoints) => endpoints,
+                PcurveEndpointCheck::Mismatched(ends)
+                    if graph.closed_null_fin_edge(fin_xmt)
+                        && pcurve_closes_on_ring(
+                            fin_pcurve_check_budget.ctx,
+                            &index,
+                            edge,
+                            carrier
+                                .fit_tolerance()
+                                .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
+                            ends,
+                        )? =>
+                {
+                    valid_pcurve_fins.insert(fin_xmt);
+                    continue;
+                }
                 check => {
-                    let missed = check == PcurveEndpointCheck::Mismatched;
+                    let missed = matches!(check, PcurveEndpointCheck::Mismatched(_));
                     if !missed || blend_check_reads_incomplete_lane(&index, support) {
                         deferred_fins.insert(
                             fin_xmt,
@@ -2206,6 +2221,7 @@ pub(crate) fn emit_topology(
                     use_range,
                     drops_interval: stated_range.is_some() && use_range.is_none(),
                     missed_before_completion: missed,
+                    vertexless_ring: graph.closed_null_fin_edge(fin_xmt),
                 });
             } else if edge_curve.is_some()
                 && fields
@@ -3368,12 +3384,11 @@ fn lifted_curve_point(
         return Ok(None);
     };
     let uv = uv.get();
-    let u = super::carrier::blend::parameter_in_closed_spine(index, surface, uv.u, vertex_budget)?;
     Ok(
         super::carrier::blend::decoded_surface_point_inner_with_budget(
             index,
             surface,
-            u,
+            uv.u,
             uv.v,
             0,
             vertex_budget,
@@ -4258,7 +4273,7 @@ pub(crate) struct OffsetEmitter<'a> {
     pub(crate) ir: &'a mut CadIr,
     pub(crate) annotations: &'a mut AnnotationBuilder,
     pub(crate) surfaces_by_xmt: &'a mut BTreeMap<u32, SurfaceId>,
-    pub(crate) procedural_admission: &'a mut cadmpeg_ir::document::procedural::ProceduralIndex,
+    pub(crate) procedural_admission: &'a mut cadmpeg_ir::brep::procedural::ProceduralIndex,
     pub(crate) saved: &'a BTreeMap<u32, (SurfaceId, f64)>,
     pub(crate) counts: &'a mut XtCarrierCensus,
     pub(crate) scope: &'a XtIdScope,

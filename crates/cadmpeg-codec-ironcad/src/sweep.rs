@@ -8,8 +8,8 @@ use std::f64::consts::TAU;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::regions::linear_form::Side as AxisSide;
-use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::eval::decode::{curve_point, outer_refusal};
 use cadmpeg_ir::eval::{
     finite_or_refusal, nurbs_surface_parameter_and_partials_near_point_cached,

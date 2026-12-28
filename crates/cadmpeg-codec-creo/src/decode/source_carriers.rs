@@ -185,7 +185,7 @@ type ResolvedSectionValues = (BTreeMap<u32, [Option<f64>; 2]>, BTreeMap<u32, f64
 
 #[derive(Default)]
 pub(super) struct SourceUnitCarriers {
-    procedural_index: cadmpeg_ir::document::procedural::ProceduralIndex,
+    procedural_index: cadmpeg_ir::brep::procedural::ProceduralIndex,
     length_scale_mm: Option<PositiveReal>,
     surfaces: BTreeMap<SurfaceId, SurfaceGeometry>,
     surface_indices: BTreeMap<SurfaceId, usize>,
@@ -209,7 +209,7 @@ pub(super) struct SourceUnitCarriers {
 impl SourceUnitCarriers {
     pub(super) fn new(length_scale_mm: Option<PositiveReal>) -> Self {
         Self {
-            procedural_index: cadmpeg_ir::document::procedural::ProceduralIndex::default(),
+            procedural_index: cadmpeg_ir::brep::procedural::ProceduralIndex::default(),
             length_scale_mm: length_scale_mm.filter(|scale| scale.get() != 1.0),
             surfaces: BTreeMap::new(),
             surface_indices: BTreeMap::new(),

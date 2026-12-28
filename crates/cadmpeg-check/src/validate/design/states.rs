@@ -12,11 +12,12 @@ use std::sync::{Arc, OnceLock};
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::design::evaluation::{CurrentState, Evaluation, StateDelta};
 use cadmpeg_ir::design::names::NameEntry;
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::OccurrencePath;
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::queries::state_view::StateChains;

@@ -474,7 +474,7 @@ pub fn solid_partial(format: &str, region: &crate::ids::RegionId, form: &str) ->
 #[must_use]
 pub fn partial_topology_omitted(
     format: &str,
-    geometry: &crate::document::Topology,
+    geometry: &crate::brep::Topology,
     form: &str,
 ) -> Vec<LossNote> {
     let faces = geometry

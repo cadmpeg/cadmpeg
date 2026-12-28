@@ -95,7 +95,7 @@ fn a_delta_map_entry_written_null_is_a_distinct_value() {
                     "names": [],
                     "owners": owners,
                     "poses": [],
-                    "records": cadmpeg_ir::document::Topology::default(),
+                    "records": cadmpeg_ir::brep::Topology::default(),
                     "removed": [],
                 },
             },

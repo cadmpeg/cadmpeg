@@ -5,6 +5,7 @@ use cadmpeg_core::decode::u64_from_index;
 
 use std::collections::HashMap;
 
+use cadmpeg_ir::brep::wire_body::WireBodyIds;
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
@@ -16,7 +17,6 @@ use cadmpeg_ir::ids::{
     BodyId, CurveId, EdgeId, PointId, ProceduralCurveId, RegionId, ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{Edge, Point, Vertex};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::AnnotationBuilder;

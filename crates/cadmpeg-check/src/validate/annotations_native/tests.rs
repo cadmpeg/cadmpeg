@@ -335,7 +335,7 @@ fn cube_with_vertex_state() -> (cadmpeg_ir::CadIr, cadmpeg_ir::design::ids::Eval
     };
     let mut ir = unit_cube().expect("valid unit cube fixture");
     let id = cadmpeg_ir::design::ids::EvaluationId::mint("test:design:evaluation#1").unwrap();
-    let mut records = cadmpeg_ir::document::Topology::default();
+    let mut records = cadmpeg_ir::brep::Topology::default();
     records.vertices.push(ir.geometry.vertices[0].clone());
     ir.design.evaluations.push(Evaluation {
         content: Some(StateContent {
@@ -530,7 +530,7 @@ fn validate_annotations_streams_deltas_with_identical_findings_and_charges() {
         let id =
             cadmpeg_ir::design::ids::EvaluationId::mint(format!("test:design:evaluation#{idx}"))
                 .unwrap();
-        let mut records = cadmpeg_ir::document::Topology::default();
+        let mut records = cadmpeg_ir::brep::Topology::default();
         records.vertices.push(vertex.clone());
         if idx == 0 {
             let mut duplicate = vertex.clone();

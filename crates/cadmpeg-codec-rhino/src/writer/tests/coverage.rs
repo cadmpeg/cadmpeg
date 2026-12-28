@@ -56,7 +56,7 @@ fn design_content_alone_writes_an_empty_archive_and_says_so() {
     let mut ir = super::planar_tetrahedron();
     with_design_content(&mut ir);
     ir.model.attributes.clear();
-    ir.geometry = cadmpeg_ir::document::Topology::default();
+    ir.geometry = cadmpeg_ir::brep::Topology::default();
 
     let (_, omitted) = write_v8(&ir);
     assert_eq!(omitted.len(), 2, "{omitted:?}");

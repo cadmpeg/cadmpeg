@@ -362,7 +362,7 @@ fn design_records_project_from_design_depth() {
     );
     assert_eq!(
         container.ir().geometry,
-        cadmpeg_ir::document::Topology::default(),
+        cadmpeg_ir::brep::Topology::default(),
         "a container decode holds no geometry record"
     );
     assert_eq!(

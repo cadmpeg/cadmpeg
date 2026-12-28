@@ -5,10 +5,10 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::ops::Range;
 
-use super::container::Container;
-use super::ids::{ContainerId, FeatureId};
-use super::refs::Member;
-use super::scope::DesignScope;
+use crate::design::container::Container;
+use crate::design::ids::{ContainerId, FeatureId};
+use crate::design::refs::Member;
+use crate::design::scope::DesignScope;
 use crate::document::Design;
 use crate::identity_hash::FastBuildHasher;
 

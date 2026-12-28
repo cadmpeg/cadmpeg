@@ -15,8 +15,10 @@ use super::{
 use cadmpeg_check::draft::{CommitSession, DraftError, ModelDraft};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::brep::wire_body::WireBodyIds;
+use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::disjoint_set;
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::edge_range::model_curve_interval;
 use cadmpeg_ir::eval::end_order::EndMisses;
 use cadmpeg_ir::eval::finite_or_refusal;
@@ -26,7 +28,7 @@ use cadmpeg_ir::eval::model_curve_point_by_id;
 use cadmpeg_ir::eval::model_surface_partials_by_id;
 use cadmpeg_ir::eval::model_surface_point_by_id;
 use cadmpeg_ir::eval::nurbs_pcurve_parameter_domain;
-use cadmpeg_ir::eval::swept::SweptSurface;
+use cadmpeg_ir::eval::swept::{model_surface_periods, SweptSurface};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::periods::{joint, unwrap_lane};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -41,7 +43,6 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::shell_components::{connected_faces, Join};
-use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
     radial_rings, Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, Loop, PcurveUse,
     Region, Sense, Shell, Vertex,
@@ -1791,7 +1792,7 @@ fn curve_bounded_face_loops(
         surface
             .and_then(|surface| surface.geometry.solved())
             .map_or_else(
-                || procedural_surface_periods(sources.index, support),
+                || model_surface_periods(sources.index, support),
                 SolvedSurfaceGeometry::parameter_periods,
             )
     });
@@ -1943,7 +1944,7 @@ fn boundary_parameter_area_and_uvs(
     };
     let solved = surface.geometry.solved();
     let periods = solved.map_or_else(
-        || procedural_surface_periods(sources.index, support_id),
+        || model_surface_periods(sources.index, support_id),
         SolvedSurfaceGeometry::parameter_periods,
     );
     let domains = if solved.is_some() {
@@ -2006,16 +2007,6 @@ fn boundary_parameter_area_and_uvs(
     Ok(polygon_area_twice(&uvs).map(|area| (area.get(), uvs)))
 }
 
-fn procedural_surface_periods(index: &ModelIndex<'_>, surface_id: &SurfaceId) -> [Option<f64>; 2] {
-    match index
-        .procedural_surface_for_surface(surface_id.as_str(), cadmpeg_ir::index::StandardIndex)
-        .map(cadmpeg_ir::geometry::ProceduralSurface::definition)
-    {
-        Some(ProceduralSurfaceDefinition::AxisRevolution(_)) => [Some(std::f64::consts::TAU), None],
-        _ => [None, None],
-    }
-}
-
 fn boundary_surface_foot(
     surface_id: &SurfaceId,
     domains: [Option<[f64; 2]>; 2],
@@ -2023,7 +2014,7 @@ fn boundary_surface_foot(
     previous: Option<[f64; 2]>,
     sources: CurveBoundedSources<'_, '_>,
 ) -> Result<Option<Point2>, CodecError> {
-    let periods = procedural_surface_periods(sources.index, surface_id);
+    let periods = model_surface_periods(sources.index, surface_id);
     let axes = std::array::from_fn(|axis| match (domains[axis], periods[axis]) {
         (None, _) => FootAxis::Free,
         (Some(domain), None) => FootAxis::between(domain),

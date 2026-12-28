@@ -42,8 +42,6 @@ use crate::topology::IncreasingParameterInterval;
 use crate::transform::Transform2;
 use crate::units::{FinitePoint2, FinitePoint3, FiniteVector3, UnitVector2, UnitVector3};
 
-mod planar;
-
 /// A planar sketch: entities in sketch coordinates on a placed plane.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]

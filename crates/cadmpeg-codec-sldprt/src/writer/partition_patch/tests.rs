@@ -685,7 +685,7 @@ fn a_partition_patch_declines_an_edit_that_it_does_not_write() {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let input = SourceInput::new(image);
     let source = Some((input.image(&ctx).unwrap(), decoded.ir()));
-    let patched = |edit: &dyn Fn(&mut cadmpeg_ir::document::Topology)| {
+    let patched = |edit: &dyn Fn(&mut cadmpeg_ir::brep::Topology)| {
         let mut ir = decoded.ir().clone();
         edit(&mut ir.geometry);
         super::patch_partition(&ir, annotations, source, &ctx)

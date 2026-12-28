@@ -18,10 +18,11 @@ use crate::{fast_map_with_capacity, FastMap};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use cadmpeg_ir::ids::{BodyId, OccurrenceId};
-use cadmpeg_ir::products::placed::{PlacementRefusal, MAX_PLACED_INSTANCES};
 use cadmpeg_ir::products::{
-    owner, sole, InstanceState, Occurrence, Placements, Presence, ProductDefinition, Storage,
+    owner, sole, InstanceState, Occurrence, Placements, ProductDefinition, Storage,
 };
+use cadmpeg_ir::queries::placed::{PlacementRefusal, MAX_PLACED_INSTANCES};
+use cadmpeg_ir::queries::presence::Presence;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 

@@ -769,7 +769,7 @@ pub(in super::super) fn build_ir(
     let definition = crate::decode::root_definition(ctx, &mut ir)?.id.clone();
     ir.model.product_definitions.sort_by(|a, b| a.id.cmp(&b.id));
     if ctx.depth() >= DecodeDepth::Design {
-        cadmpeg_ir::design::projection::project_layer(
+        cadmpeg_ir::changes::projection::project_layer(
             ctx,
             &cadmpeg_ir::codec_id!("creo"),
             &mut ir,

@@ -16,7 +16,8 @@ use cadmpeg_f3d_native::records::{
     identity::RecordedValue,
     sketch_geometry::{curves_by_record, SketchCurveGeometry},
 };
-use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::brep::Topology;
+use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::blends::BlendRadiusLaw;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveMetadata, PcurveNurbs};
