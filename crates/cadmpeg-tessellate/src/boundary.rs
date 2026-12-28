@@ -18,10 +18,10 @@ use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::ids::{CurveId, EdgeId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
-use cadmpeg_ir::math::minimum::sampled_spans;
 use cadmpeg_ir::math::period::whole_periods;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::numeric::minimum::sampled_spans;
 use cadmpeg_ir::topology::{Coedge, Edge, Sense};
 
 use crate::count::{ceil_count, exceeds_limit};
@@ -149,7 +149,7 @@ impl Sampler<'_, '_> {
         crate::eval_in_slice(self.admission, self.work, |admission| {
             model_curve_point_by_id(admission, self.index, curve, t)
         })
-        .map(|point| point.map(cadmpeg_ir::units::FinitePoint3::get))
+        .map(|point| point.map(cadmpeg_ir::scalar::FinitePoint3::get))
     }
 
     fn vertex_point(&self, vertex: &cadmpeg_ir::ids::VertexId) -> Result<Point3, Refusal> {

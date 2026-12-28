@@ -9,8 +9,9 @@ use cadmpeg_ir::arenas::home::EntityRewrite;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder, OutputNames, Outputs};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
+use cadmpeg_ir::ExternalDocument;
 use cadmpeg_ir::{Codec, DecodeOptions};
 
 use crate::SldprtCodec;

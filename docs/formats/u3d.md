@@ -1,0 +1,83 @@
+<!-- SPDX-License-Identifier: CC-BY-4.0 -->
+
+# Universal 3D and 3D PDF `.u3d` and `.pdf` format specification
+
+## 1. Containers
+
+Universal 3D (U3D, ECMA-363 4th Edition) data appears in two container forms:
+
+1. **Standalone U3D stream (`.u3d`).** A binary stream that opens at byte 0 with the 4-byte little-endian File Header Block type `0x00443355` (ASCII `U3D\0`, bytes `55 33 44 00`).
+2. **3D PDF document (`.pdf`).** A PDF container (ISO 32000-1 / ISO 32000-2) opening with `%PDF-M.m` within the first 1,024 bytes and carrying one or more embedded U3D streams.
+
+### 1.1 Embedded U3D streams in 3D PDF
+
+A 3D PDF embeds a U3D stream in one of two PDF stream structures:
+
+- **3D stream annotation:** A PDF indirect stream object whose top-level stream dictionary specifies `/Subtype /U3D` (typically paired with `/Type /3D`). The stream body is either stored uncompressed (no `/Filter` or an empty `/Filter []`) or compressed with a single `/Filter /FlateDecode` (or `/Filter [/FlateDecode]`) zlib stream.
+- **RichMedia / embedded file stream:** A PDF indirect stream object stored uncompressed or with `/Filter /FlateDecode` whose decoded payload opens with a valid ECMA-363 File Header Block (`U3D\0`).
+
+PDF files that contain neither a `/Subtype /U3D` stream nor an embedded stream opening with a valid U3D File Header Block (including ordinary 2D PDFs and PRC-only 3D PDFs with `/Subtype /PRC`) are outside the U3D format.
+
+## 2. U3D binary framing
+
+All fixed-width integer and IEEE-754 floating-point fields in ECMA-363 are little-endian. Strings are encoded as a `u16` byte length followed by raw character bytes with no null terminator (`character_encoding = 106` denotes UTF-8).
+
+### 2.1 Block structure
+
+A U3D stream is a sequence of 4-byte-aligned blocks (ECMA-363 §9.2):
+
+| Offset | Type | Field | Meaning |
+| --- | --- | --- | --- |
+| 0 | `u32` | `block_type` | Block type identifier. |
+| 4 | `u32` | `data_size` | Unpadded byte length of the Data section. |
+| 8 | `u32` | `meta_data_size` | Unpadded byte length of the Meta Data section. |
+| 12 | `[u8; data_size]` | `data` | Block payload, padded with 0–3 zero bytes to a 4-byte boundary. |
+| `12 + align4(data_size)` | `[u8; meta_data_size]` | `meta_data` | Optional key-value metadata, padded with 0–3 zero bytes to a 4-byte boundary. |
+
+### 2.2 File Header Block (`0x00443355`)
+
+| Offset in Data | Type | Field | Meaning |
+| --- | --- | --- | --- |
+| 0 | `i16` | `major_version` | Format major version (`0` in ECMA-363 1st–4th editions). |
+| 2 | `i16` | `minor_version` | Format minor version (`0` in ECMA-363 1st–4th editions). |
+| 4 | `u32` | `profile_identifier` | Bit flags: `0x02` Extensible, `0x04` No Compression, `0x08` Defined Units. |
+| 8 | `u32` | `declaration_size` | Byte length of the declaration section including the File Header Block. |
+| 12 | `u64` | `file_size` | Total byte length of the U3D stream. |
+| 20 | `u32` | `character_encoding` | MIBenum encoding (`106` = UTF-8). |
+| 24 | `f64` | `units_scaling_factor` | Present when `(profile_identifier & 0x08) != 0` and `data_size >= 32`; meters per U3D coordinate unit. |
+
+### 2.3 Key-Value Meta Data section
+
+When `meta_data_size > 0`, the Meta Data section starts with `pair_count: u32` followed by `pair_count` records:
+
+- `attributes: u32` — bit 0 (`0x01`) clear indicates a string value; bit 0 set indicates a binary value.
+- `key: String` — `u16` length + UTF-8 bytes.
+- If string: `value: String` (`u16` length + UTF-8 bytes).
+- If binary: `binary_size: u32` + `binary_size` raw bytes.
+
+## 3. Block inventory and modifier chains
+
+| Block type | Name | Role |
+| --- | --- | --- |
+| `0x00443355` | File Header | Stream header, profile flags, optional units scaling factor, file metadata. |
+| `0xFFFFFF12` | File Reference | External U3D file reference. |
+| `0xFFFFFF14` | Modifier Chain | Wrapper containing a chain header (name, type, optional bounding sphere/AABB, 4-byte alignment, modifier count) followed by nested declaration/modifier blocks. |
+| `0xFFFFFF15` | Priority Update | Streaming priority threshold update. |
+| `0xFFFFFF16` | New Object Type | Extension block type declaration (`0x00000100`..=`0x00FFFFFF`). |
+| `0xFFFFFF21` | Group Node | Scene graph group node with parent links and 4x4 row-vector transforms. |
+| `0xFFFFFF22` | Model Node | Scene graph model instance referencing a geometry resource and visibility mask. |
+| `0xFFFFFF23` | Light Node | Scene graph light instance referencing a Light Resource. |
+| `0xFFFFFF24` | View Node | Scene graph camera instance referencing a View Resource. |
+| `0xFFFFFF31` | CLOD Mesh Declaration | Mesh max counts, shading descriptions, CLOD resolution bounds, quantization parameters, and skeleton bone count. |
+| `0xFFFFFF36` | Point Set Declaration | Point cloud counts and shading/quantization metadata. |
+| `0xFFFFFF37` | Line Set Declaration | Line set counts and shading/quantization metadata. |
+| `0xFFFFFF3B` | CLOD Base Mesh Continuation | Uncompressed base positions, normals, colors, texture coordinates, and base face corner indices (raw `u32` in No Compression mode; arithmetic-coded otherwise). |
+| `0xFFFFFF3C` | CLOD Progressive Mesh Continuation | Arithmetic-coded vertex-split progressive mesh refinement blocks. |
+| `0xFFFFFF3E` | Point Set Continuation | Point set geometry continuation block. |
+| `0xFFFFFF3F` | Line Set Continuation | Line set geometry continuation block. |
+| `0xFFFFFF41`–`0xFFFFFF46` | Modifier Blocks | 2D Glyph, Subdivision, Animation, Bone Weight, Shading, and CLOD modifiers. |
+| `0xFFFFFF51`–`0xFFFFFF56`, `0xFFFFFF5C` | Resource Blocks | Light, View, Lit Texture Shader, Material, Texture Declaration, Motion, and Texture Continuation resources. |
+
+### 3.1 Node transform convention
+
+ECMA-363 §9.5.1 stores each parent transform as 16 `f32` values `m[0..16]` in row-vector convention (`v' = v * M`), placing translation in `m[12..15]` and `1.0` in `m[15]`. Converting to CADIR's column-vector affine matrix transposes the upper-left 3x3 block and scales `m[12..15]` by `units_scaling_factor * 1000.0` (millimeters per U3D unit).

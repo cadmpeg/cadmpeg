@@ -4,7 +4,7 @@
 use std::fmt;
 
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 
 use crate::layout::link_array_side_entry_header::LEN as HEADER;
 

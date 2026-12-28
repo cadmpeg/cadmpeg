@@ -18,7 +18,7 @@ use crate::owners::Owners;
 use crate::value::Quantity;
 use crate::{FastMap, MIN_PARALLEL_ITEMS};
 
-pub(super) trait Cut<I, T> {
+pub(crate) trait Cut<I, T> {
     /// Whether this decision always reads every item in the slice.
     const ALWAYS_FULL: bool = false;
 
@@ -36,7 +36,7 @@ pub(super) trait Cut<I, T> {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Every;
+pub(crate) struct Every;
 
 impl<I, T> Cut<I, T> for Every {
     const ALWAYS_FULL: bool = true;
@@ -53,11 +53,11 @@ impl<I, T> Cut<I, T> for Every {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct MeasureRun<'a, 'ctx> {
-    pub(super) ctx: &'a DecodeContext<'ctx>,
-    pub(super) pass: &'a PassAllowance,
-    pub(super) kind: ItemKind,
-    pub(super) workers: usize,
+pub(crate) struct MeasureRun<'a, 'ctx> {
+    pub(crate) ctx: &'a DecodeContext<'ctx>,
+    pub(crate) pass: &'a PassAllowance,
+    pub(crate) kind: ItemKind,
+    pub(crate) workers: usize,
 }
 
 fn claim_work(used: &AtomicUsize, amount: usize, spare: usize) -> Option<()> {
@@ -80,7 +80,7 @@ impl MeasureRun<'_, '_> {
         self.measure_until_weighted(items, |_| 0, measure, Every)
     }
 
-    pub(super) fn measure_until_weighted<
+    pub(crate) fn measure_until_weighted<
         'i,
         I: Sync,
         T: Send,

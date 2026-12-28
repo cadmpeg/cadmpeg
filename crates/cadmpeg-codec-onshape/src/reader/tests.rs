@@ -354,7 +354,7 @@ fn part_studio_flattening_keeps_insertion_state_and_nested_ownership() {
                     .find(|d| d.id.as_str() == child)
                     .unwrap();
                 definition.storage = cadmpeg_ir::products::Storage::External(
-                    cadmpeg_ir::products::ExternalDocument::default(),
+                    cadmpeg_ir::ExternalDocument::default(),
                 );
             }
             _ => panic!("unknown synthetic insertion state"),

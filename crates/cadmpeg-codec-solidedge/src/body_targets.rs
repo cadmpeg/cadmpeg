@@ -195,6 +195,7 @@ fn creates_body(entry: &Listed) -> bool {
                 | "JMLoftedProtrusionFunction"
                 | "JMBaseTabFunction"
                 | "JMBaseContourFlangeFunction"
+                | crate::sketches::LOFTED_FLANGE_FUNCTION
         ))
 }
 
@@ -212,7 +213,12 @@ fn effect(entry: &Listed) -> BodyEffect {
     match &entry.kind {
         Kind::Folder(_) => BodyEffect::None,
         Kind::Construction(Some(name))
-            if matches!(name.as_str(), EXTRUDE_FUNCTION | INTERSECTION_FUNCTION) =>
+            if matches!(
+                name.as_str(),
+                EXTRUDE_FUNCTION
+                    | INTERSECTION_FUNCTION
+                    | crate::feature_list::LOFT_SURFACE_FUNCTION
+            ) =>
         {
             BodyEffect::None
         }
@@ -227,7 +233,8 @@ fn effect(entry: &Listed) -> BodyEffect {
             | "JMRevolvedProtrusionFunction"
             | "JMMultiSweepProtrusionFunction"
             | "JMHelixProtrusionFunction"
-            | "JMLoftedProtrusionFunction" => BodyEffect::MayMergeOrRemove,
+            | "JMLoftedProtrusionFunction"
+            | crate::sketches::LOFTED_FLANGE_FUNCTION => BodyEffect::MayMergeOrRemove,
             "JMCutoutFunction"
             | "JMRevolvedCutoutFunction"
             | crate::feature_list::SHEET_CUTOUT_FUNCTION

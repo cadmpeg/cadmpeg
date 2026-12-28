@@ -14,7 +14,7 @@ use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchPlane
 use cadmpeg_ir::design::options::Boolean;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::design;
 

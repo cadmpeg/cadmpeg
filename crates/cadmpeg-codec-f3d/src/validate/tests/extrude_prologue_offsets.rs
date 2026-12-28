@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Operation offsets and extent-slot spans of reference-aware Extrude scopes.
 
+use crate::test_support::extrusion::{owner, parameter};
 use crate::test_support::native_fixture::f3d_native_mut;
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 use cadmpeg_f3d_native::records::feature::extrude::{
@@ -107,5 +108,57 @@ fn scope_frame_rejects_an_opposed_normal_at_another_offset() {
             caps: None,
         });
         assert_eq!(has_invalid_frame(scope), invalid);
+    }
+}
+
+fn extent_conflicts(parameters: &[&str], direction_reversed: bool) -> bool {
+    let mut scope = plain_one_sided_scope(28);
+    let extrude = scope.extrude_mut().expect("an Extrude scope");
+    let Some(DesignExtrudePrologue::ReferenceAware { common, extent, .. }) =
+        extrude.extrude_prologue.as_mut()
+    else {
+        panic!("reference-aware prologue");
+    };
+    common.operation = DesignExtrudeOperation::NewBody;
+    common.direction_face_extend_values = [2, 0];
+    common.side_extent_discriminators = [4, 1];
+    common.direction_reversed = direction_reversed;
+    *extent = DesignExtrudeExtent::TwoSidedThroughAllDistance;
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    {
+        let mut native = f3d_native_mut(&mut ir);
+        for (record, role) in (11..).step_by(11).zip(parameters) {
+            native
+                .design_parameter_owners
+                .push(owner(scope.record_index, record));
+            native
+                .design_parameters
+                .push(parameter(record + 1, role, "mm", 0.2));
+        }
+        native.design_parameter_scopes.push(scope);
+    }
+    crate::test_support::with_decode_context(|ctx| crate::validate::validate_native(ctx, &ir))
+        .unwrap()
+        .iter()
+        .any(|finding| {
+            finding
+                .message
+                .contains("Extrude start or extent conflicts")
+        })
+}
+
+#[test]
+fn a_through_all_side_and_a_distance_take_one_second_distance() {
+    for reversed in [false, true] {
+        assert!(!extent_conflicts(&["AgainstDistance"], reversed));
+    }
+    for parameters in [
+        &[][..],
+        &["AlongDistance"],
+        &["AgainstDistance", "AlongDistance"],
+        &["AgainstDistance", "Side1Offset"],
+        &["AgainstDistance", "Side2Offset"],
+    ] {
+        assert!(extent_conflicts(parameters, false), "{parameters:?}");
     }
 }

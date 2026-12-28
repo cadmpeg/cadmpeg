@@ -408,8 +408,9 @@ mod tests {
     use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
     use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
     use cadmpeg_ir::design::scope::DesignScope;
-    use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, DrawingId, View as DrawingView};
+    use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, View as DrawingView};
     use cadmpeg_ir::examples::{directed_subd_sum, unit_cube};
+    use cadmpeg_ir::ids::DrawingId;
     use cadmpeg_ir::ids::FormatId;
     use cadmpeg_ir::pmi::PmiTarget;
     use cadmpeg_ir::references::InstanceTarget;

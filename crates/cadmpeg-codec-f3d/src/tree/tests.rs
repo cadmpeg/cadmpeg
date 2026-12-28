@@ -5,9 +5,10 @@ use std::collections::BTreeMap;
 use cadmpeg_f3d_native::records::feature::scope_joint::{Operand, OperandContainer, ScopeJoint};
 use cadmpeg_ir::design::selection::StepRef;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
+use cadmpeg_ir::ExternalDocument;
 
 fn occurrence_id(id: &str) -> OccurrenceId {
     OccurrenceId::mint(id).unwrap()
@@ -99,7 +100,7 @@ fn listed(definition: &ProductDefinition) -> Vec<&str> {
         .collect()
 }
 
-fn path(entry: &cadmpeg_ir::products::NestedOverride) -> Vec<&str> {
+fn path(entry: &cadmpeg_ir::design::nested_override::NestedOverride) -> Vec<&str> {
     entry
         .path
         .0

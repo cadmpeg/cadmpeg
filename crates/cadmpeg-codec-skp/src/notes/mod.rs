@@ -21,12 +21,12 @@ use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::dimension::Dimension as IrDimension;
 use cadmpeg_ir::design::names::{CodecId, CodecName};
 use cadmpeg_ir::design::options::{state_option, NativeOption, NativeOptions};
-use cadmpeg_ir::drawings::DrawingId;
+use cadmpeg_ir::ids::DrawingId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::CadIr;
 
 use crate::ids;

@@ -55,7 +55,7 @@ fn on_directrix(directrix: &SolvedCurveGeometry, u: f64) -> Option<f64> {
     if nurbs.periodic() {
         return Some(u);
     }
-    let [low, high] = cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)?.endpoints();
+    let [low, high] = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)?.endpoints();
     let inside = u.clamp(low, high);
     ((u - inside).abs() <= DOMAIN_ROUNDING * (high - low)).then_some(inside)
 }
@@ -76,9 +76,9 @@ pub(crate) fn support_resolves(
             let at = uv_at_ends_and_middle(ctx, pcurve, low, high)?;
             let turn = nurbs
                 .periodic()
-                .then(|| cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs))
+                .then(|| cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs))
                 .flatten()
-                .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints);
+                .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints);
             Ok(at.is_none_or(|at| {
                 let u = at.map(|uv| uv.u);
                 match turn {
@@ -119,7 +119,7 @@ pub(crate) fn point_at(
         }
         _ => finite(decode::surface_point(ctx, surface, uv.u, uv.v))?,
     };
-    Ok(point.map(cadmpeg_ir::units::FinitePoint3::get))
+    Ok(point.map(cadmpeg_ir::scalar::FinitePoint3::get))
 }
 
 /// Whether `pcurve` over `[low, high]` crosses at most one knot line of a

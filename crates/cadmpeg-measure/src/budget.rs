@@ -18,7 +18,7 @@ use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::{EvaluationFailure, PcurvePointTangent};
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::scalar::FinitePoint2;
 
 use crate::cached_values::Placement;
 use crate::cached_values::{CanalColumn, CanalFrame, FootGrid};
@@ -210,8 +210,15 @@ impl PassAllowance {
         )
     }
 
+    /// A face slice for a node evaluated ahead. It does not count as a live
+    /// item in `idle_threads`: it runs inside an item that already counts.
     pub(crate) fn ahead_slice<'a>(&'a self, memo: &'a Memo, clears: usize) -> ItemBudget<'a> {
-        let mut slice = self.face_slice();
+        let mut slice = ItemBudget::new(
+            self,
+            self.work.charging_slice(self.face_limit),
+            self.work.remaining() < self.face_limit,
+            false,
+        );
         slice.ahead = Some(Ahead {
             memo,
             clears,
@@ -757,7 +764,7 @@ mod tests {
         admission: cadmpeg_ir::eval::admission::EvaluationAdmission<'_, '_>,
         geometry: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
         t: f64,
-    ) -> Result<cadmpeg_ir::units::FinitePoint2, cadmpeg_ir::eval::EvaluationFailure<Point2>> {
+    ) -> Result<cadmpeg_ir::scalar::FinitePoint2, cadmpeg_ir::eval::EvaluationFailure<Point2>> {
         cadmpeg_ir::eval::decode::pcurve_uv(admission, geometry, t)
     }
 

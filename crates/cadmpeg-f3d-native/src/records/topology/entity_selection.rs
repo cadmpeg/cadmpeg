@@ -343,6 +343,7 @@ impl DesignEntitySelectionOperand {
             {
                 EntitySelectionFrame::SketchCurve {
                     secondary: secondary.identity.value,
+                    next_record_index: draft.next_record_index,
                 }
             }
             Some(secondary)
@@ -371,9 +372,7 @@ impl DesignEntitySelectionOperand {
         let frame = crate::records::frame_chain::RecordFrameChain::try_new(
             draft.record_index,
             draft.byte_offset,
-            if matches!(selection, EntitySelectionFrame::SketchCurve { .. }) {
-                4
-            } else if matches!(selection, EntitySelectionFrame::CompactPrimary { .. }) {
+            if matches!(selection, EntitySelectionFrame::CompactPrimary { .. }) {
                 2
             } else {
                 3
@@ -503,10 +502,12 @@ impl DesignEntitySelectionOperand {
             | EntitySelectionFrame::Pair {
                 next_record_index, ..
             }
+            | EntitySelectionFrame::SketchCurve {
+                next_record_index, ..
+            }
             | EntitySelectionFrame::SketchPoint {
                 next_record_index, ..
             } => next_record_index,
-            EntitySelectionFrame::SketchCurve { .. } => self.frame.index(4),
         }
     }
     pub fn next_byte_offset(&self) -> u64 {
@@ -972,6 +973,7 @@ enum EntitySelectionFrame {
     },
     SketchCurve {
         secondary: u64,
+        next_record_index: u32,
     },
     SketchPoint {
         secondary: u64,
@@ -1017,7 +1019,7 @@ impl EntitySelectionFrame {
                     offset: offset + 21,
                 }),
             }),
-            Self::SketchCurve { secondary } => Some(DesignSecondaryIdentity {
+            Self::SketchCurve { secondary, .. } => Some(DesignSecondaryIdentity {
                 identity: Located {
                     value: secondary,
                     offset: offset

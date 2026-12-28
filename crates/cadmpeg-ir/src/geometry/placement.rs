@@ -23,10 +23,10 @@ use super::pcurve::{
 };
 use super::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use crate::math::Point2;
+use crate::scalar::FinitePoint3;
 use crate::scalar::PositiveReal;
+use crate::scalar::{FinitePoint2, NonzeroPoint2, OrthonormalFrame3, UnitVector3};
 use crate::transform::{Transform, Transform2};
-use crate::units::FinitePoint3;
-use crate::units::{FinitePoint2, NonzeroPoint2, OrthonormalFrame3, UnitVector3};
 
 /// The composition of `placements`, outermost first.
 #[must_use]

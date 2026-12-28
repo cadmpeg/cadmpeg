@@ -103,10 +103,14 @@ pub(super) fn read_groups(
         if removed != group.source.value {
             return None;
         }
-        bodies.push(match group.placement {
+        bodies.push(match &group.placement {
             Placement::Kept => DesignMovedBody::placed(group.source, None),
-            Placement::Between { object, equal } if equal && object == u64::from(owner.record) => {
-                DesignMovedBody::placed(group.source, None)
+            Placement::Between { object, placements } if *object == u64::from(owner.record) => {
+                if placements.target.value.agrees_with(placements.source.value) {
+                    DesignMovedBody::placed(group.source, None)
+                } else {
+                    DesignMovedBody::between(group.source, **placements)
+                }
             }
             Placement::Between { .. } | Placement::Unread => {
                 DesignMovedBody::unplaced(group.source)

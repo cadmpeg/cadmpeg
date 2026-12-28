@@ -19,7 +19,7 @@ use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picked, Picks,
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -548,7 +548,7 @@ mod tests {
     use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
     use cadmpeg_ir::design::selection::PrincipalEntity;
     use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::units::FinitePoint3;
+    use cadmpeg_ir::scalar::FinitePoint3;
 
     fn extrude_ir(doc: &Value) -> (CadIr, super::super::lower::LoweredDesign) {
         let ir = crate::test_support::design_ir(doc);

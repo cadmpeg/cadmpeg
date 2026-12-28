@@ -171,8 +171,7 @@ fn carrier(
 ) -> Option<cadmpeg_f3d_native::history_records::HistoricalEdgeCarrier> {
     Some(cadmpeg_f3d_native::history_records::HistoricalEdgeCarrier {
         curve: cadmpeg_f3d_native::history_records::HistoricalEdgeCurve::from_solved(geometry)?,
-        range: cadmpeg_ir::topology::ParameterInterval::new([start.min(end), start.max(end)])
-            .ok()?,
+        range: cadmpeg_ir::scalar::ParameterInterval::new([start.min(end), start.max(end)]).ok()?,
     })
 }
 
@@ -370,7 +369,7 @@ mod tests {
             Some([0.0, std::f64::consts::TAU + 0.25]),
         ] {
             brep.edges[0].set_param_range(
-                range.map(|range| cadmpeg_ir::topology::ParameterInterval::new(range).unwrap()),
+                range.map(|range| cadmpeg_ir::scalar::ParameterInterval::new(range).unwrap()),
             );
             assert!(historical_edge_samples(&brep).unwrap().is_empty());
         }
@@ -379,7 +378,7 @@ mod tests {
             ([0.0, std::f64::consts::PI], Point3::new(1.0, 4.0, 4.0)),
         ] {
             brep.edges[0].set_param_range(Some(
-                cadmpeg_ir::topology::ParameterInterval::new(range).unwrap(),
+                cadmpeg_ir::scalar::ParameterInterval::new(range).unwrap(),
             ));
             let samples = historical_edge_samples(&brep).unwrap();
             assert_eq!(samples.len(), 1);
@@ -409,7 +408,7 @@ mod tests {
             )
         };
         edge.set_param_range(Some(
-            cadmpeg_ir::topology::ParameterInterval::new([0.0, 1.0]).unwrap(),
+            cadmpeg_ir::scalar::ParameterInterval::new([0.0, 1.0]).unwrap(),
         ));
         let brep = cadmpeg_asm::brep::AsmBrep {
             curves: vec![cadmpeg_ir::geometry::Curve::new(

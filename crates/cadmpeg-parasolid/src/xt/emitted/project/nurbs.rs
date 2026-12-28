@@ -4,10 +4,11 @@
 
 use cadmpeg_core::decode::{index_from_u32, DecodeContext};
 use cadmpeg_ir::eval::nurbs_surface_isocurve;
-use cadmpeg_ir::geometry::nurbs::{sameness::ParameterRelation, SurfaceParameterAxis};
+use cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::topology::sameness::ParameterRelation;
 use cadmpeg_ir::topology::Sense;
-use cadmpeg_ir::units::FinitePoint3;
 
 use super::{
     admitted_surface_poles, inverse_coordinate_tolerance, resolve_axis_candidates,
