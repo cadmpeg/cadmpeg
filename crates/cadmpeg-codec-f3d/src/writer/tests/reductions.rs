@@ -773,18 +773,22 @@ fn bounded_hyperbola_edge_keeps_its_faces() {
 #[test]
 fn cacheless_intersection_curve_is_fitted_and_keeps_its_faces() {
     use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
-    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
-    use cadmpeg_ir::geometry::ProceduralCurve;
+    use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry};
+    use cadmpeg_ir::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
+    use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
+    use cadmpeg_ir::geometry::{ProceduralCurve, SolvedSurfaceGeometry};
+    use cadmpeg_ir::math::Point2;
 
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture");
     let edge = ir.geometry.edges[0].clone();
     let curve_id = edge.curve().cloned().expect("a cube edge curve");
-    let faces = ir
+    let ends = edge.ends.clone().expect("cube edge ends");
+    let face_surface = ir
         .geometry
         .coedges
         .iter()
-        .filter(|coedge| coedge.edge == edge.id)
-        .filter_map(|coedge| {
+        .find(|coedge| coedge.edge == edge.id)
+        .and_then(|coedge| {
             ir.geometry
                 .loops
                 .iter()
@@ -792,31 +796,70 @@ fn cacheless_intersection_curve_is_fitted_and_keeps_its_faces() {
                 .and_then(|lp| ir.geometry.faces.iter().find(|face| face.id == lp.face))
         })
         .map(|face| face.surface.clone())
-        .collect::<Vec<_>>();
-    assert_eq!(faces.len(), 2);
+        .expect("adjacent face surface");
+    let Some(SolvedSurfaceGeometry::Plane(plane)) = ir
+        .geometry
+        .surfaces
+        .iter()
+        .find(|surface| surface.id == face_surface)
+        .and_then(|surface| surface.geometry.solved())
+    else {
+        panic!("cube face should be a plane");
+    };
+    let origin = plane.origin().get();
+    let normal = *plane.frame().axis().as_raw();
+    let u_axis = *plane.frame().reference().as_raw();
+    let v_axis = normal.cross(u_axis);
+    let vertex_uv = |vertex_id: &cadmpeg_ir::ids::VertexId| {
+        let p = ir
+            .geometry
+            .vertices
+            .iter()
+            .find(|v| &v.id == vertex_id)
+            .and_then(|v| ir.geometry.points.iter().find(|pt| pt.id == v.point))
+            .expect("vertex point")
+            .position()
+            .get();
+        let d = p - origin;
+        Point2::new(d.dot(u_axis), d.dot(v_axis))
+    };
+    let uv0 = vertex_uv(&ends.start);
+    let uv1 = vertex_uv(&ends.end);
     let range = edge.param_range().expect("cube edge range").get();
+    let span = range[1] - range[0];
+    let line_pcurve = LinePcurve::try_new(
+        Point2::new(
+            uv0.u - (uv1.u - uv0.u) * range[0] / span,
+            uv0.v - (uv1.v - uv0.v) * range[0] / span,
+        ),
+        Point2::new((uv1.u - uv0.u) / span, (uv1.v - uv0.v) / span),
+    )
+    .expect("line pcurve along edge");
     let construction =
         cadmpeg_ir::ids::ProceduralCurveId::mint("generated:test:intersection#0").unwrap();
     let context = IntcurveSupportContext::without_discontinuities(
         [
             IntcurveSupportSide {
-                surface: Some(faces[0].clone()),
+                surface: Some(face_surface),
+                pcurve: Some(SupportPcurve {
+                    geometry: PcurveGeometry::Line(line_pcurve),
+                    parameter_range: None,
+                }),
                 ..IntcurveSupportSide::new()
             },
-            IntcurveSupportSide {
-                surface: Some(faces[1].clone()),
-                ..IntcurveSupportSide::new()
-            },
+            IntcurveSupportSide::new(),
         ],
         range,
     )
     .unwrap();
     ir.geometry.procedural_curves.push(ProceduralCurve::new(
         construction.clone(),
-        ProceduralCurveDefinition::Intersection {
-            context,
-            asm: None,
-            cache: None,
+        ProceduralCurveDefinition::SurfaceCurve {
+            family: SurfaceCurveFamily::Parametric {
+                context,
+                tail: None,
+            },
+            fit_tolerance: None,
         },
     ));
     ir.geometry

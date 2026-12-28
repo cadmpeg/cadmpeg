@@ -2839,8 +2839,8 @@ mod tests {
         use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
         let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture");
-        let wire_a = BodyId::mint("test:body#wire-a").unwrap();
-        let wire_b = BodyId::mint("test:body#wire-b").unwrap();
+        let wire_a = BodyId::mint("test:brep:body#wire-a").unwrap();
+        let wire_b = BodyId::mint("test:brep:body#wire-b").unwrap();
         ir.geometry
             .bodies
             .push(Body::new(wire_a.clone(), BodyKind::Wire));
@@ -2848,8 +2848,8 @@ mod tests {
             .bodies
             .push(Body::new(wire_b.clone(), BodyKind::Wire));
 
-        let def_id = ProductDefinitionId::mint("test:def#0").unwrap();
-        let timeline_id = ContainerId::mint("test:container#timeline").unwrap();
+        let def_id = ProductDefinitionId::mint("test:design:def#0").unwrap();
+        let timeline_id = ContainerId::mint("test:design:container#timeline").unwrap();
         let frame = FrameValue {
             origin: FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
             x_axis: UnitVector3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap(),
@@ -2874,8 +2874,8 @@ mod tests {
             ..ConstructionInput::new()
         };
         let make_sketch = |name: &str, placed_feature: bool| {
-            let fid = FeatureId::mint(format!("test:feature#{name}")).unwrap();
-            let sid = SketchId::mint(format!("test:sketch#{name}")).unwrap();
+            let fid = FeatureId::mint(format!("test:design:feature#{name}")).unwrap();
+            let sid = SketchId::mint(format!("test:design:sketch#{name}")).unwrap();
             let mut feat = cadmpeg_test_support::design::bare_feature(
                 fid.clone(),
                 FeatureOperation::Sketch(sid.clone()),

@@ -31,6 +31,7 @@ fn group(
             members,
         ))
         .unwrap();
+    group.record_index = record_index;
     group.operand_role = DesignConstructionOperandRole::Other(role);
     group
 }

@@ -4598,7 +4598,7 @@ pub(super) fn native_analytic_surface(
                 [1.0, 1.0],
             );
         head(bytes, "cone")?;
-        native_vector(bytes, origin);
+        native_point(bytes, origin);
         native_vector(bytes, axis);
         native_vector(bytes, scaled_ref);
         native_f64(bytes, ratio);
@@ -4620,7 +4620,7 @@ pub(super) fn native_analytic_surface(
                 1.0,
             );
             head(bytes, "plane")?;
-            native_vector(bytes, origin);
+            native_point(bytes, origin);
             native_vector(bytes, normal);
             native_vector(bytes, u_axis);
         }
@@ -4651,7 +4651,7 @@ pub(super) fn native_analytic_surface(
                 sphere.radius().get(),
             );
             head(bytes, "sphere")?;
-            native_vector(bytes, center);
+            native_point(bytes, center);
             native_f64(bytes, radius);
             native_vector(bytes, reference);
             native_vector(bytes, axis);
@@ -4669,7 +4669,7 @@ pub(super) fn native_analytic_surface(
                     torus.minor_radius().get(),
                 );
             head(bytes, "torus")?;
-            native_vector(bytes, center);
+            native_point(bytes, center);
             native_vector(bytes, axis);
             native_f64(bytes, major);
             native_f64(bytes, minor);

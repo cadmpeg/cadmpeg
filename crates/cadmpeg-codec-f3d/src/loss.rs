@@ -4395,6 +4395,7 @@ mod tests {
                 "feature.mesh-import-state-assumed",
                 "feature.derived-instance-component-insert-assumed",
                 "feature.component-insert-membership-assumed",
+                "feature.component-insert-ambiguous",
                 "feature.component-insert-frame-form-assumed",
                 "feature.derived-instance-sources-unresolved",
                 "feature.derived-instance-carrier-placement-assumed",

@@ -661,11 +661,11 @@ mod tests {
 
     #[test]
     fn compare_parameters_uses_scoped_vocabulary_for_colliding_names() {
-        let scope = ProductDefinitionId::mint("test:def#0").unwrap();
-        let feature = FeatureId::mint("test:feature#0").unwrap();
-        let doc_x_id = ParameterId::mint("test:param#doc_x").unwrap();
-        let feat_x_id = ParameterId::mint("test:param#feat_x").unwrap();
-        let feat_y_id = ParameterId::mint("test:param#feat_y").unwrap();
+        let scope = ProductDefinitionId::mint("test:design:def#0").unwrap();
+        let feature = FeatureId::mint("test:design:feature#0").unwrap();
+        let doc_x_id = ParameterId::mint("test:design:param#doc_x").unwrap();
+        let feat_x_id = ParameterId::mint("test:design:param#feat_x").unwrap();
+        let feat_y_id = ParameterId::mint("test:design:param#feat_y").unwrap();
         let mm = Unit::from(UnitSymbol::Mm);
         let mk_param = |id: ParameterId,
                         owner: Option<ParameterOwner>,
@@ -673,22 +673,12 @@ mod tests {
                         definition: ParameterDefinition,
                         value: f64| {
             DesignParameter {
-                id,
-                scope: scope.clone(),
                 owner,
-                position: None,
                 name: Some(cadmpeg_core::text::NonBlankString::new(name).unwrap()),
                 kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
                 unit: Some(mm.clone()),
-                definition,
                 value: Some(ParameterValue::Number(FiniteReal::new(value).unwrap())),
-                display: None,
-                tolerance: None,
-                decimals: None,
-                comment: None,
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
-                native_ref: None,
+                ..DesignParameter::new(id, scope.clone(), definition)
             }
         };
         let doc_x = mk_param(

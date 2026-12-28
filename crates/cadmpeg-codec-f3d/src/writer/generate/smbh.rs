@@ -210,10 +210,13 @@ fn ranges_agree(left: [f64; 2], right: [f64; 2]) -> bool {
     (left[0] - right[0]).abs() <= tol && (left[1] - right[1]).abs() <= tol
 }
 
+type PcurveUsePlan = Result<([f64; 2], Option<[f64; 2]>), String>;
+type PcurveUsePlans<'a> = HashMap<&'a cadmpeg_ir::ids::PcurveId, PcurveUsePlan>;
+
 fn pcurve_use_plans<'a>(
     geometry: &'a cadmpeg_ir::document::Topology,
     tolerant_coedges: &HashMap<&str, [f64; 2]>,
-) -> HashMap<&'a cadmpeg_ir::ids::PcurveId, Result<([f64; 2], Option<[f64; 2]>), String>> {
+) -> PcurveUsePlans<'a> {
     let pcurves_by_id: HashMap<&cadmpeg_ir::ids::PcurveId, &cadmpeg_ir::geometry::pcurve::Pcurve> =
         geometry
             .pcurves
@@ -237,8 +240,11 @@ fn pcurve_use_plans<'a>(
             .or_else(|| {
                 let edge = edges_by_id.get(&coedge.edge)?;
                 let range = edge.param_range()?.get();
-                let curve = curves_by_id.get(edge.curve()?)?;
-                ordered_finite_interval(native_edge_range(range, &curve.geometry))
+                let native = edge
+                    .curve()
+                    .and_then(|id| curves_by_id.get(id))
+                    .map_or(range, |curve| native_edge_range(range, &curve.geometry));
+                ordered_finite_interval(native)
             });
         for use_ in &coedge.pcurves {
             let Some(interval) = use_.parameter_range else {
@@ -281,23 +287,23 @@ fn pcurve_use_plans<'a>(
             };
             plans
                 .entry(&use_.pcurve)
-                .and_modify(|existing| match existing {
-                    Ok((existing_range, existing_target)) => match (target_range, *existing_target)
-                    {
-                        (None, None) => {
-                            existing_range[0] = existing_range[0].min(use_range[0]);
-                            existing_range[1] = existing_range[1].max(use_range[1]);
+                .and_modify(|existing| {
+                    if let Ok((existing_range, existing_target)) = existing {
+                        match (target_range, *existing_target) {
+                            (None, None) => {
+                                existing_range[0] = existing_range[0].min(use_range[0]);
+                                existing_range[1] = existing_range[1].max(use_range[1]);
+                            }
+                            (Some(target), Some(prev))
+                                if ranges_agree(*existing_range, use_range)
+                                    && ranges_agree(prev, target) => {}
+                            _ => {
+                                *existing =
+                                    Err("pcurve is used over conflicting edge parameter ranges"
+                                        .to_owned());
+                            }
                         }
-                        (Some(target), Some(prev))
-                            if ranges_agree(*existing_range, use_range)
-                                && ranges_agree(prev, target) => {}
-                        _ => {
-                            *existing =
-                                Err("pcurve is used over conflicting edge parameter ranges"
-                                    .to_owned());
-                        }
-                    },
-                    Err(_) => {}
+                    }
                 })
                 .or_insert(Ok((use_range, target_range)));
         }
