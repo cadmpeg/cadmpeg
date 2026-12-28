@@ -2020,7 +2020,9 @@ fn segments_share_carrier(left: &PlanarSegment, right: &PlanarSegment, tolerance
 }
 
 pub(super) struct SplitMemberRing {
-    pub(super) concrete: Vec<cadmpeg_ir::design::ids::SketchEntityId>,
+    pub(super) concrete: Vec<SketchEntityUse>,
+    /// Pieces of one stored member. They match by identity: that member has
+    /// one traversal, and a piece may be stored either way along it.
     pub(super) split_carriers: Vec<Vec<cadmpeg_ir::design::ids::SketchEntityId>>,
 }
 
@@ -2028,21 +2030,28 @@ fn ring_matches_split_spec(ring: &ArrangementRing, spec: &SplitMemberRing) -> bo
     if ring.fragments.iter().any(|fragment| fragment.crossing_join) {
         return false;
     }
-    let ring_entities: Vec<&cadmpeg_ir::design::ids::SketchEntityId> = ring.curves().collect();
+    let ring_uses: Vec<&SketchEntityUse> = ring
+        .fragments
+        .iter()
+        .flat_map(|fragment| std::iter::once(&fragment.curve).chain(&fragment.coincident))
+        .collect();
+    let ring_entities: Vec<&cadmpeg_ir::design::ids::SketchEntityId> =
+        ring_uses.iter().map(|use_| &use_.entity).collect();
     let split_set: HashSet<&cadmpeg_ir::design::ids::SketchEntityId> =
         spec.split_carriers.iter().flatten().collect();
-    if !spec.concrete.iter().all(|id| {
-        if split_set.contains(id) {
-            ring_entities.contains(&id)
+    if !spec.concrete.iter().all(|use_| {
+        let present = ring_uses
+            .iter()
+            .filter(|candidate| **candidate == use_)
+            .count();
+        if split_set.contains(&use_.entity) {
+            present > 0
         } else {
-            ring_entities
-                .iter()
-                .filter(|candidate| **candidate == id)
-                .count()
+            present
                 == spec
                     .concrete
                     .iter()
-                    .filter(|candidate| *candidate == id)
+                    .filter(|candidate| *candidate == use_)
                     .count()
         }
     }) {
@@ -2057,7 +2066,7 @@ fn ring_matches_split_spec(ring: &ArrangementRing, spec: &SplitMemberRing) -> bo
     }
     ring_entities
         .iter()
-        .all(|id| spec.concrete.contains(id) || split_set.contains(id))
+        .all(|id| spec.concrete.iter().any(|use_| &use_.entity == *id) || split_set.contains(id))
 }
 
 /// The regions of the faces `outers`, whose holes are the island rings `holes`,
@@ -2127,6 +2136,7 @@ pub(super) fn arrangement_regions_matching_split_rings(
         .flat_map(|spec| {
             spec.concrete
                 .iter()
+                .map(|use_| &use_.entity)
                 .chain(spec.split_carriers.iter().flatten())
                 .cloned()
         })

@@ -176,7 +176,7 @@ pub(super) fn resolve(
         let mut concrete = Vec::new();
         let mut split_carriers = Vec::new();
         if let Some(ring) = members.ring(region) {
-            concrete.extend(ring.iter().map(|(use_, _)| use_.entity.clone()));
+            concrete.extend(ring.iter().map(|(use_, _)| use_.clone()));
             rings.push(ring);
         } else {
             if bridge.is_some() {
@@ -184,8 +184,12 @@ pub(super) fn resolve(
             }
             has_split = true;
             for member in &region.members {
+                let reversed = member.incidence_flag;
                 if let Some(entity) = members.entity(member) {
-                    concrete.push(entity.clone());
+                    concrete.push(SketchEntityUse {
+                        entity: entity.clone(),
+                        reversed,
+                    });
                     continue;
                 }
                 let Some(carrier) = super::sketch_profile_member_split_carrier(
@@ -209,7 +213,7 @@ pub(super) fn resolve(
     }
     if has_split {
         let unnamed = unnamed_curves(curves, sketch, entities);
-        let Some((regions, assumed)) =
+        let Some((mut regions, assumed)) =
             crate::design::geometry::arrangement_regions_matching_split_rings(
                 sketch,
                 entities,
@@ -223,6 +227,9 @@ pub(super) fn resolve(
             return Ok(None);
         };
         if !allow_assumptions && assumed != ProfileNotes::NONE {
+            return Ok(None);
+        }
+        if !add_open_exteriors(&members, resolution, &unnamed, &mut regions)? {
             return Ok(None);
         }
         let profile = PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok();
