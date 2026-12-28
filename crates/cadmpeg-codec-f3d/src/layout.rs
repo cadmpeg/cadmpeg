@@ -11298,6 +11298,10 @@ pub(crate) mod captured_position_v4_identity_locator {
 /// Byte offsets for the `captured_position_v4_path_wrapper` record.
 ///
 /// Spec §Captured component positions. Record length 37 B.
+///
+/// ```text
+/// The size is that of a wrapper with one path record. Each further path record adds an eleven-byte reference.
+/// ```
 pub(crate) mod captured_position_v4_path_wrapper {
     /// Offset of `marker` (`u8`). Spec §Captured component positions.
     pub(crate) const MARKER: usize = 21;

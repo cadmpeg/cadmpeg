@@ -53,6 +53,55 @@ fn identity_position_locators_read_the_typed_path_through_a_zero_marker_wrapper(
 }
 
 #[test]
+fn a_zero_marker_wrapper_joins_the_keys_of_each_path_record_that_it_names() {
+    const KEYS: [&str; 4] = [
+        OCCURRENCE_KEY,
+        "22222222-2222-4333-8444-555555555555",
+        "33333333-2222-4333-8444-555555555555",
+        "44444444-2222-4333-8444-555555555555",
+    ];
+    let split: [&[&[&str]]; 3] = [
+        &[&KEYS[..1], &KEYS[1..]],
+        &[&KEYS[..2], &KEYS[2..]],
+        &[&KEYS[..1], &KEYS[1..3], &KEYS[3..]],
+    ];
+    for version in [4, 5, 6] {
+        for paths in split {
+            let (mut bytes, _) = Record {
+                version,
+                flag: false,
+                typed: false,
+                joints: &[],
+                rows: &[(0, 700, Some(MOVED))],
+            }
+            .bytes();
+            let scope = admit(&bytes).unwrap();
+            let mut types = StreamTypes::from_iter([(500, (TYPE_GUID, version))]);
+            crate::test_support::position::append_identity_locator_paths(
+                &mut bytes, &mut types, version, paths,
+            );
+            let positions = read(&bytes, &scope, &types).unwrap();
+            assert_eq!(positions.rows[0].path_index, Some(0));
+            assert_eq!(
+                positions.paths[0]
+                    .occurrence_guids()
+                    .iter()
+                    .map(|key| key.value.as_str())
+                    .collect::<Vec<_>>(),
+                KEYS
+            );
+            assert!(positions.valid_for_scope(&scope));
+            let mut last_of_stream = bytes.clone();
+            last_of_stream.truncate(bytes.len() - 11);
+            assert_eq!(read(&last_of_stream, &scope, &types), Some(positions));
+            types.insert(702, ("00000000-0000-4000-8000-000000000002", 4));
+            let positions = read(&bytes, &scope, &types).unwrap();
+            assert!(positions.rows[0].path_index.is_none());
+        }
+    }
+}
+
+#[test]
 fn a_position_target_of_an_unknown_type_keeps_its_number_and_matrix() {
     let (mut bytes, scope, mut types) = fixture(&[Some(MOVED)]);
     crate::test_support::position::append_identity_locator_path(

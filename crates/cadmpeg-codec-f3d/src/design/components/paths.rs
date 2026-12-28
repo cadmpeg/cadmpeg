@@ -271,15 +271,11 @@ impl LocalOccurrencePaths {
         let inserts = scopes
             .iter()
             .filter_map(|scope| {
-                let key = scope
-                    .component_insert_construction()?
-                    .occurrence_key
-                    .as_ref()?;
                 Some((
                     scope.id.as_str(),
                     (
                         cadmpeg_f3d_native::ids::native_stream(&scope.id)?,
-                        key.value.as_str(),
+                        scope.component_insert_occurrence_key()?,
                     ),
                 ))
             })
@@ -300,7 +296,7 @@ impl LocalOccurrencePaths {
                     .native_ref
                     .as_ref()
                     .map(cadmpeg_ir::ids::Identity::as_str)
-                    .is_some_and(|id| external_ids.contains(id));
+                    .is_some_and(|id| external_ids.contains(id) || inserts.contains_key(id));
                 (occurrence.id.clone(), external)
             })
             .collect();
@@ -477,6 +473,7 @@ mod tests {
                     value: key.to_ascii_uppercase().try_into().unwrap(),
                     offset: 40,
                 }),
+                carrier_moved: false,
                 placement: None,
             });
         }
@@ -496,7 +493,32 @@ mod tests {
             std::slice::from_ref(&occurrence),
             std::slice::from_ref(&scope),
         );
-        assert_eq!(paths.resolve(stream, &keys), Some((id, 1)));
+        assert!(!paths.refuses_residual_keys(stream, &id, true));
+        assert_eq!(paths.resolve(stream, &keys), Some((id.clone(), 1)));
+        let mut partly_read = scope.clone();
+        if let DesignScopePayloadMut::ComponentInsert(slot) = partly_read.payload_mut() {
+            slot.construction = None;
+            slot.unresolved_placement = Some(
+                json::from_value(cadmpeg_core::json!({
+                    "occurrence_identity": 17,
+                    "matrix": null,
+                    "carrier_record_index": 7,
+                    "occurrence_key": {"value": key, "offset": 40}
+                }))
+                .unwrap(),
+            );
+        }
+        assert_eq!(
+            LocalOccurrencePaths::new(
+                &[],
+                &[],
+                &[],
+                std::slice::from_ref(&occurrence),
+                std::slice::from_ref(&partly_read),
+            )
+            .resolve(stream, &keys),
+            Some((id, 1))
+        );
         assert_eq!(
             LocalOccurrencePaths::new(&[], &[], &[], std::slice::from_ref(&occurrence), &[])
                 .resolve(stream, &keys),

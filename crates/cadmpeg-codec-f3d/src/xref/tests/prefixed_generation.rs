@@ -279,6 +279,14 @@ fn an_insert_whose_relation_names_a_prefixed_placement_joins_its_occurrence() {
         let occurrences = &decoded.ir().model.occurrences;
         assert_eq!(occurrences.len(), if joined { 1 } else { 2 });
         assert_eq!(occurrences_by_reference(&decoded), ["part.f3d: 1"]);
+        let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
+        let key = native.design_parameter_scopes[0].component_insert_occurrence_key();
+        let placed = native.xref_references[0]
+            .placement_source
+            .as_ref()
+            .and_then(|source| source.occurrence_guid.as_ref());
+        assert_eq!(key.is_some(), joined);
+        assert_eq!(key, placed.map(|guid| guid.as_str()).filter(|_| joined));
         for code in [
             F3dLossCode::ComponentInsertContainerAssumed,
             F3dLossCode::ComponentInsertLegacyFrameAssumed,

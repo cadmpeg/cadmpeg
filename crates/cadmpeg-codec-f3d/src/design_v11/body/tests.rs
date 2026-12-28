@@ -354,6 +354,7 @@ impl Document {
             definitions: &definitions,
             places: &places,
             inserted: None,
+            targets: None,
         };
         let mut index = Index::new(
             &self.records,

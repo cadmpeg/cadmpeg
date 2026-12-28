@@ -67,3 +67,40 @@ fn derived_instance_optional_keys_distinguish_omission_values_and_null() {
         assert!(error.to_string().starts_with(&format!("{key}:")));
     }
 }
+
+#[test]
+fn a_moved_insert_carrier_requires_a_transform_that_only_the_scope_stores() {
+    let insert = |x: f64, offsets: &[(&str, u64)], moved: Option<bool>| {
+        let mut wire = cadmpeg_core::json!({
+            "relation_record_index": 2,
+            "carrier_record_index": 1,
+            "neutron_role": "11111111-1111-1111-1111-111111111111",
+            "neutron_role_offset": 40,
+            "transform": [
+                [1.0, 0.0, 0.0, x], [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]
+            ]
+        });
+        for (key, offset) in offsets {
+            wire[*key] = cadmpeg_core::json!(offset);
+        }
+        if let Some(moved) = moved {
+            wire["carrier_moved"] = cadmpeg_core::json!(moved);
+        }
+        json::from_value::<super::DesignComponentInsertConstruction>(wire)
+    };
+    let scope = ("transform_offset", 100);
+    let carrier = ("carrier_transform_offset", 20);
+    let moved = insert(5.0, &[scope], Some(true)).unwrap();
+    assert!(moved.carrier_moved);
+    assert_eq!(json::to_value(&moved).unwrap()["carrier_moved"], true);
+    let still = insert(5.0, &[scope], None).unwrap();
+    assert!(!still.carrier_moved);
+    assert!(json::to_value(&still)
+        .unwrap()
+        .get("carrier_moved")
+        .is_none());
+    assert!(insert(5.0, &[scope, carrier], Some(true)).is_err());
+    assert!(insert(5.0, &[scope, carrier], None).is_ok());
+    assert!(insert(0.0, &[], Some(true)).is_err());
+}

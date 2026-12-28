@@ -827,8 +827,8 @@ pub(super) fn project(
                     )));
                 }
             } else if let Some(positions) = &scope.captured_positions {
-                let stated = super::captured_positions::state(ctx, scope, positions, |id| {
-                    read.path(id, feature.component.as_ref())
+                let stated = super::captured_positions::state(ctx, scope, positions, |path| {
+                    read.captured_path(scope, path, feature.component.as_ref())
                 });
                 if stated.options.is_none() || silent {
                     losses.push(

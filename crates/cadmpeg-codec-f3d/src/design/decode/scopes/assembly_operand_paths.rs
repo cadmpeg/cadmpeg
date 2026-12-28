@@ -535,14 +535,14 @@ fn exact_assembly_operand_path_envelope(
         record_at = next;
     };
     let wrapper_class_tag = exact_indexed_header_at(bytes, wrapper_at, wrapper_record_index)?;
-    let wrapper_end = next_indexed_record_offset(bytes, wrapper_at.checked_add(1)?)?;
+    let wrapper_end =
+        next_indexed_record_offset(bytes, wrapper_at.checked_add(1)?).unwrap_or(bytes.len());
     let (path_references, path_references_end) = located_references_at(
         bytes,
         wrapper_at.checked_add(path_wrapper::CONSTANT_ONE_WORD)?,
         typed,
     )?;
     let zero_marker_position_wrapper = position_identity
-        && path_spans.len() == 1
         && bytes.get(wrapper_at.checked_add(v4_wrapper::MARKER)?)
             == Some(&v4_wrapper::MARKER_VALUE)
         && stream_types

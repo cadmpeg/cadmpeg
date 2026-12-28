@@ -1498,21 +1498,24 @@ fn decode_header_chunk(
         }
         {
             let construction = component_insert_construction(bytes, records, &scope, losses)?;
-            let unresolved_placement = construction
+            let mut unresolved_placement = construction
                 .is_none()
                 .then(|| {
                     super::component_constructions::unresolved_component_insert_placement(
                         bytes, &scope,
                     )
                 })
-                .flatten()
-                .map(|mut placement| {
-                    placement.carrier_record_index =
-                        super::component_constructions::unresolved_component_insert_carrier(
-                            bytes, records, &scope,
-                        );
-                    placement
-                });
+                .flatten();
+            if let Some(placement) = &mut unresolved_placement {
+                if let Some((carrier, key)) =
+                    super::component_constructions::unresolved_component_insert_carrier(
+                        bytes, records, &scope,
+                    )?
+                {
+                    placement.carrier_record_index = Some(carrier);
+                    placement.occurrence_key = key;
+                }
+            }
             if let scope::DesignScopePayloadMut::ComponentInsert(slot) = scope.payload_mut() {
                 slot.construction = construction;
                 slot.unresolved_placement = unresolved_placement;

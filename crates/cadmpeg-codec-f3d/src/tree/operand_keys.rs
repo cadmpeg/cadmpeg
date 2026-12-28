@@ -25,11 +25,7 @@ pub(crate) fn reference_key(reference: &XrefReference) -> Option<(&str, &str)> {
 }
 
 pub(crate) fn insert_key(scope: &DesignParameterScope) -> Option<(&str, &str)> {
-    let construction = scope.component_insert_construction()?;
-    Some((
-        scope.id.as_str(),
-        construction.occurrence_key.as_ref()?.value.as_str(),
-    ))
+    Some((scope.id.as_str(), scope.component_insert_occurrence_key()?))
 }
 
 pub(crate) struct OperandKeys<'a>(BTreeMap<&'a str, &'a str>);

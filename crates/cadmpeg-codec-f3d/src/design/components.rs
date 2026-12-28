@@ -4232,6 +4232,7 @@ mod tests {
                     neutron_role: role.into(),
                     neutron_role_offset: 0,
                     occurrence_key: None,
+                    carrier_moved: false,
                     placement: None,
                 },
             );

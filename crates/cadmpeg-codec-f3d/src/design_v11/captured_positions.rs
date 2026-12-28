@@ -2,16 +2,17 @@
 //! The stored rows of a captured Position in the v11 design layer.
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ResourceLimit};
+use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandPath;
+use cadmpeg_f3d_native::records::feature::position::{
+    DesignCapturedPosition, DesignCapturedPositions,
+};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::names::{CodecName, NativeNameValue};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{
     Anchor, OccurrencePath, PathStep, Picked, SetSelection, StepRef,
 };
-use cadmpeg_ir::ids::OccurrenceId;
-
-use cadmpeg_f3d_native::records::feature::position::DesignCapturedPositions;
-use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 
 pub(super) struct Stated {
     pub(super) options: Option<NativeOptions>,
@@ -22,10 +23,11 @@ pub(super) fn state(
     ctx: &DecodeContext<'_>,
     scope: &DesignParameterScope,
     positions: &DesignCapturedPositions,
-    path_of: impl Fn(&OccurrenceId) -> Option<OccurrencePath>,
+    path_of: impl Fn(&DesignAssemblyOperandPath) -> Option<OccurrencePath>,
 ) -> Stated {
     let rows = positions.rows.len();
-    let (options, stated) = match options(ctx, positions, path_of) {
+    let paths = positions.paths.iter().map(path_of).collect::<Vec<_>>();
+    let (options, stated) = match options(ctx, positions, &paths) {
         Ok((options, unresolved)) => {
             let stated = if unresolved == 0 {
                 String::new()
@@ -58,32 +60,32 @@ pub(super) fn state(
 fn options(
     ctx: &DecodeContext<'_>,
     positions: &DesignCapturedPositions,
-    path_of: impl Fn(&OccurrenceId) -> Option<OccurrencePath>,
+    paths: &[Option<OccurrencePath>],
 ) -> Result<(NativeOptions, usize), ResourceLimit> {
+    let path_of = |row: &DesignCapturedPosition| paths.get(row.path_index?)?.as_ref();
     let bytes = positions
         .rows
         .iter()
         .map(|row| {
             let values = 8 + row.matrix.as_ref().map_or(0, |matrix| matrix.value.len());
             u64_from_index(values) * u64_from_index(std::mem::size_of::<NativeOption>())
-                + row
-                    .occurrence
-                    .as_ref()
-                    .and_then(&path_of)
-                    .map_or(0, |path| {
-                        u64_from_index(std::mem::size_of::<Picked>())
-                            + path
-                                .0
-                                .iter()
-                                .map(|step| {
-                                    let length = match &step.occurrence {
-                                        StepRef::Occurrence(id) => id.as_str().len(),
-                                        StepRef::Native(_) => 0,
-                                    };
-                                    u64_from_index(std::mem::size_of::<PathStep>() + length)
-                                })
-                                .sum::<u64>()
-                    })
+                + path_of(row).map_or(0, |path| {
+                    u64_from_index(std::mem::size_of::<Picked>())
+                        + path
+                            .0
+                            .iter()
+                            .map(|step| {
+                                let length = match &step.occurrence {
+                                    StepRef::Occurrence(id) => id.as_str().len(),
+                                    StepRef::Native(name) => match &name.value {
+                                        NativeNameValue::Text(text) => text.as_str().len(),
+                                        _ => 0,
+                                    },
+                                };
+                                u64_from_index(std::mem::size_of::<PathStep>() + length)
+                            })
+                            .sum::<u64>()
+                })
         })
         .sum::<u64>();
     ctx.admit_optional(bytes, 0, "state F3D captured-position options")?;
@@ -103,10 +105,10 @@ fn options(
                     .collect(),
             )
         }));
-        if let Some(path) = row.occurrence.as_ref().and_then(&path_of) {
+        if let Some(path) = path_of(row) {
             members.push(NativeOption::Selection(SetSelection::one(
                 Anchor::Input,
-                Picked::component(path),
+                Picked::component(path.clone()),
             )));
         } else {
             unresolved += 1;
@@ -125,6 +127,7 @@ mod tests {
         DesignCapturedPosition, DesignCapturedPrefix, DesignPositionVersion,
     };
     use cadmpeg_f3d_native::records::identity::Located;
+    use cadmpeg_ir::ids::OccurrenceId;
     use cadmpeg_ir::scalar::FiniteReal;
 
     #[test]
@@ -157,8 +160,7 @@ mod tests {
             paths: Vec::new(),
         };
         let (options, unresolved) =
-            crate::test_support::with_decode_context(|ctx| options(ctx, &positions, |_| None))
-                .unwrap();
+            crate::test_support::with_decode_context(|ctx| options(ctx, &positions, &[])).unwrap();
         assert_eq!(unresolved, 2);
         let key = |name: &str| CodecName::new(&cadmpeg_ir::codec_id!("f3d"), name).unwrap();
         let target = NativeOption::Integer(Dimension::Literal(700));
@@ -185,9 +187,7 @@ mod tests {
     fn bound_rows_state_the_complete_occurrence_selection_and_count_only_unbound_rows() {
         let outer = OccurrenceId::mint("f3d:model:occurrence#outer").unwrap();
         let inner = OccurrenceId::mint("f3d:model:occurrence#inner").unwrap();
-        let path = [outer, inner.clone()]
-            .into_iter()
-            .collect::<OccurrencePath>();
+        let path = [outer, inner].into_iter().collect::<OccurrencePath>();
         let row = DesignCapturedPosition {
             flag: false,
             target: Located {
@@ -196,7 +196,7 @@ mod tests {
             },
             matrix: None,
             path_index: Some(0),
-            occurrence: Some(inner),
+            occurrence: None,
         };
         let mut positions = DesignCapturedPositions {
             class_version: DesignPositionVersion::V6,
@@ -212,11 +212,10 @@ mod tests {
         ));
         for unresolved in 0..=2 {
             for (ordinal, row) in positions.rows.iter_mut().enumerate() {
-                row.occurrence = (ordinal >= unresolved)
-                    .then(|| OccurrenceId::mint("f3d:model:occurrence#inner").unwrap());
+                row.path_index = (ordinal >= unresolved).then_some(0);
             }
             let (options, missing) = crate::test_support::with_decode_context(|ctx| {
-                options(ctx, &positions, |_| Some(path.clone()))
+                options(ctx, &positions, &[Some(path.clone())])
             })
             .unwrap();
             assert_eq!(missing, unresolved);

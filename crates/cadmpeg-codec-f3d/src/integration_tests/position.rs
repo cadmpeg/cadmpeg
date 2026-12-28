@@ -12,7 +12,13 @@ const MATRIX: [[f64; 4]; 4] = [
 
 type Change = fn(&mut Vec<u8>, usize);
 
+const PLACED_KEY: &str = "66666666-7777-8888-9999-aaaaaaaaaaaa";
+
 fn position_member(version: u32, base: u32, change: Change) -> Vec<u8> {
+    position_member_along(version, base, change, &[PLACED_KEY])
+}
+
+fn position_member_along(version: u32, base: u32, change: Change, keys: &[&str]) -> Vec<u8> {
     const PLACEMENT: &str = "CE2913AA-CFE0-4F04-9102-24424ED3BCFA";
     const POSITION: &str = "8EE00B00-76BB-49AB-8C25-E837FEC5BDA5";
     const LOCATOR: &str = "2E3AC990-483D-4A55-8662-C064B976A957";
@@ -28,13 +34,7 @@ fn position_member(version: u32, base: u32, change: Change) -> Vec<u8> {
         usize::try_from(scope.reference_count_offset()).unwrap(),
     );
     let locator_at = bulk.len();
-    crate::test_support::position::append_locator_path(
-        &mut bulk,
-        &mut types,
-        500,
-        &["66666666-7777-8888-9999-aaaaaaaaaaaa"],
-        &[],
-    );
+    crate::test_support::position::append_locator_path(&mut bulk, &mut types, 500, keys, &[]);
     let placement_at = bulk.len();
     let role = crate::test_support::assembly_fixture::XREF_ROLE;
     let mut placement =
@@ -335,4 +335,93 @@ fn localized_position_decodes_dispatches_projects_and_binds_after_products() {
         .any(|held| &held.id == occurrence));
     assert!(occurrence.as_str().contains("root.f3d@"));
     super::assert_valid(&merged);
+}
+
+fn stated_rows(ir: &cadmpeg_ir::CadIr) -> Vec<cadmpeg_ir::design::options::NativeOption> {
+    ir.design
+        .features
+        .iter()
+        .filter_map(|feature| match &feature.definition.operation {
+            cadmpeg_ir::design::feature::FeatureOperation::Native {
+                kind,
+                native_options,
+                ..
+            } if kind.as_str() == "f3d:Position" => Some(native_options),
+            _ => None,
+        })
+        .flat_map(|options| {
+            options
+                .iter()
+                .filter(|(key, _)| key.as_str().starts_with("f3d:row:"))
+                .map(|(_, row)| row.clone())
+        })
+        .collect()
+}
+
+#[test]
+fn a_row_that_continues_in_a_linked_design_states_its_keys_there() {
+    use cadmpeg_ir::design::names::NativeNameValue;
+    use cadmpeg_ir::design::options::NativeOption;
+    use cadmpeg_ir::design::selection::{PickContext, StepRef};
+    const LINKED: &str = "abcdefab-1111-4222-8333-444444444444";
+    let decoded = super::decode(position_member_along(
+        6,
+        4,
+        |_, _| {},
+        &[PLACED_KEY, LINKED],
+    ));
+    let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
+    let scope = native
+        .design_parameter_scopes
+        .iter()
+        .find(|scope| scope.record_index == 500)
+        .unwrap();
+    assert!(scope.captured_positions.as_ref().unwrap().rows[0]
+        .occurrence
+        .is_none());
+    let rows = stated_rows(decoded.ir());
+    let NativeOption::List(members) = &rows[0] else {
+        panic!("a row");
+    };
+    let Some(NativeOption::Selection(selection)) = members.last() else {
+        panic!("a selection: {members:?}");
+    };
+    let cadmpeg_ir::design::selection::Picks::Named(picks) = &selection.picks else {
+        panic!("named picks: {selection:?}");
+    };
+    let picked = &picks.as_slice()[0];
+    let Some(PickContext::Occurrence(path)) = &picked.context else {
+        panic!("an occurrence path: {picked:?}");
+    };
+    let [placed, linked] = path.0.as_slice() else {
+        panic!("two steps: {path:?}");
+    };
+    assert_eq!(
+        placed.occurrence.occurrence_id(),
+        Some(&decoded.ir().model.occurrences[0].id)
+    );
+    let StepRef::Native(name) = &linked.occurrence else {
+        panic!("a native step: {linked:?}");
+    };
+    assert!(matches!(&name.value, NativeNameValue::Text(text) if text.as_str() == LINKED));
+    super::assert_valid(&decoded);
+}
+
+#[test]
+fn nested_rows_of_a_corpus_assembly_state_their_occurrence_paths() {
+    let decoded = super::decode(include_bytes!("../../../../corpus/f3d/F30b.f3z").to_vec());
+    let rows = stated_rows(decoded.ir());
+    assert!(!rows.is_empty());
+    for row in rows {
+        let cadmpeg_ir::design::options::NativeOption::List(members) = &row else {
+            panic!("a row");
+        };
+        assert!(
+            matches!(
+                members.last(),
+                Some(cadmpeg_ir::design::options::NativeOption::Selection(_))
+            ),
+            "{row:?}"
+        );
+    }
 }

@@ -4924,6 +4924,16 @@ impl DesignParameterScope {
         }
     }
 
+    /// The occurrence key that the carrier of a `Component Insert` stores.
+    pub fn component_insert_occurrence_key(&self) -> Option<&str> {
+        self.component_insert_construction()
+            .map_or_else(
+                || self.component_insert_placement()?.occurrence_key.as_ref(),
+                |construction| construction.occurrence_key.as_ref(),
+            )
+            .map(|key| key.value.as_str())
+    }
+
     pub fn component_insert_placement(&self) -> Option<&DesignComponentInsertPlacement> {
         match &self.payload {
             DesignScopePayload::ComponentInsert(value) => value.unresolved_placement.as_ref(),

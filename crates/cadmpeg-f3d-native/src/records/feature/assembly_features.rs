@@ -235,12 +235,25 @@ pub struct DesignComponentInsertPlacement {
         deserialize_with = "deserialize_placement_carrier_record_index"
     )]
     pub carrier_record_index: Option<u32>,
+    /// Source occurrence key of the carrier and the offset of its string
+    /// payload.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_placement_occurrence_key"
+    )]
+    pub occurrence_key: Option<Located<DesignRelaxedGuidText>>,
 }
 
 cadmpeg_core::named_optional_field!(
     deserialize_placement_carrier_record_index,
     u32,
     "carrier_record_index"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_placement_occurrence_key,
+    Located<DesignRelaxedGuidText>,
+    "occurrence_key"
 );
 
 impl DesignComponentInsertPlacement {
@@ -285,9 +298,12 @@ pub struct DesignComponentInsertConstruction {
     pub neutron_role: String,
     /// Byte offset of the occurrence-role string payload.
     pub neutron_role_offset: u64,
-    /// Source occurrence key of an attributed legacy carrier and the offset of
-    /// its string payload.
+    /// Source occurrence key of the carrier and the offset of its string
+    /// payload.
     pub occurrence_key: Option<Located<DesignRelaxedGuidText>>,
+    /// Whether the carrier stores another pose than the scope: the occurrence
+    /// moved after the insertion.
+    pub carrier_moved: bool,
     /// Explicit scope-local placement and its optional repeated carrier location.
     /// Absence is the encoded identity form.
     pub placement: Option<DesignComponentInsertMatrix>,
@@ -300,15 +316,6 @@ pub struct DesignComponentInsertMatrix {
 }
 
 impl DesignComponentInsertConstruction {
-    #[must_use]
-    pub fn carrier_moved(&self) -> bool {
-        self.occurrence_key.is_some()
-            && self
-                .placement
-                .as_ref()
-                .is_some_and(|matrix| matrix.carrier_offset.is_none())
-    }
-
     #[must_use]
     pub fn transform(&self) -> &SketchPlacementMatrix {
         self.placement
@@ -350,7 +357,7 @@ struct DesignComponentInsertConstructionWire {
     neutron_role: String,
     /// Byte offset of the occurrence-role string payload.
     neutron_role_offset: u64,
-    /// Source occurrence key of an attributed legacy carrier.
+    /// Source occurrence key of the carrier.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -364,6 +371,9 @@ struct DesignComponentInsertConstructionWire {
         deserialize_with = "deserialize_occurrence_key_offset"
     )]
     occurrence_key_offset: Option<u64>,
+    /// Whether the carrier stores another pose than the scope.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    carrier_moved: bool,
     /// Row-major local occurrence transform in centimetres.
     transform: SketchPlacementMatrix,
     /// Byte offset of the first scope-local transform scalar. `None` is the
@@ -398,6 +408,8 @@ impl Serialize for DesignComponentInsertConstruction {
             occurrence_key: Option<&'a DesignRelaxedGuidText>,
             #[serde(skip_serializing_if = "Option::is_none")]
             occurrence_key_offset: Option<u64>,
+            #[serde(skip_serializing_if = "std::ops::Not::not")]
+            carrier_moved: bool,
             transform: SketchPlacementMatrix,
             #[serde(skip_serializing_if = "Option::is_none")]
             transform_offset: Option<u64>,
@@ -412,6 +424,7 @@ impl Serialize for DesignComponentInsertConstruction {
             neutron_role_offset: self.neutron_role_offset,
             occurrence_key: self.occurrence_key.as_ref().map(|key| &key.value),
             occurrence_key_offset: self.occurrence_key.as_ref().map(|key| key.offset),
+            carrier_moved: self.carrier_moved,
             transform: *self.transform(),
             transform_offset: self.transform_offset(),
             carrier_transform_offset: self.carrier_transform_offset(),
@@ -438,6 +451,9 @@ impl TryFrom<DesignComponentInsertConstructionWire> for DesignComponentInsertCon
             (None, None) => None,
             _ => return Err("occurrence_key and occurrence_key_offset occur together".into()),
         };
+        if wire.carrier_moved && (placement.is_none() || wire.carrier_transform_offset.is_some()) {
+            return Err("carrier_moved requires a transform that only the scope stores".into());
+        }
         Ok(Self {
             relation_record_index: wire.relation_record_index,
             carrier_record_index: wire.carrier_record_index,
@@ -445,6 +461,7 @@ impl TryFrom<DesignComponentInsertConstructionWire> for DesignComponentInsertCon
             neutron_role: wire.neutron_role,
             neutron_role_offset: wire.neutron_role_offset,
             occurrence_key,
+            carrier_moved: wire.carrier_moved,
             placement,
         })
     }
@@ -464,6 +481,7 @@ impl From<DesignComponentInsertConstruction> for DesignComponentInsertConstructi
             neutron_role_offset: record.neutron_role_offset,
             occurrence_key: record.occurrence_key.as_ref().map(|key| key.value.clone()),
             occurrence_key_offset: record.occurrence_key.as_ref().map(|key| key.offset),
+            carrier_moved: record.carrier_moved,
             transform,
             transform_offset,
             carrier_transform_offset,

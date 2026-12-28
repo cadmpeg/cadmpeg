@@ -11,6 +11,7 @@ use cadmpeg_ir::design::selection::{
     Anchor, OccurrencePath, PathStep, PickContext, PickTarget, Picked, SetSelection, StepRef,
 };
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
@@ -151,22 +152,12 @@ fn pins(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote>) -> Pins {
     if stored.is_empty() {
         return pins;
     }
-    let paths = LocalOccurrencePaths::new(
-        &records.design_component_occurrences,
-        &records.xref_references,
+    let targets = Targets::new(
         &ir.model.product_definitions,
         &ir.model.occurrences,
-        &records.design_parameter_scopes,
+        records,
     );
-    let places = Places::new(
-        &ir.model.product_definitions,
-        &ir.model.occurrences,
-        &OperandKeys::new(
-            &records.design_component_occurrences,
-            &records.xref_references,
-            &records.design_parameter_scopes,
-        ),
-    );
+    let places = &targets.places;
     let mut assumed = Vec::new();
     let mut linked = Vec::new();
     let mut read = BTreeSet::<(&str, u64)>::new();
@@ -189,7 +180,7 @@ fn pins(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote>) -> Pins {
                 .collect::<Vec<_>>();
             let feature_id = item_feature_id(stream, pin.record_index);
             let mut picked = (OccurrencePath(Vec::new()), keys.as_slice());
-            let target = Target::of(&paths, &places, scope, stream, &keys);
+            let target = targets.target(scope, stream, &keys);
             if let Some(target) = target {
                 read.insert((segment(stream), pin.record_index));
                 let state = timeline.item_tail(pin.record_index);
@@ -271,14 +262,57 @@ struct Target<'k> {
     linked: bool,
 }
 
-impl<'k> Target<'k> {
-    fn of(
-        paths: &LocalOccurrencePaths,
-        places: &Places<'_>,
+/// The occurrences that the occurrence keys of a source path name.
+pub(super) struct Targets<'a> {
+    paths: LocalOccurrencePaths,
+    places: Places<'a>,
+}
+
+impl<'a> Targets<'a> {
+    pub(super) fn new(
+        definitions: &'a [ProductDefinition],
+        occurrences: &'a [Occurrence],
+        records: &Records,
+    ) -> Self {
+        Self {
+            paths: LocalOccurrencePaths::new(
+                &records.design_component_occurrences,
+                &records.xref_references,
+                definitions,
+                occurrences,
+                &records.design_parameter_scopes,
+            ),
+            places: Places::new(
+                definitions,
+                occurrences,
+                &OperandKeys::new(
+                    &records.design_component_occurrences,
+                    &records.xref_references,
+                    &records.design_parameter_scopes,
+                ),
+            ),
+        }
+    }
+
+    /// The path from `component` through `keys`. The steps inside a linked
+    /// design that the document does not hold are native.
+    pub(super) fn path(
+        &self,
+        component: &ProductDefinitionId,
+        stream: &str,
+        keys: &[String],
+    ) -> Option<OccurrencePath> {
+        let target = self.target(Some(component), stream, keys)?;
+        native_steps(target.path?, target.below)
+    }
+
+    fn target<'k>(
+        &self,
         scope: Option<&ProductDefinitionId>,
         stream: &str,
         keys: &'k [String],
-    ) -> Option<Self> {
+    ) -> Option<Target<'k>> {
+        let Self { paths, places } = self;
         let (start, consumed) = paths.resolve(stream, keys)?;
         let start = places
             .occurrences
@@ -305,7 +339,7 @@ impl<'k> Target<'k> {
         if !below.is_empty() {
             linked |= !paths.refuses_residual_keys(stream, &occurrence.id, true);
         }
-        (linked || below.is_empty()).then(|| Self {
+        (linked || below.is_empty()).then(|| Target {
             occurrence: occurrence.id.clone(),
             path,
             below,
@@ -314,11 +348,16 @@ impl<'k> Target<'k> {
     }
 }
 
-fn selection(mut path: OccurrencePath, below: &[String]) -> Option<NativeOption> {
+fn native_steps(mut path: OccurrencePath, below: &[String]) -> Option<OccurrencePath> {
     for key in below {
         path.0
             .push(PathStep::new(StepRef::Native(native_name([key.as_str()])?)));
     }
+    Some(path)
+}
+
+fn selection(path: OccurrencePath, below: &[String]) -> Option<NativeOption> {
+    let path = native_steps(path, below)?;
     SetSelection::named(
         Anchor::Input,
         vec![Picked {

@@ -396,6 +396,7 @@ fn shared_references_use_unique_native_keys_and_preserve_existing_paths() {
                     value: KEY.to_owned().try_into().unwrap(),
                     offset: 0,
                 }),
+                carrier_moved: false,
                 placement: None,
             },
         );

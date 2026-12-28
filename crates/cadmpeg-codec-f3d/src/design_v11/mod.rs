@@ -647,6 +647,17 @@ pub(crate) fn project(
         &ir.model.occurrences,
         &crate::tree::operand_keys::OperandKeys::new(&[], &[], &[]),
     );
+    let position_targets = records
+        .design_parameter_scopes
+        .iter()
+        .any(|scope| scope.captured_positions.is_some())
+        .then(|| {
+            grounded::Targets::new(
+                &ir.model.product_definitions,
+                &ir.model.occurrences,
+                records,
+            )
+        });
     let scope_histories = member_scope_histories.or_else(|| walk.map(|walk| walk.scope_histories));
     let mut index = read::Index::new(
         records,
@@ -778,6 +789,7 @@ pub(crate) fn project(
                 definitions: &definitions,
                 places: &component_places,
                 inserted: inserted.as_ref(),
+                targets: position_targets.as_ref(),
             },
         );
         read.tolerances = ir.tolerances;

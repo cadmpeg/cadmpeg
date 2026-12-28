@@ -14805,6 +14805,8 @@ Unstated regions:
 
 Spec §Captured component positions · layout: byte offsets · size: 37 B
 
+The size is that of a wrapper with one path record. Each further path record adds an eleven-byte reference.
+
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/scopes/assembly_operand_paths.rs`
 
