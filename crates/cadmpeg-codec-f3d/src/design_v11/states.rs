@@ -2985,7 +2985,12 @@ fn poses_assumed(
     let movers = entries
         .iter()
         .filter(|entry| {
-            matches!(entry.moves, Moves::Yes | Moves::Holds) && !entry.stateless && !entry.creates
+            // A derive that takes the states of its scopes creates occurrences
+            // that it does not name.
+            let unnamed = matches!(entry.kind, Kind::Owned { .. }) && entry.role != Role::Assembly;
+            matches!(entry.moves, Moves::Yes | Moves::Holds)
+                && !entry.stateless
+                && (!entry.creates || unnamed)
         })
         .collect::<Vec<_>>();
     let last = movers.iter().map(|entry| entry.position).max()?;

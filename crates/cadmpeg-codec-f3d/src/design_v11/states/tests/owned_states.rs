@@ -1091,4 +1091,13 @@ fn an_unlinked_derive_item_takes_the_state_of_the_scope_that_names_it() {
         ["source", "a"].map(|name| super::held_states::removed_bodies(&design, name)),
         [Some(0), Some(1)]
     );
+    let [source, a] = ["source", "a"].map(feature_id);
+    let poses = format!("after features {a} take the current occurrence poses and membership: features {source} after them");
+    assert!(
+        losses.iter().any(
+            |loss| loss.code == F3dLossCode::HistoryStatePosesAssumed.kind()
+                && loss.message.contains(&poses)
+        ),
+        "{losses:#?}"
+    );
 }
