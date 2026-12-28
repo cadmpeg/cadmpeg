@@ -195,34 +195,41 @@ impl AsmHistory {
     }
 }
 
+crate::wire_forms::wire_forms! {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct AsmHistorySerde {
-    id: String,
-    byte_offset: u64,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_stream_size"
-    )]
-    stream_size: Option<i64>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_larger_stream_size"
-    )]
-    larger_stream_size: Option<i64>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_history_entry_count"
-    )]
-    #[serde(alias = "high_water_mark")]
-    history_entry_count: Option<i64>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    binding_budget_exceeded: bool,
-    states: Vec<AsmDeltaState>,
-    #[serde(default, skip_serializing_if = "is_default")]
-    topology_scope: AsmTopologyScope,
+struct AsmHistorySerde;
+#[derive(Serialize)]
+pub(crate) struct AsmHistoryRow<'a>;
+{
+id: String => &'a str,
+byte_offset: u64,
+#[serde(default, deserialize_with = "deserialize_stream_size", skip_serializing_if = "Option::is_none")]
+stream_size: Option<i64>,
+#[serde(default, deserialize_with = "deserialize_larger_stream_size", skip_serializing_if = "Option::is_none")]
+larger_stream_size: Option<i64>,
+#[serde(default, deserialize_with = "deserialize_history_entry_count", alias = "high_water_mark", skip_serializing_if = "Option::is_none")]
+history_entry_count: Option<i64>,
+#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+binding_budget_exceeded: bool,
+states: Vec<AsmDeltaState> => [(); 0],
+#[serde(default, skip_serializing_if = "crate::history_records::is_default")]
+topology_scope: AsmTopologyScope,
+}
+}
+
+impl<'a> From<&'a AsmHistory> for AsmHistoryRow<'a> {
+    fn from(history: &'a AsmHistory) -> Self {
+        Self {
+            id: &history.id,
+            byte_offset: history.byte_offset,
+            stream_size: history.stream_size(),
+            larger_stream_size: history.larger_stream_size(),
+            history_entry_count: history.history_entry_count(),
+            binding_budget_exceeded: history.binding_budget_exceeded,
+            topology_scope: history.topology_scope,
+            states: [],
+        }
+    }
 }
 
 impl TryFrom<AsmHistorySerde> for AsmHistory {
@@ -281,45 +288,65 @@ impl From<AsmHistory> for AsmHistorySerde {
     }
 }
 
+crate::wire_forms::wire_forms! {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct AsmDeltaState {
-    pub id: String,
-    pub parent: String,
-    pub byte_offset: u64,
-    pub state_id: i64,
-    pub version_flag: i64,
-    pub state_flag: i64,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_previous_ref"
-    )]
-    pub previous_ref: Option<i64>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_next_ref"
-    )]
-    pub next_ref: Option<i64>,
-    pub node_index: i64,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_partner_ref"
-    )]
-    pub partner_ref: Option<i64>,
-    pub owner_ref: i64,
-    #[serde(default)]
-    pub bulletin_boards: Vec<AsmBulletinBoard>,
-    #[serde(default)]
-    pub records: Vec<AsmHistoryRecord>,
-    /// Forward change from the state reached by `next_ref` to this state.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_transition"
-    )]
-    pub transition: Option<AsmHistoricalTransition>,
+pub struct AsmDeltaState;
+#[derive(Serialize)]
+pub(crate) struct AsmDeltaStateRow<'a>;
+{
+pub id: String => &'a str,
+pub parent: String => &'a str,
+pub byte_offset: u64,
+pub state_id: i64,
+pub version_flag: i64,
+pub state_flag: i64,
+#[serde(default, deserialize_with = "deserialize_previous_ref", skip_serializing_if = "Option::is_none")]
+pub previous_ref: Option<i64>,
+#[serde(default, deserialize_with = "deserialize_next_ref", skip_serializing_if = "Option::is_none")]
+pub next_ref: Option<i64>,
+pub node_index: i64,
+#[serde(default, deserialize_with = "deserialize_partner_ref", skip_serializing_if = "Option::is_none")]
+pub partner_ref: Option<i64>,
+pub owner_ref: i64,
+#[serde(default)]
+pub bulletin_boards: Vec<AsmBulletinBoard> => [(); 0],
+#[serde(default)]
+pub records: Vec<AsmHistoryRecord> => [(); 0],
+/// Forward change from the state reached by `next_ref` to this state.
+#[serde(default, deserialize_with = "deserialize_transition", skip_serializing_if = "Option::is_none")]
+pub transition: Option<AsmHistoricalTransition> => Option<&'a AsmHistoricalTransition>,
+}
+}
+
+impl<'a> From<&'a AsmDeltaState> for AsmDeltaStateRow<'a> {
+    fn from(state: &'a AsmDeltaState) -> Self {
+        Self {
+            id: &state.id,
+            parent: &state.parent,
+            byte_offset: state.byte_offset,
+            state_id: state.state_id,
+            version_flag: state.version_flag,
+            state_flag: state.state_flag,
+            previous_ref: state.previous_ref,
+            next_ref: state.next_ref,
+            node_index: state.node_index,
+            partner_ref: state.partner_ref,
+            owner_ref: state.owner_ref,
+            bulletin_boards: [],
+            records: [],
+            transition: state.transition.as_ref(),
+        }
+    }
+}
+
+impl<'a> AsmDeltaStateRow<'a> {
+    /// The row of a state without the record of its transition.
+    pub(crate) fn header_only(state: &'a AsmDeltaState) -> Self {
+        Self {
+            transition: None,
+            ..Self::from(state)
+        }
+    }
 }
 
 impl AsmDeltaState {
@@ -2176,14 +2203,32 @@ impl<'de> Deserialize<'de> for SharedText {
     }
 }
 
+crate::wire_forms::wire_forms! {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct AsmBulletinBoard {
-    pub id: SharedText,
-    pub parent: SharedText,
-    pub byte_offset: u64,
-    pub owner_ref: i64,
-    pub number: i64,
-    pub changes: Vec<AsmEntityChange>,
+pub struct AsmBulletinBoard;
+#[derive(Serialize)]
+pub(crate) struct AsmBulletinBoardRow<'a>;
+{
+pub id: SharedText => &'a str,
+pub parent: SharedText => &'a str,
+pub byte_offset: u64,
+pub owner_ref: i64,
+pub number: i64,
+pub changes: Vec<AsmEntityChange> => [(); 0],
+}
+}
+
+impl<'a> From<&'a AsmBulletinBoard> for AsmBulletinBoardRow<'a> {
+    fn from(board: &'a AsmBulletinBoard) -> Self {
+        Self {
+            id: &board.id,
+            parent: &board.parent,
+            byte_offset: board.byte_offset,
+            owner_ref: board.owner_ref,
+            number: board.number,
+            changes: [],
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Deserialize, Clone)]

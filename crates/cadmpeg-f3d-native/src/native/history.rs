@@ -8,15 +8,15 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::{parallelism, Schedule};
 use cadmpeg_core::text::hex_value;
 use cadmpeg_ir::{NativeConvertError, NativeNamespace};
-use serde::Serialize;
 
 use super::arenas::{collect_rows, read_rows};
 use super::F3dNative;
 use crate::history_records::{
-    AsmBulletinBoard, AsmDeltaState, AsmEntityChange, AsmEntityChangeKind, AsmHistoricalTransition,
-    AsmHistory, AsmHistoryRecord, AsmHistoryRecordFraming, AsmTopologyScope,
+    AsmBulletinBoard, AsmBulletinBoardRow, AsmDeltaState, AsmDeltaStateRow, AsmEntityChange,
+    AsmEntityChangeKind, AsmHistory, AsmHistoryRecord, AsmHistoryRecordFraming, AsmHistoryRow,
 };
 
+const HISTORIES: &str = "asm_histories";
 pub(super) const DELTA_STATES: &str = "asm_delta_states";
 const BULLETIN_BOARDS: &str = "asm_bulletin_boards";
 const ENTITY_CHANGES: &str = "asm_entity_changes";
@@ -27,12 +27,13 @@ pub const HISTORY_CHILD_ARENAS: [&str; 3] = [BULLETIN_BOARDS, ENTITY_CHANGES, HI
 
 /// The position of each owner. An identifier that two owners have gives none.
 struct Owners<'a> {
+    arena: &'static str,
     positions: HashMap<&'a str, Option<usize>>,
     count: usize,
 }
 
 impl<'a> Owners<'a> {
-    fn new(ids: impl ExactSizeIterator<Item = &'a str>) -> Self {
+    fn new(arena: &'static str, ids: impl ExactSizeIterator<Item = &'a str>) -> Self {
         let count = ids.len();
         let mut positions = HashMap::with_capacity(count);
         for (position, id) in ids.enumerate() {
@@ -45,7 +46,11 @@ impl<'a> Owners<'a> {
                 }
             }
         }
-        Self { positions, count }
+        Self {
+            arena,
+            positions,
+            count,
+        }
     }
 
     /// The records of each owner.
@@ -59,12 +64,19 @@ impl<'a> Owners<'a> {
         let mut grouped = (0..self.count).map(|_| Vec::new()).collect::<Vec<_>>();
         for record in records {
             let parent = owner(&record);
-            if let Some(position) = self.positions.get(parent).copied().flatten() {
-                grouped[position].push(record);
-                continue;
-            }
+            let fault = match self.positions.get(parent) {
+                Some(Some(position)) => {
+                    grouped[*position].push(record);
+                    continue;
+                }
+                Some(None) => format!(
+                    "parent {parent}, but {} contains duplicate record ids",
+                    self.arena
+                ),
+                None => format!("missing parent {parent}"),
+            };
             let reason = format!(
-                "orphaned or ambiguously parented records: child {} refers to missing parent {parent}",
+                "orphaned or ambiguously parented records: child {} refers to {fault}",
                 id(&record)
             );
             match skipped.as_deref_mut() {
@@ -107,7 +119,11 @@ pub(super) fn read_states(
         ),
         skipped.as_deref_mut(),
     )?;
-    let changes = Owners::new(boards.iter().map(|board| board.id.as_str())).group(
+    let changes = Owners::new(
+        BULLETIN_BOARDS,
+        boards.iter().map(|board| board.id.as_str()),
+    )
+    .group(
         changes,
         |change| &change.id,
         |change| &change.parent,
@@ -119,7 +135,7 @@ pub(super) fn read_states(
         }
         board.changes = changes;
     }
-    let state_owners = Owners::new(states.iter().map(|state| state.id.as_str()));
+    let state_owners = Owners::new(DELTA_STATES, states.iter().map(|state| state.id.as_str()));
     let boards = state_owners.group(
         boards,
         |board| &board.id,
@@ -136,123 +152,15 @@ pub(super) fn read_states(
         state.bulletin_boards = boards;
         state.records = records;
     }
-    let states = Owners::new(histories.iter().map(|history| history.id.as_str())).group(
-        states,
-        |state| &state.id,
-        |state| &state.parent,
-        skipped,
-    )?;
+    let states = Owners::new(
+        HISTORIES,
+        histories.iter().map(|history| history.id.as_str()),
+    )
+    .group(states, |state| &state.id, |state| &state.parent, skipped)?;
     for (history, states) in histories.iter_mut().zip(states) {
         *history.states_mut() = states;
     }
     Ok(())
-}
-
-#[derive(Serialize)]
-struct FlatAsmHistory<'a> {
-    id: &'a str,
-    byte_offset: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    stream_size: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    larger_stream_size: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    history_entry_count: Option<i64>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    binding_budget_exceeded: bool,
-    #[serde(skip_serializing_if = "crate::history_records::is_default")]
-    topology_scope: AsmTopologyScope,
-    states: EmptyList,
-}
-
-impl<'a> From<&'a AsmHistory> for FlatAsmHistory<'a> {
-    fn from(history: &'a AsmHistory) -> Self {
-        Self {
-            id: &history.id,
-            byte_offset: history.byte_offset,
-            stream_size: history.stream_size(),
-            larger_stream_size: history.larger_stream_size(),
-            history_entry_count: history.history_entry_count(),
-            binding_budget_exceeded: history.binding_budget_exceeded,
-            topology_scope: history.topology_scope,
-            states: EmptyList,
-        }
-    }
-}
-
-#[derive(Serialize)]
-struct FlatAsmDeltaState<'a> {
-    id: &'a str,
-    bulletin_boards: EmptyList,
-    byte_offset: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    next_ref: Option<i64>,
-    node_index: i64,
-    owner_ref: i64,
-    parent: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    partner_ref: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    previous_ref: Option<i64>,
-    records: EmptyList,
-    state_flag: i64,
-    state_id: i64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    transition: Option<&'a AsmHistoricalTransition>,
-    version_flag: i64,
-}
-
-impl<'a> From<&'a AsmDeltaState> for FlatAsmDeltaState<'a> {
-    fn from(state: &'a AsmDeltaState) -> Self {
-        Self {
-            id: &state.id,
-            parent: &state.parent,
-            byte_offset: state.byte_offset,
-            state_id: state.state_id,
-            version_flag: state.version_flag,
-            state_flag: state.state_flag,
-            previous_ref: state.previous_ref,
-            next_ref: state.next_ref,
-            node_index: state.node_index,
-            partner_ref: state.partner_ref,
-            owner_ref: state.owner_ref,
-            bulletin_boards: EmptyList,
-            records: EmptyList,
-            transition: state.transition.as_ref(),
-        }
-    }
-}
-
-impl<'a> FlatAsmDeltaState<'a> {
-    fn header_only(state: &'a AsmDeltaState) -> Self {
-        Self {
-            transition: None,
-            ..Self::from(state)
-        }
-    }
-}
-
-#[derive(Serialize)]
-struct FlatAsmBulletinBoard<'a> {
-    id: &'a str,
-    byte_offset: u64,
-    changes: EmptyList,
-    number: i64,
-    owner_ref: i64,
-    parent: &'a str,
-}
-
-impl<'a> From<&'a AsmBulletinBoard> for FlatAsmBulletinBoard<'a> {
-    fn from(board: &'a AsmBulletinBoard) -> Self {
-        Self {
-            id: &board.id,
-            parent: &board.parent,
-            byte_offset: board.byte_offset,
-            owner_ref: board.owner_ref,
-            number: board.number,
-            changes: EmptyList,
-        }
-    }
 }
 
 #[inline]
@@ -378,15 +286,6 @@ pub(super) fn try_parse_canonical_asm_history_record(json: &str) -> Option<AsmHi
     })
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct EmptyList;
-
-impl Serialize for EmptyList {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(std::iter::empty::<()>())
-    }
-}
-
 fn states(model: &F3dNative) -> impl Iterator<Item = &AsmDeltaState> {
     model.asm_histories.iter().flat_map(AsmHistory::states)
 }
@@ -397,7 +296,7 @@ pub(super) fn store_histories(
     namespace: &mut NativeNamespace,
     arena: &str,
 ) -> Result<(), NativeConvertError> {
-    let histories = model.asm_histories.iter().map(FlatAsmHistory::from);
+    let histories = model.asm_histories.iter().map(AsmHistoryRow::from);
     namespace.set_arena_from(ctx, arena, histories)
 }
 
@@ -408,7 +307,7 @@ pub(super) fn store_delta_states(
     arena: &str,
 ) -> Result<(), NativeConvertError> {
     let states = states(model)
-        .map(FlatAsmDeltaState::from)
+        .map(AsmDeltaStateRow::from)
         .collect::<Vec<_>>();
     namespace.set_arena_forked(ctx, Schedule::at_once(parallelism()), arena, &states, 1)
 }
@@ -420,7 +319,7 @@ pub(super) fn store_delta_state_headers(
     arena: &str,
 ) -> Result<(), NativeConvertError> {
     let states = states(model)
-        .map(FlatAsmDeltaState::header_only)
+        .map(AsmDeltaStateRow::header_only)
         .collect::<Vec<_>>();
     namespace.set_arena_forked(ctx, Schedule::at_once(parallelism()), arena, &states, 1)
 }
@@ -432,7 +331,7 @@ pub(super) fn store_bulletin_boards(
     arena: &str,
 ) -> Result<(), NativeConvertError> {
     let boards = states(model).flat_map(|state| &state.bulletin_boards);
-    namespace.set_arena_from(ctx, arena, boards.map(FlatAsmBulletinBoard::from))
+    namespace.set_arena_from(ctx, arena, boards.map(AsmBulletinBoardRow::from))
 }
 
 fn shared_identity(
