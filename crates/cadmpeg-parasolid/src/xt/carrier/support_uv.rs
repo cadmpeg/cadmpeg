@@ -517,8 +517,8 @@ fn lane_lies_on_chart(
 /// coarse blend spine, which the choice of a lane does not change. So a solved
 /// lane within `tolerance` takes the place only when it gains more than remains.
 /// A lane that is solved in one part and stored in another can leave the chart
-/// between two points that it meets. So the solved lane must also be the nearer
-/// one there. The stored lane stays where the work ends before both are measured.
+/// between two points that it meets, so the distances count there too. The
+/// stored lane stays where the work ends before both are measured.
 fn solved_lane_is_nearer(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     (surface, geometry): (&SurfaceId, &SurfaceGeometry),
@@ -527,58 +527,47 @@ fn solved_lane_is_nearer(
     tolerance: f64,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<bool, cadmpeg_core::decode::ResourceLimit> {
-    let farthest = |rows: &mut dyn Iterator<Item = (Point2, Point3)>| {
+    let miss = |uv: Point2, point: Point3| {
+        let at = decoded_surface_point_with_geometry_and_budget(
+            index,
+            surface,
+            geometry,
+            uv.u,
+            uv.v,
+            0,
+            geometry_budget,
+        )?;
+        Ok::<_, cadmpeg_core::decode::ResourceLimit>(at.map(|at| Point3::distance(at, point)))
+    };
+    let farthest = |lane: &[Point2], row_limit: f64| {
         let mut farthest = 0.0_f64;
-        for (uv, point) in rows {
-            let Some(candidate) = decoded_surface_point_with_geometry_and_budget(
-                index,
-                surface,
-                geometry,
-                uv.u,
-                uv.v,
-                0,
-                geometry_budget,
-            )?
-            else {
+        for (row, (&uv, &point)) in lane.iter().zip(points).enumerate() {
+            let Some(at_row) = miss(uv, point)?.filter(|miss| *miss <= row_limit) else {
                 return Ok(None);
             };
-            farthest = farthest.max(Point3::distance(candidate, point));
+            farthest = farthest.max(at_row);
+            let (Some(next), Some(&next_point)) = (lane.get(row + 1), points.get(row + 1)) else {
+                break;
+            };
+            for share in [0.25, 0.5, 0.75] {
+                let between = Point2::new(
+                    uv.u + share * (next.u - uv.u),
+                    uv.v + share * (next.v - uv.v),
+                );
+                let chord = point.translated(next_point.vector_from(point), share);
+                let Some(between) = miss(between, chord)? else {
+                    return Ok(None);
+                };
+                farthest = farthest.max(between);
+            }
         }
         Ok::<_, cadmpeg_core::decode::ResourceLimit>(Some(farthest))
     };
-    let at_rows = |lane: &[Point2]| farthest(&mut lane.iter().copied().zip(points.iter().copied()));
-    let between_rows = |lane: &[Point2]| {
-        farthest(
-            &mut lane
-                .windows(2)
-                .zip(points.windows(2))
-                .flat_map(|(rows, chart)| {
-                    [0.25, 0.5, 0.75].map(|share| {
-                        (
-                            Point2::new(
-                                rows[0].u + share * (rows[1].u - rows[0].u),
-                                rows[0].v + share * (rows[1].v - rows[0].v),
-                            ),
-                            chart[0].translated(chart[1].vector_from(chart[0]), share),
-                        )
-                    })
-                }),
-        )
-    };
-    let Some(solved_miss) = at_rows(solved)?.filter(|miss| *miss <= tolerance) else {
+    let Some(solved) = farthest(solved, tolerance)? else {
         return Ok(false);
     };
-    let nearer = match at_rows(stored)? {
-        Some(stored_miss) => {
-            stored_miss - solved_miss > solved_miss
-                && match (between_rows(solved)?, between_rows(stored)?) {
-                    (Some(solved), Some(stored)) => solved <= stored.max(stored_miss),
-                    (solved, _) => solved.is_some(),
-                }
-        }
-        None => true,
-    };
-    Ok(nearer && !geometry_budget.exhausted())
+    let stored = farthest(stored, f64::INFINITY)?;
+    Ok(!geometry_budget.exhausted() && stored.is_none_or(|stored| stored - solved > solved))
 }
 
 /// Whether a serialized support lane that states `lane`, in model
