@@ -134,7 +134,7 @@ impl<'a> FeatureProjectionIndex<'a> {
                 sphere_surfaces.insert(&surface.id);
             }
         }
-        let owners = ProceduralOwners::of_surfaces(arenas.surfaces);
+        let owners = ProceduralOwners::of(arenas.surfaces);
         let mut owned_procedurals = BTreeMap::<_, Vec<_>>::new();
         for (position, procedural) in arenas.procedural_surfaces.iter().enumerate() {
             if let Some(owner) = owners.get(procedural.id.as_str()) {

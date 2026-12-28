@@ -7,7 +7,7 @@ use std::f64::consts::TAU;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::{
-    nurbs_curve_point_at, nurbs_surface_point, pcurve_uv, surface_point_solved,
+    nurbs_curve_point_at, nurbs_surface_point, pcurve_uv, surface_point,
 };
 use cadmpeg_ir::geometry::analytic::{ConeSurface, CylinderSurface, SphereSurface, TorusSurface};
 use cadmpeg_ir::geometry::pcurve::{
@@ -92,7 +92,7 @@ fn assert_patch_equals(surface: &SolvedSurfaceGeometry, u: [f64; 2], v: [f64; 2]
     let patch = analytic_patch(&form, u, v).expect("the carrier has a NURBS patch");
     for a in samples(u) {
         for b in samples(v) {
-            let expected = surface_point_solved(EvaluationAdmission::Standard, surface, a, b)
+            let expected = surface_point(EvaluationAdmission::Standard, surface, a, b)
                 .expect("the carrier has a point")
                 .get();
             let actual = nurbs_surface_point(
@@ -251,10 +251,9 @@ fn the_fit_of_a_trim_keeps_the_tolerance_of_a_large_face_inside_the_patch() {
         let [stated, image] = [&source, &written].map(|curve| {
             pcurve_uv(EvaluationAdmission::Standard, curve, parameter).expect("a point")
         });
-        let expected =
-            surface_point_solved(EvaluationAdmission::Standard, &cylinder, stated.u, stated.v)
-                .expect("the carrier has a point")
-                .get();
+        let expected = surface_point(EvaluationAdmission::Standard, &cylinder, stated.u, stated.v)
+            .expect("the carrier has a point")
+            .get();
         let actual = nurbs_surface_point(
             EvaluationAdmission::Standard,
             &patch.surface,

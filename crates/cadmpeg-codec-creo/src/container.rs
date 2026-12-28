@@ -3271,7 +3271,7 @@ pub(crate) fn scan_bytes<'a>(
         .chain(&scoped_nonvisible_topology_rows)
         .cloned()
         .collect();
-    let (half_edges, loops) = topology::build(&joined_topology_rows)?;
+    let (half_edges, loops) = topology::build(&joined_topology_rows);
     let vertex_orbits = topology::vertex_orbits(&half_edges)?;
     let mut face_components = topology::face_components(&curve_topology_rows)?;
     topology::extend_component_curves(&mut face_components, &joined_topology_rows);
