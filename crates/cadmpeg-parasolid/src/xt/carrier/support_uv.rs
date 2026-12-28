@@ -22,7 +22,6 @@ use super::offset::{
     offset_surface_parameters_with_tolerance_with_index_and_budget,
     refine_offset_surface_parameters_with_index_and_budget, support_parameter_map_with_index,
     support_surface_parameters, surface_parameter_domain_with_index,
-    surface_parameter_periods_with_index,
 };
 use super::pcurves::{
     blend_boundary_parameter_from_support_spine_with_index_and_budget,
@@ -41,6 +40,7 @@ use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::foot::{curve_foot, FootAxis, FootJet, FootSearch};
+use cadmpeg_ir::eval::swept::model_surface_periods;
 use cadmpeg_ir::eval::{analytic_surface_parameters, finite_or_refusal};
 use cadmpeg_ir::geometry::{
     pcurve::{Pcurve, PcurveGeometry, PcurveNurbs},
@@ -1104,7 +1104,7 @@ pub(crate) fn complete_ext11_support_uv_with_budget_and_workers(
             if valid {
                 side_lanes[side] = Some((
                     controls,
-                    surface_parameter_periods_with_index(&model_index, task.surfaces[side]),
+                    model_surface_periods(&model_index, task.surfaces[side]),
                 ));
             }
         }
@@ -3487,7 +3487,7 @@ fn solved_lane_solution(
         certified: all_parameters_certified,
         off_edge_boundaries,
     } = lane;
-    let periods = surface_parameter_periods_with_index(model_index, surface_id);
+    let periods = model_surface_periods(model_index, surface_id);
     unwrap_lane(periods, &mut uv);
     let mut endpoint_values = [None, None];
     let reproduces_chart = if !support_uv_spans_chart(&uv, points) {
@@ -4510,7 +4510,7 @@ fn attempt_coupled_lanes(
                 None
             };
             let parameter_range = samples.parameter_range();
-            let periods = surface_parameter_periods_with_index(model_index, surfaces[side]);
+            let periods = model_surface_periods(model_index, surfaces[side]);
             let pcurve = linear_pcurve_geometry(parameters, &lanes[side], periods)?;
             if let Some([Some(first), Some(last)]) = endpoint_values {
                 lane_witnesses.push((

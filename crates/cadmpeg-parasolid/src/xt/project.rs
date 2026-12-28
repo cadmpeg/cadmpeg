@@ -3367,12 +3367,11 @@ fn lifted_curve_point(
         return Ok(None);
     };
     let uv = uv.get();
-    let u = super::carrier::blend::parameter_in_closed_spine(index, surface, uv.u, vertex_budget)?;
     Ok(
         super::carrier::blend::decoded_surface_point_inner_with_budget(
             index,
             surface,
-            u,
+            uv.u,
             uv.v,
             0,
             vertex_budget,
