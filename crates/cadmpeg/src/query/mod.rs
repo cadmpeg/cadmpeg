@@ -959,7 +959,7 @@ fn run_report(
     use crate::application::refusal::ApplicationError;
     load::refuse_native(inputs, &args.file, view, accepts, produce)
         .map_err(ApplicationError::from)?;
-    let bytes = read_input(&args.file, None).map_err(ApplicationError::from)?;
+    let bytes = read_input(&args.file).map_err(ApplicationError::from)?;
     let artifact = detect(&bytes, &args.file).map_err(ApplicationError::from)?;
     project(&artifact, args.json).map_err(ApplicationError::from)
 }
@@ -995,10 +995,7 @@ fn run_counts(
             .with_context(|| format!("reading {}", args.file.display()))
             .map_err(ApplicationError::from)?
             .len();
-        let limit = args.decode.policy.limits.max_input_bytes;
-        if limit.is_none()
-            && len > MAX_QUERY_INPUT_BYTES
-            && load::is_json_artifact(inputs, &args.file, &args.decode)?
+        if len > MAX_QUERY_INPUT_BYTES && load::is_json_artifact(inputs, &args.file, &args.decode)?
         {
             let artifact = detect_large_file(&args.file, len).map_err(ApplicationError::from)?;
             return counts(&artifact, args.json).map_err(ApplicationError::from);
@@ -1031,37 +1028,28 @@ fn detect_large_file(path: &Path, len: u64) -> Result<Artifact> {
     parse_artifact(sniff(open()?, path)?, open()?, path)
 }
 
-/// Reads a JSON artifact of at most `max_bytes`, or of at most
-/// [`MAX_QUERY_INPUT_BYTES`] where the caller states no limit.
-fn read_input(path: &Path, max_bytes: Option<u64>) -> Result<Vec<u8>> {
-    let limit = max_bytes.unwrap_or(MAX_QUERY_INPUT_BYTES);
-    // One byte more shows that the input goes on. No input passes `u64::MAX`.
-    let past_limit = limit.checked_add(1).unwrap_or(limit);
+fn read_input(path: &Path) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     let mut stated = 0;
     if path == Path::new("-") {
         let input = std::io::stdin().lock();
         input
-            .take(past_limit)
+            .take(MAX_QUERY_INPUT_BYTES + 1)
             .read_to_end(&mut bytes)
             .context("reading standard input")?;
     } else {
         let reading = || format!("reading {}", path.display());
         let file = std::fs::File::open(path).with_context(reading)?;
         stated = file.metadata().with_context(reading)?.len();
-        if stated <= limit {
-            file.take(past_limit)
+        if stated <= MAX_QUERY_INPUT_BYTES {
+            file.take(MAX_QUERY_INPUT_BYTES + 1)
                 .read_to_end(&mut bytes)
                 .with_context(reading)?;
         }
     }
-    if stated.max(u64::try_from(bytes.len())?) > limit {
-        let limit = match max_bytes {
-            Some(limit) => format!("{limit} bytes"),
-            None => format!("{} MiB", MAX_QUERY_INPUT_BYTES >> 20),
-        };
+    if stated.max(u64::try_from(bytes.len())?) > MAX_QUERY_INPUT_BYTES {
         bail!(
-            "{} exceeds the query input limit of {limit}",
+            "{} exceeds the query input limit of 256 MiB",
             path.display()
         );
     }

@@ -35,7 +35,7 @@ pub(crate) struct LoweringArgs {
 pub(super) fn run(inputs: &InputCatalog, args: &LoweringArgs) -> Result<(), ApplicationError> {
     super::load::refuse_native(inputs, &args.file, "lowering", ACCEPTS, PRODUCE)
         .map_err(ApplicationError::from)?;
-    let bytes = read_input(&args.file, None).map_err(ApplicationError::from)?;
+    let bytes = read_input(&args.file).map_err(ApplicationError::from)?;
     let artifact = detect(&bytes, &args.file).map_err(ApplicationError::from)?;
     project(&artifact, &args.file, args).map_err(ApplicationError::from)
 }

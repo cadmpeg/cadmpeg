@@ -24,8 +24,8 @@ use super::read_input;
 
 /// Native-decode selection for a query view that accepts a CAD file.
 ///
-/// These flags select a native decode. Of them, a JSON artifact follows
-/// `--max-input-bytes`, and otherwise the query reader's own limit.
+/// These flags select a native decode. A JSON artifact keeps the query
+/// reader's own limits.
 #[derive(Debug, Clone, Copy, clap::Args)]
 pub(super) struct QueryDecodeArgs {
     /// Treat a native CAD file as this format.
@@ -48,12 +48,6 @@ impl QueryDecodeArgs {
         input_format: None,
         policy: crate::DecodePolicyArgs::DESKTOP,
     };
-
-    fn read_json(&self, path: &Path) -> Result<QueryInput, ApplicationError> {
-        read_input(path, self.policy.limits.max_input_bytes)
-            .map(QueryInput::Json)
-            .map_err(ApplicationError::from)
-    }
 
     fn options(self) -> DecodeOptions {
         self.policy
@@ -79,10 +73,14 @@ pub(super) fn load_query_input(
                 "`-` reads a JSON artifact from standard input; pass a file path with --input-format"
             )));
         }
-        return decode.read_json(path);
+        return Ok(QueryInput::Json(
+            read_input(path).map_err(ApplicationError::from)?,
+        ));
     }
     match decode.input_format {
-        Some(ForcedInput::Cadir) => decode.read_json(path),
+        Some(ForcedInput::Cadir) => Ok(QueryInput::Json(
+            read_input(path).map_err(ApplicationError::from)?,
+        )),
         Some(ForcedInput::Codec(_)) => {
             let document =
                 crate::loader::load_artifact(inputs, path, &decode.options(), decode.input_format)?;
@@ -96,7 +94,9 @@ pub(super) fn load_query_input(
                 None => error,
             })?;
             if matches!(peeked.source, ResolvedSource::Cadir) {
-                return decode.read_json(path);
+                return Ok(QueryInput::Json(
+                    read_input(path).map_err(ApplicationError::from)?,
+                ));
             }
             let document =
                 crate::loader::load_resolved_artifact(inputs, path, &decode.options(), peeked)?;
