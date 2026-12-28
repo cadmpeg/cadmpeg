@@ -303,7 +303,11 @@ pub fn writable_model(ir: &CadIr) -> Result<WritableModel<'_>, CodecError> {
             else {
                 continue;
             };
-            let end = |index: usize| polyline.parameter_at(index).map(|at| at.get());
+            let end = |index: usize| {
+                polyline
+                    .parameter_at(index)
+                    .map(cadmpeg_ir::scalar::FiniteReal::get)
+            };
             let whole = [end(0), end(polyline.point_count() - 1)];
             if interval.endpoints().map(Some) != whole {
                 dropped_edge_intervals.push(edge.id.to_string());
