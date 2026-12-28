@@ -1624,6 +1624,7 @@ impl<'a> StandardSharedConsolidated<'a> {
                 ctx,
                 data,
                 self.consolidated_records,
+                crate::families::a5a8::records::A5SurfaceScope::Standard,
                 refusal,
             )?;
             *self.a5_carriers.borrow_mut() = Some(carriers);

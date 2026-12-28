@@ -176,6 +176,7 @@ mod tests {
                 ctx,
                 &bytes,
                 &records,
+                crate::families::a5a8::records::A5SurfaceScope::Standard,
                 &mut refusal,
             )
             .expect("a5 carriers");

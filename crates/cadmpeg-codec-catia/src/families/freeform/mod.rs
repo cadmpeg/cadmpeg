@@ -1799,6 +1799,7 @@ fn freeform_surface_carriers_scoped(
             ctx,
             data,
             std::slice::from_ref(record),
+            crate::families::a5a8::records::A5SurfaceScope::Standard,
             &mut local,
         )?;
         let notes = local.take_notes();
@@ -2651,6 +2652,7 @@ pub(in crate::families) fn append_shared_freeform_pools(
             admission.context(),
             data,
             records,
+            crate::families::a5a8::records::A5SurfaceScope::Standard,
             refusal,
         )?;
         surfaces.extend(a5);

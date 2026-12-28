@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use cadmpeg_core::decode::u64_from_index;
 
 use crate::analytic::charts::{ConePayload, CylinderPayload, SpherePayload, TorusPayload};
-use crate::families::a5a8::records::{rolling_ball_jet_site, rolling_ball_site};
+use crate::families::a5a8::records::{collapsed_station, rolling_ball_jet_site, rolling_ball_site};
 use crate::layout::e5_rolling_ball_tail as d8_tail;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -532,7 +532,8 @@ fn parse_e5_rolling_ball_jet(
             .zip(second_derivatives)
             .zip(knots.into_iter().zip(multiplicities))
         {
-            let mut site = rolling_ball_site(position, [radius_slack, E5_D8_STATION_TOLERANCE])?;
+            let mut site = rolling_ball_site(position, [radius_slack, E5_D8_STATION_TOLERANCE])
+                .or_else(|| collapsed_station(position, [radius_slack, E5_D8_STATION_TOLERANCE]))?;
             site.move_rails(section_radius, radius_slack * section_radius)?;
             stations.push(cadmpeg_ir::geometry::blends::RollingBallJetStation {
                 knot,
@@ -1115,6 +1116,17 @@ mod tests {
         let rail = std::f64::consts::SQRT_2;
         let bytes = d8_stream_with_station([rail, rail, 0.0, rail, rail, 0.0, 0.0, 0.0, 0.0, 0.0]);
         assert_eq!(e5_rolling_ball_jets(&bytes).len(), 1);
+    }
+
+    #[test]
+    fn d8_station_of_angle_zero_with_short_chord_repairs_its_angle() {
+        let y = 0.005_f64;
+        let x = (4.0_f64 - y * y).sqrt();
+        let bytes = d8_stream_with_station([2.0, 0.0, 0.0, x, y, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        let [jet] = &e5_rolling_ball_jets(&bytes)[..] else {
+            panic!("one jet repaired from short chord");
+        };
+        assert!(jet.stations[0].site.angle.get() > 0.0);
     }
 
     fn nurbs_surface_payload(mode: u16) -> Vec<u8> {

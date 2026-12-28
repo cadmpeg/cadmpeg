@@ -25,7 +25,13 @@ fn read_owned_surfaces(bytes: &[u8]) -> (Vec<FreeformSurface>, Vec<LossNote>) {
     let records = crate::wire::records::consolidated_records(bytes);
     let mut refusal = crate::nurbs::LaneRefusals::new();
     let surfaces = crate::test_support::with_service_context(|ctx| {
-        super::super::a5_owned_surfaces_from_records(ctx, bytes, &records, &mut refusal)
+        super::super::a5_surfaces_from_records(
+            ctx,
+            bytes,
+            &records,
+            super::super::A5SurfaceScope::Owned,
+            &mut refusal,
+        )
     })
     .expect("read the owned surfaces");
     (surfaces, refusal.take_notes())
