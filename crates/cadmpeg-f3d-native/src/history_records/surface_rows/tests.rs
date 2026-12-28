@@ -100,6 +100,22 @@ fn a_cone_is_one_surface_only_with_one_apex_and_opening() {
 }
 
 #[test]
+fn a_cone_half_angle_uses_the_angular_tolerance() {
+    let up = Vector3::new(0.0, 0.0, 1.0);
+    let apex = Point3::new(0.0, 0.0, 3.0);
+    let held = cone(apex, up, 0.4);
+    let other = cone(apex, up, 0.4 + 5.0e-7);
+    assert_eq!(
+        Carrier::Cone(&held).same_surface(Carrier::Cone(&other), 1.0e-6, 1.0e-9),
+        None
+    );
+    assert_eq!(
+        Carrier::Cone(&held).same_surface(Carrier::Cone(&other), 1.0e-6, 4.472_135_953_881_546e-5,),
+        Some(Sense::Forward),
+    );
+}
+
+#[test]
 fn a_surface_that_two_rows_state_has_no_carrier() {
     let up = Vector3::new(0.0, 0.0, 1.0);
     let row = plane(Point3::new(0.0, 0.0, 0.0), up);
