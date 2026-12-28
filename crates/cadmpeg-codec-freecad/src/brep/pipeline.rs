@@ -50,6 +50,7 @@ fn transfer(
     ctx: &DecodeContext<'_>,
     payload: &ShapePayloadRecord,
     owner: &str,
+    selection: bool,
 ) -> Result<Transferred, CodecError> {
     let profile = topology_transfer::freecad_profile();
     let payload_ref = BrepPayloadRef {
@@ -75,7 +76,11 @@ fn transfer(
         ir.geometry.procedural_surfaces.len(),
     );
     let mut losses = Vec::new();
-    let occurrences = topology_transfer::transfer(ctx, &mut ir, payload, owner, &mut losses)?;
+    let occurrences = if selection {
+        topology_transfer::transfer_selection(ctx, &mut ir, payload, owner, &mut losses)?
+    } else {
+        topology_transfer::transfer(ctx, &mut ir, payload, owner, &mut losses)?
+    };
     let mut tables = Topology::default();
     let mut located = ir.geometry;
     macro_rules! separate {
@@ -95,6 +100,27 @@ fn transfer(
         occurrences,
         losses,
     })
+}
+
+pub(crate) fn append_selection(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    payload: &ShapePayloadRecord,
+    owner: &str,
+    losses: &mut Vec<LossNote>,
+) -> Result<Vec<cadmpeg_ir::ids::BodyId>, CodecError> {
+    let item = transfer(ctx, payload, owner, true)?;
+    let bodies = item
+        .located
+        .bodies
+        .iter()
+        .map(|body| body.id.clone())
+        .collect();
+    ir.geometry.append(item.tables);
+    ir.geometry.append(item.located);
+    ir.model.tessellations.extend(item.tessellations);
+    losses.extend(item.losses);
+    Ok(bodies)
 }
 
 pub(crate) struct Read {
@@ -206,7 +232,7 @@ pub(crate) fn read<'p>(
     let checkpoint = ctx.checkpoint();
     let run = |worker: &DecodeContext<'_>, job: &PayloadJob<'_, '_>| {
         let payload = job.record(job.parse()?);
-        let result = transfer(worker, &payload, &job.property.owner);
+        let result = transfer(worker, &payload, &job.property.owner, false);
         Ok::<_, CodecError>((payload.into_meta(), result))
     };
     let mut refused = None;

@@ -138,6 +138,7 @@ fn a_scale_charges_a_byte_that_its_layout_states_otherwise() {
 fn assumed(operation: Option<DesignScaleOperation>) -> Option<DesignScaleOperation> {
     operation.map(|operation| DesignScaleOperation {
         assumed_layout: true,
+        assumed_beside_plain_group: true,
         ..operation
     })
 }
@@ -188,6 +189,68 @@ fn a_scale_charges_a_reference_table_that_contradicts_its_body_group() {
         assert_eq!(operation.assumed_layout, !stated, "{table:?} {members:?}");
         assert_eq!(losses.is_empty(), stated, "{table:?} {members:?}");
         assert_eq!(operation.body_group_record_index, 102);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Properties {
+    Absent,
+    Empty,
+    One,
+}
+
+/// A body group with a property block, and with members that carry their type.
+#[test]
+fn a_scale_reads_the_members_of_a_group_with_properties_or_typed_references() {
+    const MEMBER_TYPE: &str = "2CA5A1CD-C99B-4C9B-91AF-57989148E841";
+    for (properties, typed) in [
+        (Properties::Absent, true),
+        (Properties::Empty, false),
+        (Properties::One, false),
+        (Properties::One, true),
+    ] {
+        for (members, stated) in [([103, 104], true), ([104, 103], false)] {
+            let (mut bytes, _) = scale_fixture(6, 76, 0);
+            append_scale_fixture_header(&mut bytes, *b"337", 102);
+            bytes.extend_from_slice(&[0; 9]);
+            bytes.push(u8::from(properties != Properties::Absent));
+            let count_at = bytes.len();
+            if properties != Properties::Absent {
+                bytes.extend_from_slice(&[0; 4]);
+            }
+            if properties == Properties::One {
+                bytes = crate::test_support::with_another_property(&bytes, count_at);
+            }
+            bytes.extend_from_slice(&2_u32.to_le_bytes());
+            for member in members {
+                if typed {
+                    crate::test_support::typed_local_reference(
+                        &mut bytes,
+                        u64::from(member),
+                        MEMBER_TYPE,
+                    );
+                } else {
+                    append_marked_reference(&mut bytes, member);
+                }
+            }
+            append_scale_fixture_header(&mut bytes, *b"259", 102);
+            let mut losses = Vec::new();
+            let operation = decode_scale_into(
+                &bytes,
+                0,
+                &crate::design::decode::meta::StreamTypes::default(),
+                &mut losses,
+            );
+            let operation = operation.expect("uniform Scale");
+            let assumed = operation.assumed_layout;
+            assert_eq!(assumed, !stated, "{properties:?} {typed} {members:?}");
+            assert!(operation.assumed_beside_plain_group);
+            let named = losses.iter().any(|loss| {
+                loss.message
+                    .contains("does not list the members of the body group")
+            });
+            assert_eq!(named, !stated, "{properties:?} {typed} {losses:?}");
+        }
     }
 }
 

@@ -50,6 +50,10 @@ pub struct DesignScaleOperation {
     /// Whether the members are read in an order that the specification does not
     /// state for this record.
     pub assumed_layout: bool,
+    /// As `assumed_layout`, where only a body group without properties and with
+    /// plain references reads. It selects one of several envelopes of a record,
+    /// and the serialized form leaves it out.
+    pub assumed_beside_plain_group: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -197,6 +201,7 @@ impl TryFrom<DesignScaleOperationWire> for DesignScaleOperation {
             factors,
             matrix_offset: value.matrix_offset,
             assumed_layout: value.assumed_layout,
+            assumed_beside_plain_group: value.assumed_layout,
         })
     }
 }

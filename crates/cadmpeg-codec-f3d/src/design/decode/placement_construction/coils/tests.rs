@@ -2,6 +2,8 @@
 
 use super::*;
 use crate::test_support::{indexed_header, lp_utf16};
+use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::identity::RecordedValue;
 
 fn placed(bound: Option<(Bound, &DesignPlacementConstruction)>) -> DesignCoilPlacement {
     match bound {
@@ -244,7 +246,6 @@ fn version_four_placement() -> DesignPlacementConstruction {
 #[test]
 fn a_matrix_beside_an_extent_word_needs_the_frame_of_its_support() {
     use cadmpeg_f3d_native::records::feature::coil::DesignCoilExtent;
-    use cadmpeg_f3d_native::records::identity::RecordedValue;
 
     let (_, scope, _, _) = fixture();
     let placement = version_four_placement();
@@ -320,6 +321,48 @@ fn version_four_coils_bind_the_placement_after_their_support_selection() {
         assert!(read(&bytes, &flipped).is_none());
         let sixteen = version_sixteen_placement();
         assert!(read(&bytes, &sixteen).is_none());
+    }
+}
+
+#[test]
+fn a_version_four_coil_without_the_prefix_word_is_four_bytes_shorter() {
+    let (bytes, scope, header, _) = fixture();
+    let placement = version_four_placement();
+    let eight = vec![100, 41, 300, 301, 302, 303, 304, 305];
+    let ten = vec![100, 41, 300, 301, 302, 303, 304, 305, 306, 307];
+    for (frame_length, references, operation) in [
+        (422, eight.clone(), DesignExtrudeOperation::NewBody),
+        (423, eight.clone(), DesignExtrudeOperation::NewBody),
+        (433, eight.clone(), DesignExtrudeOperation::NewBody),
+        (1182, eight, DesignExtrudeOperation::NewBody),
+        (444, ten, DesignExtrudeOperation::Cut),
+    ] {
+        let read = |frame_length: u64, operation_at: Option<u64>| {
+            let mut scope = version_twelve(scope.clone(), frame_length, references.clone());
+            let start = scope.byte_offset();
+            if let DesignScopePayloadMut::CoilPrimitive(slot) = scope.payload_mut() {
+                slot.get_or_insert_with(Default::default).operation =
+                    operation_at.map(|offset| RecordedValue {
+                        value: operation,
+                        offset: start + offset,
+                    });
+            }
+            resolved_placement(
+                &bytes,
+                &scope,
+                std::slice::from_ref(&header),
+                std::slice::from_ref(&placement),
+            )
+            .map(|(bound, _)| match bound {
+                Bound::Placement(placement) => placement.transform().rows(),
+                Bound::Frame(frame) => frame.transform.rows(),
+            })
+        };
+        let rows = crate::test_support::placement_construction::GRAMMAR_FRAME_ROWS;
+        assert_eq!(read(frame_length, Some(22)), Some(rows));
+        assert_eq!(read(frame_length, Some(26)), None);
+        assert_eq!(read(frame_length, None), None);
+        assert_eq!(read(frame_length + 4, Some(22)), None);
     }
 }
 
