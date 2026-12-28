@@ -5,18 +5,19 @@
 use super::admission::{EvaluationAdmission, EvaluationRefusal};
 use super::spine_rolling_ball::{spine_rolling_ball_first_order, spine_rolling_ball_point};
 use super::{
-    admit_lanes, admit_point, cacheless_constant_rolling_ball_first_order,
+    admit_lanes, admit_point, cacheless_circular_variable_blend_first_order,
+    cacheless_circular_variable_blend_point, cacheless_constant_rolling_ball_first_order,
     cacheless_constant_rolling_ball_point, cacheless_law_sweep_first_order,
-    cacheless_law_sweep_point, cacheless_variable_blend_first_order,
-    cacheless_variable_blend_point, helix_surface, model_axis_revolution_jet,
-    model_axis_revolution_point, model_linear_sweep_jet, model_linear_sweep_point,
-    model_native_extrusion_jet, model_native_extrusion_point, model_native_revolution_jet,
-    model_native_revolution_point, model_ruled_surface_jet, model_sum_surface_jet, offset,
-    placed_jet, placed_reach, refusal_of, revision_surface_tail_has_current_cache,
-    rolling_ball_jet_point, surface_first_order, surface_jet, sweep_has_current_cache,
-    unit_cross_direction, variable_blend_has_current_cache, vector_sum, EvaluationFailure,
-    ModelEvaluationDepthGuard, ModelEvaluationIdentity, SurfaceFirstOrder, SurfaceJet,
-    UNREACHED_POINT,
+    cacheless_law_sweep_point, cacheless_ruled_variable_blend_first_order,
+    cacheless_ruled_variable_blend_point, either_cross_section, helix_surface,
+    model_axis_revolution_jet, model_axis_revolution_point, model_linear_sweep_jet,
+    model_linear_sweep_point, model_native_extrusion_jet, model_native_extrusion_point,
+    model_native_revolution_jet, model_native_revolution_point, model_ruled_surface_jet,
+    model_sum_surface_jet, offset, placed_jet, placed_reach, refusal_of,
+    revision_surface_tail_has_current_cache, rolling_ball_jet_point, surface_first_order_solved,
+    surface_jet_solved, sweep_has_current_cache, unit_cross_direction,
+    variable_blend_has_current_cache, vector_sum, EvaluationFailure, ModelEvaluationDepthGuard,
+    ModelEvaluationIdentity, SurfaceFirstOrder, SurfaceJet, UNREACHED_POINT,
 };
 use crate::geometry::procedural_curves::DirectedParameterRange;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -66,7 +67,7 @@ impl SupportOrder {
 }
 
 impl SurfaceJet {
-    fn at(point: FinitePoint3) -> Self {
+    pub(super) fn at(point: FinitePoint3) -> Self {
         Self {
             point,
             first: Err(EvaluationFailure::NoValue),
@@ -289,10 +290,17 @@ fn solved_jet(
         SurfaceOrder::Point => {
             super::decode::surface_point(admission, geometry, u, v).map(SurfaceJet::at)
         }
-        SurfaceOrder::First => {
-            surface_first_order(admission, geometry, u, v).map(SurfaceFirstOrder::without_second)
-        }
-        SurfaceOrder::Second => surface_jet(admission, geometry, u, v),
+        SurfaceOrder::First => super::decode::Scratch::evaluate_solved(
+            admission,
+            geometry.solved(),
+            |scratch, geometry| surface_first_order_solved(scratch, geometry, u, v),
+        )
+        .map(SurfaceFirstOrder::without_second),
+        SurfaceOrder::Second => super::decode::Scratch::evaluate_solved(
+            admission,
+            geometry.solved(),
+            |scratch, geometry| surface_jet_solved(scratch, geometry, u, v),
+        ),
     }
 }
 
@@ -406,12 +414,23 @@ fn construction_mapping(
         }
         ProceduralSurfaceDefinition::VariableBlend(payload) => {
             let construction = if point_alone {
-                cacheless_variable_blend_point(admission, index, payload, u, v)
-                    .and_then(admit_point)
-                    .map(SurfaceJet::at)
+                either_cross_section(
+                    cacheless_ruled_variable_blend_point(admission, index, payload, u, v),
+                    || cacheless_circular_variable_blend_point(admission, index, payload, u, v),
+                )
+                .map_err(|failure| failure.map(|()| UNREACHED_POINT))
+                .and_then(admit_point)
+                .map(SurfaceJet::at)
             } else {
-                cacheless_variable_blend_first_order(admission, index, payload, u, v)
-                    .map(SurfaceFirstOrder::without_second)
+                either_cross_section(
+                    cacheless_ruled_variable_blend_first_order(admission, index, payload, u, v),
+                    || {
+                        cacheless_circular_variable_blend_first_order(
+                            admission, index, payload, u, v,
+                        )
+                    },
+                )
+                .map(SurfaceFirstOrder::without_second)
             };
             construction_or_cache(
                 construction,

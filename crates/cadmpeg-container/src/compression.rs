@@ -48,13 +48,58 @@ fn inflate_zlib_writer<'ctx, 'a>(
     Ok((writer, consumed))
 }
 
+/// Result of probing one candidate zlib member without discarding the input
+/// bytes consumed before a malformed or truncated member failed.
+pub enum ZlibMemberProbe {
+    /// Complete member and its compressed byte length.
+    Ok {
+        /// Inflated member bytes.
+        inflated: Vec<u8>,
+        /// Compressed input bytes consumed from the source view.
+        consumed: usize,
+    },
+    /// Malformed or truncated member.
+    Invalid {
+        /// Input bytes read by the decompressor before it stopped.
+        consumed: usize,
+    },
+}
+
+/// Probes one zlib member that starts at `source`, reporting the input bytes
+/// consumed on both success and failure so callers can budget quadratic scans.
+/// Resource-limit errors propagate as `Err`.
+pub fn inflate_zlib_member_probe(
+    ctx: &DecodeContext<'_>,
+    source: View<'_>,
+    spec: ExpandSpec,
+) -> Result<ZlibMemberProbe, CodecError> {
+    let mut writer = ctx.begin_expand(spec)?;
+    let (result, consumed) =
+        inflate_stream_counted(source.window(), true, |chunk| writer.write(chunk));
+    match cadmpeg_core::error::readable(result)? {
+        Some(length) => Ok(ZlibMemberProbe::Ok {
+            inflated: writer.finalize_owned()?,
+            consumed: length,
+        }),
+        None => Ok(ZlibMemberProbe::Invalid { consumed }),
+    }
+}
+
 /// Gives the expansion of the zlib or raw-DEFLATE member that starts `input` to
 /// `write`, in order, and returns the length of the member.
 fn inflate_stream(
     input: &[u8],
     zlib: bool,
-    mut write: impl FnMut(&[u8]) -> Result<(), CodecError>,
+    write: impl FnMut(&[u8]) -> Result<(), CodecError>,
 ) -> Result<usize, CodecError> {
+    inflate_stream_counted(input, zlib, write).0
+}
+
+fn inflate_stream_counted(
+    input: &[u8],
+    zlib: bool,
+    mut write: impl FnMut(&[u8]) -> Result<(), CodecError>,
+) -> (Result<usize, CodecError>, usize) {
     let name = if zlib { "zlib" } else { "raw-DEFLATE" };
     let mut decoder = Decompress::new(zlib);
     let mut chunk = [0_u8; INFLATE_CHUNK];
@@ -62,37 +107,64 @@ fn inflate_stream(
     loop {
         let before_in = decoder.total_in();
         let before_out = decoder.total_out();
-        let source_end = source_offset
-            .checked_add(INFLATE_CHUNK)
-            .ok_or_else(|| CodecError::Malformed("zlib input overflow".into()))?
-            .min(input.len());
-        let status = decoder
-            .decompress(
-                &input[source_offset..source_end],
-                &mut chunk,
-                FlushDecompress::None,
-            )
-            .map_err(|error| {
-                CodecError::malformed(format_args!("invalid {name} member: {error}"))
-            })?;
-        let consumed = usize::try_from(decoder.total_in() - before_in)
-            .map_err(|_| CodecError::Malformed("zlib input overflow".into()))?;
-        source_offset = source_offset
-            .checked_add(consumed)
-            .ok_or_else(|| CodecError::Malformed("zlib input overflow".into()))?;
-        let produced = usize::try_from(decoder.total_out() - before_out)
-            .map_err(|_| CodecError::Malformed("zlib output overflow".into()))?;
-        write(&chunk[..produced])?;
+        let Some(end) = source_offset.checked_add(INFLATE_CHUNK) else {
+            return (
+                Err(CodecError::Malformed("zlib input overflow".into())),
+                source_offset,
+            );
+        };
+        let source_end = end.min(input.len());
+        let status = match decoder.decompress(
+            &input[source_offset..source_end],
+            &mut chunk,
+            FlushDecompress::None,
+        ) {
+            Ok(status) => status,
+            Err(error) => {
+                let consumed = usize::try_from(decoder.total_in()).unwrap_or(input.len());
+                return (
+                    Err(CodecError::malformed(format_args!(
+                        "invalid {name} member: {error}"
+                    ))),
+                    consumed,
+                );
+            }
+        };
+        let Ok(consumed) = usize::try_from(decoder.total_in() - before_in) else {
+            return (
+                Err(CodecError::Malformed("zlib input overflow".into())),
+                source_offset,
+            );
+        };
+        let Some(next_offset) = source_offset.checked_add(consumed) else {
+            return (
+                Err(CodecError::Malformed("zlib input overflow".into())),
+                source_offset,
+            );
+        };
+        source_offset = next_offset;
+        let Ok(produced) = usize::try_from(decoder.total_out() - before_out) else {
+            return (
+                Err(CodecError::Malformed("zlib output overflow".into())),
+                source_offset,
+            );
+        };
+        if let Err(error) = write(&chunk[..produced]) {
+            return (Err(error), source_offset);
+        }
         if status == Status::StreamEnd {
             break;
         }
         if consumed == 0 && produced == 0 {
-            return Err(CodecError::malformed(format_args!(
-                "truncated {name} member"
-            )));
+            return (
+                Err(CodecError::malformed(format_args!(
+                    "truncated {name} member"
+                ))),
+                source_offset,
+            );
         }
     }
-    Ok(source_offset)
+    (Ok(source_offset), source_offset)
 }
 
 const DCL_LITERAL_RUNS: [u8; 98] = [

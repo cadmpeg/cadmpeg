@@ -115,14 +115,10 @@ fn ruled_shell_recovery_reports_only_emitted_window_extensions() {
             assert!(patch.recovery.ruled_extension.is_none());
         }
         for [u, v] in [[0.2, v[0]], [0.8, v[0]], [0.8, v[1]], [0.2, v[1]]] {
-            let point = eval::decode::surface_point_solved(
-                EvaluationAdmission::Standard,
-                &patch.surface,
-                u,
-                v,
-            )
-            .expect("recovered surface corner")
-            .get();
+            let point =
+                eval::decode::surface_point(EvaluationAdmission::Standard, &patch.surface, u, v)
+                    .expect("recovered surface corner")
+                    .get();
             assert!(point.distance(Point3::new(u, v, 0.25)) <= GAP_MM);
         }
         let (ir, notes) = transfer(patch);
@@ -177,14 +173,10 @@ fn ruled_shell_recovery_uses_the_stated_face_window_and_model_bounds() {
     assert!(extension.from_face_bounds);
     for u in [0.2, 0.5, 0.8] {
         for v in [-2.0, 0.5, 3.0] {
-            let point = eval::decode::surface_point_solved(
-                EvaluationAdmission::Standard,
-                &patch.surface,
-                u,
-                v,
-            )
-            .expect("face chart point")
-            .get();
+            let point =
+                eval::decode::surface_point(EvaluationAdmission::Standard, &patch.surface, u, v)
+                    .expect("face chart point")
+                    .get();
             assert!(point.distance(Point3::new(u, v, 0.25)) <= GAP_MM);
         }
     }

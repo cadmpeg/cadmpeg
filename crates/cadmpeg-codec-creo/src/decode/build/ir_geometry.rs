@@ -24,8 +24,7 @@ use super::super::feature_history::revolution::{
     transfer_resolved_revolution_vertex_orbit_curves,
 };
 use super::super::surfaces::brep::{
-    transfer_cap_pair_cylinders, transfer_native_brep, BrepTransferDiagnostics, NativeBrepInputs,
-    NativeBrepTransferSummary,
+    transfer_native_brep, BrepTransferDiagnostics, NativeBrepInputs, NativeBrepTransferSummary,
 };
 use super::super::surfaces::cylinders::{
     report_point_outline_cylinders, report_unresolved_round_carriers,
@@ -34,6 +33,7 @@ use super::super::surfaces::cylinders::{
     transfer_hole_cylinders, transfer_positional_cones, transfer_positional_cylinders,
     transfer_split_outline_cylinders,
 };
+use super::super::surfaces::fc05::transfer_fc05_cap_cylinders;
 use super::super::surfaces::fillet::transfer_fillet_surfaces;
 use super::super::surfaces::positional::{
     transfer_paired_envelope_spheres, transfer_positional_line_extrusion_planes,
@@ -47,7 +47,7 @@ use super::super::surfaces::prototypes::{
 use super::super::surfaces::transfer_curves::{
     transfer_carrier_intersection_curves, transfer_nurbs_boundary_curves,
 };
-use super::super::surfaces::{transfer_fc05_cap_circles, transfer_part_product};
+use super::super::surfaces::transfer_part_product;
 use super::super::sweep::extent::report_extent_conflicts;
 use super::super::sweep::extrusion_brep::transfer_resolved_extrusion_breps;
 use super::super::sweep::revolution_brep::transfer_resolved_revolution_breps;
@@ -147,8 +147,7 @@ pub(super) fn transfer_and_record_scanned_geometry(
     )?;
     let _fillet_surface_count =
         transfer_fillet_surfaces(ctx, scan, ir, annotations, source_carriers)?;
-    transfer_fc05_cap_circles(ctx, scan, ir, annotations, transfer_losses, source_carriers)?;
-    transfer_cap_pair_cylinders(ctx, scan, ir, annotations, transfer_losses, source_carriers)?;
+    transfer_fc05_cap_cylinders(ctx, scan, ir, annotations, transfer_losses, source_carriers)?;
     let saved_spline_curve_count =
         transfer_saved_spline_curves(ctx, scan, ir, annotations, transfer_losses, source_carriers)?;
     let sketch_segment_coverage =
@@ -278,7 +277,7 @@ pub(super) fn transfer_and_record_scanned_geometry(
         source_carriers,
     )?;
     append_borrowed_curve_ids(&mut derived_intersection_curves, &nurbs_boundary_curves.ids);
-    let topology_bound_plane_count = transfer_topology_bound_planes(
+    let (topology_bound_plane_count, cached_solve) = transfer_topology_bound_planes(
         ctx,
         scan,
         ir,
@@ -292,8 +291,15 @@ pub(super) fn transfer_and_record_scanned_geometry(
         scan,
         ir,
         annotations,
-        &nurbs_boundary_curves.endpoint_witnesses,
-        &carrier_state,
+        match cached_solve {
+            Some(cached) => {
+                super::super::analytic::carriers::TopologicalVertexSource::Cached(cached)
+            }
+            None => super::super::analytic::carriers::TopologicalVertexSource::Solve {
+                carrier_state: &carrier_state,
+                nurbs_endpoint_witnesses: &nurbs_boundary_curves.endpoint_witnesses,
+            },
+        },
         source_carriers,
     )?;
     let topology_carriers = transfer_carrier_intersection_curves(

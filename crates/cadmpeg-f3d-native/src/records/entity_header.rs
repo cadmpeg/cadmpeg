@@ -66,16 +66,14 @@ impl BaseTypeGuid {
     }
 
     fn from_wire(value: Option<String>, offset: Option<u64>) -> Result<Self, String> {
-        match (value, offset) {
-            (None, None) => Ok(Self::Absent),
-            (Some(value), Some(offset)) if value.is_empty() => Ok(Self::EmptyRoot { offset }),
-            (Some(value), Some(offset)) => Ok(Self::Guid {
+        match Located::from_wire(value, offset, "base_type_guid")? {
+            None => Ok(Self::Absent),
+            Some(Located { value, offset }) if value.is_empty() => Ok(Self::EmptyRoot { offset }),
+            Some(Located { value, offset }) => Ok(Self::Guid {
                 value: DesignRelaxedGuidText::try_from(value)
                     .map_err(|error| format!("base_type_guid: {error}"))?,
                 offset,
             }),
-            (Some(_), None) => Err("base_type_guid requires base_type_guid_offset".into()),
-            (None, Some(_)) => Err("base_type_guid_offset requires base_type_guid".into()),
         }
     }
 
