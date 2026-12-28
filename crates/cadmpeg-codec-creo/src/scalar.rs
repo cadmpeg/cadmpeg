@@ -348,6 +348,17 @@ const GENERIC_LANE_OPENERS: &[u8] = &[
     0xdf, 0xe4, 0xe6, 0xe8,
 ];
 
+/// The index at `offset` of a section-cache reference, and the offset after it.
+///
+/// A control byte opens no compact integer. After `18` it is the index itself,
+/// unless the lane defines it as the start of a scalar form.
+pub(crate) fn cache_index(data: &[u8], offset: usize) -> Option<(u32, usize)> {
+    match *data.get(offset)? {
+        index @ 0xc0..=0xff => Some((u32::from(index), offset + 1)),
+        _ => compact_int(data, offset),
+    }
+}
+
 pub(crate) fn decode_in_lane(
     data: &[u8],
     offset: usize,
@@ -361,7 +372,7 @@ pub(crate) fn decode_in_lane(
             {
                 return Some((0.0, offset + 1));
             }
-            let (index, end) = compact_int(data, offset + 1)?;
+            let (index, end) = cache_index(data, offset + 1)?;
             Some((cache.value(index)?, end))
         }
         0x9e | 0xa3 => {

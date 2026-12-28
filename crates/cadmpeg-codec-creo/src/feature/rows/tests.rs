@@ -359,3 +359,10 @@ fn surface_merge_replay_resets_inherited_extents_after_skipped_row() {
     assert_eq!(decoded.len(), 1);
     assert_eq!(decoded[0].feature_id, 1);
 }
+
+#[test]
+fn a_round_replay_steps_over_a_high_cache_index() {
+    let body = [0x18, 0xe5, 0x18, 0x80, 0x07, 0x0f];
+    assert_eq!(super::round_replay_token_end(&body, 0, body.len()), Some(2));
+    assert_eq!(super::round_replay_token_end(&body, 2, body.len()), Some(5));
+}
