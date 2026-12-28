@@ -3,9 +3,10 @@
 
 use cadmpeg_check::validate::validate_neutral;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::appearance::{AppearancePrecedence, AppearanceTarget, TextureAssetId};
+use cadmpeg_ir::appearance::{AppearanceTarget, TextureAssetId};
 use cadmpeg_ir::assets::AssetContent;
 use cadmpeg_ir::codec::Codec;
+use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::CadIr;
 
 use super::materials::invert_3x3;
@@ -624,7 +625,7 @@ fn styles_tags_and_face_uv_mappings_emit_native_records_and_one_loss_per_kind() 
         .product_definitions
         .push(cadmpeg_ir::products::ProductDefinition::root(
             ids::root_definition_id(),
-            cadmpeg_ir::products::ExternalDocument::default(),
+            cadmpeg_ir::ExternalDocument::default(),
         ));
     let report = validate_neutral(&ir).unwrap();
     assert!(
@@ -827,13 +828,13 @@ fn face_edge_and_occurrence_bindings_preserve_inheritance_without_copying() {
         .product_definitions
         .push(cadmpeg_ir::products::ProductDefinition::root(
             root_id.clone(),
-            cadmpeg_ir::products::ExternalDocument::default(),
+            cadmpeg_ir::ExternalDocument::default(),
         ));
     ir.model
         .product_definitions
         .push(cadmpeg_ir::products::ProductDefinition::root(
             def_id.clone(),
-            cadmpeg_ir::products::ExternalDocument::default(),
+            cadmpeg_ir::ExternalDocument::default(),
         ));
     ir.model
         .occurrences
@@ -1090,7 +1091,7 @@ fn skips_tag_only_materials_and_suppresses_neutral_bound_losses() {
         .product_definitions
         .push(cadmpeg_ir::products::ProductDefinition::root(
             root_id,
-            cadmpeg_ir::products::ExternalDocument::default(),
+            cadmpeg_ir::ExternalDocument::default(),
         ));
     // Simulate structure having already bound the tag colors on presentation_layers.
     let layer_id = cadmpeg_ir::ids::Identity::new("skp:tag:layer#t10").unwrap();
