@@ -1620,7 +1620,11 @@ carries lists its supports in rail order: the support whose contact is the
 runs from its first support as the FIN and intersection SP_CURVEs on the
 blend state `s`. The rail order is read at the spine parameters nearest the
 vertices of the blend's FACEs; a construction whose sections there do not
-evaluate, or disagree, keeps the serialized order. The source record retains both
+evaluate, or disagree, keeps the serialized order. A lane that the reader derives
+for the intersection of the blend with one of its two supports lies on the rail of
+that support when its `v` is constant. The support gives that rail, not a measured
+distance: beside a coarse spine both rails can lie equally far from the curve. The
+source record retains both
 signed support offsets and both dimensionless thumb weights in serialized
 support order.
 

@@ -5361,14 +5361,15 @@ pub(crate) struct DepartureStatement {
     pub(super) stated: cadmpeg_ir::geometry::pcurve::PcurveMetadata,
 }
 
-/// Measures the pcurves of `statements` that lie on a blend of `reordered`
-/// again, and states the new fit tolerance on each that still has the stated
+/// Measures the pcurves of `statements` that lie on a blend of `reordered`, or
+/// that copy a moved lane of `rails`, again, and states the new fit tolerance on each that still has the stated
 /// metadata. A pcurve that the new order moves away from its edge was completed
 /// in the earlier order if it is nearer with its section parameter reversed. It
 /// is reversed, with the lane that it copies. Only two measured distances
 /// decide that, and the reversed one must be within the bound that its
 /// completion admitted: a lane outside it both ways has another fault, such as
 /// a jump over the seam of a closed blend, and its distance tells no direction.
+/// A pcurve that copies a lane of `rails` has its direction from its support.
 /// A pcurve that has no measurement in the new order keeps its
 /// direction and states the bound that its completion admitted. Returns how
 /// many have no measurement or lie outside that bound.
@@ -5376,18 +5377,24 @@ pub(super) fn restate_departures(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut CadIr,
     statements: &[(PcurveId, DepartureStatement)],
-    reordered: &[SurfaceId],
+    (reordered, rails): (
+        &[SurfaceId],
+        &BTreeMap<SurfaceId, Vec<(PcurveGeometry, bool)>>,
+    ),
 ) -> Result<usize, ResourceLimit> {
     struct Restated<'a> {
         position: usize,
         statement: &'a DepartureStatement,
         distance: Option<f64>,
         flipped: Option<PcurveGeometry>,
+        on_rail: bool,
     }
     let reordered: BTreeSet<_> = reordered.iter().collect();
     let statements: BTreeMap<_, _> = statements
         .iter()
-        .filter(|(_, statement)| reordered.contains(&statement.surface))
+        .filter(|(_, statement)| {
+            reordered.contains(&statement.surface) || rails.contains_key(&statement.surface)
+        })
         .map(|(pcurve, statement)| (pcurve, statement))
         .collect();
     if statements.is_empty() {
@@ -5401,7 +5408,16 @@ pub(super) fn restate_departures(
             .enumerate()
             .filter_map(|(position, pcurve)| {
                 let statement = *statements.get(&pcurve.id)?;
-                (pcurve.metadata == statement.stated).then_some((position, statement))
+                let rail = rails
+                    .get(&statement.surface)
+                    .and_then(|lanes| lanes.iter().find(|(lane, _)| *lane == pcurve.geometry));
+                let changed =
+                    reordered.contains(&statement.surface) || rail.is_some_and(|(_, moved)| *moved);
+                (changed && pcurve.metadata == statement.stated).then_some((
+                    position,
+                    statement,
+                    rail.is_some(),
+                ))
             })
             .collect();
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
@@ -5428,24 +5444,27 @@ pub(super) fn restate_departures(
         };
         let as_stated: Vec<_> = held
             .iter()
-            .map(|&(position, statement)| (statement, &ir.geometry.pcurves[position].geometry))
+            .map(|&(position, statement, _)| (statement, &ir.geometry.pcurves[position].geometry))
             .collect();
         let mut found: Vec<_> = held
             .iter()
             .zip(measured(&as_stated)?)
-            .map(|(&(position, statement), distance)| Restated {
+            .map(|(&(position, statement, on_rail), distance)| Restated {
                 position,
                 statement,
                 distance,
                 flipped: None,
+                on_rail,
             })
             .collect();
         let farther: Vec<_> = found
             .iter()
             .enumerate()
             .filter(|(_, lane)| {
-                lane.distance
-                    .is_some_and(|distance| !lane.statement.confirms(distance))
+                !lane.on_rail
+                    && lane
+                        .distance
+                        .is_some_and(|distance| !lane.statement.confirms(distance))
             })
             .filter_map(|(slot, lane)| {
                 let geometry = &ir.geometry.pcurves[lane.position].geometry;

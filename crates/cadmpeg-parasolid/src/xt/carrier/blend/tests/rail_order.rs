@@ -471,6 +471,12 @@ fn row_pcurve([first, last]: [f64; 2]) -> cadmpeg_ir::geometry::pcurve::PcurveGe
 }
 
 fn blend_with_a_completed_lane(s: f64) -> CadIr {
+    blend_with_a_lane_beside(Some(id!(SurfaceId, "first-plane")), s)
+}
+
+/// The blend with a completed lane at the section parameter `s`, whose curve
+/// has `opposite` on its other side.
+fn blend_with_a_lane_beside(opposite: Option<SurfaceId>, s: f64) -> CadIr {
     let mut ir = blend_between_planes(Vector3::new(0.0, 0.0, 1.0));
     let rail = id!(CurveId, "first-rail");
     ir.geometry.curves.push(Curve::new(
@@ -488,7 +494,7 @@ fn blend_with_a_completed_lane(s: f64) -> CadIr {
                     context: IntcurveSupportContext::try_new(
                         [
                             IntcurveSupportSide {
-                                surface: Some(id!(SurfaceId, "first-plane")),
+                                surface: opposite,
                                 ..IntcurveSupportSide::new()
                             },
                             IntcurveSupportSide {
@@ -825,7 +831,8 @@ fn reorder_with_a_stated_fit(
 }
 
 /// [`reorder_with_a_stated_fit`] for an edge that the statement puts on
-/// `curve`, with its ends `off` away from the rail. Returns the fit that the
+/// `curve`, with its ends `off` away from the rail. The construction names no
+/// surface on the other side, so that only distances tell the rail. Returns the fit that the
 /// pcurve states, and the count of pcurves without a confirmed distance.
 fn reorder_an_edge_on(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -838,7 +845,7 @@ fn reorder_an_edge_on(
     use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
     use cadmpeg_ir::geometry::pcurve::PcurveMetadata;
 
-    let mut ir = blend_with_a_completed_lane(0.0);
+    let mut ir = blend_with_a_lane_beside(None, 0.0);
     let stated = PcurveMetadata::general(None, None, Some(FitTolerance::try_new(fit).unwrap()));
     ir.geometry.pcurves[0].metadata = stated.clone();
     let mut completed = super::super::CompletedRailOrders::default();
