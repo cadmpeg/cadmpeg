@@ -344,3 +344,40 @@ fn an_owner_names_a_definition_without_an_identifier_only_when_no_other_definiti
     };
     assert_eq!(ids(vec![with(None, Some(247)), bound]), [0, 247]);
 }
+
+#[test]
+fn bind_definition_owners_rejects_already_claimed_owner() {
+    use crate::feature::definitions::bind_definition_owners;
+    use crate::feature::rows::{FeatureGeometryTable, FeatureGeometryTableKind};
+
+    let mut owned = pending_replay(&[]);
+    owned.identity = DefinitionIdentity::Parsed {
+        schema_id: std::num::NonZeroU32::new(1),
+        owner_feature_id: Some(42),
+    };
+    let mut candidate = pending_replay(&[]);
+    candidate.section_3d = Some(FeatureSection3d {
+        sketch_plane_entity_id: Some(77),
+        ..crate::test_support::blank_section()
+    });
+    let geometry = [FeatureGeometryTable {
+        feature_id: 42,
+        kind: FeatureGeometryTableKind::DatumIds(Some(vec![77])),
+        count: 1,
+        entity_class: 1,
+        offset: 0,
+    }];
+
+    let bound = bind_definition_owners(vec![owned, candidate], &geometry, &BTreeSet::new());
+    assert_eq!(bound[0].identity.owner_feature_id(), Some(42));
+    assert_eq!(bound[1].identity.owner_feature_id(), None);
+
+    let mut external_candidate = pending_replay(&[]);
+    external_candidate.section_3d = Some(FeatureSection3d {
+        sketch_plane_entity_id: Some(77),
+        ..crate::test_support::blank_section()
+    });
+    let external =
+        bind_definition_owners(vec![external_candidate], &geometry, &BTreeSet::from([42]));
+    assert_eq!(external[0].identity.owner_feature_id(), None);
+}

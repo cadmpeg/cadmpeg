@@ -324,10 +324,15 @@ fn terminal_feature_body_indices(
         .iter()
         .map(|reference| reference.operation_label.as_str())
         .collect();
-    if labels
+    let boolean_labels: BTreeSet<&str> = booleans
         .iter()
-        .any(|label| label.value == "DELETE" && !referenced_labels.contains(label.id.as_str()))
-    {
+        .map(|operation| operation.operation_label.as_str())
+        .collect();
+    if labels.iter().any(|label| {
+        (label.value == "DELETE" && !referenced_labels.contains(label.id.as_str()))
+            || (matches!(label.value.as_str(), "UNITE" | "SUBTRACT" | "INTERSECT")
+                && !boolean_labels.contains(label.id.as_str()))
+    }) {
         return None;
     }
 
@@ -1173,6 +1178,30 @@ mod tests {
                 ..lineage_inputs(&labels, &[])
             },
             &[10],
+        );
+    }
+
+    #[test]
+    fn feature_body_lineage_is_unresolved_when_boolean_has_no_read_operands() {
+        let label = |ordinal: u32, value| numbered_label(ordinal, value, 2 - u64::from(ordinal));
+        let labels = [
+            label(2, "SUBTRACT"),
+            label(1, "EXTRUDE"),
+            label(0, "EXTRUDE"),
+        ];
+        let references = [
+            body_reference("operation#0", 10, 0),
+            body_reference("operation#1", 20, 0),
+        ];
+
+        assert!(
+            super::terminal_feature_body_indices(&super::BodyLineageInputs {
+                references: &references,
+                booleans: &[],
+                ..lineage_inputs(&labels, &[])
+            })
+            .is_none(),
+            "Boolean label without read operands must leave body lineage unresolved"
         );
     }
 

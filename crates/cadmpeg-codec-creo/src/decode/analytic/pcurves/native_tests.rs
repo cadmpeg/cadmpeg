@@ -964,7 +964,7 @@ fn a_named_prototype_frame_supplies_the_chart_of_its_outline_plane() {
     let mut surface = ir.geometry.surfaces[0].clone();
     let geometry = surface.geometry.clone();
     crate::decode::with_service_context(|ctx| {
-        carriers.replace_surface_geometry(ctx, &mut surface, geometry)
+        carriers.replace_surface_geometry(ctx, &mut surface, geometry, "test_plane")
     })
     .expect("replaced plane geometry");
     assert!(!native_chart_is_admitted(&scan, &ir, &carriers));

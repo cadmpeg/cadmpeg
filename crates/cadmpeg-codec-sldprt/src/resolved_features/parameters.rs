@@ -2,7 +2,7 @@
 
 use super::scalars::{stating, value_only_value_offset, FeatureObjects};
 use super::stream_votes::{Reading, StreamVotes};
-use super::{NAME_MARKER, VALUE_ONLY_SCALAR_HEADER};
+use super::VALUE_ONLY_SCALAR_HEADER;
 use crate::classification::FeatureInputRelationFamily;
 use crate::records::{
     indexed_features, FeatureInputClass, FeatureInputLane, FeatureInputName, FeatureInputScalar,
@@ -449,10 +449,7 @@ pub(super) fn value_only_scalar_offset(
     name: &FeatureInputName,
     padded: bool,
 ) -> Option<usize> {
-    let name_offset = usize::try_from(name.offset).ok()?;
-    let header_offset = name_offset
-        .checked_add(NAME_MARKER.len() + 1)?
-        .checked_add(name.value.encode_utf16().count().checked_mul(2)?)?;
+    let header_offset = name.end()?;
     let header_end = header_offset.checked_add(VALUE_ONLY_SCALAR_HEADER.len())?;
     (payload.get(header_offset..header_end) == Some(VALUE_ONLY_SCALAR_HEADER))
         .then(|| value_only_value_offset(payload, header_end, padded))
