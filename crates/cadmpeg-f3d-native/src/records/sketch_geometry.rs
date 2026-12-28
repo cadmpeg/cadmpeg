@@ -1677,6 +1677,8 @@ pub struct SketchDerivationPlaces {
     pub own: DesignOccurrencePlace,
     /// The component that holds the source.
     pub source: DesignOccurrencePlace,
+    /// Whether no member context names the component that holds the source.
+    pub assumed: bool,
 }
 
 /// One sketch derivation record: a projection, inclusion or intersection of
@@ -2909,6 +2911,7 @@ mod tests {
             source_places: Some(super::SketchDerivationPlaces {
                 own: place(&[]),
                 source: place(&["1", "2"]),
+                assumed: true,
             }),
         };
         let stored = json::to_value(&derivation).unwrap();

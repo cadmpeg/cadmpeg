@@ -32,6 +32,8 @@ struct SourcePick<'a> {
     derivation: &'a str,
     datum: Option<PickTarget>,
     context: Option<PickContext>,
+    /// Whether the component that `context` states is an assumption.
+    assumed: bool,
 }
 
 /// The derivations whose picks state an entity or a component that their
@@ -57,7 +59,7 @@ impl StatedSources<'_> {
         losses.extend(derivation_losses(
             F3dLossCode::DesignSketchDerivationComponentAssumed,
             &self.components,
-            "has two locators; its source is assumed to be in the component of the second one",
+            "has two locators and no member context that is read; its source is assumed to be in the component of the second locator",
             "the components of the second locators of their selection records",
         ));
         losses
@@ -138,6 +140,7 @@ impl<'a> SourcePicks<'a> {
                     derivation: &derivation.id,
                     datum: None,
                     context: Some(reach.context?),
+                    assumed: places.assumed,
                 };
                 return Some(((stream, i64::from(record)), pick));
             }
@@ -148,6 +151,7 @@ impl<'a> SourcePicks<'a> {
                 derivation: &derivation.id,
                 datum: Some(target),
                 context,
+                assumed: false,
             };
             Some(((stream, i64::from(source.member_record_index)), pick))
         });
@@ -219,7 +223,7 @@ impl<'a> SourcePicks<'a> {
                         field: format!("{DERIVATION_PICKS}.0.target"),
                         exactness: Exactness::Inferred,
                     });
-                } else {
+                } else if source.assumed {
                     stated.components.insert(source.derivation);
                 }
             }
@@ -276,6 +280,7 @@ mod tests {
             source_places: Some(SketchDerivationPlaces {
                 own: place(own, 0.0),
                 source: place(source, 1.7),
+                assumed: false,
             }),
         }
     }
@@ -348,6 +353,7 @@ mod tests {
                 derivation.source_places = Some(SketchDerivationPlaces {
                     own: place(&["1"], 1.7),
                     source: place(&[], 0.0),
+                    assumed: false,
                 });
                 derivation
             };

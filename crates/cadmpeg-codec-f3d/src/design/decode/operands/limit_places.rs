@@ -270,10 +270,22 @@ impl<'a> Reader<'a> {
     /// Whether each member of `group` is a recipe selection in the component of
     /// `place`.
     fn selects_in(&self, group: &DesignConstructionOperandGroup, place: &LimitPlace) -> bool {
-        group.members().iter().all(|member| {
-            self.member_context(member.value)
-                .is_some_and(|context| same(&context, &place.context))
-        })
+        self.names(group, place) == Some(true)
+    }
+
+    /// Whether the context of each member of `group` names the component of
+    /// `place`. `None` where the context of a member is not read.
+    pub(crate) fn names(
+        &self,
+        group: &DesignConstructionOperandGroup,
+        place: &LimitPlace,
+    ) -> Option<bool> {
+        let contexts = group
+            .members()
+            .iter()
+            .map(|member| self.member_context(member.value))
+            .collect::<Option<Vec<_>>>()?;
+        Some(contexts.iter().all(|context| same(context, &place.context)))
     }
 
     fn frame(

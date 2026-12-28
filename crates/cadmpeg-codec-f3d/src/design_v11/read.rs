@@ -1987,8 +1987,10 @@ impl<'a> Read<'a> {
             };
             return Some((self.datum(datum)?.target, context));
         }
+        let in_root = component.is_none_or(|own| own == self.scope.definition);
         let origin = |record| {
             self.origin_entity(scope, record)
+                .or_else(|| self.root_origin_entity(scope, record).filter(|_| in_root))
                 .map(|entity| (entity, None))
                 .or_else(|| {
                     let (entity, context) = self.origin_elsewhere(scope, record, component)?;

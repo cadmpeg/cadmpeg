@@ -246,30 +246,31 @@ impl SolvedResults {
         if self.curves.len() < 2 {
             return Ok(ResultPick::NoMatch);
         }
-        let own = references.get(..own).unwrap_or(references);
-        let first = self.search_named(own, boundaries, traces, budget)?;
+        let faces = |references: &[Vec<i64>]| references.iter().flatten().copied().collect();
+        let own: BTreeSet<i64> = faces(references.get(..own).unwrap_or(references));
+        let first = self.search_named(&own, boundaries, traces, budget)?;
         if first == ResultPick::Open {
             return Ok(first);
         }
-        let named = self.search_named(references, boundaries, traces, budget);
-        match (first, named) {
-            (ResultPick::One(face), Ok(ResultPick::Open) | Err(_)) => {
-                Ok(ResultPick::OfFirstOperand(face))
-            }
-            (_, named) => named,
+        let mut others: BTreeSet<i64> = faces(references);
+        others.retain(|face| !own.contains(face));
+        let other = self.search_named(&others, boundaries, traces, budget);
+        match (first, other) {
+            (ResultPick::One(_), Ok(ResultPick::NoMatch)) => Ok(first),
+            (ResultPick::One(face), _) => Ok(ResultPick::OfFirstOperand(face)),
+            (_, other) => other,
         }
     }
 
     fn search_named(
         &self,
-        references: &[Vec<i64>],
+        faces: &BTreeSet<i64>,
         boundaries: &BoundaryEdges,
         traces: &EdgeTraces,
         budget: &WorkBudget,
     ) -> Result<ResultPick, BudgetExhausted> {
-        let named = references.iter().flatten().copied();
         let mut found = None;
-        for face in named.collect::<BTreeSet<_>>() {
+        for &face in faces {
             let fit = self.bounds(face, boundaries, traces, budget)?;
             if fit == Fit::No {
                 continue;
@@ -1045,6 +1046,25 @@ mod tests {
             marked + picks[marked..].partition_point(|pick| *pick == OfFirstOperand(BOTTOM));
         assert!(0 < marked && marked < compared && compared < picks.len());
         assert!(picks[compared..].iter().all(|pick| *pick == One(BOTTOM)));
+    }
+
+    #[test]
+    fn a_face_of_the_first_operand_is_compared_once() {
+        let results = SolvedResults::new(&ground(), &square()).unwrap();
+        let traces = EdgeTraces::new(&prism());
+        let needed = |own| {
+            (0..200).find(|limit| {
+                let pick = results.face(
+                    (&[vec![FRONT], vec![BOTTOM]], own),
+                    &boundaries(),
+                    &traces,
+                    &WorkBudget::new(*limit),
+                );
+                pick == One(BOTTOM)
+            })
+        };
+        assert!(needed(2).is_some());
+        assert_eq!(needed(1), needed(2));
     }
 
     #[test]

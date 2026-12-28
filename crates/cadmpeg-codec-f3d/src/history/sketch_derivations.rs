@@ -25,8 +25,8 @@ use super::face_operand_history::{
 };
 use super::face_recipe::{FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
 use super::feature_states::{last_state_in, FeatureState, FeatureStates, StateIndex};
-use super::recipe_index::RecipeTopologyCache;
 use super::own_edge::first_operand;
+use super::recipe_index::RecipeTopologyCache;
 use super::reference_edge::primary_reference_common_edge;
 use super::topology_cache::{TopologyQueryCache, VertexBoundaryIndex};
 use super::vertex_recipes::common_recipe_vertex;
@@ -203,7 +203,7 @@ struct SourceComponent {
 
 impl SourceComponent {
     fn of(
-        places: LimitPlaces,
+        (places, assumed): (LimitPlaces, bool),
         stream: &str,
         inputs: &SourceResolutionInputs<'_>,
         states: &[(usize, usize)],
@@ -223,6 +223,7 @@ impl SourceComponent {
             places: SketchDerivationPlaces {
                 own: places.own.place,
                 source: places.target.place,
+                assumed,
             },
             from_sketch,
         })
@@ -568,7 +569,13 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
             let places = place_readers
                 .get(stream)
                 .and_then(Option::as_ref)
-                .and_then(|reader| reader.places(&group));
+                .and_then(|reader| {
+                    let places = reader.places(&group)?;
+                    match reader.names(&group, &places.target) {
+                        Some(false) => None,
+                        named => Some((places, named.is_none())),
+                    }
+                });
             let states = primary.iter().chain(&siblings).copied().collect::<Vec<_>>();
             places.and_then(|places| SourceComponent::of(places, stream, inputs, &states))
         };
@@ -2590,13 +2597,18 @@ mod tests {
     const COPY_SCOPE: u32 = 1450;
 
     fn projected_edge_archive(flag: u8) -> Vec<u8> {
-        projected_archive(flag, &[("7", 700)], [None; 2], |_| {})
+        projected_archive(flag, &[("7", 700)], &[NO_COMPONENT], [None; 2], |_| {})
     }
 
-    /// A projection whose edge recipe has one prefix operand for each of `names`.
+    /// A context GUID that names no component of a fixture.
+    const NO_COMPONENT: &str = "66666666-7777-8888-9999-AAAAAAAAAAAA";
+
+    /// A projection whose edge recipe has one prefix operand for each of `names`
+    /// and whose member stores `contexts`.
     fn projected_archive(
         flag: u8,
         names: &[(&str, u32)],
+        contexts: &[&str],
         locators: [Option<u32>; 2],
         append: impl FnOnce(&mut crate::test_support::record_archive::RecordArchive),
     ) -> Vec<u8> {
@@ -2625,9 +2637,11 @@ mod tests {
         let mut selection = vec![0; 11];
         selection.push(flag);
         push_reference_u64(&mut selection, u64::from(SELECTION + 3));
-        words(&mut selection, &[1]);
-        lp_utf16(&mut selection, "11111111-2222-3333-4444-555555555555");
-        lp_utf16(&mut selection, "66666666-7777-8888-9999-AAAAAAAAAAAA");
+        words(&mut selection, &[u32::try_from(contexts.len()).unwrap()]);
+        for context in contexts {
+            lp_utf16(&mut selection, "11111111-2222-3333-4444-555555555555");
+            lp_utf16(&mut selection, context);
+        }
         words(&mut selection, &[2, 0, 0, 1]);
         push_reference_u64(&mut selection, u64::from(BODY_NODE));
         records.append((RECIPE_SELECTION_GUID, 3), SELECTION, &selection, &[]);
@@ -2679,7 +2693,8 @@ mod tests {
         geometry: Option<&SketchCurveGeometry>,
     ) -> Option<(String, i64, bool)> {
         let archive = projected_edge_archive(flag);
-        let source = resolved_derivation(&archive, scopes, histories, geometry, None).resolved_source?;
+        let source =
+            resolved_derivation(&archive, scopes, histories, geometry, None).resolved_source?;
         assert_eq!(
             (source.entity_kind, source.slot, source.member_record_index),
             (SketchDerivationEntityKind::Edge, 100, SELECTION)
@@ -2792,7 +2807,8 @@ mod tests {
                 construction: Some(false),
                 fixed: Some(false),
             };
-            let (mut placement, _) = crate::design::test_support::placed_sketch(2, SKETCH, u64::from(PLACEMENT));
+            let (mut placement, _) =
+                crate::design::test_support::placed_sketch(2, SKETCH, u64::from(PLACEMENT));
             placement.id = format!("{stream}:placement#2");
             let naming_spaces = component
                 .map(|space| DesignComponentNamingSpace {

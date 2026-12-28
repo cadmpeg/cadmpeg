@@ -4604,6 +4604,8 @@ mod tests {
                 "design.sketch-derivation-source-native",
                 "design.sketch-derivation-source-assumed",
                 "design.sketch-derivation-history-assumed",
+                "design.sketch-derivation-operand-assumed",
+                "design.sketch-derivation-component-assumed",
                 "design.sketch-derivation-mode-native",
                 "sketch.derivation-undecoded",
                 "sketch.derivation-conflict",

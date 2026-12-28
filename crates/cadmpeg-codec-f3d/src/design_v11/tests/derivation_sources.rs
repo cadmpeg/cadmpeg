@@ -9,11 +9,12 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::provenance::ExternalDocument;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::CadIr;
+use cadmpeg_ir::{CadIr, Exactness};
 
 use super::timeline;
 use crate::design_v11::body::tests::mirror_plane_placement::{placed_at, with_part};
 use crate::design_v11::body::tests::{scope_at, work_plane, Document, SCOPE, STREAM};
+use crate::design_v11::exactness::{Mark, MarkOwner};
 use crate::design_v11::extrude::tests::profile_place::place;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::feature::derived_base::FAMILY;
@@ -81,9 +82,9 @@ fn derivation() -> SketchDerivation {
     }
 }
 
-/// The design and the losses, where the timeline has the records `items` and the
+/// The design, the losses and the marks, where the timeline has the records `items` and the
 /// root component holds one occurrence `1` of a part.
-fn design(items: &[u32], derivations: &[SketchDerivation]) -> (CadIr, Vec<LossNote>) {
+fn design(items: &[u32], derivations: &[SketchDerivation]) -> (CadIr, Vec<LossNote>, Vec<Mark>) {
     let scopes = [
         scope_at(DesignFeatureKind::native(FAMILY), DERIVE),
         work_plane(PLANE),
@@ -105,6 +106,7 @@ fn design(items: &[u32], derivations: &[SketchDerivation]) -> (CadIr, Vec<LossNo
     ir.model.product_definitions = vec![file, part.clone()];
     ir.model.occurrences.clone_from(&product.occurrences);
     let mut losses = Vec::new();
+    let mut marks = Vec::new();
     crate::test_support::with_decode_context(|ctx| {
         let native = ir.native.namespace_any_mut(cadmpeg_ir::codec_id!("f3d"));
         cadmpeg_f3d_native::native::set_parameter_scopes_arena(ctx, native, &scopes).unwrap();
@@ -124,7 +126,7 @@ fn design(items: &[u32], derivations: &[SketchDerivation]) -> (CadIr, Vec<LossNo
         native
             .set_arena(ctx, "sketch_derivations", derivations)
             .unwrap();
-        crate::design_v11::project(
+        marks = crate::design_v11::project(
             ctx,
             cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec),
             &mut ir,
@@ -133,14 +135,15 @@ fn design(items: &[u32], derivations: &[SketchDerivation]) -> (CadIr, Vec<LossNo
             crate::design_v11::Reads::default(),
             &mut losses,
         )
-        .unwrap();
+        .unwrap()
+        .marks;
     });
-    (ir, losses)
+    (ir, losses, marks)
 }
 
 /// The source of the projected curve and the losses.
 fn source(items: [u32; 2], derivation: SketchDerivation) -> (Picked, Vec<LossNote>) {
-    let (ir, losses) = design(&items, &[derivation]);
+    let (ir, losses, _) = design(&items, &[derivation]);
     (picked(&ir), losses)
 }
 
@@ -203,10 +206,25 @@ fn a_work_plane_source_is_stated_without_a_native_loss_only_before_the_sketch() 
 }
 
 #[test]
+fn a_work_plane_source_is_marked_as_inferred() {
+    let inferred = |items: &[u32]| {
+        let (.., marks) = design(items, &[derivation()]);
+        let of_source = |mark: &&Mark| {
+            matches!(mark.owner, MarkOwner::SketchEntity(_))
+                && mark.field.ends_with("source.picks.value.0.target")
+        };
+        let marks = marks.iter().filter(of_source);
+        marks.map(|mark| mark.exactness).collect::<Vec<_>>()
+    };
+    assert_eq!(inferred(&[PLANE, SCOPE]), [Exactness::Inferred]);
+    assert_eq!(inferred(&[SCOPE, PLANE]), []);
+}
+
+#[test]
 fn a_sketch_derivation_names_no_source_for_a_derived_base_feature() {
     let items = [DERIVE, PLANE, SCOPE];
     let derive = |derivations: &[SketchDerivation]| {
-        let (ir, losses) = design(&items, derivations);
+        let (ir, losses, _) = design(&items, derivations);
         let id = crate::record_ids::neutral_feature_id(&scope_at(
             DesignFeatureKind::native(FAMILY),
             DERIVE,
@@ -220,7 +238,7 @@ fn a_sketch_derivation_names_no_source_for_a_derived_base_feature() {
         (feature.unwrap(), codes.map(|code| count(&losses, code)))
     };
     assert_eq!(derive(&[derivation()]), derive(&[]));
-    let (ir, _) = design(&items, &[derivation()]);
+    let (ir, ..) = design(&items, &[derivation()]);
     assert!(matches!(picked(&ir).target, PickTarget::Datum { .. }));
 }
 
@@ -228,9 +246,11 @@ fn a_sketch_derivation_names_no_source_for_a_derived_base_feature() {
 /// context names another one.
 #[test]
 fn a_source_in_the_component_of_the_second_locator_states_its_occurrence_and_a_loss() {
-    for (own, context) in [
-        (&[][..], Some(PickContext::Occurrence(placed_at("1")))),
-        (&["1"], None),
+    let placed = Some(PickContext::Occurrence(placed_at("1")));
+    for (own, assumed, context) in [
+        (&[][..], true, placed.clone()),
+        (&[], false, placed),
+        (&["1"], true, None),
     ] {
         let (pick, losses) = source(
             [PLANE, SCOPE],
@@ -248,13 +268,14 @@ fn a_source_in_the_component_of_the_second_locator_states_its_occurrence_and_a_l
                 source_places: Some(SketchDerivationPlaces {
                     own: place(own, 0.0),
                     source: place(&["1"], 0.0),
+                    assumed,
                 }),
                 ..derivation()
             },
         );
         assert_eq!(
             count(&losses, F3dLossCode::DesignSketchDerivationComponentAssumed),
-            usize::from(context.is_some())
+            usize::from(assumed && context.is_some())
         );
         assert_eq!(pick.context, context);
     }

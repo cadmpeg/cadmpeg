@@ -379,10 +379,13 @@ fn component(context: &str, states: &[(usize, usize)]) -> Option<SourceComponent
     });
     let scope_histories = HashMap::new();
     SourceComponent::of(
-        LimitPlaces {
-            own: limit_place(SKETCH_COMPONENT, 1.0),
-            target: limit_place(context, 3.0),
-        },
+        (
+            LimitPlaces {
+                own: limit_place(SKETCH_COMPONENT, 1.0),
+                target: limit_place(context, 3.0),
+            },
+            false,
+        ),
         STREAM,
         &SourceResolutionInputs {
             scopes: &[],
@@ -519,12 +522,13 @@ fn append_locator(
 
 /// The derivation of a recipe with the prefix operands `names` whose locators
 /// name the component of the body `copy`, 20 mm beside that of the Sketch, and
-/// whose solved line starts at `start` mm.
-fn derived_elsewhere(names: &[(&str, u32)], start: f64) -> SketchDerivation {
+/// whose solved line starts at `start` mm. The member stores `contexts`.
+fn derived_elsewhere(names: &[(&str, u32)], contexts: &[&str], start: f64) -> SketchDerivation {
     use cadmpeg_ir::math::Vector3;
     let archive = projected_archive(
         0,
         names,
+        contexts,
         [Some(OWN_LOCATOR), Some(SOURCE_LOCATOR)],
         |records| {
             append_locator(records, OWN_LOCATOR, (OWN_KEY, SKETCH_COMPONENT), 1.0);
@@ -574,7 +578,7 @@ fn keys(places: &SketchDerivationPlaces) -> [Vec<&str>; 2] {
 #[test]
 fn a_source_in_the_component_of_the_second_locator_keeps_the_two_places() {
     let open = [("9", 600), ("1", 500)];
-    let solved = derived_elsewhere(&open, 20.0);
+    let solved = derived_elsewhere(&open, &[SOURCE], 20.0);
     let assumed = solved
         .assumed_source
         .as_ref()
@@ -586,12 +590,13 @@ fn a_source_in_the_component_of_the_second_locator_keeps_the_two_places() {
     assert!(assumed.occurrence_records.is_empty());
     let places = solved.source_places.as_ref().expect("the two places");
     assert_eq!(keys(places), [vec![OWN_KEY], vec![SOURCE_KEY]]);
+    assert!(!places.assumed);
 
-    let beside = derived_elsewhere(&open, 0.0);
+    let beside = derived_elsewhere(&open, &[SOURCE], 0.0);
     assert_eq!(beside.assumed_source, None);
     assert_eq!(beside.source_places, None);
 
-    let named = derived_elsewhere(&[("7", 700)], 0.0);
+    let named = derived_elsewhere(&[("7", 700)], &[SOURCE], 0.0);
     let source = named.resolved_source.as_ref().expect("the named edge");
     assert_eq!(
         (source.slot, source.brep_source.as_deref()),
@@ -599,6 +604,27 @@ fn a_source_in_the_component_of_the_second_locator_keeps_the_two_places() {
     );
     let places = named.source_places.as_ref().expect("the two places");
     assert_eq!(keys(places), [vec![OWN_KEY], vec![SOURCE_KEY]]);
+    assert!(!places.assumed);
+}
+
+#[test]
+fn a_member_that_names_another_component_than_the_second_locator_keeps_no_places() {
+    let named = derived_elsewhere(&[("7", 700)], &[super::NO_COMPONENT], 0.0);
+    let source = named.resolved_source.as_ref().expect("the named edge");
+    assert_eq!(source.brep_source.as_deref(), Some("copy.smbh"));
+    assert_eq!(named.source_places, None);
+
+    let solved = derived_elsewhere(&[("9", 600), ("1", 500)], &[super::NO_COMPONENT], 20.0);
+    assert_eq!(solved.assumed_source, None);
+    assert_eq!(solved.source_places, None);
+}
+
+#[test]
+fn a_member_without_one_context_leaves_the_component_of_the_source_assumed() {
+    let named = derived_elsewhere(&[("7", 700)], &[SOURCE, SOURCE], 0.0);
+    let places = named.source_places.as_ref().expect("the two places");
+    assert_eq!(keys(places), [vec![OWN_KEY], vec![SOURCE_KEY]]);
+    assert!(places.assumed);
 }
 
 #[test]

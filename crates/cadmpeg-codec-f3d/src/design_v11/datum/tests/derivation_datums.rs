@@ -125,6 +125,24 @@ fn a_work_plane_of_the_document_is_in_the_root_component() {
 }
 
 #[test]
+fn an_origin_entity_of_the_root_component_is_in_the_scope_that_the_sketch_resolves_in() {
+    let root_xz = u32::try_from(ROOT_XZ).unwrap();
+    let named = Some((principal(PrincipalEntity::XzPlane), None));
+
+    let mut of_document = document(false, ROOT_UUID);
+    of_document.records.design_parameter_scopes[0].product_owner =
+        Some(cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner::Document);
+    assert_eq!(entity(&of_document, root_xz), named);
+    let point = Some((principal(PrincipalEntity::Origin), None));
+    assert_eq!(entity(&of_document, ROOT_POINT), point);
+
+    // A feature of an archive member states no component.
+    let mut of_member = document(true, ROOT_UUID);
+    of_member.component = None;
+    assert_eq!(entity(&of_member, root_xz), named);
+}
+
+#[test]
 fn a_work_axis_and_a_work_point_are_sources() {
     const DATUM: u32 = 46;
     for kind in [DesignFeatureKind::WorkAxis, DesignFeatureKind::WorkPoint] {

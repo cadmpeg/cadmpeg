@@ -531,6 +531,7 @@ fn an_assumed_source_in_another_occurrence_needs_the_context_of_its_pick() {
             derivation.source_places = Some(SketchDerivationPlaces {
                 own: place(&[]),
                 source: place(source),
+                assumed: false,
             });
         });
         assert_eq!(found.resolved.is_some(), bound, "{source:?} {in_context}");
