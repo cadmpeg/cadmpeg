@@ -405,14 +405,7 @@ fn archive(
         }
         None => &current_run,
     };
-    let class = if earlier.is_some() {
-        // The type rows of the records and of the timeline precede the scope.
-        let class = stream.first_class + TYPES.len() + 1;
-        class.to_string().as_bytes().try_into().expect("class tag")
-    } else {
-        *b"268"
-    };
-    let scope = scope(count, &stream.references, class, flag_run);
+    let scope = scope(count, &stream.references, *b"268", flag_run);
     stream.bytes.extend_from_slice(&scope);
     for (place, (guid, entities)) in TYPES.into_iter().zip(&stream.entities).enumerate() {
         let (guid, version) = match earlier {
@@ -431,13 +424,17 @@ fn archive(
     );
     types.push(TIMELINE_TYPE);
     if earlier.is_some() {
-        types.push((
-            crate::design::decode::scopes::fillet_set::SCOPE_TYPE_GUID,
+        let row = types
+            .iter_mut()
+            .find(|(.., entities)| *entities == [SCOPE_ENTITY])
+            .expect("the type row of the scope");
+        *row = (
+            "A07D5F17-68CB-464D-9935-BF68E98A865F",
             BASE_TYPE,
             2,
             "Fusion",
             &[SCOPE_ENTITY],
-        ));
+        );
     }
     if edge_past_a_position {
         types.push((
