@@ -210,7 +210,7 @@ fn decode_scanned(
     if let Some(root) = decoded.ir.state_root_definition(
         ctx,
         root_definition_id(),
-        cadmpeg_ir::products::ExternalDocument::default(),
+        cadmpeg_ir::ExternalDocument::default(),
     )? {
         if let Some(current) = &current {
             root.bodies.retain(|body| current.contains(body));
@@ -2491,7 +2491,7 @@ fn push_display_meshes_with_schedule(
             let invalid = |error: &dyn std::fmt::Display| {
                 CodecError::malformed(format_args!("invalid display tessellation: {error}"))
             };
-            let built = cadmpeg_ir::tessellation::TessellationId::mint(id.clone())
+            let built = cadmpeg_ir::ids::TessellationId::mint(id.clone())
                 .map_err(|error| invalid(&error))
                 .and_then(|tessellation_id| {
                     let tessellation = face

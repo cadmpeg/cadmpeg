@@ -102,7 +102,8 @@ fn placed_body_caps_are_compared_in_model_space() {
 
 #[test]
 fn bounded_planar_meshes_supply_finite_cap_witnesses() {
-    use cadmpeg_ir::tessellation::{Tessellation, TessellationId, TessellationMesh};
+    use cadmpeg_ir::ids::TessellationId;
+    use cadmpeg_ir::tessellation::{Tessellation, TessellationMesh};
     let mut ir = model();
     ir.geometry.loops.clear();
     ir.geometry.coedges.clear();
@@ -158,7 +159,8 @@ fn bounded_planar_meshes_supply_finite_cap_witnesses() {
 
 #[test]
 fn mesh_work_counts_each_face_and_triangle_vertex() {
-    use cadmpeg_ir::tessellation::{Tessellation, TessellationId, TessellationMesh};
+    use cadmpeg_ir::ids::TessellationId;
+    use cadmpeg_ir::tessellation::{Tessellation, TessellationMesh};
     let mut ir = model();
     let mut mesh = Tessellation::new(
         mint::<TessellationId>("synthetic:travel:mesh#shared"),

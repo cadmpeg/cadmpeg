@@ -6,7 +6,8 @@ use cadmpeg_core::decode::{
     DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ResourceDimension,
 };
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::appearance::{AppearancePrecedence, AppearanceTarget};
+use cadmpeg_ir::appearance::AppearanceTarget;
+use cadmpeg_ir::design::configuration::AppearancePrecedence;
 use cadmpeg_ir::design::container::{Container, UnorderedKind};
 use cadmpeg_ir::ids::{BodyId, FaceId, Identity, ShellId, SurfaceId};
 use cadmpeg_ir::topology::{Body, BodyKind, Face, Sense};

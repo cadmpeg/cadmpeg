@@ -8,8 +8,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::AppearanceTarget;
 use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::TessellationId;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
-use cadmpeg_ir::tessellation::{Meshed, TessellationId};
+use cadmpeg_ir::tessellation::Meshed;
 use cadmpeg_ir::topology::owners::EntityOwners;
 
 use super::super::{named_parameter, RecordExt, ValueExt};

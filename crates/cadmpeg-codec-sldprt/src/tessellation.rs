@@ -157,7 +157,7 @@ impl Mesh {
 
     pub(crate) fn into_tessellation(
         self,
-        id: cadmpeg_ir::tessellation::TessellationId,
+        id: cadmpeg_ir::ids::TessellationId,
     ) -> Result<cadmpeg_ir::tessellation::Tessellation, cadmpeg_ir::tessellation::TessellationError>
     {
         cadmpeg_ir::tessellation::Tessellation::new(id, self.mesh, self.channels)
@@ -1141,7 +1141,7 @@ pub(crate) fn assign_unique_surface_owners(
     ir: &mut CadIr,
     stored: &HashSet<BodyId>,
     losses: &mut Vec<LossNote>,
-) -> Result<Vec<cadmpeg_ir::tessellation::TessellationId>, cadmpeg_core::CodecError> {
+) -> Result<Vec<cadmpeg_ir::ids::TessellationId>, cadmpeg_core::CodecError> {
     let work_limit = tessellation_owner_work_limit(tessellation_owner_rows(ir));
     assign_unique_surface_owners_with_workers(
         ctx,
@@ -1160,7 +1160,7 @@ fn assign_unique_surface_owners_with_workers(
     losses: &mut Vec<LossNote>,
     work_limit: usize,
     workers: usize,
-) -> Result<Vec<cadmpeg_ir::tessellation::TessellationId>, cadmpeg_core::CodecError> {
+) -> Result<Vec<cadmpeg_ir::ids::TessellationId>, cadmpeg_core::CodecError> {
     if !ir.model.tessellations.iter().any(needs_surface_owner) {
         return Ok(Vec::new());
     }
@@ -1232,7 +1232,7 @@ fn assign_unique_surface_owners_with_workers(
     let mut capped = 0usize;
     let apply_match = |mesh: &mut cadmpeg_ir::tessellation::Tessellation,
                        matched: MeshOwnerMatch,
-                       assigned: &mut Vec<cadmpeg_ir::tessellation::TessellationId>|
+                       assigned: &mut Vec<cadmpeg_ir::ids::TessellationId>|
      -> Result<(), cadmpeg_core::CodecError> {
         let MeshOwnerMatch::Matched {
             candidate_index,
@@ -1708,7 +1708,7 @@ pub(crate) fn assign_persistent_owners(
     face_identities: &[(FaceId, PersistentFaceIdentity)],
     bindings: &[PersistentFaceBinding],
     stored: &HashSet<BodyId>,
-) -> Vec<cadmpeg_ir::tessellation::TessellationId> {
+) -> Vec<cadmpeg_ir::ids::TessellationId> {
     let face_bodies = ir.geometry.body_owners().of_faces(&ir.geometry.faces);
     let faces_by_identity = unique_by_key(
         face_identities
@@ -1732,7 +1732,7 @@ pub(crate) fn assign_face_key_owners(
     face_keys: &[(FaceId, u32)],
     bindings: &[FaceKeyBinding],
     stored: &HashSet<BodyId>,
-) -> Vec<cadmpeg_ir::tessellation::TessellationId> {
+) -> Vec<cadmpeg_ir::ids::TessellationId> {
     let face_bodies = ir.geometry.body_owners().of_faces(&ir.geometry.faces);
     let faces_by_key = unique_by_key(
         face_keys
@@ -1765,7 +1765,7 @@ fn assign_owners<'a>(
     meshes: &mut [cadmpeg_ir::tessellation::Tessellation],
     face_bodies: &FaceBodies<'_>,
     face_of: impl Fn(&str) -> Option<&'a FaceId>,
-) -> Vec<cadmpeg_ir::tessellation::TessellationId> {
+) -> Vec<cadmpeg_ir::ids::TessellationId> {
     let mut assigned = Vec::new();
     for mesh in meshes {
         if !matches!(mesh.of, cadmpeg_ir::tessellation::Meshed::Unresolved) {
