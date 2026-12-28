@@ -5,7 +5,7 @@ use super::curves::compact_bounded_curve_tangent;
 use super::endpoints::coordinate_rosters::CoordinateRosters;
 use super::endpoints::{
     compact_indexed_curve_endpoint_indices, extended_wide_horizontal_relation_endpoint_indices,
-    marker_is_selected_construction_line, roster_curve_endpoint_markers, sorted_markers,
+    feature_roster, marker_is_selected_construction_line, roster_curve_endpoint_markers,
     wide_indexed_curve_endpoint_indices,
 };
 use super::grid::{native_cell, QUANTUM};
@@ -1393,7 +1393,7 @@ fn profile_roster_implicit_axis_endpoints<'a>(
         }
     }
     if let [end] = selected_endpoints.as_slice() {
-        let owned = sorted_markers(markers.iter().copied(), Some(profile_native), |_| true);
+        let owned = feature_roster(markers.iter().copied(), Some(profile_native));
         if let Some(start) = owned
             .windows(2)
             .find_map(|pair| (pair[1].id() == end.id()).then_some(pair[0]))

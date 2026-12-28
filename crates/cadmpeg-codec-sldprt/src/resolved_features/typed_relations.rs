@@ -1,12 +1,14 @@
 //! Typed marker relation definitions and geometry predicates.
 
-use super::curve_cells::{curve_body, identity, marker_locus, wide_curve_body, CurveHead, Locus};
+use super::curve_cells::{
+    construction_line_head, curve_body, identity, marker_locus, wide_curve_body, CurveHead, Locus,
+};
 use super::curves::compact_bounded_curve_tangent;
 use super::endpoints::{
     compact_indexed_curve_endpoint_indices, compact_indexed_curve_record_end,
     compact_legacy_code_one_line_endpoint_indices, extended_compact_indexed_curve_endpoint_indices,
     extended_direct_object_line_endpoint_ids, extended_shifted_construction_line_endpoint_indices,
-    legacy_marker104_arc_center, legacy_terminal_profile_endpoint_offset,
+    feature_roster, legacy_marker104_arc_center, legacy_terminal_profile_endpoint_offset,
     marker_profile_curve_role, point_roster, roster_curve_endpoint_markers, sole_point_marker,
     sorted_markers, wide_indexed_curve_endpoint_indices, wide_indexed_curve_record_is_complete,
     CompactIndexedCurveRecordEnd,
@@ -1470,11 +1472,7 @@ pub(super) fn marker_curve_endpoint_markers_with<'a>(
     });
     if let Some((offset, indices)) = shifted {
         let endpoints = if payload.get(offset + 72..offset + 76) == Some(&[0; 4]) {
-            let owned = sorted_markers(
-                markers.iter().copied(),
-                curve.feature_ref.as_deref(),
-                |_| true,
-            );
+            let owned = feature_roster(markers.iter().copied(), curve.feature_ref.as_deref());
             let selected = indices.into_iter().filter_map(|index| {
                 let index = usize::try_from(index).ok()?.checked_sub(1)?;
                 owned.get(index).copied().filter(|marker| {
@@ -1685,7 +1683,7 @@ fn extended_wide_selected_axis_endpoints<'a>(
         let offset = usize::try_from(curve.offset()).ok()?;
         if curve.kind() != SketchInputKind::LineOrCircle
             || !marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
-            || CurveHead::at(payload, offset) != Some(CurveHead(2, Locus::Profile, 2, 0, 0x0c))
+            || !construction_line_head(payload, offset)
             || !wide_curve_body(payload, offset, 0)
             || payload.get(offset + 39..offset + 48) != Some(&[0; 9])
             || payload.get(offset + 80..offset + 84) != Some(&[0x00, 0x00, 0x02, 0x00])

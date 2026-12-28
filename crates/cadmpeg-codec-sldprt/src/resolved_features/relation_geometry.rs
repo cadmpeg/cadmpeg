@@ -3,7 +3,8 @@
 use super::curve_cells::{marker_locus, Locus};
 use super::curves::slot_curve_and_center_indices;
 use super::endpoints::{
-    inferred_point_coordinates_by_index, legacy_undetailed_profile_line, sorted_markers,
+    feature_roster, inferred_point_coordinates_by_index, legacy_undetailed_profile_line,
+    sorted_markers,
 };
 use super::grid::{located, native_cell, quantize, GridPoint, QUANTUM};
 use super::markers::{marker_native_code, spatial_relation_marker_coordinates};
@@ -280,8 +281,7 @@ fn spatial_relation_point_line_entities(
         ParameterValue::Length(length) => length.get().abs(),
         _ => return None,
     };
-    let feature_markers =
-        sorted_markers(&lane.sketch_entities, Some(&relation.feature_ref), |_| true);
+    let feature_markers = feature_roster(&lane.sketch_entities, Some(&relation.feature_ref));
     let point_markers = feature_markers
         .iter()
         .filter_map(|marker| {
@@ -2084,7 +2084,7 @@ fn declared_entity_handle_declared_child_pairs<'a>(
     lane: &'a FeatureInputLane,
     feature: &str,
 ) -> Vec<[&'a SketchInputEntity; 2]> {
-    let feature_markers = sorted_markers(lane.sketch_entities.iter(), Some(feature), |_| true);
+    let feature_markers = feature_roster(lane.sketch_entities.iter(), Some(feature));
     let markers = sorted_markers(feature_markers.iter().copied(), Some(feature), |marker| {
         marker.coordinates_m.is_some()
             && matches!(

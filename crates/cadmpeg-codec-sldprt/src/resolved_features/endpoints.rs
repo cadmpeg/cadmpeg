@@ -4,9 +4,9 @@ pub(super) mod coordinate_rosters;
 use coordinate_rosters::{is_placed_locus, CoordinateRosterSource};
 
 use super::curve_cells::{
-    counted_or_repeated_identity, curve_body, distinct_identities, identity, is_identity,
-    marker_locus, repeated_identity, shorter_head_locus, wide_curve_body, zero_selector_record,
-    ArcTail, CurveHead, Locus,
+    construction_line_head, counted_or_repeated_identity, curve_body, distinct_identities,
+    identity, is_identity, marker_locus, repeated_identity, shorter_head_locus, wide_curve_body,
+    zero_selector_record, ArcTail, CurveHead, Locus,
 };
 use super::curves::compact_bounded_curve_tangent;
 use super::dimensions::compact_legacy_radial_circle_index;
@@ -684,7 +684,7 @@ fn extended_terminal_84_construction_line_endpoint_markers<'a>(
         return Vec::new();
     };
     if !marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
-        || CurveHead::at(payload, offset) != Some(CurveHead(2, Locus::Profile, 2, 0, 0x0c))
+        || !construction_line_head(payload, offset)
         || !curve_body(payload, offset, 56, 0)
         || payload.get(offset + 72..offset + 80)
             != Some(&[0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00])
@@ -712,7 +712,7 @@ pub(super) fn extended_wide_construction_line_roster_indices(
     offset: usize,
 ) -> Option<[usize; 2]> {
     if !marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
-        || CurveHead::at(payload, offset) != Some(CurveHead(2, Locus::Profile, 2, 0, 0x0c))
+        || !construction_line_head(payload, offset)
         || !wide_curve_body(payload, offset, 0)
         || identity(payload, offset + 88).is_none()
         || !sketch_marker_follows(payload, offset, 92)
@@ -1175,7 +1175,7 @@ fn compact_complete_marker_roster_pair<'a>(
         u16_pair(payload, offset + 56).filter(|[first, second]| first != second)
     })();
     let [first, second] = raw?.map(|index| usize::from(index).checked_sub(usize::from(one_based)));
-    let [first, second] = roster_ends(source, curve, [first?, second?], |_| true);
+    let [first, second] = roster_pair(source, curve, [first?, second?]);
     Some([first?, second?])
 }
 
@@ -1276,7 +1276,7 @@ fn legacy_relation_continuation_marker_pair<'a>(
         u16_pair(payload, offset + legacy_140_relation::ENDPOINT_FIRST)
             .filter(|[first, second]| first != second)
     })();
-    let [first, second] = roster_ends(source, curve, raw?.map(usize::from), |_| true);
+    let [first, second] = roster_pair(source, curve, raw?.map(usize::from));
     Some([first?, second?])
 }
 
@@ -2760,6 +2760,14 @@ pub(super) fn sorted_markers<'a>(
     markers
 }
 
+/// The markers of `feature`, in stored order.
+pub(super) fn feature_roster<'a>(
+    markers: impl IntoIterator<Item = &'a SketchInputEntity>,
+    feature: Option<&str>,
+) -> Vec<&'a SketchInputEntity> {
+    sorted_markers(markers, feature, |_| true)
+}
+
 /// The markers at two places of all markers of the feature of `curve`, where
 /// `keep` accepts them.
 fn roster_ends<'a>(
@@ -2771,6 +2779,15 @@ fn roster_ends<'a>(
     source.with_roster(curve, true, |roster| {
         places.map(|place| roster.get(place).copied().filter(|marker| keep(marker)))
     })
+}
+
+/// The markers at two places of all markers of the feature of `curve`.
+fn roster_pair<'a>(
+    source: &(impl CoordinateRosterSource<'a> + ?Sized),
+    curve: &SketchInputEntity,
+    places: [usize; 2],
+) -> [Option<&'a SketchInputEntity>; 2] {
+    roster_ends(source, curve, places, |_| true)
 }
 
 fn u16_pair(payload: &[u8], at: usize) -> Option<[u16; 2]> {
@@ -3189,15 +3206,12 @@ fn extended_compact_84_construction_line_endpoint_indices(
     payload: &[u8],
     offset: usize,
 ) -> Option<[u32; 2]> {
+    let compact_body = zero_selector_record(payload, offset, 56, &[0x00, 0x00, 0x00, 0x00])
+        || zero_selector_record(payload, offset, 56, &[0x00, 0x00, 0x01, 0x00]);
     if !marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
-        || CurveHead::at(payload, offset) != Some(CurveHead(2, Locus::Profile, 2, 0, 0x0c))
-        || !curve_body(payload, offset, 56, 0)
-        || payload.get(offset + 56..offset + 64) != Some(&[0x00, 0x00, 0x01, 0x00, 0, 0, 0, 0])
-        || !matches!(
-            payload.get(offset + 72..offset + 76),
-            Some([0x00, 0x00, 0x00 | 0x01, 0x00])
-        )
-        || !sketch_marker_follows(payload, offset, 84)
+        || !construction_line_head(payload, offset)
+        || payload.get(offset + 56..offset + 60) != Some(&[0x00, 0x00, 0x01, 0x00])
+        || !compact_body
     {
         return None;
     }
@@ -3213,16 +3227,9 @@ pub(super) fn extended_shifted_construction_line_endpoint_indices(
     offset: usize,
 ) -> Option<[u32; 2]> {
     if !marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
-        || CurveHead::at(payload, offset) != Some(CurveHead(2, Locus::Profile, 2, 0, 0x0c))
+        || !construction_line_head(payload, offset)
         || !curve_body(payload, offset, 56, 0)
         || payload.get(offset + 39..offset + 48) != Some(&[0; 9])
-        || payload
-            .get(offset + 56..offset + 58)
-            .is_none_or(|endpoint| endpoint == [0; 2] || endpoint == [0xff; 2])
-        || payload
-            .get(offset + 58..offset + 60)
-            .is_none_or(|endpoint| endpoint == [0; 2] || endpoint == [0xff; 2])
-        || payload.get(offset + 56..offset + 58) == payload.get(offset + 58..offset + 60)
         || !matches!(
             payload.get(offset + 72..offset + 76),
             Some([0x00, 0x00, 0x00 | 0x02, 0x00])
@@ -3240,7 +3247,7 @@ pub(super) fn extended_shifted_construction_line_endpoint_indices(
     if !valid_next_object_index {
         return None;
     }
-    distinct_u16_endpoints(payload, offset, [56, 58], |_| true)
+    distinct_u16_endpoints(payload, offset, [56, 58], |id| id != 0 && id != u16::MAX)
 }
 
 pub(super) fn extended_geometry_locus_construction_line_endpoint_indices(
@@ -4111,7 +4118,7 @@ fn legacy_compact_84_construction_line_endpoint_indices(
             != Some(&[0x00, 0x00, 0x80, 0xbf])
         || payload.get(offset + legacy_84::NATIVE_KIND + 4..offset + legacy_84::PROFILE_LOCUS)
             != Some(&[0; 2])
-        || CurveHead::at(payload, offset) != Some(CurveHead(2, Locus::Profile, 2, 0, 0x0c))
+        || !construction_line_head(payload, offset)
         || !curve_body(payload, offset, 56, 0)
         || payload.get(offset + legacy_84::SELECTOR + 8..offset + legacy_84::STATE_VALUE)
             != Some(&[0; 9])
