@@ -1244,6 +1244,17 @@ enum ExpectedKind {
     Any,
 }
 
+impl ExpectedKind {
+    const fn of_seeds(self, rule: &SelectionRule) -> Self {
+        match rule {
+            SelectionRule::Of {
+                kind: NameKind::Edge | NameKind::Body,
+            } => Self::Face,
+            _ => self,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EntityKind {
     Body,
@@ -4228,32 +4239,20 @@ impl FeatureWalker<'_, '_> {
                         .flatten(),
                 };
                 for (t, term) in terms.iter_mut().enumerate() {
-                    let seed_kind = match term.rule {
-                        SelectionRule::Of {
-                            kind: NameKind::Edge,
-                        } => ExpectedKind::Face,
-                        _ => expected,
-                    };
                     self.resolve_members(
                         &stored,
                         &format!("value.{at}.picks.value.terms.{t}.seeds"),
                         &mut term.seeds,
-                        seed_kind,
+                        expected.of_seeds(&term.rule),
                         asm_slot_direct,
                     );
                 }
                 for (t, term) in excluded.iter_mut().enumerate() {
-                    let seed_kind = match term.rule {
-                        SelectionRule::Of {
-                            kind: NameKind::Edge,
-                        } => ExpectedKind::Face,
-                        _ => expected,
-                    };
                     self.resolve_members(
                         &stored,
                         &format!("value.{at}.picks.value.excluded.{t}.seeds"),
                         &mut term.seeds,
-                        seed_kind,
+                        expected.of_seeds(&term.rule),
                         asm_slot_direct,
                     );
                 }

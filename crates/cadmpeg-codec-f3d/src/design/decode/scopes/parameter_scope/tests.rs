@@ -178,6 +178,49 @@ fn a_frame_length_inside_a_payload_does_not_make_two_envelopes_differ() {
     ));
 }
 
+/// The body group of a Scale can read by the shared readers alone. That does not
+/// change which of two envelopes is kept.
+#[test]
+fn two_scale_envelopes_compare_by_the_layout_beside_a_plain_group() {
+    use cadmpeg_f3d_native::records::feature::body_ops::{
+        DesignScaleFactors, DesignScaleOperation,
+    };
+    use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+    let scale = |assumed_layout, assumed_beside_plain_group| {
+        let operation = DesignScaleOperation {
+            body_group_record_index: 102,
+            further_body_group_record_indices: Vec::new(),
+            center_record_index: 105,
+            center_position: None,
+            factors: DesignScaleFactors::Uniform {
+                factor: cadmpeg_ir::scalar::PositiveReal::new(2.0).unwrap(),
+                offset: 40,
+            },
+            matrix_offset: None,
+            assumed_layout,
+            assumed_beside_plain_group,
+        };
+        let payload = DesignScopePayload::Scale(Some(operation));
+        DesignParameterScope::try_empty("stream:scope", payload, 100).unwrap()
+    };
+    for (left, right, expected) in [
+        (
+            scale(false, true),
+            scale(true, true),
+            super::EnvelopeComparison::Equivalent,
+        ),
+        (
+            scale(true, false),
+            scale(true, true),
+            super::EnvelopeComparison::Different,
+        ),
+    ] {
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let compared = super::compare_scope_variant_payloads(&ctx, &left, &right).unwrap();
+        assert_eq!(compared, expected);
+    }
+}
+
 #[test]
 fn another_stored_distance_makes_two_extrude_envelopes_differ() {
     use cadmpeg_f3d_native::records::feature::fixed_parameters::{

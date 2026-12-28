@@ -28,6 +28,8 @@ default = [
   "edrawings",
   "f3d",
   "fcstd",
+  "idf",
+  "idx",
   "ifc",
   "iges",
   "inventor",
@@ -35,6 +37,7 @@ default = [
   "jt",
   "nx",
   "onshape",
+  "openscad",
   "plasticity",
   "pln",
   "prc",
@@ -50,6 +53,7 @@ default = [
   "solidcraft",
   "solidedge",
   "step",
+  "u3d",
   "usd",
   "vwx",
   "wire",
@@ -72,6 +76,8 @@ dxf = ["_reader", "dep:cadmpeg-codec-dxf"]
 edrawings = ["_reader", "dep:cadmpeg-codec-edrawings"]
 f3d = ["_binary", "dep:cadmpeg-codec-f3d"]
 fcstd = ["_binary", "dep:cadmpeg-codec-freecad"]
+idf = ["_reader", "dep:cadmpeg-codec-idf"]
+idx = ["_reader", "dep:cadmpeg-codec-idx"]
 ifc = ["_reader", "dep:cadmpeg-codec-ifc"]
 iges = ["_writer", "dep:cadmpeg-codec-iges"]
 inventor = ["_reader", "dep:cadmpeg-codec-inventor"]
@@ -79,6 +85,7 @@ ironcad = ["_reader", "dep:cadmpeg-codec-ironcad"]
 jt = ["_reader", "dep:cadmpeg-codec-jt"]
 nx = ["_reader", "dep:cadmpeg-codec-nx"]
 onshape = ["_reader", "dep:cadmpeg-codec-onshape", "step"]
+openscad = ["_reader", "dep:cadmpeg-codec-openscad"]
 plasticity = ["_reader", "dep:cadmpeg-codec-plasticity"]
 pln = ["_reader", "dep:cadmpeg-codec-pln"]
 prc = ["_reader", "dep:cadmpeg-codec-prc"]
@@ -94,6 +101,7 @@ slvs = ["_reader", "dep:cadmpeg-codec-slvs"]
 solidcraft = ["_binary", "dep:cadmpeg-codec-solidcraft"]
 solidedge = ["_reader", "dep:cadmpeg-codec-solidedge"]
 step = ["_writer", "dep:cadmpeg-codec-step"]
+u3d = ["_reader", "dep:cadmpeg-codec-u3d"]
 usd = ["_writer", "dep:cadmpeg-codec-usd"]
 vwx = ["_reader", "dep:cadmpeg-codec-vwx"]
 wire = ["_reader", "dep:cadmpeg-codec-wire"]
@@ -129,6 +137,8 @@ cadmpeg-codec-dxf = { workspace = true, optional = true }
 cadmpeg-codec-edrawings = { workspace = true, optional = true }
 cadmpeg-codec-f3d = { workspace = true, optional = true }
 cadmpeg-codec-freecad = { workspace = true, optional = true }
+cadmpeg-codec-idf = { workspace = true, optional = true }
+cadmpeg-codec-idx = { workspace = true, optional = true }
 cadmpeg-codec-ifc = { workspace = true, optional = true }
 cadmpeg-codec-iges = { workspace = true, optional = true }
 cadmpeg-codec-inventor = { workspace = true, optional = true }
@@ -136,6 +146,7 @@ cadmpeg-codec-ironcad = { workspace = true, optional = true }
 cadmpeg-codec-jt = { workspace = true, optional = true }
 cadmpeg-codec-nx = { workspace = true, optional = true }
 cadmpeg-codec-onshape = { workspace = true, optional = true }
+cadmpeg-codec-openscad = { workspace = true, optional = true }
 cadmpeg-codec-plasticity = { workspace = true, optional = true }
 cadmpeg-codec-pln = { workspace = true, optional = true }
 cadmpeg-codec-prc = { workspace = true, optional = true }
@@ -151,6 +162,7 @@ cadmpeg-codec-slvs = { workspace = true, optional = true }
 cadmpeg-codec-solidcraft = { workspace = true, optional = true }
 cadmpeg-codec-solidedge = { workspace = true, optional = true }
 cadmpeg-codec-step = { workspace = true, optional = true }
+cadmpeg-codec-u3d = { workspace = true, optional = true }
 cadmpeg-codec-usd = { workspace = true, optional = true }
 cadmpeg-codec-vwx = { workspace = true, optional = true }
 cadmpeg-codec-wire = { workspace = true, optional = true }

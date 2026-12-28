@@ -385,11 +385,17 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
     let prc = synthetic_prc_seed()?;
     write_seed("seeds/prc_codec", "minimal", &prc)?;
     write_seed("seeds/prc_codec", "pdf3d", &synthetic_3d_pdf_seed(&prc))?;
+    let u3d = synthetic_u3d_seed();
+    write_seed("seeds/u3d_codec", "minimal", &u3d)?;
+    write_seed("seeds/u3d_codec", "pdf3d", &synthetic_u3d_3d_pdf_seed(&u3d))?;
     write_seed("seeds/rvt_codec", "minimal", &synthetic_rvt_seed()?)?;
     write_seed("seeds/jt_codec", "minimal", &synthetic_jt_seed()?)?;
     write_seed("seeds/dwg_codec", "minimal", &synthetic_dwg_seed())?;
     write_seed("seeds/dwf_codec", "minimal", &synthetic_dwf_seed()?)?;
     write_seed("seeds/ifc_codec", "minimal", &synthetic_ifc_seed())?;
+    write_seed("seeds/idf_codec", "minimal", &synthetic_idf_seed())?;
+
+    write_seed("seeds/idx_codec", "minimal", &synthetic_idx_seed())?;
     write_seed("seeds/onshape_codec", "minimal", &synthetic_onshape_seed()?)?;
     write_seed("seeds/xt_codec", "minimal", SYNTHETIC_XT_SEED)?;
     write_seed("seeds/xt_codec", "cube", &synthetic_xt_cube()?)?;
@@ -438,6 +444,11 @@ fn generate_inventor_submodule_seeds() -> Result<(), SeedError> {
     write_seed("seeds/dxf_codec", "minimal", &synthetic_dxf_seed())?;
     write_seed("seeds/pln_codec", "minimal", &synthetic_pln_seed())?;
     write_seed("seeds/slvs_codec", "minimal", &synthetic_slvs_seed())?;
+    write_seed(
+        "seeds/openscad_codec",
+        "minimal",
+        &synthetic_openscad_seed(),
+    )?;
     write_seed("seeds/compound_snapshot", "minimal", &cfb)?;
     write_seed(
         "seeds/inventor_database",
@@ -1154,6 +1165,63 @@ fn synthetic_3d_pdf_seed(prc: &[u8]) -> Vec<u8> {
     pdf
 }
 
+fn synthetic_u3d_seed() -> Vec<u8> {
+    // Minimal ECMA-363 File Header Block (no-compression + defined-units = 0x0c,
+    // 32-byte data section, 0.001 m/unit) followed by a 1-triangle CLOD Base Mesh
+    // Continuation block (0xFFFFFF3B).
+    let mut mesh_data = Vec::new();
+    push_u16(&mut mesh_data, 3);
+    mesh_data.extend_from_slice(b"Tri");
+    push_u32(&mut mesh_data, 0); // chain index
+    push_u32(&mut mesh_data, 1); // base face count
+    push_u32(&mut mesh_data, 3); // base position count
+    push_u32(&mut mesh_data, 0); // base normal count
+    push_u32(&mut mesh_data, 0); // diffuse
+    push_u32(&mut mesh_data, 0); // specular
+    push_u32(&mut mesh_data, 0); // texcoord
+    for coord in [0.0_f32, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0, 0.0] {
+        mesh_data.extend_from_slice(&coord.to_le_bytes());
+    }
+    for word in [0_u32, 0, 1, 2] {
+        push_u32(&mut mesh_data, word);
+    }
+
+    let mut mesh_block = Vec::new();
+    push_u32(&mut mesh_block, 0xFFFF_FF3B);
+    push_u32(&mut mesh_block, u32::try_from(mesh_data.len()).unwrap_or(0));
+    push_u32(&mut mesh_block, 0);
+    mesh_block.extend_from_slice(&mesh_data);
+    while !mesh_block.len().is_multiple_of(4) {
+        mesh_block.push(0);
+    }
+
+    let header_len: usize = 12 + 32;
+    let total_len = header_len + mesh_block.len();
+    let mut out = Vec::with_capacity(total_len);
+    out.extend_from_slice(b"U3D\0");
+    push_u32(&mut out, 32); // data_size
+    push_u32(&mut out, 0); // meta_size
+    out.extend_from_slice(&0_i16.to_le_bytes()); // major
+    out.extend_from_slice(&0_i16.to_le_bytes()); // minor
+    push_u32(&mut out, 0x0000_000c); // no-compression + defined-units
+    push_u32(&mut out, u32::try_from(header_len).unwrap_or(44));
+    out.extend_from_slice(&(u64::try_from(total_len).unwrap_or(44)).to_le_bytes());
+    push_u32(&mut out, 106); // UTF-8
+    out.extend_from_slice(&0.001_f64.to_le_bytes()); // mm
+    out.extend_from_slice(&mesh_block);
+    out
+}
+
+fn synthetic_u3d_3d_pdf_seed(u3d: &[u8]) -> Vec<u8> {
+    let mut pdf = Vec::new();
+    pdf.extend_from_slice(b"%PDF-1.7\n1 0 obj\n<< /Type /3D /Subtype /U3D /Length ");
+    pdf.extend_from_slice(u3d.len().to_string().as_bytes());
+    pdf.extend_from_slice(b" >>\nstream\n");
+    pdf.extend_from_slice(u3d);
+    pdf.extend_from_slice(b"\nendstream\nendobj\n%%EOF\n");
+    pdf
+}
+
 fn synthetic_dwg_seed() -> Vec<u8> {
     // Minimal valid AC1015 (AutoCAD 2000) header with 3 section locators, CRC-16, and sentinel.
     const LOCATOR_COUNT: usize = 3;
@@ -1841,4 +1909,67 @@ fn synthetic_pln_seed() -> Vec<u8> {
     file[0x3B..0x3F].copy_from_slice(&0x14_u32.to_le_bytes());
     file[0x3F..0x43].copy_from_slice(&0x8236_u32.to_le_bytes());
     file
+}
+
+fn synthetic_idf_seed() -> Vec<u8> {
+    concat!(
+        ".HEADER\n",
+        "BOARD_FILE 3.0 \"FuzzECAD\" 2026/01/01.00:00:00 1\n",
+        "\"SEED_BRD\" MM\n",
+        ".END_HEADER\n",
+        ".BOARD_OUTLINE\n",
+        "MCAD\n",
+        "1.6\n",
+        "0 0.0 0.0 0.0\n",
+        "0 20.0 0.0 0.0\n",
+        "0 20.0 10.0 0.0\n",
+        "0 0.0 10.0 0.0\n",
+        "0 0.0 0.0 0.0\n",
+        ".END_BOARD_OUTLINE\n",
+        ".DRILLED_HOLES\n",
+        "1.0 5.0 5.0 PTH BOARD VIA ECAD\n",
+        ".END_DRILLED_HOLES\n",
+        ".PLACEMENT\n",
+        "\"R0603\" \"RES10K\" \"R1\"\n",
+        "10.0 5.0 0.0 0.0 TOP PLACED\n",
+        ".END_PLACEMENT\n",
+    )
+    .as_bytes()
+    .to_vec()
+}
+
+fn synthetic_idx_seed() -> Vec<u8> {
+    concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+        "<foundation:EDMDDataSet xmlns:foundation=\"http://www.prostep.org/EDMD/Foundation\" ",
+        "xmlns:pdm=\"http://www.prostep.org/EDMD/PDM\" ",
+        "xmlns:d2=\"http://www.prostep.org/EDMD/D2\" ",
+        "xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">\n",
+        "  <foundation:Header>\n",
+        "    <foundation:Version>4.5</foundation:Version>\n",
+        "    <foundation:GlobalUnitLength>UNIT_MM</foundation:GlobalUnitLength>\n",
+        "  </foundation:Header>\n",
+        "  <foundation:Body>\n",
+        "    <d2:CurveSet2d id=\"CS1\" xsi:type=\"d2:EDMDCurveSet2d\">\n",
+        "      <d2:LowerBound>0.0</d2:LowerBound>\n",
+        "      <d2:UpperBound>1.6</d2:UpperBound>\n",
+        "      <d2:DetailedGeometricModelElement xsi:type=\"d2:EDMDPolyLine\" Closed=\"true\">\n",
+        "        <d2:Point><d2:X>0</d2:X><d2:Y>0</d2:Y></d2:Point>\n",
+        "        <d2:Point><d2:X>20</d2:X><d2:Y>0</d2:Y></d2:Point>\n",
+        "        <d2:Point><d2:X>20</d2:X><d2:Y>10</d2:Y></d2:Point>\n",
+        "        <d2:Point><d2:X>0</d2:X><d2:Y>10</d2:Y></d2:Point>\n",
+        "      </d2:DetailedGeometricModelElement>\n",
+        "    </d2:CurveSet2d>\n",
+        "    <pdm:ShapeElement id=\"SE1\"><pdm:DefiningShape>CS1</pdm:DefiningShape></pdm:ShapeElement>\n",
+        "    <pdm:Item id=\"BOARD\" ItemType=\"single\" geometryType=\"BOARD_OUTLINE\"><pdm:Shape>SE1</pdm:Shape></pdm:Item>\n",
+        "  </foundation:Body>\n",
+        "  <foundation:ProcessInstruction xsi:type=\"foundation:SendInformation\"/>\n",
+        "</foundation:EDMDDataSet>\n",
+    )
+    .as_bytes()
+    .to_vec()
+}
+
+fn synthetic_openscad_seed() -> Vec<u8> {
+    b"$fn = 24;\nw = 10;\ndifference() {\n  cube([w, 8, 4], center = true);\n  translate([0, 0, -3]) cylinder(h = 6, r = 2);\n}\npolyhedron(points = [[0,0,0],[2,0,0],[0,2,0],[0,0,2]], faces = [[0,2,1],[0,1,3],[1,2,3],[2,0,3]]);\n".to_vec()
 }
