@@ -1654,7 +1654,11 @@ impl TryFrom<PolarPcurveNurbsWire> for PolarPcurveNurbs {
 }
 
 /// Checked two-dimensional NURBS payload for pcurves and sketch curves.
-pub type PcurveNurbs = SplineCurve<FinitePoint2>;
+#[derive(Clone, PartialEq, cadmpeg_derive::StructuralOrd, cadmpeg_derive::Identities)]
+#[identities(none)]
+pub struct PcurveNurbs(pub(super) SplineCurve<FinitePoint2>);
+
+super::nurbs::impl_spline_wrapper!(PcurveNurbs, FinitePoint2, Point2);
 
 impl PcurveNurbs {
     /// Map admitted pole positions in place without allocating storage.
@@ -1666,7 +1670,7 @@ impl PcurveNurbs {
         &mut self,
         mut map: impl FnMut(FinitePoint2) -> Result<FinitePoint2, E>,
     ) -> Result<(), E> {
-        for point in Arc::make_mut(&mut self.inner).poles.points_mut() {
+        for point in Arc::make_mut(&mut self.0.inner).poles.points_mut() {
             *point = map(*point)?;
         }
         Ok(())
@@ -1679,6 +1683,7 @@ impl PcurveNurbs {
     /// Refuses a lifted pole with a non-finite coordinate.
     pub fn lift(&self, mut lift: impl FnMut(Point2) -> Point3) -> Result<NurbsCurve, NurbsError> {
         let points: Vec<Point3> = self
+            .0
             .inner
             .poles
             .points()
@@ -1687,10 +1692,10 @@ impl PcurveNurbs {
             .collect();
         let poles = super::nurbs::pair_curve_lanes(points, self.weights(), "poles")?;
         NurbsCurve::new(
-            self.inner.degree,
-            self.inner.knots.clone(),
+            self.0.inner.degree,
+            self.0.inner.knots.clone(),
             poles,
-            self.inner.periodic,
+            self.0.inner.periodic,
         )
     }
 
@@ -1745,10 +1750,10 @@ impl PcurveNurbs {
     ///
     /// The check precedes mutation. Pole weights and knots stay in place.
     pub fn replace_admitted_control_points(&mut self, positions: &[FinitePoint2]) -> bool {
-        if positions.len() != self.inner.poles.count() {
+        if positions.len() != self.0.inner.poles.count() {
             return false;
         }
-        for (point, position) in Arc::make_mut(&mut self.inner)
+        for (point, position) in Arc::make_mut(&mut self.0.inner)
             .poles
             .points_mut()
             .zip(positions)

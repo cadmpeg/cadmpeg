@@ -226,16 +226,16 @@ fn parse_generics(owner: &str, tokens: &[TokenTree]) -> Result<Vec<GenericParam>
             default_tokens.map(|toks| toks.iter().cloned().collect::<TokenStream>().to_string());
         let admitted = match default_text.as_deref().map(str::trim) {
             Some("f64") => Some("crate::scalar::FiniteReal"),
-            Some("Vector3") | Some("crate::math::Vector3") => Some("crate::units::FiniteVector3"),
-            Some("Point3") | Some("crate::math::Point3") => Some("crate::units::FinitePoint3"),
+            Some("Vector3" | "crate::math::Vector3") => Some("crate::units::FiniteVector3"),
+            Some("Point3" | "crate::math::Point3") => Some("crate::units::FinitePoint3"),
             _ => None,
         };
         let decl = head.iter().cloned().collect::<TokenStream>().to_string();
-        if let Some(admitted) = admitted {
+        if let (Some(admitted), Some(raw)) = (admitted, default_text) {
             params.push(GenericParam {
                 name: name.to_string(),
                 declaration: decl,
-                raw: default_text.unwrap(),
+                raw,
                 admitted: admitted.to_owned(),
                 is_lane: true,
                 is_const: false,

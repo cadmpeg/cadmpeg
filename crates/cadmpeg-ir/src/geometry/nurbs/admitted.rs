@@ -25,7 +25,10 @@ impl NurbsCurve {
         &mut self,
         scale: crate::scalar::PositiveReal,
     ) -> Result<(), NurbsError> {
-        scale_pole_storage(&mut std::sync::Arc::make_mut(&mut self.inner).poles, scale)
+        scale_pole_storage(
+            &mut std::sync::Arc::make_mut(&mut self.0.inner).poles,
+            scale,
+        )
     }
 }
 

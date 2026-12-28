@@ -124,6 +124,18 @@ fn raise(poles: &mut Vec<[f64; 4]>, degree: u32, target: u32) {
     }
 }
 
+impl From<&NurbsCurve> for HomogeneousSpline {
+    fn from(curve: &NurbsCurve) -> Self {
+        Self::from(&curve.0)
+    }
+}
+
+impl From<&PcurveNurbs> for HomogeneousSpline {
+    fn from(pcurve: &PcurveNurbs) -> Self {
+        Self::from(&pcurve.0)
+    }
+}
+
 impl<P: CurvePole> From<&SplineCurve<P>> for HomogeneousSpline {
     fn from(curve: &SplineCurve<P>) -> Self {
         let (poles, rational) = match curve.pole_rows() {
