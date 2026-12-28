@@ -1193,11 +1193,31 @@ pub fn classify_v5_document(data: &[u8]) -> V5DocumentKind {
     V5OuterStreamView::parse(data).map_or(V5DocumentKind::NotV5, |view| view.kind)
 }
 
+const STREAM_MAIN_DATA: &str = "MainDataStream";
+const STREAM_SURFACIC_REPS: &str = "SurfacicReps";
+
+const KIND_BY_CLASS: [(&str, V5DocumentKind); 8] = [
+    ("CATPrtCont", V5DocumentKind::CatPart),
+    ("CATProdCont", V5DocumentKind::CatProduct),
+    ("CATMechProdCont", V5DocumentKind::CatProduct),
+    ("CATDrwCont", V5DocumentKind::CatDrawing),
+    ("CGMGeom", V5DocumentKind::CatPart),
+    ("CATSeeBodyCont", V5DocumentKind::CatPart),
+    ("CATShapeCont", V5DocumentKind::CatShape),
+    ("CATSmaCont", V5DocumentKind::CatShape),
+];
+
+fn kind_of(present: impl Fn(&str) -> bool) -> Option<V5DocumentKind> {
+    KIND_BY_CLASS
+        .iter()
+        .find_map(|(class, kind)| present(class).then_some(*kind))
+}
+
 fn catalogs_part_stream(directory: &InnerDir) -> bool {
     directory
         .descriptors
         .iter()
-        .any(|stream| matches!(stream.name.as_str(), "MainDataStream" | "SurfacicReps"))
+        .any(|stream| stream.name == STREAM_MAIN_DATA || stream.name == STREAM_SURFACIC_REPS)
 }
 
 fn contains_unprefixed_marker(data: &[u8], marker: &[u8], forbidden_prefix: u8) -> bool {
@@ -1221,21 +1241,8 @@ fn classify_v5_with_outer<S: AsRef<str>>(
     const UTF16_MAIN_DATA: &[u8] = b"M\0a\0i\0n\0D\0a\0t\0a\0S\0t\0r\0e\0a\0m\0";
     const UTF16_SURFACIC_REPS: &[u8] = b"S\0u\0r\0f\0a\0c\0i\0c\0R\0e\0p\0s\0";
 
-    let has_decl = |class: &str| declared_classes.iter().any(|c| c.as_ref() == class);
-    if has_decl("CATPrtCont") {
-        return V5DocumentKind::CatPart;
-    }
-    if has_decl("CATProdCont") || has_decl("CATMechProdCont") {
-        return V5DocumentKind::CatProduct;
-    }
-    if has_decl("CATDrwCont") {
-        return V5DocumentKind::CatDrawing;
-    }
-    if has_decl("CGMGeom") || has_decl("CATSeeBodyCont") {
-        return V5DocumentKind::CatPart;
-    }
-    if has_decl("CATShapeCont") || has_decl("CATSmaCont") {
-        return V5DocumentKind::CatShape;
+    if let Some(kind) = kind_of(|class| declared_classes.iter().any(|c| c.as_ref() == class)) {
+        return kind;
     }
 
     if outer.is_some_and(catalogs_part_stream) || nested_part() {
@@ -1244,41 +1251,31 @@ fn classify_v5_with_outer<S: AsRef<str>>(
 
     if let Some(dir) = outer {
         let has_stream = |name: &str| dir.descriptors.iter().any(|desc| desc.name == name);
-        if has_stream("SceneGraph") && !has_stream("Data") && !has_stream("MainDataStream") {
+        if has_stream("SceneGraph") && !has_stream("Data") && !has_stream(STREAM_MAIN_DATA) {
             return V5DocumentKind::Cgr;
         }
         if let Some(data_stream) = stream_bytes_from_outer(data, dir, "Data") {
             let ds = data_stream.as_ref();
-            if find(ds, b"CATPrtCont").is_some()
-                || find(ds, b"CGMGeom").is_some()
-                || find(ds, b"CATSeeBodyCont").is_some()
-            {
-                return V5DocumentKind::CatPart;
+            if let Some(kind) = kind_of(|class| find(ds, class.as_bytes()).is_some()) {
+                return kind;
             }
-            if find(ds, b"CATProdCont").is_some()
-                || find(ds, b"CATMechProdCont").is_some()
-                || find(ds, b"ASMPRODUCT").is_some()
+            if find(ds, b"ASMPRODUCT").is_some()
                 || contains_unprefixed_marker(ds, b"CATProduct\0", b'.')
             {
                 return V5DocumentKind::CatProduct;
             }
-            if find(ds, b"CATShapeCont").is_some()
-                || find(ds, b"CATSmaCont").is_some()
-                || contains_unprefixed_marker(ds, b"CATShape\0", b'.')
-            {
+            if contains_unprefixed_marker(ds, b"CATShape\0", b'.') {
                 return V5DocumentKind::CatShape;
             }
-            if find(ds, b"CATDrwCont").is_some()
-                || contains_unprefixed_marker(ds, b"CATDrawing\0", b'.')
-            {
+            if contains_unprefixed_marker(ds, b"CATDrawing\0", b'.') {
                 return V5DocumentKind::CatDrawing;
             }
         }
         return V5DocumentKind::UnknownV5;
     }
 
-    if find(data, b"MainDataStream").is_some()
-        || find(data, b"SurfacicReps").is_some()
+    if find(data, STREAM_MAIN_DATA.as_bytes()).is_some()
+        || find(data, STREAM_SURFACIC_REPS.as_bytes()).is_some()
         || find(data, UTF16_MAIN_DATA).is_some()
         || find(data, UTF16_SURFACIC_REPS).is_some()
     {
