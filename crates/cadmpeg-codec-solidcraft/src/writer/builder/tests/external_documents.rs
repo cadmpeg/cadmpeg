@@ -100,15 +100,11 @@ fn second_box() -> Topology {
 }
 
 /// A box whose ids are not those of another box.
-fn box_with_ids(ids: &str, x: f64) -> Topology {
-    let geometry = box_geometry([5.0, 5.0, 5.0], [x, 0.0, 0.0]);
-    let geometry = cadmpeg_core::serde_erase::json::to_string(&geometry).unwrap();
-    let geometry = geometry.replace('#', &format!("#{ids}-"));
-    cadmpeg_core::serde_erase::json::from_slice(geometry.as_bytes()).unwrap()
-}
-
 fn third_box() -> Topology {
-    box_with_ids("third", 60.0)
+    let geometry = box_geometry([5.0, 5.0, 5.0], [60.0, 0.0, 0.0]);
+    let geometry = cadmpeg_core::serde_erase::json::to_string(&geometry).unwrap();
+    let geometry = geometry.replace('#', "#third-");
+    cadmpeg_core::serde_erase::json::from_slice(geometry.as_bytes()).unwrap()
 }
 
 /// The name of the top face of the extrusion `Boss`.
@@ -277,6 +273,28 @@ fn a_record_names_a_body_beside_its_copies_and_an_external_document() {
     assert_part_with_assumed_bodies(&state_current(several));
 }
 
+/// The instances of a cut can part the body that a pattern copies, so its name
+/// can be that of a piece.
+#[test]
+fn a_record_names_a_body_beside_its_copies_and_a_pattern_of_a_cut_and_an_external_document() {
+    let cut = Boolean::Apply {
+        op: BooleanOp::Cut,
+        targets: None,
+    };
+    let mut ir = with_later(design::cube_with_extrusion(), Some(cut));
+    attach_sketch(&mut ir, "Small", boss_top(), [1.0, 1.0, 10.0]);
+    remember_records(&mut ir, "Boss", design::cube().geometry);
+    remember_records(&mut ir, "Later", design::cube().geometry);
+    design::push_feature(&mut ir, "Copies", body_pattern("Boss", false));
+    append_body(&mut ir, second_box());
+    let after_copies = ir.geometry.clone();
+    remember_records(&mut ir, "Copies", after_copies);
+    let cuts = rectangular("Later", Dimension::Literal(2), 3.0);
+    design::push_feature(&mut ir, "Cuts", cuts);
+    append_body(&mut ir, third_box());
+    assert_part_with_assumed_bodies(&state_current(ir));
+}
+
 /// Asserts that an external document leaves the part `ir` as it is, with the
 /// loss of the bodies that the writer does not count and that of the name.
 fn assert_part_with_assumed_bodies(ir: &CadIr) {
@@ -303,20 +321,10 @@ fn assert_part_with_uncounted_bodies(ir: &CadIr, names: usize) {
 /// A feature without a serializer that makes the first body, and an extrusion
 /// of one square after it.
 pub(super) fn unsupported_and_a_square() -> CadIr {
-    with_square(unsupported())
-}
-
-/// A feature without a serializer that makes the one body.
-fn unsupported() -> CadIr {
     let mut ir = design::cube();
     let first = ir.geometry.clone();
     super::assembly_unlock::add_native(&mut ir, "Unsupported", None);
     remember_records(&mut ir, "Unsupported", first);
-    ir
-}
-
-/// `ir` with a later extrusion of one square, which makes a body.
-fn with_square(mut ir: CadIr) -> CadIr {
     design::push_sketch(
         &mut ir,
         "Square",
@@ -326,234 +334,6 @@ fn with_square(mut ir: CadIr) -> CadIr {
     design::push_extrusion(&mut ir, "Pad", "Square", Boolean::NewBody, 10.0);
     append_body(&mut ir, second_box());
     ir
-}
-
-/// An external document that no occurrence places does not move the cut of a
-/// part, also where the timeline is rolled back.
-#[test]
-fn a_part_keeps_the_features_behind_its_cut_beside_an_external_document() {
-    let current = state_current(unsupported_and_a_square());
-    let mut rolled = unsupported_and_a_square();
-    design::push_sketch(
-        &mut rolled,
-        "Later",
-        design::frame(UnitVector3::Z_AXIS),
-        design::polygon(&[[0.0, 0.0], [5.0, 0.0], [5.0, 5.0], [0.0, 5.0]]),
-    );
-    roll_back_before(&mut rolled, "Later");
-    let rolled = state_after(rolled, design::feature_id("Pad"), EvaluationStatus::Current);
-    for (base, count) in [(current, 3), (rolled, 4)] {
-        let expected = build(&base).unwrap();
-        let built = build(&with_source(&base)).unwrap();
-        assert_eq!(built.frozen_imports, 1);
-        assert_eq!(built.document["features"].as_array().unwrap().len(), count);
-        assert_eq!(built.document["components"], source_component());
-        assert_eq!(part(&built), part(&expected));
-        assert_eq!(built.losses, expected.losses);
-    }
-}
-
-/// The features behind a cut make a body that only a stated state counts.
-#[test]
-fn a_cut_of_a_part_reports_the_bodies_that_a_state_counts_beside_an_external_document() {
-    let mut ir = unsupported_and_a_square();
-    append_body(&mut ir, third_box());
-    let after_pad = ir.geometry.clone();
-    remember_records(&mut ir, "Pad", after_pad);
-    append_body(&mut ir, box_with_ids("fourth", 90.0));
-    let ir = state_current(with_later(ir, Some(Boolean::NewBody)));
-    let expected = build(&ir).unwrap();
-    let mut built = build(&with_source(&ir)).unwrap();
-    assert_eq!(built.document["features"].as_array().unwrap().len(), 5);
-    assert_eq!(part(&built), part(&expected));
-    let code = SolidcraftLossCode::WriterFeatureBodiesAssumed.kind();
-    let count = built.losses.len();
-    built.losses.retain(|loss| loss.code != code);
-    assert_eq!(count - built.losses.len(), 1);
-    assert_eq!(built.losses, expected.losses);
-}
-
-/// Asserts that one import holds all bodies of the part `ir`.
-fn assert_whole_import(ir: &CadIr, built: &BuiltDocument) {
-    let [import] = built.document["features"].as_array().unwrap().as_slice() else {
-        panic!("one import: {}", built.document["features"]);
-    };
-    let names = import["body_names"].as_array().unwrap();
-    assert_eq!(names.len(), ir.geometry.bodies.len());
-}
-
-/// A feature behind a cut can make the body that the writer does not count, but
-/// no state shows it. The import of all bodies stays, also where a later state
-/// allows a second cut and beside a body pattern.
-#[test]
-fn a_cut_of_a_part_without_a_counted_body_keeps_the_whole_import_beside_an_external_document() {
-    let mut last = unsupported_and_a_square();
-    append_body(&mut last, third_box());
-
-    let mut two_cuts = unsupported_and_a_square();
-    let after_pad = two_cuts.geometry.clone();
-    remember_records(&mut two_cuts, "Pad", after_pad);
-    append_body(&mut two_cuts, third_box());
-    append_body(&mut two_cuts, box_with_ids("fourth", 90.0));
-    let two_cuts = with_later(two_cuts, Some(Boolean::NewBody));
-
-    let mut copies = last.clone();
-    design::push_feature(&mut copies, "Copies", body_pattern("Pad", false));
-
-    for ir in [last, two_cuts, copies] {
-        let ir = state_current(ir);
-        assert_whole_import(&ir, &build(&with_source(&ir)).unwrap());
-    }
-}
-
-/// A rolled-back feature makes no body, and a join can leave fewer bodies than
-/// the writer counts. Neither count hides a body that no feature makes.
-#[test]
-fn a_count_above_the_bodies_of_a_cut_hides_no_body_beside_an_external_document() {
-    let import = || {
-        let mut ir = design::cube();
-        let first = ir.geometry.clone();
-        super::assembly_unlock::add_native(&mut ir, "Unsupported", None);
-        (ir, first)
-    };
-    let (mut ir, first) = import();
-    remember_records(&mut ir, "Unsupported", first);
-    append_body(&mut ir, second_box());
-    let mut ir = with_later(ir, Some(Boolean::NewBody));
-    roll_back_before(&mut ir, "Later");
-    let rolled = state_after(ir, design::feature_id("Small"), EvaluationStatus::Current);
-    let Err(CodecError::NotImplemented(reason)) = build(&with_source(&rolled)) else {
-        panic!("a rolled-back feature makes no body");
-    };
-    assert_eq!(reason, "assembly STEP import cannot preserve rollback");
-
-    let join = Boolean::Apply {
-        op: BooleanOp::Join,
-        targets: None,
-    };
-    let (mut ir, mut before) = import();
-    let mut other = box_with_ids("other", 5.0);
-    before.bodies.append(&mut other.bodies);
-    before.regions.append(&mut other.regions);
-    before.shells.append(&mut other.shells);
-    before.faces.append(&mut other.faces);
-    before.loops.append(&mut other.loops);
-    before.coedges.append(&mut other.coedges);
-    before.edges.append(&mut other.edges);
-    before.vertices.append(&mut other.vertices);
-    before.points.append(&mut other.points);
-    before.curves.append(&mut other.curves);
-    before.surfaces.append(&mut other.surfaces);
-    remember_records(&mut ir, "Unsupported", before);
-    append_body(&mut ir, second_box());
-    let joined = state_current(with_later(ir, Some(join)));
-    let plain = build(&joined).unwrap();
-    assert_eq!(plain.document["features"].as_array().unwrap().len(), 3);
-    assert_whole_import(&joined, &build(&with_source(&joined)).unwrap());
-}
-
-/// A Boolean cut can remove the one body that the writer counts. Without a
-/// stated state after it, the import of all bodies stays.
-#[test]
-fn a_boolean_cut_of_the_one_body_needs_a_stated_state_beside_an_external_document() {
-    let cut = Boolean::Apply {
-        op: BooleanOp::Cut,
-        targets: None,
-    };
-    let unstated = with_square(with_later(unsupported(), Some(cut)));
-    let plain = build(&state_current(unstated.clone())).unwrap();
-    assert_eq!(plain.document["features"].as_array().unwrap().len(), 5);
-    let ir = state_current(unstated.clone());
-    assert_whole_import(&ir, &build(&with_source(&ir)).unwrap());
-
-    let mut stated = unstated;
-    remember_records(&mut stated, "Later", design::cube().geometry);
-    let built = build(&with_source(&state_current(stated))).unwrap();
-    assert_eq!(part(&built), part(&plain));
-}
-
-/// A state that is not current does not count the bodies that the last feature
-/// behind a cut leaves.
-#[test]
-fn a_stale_state_does_not_hold_the_bodies_of_a_cut_beside_an_external_document() {
-    let cut = Boolean::Apply {
-        op: BooleanOp::Cut,
-        targets: None,
-    };
-    let mut ir = with_later(unsupported_and_a_square(), Some(cut));
-    let after = ir.geometry.clone();
-    remember_records(&mut ir, "Later", after);
-    let current = state_current(ir);
-    let built = build(&with_source(&current)).unwrap();
-    assert_eq!(built.document["features"].as_array().unwrap().len(), 5);
-
-    let mut stale = current;
-    stale.design.evaluations.last_mut().unwrap().status = EvaluationStatus::Stale;
-    assert_whole_import(&stale, &build(&with_source(&stale)).unwrap());
-}
-
-/// A join can reunite pieces that the writer does not count. Without a stated
-/// state after it, the import of all bodies stays.
-#[test]
-fn a_join_of_uncounted_pieces_needs_a_stated_state_beside_an_external_document() {
-    let boolean = |op| Boolean::Apply { op, targets: None };
-    let mut ir = with_later(unsupported(), Some(boolean(BooleanOp::Cut)));
-    let mut pieces = design::cube();
-    append_body(&mut pieces, box_with_ids("piece", 20.0));
-    remember_records(&mut ir, "Later", pieces.geometry);
-    design::push_extrusion(&mut ir, "Union", "Small", boolean(BooleanOp::Join), 5.0);
-    append_body(&mut ir, second_box());
-    let ir = state_current(ir);
-    let plain = build(&ir).unwrap();
-    assert_eq!(plain.document["features"].as_array().unwrap().len(), 4);
-    assert_whole_import(&ir, &build(&with_source(&ir)).unwrap());
-}
-
-/// An import of all bodies cannot state a rollback. A cut that leaves a body
-/// uncounted does not replace that refusal.
-#[test]
-fn a_rolled_back_part_without_a_counted_body_is_refused_beside_an_external_document() {
-    let mut ir = unsupported_and_a_square();
-    append_body(&mut ir, third_box());
-    let mut ir = with_later(ir, None);
-    roll_back_before(&mut ir, "Small");
-    let ir = state_after(ir, design::feature_id("Pad"), EvaluationStatus::Current);
-    let Err(CodecError::NotImplemented(reason)) = build(&with_source(&ir)) else {
-        panic!("a cut leaves out a body");
-    };
-    assert_eq!(reason, "assembly STEP import cannot preserve rollback");
-}
-
-/// The search for a cut that reaches the limit of the state chains leaves the
-/// import of all bodies.
-#[test]
-fn a_cut_past_the_state_chain_limit_keeps_the_whole_import_beside_an_external_document() {
-    let ir = with_source(&state_current(unsupported_and_a_square()));
-    let under = |max_state_chain_depth| {
-        let mut policy = cadmpeg_core::decode::DecodePolicy::default();
-        policy.limits.max_state_chain_depth = max_state_chain_depth;
-        crate::test_support::with_policy(&policy, |ctx| {
-            build_document(ctx, &ir, Encoding::Json, Some(test_step_exporter)).unwrap()
-        })
-    };
-    let cut = under(1);
-    assert_eq!(cut.document["features"].as_array().unwrap().len(), 3);
-    assert_whole_import(&ir, &under(0));
-}
-
-/// A cut that leaves out a body does not replace the import of all bodies.
-#[test]
-fn a_part_with_a_body_that_no_feature_makes_is_imported_whole_beside_an_external_document() {
-    let mut ir = design::cube();
-    let first = ir.geometry.clone();
-    super::assembly_unlock::add_native(&mut ir, "Unsupported", None);
-    remember_records(&mut ir, "Unsupported", first);
-    append_body(&mut ir, second_box());
-    let ir = state_current(with_later(ir, None));
-    let built = build(&with_source(&ir)).unwrap();
-    assert_eq!(built.document["features"].as_array().unwrap().len(), 1);
-    let code = SolidcraftLossCode::WriterHistoryStepFallback.kind();
-    assert!(built.losses.iter().any(|loss| loss.code == code));
 }
 
 /// `ir` with a later sketch of a small square, and with the extrusion `Later`
