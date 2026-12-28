@@ -262,10 +262,8 @@ impl Homogeneous {
             NurbsPoleGrid::Polynomial { rows: grid } => Self::grid_sum_with(
                 scratch,
                 grid,
-                rows,
-                columns,
-                u_values,
-                v_values,
+                [rows, columns],
+                values,
                 charged,
                 |pass, u, v, &point| pass.add_term([u, v], point, true),
                 |pass, lanes, rows_slice, columns| {
@@ -275,10 +273,8 @@ impl Homogeneous {
             NurbsPoleGrid::Rational { rows: grid } => Self::grid_sum_with(
                 scratch,
                 grid,
-                rows,
-                columns,
-                u_values,
-                v_values,
+                [rows, columns],
+                values,
                 charged,
                 |pass, u, v, pole| {
                     let weight = pole.weight.get();
@@ -291,14 +287,11 @@ impl Homogeneous {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn grid_sum_with<P: Copy>(
         scratch: &decode::Scratch<'_, '_>,
         grid: &[Vec<P>],
-        rows: std::ops::Range<usize>,
-        columns: std::ops::Range<usize>,
-        u_values: &[f64],
-        v_values: &[f64],
+        [rows, columns]: [std::ops::Range<usize>; 2],
+        [u_values, v_values]: [&[f64]; 2],
         charged: bool,
         mut add_pole: impl FnMut(&mut LanePass, f64, f64, &P),
         settle: impl FnOnce(&LanePass, [LaneSum; 4], &[Vec<P>], std::ops::Range<usize>) -> Self,
@@ -524,8 +517,7 @@ impl LanePass {
             lanes,
             rows_slice,
             columns,
-            u_values,
-            v_values,
+            [u_values, v_values],
             true,
             |axis, u, v, point| [u, v, [point.x, point.y, point.z, 1.0][axis]],
         )
@@ -543,8 +535,7 @@ impl LanePass {
             lanes,
             rows_slice,
             columns,
-            u_values,
-            v_values,
+            [u_values, v_values],
             false,
             |axis, u, v, pole| {
                 let coord = [pole.point.x, pole.point.y, pole.point.z, 1.0][axis];
@@ -553,14 +544,12 @@ impl LanePass {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn settle_grid<P: Copy, const N: usize>(
         &self,
         lanes: [LaneSum; 4],
         rows_slice: &[Vec<P>],
         columns: std::ops::Range<usize>,
-        u_values: &[f64],
-        v_values: &[f64],
+        [u_values, v_values]: [&[f64]; 2],
         try_separable: bool,
         factors: impl Fn(usize, f64, f64, P) -> [f64; N],
     ) -> Homogeneous {

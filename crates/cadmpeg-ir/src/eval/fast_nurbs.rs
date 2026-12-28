@@ -1540,18 +1540,15 @@ struct Partials<const S: usize> {
 
 impl<const S: usize> Partials<S> {
     #[inline]
-    #[allow(clippy::too_many_arguments)]
     fn quotient(
         &mut self,
-        unit: bool,
-        weight: f64,
-        abs_weight: f64,
-        w0_scale: f64,
+        denom: (bool, f64, f64, f64),
         sum: usize,
         axis: usize,
         numerator: f64,
         scale: f64,
     ) -> (f64, f64) {
+        let (unit, weight, abs_weight, w0_scale) = denom;
         let value = if unit { numerator } else { numerator / weight };
         self.values[sum][axis] = value;
         let bound = scale + value.abs() * w0_scale;
@@ -1563,9 +1560,9 @@ impl<const S: usize> Partials<S> {
     #[inline]
     fn of<const RATIONAL: bool, const ORDER: usize>(sums: &[Lanes; S]) -> Self {
         let weight = sums[POINT].sum[3];
-        let abs_weight = weight.abs();
         let w0_scale = sums[POINT].magnitude[3];
         let unit = !RATIONAL && weight == 1.0 && sums[1..].iter().all(|lanes| lanes.sum[3] == 0.0);
+        let denom = (unit, weight, weight.abs(), w0_scale);
         let mut out = Self {
             values: [[0.0; 3]; S],
             scales: [[0.0; 3]; S],
@@ -1573,10 +1570,7 @@ impl<const S: usize> Partials<S> {
         if ORDER == 0 {
             for axis in 0..3 {
                 out.quotient(
-                    unit,
-                    weight,
-                    abs_weight,
-                    w0_scale,
+                    denom,
                     POINT,
                     axis,
                     sums[POINT].sum[axis],
@@ -1598,10 +1592,7 @@ impl<const S: usize> Partials<S> {
         if ORDER == 1 {
             for axis in 0..3 {
                 let p = out.quotient(
-                    unit,
-                    weight,
-                    abs_weight,
-                    w0_scale,
+                    denom,
                     POINT,
                     axis,
                     sums[POINT].sum[axis],
@@ -1609,20 +1600,14 @@ impl<const S: usize> Partials<S> {
                 );
                 let ap0 = p.0.abs();
                 out.quotient(
-                    unit,
-                    weight,
-                    abs_weight,
-                    w0_scale,
+                    denom,
                     DU,
                     axis,
                     sums[DU].sum[axis] - w_du * p.0,
                     sums[DU].magnitude[axis] + aw_du * p.1 + ws_du * ap0,
                 );
                 out.quotient(
-                    unit,
-                    weight,
-                    abs_weight,
-                    w0_scale,
+                    denom,
                     DV,
                     axis,
                     sums[DV].sum[axis] - w_dv * p.0,
@@ -1648,10 +1633,7 @@ impl<const S: usize> Partials<S> {
         );
         for axis in 0..3 {
             let p = out.quotient(
-                unit,
-                weight,
-                abs_weight,
-                w0_scale,
+                denom,
                 POINT,
                 axis,
                 sums[POINT].sum[axis],
@@ -1659,20 +1641,14 @@ impl<const S: usize> Partials<S> {
             );
             let ap0 = p.0.abs();
             let f_du = out.quotient(
-                unit,
-                weight,
-                abs_weight,
-                w0_scale,
+                denom,
                 DU,
                 axis,
                 sums[DU].sum[axis] - w_du * p.0,
                 sums[DU].magnitude[axis] + aw_du * p.1 + ws_du * ap0,
             );
             let f_dv = out.quotient(
-                unit,
-                weight,
-                abs_weight,
-                w0_scale,
+                denom,
                 DV,
                 axis,
                 sums[DV].sum[axis] - w_dv * p.0,
@@ -1680,10 +1656,7 @@ impl<const S: usize> Partials<S> {
             );
             let (adu0, adv0) = (f_du.0.abs(), f_dv.0.abs());
             out.quotient(
-                unit,
-                weight,
-                abs_weight,
-                w0_scale,
+                denom,
                 DUU,
                 axis,
                 sums[DUU].sum[axis] - w_duu * p.0 - w_du * f_du.0 - w_du * f_du.0,
@@ -1696,10 +1669,7 @@ impl<const S: usize> Partials<S> {
                     + ws_du * adu0,
             );
             out.quotient(
-                unit,
-                weight,
-                abs_weight,
-                w0_scale,
+                denom,
                 DUV,
                 axis,
                 sums[DUV].sum[axis] - w_duv * p.0 - w_du * f_dv.0 - w_dv * f_du.0,
@@ -1712,10 +1682,7 @@ impl<const S: usize> Partials<S> {
                     + ws_dv * adu0,
             );
             out.quotient(
-                unit,
-                weight,
-                abs_weight,
-                w0_scale,
+                denom,
                 DVV,
                 axis,
                 sums[DVV].sum[axis] - w_dvv * p.0 - w_dv * f_dv.0 - w_dv * f_dv.0,
@@ -1736,9 +1703,9 @@ impl<const S: usize> Partials<S> {
         sums: &[Lanes; S],
     ) -> Self {
         let weight = sums[0].sum[3];
-        let abs_weight = weight.abs();
         let w0_scale = sums[0].magnitude[3];
         let unit = !RATIONAL && weight == 1.0 && sums[1..].iter().all(|lanes| lanes.sum[3] == 0.0);
+        let denom = (unit, weight, weight.abs(), w0_scale);
         let mut out = Self {
             values: [[0.0; 3]; S],
             scales: [[0.0; 3]; S],
@@ -1754,23 +1721,11 @@ impl<const S: usize> Partials<S> {
             (0.0, 0.0, 0.0)
         };
         for axis in 0..AXES {
-            let p = out.quotient(
-                unit,
-                weight,
-                abs_weight,
-                w0_scale,
-                0,
-                axis,
-                sums[0].sum[axis],
-                sums[0].magnitude[axis],
-            );
+            let p = out.quotient(denom, 0, axis, sums[0].sum[axis], sums[0].magnitude[axis]);
             if ORDER >= 1 {
                 let ap0 = p.0.abs();
                 let d1 = out.quotient(
-                    unit,
-                    weight,
-                    abs_weight,
-                    w0_scale,
+                    denom,
                     1,
                     axis,
                     sums[1].sum[axis] - w1 * p.0,
@@ -1779,10 +1734,7 @@ impl<const S: usize> Partials<S> {
                 if ORDER >= 2 {
                     let ad1 = d1.0.abs();
                     out.quotient(
-                        unit,
-                        weight,
-                        abs_weight,
-                        w0_scale,
+                        denom,
                         2,
                         axis,
                         sums[2].sum[axis] - w2 * p.0 - w1 * d1.0 - w1 * d1.0,
