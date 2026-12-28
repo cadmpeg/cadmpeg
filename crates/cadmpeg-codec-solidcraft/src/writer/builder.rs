@@ -647,10 +647,11 @@ fn omit_marker(
 ) {
     let id = &item.feature.id;
     lineage.leave_out(id);
-    let options = match &item.feature.definition.operation {
-        FeatureOperation::Native { native_options, .. } => discarded_options(native_options),
-        _ => String::new(),
+    let unwritten = match &item.feature.definition.operation {
+        FeatureOperation::Native { native_options, .. } => native_options.clone(),
+        _ => NativeOptions::new(),
     };
+    let options = discarded_options(&unwritten);
     let loss = match &item.feature.definition.operation {
         FeatureOperation::Spreadsheet(sheet) => SolidcraftLossCode::WriterSpreadsheetLayoutOmitted
             .note(format!(
@@ -687,6 +688,10 @@ fn omit_marker(
         },
         _ => return,
     };
+    let names = unwritten
+        .keys()
+        .map(cadmpeg_ir::design::names::CodecName::as_str);
+    let loss = loss.with_entity(id.as_str()).with_fields(names);
     lineage.losses.borrow_mut().push(loss);
 }
 

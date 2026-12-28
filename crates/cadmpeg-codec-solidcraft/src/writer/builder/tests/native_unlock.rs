@@ -533,9 +533,13 @@ fn a_marker_without_a_record_is_omitted_and_the_loss_names_its_options() {
         );
         let (_, _, _, _, losses) = document(&ir, Encoding::Json, None).unwrap();
         let id = design::feature_id("Marker");
-        let named = losses.iter().filter(|loss| {
-            loss.message.contains(id.as_str()) && loss.message.contains("f3d:unread")
-        });
+        let named = losses
+            .iter()
+            .filter(|loss| loss.entity.as_deref() == Some(id.as_str()))
+            .filter(|loss| {
+                let fields = loss.fields().unwrap_or_default();
+                matches!(fields, [name] if &**name == "f3d:unread")
+            });
         assert_eq!(named.count(), 1, "{marker:?}");
     }
 }

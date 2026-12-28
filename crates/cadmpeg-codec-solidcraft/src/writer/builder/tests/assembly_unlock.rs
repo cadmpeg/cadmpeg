@@ -322,7 +322,7 @@ fn an_occurrence_that_hides_an_unwritten_one_is_written_with_a_loss() {
         let named: Vec<_> = losses
             .into_iter()
             .filter(|loss| loss.code == code)
-            .map(|loss| loss.message)
+            .map(|loss| loss.entity)
             .collect();
         (output["visibility"].clone(), named)
     };
@@ -361,7 +361,7 @@ fn an_occurrence_that_hides_an_unwritten_one_is_written_with_a_loss() {
         let [loss] = losses.as_slice() else {
             panic!("one loss: {losses:?}");
         };
-        assert!(loss.contains(ir.model.occurrences[at].id.as_str()));
+        assert_eq!(loss.as_deref(), Some(ir.model.occurrences[at].id.as_str()));
     }
 }
 
@@ -632,10 +632,15 @@ fn omitted_with_options(
     let id = design::feature_id("Marker");
     let mut losses = losses
         .into_iter()
-        .filter(|loss| loss.message.contains(id.as_str()));
+        .filter(|loss| loss.entity.as_deref() == Some(id.as_str()));
     let loss = losses.next().expect("a loss for the marker");
     assert!(losses.next().is_none());
     loss
+}
+
+fn field_names(loss: &cadmpeg_ir::report::loss::LossNote) -> Vec<&str> {
+    let fields = loss.fields().unwrap_or_default();
+    fields.iter().map(|field| &**field).collect()
 }
 
 fn picked_occurrence() -> NativeOption {
@@ -665,12 +670,7 @@ fn a_captured_position_with_rows_is_omitted_and_the_loss_names_the_rows() {
         loss.code,
         SolidcraftLossCode::WriterPositionHistoryBaked.kind()
     );
-    assert!(
-        ["f3d:row:0", "f3d:row:1"]
-            .iter()
-            .all(|name| loss.message.contains(name)),
-        "{loss:?}"
-    );
+    assert_eq!(field_names(&loss), ["f3d:row:0", "f3d:row:1"]);
 }
 
 #[test]
@@ -686,7 +686,7 @@ fn a_ground_pin_with_its_occurrence_is_omitted_and_the_loss_names_the_option() {
         loss.code,
         SolidcraftLossCode::WriterAssemblyMarkerOmitted.kind()
     );
-    assert!(loss.message.contains("f3d:occurrence"), "{loss:?}");
+    assert_eq!(field_names(&loss), ["f3d:occurrence"]);
 }
 
 #[test]
@@ -702,7 +702,7 @@ fn a_component_creation_with_an_option_is_omitted_and_the_loss_names_the_option(
         loss.code,
         SolidcraftLossCode::WriterAssemblyMarkerOmitted.kind()
     );
-    assert!(loss.message.contains("f3d:unread"), "{loss:?}");
+    assert_eq!(field_names(&loss), ["f3d:unread"]);
 }
 
 #[test]

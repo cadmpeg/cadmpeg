@@ -395,6 +395,7 @@ impl AssemblyPlan {
             SolidcraftLossCode::WriterHiddenOccurrenceOmitted.note(format!(
                 "The document does not state a hidden state that occurrence {id} gives. A step of its path has no record or is not resolved."
             ))
+            .with_entity(id.as_str())
         }));
         for product in &ir.model.product_definitions {
             if self.writes(product) {
