@@ -13,7 +13,6 @@ use cadmpeg_ir::design::ops::shared::{
     MirrorLayout, PatternLayout, PatternRun, RunSides, ScaleLayout, Spacing,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::OrderedSelection;
 
 use crate::design::operand::ReadSelection;
@@ -23,9 +22,9 @@ use crate::design::pattern::{
 };
 
 use super::{
-    along_line, kinds, pick, unread, Angle, AxisValue, Construction, ConstructionInput,
-    DesignParameter, Dimension, FeatureId, FeatureOperation, FinitePoint3, FreecadLossCode,
-    InputReference, Length, LossNote, Members, PickTarget, Picks, Selection, Stating,
+    along_line, kinds, pick, unread, Angle, AxisValue, Construction, ConstructionInput, Dimension,
+    FeatureId, FeatureOperation, FinitePoint3, FreecadLossCode, InputReference, Length, LossNote,
+    Members, PickTarget, Picks, Selection, Stating,
 };
 
 pub(super) fn state(
@@ -317,7 +316,7 @@ impl Layout<'_, '_> {
         let gap = |layout: &Self, stored: f64| {
             let val = value(stored)?;
             Some(match offset_name {
-                Some(name) => layout.held(name, val),
+                Some(name) => layout.dimension(name, val, stored),
                 None => Dimension::Literal(val),
             })
         };
@@ -334,7 +333,11 @@ impl Layout<'_, '_> {
             },
             Some(ReadSpacing::Extent(stored)) => Spacing::Span {
                 count: stated(self),
-                span: Some(self.held(&format!("{extent}{suffix}"), value(stored.get())?)),
+                span: Some(self.dimension(
+                    &format!("{extent}{suffix}"),
+                    value(stored.get())?,
+                    stored.get(),
+                )),
             },
             Some(ReadSpacing::Gaps(gaps)) if gaps.is_even() => Spacing::Pitch {
                 count: stated(self),
@@ -373,23 +376,6 @@ impl Layout<'_, '_> {
             None => CodecName::new(&codec, name),
             Some(member) => CodecName::new(&codec, &format!("{}.{name}", member.name)),
         }
-    }
-
-    fn parameter(&self, name: &str) -> Option<&DesignParameter> {
-        self.stating
-            .context
-            .parameters
-            .get(&(self.holder(), name))?
-            .first()
-            .copied()
-            .filter(|parameter| matches!(parameter.value, Some(ParameterValue::Number(_))))
-    }
-
-    fn held<Q>(&self, name: &str, value: Q) -> Dimension<Q> {
-        self.parameter(name)
-            .map_or(Dimension::Literal(value), |parameter| {
-                Dimension::Parameter(parameter.id.clone())
-            })
     }
 
     fn dimension<Q>(&self, name: &str, value: Q, number: f64) -> Dimension<Q> {
