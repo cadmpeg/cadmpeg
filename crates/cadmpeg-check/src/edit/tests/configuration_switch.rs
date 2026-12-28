@@ -724,3 +724,28 @@ fn a_switch_that_moves_a_body_keeps_the_owner_that_each_stored_state_gives_it() 
     assert_eq!(owner(&document, 1, 2), None);
     assert_eq!(owner(&document, 2, 2), Some(definition()));
 }
+
+#[test]
+fn switching_to_a_status_only_failed_evaluation_keeps_its_status_and_consumes_it() {
+    let mut document = configured();
+    document
+        .design
+        .evaluations
+        .retain(|evaluation| evaluation.id != id("evaluation", 6));
+    let at = document.design.scopes[0].current[0].at.clone();
+    let mut failed = evaluation(9, Evaluated::State(at), Some(configuration(2)), None);
+    failed.status = EvaluationStatus::Failed;
+    document.design.evaluations.push(failed);
+
+    switched(&mut document, 2);
+
+    assert_eq!(
+        document.design.scopes[0].current[0].status,
+        EvaluationStatus::Failed
+    );
+    assert!(!document
+        .design
+        .evaluations
+        .iter()
+        .any(|evaluation| evaluation.id == id("evaluation", 9)));
+}

@@ -15,7 +15,8 @@ use cadmpeg_ir::ids::{
     VertexId,
 };
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::array::segment_distance;
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
     LoopRing, Point, Region, Sense, Shell, Vertex,
@@ -155,13 +156,6 @@ fn de_boor(degree: usize, knots: &[f64], points: &[[f64; 2]], s: f64) -> [f64; 2
     local[degree]
 }
 
-fn segment_distance(point: Point3, a: Point3, b: Point3) -> f64 {
-    let along = Vector3::new(b.x - a.x, b.y - a.y, b.z - a.z);
-    let from = Vector3::new(point.x - a.x, point.y - a.y, point.z - a.z);
-    let t = (from.dot(along) / along.dot(along)).clamp(0.0, 1.0);
-    point.distance(a.translated(along, t))
-}
-
 #[test]
 fn derived_trims_are_cubic_and_follow_their_edges_after_a_round_trip() {
     let (ir, corners) = graded_sheet();
@@ -219,7 +213,11 @@ fn derived_trims_are_cubic_and_follow_their_edges_after_a_round_trip() {
                     )
                     .unwrap()
                     .get();
-                    gap = gap.max(segment_distance(on_surface, ends[0], ends[1]));
+                    gap = gap.max(segment_distance(
+                        [on_surface.x, on_surface.y, on_surface.z],
+                        [ends[0].x, ends[0].y, ends[0].z],
+                        [ends[1].x, ends[1].y, ends[1].z],
+                    ));
                 }
             }
         }

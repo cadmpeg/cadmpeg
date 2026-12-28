@@ -120,8 +120,11 @@ fn align_with_tolerance(
             if norm <= 0.0 || !norm.is_finite() {
                 return None;
             }
-            let fraction = (point.vector_from(pair[0]).dot(direction) / norm).clamp(0.0, 1.0);
-            let distance = point.distance(pair[0].translated(direction, fraction));
+            let distance = cadmpeg_ir::math::array::segment_distance(
+                [point.x, point.y, point.z],
+                [pair[0].x, pair[0].y, pair[0].z],
+                [pair[1].x, pair[1].y, pair[1].z],
+            );
             ranked.push((i, distance));
         }
         let &(index, _) = ranked.iter().min_by(|(_, a), (_, b)| a.total_cmp(b))?;

@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::ids::FaceId;
+use cadmpeg_ir::math::array::segment_distance;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::Body;
 use cadmpeg_ir::transform::Transform;
@@ -252,17 +253,6 @@ fn absorb_face(
     Ok(())
 }
 
-fn segment_distance(p: Point3, a: Point3, b: Point3) -> f64 {
-    let ab = b.vector_from(a);
-    let denominator = ab.dot(ab);
-    let t = if denominator > 0.0 {
-        p.vector_from(a).dot(ab) / denominator
-    } else {
-        0.0
-    };
-    p.distance(a.translated(ab, t.clamp(0.0, 1.0)))
-}
-
 fn triangle_distance(p: Point3, [a, b, c]: [Point3; 3]) -> f64 {
     let ab = b.vector_from(a);
     let ac = c.vector_from(a);
@@ -276,6 +266,7 @@ fn triangle_distance(p: Point3, [a, b, c]: [Point3; 3]) -> f64 {
             return p.distance(a.translated(ab, along_ab).translated(ac, along_ac));
         }
     }
+    let [p, a, b, c] = [p, a, b, c].map(|point| [point.x, point.y, point.z]);
     segment_distance(p, a, b)
         .min(segment_distance(p, b, c))
         .min(segment_distance(p, c, a))
