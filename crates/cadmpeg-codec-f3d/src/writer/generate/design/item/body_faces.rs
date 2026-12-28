@@ -9,8 +9,8 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::edge_range::conic_angle_within;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId};
-use cadmpeg_ir::numeric::planar::segment::angle_in_sweep;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::numeric::planar::segment::angle_in_sweep;
 use cadmpeg_ir::topology::Face;
 
 use super::super::extrude::point;
