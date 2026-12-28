@@ -77,7 +77,13 @@ fn bind(
     pick: (u32, usize),
     fill: impl FnOnce(&mut SketchDerivation),
 ) -> Bound {
-    bind_in_context(live_faces, (occurrence_records, transform), pick, None, fill)
+    bind_in_context(
+        live_faces,
+        (occurrence_records, transform),
+        pick,
+        None,
+        fill,
+    )
 }
 
 fn bind_in_context(
@@ -489,12 +495,12 @@ fn an_assumed_source_in_another_occurrence_needs_the_context_of_its_pick() {
         placement: SketchPlacementMatrix::IDENTITY,
     };
     for (source, in_context, bound) in [
-        (&["part"][..], true, true),
-        (&["part"], false, false),
+        (&["7"][..], true, true),
+        (&["7"], false, false),
         (&[], false, true),
         (&[], true, false),
     ] {
-        let context = in_context.then(|| PickContext::Occurrence(placed_at("part")));
+        let context = in_context.then(|| PickContext::Occurrence(placed_at("7")));
         let found = bind_in_context(&[LIVE], (&[], None), (200, 1), context, |derivation| {
             derivation.assumed_source = Some(SketchDerivationAssumedSource {
                 source: candidate("live.smbh", 448),

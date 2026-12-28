@@ -127,3 +127,105 @@ impl<'a> SourcePicks<'a> {
         stated
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::design_v11::body::tests::mirror_plane_placement::{placed_at, with_part};
+    use crate::design_v11::body::tests::{scope_at, Document, SCOPE, STREAM};
+    use crate::design_v11::extrude::tests::profile_place::place;
+    use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
+    use cadmpeg_f3d_native::records::sketch_geometry::{
+        SketchDerivationAssumedSource, SketchDerivationEntityKind, SketchDerivationPlaces,
+        SketchDerivationResolvedSource,
+    };
+    use cadmpeg_ir::transform::Transform;
+
+    const GROUP: u32 = 200;
+    const MEMBER: u32 = 201;
+
+    fn derivation(assumed: bool, own: &[&str], source: &[&str]) -> SketchDerivation {
+        let face = SketchDerivationResolvedSource {
+            member_record_index: MEMBER,
+            state_id: 1,
+            brep_source: Some("BREP.b.smbh".to_owned()),
+            entity_kind: SketchDerivationEntityKind::Face,
+            slot: 10,
+            history_assumed: false,
+            every_name: false,
+        };
+        SketchDerivation {
+            id: format!("{STREAM}:sketch-derivation#100"),
+            record_index: 100,
+            byte_offset: 100,
+            version: 1,
+            projected: true,
+            kind: 1,
+            sketch_reference: SCOPE,
+            source_reference: GROUP,
+            results: vec![Some(1)],
+            resolved_source: (!assumed).then(|| face.clone()),
+            resolved_sketch_source: None,
+            datum_source: None,
+            sibling_candidates: Vec::new(),
+            sibling_occurrence_records: Vec::new(),
+            assumed_source: assumed.then(|| SketchDerivationAssumedSource {
+                source: face,
+                occurrence_records: Vec::new(),
+            }),
+            source_places: Some(SketchDerivationPlaces {
+                own: place(own, 0.0),
+                source: place(source, 1.7),
+            }),
+        }
+    }
+
+    /// The context of the pick, where the occurrence of the part is `height` mm
+    /// above the root component.
+    fn context(derivation: SketchDerivation, height: f64) -> Option<PickContext> {
+        let record = if derivation.assumed_source.is_some() {
+            GROUP
+        } else {
+            MEMBER
+        };
+        let sketch = scope_at(DesignFeatureKind::Sketch, SCOPE);
+        let mut document = with_part(Document::new([sketch]), false, &["1"]);
+        document.occurrences[0].transform = Some(
+            Transform::affine([
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, height],
+            ])
+            .unwrap(),
+        );
+        document.with_read(|read, _, _| {
+            let picks = SourcePicks::new(std::slice::from_ref(&derivation), read, &HashMap::new());
+            let pick = picks.0.get(&(STREAM, i64::from(record)))?;
+            assert!(pick.datum.is_none());
+            pick.context.clone()
+        })
+    }
+
+    /// cadir-v11.md §5.8: a pick resolves in the component of its feature unless
+    /// its context names another one.
+    #[test]
+    fn a_source_in_another_component_states_its_occurrence() {
+        for assumed in [true, false] {
+            assert_eq!(
+                context(derivation(assumed, &[], &["1"]), 17.0),
+                Some(PickContext::Occurrence(placed_at("1"))),
+                "{assumed}"
+            );
+            assert_eq!(context(derivation(assumed, &[], &["2"]), 17.0), None);
+        }
+    }
+
+    #[test]
+    fn a_moved_occurrence_states_only_a_source_that_the_recipe_names() {
+        assert_eq!(context(derivation(true, &[], &["1"]), 20.0), None);
+        assert_eq!(
+            context(derivation(false, &[], &["1"]), 20.0),
+            Some(PickContext::Occurrence(placed_at("1")))
+        );
+    }
+}

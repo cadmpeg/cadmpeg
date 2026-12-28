@@ -196,7 +196,10 @@ pub(crate) struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
-    pub(crate) fn open(scan: &'a ContainerScan<'_>, stream: &str) -> Result<Option<Self>, CodecError> {
+    pub(crate) fn open(
+        scan: &'a ContainerScan<'_>,
+        stream: &str,
+    ) -> Result<Option<Self>, CodecError> {
         let Some(entry) = scan.design_stream_entry_for_scope(ContainerRole::Bulkstream, stream)
         else {
             return Ok(None);

@@ -317,7 +317,11 @@ fn component(context: &str, states: &[(usize, usize)]) -> Option<SourceComponent
         ),
     };
     let histories = ["a", "b"].map(|blob| {
-        super::body_state_with_inserted(&format!("f3d:Breps/BREP.{blob}.smbh:asm-history#0"), 5, vec![1])
+        super::body_state_with_inserted(
+            &format!("f3d:Breps/BREP.{blob}.smbh:asm-history#0"),
+            5,
+            vec![1],
+        )
     });
     let scope_histories = HashMap::new();
     SourceComponent::of(

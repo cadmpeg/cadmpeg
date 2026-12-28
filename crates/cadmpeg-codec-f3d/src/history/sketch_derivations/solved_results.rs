@@ -235,21 +235,31 @@ impl SolvedResults {
         if self.curves.len() < 2 {
             return Ok(ResultPick::NoMatch);
         }
-        let named = references
-            .iter()
-            .flatten()
-            .copied()
-            .collect::<BTreeSet<_>>();
+        let own = references.get(..1).unwrap_or_default();
+        match self.search_named(own, boundaries, traces, budget)? {
+            ResultPick::NoMatch => self.search_named(references, boundaries, traces, budget),
+            pick => Ok(pick),
+        }
+    }
+
+    fn search_named(
+        &self,
+        references: &[Vec<i64>],
+        boundaries: &BoundaryEdges,
+        traces: &EdgeTraces,
+        budget: &WorkBudget,
+    ) -> Result<ResultPick, BudgetExhausted> {
+        let named = references.iter().flatten().copied();
         let mut found = None;
-        for face in &named {
-            let fit = self.bounds(*face, boundaries, traces, budget)?;
+        for face in named.collect::<BTreeSet<_>>() {
+            let fit = self.bounds(face, boundaries, traces, budget)?;
             if fit == Fit::No {
                 continue;
             }
             if found.is_some() {
                 return Ok(ResultPick::Open);
             }
-            found = Some((*face, fit));
+            found = Some((face, fit));
         }
         Ok(settled(found))
     }
@@ -705,7 +715,16 @@ mod tests {
         assert_eq!(face(&square(), &[vec![BOTTOM]]), One(BOTTOM));
         assert_eq!(face(&square(), &[vec![TOP]]), One(TOP));
         assert_eq!(face(&square(), &[vec![BOTTOM, TOP]]), Open);
-        assert_eq!(face(&square(), &[vec![BOTTOM], vec![TOP]]), Open);
+        assert_eq!(face(&square(), &[vec![FRONT], vec![BOTTOM, TOP]]), Open);
+    }
+
+    #[test]
+    fn a_face_of_the_first_reference_comes_before_the_other_named_faces() {
+        assert_eq!(face(&square(), &[vec![BOTTOM], vec![TOP]]), One(BOTTOM));
+        assert_eq!(face(&square(), &[vec![TOP], vec![BOTTOM]]), One(TOP));
+        assert_eq!(face(&square(), &[vec![FRONT], vec![BOTTOM]]), One(BOTTOM));
+        assert_eq!(face(&square(), &[Vec::new(), vec![BOTTOM]]), One(BOTTOM));
+        assert_eq!(face(&square(), &[vec![BOTTOM, TOP], vec![FRONT]]), Open);
     }
 
     #[test]
@@ -819,7 +838,7 @@ mod tests {
             .cloned()
             .collect::<Vec<_>>()
             .into();
-        let named = [vec![BOTTOM], vec![FRONT, RIGHT]];
+        let named = [vec![BOTTOM, FRONT, RIGHT]];
         // The unread edges of the upright faces give one result at most.
         assert_eq!(face_of(&topology, &square(), &named), One(BOTTOM));
         topology.edge_vertices = topology
@@ -832,7 +851,7 @@ mod tests {
             .collect::<Vec<_>>()
             .into();
         // Edge 105 is now a diagonal, whose ends no result joins.
-        let named = [vec![BOTTOM], vec![TOP]];
+        let named = [vec![BOTTOM, TOP]];
         assert_eq!(face_of(&topology, &square(), &named), One(BOTTOM));
         assert_eq!(
             edge_of(

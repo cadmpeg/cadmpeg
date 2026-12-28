@@ -332,9 +332,7 @@ impl Document {
         &self,
         transfers: &HashMap<FeatureId, OccurrenceId>,
     ) -> Stated {
-        self.with_read(|read, places, spanned| {
-            self.stated_from(read, (places, spanned), transfers)
-        })
+        self.with_read(|read, places, spanned| self.stated_from(read, (places, spanned), transfers))
     }
 
     pub(in crate::design_v11) fn with_read<T>(

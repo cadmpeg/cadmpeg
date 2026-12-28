@@ -70,8 +70,8 @@ use cadmpeg_f3d_native::records::recipes::{
 use cadmpeg_f3d_native::records::sketch_geometry::{
     SketchCurveGeometry, SketchCurveIdentity, SketchDerivation, SketchDerivationAssumedSource,
     SketchDerivationDatumSource, SketchDerivationEntityKind, SketchDerivationPlaces,
-    SketchDerivationResolvedSource,
-    SketchDerivationSketchEntityKind, SketchDerivationSketchSource, SketchPoint,
+    SketchDerivationResolvedSource, SketchDerivationSketchEntityKind, SketchDerivationSketchSource,
+    SketchPoint,
 };
 use cadmpeg_f3d_native::records::sketch_placement::DesignSketchPlacement;
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
@@ -1717,8 +1717,7 @@ fn placed_results(
 /// sibling candidates to the referenced component's B-rep history.
 ///
 /// Groups that carry a 190-byte transform locator (or any unparsed auxiliary
-/// record) return `None` so rotated/translated occurrence projections are never
-/// bound without an explicit `Pick.context`.
+/// record) return `None`: [`SourceComponent`] compares their sources.
 fn aux_occurrence_records<'a>(
     scan: &'a ContainerScan<'a>,
     (entry_name, bytes, stream): (&'a str, &'a [u8], &'a str),
@@ -2842,9 +2841,19 @@ mod tests {
             body
         };
         for (label, class, body, expected) in [
-            ("compact", (TRACKED, 0), named(NAMED.into(), &[]), Some(NAMED)),
+            (
+                "compact",
+                (TRACKED, 0),
+                named(NAMED.into(), &[]),
+                Some(NAMED),
+            ),
             ("longer", (TRACKED, 0), named(NAMED.into(), &[0; 8]), None),
-            ("another version", (TRACKED, 1), named(NAMED.into(), &[]), None),
+            (
+                "another version",
+                (TRACKED, 1),
+                named(NAMED.into(), &[]),
+                None,
+            ),
             (
                 "another type",
                 ("CC54ECA5-0000-4000-8000-000000000002", 0),
@@ -2856,10 +2865,9 @@ mod tests {
             let archive = direct_pick_archive(class, &body);
             let derivation = resolved_derivation(&archive, &[SKETCH], &[], None);
             assert_eq!(
-                derivation.datum_source.map(|source| (
-                    source.member_record_index,
-                    source.entity_record_index
-                )),
+                derivation
+                    .datum_source
+                    .map(|source| (source.member_record_index, source.entity_record_index)),
                 expected.map(|record| (SELECTION, record)),
                 "{label}"
             );

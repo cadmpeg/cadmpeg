@@ -802,11 +802,8 @@ pub(crate) fn project(
             .iter()
             .filter_map(|feature| Some((&feature.id, feature.component.as_ref()?)))
             .collect::<HashMap<_, _>>();
-        let source_picks = sketch::source_picks::SourcePicks::new(
-            &records.sketch_derivations,
-            &read,
-            &components,
-        );
+        let source_picks =
+            sketch::source_picks::SourcePicks::new(&records.sketch_derivations, &read, &components);
         read.sketch_components
             .extend(scope_sketches.records.iter().filter_map(|sketch| {
                 let component = *components.get(&sketch.owner)?;
