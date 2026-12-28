@@ -9,6 +9,7 @@ use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::sketches::SketchGeometry;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::numeric::planar::boxes_overlap;
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 pub(super) fn validate_twin_circle_coincident(
@@ -59,6 +60,10 @@ pub(in crate::design) fn first_region_pieces_lie_on_boundary(
     incidence::lie_on_boundary(&selected, &members, boundary, tolerance, work, ctx)
 }
 
+/// The faces inside `rings`, where only lines, arcs, and circles bound them.
+/// In a sketch with a curve that is none of these, no point, and no
+/// construction, they are searched among the curves near the rings. Such a
+/// sketch gives none where a ring names such a curve, or where it holds text.
 pub(in crate::design) fn resolve_rings(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
@@ -68,10 +73,53 @@ pub(in crate::design) fn resolve_rings(
     ctx: &DecodeContext<'_>,
     assume_twin_circles: bool,
 ) -> Result<Option<Vec<crate::design::profiles::SketchProfileRegion>>, CodecError> {
-    use crate::design::profiles::SketchProfileRegion;
-    if !supports_entities(sketch, entities) {
+    let resolve = |sketch: &_, entities: &_, work: &_| {
+        faces_inside(
+            sketch,
+            entities,
+            rings,
+            tolerance,
+            work,
+            ctx,
+            assume_twin_circles,
+        )
+    };
+    if supports_entities(sketch, entities) {
+        return resolve(sketch, entities, work);
+    }
+    let named = rings
+        .iter()
+        .flatten()
+        .map(|(use_, _)| use_.entity.clone())
+        .collect::<HashSet<_>>();
+    let is_refused = |entity: &crate::design::sketches::SketchEntity| {
+        !supports_entity(sketch, entity)
+            && (named.contains(entity.id()) || matches!(&entity.geometry, SketchGeometry::Text(_)))
+    };
+    if entities.iter().any(is_refused) {
         return Ok(None);
     }
+    let (sketch, entities) = match super::arrangement_focus(sketch, entities, &named, tolerance) {
+        Some((sketch, entities)) => (Cow::Owned(sketch), Cow::Owned(entities)),
+        None => (Cow::Borrowed(sketch), Cow::Borrowed(entities)),
+    };
+    // This search takes no work from the selections after it.
+    let own_work = work.with_isolated_flags();
+    let regions = resolve(&sketch, &entities, &own_work)?;
+    work.note(own_work.notes.get());
+    Ok(regions)
+}
+
+fn faces_inside(
+    sketch: &crate::design::sketches::Sketch,
+    entities: &[crate::design::sketches::SketchEntity],
+    rings: &[Vec<(crate::design::sketches::SketchEntityUse, [u32; 2])>],
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+    ctx: &DecodeContext<'_>,
+    assume_twin_circles: bool,
+) -> Result<Option<Vec<crate::design::profiles::SketchProfileRegion>>, CodecError> {
+    use crate::design::profiles::SketchProfileRegion;
     let mut assumed = false;
     if let [program] = rings {
         let resolved = resolve_program(
@@ -262,6 +310,9 @@ pub(in crate::design) fn resolve(
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<Vec<crate::design::profiles::SketchProfileRegion>>, CodecError> {
+    if !supports_entities(sketch, entities) {
+        return Ok(None);
+    }
     let resolved = resolve_program(sketch, entities, program, tolerance, work, ctx, false)?;
     Ok(resolved.map(|(regions, _)| regions))
 }
@@ -281,9 +332,11 @@ fn resolve_program(
     )>,
     CodecError,
 > {
-    if !supports_entities(sketch, entities) {
-        return Ok(None);
-    }
+    let unsupported = entities
+        .iter()
+        .filter(|entity| !supports_entity(sketch, entity))
+        .map(crate::design::sketches::SketchEntity::id)
+        .collect::<HashSet<_>>();
     let members = program
         .iter()
         .map(|(use_, _)| use_.clone())
@@ -362,7 +415,9 @@ fn resolve_program(
             return Ok(None);
         };
         if inside {
-            if face.holes.as_ref().is_none_or(|holes| !holes.is_empty()) {
+            if face.ring.curves().any(|id| unsupported.contains(id))
+                || face.holes.as_ref().is_none_or(|holes| !holes.is_empty())
+            {
                 return Ok(None);
             }
             regions.push(geometric!(
@@ -398,19 +453,26 @@ fn supports_entities(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
 ) -> bool {
-    entities.iter().all(|entity| {
-        entity.sketch != sketch.id
-            || entity.construction
-            || matches!(
-                &entity.geometry,
-                SketchGeometry::Curve(
-                    PlanarCurve::Line { .. }
-                        | PlanarCurve::Point(_)
-                        | PlanarCurve::Arc { .. }
-                        | PlanarCurve::Circle { .. }
-                )
+    entities
+        .iter()
+        .all(|entity| supports_entity(sketch, entity))
+}
+
+fn supports_entity(
+    sketch: &crate::design::sketches::Sketch,
+    entity: &crate::design::sketches::SketchEntity,
+) -> bool {
+    entity.sketch != sketch.id
+        || entity.construction
+        || matches!(
+            &entity.geometry,
+            SketchGeometry::Curve(
+                PlanarCurve::Line { .. }
+                    | PlanarCurve::Point(_)
+                    | PlanarCurve::Arc { .. }
+                    | PlanarCurve::Circle { .. }
             )
-    })
+        )
 }
 
 pub(super) fn interior_side(
