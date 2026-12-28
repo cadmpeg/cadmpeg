@@ -1439,3 +1439,38 @@ fn invalid_pcurve_key_charges_trim_pcurve_dropped() {
         .expect("the invalid key is reported");
     assert_eq!(warning.code, Some(RhinoLossCode::TrimPcurveDropped));
 }
+
+#[test]
+fn minor_2_userdata_region_topology_is_validated_and_grouped() {
+    let mut raw = region_raw(
+        vec![
+            crate::brep::RawBrepFaceSide {
+                index: 0,
+                region: 1,
+                face: 0,
+                direction: 1,
+                source_range: 0..0,
+            },
+            crate::brep::RawBrepFaceSide {
+                index: 1,
+                region: 0,
+                face: 0,
+                direction: -1,
+                source_range: 0..0,
+            },
+        ],
+        vec![region(0), region(1)],
+    );
+    raw.minor = 2;
+    let validated = crate::brep::ValidatedRawBrep::try_new(raw.clone()).expect("validate minor 2");
+    assert!(
+        !validated.resolved().face_sides.is_empty(),
+        "minor 2 userdata region face sides were skipped during validation"
+    );
+    let grouping = with_expand_bytes(&[], |expand| {
+        region_shell_groups(expand.ctx(), &raw, validated.resolved(), &[0])
+            .expect("shell-group allocation")
+    });
+    assert!(!grouping.fallback);
+    assert_shells(&grouping, &[1], &[vec![0]]);
+}

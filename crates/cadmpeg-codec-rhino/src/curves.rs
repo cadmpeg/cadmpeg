@@ -1496,6 +1496,24 @@ mod tests {
         assert!(error.to_string().contains("circle radius is invalid"));
     }
 
+    #[test]
+    fn stale_cached_circle_points_do_not_refuse_circle() {
+        let mut bytes = crate::test_support::test_dump::circle_payload();
+        // Shift cached zero-angle point X from 1.0 to 2.0 (version 1 + plane 120 + radius 8).
+        bytes[129..137].copy_from_slice(&2.0_f64.to_le_bytes());
+        let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("arc reader");
+        let curve = super::read_arc(&mut reader, MillimeterScale::IDENTITY, None, false)
+            .expect("stale cached circle point must not refuse the arc");
+        assert!(
+            curve
+                .warnings()
+                .iter()
+                .any(|w| w.code == Some(crate::loss::RhinoLossCode::RedundantFieldRepaired)),
+            "expected RedundantFieldRepaired, got {:?}",
+            curve.warnings()
+        );
+    }
+
     fn circle_point(circle: &Circle, angle: f64) -> Point3 {
         let radius = circle.radius.get();
         circle.center.get()

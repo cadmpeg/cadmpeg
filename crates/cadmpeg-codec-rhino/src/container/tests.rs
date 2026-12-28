@@ -828,3 +828,29 @@ fn a_record_of_another_stream_does_not_cover_a_given_up_record() {
         Some(data.as_slice())
     );
 }
+
+#[test]
+fn truncated_late_user_table_preserves_earlier_objects_table() {
+    let archive = ArchiveVersion::V5;
+    let object = object_record_with_payload(archive, 8, POINT_CLASS, &point_payload());
+    let mut bytes = header("50");
+    bytes.extend(table(archive, 0x1000_0014, &[]));
+    bytes.extend(table(archive, 0x1000_0015, &[]));
+    bytes.extend(table(archive, 0x1000_0013, &[object]));
+    let truncated_child = long_chunk(archive, 0x7000_0001, &[0_u8; 64]);
+    let mut late_user = table(archive, 0x1000_0017, &[truncated_child]);
+    late_user.truncate(late_user.len() - 40);
+    bytes.extend(late_user);
+
+    let scan = crate::container::scan_owned(bytes)
+        .expect("truncated late user table must not lose earlier objects");
+    assert_eq!(scan.objects.len(), 1);
+    assert!(
+        scan.warnings.iter().any(|w| w.contains("user")
+            || w.contains("0x10000017")
+            || w.contains("late")
+            || w.contains("truncated")),
+        "expected diagnostic for truncated late table, got {:?}",
+        scan.warnings
+    );
+}

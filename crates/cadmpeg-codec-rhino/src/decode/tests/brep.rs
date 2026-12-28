@@ -654,3 +654,89 @@ fn unset_proxy_domain_still_stages_the_brep() {
         .unwrap_or_else(|error| panic!("unset proxy domain refused the Brep: {error}"));
     assert_omitted_proxy_domain(&staged);
 }
+
+#[test]
+fn free_carrier_fallback_keeps_procedural_surface_link_and_exactness() {
+    let curve_id: cadmpeg_ir::ids::CurveId = "rhino:object:curve#x.c3-0"
+        .try_into()
+        .expect("valid identity");
+    let surface_id: cadmpeg_ir::ids::SurfaceId = "rhino:object:surface#x.slot-0"
+        .try_into()
+        .expect("valid identity");
+    let proc_id: cadmpeg_ir::ids::ProceduralSurfaceId = "rhino:object:procedural-surface#x.slot-0"
+        .try_into()
+        .expect("valid identity");
+    let mut staged = BrepDraft {
+        links: vec![
+            curve_id.to_string(),
+            surface_id.to_string(),
+            proc_id.to_string(),
+            "rhino:object:body#x".to_string(),
+        ],
+        ..BrepDraft::default()
+    };
+    staged.draft.geometry_mut().curves.push(Curve::new(
+        curve_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+    ));
+    staged.draft.geometry_mut().surfaces.push(Surface::new(
+        surface_id.clone(),
+        cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+            record: None,
+        }),
+    ));
+    let construction =
+        cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction::try_new(
+            curve_id.clone(),
+            None,
+            cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+            None,
+            None,
+        )
+        .expect("valid extrusion construction");
+    let procedure = cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurface::new(
+        proc_id.clone(),
+        cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Extrusion(
+            construction,
+        ),
+        None,
+    );
+    staged
+        .draft
+        .geometry_mut()
+        .add_procedural_surface(&surface_id, procedure)
+        .expect("attach procedural surface");
+    staged
+        .draft
+        .exactness(&proc_id, cadmpeg_ir::annotations::Exactness::Derived);
+    staged.draft.geometry_mut().bodies.push(Body::new(
+        "rhino:object:body#x".try_into().expect("valid identity"),
+        BodyKind::Sheet,
+    ));
+
+    let staged = staged.free_carrier_fallback("C2 failure");
+    assert_eq!(staged.kind, BrepTransferKind::FreeCarrierFallback);
+    assert!(staged.draft.geometry().bodies.is_empty());
+    assert_eq!(staged.draft.geometry().procedural_surfaces.len(), 1);
+    assert!(
+        staged.links.iter().any(|link| link == proc_id.as_str()),
+        "procedural surface link dropped: {:?}",
+        staged.links
+    );
+    let mut base = CadIr::empty();
+    let mut annotations = cadmpeg_ir::annotations::Annotations::default();
+    with_expand_bytes(&[], |expand| {
+        staged
+            .draft
+            .commit(&mut base, &mut annotations, expand.ctx())
+            .expect("commit")
+            .expect("draft commit")
+    });
+    assert_eq!(
+        annotations
+            .exactness()
+            .get(proc_id.as_str())
+            .map(cadmpeg_ir::annotations::ExactnessNote::entity),
+        Some(cadmpeg_ir::annotations::Exactness::Derived)
+    );
+}
