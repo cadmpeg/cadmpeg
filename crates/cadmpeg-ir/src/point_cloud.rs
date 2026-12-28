@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::{PointCloudId, ProductDefinitionId};
 use crate::scalar::FiniteReal;
+use crate::scalar::{FinitePoint3, FiniteVector3};
 use crate::topology::Color;
-use crate::units::{FinitePoint3, FiniteVector3};
 
 /// One point cloud.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]

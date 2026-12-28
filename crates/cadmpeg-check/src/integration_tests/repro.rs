@@ -105,7 +105,8 @@ fn repro_cut_caps_rows_and_serialized_bytes() {
 #[test]
 fn repro_edge_closure_keeps_pcurves_and_use_curve_carriers() {
     use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
-    use cadmpeg_ir::topology::{CoedgeUseCurve, ParameterInterval, PcurveUse};
+    use cadmpeg_ir::scalar::ParameterInterval;
+    use cadmpeg_ir::topology::{CoedgeUseCurve, PcurveUse};
     let (mut document, finding) = failing_cube();
     let mut carrier = document.geometry.curves[0].clone();
     carrier.id = cadmpeg_ir::ids::CurveId::mint("synthetic:use:curve#1").unwrap();
@@ -187,7 +188,7 @@ fn repro_classified_source_keeps_codec_and_strips_declarations() {
             cadmpeg_core::nonblank_literal!("carrier"),
             "PLANTED_MEMBER/source.cad",
         );
-    document.source = Some(cadmpeg_ir::document::SourceMeta::classified(
+    document.source = Some(cadmpeg_ir::SourceMeta::classified(
         DialectLayers::of(matched),
         std::collections::BTreeMap::default(),
     ));
@@ -277,4 +278,55 @@ fn repro_document_size_does_not_consume_the_closure_limit() {
     let bundle = cut(&document, &finding, &options).unwrap();
     assert!(bundle.incomplete_reason.is_none());
     assert_eq!(bundle.document.geometry.points.len(), 8);
+}
+
+#[test]
+fn repro_strips_storage_external_and_file_paths_and_reloads() {
+    for storage in [
+        cadmpeg_core::json!({
+            "kind": "external",
+            "path": "/PLANTED_EXT/secret-external.f3d",
+            "document_id": "PLANTED_EXT_DOC"
+        }),
+        cadmpeg_core::json!({
+            "kind": "file",
+            "document": {
+                "path": "/PLANTED_FILE_PATH/secret-child.f3d",
+                "document_id": "PLANTED_FILE_DOC"
+            },
+            "source": {
+                "identity": {"kind": "unclassified", "format": "f3d"},
+                "attributes": {"origin": "PLANTED_SRC_ATTR"}
+            }
+        }),
+    ] {
+        let (document, finding) = failing_cube();
+        let mut value = json::to_value(&document).unwrap();
+        let body = value["geometry"]["bodies"][0]["id"].clone();
+        value["model"]["product_definitions"] = cadmpeg_core::json!([{
+            "id": "synthetic:cube:definition#1",
+            "kind": "part",
+            "bom_properties": {},
+            "storage": storage,
+            "occurrences": [],
+            "instance_bodies": [],
+            "bodies": [body]
+        }]);
+        let document: CadIr = json::from_value(value).unwrap();
+        let bundle = cut(&document, &finding, &CutOptions::default()).unwrap();
+        let dumped = json::to_string(&bundle).unwrap();
+        for secret in [
+            "PLANTED_EXT",
+            "secret-external.f3d",
+            "PLANTED_EXT_DOC",
+            "PLANTED_FILE_PATH",
+            "secret-child.f3d",
+            "PLANTED_FILE_DOC",
+            "PLANTED_SRC_ATTR",
+        ] {
+            assert!(!dumped.contains(secret), "{secret}");
+        }
+        let parsed: Bundle = serde_json::from_str(&dumped).unwrap();
+        assert!(parsed.document.fragment);
+    }
 }

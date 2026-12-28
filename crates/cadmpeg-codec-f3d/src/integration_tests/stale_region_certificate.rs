@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Counted partial-curve selections bind trimmed neutral Extrude regions.
 
+use crate::design::scope_members::Operands;
 use crate::design::sketches::{SketchEntity, SketchFrame};
 use std::collections::HashMap;
 
@@ -226,7 +227,7 @@ fn bind_cut_selection(
                 curve_resolution: &SketchCurveSelectionResolution {
                     groups: &[],
                     paths: EntitySelectionPathResolution {
-                        operands: &[],
+                        operands: Operands::held(&[]),
                         profile_curves: &[],
                         placements: &[],
                         curve_identities: &curves,

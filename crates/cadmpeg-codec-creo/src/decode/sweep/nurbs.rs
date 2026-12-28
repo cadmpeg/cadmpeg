@@ -15,7 +15,7 @@ use cadmpeg_ir::geometry::{
     SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::units::DirectionAboveEpsilon;
+use cadmpeg_ir::scalar::DirectionAboveEpsilon;
 
 const EPS_TABULATED_ENDPOINT_ROUNDING: f64 = 1e-4;
 const EPS_TABULATED_FRAME_EXACT: f64 = 1.0e-9;
@@ -256,7 +256,7 @@ pub(in super::super) fn saved_spline_sketch_geometry(
         cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial { points } => {
             for point in points {
                 let [x, y, _] = point.coordinates();
-                controls.push(cadmpeg_ir::units::FinitePoint2::from_coordinates(x, y));
+                controls.push(cadmpeg_ir::scalar::FinitePoint2::from_coordinates(x, y));
             }
             None
         }
@@ -264,7 +264,7 @@ pub(in super::super) fn saved_spline_sketch_geometry(
             let mut weights = Vec::new();
             for pole in points {
                 let [x, y, _] = pole.point.coordinates();
-                controls.push(cadmpeg_ir::units::FinitePoint2::from_coordinates(x, y));
+                controls.push(cadmpeg_ir::scalar::FinitePoint2::from_coordinates(x, y));
                 weights.push(pole.weight);
             }
             Some(weights)
@@ -920,8 +920,8 @@ pub(in crate::decode) fn legacy_ruled_spline_nurbs_surface(
 fn sketch_nurbs_curve(geometry: &SectionGeometry) -> Option<NurbsCurve> {
     use cadmpeg_ir::geometry::nurbs::{NurbsPoles3, WeightedPole3};
     use cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles;
+    use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::scalar::FiniteReal;
-    use cadmpeg_ir::units::FinitePoint3;
 
     let SectionGeometry::Nurbs { curve } = geometry else {
         return None;
@@ -982,7 +982,7 @@ pub(super) fn sketch_nurbs_pcurve(
             let mut projected = Vec::new();
             for point in points {
                 let [x, y, _] = point.coordinates();
-                projected.push(cadmpeg_ir::units::FinitePoint2::from_coordinates(x, y));
+                projected.push(cadmpeg_ir::scalar::FinitePoint2::from_coordinates(x, y));
             }
             PcurveNurbsPoles::Polynomial { points: projected }
         }
@@ -991,7 +991,7 @@ pub(super) fn sketch_nurbs_pcurve(
             for pole in points {
                 let [x, y, _] = pole.point.coordinates();
                 projected.push(WeightedPole2 {
-                    point: cadmpeg_ir::units::FinitePoint2::from_coordinates(x, y),
+                    point: cadmpeg_ir::scalar::FinitePoint2::from_coordinates(x, y),
                     weight: pole.weight,
                 });
             }

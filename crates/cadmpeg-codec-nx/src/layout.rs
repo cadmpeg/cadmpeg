@@ -28,9 +28,9 @@ pub(crate) mod splmsstr_header {
     pub(crate) const MAGIC_VALUE: [u8; 8] = *b"SPLMSSTR";
     /// Offset of `version_tag` (`u8`). Spec §2.
     pub(crate) const VERSION_TAG: usize = 8;
-    /// Offset of `file_tag` (`u24`, little-endian). Spec §2.
-    pub(crate) const FILE_TAG: usize = 9;
-    /// Offset of `footer_offset` (`u48`). Spec §2.
+    /// Offset of `part_offset` (`u64`, little-endian). Spec §2.
+    pub(crate) const PART_OFFSET: usize = 9;
+    /// Offset of `footer_offset` (`u64`, little-endian). Spec §2.
     pub(crate) const FOOTER_OFFSET: usize = 17;
     /// Offset of `header_marker` (`bytes[6]`). Spec §2.
     pub(crate) const HEADER_MARKER: usize = 25;

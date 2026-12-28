@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::NonzeroVector;
+use cadmpeg_ir::scalar::NonzeroVector;
 
 use crate::annotation::is_annotation_type;
 use crate::drawing_roles::role_of;
@@ -283,4 +283,3 @@ mod structure;
 pub(crate) use structure::{resolve_targets, targets_feature, transfer as transfer_neutral};
 
 pub(crate) mod content;
-mod formats;

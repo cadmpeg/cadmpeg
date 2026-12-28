@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Global delimiters, count-driven Hollerith values, units, and metadata.
 
-use crate::card::{counted_string, CardScan, CountedStringFault, Section};
+use crate::card::{counted_string, CardScan, CardWidth, CountedStringFault, Section};
 use crate::loss::IgesLossCode;
 use crate::version::{DialectRecovery, UnverifiedDialectRecovery, VersionFlag};
 use cadmpeg_core::CodecError;
@@ -454,10 +454,6 @@ const fn prohibited_delimiter_byte(byte: u8) -> bool {
         || matches!(byte, b' ' | b'+' | b'-' | b'.' | b'D' | b'E' | b'H')
 }
 
-fn source_span_crosses_card(start: usize, end: usize) -> bool {
-    end > start && start / 72 != (end - 1) / 72
-}
-
 fn hollerith(bytes: &[u8], start: usize) -> Result<Option<(&[u8], usize)>, GlobalFault> {
     let Some(string) = counted_string(bytes, start) else {
         return Ok(None);
@@ -491,7 +487,7 @@ fn first_delimiter(bytes: &[u8]) -> Result<(u8, usize), GlobalFault> {
             defect("parameter delimiter is not a Hollerith string")
         });
     };
-    if source_span_crosses_card(start, cursor - payload.len()) {
+    if CardWidth::GLOBAL.crosses(start..cursor - payload.len()) {
         return Err(defect(
             "parameter delimiter is not a valid one-card Hollerith string",
         ));
@@ -538,7 +534,7 @@ fn delimited_value(
         if let Some((payload, end)) = hollerith(bytes, value_start)? {
             if !retain {
                 (Value::Omitted, end, true)
-            } else if source_span_crosses_card(value_start, end - payload.len()) {
+            } else if CardWidth::GLOBAL.crosses(value_start..end - payload.len()) {
                 (Value::Malformed(payload.to_vec()), end, true)
             } else {
                 (Value::String(payload.to_vec()), end, true)
@@ -552,7 +548,7 @@ fn delimited_value(
             let atom = &bytes[value_start..end];
             if !retain || atom.iter().all(|byte| *byte == b' ') {
                 (Value::Omitted, end, false)
-            } else if source_span_crosses_card(value_start, end + 1) {
+            } else if CardWidth::GLOBAL.crosses(value_start..end + 1) {
                 (Value::Malformed(atom.to_vec()), end, false)
             } else {
                 (Value::Atom(atom.to_vec()), end, false)
@@ -908,11 +904,26 @@ fn numeric_text(bytes: &[u8]) -> Option<&str> {
         .flatten()
 }
 
-fn parse_real_text(text: &str) -> Option<FiniteReal> {
-    if !text.bytes().any(|byte| matches!(byte, b'D' | b'd')) {
+pub(crate) fn parse_real_text(text: &str) -> Option<FiniteReal> {
+    let bytes = text.as_bytes();
+    if !bytes.iter().any(|byte| matches!(byte, b'D' | b'd')) {
         return text.parse::<f64>().ok().and_then(FiniteReal::new);
     }
-    let mut normalized = text.as_bytes().to_vec();
+    if bytes.len() <= 64 {
+        let mut buffer = [0_u8; 64];
+        for (dst, &src) in buffer[..bytes.len()].iter_mut().zip(bytes) {
+            *dst = if matches!(src, b'D' | b'd') {
+                b'E'
+            } else {
+                src
+            };
+        }
+        return std::str::from_utf8(&buffer[..bytes.len()])
+            .ok()
+            .and_then(|value| value.parse::<f64>().ok())
+            .and_then(FiniteReal::new);
+    }
+    let mut normalized = bytes.to_vec();
     for byte in &mut normalized {
         if matches!(byte, b'D' | b'd') {
             *byte = b'E';
@@ -924,15 +935,12 @@ fn parse_real_text(text: &str) -> Option<FiniteReal> {
         .and_then(FiniteReal::new)
 }
 
-fn recovered_real_text(text: &str) -> Option<FiniteReal> {
+pub(crate) fn recovered_real_prefix(text: &str) -> Option<&str> {
     let prefix = text.strip_suffix('.')?;
-    if !prefix
+    prefix
         .bytes()
         .any(|byte| matches!(byte, b'E' | b'e' | b'D' | b'd'))
-    {
-        return None;
-    }
-    parse_real_text(prefix)
+        .then_some(prefix)
 }
 
 impl Resolution {
@@ -1018,7 +1026,7 @@ impl Resolution {
                 if let Some(value) = parse_real_text(text) {
                     return SuppliedReal::Value(value);
                 }
-                if let Some(value) = recovered_real_text(text) {
+                if let Some(value) = recovered_real_prefix(text).and_then(parse_real_text) {
                     return SuppliedReal::Recovered(value);
                 }
                 SuppliedReal::Malformed

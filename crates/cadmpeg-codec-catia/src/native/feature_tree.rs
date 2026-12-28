@@ -294,13 +294,11 @@ fn class_from_entry(
     token: CatiaFieldToken,
     entry: &CatiaCatalogEntry,
 ) -> Result<CatiaCompactClass, CodecError> {
-    retain_text(ctx, &entry.id)?;
-    retain_text(ctx, &entry.value)?;
     Ok(CatiaCompactClass {
         token,
         ordinal: entry.ordinal,
-        entry: entry.id.clone(),
-        name: entry.value.clone(),
+        entry: ctx.retain_text(&entry.id, RETAIN_TREE)?,
+        name: ctx.retain_text(&entry.value, RETAIN_TREE)?,
     })
 }
 
@@ -603,8 +601,8 @@ pub(crate) fn derive(
                     };
                     retain::<CatiaFeatureTarget>(ctx)?;
                     Ok(Some(CatiaFeatureTarget {
-                        entity_record: retain_text(ctx, &entity.id)?,
-                        object_record: retain_text(ctx, &object.id)?,
+                        entity_record: ctx.retain_text(&entity.id, RETAIN_TREE)?,
+                        object_record: ctx.retain_text(&object.id, RETAIN_TREE)?,
                         class: match entity.compact_class.as_ref() {
                             Some(class) => Some(design_class(class)),
                             None => inline_class(ctx, entity, catalog)?,
@@ -654,16 +652,16 @@ pub(crate) fn derive(
                         CatiaSegmentValue::FieldOf {
                             record: reference(&entity)?,
                             tag: selected,
-                            entry: retain_text(ctx, &selected_entry.id)?,
-                            name: retain_text(ctx, &selected_entry.value)?,
+                            entry: ctx.retain_text(&selected_entry.id, RETAIN_TREE)?,
+                            name: ctx.retain_text(&selected_entry.value, RETAIN_TREE)?,
                         }
                     }
                 };
                 segments.push(CatiaCompactSegment {
                     payload_offset: u64_from_index(field.offset),
                     tag: field.token,
-                    entry: retain_text(ctx, &entry.id)?,
-                    name: retain_text(ctx, &entry.value)?,
+                    entry: ctx.retain_text(&entry.id, RETAIN_TREE)?,
+                    name: ctx.retain_text(&entry.value, RETAIN_TREE)?,
                     value,
                 });
             }
@@ -771,8 +769,8 @@ fn inline_class(
         return Ok(None);
     };
     Ok(Some(CatiaDesignClass {
-        entry: retain_text(ctx, &entry.id)?,
-        name: retain_text(ctx, &entry.value)?,
+        entry: ctx.retain_text(&entry.id, RETAIN_TREE)?,
+        name: ctx.retain_text(&entry.value, RETAIN_TREE)?,
     }))
 }
 
@@ -808,11 +806,6 @@ pub(crate) fn object_payload<'b>(
 
 fn retain<T>(ctx: &DecodeContext<'_>) -> Result<(), CodecError> {
     ctx.retain_bytes(u64_from_index(std::mem::size_of::<T>()), RETAIN_TREE)
-}
-
-fn retain_text(ctx: &DecodeContext<'_>, value: &str) -> Result<String, CodecError> {
-    ctx.retain_bytes(u64_from_index(value.len()), RETAIN_TREE)?;
-    Ok(value.to_owned())
 }
 
 #[cfg(test)]

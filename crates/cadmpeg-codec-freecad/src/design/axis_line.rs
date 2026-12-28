@@ -8,11 +8,12 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{parallel, SolvedCurveGeometry};
+use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::UnitVector3;
 
 use super::operand::{ReadLinePick, ReadSelection};
 use super::sketch_curve::SketchCurve;
@@ -245,7 +246,7 @@ fn selected(
         return Ok(None);
     }
     let owned = required!(properties_by_owner.get(target).map(Vec::as_slice));
-    let sketch = if super::is_sketch(&object.type_name) {
+    let sketch = if crate::type_names::is_sketch(&object.type_name) {
         Some(required!(sketch_lines(ctx, object, owned)?))
     } else {
         None
@@ -312,8 +313,20 @@ pub(super) fn stored_pick(
         Some(Selector::Axis(_)) => ReadLinePick::Unread,
         _ => ReadLinePick::None,
     };
-    let Some(axis) = selected_axis(ctx, property, references, Edges::Lines)? else {
-        return Ok(unread);
+    let axis = match super::linked_frame_axis(property, references) {
+        Some((origin, direction, super::FrameAxis::Axis)) => ReadAxis {
+            origin,
+            direction,
+            pick: ReadLinePick::Read {
+                entity: None,
+                opposite: false,
+            },
+        },
+        Some((_, _, super::FrameAxis::PlaneNormal)) => return Ok(ReadLinePick::None),
+        None => match selected_axis(ctx, property, references, Edges::Lines)? {
+            Some(axis) => axis,
+            None => return Ok(unread),
+        },
     };
     if !collinear((origin, direction), (axis.origin, axis.direction)) {
         return Ok(ReadLinePick::Unread);

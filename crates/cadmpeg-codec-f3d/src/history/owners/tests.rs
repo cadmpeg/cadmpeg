@@ -130,6 +130,7 @@ impl Document {
                 operands: &native.design_edge_operands,
                 recipes: &native.construction_recipes,
                 tags: &native.persistent_subentity_tags,
+                primary_brep: None,
             },
             &native.asm_histories,
             &native.design_feature_timelines,

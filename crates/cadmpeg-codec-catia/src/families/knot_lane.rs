@@ -3,7 +3,7 @@
 //! carriers state against them.
 
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, View};
-use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 
 use super::spline_record::ChartSplineHead;
 use crate::wire::bytes::{allocation_reference, compact_int, compact_uint};
@@ -26,6 +26,33 @@ pub(in crate::families) fn arc_start(first_active: usize, ordinal: u32) -> Optio
     first_active
         .checked_add(usize::try_from(ordinal).ok()?)?
         .checked_sub(1)
+}
+
+pub(in crate::families) fn arc_local(
+    start: f64,
+    end: f64,
+    local: f64,
+    tolerance: f64,
+    clamp: bool,
+) -> Option<f64> {
+    let width = end - start;
+    if !start.is_finite()
+        || !end.is_finite()
+        || !local.is_finite()
+        || !tolerance.is_finite()
+        || width <= 0.0
+        || local < -tolerance
+        || local > width + tolerance
+    {
+        return None;
+    }
+    let offset = if clamp {
+        local.clamp(0.0, width)
+    } else {
+        local
+    };
+    let value = start + offset;
+    value.is_finite().then_some(value)
 }
 
 impl KnotLane {

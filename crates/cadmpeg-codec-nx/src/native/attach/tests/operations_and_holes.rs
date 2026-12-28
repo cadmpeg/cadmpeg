@@ -647,6 +647,54 @@ fn nx_block_placement_requires_native_dimensions_and_unique_axes() {
             placement(&ir, dimensions, std::slice::from_ref(&output)),
             Some(cadmpeg_ir::transform::Transform::identity())
         );
+
+        // Two opposite faces whose normals straddle canonical_normal's threshold
+        // receive opposite signs (+n and -n). Offsets must both use the band normal.
+        // Rotate the X/Y frame together so X and Y bands stay strictly orthogonal.
+        let mut straddling = ir.clone();
+        straddling.tolerances.angular = cadmpeg_ir::scalar::PositiveAngle::new(1.0e-10).unwrap();
+        let e1 = Vector3::new(1.0, 1.0001e-10, 0.0);
+        let e2 = Vector3::new(-1.0001e-10, 1.0, 0.0);
+        let e2_opp = Vector3::new(-0.9999e-10, 1.0, 0.0);
+        let mut y_seen = 0;
+        for surface in &mut straddling.geometry.surfaces {
+            let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) =
+                &mut surface.geometry
+            else {
+                continue;
+            };
+            let axis = plane.frame().axis().as_raw();
+            if axis.x.abs() > 0.5 {
+                let x_coord = plane.origin().x;
+                *plane = cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                    cadmpeg_ir::math::Point3::new(x_coord, 0.0, 0.0),
+                    e1,
+                    Vector3::new(0.0, 0.0, 1.0),
+                )
+                .unwrap();
+            } else if axis.y.abs() > 0.5 {
+                let (y_coord, normal) = if y_seen == 0 {
+                    (10.0, e2)
+                } else {
+                    (30.0, e2_opp)
+                };
+                y_seen += 1;
+                let len = (normal.x * normal.x + normal.y * normal.y).sqrt();
+                let origin =
+                    cadmpeg_ir::math::Point3::new(e2.x / len * y_coord, e2.y / len * y_coord, 0.0);
+                *plane = cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                    origin,
+                    normal,
+                    Vector3::new(0.0, 0.0, 1.0),
+                )
+                .unwrap();
+            }
+        }
+        assert_eq!(y_seen, 2);
+        assert!(
+            placement(&straddling, dimensions, std::slice::from_ref(&output)).is_some(),
+            "opposite faces straddling canonical_normal threshold must produce valid band extent"
+        );
         assert_eq!(
             block(&ir, dimensions, &[]),
             Some((output.clone(), cadmpeg_ir::transform::Transform::identity()))
@@ -839,7 +887,7 @@ fn nx_sphere_projection_requires_one_complete_spherical_body() {
             Some((
                 body.clone(),
                 Sphere {
-                    center: cadmpeg_ir::units::FinitePoint3::new(Point3::new(1., 2., 3.))
+                    center: cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1., 2., 3.))
                         .expect("literal sphere center is finite"),
                     radius: cadmpeg_ir::scalar::PositiveLength::new(f64::EPSILON)
                         .expect("the sphere radius is positive")
@@ -851,7 +899,7 @@ fn nx_sphere_projection_requires_one_complete_spherical_body() {
             Some((
                 body.clone(),
                 Sphere {
-                    center: cadmpeg_ir::units::FinitePoint3::new(Point3::new(1., 2., 3.))
+                    center: cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1., 2., 3.))
                         .expect("literal sphere center is finite"),
                     radius: cadmpeg_ir::scalar::PositiveLength::new(f64::EPSILON)
                         .expect("the sphere radius is positive")
@@ -862,12 +910,12 @@ fn nx_sphere_projection_requires_one_complete_spherical_body() {
         let mut shadow = shadowed.geometry.surfaces[0].clone();
         shadow.geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });
         shadowed.geometry.surfaces.push(shadow);
+        assert!(sphere(&shadowed, std::slice::from_ref(&body)).is_none());
+        shadowed.geometry.surfaces.swap(0, 1);
         assert_eq!(
             sphere(&shadowed, std::slice::from_ref(&body)),
             sphere(&ir, std::slice::from_ref(&body))
         );
-        shadowed.geometry.surfaces.swap(0, 1);
-        assert!(sphere(&shadowed, std::slice::from_ref(&body)).is_none());
 
         let mut second_body = ir.geometry.bodies[0].clone();
         second_body.id = mint::<BodyId>("test:model:entity#second-body");
@@ -922,6 +970,36 @@ fn inert_common_frame_distinguishes_zeroed_state_fields() {
     assert!(!is_inert_common_frame(&make([1, 1, 1, 0, 0, 0, 1, 0])));
     assert!(!is_inert_common_frame(&make([1, 1, 1, 0, 0, 0, 0, 1])));
     assert!(!is_inert_common_frame(&make([1, 1, 1, 0, 2, 0, 0, 0])));
+}
+
+#[test]
+fn simple_hole_operations_skips_only_competing_operation() {
+    use crate::native::attach::feature_projection::simple_hole_operations;
+    use crate::native::features::holes::{
+        FeatureSimpleHoleTemplate, SimpleHoleEndTreatment, SimpleHoleExtent, SimpleHoleFamily,
+        SimpleHoleForm,
+    };
+
+    let template = |id: &str, op: &str| FeatureSimpleHoleTemplate {
+        id: id.into(),
+        operation_label: op.into(),
+        payload_string: format!("s-{id}"),
+        family: SimpleHoleFamily::GeneralHole,
+        form: SimpleHoleForm::Simple,
+        extent: SimpleHoleExtent::Through,
+        start_treatment: SimpleHoleEndTreatment::None,
+        end_treatment: SimpleHoleEndTreatment::None,
+    };
+    let templates = [
+        template("t-a1", "op-a"),
+        template("t-a2", "op-a"),
+        template("t-b", "op-b"),
+    ];
+    let positions = BTreeMap::from([("op-a", 0), ("op-b", 1)]);
+    assert_eq!(
+        simple_hole_operations(&templates, &[], &positions),
+        Some(vec!["op-b".to_string()])
+    );
 }
 
 #[test]

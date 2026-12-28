@@ -169,6 +169,7 @@ pub(crate) fn settled_extent(direction: u32, codes: [u32; 2]) -> Option<DesignEx
         (2, [2, 0 | 2]) => Some(DesignExtrudeExtent::TwoSidedToFaces),
         (2, [1, 1]) => Some(DesignExtrudeExtent::TwoSidedDistance),
         (2, [1, 4]) => Some(DesignExtrudeExtent::TwoSidedDistanceThroughAll),
+        (2, [4, 1]) => Some(DesignExtrudeExtent::TwoSidedThroughAllDistance),
         (2, [4, 4]) => Some(DesignExtrudeExtent::TwoSidedThroughAll),
         (3, [1, 0]) => Some(DesignExtrudeExtent::SymmetricDistance),
         (3, [4, 4]) => Some(DesignExtrudeExtent::SymmetricThroughAll),
@@ -204,18 +205,18 @@ pub(super) fn stores(
 ) -> Option<bool> {
     let DesignExtrudePrologue::ReferenceAware {
         reference,
-        operation_offset,
-        side_extent_discriminators: codes,
-        side_extent_discriminator_offsets: [first_offset, second_offset],
+        common,
         first_side_target_ordinal,
         distance_tail,
         opaque_distance_word,
         extent: stated,
-        ..
     } = prologue
     else {
         return None;
     };
+    let operation_offset = common.operation_offset;
+    let codes = common.side_extent_discriminators;
+    let [first_offset, second_offset] = common.side_extent_discriminator_offsets;
     let is_typed = scope.has_typed_references();
     let operation_at = index_from_u64(operation_offset)?;
     let operation = operation_at.checked_sub(start)?;

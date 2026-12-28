@@ -18,10 +18,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::taken_names::TakenNames;
-use cadmpeg_ir::codec::write::{
-    dependency_cycle_broken, edit_dropped, fit_dropped, parameter_flattened, parameter_renamed,
-    record_residual_unavailable, value_unwritable,
-};
+use cadmpeg_ir::codec::write::ListedExportLoss;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef};
 use cadmpeg_ir::design::expr::Expression;
 use cadmpeg_ir::design::expr_eval::{cache_value, Value};
@@ -560,57 +557,57 @@ fn plan_beside(target: &CadIr, definition: &ProductDefinitionId, held: &Held) ->
         "a Fusion user parameter holds only a length, an angle or a number",
         omitted_kind,
     ));
-    losses.extend(parameter_flattened(
+    losses.extend(ListedExportLoss::ParameterFlattened.note(
         "F3D",
         "states these parameters by their cached values: Fusion has no established form for their expressions",
         flattened,
     ));
-    losses.extend(parameter_flattened(
+    losses.extend(ListedExportLoss::ParameterFlattened.note(
         "F3D",
         "omits these parameters: their expressions have no established Fusion form and they hold no cached value",
         unwritten,
     ));
-    losses.extend(parameter_flattened(
+    losses.extend(ListedExportLoss::ParameterFlattened.note(
         "F3D",
         "states these parameters by their cached values: their expressions reference parameters the file does not write",
         flattened_dependents,
     ));
-    losses.extend(parameter_flattened(
+    losses.extend(ListedExportLoss::ParameterFlattened.note(
         "F3D",
         "omits these parameters: their expressions reference parameters the file does not write, and they hold no cached value",
         unwritten_dependents,
     ));
-    losses.extend(value_unwritable(
+    losses.extend(ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "omits these parameters: their expressions evaluate to no finite number, and a Fusion parameter holds its value",
         unbounded,
     ));
-    losses.extend(value_unwritable(
+    losses.extend(ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "writes these parameters in their canonical unit: their value in their own unit is no finite number",
         restated,
     ));
-    losses.extend(parameter_renamed(
+    losses.extend(ListedExportLoss::ParameterRenamed.note(
         "F3D",
         "renames these parameters to legal, unique Fusion names",
         renamed,
     ));
-    losses.extend(value_unwritable(
+    losses.extend(ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "writes these parameters as user parameters without their owners: a Fusion user parameter is bound to no container or attribute",
         unbound,
     ));
-    losses.extend(value_unwritable(
+    losses.extend(ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "writes these parameters without their diameter or radius display presentation: a Fusion user parameter holds no display flag",
         displayed,
     ));
-    losses.extend(dependency_cycle_broken(
+    losses.extend(ListedExportLoss::DependencyCycleBroken.note(
         "F3D",
         "does not write the expressions of these parameters, each of which closes a cycle of parameter references, which Fusion cannot hold",
         broken,
     ));
-    losses.extend(fit_dropped(
+    losses.extend(ListedExportLoss::FitDropped.note(
         "F3D",
         "writes these parameters without their fits: a Fusion user parameter holds no tolerance",
         fits,
@@ -833,29 +830,28 @@ pub(in crate::writer::generate) fn native_or_neutral(
         }
     }
     let (form, last_ordinal, mut losses) = user_form(native, &edits).map_err(Failure::design)?;
-    losses.extend(parameter_renamed(
+    losses.extend(ListedExportLoss::ParameterRenamed.note(
         "F3D",
         "renames these parameters to legal, unique Fusion names",
         renamed,
     ));
     losses.extend(unplaced);
-    losses.extend(edit_dropped(
-        EntityKind::DesignParameter,
+    losses.extend(ListedExportLoss::EditDropped(EntityKind::DesignParameter).note(
         "F3D",
         "writes these parameter records, which the design does not state: a record or a configuration column of the written Design stream can name them",
         removed,
     ));
-    losses.extend(value_unwritable(
+    losses.extend(ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "cannot write the stated expression or value of these parameters",
         unwritable,
     ));
-    losses.extend(value_unwritable(
+    losses.extend(ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "keeps the stored unit of these parameters where the design states another",
         units,
     ));
-    losses.extend(value_unwritable(
+    losses.extend(ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "writes these parameters without their diameter or radius display presentation: a Fusion user parameter holds no display flag",
         displayed,
@@ -947,13 +943,13 @@ fn user_form<'a>(
             comment: edits.comments.get(&record.id).map(String::as_str),
         });
     }
-    let losses = value_unwritable(
+    let losses = ListedExportLoss::ValueUnwritable.note(
         "F3D",
         "writes these owned parameters as user parameters, each at the next source ordinal after those of the user parameters: the written Design stream holds no parameter owner",
         owned,
     )
     .into_iter()
-    .chain(record_residual_unavailable(
+    .chain(ListedExportLoss::RecordResidualUnavailable.note(
         "F3D",
         &format!(
             "writes these parameters, whose records store no family discriminator, with family discriminator {}: the value the other parameter records share, or 0 where they share none",
@@ -1128,21 +1124,23 @@ impl ParameterPlan {
             "a driven parameter is written as the parameter of the dimension it drives, and no written dimension binds these",
             untaken.iter().map(|parameter| parameter.source.to_string()),
         ));
-        losses.extend(parameter_renamed(
-            "F3D",
-            "renames these driven parameters to legal, unique Fusion names",
-            taken
-                .iter()
-                .filter_map(|parameter| parameter.unheld.renamed.clone()),
-        ));
-        losses.extend(value_unwritable(
+        losses.extend(
+            ListedExportLoss::ParameterRenamed.note(
+                "F3D",
+                "renames these driven parameters to legal, unique Fusion names",
+                taken
+                    .iter()
+                    .filter_map(|parameter| parameter.unheld.renamed.clone()),
+            ),
+        );
+        losses.extend(ListedExportLoss::ValueUnwritable.note(
             "F3D",
             "writes these driven parameters as parameters of their dimensions without their owners: the parameter of a Fusion dimension is bound to no container or attribute",
             taken
                 .iter()
                 .filter_map(|parameter| parameter.unheld.unbound.clone()),
         ));
-        losses.extend(value_unwritable(
+        losses.extend(ListedExportLoss::ValueUnwritable.note(
             "F3D",
             "writes these driven parameters without their diameter or radius display presentation: the record of a Fusion parameter holds no display flag",
             taken

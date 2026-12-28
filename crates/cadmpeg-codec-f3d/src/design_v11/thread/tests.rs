@@ -439,6 +439,8 @@ fn a_hole_owns_the_consumed_result_of_its_thread() {
     assert!(!continues(&hole, &thread));
 }
 
+mod assumed_state;
+
 #[test]
 fn the_thread_of_a_hole_charges_an_unread_length() {
     let mut stored = construction();
@@ -557,6 +559,51 @@ fn a_hole_keeps_the_end_that_its_thread_of_a_set_length_is_measured_from() {
         assert_eq!(stated.lost(unread), expected.is_none());
         assert_eq!(stated.noted(F3dLossCode::ThreadEndAssumed), assumed);
     }
+}
+
+#[test]
+fn scalar_fallback_reports_loss_for_thread() {
+    let mut stored = construction();
+    stored.full_length = Some(false);
+    let missing = document(&stored).owners([(20, 0.0), (30, 1.2)]).stated();
+    assert!(
+        missing.noted(F3dLossCode::FeatureCachedParameterAssumed),
+        "expected FeatureCachedParameterAssumed for thread, got: {:?}",
+        missing.losses
+    );
+
+    let mut untyped = document(&stored).owners([(20, 0.0), (30, 1.2)]);
+    let native_ref = "f3d:Design/BulkStream.dat:parameter#30".to_owned();
+    let parameter_id =
+        cadmpeg_ir::design::ids::ParameterId::mint("f3d:model:parameter#30").unwrap();
+    untyped
+        .parameters
+        .push(cadmpeg_ir::design::parameter::DesignParameter {
+            owner: Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(
+                untyped.id(),
+            )),
+            native_ref: cadmpeg_ir::native::native_record_id(native_ref.clone()),
+            ..cadmpeg_ir::design::parameter::DesignParameter::new(
+                parameter_id,
+                cadmpeg_ir::ids::ProductDefinitionId::mint("f3d:model:component#test").unwrap(),
+                cadmpeg_ir::design::parameter::ParameterDefinition::Unset,
+            )
+        });
+    untyped.places.insert(
+        native_ref,
+        crate::design_v11::parameters::OwnerPlace {
+            list: (STREAM.to_owned(), 10),
+            owner_index: 30,
+            ordinal: 0,
+            evaluated: cadmpeg_ir::scalar::FiniteReal::new(1.2).unwrap(),
+        },
+    );
+    let untyped = untyped.stated();
+    assert!(
+        untyped.noted(F3dLossCode::FeatureParameterUnitAssumed),
+        "expected FeatureParameterUnitAssumed for thread, got: {:?}",
+        untyped.losses
+    );
 }
 
 /// A body with one face on a helical surface of the pitch and the radius of [`construction`].

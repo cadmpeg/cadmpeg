@@ -3,7 +3,6 @@
 
 use super::free_edge::{FreeEdge, FreeSpan};
 use super::geometry::{entry_transform, points_coincide};
-use super::push_attributed_loss;
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::copious_form::expected_interpretation;
@@ -22,7 +21,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{Point, Vertex};
 use cadmpeg_ir::CadIr;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::fmt;
 
 // resource-cap: MAX_COPIOUS_TUPLES = 2
@@ -79,7 +78,9 @@ impl CopiousProjectionOutcome {
     }
 }
 
-fn presentation_form(form: i64) -> bool {
+/// Whether a Type 106 entity of `form` is a centerline, section lines, or a
+/// witness line, which the annotation pass states.
+pub(crate) fn presentation_form(form: i64) -> bool {
     matches!(form, 20 | 21 | 31..=38 | 40)
 }
 
@@ -89,89 +90,6 @@ pub(crate) fn geometry_form(form: i64) -> bool {
 
 fn presentation_use_flag_valid(form: i64, use_flag: Option<UseFlag>) -> bool {
     !presentation_form(form) || use_flag == Some(UseFlag::Annotation)
-}
-
-fn has_forbidden_form_63_duplicate(points: &[Point3], resolution: f64) -> bool {
-    if points.len() == 2 {
-        return true;
-    }
-    let allowed_endpoint_pair = |left: usize, right: usize| left == 0 && right + 1 == points.len();
-    let exact_key = |point: Point3| {
-        let key = |value: f64| {
-            if value == 0.0 {
-                0
-            } else {
-                value.to_bits()
-            }
-        };
-        (key(point.x), key(point.y), key(point.z))
-    };
-    let mut exact_points = None;
-    let mut cells = HashMap::new();
-    let cell_size = resolution * 0.5;
-    for (index, point) in points.iter().copied().enumerate() {
-        if cell_size <= 0.0 {
-            let exact_points = exact_points.get_or_insert_with(HashMap::new);
-
-            if let Some(previous) = exact_points.insert(exact_key(point), index) {
-                if !allowed_endpoint_pair(previous, index) {
-                    return true;
-                }
-            }
-            continue;
-        }
-        let cell_index = |value: f64| {
-            let index = (value / cell_size).floor();
-            cadmpeg_core::convert::truncate_f64_to_i128(index)
-        };
-        let Some((x, y, z)) = cell_index(point.x)
-            .zip(cell_index(point.y))
-            .zip(cell_index(point.z))
-            .map(|((x, y), z)| (x, y, z))
-        else {
-            let exact_points = exact_points.get_or_insert_with(HashMap::new);
-
-            if let Some(previous) = exact_points.insert(exact_key(point), index) {
-                if !allowed_endpoint_pair(previous, index) {
-                    return true;
-                }
-            }
-            continue;
-        };
-        for dx in -2_i128..=2 {
-            for dy in -2_i128..=2 {
-                for dz in -2_i128..=2 {
-                    let Some(neighbor) = x
-                        .checked_add(dx)
-                        .zip(y.checked_add(dy))
-                        .zip(z.checked_add(dz))
-                        .map(|((x, y), z)| (x, y, z))
-                    else {
-                        continue;
-                    };
-                    let Some(&(previous, previous_point)) = cells.get(&neighbor) else {
-                        continue;
-                    };
-                    if points_coincide(point, previous_point, resolution)
-                        && !allowed_endpoint_pair(previous, index)
-                    {
-                        return true;
-                    }
-                }
-            }
-        }
-
-        cells.entry((x, y, z)).or_insert((index, point));
-    }
-    false
-}
-
-fn has_form_63_self_intersection(points: &[Point3]) -> bool {
-    let planar_points = points
-        .iter()
-        .map(|point| [point.x, point.y])
-        .collect::<Vec<_>>();
-    super::geometry::planar_polyline_has_self_intersection(&planar_points)
 }
 
 pub(super) fn project(
@@ -422,15 +340,7 @@ pub(super) fn project(
             continue;
         };
         if presentation_form(entry.form) {
-            push_attributed_loss(
-                &mut losses,
-                entry,
-                crate::loss::IgesLossCode::DisplayDataNotProjected,
-                format_args!(
-                    "IGES entity type {} form {} display data was not projected: copious presentation tuples have no neutral display carrier",
-                    entry.entity_type, entry.form
-                ),
-            );
+            decoded.insert(entry.sequence);
             continue;
         }
         if projects_as_points {
@@ -474,7 +384,9 @@ pub(super) fn project(
             );
             continue;
         }
-        if entry.form == 63 && has_forbidden_form_63_duplicate(&points, resolution) {
+        if entry.form == 63
+            && super::geometry::closed_polyline_has_duplicate(&points, resolution, |point| *point)
+        {
             let reason = if points.len() == 2 {
                 "simple closed path has no non-zero segment"
             } else {
@@ -500,7 +412,10 @@ pub(super) fn project(
             );
             continue;
         }
-        if entry.form == 63 && has_form_63_self_intersection(&definition_points) {
+        if entry.form == 63 && {
+            let planar: Vec<_> = definition_points.iter().map(|p| [p.x, p.y]).collect();
+            super::geometry::planar_polyline_has_self_intersection(&planar)
+        } {
             push_copious_loss(
                 &mut losses,
                 entry,

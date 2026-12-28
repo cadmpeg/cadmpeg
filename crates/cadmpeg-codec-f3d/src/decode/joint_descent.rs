@@ -86,7 +86,7 @@ pub(crate) fn rebind_joint_descent(
         ) {
             insertion_keys.insert(id.to_owned(), key.to_owned());
             if let Some(reference) =
-                crate::xref::component_insert_reference(&references, stream, construction)
+                crate::xref::component_insert_reference(&references, stream, construction).unique()
             {
                 insertion_keys.insert(reference.id.clone(), key.to_owned());
             }

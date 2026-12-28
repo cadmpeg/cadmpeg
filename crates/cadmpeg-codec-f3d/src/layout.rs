@@ -4924,6 +4924,24 @@ pub(crate) mod body_recipe_single_entry {
     pub(crate) const ENTRY_COUNT: usize = 33;
 }
 
+/// Byte offsets for the `revolve_axis_tracking_carrier` record.
+///
+/// Spec §Records of a sketch-driven Revolve. Record length 104 B.
+///
+/// ```text
+/// Offsets are relative to the carrier's indexed header. The record has no paired header.
+/// ```
+pub(crate) mod revolve_axis_tracking_carrier {
+    /// Offset of `zero_run_10` (`bytes[10]`). Spec §Records of a sketch-driven Revolve.
+    pub(crate) const ZERO_RUN_10: usize = 11;
+    /// Offset of `start_point` (`f64[3]`, little-endian). Spec §Records of a sketch-driven Revolve.
+    pub(crate) const START_POINT: usize = 21;
+    /// Offset of `vector` (`f64[3]`, little-endian). Spec §Records of a sketch-driven Revolve.
+    pub(crate) const VECTOR: usize = 45;
+    /// Offset of `end_point_link` (`bytes[11]`). Spec §Records of a sketch-driven Revolve.
+    pub(crate) const END_POINT_LINK: usize = 69;
+}
+
 /// Byte offsets for the `early_distance_extrude_absent_prefix` record.
 ///
 /// Spec §3.1. Record length 34 B.

@@ -335,7 +335,7 @@ fn omits_every_body(
 
 fn brep_free_text(bytes: &[u8], decoded: &DecodeResult) -> String {
     let mut ir = decoded.ir().clone();
-    ir.geometry = cadmpeg_ir::document::Topology::default();
+    ir.geometry = cadmpeg_ir::brep::Topology::default();
     for definition in &mut ir.model.product_definitions {
         definition.bodies.clear();
     }
@@ -519,12 +519,18 @@ fn frozen_invalid_cache_fixture(name: &str, bytes: &[u8]) -> bool {
     assert_eq!(u32_at(152 + 14), 45);
     assert_eq!(u32_at(152 + 18), 90);
     assert_eq!(152 - preceding_block_end, 0);
-    let error = SldprtCodec
+    let decoded = SldprtCodec
         .decode(&mut Cursor::new(bytes.to_vec()), &DecodeOptions::default())
-        .expect_err("zero-displacement cache grid must be malformed");
+        .expect("CRC-verified local block is kept when the cache grid is invalid");
     assert!(
-        matches!(error, cadmpeg_ir::DecodeFailure::Codec(CodecError::Malformed(detail))
-        if detail == "native ZIP directory or anchored cache-cell geometry is inconsistent")
+        decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code.local_code() == "record.unreadable"
+                && loss.message.contains("native-directory")),
+        "{:?}",
+        decoded.report().losses
     );
     true
 }
@@ -812,7 +818,7 @@ fn normalized(ir: &cadmpeg_ir::CadIr, sections: &BTreeMap<u64, String>) -> serde
     let original_model = json::to_value(&ir.model).expect("serialize original model");
     let mut opaque_references = BTreeMap::new();
     let mut declared_replacements = BTreeMap::new();
-    let mut geometry = cadmpeg_ir::document::Topology::default();
+    let mut geometry = cadmpeg_ir::brep::Topology::default();
     let mut model = cadmpeg_ir::document::Model::default();
     let mut rewrite = DeclaredSectionIdentityRewrite {
         ctx: &ctx,
@@ -996,7 +1002,7 @@ fn hex_reference(value: &str) -> String {
     encoded
 }
 
-impl cadmpeg_ir::document::EntityRewrite for DeclaredSectionIdentityRewrite<'_, '_> {
+impl cadmpeg_ir::arenas::home::EntityRewrite for DeclaredSectionIdentityRewrite<'_, '_> {
     type Error = CodecError;
 
     fn rewrite<T: cadmpeg_ir::schema::rewrite::typed::RewriteIdentities>(

@@ -3,8 +3,8 @@
 use super::*;
 use crate::design::sketches::SketchGeometry;
 use cadmpeg_ir::design::ids::SketchEntityId;
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::{Angle, Length};
 use std::f64::consts::PI;
 

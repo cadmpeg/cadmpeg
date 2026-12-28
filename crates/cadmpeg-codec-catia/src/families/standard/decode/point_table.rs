@@ -12,11 +12,12 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use super::edge_geometry::STANDARD_SURFACE_POINT_TOLERANCE;
 use crate::families::standard::fbb;
 use crate::families::standard::topology::EdgeRow;
+use crate::mesh_boundary::boundary_cycles;
 use crate::visualization_table::VisualizationTable;
 
 pub(super) const RELAXED_POSITION_TOLERANCE: f64 = 1.5e-2;
@@ -38,7 +39,7 @@ impl SpineRows {
         };
         Ok((|| {
             let tables = fbb::parse_edge_tables(spine, run.after_faces())?;
-            let vertex_points = fbb::parse_vertex_table(spine, tables.vertex_table)?;
+            let vertex_points = tables.vertices(spine)?;
             let trims = fbb::parse_trim_chain(
                 spine,
                 run.face_start(),
@@ -54,7 +55,7 @@ impl SpineRows {
                 .collect::<Option<Vec<_>>>()?;
             let cycles = trims
                 .iter()
-                .map(|trim| fbb::boundary_cycles(trim.packet.triangles()).unwrap_or_default())
+                .map(|trim| boundary_cycles(trim.packet.triangles()).unwrap_or_default())
                 .collect();
             let empty_trims = trims
                 .iter()

@@ -17,9 +17,9 @@ use cadmpeg_ir::design::options::{
 use cadmpeg_ir::design::selection::SetSelection;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{FiniteReal, Length, NonZeroReal, PositiveLength};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::Exactness;
 
 use super::body::{Source, MM_PER_CM};

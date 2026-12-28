@@ -24,10 +24,10 @@ use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::scalar::{
     Angle, FiniteReal, Length, NonNegativeLength, NonNegativeReal, PositiveLength, PositiveReal,
 };
-use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::Exactness;
 
 use super::body::{Source, MM_PER_CM};

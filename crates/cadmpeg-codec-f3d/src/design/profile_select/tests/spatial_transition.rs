@@ -16,7 +16,7 @@ use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalEdge,
     AsmHistoricalPoint, AsmHistoricalRelation, AsmHistoricalTopology,
 };
-use cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id;
+use cadmpeg_f3d_native::ids::neutral_sketch_curve_id;
 use cadmpeg_f3d_native::records::sketch_relations::SketchRelationOperand;
 use cadmpeg_ir::design::ids::SpatialSketchId;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -200,7 +200,7 @@ fn spatial_transition_withholds_when_any_profile_boundary_is_nonlinear() {
             Point3::new(0.0, 0.0, 0.0),
         ),
     ];
-    let arc_id = neutral_spatial_sketch_curve_id(&sketch_id, 200, 0);
+    let arc_id = neutral_sketch_curve_id(&sketch_id, 200, 0);
     entities.push(SpatialSketchEntity::new(
         arc_id.clone(),
         sketch_id.clone(),
@@ -260,7 +260,7 @@ fn spatial_transition_skips_an_elliptical_profile_that_cannot_hold_the_face() {
     let sketch_id =
         cadmpeg_ir::design::ids::SpatialSketchId::mint("f3d:model:spatial-sketch#elliptical")
             .unwrap();
-    let ellipse_id = neutral_spatial_sketch_curve_id(&sketch_id, 200, 0);
+    let ellipse_id = neutral_sketch_curve_id(&sketch_id, 200, 0);
     let entities = [
         spatial_line(
             &sketch_id,

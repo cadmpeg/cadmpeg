@@ -19,7 +19,7 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::sketch_measure::Shape;
 use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::math::{Point2, Vector3};
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::scalar::FinitePoint2;
 
 use super::current_members::curve_ends;
 use super::KEYPOINT_CLASS;

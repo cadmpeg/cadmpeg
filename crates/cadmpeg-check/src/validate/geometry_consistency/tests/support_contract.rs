@@ -4,7 +4,8 @@ use super::*;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurfaceAxis};
 use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
-use cadmpeg_ir::topology::{CoedgeUseCurve, ParameterInterval};
+use cadmpeg_ir::scalar::ParameterInterval;
+use cadmpeg_ir::topology::CoedgeUseCurve;
 
 fn support_curve(miss: f64, fit: Option<f64>) -> CadIr {
     support_curve_with_heights([miss, 0.0], fit)

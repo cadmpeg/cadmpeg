@@ -9,9 +9,10 @@ use crate::design::revolve::{ReadAngular, ReadFuseOrder, ReadRevolve, ReadRevolv
 use cadmpeg_ir::design::construction::Relation;
 
 use super::{
-    along_line, face_maker_loops, kinds, stated_boolean, unread, Angle, AxisValue, BodyForm,
-    Construction, ConstructionInput, Dimension, FeatureOperation, InputReference, Limit,
-    LoopNesting, LossNote, NativeOption, Revolve, SolidOutput, Span, Stating, SymmetricMeasure,
+    along_line, face_maker_loops, geometry_limit, kinds, stated_boolean, symmetric_span, unread,
+    Angle, AxisValue, BodyForm, Construction, ConstructionInput, Dimension, FeatureOperation,
+    InputReference, Limit, LoopNesting, LossNote, NativeOption, Revolve, SolidOutput, Span,
+    Stating,
 };
 
 pub(super) fn state(
@@ -53,10 +54,10 @@ pub(super) fn state(
             limit(second, stating, "Angle2"),
             limit(first, stating, "Angle"),
         ),
-        ReadRevolveExtent::Symmetric(angular) => match limit(angular, stating, "Angle") {
-            Limit::Amount(amount) => Span::symmetric(amount, SymmetricMeasure::Total),
-            limit => Span::each_side(limit),
-        },
+        ReadRevolveExtent::Symmetric(angular) => {
+            let limit = limit(angular, stating, "Angle");
+            symmetric_span(&limit).unwrap_or_else(|| Span::each_side(limit))
+        }
     };
     let mut native_options = BTreeMap::new();
     let loops = if let Some(class) = &read.face_maker {
@@ -116,14 +117,8 @@ fn limit(angular: &ReadAngular, stating: &Stating<'_>, name: &str) -> Limit<Angl
         ReadAngular::ThroughAll => Limit::ThroughAll,
         ReadAngular::ToFirst => Limit::Next,
         ReadAngular::ToLast => Limit::Last,
-        ReadAngular::ToFace(selection) => match stating.end_plane(selection) {
-            Some(plane) => Limit::ToPlane(plane),
-            None => Limit::ToGeometry {
-                target: stating.ordered_selection(selection),
-                offset: None,
-                extend: None,
-                far: None,
-            },
-        },
+        ReadAngular::ToFace(selection) => {
+            geometry_limit(selection, None, "", stating, |plane, _, _| plane)
+        }
     }
 }

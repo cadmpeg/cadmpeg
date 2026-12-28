@@ -9,6 +9,7 @@ use cadmpeg_ir::design::selection::{Picks, SelectionRule};
 
 use super::super::dressup::unread;
 use super::super::{objects, part_with_history, timeline_feature, typed_timeline_with};
+use crate::loss::SldprtLossCode;
 use crate::resolved_features::profiles::ExactProfiles;
 
 fn loft_after(class: &str) -> Option<cadmpeg_ir::design::options::Boolean> {
@@ -232,7 +233,6 @@ fn a_combine_that_names_no_tool_does_not_state_an_empty_tool_list() {
 #[test]
 fn a_thin_revolve_states_its_wall_and_keeps_its_second_length() {
     use crate::design_v11::native_values;
-    use crate::loss::SldprtLossCode;
     use cadmpeg_ir::design::options::{Thickness, WallSide};
 
     let ir = part_with_history(
@@ -343,7 +343,6 @@ fn a_revolve_takes_the_mid_plane_end_of_its_object() {
 fn a_body_split_names_its_tools_and_its_bodies() {
     use crate::carchive::reader::WalkedEntity;
     use crate::carchive::references::ReferenceList;
-    use crate::loss::SldprtLossCode;
     use cadmpeg_ir::design::ops::body::{Kept, PieceForm, SplitMode, SplitTool};
 
     let ir = part_with_history(
@@ -419,7 +418,6 @@ fn a_body_split_names_its_tools_and_its_bodies() {
 #[test]
 fn a_mesh_feature_takes_the_mesh_of_the_feature_that_it_names() {
     use crate::carchive::reader::MeshSource;
-    use crate::loss::SldprtLossCode;
     use cadmpeg_ir::design::selection::{NativeOwner, PickTarget};
 
     let ir = part_with_history(
@@ -507,6 +505,87 @@ fn an_operation_attribute_goes_before_the_closing_word() {
 }
 
 #[test]
+fn combine_operation_conflict_with_closing_word_is_reported() {
+    let history =
+        br#"<Keywords Name="Part"><Feature Name="Combine1" id="9" Operation="Join"/></Keywords>"#;
+    let ir = part_with_history(history, &[("moCombineBodies_c", "Combine1", 9)]);
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace_any("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let lanes = native.feature_input_lanes.as_slice();
+    let lane = &lanes[0];
+    let name = lane.names.iter().find(|name| name.value == "Combine1");
+    let at = usize::try_from(name.unwrap().offset).unwrap();
+    let mut exact = ExactProfiles::default();
+    walk_of(&mut exact, &lane.id).combine_words = [(at, 1)].into_iter().collect();
+    let mut objects = objects(&native.feature_histories, lanes);
+    objects.witnessed.exact_profiles = &exact;
+    let mut timeline = super::super::super::tree::timeline(&native.feature_histories).unwrap();
+    let entries = super::super::super::parameters::Entries::new(
+        &native.feature_histories,
+        &native.feature_histories,
+        &timeline,
+    )
+    .unwrap();
+    let read = crate::design_read::DesignRead::default();
+    let persistent = super::super::no_ids();
+    let hops = super::super::super::read::selections::Hops::read(
+        lanes,
+        &native.feature_histories,
+        &exact,
+        None,
+        persistent,
+        Some(0),
+        &mut Vec::new(),
+    );
+    let active = cadmpeg_ir::design::ids::ConfigurationId::mint("sldprt:test:config#0").unwrap();
+    let typed = super::super::super::typed::project(
+        &ir.model.tessellations,
+        &read,
+        &super::super::super::read::Read::new(
+            &native.feature_histories,
+            lanes,
+            &crate::resolved_features::datums::Datums::default(),
+            &crate::resolved_features::datums::Datums::default(),
+            hops,
+            objects,
+            ir.tolerances,
+        ),
+        &mut timeline,
+        &entries,
+        &super::super::super::typed::Scope {
+            ctx: &cadmpeg_core::decode::test_support::service_decode_context(),
+            definition: &ir.design.scopes[0].definition,
+            outside_profile: &std::collections::HashSet::new(),
+            geometry: &ir.geometry,
+            linear: ir.tolerances.linear.get(),
+            configured: &[],
+            active: Some(&active),
+            built: None,
+            sheet: crate::design_v11::sheet_metal::Inputs::default(),
+        },
+        persistent,
+    )
+    .unwrap();
+    let feature = timeline_feature(&timeline, "Combine1");
+    let Operation::Combine(combine) = &feature.definition.operation else {
+        panic!("expected combine")
+    };
+    assert_eq!(combine.op, Some(BooleanOp::Join));
+    assert!(
+        typed
+            .operations
+            .iter()
+            .any(|note| note.code == SldprtLossCode::DesignConfigurationDefinitionUnstated.kind()),
+        "{:#?}",
+        typed.operations
+    );
+}
+
+#[test]
 fn a_hole_cuts_the_bodies_that_its_scope_names() {
     use cadmpeg_ir::design::options::Targets;
     use cadmpeg_ir::design::selection::PickTarget;
@@ -557,7 +636,6 @@ fn a_hole_cuts_the_bodies_that_its_scope_names() {
 #[test]
 fn the_options_of_a_sweep_state_its_wall_its_circle_and_its_law() {
     use crate::carchive::reader::{WalkedSweep, WalkedSweepCurve as Curve, WalkedSweepOptions};
-    use crate::loss::SldprtLossCode;
     use crate::resolved_features::profiles::ExactProfiles;
     use cadmpeg_ir::design::ops::swept::{SectionShape, SweepOrientation, SweepSection};
     use cadmpeg_ir::design::options::{Thickness, WallSide};
@@ -1162,7 +1240,6 @@ fn the_lists_of_a_chamfer_go_before_a_scan_with_an_unnamed_edge() {
 #[test]
 fn the_reference_face_of_a_chamfer_comes_from_its_listed_edges() {
     use crate::carchive::reader::{WalkedChamfer, WalkedEntity, WalkedList};
-    use crate::loss::SldprtLossCode;
     use crate::resolved_features::profiles::ExactProfiles;
 
     let ir = part_with_history(

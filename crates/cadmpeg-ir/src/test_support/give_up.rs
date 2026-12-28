@@ -2,9 +2,10 @@
 //! Builders that the tests of `give_up` in
 //! cadmpeg-ir and cadmpeg-check share.
 
+use crate::arenas::{Arena, Seed};
 use crate::design::feature::Feature;
 use crate::document::CadIr;
-use crate::give_up::{give_up, release_lost, take, Arena, References, Released, Seed};
+use crate::give_up::{give_up, release_lost, take, References, Released};
 use crate::report::loss::LossNote;
 use crate::source_fidelity::SourceFidelity;
 use crate::test_support::bare_feature;
@@ -82,7 +83,7 @@ pub fn lose(ir: &mut CadIr, seed: &Seed) -> Outcome {
     lost.state = seed.arena.is_evaluations();
     if lost.state {
         let record =
-            json::to_value(crate::give_up::records(&ir.design.evaluations, &seed.id)).unwrap();
+            json::to_value(crate::arenas::records(&ir.design.evaluations, &seed.id)).unwrap();
         crate::give_up::named(&record, &mut lost.named);
     }
     assert_eq!(take(ir, &seed.arena, &seed.id), 1);
