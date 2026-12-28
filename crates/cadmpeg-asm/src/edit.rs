@@ -2235,7 +2235,9 @@ mod tests {
             .patch_sense_field(&mut bytes, &records[0], 0, Sense::Forward)
             .unwrap();
         assert_eq!(bytes[3], 0x0b);
-        bytes[3] = 0x06;
+        // A one-byte token that is not a boolean. A wider tag does not fit, so
+        // the field is missing rather than the wrong kind.
+        bytes[3] = 0x0f;
         assert!(edits
             .patch_boolean_field(&mut bytes, &records[0], 0, true)
             .unwrap_err()
