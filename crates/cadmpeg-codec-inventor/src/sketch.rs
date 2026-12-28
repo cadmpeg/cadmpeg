@@ -190,7 +190,6 @@ fn stated_construction(entity: &PmDcSketchEntity) -> Option<bool> {
     let marked = marks_construction(entity);
     let read = match entity.kind {
         PmDcSketchEntityKind::Point { .. } => false,
-        PmDcSketchEntityKind::MemberCurve { .. } => true,
         _ => marked || entity.entity_flags & !resolved_curve_flags(entity) == 0,
     };
     read.then_some(marked)
