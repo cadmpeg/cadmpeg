@@ -20,8 +20,8 @@ use cadmpeg_f3d_native::history_records::{
 };
 use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::design::ids::SketchEntityId;
-use cadmpeg_ir::math::planar::segment::{point_chord_distance, PlanarSegment};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::segment::{point_chord_distance, PlanarSegment};
 use cadmpeg_ir::topology::BodyKind;
 
 use super::new_body::states_whole_pieces;
@@ -883,8 +883,8 @@ pub(in crate::design::profile_select) fn axis_of_new_bodies(
     let axis = bodies.axis(tolerance)?;
     bodies.traces(&axis, tolerance)?;
     Some(AxisValue {
-        origin: cadmpeg_ir::units::FinitePoint3::new(axis.origin)?,
-        direction: cadmpeg_ir::units::UnitVector3::normalized(axis.direction)?,
+        origin: cadmpeg_ir::scalar::FinitePoint3::new(axis.origin)?,
+        direction: cadmpeg_ir::scalar::UnitVector3::normalized(axis.direction)?,
     })
 }
 

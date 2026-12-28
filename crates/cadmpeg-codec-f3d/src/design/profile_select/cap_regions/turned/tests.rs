@@ -17,8 +17,7 @@ use cadmpeg_ir::design::construction::AxisValue;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::geometry::analytic::{ConeSurface, PlaneSurface, SphereSurface, TorusSurface};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{Angle, FinitePoint3, Length, UnitVector3};
 
 const TOLERANCE: f64 = 1.0e-6;
 const ALONG: Vector3 = Vector3 {
