@@ -691,8 +691,19 @@ fn bare_untagged(file: &[u8], at: usize, start: usize) -> bool {
     file.get(kind_at..kind_end) == Some(&[0x00, 0x03][..])
 }
 
+struct BoundedCarrier {
+    place: usize,
+    bounds: [[f64; 2]; 3],
+    prefix_high: f64,
+}
+
+const HULL_ROUNDING: f64 = 1.0e-9;
+
 struct ModelSurfaces<'a> {
     carriers: Vec<FaceCarrier<'a>>,
+    unbounded: Vec<usize>,
+    bounded: Vec<BoundedCarrier>,
+    axis: usize,
     partial: Option<Vec<Point3>>,
 }
 
@@ -730,6 +741,47 @@ impl<'a> ModelSurfaces<'a> {
             carriers.push((cost, carrier));
         }
         carriers.sort_by_key(|(cost, _)| *cost);
+        let carriers: Vec<_> = carriers.into_iter().map(|(_, carrier)| carrier).collect();
+        let mut unbounded = Vec::new();
+        let mut bounded = Vec::new();
+        for (place, carrier) in carriers.iter().enumerate() {
+            if let Some((mut bounds, extra)) = carrier.bounds() {
+                for [low, high] in &mut bounds {
+                    let scale = low.abs().max(high.abs()).max(1.0);
+                    let pad = extra + HULL_ROUNDING * scale;
+                    *low -= pad;
+                    *high += pad;
+                }
+                bounded.push(BoundedCarrier {
+                    place,
+                    bounds,
+                    prefix_high: f64::NEG_INFINITY,
+                });
+            } else {
+                unbounded.push(place);
+            }
+        }
+        let axis = (0..3)
+            .max_by(|&a, &b| {
+                let spread = |ax: usize| {
+                    let (lo, hi) = bounded.iter().fold(
+                        (f64::INFINITY, f64::NEG_INFINITY),
+                        |(lo, hi), item| {
+                            let mid = 0.5 * (item.bounds[ax][0] + item.bounds[ax][1]);
+                            (lo.min(mid), hi.max(mid))
+                        },
+                    );
+                    hi - lo
+                };
+                spread(a).total_cmp(&spread(b))
+            })
+            .unwrap_or(0);
+        bounded.sort_by(|a, b| a.bounds[axis][0].total_cmp(&b.bounds[axis][0]));
+        let mut running = f64::NEG_INFINITY;
+        for item in &mut bounded {
+            running = running.max(item.bounds[axis][1]);
+            item.prefix_high = running;
+        }
         let unevaluated = |face: &Face| unresolved.contains(&face.surface);
         let partial = if face_left_out || geometry.faces.iter().any(unevaluated) {
             let vertices = geometry.vertices.iter();
@@ -740,7 +792,10 @@ impl<'a> ModelSurfaces<'a> {
             None
         };
         Ok(Self {
-            carriers: carriers.into_iter().map(|(_, carrier)| carrier).collect(),
+            carriers,
+            unbounded,
+            bounded,
+            axis,
             partial,
         })
     }
@@ -758,10 +813,39 @@ impl<'a> ModelSurfaces<'a> {
             }
         }
         let tried = last.map(|(place, _)| place);
-        for (place, carrier) in self.carriers.iter().enumerate() {
+        for &place in &self.unbounded {
             let mut parameters = None;
-            if tried != Some(place) && carrier.holds_near(ctx, point, allowance, &mut parameters)? {
+            if tried != Some(place)
+                && self.carriers[place].holds_near(ctx, point, allowance, &mut parameters)?
+            {
                 *last = Some((place, parameters));
+                return Ok(true);
+            }
+        }
+        let coords = [point.x, point.y, point.z];
+        let query_slack = |ax: usize| allowance + HULL_ROUNDING * coords[ax].abs().max(1.0);
+        let axis_slack = query_slack(self.axis);
+        let low_q = coords[self.axis] - axis_slack;
+        let high_q = coords[self.axis] + axis_slack;
+        let end = self
+            .bounded
+            .partition_point(|item| item.bounds[self.axis][0] <= high_q);
+        for item in self.bounded[..end].iter().rev() {
+            if item.prefix_high < low_q {
+                break;
+            }
+            if tried == Some(item.place) {
+                continue;
+            }
+            if !(0..3).all(|ax| {
+                let slack = query_slack(ax);
+                item.bounds[ax][0] <= coords[ax] + slack && item.bounds[ax][1] >= coords[ax] - slack
+            }) {
+                continue;
+            }
+            let mut parameters = None;
+            if self.carriers[item.place].holds_near(ctx, point, allowance, &mut parameters)? {
+                *last = Some((item.place, parameters));
                 return Ok(true);
             }
         }
