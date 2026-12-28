@@ -2,7 +2,7 @@
 //! Fillet set lists named by the prefix of a parameter-owned `Fillet` scope.
 
 use super::shared_frames::{
-    marked_record_reference, treatment_scope_prologue, Members, MARKED_REFERENCE_LEN, UNSET_LEN,
+    marked_record_reference, treatment_scope_prologue, Members, MARKED_REFERENCE_LEN,
 };
 use super::sheet_metal_rule::local;
 use crate::design::decode::meta::StreamTypes;

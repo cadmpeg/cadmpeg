@@ -186,16 +186,26 @@ pub(crate) mod chamfer_set_head {
 ///
 /// Spec §3.1. Record length 93 B.
 pub(crate) mod fillet_set_compact_constant {
-    /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 93;
+    /// Offset of `form_marker` (`u8`). Spec §3.1.
+    pub(crate) const FORM_MARKER: usize = 22;
+    /// Offset of `flag` (`u8`). Spec §3.1.
+    pub(crate) const FLAG: usize = 24;
+    /// Offset of `edge_group_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const EDGE_GROUP_REFERENCE: usize = 27;
+    /// Offset of `radius_owner_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const RADIUS_OWNER_REFERENCE: usize = 59;
 }
 
 /// Byte offsets for the `fillet_set_short_constant` record.
 ///
 /// Spec §3.1. Record length 80 B.
 pub(crate) mod fillet_set_short_constant {
-    /// Record length in bytes. Spec §3.1.
-    pub(crate) const LEN: usize = 80;
+    /// Offset of `flag` (`u8`). Spec §3.1.
+    pub(crate) const FLAG: usize = 23;
+    /// Offset of `edge_group_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const EDGE_GROUP_REFERENCE: usize = 26;
+    /// Offset of `radius_owner_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const RADIUS_OWNER_REFERENCE: usize = 57;
 }
 
 /// Byte offsets for the `fillet_set_asymmetric` record.
