@@ -249,13 +249,39 @@ fn compact_termination_reference_path_reads_intermediate_entry_without_local_id(
 
 #[test]
 fn compact_termination_reference_path_counts_null_pointers_with_gaps() {
-    let cases: &[(&[u8], &[u8], &[u8], &[u8])] = &[
-        (&[0; 4], &[0; 8], &[0; 8], &[0; 10]),
-        (&[6, 0, 0, 0], &[6, 0, 0, 0], &[1, 0, 0, 0], &[0; 10]),
-        (&[0; 4], &[0; 4], &[0; 4], &[0; 6]),
-        (&[], &[], &[], &[0; 10]),
+    struct Case<'a> {
+        gap1: &'a [u8],
+        gap2: &'a [u8],
+        tail_gap: &'a [u8],
+        trailer: &'a [u8],
+    }
+    let cases = [
+        Case {
+            gap1: &[0; 4],
+            gap2: &[0; 8],
+            tail_gap: &[0; 8],
+            trailer: &[0; 10],
+        },
+        Case {
+            gap1: &[6, 0, 0, 0],
+            gap2: &[6, 0, 0, 0],
+            tail_gap: &[1, 0, 0, 0],
+            trailer: &[0; 10],
+        },
+        Case {
+            gap1: &[0; 4],
+            gap2: &[0; 4],
+            tail_gap: &[0; 4],
+            trailer: &[0; 6],
+        },
+        Case {
+            gap1: &[],
+            gap2: &[],
+            tail_gap: &[],
+            trailer: &[0; 10],
+        },
     ];
-    for (gap1, gap2, tail_gap, trailer) in cases {
+    for case in cases {
         let marker = 16;
         let mut payload = Vec::new();
         payload.extend_from_slice(&0u32.to_le_bytes());
@@ -270,14 +296,14 @@ fn compact_termination_reference_path_counts_null_pointers_with_gaps() {
             buf.extend_from_slice(&local_id.to_le_bytes());
         };
         push_entry(&mut payload, 0x803d, 1, 2);
-        payload.extend_from_slice(gap1);
+        payload.extend_from_slice(case.gap1);
         push_entry(&mut payload, 0x80c5, 2, 1);
-        payload.extend_from_slice(gap2);
+        payload.extend_from_slice(case.gap2);
         payload.extend_from_slice(&[0, 0]);
         push_entry(&mut payload, 0x803d, 3, 3);
-        payload.extend_from_slice(tail_gap);
+        payload.extend_from_slice(case.tail_gap);
         payload.extend_from_slice(&[0, 0]);
-        payload.extend_from_slice(trailer);
+        payload.extend_from_slice(case.trailer);
         payload.extend_from_slice(&[1, 0, 0, 0]);
         let entries = super::super::compact_termination_reference_path_at(&payload, marker)
             .expect("5-slot path with 3 entries and 2 null pointers must parse");

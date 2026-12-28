@@ -2561,6 +2561,13 @@ pub(super) fn compact_termination_reference_path_at(
     let mut entries = Vec::new();
     let mut seen = 0usize;
     while seen < count {
+        if let Some(gap) = [4usize, 8usize]
+            .into_iter()
+            .find(|&gap| filler_gap(cursor, gap) && entry_at(cursor + gap).is_some())
+        {
+            cursor += gap;
+            continue;
+        }
         if let Some(entry) = entry_at(cursor) {
             let short = seen + 1 < count
                 && View::u16_le_at(payload, cursor + 16).is_some_and(is_class_token)
@@ -2576,13 +2583,6 @@ pub(super) fn compact_termination_reference_path_at(
                 cursor += 20;
             }
             seen += 1;
-            continue;
-        }
-        if let Some(gap) = [4usize, 8usize]
-            .into_iter()
-            .find(|&gap| filler_gap(cursor, gap) && entry_at(cursor + gap).is_some())
-        {
-            cursor += gap;
             continue;
         }
         let null_at = [8usize, 4usize, 0usize]
