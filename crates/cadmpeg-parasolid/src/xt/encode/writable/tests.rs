@@ -204,7 +204,7 @@ fn a_cached_procedural_curve_states_its_cache_and_names_its_construction() {
         [ReducedProcedural {
             carrier: CarrierFamily::Curve,
             id: ir.geometry.curves[0].id.to_string(),
-            construction: "Exact".to_owned(),
+            construction: "exact".to_owned(),
         }]
     );
 }
@@ -1052,4 +1052,76 @@ fn unbounded_edges_are_named_only_inside_their_polyline_domain() {
     let ir = cube_with_unbounded_polyline_edge(0.0);
     let writable = writable_model(&ir).expect("the model is writable");
     assert!(writable.vertex_intervals.is_empty());
+}
+
+#[test]
+fn unreferenced_polyline_and_polygonal_carriers_stay_writable() {
+    use cadmpeg_ir::geometry::sampled::{
+        PolygonalSurface, PolylineCurve, PolylineSamples, PolylineVertex,
+    };
+    use cadmpeg_ir::geometry::{Curve, Surface};
+    use cadmpeg_ir::ids::{CurveId, SurfaceId};
+
+    let mut ir = cube();
+    let polyline_id = CurveId::mint("test:model:curve#free_polyline").expect("identity grammar");
+    let polyline = PolylineCurve::new(
+        PolylineSamples::Parameterized {
+            vertices: vec![
+                PolylineVertex {
+                    parameter: 0.0,
+                    point: Point3::new(0.0, 0.0, 0.0),
+                },
+                PolylineVertex {
+                    parameter: 1.0,
+                    point: Point3::new(1.0, 0.0, 0.0),
+                },
+                PolylineVertex {
+                    parameter: 2.0,
+                    point: Point3::new(1.0, 1.0, 0.0),
+                },
+            ]
+            .try_into()
+            .expect("polyline samples"),
+        },
+        0.0,
+    )
+    .expect("valid polyline");
+    ir.geometry.curves.push(Curve::new(
+        polyline_id,
+        CurveGeometry::Solved(SolvedCurveGeometry::Polyline(polyline)),
+    ));
+    let mesh_id = SurfaceId::mint("test:model:surface#free_mesh").expect("identity grammar");
+    let mesh = PolygonalSurface::new(
+        vec![
+            Point3::new(0.0, 0.0, 0.0),
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(0.0, 1.0, 0.0),
+        ],
+        vec![[0, 1, 2]],
+        0.01,
+    )
+    .expect("valid mesh");
+    ir.geometry.surfaces.push(Surface::new(
+        mesh_id,
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(mesh)),
+    ));
+    let writable = writable_model(&ir).expect("the model is writable");
+    assert!(
+        writable.omitted.is_empty(),
+        "writable carriers omitted: {:?}",
+        writable.omitted
+    );
+}
+
+#[test]
+fn unreferenced_non_unit_linear_sweep_stays_writable() {
+    use crate::test_support::derived::{derived_model, linear_sweep};
+
+    let ir = derived_model(cube(), |ir| linear_sweep(ir, [0.0, 0.0, 10.0]));
+    let writable = writable_model(&ir).expect("the model is writable");
+    assert!(
+        writable.omitted.is_empty(),
+        "non-unit linear sweep omitted: {:?}",
+        writable.omitted
+    );
 }

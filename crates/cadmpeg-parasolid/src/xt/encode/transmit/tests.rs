@@ -1523,3 +1523,57 @@ fn a_trim_end_that_nothing_places_holds_null_reals() {
     let ends = super::TrimEnds::new([0.0, 1.0], [None, None], Some([known; 2]), &profile());
     assert_eq!(ends.points, [[1.0, 0.0, 0.0]; 2]);
 }
+
+#[test]
+fn bounded_edge_on_polyline_states_a_trimmed_curve() {
+    use cadmpeg_ir::geometry::sampled::{PolylineCurve, PolylineSamples, PolylineVertex};
+    use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::ids::CurveId;
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::topology::EdgeCarrier;
+
+    let mut ir = example_cube();
+    let id = CurveId::mint("test:model:curve#trimmed_polyline").expect("identity grammar");
+    let polyline = PolylineCurve::new(
+        PolylineSamples::Parameterized {
+            vertices: vec![
+                PolylineVertex {
+                    parameter: 0.0,
+                    point: Point3::new(0.0, 0.0, 0.0),
+                },
+                PolylineVertex {
+                    parameter: 1.0,
+                    point: Point3::new(1.0, 0.0, 0.0),
+                },
+                PolylineVertex {
+                    parameter: 2.0,
+                    point: Point3::new(2.0, 0.0, 0.0),
+                },
+            ]
+            .try_into()
+            .expect("polyline samples"),
+        },
+        0.0,
+    )
+    .expect("valid polyline");
+    ir.geometry.curves.push(Curve::new(
+        id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Polyline(polyline)),
+    ));
+    let before = write_transmit_stream(&ir, &profile()).expect("baseline stream");
+    let trims_before = framed(&before)
+        .nodes()
+        .filter(|node| node.kind() == crate::records::node_type::TRIMMED_CURVE)
+        .count();
+    ir.geometry.edges[0].carrier = EdgeCarrier::new(Some(id), Some([0.0, 1.0])).expect("bounded");
+    let stream = write_transmit_stream(&ir, &profile()).expect("trimmed polyline stream");
+    let trims_after = framed(&stream)
+        .nodes()
+        .filter(|node| node.kind() == crate::records::node_type::TRIMMED_CURVE)
+        .count();
+    assert_eq!(
+        trims_after,
+        trims_before + 1,
+        "bounded edge on a polyline must emit a TRIMMED_CURVE"
+    );
+}

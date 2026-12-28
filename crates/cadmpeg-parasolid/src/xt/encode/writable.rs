@@ -219,7 +219,7 @@ pub struct WritableModel<'a> {
 
 impl WritableModel<'_> {
     /// Write the transmit stream of the model as
-    /// [`write_transmit_stream_with_parts`](super::write_transmit_stream_with_parts)
+    /// [`write_transmit_stream_with`](super::write_transmit_stream_with)
     /// does, without a second search of the charts that the model keeps.
     ///
     /// # Errors
@@ -837,10 +837,16 @@ fn reduced_model_of<'a>(
 
 type Reduction<'a> = (Cow<'a, CadIr>, Vec<ReducedProcedural>, Vec<String>);
 
-type ReducedCurve = (usize, SolvedCurveGeometry, Option<String>, Vec<String>);
+type ReducedCurve = (
+    usize,
+    SolvedCurveGeometry,
+    Option<&'static str>,
+    Vec<String>,
+);
 
 fn reduced_model<'a>(ir: &'a CadIr, found: &FoundSteps) -> Result<Reduction<'a>, ResourceLimit> {
-    let surfaces: Vec<(usize, SolvedSurfaceGeometry, Option<String>)> = ir
+    let records = TopologyRecords::new(&ir.geometry);
+    let surfaces: Vec<(usize, SolvedSurfaceGeometry, Option<&'static str>)> = ir
         .geometry
         .surfaces
         .iter()
@@ -859,7 +865,7 @@ fn reduced_model<'a>(ir: &'a CadIr, found: &FoundSteps) -> Result<Reduction<'a>,
                     .flattened()
                     .unwrap_or(Cow::Borrowed(cache))
                     .into_owned(),
-                Some(describe::procedural_surface_kind(ir, construction)),
+                Some(describe::procedural_surface_kind(&records, construction)),
             )),
             SurfaceGeometry::Procedural { cache: None, .. } => None,
         })
@@ -874,7 +880,7 @@ fn reduced_model<'a>(ir: &'a CadIr, found: &FoundSteps) -> Result<Reduction<'a>,
                 reduced.push(ReducedProcedural {
                     carrier: CarrierFamily::Surface,
                     id: surface.id.to_string(),
-                    construction,
+                    construction: construction.to_owned(),
                 });
             }
             surface.geometry = SurfaceGeometry::Solved(written);
@@ -919,7 +925,7 @@ fn reduced_model<'a>(ir: &'a CadIr, found: &FoundSteps) -> Result<Reduction<'a>,
                 Some(Ok((
                     index,
                     written,
-                    Some(describe::procedural_curve_kind(ir, construction)),
+                    Some(describe::procedural_curve_kind(&records, construction)),
                     dropped,
                 )))
             }
@@ -938,7 +944,7 @@ fn reduced_model<'a>(ir: &'a CadIr, found: &FoundSteps) -> Result<Reduction<'a>,
             reduced.push(ReducedProcedural {
                 carrier: CarrierFamily::Curve,
                 id: curve.id.to_string(),
-                construction,
+                construction: construction.to_owned(),
             });
         }
         curve.geometry = CurveGeometry::Solved(written);
@@ -1134,6 +1140,7 @@ fn without_unwritten_orphans(ir: Cow<'_, CadIr>) -> (Cow<'_, CadIr>, Vec<Omitted
             .map(CarrierId::Curve),
     );
     NamedCarriers::new(model).extend(&mut referenced);
+    let records = TopologyRecords::new(model);
     let mut omitted = Vec::new();
     let mut omitted_surfaces = BTreeSet::new();
     for surface in &model.surfaces {
@@ -1143,13 +1150,12 @@ fn without_unwritten_orphans(ir: Cow<'_, CadIr>) -> (Cow<'_, CadIr>, Vec<Omitted
             omitted.push(OmittedCarrier {
                 carrier: CarrierFamily::Surface,
                 id: surface.id.to_string(),
-                kind: describe::surface_kind(&ir, &surface.geometry),
+                kind: describe::surface_kind(&records, &surface.geometry),
                 reason: OmissionReason::NoRecordFamily,
             });
             omitted_surfaces.insert(surface.id.clone());
         }
     }
-    let records = TopologyRecords::new(model);
     let mut omitted_curves = BTreeSet::new();
     for curve in &model.curves {
         if !referenced.contains(&CarrierId::Curve(&curve.id)) && unwritten_curve(&curve.geometry) {
@@ -1165,7 +1171,7 @@ fn without_unwritten_orphans(ir: Cow<'_, CadIr>) -> (Cow<'_, CadIr>, Vec<Omitted
             omitted.push(OmittedCarrier {
                 carrier: CarrierFamily::Curve,
                 id: curve.id.to_string(),
-                kind: describe::curve_kind(&ir, &curve.geometry),
+                kind: describe::curve_kind(&records, &curve.geometry),
                 reason: if surface_curve {
                     OmissionReason::SurfaceCurveWithoutEdge
                 } else {

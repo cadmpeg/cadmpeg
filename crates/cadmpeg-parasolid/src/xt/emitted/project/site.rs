@@ -3378,6 +3378,16 @@ pub(super) struct RollingIndex<'a> {
     >,
 }
 
+enum KeyedSurface<'k> {
+    Missing,
+    Solved,
+    Blend(&'k cadmpeg_ir::ids::ProceduralSurfaceId),
+    OtherProcedural {
+        construction: &'k cadmpeg_ir::ids::ProceduralSurfaceId,
+        cached: bool,
+    },
+}
+
 impl<'a> RollingIndex<'a> {
     pub(super) fn new(brep: &'a ProjectedBrep) -> Self {
         let curves: HashMap<_, _> = brep
@@ -3549,65 +3559,54 @@ impl<'a> RollingIndex<'a> {
             };
             key.add([1].into_iter())?;
             let surface_id = &support.surface;
-            match self.surfaces.get(surface_id) {
-                None => {
-                    key.add([0].into_iter())?;
+            match self.key_surface_header(key, surface_id)? {
+                KeyedSurface::Missing | KeyedSurface::Solved => {}
+                KeyedSurface::Blend(_) => {
+                    let surface_edges = static_ctx.surface_edges(faces);
+                    let face_edges =
+                        face_edges_cache.get_or_insert_with(|| static_ctx.face_edges(face));
+                    self.face_rolling_side_inputs(
+                        key,
+                        surface_id,
+                        1,
+                        true,
+                        surface_edges,
+                        face_edges,
+                    )?;
                 }
-                Some(SurfaceGeometry::Solved(solved)) => {
-                    key.add([1].into_iter())?;
-                    key.surface(solved)?;
-                }
-                Some(SurfaceGeometry::Procedural {
+                KeyedSurface::OtherProcedural {
                     construction,
-                    cache,
-                }) => {
-                    key.add([2, u64::from(cache.is_some())].into_iter())?;
-                    if let Some(cache) = cache {
-                        key.surface(cache)?;
-                    }
-                    if self.blends.contains_key(construction) {
+                    cached: false,
+                } => {
+                    key.add([0].into_iter())?;
+                    let sweep_patches =
+                        static_ctx.sweep_patches(faces, surfaces, procedural_surfaces);
+                    if let Some(patch) = sweep_patches.get(surface_id) {
                         key.add([1].into_iter())?;
-                        let surface_edges = static_ctx.surface_edges(faces);
-                        let face_edges =
-                            face_edges_cache.get_or_insert_with(|| static_ctx.face_edges(face));
-                        self.face_rolling_side_inputs(
-                            key,
-                            surface_id,
-                            1,
-                            true,
-                            surface_edges,
-                            face_edges,
-                        )?;
-                    } else if cache.is_none() {
+                        key.surface(patch)?;
+                    } else {
                         key.add([0].into_iter())?;
-                        let sweep_patches =
-                            static_ctx.sweep_patches(faces, surfaces, procedural_surfaces);
-                        if let Some(patch) = sweep_patches.get(surface_id) {
-                            key.add([1].into_iter())?;
-                            key.surface(patch)?;
-                        } else {
-                            key.add([0].into_iter())?;
-                            let surface_edges = static_ctx.surface_edges(faces);
-                            let in_edges = surface_edges.contains_key(surface_id);
-                            key.add([u64::from(in_edges)].into_iter())?;
-                            if !in_edges {
-                                let slot = *static_ctx.procedural_positions.get(construction)?;
-                                if let ProceduralSurfaceDefinition::LinearSweep(sweep) =
-                                    procedural_surfaces.get(slot)?.definition()
-                                {
-                                    let directrix =
-                                        static_ctx.curves.get(sweep.directrix())?.solved()?;
-                                    key.add([1].into_iter())?;
-                                    let d = sweep.direction().get();
-                                    key.numbers(&[d.x, d.y, d.z])?;
-                                    key.solved_curve(directrix)?;
-                                } else {
-                                    key.add([0].into_iter())?;
-                                }
+                        let surface_edges = static_ctx.surface_edges(faces);
+                        let in_edges = surface_edges.contains_key(surface_id);
+                        key.add([u64::from(in_edges)].into_iter())?;
+                        if !in_edges {
+                            let slot = *static_ctx.procedural_positions.get(construction)?;
+                            if let ProceduralSurfaceDefinition::LinearSweep(sweep) =
+                                procedural_surfaces.get(slot)?.definition()
+                            {
+                                let directrix =
+                                    static_ctx.curves.get(sweep.directrix())?.solved()?;
+                                key.add([1].into_iter())?;
+                                let d = sweep.direction().get();
+                                key.numbers(&[d.x, d.y, d.z])?;
+                                key.solved_curve(directrix)?;
+                            } else {
+                                key.add([0].into_iter())?;
                             }
                         }
                     }
                 }
+                KeyedSurface::OtherProcedural { cached: true, .. } => {}
             }
         }
         Some(())
@@ -3737,30 +3736,19 @@ impl<'a> RollingIndex<'a> {
                     key.add([0].into_iter())?;
                     return Some(());
                 };
-                match self.surfaces.get(&support.surface) {
-                    Some(SurfaceGeometry::Solved(solved)) => {
-                        key.add([1].into_iter())?;
-                        key.surface(solved)?;
+                match self.key_surface_header(key, &support.surface)? {
+                    KeyedSurface::Missing | KeyedSurface::Solved => {}
+                    KeyedSurface::Blend(construction) => {
+                        self.blend_inputs(
+                            key,
+                            construction,
+                            depth,
+                            false,
+                            allow_uncached_non_blend,
+                        )?;
                     }
-                    Some(SurfaceGeometry::Procedural {
-                        construction,
-                        cache,
-                    }) => {
-                        key.add([2, u64::from(cache.is_some())].into_iter())?;
-                        if let Some(cache) = cache {
-                            key.surface(cache)?;
-                        }
-                        if self.blends.contains_key(construction) {
-                            key.add([1].into_iter())?;
-                            self.blend_inputs(
-                                key,
-                                construction,
-                                depth,
-                                false,
-                                allow_uncached_non_blend,
-                            )?;
-                        } else if let Some((base, distance)) = self.offset_lineage(&support.surface)
-                        {
+                    KeyedSurface::OtherProcedural { .. } => {
+                        if let Some((base, distance)) = self.offset_lineage(&support.surface) {
                             key.add([2].into_iter())?;
                             key.surface_geometry(base)?;
                             key.numbers(&[distance])?;
@@ -3768,7 +3756,6 @@ impl<'a> RollingIndex<'a> {
                             key.add([0].into_iter())?;
                         }
                     }
-                    None => key.add([0].into_iter())?,
                 }
             }
             return Some(());
@@ -3838,6 +3825,43 @@ impl<'a> RollingIndex<'a> {
             }
         }
         Some(())
+    }
+
+    fn key_surface_header<'k>(
+        &'k self,
+        key: &mut CompactInputKey,
+        surface_id: &cadmpeg_ir::ids::SurfaceId,
+    ) -> Option<KeyedSurface<'k>> {
+        use cadmpeg_ir::geometry::SurfaceGeometry;
+        match self.surfaces.get(surface_id) {
+            None => {
+                key.add([0].into_iter())?;
+                Some(KeyedSurface::Missing)
+            }
+            Some(SurfaceGeometry::Solved(solved)) => {
+                key.add([1].into_iter())?;
+                key.surface(solved)?;
+                Some(KeyedSurface::Solved)
+            }
+            Some(SurfaceGeometry::Procedural {
+                construction,
+                cache,
+            }) => {
+                key.add([2, u64::from(cache.is_some())].into_iter())?;
+                if let Some(cache) = cache {
+                    key.surface(cache)?;
+                }
+                if self.blends.contains_key(construction) {
+                    key.add([1].into_iter())?;
+                    Some(KeyedSurface::Blend(construction))
+                } else {
+                    Some(KeyedSurface::OtherProcedural {
+                        construction,
+                        cached: cache.is_some(),
+                    })
+                }
+            }
+        }
     }
 
     fn with_stored_spines(mut self, stored: &'a StoredSpineCharts) -> Self {
@@ -4472,27 +4496,30 @@ pub fn complete_boundaries(
         ..ProjectedBrep::default()
     };
     let stored_spines = stored_spine_charts(&brep);
-    let refined = refine_intersection_charts(ctx, solves, &mut brep).and_then(|refined| {
-        restate_refined_chart_edges(ctx, solves, &mut brep, &refined, &decode.chart_edges)?;
-        Ok(refined.len())
-    });
-    let blends = complete_blend_surface_caches(ctx, solves, &mut brep, &stored_spines);
-    let fitted = complete_parametric_curve_caches(ctx, solves, &mut brep);
     let mut annotations = AnnotationBuilder::resume(take(&mut decode.annotations));
-    let seams = synthesize_seams(ctx, &mut brep, &mut annotations, policy, stream, admission);
-    let derived = derive_boundary_geometry(
-        ctx,
-        &mut ProjectedSink {
-            brep: &mut brep,
-            annotations: &mut annotations,
-            solves,
-        },
-        admission,
-        policy,
-        XtScopeRole::Stream(0),
-    );
-    let aligned = align_periodic_loop_pcurves(ctx, &mut brep, solves);
-    sort_brep(&mut brep);
+    let completed = (|| -> Result<_, CodecError> {
+        let refined = refine_intersection_charts(ctx, solves, &mut brep).and_then(|refined| {
+            restate_refined_chart_edges(ctx, solves, &mut brep, &refined, &decode.chart_edges)?;
+            Ok(refined.len())
+        })?;
+        let blends = complete_blend_surface_caches(ctx, solves, &mut brep, &stored_spines)?;
+        let fitted = complete_parametric_curve_caches(ctx, solves, &mut brep)?;
+        let seams = synthesize_seams(ctx, &mut brep, &mut annotations, policy, stream, admission)?;
+        let derived = derive_boundary_geometry(
+            ctx,
+            &mut ProjectedSink {
+                brep: &mut brep,
+                annotations: &mut annotations,
+                solves,
+            },
+            admission,
+            policy,
+            XtScopeRole::Stream(0),
+        )?;
+        align_periodic_loop_pcurves(ctx, &mut brep, solves)?;
+        sort_brep(&mut brep);
+        Ok((refined, blends, fitted, seams, derived))
+    })();
     let model = &mut decode.ir.geometry;
     model.bodies = brep.bodies;
     model.regions = brep.regions;
@@ -4509,12 +4536,8 @@ pub fn complete_boundaries(
     model.procedural_curves = brep.procedural_curves;
     model.procedural_surfaces = brep.procedural_surfaces;
     decode.annotations = annotations.build();
-    move_loop_attributes(&mut decode.ir.model.attributes, &seams?);
-    aligned?;
-    let fitted = fitted?;
-    let refined = refined?;
-    let blends = blends?;
-    let derived = derived?;
+    let (refined, blends, fitted, seams, derived) = completed?;
+    move_loop_attributes(&mut decode.ir.model.attributes, &seams);
     crate::xt::driver::complete_blend_boundaries(ctx, decode)?;
     // Every pass that reads the stored charts is done.
     crate::xt::emitted::carrier::run_charts_through_vertices(&mut decode.ir.geometry);
