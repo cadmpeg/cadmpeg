@@ -325,15 +325,13 @@ mod tests {
             let mut coedges = Vec::new();
             for (eid, tag) in edges {
                 let ceid = CoedgeId::mint(format!("catia:test:coedge#{tag}")).expect("ceid");
-                ir.geometry.coedges.push(Coedge {
-                    id: ceid.clone(),
-                    owner_loop: lid.clone(),
-                    edge: eid,
-                    sense: Sense::Forward,
-                    radial_next: ceid.clone(),
-                    pcurves: Vec::new(),
-                    use_curve: None,
-                });
+                ir.geometry.coedges.push(Coedge::new(
+                    ceid.clone(),
+                    lid.clone(),
+                    eid,
+                    ceid.clone(),
+                    Sense::Forward,
+                ));
                 coedges.push(ceid);
             }
             ir.geometry.loops.push(Loop {
