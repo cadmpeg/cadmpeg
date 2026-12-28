@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Distance of points from the carrier of a face.
 
+use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
@@ -10,14 +11,14 @@ use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_ir::eval::decode::nurbs_surface_point;
 use cadmpeg_ir::eval::foot::{nearest_starts, surface_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::pole_box::PoleBox;
-use cadmpeg_ir::eval::swept::{walk_offset_lineage, OffsetStep, MAX_OFFSET_DEPTH};
+use cadmpeg_ir::eval::swept::{walk_offset_lineage, OffsetStep, SweepMotion, MAX_OFFSET_DEPTH};
 use cadmpeg_ir::eval::{
     finite_or_refusal, nurbs_surface_parameter_and_point_near_point,
     nurbs_surface_parameter_fit_near_point,
 };
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::FiniteReal;
@@ -27,7 +28,7 @@ use crate::display_mesh::TopologyIndex;
 use crate::nurbs::nurbs_surface_parameter_domain;
 use crate::offset_nurbs::OffsetNurbs;
 use crate::surface_distance::{on_nurbs_surface, vertex_rounding};
-use crate::swept_distance::SweptCarrier;
+use crate::swept_distance::{profile_motion, SweptCarrier};
 
 const SAMPLE_STATIONS: usize = 128;
 
@@ -71,7 +72,7 @@ impl<'t, 'a> Carriers<'t, 'a> {
 pub(crate) struct FaceCarrier<'a>(Shape<'a>);
 
 enum Shape<'a> {
-    Analytic(&'a SolvedSurfaceGeometry),
+    Analytic(Cow<'a, SolvedSurfaceGeometry>),
     Nurbs(Sampled<'a>),
     Swept(SweptCarrier<'a>),
     Offset {
@@ -139,14 +140,20 @@ impl<'a> Shape<'a> {
             Some(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
                 return Ok(Self::Nurbs(Sampled::new(nurbs)));
             }
-            Some(solved) => return Ok(Self::Analytic(solved)),
+            Some(solved) => return Ok(Self::Analytic(Cow::Borrowed(solved))),
         }
         let construction = surface
             .procedural_construction()
             .and_then(|id| topology.construction(id));
         if let Some(ProceduralSurfaceDefinition::Offset(offset)) = construction {
-            return Ok(match spline_below(topology, offset.support()) {
-                Some((support, below)) => Self::offset(support, below + offset.distance().get()),
+            let distance = offset.distance().get();
+            return Ok(match carrier_below(topology, offset.support()) {
+                Some((Below::Nurbs(support), below)) => Self::offset(support, below + distance),
+                Some((Below::Analytic(solved), below)) => analytic_shape(solved, below + distance),
+                Some((Below::Sweep(profile, motion), below)) => {
+                    SweptCarrier::from_profile(ctx, profile, motion, below + distance)?
+                        .map_or(Self::Unknown, Self::Swept)
+                }
                 None => Self::Unknown,
             });
         }
@@ -154,17 +161,25 @@ impl<'a> Shape<'a> {
     }
 }
 
-/// The spline surface below every offset of `surface`, and the distance of
-/// `surface` from it.
-fn spline_below<'a>(
+enum Below<'a> {
+    Nurbs(&'a NurbsSurface),
+    Analytic(&'a SolvedSurfaceGeometry),
+    Sweep(&'a SolvedCurveGeometry, SweepMotion),
+}
+
+/// The surface below every offset of `surface`, and the distance of `surface` from it.
+fn carrier_below<'a>(
     topology: &TopologyIndex<'a>,
     surface: &'a SurfaceId,
-) -> Option<(&'a NurbsSurface, f64)> {
+) -> Option<(Below<'a>, f64)> {
     let Ok(base) = walk_offset_lineage(surface, MAX_OFFSET_DEPTH, |current| {
         let geometry = topology.surface_by_id(current);
-        if let Some(SolvedSurfaceGeometry::Nurbs(base)) = geometry.and_then(SurfaceGeometry::solved)
-        {
-            return Ok::<_, Infallible>(OffsetStep::Base(base));
+        if let Some(solved) = geometry.and_then(SurfaceGeometry::solved) {
+            return Ok::<_, Infallible>(match solved {
+                SolvedSurfaceGeometry::Nurbs(nurbs) => OffsetStep::Base(Below::Nurbs(nurbs)),
+                SolvedSurfaceGeometry::Unknown { .. } => OffsetStep::Stop,
+                analytic => OffsetStep::Base(Below::Analytic(analytic)),
+            });
         }
         let construction = geometry
             .and_then(SurfaceGeometry::procedural_construction)
@@ -174,10 +189,25 @@ fn spline_below<'a>(
                 support: offset.support(),
                 distance: offset.distance().get(),
             },
-            _ => OffsetStep::Stop,
+            Some(definition) => match profile_motion(topology, definition) {
+                Some((profile, motion)) => OffsetStep::Base(Below::Sweep(profile, motion)),
+                None => OffsetStep::Stop,
+            },
+            None => OffsetStep::Stop,
         })
     });
     base
+}
+
+/// An analytic surface moved by `distance` along its normal. A zero distance
+/// keeps the stored surface. A collapsed offset has no carrier.
+fn analytic_shape<'a>(solved: &'a SolvedSurfaceGeometry, distance: f64) -> Shape<'a> {
+    if distance == 0.0 {
+        return Shape::Analytic(Cow::Borrowed(solved));
+    }
+    solved
+        .analytic_offset(distance)
+        .map_or(Shape::Unknown, |offset| Shape::Analytic(Cow::Owned(offset)))
 }
 
 impl<'a> FaceCarrier<'a> {
