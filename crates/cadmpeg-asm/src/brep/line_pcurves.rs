@@ -65,17 +65,13 @@ pub(super) fn eval_pcurve_on_surface(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn verify_restated_pcurve_range(
     ctx: &DecodeContext<'_>,
     pcurve: &PcurveGeometry,
     surface: &cadmpeg_ir::geometry::SurfaceGeometry,
-    start: Point3,
-    end: Point3,
-    held: [f64; 2],
-    stated: [f64; 2],
-    held_base: f64,
-    stated_base: f64,
+    (start, end): (Point3, Point3),
+    (held, held_base): ([f64; 2], f64),
+    (stated, stated_base): ([f64; 2], f64),
 ) -> Result<Option<[f64; 2]>, CodecError> {
     let order =
         |range: [f64; 2], base: f64, rounding: f64| -> Result<Option<EndOrder>, CodecError> {
@@ -205,12 +201,9 @@ pub(super) fn restate_line_pcurves(
                 ctx,
                 &pcurve.geometry,
                 &surface.geometry,
-                start,
-                end,
-                candidate.held,
-                candidate.stated,
-                held_base,
-                stated_base,
+                (start, end),
+                (candidate.held, held_base),
+                (candidate.stated, stated_base),
             )?
             else {
                 continue;

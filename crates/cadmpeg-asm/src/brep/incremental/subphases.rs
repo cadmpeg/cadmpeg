@@ -1522,12 +1522,9 @@ fn compute_pcurve_restate_inner(
             ctx,
             &raw_pcurve.geometry,
             &surface.geometry,
-            start,
-            end,
-            held,
-            [first, last],
-            held_base,
-            stated_base,
+            (start, end),
+            (held, held_base),
+            ([first, last], stated_base),
         )?
         else {
             continue;

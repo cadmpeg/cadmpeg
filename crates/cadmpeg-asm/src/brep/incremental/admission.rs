@@ -723,10 +723,8 @@ impl PassthroughUnknownTracker {
             &mut self.passthrough_entries,
             &mut self.trace_totals,
             ctx,
-            OrderPass::Unknowns,
-            slot,
+            (OrderPass::Unknowns, slot, triggers),
             record.filter(|_| triggers.any()),
-            triggers,
             bytes,
             minter,
         )
@@ -745,10 +743,8 @@ impl PassthroughUnknownTracker {
             &mut self.shell_entries,
             &mut self.trace_totals,
             ctx,
-            OrderPass::Shells,
-            shell_slot,
+            (OrderPass::Shells, shell_slot, PassthroughTriggerMask(0)),
             retain_record,
-            PassthroughTriggerMask(0),
             bytes,
             minter,
         )
@@ -795,15 +791,12 @@ impl PassthroughUnknownTracker {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn sync_tracked_entry(
     entries: &mut SlotPagedMap<Arc<TrackedUnknownEntry>>,
     trace_totals: &mut AdditiveTraceTotals,
     ctx: &DecodeContext<'_>,
-    pass: OrderPass,
-    slot: i64,
+    (pass, slot, triggers): (OrderPass, i64, PassthroughTriggerMask),
     retain_record: Option<&Record>,
-    triggers: PassthroughTriggerMask,
     bytes: &[u8],
     minter: &ScopeMinter,
 ) -> Result<(Option<OrderKey>, Option<Arc<TrackedUnknownEntry>>), CodecError> {
