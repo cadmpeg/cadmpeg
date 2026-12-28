@@ -262,12 +262,12 @@ fn each_carrier_with_an_occurrence_key_gives_the_key_and_its_offset() {
     elsewhere[0][3] += 1.0;
     let (differing, differing_scope) = typed_fixture(true, true, Some(elsewhere), 30);
     for (bytes, mut scope, expected, assumed) in [
-        (compact, compact_scope, Some(PLACED), false),
-        (identity, identity_scope, Some(PLACED), true),
-        (generic, generic_scope, None, false),
-        (typed, typed_scope, Some(REPEATED), false),
-        (unposed, unposed_scope, Some(REPEATED), false),
-        (differing, differing_scope, Some(REPEATED), false),
+        (compact, Box::new(compact_scope), Some(PLACED), false),
+        (identity, Box::new(identity_scope), Some(PLACED), true),
+        (generic, Box::new(generic_scope), None, false),
+        (typed, Box::new(typed_scope), Some(REPEATED), false),
+        (unposed, Box::new(unposed_scope), Some(REPEATED), false),
+        (differing, Box::new(differing_scope), Some(REPEATED), false),
     ] {
         let (construction, _) = tail_form(&bytes, &scope).unwrap();
         assert!(!construction.carrier_moved);

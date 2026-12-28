@@ -895,7 +895,7 @@ pub(crate) fn own_once(
                 }
             }
         }
-        let native_keys = OperandKeys::new(&carriers, &references, &inserts).among(&occurrences);
+        let native_keys = OperandKeys::new(&carriers, &references, &inserts).among(occurrences);
         let native_key = |at: usize| {
             let source = &occurrences[nodes[at].occurrence];
             source

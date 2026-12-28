@@ -106,6 +106,8 @@ fn reference(own: Option<&str>) -> XrefReference {
 
 #[test]
 fn a_yielding_key_gives_way_to_each_other_placed_record_of_its_document() {
+    const KEPT: (bool, bool) = (true, true);
+    const GONE: (bool, bool) = (false, false);
     let placed = |name: &str| {
         let mut placed = occurrence(name);
         placed.native_ref =
@@ -148,8 +150,6 @@ fn a_yielding_key_gives_way_to_each_other_placed_record_of_its_document() {
         .among(occurrences);
         rows.map(|(id, _)| (keys.key(id).is_some(), keys.is_inserted(id)))
     };
-    const KEPT: (bool, bool) = (true, true);
-    const GONE: (bool, bool) = (false, false);
     let all = rows.map(|(id, _)| placed(id.strip_prefix("f3d:record:key#").unwrap()));
     assert_eq!(
         keyed(&all),

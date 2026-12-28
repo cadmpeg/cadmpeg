@@ -69,7 +69,8 @@ fn stated_counts(counts: &Counts) -> String {
     .into_iter()
     .filter(|(count, _)| *count != 0)
     .map(|(count, form)| format!("states the occurrences of {count} captured rows {form}, and "))
-    .collect()
+    .collect::<Vec<_>>()
+    .concat()
 }
 
 fn path_bytes(path: &OccurrencePath) -> u64 {

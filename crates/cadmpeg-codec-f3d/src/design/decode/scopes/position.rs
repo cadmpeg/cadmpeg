@@ -274,7 +274,7 @@ fn with_paths(
             stated.entry(position.target.value)
         {
             let paths = read(&position.target, PathForm::Common)?;
-            entry.insert((position.target.clone(), paths));
+            entry.insert((position.target, paths));
         }
     }
     for (target, paths) in stated.values_mut() {

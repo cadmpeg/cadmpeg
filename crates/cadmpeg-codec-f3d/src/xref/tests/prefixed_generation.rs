@@ -287,7 +287,12 @@ fn an_insert_whose_relation_names_a_prefixed_placement_joins_its_occurrence() {
             .as_ref()
             .and_then(|source| source.occurrence_guid.as_ref());
         assert_eq!(key.is_some(), joined);
-        assert_eq!(key, placed.map(|guid| guid.as_str()).filter(|_| joined));
+        assert_eq!(
+            key,
+            placed
+                .map(cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::as_str)
+                .filter(|_| joined)
+        );
         for code in [
             F3dLossCode::ComponentInsertContainerAssumed,
             F3dLossCode::ComponentInsertLegacyFrameAssumed,

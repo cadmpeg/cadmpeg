@@ -2756,8 +2756,7 @@ pub(crate) fn legacy_placement_target(body: &[u8]) -> Option<(u64, u64)> {
         return Some((target.entity, target.source_occurrence_identity));
     }
     legacy_occurrence_placement_details(body)?;
-    let target = legacy_occurrence_prefix(body, false)?.target;
-    target
+    legacy_occurrence_prefix(body, false)?.target
 }
 
 pub(crate) fn legacy_source_occurrence_identity(body: &[u8]) -> Option<u64> {
