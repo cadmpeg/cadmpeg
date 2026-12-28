@@ -289,14 +289,14 @@ mod tests {
 
     /// The context of the pick, where the occurrence of the part is `height` mm
     /// above the root component.
-    fn context(derivation: SketchDerivation, height: f64) -> Option<PickContext> {
+    fn context(derivation: &SketchDerivation, height: f64) -> Option<PickContext> {
         context_in(derivation, height, |_| None)
     }
 
     /// As [`context`], where the Sketch feature has the component that `owner`
     /// gives.
     fn context_in(
-        derivation: SketchDerivation,
+        derivation: &SketchDerivation,
         height: f64,
         owner: impl FnOnce(&mut Document) -> Option<ProductDefinitionId>,
     ) -> Option<PickContext> {
@@ -320,7 +320,7 @@ mod tests {
         let components = owner.iter().map(|owner| (&feature, owner)).collect();
         document.with_read(|read, _, _| {
             let sources = SketchSources::new(
-                std::slice::from_ref(&derivation),
+                std::slice::from_ref(derivation),
                 &document.records.design_parameter_scopes,
             );
             let picks = SourcePicks::new(&sources, read, &components);
@@ -336,11 +336,11 @@ mod tests {
     fn a_source_in_another_component_states_its_occurrence() {
         for assumed in [true, false] {
             assert_eq!(
-                context(derivation(assumed, &[], &["1"]), 17.0),
+                context(&derivation(assumed, &[], &["1"]), 17.0),
                 Some(PickContext::Occurrence(placed_at("1"))),
                 "{assumed}"
             );
-            assert_eq!(context(derivation(assumed, &[], &["2"]), 17.0), None);
+            assert_eq!(context(&derivation(assumed, &[], &["2"]), 17.0), None);
         }
     }
 
@@ -359,12 +359,12 @@ mod tests {
                 });
                 derivation
             };
-            let member = context_in(stored(), 17.0, |document| {
+            let member = context_in(&stored(), 17.0, |document| {
                 document.member_owner = Some(part(document));
                 document.member_owner.clone()
             });
             assert_eq!(member, None);
-            let plain = context_in(stored(), 17.0, |document| Some(part(document)));
+            let plain = context_in(&stored(), 17.0, |document| Some(part(document)));
             assert!(plain.is_some());
         }
     }
@@ -372,15 +372,15 @@ mod tests {
     #[test]
     fn a_source_in_the_occurrence_of_the_sketch_states_no_context() {
         for assumed in [true, false] {
-            assert_eq!(context(derivation(assumed, &["1"], &["1"]), 17.0), None);
+            assert_eq!(context(&derivation(assumed, &["1"], &["1"]), 17.0), None);
         }
     }
 
     #[test]
     fn a_moved_occurrence_states_only_a_source_that_the_recipe_names() {
-        assert_eq!(context(derivation(true, &[], &["1"]), 20.0), None);
+        assert_eq!(context(&derivation(true, &[], &["1"]), 20.0), None);
         assert_eq!(
-            context(derivation(false, &[], &["1"]), 20.0),
+            context(&derivation(false, &[], &["1"]), 20.0),
             Some(PickContext::Occurrence(placed_at("1")))
         );
     }

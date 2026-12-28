@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey;
 
 const STREAM: &str = "f3d:Design1/BulkStream.dat";
 
@@ -570,7 +571,8 @@ fn derived_elsewhere(names: &[(&str, u32)], contexts: &[&str], start: f64) -> Sk
 }
 
 fn keys(places: &SketchDerivationPlaces) -> [Vec<&str>; 2] {
-    [&places.own, &places.source].map(|place| place.keys.iter().map(|key| key.as_str()).collect())
+    [&places.own, &places.source]
+        .map(|place| place.keys.iter().map(DesignOccurrenceKey::as_str).collect())
 }
 
 /// f3d.md: the solved curves are compared in the component that the second
