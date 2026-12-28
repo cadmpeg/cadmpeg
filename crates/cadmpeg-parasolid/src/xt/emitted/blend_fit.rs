@@ -1085,17 +1085,19 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
 
     /// The least squared distance of `point` from the spine over `range`.
     fn nearest_within(&self, range: [f64; 2], point: Point3) -> Option<Minimum> {
-        minimum::sampled(
+        let Ok(found) = minimum::sampled(
             range,
             LOCAL_SPINE_STEPS,
             SPINE_SECTION_STEPS,
             0.0,
             |parameter| {
-                let at = self.spine_point(parameter).ok_or(())?;
-                Ok::<_, ()>(gap_squared(at, point))
+                Ok::<_, std::convert::Infallible>(
+                    self.spine_point(parameter)
+                        .map_or(f64::INFINITY, |at| gap_squared(at, point)),
+                )
             },
-        )
-        .ok()?
+        );
+        found
     }
 
     fn nearest_on(

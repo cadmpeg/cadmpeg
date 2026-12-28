@@ -25,9 +25,8 @@ pub(crate) fn inspect<'a>(
             MemberRole::Structure => {
                 crate::pvs::declared(structure).map(crate::pvs::Declared::text)
             }
-            MemberRole::Geometry => match package.member(ctx, &entry.name) {
+            MemberRole::Geometry => match ctx.run_part(|| package.member(ctx, &entry.name))? {
                 Ok(member) => crate::ol::generation(member).map(crate::ol::Generation::signature),
-                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(error) => {
                     entry
                         .attributes

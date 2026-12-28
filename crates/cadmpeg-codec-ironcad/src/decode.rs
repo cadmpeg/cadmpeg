@@ -24,6 +24,7 @@ use cadmpeg_ir::ids::{
     AttributeId, BodyId, IdentityKey, OccurrenceId, ProductDefinitionId, UnknownId,
 };
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::physics::KG_PER_M3_TO_KG_PER_MM3;
 use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
@@ -1533,8 +1534,6 @@ fn part_definition(
     ir.model.product_definitions.push(definition);
     Ok(definition_id)
 }
-
-const KG_PER_M3_TO_KG_PER_MM3: f64 = 1.0e-9;
 
 fn part_properties(
     ctx: &DecodeContext<'_>,

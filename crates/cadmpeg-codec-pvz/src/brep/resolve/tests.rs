@@ -149,6 +149,23 @@ fn uncontained_inner_loop_is_an_unclassified_region() {
 }
 
 #[test]
+fn touching_hole_with_first_sample_on_outer_edge_joins_that_region() {
+    let hole = LoopPolygon {
+        points: vec![[10.0, 5.0], [8.0, 7.0], [6.0, 5.0], [8.0, 3.0]],
+        wrap: [0.0, 0.0],
+    };
+    let polygons = vec![
+        Some(square([0.0, 0.0], 10.0, false)),
+        Some(square([20.0, 0.0], 10.0, false)),
+        Some(hole),
+    ];
+    assert_eq!(
+        regions(&[false, false, true], &polygons, [None, None]),
+        [region(&[0, 2], true), region(&[1], true)]
+    );
+}
+
+#[test]
 fn wrapping_loops_leave_their_region_unclassified() {
     let band = LoopPolygon {
         points: vec![[0.0, 0.0], [3.0, 0.0]],

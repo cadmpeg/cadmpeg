@@ -18,7 +18,9 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{
     AttributeId, BodyId, MassPropertiesId, PhysicalMaterialId, ProductDefinitionId,
 };
-use cadmpeg_ir::physics::{MassProperties, PhysicalMaterial, PhysicsTarget};
+use cadmpeg_ir::physics::{
+    MassProperties, PhysicalMaterial, PhysicsTarget, KG_PER_M3_TO_KG_PER_MM3,
+};
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveReal;
@@ -53,7 +55,6 @@ const TYPE_REAL: u16 = 5;
 const UNIT_MASS: u32 = 3;
 const UNIT_VOLUME: u32 = 56;
 
-const KG_PER_M3_TO_KG_PER_MM3: f64 = 1.0e-9;
 const DENSITY_AGREEMENT: f64 = 1.0e-6;
 
 #[derive(Debug, Default)]
