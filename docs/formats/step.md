@@ -3367,10 +3367,11 @@ set in that state belongs to no presentation.
 CADIR placement admission requires the location reference to resolve to an
 `AXIS2_PLACEMENT_3D` whose location is a valid three-dimensional point. A
 missing slot, wrong entity type, or invalid placement location is unresolved.
-In that case, the leaf remains in source coordinates (an unresolved inner
-repositioning poisons any outer placement rather than applying the outer
-placement alone), the repositioned wrapper remains native data, and
-`tessellation.placement-unresolved` is recorded. The decoder never substitutes
+In that case, the leaf remains in its inherited or source coordinate frame
+(an unresolved inner repositioning does not apply an outer placement alone; a
+valid inner placement remains valid for its own occurrence), the repositioned
+wrapper remains native data, and `tessellation.placement-unresolved` is
+recorded. The decoder never substitutes
 an identity placement or selects a placement by source order. A Part 21
 reference to an absent local instance is a structural reference error and does
 not reach this decoder decision.

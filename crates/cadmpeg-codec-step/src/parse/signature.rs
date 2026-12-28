@@ -253,8 +253,7 @@ impl<'a, 'c, 'b> Ber<'a, 'c, 'b> {
     }
 
     fn skip_next(&mut self) -> Result<(), SigErr> {
-        let mut guards = Vec::new();
-        guards.push(self.ctx.enter_nested("step_signature_ber")?);
+        let root = self.ctx.enter_nested("step_signature_ber")?;
         let (_, len) = self.take_header()?;
         match len {
             BerLen::Definite(length) => {
@@ -263,44 +262,43 @@ impl<'a, 'c, 'b> Ber<'a, 'c, 'b> {
                     return Err("truncated BER value".into());
                 }
                 self.at = end;
-                return Ok(());
+                Ok(())
             }
-            BerLen::Indefinite => {}
-        }
-        let mut depth = 1usize;
-        while depth > 0 {
-            if self
-                .input
-                .get(self.at..)
-                .is_some_and(|remaining| remaining.starts_with(&[0, 0]))
-            {
-                self.at = self
-                    .at
-                    .checked_add(2)
-                    .ok_or("BER end-of-contents overflow")?;
-                depth -= 1;
-                guards.pop();
-                continue;
-            }
-            if self.at >= self.input.len() {
-                return Err("unterminated BER indefinite value".into());
-            }
-            let (_, inner_len) = self.take_header()?;
-            match inner_len {
-                BerLen::Definite(length) => {
-                    let end = self.at.checked_add(length).ok_or("BER value overflow")?;
-                    if end > self.input.len() {
-                        return Err("truncated BER value".into());
+            BerLen::Indefinite => {
+                let mut guards = vec![root];
+                while !guards.is_empty() {
+                    if self
+                        .input
+                        .get(self.at..)
+                        .is_some_and(|remaining| remaining.starts_with(&[0, 0]))
+                    {
+                        self.at = self
+                            .at
+                            .checked_add(2)
+                            .ok_or("BER end-of-contents overflow")?;
+                        guards.pop();
+                        continue;
                     }
-                    self.at = end;
+                    if self.at >= self.input.len() {
+                        return Err("unterminated BER indefinite value".into());
+                    }
+                    let (_, inner_len) = self.take_header()?;
+                    match inner_len {
+                        BerLen::Definite(length) => {
+                            let end = self.at.checked_add(length).ok_or("BER value overflow")?;
+                            if end > self.input.len() {
+                                return Err("truncated BER value".into());
+                            }
+                            self.at = end;
+                        }
+                        BerLen::Indefinite => {
+                            guards.push(self.ctx.enter_nested("step_signature_ber")?);
+                        }
+                    }
                 }
-                BerLen::Indefinite => {
-                    guards.push(self.ctx.enter_nested("step_signature_ber")?);
-                    depth += 1;
-                }
+                Ok(())
             }
         }
-        Ok(())
     }
 
     fn skip_rest(&mut self) -> Result<(), SigErr> {

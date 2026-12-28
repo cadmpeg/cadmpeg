@@ -339,7 +339,10 @@ fn check_replaced_agreements_on(
         if close_reverse {
             return Ok(false);
         }
-        let denom = f64::from(SEARCH_SAMPLES);
+        enum EvalErr {
+            Limit(cadmpeg_core::decode::ResourceLimit),
+            NonFinite,
+        }
         let min_distance = |target: cadmpeg_ir::math::Point3,
                             eval: &dyn Fn(
             f64,
@@ -348,43 +351,16 @@ fn check_replaced_agreements_on(
             cadmpeg_core::decode::ResourceLimit,
         >|
          -> Result<Option<f64>, cadmpeg_core::decode::ResourceLimit> {
-            let mut best_k = 0_u32;
-            let mut best_d = f64::INFINITY;
-            for k in 0..=SEARCH_SAMPLES {
-                let Some(pt) = eval(f64::from(k) / denom)? else {
-                    return Ok(None);
-                };
-                let d = pt.get().distance(target);
-                if d < best_d {
-                    best_d = d;
-                    best_k = k;
-                }
+            match cadmpeg_ir::math::minimum::sampled([0.0, 1.0], SEARCH_SAMPLES, 40, limit, |f| {
+                eval(f)
+                    .map_err(EvalErr::Limit)?
+                    .map(|pt| pt.get().distance(target))
+                    .ok_or(EvalErr::NonFinite)
+            }) {
+                Ok(found) => Ok(found.map(|m| m.value)),
+                Err(EvalErr::NonFinite) => Ok(None),
+                Err(EvalErr::Limit(limit)) => Err(limit),
             }
-            if best_d <= limit {
-                return Ok(Some(best_d));
-            }
-            let mut lo = f64::from(if best_k > 0 { best_k - 1 } else { 0 }) / denom;
-            let mut hi = f64::from((best_k + 1).min(SEARCH_SAMPLES)) / denom;
-            let phi = 0.5 * (5.0_f64.sqrt() - 1.0);
-            for _ in 0..40 {
-                let m1 = hi - phi * (hi - lo);
-                let m2 = lo + phi * (hi - lo);
-                let (Some(p1), Some(p2)) = (eval(m1)?, eval(m2)?) else {
-                    return Ok(None);
-                };
-                let d1 = p1.get().distance(target);
-                let d2 = p2.get().distance(target);
-                best_d = best_d.min(d1).min(d2);
-                if best_d <= limit {
-                    return Ok(Some(best_d));
-                }
-                if d1 < d2 {
-                    hi = m2;
-                } else {
-                    lo = m1;
-                }
-            }
-            Ok(Some(best_d))
         };
         for &target in &old_pts {
             let Some(d) = min_distance(target, &eval_new)? else {
@@ -1043,7 +1019,11 @@ mod tests {
         use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
         use std::collections::HashSet;
 
-        for reversed in [false, true] {
+        for (case, reversed, offset, expect_replaced) in [
+            ("nonuniform_equal", false, 0.0, false),
+            ("reversed_equal", true, 0.0, false),
+            ("bowed_same_endpoints", false, 0.01, true),
+        ] {
             let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
             let arena = DecodeArena::new();
             let policy = DecodePolicy::default();
@@ -1084,8 +1064,8 @@ mod tests {
             } else {
                 let mid = Point3::new(
                     p0.x + 0.1 * (p1.x - p0.x),
-                    p0.y + 0.1 * (p1.y - p0.y),
-                    p0.z + 0.1 * (p1.z - p0.z),
+                    p0.y + 0.1 * (p1.y - p0.y) + offset,
+                    p0.z + 0.1 * (p1.z - p0.z) + offset,
                 );
                 vec![p0, mid, p1]
             };
@@ -1165,9 +1145,10 @@ mod tests {
                 context: &ctx,
             };
             check_replaced_agreements_on(&check, &mut doc, &mut rec, 1).unwrap();
-            assert!(
-                !rec.contains(&edge_id),
-                "equal curve (reversed={reversed}) should not be replaced"
+            assert_eq!(
+                rec.contains(&edge_id),
+                expect_replaced,
+                "case {case}: expected replaced={expect_replaced}"
             );
         }
     }

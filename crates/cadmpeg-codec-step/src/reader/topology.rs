@@ -1873,82 +1873,18 @@ fn outer_boundary_by_containment(
         .enumerate()
         .max_by(|(_, left), (_, right)| left.abs().total_cmp(&right.abs()))
         .map(|(index, _)| index)?;
-    let outer_uvs = measured[outer].4.as_deref()?;
-    if outer_uvs.len() < 3 {
-        return None;
-    }
-    let box_center = |points: &[Point2]| {
-        let mut min_u = f64::INFINITY;
-        let mut max_u = f64::NEG_INFINITY;
-        let mut min_v = f64::INFINITY;
-        let mut max_v = f64::NEG_INFINITY;
-        for point in points {
-            min_u = min_u.min(point.u);
-            max_u = max_u.max(point.u);
-            min_v = min_v.min(point.v);
-            max_v = max_v.max(point.v);
-        }
-        Point2::new(min_u.midpoint(max_u), min_v.midpoint(max_v))
-    };
-    let target = box_center(outer_uvs);
-    let scale = outer_uvs
+    let mut polygons = measured
         .iter()
+        .map(|(_, _, _, _, uvs)| uvs.clone().filter(|uvs| uvs.len() >= 3))
+        .collect::<Option<Vec<_>>>()?;
+    cadmpeg_ir::math::planar::align_polygons_periodic(&mut polygons, outer, periods);
+    let scale = polygons
+        .iter()
+        .flat_map(|polygon| polygon.iter())
         .flat_map(|p| [p.u.abs(), p.v.abs()])
         .fold(1.0_f64, f64::max);
     let tolerance = EPS_TOPOLOGY_READ_DEGENERATE * scale;
-    let within = |at: f64, a: f64, b: f64| at >= a.min(b) - tolerance && at <= a.max(b) + tolerance;
-    for (index, (_, _, _, _, uvs)) in measured.iter().enumerate() {
-        if index == outer {
-            continue;
-        }
-        let uvs = uvs.as_deref()?;
-        if uvs.is_empty() {
-            return None;
-        }
-        let center = box_center(uvs);
-        let shift = |value: f64, goal: f64, period: Option<f64>| {
-            period.map_or(0.0, |period| {
-                cadmpeg_ir::math::period::nearest_turn(value, goal, period) - value
-            })
-        };
-        let du = shift(center.u, target.u, periods[0]);
-        let dv = shift(center.v, target.v, periods[1]);
-        let mut saw_inside = false;
-        for &raw in uvs {
-            let point = Point2::new(raw.u + du, raw.v + dv);
-            let on_boundary =
-                outer_uvs
-                    .iter()
-                    .zip(outer_uvs.iter().cycle().skip(1))
-                    .any(|(&left, &right)| {
-                        within(point.u, left.u, right.u)
-                            && within(point.v, left.v, right.v)
-                            && matches!(
-                                [point, left, right].map(cadmpeg_ir::units::FinitePoint2::new),
-                                [Some(p), Some(a), Some(b)]
-                                    if cadmpeg_ir::math::planar::point_segment_distance(p, a, b)
-                                        <= tolerance
-                            )
-                    });
-            if on_boundary {
-                continue;
-            }
-            let inside = outer_uvs.iter().zip(outer_uvs.iter().cycle().skip(1)).fold(
-                false,
-                |acc, (&left, &right)| {
-                    acc ^ cadmpeg_ir::math::planar::ray_crosses(point, left, right)
-                },
-            );
-            if !inside {
-                return None;
-            }
-            saw_inside = true;
-        }
-        if !saw_inside {
-            return None;
-        }
-    }
-    Some(outer)
+    cadmpeg_ir::math::planar::holes_nest_once(&polygons, outer, tolerance).then_some(outer)
 }
 
 fn boundary_segments(
@@ -5927,7 +5863,6 @@ fn oriented_face_orientation(record: &RawRecord) -> Option<bool> {
     record
         .partial("ORIENTED_FACE")
         .and_then(|partial| partial.parameters.iter().find_map(ValueExt::logical))
-        .or_else(|| named_logical(record, "ORIENTED_FACE", 2))
 }
 
 fn subface_parent(record: &RawRecord) -> Option<u64> {

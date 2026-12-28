@@ -903,11 +903,35 @@ fn body_owned_repositioned_mesh_reports_unapplied_placement_and_stays_opaque() {
 fn malformed_tessellated_solid_item_keeps_valid_file_geometry() {
     let decoded = decode_tessellation(&[], "#100=TESSELLATED_SOLID('',($),$);");
     assert!(!decoded.ir().geometry.bodies.is_empty());
+    assert_eq!(decoded.ir().model.tessellations.len(), 2);
+    assert!(retains_record_number(decoded.ir(), 100));
     assert!(has_loss(
         &decoded.report().losses,
         StepLossCode::DecodeWarning.kind(),
-        &["TESSELLATED_SOLID #100", "not entity references"],
+        &["TESSELLATED_SOLID #100", "container skipped"],
     ));
+}
+
+#[test]
+fn product_linked_bodyless_repositioned_mesh_applies_placement_and_is_claimed() {
+    let extra = format!(
+        "#80=CARTESIAN_POINT('',(100.,200.,300.));\n\
+         #81=DIRECTION('',(0.,0.,1.));\n\
+         #82=DIRECTION('',(1.,0.,0.));\n\
+         #83=AXIS2_PLACEMENT_3D('placement',#80,#81,#82);\n\
+         #84=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#83) REPRESENTATION_ITEM('moved') TESSELLATED_GEOMETRIC_SET((#7)) TESSELLATED_ITEM());\n{}",
+        crate::test_support::exchange::product_chain(90, "part", 8),
+    );
+    let decoded = decode_tessellation(
+        &[(
+            "#8=TESSELLATED_SHAPE_REPRESENTATION('complex mesh',(#7),#2);",
+            "#8=TESSELLATED_SHAPE_REPRESENTATION('complex mesh',(#84),#2);",
+        )],
+        &extra,
+    );
+    let mesh = mesh_by_id(&decoded, "step:tessellation:mesh#7");
+    assert_point3_close(mesh.vertices()[0].get(), Point3::new(110.0, 210.0, 300.0));
+    assert!(!retains_record_number(decoded.ir(), 84));
 }
 
 #[test]
