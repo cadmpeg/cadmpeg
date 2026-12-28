@@ -6,7 +6,7 @@ type HashMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::identity_hash::
 type HashSet<T> = std::collections::HashSet<T, cadmpeg_ir::identity_hash::FastBuildHasher>;
 
 use super::super::evaluate::finite;
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{DecodeArena, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::decode;
 
@@ -452,84 +452,115 @@ pub fn refine_intersection_charts(
                 (chart, key)
             })
             .collect();
-        super::ordered_on_workers(
+        let eval_chart = |ctx: &DecodeContext<'_>,
+                          chart: &(
+            usize,
+            &cadmpeg_ir::geometry::nurbs::NurbsCurve,
+            [Side<'_>; 2],
+            f64,
+        )|
+         -> Result<
+            Option<std::sync::Arc<super::super::chart_refine::RefinedChart>>,
+            CodecError,
+        > {
+            let rolling = RollingSides {
+                ctx,
+                index: &rolling_index,
+                solved_spines,
+            };
+            let vertices = ends(chart.1).map_or_else(Vec::new, Vec::from);
+            let boundary = chart.1.pole_rows().raw_points();
+            let points = FacePoints {
+                vertices: &vertices,
+                boundary: &boundary,
+            };
+            let memo: RollingMemo<'_, '_> = std::cell::RefCell::default();
+            let mut balls = [None, None];
+            for (slot, side) in chart.2.iter().enumerate() {
+                if let Side::Ball(construction) = side {
+                    let Some(ball) = rolling.blend(construction, points, 0, &memo)? else {
+                        return Ok(None);
+                    };
+                    balls[slot] = Some(ball);
+                }
+            }
+            for blend in memo.borrow().values().flatten() {
+                blend.reset_seed();
+            }
+            let support = |slot: usize| -> Option<Support<'_, '_, '_>> {
+                Some(match chart.2[slot] {
+                    Side::Surface(surface) => Support::Analytic(surface),
+                    Side::Ball(construction) => {
+                        let ball = balls[slot].as_deref()?;
+                        match touched_support(construction, chart.2[1 - slot]) {
+                            Some(touched) => Support::Track(ball, touched),
+                            None => Support::Pipe(ball),
+                        }
+                    }
+                })
+            };
+            let (Some(first), Some(second)) = (support(0), support(1)) else {
+                return Ok(None);
+            };
+            let (on_sup, first_feet) = super::super::chart_refine::stored_on_supports_with_feet(
+                ctx,
+                chart.1,
+                [first, second],
+            )?;
+            if on_sup {
+                return Ok(None);
+            }
+            for blend in memo.borrow().values().flatten() {
+                blend.reset_seed();
+            }
+            let ch = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(chart.1.clone()));
+            let Some(solved) = super::super::chart_refine::refine_with_feet(
+                ctx,
+                &ch,
+                [first, second],
+                first_feet,
+            )?
+            .map(std::sync::Arc::new) else {
+                return Ok(None);
+            };
+            let reaches = match (ends(chart.1), ends(&solved.curve)) {
+                (Some(stored), Some(solved)) => {
+                    stored[0].distance(solved[0]) <= chart.3
+                        && stored[1].distance(solved[1]) <= chart.3
+                }
+                _ => false,
+            };
+            Ok((reaches && solved.chord_error_mm <= chart.3).then_some(solved))
+        };
+        super::ordered_on_workers_with_serial_warm(
             ctx,
             solves,
             MAX_FIT_WORKERS,
             &keyed,
+            |ctx, inputs| {
+                let Some(solves) = solves else {
+                    return;
+                };
+                let checkpoint = ctx.checkpoint();
+                for &(chart, ref key) in inputs {
+                    let Some(key) = key else {
+                        continue;
+                    };
+                    let arena = DecodeArena::new();
+                    let local_ctx = checkpoint.resume(&arena);
+                    if solves
+                        .try_warm_chart_arc_shared(&local_ctx, key, || {
+                            eval_chart(&local_ctx, chart)
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            },
             |ctx, &(chart, key)| {
                 let _worker_digest_scope = SurfaceDigestScope::for_surfaces(&brep.surfaces);
-                let eval = || {
-                    let rolling = RollingSides {
-                        ctx,
-                        index: &rolling_index,
-                        solved_spines,
-                    };
-                    let vertices = ends(chart.1).map_or_else(Vec::new, Vec::from);
-                    let boundary = chart.1.pole_rows().raw_points();
-                    let points = FacePoints {
-                        vertices: &vertices,
-                        boundary: &boundary,
-                    };
-                    let memo: RollingMemo<'_, '_> = std::cell::RefCell::default();
-                    let mut balls = [None, None];
-                    for (slot, side) in chart.2.iter().enumerate() {
-                        if let Side::Ball(construction) = side {
-                            let Some(ball) = rolling.blend(construction, points, 0, &memo)? else {
-                                return Ok(None);
-                            };
-                            balls[slot] = Some(ball);
-                        }
-                    }
-                    for blend in memo.borrow().values().flatten() {
-                        blend.reset_seed();
-                    }
-                    let support = |slot: usize| -> Option<Support<'_, '_, '_>> {
-                        Some(match chart.2[slot] {
-                            Side::Surface(surface) => Support::Analytic(surface),
-                            Side::Ball(construction) => {
-                                let ball = balls[slot].as_deref()?;
-                                match touched_support(construction, chart.2[1 - slot]) {
-                                    Some(touched) => Support::Track(ball, touched),
-                                    None => Support::Pipe(ball),
-                                }
-                            }
-                        })
-                    };
-                    let (Some(first), Some(second)) = (support(0), support(1)) else {
-                        return Ok(None);
-                    };
-                    let (on_sup, first_feet) =
-                        super::super::chart_refine::stored_on_supports_with_feet(
-                            ctx,
-                            chart.1,
-                            [first, second],
-                        )?;
-                    if on_sup {
-                        return Ok(None);
-                    }
-                    for blend in memo.borrow().values().flatten() {
-                        blend.reset_seed();
-                    }
-                    let ch = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(chart.1.clone()));
-                    let Some(solved) = super::super::chart_refine::refine_with_feet(
-                        ctx,
-                        &ch,
-                        [first, second],
-                        first_feet,
-                    )?
-                    .map(std::sync::Arc::new) else {
-                        return Ok(None);
-                    };
-                    let reaches = match (ends(chart.1), ends(&solved.curve)) {
-                        (Some(stored), Some(solved)) => {
-                            stored[0].distance(solved[0]) <= chart.3
-                                && stored[1].distance(solved[1]) <= chart.3
-                        }
-                        _ => false,
-                    };
-                    Ok((reaches && solved.chord_error_mm <= chart.3).then_some(solved))
-                };
+                let eval = || eval_chart(ctx, chart);
                 let solved = match solves {
                     Some(solves) => solves.chart_arc_shared(ctx, key, eval)?,
                     None => eval()?,
@@ -1932,6 +1963,7 @@ pub fn complete_blend_surface_caches(
     let mut issues = Vec::new();
     let mut solved = Vec::new();
     let mut recharted = std::collections::HashSet::new();
+    let mut cached = std::collections::HashSet::new();
     let levels = blend_support_levels(brep);
     if levels.is_empty() {
         return Ok(BlendCaches::default());
@@ -1972,6 +2004,7 @@ pub fn complete_blend_surface_caches(
             if charted.contains(id) {
                 recharted.insert(id.clone());
             }
+            cached.insert(id.clone());
             if let Some(procedural) = positions
                 .get(&construction)
                 .and_then(|&slot| brep.procedural_surfaces.get_mut(slot))
@@ -2000,6 +2033,7 @@ pub fn complete_blend_surface_caches(
             .map(|(_, fit_tolerance)| super::ApproximationEvent::Blend(fit_tolerance)),
     );
     let dropped = transfer_charted_blend_pcurves_with_solves(ctx, solves, brep, &recharted)?;
+    turn_parametric_edges_onto_caches(ctx, brep, &cached)?;
     Ok(BlendCaches {
         issues: issues.into_iter().map(|(_, issue)| issue).collect(),
         dropped,
@@ -2839,33 +2873,10 @@ pub(super) fn transfer_charted_blend_pcurves_with_solves(
     recharted: &std::collections::HashSet<cadmpeg_ir::ids::SurfaceId>,
 ) -> Result<DroppedBlendPcurves, CodecError> {
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
-    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     if recharted.is_empty() {
         return Ok(DroppedBlendPcurves::default());
     }
-    let surface_tolerances: HashMap<_, _> = brep
-        .procedural_surfaces
-        .iter()
-        .filter_map(|procedural| Some((&procedural.id, procedural.cache_fit_tolerance()?.get())))
-        .collect();
-    let caches: HashMap<_, _> = brep
-        .surfaces
-        .iter()
-        .filter(|surface| recharted.contains(&surface.id))
-        .filter_map(|surface| match &surface.geometry {
-            SurfaceGeometry::Procedural {
-                construction,
-                cache: Some(SolvedSurfaceGeometry::Nurbs(cache)),
-            } => Some((
-                surface.id.clone(),
-                (
-                    cache,
-                    surface_tolerances.get(construction).copied().unwrap_or(0.0),
-                ),
-            )),
-            _ => None,
-        })
-        .collect();
+    let caches = nurbs_caches(brep, recharted);
     let chart_tolerances: HashMap<_, _> = brep
         .procedural_curves
         .iter()
@@ -2945,6 +2956,231 @@ pub(super) fn transfer_charted_blend_pcurves_with_solves(
     }
     let coedges = coedges.apply(brep);
     Ok(DroppedBlendPcurves { support, coedges })
+}
+
+/// The NURBS cache and its fit tolerance of each of `surfaces` that has one.
+fn nurbs_caches<'a>(
+    brep: &'a ProjectedBrep,
+    surfaces: &std::collections::HashSet<cadmpeg_ir::ids::SurfaceId>,
+) -> HashMap<cadmpeg_ir::ids::SurfaceId, (&'a cadmpeg_ir::geometry::nurbs::NurbsSurface, f64)> {
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    let tolerances: HashMap<_, _> = brep
+        .procedural_surfaces
+        .iter()
+        .filter_map(|procedural| Some((&procedural.id, procedural.cache_fit_tolerance()?.get())))
+        .collect();
+    brep.surfaces
+        .iter()
+        .filter(|surface| surfaces.contains(&surface.id))
+        .filter_map(|surface| match &surface.geometry {
+            SurfaceGeometry::Procedural {
+                construction,
+                cache: Some(SolvedSurfaceGeometry::Nurbs(cache)),
+            } => Some((
+                surface.id.clone(),
+                (cache, tolerances.get(construction).copied().unwrap_or(0.0)),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Move the parametric edge curves on the blends in `cached` into the turn of
+/// the spine that the cache of their blend covers.
+///
+/// This holds for every blend that receives a cache, also for one that no
+/// intersection chart runs on.
+pub(super) fn turn_parametric_edges_onto_caches(
+    ctx: &DecodeContext<'_>,
+    brep: &mut ProjectedBrep,
+    cached: &std::collections::HashSet<cadmpeg_ir::ids::SurfaceId>,
+) -> Result<(), CodecError> {
+    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
+    for (slot, side, pcurve) in parametric_edges_on_caches(ctx, brep, cached)? {
+        brep.procedural_curves[slot].edit_definition(|definition| {
+            if let ProceduralCurveDefinition::SurfaceCurve {
+                family: SurfaceCurveFamily::Parametric { context, .. },
+                ..
+            } = definition
+            {
+                context.set_unmapped_pcurve(side, Some(pcurve));
+            }
+        });
+    }
+    Ok(())
+}
+
+/// The pcurves of the parametric edge curves on blends whose spine closes, in
+/// the turn of the spine that the cache covers.
+///
+/// A blend repeats after a whole turn of its spine, so its file may state such
+/// a curve in any turn. The cache covers one interval of the spine, and outside
+/// it its polynomials leave the blend. A pcurve moves by whole turns where its
+/// ends then lie on the vertices of its edge.
+fn parametric_edges_on_caches(
+    ctx: &DecodeContext<'_>,
+    brep: &ProjectedBrep,
+    cached: &std::collections::HashSet<cadmpeg_ir::ids::SurfaceId>,
+) -> Result<Vec<(usize, usize, cadmpeg_ir::geometry::pcurve::PcurveGeometry)>, CodecError> {
+    use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
+    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
+    let linear = cadmpeg_ir::units::Tolerances::default().linear.get();
+    let caches = nurbs_caches(brep, cached);
+    let mut found = Vec::new();
+    for (slot, procedural) in brep.procedural_curves.iter().enumerate() {
+        let ProceduralCurveDefinition::SurfaceCurve {
+            family: SurfaceCurveFamily::Parametric { context, .. },
+            ..
+        } = procedural.definition()
+        else {
+            continue;
+        };
+        for (side, support) in context.sides().iter().enumerate() {
+            let (Some(surface), Some(pcurve)) = (&support.surface, &support.pcurve) else {
+                continue;
+            };
+            let (Some(&(cache, fit_tolerance)), None, PcurveGeometry::Nurbs { nurbs }) = (
+                caches.get(surface),
+                pcurve.parameter_range,
+                &pcurve.geometry,
+            ) else {
+                continue;
+            };
+            found.push((
+                slot,
+                side,
+                &procedural.id,
+                surface,
+                cache,
+                fit_tolerance,
+                nurbs,
+            ));
+        }
+    }
+    if found.is_empty() {
+        return Ok(Vec::new());
+    }
+    let curves: HashMap<_, _> = brep.curves.iter().map(|curve| (&curve.id, curve)).collect();
+    let mut turns: HashMap<&cadmpeg_ir::ids::ProceduralSurfaceId, f64> = HashMap::default();
+    for procedural in &brep.procedural_surfaces {
+        if let ProceduralSurfaceDefinition::Blend(blend) = procedural.definition() {
+            let spine = blend.spine().as_ref().and_then(|spine| curves.get(spine));
+            if let Some(turn) = spine.and_then(|spine| spine_turn(&spine.geometry)) {
+                turns.insert(&procedural.id, turn);
+            }
+        }
+    }
+    let constructions: HashMap<_, _> = brep
+        .surfaces
+        .iter()
+        .filter_map(|surface| Some((&surface.id, surface.geometry.procedural_construction()?)))
+        .collect();
+    let owners: HashMap<_, _> = brep
+        .curves
+        .iter()
+        .filter_map(|curve| Some((curve.geometry.procedural_construction()?, &curve.id)))
+        .collect();
+    let edges: HashMap<_, _> = brep
+        .edges
+        .iter()
+        .filter_map(|edge| Some((edge.curve()?, edge)))
+        .collect();
+    let vertices: HashMap<_, _> = brep
+        .vertices
+        .iter()
+        .map(|vertex| (&vertex.id, &vertex.point))
+        .collect();
+    let points: HashMap<_, _> = brep
+        .points
+        .iter()
+        .map(|point| (&point.id, point.position().get()))
+        .collect();
+    let mut turned = Vec::new();
+    for (slot, side, construction, surface, cache, fit_tolerance, nurbs) in found {
+        let turn = constructions
+            .get(surface)
+            .and_then(|construction| turns.get(construction));
+        let edge = owners.get(construction).and_then(|curve| edges.get(curve));
+        let (Some(&turn), Some(edge)) = (turn, edge) else {
+            continue;
+        };
+        let ends = edge.ends.as_ref().and_then(|ends| {
+            Some([
+                *points.get(vertices.get(&ends.start)?)?,
+                *points.get(vertices.get(&ends.end)?)?,
+            ])
+        });
+        let (Some(ends), Some(moved)) = (ends, in_cache_turn(cache, nurbs, turn)) else {
+            continue;
+        };
+        let own = edge
+            .tolerance
+            .map_or(linear, cadmpeg_ir::scalar::PositiveLength::get);
+        let moved = PcurveGeometry::Nurbs { nurbs: moved };
+        if ends_reach_on_cache(ctx, &moved, cache, own + fit_tolerance, (ends, None))? {
+            turned.push((slot, side, moved));
+        }
+    }
+    Ok(turned)
+}
+
+/// The parameter length of one turn of a closed spine.
+fn spine_turn(spine: &cadmpeg_ir::geometry::CurveGeometry) -> Option<f64> {
+    use cadmpeg_ir::geometry::SolvedCurveGeometry;
+    match spine.solved()? {
+        SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => {
+            Some(std::f64::consts::TAU)
+        }
+        SolvedCurveGeometry::Nurbs(nurbs) if nurbs.periodic() => {
+            let domain = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)?;
+            let [low, high] = domain.endpoints();
+            Some(high - low)
+        }
+        _ => None,
+    }
+}
+
+/// The part of one spine turn by which a parameter may round past the interval of
+/// a cache.
+const TURN_ROUNDING_RATIO: f64 = 1.0e-12;
+
+/// `pcurve` moved by the whole turns that bring it into the spine interval of
+/// `cache`. `None` where it lies there as it is, or in no turn.
+fn in_cache_turn(
+    cache: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
+    pcurve: &cadmpeg_ir::geometry::pcurve::PcurveNurbs,
+    turn: f64,
+) -> Option<cadmpeg_ir::geometry::pcurve::PcurveNurbs> {
+    let knots = cache.u_knots().as_slice();
+    let (first, last) = (*knots.first()?, *knots.last()?);
+    let points = pcurve.pole_rows().raw_points();
+    let (low, high) = points
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), point| {
+            (low.min(point.u), high.max(point.u))
+        });
+    let rounding = turn * TURN_ROUNDING_RATIO;
+    let inside = |shift: f64| low + shift >= first - rounding && high + shift <= last + rounding;
+    if inside(0.0) {
+        return None;
+    }
+    let shift = ((first - low - rounding) / turn).ceil() * turn;
+    if !inside(shift) {
+        return None;
+    }
+    let mut moved = pcurve.clone();
+    moved
+        .try_map_control_points(|_, point| {
+            let point = point.get();
+            let u = (point.u + shift).clamp(first, last);
+            cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(u, point.v))
+                .ok_or(())
+        })
+        .ok()?;
+    Some(moved)
 }
 
 struct CoedgePcurveMoves {

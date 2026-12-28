@@ -1260,3 +1260,102 @@ fn duplicate_store_point_chart_and_support_uv_do_not_evict_or_latch_exhausted() 
         );
     }
 }
+
+#[test]
+fn try_warm_chart_arc_shared_skips_in_flight_warms_cold_and_propagates_refusal() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::Barrier;
+
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let solves = ReplaySolves::default();
+    let key_of = |tag: u64| {
+        let mut key = CompactInputKey::default();
+        key.add([tag].into_iter()).unwrap();
+        key
+    };
+    let in_flight_key = key_of(1);
+    let cold_key = key_of(2);
+    let refused_key = key_of(3);
+
+    // 1. An in-flight key is skipped without blocking.
+    let started = Barrier::new(2);
+    let release = Barrier::new(2);
+    let warm_ran = AtomicBool::new(false);
+    let worker_ran = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        let solves_ref = &solves;
+        let in_flight_ref = &in_flight_key;
+        let started_ref = &started;
+        let release_ref = &release;
+        let worker_ran_ref = &worker_ran;
+        let handle = scope.spawn(move || {
+            let arena = DecodeArena::new();
+            let policy = DecodePolicy::service();
+            let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+            solves_ref.chart_arc_shared(&ctx, Some(in_flight_ref.clone()), || {
+                worker_ran_ref.fetch_add(1, Ordering::Relaxed);
+                started_ref.wait();
+                release_ref.wait();
+                Ok(None)
+            })
+        });
+        started.wait();
+        let warmed = solves
+            .try_warm_chart_arc_shared(&ctx, &in_flight_key, || {
+                warm_ran.store(true, Ordering::Relaxed);
+                Ok(None)
+            })
+            .expect("skipping in-flight must not fail");
+        assert!(!warmed);
+        assert!(!warm_ran.load(Ordering::Relaxed));
+        release.wait();
+        assert!(handle.join().unwrap().unwrap().is_none());
+    });
+    assert_eq!(worker_ran.load(Ordering::Relaxed), 1);
+
+    // 2. A cold key is warmed once, then skipped on repeat warm and hit with 0 runs.
+    let calls = AtomicUsize::new(0);
+    assert!(solves
+        .try_warm_chart_arc_shared(&ctx, &cold_key, || {
+            calls.fetch_add(1, Ordering::Relaxed);
+            Ok(None)
+        })
+        .unwrap());
+    assert!(!solves
+        .try_warm_chart_arc_shared(&ctx, &cold_key, || {
+            calls.fetch_add(1, Ordering::Relaxed);
+            Ok(None)
+        })
+        .unwrap());
+    assert!(solves
+        .chart_arc_shared(&ctx, Some(cold_key.clone()), || {
+            calls.fetch_add(1, Ordering::Relaxed);
+            Ok(None)
+        })
+        .unwrap()
+        .is_none());
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+
+    // 3. A resource refusal propagates and is not cached.
+    let tight_arena = DecodeArena::new();
+    let mut tight_policy = DecodePolicy::service();
+    tight_policy.limits = ResourceLimits {
+        max_entities: 1,
+        ..tight_policy.limits
+    };
+    let (tight_ctx, _) = DecodeContext::from_root_bytes(&[], &tight_arena, &tight_policy).unwrap();
+    let err = solves
+        .try_warm_chart_arc_shared(&tight_ctx, &refused_key, || {
+            tight_ctx.charge_entities(2, "warm refusal")?;
+            Ok(None)
+        })
+        .expect_err("refusal must propagate");
+    assert!(matches!(err, CodecError::ResourceLimit(_)));
+    let mut stored_key = refused_key.clone();
+    stored_key.add([1].into_iter()).unwrap();
+    assert!(!read_lock(&solves.shared.charts)
+        .entries
+        .contains_key(&stored_key));
+}
