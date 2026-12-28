@@ -34,7 +34,7 @@ pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
                 "flat pattern: no feature component after the mark record",
             ));
         };
-        r.p = at;
+        r.jump(at)?;
     } else {
         r.skip(FLAT_PATTERN_HEAD);
     }
@@ -151,7 +151,7 @@ pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
         if let Some(face) = face {
             // Values, the fixed face and its second face, values and the words block before the
             // per-body sheet-metal data.
-            r.p = face;
+            r.jump(face)?;
             let faces = fixed_faces(r, &n)?;
             let Some(at) = (r.p..r.p + FLAT_PATTERN_FACE_WORDS_REACH)
                 .find(|&q| r.eq(q, &want[..head]) && objat(r, q + want.len() + 4))
@@ -212,12 +212,7 @@ fn per_body_data_at(r: &Reader<'_>, at: usize) -> bool {
     {
         return false;
     }
-    // A long class tag is `ff 7f` and a u32.
-    let body = if r.eq(at, &[0xff, 0x7f]) {
-        at + 6
-    } else {
-        at + 2
-    };
+    let body = r.tag_end(at);
     let Ok(k) = r.pu16(body) else {
         return false;
     };
@@ -274,11 +269,11 @@ pub(crate) fn foldsketchxform(r: &mut Reader<'_>) -> Res<V> {
             )));
         };
         if isclass(r, next, &["moFoldUpDownFeatXformData_c"])? {
-            r.p = next;
+            r.jump(next)?;
             break;
         }
         let values = r.slice(r.p, next - r.p).to_vec();
-        r.p = next;
+        r.jump(next)?;
         objects.push(V::map([
             ("values", V::Bytes(values)),
             ("object", V::from(r.ptr(None)?)),
@@ -464,10 +459,7 @@ const FLANGE_EDGE_GEOM_GAP: usize = 66;
 pub(crate) fn flangeperedge(r: &mut Reader<'_>) -> Res<V> {
     r.ptr(None)?;
     let edge = r.ptr(None)?;
-    let mut z = 0;
-    while z < FLANGE_EDGE_ZERO_REACH && r.zeros(r.p + z, 1) {
-        z += 1;
-    }
+    let z = r.zero_run(r.p, FLANGE_EDGE_ZERO_REACH);
     if z > FLANGE_EDGE_GEOM_GAP + 2 && !objat(r, r.p + z) {
         // A null geometry pointer after the gap; the zero bytes that follow belong to the owner.
         r.skip(FLANGE_EDGE_GEOM_GAP);

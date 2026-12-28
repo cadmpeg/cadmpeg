@@ -655,6 +655,15 @@ impl ParameterRecord {
         }
     }
 
+    /// Returns a bounds-checked cursor over token indices `[start, limit)`.
+    pub(crate) const fn cursor_within(&self, start: usize, limit: usize) -> TokenCursor<'_> {
+        TokenCursor {
+            record: self,
+            pos: start,
+            limit,
+        }
+    }
+
     /// The items of `list` that the record holds before the entity-specific
     /// end. A list that runs to the record end holds its final item in whole
     /// or in part, because the record delimiter supplies every remaining field
@@ -854,276 +863,46 @@ fn analyze_trailing_pointer_groups_from_end(
     }
 }
 
-/// Return `NV + 1`, the token index at which the trailing pointer groups
-/// start, for an entity layout established in the supported format tables.
-///
-/// The entity type token is index zero. Type 102 §4.4 has `N` at index 1 and
-/// `N` constituent pointers at indexes 2 through `N + 1`, so its groups start
-/// at token `N + 2`. Type 106 uses the IP-dependent tuple spans in §§4.6–4.11:
-/// IP 1 starts at token 4 with width 2, IP 2 starts at token 3 with width 3,
-/// and IP 3 starts at token 3 with width 6. Type 110 §4.13 has six primary
-/// coordinates in Forms 0–2, so its additional-pointer groups start at token
-/// seven. Type 116 §4.16 has three coordinates and a display pointer, so its
-/// groups start at token five even when that pointer is zero or defaulted.
-/// Type 123 §4.20 has three primary values, so its groups start at token four.
-/// Type 402 Forms 1, 7, 14, and 15 use `N` plus `N` member pointers, so their
-/// groups start at token `N + 2`.
-/// Type 402 Form 5 puts `N` at index 1 and seven fields per label placement,
-/// so its groups start at token `2 + 7*N`.
-/// Type 402 Form 6 fixes index 1 to one, puts the visible-entity count `N1` at
-/// index 2, and lists the view plus `N1` entities, so its groups start at
-/// token `4 + N1`.
-/// Type 402 Form 3 puts positive `N1` and nonnegative `N2` at indexes 1 and 2,
-/// followed by `N1` view pointers and `N2` entity pointers, so its groups start
-/// at token `3 + N1 + N2`. Form 4 uses five fields per view block, so its groups
-/// start at token `3 + 5*N1 + N2`.
-/// Type 402 Forms 2 and 12 put the positive entry count `N` at index 1 and
-/// store a name/pointer pair per entry, so their groups start at token
-/// `2 + 2*N`.
-/// Type 406 Form 1 puts positive `NP` at index 1 and stores `NP` level numbers,
-/// so its groups start at token `2 + NP`.
-/// Type 406 Form 2 fixes `NP=3` at index 1 and stores the three restriction
-/// values at indexes 2 through 4, so its groups start at token five.
-/// Type 406 Form 3 fixes `NP=2` at index 1 and stores its function code and
-/// description at indexes 2 and 3, so its groups start at token four.
-/// Type 406 Form 6 fixes `NP=5` at index 1 and stores five fixed values, so its
-/// groups start at token seven.
-/// Type 406 Forms 18, 19, 20, and 21 fix `NP=1` at index 1 and store one
-/// fixed value at index 2, so their groups start at token three. Form 22 fixes
-/// `NP=9` and stores its nine fixed values at indexes 2 through 10, so its
-/// groups start at token eleven. Form 23 fixes `NP=2` and stores `TYPE` and
-/// `NAME` at indexes 2 and 3, so its groups start at token four.
-/// Type 406 Form 8 fixes `NP=1` at index 1 and stores its pin number at index
-/// 2, so its groups start at token three.
-/// Type 406 Form 9 fixes `NP=4` at index 1 and stores four part-number strings
-/// at indexes 2 through 5, so its groups start at token six.
-/// Type 406 Form 10 fixes `NP=6` at index 1 and stores six hierarchy values
-/// at indexes 2 through 7, so its groups start at token eight.
-/// Type 406 Form 12 puts positive `NP` at index 1 and stores `NP` external
-/// reference file-name strings, so its groups start at token `2 + NP`.
-/// Type 406 Form 13 permits `NP=2` or `NP=3` at index 1 and stores the
-/// nominal size and name at indexes 2 and 3, with the optional standard at
-/// index 4 for `NP=3`, so its groups start at token four or five.
-/// Type 406 Form 14 puts positive `NP` at index 1 and stores `NP` flow-line
-/// specification strings, so its groups start at token `2 + NP`.
-/// Type 406 Form 15 fixes `NP=1` at index 1 and stores the name at index 2,
-/// so its groups start at token three.
-/// Type 406 Forms 16 and 17 fix `NP=2` at index 1 and store two drawing
-/// property fields at indexes 2 and 3, so their groups start at token four.
-/// Type 406 Form 24 puts `NLD` at index 2 and stores four fields per level
-/// definition, so its groups start at token `3 + 4*NLD`; `NP` is `1 + 4*NLD`.
-/// Type 406 Form 25 puts `NV` at index 3 and stores one level number per value,
-/// so its groups start at token `4 + NV`; `NP` is `2 + NV`.
-/// Type 406 Form 26 fixes `NP=3` at index 1 and stores three fixed values,
-/// so its groups start at token five.
-/// Type 406 Form 28 fixes `NP=6` at index 1 and stores `SPOS`, `UI`, `CHRSET`,
-/// `USTRING`, `FFLAG`, and `PREC` at indexes 2 through 7, so its groups start
-/// at token eight. `CHRSET` may be empty and then defaults to standard ASCII.
-/// Type 406 Form 29 fixes `NP=8` at index 1 and stores `SFLAG`, `TYP`, `TPFLAG`,
-/// `UTOL`, `LTOL`, `SSPFLG`, `FFLAG`, and `PREC` at indexes 2 through 9, so its
-/// groups start at token ten. `TPFLAG` may be omitted and then defaults to 2.
-/// Type 406 Form 31 fixes `NP=8` at index 1 and stores four two-coordinate box
-/// corners at indexes 2 through 9, so its groups start at token ten.
-/// Type 406 Form 32 fixes `NP=3` at index 1 and stores `NAME`, `ORG`, and
-/// `DATE` at indexes 2 through 4, so its groups start at token five.
-/// Type 406 Form 33 fixes `NP=2` at index 1 and stores `SNUM` and `SID` at
-/// indexes 2 and 3, so its groups start at token four.
-/// Type 406 Form 36 permits `NP=1` for a curve or `NP=2` for a surface and
-/// stores `CLOSEDU` and, for a surface, `CLOSEDV`, so its groups start at
-/// token `2 + NP`.
-/// Type 402 Form 13 fixes `ND` to one, puts the positive geometry count `NG` at
-/// index 2, and lists the dimension plus `NG` geometry pointers, so its groups
-/// start at token `4 + NG`.
-/// Type 402 Form 18 fixes `NCF` to two, puts the six class counts at indexes
-/// 2 through 7, and stores the six class lists after the two flags at indexes
-/// 8 and 9, so its groups start at token
-/// `10 + NF + NC + NJ + NN + NT + NP`. Zero class counts are valid.
-/// Type 402 Form 20 fixes `NCF` to one, puts the six class counts at indexes
-/// 2 through 7, and stores the six class lists after the type flag at index 8,
-/// so its groups start at token
-/// `9 + NF + NC + NJ + NN + NT + NP`. Zero class counts are valid.
-/// Type 402 Form 8 puts `NS`, `N1`, `N2`, and `N3` at indexes 1 through 4,
-/// followed by the four counted classes, so its groups start at token
-/// `5 + NS + N1 + N2 + N3`.
-/// Type 402 Form 10 puts `NP` and `NTD` at indexes 1 and 2, `NP` point
-/// pointers at index 3, and one seven-field text description, so its groups
-/// start at token `10 + NP`.
-/// Type 402 Form 11 puts `NC` and `NP` at indexes 1 and 2, followed by `NC`
-/// point pointers and `NP` data values, so its groups start at token
-/// `3 + NC + NP`.
-/// Type 406 Forms 34 and 35 put `NP = 1 + 3*ND` at index 1, `ND` at index 2,
-/// and one three-integer text-score range per specification, so their groups
-/// start at token `3 + 3*ND`.
-/// Type 406 Form 30 fixes `NP = 14`, puts `K` at index 13, and appends three
-/// supplemental-note fields per `K`, so its groups start at token `14 + 3*K`.
-/// Type 406 Form 27 puts `NV` at index 3 and stores `NV` `(TYP, VAL)` pairs
-/// from index 4, so its groups start at token `4 + 2*NV`; `NP` must equal
-/// `2 + 2*NV`.
-/// Type 406 Form 11 puts `ND` and `NI` at indexes 3 and 4, followed by `NI`
-/// type slots, `NI` count slots, the concatenated independent values, and
-/// `ND` values at every Cartesian point, so its groups start after that
-/// complete nested span.
-/// Type 402 Form 9 requires `NP=1`, puts `NC` at index 2, the parent at index 3,
-/// and `NC` child pointers at indexes 4 through `3 + NC`, so its groups start
-/// at token `4 + NC`.
-/// Type 230 Forms 0 and 1 put the island count at index 8 and consume one
-/// pointer per island, so their groups start at token `9 + N`; Form 0 allows
-/// zero islands and Form 1 requires at least one island.
-/// Type 320 Form 0 puts `NA` at index 3 and `NC` after the fixed `TF`, `PRD`,
-/// and `DPTR` fields, so its groups start at token `8 + NA + NC` after the
-/// entity type token. Both counts may be zero when their lists fit.
-/// Type 184 Forms 0 and 1 put `N` at index 1, followed by `N` item pointers
-/// and `N` transformation pointers, so their groups start at token `2 + 2*N`.
-/// Type 214 Forms 1 through 12 put `N` at index 1 and store `N` pairs of
-/// segment-tail coordinates after the fixed fields, so their groups start at
-/// token `7 + 2*N`.
-/// Type 218 Form 0 stores two fixed pointers and starts its groups at token 3;
-/// Form 1 stores three fixed pointers and starts its groups at token 4.
-/// Type 412 Form 0 puts `LC` at index 11, followed by the fixed `DDF` flag and
-/// `LC` position numbers, so its groups start at token `13 + LC`.
-/// Type 414 Form 0 puts `LC` at index 9, followed by the fixed `DDF` flag and
-/// `LC` position numbers, so its groups start at token `11 + LC`.
-/// Type 420 Form 0 puts `NC` at index 11 and stores one connect-point pointer
-/// per count, so its groups start at token `12 + NC`.
-/// Type 430 Forms 0 and 1 put the solid pointer at index 1, so their groups
-/// start at token 2.
-/// Type 408 Form 0 stores a definition pointer, three translation values, and
-/// an optional scale at indexes 1 through 5, so its groups start at token 6.
-/// Type 410 Form 0 stores eight view fields at indexes 1 through 8, so its
-/// groups start at token 9; Form 1 stores twenty-two perspective fields, so
-/// its groups start at token 23.
-/// Type 416 Forms 0, 2, and 4 store two identifier strings at indexes 1 and 2,
-/// so their groups start at token 3; Forms 1 and 3 store one identifier string
-/// at index 1, so their groups start at token 2.
-/// Type 132 Form 0 stores fourteen fixed primary fields, so its groups start
-/// at token 15.
-/// Type 402 Form 19 puts the block count at index 1 and stores six fields per
-/// view/segment block, so its groups start at token `2 + 6*N`.
-/// Type 406 Form 4 stores three fixed primary fields, so its groups start at
-/// token 4.
-/// Type 202 Form 0 stores eight fixed primary fields, so its groups start at
-/// token nine.
-/// Type 204 Form 0 stores seven fixed primary fields, so its groups start at
-/// token eight.
-/// Type 206 Form 0 stores five fixed primary fields, so its groups start at
-/// token six.
-/// Type 216 Forms 0 through 2 store five fixed primary fields, so their groups
-/// start at token six.
-/// Type 220 Form 0 stores three fixed primary fields, so its groups start at
-/// token four.
-/// Type 222 Form 0 stores four fixed primary fields, so its groups start at
-/// token five. Form 1 stores one additional fixed leader pointer, so its
-/// groups start at token six.
-/// Type 100 Form 0 stores seven fixed primary fields, so its groups start at
-/// token eight.
-/// Type 104 Forms 0 through 3 store eleven fixed primary fields, so their
-/// groups start at token twelve.
-/// Type 140 Form 0 stores five fixed primary fields, so its groups start at
-/// token six.
-/// Type 308 Form 0 puts the member count at index 3 and stores one pointer per
-/// member, so its groups start at token `4 + N`.
-/// Type 302 Forms 5001 through 9999 put the class count at index 1 and repeat
-/// `BP`, `OR`, `N`, and `N` item-type fields per class, so their groups start at
-/// token `2 + sum(3 + N)`.
-/// Type 316 Form 0 puts the unit-entry count at index 1 and stores three fields
-/// per entry, so its groups start at token `2 + 3*NP`.
-/// Type 322 Forms 0 through 2 put the attribute count at index 3 and store a
-/// three-field descriptor plus its form-specific values per attribute.
-/// Type 108 Forms -1 through 1 store nine fixed primary fields, so their
-/// groups start at token ten.
-/// Type 312 Forms 0 and 1 store ten fixed primary fields, so their groups
-/// start at token eleven.
-/// Type 314 Form 0 stores three color coordinates and an optional color name,
-/// so its groups start at token five after the explicit name slot.
-/// Type 304 Form 1 stores four fixed values, so its groups start at token five;
-/// Form 2 stores `M` segment lengths and one hexadecimal pattern, so its groups
-/// start at token `M + 3`.
-/// Type 310 Form 0 puts `N` at index 5. Each character adds four fields and
-/// three fields per pen motion, so its groups start after the complete nested
-/// character and motion span.
-/// Type 114 Form 0 puts `M` and `N` at indexes 3 and 4 and stores a complete
-/// `(M + 1) * (N + 1)` grid of 48-value patch and placeholder blocks, so its
-/// groups start at token `7 + M + N + 48*(M + 1)*(N + 1)`.
-/// Type 128 Forms 0 through 9 define `K1`, `K2`, `M1`, `M2`, `A`, `B`, and `C`,
-/// so their groups start at token `16 + A + B + 4*C`, with
-/// `A = 1 + K1 + M1`, `B = 1 + K2 + M2`, and `C = (K1 + 1) * (K2 + 1)`.
-/// Type 144 Form 0 puts the inner-boundary count at index 3, so its groups
-/// start at token `5 + N2` after the entity type token.
-/// Type 143 Form 0 puts the boundary count at index 3, so its groups start at
-/// token `4 + N` after the entity type token.
-/// Type 141 Form 0 puts the model-curve count at index 4. Each item consumes
-/// three fields plus its `K` parameter-curve pointers, so its groups start at
-/// token `5 + 3*N + sum(K(i))` after the entity type token.
-/// Type 142 Form 0 stores five fixed primary fields, so its groups start at
-/// token 6.
-/// Type 208 Form 0 puts the nonnegative leader count `N` at index 6 and the
-/// `N` leader pointers at indexes 7 through `6 + N`, so its groups start at
-/// token `7 + N`; zero leaders are valid.
-/// Type 210 Form 0 puts the positive leader count `N` at index 2 and the `N`
-/// leader pointers at indexes 3 through `2 + N`, so its groups start at token
-/// `3 + N`.
-/// Type 212 Forms 0 through 8, 100 through 102, and 105 put the positive
-/// string count `NS` at index 1 and store twelve tokens per text string, so
-/// their groups start at token `2 + 12*NS`.
-/// Type 213 Form 0 puts the positive string count `NS` at index 12 and stores
-/// twenty tokens per text string, so its groups start at token `13 + 20*NS`.
-/// Type 228 standard and implementor-defined forms put the positive geometry
-/// count `N` at index 2 and the nonnegative leader count `L` after the geometry
-/// pointers, so their groups start at token `4 + N + L`.
-/// Type 126 Forms 0 through 5 define `K`, `M`, and `A = 1 + K + M`, so their
-/// groups start at token `18 + 5*K + M`.
-/// Type 112 Form 0 puts `N` at index 4 and stores thirteen primary tokens per
-/// segment after the first breakpoint, so its groups start at token
-/// `18 + 13*N`.
-/// Type 130 Form 0 has fourteen fixed primary fields, so its groups start at
-/// token 15.
-/// Type 150 Form 0 has twelve fixed primary fields, so its groups start at
-/// token 13.
-/// Type 152 Form 0 has thirteen fixed primary fields, so its groups start at
-/// token 14.
-/// Type 154 Form 0 has eight fixed primary fields, so its groups start at
-/// token 9.
-/// Type 156 Form 0 has nine fixed primary fields, so its groups start at
-/// token 10.
-/// Type 158 Form 0 has four fixed primary fields, so its groups start at
-/// token 5.
-/// Type 160 Form 0 has eight fixed primary fields, so its groups start at
-/// token 9.
-/// Type 168 Form 0 has twelve fixed primary fields, so its groups start at
-/// token 13.
-/// Type 162 Forms 0 and 1 have eight fixed primary fields, so their groups
-/// start at token 9.
-/// Type 164 Form 0 has five fixed primary fields, so its groups start at
-/// token 6.
-/// Type 124 Forms 0, 1, 10, 11, and 12 have twelve fixed primary fields, so
-/// their groups start at token 13.
-/// Type 118 Forms 0 and 1 have four fixed primary fields, so their groups
-/// start at token 5.
-/// Type 120 Form 0 has four fixed primary fields, so its groups start at token
-/// 5.
-/// Type 122 Form 0 has four fixed primary fields, so its groups start at token
-/// 5.
-/// Type 182 Form 0 has four fixed primary fields, so its groups start at token
-/// 5.
-/// Type 186 Form 0 puts the void-shell count at index 3 and stores one
-/// `(VOID, VOF)` pair per void shell, so its groups start at token `4 + 2*N`.
-/// Type 502 Form 1 puts the positive vertex count at index 1 and stores three
-/// coordinates per vertex, so its groups start at token `2 + 3*N`.
-/// Type 504 Form 1 puts the positive edge count at index 1 and stores five
-/// fields per edge, so its groups start at token `2 + 5*N`.
-/// Type 508 Form 1 puts the positive edge-use count at index 1. Each use has
-/// five fixed fields followed by `2*K` parameter-curve fields, so its groups
-/// start after the complete nested use sequence.
-/// Type 510 Form 1 puts the positive loop count at index 2 after the surface
-/// pointer and stores one loop pointer per count, so its groups start at token
-/// `4 + N`.
-/// Type 514 Forms 1 and 2 put the positive face-use count at index 1 and store
-/// two fields per face use, so their groups start at token `2 + 2*N`.
-/// Type 180 Forms 0 and 1 put the postorder length `N` at index 1 and store
-/// `N` operation-or-operand terms, so their groups start at token `N + 2`.
-/// Layouts not represented here use generic CADIR recovery. A malformed known
-/// layout returns the record end as a sentinel and never enables generic
-/// recovery.
+/// Bounds-checked cursor over a [`ParameterRecord`] token slice within `limit`.
+pub(crate) struct TokenCursor<'a> {
+    record: &'a ParameterRecord,
+    pos: usize,
+    limit: usize,
+}
+
+impl TokenCursor<'_> {
+    pub(crate) const fn pos(&self) -> usize {
+        self.pos
+    }
+
+    pub(crate) fn count(&mut self) -> Option<usize> {
+        if self.pos >= self.limit {
+            return None;
+        }
+        let value = declared_count(self.record, self.pos)?;
+        self.pos = self.pos.checked_add(1)?;
+        Some(value)
+    }
+
+    pub(crate) fn positive_count(&mut self) -> Option<usize> {
+        self.count().filter(|count| *count > 0)
+    }
+
+    pub(crate) fn take(&mut self, len: usize) -> Option<Range<usize>> {
+        let start = self.pos;
+        let end = start.checked_add(len)?;
+        if end > self.limit {
+            return None;
+        }
+        self.pos = end;
+        Some(start..end)
+    }
+
+    pub(crate) fn skip(&mut self, len: usize) -> Option<()> {
+        self.take(len).map(|_| ())
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct SignalStringLayout {
     signal_names: Range<usize>,
@@ -1237,46 +1016,40 @@ fn property_list_end(record: &ParameterRecord, end: usize) -> usize {
 }
 
 pub(crate) fn signal_string_layout(record: &ParameterRecord) -> Option<SignalStringLayout> {
-    let signal_name_count = declared_count(record, 1)?;
-    let connection_count = declared_count(record, 2)?;
-    let schematic_count = declared_count(record, 3)?;
-    let physical_count = declared_count(record, 4)?;
-    let signal_names_start: usize = 5;
-    let connections_start = signal_names_start.checked_add(signal_name_count)?;
-    let schematic_start = connections_start.checked_add(connection_count)?;
-    let physical_start = schematic_start.checked_add(schematic_count)?;
-    let primary_end = physical_start.checked_add(physical_count)?;
-    (primary_end <= record.parameter_end()).then_some(SignalStringLayout {
-        signal_names: signal_names_start..connections_start,
-        connections: connections_start..schematic_start,
-        schematic: schematic_start..physical_start,
-        physical: physical_start..primary_end,
+    let mut cursor = record.cursor_within(1, record.parameter_end());
+    let counts = [
+        cursor.count()?,
+        cursor.count()?,
+        cursor.count()?,
+        cursor.count()?,
+    ];
+    Some(SignalStringLayout {
+        signal_names: cursor.take(counts[0])?,
+        connections: cursor.take(counts[1])?,
+        schematic: cursor.take(counts[2])?,
+        physical: cursor.take(counts[3])?,
     })
 }
 
 pub(crate) fn text_node_layout(record: &ParameterRecord) -> Option<TextNodeLayout> {
-    let geometry_count = declared_count(record, 1)?;
-    let text_description_count = declared_count(record, 2)?;
-    let geometry_start: usize = 3;
-    let description_start = geometry_start.checked_add(geometry_count)?;
-    let primary_end = description_start.checked_add(7)?;
-    (text_description_count == 1 && primary_end <= record.parameter_end()).then_some(
-        TextNodeLayout {
-            geometry: geometry_start..description_start,
-        },
-    )
+    let mut cursor = record.cursor_within(1, record.parameter_end());
+    let geometry_count = cursor.count()?;
+    let text_description_count = cursor.count()?;
+    if text_description_count != 1 {
+        return None;
+    }
+    let geometry = cursor.take(geometry_count)?;
+    cursor.skip(7)?;
+    Some(TextNodeLayout { geometry })
 }
 
 pub(crate) fn connect_node_layout(record: &ParameterRecord) -> Option<ConnectNodeLayout> {
-    let point_count = declared_count(record, 1)?;
-    let data_count = declared_count(record, 2)?;
-    let points_start: usize = 3;
-    let data_start = points_start.checked_add(point_count)?;
-    let primary_end = data_start.checked_add(data_count)?;
-    (primary_end <= record.parameter_end()).then_some(ConnectNodeLayout {
-        points: points_start..data_start,
-        data: data_start..primary_end,
-    })
+    let mut cursor = record.cursor_within(1, record.parameter_end());
+    let point_count = cursor.count()?;
+    let data_count = cursor.count()?;
+    let points = cursor.take(point_count)?;
+    let data = cursor.take(data_count)?;
+    Some(ConnectNodeLayout { points, data })
 }
 
 fn signal_string_primary_end(record: &ParameterRecord) -> usize {
@@ -1291,6 +1064,9 @@ fn connect_node_primary_end(record: &ParameterRecord) -> usize {
     connect_node_layout(record).map_or(record.tokens.len(), |layout| layout.primary_end())
 }
 
+/// Returns `NV + 1`, the token index where trailing pointer groups start, for
+/// an entity layout in `entity_primary_end_for_global_table_in` (see
+/// `docs/formats/iges.md`). A malformed known layout returns `record.tokens.len()`.
 pub(crate) fn entity_primary_end_for_global_table(
     record: &ParameterRecord,
     directory: &BTreeMap<u32, &DirectoryEntry>,
@@ -1308,19 +1084,19 @@ fn entity_primary_end_for_global_table_in(
     match (entry.entity_type, entry.form) {
         (102, 0) | (402, 1 | 7 | 14 | 15) => Some(counted_primary_end(record)),
         (402, 5) => Some(list_end(record, positive_count(record, 1), 2, 7)),
-        (402, 6) => Some(view_list_primary_end(record)),
+        (402, 6) => Some(guarded_list_end(record, 1, 2, false, 4, 1)),
         (402, 3) => Some(view_visibility_primary_end(record, 1, global_table)),
         (402, 4) => Some(view_visibility_primary_end(record, 5, global_table)),
         (402, 2 | 12) => Some(list_end(record, positive_count(record, 1), 2, 2)),
         (402, 8) => Some(signal_string_primary_end(record)),
         (402, 10) => Some(text_node_primary_end(record)),
         (402, 11) => Some(connect_node_primary_end(record)),
-        (402, 13) => Some(dimensioned_geometry_primary_end(record)),
-        (402, 16) => Some(planar_associativity_primary_end(record)),
+        (402, 13) => Some(guarded_list_end(record, 1, 2, true, 4, 1)),
+        (402, 16) => Some(guarded_list_end(record, 1, 2, true, 4, 1)),
         (402, 18) => Some(flow_associativity_primary_end(record, 2)),
         (402, 19) => Some(list_end(record, positive_count(record, 1), 2, 6)),
         (402, 20) => Some(flow_associativity_primary_end(record, 1)),
-        (402, 21) => Some(new_dimensioned_geometry_primary_end(record)),
+        (402, 21) => Some(guarded_list_end(record, 1, 2, true, 6, 5)),
         (404, 0 | 1) => Some(drawing_primary_end(record, entry.form)),
         (406, 1 | 14) => Some(counted_primary_end(record)),
         (406, 2) => Some(property_primary_end(record, 3, 5)),
@@ -1353,13 +1129,13 @@ fn entity_primary_end_for_global_table_in(
             2,
             1,
         )),
-        (406, 30) => Some(dimension_display_primary_end(record)),
+        (406, 30) => Some(guarded_list_end(record, 14, 13, false, 14, 3)),
         (406, 34 | 35) => Some(text_score_primary_end(record)),
         (406, 27) => Some(generic_data_primary_end(record)),
         (406, 5001..=9999) => Some(counted_primary_end(record)),
         (402, 9) => Some(single_parent_primary_end(record)),
         (230, 0..=1) => Some(list_end(record, declared_count(record, 8), 9, 1)),
-        (228, 0..=3 | 5001..=9999) => Some(general_symbol_primary_end(record)),
+        (228, 0..=3 | 5001..=9999) => Some(two_list_primary_end(record, 2, true, 0, false)),
         (134, 0) => Some(fixed_primary_end(record, 5)),
         (136, 0) => Some(list_end(record, declared_count(record, 2), 4, 1)),
         (138, 0) => Some(nodal_displacement_primary_end(record)),
@@ -1402,7 +1178,7 @@ fn entity_primary_end_for_global_table_in(
         (310, 0) => Some(text_font_primary_end(record)),
         (316, 0) => Some(list_end(record, positive_count(record, 1), 2, 3)),
         (322, 0..=2) => Some(attribute_table_definition_primary_end(record, entry.form)),
-        (320, 0) => Some(network_subfigure_primary_end(record)),
+        (320, 0) => Some(two_list_primary_end(record, 3, false, 3, false)),
         (184, 0 | 1) => Some(list_end(record, positive_count(record, 1), 2, 2)),
         (214, 1..=12) => Some(list_end(record, positive_count(record, 1), 7, 2)),
         (218, 0) => Some(fixed_primary_end(record, 3)),
@@ -1639,18 +1415,23 @@ fn tabular_data_primary_end(record: &ParameterRecord) -> usize {
     property_list_end(record, end)
 }
 
-fn view_list_primary_end(record: &ParameterRecord) -> usize {
-    if record.integer(1) != Some(1) {
+fn guarded_list_end(
+    record: &ParameterRecord,
+    expected_tag: i64,
+    count_index: usize,
+    positive: bool,
+    start: usize,
+    stride: usize,
+) -> usize {
+    if record.integer(1) != Some(expected_tag) {
         return record.tokens.len();
     }
-    list_end(record, declared_count(record, 2), 4, 1)
-}
-
-fn planar_associativity_primary_end(record: &ParameterRecord) -> usize {
-    if record.integer(1) != Some(1) {
-        return record.tokens.len();
-    }
-    list_end(record, positive_count(record, 2), 4, 1)
+    let count = if positive {
+        positive_count(record, count_index)
+    } else {
+        declared_count(record, count_index)
+    };
+    list_end(record, count, start, stride)
 }
 
 pub(crate) fn view_visibility_entity_count(
@@ -1696,20 +1477,6 @@ fn lep_artwork_stackup_primary_end(record: &ParameterRecord) -> usize {
     property_list_end(record, list_end(record, positive_count(record, 3), 4, 1))
 }
 
-fn dimensioned_geometry_primary_end(record: &ParameterRecord) -> usize {
-    if record.integer(1) != Some(1) {
-        return record.tokens.len();
-    }
-    list_end(record, positive_count(record, 2), 4, 1)
-}
-
-fn new_dimensioned_geometry_primary_end(record: &ParameterRecord) -> usize {
-    if record.integer(1) != Some(1) {
-        return record.tokens.len();
-    }
-    list_end(record, positive_count(record, 2), 6, 5)
-}
-
 fn flow_associativity_primary_end(record: &ParameterRecord, context_count: i64) -> usize {
     if record.integer(1) != Some(context_count) {
         return record.tokens.len();
@@ -1731,13 +1498,6 @@ fn text_score_primary_end(record: &ParameterRecord) -> usize {
     property_list_end(record, list_end(record, positive_count(record, 2), 3, 3))
 }
 
-fn dimension_display_primary_end(record: &ParameterRecord) -> usize {
-    if record.integer(1) != Some(14) {
-        return record.tokens.len();
-    }
-    list_end(record, declared_count(record, 13), 14, 3)
-}
-
 fn single_parent_primary_end(record: &ParameterRecord) -> usize {
     if record.integer(1) != Some(1) {
         return record.tokens.len();
@@ -1747,21 +1507,31 @@ fn single_parent_primary_end(record: &ParameterRecord) -> usize {
         .unwrap_or(record.tokens.len())
 }
 
-fn general_symbol_primary_end(record: &ParameterRecord) -> usize {
-    bounded_end(record, || {
-        let geometry_count = positive_count(record, 2)?;
-        let leader_count_index = geometry_count.checked_add(3)?;
-        let leader_count = declared_count(record, leader_count_index)?;
-        leader_count_index.checked_add(1)?.checked_add(leader_count)
-    })
-}
-
-fn network_subfigure_primary_end(record: &ParameterRecord) -> usize {
-    bounded_end(record, || {
-        let member_count = declared_count(record, 3)?;
-        let connect_count = declared_count(record, member_count.checked_add(7)?)?;
-        member_count.checked_add(connect_count)?.checked_add(8)
-    })
+fn two_list_primary_end(
+    record: &ParameterRecord,
+    first_count_index: usize,
+    first_positive: bool,
+    gap_after_first: usize,
+    second_positive: bool,
+) -> usize {
+    let mut cursor = record.cursor_within(first_count_index, record.tokens.len());
+    let end = (|| {
+        let first = if first_positive {
+            cursor.positive_count()?
+        } else {
+            cursor.count()?
+        };
+        cursor.skip(gap_after_first)?;
+        cursor.skip(first)?;
+        let second = if second_positive {
+            cursor.positive_count()?
+        } else {
+            cursor.count()?
+        };
+        cursor.skip(second)?;
+        Some(cursor.pos())
+    })();
+    end.unwrap_or(record.tokens.len())
 }
 
 fn associativity_definition_primary_end(record: &ParameterRecord) -> usize {
@@ -2100,70 +1870,86 @@ impl Serialize for ParameterDefect {
 }
 
 impl ParameterDefect {
-    fn key(self) -> &'static str {
+    const fn metadata(self) -> (&'static str, &'static str) {
         match self {
-            Self::HollerithCountUnreadable => "hollerith-count-unreadable",
-            Self::HollerithCountZero => "hollerith-count-zero",
-            Self::HollerithPayloadTruncated => "hollerith-payload-truncated",
-            Self::HollerithHeaderCrossesCard => "hollerith-header-crosses-card",
-            Self::HollerithForbiddenByte => "hollerith-forbidden-byte",
-            Self::NumericCrossesCard => "numeric-crosses-card",
-            Self::NumericContainsBlanks => "numeric-contains-blanks",
-            Self::TokenNotAscii => "token-not-ascii",
-            Self::TokenNotANumber => "token-not-a-number",
-            Self::NumericOutOfRange => "numeric-out-of-range",
-            Self::DelimiterMissing => "delimiter-missing",
-            Self::MacroHeaderMalformed => "macro-header-malformed",
-            Self::MacroArgumentListMissing => "macro-argument-list-missing",
-            Self::MacroEntityTypeOutOfRange => "macro-entity-type-out-of-range",
-            Self::MacroStatementEmpty => "macro-statement-empty",
-            Self::MacroTerminatorMissing => "macro-terminator-missing",
-            Self::EntityTypeTokenMismatch => "entity-type-token-mismatch",
-            Self::DeclaredCardMissing => "declared-card-missing",
-            Self::NoOwnedCards => "no-owned-cards",
-            Self::DeclaredCountZero => "declared-count-zero",
-            Self::OwnershipConflict => "ownership-conflict",
+            Self::HollerithCountUnreadable => (
+                "hollerith-count-unreadable",
+                "a Hollerith byte count is unreadable",
+            ),
+            Self::HollerithCountZero => ("hollerith-count-zero", "a Hollerith byte count is zero"),
+            Self::HollerithPayloadTruncated => (
+                "hollerith-payload-truncated",
+                "a Hollerith payload is truncated",
+            ),
+            Self::HollerithHeaderCrossesCard => (
+                "hollerith-header-crosses-card",
+                "a Hollerith count and H delimiter cross a card boundary",
+            ),
+            Self::HollerithForbiddenByte => (
+                "hollerith-forbidden-byte",
+                "a Hollerith string contains a byte forbidden by the effective specification family",
+            ),
+            Self::NumericCrossesCard => (
+                "numeric-crosses-card",
+                "a numeric field or its delimiter crosses a card boundary",
+            ),
+            Self::NumericContainsBlanks => (
+                "numeric-contains-blanks",
+                "a numeric field contains embedded or trailing blanks",
+            ),
+            Self::TokenNotAscii => ("token-not-ascii", "a token is not ASCII"),
+            Self::TokenNotANumber => ("token-not-a-number", "a token is not a number"),
+            Self::NumericOutOfRange => (
+                "numeric-out-of-range",
+                "a numeric token exceeds the sender range declared in Global fields 7, 8, or 10",
+            ),
+            Self::DelimiterMissing => ("delimiter-missing", "a delimiter is missing"),
+            Self::MacroHeaderMalformed => (
+                "macro-header-malformed",
+                "a Type 306 header is not `306,MACRO,entity-type,argument-list`",
+            ),
+            Self::MacroArgumentListMissing => (
+                "macro-argument-list-missing",
+                "a Type 306 MACRO statement has no argument list",
+            ),
+            Self::MacroEntityTypeOutOfRange => (
+                "macro-entity-type-out-of-range",
+                "a Type 306 macro entity type is outside the assigned macro ranges",
+            ),
+            Self::MacroStatementEmpty => (
+                "macro-statement-empty",
+                "a Type 306 language statement is empty",
+            ),
+            Self::MacroTerminatorMissing => (
+                "macro-terminator-missing",
+                "a Type 306 Parameter Data record has no ENDM statement",
+            ),
+            Self::EntityTypeTokenMismatch => (
+                "entity-type-token-mismatch",
+                "the first token disagrees with the Directory Entry entity type",
+            ),
+            Self::DeclaredCardMissing => (
+                "declared-card-missing",
+                "a declared Parameter Data card does not exist",
+            ),
+            Self::NoOwnedCards => ("no-owned-cards", "no Parameter Data card is owned"),
+            Self::DeclaredCountZero => (
+                "declared-count-zero",
+                "the Directory Entry declares zero Parameter Data cards",
+            ),
+            Self::OwnershipConflict => (
+                "ownership-conflict",
+                "Parameter Data card ownership conflicts",
+            ),
         }
     }
 
-    pub(crate) fn describe(self) -> &'static str {
-        match self {
-            Self::HollerithCountUnreadable => "a Hollerith byte count is unreadable",
-            Self::HollerithCountZero => "a Hollerith byte count is zero",
-            Self::HollerithPayloadTruncated => "a Hollerith payload is truncated",
-            Self::HollerithHeaderCrossesCard => {
-                "a Hollerith count and H delimiter cross a card boundary"
-            }
-            Self::HollerithForbiddenByte => {
-                "a Hollerith string contains a byte forbidden by the effective specification family"
-            }
-            Self::NumericCrossesCard => "a numeric field or its delimiter crosses a card boundary",
-            Self::NumericContainsBlanks => "a numeric field contains embedded or trailing blanks",
-            Self::TokenNotAscii => "a token is not ASCII",
-            Self::TokenNotANumber => "a token is not a number",
-            Self::NumericOutOfRange => {
-                "a numeric token exceeds the sender range declared in Global fields 7, 8, or 10"
-            }
-            Self::DelimiterMissing => "a delimiter is missing",
-            Self::MacroHeaderMalformed => {
-                "a Type 306 header is not `306,MACRO,entity-type,argument-list`"
-            }
-            Self::MacroArgumentListMissing => "a Type 306 MACRO statement has no argument list",
-            Self::MacroEntityTypeOutOfRange => {
-                "a Type 306 macro entity type is outside the assigned macro ranges"
-            }
-            Self::MacroStatementEmpty => "a Type 306 language statement is empty",
-            Self::MacroTerminatorMissing => {
-                "a Type 306 Parameter Data record has no ENDM statement"
-            }
-            Self::EntityTypeTokenMismatch => {
-                "the first token disagrees with the Directory Entry entity type"
-            }
-            Self::DeclaredCardMissing => "a declared Parameter Data card does not exist",
-            Self::NoOwnedCards => "no Parameter Data card is owned",
-            Self::DeclaredCountZero => "the Directory Entry declares zero Parameter Data cards",
-            Self::OwnershipConflict => "Parameter Data card ownership conflicts",
-        }
+    const fn key(self) -> &'static str {
+        self.metadata().0
+    }
+
+    pub(crate) const fn describe(self) -> &'static str {
+        self.metadata().1
     }
 }
 

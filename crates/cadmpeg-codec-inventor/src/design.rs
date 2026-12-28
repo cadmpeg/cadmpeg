@@ -127,8 +127,8 @@ pub(crate) struct DocumentDisplayUnits {
 impl DocumentDisplayUnits {
     pub(crate) fn from_codes(length: Option<i64>, angle: Option<i64>) -> Self {
         Self {
-            length: length.and_then(length_display_unit),
-            angle: angle.and_then(angle_display_unit),
+            length: length.and_then(|code| display_unit(PmDcUnitDimension::Length, code)),
+            angle: angle.and_then(|code| display_unit(PmDcUnitDimension::Angle, code)),
         }
     }
 
@@ -144,30 +144,19 @@ impl DocumentDisplayUnits {
     }
 }
 
-fn length_display_unit(code: i64) -> Option<DisplayUnit> {
-    let (symbol, scale_to_internal, settled) = match code {
-        11268 => ("cm", 1.0, false),
-        11269 => ("mm", 0.1, true),
-        11272 => ("in", 2.54, true),
+fn display_unit(dimension: PmDcUnitDimension, code: i64) -> Option<DisplayUnit> {
+    let (symbol, scale_to_internal, settled) = match (dimension, code) {
+        (PmDcUnitDimension::Length, 11268) => ("cm", 1.0, false),
+        (PmDcUnitDimension::Length, 11269) => ("mm", 0.1, true),
+        (PmDcUnitDimension::Length, 11272) => ("in", 2.54, true),
+        (PmDcUnitDimension::Angle, 11278) => ("rad", 1.0, true),
+        (PmDcUnitDimension::Angle, 11279) => ("deg", std::f64::consts::PI / 180.0, true),
         _ => return None,
     };
     Some(DisplayUnit {
         symbol,
         scale_to_internal,
         settled,
-    })
-}
-
-fn angle_display_unit(code: i64) -> Option<DisplayUnit> {
-    let (symbol, scale_to_internal) = match code {
-        11278 => ("rad", 1.0),
-        11279 => ("deg", std::f64::consts::PI / 180.0),
-        _ => return None,
-    };
-    Some(DisplayUnit {
-        symbol,
-        scale_to_internal,
-        settled: true,
     })
 }
 
@@ -1589,64 +1578,83 @@ fn parse_expression(
     })
 }
 
-pub(crate) fn parse_value_expression(
+pub(crate) fn parse_expression_record(
+    type_id: [u8; 16],
     source: View<'_>,
     version: u8,
-) -> Result<PmDcExpressionPayload, CodecError> {
-    parse_expression(source, version, "literal expression", |cursor| {
-        let value = cursor.f64("literal expression value")?;
-        let value_type = cursor.u16("literal expression value type")?;
-        let state = if crate::pmdc::class_offsets::stores_class_offsets(version) {
-            0
-        } else {
-            cursor.u32("literal expression state")?
-        };
-        Ok(PmDcExpressionKind::Value {
-            value,
-            value_type,
-            state,
-        })
-    })
-}
-
-pub(crate) fn parse_reference_expression(
-    source: View<'_>,
-    version: u8,
-) -> Result<PmDcExpressionPayload, CodecError> {
-    parse_expression(
-        source,
-        version,
-        "parameter-reference expression",
-        |cursor| {
-            let operand = cursor.reference("parameter-reference expression operand")?;
-            Ok(PmDcExpressionKind::ParameterReference { operand })
-        },
-    )
-}
-
-pub(crate) fn parse_unary_expression(
-    source: View<'_>,
-    version: u8,
-    operation: PmDcUnaryOperation,
-) -> Result<PmDcExpressionPayload, CodecError> {
-    parse_expression(source, version, "unary expression", |cursor| {
-        let operand = cursor.reference("unary expression operand")?;
-        Ok(PmDcExpressionKind::Unary { operation, operand })
-    })
-}
-
-pub(crate) fn parse_function_expression(
-    source: View<'_>,
-    version: u8,
-) -> Result<PmDcExpressionPayload, CodecError> {
-    parse_expression(source, version, "function expression", |cursor| {
-        let arguments = crate::pmdc::reference_list(cursor, 2, "function expression arguments")?;
-        let function = cursor.u32("function expression function")?;
-        Ok(PmDcExpressionKind::Function {
-            function,
-            arguments,
-        })
-    })
+) -> Option<Result<PmDcExpressionPayload, CodecError>> {
+    if let Some(operation) = binary_operation(type_id) {
+        return Some(parse_expression(
+            source,
+            version,
+            "binary expression",
+            |cursor| {
+                let left = cursor.reference("binary expression left operand")?;
+                let right = cursor.reference("binary expression right operand")?;
+                Ok(PmDcExpressionKind::Binary {
+                    operation,
+                    left,
+                    right,
+                })
+            },
+        ));
+    }
+    if let Some(operation) = unary_operation(type_id) {
+        return Some(parse_expression(
+            source,
+            version,
+            "unary expression",
+            |cursor| {
+                let operand = cursor.reference("unary expression operand")?;
+                Ok(PmDcExpressionKind::Unary { operation, operand })
+            },
+        ));
+    }
+    match type_id {
+        EXPRESSION_VALUE_TYPE => Some(parse_expression(
+            source,
+            version,
+            "literal expression",
+            |cursor| {
+                let value = cursor.f64("literal expression value")?;
+                let value_type = cursor.u16("literal expression value type")?;
+                let state = if crate::pmdc::class_offsets::stores_class_offsets(version) {
+                    0
+                } else {
+                    cursor.u32("literal expression state")?
+                };
+                Ok(PmDcExpressionKind::Value {
+                    value,
+                    value_type,
+                    state,
+                })
+            },
+        )),
+        EXPRESSION_REFERENCE_TYPE => Some(parse_expression(
+            source,
+            version,
+            "parameter-reference expression",
+            |cursor| {
+                let operand = cursor.reference("parameter-reference expression operand")?;
+                Ok(PmDcExpressionKind::ParameterReference { operand })
+            },
+        )),
+        EXPRESSION_FUNCTION_TYPE => Some(parse_expression(
+            source,
+            version,
+            "function expression",
+            |cursor| {
+                let arguments =
+                    crate::pmdc::reference_list(cursor, 2, "function expression arguments")?;
+                let function = cursor.u32("function expression function")?;
+                Ok(PmDcExpressionKind::Function {
+                    function,
+                    arguments,
+                })
+            },
+        )),
+        _ => None,
+    }
 }
 
 const fn formula_function(function: u32) -> Option<Function> {
@@ -1656,22 +1664,6 @@ const fn formula_function(function: u32) -> Option<Function> {
         3 => Some(Function::Tan),
         _ => None,
     }
-}
-
-pub(crate) fn parse_binary_expression(
-    source: View<'_>,
-    version: u8,
-    operation: PmDcBinaryOperation,
-) -> Result<PmDcExpressionPayload, CodecError> {
-    parse_expression(source, version, "binary expression", |cursor| {
-        let left = cursor.reference("binary expression left operand")?;
-        let right = cursor.reference("binary expression right operand")?;
-        Ok(PmDcExpressionKind::Binary {
-            operation,
-            left,
-            right,
-        })
-    })
 }
 
 pub(crate) fn parse_unit_definition(
@@ -1774,12 +1766,10 @@ pub(crate) fn base_unit(type_id: [u8; 16]) -> Option<(PmDcUnitDimension, BaseUni
     }
 }
 
-const METRE_MAGNITUDE_TOLERANCE: f64 = 1e-9;
-
 fn metre_unit(magnitude: f64) -> Option<(&'static str, f64)> {
     [(0.001, "mm", 0.1), (0.01, "cm", 1.0), (1.0, "m", 100.0)]
         .into_iter()
-        .find(|(metres, _, _)| (magnitude / metres - 1.0).abs() < METRE_MAGNITUDE_TOLERANCE)
+        .find(|(metres, _, _)| (magnitude / metres - 1.0).abs() < crate::units::EPS_EXACT)
         .map(|(_, symbol, scale)| (symbol, scale))
 }
 
@@ -3105,6 +3095,24 @@ mod tests {
         let projection = project(&DecodePolicy::service(), &inventory).expect("projection");
         assert_eq!(projection.formula_mismatches, 1);
         assert_eq!(projection.reads[0].formula.text, "2");
+    }
+
+    #[test]
+    fn cyclic_expression_leaves_valid_parameter_projected() {
+        let kinds = vec![
+            leaf(6.0),
+            PmDcExpressionKind::Unary {
+                operation: PmDcUnaryOperation::Parentheses,
+                operand: formula_node(1),
+            },
+        ];
+        let inventory = formula_inventory(kinds, &[formula_node(0), formula_node(1)]);
+        let projection = project(&DecodePolicy::service(), &inventory)
+            .expect("one cyclic formula must not abort the entire decode");
+        assert_eq!(projection.reads.len(), 2);
+        assert_eq!(projection.reads[0].name, "p0");
+        assert!(projection.reads[1].formula.text.is_empty());
+        assert_eq!(projection.unresolved, 1);
     }
 
     fn placeholder_projection(
